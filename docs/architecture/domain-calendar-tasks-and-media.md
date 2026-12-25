@@ -522,8 +522,9 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
   and invitations*).
 - `space_event_bindings` (global) holds a row per member's calendar copy that follows a space Event (the series master
   for a series): `id`, the member (`user_id`), their calendar (`calendar_item_id`, an item of their personal tenant,
-  with no key), `role`, `writable` (the calendar is not read-only), `private_details`, `merged` (an accepted
-  merge proposal made the binding, for a copy with another UID; it does not change while the binding lives, also when an
+  with no key), `role`, `writable` (the calendar is not read-only), `private_details`, `merged` (the binding was
+  made for a copy with another UID, by an accepted merge proposal or by the sync for the new copy of a `sourceOfTruth`
+  that has one; it does not change while the binding lives, also when an
   event with the Event's UID takes the place of that copy, *Pairing at the sync*), `state` `active` or `ended`. An Event may have several bindings; at most one active binding exists per
   Event, member and calendar, and at most one active `sourceOfTruth` per Event. The attach makes the
   `sourceOfTruth` binding, and only it is written to the provider (*Writing a bound Event through*); the guard, the push and `GET` of the binding's switch read the Event's
@@ -532,8 +533,8 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
     calendar is `writable`, the UID of the copy (the series master's for an exception) is the `icalUid` of the space
     Event's master and the source's member lets others change the Event (*What each binding applies*). A read-only copy
     may be the space's own feed that the member subscribed to: it has the Event's UID,
-    but arrives late and in UTC, and would revert newer changes. A copy with another UID, paired by an accepted merge
-    proposal, is another event: its changes write nothing to the space, until a handover makes its binding the
+    but arrives late and in UTC, and would revert newer changes. A copy with another UID, whose binding
+    is `merged`, is another event: its changes write nothing to the space, until a handover makes its binding the
     `sourceOfTruth`, whose changes apply whatever the UID, but for the description and the link, which stay private. An
     `attendee` binding is a copy of an event someone else organizes (the account is an attendee). Every pairing makes its
     binding with `private_details` true, whatever the source's is: only the member who attached the Event was asked, and
@@ -567,12 +568,15 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
     `private_details` true when it is `merged` and the ended one's otherwise. The other members' bindings stay. Another
     member's `observer` is never chosen, as that would hide a cancellation. A push that meets the deletion before the pass
     waits for that pass (*Writing a bound Event through*), so it neither cancels the moved Event nor ends a binding.
-    A member who is the source of Events with one UID in several spaces is a limit: the new copy goes to the space they
-    joined first, and moving the copy of another of the spaces still cancels that space's Event.
+    A member who is the source of several Events is a limit when the UID of a copy they move stands for more than one of
+    them, as the Event's own or as that of the source's copy: the new copy goes to an Event that has the UID itself
+    before one that has another, and among equals to that of the space they joined first, and moving the copy of another
+    of them still cancels that one.
     - The transaction of the space that moves the source also carries over what changed meanwhile (`carryOverMove`,
-      `calendar/sync/boundEventMove.ts`), for a copy with the Event's UID; a merged copy with another one brings
-      nothing, and the changes that waited are dropped. It reads the member's states of the two copies in a transaction
-      of their own tenant, which waits for no lock. Every change that waited for its push under the ended binding, a
+      `calendar/sync/boundEventMove.ts`), for a copy with the Event's UID or with that of the deleted
+      copy; a merged copy with neither brings nothing, and the changes that waited are dropped. It reads the member's
+      states of the two copies in a transaction of their own tenant, which waits for no lock. Every change that waited
+      for its push under the ended binding, a
       trashed day's included, is recorded again under the new one and its push queued. In the trash the Event is left to
       its push, which ends the bindings.
     - What the member changed is what the new copy differs in from the fields the old one had when the two were paired,
@@ -640,10 +644,15 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
   series masters and single Events of each space of `listActiveSpaceMemberships`, one read per space in the member's own
   scope, through the index on `items.properties->>'icalUid'`. Of the Events of several spaces the one whose active
   `sourceOfTruth` binding is the member's wins, then one of which the member has another active binding, `observer` or
-  `attendee`, through any calendar, then any other; the memberships' order decides within each of the three
+  `attendee`, through any calendar, then any other; the memberships' order decides within each group
   (`findSpaceEventsByUid`). So a copy the member moves to another of their calendars follows the Event it followed
-  before. A match is written in one transaction of the member's personal tenant under the account's sync guard, which
-  reads the membership `FOR SHARE` and writes nothing when it is no longer `active`: the binding (`attendee` when the
+  before. An Event whose active `sourceOfTruth` is a copy of the member's with another UID than the Event's is found by
+  the UID that copy has in its stored snapshot too, whichever calendar or account of the member it is in, and comes
+  after the Events with that UID the member is the source of and before those they only follow. The binding such a match
+  makes is `merged`, and the copy writes nothing to the space before it is the source. No Event is found by the UID of a
+  merged copy that only follows it. A match is written in one transaction of the member's personal tenant under the
+  account's sync guard, which reads the membership `FOR SHARE` and writes nothing when it is no longer `active`: the
+  binding (`attendee` when the
   account is an attendee of an event someone else organizes, `observer` otherwise, whatever the member's role, for the
   calendar, `writable` the calendar's `readOnly` negated, `private_details` true) and the remote event's bound state
   with its provider snapshot. When another calendar of the member is the Event's source of truth, the state of an
@@ -674,9 +683,12 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
   the new event and overrides as changes of the bound ones in place of the deletion, so the Event is not cancelled, and
   an exception the new series lacks as a deleted one. The state of such an exception stays under the new series, marked
   `leftBehind`, until a pass or a push has applied the deletion: every fetch step adds the marked ones to its
-  deletions, as a provider need not tell a deletion again. The lookup runs once, before the batches, so it misses an
-  Event that is attached, or a space the member joins, during the pass; the job `calendarMergeProposals` looks the UIDs of the Events a batch created
-  up again (*Merge proposals*).
+  deletions, as a provider need not tell a deletion again. A new copy of a source with another UID than the Event's that
+  takes the place of a deleted copy with yet another, such as the Event's, keeps that one's binding, `merged` or not,
+  with the role a new one would have (a binding that became the `sourceOfTruth` meanwhile stays it), and is paired in
+  every other way as in a new one, since what it differs in from the deleted copy is no change of it. The lookup runs
+  once, before the batches, so it misses an Event that is attached, or a space the member joins, during the pass; the
+  job `calendarMergeProposals` looks the UIDs of the Events a batch created up again (*Merge proposals*).
 - **Pairing a copy that existed before** (`calendar/sync/spaceEventPairingJob.ts`). The sync sees only remote events that
   changed, so a member's personal Event of the same provider event, which existed before the Event was attached or
   before the member joined, is paired by the tenant task `calendarSpaceEventPairing` (affinity `api`), a job of the
@@ -1117,7 +1129,7 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
     no provider and settles the intent as `sent`, so a member who takes the Event over never gets a change or a deletion
     made under another's binding. The change stays in the space, and the next change made under the new binding sends the
     Event as the space has it, the dropped change included, but for the description and the link when the new binding
-    keeps them private. Only a move to the member's own copy with the Event's UID
+    keeps them private. Only a move to the member's own copy with the Event's UID or with that of the deleted copy
     records the waiting intents under the new binding (*A move between the source member's own calendars*).
   - The job runs as the space's tenant, and carries out the intent as the binding's member in three steps, in sequence,
     one transaction per scope: it reads the space Event and, in the member's personal tenant, the account and the item's

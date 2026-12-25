@@ -135,7 +135,8 @@ export async function applyBoundChangeWithMove(
  * Carries over what a move of the source brings. The caller holds the bindings of both copies, so no sync of the new one
  * stores a change it applied as an observer's meanwhile. The member's states of the two copies are read in a transaction
  * of their own tenant that waits for no lock. Nothing is carried when the Event is in the trash, whose waiting push ends
- * its bindings, or when the new copy has another UID, for that is another event.
+ * its bindings, or when the new copy has neither the UID of the Event nor that of the deleted copy, for that is another
+ * event.
  */
 async function carryOverMove(
   pool: Pool,
@@ -169,10 +170,9 @@ async function carryOverMove(
   );
   const former = copyIn(states, { calendarItemId: source.calendarItemId, spaceId, eventId });
   const next = copyIn(states, { calendarItemId: successor.calendarItemId, spaceId, eventId });
-  const { icalUid } = master.properties;
-  if (next === null || typeof icalUid !== "string" || next.master.baseSnapshot.icalUid !== icalUid) {
-    return moved;
-  }
+  const nextUid = next?.master.baseSnapshot.icalUid;
+  const isSame = nextUid === master.properties.icalUid || nextUid === former?.master.baseSnapshot.icalUid;
+  if (next === null || typeof nextUid !== "string" || !isSame) return moved;
   move.waiting = await passOnWaitingChanges(move, source.id);
   const pairedCopy = pairedCopyOf(next.master);
   const paired = pairedCopy?.source;

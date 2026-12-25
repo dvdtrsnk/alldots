@@ -18,6 +18,7 @@ import {
   getSourceOfTruthBinding,
   getSpaceEventBindingById,
   insertActiveSpaceEventBinding,
+  setFollowerRole,
   type SpaceEventBinding,
 } from "../calendarBindingStore.js";
 import { logger } from "../logger.js";
@@ -215,13 +216,16 @@ export async function tellLeftCancellations(
  * spaces with no transaction open, then each match is written in one transaction of the member's tenant, which reads
  * the membership `FOR SHARE` and writes nothing for one that is no longer active. A paired event has a binding of the
  * member for the calendar (`attendee` when the account is an attendee of an event someone else organizes, `observer`
- * otherwise) and its remote state, and is no personal Event. The states the event and its overrides still have from a
- * binding that ended are replaced; that of an override names the member's own tenant, held back, until the change that
- * applies it, so a pass that ends before it leaves the exception to the next one. Beside the member's own source it is
- * not held back, and names an item at once when the source's copy or a trash that waits tells which.
+ * otherwise) and its remote state, and is no personal Event. An event with the UID of the member's own copy that is an
+ * Event's source of truth is a copy of that Event too; a binding made for it is `merged` when the Event has another UID.
+ * The states the event and its overrides still have from a binding that ended are replaced; that of an override names the
+ * member's own tenant, held back, until the change that applies it, so a pass that ends before it leaves the exception to
+ * the next one. Beside the member's own source it is not held back, and names an item at once when the source's copy or a
+ * trash that waits tells which.
  *
  * A binding has one remote master. An event whose UID the pass's deletion of a bound event frees takes over that one's
- * binding (`replaceMaster`); any other event of a binding that has a master already stays a personal Event.
+ * binding (`replaceMaster`), and the new copy of the member's source gets that of a deleted copy with another UID as if
+ * the binding were new; any other event of a binding that has a master already stays a personal Event.
  */
 export async function pairRemoteEvents(
   pool: Pool,
@@ -250,13 +254,13 @@ export async function pairRemoteEvents(
   for (const candidate of pass.pairable) {
     const match = matches.get(uidOf(candidate.event) ?? "");
     const deleted = deletedMasterFor(pass, candidate, match);
-    const replaced = deleted === null ? null : await replaceMaster(pool, input, passId, candidate, deleted);
+    // Its base is the source's copy, not the deleted one, which is another event.
+    const isBesideSource = match?.merged === true && deleted?.row.baseSnapshot.icalUid !== uidOf(candidate.event);
+    const replaced =
+      deleted === null || isBesideSource ? null : await replaceMaster(pool, input, passId, candidate, deleted);
     if (deleted !== null && replaced !== null) {
       if ("kind" in replaced) return replaced;
-      const { calendarItemId } = candidate.target;
-      pass.boundOperations = pass.boundOperations.filter(
-        ({ target, change }) => target.calendarItemId !== calendarItemId || seriesOf(change) !== deleted.row.remoteId,
-      );
+      dropChangesOf(pass, deleted.row);
       pass.boundOperations.push(...replaced.changes.map((change) => ({ target: candidate.target, change })));
       for (const row of replaced.stored) pass.knownBoundStates.add(boundStateKey(row));
       for (const event of [candidate.event, ...candidate.overrides]) paired.add(event);
@@ -264,9 +268,11 @@ export async function pairRemoteEvents(
     }
     if (match === undefined) continue;
     const overrides = candidate.overrides.map((override) => withSeriesDetails(override, snapshotOf(candidate.event)));
-    const outcome = await pairOne(pool, input, passId, { ...pairing, pass }, { ...candidate, overrides }, match);
+    const freed = isBesideSource ? deleted : null;
+    const outcome = await pairOne(pool, input, passId, { ...pairing, pass }, { ...candidate, overrides }, match, freed);
     if ("kind" in outcome) return outcome;
     if (outcome.paired === null) continue;
+    if (freed !== null) dropChangesOf(pass, freed.row);
     for (const row of outcome.stored) pass.knownBoundStates.add(boundStateKey(row));
     paired.add(candidate.event);
     for (const override of candidate.overrides) paired.add(override);
@@ -282,6 +288,13 @@ export async function pairRemoteEvents(
   pass.operations = pass.operations.filter((operation) => operation.kind !== "upsert" || !paired.has(operation.event));
   pass.boundOperations.sort((a, b) => boundOrder(a.change) - boundOrder(b.change));
   return null;
+}
+
+/** Another event took the place of the bound `master`, so the pass applies no change of it or its exceptions. */
+function dropChangesOf(pass: PreparedPass, { calendarItemId, remoteId }: BoundRemoteEvent): void {
+  pass.boundOperations = pass.boundOperations.filter(
+    ({ target, change }) => target.calendarItemId !== calendarItemId || seriesOf(change) !== remoteId,
+  );
 }
 
 /** The bound master or single Event this pass deletes in the candidate's calendar whose place the candidate takes. */
@@ -410,9 +423,11 @@ async function replaceMaster(
 }
 
 /**
- * `paired` is `null` when the event stays personal: the membership ended, or the binding has another remote master. The
- * states of a master that a binding which ended left behind name the member's own tenant from then on, so that no pass
- * takes them for this binding's.
+ * `paired` is `null` when the event stays personal: the membership ended, or the binding has another remote master than
+ * `freed`, which the pass deletes. The event then keeps the binding of `freed` with the role a new one would have, and the
+ * states of `freed` and its exceptions go. The states of a master that a
+ * binding which ended left behind name the member's own tenant from then on, so that no pass takes them for this
+ * binding's.
  */
 async function pairOne(
   pool: Pool,
@@ -421,6 +436,7 @@ async function pairOne(
   { pass, ...pairing }: { ownAddresses: ReadonlySet<string>; userId: string; pass: PreparedPass },
   { target, event, overrides }: PairableEvent<PassTarget>,
   match: SpaceEventMatch,
+  freed: LiveBoundEvent | null,
 ): Promise<PassEnd | { paired: LiveBoundEvent; stored: BoundRemoteEvent[] } | { paired: null }> {
   return withTransaction(pool, async (client) => {
     const entered = await enterClaimedStep(client, input, passId);
@@ -430,15 +446,16 @@ async function pairOne(
     if ((await getActiveSpaceMembership(client, match.spaceId, userId, { lock: "share" })) === null) {
       return { paired: null };
     }
-    const binding = await insertActiveSpaceEventBinding(client, {
+    const role = invitationOf(event, pairing.ownAddresses) === null ? "observer" : "attendee";
+    const own = await insertActiveSpaceEventBinding(client, {
       spaceId: match.spaceId,
       eventId: match.eventId,
       userId,
-      role: invitationOf(event, pairing.ownAddresses) === null ? "observer" : "attendee",
+      role,
       calendarItemId: target.calendarItemId,
       writable: !target.calendar.readOnly,
       privateDetails: true,
-      merged: false,
+      merged: match.merged,
     });
     const states = await listBoundEventRemoteStates(client, [target.calendarItemId]);
     const others = states.filter(
@@ -446,9 +463,13 @@ async function pairOne(
         row.spaceTenantId === match.spaceId &&
         row.spaceEventId === match.eventId &&
         row.remoteId !== event.remoteId &&
+        row.remoteId !== freed?.row.remoteId &&
         seriesRemoteIdOf(row) === null,
     );
-    if (!binding.inserted && others.length > 0) return { paired: null };
+    if (!own.inserted && others.length > 0) return { paired: null };
+    // An attendee's binding never becomes the source of truth, so the role is that of the copy that keeps the binding.
+    const binding =
+      freed === null || own.role === role ? own : await setFollowerRole(client, match.spaceId, own.id, role);
     const beside = binding.role === "observer" ? await ownSourceCopy(client, pass, match, binding) : null;
     const ownTenant = ownTenantId();
     const leftIds = new Set(others.map((row) => row.remoteId));
@@ -481,7 +502,9 @@ async function pairOne(
       }
       stored.push(state);
     }
-    await deleteBoundEventRemoteStatesOfSeries(client, target.calendarItemId, event.remoteId);
+    for (const remoteId of [event.remoteId, ...(freed === null ? [] : [freed.row.remoteId])]) {
+      await deleteBoundEventRemoteStatesOfSeries(client, target.calendarItemId, remoteId);
+    }
     for (const row of stored) await insertBoundEventRemoteState(client, row);
     return {
       stored,

@@ -3449,8 +3449,9 @@ GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.space_calendar_feeds TO alldot
 -- tenant) that follows the space Event (the series master of a series). `user_id` is null once that user's account is
 -- purged. An Event has at most one active `sourceOfTruth` binding, the one whose provider receives its changes, and one
 -- active binding per member and calendar. The provider identity is in the member's `bound_event_remote_state`. `merged` is
--- true for a binding made by an accepted merge proposal, whose copy was another event than the space Event, also after
--- another event took the place of that copy. Such a binding never takes over the choice to share the description and
+-- true for a binding made by an accepted merge proposal, whose copy was another event than the space Event, and for one
+-- the sync made for a new copy, with the same UID, of a source of truth that was one, also after another event took the
+-- place of that copy. Such a binding never takes over the choice to share the description and
 -- link (`private_details`).
 CREATE TABLE public.space_event_bindings (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
