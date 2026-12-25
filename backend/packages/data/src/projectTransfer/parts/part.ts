@@ -86,8 +86,11 @@ export interface Frontier {
   schema: SystemSchema;
 }
 
-/** Puts what a part took out of the source into the target. Runs in the scope of the target. */
-export type PartInsert = (half: TransferHalf) => Promise<void>;
+/**
+ * Puts what a part took out of the source into the target. Runs in the scope of the target; `copies` holds, by original,
+ * the id of everything the target got a copy of.
+ */
+export type PartInsert = (half: TransferHalf, copies: ReadonlyMap<string, string>) => Promise<void>;
 
 export interface TransferPart {
   readonly name: PartName;
@@ -99,6 +102,8 @@ export interface TransferPart {
    * other tenant, which nobody changes while its project moves.
    */
   take(half: TransferHalf, set: ProjectSet, target: SystemSchema): Promise<PartInsert>;
+  /** What the part does in the source once every part has taken its rows, so the items are gone. */
+  release?(half: TransferHalf): Promise<void>;
   /**
    * Whether the space in scope holds content of the part, live or trashed. A part that cannot bring it back has this, so
    * that no return leaves such content in a space that is purged.

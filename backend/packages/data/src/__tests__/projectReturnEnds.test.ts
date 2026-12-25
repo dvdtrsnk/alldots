@@ -21,7 +21,6 @@ import {
   losingAnswerOfCommitAfter,
   runningAfterCommit,
 } from "../testSupport/lostConnection.js";
-import { writePageTextBlocks } from "../testSupport/pageFixtures.js";
 import { backendPid, waitForBackendBlockedBy } from "../testSupport/lockWaits.js";
 import { createFullProject, createTaskCard } from "../testSupport/projectMoveFixtures.js";
 import {
@@ -357,9 +356,7 @@ describe("what else comes back", () => {
 
 describe("a return that leaves content no part can bring back", () => {
   const contents: [string, (space: SpaceWorld) => Promise<unknown>][] = [
-    ["a page", () => writePageTextBlocks(pool, taskId, ["Written in the space"])],
     ["an event", (space) => addTo(space, "events", { date: "2027-02-01" })],
-    ["a file", (space) => addTo(space, "files")],
     ["a transcript", (space) => addTo(space, "transcripts")],
     ["an agent's server", (space) => addTo(space, "mcpServers")],
   ];

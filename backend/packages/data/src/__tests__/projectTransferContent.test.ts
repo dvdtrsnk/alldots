@@ -1,0 +1,522 @@
+import { randomUUID } from "node:crypto";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { Readable } from "node:stream";
+import { buffer } from "node:stream/consumers";
+import { setTimeout as sleep } from "node:timers/promises";
+import type { Pool } from "pg";
+import * as Y from "yjs";
+import { deleteBlocks, readPageBlocks, writeBlock, type PageBlock } from "@alldots/block-model";
+import { runInTenant } from "@alldots/shared";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { createBlob, tenantBlobStorageKey } from "../blobs/blobsStore.js";
+import { sweepUnreferencedBlobs } from "../blobs/unreferencedBlobSweep.js";
+import { withTransaction } from "../db/pool.js";
+import { loadDocWithClient, mutateDoc } from "../docs/docPersistence.js";
+import { openDocVersionAt } from "../docs/docHistory.js";
+import { getDocById, getOrCreateDoc } from "../docs/docsStore.js";
+import { docEtag } from "../docs/pageMarkdown.js";
+import { createSubpageWithClient } from "../docs/pageOperations.js";
+import { ensurePagesDatabase } from "../docs/pagesDatabase.js";
+import { LocalFsBlobStorageWriter } from "../mail/blobStorage.js";
+import { handleItemSearchPageTextTask } from "../search/pageTextJob.js";
+import { appendPageText, writePageTextBlocks } from "../testSupport/pageFixtures.js";
+import { asEditor, endShare, shareWithEditor, type SharedProject } from "../testSupport/projectReturnFixtures.js";
+import {
+  newShareOwner,
+  runTransferStrictly,
+  startShare,
+  type ShareOwner,
+} from "../testSupport/projectTransferFixtures.js";
+import { createRuntimeRolePool, getTestPool, resetDatabase } from "../testSupport/testDb.js";
+
+const DELETED_FROM_PAGE = "erased-sentence-of-the-page";
+const DELETED_FROM_SUBPAGE = "erased-sentence-of-the-trashed-subpage";
+
+let adminPool: Pool;
+let pool: Pool;
+let owner: ShareOwner;
+let storageRoot: string;
+let files: LocalFsBlobStorageWriter;
+let mail: LocalFsBlobStorageWriter;
+
+beforeAll(async () => {
+  storageRoot = await mkdtemp(join(tmpdir(), "alldots-transfer-content-"));
+  process.env.FILES_STORAGE_DIR = join(storageRoot, "files");
+  process.env.MAIL_ATTACHMENTS_DIR = join(storageRoot, "mail");
+  files = new LocalFsBlobStorageWriter(process.env.FILES_STORAGE_DIR);
+  mail = new LocalFsBlobStorageWriter(process.env.MAIL_ATTACHMENTS_DIR);
+  adminPool = getTestPool();
+  await resetDatabase(adminPool);
+  pool = await createRuntimeRolePool(adminPool, "alldots_data");
+  owner = await newShareOwner(adminPool, pool);
+});
+
+afterAll(async () => {
+  await pool?.end();
+  await adminPool?.end();
+  await rm(storageRoot, { recursive: true, force: true });
+});
+
+const own = <T>(work: () => Promise<T>): Promise<T> => owner.world.run(work);
+
+async function newBlob(text: string, { mimeType = "text/plain", root = files } = {}): Promise<string> {
+  return own(() =>
+    withTransaction(pool, async (client) => {
+      const storageKey = await tenantBlobStorageKey(client, `files/${randomUUID()}-note`);
+      const written = await root.writeStream(storageKey, Readable.from([Buffer.from(text)]));
+      const blob = await createBlob(client, { mimeType, storageKey, ...written });
+      return blob.id;
+    }),
+  );
+}
+
+/** The bytes the file value of an item names, as its tenant reads them. */
+async function fileText(itemId: string): Promise<{ tenantId: string; storageKey: string; text: string }> {
+  const { rows } = await adminPool.query<{ tenant_id: string; storage_key: string }>(
+    `SELECT b.tenant_id, b.storage_key FROM items i
+       JOIN blobs b ON b.tenant_id = i.tenant_id AND b.id::text = i.properties -> 'file' ->> 'blobId'
+      WHERE i.id = $1`,
+    [itemId],
+  );
+  const row = rows[0];
+  if (!row) throw new Error(`Item ${itemId} names no blob of its tenant`);
+  const text = (await buffer(files.readStream(row.storage_key))).toString();
+  return { tenantId: row.tenant_id, storageKey: row.storage_key, text };
+}
+
+function plain(block: PageBlock): string {
+  return block.text.map((run) => run.insert).join("");
+}
+
+async function pageTexts(itemId: string): Promise<string[]> {
+  const { rows } = await adminPool.query<{ state: Buffer }>(
+    `SELECT s.state FROM docs d JOIN doc_snapshots s ON s.doc_id = d.id WHERE d.item_id = $1
+     UNION ALL
+     SELECT u.update FROM docs d JOIN doc_updates u ON u.doc_id = d.id WHERE d.item_id = $1`,
+    [itemId],
+  );
+  const doc = new Y.Doc();
+  for (const row of rows) Y.applyUpdate(doc, row.state);
+  return readPageBlocks(doc).map((block) => (block.type === "page" ? `page:${block.pageId}` : plain(block)));
+}
+
+async function docIdOf(itemId: string): Promise<string> {
+  const { rows } = await adminPool.query<{ id: string }>("SELECT id FROM docs WHERE item_id = $1", [itemId]);
+  if (!rows[0]) throw new Error(`Item ${itemId} has no page`);
+  return rows[0].id;
+}
+
+async function pageVersion(itemId: string): Promise<string> {
+  const docId = await docIdOf(itemId);
+  const { rows } = await adminPool.query<{ state: Buffer }>(
+    `SELECT state FROM doc_snapshots WHERE doc_id = $1
+     UNION ALL SELECT update FROM doc_updates WHERE doc_id = $1`,
+    [docId],
+  );
+  const doc = new Y.Doc();
+  for (const row of rows) Y.applyUpdate(doc, row.state);
+  return docEtag(doc);
+}
+
+/** The items whose page text waits to be indexed. */
+async function queuedPageTexts(itemIds: readonly string[]): Promise<string[]> {
+  const { rows } = await adminPool.query<{ key: string }>(
+    "SELECT key FROM graphile_worker.jobs WHERE task_identifier = 'itemSearchPageText' AND key = ANY($1::text[]) ORDER BY key",
+    [itemIds],
+  );
+  return rows.map((row) => row.key);
+}
+
+async function newSubpage(parentId: string, title: string, text: string): Promise<string> {
+  return own(async () => {
+    const { pages } = await withTransaction(pool, (client) =>
+      createSubpageWithClient(client, { parent: { itemId: parentId }, title }, "user"),
+    );
+    const id = pages[0]!.pageItemId;
+    await writePageTextBlocks(pool, id, [text]);
+    return id;
+  });
+}
+
+/** Writes a sentence and removes it again, so it is left in the stored state and in the history alone. */
+async function writeAndErase(itemId: string, sentence: string): Promise<void> {
+  await own(async () => {
+    await writePageTextBlocks(pool, itemId, [sentence]);
+    const doc = await withTransaction(pool, (client) => getOrCreateDoc(client, itemId, "page"));
+    await mutateDoc(pool, doc.id, "user", (ydoc) => {
+      const erased = readPageBlocks(ydoc).filter((block) => plain(block) === sentence);
+      deleteBlocks(
+        ydoc,
+        erased.flatMap((block) => (block.id === null ? [] : [block.id])),
+      );
+    });
+  });
+}
+
+/** Every row of every table of the tenant, as one string with binary columns read as text. */
+async function everythingOf(tenantId: string): Promise<string> {
+  // `name` is a table of the catalog, quoted by Postgres.
+  const { rows: tables } = await adminPool.query<{ name: string }>(
+    `SELECT format('%I', table_name) AS name FROM information_schema.columns
+      WHERE table_schema = 'public' AND column_name = 'tenant_id'`,
+  );
+  const found: string[] = [];
+  for (const { name } of tables) {
+    const { rows } = await adminPool.query<Record<string, unknown>>(
+      `SELECT * FROM public.${name} WHERE tenant_id = $1`,
+      [tenantId],
+    );
+    for (const row of rows) {
+      for (const value of Object.values(row)) {
+        found.push(Buffer.isBuffer(value) ? value.toString("utf8") : JSON.stringify(value));
+      }
+    }
+  }
+  return found.join("\n");
+}
+
+/** What the sync socket sends a reader that has nothing: the state of the page as it is stored. */
+async function syncedState(shared: SharedProject, itemId: string): Promise<string> {
+  const docId = await docIdOf(itemId);
+  return asEditor(shared, () =>
+    withTransaction(pool, async (client) => {
+      const doc = await loadDocWithClient(client, docId);
+      return Buffer.from(Y.encodeStateAsUpdate(doc)).toString("utf8");
+    }),
+  );
+}
+
+describe("a project with files, pages and subpages that is shared and ended", () => {
+  let root: string;
+  let person: string;
+  let file: string;
+  let usedElsewhere: string;
+  let changedCopy: string;
+  let subpage: string;
+  let trashedSubpage: string;
+  let personSubpage: string;
+  let shared: SharedProject;
+  let oldKeys: string[];
+  let rootDocId: string;
+  let beforeShare: Date;
+  let inSpace: Date;
+  let oldClient: Y.Doc;
+  let spaceSaid: Record<string, string>;
+  let versionBefore: string;
+
+  beforeAll(async () => {
+    root = await owner.world.newProject({ name: "Garden" });
+    await owner.world.newLinkedItem("tasks", "project", root, { name: "Dig" });
+    const other = await owner.world.newProject({ name: "Kitchen" });
+    file = await owner.world.newLinkedItem("files", "projects", root, {
+      name: "plan.txt",
+      file: { blobId: await newBlob("the plan of the beds") },
+    });
+    usedElsewhere = await owner.world.newLinkedItem("files", "projects", root, {
+      name: "shared.txt",
+      file: { blobId: await newBlob("a file of two projects", { root: mail }) },
+    });
+    await owner.world.link("files", "projects", usedElsewhere, other);
+    changedCopy = await owner.world.newLinkedItem("files", "projects", root, {
+      name: "price.txt",
+      file: { blobId: await newBlob("a price list", { mimeType: "image/png" }) },
+    });
+    await owner.world.link("files", "projects", changedCopy, other);
+    person = await own(async () => {
+      const people = owner.world.databaseId("people");
+      return (await owner.world.cp.createItem({ databaseId: people, properties: { name: "Petra" } })).id;
+    });
+    await owner.world.link("projects", "people", root, person);
+    await own(() => writePageTextBlocks(pool, person, ["Notes on Petra"]));
+    personSubpage = await newSubpage(person, "Allergies", "pollen");
+
+    await own(() => writePageTextBlocks(pool, root, ["Sow zucchini in May"]));
+    subpage = await newSubpage(root, "Beds", "raspberries by the fence");
+    trashedSubpage = await newSubpage(root, "Old", DELETED_FROM_SUBPAGE);
+    await writeAndErase(root, DELETED_FROM_PAGE);
+    await own(async () => {
+      const pages = await withTransaction(pool, ensurePagesDatabase);
+      await owner.world.cp.softDeleteItem(pages.id, trashedSubpage);
+    });
+    rootDocId = await docIdOf(root);
+    oldClient = new Y.Doc();
+    const { rows } = await adminPool.query<{ state: Buffer }>(
+      `SELECT state FROM doc_snapshots WHERE doc_id = $1
+       UNION ALL SELECT update FROM doc_updates WHERE doc_id = $1`,
+      [rootDocId],
+    );
+    for (const row of rows) Y.applyUpdate(oldClient, row.state);
+    oldKeys = (
+      await adminPool.query<{ storage_key: string }>("SELECT storage_key FROM blobs WHERE tenant_id = $1", [
+        owner.tenantId,
+      ])
+    ).rows.map((row) => row.storage_key);
+    beforeShare = await moment();
+    versionBefore = await pageVersion(subpage);
+
+    shared = await shareWithEditor(adminPool, pool, owner, root);
+  });
+
+  it("has the files with readable bytes of its own and the pages under the same ids", async () => {
+    for (const [itemId, text] of [[file, "the plan of the beds"]] as const) {
+      expect(await fileText(itemId)).toMatchObject({ tenantId: shared.spaceId, text });
+    }
+    expect(await pageTexts(root)).toEqual(["Sow zucchini in May", `page:${subpage}`]);
+    expect(await pageTexts(subpage)).toEqual(["raspberries by the fence"]);
+  });
+
+  it("gives a moved page a new version", async () => {
+    expect(await pageVersion(subpage)).not.toBe(versionBefore);
+  });
+
+  it("finds a word of a page and of a subpage in the space", async () => {
+    expect(await queuedPageTexts([root, subpage])).toEqual([root, subpage].sort());
+    for (const itemId of [root, subpage]) {
+      await asEditor(shared, () => handleItemSearchPageTextTask(pool, { itemId }));
+    }
+    const { rows } = await adminPool.query<{ item_id: string }>(
+      `SELECT item_id FROM item_search_index WHERE tenant_id = $1
+        AND (page_text LIKE '%zucchini%' OR page_text LIKE '%raspberries%') ORDER BY item_id`,
+      [shared.spaceId],
+    );
+    expect(rows.map((row) => row.item_id)).toEqual([root, subpage].sort());
+  });
+
+  it("holds no deleted text in any row or in what a reader is sent", async () => {
+    const space = await everythingOf(shared.spaceId);
+    expect(space).not.toContain(DELETED_FROM_PAGE);
+    expect(space).not.toContain(DELETED_FROM_SUBPAGE);
+    const sent = await syncedState(shared, root);
+    expect(sent).toContain("zucchini");
+    expect(sent).not.toContain(DELETED_FROM_PAGE);
+  });
+
+  it("leaves the originals detached with the owner, who alone has them", async () => {
+    const { rows } = await adminPool.query<{ tenant_id: string; detached_item_id: string }>(
+      "SELECT tenant_id, detached_item_id FROM docs WHERE detached_item_id IS NOT NULL AND id = $1",
+      [rootDocId],
+    );
+    expect(rows).toEqual([{ tenant_id: owner.tenantId, detached_item_id: root }]);
+    await expect(own(() => getDocById(pool, rootDocId))).resolves.toBeNull();
+    await expect(
+      own(() => mutateDoc(pool, rootDocId, "user", (doc) => writeBlock(doc, textBlock("too late")))),
+    ).rejects.toMatchObject({ code: "not_found" });
+    expect(await everythingOf(owner.tenantId)).toContain(DELETED_FROM_PAGE);
+  });
+
+  it("leaves a file that is used elsewhere where it was, readable from the mail directory", async () => {
+    const { rows } = await adminPool.query<{ storage_key: string }>(
+      `SELECT b.storage_key FROM items i JOIN blobs b ON b.tenant_id = i.tenant_id
+          AND b.id::text = i.properties -> 'file' ->> 'blobId' WHERE i.id = $1`,
+      [usedElsewhere],
+    );
+    expect((await buffer(mail.readStream(rows[0]!.storage_key))).toString()).toBe("a file of two projects");
+  });
+
+  it("has no file of the project in the old directory, and the daily sweep deletes nothing", async () => {
+    const inTwoDays = new Date(Date.now() + 48 * 60 * 60 * 1000);
+    const deleted = await runInTenant(shared.spaceId, () => sweepUnreferencedBlobs(pool, files, inTwoDays));
+    expect(deleted).toBe(0);
+    const left = await Promise.all(oldKeys.map(async (key) => (await files.size(key)) ?? (await mail.size(key))));
+    // The two files another project uses too stay with the owner; the moved one is gone.
+    expect(left.filter((size) => size !== null)).toHaveLength(2);
+  });
+
+  it("neither restores nor purges a trashed subpage meanwhile", async () => {
+    await expect(
+      own(async () => {
+        const pages = await withTransaction(pool, ensurePagesDatabase);
+        await owner.world.cp.restoreItem(pages.id, trashedSubpage);
+      }),
+    ).rejects.toMatchObject({ code: "project_shared" });
+    await expect(
+      own(() => owner.world.cp.purgeExpiredTrashSubtree(trashedSubpage, new Date(Date.now() + 1000))),
+    ).rejects.toMatchObject({ code: "project_shared" });
+  });
+
+  it("lets the invited person read the notes of the linked person and their subpage", async () => {
+    const copy = await personInSpace();
+    expect(await syncedState(shared, copy)).toContain("Notes on Petra");
+    const pageBlock = (await pageTexts(copy)).find((text) => text.startsWith("page:"))!;
+    expect(await syncedState(shared, pageBlock.slice("page:".length))).toContain("pollen");
+  });
+
+  async function personInSpace(): Promise<string> {
+    const { rows } = await adminPool.query<{ id: string }>(
+      "SELECT id FROM items WHERE tenant_id = $1 AND properties ->> 'name' = 'Petra'",
+      [shared.spaceId],
+    );
+    return rows[0]!.id;
+  }
+
+  describe("after the return", () => {
+    let copyInSpace: string;
+    let addedSubpage: string;
+
+    beforeAll(async () => {
+      // The invited person adds a sentence and a subpage to the notes of the person.
+      const personCopy = await personInSpace();
+      await asEditor(shared, () =>
+        withTransaction(pool, (client) => appendPageText(client, personCopy, "likes tulips")),
+      );
+      const added = await asEditor(shared, () =>
+        withTransaction(pool, (client) =>
+          createSubpageWithClient(client, { parent: { itemId: personCopy }, title: "Vet" }, "user"),
+        ),
+      );
+      addedSubpage = added.pages[0]!.pageItemId;
+      // The person writes in the space; an old client sends what it wrote before the move.
+      await asEditor(shared, () =>
+        withTransaction(pool, (client) => appendPageText(client, root, "harvest in August")),
+      );
+      inSpace = await moment();
+      const seen = Y.encodeStateVector(oldClient);
+      writeBlock(oldClient, textBlock("written on a train"));
+      const late = Y.encodeStateAsUpdate(oldClient, seen);
+      const spaceDoc = await docIdOf(root);
+      await asEditor(shared, () => mutateDoc(pool, spaceDoc, "user", (doc) => Y.applyUpdate(doc, late)));
+      const { rows } = await adminPool.query<{ id: string }>(
+        "SELECT id FROM items WHERE tenant_id = $1 AND properties ->> 'name' = 'price.txt'",
+        [shared.spaceId],
+      );
+      copyInSpace = rows[0]!.id;
+      await adminPool.query(`UPDATE items SET properties = properties || '{"name": "prices.txt"}' WHERE id = $1`, [
+        copyInSpace,
+      ]);
+      spaceSaid = { root: JSON.stringify(await pageTexts(root)) };
+      await adminPool.query("DELETE FROM graphile_worker._private_jobs");
+      const back = await endShare(pool, owner, root);
+      await runTransferStrictly(pool, back.id);
+    });
+
+    it("queues the text of the returned pages to be found again", async () => {
+      expect(await queuedPageTexts([root, subpage])).toEqual([root, subpage].sort());
+    });
+
+    it("has the content of the space in the original page", async () => {
+      expect(await docIdOf(root)).toBe(rootDocId);
+      expect(JSON.stringify(await pageTexts(root))).toBe(spaceSaid.root);
+      // The order of two blocks written at one place without knowing of each other is the document's to decide.
+      expect((await pageTexts(root)).sort()).toEqual(
+        ["Sow zucchini in May", `page:${subpage}`, "harvest in August", "written on a train"].sort(),
+      );
+    });
+
+    it("shows the versions from before, during and after", async () => {
+      const textsAt = async (at: Date) =>
+        readPageBlocks(await own(() => openDocVersionAt(pool, rootDocId, at))).map(plain);
+      expect(await textsAt(beforeShare)).not.toContain("harvest in August");
+      expect(await textsAt(beforeShare)).toContain("Sow zucchini in May");
+      expect(await textsAt(inSpace)).toContain("harvest in August");
+      expect(await textsAt(inSpace)).not.toContain("written on a train");
+      expect(await textsAt(new Date())).toContain("written on a train");
+    });
+
+    it("has one file for an unchanged copy and two for a changed one", async () => {
+      const { rows } = await adminPool.query<{ name: string }>(
+        `SELECT properties ->> 'name' AS name FROM items WHERE tenant_id = $1
+          AND properties ->> 'name' IN ('plan.txt', 'shared.txt', 'price.txt', 'prices.txt') ORDER BY 1`,
+        [owner.tenantId],
+      );
+      expect(rows.map((row) => row.name)).toEqual(["plan.txt", "price.txt", "prices.txt", "shared.txt"]);
+      expect((await fileText(file)).tenantId).toBe(owner.tenantId);
+      expect((await fileText(copyInSpace)).text).toBe("a price list");
+    });
+
+    it("restores the trashed subpage where it stood", async () => {
+      await own(async () => {
+        const pages = await withTransaction(pool, ensurePagesDatabase);
+        await owner.world.cp.restoreItem(pages.id, trashedSubpage);
+      });
+      expect(await pageTexts(root)).toContain(`page:${trashedSubpage}`);
+    });
+
+    it("has what was added to the notes of the person on the original, with the version from before", async () => {
+      expect(await pageTexts(person)).toEqual(expect.arrayContaining(["Notes on Petra", "likes tulips"]));
+      expect(await pageTexts(person)).toContain(`page:${addedSubpage}`);
+      const personDocId = await docIdOf(person);
+      const before = readPageBlocks(await own(() => openDocVersionAt(pool, personDocId, beforeShare))).map(plain);
+      expect(before).toContain("Notes on Petra");
+      expect(before).not.toContain("likes tulips");
+    });
+
+    it("has nothing of the notes twice after a second round trip", async () => {
+      const notes = async () => ({ page: await pageTexts(person), subpage: await pageTexts(personSubpage) });
+      const expected = await notes();
+      expect(expected.subpage).toEqual(["pollen"]);
+      expect([...expected.page].sort()).toEqual(
+        ["Notes on Petra", `page:${personSubpage}`, "likes tulips", `page:${addedSubpage}`].sort(),
+      );
+      const again = await shareWithEditor(adminPool, pool, owner, root, shared.editor);
+      const back = await endShare(pool, owner, root);
+      await runTransferStrictly(pool, back.id);
+      expect(again.spaceId).not.toBe(shared.spaceId);
+      expect(await notes()).toEqual(expected);
+      const { rows } = await adminPool.query<{ title: string; n: number }>(
+        `SELECT properties ->> 'title' AS title, count(*)::int AS n FROM items
+          WHERE tenant_id = $1 AND properties ->> 'title' IN ('Allergies', 'Vet') GROUP BY 1 ORDER BY 1`,
+        [owner.tenantId],
+      );
+      expect(rows).toEqual([
+        { title: "Allergies", n: 1 },
+        { title: "Vet", n: 1 },
+      ]);
+    });
+  });
+});
+
+describe("a file whose bytes the target holds already", () => {
+  it("is shared with it and not refused on the way back", async () => {
+    const root = await owner.world.newProject({ name: "Twins" });
+    const moved = await owner.world.newLinkedItem("files", "projects", root, {
+      name: "a",
+      file: { blobId: await newBlob("same bytes") },
+    });
+    const share = await startShare(pool, owner, root);
+    await runTransferStrictly(pool, share.id);
+
+    const kept = await newBlob("same bytes");
+    const back = await endShare(pool, owner, root);
+    await runTransferStrictly(pool, back.id);
+    const { rows } = await adminPool.query<{ id: string }>(
+      "SELECT properties -> 'file' ->> 'blobId' AS id FROM items WHERE id = $1",
+      [moved],
+    );
+    expect(rows).toEqual([{ id: kept }]);
+  });
+
+  it("is copied all the same, and stays without a hash, when its row has none", async () => {
+    const root = await owner.world.newProject({ name: "Unhashed" });
+    const blobId = await newBlob("bytes without a hash");
+    const moved = await owner.world.newLinkedItem("files", "projects", root, { name: "a", file: { blobId } });
+    await adminPool.query("UPDATE blobs SET content_hash = NULL WHERE id = $1", [blobId]);
+    const share = await startShare(pool, owner, root);
+    await runTransferStrictly(pool, share.id);
+
+    const kept = await newBlob("bytes without a hash");
+    const back = await endShare(pool, owner, root);
+    await runTransferStrictly(pool, back.id);
+    const { rows } = await adminPool.query<{ id: string; content_hash: string | null }>(
+      `SELECT b.id, b.content_hash FROM items i JOIN blobs b ON b.tenant_id = i.tenant_id
+          AND b.id::text = i.properties -> 'file' ->> 'blobId' WHERE i.id = $1`,
+      [moved],
+    );
+    expect(rows[0]?.id).not.toBe(kept);
+    expect(rows[0]?.content_hash).toBeNull();
+    expect((await fileText(moved)).text).toBe("bytes without a hash");
+  });
+});
+
+/** A time of its own between two writes, which the history tells apart by the millisecond. */
+async function moment(): Promise<Date> {
+  await sleep(20);
+  const at = new Date();
+  await sleep(20);
+  return at;
+}
+
+function textBlock(text: string) {
+  return { id: randomUUID(), type: "text" as const, text };
+}

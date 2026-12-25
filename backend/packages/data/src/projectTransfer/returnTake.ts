@@ -5,8 +5,16 @@ import { z } from "zod";
 import { CALENDARS_MODULE_ID } from "../seed/calendarsKeys.js";
 import { PROJECTS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
 import { SYSTEM_SETTINGS_MODULE_ID } from "../systemSettings.js";
+import {
+  listBlobReferences,
+  readPreparations,
+  readSourceBlobs,
+  type BlobReference,
+  type SourceBlob,
+} from "./blobReferences.js";
 import { assertUnreferenced, takeRows } from "./movedRows.js";
 import { projectNotShareable, SPACE_SEEDED_AT_SQL } from "./parts/part.js";
+import { readSpacePages, takeDocs, type SpacePage, type TakenDocs } from "./returnPages.js";
 import { DATABASE_KEY_SQL, readSystemSchema, type SystemSchema } from "./systemSchema.js";
 import { TRANSFER_PARTS } from "./transferParts.js";
 
@@ -75,6 +83,12 @@ export interface SpaceContent {
   signals: readonly string[];
   memberValues: readonly MemberValue[];
   options: readonly SpaceOption[];
+  pages: readonly SpacePage[];
+  docs: TakenDocs;
+  blobReferences: readonly BlobReference[];
+  blobs: readonly SourceBlob[];
+  /** The preparations of transcriptions, as JSON text by item. */
+  preparations: ReadonlyMap<string, string>;
 }
 
 /** Every item of the space but the settings item, the system project and the calendar its seed made. */
@@ -187,6 +201,15 @@ export async function takeSpaceContent(client: PoolClient, ownerUserId: string):
     [itemIds, definitionIds],
   );
 
+  const pages = await readSpacePages(client, itemIds);
+  const docs = await takeDocs(
+    client,
+    pages.map((page) => page.docId),
+  );
+  const blobReferences = await listBlobReferences(client, itemIds);
+  const blobs = await readSourceBlobs(client, [...new Set(blobReferences.map((reference) => reference.blobId))]);
+  const preparations = await readPreparations(client, itemIds);
+
   const all = [itemIds];
   const createKeys = await takeRows(client, "idempotency_keys", "x.item_id = ANY($1::uuid[])", all);
   const series = await takeRows(client, "task_recurrence", "x.item_id = ANY($1::uuid[])", all);
@@ -250,6 +273,11 @@ export async function takeSpaceContent(client: PoolClient, ownerUserId: string):
       value: row.value,
     })),
     options: options.rows,
+    pages,
+    docs,
+    blobReferences,
+    blobs,
+    preparations,
   };
 }
 
