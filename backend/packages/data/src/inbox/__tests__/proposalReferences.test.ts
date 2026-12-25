@@ -602,7 +602,13 @@ describe("the hooks that invalidate and restore the open proposals of an item (i
     async () => {
       const card = await createTaskCard(null);
       const unknown = randomUUID();
-      await storeOnCard(card, { referencedItemIds: [unknown] });
+      // As if the item had been purged after the card was written.
+      await withTransaction(pool, (client) =>
+        client.query(
+          "UPDATE items SET properties = properties || jsonb_build_object('referencedItemIds', $2::jsonb) WHERE id = $1",
+          [card, JSON.stringify([unknown])],
+        ),
+      );
 
       await withTransaction(pool, (client) => invalidateProposalsForItem(client, config(), unknown, "targetDeleted"));
 
@@ -646,10 +652,14 @@ describe("the hooks keep to the tenant of the write (issue #1916)", () => {
                 status: "proposed",
                 proposal: envelope,
                 aiProposal: envelope,
-                referencedItemIds: [projectB],
               },
             },
-            { allowedSystemKeys: ["kind", "status", "proposal", "aiProposal", "referencedItemIds"] },
+            { allowedSystemKeys: ["kind", "status", "proposal", "aiProposal"] },
+          );
+          // A write of the card would refuse an item of another tenant.
+          await client.query(
+            "UPDATE items SET properties = properties || jsonb_build_object('referencedItemIds', $2::jsonb) WHERE id = $1",
+            [card.id, JSON.stringify([projectB])],
           );
           return card.id;
         });
