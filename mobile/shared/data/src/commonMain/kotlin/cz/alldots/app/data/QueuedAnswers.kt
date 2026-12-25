@@ -219,6 +219,11 @@ internal object QueuedAnswers {
     private const val SCHEMA_PATH = "/api/schema"
 }
 
+private val PATH_ITEM = Regex("^/api/(?:items|tasks/series|events/series|events/pages|tasks|events)/([^/?]+)")
+
+/** The id of the item [path] is about (`/api/items/:id/…`, `/api/events/series/:id/…`), or `null`. */
+internal fun pathItemId(path: String): String? = PATH_ITEM.find(path)?.groupValues?.get(1)
+
 /** The [index]-th segment of [path] (`/api/items/i1`: 1 is `api`, 3 is `i1`), or `null`. */
 internal fun segment(path: String, index: Int): String? = path.substringBefore('?').split('/').getOrNull(index)
 
