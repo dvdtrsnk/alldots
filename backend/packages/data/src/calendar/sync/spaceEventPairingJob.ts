@@ -38,6 +38,7 @@ import { isDeepStrictEqual } from "node:util";
 import type { Pool, PoolClient } from "pg";
 import { z } from "zod";
 import { handleSharedCompanionPayload } from "../sharedCompanionJob.js";
+import { handleSharedMailPayload } from "../sharedEventMailJob.js";
 import { currentTenantScope, runDetachedAsSystem, runInSpace } from "@alldots/shared";
 import { getDatabaseByModuleId } from "../../chokePoint/databasesStore.js";
 import { getItemById, getItemsByIds, lockItemById, lockItemForShare } from "../../chokePoint/itemsStore.js";
@@ -583,11 +584,12 @@ async function readSpaceName(pool: Pool): Promise<string> {
 }
 
 /**
- * Runs in the space's scope as a job of the space, but for the refresh of a shared companion event, which its owner's
- * tenant queues.
+ * Runs in the space's scope as a job of the space, but for the jobs of a shared companion event and of a meeting reached
+ * by mail, some of which its owner's tenant queues.
  */
 export async function handleCalendarSpaceEventPairingTask(pool: Pool, payload: unknown): Promise<void> {
   if (await handleSharedCompanionPayload(pool, payload)) return;
+  if (await handleSharedMailPayload(pool, payload)) return;
   const input = payloadSchema.parse(payload);
   const scope = currentTenantScope();
   if (scope?.kind !== "tenant") throw new Error("The space event pairing runs in the scope of a space");

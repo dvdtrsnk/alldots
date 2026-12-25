@@ -15,6 +15,9 @@ import {
   type EventParticipantRole,
 } from "./eventParticipantEdgeHook.js";
 import { inviteEventPerson, replaceEventPeople } from "./eventParticipantsWrites.js";
+import { assertBoundEventWritable } from "./boundEventWriteGuard.js";
+import { getMailFacts } from "./eventCalendarFactsStore.js";
+import { assertGuestsUntouched, inviteSharedEventPerson, replaceSharedEventPeople } from "./sharedEventGuests.js";
 import type { CustomRouteResult, RouteParams, RouteBody, RouteUser, RouteLocale } from "../customRoute.js";
 import { requireUuidParam } from "../customRoute.js";
 
@@ -134,6 +137,22 @@ async function participantsAfterWrite(
   return orderParticipants(participants, toManifestLocale(locale));
 }
 
+/** For somebody else than the inviter of a shared meeting: a list that withdraws or invites a guest is refused. */
+async function assertGuestsKept(
+  client: PoolClient,
+  { eventId, personIds, sendInvites }: { eventId: string; personIds: readonly string[]; sendInvites: boolean },
+): Promise<void> {
+  const participants = (await readEventParticipants(client, eventId)) ?? [];
+  const wanted = new Set(personIds);
+  const linked = new Set(participants.map((participant) => participant.personId));
+  await assertGuestsUntouched(client, eventId, {
+    removedEmails: participants
+      .filter((participant) => participant.role !== "organizer" && !wanted.has(participant.personId))
+      .flatMap((participant) => participant.emails),
+    invites: sendInvites && personIds.some((personId) => !linked.has(personId)),
+  });
+}
+
 /**
  * `PUT /api/events/:id/people`: makes `people` the non-organizer participants and invites new ones with an
  * address when `sendInvites`. See `replaceEventPeople`. Shape errors are 400 before the transaction.
@@ -147,14 +166,24 @@ export function createReplaceEventPeopleRouteHandler(pool: Pool) {
         field: bodyField(body.error),
       });
     }
+    const input = {
+      eventId: eventId.toLowerCase(),
+      personIds: body.data.people.map((entry) => entry.personId.toLowerCase()),
+      sendInvites: body.data.sendInvites,
+      mailboxId: body.data.mailboxId?.toLowerCase(),
+      actingUserId: ctx.identity.user.id,
+    };
+    const inviter = await withTransaction(pool, (client) => getMailFacts(client, input.eventId));
+    if (inviter.invitedBy === input.actingUserId) {
+      const counts = await replaceSharedEventPeople(pool, input);
+      const people = await withTransaction(pool, (client) =>
+        participantsAfterWrite(client, input.eventId, ctx.identity.user.locale),
+      );
+      return { status: 200, body: { people, invited: counts.invited, linkedOnly: counts.linkedOnly } };
+    }
     return withTransaction(pool, async (client) => {
-      const counts = await replaceEventPeople(client, {
-        eventId: eventId.toLowerCase(),
-        personIds: body.data.people.map((entry) => entry.personId.toLowerCase()),
-        sendInvites: body.data.sendInvites,
-        mailboxId: body.data.mailboxId?.toLowerCase(),
-        actingUserId: ctx.identity.user.id,
-      });
+      if (inviter.invitedBy !== null) await assertGuestsKept(client, input);
+      const counts = await replaceEventPeople(client, input);
       const people = await participantsAfterWrite(client, eventId.toLowerCase(), ctx.identity.user.locale);
       return { status: 200, body: { people, invited: counts.invited, linkedOnly: counts.linkedOnly } };
     });
@@ -173,13 +202,23 @@ export function createInviteEventPersonRouteHandler(pool: Pool) {
     if (!body.success) {
       throw new ValidationError("The body must be { mailboxId }, a mailbox UUID", { field: bodyField(body.error) });
     }
+    const input = {
+      eventId: eventId.toLowerCase(),
+      personId: personId.toLowerCase(),
+      mailboxId: body.data.mailboxId.toLowerCase(),
+      actingUserId: ctx.identity.user.id,
+    };
+    const inviter = await withTransaction(pool, (client) => getMailFacts(client, input.eventId));
+    if (inviter.invitedBy === input.actingUserId) {
+      await inviteSharedEventPerson(pool, input);
+      const people = await withTransaction(pool, (client) =>
+        participantsAfterWrite(client, input.eventId, ctx.identity.user.locale),
+      );
+      return { status: 200, body: { people } };
+    }
     return withTransaction(pool, async (client) => {
-      await inviteEventPerson(client, {
-        eventId: eventId.toLowerCase(),
-        personId: personId.toLowerCase(),
-        mailboxId: body.data.mailboxId.toLowerCase(),
-        actingUserId: ctx.identity.user.id,
-      });
+      if (inviter.invitedBy !== null) await assertBoundEventWritable(client, input.eventId, "user");
+      await inviteEventPerson(client, input);
       const people = await participantsAfterWrite(client, eventId.toLowerCase(), ctx.identity.user.locale);
       return { status: 200, body: { people } };
     });

@@ -23,6 +23,7 @@ import { getActiveAnsweringBinding } from "./calendarBindingStore.js";
 import { originalStartOf } from "./cancelledOccurrences.js";
 import {
   getEventCalendarFacts,
+  getMailFacts,
   type CalendarLock,
   type CalendarParticipant,
   type EventCalendarFacts,
@@ -32,6 +33,7 @@ import { EVENT_SERIES_ID_PROPERTY_KEY, parseOccurrenceId } from "./eventOccurren
 import { isEventSeriesRow, readSyncedEventSeries } from "./eventSeries.js";
 import { readEventParticipants } from "./eventParticipantsRouteHandlers.js";
 import { changeEventInvitees } from "./eventParticipantsWrites.js";
+import { changeSharedEventInvitees } from "./sharedEventGuests.js";
 import { respondToInvitation } from "./invitationRouteHandlers.js";
 import { recurrenceDatesInZone } from "./recurrenceExpansion.js";
 import { EVENT_RECURRENCE_ID_PROPERTY_KEY, formatLocalStart } from "./syncedEventFields.js";
@@ -372,6 +374,9 @@ interface SpaceAttendance {
   answering: OwnCopy | null;
   /** Why the Event's calendar fields are locked. */
   lock: CalendarLock | null;
+  /** The series master or single Event, and the user whose mailbox invited its guests, `null` for any other. */
+  eventId: string;
+  inviter: string | null;
 }
 
 /**
@@ -388,10 +393,11 @@ async function readSpaceAttendance(pool: Pool, rawId: string, userId: string): P
     return {
       target,
       facts: await getEventCalendarFacts(client, target.seriesItemId),
+      inviter: (await getMailFacts(client, target.seriesItemId)).invitedBy,
       binding: await getActiveAnsweringBinding(client, spaceId, target.seriesItemId, userId),
     };
   });
-  const { target, facts, binding } = found;
+  const { target, facts, inviter, binding } = found;
   if (facts === null && binding === null) return null;
   const copy =
     binding !== null && (await hasActivePersonalTenant(pool, userId))
@@ -406,9 +412,17 @@ async function readSpaceAttendance(pool: Pool, rawId: string, userId: string): P
   const listed = await withTransaction(pool, (client) => listedAttendance(client, meeting, own?.ownAddresses ?? []));
   const canRespond = own !== null && listed.organizer !== null && !listed.organizer.isSelf && !own.readOnly;
   return {
-    attendance: { ...listed, canRespond, canInvite: false, canRemove: false, recurring: target.recurring },
+    attendance: {
+      ...listed,
+      canRespond,
+      canInvite: inviter === userId,
+      canRemove: inviter === userId,
+      recurring: target.recurring,
+    },
     answering: canRespond ? own : null,
     lock: facts?.lock ?? null,
+    eventId: target.seriesItemId,
+    inviter,
   };
 }
 
@@ -652,6 +666,29 @@ export function createChangeEventInviteesRouteHandler(pool: Pool) {
     const userId = ctx.identity.user.id;
     // A locked Event's guests are invited and removed at the provider alone: nothing is sent from a space for it.
     const inSpace = await readSpaceAttendance(pool, rawId, userId);
+    if (inSpace !== null && inSpace.inviter === userId) {
+      if (onlyOccurrence) {
+        throw new ValidationError("An Event outside an account calendar changes for all its occurrences", {
+          field: "onlyOccurrence",
+        });
+      }
+      await changeSharedEventInvitees(pool, {
+        eventId: inSpace.eventId,
+        add: add.map((invitee) => {
+          if (invitee.personId === undefined) {
+            throw new ValidationError("An Event outside an account calendar invites people of the People database", {
+              field: "add",
+              reason: "personRequired",
+            });
+          }
+          return { personId: invitee.personId, email: invitee.email };
+        }),
+        remove,
+        ...(body.data.mailboxId === undefined ? {} : { mailboxId: body.data.mailboxId }),
+        actingUserId: userId,
+      });
+      return { status: 200, body: { queued: false } };
+    }
     if (inSpace !== null && inSpace.lock !== null) {
       await withTransaction(pool, async (client) => {
         const target = await resolveTarget(client, await eventsOf(client), rawId);

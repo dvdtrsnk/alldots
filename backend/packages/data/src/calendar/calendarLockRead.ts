@@ -38,10 +38,17 @@ export async function listCalendarLocks(
        JOIN event_calendar_facts f
          ON f.tenant_id = i.tenant_id AND f.event_id::text = coalesce(i.properties->>$4, i.id::text)
       WHERE i.id = ANY($2::uuid[]) AND f.lock IS NOT NULL
-        AND NOT EXISTS (SELECT 1 FROM space_event_bindings b
-                          JOIN tenant_memberships m ON m.tenant_id = b.tenant_id AND m.user_id = b.user_id
-                         WHERE b.tenant_id = $1 AND b.event_id = f.event_id AND b.user_id = $3
-                           AND m.state = 'active' AND m.role IN ('owner', 'editor') AND ${ALLOWS_CHANGE_SQL})`,
+        AND CASE
+              WHEN f.invited_by IS NULL THEN
+                NOT EXISTS (SELECT 1 FROM space_event_bindings b
+                              JOIN tenant_memberships m ON m.tenant_id = b.tenant_id AND m.user_id = b.user_id
+                             WHERE b.tenant_id = $1 AND b.event_id = f.event_id AND b.user_id = $3
+                               AND m.state = 'active' AND m.role IN ('owner', 'editor') AND ${ALLOWS_CHANGE_SQL})
+              ELSE
+                f.invited_by <> $3::uuid OR NOT EXISTS (SELECT 1 FROM tenant_memberships m
+                             WHERE m.tenant_id = $1 AND m.user_id = $3
+                               AND m.state = 'active' AND m.role IN ('owner', 'editor'))
+              END`,
     [scope.tenantId, itemIds, userId, EVENT_SERIES_ID_PROPERTY_KEY],
   );
   return new Map(

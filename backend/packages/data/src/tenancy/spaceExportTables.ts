@@ -114,6 +114,7 @@ export const SPACE_EXPORT_TABLES = {
     "semp_message_speech",
     "semp_space_handoffs",
     "shared_companion_events",
+    "shared_event_mail",
     "task_habits",
   ],
 } as const;

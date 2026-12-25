@@ -59,3 +59,24 @@ export function invitationEventFields(
     ...times,
   };
 }
+
+/**
+ * The Events patch an organizer's update makes: a field is adopted only while `current` still holds what the previous
+ * invitation fields produced (as stored by the Events time rules), so a field a person changed is never overwritten.
+ * The title is never cleared. `time` is derived from the start and the end, which the Events write recomputes.
+ */
+export function adoptedEventPatch(
+  previous: Record<string, unknown>,
+  next: Record<string, unknown>,
+  current: Readonly<Record<string, unknown>>,
+): Record<string, unknown> {
+  const patch: Record<string, unknown> = {};
+  for (const key of new Set([...Object.keys(previous), ...Object.keys(next)])) {
+    if (key === "time") continue;
+    if (key === "name" && (typeof next.name !== "string" || next.name.trim() === "")) continue;
+    const previousValue = previous[key] ?? null;
+    const nextValue = next[key] ?? null;
+    if (nextValue !== previousValue && (current[key] ?? null) === previousValue) patch[key] = nextValue;
+  }
+  return patch;
+}
