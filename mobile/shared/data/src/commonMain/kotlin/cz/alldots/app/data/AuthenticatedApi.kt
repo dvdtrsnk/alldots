@@ -23,7 +23,8 @@ import kotlin.concurrent.atomics.ExperimentalAtomicApi
  *
  * Every successful write is announced on [changes], so that the open screens of the window load again
  * (docs/adr/2026-11-16-open-mobile-screens-reload-after-any-write-of-their-window.md): a request other than a `GET`,
- * except those that only read or only save the text of a page, which [announces] lists.
+ * except those that only read or only save the text of a page, which [announces] lists, and those their caller sends as
+ * reads ([send]).
  *
  * With [offline], a read of the offline set ([OfflineRoutes]) is answered by that layer, from what the device keeps
  * or from the server
@@ -216,7 +217,8 @@ class AuthenticatedApi(
      * never queued and goes out only after every change that waits on the device ([OfflineLayer.sendLast]); with
      * [afterSpaceTexts] the note texts of the spaces are among them, for a write after which the device loses a space.
      * [shown] is what the screen shows where a write of a space writes, for the queue to compare with the server's item;
-     * it is not sent.
+     * it is not sent. [readsOnly] is for a `POST` that only asks, which its path does not tell from a write of the same
+     * path: outside the offline set and not queued, it announces nothing and leaves the kept answers as they are.
      */
     suspend fun send(
         method: HttpMethod,
@@ -229,11 +231,12 @@ class AuthenticatedApi(
         goesLast: Boolean = false,
         afterSpaceTexts: Boolean = false,
         shown: ShownValues? = null,
+        readsOnly: Boolean = false,
     ): ApiResponse {
         val stored = storage.load()
         val session = stored.servedFor(spaceId, path) ?: return refusalOf(stored)
         val request = ApiRequest(
-            method, path, query, body, extraHeaders, bodyContentType, requestTimeoutMillis, spaceId, shown,
+            method, path, query, body, extraHeaders, bodyContentType, requestTimeoutMillis, spaceId, shown, readsOnly,
         )
         val queued = QueuedRoute.of(method, path)?.takeIf { it.accepts(body) }
         val layer = offline
@@ -249,7 +252,7 @@ class AuthenticatedApi(
             if (OfflineRoutes.switchesAppModule(method, path)) {
                 loadedAppModules.learn(accountKey(session), response, appModulesSwitched())
             }
-            if (announces(method, path)) changes.announce()
+            if (!readsOnly && announces(method, path)) changes.announce()
         }
         return response
     }
@@ -425,7 +428,7 @@ private suspend fun OfflineLayer.passOn(
     transmit: suspend (ApiRequest) -> ApiResponse,
 ): ApiResponse {
     val response = transmit(outgoing(session, request))
-    val changesKept = OfflineRoutes.changesKept(request.method, request.path)
+    val changesKept = !request.readsOnly && OfflineRoutes.changesKept(request.method, request.path)
     if (response is ApiResponse.Success && changesKept) wrote() else observed(response)
     return response
 }

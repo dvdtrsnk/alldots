@@ -54,6 +54,20 @@ final class ItemMoveMappingTests: XCTestCase {
         )
     }
 
+    func testAnOfferKeepsWhatGoesAlong() {
+        let offer = SharedSDK.ItemMoveOffer(
+            itemId: "i",
+            title: "Project",
+            projectId: nil,
+            projectTitle: nil,
+            audience: .othersLose,
+            contents: sharingContents()
+        )
+        let view = SharedSDK.ItemMoveView(offer: offer, working: false, preparing: false, refusal: nil, failure: nil)
+
+        XCTAssertEqual(CoreKit.ItemMoveView(view).offer?.contents, CoreKit.ProjectSharingContents(sharingContents()))
+    }
+
     func testAnEmptyViewShowsNothingAndAPreparingOneSaysSo() {
         let empty = SharedSDK.ItemMoveView(offer: nil, working: false, preparing: false, refusal: nil, failure: nil)
         let preparing = SharedSDK.ItemMoveView(

@@ -1484,8 +1484,9 @@ _Mobile_ section).
 
 A shared project lives in a tenant of its own and stays one of the person's projects.
 
-- A value of `core`, `presentation` or CoreKit names a tenant with `spaceId`, `null` for the personal one; a value of
-  `domain` with `tenant: Tenant` (`Tenant.spaceId` and `tenantOf` convert). `ProjectRef.isShared` is set on the root of a
+- A value of `core`, `presentation` or CoreKit names a tenant with `spaceId`, `null` for the personal one.
+  `ProjectNode`, `ItemTenants` and `ItemMoveRepository` of `domain` name it with `Tenant`; `Tenant.spaceId` and
+  `tenantOf` convert. `ProjectRef.isShared` is set on the root of a
   shared project only, which carries the mark, and `readOnly` on every project of a tenant where the person is a viewer.
 - `SharedContent` (`shared/data`) is what a window shows the projects of several tenants with: `sharedProjects`, the
   `tenants` registry, the `catalog` and the `moves`. It takes the api of a space from `HomeSDK.space` at the moment of
@@ -1494,15 +1495,14 @@ A shared project lives in a tenant of its own and stays one of the person's proj
   (`GET /api/shared-projects/places`): the areas, which are keys of the personal `Projects.tags`, and the personal project
   the shared one stands below. A project without areas of its own has those of the nearest project above it in the same
   shared project. When the places cannot be read the projects come without them.
-- `ItemTenants` holds which tenant an item is in, one per `HomeSDK`: the reads of several tenants and a finished move
-  tell it, the latest word wins, and a lost space is forgotten. `TenantItemRepository` sends each call to the tenant of
-  the item.
-- `TenantReads` is the one place that knows how many requests a read of several tenants makes. Each request goes through
-  the api of its tenant, so its answer is kept under that tenant, and the answer of a space lost meanwhile is a failure.
-  `MergedCatalogRepository` reads every project of every tenant through it: a shared tenant that cannot be read is left
-  out, a failed personal read fails.
+- `ItemTenants` holds which tenant an item is in, one per `HomeSDK`: the merged catalog and a finished move tell it,
+  the latest word wins, and a lost space is forgotten. `TenantItemRepository` sends each call to the tenant of the item.
+- `TenantReads` sends the requests of the merged catalog, each through the api of its tenant, so its answer is kept under
+  that tenant, and the answer of a space lost meanwhile is a failure. `MergedCatalogRepository` reads every project of
+  every tenant through it: a shared tenant that cannot be read is left out, and so are all of them when
+  `sharedProjects` fails; a failed personal read fails.
 - A move of one item to a project of another tenant is `ItemMoveRepository` over `POST /api/items/:id/move-to-project`,
-  sent to the tenant that holds the item. Its dry run says whether the people who see the item change; `ItemMoveFlow`
+  sent to the tenant that holds the item. Its dry run, which is sent as a read, says whether the people who see the item change; `ItemMoveFlow`
   (`shared/presentation`) asks for a confirmation when they do. The move goes out after every waiting change and is never
   queued.
 
@@ -1524,4 +1524,5 @@ A shared project lives in a tenant of its own and stays one of the person's proj
 - [`docs/adr/2026-12-19-mobile-plans-the-reminders-of-every-tenant-the-person-belongs-to.md`](../../docs/adr/2026-12-19-mobile-plans-the-reminders-of-every-tenant-the-person-belongs-to.md)
 - [`docs/adr/2026-12-14-projects-form-a-tree-through-a-self-relation-and-a-parent-reads-its-subtree.md`](../../docs/adr/2026-12-14-projects-form-a-tree-through-a-self-relation-and-a-parent-reads-its-subtree.md)
 - [`docs/adr/2026-12-24-mobile-the-mac-app-draws-its-control-layer-in-liquid-glass.md`](../../docs/adr/2026-12-24-mobile-the-mac-app-draws-its-control-layer-in-liquid-glass.md)
+- [`docs/adr/2026-12-25-mobile-an-item-is-routed-to-the-tenant-the-reads-named.md`](../../docs/adr/2026-12-25-mobile-an-item-is-routed-to-the-tenant-the-reads-named.md)
 - [`docs/adr/2026-09-10-no-speculative-generality-beyond-issue-scope.md`](../../docs/adr/2026-09-10-no-speculative-generality-beyond-issue-scope.md)

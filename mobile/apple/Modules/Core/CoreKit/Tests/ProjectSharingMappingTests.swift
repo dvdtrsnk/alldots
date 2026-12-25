@@ -301,7 +301,7 @@ final class ProjectSharingMappingTests: XCTestCase {
     }
 }
 
-private func sharingContents() -> SharedSDK.ProjectSharingContents {
+func sharingContents() -> SharedSDK.ProjectSharingContents {
     SharedSDK.ProjectSharingContents(
         shared: SharedSDK.ProjectSharedParts(
             subprojects: 1,

@@ -12,6 +12,7 @@ import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.Tenant
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.MockEngineConfig
+import io.ktor.client.engine.mock.toByteArray
 import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -62,7 +63,7 @@ class HttpItemMoveRepositoryTest {
         )
         cases.forEach { (from, projectId, prefix) ->
             val recorder = Recorder { request ->
-                val dry = (request.body as io.ktor.http.content.TextContent).text.contains("dryRun")
+                val dry = request.body.toByteArray().decodeToString().contains("dryRun")
                 json(if (dry) """{"preview":{"changesAudience":true,"contents":$CONTENTS}}""" else MOVED)
             }
             val repository = moves(recorder).repository
@@ -127,6 +128,32 @@ class HttpItemMoveRepositoryTest {
             assertEquals(if (moved) to else Tenant.Personal, named.last())
             jobs.forEach { it.cancel() }
         }
+    }
+
+    @Test fun `a preview announces nothing and leaves a kept answer fresh`() = runTest {
+        val sent = mutableListOf<String>()
+        val config = MockEngineConfig().apply {
+            dispatcher = StandardTestDispatcher(testScheduler)
+            addHandler { request ->
+                sent += "${request.method.value} ${request.url.encodedPath}"
+                json("""{"preview":{"changesAudience":false}}""")
+            }
+        }
+        val storage = InMemorySessionStorage().apply { save(StoredSession("https://s.example", "tok")) }
+        val store = OfflineStore(newTestDirectory(), StandardTestDispatcher(testScheduler))
+        val layer = OfflineLayer(store, backgroundScope)
+        val api = AuthenticatedApi(ApiClient(MockEngine(config)), storage, offline = layer) {}
+        var changes = 0
+        val job = api.changes.events.onEach { changes++ }.launchIn(TestScope(UnconfinedTestDispatcher(testScheduler)))
+        api.send(HttpMethod.Get, "/api/databases")
+
+        HttpItemMoveRepository({ api }, tenants).preview("i1", Tenant.Personal, "p1")
+        api.send(HttpMethod.Get, "/api/databases")
+        runCurrent()
+
+        assertEquals(0, changes)
+        assertEquals(listOf("GET /api/databases", "POST /api/items/i1/move-to-project"), sent)
+        job.cancel()
     }
 
     @Test fun `every refusal has its value and any other code is rejected`() = runTest {

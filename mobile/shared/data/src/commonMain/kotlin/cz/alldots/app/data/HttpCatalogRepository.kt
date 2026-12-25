@@ -55,7 +55,7 @@ internal class HttpCatalogRepository(private val items: ItemsApi) : CatalogRepos
 /**
  * The projects of every tenant of the person: their own and those of their shared projects, a shared one standing
  * below the project its place names and among the others by its name. A shared tenant that cannot be read is left out,
- * the personal one must be read. The people are those of [personal]. [collections] reads the personal schema, whose
+ * and so are all of them when [shared] cannot list them; the personal one must be read. The people are those of [personal]. [collections] reads the personal schema, whose
  * `tags` give a shared project the color of the person's area.
  */
 internal class MergedCatalogRepository(

@@ -1,5 +1,6 @@
 package cz.alldots.app.data
 
+import cz.alldots.app.core.FailureKind
 import cz.alldots.app.core.InMemorySessionStorage
 import cz.alldots.app.core.ProjectRef
 import cz.alldots.app.core.SpaceRole
@@ -64,6 +65,7 @@ class MergedCatalogRepositoryTest {
     private var schemaStatus = HttpStatusCode.OK
     private val tenants = ItemTenants()
     private var listed = listOf(SPACE_A)
+    private var sharedUnlisted = false
     private var beforeSchema: suspend () -> Unit = {}
     private var beforeSecondPage: suspend () -> Unit = {}
     private var personalPages = 0
@@ -90,7 +92,10 @@ class MergedCatalogRepositoryTest {
 
     private fun catalog(): CatalogRepository {
         val projects = object : SharedProjectsRepository {
-            override suspend fun sharedProjects() = RepositoryResult.Content(shared)
+            override suspend fun sharedProjects(): RepositoryResult<List<SharedProject>> =
+                if (sharedUnlisted) RepositoryResult.Failure(FailureKind.UNAVAILABLE)
+                else RepositoryResult.Content(shared)
+
             override suspend fun setPlace(projectId: String, change: PlaceChange) = error("not used")
         }
         val reads = TenantReads { tenant ->
@@ -209,6 +214,15 @@ class MergedCatalogRepositoryTest {
 
         failing = setOf("personal")
         assertIs<RepositoryResult.Failure>(catalog().projects())
+    }
+
+    @Test fun `without the list of shared projects the catalog is the personal one`() = runTest {
+        shared = listOf(shared(SPACE_A, "s"))
+        personal = page(project("p", "Own"))
+        inSpace[SPACE_A] = page(project("s", "Shared"))
+        sharedUnlisted = true
+
+        assertEquals(listOf("p"), projects().map { it.id })
     }
 
     @Test fun `a space lost while the schema is read is neither listed nor learned`() = runTest {

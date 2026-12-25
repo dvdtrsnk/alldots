@@ -53,7 +53,9 @@ internal class HttpItemMoveRepository(
         from: Tenant,
         projectId: String?,
     ): RepositoryResult<ItemMoveOutcome<ItemMovePreview>> =
-        api(from).send(HttpMethod.Post, path(itemId), body = body(projectId, dryRun = true)).outcome(from) {
+        api(from).send(
+            HttpMethod.Post, path(itemId), body = body(projectId, dryRun = true), readsOnly = true,
+        ).outcome(from) {
             decodeEveryField<MovePreviewAnswerDto>().map {
                 ItemMovePreview(it.preview.changesAudience, it.preview.contents?.toContents())
             }
