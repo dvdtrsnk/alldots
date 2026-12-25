@@ -46,9 +46,9 @@ final class CalendarEditor: ObservableObject, Identifiable {
 
     // MARK: - Published Properties
     @Published private var typed: [Field: String] = [:]
+    @Published private(set) var isClosed = false
     /// What each field with a typed text showed when its person began to type, after a write of it the text written.
     private var shown: [Field: String] = [:]
-    @Published private(set) var isClosed = false
     /// The texts on their way to the shared details.
     private var sent: [Field: String] = [:]
     private var waiting: [ItemDetailsAction] = []

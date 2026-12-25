@@ -195,6 +195,16 @@ class SpaceCalendarConflictTest : SpaceConflictFixture() {
         occurrenceDate = CalendarDay(2026, 11, 23),
     )
 
+    @Test fun `the later occurrences of a series that ends on its own day are dragged`() = runTest {
+        server.series["endDate"] = JsonPrimitive("2026-11-23")
+        val device = Device(this)
+        device.series()
+        device.dragFollowing(storedOccurrence()) { }
+
+        assertEquals("10:00", server.seriesText("timeFrom"))
+        assertTrue(device.refused().isEmpty())
+    }
+
     @Test fun `an occurrence with a time of its own is dragged with the later ones of a series the device kept`() =
         runTest {
             val device = Device(this)

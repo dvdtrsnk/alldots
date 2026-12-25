@@ -7,9 +7,9 @@ import cz.alldots.app.domain.inverse
 import kotlin.reflect.KClass
 
 /**
- * What the answered writes of a screen left while later ones wait for their turn, by the id the screen names an item
- * with. The row goes on showing the later ones and takes only the version of an answer, which may hold what another
- * member wrote; a later write made against that version has to say what its person saw instead.
+ * What the answered writes of a screen, and the reads that came meanwhile, left while later writes wait for their turn,
+ * by the id the screen names an item with. A later write is made against the version of the last of them, which may hold
+ * what another member wrote, so it has to say what its person saw instead.
  */
 internal class AnsweredWrites {
     private val left = mutableMapOf<String, WorkItem>()
@@ -21,6 +21,11 @@ internal class AnsweredWrites {
         own[id to change.place] = change
     }
 
+    /** The screen took [items] from a read while writes wait. */
+    fun read(items: List<WorkItem>) {
+        left += items.associateBy { it.id }
+    }
+
     /** No write waits any more, so the next one is made to what the screen then shows. */
     fun clear() {
         left.clear()
@@ -28,18 +33,15 @@ internal class AnsweredWrites {
     }
 
     /**
-     * What the person saw where [change] of the item [id] writes, [shown] when they made it, if the last answer left
-     * something else there; `null` when it did not. What an own write before it left there is what they saw; a target
-     * picked by one is named, as the item the screen shows does not hold it.
+     * What the person saw where [change] of the item [id] writes, [shown] when they made it, if the last answer or read
+     * left something else there; `null` when it did not. What an own write before it set there is what they saw: its
+     * answer is read after the write, which another member may have come before. A target picked by one is always named,
+     * as the item the screen shows does not hold it.
      */
     fun over(id: String, change: ItemChange, shown: ItemChange?): ItemChange? {
         val before = own[id to change.place]
-        return if (before != null) {
-            before.takeIf { it is ItemChange.OneTarget }
-        } else {
-            val now = left[id]?.holding(change)
-            shown?.takeIf { now != null && it != now }
-        }
+        val now = left[id]?.holding(change)
+        return if (before is ItemChange.OneTarget) before else (before ?: shown)?.takeIf { now != null && it != now }
     }
 
     /** Whether the last answer left the item [id] repeating otherwise than [shown] did, not by an own write. */

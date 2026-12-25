@@ -1,5 +1,6 @@
 package cz.alldots.app.presentation
 
+import cz.alldots.app.core.EntityRef
 import cz.alldots.app.core.ItemKind
 import cz.alldots.app.core.RepeatFrequency
 import cz.alldots.app.core.RepeatRule
@@ -11,6 +12,8 @@ import cz.alldots.app.domain.FieldValue
 import cz.alldots.app.domain.ItemChange
 import cz.alldots.app.domain.RelationTarget
 import cz.alldots.app.domain.RepositoryResult
+import cz.alldots.app.domain.Schedule
+import cz.alldots.app.domain.SeriesPlace
 import cz.alldots.app.domain.ShownTarget
 import cz.alldots.app.domain.SpaceAccess
 import cz.alldots.app.domain.WorkItem
@@ -182,10 +185,87 @@ class ChangedBehindTest : MainDispatcherTest() {
             vm.onAction(ItemDetailsAction.SetDescription("Mine"))
             vm.onAction(ItemDetailsAction.SetDescription("Mine too"))
             runCurrent()
-            // The last one replaces the own text before it.
-            assertEquals<List<ItemChange?>>(listOf(null, over, null), work.updatedOver)
+            // The last one replaces the own text before it, which the answer does not hold.
+            assertEquals<List<ItemChange?>>(listOf(null, over, ItemChange.Description("Mine")), work.updatedOver)
             vm.close()
         }
+    }
+
+    @Test fun `the later occurrences are measured from the shown day in a space only`() = runTest(dispatcher) {
+        val shown = aTask("e1").copy(
+            kind = ItemKind.EVENT,
+            schedule = Schedule(WORK_TODAY, "14:00", "15:30"),
+            series = SeriesPlace("s1", WORK_TODAY),
+        )
+        for ((access, measured) in listOf(accessAs(SpaceRole.EDITOR) to WORK_TODAY, null to "2026-12-24")) {
+            work.updatesFollowing.clear()
+            var stored = shown
+            work.onLoad = { _, _ -> RepositoryResult.Content(stored) }
+            val vm = work.factory(access, directoryOf()).itemDetailsViewModel(ItemKind.EVENT, "e1")
+            runCurrent()
+            vm.onAction(ItemDetailsAction.SetTimeFrom("15:00"))
+            stored = shown.copy(schedule = shown.schedule.copy(date = "2026-12-24"), version = "v2")
+            work.elsewhere.emit(Unit)
+            runCurrent()
+            vm.onAction(ItemDetailsAction.ApplyScope(CalendarChangeScope.FUTURE_EVENTS))
+            runCurrent()
+            assertEquals(measured, work.updatesFollowing.single().first.schedule.date)
+            vm.close()
+        }
+    }
+
+    @Test fun `an edit of a listed task that waits names what its person saw when the list is read meanwhile`() =
+        runTest(dispatcher) {
+            var stored = listOf(aTask("a"), aTask("b"))
+            work.onTasks = { RepositoryResult.Content(stored) }
+            val answer = CompletableDeferred<Unit>()
+            val vm = work.factory(accessAs(SpaceRole.EDITOR)).tasksViewModel({ WORK_TODAY }, TasksStart())
+            runCurrent()
+            work.onUpdate = { item, change ->
+                answer.await()
+                RepositoryResult.Content(if (change is ItemChange.Title) item.copy(title = change.text) else item)
+            }
+            vm.onAction(TasksAction.Rename("a", "Mine"))
+            vm.onAction(TasksAction.SetNotes("b", "Mine"))
+            vm.onAction(TasksAction.FlagTask("b", true))
+            runCurrent()
+            stored = listOf(aTask("a"), aTask("b").copy(description = "Eva's", version = "v2"))
+            work.elsewhere.emit(Unit)
+            runCurrent()
+            answer.complete(Unit)
+            runCurrent()
+
+            assertEquals(listOf("v1", "v2", "v2"), work.updates.map { it.first.version })
+            assertEquals<List<ItemChange?>>(listOf(null, ItemChange.Description(""), null), work.updatedOver)
+            vm.close()
+        }
+
+    @Test fun `a project a space refused leaves the list with the next read`() = runTest(dispatcher) {
+        work.onTasks = { RepositoryResult.Content(listOf(aTask("a"))) }
+        // The queue answers at once; the server refuses the project later, and its task stays in the version it had.
+        work.onUpdate = { item, _ -> RepositoryResult.Content(item.copy(project = WORK_PROJECT)) }
+        val vm = work.factory(accessAs(SpaceRole.EDITOR)).tasksViewModel({ WORK_TODAY }, TasksStart())
+        runCurrent()
+        fun project() = vm.state.value.groups.flatMap { it.rows }.single().projectId
+        vm.onAction(TasksAction.MoveToProject("a", WORK_PROJECT.id))
+        assertEquals(WORK_PROJECT.id, project())
+        runCurrent()
+        assertNull(project())
+        vm.close()
+    }
+
+    @Test fun `a second tick of a subtask names the first when another member was before it`() = runTest(dispatcher) {
+        val sub = aTask("a").copy(parent = EntityRef("t1", "Task t1"))
+        work.onTasks = { RepositoryResult.Content(listOf(aTask("t1"), sub)) }
+        work.onUpdate = { item, _ -> RepositoryResult.Content(item.copy(status = TaskStatus.WONT_DO, version = "v2")) }
+        val vm = sheet { aTask("t1") }
+        vm.onAction(ItemDetailsAction.LoadSubtasks)
+        runCurrent()
+        vm.onAction(ItemDetailsAction.ToggleSubtask("a"))
+        vm.onAction(ItemDetailsAction.ToggleSubtask("a"))
+        runCurrent()
+        assertEquals<List<ItemChange?>>(listOf(null, ItemChange.Done(true)), work.updatedOver)
+        vm.close()
     }
 
     @Test fun `an edit of a listed task behind another one names what its person saw`() = runTest(dispatcher) {
@@ -199,7 +279,7 @@ class ChangedBehindTest : MainDispatcherTest() {
             vm.onAction(TasksAction.SetNotes("a", "Mine"))
             vm.onAction(TasksAction.SetNotes("a", "Mine too"))
             runCurrent()
-            assertEquals<List<ItemChange?>>(listOf(null, over, null), work.updatedOver)
+            assertEquals<List<ItemChange?>>(listOf(null, over, ItemChange.Description("Mine")), work.updatedOver)
             // Nothing waits any more: the next edit is made to the task as it is shown.
             vm.onAction(TasksAction.SetNotes("a", "Last"))
             runCurrent()

@@ -226,7 +226,7 @@ class SpaceItemConflictTest : SpaceConflictFixture() {
         assertEquals(listed, device.refused())
     }
 
-    @Test fun `a project is written to a task without one that the device never read`() = runTest {
+    @Test fun `a project is written to a task without one that another window read`() = runTest {
         server.project = null
         val device = Device(this)
         val item = Device(this).read()

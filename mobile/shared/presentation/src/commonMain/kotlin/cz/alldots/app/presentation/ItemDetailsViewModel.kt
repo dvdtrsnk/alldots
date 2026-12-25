@@ -527,7 +527,9 @@ class ItemDetailsViewModel internal constructor(
                     } else {
                         latest.copy(version = shownRepeatVersion(current, made) ?: latest.version)
                     }
-                    val seen = over ?: answered.over(itemId, change, made.shown)
+                    // Only a space compares; a personal split moves the series from where the occurrence is by now.
+                    val seen = (over ?: answered.over(itemId, change, made.shown))
+                        .takeIf { dependencies.access != null }
                     val first = dependencies.items.guardedUpdate(target, change, following, seen)
                     val result = if (following) first else madeAgain(change, first)
                     ensureActive()

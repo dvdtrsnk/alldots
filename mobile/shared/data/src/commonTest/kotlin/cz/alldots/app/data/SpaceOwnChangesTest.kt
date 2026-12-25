@@ -284,6 +284,19 @@ class SpaceOwnChangesTest : SpaceConflictFixture() {
         assertTrue(device.refused().isEmpty())
     }
 
+    @Test fun `a title another member gave a new row whose answer was lost stays`() = runTest {
+        val device = Device(this)
+        server.loseNextAnswer = true
+        val made = device.createRow()
+        runCurrent()
+        server.edit("name" to "Eva's")
+        device.editRow(made.version, "name", "Mine", made.id)
+        device.reconnect()
+
+        assertEquals("Eva's", server.text("name"))
+        assertEquals(listed, device.refused())
+    }
+
     @Test fun `a title written while a read was under way stays when the read hid it behind an own change`() =
         runTest {
             val device = Device(this)
@@ -323,16 +336,17 @@ class SpaceOwnChangesTest : SpaceConflictFixture() {
 
     @Test fun `a refused change sent again leaves a later own one that waits what its person saw`() = runTest {
         val device = offlineChange(ItemChange.Title("Mine")) { edit("name" to "Eva's") }
+        server.edit("name" to "Eva's second")
         val shown = device.readAgain()
         device.disconnect()
         device.change(shown, ItemChange.Title("Later"))
         device.layer.retry(device.layer.queued().failures.single().id)
-        val seen = mapOf<String, JsonElement>("name" to JsonPrimitive("Eva's"))
-        assertEquals(listOf(seen, seen), device.layer.queued().writes.map { it.before })
-        server.edit("name" to "Eva's second")
+        val seen = listOf("Eva's second", "Eva's").map { mapOf<String, JsonElement>("name" to JsonPrimitive(it)) }
+        assertEquals(seen, device.layer.queued().writes.map { it.before })
+        server.edit("name" to "Eva's third")
         device.reconnect()
 
-        assertEquals("Eva's second", server.text("name"))
+        assertEquals("Eva's third", server.text("name"))
         assertEquals(listed + listed, device.refused())
     }
 

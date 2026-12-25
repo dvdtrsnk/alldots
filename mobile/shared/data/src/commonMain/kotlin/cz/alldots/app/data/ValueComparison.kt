@@ -81,11 +81,16 @@ internal class ValueComparison(
         val seen = before[key] ?: over[key]
         return when {
             storedChange[key]?.let(held::holds) == true -> true
+            endsOnItsDay(key, held) && seen?.isNone() != false -> true
             seen == null -> held.isNone()
             key in before -> held.sameAs(seen) || movedByNight(key, held, seen)
             else -> held.holds(seen) || storedShown[key]?.sameAs(held) == true || movedByNight(key, held, seen)
         }
     }
+
+    /** Whether [held] is the end day of an item of one day, which the apps read as none. */
+    private fun endsOnItsDay(key: String, held: JsonElement): Boolean =
+        key == WorkKeys.END_DATE && held.sameAs(properties[WorkKeys.DATE] ?: JsonNull)
 
     /** Whether the nightly run made [held] of [seen]: it moves an open task to today and closes a missed occurrence. */
     private fun movedByNight(key: String, held: JsonElement, seen: JsonElement): Boolean {

@@ -124,7 +124,8 @@ internal class CollectionTableFlow(
             if (key == PROJECT_STATUS_KEY) now.statusAlone = alone
         }
         val (busy, starting) = free.partition { writing.isWriting(it.id) }
-        afterWrites(busy) { set(it, key, alone, seen, valueOf) }
+        val shown = busy.associate { it.id to it.values[key] } + seen
+        afterWrites(busy) { set(it, key, alone, shown, valueOf) }
         starting.forEach { item ->
             val change = mapOf(key to valueOf(item))
             edited[item.id] = Edited(item.changedBy(change), change, alone)

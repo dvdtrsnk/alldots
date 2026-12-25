@@ -121,12 +121,12 @@ class SpaceWaitingEditsTest : MainDispatcherTest() {
 
     private val budgets get() = collections.updates.mapNotNull { it.third["budget"] }
 
-    @Test fun `an edit that waits when its person becomes a viewer is sent or said to be refused`() =
+    @Test fun `an edit that waits when its person becomes a viewer is said to be refused`() =
         runTest(dispatcher) {
             val vm = budgetBehindRename { it.writeRefused() }
 
-            val told = vm.state.value.writeFailure?.propertyKey == "budget"
-            assertTrue(told || budgets.isNotEmpty(), "The budget was neither sent nor refused")
+            assertEquals("budget", vm.state.value.writeFailure?.propertyKey)
+            assertTrue(budgets.isEmpty(), "$budgets")
             vm.close()
         }
 

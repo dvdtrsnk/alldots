@@ -63,6 +63,9 @@ internal class ItemSubtasksFlow(
     private val writes = Mutex()
     private val written = WrittenTasks()
 
+    /** What the ticks left that were answered while later ones waited. */
+    private val answered = AnsweredWrites()
+
     /** Whether a tick or a new subtask is being written. */
     val saving: Boolean get() = pendingWrites > 0
 
@@ -127,11 +130,12 @@ internal class ItemSubtasksFlow(
             {
                 // The write before this one may have left another version.
                 named = before.copy(version = below.named(id)?.version ?: before.version)
-                dependencies.undo.items.update(named, change)
+                dependencies.undo.items.update(named, change, answered.over(id, change, before.holding(change)))
             },
             refused = { show(before) },
         ) { saved ->
             written.record(id, named.version, saved)
+            answered.record(id, change, saved)
             // A tick that waits for this one keeps showing itself, on the version this one left.
             val latest = below.named(id)?.takeIf { pendingWrites > 0 }
             show(latest?.copy(version = saved.version) ?: saved)
@@ -170,6 +174,7 @@ internal class ItemSubtasksFlow(
         refused: () -> Unit = {},
         done: (WorkItem) -> Unit,
     ) {
+        if (pendingWrites == 0) answered.clear()
         pendingWrites += 1
         changed()
         scope.launch {

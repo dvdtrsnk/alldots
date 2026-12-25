@@ -7,6 +7,7 @@ import cz.alldots.app.core.TasksTab
 import cz.alldots.app.domain.CatalogRepository
 import cz.alldots.app.domain.HabitsRepository
 import cz.alldots.app.domain.IsoDate
+import cz.alldots.app.domain.ItemChange
 import cz.alldots.app.domain.ItemChanges
 import cz.alldots.app.domain.ItemRepository
 import cz.alldots.app.domain.NewTask
@@ -105,7 +106,7 @@ class TasksViewModel internal constructor(
 
     private val written = WrittenTasks()
 
-    /** What the writes left that were answered while later ones waited. */
+    /** What the answers and the reads left that came while later writes waited. */
     private val answered = AnsweredWrites()
     private val itemUndo = ItemUndo(dependencies.items, dependencies.undo)
 
@@ -292,6 +293,7 @@ class TasksViewModel internal constructor(
                     habitSeries = result.value.habitSeries ?: habitSeries
                     loaded = result.value.tasks.map(written::notOlderThan)
                     spaceRows.read(result.value.spaces, written::notOlderThan)
+                    if (pendingWrites > 0) answered.read(loaded + spaceRows.tasks())
                     update { shaped(it.copy(phase = TasksPhase.CONTENT, failure = null, switching = false)) }
                 }
             }
@@ -320,7 +322,10 @@ class TasksViewModel internal constructor(
                 // while later writes wait, the row keeps what they show.
                 if (written is RepositoryResult.Content) {
                     answered.record(task.id, edit.change, written.value)
-                    this@TasksViewModel.written.record(task.id, current.version, written.value)
+                    // A target set in a space leaves the version as it is, also when the space refuses it later.
+                    val unversioned = edit.change is ItemChange.OneTarget && dependencies.access != null
+                    val against = current.version.takeUnless { unversioned }
+                    this@TasksViewModel.written.record(task.id, against, written.value)
                     val latest = (loaded.firstOrNull { it.id == task.id } ?: spaceRows.find(task.id))
                         ?.takeIf { pendingWrites > 0 }
                     replace(latest?.copy(version = written.value.version) ?: written.value)
@@ -576,10 +581,15 @@ internal class WrittenTasks {
 
     private val byId = mutableMapOf<String, Written>()
 
-    fun record(taskId: String, writtenAgainst: String, after: WorkItem) {
-        val written = byId.getOrPut(taskId) { Written(mutableSetOf(), after) }
-        written.against += writtenAgainst
-        written.after = after
+    /** The write against the version [writtenAgainst] left [after]; `null` for one that a read of that version tells. */
+    fun record(taskId: String, writtenAgainst: String?, after: WorkItem) {
+        if (writtenAgainst == null) {
+            byId[taskId]?.after = after
+        } else {
+            val written = byId.getOrPut(taskId) { Written(mutableSetOf(), after) }
+            written.against += writtenAgainst
+            written.after = after
+        }
     }
 
     fun notOlderThan(read: WorkItem): WorkItem {

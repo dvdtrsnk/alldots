@@ -3,8 +3,10 @@ package cz.alldots.app.data
 import cz.alldots.app.core.TaskRepeat
 import cz.alldots.app.domain.ItemChange
 import cz.alldots.app.domain.Schedule
+import cz.alldots.app.domain.SessionUser
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.JsonPrimitive
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -14,10 +16,13 @@ class RefusedValuesTest : SpaceConflictFixture() {
     /** The values listed of the refused [change], after another member did [meanwhile]. */
     private suspend fun TestScope.refusedValues(
         change: ItemChange,
+        locale: String = "en",
         meanwhile: SpaceItemServer.() -> Unit,
     ): List<Triple<String, String?, String?>> = Device(this).let { device ->
+        device.layer.store.people.keep(account, SessionUser("u9", "me@s.example", locale, "user", "Me"))
         device.schema()
         device.members()
+        device.project()
         val item = device.read()
         device.disconnect()
         device.change(item, change)
@@ -38,14 +43,39 @@ class RefusedValuesTest : SpaceConflictFixture() {
         assertEquals(listOf(Triple("Date", "24 Nov 2026", "1 Dec 2026"), Triple("Starts", "10:00", "15:00")), values)
     }
 
+    @Test fun `a refused day is listed to a Czech person as they write it`() = runTest {
+        val move = ItemChange.Reschedule(Schedule("2026-11-24", "09:00", null))
+        val values = refusedValues(move, locale = "cs") { edit("date" to "2026-12-01") }
+        assertEquals(listOf(Triple("Date", "24. 11. 2026", "1. 12. 2026")), values)
+    }
+
+    @Test fun `a refused day with a time is listed with it`() = runTest {
+        server.edit("date" to "2026-11-23T08:00")
+        val move = ItemChange.Reschedule(Schedule("2026-11-24T10:00", "09:00", null))
+        val values = refusedValues(move) { edit("date" to "2026-12-01T15:30") }
+        assertEquals(listOf(Triple("Date", "24 Nov 2026 10:00", "1 Dec 2026 15:30")), values)
+    }
+
+    @Test fun `the time of an event of another zone is listed on the clock of the space`() = runTest {
+        server.values["timeZone"] = JsonPrimitive("America/New_York")
+        val move = ItemChange.Reschedule(Schedule("2026-11-24", "10:00", null))
+        val values = refusedValues(move) { edit("timeFrom" to "11:00") }
+        assertEquals("Starts" to "16:00", values.last().let { it.first to it.third })
+    }
+
     @Test fun `a refused option is listed by its label`() = runTest {
         val values = refusedValues(ItemChange.WontDo) { edit("status" to "done") }
         assertEquals(listOf(Triple("Status", "Won't do", "Done")), values)
     }
 
-    @Test fun `a refused project is listed by its title when the device can name both`() = runTest {
-        val values = refusedValues(ItemChange.Project(null)) { pickProject("p3") }
-        assertEquals(listOf(Triple("Project", "", "Project p3")), values)
+    @Test fun `a refused removal of a project is listed with the project that stayed`() = runTest {
+        val cleared = refusedValues(ItemChange.Project(null)) { pickProject("p3") }
+        assertEquals(listOf(Triple("Project", "", "Project p3")), cleared)
+    }
+
+    @Test fun `a refused project the device read is listed by its title`() = runTest {
+        val values = refusedValues(ItemChange.Project("p4")) { pickProject("p3") }
+        assertEquals(listOf(Triple("Project", "Kept project", "Project p3")), values)
     }
 
     @Test fun `a refused project the device cannot name is listed by its property alone`() = runTest {

@@ -20,14 +20,17 @@ any condition at all.
 A member's text must not depend on another member's attention. So the one whose change is not written is the one who is
 told, not the one whose text would be gone.
 
-Rejected: a record of the replaced values on the server, which would tell the wrong person and only after the loss.
+Rejected: a record on the server of who wrote each property last. It would more than double an item of a space, name
+people that an erasure and an export would have to find again, and miss the writers that go past the update of an item.
+Rejected: to write the change and tell the member whose value it replaced. That tells them only after the loss.
 Rejected: a question in the screen the change was made in. The change is answered at once, and the person has usually
 gone on when the server refuses it.
 
 ## Decision
 
 - **The sentence quoted above holds in the personal tenant only.** Everything else that ADR decides holds in a space
-  too.
+  too, except that a repetition and the title of a page always go through the queue there, also when it is empty, since
+  the comparison is made in the queue.
 - **A queued change of a space keeps what its person saw** where it writes, for the change of an item, its single
   relations, its repetition and the title of a page: the server's raw value from the answers the device keeps
   (`before`), or what the screen passed because it knew better (`over`). An own change that the server acknowledged
@@ -37,6 +40,8 @@ gone on when the server refuses it.
   the one the change sets, or when the server's nightly run moved it. When one property does not pass, the whole change
   is refused. A value the device never saw counts as another member's.
 - **The person is told and decides.** A refused change is listed with the property, its value and the one that stayed.
+  Both are said in words by shared code, days in the language of the person included, because only it has the kept schema
+  and items that name them; a value it cannot name leaves the property alone.
   Sending it again replaces the value the person was shown, and is refused again when a third one came since.
 - **The server closes the window** between the comparison and the write: the four routes take the version, or for a
   relation the target, that the change was compared with, and check it under their own row lock.

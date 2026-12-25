@@ -559,6 +559,29 @@ class CollectionTableOfProjectsTest : ProjectSectionsTestBase() {
         vm.close()
     }
 
+    @Test fun `a change that waits for the write of another flow names what the row showed then`() =
+        runTest(dispatcher) {
+            val gate = CompletableDeferred<Unit>()
+            val vm = open()
+            val renamed = otherProject.values + ("name" to FieldValue.Text("Eva's"))
+            fake.updateAnswer = {
+                gate.await()
+                RepositoryResult.Content(otherProject.copy(values = renamed, version = "v2"))
+            }
+            vm.onAction(CollectionAction.MoveToSection("p4", "", "a"))
+            runCurrent()
+            vm.onAction(CollectionAction.Table.SetText(listOf("p4"), "name", "Mine"))
+            gate.complete(Unit)
+            runCurrent()
+
+            assertEquals(2, fake.updates.size)
+            assertEquals<Map<String, FieldValue?>?>(
+                mapOf("name" to otherProject.values["name"]),
+                fake.updatedOver.last(),
+            )
+            vm.close()
+        }
+
     @Test fun `a change that waits for a write is dropped with it when the collection is read anew`() =
         runTest(dispatcher) {
             val vm = open()

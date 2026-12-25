@@ -24,13 +24,16 @@ import io.ktor.server.request.receiveText
 import io.ktor.server.response.respondText
 import io.ktor.server.routing.route
 import io.ktor.server.routing.routing
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import java.net.ServerSocket
 import java.nio.file.Files
@@ -172,9 +175,20 @@ class SpaceConflictLiveSDKTest {
         assertTrue(met, "never: $what; ${server.values} v${server.version} ${status.state.value}")
     }
 
-    private suspend fun sent() {
-        delay(300)
-        until("nothing waits") { status.state.value.known && status.state.value.waiting == 0 }
+    private val refused get() = status.state.value.refused.size
+    private val waits get() = !status.state.value.known || status.state.value.waiting > 0
+
+    /** Waits until the server holds [value] for [key] and took everything the person changed. */
+    private suspend fun written(key: String, value: String) =
+        until("$key is $value") { server.text(key) == value && !waits }
+
+    /** Waits until one change is listed as refused and none waits. */
+    private suspend fun listed() = until("a change is listed") { refused == 1 && !waits }
+
+    /** Takes back the last change, once its screen took the answer and stored the step. */
+    private suspend fun undoLast() {
+        withTimeout(SHARED_WAIT_MILLIS) { sdk.undo.recorded.first() }
+        sdk.undo.undo()
     }
 
     private suspend fun sheet(): ItemDetailsViewModel =
@@ -189,21 +203,18 @@ class SpaceConflictLiveSDKTest {
             until("the page shows the task") { page.state.value.phase == ItemPhase.CONTENT }
         }
 
-    private val refused get() = status.state.value.refused.size
-
     @Test fun `a title changed in the sheet does not replace the one another member wrote`() = runBlocking<Unit> {
         val sheet = sheet()
         server.edit("name", "Eva's")
 
         sheet.onAction(ItemDetailsAction.SetTitle("Mine"))
-        sent()
+        listed()
 
-        assertEquals("Eva's" to 1, server.text("name") to refused)
+        assertEquals("Eva's", server.text("name"))
         assertEquals(listOf(RefusedValueRow("Name", "Mine", "Eva's")), status.state.value.refused.single().values)
 
         status.onAction(SyncStatusAction.Retry(status.state.value.refused.single().id))
-        until("mine is written after all") { server.text("name") == "Mine" }
-        sent()
+        written("name", "Mine")
         assertEquals(0, refused)
     }
 
@@ -213,10 +224,9 @@ class SpaceConflictLiveSDKTest {
             server.edit("description", "Eva's")
 
             sheet.onAction(ItemDetailsAction.SetTitle("Mine"))
-            sent()
+            written("name", "Mine")
 
-            assertEquals(listOf("Mine", "Eva's"), listOf(server.text("name"), server.text("description")))
-            assertEquals(0, refused)
+            assertEquals("Eva's" to 0, server.text("description") to refused)
         }
 
     @Test fun `a repetition chosen in the sheet does not replace the one another member set`() =
@@ -225,8 +235,8 @@ class SpaceConflictLiveSDKTest {
             server.repeats("weekly")
 
             sheet.onAction(ItemDetailsAction.SetRepeat(TaskRepeat.DAILY))
-            sent()
             until("the sheet says so") { sheet.state.value.notice != null }
+            listed()
 
             assertEquals("weekly", server.preset)
         }
@@ -234,27 +244,24 @@ class SpaceConflictLiveSDKTest {
     @Test fun `the undo of a title in the sheet keeps the one another member wrote since`() = runBlocking<Unit> {
         val sheet = sheet()
         sheet.onAction(ItemDetailsAction.SetTitle("Mine"))
-        until("mine is written") { server.text("name") == "Mine" }
-        sent()
+        written("name", "Mine")
         server.edit("name", "Eva's")
 
-        sdk.undo.undo()
-        sent()
+        undoLast()
+        listed()
 
-        assertEquals("Eva's" to 1, server.text("name") to refused)
+        assertEquals("Eva's", server.text("name"))
     }
 
     @Test fun `the undo of a title in the sheet is written when another property was changed since`() =
         runBlocking<Unit> {
             val sheet = sheet()
             sheet.onAction(ItemDetailsAction.SetTitle("Mine"))
-            until("mine is written") { server.text("name") == "Mine" }
-            sent()
+            written("name", "Mine")
             server.edit("description", "Eva's")
 
-            sdk.undo.undo()
-            until("the undo is written") { server.text("name") == "Plan" }
-            sent()
+            undoLast()
+            written("name", "Plan")
 
             assertEquals("Eva's" to 0, server.text("description") to refused)
         }
@@ -263,14 +270,13 @@ class SpaceConflictLiveSDKTest {
         runBlocking<Unit> {
             val page = page()
             page.onAction(ItemAction.Edit.Rename("Mine"))
-            until("mine is written") { server.text("name") == "Mine" }
-            sent()
+            written("name", "Mine")
             server.edit("name", "Eva's")
 
-            sdk.undo.undo()
-            sent()
+            undoLast()
+            listed()
 
-            assertEquals("Eva's" to 1, server.text("name") to refused)
+            assertEquals("Eva's", server.text("name"))
         }
 
     /**
@@ -279,36 +285,37 @@ class SpaceConflictLiveSDKTest {
      */
     private suspend fun waitingEdit(meanwhile: () -> Unit) {
         val page = page()
+        val made = CompletableDeferred<Unit>()
         server.beforeRead = {
-            delay(300)
+            made.await()
             meanwhile()
         }
         page.onAction(ItemAction.Edit.Unlink("place"))
         page.onAction(ItemAction.Edit.SetText("description", "My text"))
-        until("the page is settled") { !page.state.value.saving }
-        sent()
+        made.complete(Unit)
     }
 
     @Test fun `an edit that waited on the page does not replace what another member wrote meanwhile`() =
         runBlocking<Unit> {
             waitingEdit { server.edit("description", "Eva's") }
+            listed()
 
-            assertEquals("Eva's" to 1, server.text("description") to refused)
+            assertEquals("Eva's", server.text("description"))
         }
 
     @Test fun `an edit that waited on the page is written when another property was changed`() =
         runBlocking<Unit> {
             waitingEdit { server.edit("place", "Eva's") }
+            written("description", "My text")
 
-            assertEquals("My text" to 0, server.text("description") to refused)
+            assertEquals("Eva's" to 0, server.text("place") to refused)
         }
 
     @Test fun `two edits of the same text on the page are both the person's own`() = runBlocking<Unit> {
         val page = page()
         page.onAction(ItemAction.Edit.SetText("description", "One"))
         page.onAction(ItemAction.Edit.SetText("description", "Two"))
-        until("the second is written") { server.text("description") == "Two" }
-        sent()
+        written("description", "Two")
 
         assertEquals(0, refused)
     }

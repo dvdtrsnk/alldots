@@ -16,9 +16,8 @@ import cz.alldots.app.domain.UpdatePropertyOption
  * The writes of a choice of a select or multi-select itself: adding one and setting it on the item, renaming,
  * recoloring and removing one, each for every item of the database. Each goes through a use case that reads the
  * schema again after a write that went through, and [mutate] reads the item again afterwards. A blank name changes
- * nothing. A refused write
- * and a property that is not a select or multi-select or that the person cannot edit
- * (refused without a request) are each an [ItemState.choiceFailure], never an [ItemState.writeFailure].
+ * nothing. A refused write and a property that is not a select or multi-select or that the person cannot edit (refused
+ * without a request) are each an [ItemState.choiceFailure], never an [ItemState.writeFailure].
  */
 internal class ItemChoiceFlow(
     private val host: FlowHost<ItemState, ItemEffect>,

@@ -168,6 +168,7 @@ internal class SpaceItemServer {
     /** Splits the series before its first occurrence, which only moves it to the day named. */
     private fun split(body: JsonObject): Pair<HttpStatusCode, String> {
         body["to"]?.let {
+            if (series["endDate"] == series["date"]) series["endDate"] = it
             series["date"] = it
             seriesVersion += 1
         }
@@ -203,6 +204,8 @@ internal class SpaceItemServer {
         "/api/spaces" ->
             """{"spaces":[{"id":"$SPACE_A","role":"$role","timezone":"UTC","name":"S","locale":"en"}]}"""
         "/api/schema" -> CONFLICT_SCHEMA
+        "/api/items/p4" ->
+            """{"id":"p4","databaseId":"db-project","version":"1","properties":{"name":"Kept project"},"links":{}}"""
         "/api/calendar/timeline" ->
             """{"items":[{"kind":"task","id":"$CONFLICT_ITEM","title":"Plan","date":"${text("date")}",""" +
                 """"timeFrom":"${text("timeFrom")}","version":"$version"}]}"""
@@ -396,6 +399,11 @@ open class SpaceConflictFixture : QueueReplayFixture() {
         /** Keeps the members of the space, as its settings read them. */
         suspend fun members() {
             assertIs<ApiResponse.Success>(own.send(HttpMethod.Get, "/api/spaces/$SPACE_A/members"))
+        }
+
+        /** Keeps a project of the space, `p4`, as its page reads it. */
+        suspend fun project() {
+            assertIs<ApiResponse.Success>(tenant.send(HttpMethod.Get, "/api/items/p4"))
         }
 
         /** Keeps the schema of the space: its zone, and which database holds its tasks. */

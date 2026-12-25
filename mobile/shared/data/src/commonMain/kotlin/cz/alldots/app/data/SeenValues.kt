@@ -28,10 +28,11 @@ internal class SeenValues(private val queue: QueueState, private val naming: (St
     private class Seen(
         val before: JsonElement? = null,
         val over: JsonElement? = null,
-        /** The version of the kept answer that holds [before] itself, with no own change laid over it. */
+        /**
+         * The version the write may name: that of the kept answer which holds [before] with no own change laid over it,
+         * or the one the screen names when nothing hides a newer value of the key.
+         */
         val version: String? = null,
-        /** Whether an own change of the key waits or was acknowledged, so what is shown may hide a newer value. */
-        val hidden: Boolean = true,
     )
 
     /**
