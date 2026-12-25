@@ -106,6 +106,7 @@ private extension ItemScreen {
                     send: viewModel.send,
                     show: viewModel.showProject,
                     makeNote: makeNote,
+                    noteRouter: viewModel.noteRouter,
                     noteFocus: noteFocus,
                     isShowingSettings: $isShowingSettings
                 )

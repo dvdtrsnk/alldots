@@ -90,6 +90,7 @@ final class SpaceScreensNavigationTests: XCTestCase {
         collections.showItem(itemId: "b1", databaseKey: "books")
         collections.showCollection(.whole(databaseKey: "projects", databaseId: nil))
         collections.showProjectTasks(projectId: "p1", includeSubprojects: true)
+        collections.showPage(itemId: "n2", trail: ["Garden"], focusTitle: false)
         AppTasksRouter(context: context, tab: .overview, space: "s1").showDetails(taskId: "t2", spaceId: nil)
         AppNotesRouter(context: context, tab: .overview, space: "s1")
             .showPage(itemId: "n1", trail: ["Notes"], focusTitle: true)
@@ -101,6 +102,7 @@ final class SpaceScreensNavigationTests: XCTestCase {
                 .collectionItem(itemId: "p1", databaseKey: "projects", tab: .overview, space: "s1"),
                 .collection(.whole(databaseKey: "projects", databaseId: nil), tab: .overview, space: "s1"),
                 .tasks(TasksStart(tab: .all, projectId: "p1", includeSubprojects: true), tab: .overview, space: "s1"),
+                .notes(itemId: "n2", tab: .overview, trail: ["Garden"], focusTitle: false, space: "s1"),
                 .notes(itemId: "n1", tab: .overview, trail: ["Notes"], focusTitle: true, space: "s1"),
                 .collectionItem(itemId: "pe1", databaseKey: "people", tab: .overview, space: "s1")
             ]
