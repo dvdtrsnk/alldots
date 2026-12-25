@@ -375,11 +375,10 @@ internal class QueuedViews(private val store: OfflineStore, private val today: (
      * the id of the same key there; `null` when the device does not know that id.
      */
     private suspend fun QueuedWrite.inTenantOf(account: String, space: String?): QueuedWrite? {
-        if (this.space == space || newId == null) return this
-        val database = segment(path, DATABASE_SEGMENT) ?: return this
-        if (!path.startsWith("/api/databases/")) return this
-        val there = store.databaseIdIn(account, database, this.space, space) ?: return null
-        return copy(path = path.replaceFirst("/$database/", "/$there/"))
+        val database = segment(path, DATABASE_SEGMENT)?.takeIf { path.startsWith("/api/databases/") }
+        if (this.space == space || newId == null || database == null) return this
+        val there = store.databaseIdIn(account, database, this.space, space)
+        return there?.let { copy(path = path.replaceFirst("/$database/", "/$it/")) }
     }
 
     /** The items a write names besides the one it writes: the targets of its relations. */

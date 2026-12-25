@@ -34,6 +34,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import kotlin.concurrent.atomics.AtomicReference
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
+import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.random.Random
 import kotlin.time.Clock
@@ -476,7 +477,8 @@ private class KeptReads(
         if (kept != null && served != null) {
             if (served.probe) probe(account, key, request, transmit)
             if (served.readAgain) {
-                readAgain(account, key, request, transmit, kept, currentCoroutineContext()[ReadCarrier])
+                val carrier = currentCoroutineContext()[ReadCarrier] ?: EmptyCoroutineContext
+                readAgain(account, key, request, transmit, kept, carrier)
             }
             return ReadAnswer(kept.toResponse(), kept.acknowledged)
         }
@@ -600,9 +602,9 @@ private class KeptReads(
         request: ApiRequest,
         transmit: suspend (ApiRequest) -> ApiResponse,
         kept: KeptAnswer,
-        carrier: ReadCarrier?,
+        context: CoroutineContext = EmptyCoroutineContext,
     ) {
-        scope.launch(carrier ?: EmptyCoroutineContext) {
+        scope.launch(context) {
             var goesOn = true
             try {
                 var before = kept

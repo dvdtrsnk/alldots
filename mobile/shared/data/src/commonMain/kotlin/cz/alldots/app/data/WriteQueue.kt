@@ -160,22 +160,6 @@ internal data class QueuedWriteFailure(
     }?.takeIf { it.isNotBlank() }
 }
 
-/** The route a text of a page that was refused is recorded under. */
-internal const val PAGE_TEXT_ROUTE = "PUT /api/items/:id/page.md"
-
-/** The failure of a text of the page of [itemId] in [space] that cannot be sent; `null` when [text] says nothing. */
-internal fun lostText(itemId: String, space: String?, text: String, at: String): QueuedWriteFailure? =
-    text.takeIf { it.isNotBlank() }?.let {
-        QueuedWriteFailure(
-            route = PAGE_TEXT_ROUTE,
-            kind = FailureKind.NOT_FOUND,
-            at = at,
-            change = ChangeKind.CHANGED,
-            text = it,
-            named = "text:${space ?: "personal"}:$itemId",
-        )
-    }
-
 /** What the queue of an account holds at one moment. */
 internal data class QueueState(
     val writes: List<QueuedWrite>,
@@ -203,13 +187,15 @@ internal data class QueueState(
      */
     fun recording(failure: QueuedWriteFailure): QueueState {
         val same = failure.named?.let { name -> failures.firstOrNull { it.named == name } }
-        if (same != null) return appending(same, failure.text.orEmpty())
         val text = failure.write?.takeIf { it.isPageText() }
         val listed = failures.filter { text != null && it.write?.path == text.path && it.write.shownIn == text.shownIn }
         val order = text?.refusedText?.order ?: 0
         val overtaken = listed.any { (it.write?.refusedText?.order ?: 0) > order }
-        if (overtaken || failures.any { it.id == failure.id }) return this
-        return copy(failures = failures - listed.toSet() + failure)
+        return when {
+            same != null -> appending(same, failure.text.orEmpty())
+            overtaken || failures.any { it.id == failure.id } -> this
+            else -> copy(failures = failures - listed.toSet() + failure)
+        }
     }
 
     /** This queue with the lines of [text] that [listed] lacks added to it. */
@@ -275,9 +261,8 @@ internal class KeptQueue(private val store: OfflineStore) {
      * Shows every waiting, refused and acknowledged write of the item [itemId] that is shown in [from] in [to].
      * Called with the store's lock held.
      */
-    fun moved(account: String, itemId: String, from: String?, to: String?): QueueState = relocated(account, to) {
-        { write -> write.shownIn == from && itemId in write.subjects(it.ids) }
-    }
+    fun moved(account: String, itemId: String, from: String?, to: String?): QueueState =
+        relocated(account, to) { queued -> { write -> write.shownIn == from && itemId in write.subjects(queued.ids) } }
 
     /** As [moved], for every write shown in the space [space]. */
     fun returned(account: String, space: String, to: String?): QueueState =
@@ -552,25 +537,6 @@ private fun QueuedWrite.lost(kind: FailureKind, at: String): QueuedWriteFailure 
         write = withoutSeen(),
         change = route?.change ?: ChangeKind.OTHER,
     )
-}
-
-/** The lines of this text of a page that the person wrote, as they are listed once it cannot be sent. */
-private fun QueuedWrite.lostLines(at: String): QueuedWriteFailure? = pathItemId(path)?.let { itemId ->
-    lostText(itemId, shownIn, writtenBeyond(refusedText?.recordedBase, body.orEmpty()), at)
-}
-
-/**
- * The items this write is about, by the server's ids where [ids] has them: the one of its path, or the one it creates
- * and the targets of its relations.
- */
-private fun QueuedWrite.subjects(ids: Map<String, String>): List<String> {
-    val named = pathItemId(path)
-    val targets = if (named == null) {
-        QueuedAnswers.lookups(QueuedRoute.CREATE_ITEM, toRequest()).takeIf { newId != null }.orEmpty()
-    } else {
-        emptyList()
-    }
-    return (listOfNotNull(named ?: newId) + targets).map { ids[it] ?: it }
 }
 
 /**
