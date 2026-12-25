@@ -3,7 +3,8 @@ import { ForbiddenError, NotFoundError } from "../errors.js";
 import type { WriterIdentity } from "../chokePoint/writerKind.js";
 import { parseAgentDatabaseAccess, type AgentDatabaseAccess } from "./agentDatabaseGrantsStore.js";
 import { isItemAllowed } from "./agentRunReadAllowancesStore.js";
-import { sensitiveSourceDatabaseIds } from "./inheritedSensitivity.js";
+import { sensitivePageSql, sensitiveSourceDatabaseIds } from "./inheritedSensitivity.js";
+import { PAGES_MODULE_ID } from "../seed/pagesModuleKey.js";
 import { SENSITIVITY_INHERITING_MODULE_IDS } from "../seed/sensitiveDatabaseKeys.js";
 import {
   appModuleSatelliteHiddenSql,
@@ -119,12 +120,15 @@ export function inheritedSensitivityDeniedSql(
   const project = `$${params.length}`;
   params.push(SENSITIVITY_INHERITING_MODULE_IDS);
   const modules = `$${params.length}`;
-  return `EXISTS (SELECT 1 FROM databases self_db
+  params.push(PAGES_MODULE_ID);
+  const pages = `$${params.length}`;
+  return `(${sensitivePageSql(ref.itemId, pages, `${effectiveAccessSql("", project)} = 'none'`)}
+    OR EXISTS (SELECT 1 FROM databases self_db
     JOIN item_relations e ON e.item_a = ${ref.itemId} OR e.item_b = ${ref.itemId}
     JOIN items o ON o.id = CASE WHEN e.item_a = ${ref.itemId} THEN e.item_b ELSE e.item_a END AND o.deleted_at IS NULL
     JOIN databases d ON d.id = o.database_id AND d.sensitive
     WHERE self_db.id = ${ref.databaseId} AND self_db.system AND self_db.owner_module_id = ANY(${modules}::text[])
-      AND ${effectiveAccessSql("", project)} = 'none')`;
+      AND ${effectiveAccessSql("", project)} = 'none'))`;
 }
 
 export interface AssertAgentDatabaseAccessInput {

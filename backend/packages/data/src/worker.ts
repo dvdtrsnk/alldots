@@ -93,6 +93,7 @@ import { handleSempSpaceHandoffReportTask } from "./semp/sempSpaceHandoffReport.
 import { handleAgentRunEventsRetentionTask } from "./agentRuns/agentRunEventsRetention.js";
 import { handleQueueFailedJobsPruneTask } from "./observability/queueFailedJobsPrune.js";
 import { handleTenantExportExpirySweepTask, handleTenantExportTask } from "./tenancy/tenantExportJob.js";
+import { handleDeleteSharedHealthBytesTask } from "./projectTransfer/sharedHealthRecords/bytesJob.js";
 import { handleSyncSharedCopiesOfMemberTask, handleSyncSharedCopyTask } from "./projectTransfer/syncSharedCopy.js";
 import { handleProjectTransferSweepTask, handleProjectTransferTask } from "./projectTransfer/transferJob.js";
 import { handleTenantPurgeTask, type TenantPurgeDirs } from "./tenancy/tenantPurgeJob.js";
@@ -450,6 +451,9 @@ export function createCoreTaskList(
     },
     [CORE_TASK_NAMES.SYNC_SHARED_COPIES_OF_MEMBER]: async (payload) => {
       await handleSyncSharedCopiesOfMemberTask(pool, payload);
+    },
+    [CORE_TASK_NAMES.DELETE_SHARED_HEALTH_BYTES]: async (payload) => {
+      await handleDeleteSharedHealthBytesTask(pool, payload);
     },
     [CORE_TASK_NAMES.PROJECT_TRANSFER_SWEEP]: async () => {
       await handleProjectTransferSweepTask(pool);

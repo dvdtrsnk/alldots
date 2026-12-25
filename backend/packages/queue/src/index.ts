@@ -132,6 +132,8 @@ export const CORE_TASK_NAMES = {
   SYNC_SHARED_COPY: "syncSharedCopy",
   // Queues that for every copy a member brought into a space in which they can write again.
   SYNC_SHARED_COPIES_OF_MEMBER: "syncSharedCopiesOfMember",
+  // Deletes from disk the bytes of a shared project's copy of a health record that was erased.
+  DELETE_SHARED_HEALTH_BYTES: "deleteSharedHealthBytes",
   // Deletes standalone upload blobs nothing references 24 hours after creation.
   BLOBS_UNREFERENCED_SWEEP: "blobsUnreferencedSweep",
   // Recomputes one person's derived `lastContact`; the sweep queues people whose linked source's date fell in
@@ -247,6 +249,7 @@ export const CORE_TASK_AFFINITY: Record<CoreTaskName, TaskAffinity> = {
   [CORE_TASK_NAMES.PROJECT_TRANSFER_SWEEP]: "api",
   [CORE_TASK_NAMES.SYNC_SHARED_COPY]: "api",
   [CORE_TASK_NAMES.SYNC_SHARED_COPIES_OF_MEMBER]: "api",
+  [CORE_TASK_NAMES.DELETE_SHARED_HEALTH_BYTES]: "api",
   [CORE_TASK_NAMES.BLOBS_UNREFERENCED_SWEEP]: "api",
   [CORE_TASK_NAMES.PEOPLE_LAST_CONTACT_RECOMPUTE]: "api",
   [CORE_TASK_NAMES.PEOPLE_LAST_CONTACT_SWEEP]: "api",
@@ -339,6 +342,7 @@ export const TASK_TENANCY: Record<CoreTaskName | AgentTaskName, TaskTenancy> = {
   [CORE_TASK_NAMES.PROJECT_TRANSFER_SWEEP]: "system",
   [CORE_TASK_NAMES.SYNC_SHARED_COPY]: "tenant",
   [CORE_TASK_NAMES.SYNC_SHARED_COPIES_OF_MEMBER]: "tenant",
+  [CORE_TASK_NAMES.DELETE_SHARED_HEALTH_BYTES]: "tenant",
   [CORE_TASK_NAMES.BLOBS_UNREFERENCED_SWEEP]: "system",
   [CORE_TASK_NAMES.PEOPLE_LAST_CONTACT_RECOMPUTE]: "tenant",
   [CORE_TASK_NAMES.PEOPLE_LAST_CONTACT_SWEEP]: "system",

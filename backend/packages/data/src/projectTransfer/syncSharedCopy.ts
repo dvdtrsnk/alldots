@@ -3,7 +3,7 @@
 // person's membership, so the end of the sharing waits for them and finds them done.
 import type { Pool, PoolClient } from "pg";
 import { z } from "zod";
-import { currentTenantScope, runDetachedAsSystem, runInSpace } from "@alldots/shared";
+import { currentTenantScope, runDetachedAsSystem, runInSpace, runInTenant } from "@alldots/shared";
 import { getTenantUserId } from "../auth/usersStore.js";
 import * as databasesStore from "../chokePoint/databasesStore.js";
 import * as itemsStore from "../chokePoint/itemsStore.js";
@@ -14,6 +14,10 @@ import { listActiveSpaceMemberships, lockActiveMembership, type MembershipRole }
 import { deleteCopyRow, listFollowedOfSpace, lockCopyRows } from "./copiesStore.js";
 import { followCopy, forgetPurgedParts, hasNotes, makeCopy, readOriginal, type CopyRun } from "./copyRecord.js";
 import { withinBothTenants } from "./moveBetweenOwnTenants.js";
+import { followHealthRecord } from "./sharedHealthRecords/follow.js";
+import { bringHealthRecord, isHealthRecord } from "./sharedHealthRecords/lifecycle.js";
+import { isShownRecord } from "./sharedHealthRecords/store.js";
+import { transferStorages } from "./transferStorage.js";
 import { enqueueSharedCopySync } from "./sharedCopyQueue.js";
 import { isProjectSpace } from "./transferStore.js";
 
@@ -43,6 +47,10 @@ export async function handleSyncSharedCopyTask(pool: Pool, payload: unknown): Pr
   const personalTenantId = scope.tenantId;
   const userId = await getTenantUserId(pool);
   if (userId === null) throw new Error("The tenant of an original has no user");
+  if (await withTransaction(pool, (client) => isShownRecord(client, spaceId, originalId))) {
+    await followHealthRecord(pool, { spaceId, personalTenantId, userId, originalId }, transferStorages());
+    return;
+  }
   await runDetachedAsSystem("shared-copy", () =>
     withinBothTenants(pool, async (client, inTenant) => {
       const role = await lockSharing(client, spaceId, userId);
@@ -73,16 +81,18 @@ export interface BringIntoProjectInput {
   userId: string;
   /** A live project of a shared project, its root or one below. */
   projectId: string;
-  /** A person or company of the user's own tenant. */
+  /** A person, company or health record of the user's own tenant. */
   itemId: string;
   dryRun: boolean;
 }
 
 export type BringIntoProjectResult =
-  { copy: { spaceId: string; itemId: string } } | { preview: { hasNotes: boolean; companies: number } };
+  | { copy: { spaceId: string; itemId: string } }
+  /** `files` for a health record, the only original with files of its own to show. */
+  | { preview: { hasNotes: boolean; companies: number; files?: number } };
 
 /**
- * Copies a person or company of the caller's own into a shared project, complete, and answers the copy there is when
+ * Copies a person, company or health record of the caller's own into a shared project, complete, and answers the copy there is when
  * there is one. `NotFoundError` for a project the user has no place in or an item that is not theirs,
  * `space_read_only` for a viewer.
  */
@@ -93,6 +103,10 @@ export async function bringIntoSharedProject(
 ): Promise<BringIntoProjectResult> {
   return runDetachedAsSystem("shared-copy", async () => {
     const spaceId = await findSpaceOfProject(pool, input.userId, input.projectId);
+    const isRecord = await runInTenant(personalTenantId, () =>
+      withTransaction(pool, (client) => isHealthRecord(client, input.itemId)),
+    );
+    if (isRecord) return bringHealthRecord(pool, { ...input, personalTenantId, spaceId });
     return withinBothTenants(pool, async (client, inTenant): Promise<BringIntoProjectResult> => {
       const role = await lockSharing(client, spaceId, input.userId);
       if (role === null) throw new NotFoundError("Not found");

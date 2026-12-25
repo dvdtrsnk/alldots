@@ -1,6 +1,6 @@
 import type { Pool, PoolClient } from "pg";
 import { z } from "zod";
-import { withTransaction, type Queryable } from "../db/pool.js";
+import { withTransaction, type Queryable, healthRecordLockedError } from "../db/pool.js";
 import { getDatabaseByModuleId } from "../chokePoint/databasesStore.js";
 import * as itemsStore from "../chokePoint/itemsStore.js";
 import * as blobsStore from "../blobs/blobsStore.js";
@@ -72,6 +72,10 @@ export function createCreateTranscriptionRouteHandler(pool: Pool) {
       if (!fileItem || (await isAppModuleSatellite(client, fileItemId))) {
         throw new NotFoundError(`Files item '${fileItemId}' not found`, { resource: "item", itemId: fileItemId });
       }
+
+      // A recording shown with a health record is never sent to a provider from the shared project.
+      const copy = await client.query<{ copy: boolean }>("SELECT is_health_copy($1::uuid) AS copy", [fileItemId]);
+      if (copy.rows[0]?.copy) throw healthRecordLockedError();
 
       const blobId = readBlobId(fileItem.properties);
       const blob = blobId ? await blobsStore.getBlob(client, blobId) : null;

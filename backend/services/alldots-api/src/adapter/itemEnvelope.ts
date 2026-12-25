@@ -20,6 +20,7 @@ export interface ItemEnvelope {
   createdBy: string | null;
   lastEditedBy: string | null;
   fromInbox?: boolean;
+  sharedRecord?: Item["sharedRecord"];
   /** Present only when the read asked for `include=links`. */
   links?: ItemValueLinks;
   /**
@@ -54,6 +55,7 @@ export function toItemEnvelope(
     lastEditedBy: item.lastEditedBy,
     ...(item.fromInbox === undefined ? {} : { fromInbox: item.fromInbox }),
     ...(item.links === undefined ? {} : { links: item.links }),
+    ...(item.sharedRecord === undefined ? {} : { sharedRecord: item.sharedRecord }),
     ...(item.derived === undefined ? {} : { derived: item.derived }),
     ...(item.automation === undefined ? {} : { automation: item.automation }),
   };
