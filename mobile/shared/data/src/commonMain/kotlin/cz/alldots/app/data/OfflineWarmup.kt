@@ -3,6 +3,7 @@ package cz.alldots.app.data
 import cz.alldots.app.domain.CalendarChanges
 import cz.alldots.app.domain.CalendarDay
 import cz.alldots.app.domain.CollectionDatabase
+import cz.alldots.app.domain.HABITS_HISTORY_DAYS
 import cz.alldots.app.domain.JournalPeriod
 import cz.alldots.app.domain.JournalPeriodType
 import cz.alldots.app.domain.LoadItemDetail
@@ -58,6 +59,7 @@ class OfflineWarmup(
         reads.read { overview = (HttpOverviewRepository(api).load() as? RepositoryResult.Content)?.value }
         overview?.let { targets(reads, schemas, it) }
         reads.read { HttpSleepRepository(api).overview(day) }
+        reads.read { HttpHabitsRepository(api).load(HABITS_HISTORY_DAYS) }
         val inbox = HttpInboxRepository(api, schemas)
         reads.read { inbox.stack() }
         reads.read { inbox.types() }

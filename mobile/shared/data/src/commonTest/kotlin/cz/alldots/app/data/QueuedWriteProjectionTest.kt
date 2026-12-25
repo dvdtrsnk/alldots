@@ -345,6 +345,119 @@ class QueuedWriteProjectionTest {
         assertEquals(listOf(JsonPrimitive(false), JsonPrimitive(true)), entries.map { it["readOnly"] })
     }
 
+    @Test fun `a queued completion shows its day on the habit of its series and nowhere else`() {
+        val answer = okAnswer(
+            """{"today":"2026-11-24","habits":[
+               {"seriesId":"s1","stats":{"today":"pending"},"days":[
+                 {"date":"2026-11-23","state":"missed"},{"date":"2026-11-24","state":"pending"}]},
+               {"seriesId":"s2","stats":{"today":"pending"},"days":[{"date":"2026-11-24","state":"pending"}]}]}""",
+        )
+        val read = ApiRequest(HttpMethod.Get, "/api/habits", query = listOf("days" to "365"))
+        val shown = listOf(
+            "done" to "done",
+            "wontDo" to "skipped",
+            "notDone" to "pending",
+        ).map { (status, state) ->
+            val write = pending(
+                QueuedRoute.OCCURRENCE,
+                HttpMethod.Post,
+                "/api/tasks/series/s1/occurrences/2026-11-24",
+                """{"status":"$status"}""",
+                newId = "n7",
+            )
+            val habits = project(read, answer, write).json().getValue("habits").jsonArray.map { it.jsonObject }
+            state to habits.map { habit ->
+                habit.getValue("days").jsonArray.map { it.jsonObject.text("state") } to
+                    habit.getValue("stats").jsonObject.text("today")
+            }
+        }
+        assertEquals(
+            listOf(
+                "done" to listOf(listOf("missed", "done") to "done", listOf("pending") to "pending"),
+                "skipped" to listOf(listOf("missed", "skipped") to "skipped", listOf("pending") to "pending"),
+                "pending" to listOf(listOf("missed", "pending") to "pending", listOf("pending") to "pending"),
+            ),
+            shown,
+        )
+    }
+
+    @Test fun `a queued completion of an earlier day leaves the state of today as it was`() {
+        val answer = okAnswer(
+            """{"today":"2026-11-24","habits":[
+               {"seriesId":"s1","stats":{"today":"pending"},"days":[
+                 {"date":"2026-11-23","state":"pending"},{"date":"2026-11-24","state":"pending"}]}]}""",
+        )
+        val read = ApiRequest(HttpMethod.Get, "/api/habits", query = listOf("days" to "365"))
+        val write = pending(
+            QueuedRoute.OCCURRENCE,
+            HttpMethod.Post,
+            "/api/tasks/series/s1/occurrences/2026-11-23",
+            """{"status":"done"}""",
+            newId = "n7",
+        )
+        val habit = project(read, answer, write).json().getValue("habits").jsonArray.single().jsonObject
+
+        assertEquals(listOf("done", "pending"), habit.getValue("days").jsonArray.map { it.jsonObject.text("state") })
+        assertEquals("pending", habit.getValue("stats").jsonObject.text("today"))
+    }
+
+    @Test fun `a queued notDone occurrence write shows a day the server had as done as pending again`() {
+        val answer = okAnswer(
+            """{"today":"2026-11-24","habits":[
+               {"seriesId":"s1","stats":{"today":"done"},"days":[{"date":"2026-11-24","state":"done"}]}]}""",
+        )
+        val read = ApiRequest(HttpMethod.Get, "/api/habits", query = listOf("days" to "365"))
+        val write = pending(
+            QueuedRoute.OCCURRENCE,
+            HttpMethod.Post,
+            "/api/tasks/series/s1/occurrences/2026-11-24",
+            """{"status":"notDone"}""",
+        )
+        val habit = project(read, answer, write).json().getValue("habits").jsonArray.single().jsonObject
+
+        assertEquals(listOf("pending"), habit.getValue("days").jsonArray.map { it.jsonObject.text("state") })
+        assertEquals("pending", habit.getValue("stats").jsonObject.text("today"))
+    }
+
+    @Test fun `a status patch of an occurrence the queue stored or of the open one shows on the habit`() {
+        val answer = okAnswer(
+            """{"today":"2026-11-24","habits":[
+               {"seriesId":"s1","currentItemId":"i-open","stats":{"today":"pending"},"days":[
+                 {"date":"2026-11-23","state":"missed"},{"date":"2026-11-24","state":"pending"}]}]}""",
+        )
+        val read = ApiRequest(HttpMethod.Get, "/api/habits", query = listOf("days" to "365"))
+        val stored = pending(
+            QueuedRoute.OCCURRENCE,
+            HttpMethod.Post,
+            "/api/tasks/series/s1/occurrences/2026-11-24",
+            newId = "n7",
+        )
+        fun shown(vararg writes: PendingWrite): Pair<List<String?>, String?> {
+            val habit = project(read, answer, *writes).json().getValue("habits").jsonArray.single().jsonObject
+            return habit.getValue("days").jsonArray.map { it.jsonObject.text("state") } to
+                habit.getValue("stats").jsonObject.text("today")
+        }
+
+        assertEquals(
+            listOf(
+                listOf("missed", "done") to "done",
+                listOf("missed", "pending") to "pending",
+                listOf("missed", "skipped") to "skipped",
+                listOf("missed", "pending") to "pending",
+                listOf("missed", "pending") to "pending",
+                listOf("missed", "skipped") to "skipped",
+            ),
+            listOf(
+                shown(stored, patchOf("n7", """{"status":"done"}""")),
+                shown(stored, patchOf("n7", """{"status":"done"}"""), patchOf("n7", """{"status":"notDone"}""")),
+                shown(patchOf("i-open", """{"status":"wontDo"}""")),
+                shown(patchOf("i-open", """{"status":"notDone"}""")),
+                shown(patchOf("i-open", """{"status":"done"}"""), patchOf("i-open", """{"status":"notDone"}""")),
+                shown(patchOf("i-open", """{"status":"done"}"""), patchOf("i-open", """{"status":"wontDo"}""")),
+            ),
+        )
+    }
+
     @Test fun `an answered invitation shows its new status`() {
         val answer = pending(
             QueuedRoute.INVITATION_ANSWER,
