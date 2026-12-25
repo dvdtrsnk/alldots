@@ -75,20 +75,11 @@ internal class OwnWrites(private val queue: QueueState, item: String, space: Str
     private val waiting = queue.writes.filter { it.space == space && it.itemId(queue.ids) == item }
     private val settled = queue.settled.filter { it.write.space == space && it.write.itemId(queue.ids) == item }
 
-    /**
-     * The last write that waits and sets [key]; one that creates the item sets every key. `null` when a removal of the
-     * target it set waits behind it.
-     */
-    fun waitingFor(key: String): QueuedWrite? =
-        waiting.lastOrNull { it.fills(relation) || it.sent(key) != null || it.empties(key) }
-            ?.takeUnless { it.empties(key) }
+    /** The last write that waits and sets [key]; one that creates the item sets every key. */
+    fun waitingFor(key: String): QueuedWrite? = waiting.lastOrNull { it.fills(relation) || it.sent(key) != null }
 
     /** Whether an acknowledged write set [key]. */
-    fun settled(key: String): Boolean =
-        settled.any { it.write.fills(relation) || it.write.sent(key) != null || it.write.empties(key) }
-
-    /** Whether this write removes the target of the relation [key]. */
-    private fun QueuedWrite.empties(key: String): Boolean = relation && key in toRequest().emptied()
+    fun settled(key: String): Boolean = settled.any { it.write.fills(relation) || it.write.sent(key) != null }
 
     /** What the server stored for [key] when it acknowledged the last write numbered above [after] that tells. */
     fun newestStored(key: String, after: Long): JsonElement? =
