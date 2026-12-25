@@ -642,9 +642,11 @@ class MergedCollectionReads(
         }
         val full = itemsWithout(null)
         val without = selected.associateWith { itemsWithout(it) }
-        return full.keys.associateWith { tenant ->
+        // A tenant a selection leaves out altogether still counts in the facet that ignores it.
+        val counted = full.keys + without.values.flatMap { it.keys }
+        return counted.associateWith { tenant ->
             propertyKeys.map { key ->
-                FacetResult(key, countsOf(database, key, (without[key] ?: full).getValue(tenant)))
+                FacetResult(key, countsOf(database, key, (without[key] ?: full)[tenant].orEmpty()))
             }
         }
     }
