@@ -71,6 +71,7 @@ private class Answer(val status: Int, val body: String, val movedTo: String? = n
  * sharing and shares it again on command, follows a write sent to where its item was and says so in the header, keeps
  * the keys of creates and keyed actions under the tenant asked, and answers a read of a moved item `410`.
  */
+@Suppress("CyclomaticComplexMethod", "LongParameterList", "ReturnCount", "ComplexCondition") // A fake server's routes.
 internal class MovedServer {
     val rows = mutableMapOf(
         ROOT_PROJECT to MovedRow("projects", "Cottage"),
@@ -103,6 +104,9 @@ internal class MovedServer {
 
     /** The next write waits for this before it is answered. */
     var held: CompletableDeferred<Unit>? = null
+
+    /** The next read of a page is answered as the server holds it then, and the answer waits for this. */
+    var heldRead: CompletableDeferred<Unit>? = null
 
     val requests = mutableListOf<Recorded>()
     val applied = mutableListOf<String>()
@@ -140,9 +144,11 @@ internal class MovedServer {
         val path = match?.groupValues?.get(2) ?: fullPath
         requests += Recorded(asked, method.value, path, headers["Idempotency-Key"])
         if (method != HttpMethod.Get) held?.also { held = null }?.await()
-        val probed = probeAnswer?.takeIf { asked != null && method == HttpMethod.Get && path == "/api/items/$ROOT_PROJECT" }
+        val probes = asked != null && method == HttpMethod.Get && path == "/api/items/$ROOT_PROJECT"
+        val probed = probeAnswer?.takeIf { probes }
         if (probed == 0) error("no answer")
         val answer = probed?.let { refusal(it, "failed") } ?: respondTo(method, asked, path, body, headers)
+        if (method == HttpMethod.Get && path.endsWith("/page.md")) heldRead?.also { heldRead = null }?.await()
         if (loseNextAnswer && method != HttpMethod.Get) {
             loseNextAnswer = false
             error("the answer is lost")
@@ -199,9 +205,11 @@ internal class MovedServer {
         return """{"tenant":{"timezone":"UTC","today":"2026-11-23"},"databases":[$databases]}"""
     }
 
+    private fun MovedRow.properties() = JsonObject((values + ("name" to name)).mapValues { JsonPrimitive(it.value) })
+
     private fun json(itemId: String, row: MovedRow, space: String?): String =
         """{"id":"$itemId","databaseId":"${databaseId(row.database, space)}","version":"${row.version}",""" +
-            """"properties":${JsonObject((row.values + ("name" to row.name)).mapValues { JsonPrimitive(it.value) })},""" +
+            """"properties":${row.properties()},""" +
             """"relations":{},"links":{}}"""
 
     private fun query(asked: String?, path: String): Answer {
@@ -334,8 +342,8 @@ open class MovedItemsFixture : QueueReplayFixture() {
                     headers,
                 )
                 val all = extra + (HttpHeaders.ContentType to "application/json")
-                respond(body, HttpStatusCode.fromValue(status), headersOf(*all.map { it.key to listOf(it.value) }
-                    .toTypedArray()))
+                val sent = all.map { it.key to listOf(it.value) }.toTypedArray()
+                respond(body, HttpStatusCode.fromValue(status), headersOf(*sent))
             }
         }
         val own = AuthenticatedApi(

@@ -47,9 +47,9 @@ internal class KeptMoves {
         val before = record { known ->
             known - MovedFrom(itemId, to) + (MovedFrom(itemId, from) to MovedTo(to))
         }
-        if (before[MovedFrom(itemId, from)] == MovedTo(to)) return false
-        mutableItems.tryEmit(MovedItem(itemId, tenant(from), tenant(to)))
-        return true
+        val news = before[MovedFrom(itemId, from)] != MovedTo(to)
+        if (news) mutableItems.tryEmit(MovedItem(itemId, tenant(from), tenant(to)))
+        return news
     }
 
     /** Tells once more that the item [itemId] is in [to], for a screen that was opened after the move was learned. */
@@ -63,9 +63,9 @@ internal class KeptMoves {
         val before = record { known ->
             known.filterValues { it.space != space } + (MovedFrom(null, space) to MovedTo(to))
         }
-        if (before[MovedFrom(null, space)] == MovedTo(to)) return false
-        mutableItems.tryEmit(MovedItem(projectId, Tenant.Space(space), tenant(to), everything = true))
-        return true
+        val news = before[MovedFrom(null, space)] != MovedTo(to)
+        if (news) mutableItems.tryEmit(MovedItem(projectId, Tenant.Space(space), tenant(to), everything = true))
+        return news
     }
 
     fun clear() {

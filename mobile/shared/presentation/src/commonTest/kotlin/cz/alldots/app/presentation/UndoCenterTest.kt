@@ -64,7 +64,8 @@ class UndoCenterTest : MainDispatcherTest() {
         for (kind in listOf(FailureKind.NOT_FOUND, FailureKind.UNAVAILABLE)) {
             ran.clear()
             center.clear()
-            center.record(UndoKind.EDIT_TASK, undo = write("$kind", RepositoryResult.Failure(kind)), redo = write("redo"))
+            val failing = write("$kind", RepositoryResult.Failure(kind))
+            center.record(UndoKind.EDIT_TASK, undo = failing, redo = write("redo"))
             center.undo()
             runCurrent()
             center.undo()
