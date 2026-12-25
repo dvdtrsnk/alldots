@@ -1085,8 +1085,8 @@ A shared space's content is kept apart from the personal tenant's
 offline set, the queue and the app module tables decide on the inner `/api/...` path, and only the request that goes out
 is `/api/spaces/<spaceId>` + path (`AuthenticatedApi.inSpace`). A request of a family that stays personal (`SpaceRoutes`)
 is refused in a space as `NOT_FOUND` without being sent; a space serves `GET /api/calendar/timeline`, `/agenda` and a
-calendar's `cancellation-impact` and the member's `/api/calendar/feed-link` besides `/api/calendar/reminders`, the task routes under `/api/tasks/` except a series'
-`/habit`, the event series routes under `/api/events/series/` and `POST /api/calendar/items/:id/duplicate`. The key of a kept answer, a queued write and a kept page, the
+calendar's `cancellation-impact` and the member's `/api/calendar/feed-link` besides `/api/calendar/reminders`, the task routes under `/api/tasks/`, a series'
+`/habit` among them, `/api/habits` and `/api/habits/<series>`, the event series routes under `/api/events/series/` and `POST /api/calendar/items/:id/duplicate`. The key of a kept answer, a queued write and a kept page, the
 cached schema and the database ids of `ItemsApi` include the space, and the personal keys and files stay as they were; a
 space's files carry a prefix of its id, and `spaces.json` of the account names the spaces the device keeps anything of.
 A personal answer about one space, its members (`GET /api/spaces/<id>/members`), is asked of the personal tenant but
@@ -1479,6 +1479,32 @@ _Mobile_ section).
 - The delete impact of a project (`DeleteImpact.subprojects`) is the one place that says how many subprojects the delete
   leaves at the top level: the server also lists them as a `projects` related row, which the data layer drops when
   `subprojects` is above 0 so the confirmation does not name them twice.
+
+## Projects of several tenants
+
+A shared project lives in a tenant of its own and stays one of the person's projects.
+
+- A value of `core`, `presentation` or CoreKit names a tenant with `spaceId`, `null` for the personal one; a value of
+  `domain` with `tenant: Tenant` (`Tenant.spaceId` and `tenantOf` convert). `ProjectRef.isShared` is set on the root of a
+  shared project only, which carries the mark, and `readOnly` on every project of a tenant where the person is a viewer.
+- `SharedContent` (`shared/data`) is what a window shows the projects of several tenants with: `sharedProjects`, the
+  `tenants` registry, the `catalog` and the `moves`. It takes the api of a space from `HomeSDK.space` at the moment of
+  each request, so a space that was lost and joined again is read with its new one.
+- `SharedProjectsRepository` lists the spaces that hold a project and the person's own places of them
+  (`GET /api/shared-projects/places`): the areas, which are keys of the personal `Projects.tags`, and the personal project
+  the shared one stands below. A project without areas of its own has those of the nearest project above it in the same
+  shared project. When the places cannot be read the projects come without them.
+- `ItemTenants` holds which tenant an item is in, one per `HomeSDK`: the reads of several tenants and a finished move
+  tell it, the latest word wins, and a lost space is forgotten. `TenantItemRepository` sends each call to the tenant of
+  the item.
+- `TenantReads` is the one place that knows how many requests a read of several tenants makes. Each request goes through
+  the api of its tenant, so its answer is kept under that tenant, and the answer of a space lost meanwhile is a failure.
+  `MergedCatalogRepository` reads every project of every tenant through it: a shared tenant that cannot be read is left
+  out, a failed personal read fails.
+- A move of one item to a project of another tenant is `ItemMoveRepository` over `POST /api/items/:id/move-to-project`,
+  sent to the tenant that holds the item. Its dry run says whether the people who see the item change; `ItemMoveFlow`
+  (`shared/presentation`) asks for a confirmation when they do. The move goes out after every waiting change and is never
+  queued.
 
 ## Decisions
 
