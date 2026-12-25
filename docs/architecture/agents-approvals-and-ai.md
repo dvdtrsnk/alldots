@@ -745,6 +745,41 @@ space's scope.
   that closes a failed run when Postgres ends it for a deadlock (`retryingTransientConflicts`), so the run does not
   stay open.
 
+## The agent of a shared project
+
+The move of a project into its space takes the project's agent along (`data/projectTransfer/parts/agent.ts`), and the
+move back returns it (`agentReturn.ts`). **Nothing another person wrote or changed last runs before the owner confirmed
+it**, since an agent of a personal tenant writes to every database of its person that is not sensitive.
+
+- **Writers.** A writer of a project's instructions, heartbeats or tool grants holds the live project `FOR SHARE`
+  before it locks a row of theirs (`holdLiveProject`), and the creation of a run holds it `FOR KEY SHARE`, so a write
+  or a run that waits for a move is refused and leaves nothing behind.
+- **Into the space.** The instructions move under a new version token with the user who saved them last. Every
+  heartbeat is copied under a new id with its state, its rule (the watched database mapped by key) and its due time; a
+  time that was queued and started no run stays due. The original names its copy (`transferred_to`), is switched off and
+  is neither listed nor fired. Grants of tools are parked. Runs, threads, decided approvals, costs and drift findings stay
+  with the owner. The move waits for a working run until ten minutes after the sharing started and then closes it as
+  `interrupted`; it closes the open approvals of the project's runs, so none of them executes, and resolves the
+  project's problems.
+- **Back, instructions.** The space's text is the project's when the owner saved it last or it equals the text from
+  before the sharing. Otherwise that older text is active, or none, and the space's is a **proposed text**
+  (`project_agent_guidance.proposed_markdown`, `proposed_version`, `proposed_by_name`) that no prompt, check or run
+  reads. `GET /api/projects/:id/agent-guidance` gives it as `proposed` (`text`, `version`, `savedByName`, or `null`); a
+  `PUT` of a text, or of `{ "proposed": "accept" | "discard" }`, which answers what `GET` answers then, ends it.
+  Instructions the owner emptied last stay empty (`project_agent_guidance_versions.cleared_by`).
+- **Back, heartbeats.** A heartbeat updates its original. One whose name, task, rule and state are as the move made them
+  runs as before the sharing. A changed one takes the space's values when the owner changed it last
+  (`project_heartbeats.updated_by`); otherwise, like one a member made, and like an original whose copy is gone, it is
+  switched off with `review_required`. Such a heartbeat is in no agent's manifest or listing and fires in no way until
+  the owner changes its state, rule or task. The drift heartbeat follows the active instructions. Each heartbeat keeps
+  how its last run in the space ended (`carried_outcome`); the runs end and are purged with the space.
+- **Back, grants and copies.** A parked grant returns when its server and tool still exist and neither instructions nor a
+  heartbeat of the project wait for the owner. The space's own MCP servers are purged with it. A sharing ended with
+  `trash` leaves every heartbeat of the project off.
+- **Notifications and chats.** An unread notification of the owner that opens a moved item names the space in
+  `payload.spaceId` while the item is there, and none afterwards; what the space told the owner about a returned item
+  comes along. Nothing is pushed again. A hand-off of a chat to the space that waits for its report is finished.
+
 ## Voice and speech
 
 - One authenticated WebSocket to `alldots-api` (`backend/services/alldots-api/src/voiceChannel.ts`), one voice-owning

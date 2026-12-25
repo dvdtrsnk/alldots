@@ -79,7 +79,7 @@ export async function seedProjectAgentGuidanceFromLegacyText(
   const inserted = await client.query(
     `INSERT INTO project_agent_guidance (project_item_id, owner_user_id, markdown, updated_at)
      VALUES ($1, $2, $3, $4)
-     ON CONFLICT (project_item_id) DO NOTHING`,
+     ON CONFLICT (tenant_id, project_item_id) DO NOTHING`,
     [input.projectItemId, input.ownerUserId, markdown, version],
   );
   if ((inserted.rowCount ?? 0) === 0) return false;

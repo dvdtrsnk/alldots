@@ -1,6 +1,11 @@
+import { z } from "zod";
+import { AGENT_RUN_ERROR_CODES } from "../agentRuns/agentRunErrorCodes.js";
 import { randomUUID } from "node:crypto";
 import type { Pool, PoolClient } from "pg";
 import { enqueueJob } from "@alldots/queue";
+import { currentActingUserId } from "@alldots/shared";
+import { getTenantOwnerUserId } from "../auth/usersStore.js";
+import { holdLiveProject } from "../projects/projectHold.js";
 import { databaseClosedSql } from "../appModules/closedAppModuleDatabases.js";
 import { tenantLane } from "../tenancy/tenantLane.js";
 import { NotFoundError, ValidationError } from "../errors.js";
@@ -154,8 +159,9 @@ export async function createHeartbeat(
     enabled && !isOnItemEventRule(rule) ? await computeNextFireAtNow(client, rule, moduleRuleKinds) : null;
 
   const { rows } = await client.query<HeartbeatDbRow>(
-    `INSERT INTO project_heartbeats (project_item_id, name, rule, action_id, action_config, enabled, next_fire_at, origin)
-     VALUES ($1, $2, $3::jsonb, $4, $5::jsonb, $6, $7, $8)
+    `INSERT INTO project_heartbeats
+       (project_item_id, name, rule, action_id, action_config, enabled, next_fire_at, origin, updated_by)
+     VALUES ($1, $2, $3::jsonb, $4, $5::jsonb, $6, $7, $8, $9)
      RETURNING ${COLUMNS}`,
     [
       input.projectItemId,
@@ -166,6 +172,7 @@ export async function createHeartbeat(
       enabled,
       nextFireAt,
       input.origin ?? "system",
+      currentActingUserId(),
     ],
   );
   return announceUserHeartbeatChange(client, mapRow(requireSingleRow(rows, "project_heartbeats row"), moduleRuleKinds));
@@ -208,7 +215,7 @@ export async function listHeartbeatsByProject(
 ): Promise<HeartbeatRow[]> {
   const { rows } = await client.query<HeartbeatDbRow>(
     `SELECT ${COLUMNS} FROM project_heartbeats
-     WHERE project_item_id = $1 AND ($2::text IS NULL OR origin = $2)
+     WHERE project_item_id = $1 AND ($2::text IS NULL OR origin = $2) AND transferred_to IS NULL
      ORDER BY created_at ASC, id ASC`,
     [projectItemId, origin],
   );
@@ -221,6 +228,38 @@ export interface LastFinishedOccurrenceRun {
   scheduledFor: string;
   /** The run with the highest `attempt` (as `getLatestRunOfOccurrence` returns). */
   runId: string;
+}
+
+const carriedOutcomeSchema = z.object({
+  at: z.string().datetime({ offset: true }),
+  status: z.enum(["ok", "failed"]),
+  errorCode: z.enum(AGENT_RUN_ERROR_CODES).nullable(),
+});
+
+/** How the last run of a heartbeat ended in the tenant it ran in before, which keeps that run. */
+export type CarriedOutcome = z.infer<typeof carriedOutcomeSchema>;
+
+/**
+ * Per heartbeat, the carried outcome that no finished run of this tenant supersedes; `lastRuns` is what
+ * `listLastFinishedOccurrenceRuns` read for the same heartbeats.
+ */
+export async function listCarriedOutcomes(
+  client: Pool | PoolClient,
+  heartbeatIds: readonly string[],
+  lastRuns: readonly LastFinishedOccurrenceRun[],
+): Promise<Map<string, CarriedOutcome>> {
+  const { rows } = await client.query<{ id: string; carried_outcome: unknown }>(
+    "SELECT id, carried_outcome FROM project_heartbeats WHERE id = ANY($1::uuid[]) AND carried_outcome IS NOT NULL",
+    [heartbeatIds],
+  );
+  const ran = new Map(lastRuns.map((last) => [last.heartbeatId, last.scheduledFor]));
+  return new Map(
+    rows.flatMap((row) => {
+      const outcome = carriedOutcomeSchema.parse(row.carried_outcome);
+      const last = ran.get(row.id);
+      return last === undefined || Date.parse(last) < Date.parse(outcome.at) ? [[row.id, outcome] as const] : [];
+    }),
+  );
 }
 
 /**
@@ -257,6 +296,51 @@ export async function listLastFinishedOccurrenceRuns(
   }));
 }
 
+/**
+ * What an agent may read of the heartbeats: not the history a move left behind, and nothing that waits for its owner's
+ * review, whose name and task somebody else wrote.
+ */
+export function agentReadableHeartbeatSql(heartbeat: string): string {
+  return `${heartbeat}.transferred_to IS NULL AND NOT ${heartbeat}.review_required`;
+}
+
+/** The heartbeat a waiting fire job may run; `null` for one that is deleted, moved on or waiting for a review. */
+export async function getFireableHeartbeat(
+  client: PoolClient,
+  id: string,
+  moduleRuleKinds: HeartbeatRuleKindRegistry = new Map(),
+): Promise<HeartbeatRow | null> {
+  const { rows } = await client.query<HeartbeatDbRow>(
+    `SELECT ${COLUMNS} FROM project_heartbeats WHERE id = $1 AND ${agentReadableHeartbeatSql("project_heartbeats")}`,
+    [id],
+  );
+  return rows[0] ? mapRow(rows[0], moduleRuleKinds) : null;
+}
+
+/** Whether the heartbeat still fires here: no move took it away and it waits for no review. */
+export async function isHeartbeatFireable(client: PoolClient, id: string): Promise<boolean> {
+  const sql = `SELECT 1 FROM project_heartbeats h WHERE h.id = $1 AND ${agentReadableHeartbeatSql("h")}`;
+  return (await client.query(sql, [id])).rows.length > 0;
+}
+
+/**
+ * For a change of a heartbeat: holds its live project and then locks the row, as a move of the project does. `null` for
+ * an unknown heartbeat.
+ */
+export async function lockHeartbeatForWrite(
+  client: PoolClient,
+  heartbeatId: string,
+  moduleRuleKinds: HeartbeatRuleKindRegistry = new Map(),
+): Promise<HeartbeatRow | null> {
+  const { rows } = await client.query<{ project_item_id: string }>(
+    "SELECT project_item_id FROM project_heartbeats WHERE id = $1 AND transferred_to IS NULL",
+    [heartbeatId],
+  );
+  if (!rows[0]) return null;
+  await holdLiveProject(client, rows[0].project_item_id);
+  return lockHeartbeatForManualFire(client, heartbeatId, null, moduleRuleKinds);
+}
+
 /** One `WHERE` on id and project, so another project's id is indistinguishable from an unknown one. */
 export async function getHeartbeatForProject(
   client: Pool | PoolClient,
@@ -265,7 +349,8 @@ export async function getHeartbeatForProject(
   moduleRuleKinds: HeartbeatRuleKindRegistry = new Map(),
 ): Promise<HeartbeatRow | null> {
   const { rows } = await client.query<HeartbeatDbRow>(
-    `SELECT ${COLUMNS} FROM project_heartbeats WHERE id = $1 AND project_item_id = $2`,
+    `SELECT ${COLUMNS} FROM project_heartbeats h
+      WHERE h.id = $1 AND h.project_item_id = $2 AND ${agentReadableHeartbeatSql("h")}`,
     [heartbeatId, projectItemId],
   );
   return rows[0] ? mapRow(rows[0], moduleRuleKinds, { tolerateUnknownRuleKind: true }) : null;
@@ -296,6 +381,7 @@ export async function listHeartbeatsVisibleToChatRun(
   const { rows } = await client.query<HeartbeatDbRow>(
     `SELECT ${COLUMNS} FROM project_heartbeats h
      WHERE ${SENSITIVE_PROJECT_HEARTBEAT_EXCLUSION} AND NOT ${closedAppModuleHeartbeatSql("h")}
+       AND ${agentReadableHeartbeatSql("h")}
      ORDER BY h.created_at ASC, h.id ASC`,
     [callingProjectItemId],
   );
@@ -311,7 +397,8 @@ export async function getHeartbeatVisibleToChatRun(
 ): Promise<HeartbeatRow | null> {
   const { rows } = await client.query<HeartbeatDbRow>(
     `SELECT ${COLUMNS} FROM project_heartbeats h
-     WHERE h.id = $2 AND ${SENSITIVE_PROJECT_HEARTBEAT_EXCLUSION} AND NOT ${closedAppModuleHeartbeatSql("h")}`,
+     WHERE h.id = $2 AND ${SENSITIVE_PROJECT_HEARTBEAT_EXCLUSION} AND NOT ${closedAppModuleHeartbeatSql("h")}
+       AND ${agentReadableHeartbeatSql("h")}`,
     [callingProjectItemId, heartbeatId],
   );
   return rows[0] ? mapRow(rows[0], moduleRuleKinds, { tolerateUnknownRuleKind: true }) : null;
@@ -325,7 +412,7 @@ export async function listHeartbeatsVisibleToProjectRun(
 ): Promise<HeartbeatRow[]> {
   const { rows } = await client.query<HeartbeatDbRow>(
     `SELECT ${COLUMNS} FROM project_heartbeats h
-     WHERE h.project_item_id = $1 AND NOT ${closedAppModuleHeartbeatSql("h")}
+     WHERE h.project_item_id = $1 AND NOT ${closedAppModuleHeartbeatSql("h")} AND ${agentReadableHeartbeatSql("h")}
      ORDER BY h.created_at ASC, h.id ASC`,
     [projectItemId],
   );
@@ -341,7 +428,8 @@ export async function getHeartbeatVisibleToProjectRun(
 ): Promise<HeartbeatRow | null> {
   const { rows } = await client.query<HeartbeatDbRow>(
     `SELECT ${COLUMNS} FROM project_heartbeats h
-     WHERE h.id = $1 AND h.project_item_id = $2 AND NOT ${closedAppModuleHeartbeatSql("h")}`,
+     WHERE h.id = $1 AND h.project_item_id = $2 AND NOT ${closedAppModuleHeartbeatSql("h")}
+       AND ${agentReadableHeartbeatSql("h")}`,
     [heartbeatId, projectItemId],
   );
   return rows[0] ? mapRow(rows[0], moduleRuleKinds, { tolerateUnknownRuleKind: true }) : null;
@@ -379,7 +467,7 @@ export async function lockHeartbeatForManualFire(
     : "";
   const { rows } = await client.query<HeartbeatDbRow>(
     `SELECT ${COLUMNS} FROM project_heartbeats
-     WHERE id = $1 AND ($2::uuid IS NULL OR project_item_id = $2::uuid) ${hideClosed}
+     WHERE id = $1 AND ($2::uuid IS NULL OR project_item_id = $2::uuid) AND transferred_to IS NULL ${hideClosed}
      FOR UPDATE`,
     [heartbeatId, projectItemId],
   );
@@ -407,8 +495,10 @@ export async function updateHeartbeatRule(
       : null;
 
   const { rows } = await client.query<HeartbeatDbRow>(
-    `UPDATE project_heartbeats SET rule = $2::jsonb, next_fire_at = $3 WHERE id = $1 RETURNING ${COLUMNS}`,
-    [id, JSON.stringify(rule), nextFireAt],
+    `UPDATE project_heartbeats
+        SET rule = $2::jsonb, next_fire_at = $3, updated_by = $4, review_required = false
+      WHERE id = $1 RETURNING ${COLUMNS}`,
+    [id, JSON.stringify(rule), nextFireAt, currentActingUserId()],
   );
   return announceUserHeartbeatChange(client, mapRow(requireSingleRow(rows, "project_heartbeats row"), moduleRuleKinds));
 }
@@ -430,8 +520,10 @@ export async function updateHeartbeatName(
     });
   }
   const { rows, rowCount } = await client.query<HeartbeatDbRow>(
-    `UPDATE project_heartbeats SET name = $2 WHERE id = $1 RETURNING ${COLUMNS}`,
-    [id, trimmed],
+    `UPDATE project_heartbeats
+        SET name = $2, updated_by = CASE WHEN $3::uuid IS NOT DISTINCT FROM $4::uuid THEN updated_by ELSE $3::uuid END
+      WHERE id = $1 RETURNING ${COLUMNS}`,
+    [id, trimmed, currentActingUserId(), await getTenantOwnerUserId(client)],
   );
   return rowCount && rows[0] ? mapRow(rows[0], moduleRuleKinds, { tolerateUnknownRuleKind: true }) : null;
 }
@@ -451,10 +543,11 @@ export async function updateHeartbeatTask(
   // The action check is part of the UPDATE's WHERE, so a concurrent action change cannot slip in between.
   const { rows, rowCount } = await client.query<HeartbeatDbRow>(
     `UPDATE project_heartbeats
-     SET action_config = jsonb_set(action_config, '{task}', to_jsonb($2::text))
+     SET action_config = jsonb_set(action_config, '{task}', to_jsonb($2::text)), updated_by = $4,
+         review_required = false
      WHERE id = $1 AND action_id = $3
      RETURNING ${COLUMNS}`,
-    [id, task, CORE_AGENT_RUN_ACTION_ID],
+    [id, task, CORE_AGENT_RUN_ACTION_ID, currentActingUserId()],
   );
   if (rowCount && rows[0]) return mapRow(rows[0], moduleRuleKinds, { tolerateUnknownRuleKind: true });
   const { rows: existing } = await client.query<{ action_id: string }>(
@@ -477,8 +570,9 @@ export async function setHeartbeatEnabled(
   if (!enabled) {
     // Disabling must not depend on the rule parsing: a heartbeat of a deactivated module must be disable-able.
     const { rows } = await client.query<HeartbeatDbRow>(
-      `UPDATE project_heartbeats SET enabled = false, next_fire_at = NULL WHERE id = $1 RETURNING ${COLUMNS}`,
-      [id],
+      `UPDATE project_heartbeats SET enabled = false, next_fire_at = NULL, updated_by = $2, review_required = false
+        WHERE id = $1 RETURNING ${COLUMNS}`,
+      [id, currentActingUserId()],
     );
     if (!rows[0]) throw new NotFoundError(`Heartbeat ${id} not found`);
     return announceUserHeartbeatChange(client, mapRow(rows[0], moduleRuleKinds, { tolerateUnknownRuleKind: true }));
@@ -491,8 +585,9 @@ export async function setHeartbeatEnabled(
     : null;
 
   const { rows } = await client.query<HeartbeatDbRow>(
-    `UPDATE project_heartbeats SET enabled = true, next_fire_at = $2 WHERE id = $1 RETURNING ${COLUMNS}`,
-    [id, nextFireAt],
+    `UPDATE project_heartbeats SET enabled = true, next_fire_at = $2, updated_by = $3, review_required = false
+      WHERE id = $1 RETURNING ${COLUMNS}`,
+    [id, nextFireAt, currentActingUserId()],
   );
   return announceUserHeartbeatChange(client, mapRow(requireSingleRow(rows, "project_heartbeats row"), moduleRuleKinds));
 }

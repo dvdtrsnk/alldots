@@ -11,6 +11,8 @@ import {
   getLatestRunOfOccurrence,
   type AgentRunRow,
 } from "../agentRuns/agentRunsStore.js";
+import { holdSpaceOwner } from "../auth/usersStore.js";
+import { awaitProjectMove, holdProjectOfRun } from "../projects/projectHold.js";
 import { publishSempThreadInvalidation } from "../realtimeHook.js";
 import { finishTickRunWithMessage, getOrCreateTickThread } from "../semp/sempTickThreadStore.js";
 import { retryingTransientConflicts, withTransaction } from "../db/pool.js";
@@ -21,6 +23,7 @@ import { ValidationError } from "../errors.js";
 import { parseItemRelationFilterConfig, passesItemRelationFilter } from "./itemRelationFilter.js";
 import { parseLiveMailFilterConfig, passesLiveMailFilter } from "./liveMailFilter.js";
 import { logger } from "./logger.js";
+import { isHeartbeatFireable } from "./schedulerStore.js";
 import { parseSenderKnownFilterConfig, passesSenderKnownFilter } from "./senderKnownFilter.js";
 
 export interface ActionContext {
@@ -191,6 +194,14 @@ export function coreAgentRunAction(
     const task = context.itemId ? `${noted}\nTriggering item id: ${context.itemId}` : noted;
     // The tick thread is created on first use and linked to the run in the same transaction.
     const started = await withTransaction(pool, async (client) => {
+      // The projects are held before the tick thread locks the heartbeat, as a move locks a project before its
+      // heartbeats. A move that committed since the heartbeat was read leaves nothing to fire.
+      await holdSpaceOwner(client);
+      if (context.projectItemId) await awaitProjectMove(client, context.projectItemId);
+      if (!(await isHeartbeatFireable(client, context.heartbeatId))) return null;
+      if (runProjectItemId && runProjectItemId !== context.projectItemId) {
+        await holdProjectOfRun(client, runProjectItemId);
+      }
       const tickThread = await getOrCreateTickThread(client, context.heartbeatId);
       if (context.retryOfRunId !== undefined) {
         const retry = await createRetryRun(client, context.heartbeatId, context.retryOfRunId, tickThread.id);
