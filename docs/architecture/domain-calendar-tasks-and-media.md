@@ -1489,7 +1489,8 @@ The move of a project into its space and back (`data/projectTransfer/`, *Project
   change of guests on its way and a leased push.
 - **Back to the owner** every binding of the space ends, and the records of the space's versions are deleted. Where the
   owner had an active binding, the source one first, the bound state of that calendar becomes `event_remote_state` again
-  and the Event is in that calendar; what a push of the source binding still needs goes on as a personal push. Every
+  and the Event is in that calendar; what a push of the source binding still needs goes on as a personal push. A push
+  waiting for another member's calendar ends with its binding and is not sent. Every
   other Event is in the calendar of the owner's own it was in before, else in their default one, so none is created at a
   provider. A state that names no returned Event is dropped and its calendar read in full by the next pass. The return
   waits while a bound push is leased, a sync pass of the owner's account runs or a followed state is held for a deletion
@@ -2385,7 +2386,7 @@ recordings, and the recordings not transcribed yet that a `recording_requests` r
   with the return.
 - A job that was waiting is queued again in the target. A running one holds the move until the transfer is 10 minutes
   old; after that the move takes the last checkpoint, the job is queued in the target, and the old run finds its items
-  gone and stops.
+  gone and stops. A provider call the old run is still making then is made again, and paid again.
 - A reference to what stays on the other side is emptied, parked and restored on the return: the project or Event of a
   recording request, the task of an action item and, where the space gets no copy of them, its person. The person of an
   action item otherwise becomes the copy in the space and the original again. A recording not transcribed yet follows

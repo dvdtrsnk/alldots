@@ -1,5 +1,5 @@
 // The part `recordings` of a shared project: the transcripts of its projects and of their events, the recordings they
-// were made from, and the state of the transcription, so that nothing is transcribed and paid twice.
+// were made from, and the state of the transcription, so that what was transcribed is not transcribed and paid again.
 import type { PoolClient } from "pg";
 import { CORE_TASK_NAMES } from "@alldots/queue";
 import { FILES_MODULE_ID, TRANSCRIPTS_MODULE_ID } from "../../seed/tenDatabaseKeys.js";
