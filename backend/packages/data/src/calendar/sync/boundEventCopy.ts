@@ -9,9 +9,9 @@ import { z } from "zod";
 import { dayOfStart, type LocalStart } from "../syncedEventFields.js";
 import type { CalendarSyncWindow, RemoteEvent, RemoteEventFields } from "./adapter.js";
 import { seriesFieldsOnDay } from "./boundEventOverwritten.js";
-import { seriesRemoteIdOf, type BoundChange, type LiveBoundEvent } from "./boundEventSync.js";
+import { isLeftBehind, seriesRemoteIdOf, type BoundChange, type LiveBoundEvent } from "./boundEventSync.js";
 import type { PreparedPass } from "./calendarSyncPass.js";
-import { remoteEventFieldsSchema } from "./calendarSyncSchemas.js";
+import { baseSnapshotSchema, remoteEventFieldsSchema } from "./calendarSyncSchemas.js";
 import { listBoundEventRemoteStates, type BoundRemoteEvent } from "./calendarSyncStore.js";
 import { mergeBoundEventFields } from "./eventMerge.js";
 import {
@@ -19,6 +19,7 @@ import {
   comparedFields,
   dayBaseOf,
   hasUnseenDetails,
+  providedVersion,
   REMOTE_EVENT_FIELD_KEYS,
   snapshotFields,
   snapshotOf,
@@ -147,6 +148,24 @@ export function withPairedCopy(snapshot: Record<string, unknown>, pairedCopy: Pa
 export function withoutPairedCopy(marked: Record<string, unknown>): Record<string, unknown> {
   const { pairedCopy: _record, dayBase: _named, sentRestore: _restored, ...snapshot } = marked;
   return snapshot;
+}
+
+/**
+ * The version a state holds, without what the sync marked it with: a bound remote event whose binding ended comes back
+ * from it, and an exception that is held back is offered again, when the provider sent nothing newer. One that waits
+ * for its merge comes back as the provider sent it, not with the fields it is to be merged against.
+ */
+export function restoredEvent(row: BoundRemoteEvent): RemoteEvent[] {
+  return storedEvent(row).map((event) => ({ ...event, ...providedVersion(row) }));
+}
+
+/** `restoredEvent` with the fields the state stores, which are the merge base of one that waits for its merge. */
+export function storedEvent(row: BoundRemoteEvent): RemoteEvent[] {
+  if (isLeftBehind(row)) return [];
+  const { awaitsMerge: _merge, heldBack: _held, provided: _sent, ...stored } = withoutPairedCopy(row.baseSnapshot);
+  const snapshot = baseSnapshotSchema.safeParse(stored);
+  const { remoteId, href, etag } = row;
+  return snapshot.success ? [{ ...snapshot.data, remoteId, href, etag }] : [];
 }
 
 /** What the series with the fields `series` gives the day of an exception that starts there at `recurrenceId`. */

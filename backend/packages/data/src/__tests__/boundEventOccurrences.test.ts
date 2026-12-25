@@ -368,7 +368,7 @@ it("a cancelled single Event stays cancelled when the provider restores it", asy
   const lunch = remoteEvent("lunch", { name: "Lunch", date: DAY, timeFrom: "12:00", timeTo: "13:00" });
   const eventId = await worlds.attachRemote(world, world.a, { ...lunch, icalUid: "lunch@provider.example" });
   world.a.fake.deleteEvent("work", "lunch");
-  await worlds.pass(world.a);
+  await worlds.passUntilDecided(world.a);
   const cancelled = await worlds.stored(eventId);
   expect(cancelled.properties.cancelled).toBe(true);
 
@@ -385,7 +385,7 @@ it("a cancelled series stays cancelled when the provider restores it", async () 
   });
   world.a.fake.deleteEvent("work", `weekly-${DAY}`);
   world.a.fake.deleteEvent("work", "weekly");
-  await worlds.pass(world.a);
+  await worlds.passUntilDecided(world.a);
   const cancelled = [await worlds.stored(seriesId), await onlyOccurrence(seriesId)];
   expect(cancelled.map((item) => item.properties.cancelled)).toEqual([true, true]);
 
@@ -782,7 +782,7 @@ describe.each(WRITERS)("a change by $who of a day its calendar has no exception 
     expect(await toldOf(stage)).toEqual([itemId]);
   });
 
-  it("is told by the next pass when the series is gone before the push told it", async () => {
+  it("is told with the cancellation when the series is gone before the push told it", async () => {
     const stage = await stageDay(writerOf);
     const { world, writer, itemId } = stage;
     await worlds.edit(world, writer, itemId, { place: "Room B" });
@@ -791,7 +791,7 @@ describe.each(WRITERS)("a change by $who of a day its calendar has no exception 
     expect(await toldOf(stage)).toEqual([]);
     world.a.fake.deleteEvent("work", "weekly");
 
-    await worlds.pass(world.a);
+    await worlds.passUntilDecided(world.a);
 
     expect(await toldOf(stage)).toContain(itemId);
     const told = await toldOf(stage);
@@ -822,7 +822,7 @@ describe.each(WRITERS)("a change by $who of a day its calendar has no exception 
     const sent = writesOf(stage).length;
     world.a.fake.deleteEvent("work", "weekly");
 
-    await worlds.pass(world.a);
+    await worlds.passUntilDecided(world.a);
 
     expect((await worlds.stored(itemId)).properties.cancelled).toBe(true);
     expect(await toldOf(stage)).toEqual([itemId]);

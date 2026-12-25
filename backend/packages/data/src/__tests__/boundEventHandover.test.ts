@@ -47,6 +47,7 @@ import {
   FakeCalendarProvider,
   remoteEvent,
   runAccountSyncPass,
+  runPassesUntilDecided,
   runQueuedPairingJobs,
   syncAccountCalendars,
 } from "../testSupport/accountCalendarFixture.js";
@@ -151,6 +152,7 @@ async function newWorld(roles: { b?: Exclude<MembershipRole, "owner">; c?: Exclu
 const idRow = z.object({ id: z.uuid() });
 
 const pass = (person: Person) => runAccountSyncPass(pool, person.tenantId, person.accountId, person.fake);
+const passUntilDecided = (person: Person) => runPassesUntilDecided(admin, pool, person);
 
 /** `a` attaches its lunch, sharing its details by default, then each of `copies` syncs its copy of it, in that order. */
 async function attachedLunch(
@@ -455,7 +457,7 @@ describe("after a handover", () => {
     const { world, eventId } = await handedOver();
     world.b.fake.deleteEvent("work", "lunch-b");
 
-    await pass(world.b);
+    await passUntilDecided(world.b);
 
     expect((await spaceItem(world, eventId)).properties.cancelled).toBe(true);
     expect((await bindings(world, eventId)).map(({ who, role, state }) => ({ who, role, state }))).toEqual([
@@ -1318,16 +1320,23 @@ describe("trashing a bound series", () => {
 });
 
 /** The ways the attached Event ends for everyone. */
-const EVENT_ENDINGS: ReadonlyArray<{ what: string; endEvent: (world: World, eventId: string) => Promise<void> }> = [
+const EVENT_ENDINGS: ReadonlyArray<{
+  what: string;
+  /** Runs before the pairing that `endEvent` meets. */
+  prepare: (world: World) => Promise<void>;
+  endEvent: (world: World, eventId: string) => Promise<void>;
+}> = [
   {
     what: "is cancelled by its source's sync",
-    endEvent: async (world) => {
+    prepare: async (world) => {
       world.a.fake.deleteEvent("work", "lunch");
-      await pass(world.a);
+      for (let passes = 0; passes < 2; passes += 1) await pass(world.a);
     },
+    endEvent: (world) => pass(world.a),
   },
   {
     what: "is trashed and its push settled",
+    prepare: () => Promise.resolve(),
     endEvent: async (world, eventId) => {
       await trash(world, eventId, world.a.userId);
       expect(await push(world, eventId, world.a.fake.registry())).toEqual({ kind: "sent", operation: "delete" });
@@ -1375,11 +1384,12 @@ describe("an event that ends while b's copy is being paired", () => {
 
   it.each(PAIRINGS.flatMap((pairing) => EVENT_ENDINGS.map((ending) => ({ ...pairing, ...ending }))))(
     "keeps no binding that $by makes when it $what, and b's next pass brings the copy back",
-    async ({ synced, pair, endEvent }) => {
+    async ({ synced, pair, prepare, endEvent }) => {
       const world = await newWorld();
       world.b.fake.putEvent("work", lunch("lunch-b"));
       if (synced) await pass(world.b);
       const eventId = await attachedLunch(world, []);
+      await prepare(world);
 
       await whilePairing(
         world,

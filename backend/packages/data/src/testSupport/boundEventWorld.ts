@@ -24,10 +24,15 @@ import { activateMembership, setCalendarWriteThrough } from "../tenancy/membersh
 import { provisionTenant } from "../tenancy/provisionTenant.js";
 import { updateSpace } from "../tenancy/updateSpace.js";
 import {
+  adaptersOf,
   FakeCalendarProvider,
   remoteEvent,
+  listHeldCopies,
   runAccountSyncPass,
+  runPassesUntilDecided,
+  runQueuedBoundEventPushes,
   runQueuedMergeProposalJobs,
+  runQueuedPairingJobs,
   syncAccountCalendars,
 } from "./accountCalendarFixture.js";
 import { createTestTenant } from "./testDb.js";
@@ -136,6 +141,9 @@ export const exceptionOf = (
     },
     { seriesRemoteId: series, icalUid: `${series}@provider.example`, etag: `"${randomUUID()}"`, ...extra },
   );
+
+/** More rounds than any deletion takes to be decided and followed by everything it queues. */
+const MAX_SETTLE_ROUNDS = 12;
 
 export function boundEventWorlds(admin: Pool, pool: Pool) {
   const chokePoint = createChokePoint(pool);
@@ -262,6 +270,28 @@ export function boundEventWorlds(admin: Pool, pool: Pool) {
     return z.array(exceptionStateRow).parse(rows);
   }
 
+  /** Everything a pass, a push or a pairing can change of the spaces' Events and of what the people store of them. */
+  async function digestOf(spaces: readonly string[], people: readonly { tenantId: string }[]): Promise<string> {
+    const tenants = [...spaces, ...people.map(({ tenantId }) => tenantId)];
+    const { rows } = await admin.query(
+      `SELECT string_agg(line, E'\n' ORDER BY line) AS digest FROM (
+         SELECT concat_ws(' ', id, version, deleted_at) AS line FROM items WHERE tenant_id = ANY($1::uuid[])
+         UNION ALL
+         SELECT concat_ws(' ', id, role, state) FROM space_event_bindings WHERE tenant_id = ANY($1::uuid[])
+         UNION ALL
+         SELECT concat_ws(' ', calendar_item_id, remote_id, etag, space_event_id, base_snapshot)
+           FROM bound_event_remote_state WHERE tenant_id = ANY($1::uuid[])
+         UNION ALL
+         SELECT concat_ws(' ', event_item_id, status, desired_revision, attempts, last_error_code)
+           FROM bound_event_push_state WHERE tenant_id = ANY($1::uuid[])) lines`,
+      [tenants],
+    );
+    return z.object({ digest: z.string() }).parse(rows[0]).digest;
+  }
+
+  /** The remote ids of the copies whose deletion the person's accounts hold. */
+  const heldCopies = (person: Pick<Person, "tenantId">) => listHeldCopies(admin, person.tenantId);
+
   const readTimeline = async (from: string, to: string): Promise<TimelineEntry[]> => {
     const answer = await createCalendarTimelineRouteHandler(pool)({
       req: { url: `/api/calendar/timeline?from=${from}&to=${to}` },
@@ -383,11 +413,15 @@ export function boundEventWorlds(admin: Pool, pool: Pool) {
         }),
       ),
 
+    /** Proposes the merges of the person's lookalikes, which the last pass queued. */
+    proposeMerges: (person: Person) => runQueuedMergeProposalJobs(admin, pool, person.tenantId),
+
     /** Accepts the proposal to merge the person's own lookalike of the space Event, which the last pass queued. */
     async acceptMerge(person: Person, spaceEventId: string): Promise<void> {
       await runQueuedMergeProposalJobs(admin, pool, person.tenantId);
       const { rows } = await admin.query(
-        "SELECT id FROM event_merge_proposals WHERE tenant_id = $1 AND space_event_id = $2",
+        `SELECT p.id FROM event_merge_proposals p JOIN items i ON i.id = p.event_item_id AND i.deleted_at IS NULL
+          WHERE p.tenant_id = $1 AND p.space_event_id = $2`,
         [person.tenantId, spaceEventId],
       );
       await acceptMergeProposal(pool, person.userId, idRow.parse(rows[0]).id);
@@ -412,6 +446,38 @@ export function boundEventWorlds(admin: Pool, pool: Pool) {
       runInTenant(world.space, () =>
         handleCalendarBoundEventPushTask(pool, { eventItemId }, { adapters: person.fake.registry() }),
       ),
+
+    heldCopies,
+
+    /** Holds the deletions of a member with one account: their next pass decides them. */
+    async holdDeletions(person: Person): Promise<void> {
+      for (let passes = 0; passes < 2; passes += 1) await pass(person);
+      if ((await heldCopies(person)).length === 0) throw new Error("The account holds no deletion");
+    },
+
+    passUntilDecided: (person: Person) => runPassesUntilDecided(admin, pool, person),
+
+    /**
+     * Runs passes of the accounts, and the pairing jobs and pushes the space has queued, until no account holds a
+     * deletion and a round changes nothing any more.
+     */
+    async settle(worlds: BoundWorld | readonly BoundWorld[], accounts: readonly Person[]): Promise<void> {
+      const spaces = ("space" in worlds ? [worlds] : worlds).map(({ space }) => space);
+      const adapters = adaptersOf(accounts);
+      let before = "";
+      for (let round = 0; round < MAX_SETTLE_ROUNDS; round += 1) {
+        for (const account of accounts) await pass(account);
+        for (const space of spaces) {
+          await runQueuedPairingJobs(admin, pool, space);
+          await runQueuedBoundEventPushes(admin, pool, space, adapters);
+        }
+        const held = await Promise.all(accounts.map(heldCopies));
+        const after = await digestOf(spaces, accounts);
+        if (after === before && held.every((copies) => copies.length === 0)) return;
+        before = after;
+      }
+      throw new Error("The spaces did not settle");
+    },
 
     async pushes(world: BoundWorld) {
       const { rows } = await admin.query(

@@ -27,16 +27,12 @@ import type { DatabaseRow, ItemRow } from "../../types.js";
 import { getActiveSpaceMembership, getCalendarWriteThrough } from "../../tenancy/membershipsStore.js";
 import { copyItemMemberValues, lockMembersWithValues } from "../../personalValues/memberPropertyValuesStore.js";
 import {
-  endAllEventBindings,
   endMemberBindings,
-  endSpaceEventBindingsById,
   getSourceOfTruthBinding,
   getSpaceEventBindingById,
   listActiveMemberBindings,
-  lockActiveEventBindings,
   lockSourceRows,
   memberBindingKey,
-  moveSourceToOwnCopy,
   type BindingRole,
   type MemberBindingKey,
   type SpaceEventBinding,
@@ -66,6 +62,8 @@ import {
 } from "./boundEventPushStore.js";
 import type { OverwrittenChange, PushedSpaceEvent } from "./boundEventOverwritten.js";
 import { enqueueCalendarBoundEventPush } from "./calendarAccountSyncEnqueue.js";
+import { applyMasterDeletion } from "./boundEventCancellation.js";
+import type { DeletionDecision } from "./heldDeletions.js";
 import { findOccurrenceItemId, trashedOccurrenceIds } from "./boundEventOccurrences.js";
 import { withMergedExceptionDates } from "./eventMerge.js";
 import { deleteBoundEventRemoteStatesOfCalendars, type BoundRemoteEvent } from "./calendarSyncStore.js";
@@ -239,6 +237,8 @@ export function boundCancellations(
 
 /**
  * `ended`: the binding is not active any more, or its member is no member of the space, so nothing was written.
+ * `held`: the source's copy of a series master or single Event is gone and it is not known yet whether the member
+ * cancelled the event (`decideDeletion`), so nothing was written.
  * `pendingPush`: a member's change of the Event waits for its push to the calendar the provider's change came from, so
  * nothing was written; the stored state must stay, for the push to meet the provider's version and merge.
  * `storedAnew`: a push stored a version of its own since the change was read, which may be the newer one, so nothing was
@@ -261,6 +261,7 @@ export function boundCancellations(
  */
 export type BoundSpaceOutcome =
   | { kind: "ended" }
+  | { kind: "held" }
   | { kind: "pendingPush" }
   | { kind: "storedAnew" }
   | {
@@ -380,7 +381,7 @@ export async function pendingPushTo(
   return pending?.sourceBindingId === source?.id ? pending : null;
 }
 
-async function seriesItemIds(client: PoolClient, eventsDatabaseId: string, masterId: string): Promise<string[]> {
+export async function seriesItemIds(client: PoolClient, eventsDatabaseId: string, masterId: string): Promise<string[]> {
   const { rows } = await client.query<{ id: string }>(
     `SELECT id FROM items
       WHERE database_id = $1 AND deleted_at IS NULL AND properties->>$3 = $2
@@ -668,36 +669,6 @@ export async function cancelItem(
 }
 
 /**
- * The provider deleted the series master or single Event of a `sourceOfTruth` binding: marks the space Event and the
- * occurrence items of the series `cancelled` and ends every binding of the Event. The Events stay. Answers those with a
- * change that waited for its push to the source, which is lost: the push is queued to tell it, also that of the push that
- * brings the deletion.
- */
-async function cancelEvent(
-  client: PoolClient,
-  eventsDatabaseId: string,
-  { row, binding }: LiveBoundEvent,
-  source: SpaceEventBinding,
-): Promise<PushedSpaceEvent[]> {
-  const spaceZone = await getSystemTimezone(client);
-  const lost: PushedSpaceEvent[] = [];
-  const cancel = async (itemId: string, series: ItemRow | null): Promise<void> => {
-    const item = await cancelItem(client, eventsDatabaseId, itemId, binding.userId);
-    if (item === null) return;
-    const change = await recordBoundEventPushCancelled(client, itemId, source.id);
-    if (change === null) return;
-    await enqueueCalendarBoundEventPush(client, itemId);
-    lost.push({ item, series, privateDetails: source.privateDetails, spaceZone, ...change });
-  };
-  // The occurrence items are listed with the series row held, which the creation of one takes.
-  await cancel(row.spaceEventId, null);
-  const series = await getItemById(client, eventsDatabaseId, row.spaceEventId);
-  for (const itemId of await seriesItemIds(client, eventsDatabaseId, row.spaceEventId)) await cancel(itemId, series);
-  await endAllEventBindings(client, binding.spaceId, binding.masterEventId);
-  return lost;
-}
-
-/**
  * The provider set the exception back to its series: while the space series has the occurrence too, its item becomes a
  * plain occurrence again and what the provider still needed of it is forgotten. `null`, with nothing written, when the
  * series does not have it. An item that is a plain occurrence already stays as it is, so a repeat leaves what a member
@@ -758,39 +729,6 @@ export async function writeBoundItem(
       actingUserId,
     },
   );
-}
-
-/**
- * The provider deleted the member's copy of a series master or single Event. Seen through the `sourceOfTruth` it cancels
- * the Event, unless the member holds another writable copy of it: they moved it between their own calendars, that
- * copy's binding becomes the source, and `carryMove` brings what the member changed on the way. Another member's copy
- * never takes over here, as that would hide a cancellation. Seen through any other binding, only that binding ends.
- *
- * The caller holds the memberships and the Event's `sourceOfTruth` rows (`lockEventSource`). For a cancellation the
- * other active bindings come next, before any item: a member's sync holds its binding while it waits for the item.
- */
-async function applyMasterDeletion(
-  client: PoolClient,
-  events: DatabaseRow,
-  { live }: Extract<BoundChange, { kind: "cancel" }>,
-  { carryMove }: BoundChangeOptions,
-): Promise<BoundSpaceOutcome> {
-  const { binding, row } = live;
-  const { spaceId, masterEventId } = binding;
-  const current = await getSpaceEventBindingById(client, spaceId, binding.bindingId);
-  if (current?.state !== "active" || current.userId !== binding.userId) return { kind: "ended" };
-  if (current.role !== "sourceOfTruth") {
-    await endSpaceEventBindingsById(client, spaceId, [current.id]);
-    return { kind: "applied", spaceEventId: row.spaceEventId };
-  }
-  const successor = await moveSourceToOwnCopy(client, spaceId, masterEventId, current);
-  if (successor === null) {
-    await lockActiveEventBindings(client, spaceId, masterEventId);
-    const lost = await cancelEvent(client, events.id, live, current);
-    return { kind: "applied", spaceEventId: row.spaceEventId, lost };
-  }
-  const moved = await carryMove?.(client, { events, binding, source: current, successor });
-  return { kind: "applied", spaceEventId: row.spaceEventId, movedTo: successor.calendarItemId, ...moved };
 }
 
 /** The Event's source of truth went to another member between its read and its lock; the transaction starts over. */
@@ -1118,6 +1056,11 @@ export interface BoundChangeOptions {
    * the Event's row with no change of it pending; it must read in a transaction of its own that waits for no lock.
    */
   isStoredAnew?: () => Promise<boolean>;
+  /**
+   * What becomes of the Event whose source's copy is deleted while no other copy of the member's is bound to it, by the
+   * Event's UID; without it the deletion is held. It must read in a transaction of its own that waits for no lock.
+   */
+  decideDeletion?: (eventUid: string | null) => Promise<DeletionDecision>;
   /**
    * Runs in the space's transaction after a deletion made the member's other copy the Event's source, before any item is
    * locked: writes what the member changed with the move and leaves the waiting changes to that copy's calendar.

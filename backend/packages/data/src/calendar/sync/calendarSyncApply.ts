@@ -35,7 +35,7 @@ import { accountOwnAddresses, reconcileSyncedInvitations, type RestatedEvent } f
 import { getTenantUserId } from "../../auth/usersStore.js";
 import { takeOverAwaitingSources } from "../calendarSourceTakeover.js";
 import { setMemberBindingsWritable } from "../calendarBindingStore.js";
-import { isToSettle, pairedCopyOf } from "./boundEventCopy.js";
+import { isToSettle, pairedCopyOf, restoredEvent } from "./boundEventCopy.js";
 import { isOlderSequence, pairableEvents, type PairableEvent } from "./boundEventPairing.js";
 import type { RemoteEvent, RemoteEventFields } from "./adapter.js";
 import {
@@ -47,6 +47,8 @@ import {
 } from "./boundEventSync.js";
 import { lockCalendarAccountSync } from "./calendarAccountSyncGuard.js";
 import { withMergedExceptionDates } from "./eventMerge.js";
+import { recordPassRead } from "./heldDeletions.js";
+import { endGoneMarks } from "./heldDeletionStore.js";
 import {
   NOTIFIED_EVENT_FIELD_KEYS,
   notifyCalendarChanges,
@@ -64,16 +66,15 @@ import {
   boundSincePrepared,
   boundStateKey,
   deleteSettledBoundStates,
-  goneRemoteIds,
   isHeldVersion,
   pairRemoteEvents,
-  restoredEvent,
   resumeWaitingBoundPushes,
   tellLeftCancellations,
 } from "./boundEventPass.js";
 import {
   enterClaimedStep,
   refusedField,
+  withoutSeries,
   type BoundOperation,
   type CalendarSyncApplyInput,
   type EventOperation,
@@ -98,7 +99,7 @@ import {
 } from "./remoteEventPatch.js";
 import {
   claimCalendarSyncPass,
-  confirmBoundEventsGone,
+  clearCalendarCursor,
   deleteCalendarRemoteStates,
   deleteEventRemoteStates,
   getCalendarAccountSyncState,
@@ -223,16 +224,16 @@ interface BatchOutcome {
  * update their Invitations row, and an Event the provider deleted cancels its invitation.
  *
  * The final step stores the cursors, except of a calendar whose changes the next pass has to see again (it keeps the
- * old cursor, or has none when it is to be fetched in full: `refetch`), confirms the deletions of bound events that
- * pushes met before the pass read the calendars (`confirmBoundEventsGone`), re-queues the pushes of personal Events
+ * old cursor, or has none when it is to be fetched in full: `refetch`), re-queues the pushes of personal Events
  * that waited for the account to work again or for a series, writes the change notifications collected over the
- * batches, records `ok` and resolves the account's problem. Except in the account's initial sync, the Events added,
+ * batches, records `ok` and from when on the pass read the calendars (`recordPassRead`), and resolves the account's
+ * problem. Except in the account's initial sync, the Events added,
  * cancelled, or changed in title, time or place in a calendar that was tracked before this pass and has `notify` on are
  * notified; a change that leaves those fields as the Event already had them locally (the echo of a local edit) is not
  * news, and an Event whose invitation was notified gets no notice of its own. A pass that ends early writes none of
  * these notices; an invitation's own notification commits with its batch. Once the final step committed, the pushes of
  * bound space Events that waited for
- * this pass are queued (`resumeWaitingBoundPushes`).
+ * this pass are queued (`resumeWaitingBoundPushes`), except those whose copy has its deletion held.
  */
 export async function applyCalendarSync(pool: Pool, input: CalendarSyncApplyInput): Promise<CalendarSyncApplyResult> {
   const passId = randomUUID();
@@ -392,12 +393,13 @@ async function preparePass(
   const endedBoundStates: BoundRemoteEvent[] = [];
   for (const target of targets) {
     const storedEvents = await listEventRemoteStates(client, target.calendarItemId);
-    const boundRows = await listBoundEventRemoteStates(client, [target.calendarItemId]);
+    const storedIds = new Set(storedEvents.map((event) => event.remoteId));
+    const { boundRows, heldIds } = await takeUpBoundStates(client, input, target, storedIds);
     for (const row of boundRows) knownBoundStates.add(boundStateKey(row));
     // A binding that ended elsewhere (the member left, was removed or became a viewer) leaves the remote event to the
-    // personal sync, which treats it as one it does not know, or as deleted when a push and a later pass found it
-    // gone. Its state stays until the batch that handles it. One that names this tenant, of an exception whose series
-    // is live, is offered to the space again as a bound change.
+    // personal sync, which treats it as one it does not know, or as deleted when the provider has it no more. Its
+    // state stays until the batch that handles it, and until the event is read again while its deletion is held. One
+    // that names this tenant, of an exception whose series is live, is offered to the space again as a bound change.
     const { live, ended } = await classifyBoundEvents(client, boundRows);
     endedBoundStates.push(...ended);
     const boundById = new Map(boundRows.map((row) => [row.remoteId, row]));
@@ -405,9 +407,9 @@ async function preparePass(
       withStoredDetails(event, boundById.get(event.remoteId)?.baseSnapshot),
     );
     const fetched = new Set(fetchedUpserts.map((event) => event.remoteId));
-    const deleted = new Set(
-      [...target.changes.deletions, ...goneRemoteIds(ended)].filter((remoteId) => !fetched.has(remoteId)),
-    );
+    const deletedSeries = new Set(target.changes.deletions);
+    const endedDays = ended.filter((row) => deletedSeries.has(seriesRemoteIdOf(row) ?? "")).map((row) => row.remoteId);
+    const deleted = new Set([...target.changes.deletions, ...endedDays].filter((remoteId) => !fetched.has(remoteId)));
     const deletions = [...deleted];
     // A day that the space does not have as the member does is settled by the first pass that finds the copy to be the
     // source, in the stored version when the provider sent none, or an older one.
@@ -415,11 +417,10 @@ async function preparePass(
     const upserts = [
       ...fetchedUpserts,
       ...[...ended, ...unsettled].flatMap((row) =>
-        fetched.has(row.remoteId) || deleted.has(row.remoteId) ? [] : restoredEvent(row),
+        fetched.has(row.remoteId) || deleted.has(row.remoteId) || heldIds.has(row.remoteId) ? [] : restoredEvent(row),
       ),
     ];
     const liveById = new Map(live.map((entry) => [entry.row.remoteId, entry]));
-    const storedIds = new Set(storedEvents.map((event) => event.remoteId));
     const personalUpserts: RemoteEvent[] = [];
     const changes: BoundChange[] = [];
     for (const event of upserts) {
@@ -497,6 +498,57 @@ async function preparePass(
     pairing,
     memberUserId,
   };
+}
+
+/**
+ * The calendar's bound states, once the held deletions among them met what the pass read, and the remote ids of those
+ * that stay held, exceptions included, of which `target` then has no change. The mark of an event the pass read after it
+ * ends, and the calendar is fetched in full again: what the provider told of it meanwhile was left out. The cursor goes
+ * with the mark, so that a pass that ends early leaves the same to the next one. An event that a mark was set on since
+ * the fetch, or that the fetch did not ask for, stays held unless the provider deleted it.
+ *
+ * An event that was stored when the pass fetched the calendar and that no state holds any more was deleted by a push
+ * since: the pass leaves it out and the calendar is fetched in full again.
+ */
+async function takeUpBoundStates(
+  client: PoolClient,
+  { readSince }: CalendarSyncApplyInput,
+  target: PassTarget,
+  personalIds: ReadonlySet<string>,
+): Promise<{ boundRows: BoundRemoteEvent[]; heldIds: ReadonlySet<string> }> {
+  const { calendarItemId } = target;
+  const rows = await listBoundEventRemoteStates(client, [calendarItemId]);
+  const boundIds = new Set(rows.map((row) => row.remoteId));
+  const isSentAway = (remoteId: string) =>
+    target.knownIds?.has(remoteId) === true && !personalIds.has(remoteId) && !boundIds.has(remoteId);
+  const { upserts } = target.changes;
+  const left = upserts.filter(
+    ({ remoteId, seriesRemoteId }) => !isSentAway(remoteId) && (seriesRemoteId === null || !isSentAway(seriesRemoteId)),
+  );
+  if (left.length < upserts.length) {
+    target.changes = { ...target.changes, upserts: left };
+    target.refetch = true;
+  }
+  const marked = rows.filter((row) => row.goneSince !== undefined).map((row) => row.remoteId);
+  const listed = new Set(left.map((event) => event.remoteId));
+  const back = await endGoneMarks(
+    client,
+    calendarItemId,
+    marked.filter((remoteId) => listed.has(remoteId)),
+    readSince,
+  );
+  if (back.length > 0) {
+    target.refetch = true;
+    await clearCalendarCursor(client, calendarItemId);
+  }
+  const deleted = new Set(target.changes.deletions.filter((remoteId) => !listed.has(remoteId)));
+  const held = new Set(marked.filter((remoteId) => !back.includes(remoteId) && !deleted.has(remoteId)));
+  target.changes = withoutSeries(target.changes, held, rows);
+  const boundRows = back.length === 0 ? rows : await listBoundEventRemoteStates(client, [calendarItemId]);
+  const heldIds = new Set(
+    rows.filter((row) => held.has(seriesRemoteIdOf(row) ?? row.remoteId)).map((row) => row.remoteId),
+  );
+  return { boundRows, heldIds };
 }
 
 /**
@@ -726,11 +778,6 @@ async function finishPass(
       ctag: refetch ? null : (changes.nextSyncState.ctag ?? calendar.ctag),
     });
   }
-  await confirmBoundEventsGone(
-    client,
-    pass.targets.map((target) => target.calendarItemId),
-    input.readSince,
-  );
   const waiting = await listAccountWaitingEventPushes(
     client,
     ids,
@@ -747,6 +794,7 @@ async function finishPass(
     ),
   });
   await recordCalendarSyncSuccess(client, accountItemId);
+  await recordPassRead(client, ids, accountItemId, input.readSince);
   await resolveProblem(client, { dedupeKey: calendarProblemKey(accountItemId), resolutionKind: "recovered" });
   // The account's calendars are known from its first completed pass on, so its push channels need not wait for the
   // hourly maintenance sweep.

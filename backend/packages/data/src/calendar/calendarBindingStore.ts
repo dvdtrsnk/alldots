@@ -483,6 +483,20 @@ export async function moveSourceToOwnCopy(
 }
 
 /**
+ * Ends the Event's active `sourceOfTruth` binding `bindingId` and lets its successor take over (`promoteSuccessor`). The
+ * caller holds `lockSourceRows` and read the binding as the active source under it.
+ */
+export async function endEventSource(
+  client: PoolClient,
+  spaceId: string,
+  eventId: string,
+  bindingId: string,
+): Promise<void> {
+  requireAffectedRows({ rowCount: await endSpaceEventBindingsById(client, spaceId, [bindingId]) }, "ended source");
+  await promoteSuccessor(client, spaceId, eventId);
+}
+
+/**
  * Ends the active bindings that `ending` selects. Where that ends an Event's `sourceOfTruth` binding, the Event's
  * successor takes over (`promoteSuccessor`); an `attendee` binding never does, and with no successor the Event keeps
  * no source. First the `sourceOfTruth` rows are held of every Event with an active binding of the member (or of the

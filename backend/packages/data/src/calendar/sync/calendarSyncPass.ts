@@ -9,7 +9,7 @@ import { areCalendarsEnabled } from "../../mail/mailboxServiceHooks.js";
 import type { ItemRow } from "../../types.js";
 import type { CalendarChanges, CalendarSyncWindow, RemoteCalendar, RemoteEvent, RemoteEventFields } from "./adapter.js";
 import type { PairableEvent } from "./boundEventPairing.js";
-import type { BoundChange } from "./boundEventSync.js";
+import { seriesRemoteIdOf, type BoundChange } from "./boundEventSync.js";
 import { lockCalendarAccountSync } from "./calendarAccountSyncGuard.js";
 import type { NotifiedCalendar } from "./calendarChangeNotifications.js";
 import {
@@ -37,6 +37,26 @@ export interface FetchedCalendar {
    * binding a new one takes over, it is the new one.
    */
   exceptionSeries?: ReadonlyMap<string, RemoteEventFields | null>;
+  /** The remote ids of the calendar's Events that were stored when it was fetched. */
+  knownIds?: ReadonlySet<string>;
+}
+
+/**
+ * The changes without those of the series and single Events `seriesIds` and of their exceptions; `states` are the
+ * calendar's bound ones, which tell the series of a deleted exception.
+ */
+export function withoutSeries(
+  changes: CalendarChanges,
+  seriesIds: ReadonlySet<string>,
+  states: readonly BoundRemoteEvent[],
+): CalendarChanges {
+  if (seriesIds.size === 0) return changes;
+  const seriesOf = new Map(states.map((state) => [state.remoteId, seriesRemoteIdOf(state) ?? state.remoteId]));
+  return {
+    ...changes,
+    upserts: changes.upserts.filter((event) => !seriesIds.has(event.seriesRemoteId ?? event.remoteId)),
+    deletions: changes.deletions.filter((remoteId) => !seriesIds.has(seriesOf.get(remoteId) ?? remoteId)),
+  };
 }
 
 /** What the pass read before fetching; the apply goes ahead only while the tracked calendars still match it. */

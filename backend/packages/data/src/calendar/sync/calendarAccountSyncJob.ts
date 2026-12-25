@@ -11,13 +11,8 @@ import { requireSingleRow, withSavepoint, withTransaction } from "../../db/pool.
 import { isLockNotAvailable } from "../../db/tenantAdvisoryGuard.js";
 import { NotFoundError, ConflictError } from "../../errors.js";
 import type { CustomRouteResult, RouteParams } from "../../customRoute.js";
-import {
-  defaultSyncModeForProvider,
-  getMailAccountGrant,
-  type SyncMode,
-} from "../../mail/mailAccountSyncStateStore.js";
+import type { SyncMode } from "../../mail/mailAccountSyncStateStore.js";
 import { areCalendarsEnabled } from "../../mail/mailboxServiceHooks.js";
-import { hasCalendarConsent } from "../../mail/oauthServiceScopes.js";
 import { MailReauthorizationRequiredError } from "../../mail/providerTypes.js";
 import { raiseProblem } from "../../semp/sempProblemsStore.js";
 import { calendarProblemKey } from "../../semp/sourceProblemKeys.js";
@@ -42,13 +37,23 @@ import {
   type RemoteEventRef,
 } from "./adapter.js";
 import { CALENDAR_SYNC_ADAPTERS } from "./adapters/index.js";
-import { findSpaceEventsByUid, pairableEvents, takesPlaceOf, uidOf } from "./boundEventPairing.js";
+import {
+  findSpaceEventsByUid,
+  matchFor,
+  pairableEvents,
+  replacedMaster,
+  spaceEventKey,
+  uidOf,
+} from "./boundEventPairing.js";
 import { isLeftBehind, seriesRemoteIdOf } from "./boundEventSync.js";
 import { CalendarAccountSyncBusyError, lockCalendarAccountSync } from "./calendarAccountSyncGuard.js";
 import { enqueueCalendarAccountSync } from "./calendarAccountSyncEnqueue.js";
 import { parseCalendarChanges, parseRemoteCalendars, parseRemoteEvent } from "./calendarSyncSchemas.js";
 import { applyCalendarSync, trackedCalendarsSnapshot, type CalendarSyncApplyResult } from "./calendarSyncApply.js";
-import { syncWindow, type FetchedCalendar } from "./calendarSyncPass.js";
+import { syncWindow, withoutSeries, type FetchedCalendar } from "./calendarSyncPass.js";
+import { readCalendarSyncMode, recordPassRead } from "./heldDeletions.js";
+import { listHeldDeletions } from "./heldDeletionStore.js";
+import { accountOwnAddresses, invitationOf } from "./syncedInvitations.js";
 import { mergedEtagOf, snapshotFields, withStoredDetails } from "./remoteEventPatch.js";
 import {
   getCalendarSyncPassClaim,
@@ -75,7 +80,10 @@ const CALENDAR_SYNC_PASS_TIMEOUT_MS = 5 * 60_000;
 const CALENDAR_SYNC_GUARD_WAIT_MS = 5_000;
 /** A pass that ended `ok` this long ago is due again; the sweep runs every five minutes. */
 const CALENDAR_SYNC_DUE_AFTER_SECONDS = 4 * 60;
-/** The stored Events of one calendar a pass reads one by one after a full fetch that did not list them. */
+/**
+ * The stored Events of one calendar a pass reads one by one: those a full fetch did not list, and as many again whose
+ * deletion is held.
+ */
 const MAX_UNLISTED_EVENT_READS = 100;
 /** Manual sync requests of one account closer together than this queue one pass. */
 export const MANUAL_CALENDAR_SYNC_DEBOUNCE_SECONDS = 15;
@@ -186,6 +194,7 @@ export async function handleCalendarAccountSyncTask(
         pool,
         adapter,
         accountItemId,
+        ids: prologue.ids,
         calendarItemId: stored.calendarItemId,
         calendar,
         changes,
@@ -194,8 +203,15 @@ export async function handleCalendarAccountSyncTask(
         tenantTimeZone: prologue.account.tenantTimeZone,
         signal,
       };
-      const resolved = changes.full ? await resolveUnlistedEvents(fetch) : { calendar, changes, refetch: false };
-      fetched.push({ ...resolved, exceptionSeries: await readExceptionSeries(fetch, resolved.changes) });
+      const held = await resolveHeldDeletions(fetch, prologue.readSince);
+      const resolved = held.changes.full
+        ? await resolveUnlistedEvents({ ...fetch, changes: held.changes }, held.seriesIds)
+        : { calendar, changes: held.changes, refetch: false };
+      fetched.push({
+        ...resolved,
+        exceptionSeries: await readExceptionSeries(fetch, resolved.changes),
+        knownIds: new Set(known.map((ref) => ref.remoteId)),
+      });
     }
     const result = await applyCalendarSync(pool, {
       accountItemId,
@@ -241,7 +257,9 @@ export async function handleCalendarAccountSyncTask(
       "Calendar sync failed",
     );
     try {
-      await recordCalendarAccountFailure(pool, accountItemId, failure, options.jobId ?? randomUUID());
+      await recordCalendarAccountFailure(pool, accountItemId, failure, options.jobId ?? randomUUID(), {
+        readSince: prologue.readSince,
+      });
     } catch (recordError) {
       // The pass's own failure is what the caller must see.
       logger.error(
@@ -258,6 +276,7 @@ interface CalendarFetch {
   pool: Pool;
   adapter: CalendarSyncAdapter;
   accountItemId: string;
+  ids: CalendarSyncIds;
   calendarItemId: string;
   calendar: RemoteCalendar;
   changes: CalendarChanges;
@@ -294,6 +313,68 @@ async function withLeftBehindDeletions(
   return left.length === 0 ? changes : { ...changes, deletions: [...new Set([...changes.deletions, ...left])] };
 }
 
+/**
+ * Takes up the deletions of the calendar that are held, which the provider told once: asks it for each event that the
+ * fetch neither lists nor deletes, with no transaction open. One it has joins the `upserts`, one it has no more the
+ * `deletions`. One that was not read stays held: it was marked after the pass began, so that what the pass read may be
+ * older, its read failed, or there are more than `MAX_UNLISTED_EVENT_READS`. The changes then leave out what the fetch
+ * told of it and its exceptions. Failures are those of `resolveUnlistedEvents`. `seriesIds` are the remote ids of all of
+ * them, whatever became of each.
+ */
+async function resolveHeldDeletions(
+  { pool, adapter, accountItemId, calendarItemId, calendar, changes, window, signal }: CalendarFetch,
+  readSince: string,
+): Promise<{ changes: CalendarChanges; seriesIds: ReadonlySet<string> }> {
+  const { marked, states } = await withTransaction(pool, async (client) => ({
+    marked: await listHeldDeletions(client, calendarItemId, readSince),
+    states: await listBoundEventRemoteStates(client, [calendarItemId]),
+  }));
+  const seriesIds = new Set(marked.map(({ remoteId }) => remoteId));
+  if (marked.length === 0) return { changes, seriesIds };
+  const listed = new Set(changes.upserts.map((event) => event.remoteId));
+  const deleted = new Set(changes.deletions);
+  const held = new Set<string>();
+  const answered: RemoteEvent[] = [];
+  const gone: string[] = [];
+  let reads = 0;
+  for (const { remoteId, isOlder } of marked) {
+    const state = states.find((row) => row.remoteId === remoteId);
+    if (state === undefined) continue;
+    const { href, etag } = state;
+    if (isOlder ? listed.has(remoteId) || deleted.has(remoteId) : deleted.has(remoteId) && !listed.has(remoteId)) {
+      continue;
+    }
+    if (!isOlder || reads === MAX_UNLISTED_EVENT_READS) {
+      held.add(remoteId);
+      continue;
+    }
+    reads += 1;
+    try {
+      const remote = await adapter.getEvent(calendar, { remoteId, href, etag }, { window, signal });
+      if (remote === null) gone.push(remoteId);
+      else {
+        const answer = parseRemoteEvent(remote);
+        answered.push({ ...answer, etag: mergedEtagOf(answer, state, answer.etag) });
+      }
+    } catch (error) {
+      const { status, code } = failureRecordOf(error, signal);
+      if (status !== "error" || code === "rateLimited" || signal.aborted) throw error;
+      held.add(remoteId);
+      logger.warn(
+        { accountItemId, calendarItemId, eventItemId: state.spaceEventId, code },
+        "Calendar sync could not read an Event whose deletion is held and leaves it as it is",
+      );
+    }
+  }
+  if (gone.length > 0) await requireListedCalendar(adapter, calendar, signal);
+  const taken = {
+    ...changes,
+    upserts: [...changes.upserts, ...answered],
+    deletions: [...changes.deletions, ...gone],
+  };
+  return { changes: withoutSeries(taken, held, states), seriesIds };
+}
+
 /** A stored Event the fetch did not list; `eventItemId` is the personal Event or the space Event it applies to. */
 interface UnlistedEvent {
   ref: RemoteEventRef;
@@ -316,10 +397,17 @@ interface UnlistedEvent {
  * since more of them may be, and when the provider was unavailable for a read, since no later change names that Event.
  * A read that failed for another reason, such as an Event the adapter cannot read, is repeated only after the next full
  * fetch: it would fail again in every pass.
+ *
+ * The events of `heldSeriesIds` are left out (`resolveHeldDeletions`).
  */
-async function resolveUnlistedEvents(fetch: CalendarFetch): Promise<FetchedCalendar> {
+async function resolveUnlistedEvents(
+  fetch: CalendarFetch,
+  heldSeriesIds: ReadonlySet<string>,
+): Promise<FetchedCalendar> {
   const { adapter, accountItemId, calendarItemId, calendar, changes, window, signal } = fetch;
-  const unlisted = await listUnlistedEvents(fetch);
+  const unlisted = (await listUnlistedEvents(fetch)).filter(
+    ({ ref, seriesRemoteId }) => !heldSeriesIds.has(seriesRemoteId ?? ref.remoteId),
+  );
   const picked: UnlistedEvent[] = [];
   while (picked.length < MAX_UNLISTED_EVENT_READS && unlisted.length > 0) {
     const index = randomInt(unlisted.length);
@@ -371,22 +459,26 @@ async function resolveUnlistedEvents(fetch: CalendarFetch): Promise<FetchedCalen
  * `FetchedCalendar.exceptionSeries`: a fetch need not list the series of a deleted exception, and tells of a listed one
  * only which days of the window it leaves out. So for an exception of an unlisted series, or one with a day outside the
  * window (`exceptionDaysOf`), the provider is asked for the series around its days, once a series. The exceptions of a
- * bound series whose binding a new one takes over (`takesPlaceOf`) are asked for in the new one.
+ * bound series whose binding a new one takes over (`replacedMaster`) are asked for in the new one.
  * A failure is thrown, as the deletion would not be told again, except for a series that cannot be read.
  */
 async function readExceptionSeries(
-  { pool, adapter, accountItemId, calendarItemId, calendar, known, window, signal }: CalendarFetch,
+  { pool, adapter, accountItemId, ids, calendarItemId, calendar, known, window, signal }: CalendarFetch,
   { upserts, deletions }: CalendarChanges,
 ): Promise<Map<string, RemoteEventFields | null>> {
   const found = new Map<string, RemoteEventFields | null>();
   const listed = new Set(upserts.map((event) => event.remoteId));
   const deleted = new Set(deletions.filter((remoteId) => !listed.has(remoteId)));
   if (deleted.size === 0) return found;
-  const { personal, bound, userId } = await withTransaction(pool, async (client) => ({
-    personal: await listEventRemoteStates(client, calendarItemId),
-    bound: await listBoundEventRemoteStates(client, [calendarItemId]),
-    userId: await getTenantUserId(client),
-  }));
+  const { personal, bound, userId, ownAddresses } = await withTransaction(pool, async (client) => {
+    const account = await getItemById(client, ids.mailboxesDatabaseId, accountItemId);
+    return {
+      personal: await listEventRemoteStates(client, calendarItemId),
+      bound: await listBoundEventRemoteStates(client, [calendarItemId]),
+      userId: await getTenantUserId(client),
+      ownAddresses: new Set(await accountOwnAddresses(client, accountItemId, account?.properties ?? {})),
+    };
+  });
   const stored = new Map<string, StoredSeries>([...personal, ...bound].map((state) => [state.remoteId, state]));
   const masters = new Map(bound.filter((row) => seriesRemoteIdOf(row) === null).map((row) => [row.remoteId, row]));
   const deletedMasters = [...deleted].flatMap((remoteId) => masters.get(remoteId) ?? []);
@@ -399,11 +491,18 @@ async function readExceptionSeries(
       pool,
       userId,
       [...uids].map((uid) => ({ uid, recurrenceIds: [] })),
+      deletedMasters.map((row) => ({ calendarItemId, spaceId: row.spaceTenantId, eventId: row.spaceEventId })),
     );
+    const given = new Set<string>();
     for (const { event } of added) {
       const uid = uidOf(event);
-      const replaced = deletedMasters.find(
-        (row) => !replacing.has(row.remoteId) && takesPlaceOf(row, uid, matches.get(uid ?? "")),
+      const isWritable = !calendar.readOnly && invitationOf(event, ownAddresses) === null;
+      const match = matchFor(matches.get(uid ?? ""), { calendarItemId, isWritable }, given);
+      if (match !== undefined && isWritable) given.add(spaceEventKey(match));
+      const replaced = replacedMaster(
+        deletedMasters.filter((row) => !replacing.has(row.remoteId)),
+        uid,
+        match,
       );
       if (replaced === undefined) continue;
       replacing.set(replaced.remoteId, event.remoteId);
@@ -562,9 +661,8 @@ export async function readCalendarSyncAccount(
   const account = await getItemById(client, ids.mailboxesDatabaseId, accountItemId);
   if (!account || account.deletedAt || !areCalendarsEnabled(account.properties)) return null;
   const provider = typeof account.properties.provider === "string" ? account.properties.provider : null;
-  const grant = await getMailAccountGrant(client, accountItemId);
-  const syncMode = grant?.syncMode ?? defaultSyncModeForProvider(provider ?? "");
-  if (!hasCalendarConsent({ syncMode, grantedScopes: grant?.grantedScopes ?? null })) return null;
+  const syncMode = await readCalendarSyncMode(client, accountItemId, provider);
+  if (syncMode === null) return null;
   const zone = await getSystemTimezone(client);
   assertValidTimezone(zone);
   const addresses = typeof account.properties.addresses === "string" ? account.properties.addresses : "";
@@ -606,13 +704,15 @@ export async function openCalendarSyncAdapter(
 
 /**
  * Under the account's guard, so it cannot recreate the state of an account whose Calendars were switched off or
- * which was removed meanwhile: then nothing is written. A held guard skips the record.
+ * which was removed meanwhile: then nothing is written. A held guard skips the record. `readSince` is set for a pass
+ * that failed, and from when on it read the calendars.
  */
 export async function recordCalendarAccountFailure(
   pool: Pool,
   accountItemId: string,
   failure: FailureRecord,
   occurrenceKey: string,
+  { readSince }: { readSince?: string } = {},
 ): Promise<void> {
   await withTransaction(pool, async (client) => {
     try {
@@ -626,6 +726,7 @@ export async function recordCalendarAccountFailure(
     const account = await getItemById(client, ids.mailboxesDatabaseId, accountItemId);
     if (!account || account.deletedAt || !areCalendarsEnabled(account.properties)) return;
     const failingSince = await recordCalendarSyncFailure(client, accountItemId, failure.status, failure.code);
+    if (readSince !== undefined) await recordPassRead(client, ids, accountItemId, readSince);
     const userId = await getTenantUserId(client);
     if (!userId) return;
     await raiseProblem(client, {
