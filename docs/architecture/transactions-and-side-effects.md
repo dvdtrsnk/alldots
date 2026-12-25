@@ -177,9 +177,10 @@ Reference implementation: project agent guidance drift
   the source's pass records the intent as a new revision, which keeps the count of its failed attempts, and queues the
   push, which merges the provider's change in, the pass of an observer that may write stores its state and queues it.
   There are two exceptions. A
-  pass that cancels the Event: the transaction that cancels it marks the intent and queues its push, and the change is
-  told in the member's transaction that deletes the states, by the pass or, when that ended before, by the push or the
-  next pass. And a pass, or a push, that moves the source to the member's other copy: the transaction of the space that
+  pass that decides that the source's member cancelled the Event (no push does; until then the deletion is held and the
+  intents wait): the transaction that cancels it marks the intent and queues its push, and the change is told in the
+  member's transaction that deletes the states, by the pass or, when that ended before, by the push or the next pass.
+  And a pass that moves the source to the member's other copy: the transaction of the space that
   moves it reads both copies' states in a short transaction of the member's tenant that waits for no lock, writes what
   the member changed, merged with the intents that wait, and records these under the new binding with their pushes. When
   an Event rule refuses values of that copy, the transaction rolls back, short transactions of the member's tenant leave
