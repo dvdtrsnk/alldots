@@ -1,6 +1,8 @@
 import type { Pool } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { runInSpace, runInTenant } from "@alldots/shared";
+import { setAgentDatabaseGrant } from "../agentGrants/agentDatabaseGrantsAdminStore.js";
+import { withTransaction } from "../db/pool.js";
 import type { BlobStorageWriter } from "../mail/blobStorage.js";
 import { createFullProject, type FullProject } from "../testSupport/projectMoveFixtures.js";
 import {
@@ -101,6 +103,19 @@ describe("a project that comes back with changes made while it was shared", () =
         config: { sort: [], filters: null },
       });
       option = (await cp.addPropertyOption(tags.id, { label: "Shared area" })).key;
+      await cp.createView({
+        databaseId: space.databaseId("tasks"),
+        type: "table",
+        name: "Made in the space",
+        config: { sort: [], filters: null },
+      });
+      await withTransaction(pool, (client) =>
+        setAgentDatabaseGrant(client, {
+          projectItemId: project.projects.root,
+          databaseId: space.databaseId("tasks"),
+          access: "read",
+        }),
+      );
       editorProject = (await cp.createItem({ databaseId: projectsId, properties: { name: "New", tags: [option] } })).id;
     });
     spaceView = (
@@ -162,6 +177,22 @@ describe("a project that comes back with changes made while it was shared", () =
       [owner.tenantId],
     );
     expect(databases).toHaveLength(1);
+  });
+
+  it("leaves the space no view and no grant beyond its seed's, and the owner has both", async () => {
+    const { rows: left } = await adminPool.query<{ views: number; grants: number }>(
+      `SELECT (SELECT count(*)::int FROM views WHERE tenant_id = $1 AND created_by <> 'system') AS views,
+              (SELECT count(*)::int FROM agent_database_grants WHERE tenant_id = $1) AS grants`,
+      [shared.spaceId],
+    );
+    expect(left).toEqual([{ views: 0, grants: 0 }]);
+    const { rows: owned } = await adminPool.query<{ views: number; grants: number }>(
+      `SELECT (SELECT count(*)::int FROM views WHERE tenant_id = $1 AND name = 'Made in the space') AS views,
+              (SELECT count(*)::int FROM agent_database_grants
+                WHERE tenant_id = $1 AND project_item_id = $2 AND database_id = $3) AS grants`,
+      [prepared.owner.tenantId, prepared.project.projects.root, prepared.owner.world.databaseId("tasks")],
+    );
+    expect(owned).toEqual([{ views: 1, grants: 1 }]);
   });
 
   it("brings an option made in the space with the value that has it", async () => {
