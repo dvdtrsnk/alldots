@@ -10,10 +10,10 @@ parent: "sp-2b40b0a0-dc8f-4aaf-884c-81d7e0258d2b"
 assignees: []
 milestone: null
 createdAt: "2026-12-25T09:07:21.653Z"
-updatedAt: "2026-12-25T12:18:24.067Z"
+updatedAt: "2026-12-25T14:18:19.400Z"
 closedAt: null
 source: null
-approval: {"specSha256":"e7f88365dd45660d78977f258b7721374fd6757115beff802db2c82706d6e96b","source":"repository","actor":"claude-delegated-by-david","at":"2026-12-25T12:18:24.067Z"}
+approval: {"specSha256":"465aab3acf735f90bd15d8d34e7147b512aa1e8bc073d9affd2317fd66ccc5a3","source":"repository","actor":"claude-delegated-by-david","at":"2026-12-25T14:18:19.400Z"}
 resolution: null
 ---
 **Blocked by:** sp-5ba81059-535d-4c56-b30e-f5b11f5880d3, sp-20cf1b6b-a500-4791-b4bb-f03bd0b4b200
@@ -36,7 +36,7 @@ Tenant table `shared_project_places` of a personal tenant: `space_tenant_id`, `p
 
 ### 2. Personal links
 
-- `GET /api/projects/:projectId/personal-links`, with `?subprojects=true`, answers the person's own links to the project and to its content, grouped by database and item as `GET /api/items/:id/related` does, from their personal tenant only. `threadId` of the contract is `null`.
+- `GET /api/projects/:projectId/personal-links`, with `?subprojects=true`, answers the person's own links to the project and to its content, grouped by database and item as `GET /api/items/:id/related` does, from their personal tenant only. `threadId` of the contract is `null`. An item shown to this project (a live row of `project_transfer_copies` for its space, as for a health record of sp-09838d58-02a7-4449-ae5b-3ebc3f79698d) is left out: the project lists it for everybody.
 - A relation read of a personal item (`include=relations`, the page of a diary entry, a mail thread, a health record) lists the target in a shared project with `spaceId` beside its id. A title is not read across tenants; the client has it.
 - `PUT` and `DELETE` of such a relation accept a target in a project the person is an active member of, and write or delete the row. The rules of the relation (one or many) hold over edges and rows together.
 - `journal/journalEventLinks.ts` keeps links of a diary page to events of shared projects as rows.
@@ -44,7 +44,7 @@ Tenant table `shared_project_places` of a personal tenant: `space_tenant_id`, `p
 
 ### 3. Copies
 
-People, companies and files used elsewhere too exist twice while a project is shared: the owner's original and the copy in the project (`project_transfer_copies`). `GET /api/shared-projects/copies` answers the pairs of the person's own personal tenant, for active memberships and originals that are not in the trash: `{ "copies": [{ "spaceId", "kind": "person | company | file", "originalId", "copyId" }] }` (contract, section 4). A client leaves the copy out where it shows the original, and finds what hangs on the copy from the original. An invited person gets an empty list, and the former owner keeps theirs after a handover while they are a member.
+People, companies, files used elsewhere too and health records exist twice while a project is shared: the owner's original and the copy in the project (`project_transfer_copies`). `GET /api/shared-projects/copies` answers the pairs of the person's own personal tenant, for active memberships and originals that are not in the trash: `{ "copies": [{ "spaceId", "kind": "person | company | file | healthRecord", "originalId", "copyId" }] }` (contract, section 4). A client leaves the copy out where it shows the original, and finds what hangs on the copy from the original. An invited person gets an empty list, and the former owner keeps theirs after a handover while they are a member.
 
 ### 4. Documents
 
@@ -74,7 +74,7 @@ People, companies and files used elsewhere too exist twice while a project is sh
 - `GET /api/shared-projects/copies` lists a person, a company and a file used elsewhere for the owner, none for an invited person or a stranger, none whose original is in the trash, and nothing after the return.
 - A parent for a subproject of the shared project is refused.
 - An invited person sets areas and a parent of their own; neither the owner nor the space's rows show it.
-- The owner lists the diary entries and health records of a shared project and of its subprojects, with the counts from before the sharing, and no mail; an invited person gets an empty list, then adds a diary entry of their own and sees only that.
+- The owner lists the diary entries of a shared project and of its subprojects, and a health record linked to a task only, with the counts from before the sharing, and no mail; an invited person gets an empty list, then adds a diary entry of their own and sees only that.
 - A new link of a diary entry to a shared project is an edge after the return.
 - A person who is no member can neither link nor learn whether the project exists.
 
