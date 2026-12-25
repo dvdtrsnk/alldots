@@ -5,16 +5,15 @@ import cz.alldots.app.domain.MailSpaceOutcome
 import cz.alldots.app.domain.MailSpaceProject
 import cz.alldots.app.domain.MailThreadDetail
 import cz.alldots.app.domain.RepositoryResult
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
-import kotlin.test.Test
-import kotlin.test.assertEquals
-import kotlin.test.assertFalse
-import kotlin.test.assertNull
-import kotlin.test.assertTrue
 
 /** What goes through the link of a thread after a write of it failed, which the server may have carried out. */
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -46,7 +45,7 @@ class MailThreadLinkUnsureTest : MailThreadSpaceFixture() {
             gate.complete(Unit)
             runCurrent()
             vm.space(MailThreadSpaceAction.ClosePicker)
-            assertFalse(vm.state.value.actionFailed, "the choice said it")
+            assertTrue(vm.state.value.actionFailed, "the choice closed before the question, so the thread says it")
 
             vm.onAction(MailThreadAction.CopyAttachment("e3", "a1", GARDEN_REF))
             runCurrent()

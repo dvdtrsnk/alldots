@@ -119,7 +119,7 @@ class InboxSpaceConfirmationTest : InboxSpaceFixture() {
         vm.onAction(InboxAction.Decide("b", approve = true))
         runCurrent()
 
-        assertEquals(listOf("confirm b v0 s1/p1"), decisions.calls)
+        assertEquals(listOf("confirm b v0 s1/g1"), decisions.calls)
         assertEquals(listOf("a"), vm.ids())
         assertEquals(InboxResultState("Task", "tasks", "item-9", "s1", "Rodina"), vm.state.value.result)
         assertTrue(inbox.calls.none { "confirm" in it })
@@ -463,7 +463,7 @@ class InboxSpaceConfirmationTest : InboxSpaceFixture() {
 
     @Test fun `a confirmation goes out on the card the edits before it left`() = runTest(dispatcher) {
         val vm = confirmedDuringAnEdit { card -> RepositoryResult.Content(card.copy(version = "v7")) }
-        assertEquals(listOf("confirm a v7 s1/p1"), decisions.calls)
+        assertEquals(listOf("confirm a v7 s1/g1"), decisions.calls)
         assertEquals(1, vm.state.value.handled)
         vm.close()
     }
@@ -536,7 +536,7 @@ class InboxSpaceConfirmationTest : InboxSpaceFixture() {
 
             gates[2].complete(RepositoryResult.Content("v3"))
             runCurrent()
-            assertEquals(listOf("confirm a v3 s1/p1"), decisions.calls)
+            assertEquals(listOf("confirm a v3 s1/g1"), decisions.calls)
             assertEquals(listOf("b"), vm.ids())
             assertFalse(vm.state.value.busy)
             vm.close()

@@ -5,21 +5,20 @@ import cz.alldots.app.core.MailSharePreview
 import cz.alldots.app.core.MailSpaceRefusal
 import cz.alldots.app.core.SpaceRole
 import cz.alldots.app.domain.MailSpaceItemRef
-import cz.alldots.app.domain.MailSpaceOutcome
 import cz.alldots.app.domain.MailSpaceProject
 import cz.alldots.app.domain.MailThreadDetail
 import cz.alldots.app.domain.ProjectNode
 import cz.alldots.app.domain.ProjectTree
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.Tenant
-import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.test.runCurrent
-import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
 
 private val HALL_LINK = MailSpaceProject("s3", "c1")
 

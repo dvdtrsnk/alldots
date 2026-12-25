@@ -70,13 +70,6 @@ internal fun InboxModel.cardState(card: InboxCard): InboxCardState {
     )
 }
 
-/** The owned shared project the card goes into; `null` for one that stays personal. */
-private fun InboxModel.destinationTarget(card: InboxCard): InboxSpaceTarget? {
-    val chosen = destinations[card.id]?.takeIf { card.space != null } ?: return null
-    val shared = owned.firstOrNull { it.space.id == chosen.spaceId } ?: return null
-    return InboxSpaceTarget(chosen.spaceId, shared.name, chosen.project)
-}
-
 private fun InboxModel.destinationState(
     card: InboxCard,
     target: InboxSpaceTarget?,
