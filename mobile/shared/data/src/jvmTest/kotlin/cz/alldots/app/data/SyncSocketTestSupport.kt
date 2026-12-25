@@ -178,16 +178,7 @@ internal class FakeSyncServer(val port: Int) {
                 patch("/api/app-modules") {
                     call.respondText(appModulesBody(books), ContentType.Application.Json)
                 }
-                get("/api/sync/changes") {
-                    val since = call.request.queryParameters["since"]
-                    changesAsked.send(since.orEmpty())
-                    val answer = syncChanges
-                    if (answer == null) {
-                        call.respond(HttpStatusCode.NotFound)
-                    } else {
-                        call.respondText(answer(since), ContentType.Application.Json)
-                    }
-                }
+                changesRoute()
                 spaceRoutes()
                 post(BOOKS_QUERY) {
                     booksReads.incrementAndGet()
@@ -206,6 +197,17 @@ internal class FakeSyncServer(val port: Int) {
                 }
             }
         }.start(wait = false)
+    }
+
+    private fun Routing.changesRoute() = get("/api/sync/changes") {
+        val since = call.request.queryParameters["since"]
+        changesAsked.send(since.orEmpty())
+        val answer = syncChanges
+        if (answer == null) {
+            call.respond(HttpStatusCode.NotFound)
+        } else {
+            call.respondText(answer(since), ContentType.Application.Json)
+        }
     }
 
     private fun Routing.pageRoute(form: String) = get("$form/api/items/$PAGE_ITEM/page.md") {
