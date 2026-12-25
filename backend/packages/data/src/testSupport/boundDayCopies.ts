@@ -28,9 +28,9 @@ export const AT_FOUR = { timeFrom: "16:00", timeTo: "16:30" };
  * - `viewer`: that of `b`, who may not write. Nobody opened the day, and the member's exception is held back while the
  *   space has nothing of its own there. It becomes the source when `a` leaves and `b` is made an editor.
  */
-export type Follower = "second" | "viewer";
+type Follower = "second" | "viewer";
 
-export interface DayCopyOptions {
+interface DayCopyOptions {
   /** What the source has of the day as an exception, from before the series is shared. */
   sourceDay?: DayFields | undefined;
   /** Runs once the series is shared, before the copy is there. */

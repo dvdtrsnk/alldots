@@ -3,6 +3,7 @@ import type { Pool } from "pg";
 import { runDetachedAsSystem, runInSpace } from "@alldots/shared";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { splitEventSeries } from "../calendar/eventSeriesFuture.js";
+import { CalendarSyncWriteUnsupportedError } from "../calendar/sync/adapter.js";
 import { withTransaction } from "../db/pool.js";
 import {
   AT_ELEVEN,
@@ -163,6 +164,28 @@ describe("a value a person chose for the day, when the member's other version co
   });
 });
 
+it.each([
+  { what: "the time of the series", chosen: AT_NINE, timeFrom: "09:00" },
+  { what: "a third time", chosen: AT_ELEVEN, timeFrom: "11:00" },
+])("$what that the source's calendar refused stays when the event moves to the member's other copy", async (row) => {
+  const t = await copies.dayCopy("second", { sourceDay: AT_TEN, isPaired: false });
+  const { a } = t.world;
+  const id = await t.open();
+  t.put(AT_THREE);
+  await t.pass();
+  a.fake.failNextWrite = new CalendarSyncWriteUnsupportedError("The provider cannot store it");
+  await t.edit(id, row.chosen);
+  expect(await t.pushToFirst(id)).toBe("failed");
+  a.fake.deleteEvent("work", "weekly");
+  a.fake.deleteEvent("work", `weekly-${DAY}`);
+  for (let round = 0; round < 2; round += 1) {
+    await worlds.pass(a);
+    await t.pass();
+  }
+
+  expect(await t.shown()).toEqual([`${row.timeFrom} Weekly`]);
+});
+
 it("a time a person chose for a day that was in the trash as the copy took over is told once the member's replaces it", async () => {
   const t = await copies.dayCopy("second");
   const id = await t.open();
@@ -220,7 +243,10 @@ describe("what is no choice of a person for the day", () => {
   });
 });
 
-it("a day has no choice of a person after they moved the rest of its series to another weekday", async () => {
+it.each([
+  { what: "has no choice of a person", chosen: null, timeFrom: "09:00", rows: [] },
+  { what: "keeps a person's time", chosen: AT_ELEVEN, timeFrom: "11:00", rows: [{ person_fields: ["schedule"] }] },
+])("a day $what after they moved the rest of its series to another weekday", async ({ chosen, timeFrom, rows }) => {
   const world = await worlds.newWorld();
   const { owner, space } = world;
   const seriesId = await worlds.create(world, owner, {
@@ -230,16 +256,21 @@ it("a day has no choice of a person after they moved the rest of its series to a
     timeTo: "10:00",
     recurrence: { kind: "weekdays", days: ["wed"] },
   });
-  await worlds.openOccurrence(world, owner, seriesId, DAY);
+  const { item } = await worlds.openOccurrence(world, owner, seriesId, DAY);
+  if (chosen !== null) await worlds.edit(world, owner, item.id, chosen);
   await runInSpace(space, { userId: owner.userId, role: "owner" }, () =>
     withTransaction(pool, (client) =>
       splitEventSeries(client, { seriesId, from: DAY, to: "2026-12-10", userId: owner.userId }),
     ),
   );
 
+  expect((await worlds.stored(item.id)).properties).toMatchObject({ date: "2026-12-10", timeFrom });
   // No calendar follows the new series yet, so only the table tells what a later copy meets.
-  const { rows } = await admin.query("SELECT person_fields FROM bound_event_push_state WHERE tenant_id = $1", [space]);
-  expect(rows).toEqual([]);
+  const found = await admin.query<{ person_fields: string[] }>(
+    "SELECT person_fields FROM bound_event_push_state WHERE tenant_id = $1",
+    [space],
+  );
+  expect(found.rows).toEqual(rows);
 });
 
 it("a push that runs while a move leaves nothing of the day to send settles nothing", async () => {
@@ -264,6 +295,9 @@ it("a push that runs while a move leaves nothing of the day to send settles noth
 
   expect(await worlds.push(world, a, item.id)).toEqual({ kind: "superseded" });
   // Only the table tells a row that waits for nothing from one that is gone.
-  const { rows } = await admin.query("SELECT status FROM bound_event_push_state WHERE tenant_id = $1", [space]);
+  const { rows } = await admin.query<{ status: string }>(
+    "SELECT status FROM bound_event_push_state WHERE tenant_id = $1",
+    [space],
+  );
   expect(rows).toEqual([{ status: "none" }]);
 });

@@ -432,7 +432,6 @@ describe("what changes while the source member moves the event to another of the
     const expected = { ...ROOM, ...OLD, ...both };
     expect(await inSpace(eventId)).toEqual(expected);
     expect(atProvider(world, "moved")).toEqual(expected);
-    // A run that stops after the space was written loses the notification.
     expect(await noticesOf(eventId)).toEqual(told ? TOLD : []);
     expect(await worlds.personalEventCount(world.a, "Lunch")).toBe(0);
   });

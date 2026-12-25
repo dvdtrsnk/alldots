@@ -41,6 +41,7 @@ import {
   dayBaseOf,
   givenBackFields,
   inOwnZone,
+  isSame,
   mergeBaseOfDay,
   newDayBase,
   NOTHING_CHOSEN,
@@ -50,6 +51,7 @@ import {
   withDayBase,
   withGiven,
   type DayBase,
+  type DayField,
 } from "./boundEventDay.js";
 import {
   boundEventFields,
@@ -257,8 +259,8 @@ async function carryOverMove(
   const former = copyIn(offered, { calendarItemId: source.calendarItemId, spaceId, eventId });
   const next = copyIn(states, { calendarItemId: successor.calendarItemId, spaceId, eventId });
   const nextUid = next?.master.baseSnapshot.icalUid;
-  const isSame = nextUid === master.properties.icalUid || nextUid === former?.master.baseSnapshot.icalUid;
-  if (next === null || typeof nextUid !== "string" || !isSame) return moved;
+  const isSameEvent = nextUid === master.properties.icalUid || nextUid === former?.master.baseSnapshot.icalUid;
+  if (next === null || typeof nextUid !== "string" || !isSameEvent) return moved;
   if (live !== null) move.waiting = await passOnWaitingChanges(move, source.id);
   const pairedCopy = pairedCopyOf(next.master);
   const paired = pairedCopy?.source;
@@ -691,8 +693,11 @@ async function carryFields(
   if (merge === null && series !== null) {
     const { privateDetails } = move.binding;
     const formerBase = former === undefined ? null : dayBaseOf(former);
+    const written = await listPersonFields(move.client, item.id);
     const isSettled = former !== undefined && formerBase === null;
-    const chosen = isSettled ? NOTHING_CHOSEN : await listPersonFields(move.client, item.id);
+    // Of a day the source settled only what the source never got, as when the push of the change failed.
+    const isChosen = (field: DayField) => !isSettled || !isSame(field, item.properties, base);
+    const chosen = new Set([...written].filter(isChosen));
     const comparison =
       former === undefined || formerBase === null
         ? ({ kind: "unsettled", base: newDayBase([base], "series"), row: state, chosen } as const)

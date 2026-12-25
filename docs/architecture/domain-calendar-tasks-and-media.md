@@ -503,8 +503,8 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
   again. It is of an exception whose series is bound anew while the exception's own change has not been applied
   (`bindEventRemoteStates`, `pairOne`), or of one the space does not have as the member does (*A day that is held
   back*). An exception held back has the mark `heldBack` in the `base_snapshot` of its state. One that no pass has
-  settled with the copy as the source has the base of the day there (`dayBase`, *A day that is held back*), one that no
-  pass has offered to the space yet also the mark `unoffered`, and one with which a push restored a day has the mark
+  settled with the copy as the source has the base of the day there (`dayBase`, *A day that is held back*), a new one that a
+  pass stored before it offered it to the space also the mark `unoffered`, and one with which a push restored a day has the mark
   `sentRestore` (*Writing a bound Event through*). None of them is a part of the provider's version: whatever compares
   or restores a snapshot leaves them out. Beside the snapshot each state has a nonce of 32 random bytes (`sync_nonce`),
   the key of what the space records of a version (*The binding's sync*, the record of a version).
@@ -594,10 +594,11 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
       of the days that the move compared, so that no pass takes what the comparison left out. A day it skipped, because
       its item is in the trash or the new copy's exception has none yet, keeps its base. A
       field the member changed is written to the space Event unless the space has another value of it than at the
-      pairing; while a change of the item waits for its push the two are merged instead as in a conflict, the
-      provider winning a field both changed, with one `calendar_change_overwritten`. An intent names no fields and its
-      push sends the item as the space has it, so every field the space has another value of waits with it, also one
-      that another member's sync wrote. The schedule is one field, and
+      pairing. Of a day, one in which the item has what the space's series gives it counts as not changed there, unless a
+      person wrote it last (*A day that is held back*). While a change of the item waits for its push the two are merged
+      instead as in a conflict, the provider winning a field both changed, with one `calendar_change_overwritten`. An
+      intent names no fields and its push sends the item as the space has it, so every field the space has another value
+      of waits with it, also one that another member's sync wrote. The schedule is one field, and
       `exceptionDates` merge by day. With `private_details` the new copy's description and link stay out of the space.
     - The exceptions both copies have, matched by the day they stand for, are compared in the same way. One that only
       the new copy has is a new exception of the source. The item of one that only the old copy had goes back to its
@@ -1159,11 +1160,11 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
     waits (*Writing a bound Event through*).
   - **The record of a version** (`calendar/sync/boundEventSyncRecord.ts`, `bound_event_sync_records`, a tenant table of
     the space). The space's transaction of a sync, a push or a move ends with one row per item and binding for each
-    version it dealt with, also when it had nothing to write: whether the copy was the source, whether the exception was
+    version it dealt with, but for the deletion of a series master or single Event, also when it had nothing to write: whether the copy was the source, whether the exception was
     gone, whether the member is still to be told of a value that waited, and an HMAC of a constant and of each shared
     field, with the `sync_nonce` of the member's state as the key. A copy that follows records only the fields it
-    brought. Nothing is recorded of an exception that is held back or left to a merge, of an item in the
-    trash, of private details, of the address or of the ETag, so the space has no trace of what it does not have.
+    brought. Nothing is recorded of an exception that is held back or left to a merge, of a version whose
+    item is in the trash, of private details, of the address or of the ETag, so the space has no trace of what it does not have.
     - The member's transaction that stores the version renews the nonce, and the record then says nothing. While its tag
       fits the nonce the record is **open**: a run wrote the space and stopped before it stored the state.
     - The pass reads the open records of its calendars before it fetches them (`readOpenSyncRecords`) and offers these

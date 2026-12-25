@@ -537,7 +537,7 @@ async function planPush(client: PoolClient, context: PushContext): Promise<Plan>
     }
   }
   const open = openRecordOf(target, state);
-  if (open?.isGone === true && target.item.deletedAt === null) return { kind: "goneDay", endpoint, state, ids };
+  if (open?.isGone === true) return { kind: "goneDay", endpoint, state, ids };
   // The space does not have the day as the member does, which the next pass settles: a write now would replace it unseen.
   // One that a move left to a merge is read first, and one that a stopped run settled is settled.
   if (dayBaseOf(state) !== null && !awaitsMerge(state) && open?.wasSource !== true) {
@@ -586,15 +586,22 @@ async function sendPlan(context: PushContext, plan: Executable): Promise<MemberR
 
 /**
  * The state of an exception that the space lost already goes when the provider has none either, and the change starts over
- * as one of a day without an exception. One the provider has again is a new one, which a pass brings.
+ * as one of a day without an exception. One the provider has again is a new one, which a pass brings, but goes with a day
+ * in the trash.
  */
 async function endGoneDay(context: PushContext, plan: Extract<Executable, { kind: "goneDay" }>): Promise<MemberResult> {
   const { state, endpoint, ids } = plan;
   const remote = await readRemoteVersion(context, plan, await adapterFor(context, endpoint));
+  if (remote !== null && context.target.item.deletedAt !== null)
+    return deleteRemote(context, { ...plan, kind: "delete" });
   if (remote !== null) return { kind: "awaitException", endpoint, ids };
   await storeInMemberTenant(context, plan, async (client) => {
+    const { calendarItemId, remoteId } = state;
+    // A pass can have stored a version of an exception that came back since the provider was read.
+    const [current] = await listBoundEventRemoteStates(client, [calendarItemId], [remoteId]);
+    if (current?.nonce !== state.nonce) return;
     await tellOpenRecord(client, context, plan);
-    await deleteBoundEventRemoteStates(client, state.calendarItemId, [state.remoteId]);
+    await deleteBoundEventRemoteStates(client, calendarItemId, [remoteId]);
   });
   return { kind: "replaced" };
 }

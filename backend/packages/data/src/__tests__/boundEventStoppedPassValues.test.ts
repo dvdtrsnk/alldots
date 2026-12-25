@@ -4,6 +4,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest
 import { z } from "zod";
 import { runAsSystem } from "@alldots/shared";
 import type { BoundChange } from "../calendar/sync/boundEventSync.js";
+import { detachUsersFromSpaces } from "../tenancy/spaceMemberErasure.js";
 import { leaveSpace } from "../tenancy/spaceMembers.js";
 import { listingNothing, remoteEvent, runAccountSyncPass } from "../testSupport/accountCalendarFixture.js";
 import {
@@ -351,8 +352,8 @@ describe("an event that goes, or whose member does, after a run that stopped", (
     }
     a.fake.deleteEvent("work", "weekly");
     a.fake.deleteEvent("work", `weekly-${DAY}`);
-    await worlds.pass(a);
-    await worlds.pass(second);
+    // The first deletion is held while the other copy has a change its own pass did not finish.
+    for (const account of [a, second, a, second]) await worlds.pass(account);
 
     expect((await worlds.stored(seriesId)).properties).toMatchObject({ timeFrom: "15:00", place: "Clinic" });
     expect(await copies.shownDay(world)).toEqual(["15:00 Weekly"]);
@@ -389,6 +390,85 @@ describe("an event that goes, or whose member does, after a run that stopped", (
       expect(await ends.openRecords([t.world.a])).toBe(0);
     },
   );
+});
+
+describe("an exception that a run found gone before it stopped", () => {
+  async function goneDay() {
+    const t = await sourceEvent("an exception");
+    t.world.a.fake.deleteEvent("work", t.remoteId);
+    await stopping("cancel", t.pass);
+    expect(await copies.shownDay(t.world)).toEqual(["09:00 Weekly"]);
+    return t;
+  }
+
+  it("is a new one when the member's calendar has it again", async () => {
+    const t = await goneDay();
+    t.put(THERE);
+    await t.pass();
+
+    expect(await copies.shownDay(t.world)).toEqual(["15:00 Weekly"]);
+    expect(await t.ends()).toEqual({ space: "Clinic", provider: "Clinic", told: 0, open: 0 });
+  });
+
+  it.each([
+    { what: "that is still gone", isBack: false, timeFrom: "09:00", push: "sent" },
+    { what: "that is there again", isBack: true, timeFrom: "15:00", push: "merged" },
+  ])("$what is met by the push of what a person changed since", async ({ isBack, timeFrom, push }) => {
+    const t = await goneDay();
+    await t.edit({ name: "Standup" });
+    if (isBack) t.put(THERE);
+    expect(await t.settle()).toBe(push);
+    await t.pass();
+
+    expect(await copies.shownDay(t.world)).toEqual([`${timeFrom} Standup`]);
+    expect(copies.dayAtProvider(t.world.a, "work")).toMatchObject({ name: "Standup", timeFrom });
+    expect(await copies.toldOverwritten(t.world)).toBe(0);
+    expect(await ends.openRecords([t.world.a])).toBe(0);
+  });
+});
+
+describe("a day whose exception a run found gone before it stopped", () => {
+  const gone = async () => {
+    const t = await sourceEvent("an exception");
+    t.world.a.fake.deleteEvent("work", t.remoteId);
+    await stopping("cancel", t.pass);
+    return t;
+  };
+
+  it.each([
+    { what: "that is still gone", isBack: false },
+    { what: "that is there again", isBack: true },
+  ])("is off the member's calendar once a person trashed it: $what", async ({ isBack }) => {
+    const t = await gone();
+    if (isBack) t.put(THERE);
+    await worlds.trash(t.world, t.world.owner, t.itemId);
+    await t.settle();
+    await t.pass();
+
+    const { fake } = t.world.a;
+    expect(copies.dayAtProvider(t.world.a, "work")).toBeNull();
+    // A provider takes the day off with the exception that is deleted; without one the series has to leave it out.
+    if (isBack) expect(fake.writes).toContainEqual(expect.objectContaining({ kind: "delete", remoteId: t.remoteId }));
+    else expect(fake.event("work", "weekly").fields.exceptionDates).toEqual([`${DAY}T09:00`]);
+    expect(await copies.shownDay(t.world)).toEqual([]);
+    expect(await ends.openRecords([t.world.a])).toBe(0);
+  });
+
+  it("tells the member's former place that a person chose again, once another copy takes the day off", async () => {
+    const t = await gone();
+    const { a, b } = t.world;
+    b.fake.putEvent("work", weekly("copy", {}, SHARED_UID));
+    await worlds.pass(b);
+    await t.edit({ ...HERE, ...AT_THREE });
+    b.fake.putEvent("work", weekly("copy", { recurrenceRule: "FREQ=WEEKLY;COUNT=1" }, SHARED_UID));
+    await worlds.pass(b);
+    expect((await worlds.stored(t.itemId)).properties.cancelled).toBe(true);
+    await t.settle();
+
+    expect(await copies.toldOverwritten(t.world)).toBe(1);
+    await t.pass();
+    expect(await ends.openRecords([a])).toBe(0);
+  });
 });
 
 describe("the next version after a run that stopped", () => {
@@ -620,6 +700,23 @@ describe("what the space records of a member's version", () => {
       expect(await recordsOf(t.world.space)).toEqual([]);
     },
   );
+
+  it("goes when the member's account is purged, and that of another member stays", async () => {
+    const t = await sourceEvent("a series");
+    const { a, b, space } = t.world;
+    b.fake.putEvent("work", weekly("copy", HERE, SHARED_UID));
+    await worlds.pass(b);
+    b.fake.putEvent("work", weekly("copy", { ...HERE, name: "Standup" }, SHARED_UID));
+    await worlds.pass(b);
+    const ofFollower = await recordsOf(space);
+    expect(ofFollower).toHaveLength(1);
+    t.put(THERE);
+    await worlds.pass(a);
+    expect(await recordsOf(space)).toHaveLength(2);
+    await runAsSystem("test", () => detachUsersFromSpaces(pool, [a.userId]));
+
+    expect(await recordsOf(space)).toEqual(ofFollower);
+  });
 
   it("has other HMACs for the same content each time", async () => {
     const t = await sourceEvent("an exception");

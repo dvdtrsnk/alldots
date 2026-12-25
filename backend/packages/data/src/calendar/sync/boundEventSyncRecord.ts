@@ -146,7 +146,7 @@ export function fingerprintOf(
 }
 
 /** What a run that finds an open record compares it with. */
-export interface ResumeInput {
+interface ResumeInput {
   /** The provider's version read now, `null` when the exception is gone. */
   version: DayVersion | null;
   /** The item of the record, `null` when it is purged. */

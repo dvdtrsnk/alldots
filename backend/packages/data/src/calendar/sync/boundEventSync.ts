@@ -283,7 +283,8 @@ export function boundCancellations(
  * `held`: the source's copy of a series master or single Event is gone and it is not known yet whether the member
  * cancelled the event (`decideDeletion`), so nothing was written.
  * `pendingPush`: a member's change of the Event waits for its push to the calendar the provider's change came from, so
- * nothing was written; the stored state must stay, for the push to meet the provider's version and merge.
+ * nothing was written; the stored state must stay, for the push to meet the provider's version and merge. With `stopped`
+ * an earlier run made an item of the new exception, which `state` names: that takes the place of the stored one.
  * `storedAnew`: a push stored a version of its own since the change was read, which may be the newer one, so nothing was
  * written.
  * `applied`: the provider's answer may be stored; `spaceEventId` is the space Event the state of an exception names,

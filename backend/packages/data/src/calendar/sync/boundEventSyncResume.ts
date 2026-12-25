@@ -125,8 +125,8 @@ function broughtSince(
 /**
  * Writes the record of an applied change, for a run that stops before the member's tenant stores the version: that of the
  * source also when it took nothing, for the day is settled, and of a copy that follows only what it brought. None of an
- * exception that is held back or left to a merge, or of an item in the trash: the space has nothing of it. `state` is the one the version is stored
- * with, and `open` the record of an earlier run that this one goes on from.
+ * exception that is held back or left to a merge, or of a version whose item is in the trash: the space has nothing of it.
+ * `state` is the one the version is stored with, and `open` the record of an earlier run that this one goes on from.
  */
 export async function recordChange(
   client: PoolClient,

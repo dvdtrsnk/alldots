@@ -814,7 +814,8 @@ async function joinStopped(
  * since the pass was prepared, a deletion deletes the state, a series' with its exceptions', and any other change releases
  * the whole series to the personal sync, or leaves it to the next pass when this one made the binding. The deletion of a
  * source's copy may only be held (`holdDeletion`). A change that met a member's own waiting one stores nothing but the
- * address the event moved to: the push of that one merges both. Neither does one whose state a push stored anew since
+ * address the event moved to, and of a new exception the item an earlier run made of it (`joinStopped`): the push of
+ * that one merges both. Neither does one whose state a push stored anew since
  * the pass was prepared, which may be the newer version. In both cases the calendar's cursor stays and the next pass
  * meets what the provider holds then. So it does when the state is gone, which a push may have deleted with the event,
  * and when the copy followed the Event in the space transaction and is the source by the second one. A new

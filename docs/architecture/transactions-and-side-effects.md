@@ -172,9 +172,9 @@ Reference implementation: project agent guidance drift
   bookkeeping without a second provider write (`data/calendar/sync/boundEventPushJob.ts`). The push of one day of a
   series the provider has no exception of stores in both tenants after the provider's write, one transaction each: the
   state of a new exception in the member's tenant before its mark on the space item, and an excluded day on the space
-  series before the snapshot in the member's tenant (`data/calendar/sync/boundEventDayPush.ts`). Whatever a sync, a push
-  or a move writes from a member's copy into the space ends, in the same transaction, with a record of the version
-  (`bound_event_sync_records`), and the member's transaction after it renews the nonce by which the record is known. So
+  series before the snapshot in the member's tenant (`data/calendar/sync/boundEventDayPush.ts`). What a sync, a push
+  or a move writes of a version of a member's copy into the space ends, in the same transaction, with a record of that version
+  (`bound_event_sync_records`), but for the cancellation of a whole Event, and the member's transaction after it renews the nonce by which the record is known. So
   the run after one that stopped in between tells what the space has already, and writes the notification the other did
   not (`data/calendar/sync/boundEventSyncRecord.ts`). A pass that reads new exceptions stores their states in one
   transaction of the member's tenant before the first of them is offered to a space. A sync pass of a bound
