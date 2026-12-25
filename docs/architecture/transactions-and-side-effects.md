@@ -190,7 +190,7 @@ Reference implementation: project agent guidance drift
   pass reads the stored state of the event again while it holds the Event's row, in a short transaction of the member's
   tenant that waits for no lock, and writes nothing when a push stored another version since the pass was prepared. The push writes its own merge only while its revision is current. Every
   applied pass queues again the intents that waited for the member's account or for the pass itself, but for those of an
-  Event whose copy has its deletion held. In the same transaction it notes that it was applied on each waiting day of a
+  Event whose copy has its deletion held, other than the trash of the whole Event. In the same transaction it notes that it was applied on each waiting day of a
   series that waited since before the pass read the calendars and whose series has no pending intent of its own. Two
   kinds of push wait for the pass itself. The push of a day of a series whose write the provider refused, or whose
   exception a pass may still bring or settle, counts the attempt in the space and then queues the pass in the member's
