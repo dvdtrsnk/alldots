@@ -65,7 +65,33 @@ provides these, so no route reimplements them:
   An identifier in the body (a user id, a "decided by") is a claim to check against the
   authenticated identity;
 - a foreign resource id gets the same status, body and headers as a random id. Resolve the
-  resource inside the tenant before any conditional branch (ETag/304, cache headers, early return).
+  resource inside the tenant before any conditional branch (ETag/304, cache headers, early return). The one
+  exception is a session user who is a member of the tenant that holds the item: see below.
+
+A request can arrive after its item moved between the user's personal tenant and a space, with the ids and at the
+address it was made with. Only a session user's request is looked for (a run credential, a job, `/mcp`, a feed and a
+voice session get the plain 404), and only among the user's personal tenant and the spaces they are an active member of
+(`locateMovedItems`). It happens after a route refused because something is not there (`not_found`,
+`validation_failed` or a foreign-key violation), in one place (`adapter/movedItems.ts`), which the adapter and the page
+listeners call:
+
+- A read by id, and a query, overview or timeline whose filter names a moved item, answer `410 item_moved` with
+  `{ itemId, spaceId }` (`null`: the personal tenant), never an empty list.
+- A write listed in `FOLLOWING_ROUTES` runs once more in the tenant of its subject, the item of its path or the one a
+  new item is put under, through the same route, with the role read as for any request there, and answers with
+  `X-Alldots-Space`. Databases, properties and relation definitions are translated by key, copied people, companies
+  and files to their copies; properties that are personal in a space are written as the member's own, and those a
+  personal tenant lacks are left out. A writing route that names an item is either in that list or in `STAYING_ROUTES`;
+  a test fails for one in neither.
+- A link between an item that stayed and one that moved leads to the latter's copy, or becomes a pointer edge; between
+  two shared projects it is `409 item_link_elsewhere`.
+- A repeated create whose item left answers that item, and a repeated action whose answer was stored in the tenant the
+  item left answers from that stored response. A repeated task of an action item answers the task made where the
+  request knows its transcript.
+- The former owner's request to a space whose project came back to them is followed into the personal tenant, from
+  the commit of the return's move. The return keeps in `moved_ids` which id or key became which, so this works after
+  the space is purged; after a second sharing the request goes through the personal tenant to the new space. Anybody
+  else gets the 404 of an unknown space.
 
 The MCP endpoint (`/mcp`, `src/mcp/mcpHandler.ts`) authenticates by bearer token and dispatches the
 same generic catalog.
@@ -200,7 +226,8 @@ same generic catalog.
   payload. `doc:open` takes an optional `spaceId`: with one, the socket's user must hold an active membership in that
   active space, else the open is dropped exactly like an unknown document, and the document's reads and writes run
   in `runInSpace` as that member, so every transaction re-reads the membership and the write is attributed to them.
-  A viewer's update (SyncStep2 or Update) is refused like an update to a closed document, without a write, a fan-out
+  When the document left because its item moved, the socket's user is told so with `doc:moved` (below), for `doc:open`,
+  an update and a space the user has left alike. A viewer's update (SyncStep2 or Update) is refused like an update to a closed document, without a write, a fan-out
   or an acknowledgement, and the viewer keeps receiving the other members' updates. A membership that has ended, a
   role that has changed and a space that has left `active` apply to the next frame and the next update.
 - Every use of a document asks whether a disabled app module closes it, not only `doc:open`: the app module
@@ -229,6 +256,11 @@ same generic catalog.
 - `OutboundFrame` carries an optional `spaceId` on every text frame, set by the sync server when the frame is about a
   space (`labelled` in `syncServer.ts`) and never read from a message. `doc:ack` of an update to a space's document
   carries it too. `doc:open` of a space is `{ "type": "doc:open", "docId", "spaceId" }`.
+- `spaces` tells a user's sockets that their list of shared projects changed, and with it that everything is to be
+  read again. It follows every membership signal (a sharing, an acceptance, a removal, a change of role, an end) and
+  stands for the live message `{ "type": "reset" }` of `publishSyncReset`, which no client sees.
+- `doc:moved` (`docId`, `itemId`, `movedTo`) answers a socket that uses a page whose item is now in another tenant of
+  its user; the page there has a document of its own, which the client asks for by the item.
 - There are two exceptions. The `notification` frame carries the resolved row, and doc-sync frames
   (`docSync.ts`) carry Yjs bytes. When a referenced `doc_updates` row is gone, doc sync falls back to
   a full SyncStep2 from `doc_snapshots`. Doc-sync writes are rate-limited per socket

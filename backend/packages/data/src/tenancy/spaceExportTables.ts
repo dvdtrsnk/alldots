@@ -105,6 +105,7 @@ export const SPACE_EXPORT_TABLES = {
     "mail_thread_space_links",
     "mail_threads",
     "moved_create_keys",
+    "moved_ids",
     "personal_space_links",
     "project_mail_signals",
     "project_transfer_blobs",

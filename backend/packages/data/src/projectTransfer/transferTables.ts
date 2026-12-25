@@ -56,6 +56,14 @@ const STAYING: PartClasses = {
       columns: { id: "row", message_item_id: "item", blob_id: "blob" },
       keys: { mail_attachments_pkey: "rowStays" },
     },
+    moved_ids: {
+      class: "stays",
+      columns: {
+        space_tenant_id: { holds: ["tenant"], never: "names a space that has ended" },
+        old_id: { holds: ["item", "database", "row"], never: "names what a space called it" },
+        new_id: { holds: ["item", "database", "row"], never: "names what the owner calls it" },
+      },
+    },
     mail_drafts: {
       class: "stays",
       columns: {
