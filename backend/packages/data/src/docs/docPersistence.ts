@@ -157,7 +157,8 @@ async function appendDocUpdateWithClient(
   // Uses the insert's own created_at so the docs row and the update agree on the last edit.
   const docResult = await client.query<{ item_id: string; kind: DocKind }>(
     `UPDATE docs SET last_edited_at = $2::timestamptz, last_edited_by = $3,
-       last_edited_by_user = COALESCE($4::uuid, last_edited_by_user)
+       last_edited_by_user = COALESCE($4::uuid, last_edited_by_user),
+       written_at = CASE WHEN $3 <> 'system' THEN $2::timestamptz ELSE written_at END
      WHERE id = $1 AND item_id IS NOT NULL RETURNING item_id, kind`,
     [docId, created_at, createdBy, currentActingUserId()],
   );

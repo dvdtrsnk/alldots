@@ -1,5 +1,5 @@
 import type { Pool } from "pg";
-import { bringIntoSharedProject, ValidationError } from "@alldots/data";
+import { bringIntoSharedProject, readReturnedPages, ValidationError } from "@alldots/data";
 import {
   assertUuid,
   requireJsonObjectBody,
@@ -16,6 +16,14 @@ const BRING_MAX_BODY_BYTES = 4 * 1024;
  */
 export function createSharedProjectRoutes(pool: Pool): RouteDefinition[] {
   return [
+    {
+      method: "GET",
+      path: "/api/items/:id/returned-pages",
+      handler: async (ctx) => {
+        const id = requireUuidParam(ctx.params, "id").toLowerCase();
+        return { status: 200, body: { pages: await readReturnedPages(pool, id) } };
+      },
+    },
     {
       method: "POST",
       path: "/api/shared-projects/:projectId/copies",

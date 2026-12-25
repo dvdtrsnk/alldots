@@ -134,6 +134,11 @@ RLS in [tenancy-and-security.md](tenancy-and-security.md). Paths are relative to
   - A shared project's copy of a health record has one writer, the module `data/projectTransfer/sharedHealthRecords/`,
     which follows the original; members and the original's owner change nothing of it but its links to tasks and its
     removal from a project (see tenancy-and-security.md).
+  - The return of a shared project writes no document of a person's or company's original and no value the original
+    already has. It fills an empty field or links a company and records that in `project_returned_values`; what differs
+    goes to a returned page (`project_returned_pages`, see *Subpages*). A write of the item or of its company link
+    deletes, in its own transaction, the rows whose value or link is gone (`sharedCopyHooks.ts`), and `page.duplicate`
+    of a returned page adds the duplicate's row.
   - Provider-backed user state (mail flags) converges through desired/current state owned by the
     sync process (see transactions doc, _Provider write-backs_).
 - Tables outside the item model have one writing store too: e.g. every write to `approval_requests`
@@ -679,7 +684,9 @@ decision and its rejected alternatives are in
 - On the way back the original returns to its item, and every update written in the space is appended to it with its
   time and kind of author; what the space's history had already folded into a baseline comes as one `system` update of
   the return's time. A page without an original moves as it is, with its history. The original of an item purged in the
-  space is deleted.
+  space is deleted. The original of a person's or company's page, and of a subpage under it, is not written: the copies
+  of those pages move, with their history, under a returned page when somebody wrote there, and leave with the space
+  otherwise.
 
 ### Block model (`shared/block-model/`, package `@alldots/block-model`)
 
@@ -709,6 +716,9 @@ decision and its rejected alternatives are in
   owner process `pages`. Trash, export, search and breadcrumbs read the mirror.
 - Light editors (Markdown text properties) cannot hold `page` blocks. An orphan subpage (no block names
   it) is trashed by `data/docs/pageOrphanSweep.ts`.
+- A returned page (`project_returned_pages`) holds what a returned project left at a person or company. Its parent is
+  that item, whose document has no block for it; trash, restore and duplicate write none, and the orphan sweep leaves it
+  alone. Its own subpages are ordinary ones. Search, export, trash and purge treat it as any subpage.
 
 ### Page operations
 

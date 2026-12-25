@@ -18,6 +18,7 @@ import { COMPANIES_MODULE_ID, PEOPLE_MODULE_ID } from "../seed/tenDatabaseKeys.j
 import { getSelfPersonId } from "../selfPerson.js";
 import { COMPANY_EDGES_KEY, ORIGINAL_VALUES_KEY } from "./copyRecordKeys.js";
 import { deleteCopyRow, lockCopyRows, recordCopy, saveCopyBase, type CopyRow } from "./copiesStore.js";
+import { crossingEdgeSql, readWithheldValues, withoutWithheld } from "./returnedValuesStore.js";
 import type { InTenant } from "./moveBetweenOwnTenants.js";
 import { encodeDoc, listSubpageTree, presentState, repointPageBlocks } from "./pageDocs.js";
 import { addOptions, type UsedOption } from "./parts/items.js";
@@ -38,6 +39,8 @@ export interface CopyRun {
   readonly inTenant: InTenant;
   readonly personalTenantId: string;
   readonly spaceTenantId: string;
+  /** The project of the space, by which what another project wrote into an original is left out. */
+  readonly projectId: string;
 }
 
 /** What of an original may cross, read in its own tenant. */
@@ -55,14 +58,15 @@ export interface Original {
 }
 
 /**
- * A live person or company of the tenant in scope; `null` when it is gone, in the trash or neither. `selfPerson` is
- * read by name alone, without companies or notes.
+ * What may cross to the project of `projectId` of a live person or company of the tenant in scope; `null` when it is
+ * gone, in the trash or neither. `selfPerson` is read by name alone, without companies or notes. Its row stays locked,
+ * so no return and no write of it or its links comes between the reads.
  */
-export async function readOriginal(client: PoolClient, id: string): Promise<Original | null> {
+export async function readOriginal(client: PoolClient, id: string, projectId: string): Promise<Original | null> {
   const schema = await readSystemSchema(client);
   const { rows } = await client.query<{ database_id: string; properties: Record<string, unknown> }>(
     `SELECT database_id, properties FROM items
-      WHERE tenant_id = app_tenant_default() AND id = $1 AND deleted_at IS NULL`,
+      WHERE tenant_id = app_tenant_default() AND id = $1 AND deleted_at IS NULL FOR NO KEY UPDATE`,
     [id],
   );
   const item = rows[0];
@@ -72,13 +76,14 @@ export async function readOriginal(client: PoolClient, id: string): Promise<Orig
   );
   if (!kind) return null;
   const self = kind === "person" && (await getSelfPersonId(client)) === id;
-  const values = self ? { name: item.properties.name } : item.properties;
+  const withheld = await readWithheldValues(client, projectId, [id]);
+  const values = withoutWithheld(self ? { name: item.properties.name } : item.properties, withheld.get(id));
   return {
     kind,
     id,
     values,
     options: await readOptions(client, item.database_id, COPY_DATABASES[kind], values),
-    companies: kind === "person" && !self ? await readCompanies(client, schema, id) : [],
+    companies: kind === "person" && !self ? await readCompanies(client, schema, id, projectId) : [],
     pages: self ? [] : await readPages(client, id),
   };
 }
@@ -110,6 +115,7 @@ async function readCompanies(
   client: PoolClient,
   schema: SystemSchema,
   personId: string,
+  projectId: string,
 ): Promise<Original["companies"]> {
   const definition = schema.properties.get("people.companies")?.definition;
   if (!definition) return [];
@@ -118,8 +124,9 @@ async function readCompanies(
     `SELECT i.id, i.deleted_at IS NULL AS live FROM item_relations edge
        JOIN items i ON i.tenant_id = edge.tenant_id AND i.id = edge.${theirs}
       WHERE edge.tenant_id = app_tenant_default() AND edge.relation_definition_id = $1 AND edge.${mine} = $2
+        AND ${crossingEdgeSql("edge", 3)}
       ORDER BY i.id FOR NO KEY UPDATE OF i`,
-    [definition.id, personId],
+    [definition.id, personId, projectId],
   );
   return rows;
 }
@@ -211,10 +218,11 @@ export async function forgetPurgedParts(run: CopyRun, original: Original): Promi
 
 async function ensureCompanyCopy(run: CopyRun, originalId: string): Promise<string> {
   const { client, inTenant, spaceTenantId, personalTenantId } = run;
-  const found = await inTenant(personalTenantId, async () => ({
-    row: (await lockCopyRows(client, spaceTenantId, [originalId])).get(originalId),
-    original: await readOriginal(client, originalId),
-  }));
+  const found = await inTenant(personalTenantId, async () => {
+    // The original's row before the copy's, as every writer of a copy takes them.
+    const original = await readOriginal(client, originalId, run.projectId);
+    return { original, row: (await lockCopyRows(client, spaceTenantId, [originalId])).get(originalId) };
+  });
   if (found.row) return found.row.copyId;
   if (!found.original) throw new Error("A linked company is gone while it was copied");
   return makeCopy(run, found.original);
