@@ -232,27 +232,36 @@ describe("a series", () => {
 describe("a series in between", () => {
   const [FIRST, SECOND, THIRD, FOURTH] = ["2026-12-02", "2026-12-09", "2026-12-16", "2026-12-23"] as const;
 
-  it("comes back on the days the copy has, also on one that was first opened while it was cancelled", async () => {
-    const world = await worlds.newWorld();
-    const { a, owner } = world;
-    const seriesId = await worlds.attachRemote(world, a, weekly("weekly"));
-    for (const day of [FIRST, SECOND]) await worlds.openOccurrence(world, owner, seriesId, day);
-    a.fake.deleteEvent("work", "weekly");
-    await worlds.settle(world, [a]);
-    for (const day of [THIRD, FOURTH]) await worlds.openOccurrence(world, owner, seriesId, day);
-    const cancelledDays = async () =>
-      (await worlds.occurrencesOf(seriesId))
-        .filter(({ properties }) => properties.cancelled === true)
-        .map(({ properties }) => properties.date)
-        .sort();
-    expect(await cancelledDays()).toEqual([FIRST, SECOND, THIRD, FOURTH]);
+  it.each([
+    { times: {}, start: "09:00" },
+    { times: { timeFrom: "10:00", timeTo: "10:30" }, start: "10:00" },
+  ])(
+    "comes back with a copy at $start on the days that one has, also on one first opened while cancelled",
+    async (copy) => {
+      const world = await worlds.newWorld();
+      const { a, owner } = world;
+      const seriesId = await worlds.attachRemote(world, a, weekly("weekly"));
+      for (const day of [FIRST, SECOND]) await worlds.openOccurrence(world, owner, seriesId, day);
+      a.fake.deleteEvent("work", "weekly");
+      await worlds.settle(world, [a]);
+      for (const day of [THIRD, FOURTH]) await worlds.openOccurrence(world, owner, seriesId, day);
+      const cancelledDays = async () =>
+        (await worlds.occurrencesOf(seriesId))
+          .filter(({ properties }) => properties.cancelled === true)
+          .map(({ properties }) => properties.date)
+          .sort();
+      expect(await cancelledDays()).toEqual([FIRST, SECOND, THIRD, FOURTH]);
 
-    const exceptionDates = [SECOND, FOURTH].map((day) => `${day}T09:00`);
-    a.fake.putEvent("work", weekly("again", { exceptionDates }, { icalUid: "weekly@provider.example" }));
-    await worlds.settle(world, [a]);
-    expect(await worlds.isCancelled(seriesId)).toBe(false);
-    expect(await cancelledDays()).toEqual([SECOND, FOURTH]);
-  });
+      const exceptionDates = [SECOND, FOURTH].map((day) => `${day}T${copy.start}`);
+      a.fake.putEvent(
+        "work",
+        weekly("again", { ...copy.times, exceptionDates }, { icalUid: "weekly@provider.example" }),
+      );
+      await worlds.settle(world, [a]);
+      expect(await worlds.isCancelled(seriesId)).toBe(false);
+      expect(await cancelledDays()).toEqual([SECOND, FOURTH]);
+    },
+  );
 
   it("comes back on a day that only the space's own rule has", async () => {
     const world = await worlds.newWorld();
