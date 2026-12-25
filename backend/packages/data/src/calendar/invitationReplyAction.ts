@@ -17,6 +17,10 @@ import { readCalendarPartsOfEmail } from "./emailCalendarParts.js";
 import { EVENT_PEOPLE_PROPERTY_KEY, readEventParticipantMetadata } from "./eventParticipantEdgeHook.js";
 import { parseICalendar } from "./icalendarParser.js";
 import { logger } from "./logger.js";
+import { lockMeetingUid } from "./invitationRows.js";
+import { enqueueSharedFacts } from "./sharedEventMailJob.js";
+import { lockSharedEventMailByUid, updateSharedGuests } from "./sharedEventMailStore.js";
+import { getTenantStatus } from "../tenancy/tenantsStore.js";
 
 import { CALENDAR_APPLY_INVITATION_REPLY_ACTION_ID } from "./invitationActionKeys.js";
 
@@ -110,18 +114,51 @@ interface ApplyContext {
 }
 
 /**
+ * The answer to a meeting that moved into a space, found by the UID in `shared_event_mail`: it updates the guest of the
+ * owner's row, and a job writes it into the space. `false` when no row of an `active` space has the UID.
+ */
+async function applySharedReply(client: PoolClient, context: ApplyContext, reply: Reply): Promise<boolean> {
+  let found = false;
+  for (const row of await lockSharedEventMailByUid(client, reply.uid)) {
+    if (row.kind !== "organizer" || (await getTenantStatus(client, row.spaceId)) !== "active") continue;
+    found = true;
+    const address = normalizeEmailAddress(reply.attendeeAddress);
+    const guest = row.guests.find((candidate) => normalizeEmailAddress(candidate.invitation.email) === address);
+    if (guest === undefined) {
+      logIgnored(context.emailItemId, "not_invited");
+      continue;
+    }
+    if (guest.invitation.status === reply.status) {
+      logIgnored(context.emailItemId, "unchanged");
+      continue;
+    }
+    const invitation = { ...guest.invitation, status: reply.status, respondedAt: context.respondedAt };
+    await updateSharedGuests(
+      client,
+      row.spaceId,
+      row.eventId,
+      row.guests.map((candidate) => (candidate === guest ? { ...candidate, invitation } : candidate)),
+    );
+    await enqueueSharedFacts(client, row);
+    logger.info({ emailItemId: context.emailItemId }, "calendar invitation reply applied");
+  }
+  return found;
+}
+
+/**
  * The Event row is locked first, as every participant edge write does, then the person's row, so the edge read
  * below is the edge the write replaces. An unchanged status is skipped, so `respondedAt` is when the current status
  * was first recorded and a rerun of the same message is a no-op.
  */
 async function applyReply(client: PoolClient, context: ApplyContext, reply: Reply): Promise<void> {
   const ignore = (reason: string): void => logIgnored(context.emailItemId, reason);
+  await lockMeetingUid(client, reply.uid);
   const events = (
     await itemsStore.listItemsByTextProperty(client, context.eventsDatabaseId, "icalUid", reply.uid, true)
   ).filter((candidate) => candidate.deletedAt === null);
   const [event, ...others] = events;
   if (event === undefined) {
-    ignore("unknown_uid");
+    if (!(await applySharedReply(client, context, reply))) ignore("unknown_uid");
     return;
   }
   if (others.length > 0) {
@@ -209,7 +246,10 @@ export function createInvitationReplyAction(
         peopleDatabaseId: config.data.peopleDatabaseId,
         respondedAt: new Date().toISOString(),
       };
-      for (const reply of replies) await applyReply(client, applyContext, reply);
+      // In UID order, so two messages answering the same meetings take their locks in the same order.
+      for (const reply of [...replies].sort((a, b) => a.uid.localeCompare(b.uid))) {
+        await applyReply(client, applyContext, reply);
+      }
     });
   };
 }

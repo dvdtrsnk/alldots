@@ -35,6 +35,8 @@ import { parseICalendar, type ICalendarEvent } from "./icalendarParser.js";
 import { adoptedEventPatch, invitationEventFields } from "./invitationEventFields.js";
 import { lockInvitationOfUid, notifyInvitation } from "./invitationRows.js";
 import { logger } from "./logger.js";
+import { enqueueSharedMeeting } from "./sharedEventMailJob.js";
+import { findSharedEventMailByInvitation } from "./sharedEventMailStore.js";
 
 import { CALENDAR_INGEST_INVITATION_ACTION_ID } from "./invitationActionKeys.js";
 
@@ -287,6 +289,20 @@ async function applyRequest(client: PoolClient, context: MessageContext, event: 
     return;
   }
   if (existing.deletedAt !== null || storedSequenceOf(existing) >= event.sequence) return;
+  const shared = await findSharedEventMailByInvitation(client, existing.id);
+  if (shared !== null) {
+    // The meeting moved into a space: only its organizer may move it, and a job writes what they say there.
+    if (!isFromOrganizer(context, existing)) {
+      logger.warn(
+        { emailItemId: context.emailItemId, invitationItemId: existing.id, reason: "sender_not_organizer" },
+        "calendar invitation update ignored",
+      );
+      return;
+    }
+    await updateInvitationFromRequest(client, context, existing.id, event);
+    await enqueueSharedMeeting(client, shared);
+    return;
+  }
   const { status } = existing.properties;
   if (status === "pending") {
     await updateInvitationFromRequest(client, context, existing.id, event);
@@ -329,6 +345,8 @@ async function applyCancel(client: PoolClient, context: MessageContext, event: I
     },
     { allowedSystemKeys: CANCEL_KEYS, systemOwnerProcess: CALENDAR_MODULE_ID },
   );
+  const shared = await findSharedEventMailByInvitation(client, invitation.id);
+  if (shared !== null) await enqueueSharedMeeting(client, shared);
   await resolveNotificationsBySource(client, { sourceTable: "items", sourceId: invitation.id });
   logger.info({ emailItemId: context.emailItemId, invitationItemId: invitation.id }, "calendar invitation cancelled");
 }

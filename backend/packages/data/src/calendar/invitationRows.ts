@@ -48,6 +48,14 @@ export async function notifyInvitation(
   });
 }
 
+/** Serializes every writer of one `UID`'s invitation and of the answers to its meeting, until the transaction ends. */
+export async function lockMeetingUid(client: PoolClient, uid: string): Promise<void> {
+  await client.query(
+    "SELECT pg_advisory_xact_lock(hashtextextended('invitationUid:' || app_tenant_default()::text || ':' || $1::text, 0))",
+    [uid],
+  );
+}
+
 /**
  * The advisory lock serializes every writer that may create the invitation of one `UID` (deliveries by mail, the
  * calendar sync); trashed invitations count. The invitation found is locked.
@@ -57,10 +65,7 @@ export async function lockInvitationOfUid(
   invitationsDatabaseId: string,
   uid: string,
 ): Promise<ItemRow | null> {
-  await client.query(
-    "SELECT pg_advisory_xact_lock(hashtextextended('invitationUid:' || app_tenant_default()::text || ':' || $1::text, 0))",
-    [uid],
-  );
+  await lockMeetingUid(client, uid);
   const [existing] = await itemsStore.listItemsByTextProperty(client, invitationsDatabaseId, "uid", uid, true);
   return existing ?? null;
 }

@@ -163,9 +163,7 @@ async function adoptMeeting(pool: Pool, { spaceId, eventId }: Meeting): Promise<
     const invitation =
       invitations === null ? null : await itemsStore.getItemById(client, invitations.id, row.invitationItemId);
     const userId = await getTenantUserId(client);
-    return invitation === null || invitation.deletedAt !== null || userId === null
-      ? null
-      : { row, invitation, userId };
+    return invitation === null || invitation.deletedAt !== null || userId === null ? null : { row, invitation, userId };
   });
   if (read === null) return;
   const { row, invitation, userId } = read;
