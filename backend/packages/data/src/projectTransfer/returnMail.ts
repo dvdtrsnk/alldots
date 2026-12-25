@@ -64,7 +64,8 @@ const normalized = (address: string | null | undefined): string | null => addres
 /** Takes the mail rows of the space in scope. The caller holds the space's purge lock and nobody is a member of it. */
 export async function takeMail(client: PoolClient): Promise<TakenMail> {
   await lockMailThreadMutation(client);
-  const sources = await takeSharedMailRecords(client);
+  const { sources, contributions } = await takeSharedMailRecords(client);
+  logger.debug({ sources: sources.length, contributions }, "Taking the kept mail out of the space");
   const aliases = await takeRows(client, "mail_thread_aliases", "true", []);
   const attachments = await takeRows(client, "mail_attachments", "true", []);
   const messages = await takeRows(client, "mail_message_meta", "true", []);
@@ -311,12 +312,13 @@ export async function settleOwnThreadLinks(
     }
   }
   // When it was asked for means nothing on an edge.
-  await client.query(
+  const { rowCount } = await client.query(
     `UPDATE personal_space_links SET metadata = metadata - 'askedAt'
       WHERE tenant_id = app_tenant_default() AND database_key = 'threads' AND relation_key = 'project'
         AND item_b_tenant_id = $1`,
     [spaceTenantId],
   );
+  logger.debug({ links: rowCount ?? 0, dropped }, "Settled the owner's mail links of the returned space");
   return dropped;
 }
 
