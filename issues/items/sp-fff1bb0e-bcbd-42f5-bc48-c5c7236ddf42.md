@@ -10,10 +10,10 @@ parent: "sp-5c245428-a287-4510-a69a-8b09b356ad28"
 assignees: []
 milestone: null
 createdAt: "2026-12-25T15:59:04.682Z"
-updatedAt: "2026-12-25T23:47:47.973Z"
+updatedAt: "2026-12-25T23:52:56.283Z"
 closedAt: null
 source: null
-approval: {"specSha256":"87b20c419366eacd384f7cb806609eaca99c8b31f20630b0f2c2cbf62ed331e1","source":"repository","actor":"claude-delegated-by-david","at":"2026-12-25T23:47:47.973Z"}
+approval: {"specSha256":"45fb7908853f5ea94bd4b2794ccf1c0d408ca607442560e3c946c674bbde23e1","source":"repository","actor":"claude-delegated-by-david","at":"2026-12-25T23:52:56.283Z"}
 resolution: null
 ---
 **Blocked by:** sp-6ba8b9a9-92b6-4773-9fdb-4be2ed46ddca
@@ -55,8 +55,8 @@ Paths are under `backend/packages/data/src/` unless they start with `backend/` o
 When a membership ends and the space goes on (leave, removal, the deletion of an account), the person's id is taken out of `assignees` of the open tasks (`notDone`) of the space (`tasks/unassignFormerMember.ts`, new). A task that was theirs alone is then assigned to nobody and in everybody's day; else it would be in nobody's. Finished tasks keep the name.
 
 - **A leave and a removal** do it in the transaction that ends the membership, which runs in the space's scope.
-- **The deletion of an account and the replay of the deletion ledger** end the memberships in their one transaction in the scope of the personal tenant, as today (`removeUserFromSpaces`), and touch no item of a space there. For each space whose membership it ended, that transaction queues the job `taskFormerMemberUnassign` (`tasks/unassignFormerMemberJob.ts`, new; affinity `api`, a `tenant` task of the space, payload `{ userId }`, job key `task-former-member-unassign:<space id>:<user id>`), so a deletion that is refused queues none. The job does the same as a leave, in a transaction of its own in the space's scope. No transaction covers two tenants.
-- **Trap:** `enqueueJob` takes the job's tenant from the scope, here the personal tenant. That one is `deleting` when the job runs, and a job of a tenant that is not active ends without doing anything. So the job is made with `prepareJob` in the space's scope, entered through `runDetachedAsSystem`, and added with `addPreparedJob` on the transaction's client. No statement runs in the space's scope there.
+- **The deletion of an account and the replay of the deletion ledger** end the memberships in their one transaction in the scope of the personal tenant, as today (`removeUserFromSpaces`), and touch no item of a space there. For each space whose membership it ended, that transaction queues the job `formerMemberUnassign` (`CORE_TASK_NAMES.FORMER_MEMBER_UNASSIGN`, in the same file; affinity `api`, a `tenant` task of the space, payload `{ userId }`, job key `former-member-unassign:<space id>:<user id>`), so a deletion that is refused queues none. The job does the same as a leave, in a transaction of its own in the space's scope. No transaction covers two tenants.
+- **Trap:** `enqueueJob` takes the job's tenant from the scope, and the scope of this transaction is the personal tenant. That one is `deleting` when the job runs, and a job of a tenant that is not active ends without doing anything. So `enqueueJob` is called on the transaction's client in the space's scope, entered through `runDetachedAsSystem`. Nothing else runs in that scope there: adding a job touches no tenant's rows.
 - The job reads the tasks anew under their locks and takes out this one person only. It has nothing to do when it is repeated, when the task was given to somebody else meanwhile, and when the purge of the account was faster, which takes the id out of every task, the finished ones too. In a space that is being deleted it ends without an error.
 - Until the job ran, such a task still names the person and is in nobody's day: nobody sees more than before.
 
@@ -66,8 +66,8 @@ When a membership ends and the space goes on (leave, removal, the deletion of an
 
 ## Touches
 
-- backend/packages/data/src/tasks/{defaultAssignees,taskAssignedHook,carriedAssignees,unassignFormerMember,unassignFormerMemberJob}.ts, backend/packages/data/src/domainWriteHooks.ts
-- the job: backend/packages/queue/src/index.ts (name, affinity, tenancy), backend/packages/data/src/worker.ts, backend/packages/data/src/projectTransfer/transferTables.ts (its class in `tasks`)
+- backend/packages/data/src/tasks/{defaultAssignees,taskAssignedHook,carriedAssignees,unassignFormerMember}.ts, backend/packages/data/src/domainWriteHooks.ts
+- the job: backend/packages/queue/src/index.ts (name, affinity, tenancy), backend/packages/data/src/worker.ts, its class `none` in `itemsClasses.ts` below, its case in backend/services/alldots-api/src/__tests__/tenantIsolationJobs.test.ts
 - backend/packages/data/src/chokePoint/{itemWrites,itemsStore,hooks,writerKind}.ts (the default is registered, for the choke point knows no domain)
 - backend/packages/data/src/projectTransfer/{assignMovedTasks,shareMove}.ts, backend/packages/data/src/projectTransfer/parts/itemsClasses.ts (`tasks.assignees`)
 - backend/packages/data/src/tenancy/{membershipsStore,spaceMembers,spaceMemberErasure,deleteAccount,tenantPurgeJob}.ts
