@@ -1,9 +1,13 @@
+import { randomUUID } from "node:crypto";
 import type { Pool } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { CORE_TASK_NAMES } from "@alldots/queue";
 import { runAsSystem, runInTenant } from "@alldots/shared";
 import type { RemoteEvent } from "../calendar/sync/adapter.js";
 import { CALENDAR_MODULE_ID } from "../calendar/calendarModuleId.js";
 import { handleCalendarEventPushTask } from "../calendar/sync/eventPushJob.js";
+import { MERGE_PROPOSAL_SOURCE_TABLE } from "../calendar/eventMergeProposals.js";
+import { writeNotification } from "../notifications/notify.js";
 import { ensureEventPage } from "../calendar/eventPages.js";
 import { importSubscribedEvents } from "../calendar/subscribedEventsImport.js";
 import { createChokePoint } from "../chokePoint/chokePoint.js";
@@ -501,6 +505,89 @@ describe("an event on its way into an account calendar", () => {
       await rows("SELECT space_event_id FROM bound_event_remote_state WHERE tenant_id = $1", [owner.tenantId]),
     ).toEqual([{ space_event_id: eventId }]);
     expect(fake.events("work")).toHaveLength(1);
+  });
+});
+
+describe("a change that still waits or is held when the project comes back", () => {
+  it.each(["pending", "conflict", "failed"] as const)("goes on as the owner's own %s push", async (status) => {
+    const owner = await newShareOwner(adminPool, pool);
+    const fake = provider();
+    fake.putEvent("work", remoteEvent("retro", { name: "Retro", date: "2027-01-07" }));
+    await syncAccountCalendars(pool, owner.tenantId, owner.userId, fake);
+    const projectId = (await owner.world.newChain(1))[0]!;
+    const eventId = await syncedEventId(adminPool, owner.tenantId, "retro");
+    await owner.world.link("events", "project", eventId, projectId);
+    await runInTenant(owner.tenantId, () =>
+      createChokePoint(pool).updateItem(
+        { databaseId: owner.world.databaseId("events"), itemId: eventId, propertiesPatch: { name: "Retro changed" } },
+        owner.userId,
+        owner.userId,
+        { writerKind: "user" },
+      ),
+    );
+    await adminPool.query("UPDATE calendar_event_push_state SET status = $2 WHERE tenant_id = $1", [
+      owner.tenantId,
+      status,
+    ]);
+    const share = await prepareShare(adminPool, pool, owner, projectId);
+    await runTransferStrictly(pool, share.id);
+    await clearQueue(adminPool);
+
+    await bringBack(owner, projectId);
+
+    expect(
+      await rows("SELECT event_item_id, operation, status FROM calendar_event_push_state WHERE tenant_id = $1", [
+        owner.tenantId,
+      ]),
+    ).toEqual([{ event_item_id: eventId, operation: "update", status }]);
+    const sends = (await queuedJobs(adminPool)).filter((job) => job.task === CORE_TASK_NAMES.CALENDAR_EVENT_PUSH);
+    expect(sends.map((job) => job.tenantId)).toEqual(status === "pending" ? [owner.tenantId] : []);
+    if (status !== "pending") return;
+    await runInTenant(owner.tenantId, () =>
+      handleCalendarEventPushTask(pool, { eventItemId: eventId }, { adapters: fake.registry() }),
+    );
+    expect(fake.event("work", "retro").fields.name).toBe("Retro changed");
+  });
+});
+
+describe("an open merge proposal of a moved event", () => {
+  it("is closed with its notification", async () => {
+    const owner = await newShareOwner(adminPool, pool);
+    const projectId = (await owner.world.newChain(1))[0]!;
+    const eventId = await owner.world.newLinkedItem("events", "project", projectId, {
+      name: "Offsite",
+      date: "2027-01-07",
+    });
+    await runInTenant(owner.tenantId, () =>
+      withTransaction(pool, async (client) => {
+        const { rows: proposal } = await client.query<{ id: string }>(
+          "INSERT INTO event_merge_proposals (event_item_id, space_tenant_id, space_event_id) VALUES ($1, $2, $3) RETURNING id",
+          [eventId, randomUUID(), randomUUID()],
+        );
+        await writeNotification(client, {
+          userId: owner.userId,
+          kind: "calendar_merge_proposed",
+          bodyKey: "notification.calendar_merge_proposed.body",
+          bodyParams: { event: "Offsite", space: "Team" },
+          linkHref: `?page=event&id=${eventId}`,
+          sourceTable: MERGE_PROPOSAL_SOURCE_TABLE,
+          sourceId: proposal[0]!.id,
+          transitionInstance: "proposed",
+          payload: { eventId },
+        });
+      }),
+    );
+
+    const share = await prepareShare(adminPool, pool, owner, projectId);
+    await runTransferStrictly(pool, share.id);
+
+    expect(await rows("SELECT 1 FROM event_merge_proposals WHERE tenant_id = $1", [owner.tenantId])).toEqual([]);
+    expect(
+      await rows(
+        "SELECT resolved_at IS NOT NULL AS resolved FROM notifications WHERE source_table = $1 AND tenant_id = $2",
+        [MERGE_PROPOSAL_SOURCE_TABLE, owner.tenantId],
+      ),
+    ).toEqual([{ resolved: true }]);
   });
 });
 

@@ -3181,7 +3181,8 @@ GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.project_transfer_blobs TO alld
 -- ----------------------------------------------------------------------------------------------------
 
 -- The pages a transfer prepared, in the owner's personal tenant: the source document with the last update it was
--- prepared from, and the document made of it in the other tenant.
+-- prepared from, and the document made of it in the other tenant. The rows of a share stay until its return, which
+-- finds by them the originals of items purged in the space.
 CREATE TABLE public.project_transfer_pages (
     tenant_id uuid DEFAULT public.app_tenant_default() NOT NULL,
     transfer_id uuid NOT NULL,

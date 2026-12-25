@@ -8,7 +8,7 @@ import { logger } from "./logger.js";
 import { prepareReturnContent } from "./returnContent.js";
 import { moveSpaceBack } from "./returnMove.js";
 import { listReturnedItemIds } from "./returnTake.js";
-import { transferStorages } from "./transferStorage.js";
+import { NotPreparedError, transferStorages } from "./transferStorage.js";
 import { findReturnOfSpace, type ProjectTransfer } from "./transferStore.js";
 import { settleTransferFiles, type TransferRun } from "./transferSteps.js";
 
@@ -51,6 +51,13 @@ export async function mayPurgeProjectSpace(pool: Pool, spaceTenantId: string): P
   // The job's own settle step still deletes files of this transfer, so what is left waits for it.
   if (transfer.state !== "done") return false;
   logger.error({ spaceId: spaceTenantId, transferId: transfer.id }, "project_space_not_empty");
-  if (owner.status === "active") await bringRemnants(pool, transfer);
+  if (owner.status !== "active") return false;
+  try {
+    await bringRemnants(pool, transfer);
+  } catch (error) {
+    if (!(error instanceof NotPreparedError)) throw error;
+    // A write came between the preparation and the move; the next run prepares again.
+    logger.warn({ err: error, spaceId: spaceTenantId, transferId: transfer.id }, "project_space_remnants_wait");
+  }
   return false;
 }

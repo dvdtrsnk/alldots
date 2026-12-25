@@ -101,10 +101,16 @@ export async function loadDocWithClient(
   if (snapshot) Y.applyUpdate(doc, snapshot);
   for (const row of pendingUpdates) Y.applyUpdate(doc, row.update);
 
-  if (pendingUpdates.length >= compactionThreshold) {
+  // Asked after the lock: a transfer may have detached the document since the caller saw it.
+  if (pendingUpdates.length >= compactionThreshold && (await belongsToItem(client, docId))) {
     await compact(client, docId, doc, pendingUpdates, retentionDays);
   }
   return doc;
+}
+
+async function belongsToItem(client: PoolClient, docId: string): Promise<boolean> {
+  const { rows } = await client.query("SELECT 1 FROM docs WHERE id = $1 AND item_id IS NOT NULL", [docId]);
+  return rows.length > 0;
 }
 
 export async function loadDoc(

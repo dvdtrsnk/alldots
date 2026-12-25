@@ -19,6 +19,7 @@ import { PEOPLE_MODULE_ID, PROJECTS_MODULE_ID } from "../seed/tenDatabaseKeys.js
 import { publishSyncReset } from "../sync/syncChangeLog.js";
 import { beginTenantDeletion } from "../tenancy/deleteAccount.js";
 import { endMembership, lockAllSpaceMemberships } from "../tenancy/membershipsStore.js";
+import { deleteBlobIfUnreferenced } from "../blobs/blobsStore.js";
 import { adoptBlobs, restorePreparations, rewriteBlobReferences } from "./blobReferences.js";
 import { deleteCopies, listCopies, listCopyBases } from "./copiesStore.js";
 import { keepMovedIds, type MovedId, type MovedIdKind } from "./movedIdsStore.js";
@@ -48,8 +49,8 @@ import {
   requireDefinition,
   type SystemSchema,
 } from "./systemSchema.js";
-import { readPreparedBlobs } from "./transferBlobsStore.js";
-import { readPreparedPages } from "./transferPagesStore.js";
+import { insertDiscarded, readPreparedBlobs, type PreparedBlob } from "./transferBlobsStore.js";
+import { readPreparedPages, takeSharedPageItems } from "./transferPagesStore.js";
 import { enqueueProjectTransfer } from "./transferQueue.js";
 import { NotPreparedError } from "./transferStorage.js";
 import type { TransferRun, TransferStep } from "./transferSteps.js";
@@ -137,7 +138,8 @@ async function bringContent(half: TransferHalf, content: SpaceContent, first: bo
   const hiddenDatabases = await listCopies(client, spaceTenantId, "database");
   await takeBackTrashedRows(client, hiddenDatabases);
 
-  const blobIds = await adoptBlobs(client, content.blobs, await readPreparedBlobs(client, transfer.id));
+  const preparedBlobs = await readPreparedBlobs(client, transfer.id);
+  const blobIds = await adoptBlobs(client, content.blobs, preparedBlobs);
   const items = prepareItems(withBlobs(content, blobIds), target, options, ownerUserId);
   const {
     originals: folded,
@@ -168,6 +170,8 @@ async function bringContent(half: TransferHalf, content: SpaceContent, first: bo
   await parkPrivateNotes(client, spaceTenantId, items, folded);
   await indexEmailsOfPeople(client, target, [...arrivingIds, ...addressed]);
   await insertRest(client, content, ids, folded);
+  await releaseUnusedBlobs(client, transfer.id, preparedBlobs);
+  if (first) await dropOriginalsOfPurgedItems(client, spaceTenantId);
   const parked = await restoreParked(client, { spaceTenantId, ids, arrivingIds }, unrestored);
   await settleProposalsOfReturnedProject(client, spaceTenantId);
 
@@ -273,6 +277,29 @@ function withBlobs(content: SpaceContent, blobIds: ReadonlyMap<string, string>):
     item.properties[reference.key] = { ...value, blobId };
   }
   return { ...content, items: [...items.values()] };
+}
+
+/** A copy that folded leaves the bytes made for it without a row naming them. */
+async function releaseUnusedBlobs(
+  client: PoolClient,
+  transferId: string,
+  prepared: ReadonlyMap<string, PreparedBlob>,
+): Promise<void> {
+  for (const blobId of [...prepared.values()].map((blob) => blob.newBlobId).sort()) {
+    const key = await deleteBlobIfUnreferenced(client, blobId);
+    if (key !== null) await insertDiscarded(client, transferId, key);
+  }
+}
+
+/**
+ * The originals still detached once every returned page has its own back are those of items purged in the space. They go
+ * as the documents of a purged item do, so the trashed subpages under them can be restored or purged.
+ */
+async function dropOriginalsOfPurgedItems(client: PoolClient, spaceTenantId: string): Promise<void> {
+  const itemIds = await takeSharedPageItems(client, spaceTenantId);
+  await client.query("DELETE FROM docs WHERE tenant_id = app_tenant_default() AND detached_item_id = ANY($1::uuid[])", [
+    itemIds,
+  ]);
 }
 
 /** A page under a copy that folded stays under the original. */
@@ -381,9 +408,13 @@ async function foldReturnedCopies(
   // A copied subpage is its document, which is appended to the original; a copied file folds only as it was copied.
   const originalsOfPages = await originalsStillThere(client, await listCopies(client, spaceTenantId, "page"), items);
   const files = await originalsStillThere(client, await listCopies(client, spaceTenantId, "file"), items);
+  // As the space holds them, before the blobs were renamed for this tenant.
+  const written = new Map(content.items.map((item) => [item.id, item.properties]));
   for (const item of items) {
     const file = files.get(item.id);
-    if (file !== undefined && isAsCopied(item, bases.get(item.id))) folded.originals.set(item.id, file);
+    if (file === undefined) continue;
+    const properties = written.get(item.id) ?? item.properties;
+    if (isAsCopied(properties, item.removed, bases.get(item.id))) folded.originals.set(item.id, file);
   }
   for (const [copy, original] of originalsOfPages) folded.originals.set(copy, original);
   return { ...folded, originalsOfPages };
@@ -407,10 +438,14 @@ async function originalsStillThere(
 }
 
 /** Whether every value of a copy is the one it was made with. */
-function isAsCopied(item: PreparedItem, base: Readonly<Record<string, unknown>> | undefined): boolean {
+function isAsCopied(
+  written: Readonly<Record<string, unknown>>,
+  removed: readonly string[],
+  base: Readonly<Record<string, unknown>> | undefined,
+): boolean {
   if (!base) throw new Error("A copy of a file has no values it was made with");
-  const values: Record<string, unknown> = { ...item.properties, ...item.set };
-  for (const key of item.removed) delete values[key];
+  const values: Record<string, unknown> = { ...written };
+  for (const key of removed) delete values[key];
   const made = { ...base };
   for (const key of [...SPACE_ONLY_KEYS, PRIVATE_NOTE_KEY]) delete made[key];
   return isDeepStrictEqual(values, made);
