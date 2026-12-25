@@ -22,12 +22,14 @@ tab's NavigatorUI stack or sheet → the view `AppScene` provides for the
    with `NavigationContext` (`push` and `presentSheet` do nothing before
    `register`) — medium: the navigation is silently dropped.
 6. A closure handed to NavigatorUI (`onNavigationProvidedView`, a stack's
-   content) that captures the scene view (`self`, or an instance method of it),
-   a destination provider that captures the composition strongly, or the root
-   `Navigator` moved into `AppComposition` — medium: NavigatorUI keeps the
-   provider in the root navigation state for as long as that state lives, so
-   every closed window keeps its composition, its navigation and its Kotlin
-   `HomeSDK` alive. `SceneLifetimeTests` pins this.
+   content) that captures `SceneTabs`, the view that holds the root `Navigator`
+   (`self`, or an instance method of it), a destination provider that captures
+   the composition strongly, or the root `Navigator` moved into
+   `AppComposition` or `AppScene` — medium: NavigatorUI keeps the provider in
+   the root navigation state for as long as that state lives, so every closed
+   window keeps its composition, its navigation and its Kotlin `HomeSDK` alive
+   (`SceneLifetimeTests` pins this), and a navigator that outlives the tabs of
+   one session gets a second provider, which crashes the app.
 7. App code that appends to a tab's NavigatorUI path past its
    `NavigatorStackAdapter` (`navigator.push`, `navigate(to:)` on the tab's
    `Navigator`), a `StackNavigating.top` that no longer follows the pops of the
