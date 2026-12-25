@@ -10,10 +10,10 @@ parent: "sp-5c245428-a287-4510-a69a-8b09b356ad28"
 assignees: []
 milestone: null
 createdAt: "2026-12-25T08:59:48.114Z"
-updatedAt: "2026-12-25T09:27:27.984Z"
+updatedAt: "2026-12-25T10:22:34.378Z"
 closedAt: null
 source: null
-approval: {"specSha256":"cda2e8186c3c780d524c260aac2a258a26ccf9b933552a50b9cc5013b293b381","source":"repository","actor":"claude-delegated-by-david","at":"2026-12-25T09:27:27.984Z"}
+approval: {"specSha256":"89b857d61c44843d62f1f129785916e4dc8f980e8b568957e979dd93a1d902f2","source":"repository","actor":"claude-delegated-by-david","at":"2026-12-25T10:22:34.378Z"}
 resolution: null
 ---
 **Blocked by:** sp-5d51c99c-ced5-4ecb-b910-0a318cf3c165, sp-79abbc6b-da28-4115-9b39-5650078a8969
@@ -33,7 +33,7 @@ Paths are under `backend/packages/data/src/` unless they start with `backend/` o
 `projectTransfer/moveBetweenOwnTenants.ts` exports one function: `moveBetweenOwnTenants(pool, transferId, { readHalf, writeHalf })`.
 
 - It runs in a system scope only, never inside a tenant, a managed transaction or a savepoint, and refuses otherwise.
-- It opens one transaction, locks the transfer's row, and takes source and target from it. It checks that the direction and state fit, that the transfer's owner is the active owner of the space, and that the personal tenant is that user's.
+- It opens one transaction, locks the transfer's row, and takes source and target from it. It checks that the direction and state fit, that the transfer's owner is the active owner of the space, that their account is `active` (read again here, under the lock), and that the personal tenant is that user's. An account that is not active moves nothing and leaves the transfer `preparing`; the job then cancels a share and lets a return wait.
 - `readHalf` runs in the source's scope, `writeHalf` in the target's. Each half has its own `AsyncLocalStorage` scope and its own transaction owner, so jobs, search work, pre-commit work and callbacks belong to the tenant of the half that registered them. All of the first half is flushed before `app.tenant_id` changes. The setting changes once.
 - A `lock_timeout` of 5 seconds holds for the transaction. A lock timeout, a deadlock, or a set that changed rolls back, and the job tries again.
 - It is the only place beside `db/pool.ts` that sets `app.tenant_id`; a test over the sources holds that.
@@ -76,11 +76,15 @@ Write half, for the target:
 2. Compare the number of inserted rows with the number deleted, per table.
 3. Set the profile's project, turn the space from `provisioning` to `active` (one row, or roll back) and signal it as `provisionTenant` does.
 4. One reset row in `sync_changes`, jobs for reminders, rollups and the days of tasks in the space.
-5. The transfer becomes `settling`, with the `settle` job in the same commit; this issue registers its first step, which queues the search work of both sides in batches: every moved item, and the items that lost an edge. Inside the move it would hold the tenant's search-flush lock, for which every write of an edge waits. With no step left the transfer goes to `done`.
+5. The transfer becomes `settling` with `attempts` 0, so what follows the move has attempts of its own, with the `settle` job in the same commit; this issue registers its first step, which queues the search work of both sides in batches: every moved item, and the items that lost an edge. Inside the move it would hold the tenant's search-flush lock, for which every write of an edge waits. With no step left the transfer goes to `done`.
 
 None of this goes through the choke point's create and delete, and no domain hook runs: they would notify people, write to calendars, re-assign mail and start agents. The rows are moved, not changed.
 
-### 5. Documents
+### 5. Somebody learns of a transfer that does not settle
+
+A `settling` transfer never becomes `failed` (sp-5d51c99c-ced5-4ecb-b910-0a318cf3c165): its project is usable, but its search, files or invitations may be behind. `observability/observabilityCheckSystem.ts` gets the system check `projectTransfers`: `alerting` while a transfer is `settling` with ten or more `attempts`, else `ok`, with the operator alert `process_stale` (`process`: `projectTransfer`, `beatAt`: its `progress_at`, no id of a tenant or project).
+
+### 6. Documents
 
 `docs/architecture/tenancy-and-security.md`: the exception from "never one transaction over both" with its conditions (*Tenant kinds and memberships*), the helper in *Scope API* and *Pool paths*, the transfer's row in *Trusted tenant sources*, the new tables. `docs/architecture/data-model-and-writes.md`: the move beside *One write path* and *One owner, one writer*. `docs/architecture/transactions-and-side-effects.md`: the lock order of the move. `backend/review-rules/rules.md`: the rules on tenants and on the choke point name this one exception.
 
@@ -93,6 +97,7 @@ None of this goes through the choke point's create and delete, and no domain hoo
 - backend/packages/data/src/tenancy/{spaceExportTables,tenantExportJob}.ts, backend/packages/data/src/index.ts
 - backend/packages/data/src/inbox/proposalReferenceInvalidation.ts
 - backend/packages/data/src/tasks/, backend/packages/data/src/chokePoint/ (the lock of the writers that name an item without a foreign key)
+- backend/packages/data/src/observability/observabilityCheckSystem.ts and its test
 - backend/review-rules/rules.md
 - docs/architecture/{tenancy-and-security,data-model-and-writes,transactions-and-side-effects}.md (the sections named above)
 
@@ -120,6 +125,8 @@ None of this goes through the choke point's create and delete, and no domain hoo
 - An edge to a diary entry, a mail thread, a health record and a foreign project is a pointer with both ends; an edge to a person leads to the copy, and no pointer is made for it.
 - No notification, mail, calendar push, agent run or transcription starts because of the move (their tables and the queue are compared).
 - The jobs made in each half carry that half's tenant.
+- An owner whose account is suspended while the project is prepared: the move changes nothing, and the share is `cancelled`.
+- A transfer with ten failed attempts while `settling` raises one operator alert, which ends when it settles.
 - The classification test fails when a test table with an item column is added, and when a queue task is added.
 - A project with a page, a file, an event, a recording or agent instructions is refused with the part's name, and is unchanged.
 
