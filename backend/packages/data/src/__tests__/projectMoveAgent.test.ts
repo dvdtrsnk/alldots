@@ -405,11 +405,14 @@ describe("what another person changed in the space", () => {
   });
 
   it("is proposed to the owner, who can accept it", async () => {
-    expect((await open(id)).proposed).toMatchObject({ sections: { purpose: THEIRS }, byName: expect.any(String) });
+    expect((await open(id)).proposed).toMatchObject({
+      text: expect.stringContaining(THEIRS),
+      savedByName: expect.any(String),
+    });
     await decide(id, "accept");
     const after = await open(id);
     expect(after.sections.purpose).toBe(THEIRS);
-    expect(after).not.toHaveProperty("proposed");
+    expect(after.proposed).toBeNull();
   });
 
   it("can be discarded, and leaves the owner's instructions", async () => {

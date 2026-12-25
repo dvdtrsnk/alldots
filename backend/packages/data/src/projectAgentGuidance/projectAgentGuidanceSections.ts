@@ -88,13 +88,7 @@ export async function loadGuidanceSections(tx: PoolClient, projectItemId: string
     sections: row ? parseProjectAgentGuidanceMarkdown(row.markdown) : empty(),
     updatedAt: row?.updatedAt ?? null,
     ownerUserId: row?.ownerUserId ?? null,
-    ...(proposal && {
-      proposed: {
-        sections: parseProjectAgentGuidanceMarkdown(proposal.markdown),
-        version: proposal.version,
-        byName: proposal.byName,
-      },
-    }),
+    proposed: proposal && { text: proposal.markdown, version: proposal.version, savedByName: proposal.byName },
   };
 }
 
@@ -175,18 +169,15 @@ export async function decideGuidanceProposal(
   }
   await clearGuidanceProposal(tx, input.projectItemId);
   if (input.decision === "accept") {
-    const saved = await projectAgentGuidanceStore.upsert(tx, {
+    await projectAgentGuidanceStore.upsert(tx, {
       projectItemId: input.projectItemId,
       ownerUserId: existing.ownerUserId,
       markdown: proposal.markdown,
     });
     await guidanceDriftHeartbeatStore.upsertDriftHeartbeat(tx, input.projectItemId);
-    return { sections: parseProjectAgentGuidanceMarkdown(saved.markdown), updatedAt: saved.updatedAt };
-  }
-  // A row that held only the proposed text goes with it.
-  if (!existing.markdown) {
+  } else if (!existing.markdown) {
+    // A row that held only the proposed text goes with it.
     await projectAgentGuidanceStore.delete(tx, input.projectItemId);
-    return { sections: empty(), updatedAt: null };
   }
-  return { sections: parseProjectAgentGuidanceMarkdown(existing.markdown), updatedAt: existing.updatedAt };
+  return loadGuidanceSections(tx, input.projectItemId);
 }
