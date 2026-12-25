@@ -2,13 +2,8 @@ import * as Y from "yjs";
 import type { Pool, PoolClient } from "pg";
 import { CORE_TASK_NAMES, enqueueJob } from "@alldots/queue";
 import { currentActingUserId } from "@alldots/shared";
-import {
-  assertMemberMayWrite,
-  requireAffectedRows,
-  runAfterCommit,
-  withTransaction,
-  type Queryable,
-} from "../db/pool.js";
+import { assertMemberMayWrite, runAfterCommit, withTransaction, type Queryable } from "../db/pool.js";
+import { NotFoundError } from "../errors.js";
 import type { CreatedBy, DocKind } from "../types.js";
 import { notifyDocUpdate } from "../realtimeHook.js";
 import { resolveDocHistoryRetentionDays, retentionHours } from "./docHistoryConfig.js";
@@ -156,11 +151,12 @@ async function appendDocUpdateWithClient(
   const docResult = await client.query<{ item_id: string; kind: DocKind }>(
     `UPDATE docs SET last_edited_at = $2::timestamptz, last_edited_by = $3,
        last_edited_by_user = COALESCE($4::uuid, last_edited_by_user)
-     WHERE id = $1 RETURNING item_id, kind`,
+     WHERE id = $1 AND item_id IS NOT NULL RETURNING item_id, kind`,
     [docId, created_at, createdBy, currentActingUserId()],
   );
-  requireAffectedRows(docResult, `docs row ${docId} for last-edited tracking`);
-  const doc = docResult.rows[0]!;
+  const doc = docResult.rows[0];
+  // A writer that waited while the item left the tenant finds its document detached.
+  if (!doc) throw new NotFoundError(`Doc ${docId} not found`, { docId });
   await client.query(
     `INSERT INTO doc_history_updates (update_id, doc_id, update, created_by, created_at, expires_at)
      VALUES ($1, $2, $3, $4, $5::timestamptz, $5::timestamptz + make_interval(hours => $6::int))`,
@@ -248,7 +244,8 @@ export async function runCompactionSweep(
   retentionDays = resolveDocHistoryRetentionDays(),
 ): Promise<SweepOutcome> {
   const { rows } = await pool.query<{ doc_id: string }>(
-    `SELECT doc_id FROM doc_updates GROUP BY doc_id HAVING count(*) >= $1`,
+    `SELECT u.doc_id FROM doc_updates u JOIN docs d ON d.id = u.doc_id AND d.item_id IS NOT NULL
+      GROUP BY u.doc_id HAVING count(*) >= $1`,
     [threshold],
   );
   let succeeded = 0;

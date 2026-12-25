@@ -38,12 +38,19 @@ RLS in [tenancy-and-security.md](tenancy-and-security.md). Paths are relative to
     too, the people of a copied company are not, and nothing else that is linked to an original leaves a trace in the
     copy. The original stays, and the owner keeps the values the copy was made with (`project_transfer_copies.base`).
     Any other edge becomes a pointer of the owner (`personal_space_links`).
+  - The Files items linked to a moved item move with their ids when every use of them is in the set, and are copied when
+    something outside uses them too. The pages of the moved items and of their subpages at any depth go along, and so do
+    those of the copied people and companies (*Pages and blocks*). A trashed subpage stays in the owner's trash, where it
+    is neither restored nor purged until its parent is back (`ConflictError` `project_shared`).
   - What the space keeps per member (pins, order, reminders) becomes the owner's own value there. What it has no place
     for, as the areas of a project, is parked with the owner (`project_transfer_parked_rows`). Rollups and other
     `computed` values are not carried: the space computes them anew. A stored day of a series whose current task is on the
     other side is a skipped date of the series, wherever that is: the series neither shows it nor stores it again.
   - Before a parent row is deleted the move looks for rows that still refer to it, so no `CASCADE` or `SET NULL` takes a
     row it did not move.
+- The files and pages of a project are prepared before the move and only tied to their items in it
+  (`prepareBlobs.ts`, `preparePages.ts`). A move that finds a file without a copy, or more than 50 pages changed since
+  they were prepared, rolls back and is repeated after a new preparation.
 - A writer that stores an item's id where no foreign key ties it (a view's configuration, the trail of a task, a new day
   of a series, an Inbox card) holds that item `FOR KEY SHARE` (`itemsStore.holdItems`), so that it waits for a move or a
   purge of the item and then does not find it. The classes of the move name that writer for each such column. Those of
@@ -243,6 +250,9 @@ empties the write registries.
   and the purge sweep.
   Creating a database runs no DDL; deleting one (`deleteDatabaseWithItems`) deletes its remaining items
   and then the row, in the caller's transaction.
+- A `file` or `image` value and the preparation of a transcription in `computed` name blobs of the item's own tenant.
+  A transfer of a project copies the bytes under a key of the other tenant, gives the copy a row there with a new id and
+  rewrites these names; a tenant that holds the same bytes already keeps its blob.
 - Attribution is a user id. `items.created_by` and `items.last_edited_by`, and `docs.last_edited_by_user`, are nullable
   and keyed `(tenant_id, <column>) REFERENCES tenant_memberships (tenant_id, user_id)`, so they name a member of the row's
   tenant in any membership state. They are read from the acting user of the tenant scope
@@ -619,9 +629,23 @@ decision and its rejected alternatives are in
 
 ## Pages and blocks
 
+### Documents and their items
+
+- A document belongs to an item (`docs.item_id`) or is detached (`docs.detached_item_id`, the item it was the page of);
+  exactly one of the two is set. Only `projectTransfer/` makes and writes a detached document: the original of a page
+  that went into a shared space, which keeps its whole history with the owner, and the pages a transfer prepares. No
+  route, socket, search or history sweep reads it as a page; the owner's export holds it.
+- A writer of a document checks in its own transaction, after its lock on `doc_snapshots`, that the document still
+  belongs to an item, and else answers as for a missing one. A move locks `doc_snapshots` before `docs`, as writers do.
+- What goes into a space is a new document of the present content alone: the state after Yjs garbage collection, which
+  keeps the blocks, their ids and the state vector and drops every deleted text, without `trashedPages`. Its history
+  starts at the move.
+- On the way back the original returns to its item, and every update written in the space is appended to it with its
+  time and kind of author. A page without an original moves as it is, with its history.
+
 ### Block model (`shared/block-model/`, package `@alldots/block-model`)
 
-- A page is the Yjs document of an item (`docs.item_id`, at most one per item). Blocks are `Y.Map`s
+- A page is the Yjs document of an item (`docs.item_id`, at most one per item; *Documents and their items*). Blocks are `Y.Map`s
   in `doc.getMap('blocks')`; order is the flat `Y.Array` `doc.getArray('order')`; hierarchy is only
   `indent` (0–5).
 - Closed type set: `text`, `h1`–`h3`, `bullet`, `number`, `todo`, `quote`, `toggle`, `page`. Inline text

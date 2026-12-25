@@ -19,6 +19,7 @@ import { PEOPLE_MODULE_ID, PROJECTS_MODULE_ID } from "../seed/tenDatabaseKeys.js
 import { publishSyncReset } from "../sync/syncChangeLog.js";
 import { beginTenantDeletion } from "../tenancy/deleteAccount.js";
 import { endMembership, lockAllSpaceMemberships } from "../tenancy/membershipsStore.js";
+import { adoptBlobs, restorePreparations, rewriteBlobReferences } from "./blobReferences.js";
 import { deleteCopies, listCopies, listCopyBases } from "./copiesStore.js";
 import { foldCopies, type CopyToFold, type FoldedCopies } from "./foldCopies.js";
 import { logger } from "./logger.js";
@@ -29,6 +30,7 @@ import { enqueueRollups } from "./parts/items.js";
 import { enqueueMovedTaskJobs } from "./parts/series.js";
 import { replaceIds } from "./parts/viewConfigTransfer.js";
 import { restoreParked, Unrestored } from "./restoreParked.js";
+import { bringPages } from "./returnPages.js";
 import { settleReturnedValueLinks } from "./returnValueLinks.js";
 import {
   insertReturnedEdges,
@@ -45,7 +47,10 @@ import {
   requireDefinition,
   type SystemSchema,
 } from "./systemSchema.js";
+import { readPreparedBlobs } from "./transferBlobsStore.js";
+import { readPreparedPages } from "./transferPagesStore.js";
 import { enqueueProjectTransfer } from "./transferQueue.js";
+import { NotPreparedError } from "./transferStorage.js";
 import type { TransferRun, TransferStep } from "./transferSteps.js";
 import { recordUnrestored, settleTransfer, TransferFailedError } from "./transferStore.js";
 import { listUnclassified, listUnclassifiedTasks } from "./transferTables.js";
@@ -64,6 +69,10 @@ export const moveBackFromSpace: TransferStep = {
     try {
       await moveSpaceBack(run);
     } catch (error) {
+      if (error instanceof NotPreparedError) {
+        logger.info({ transferId: run.transfer.id, missing: error.message }, "Project is not prepared to come back");
+        return;
+      }
       if (error instanceof ConflictError && error.code === "project_not_shareable") {
         logger.info({ transferId: run.transfer.id, details: error.details }, "Project cannot be brought back yet");
         throw new TransferFailedError("project_not_shareable", { cause: error });
@@ -126,18 +135,34 @@ async function bringContent(half: TransferHalf, content: SpaceContent, first: bo
   await insertReturnedSchema(client, content, systemIds);
   await takeBackTrashedRows(client, await listCopies(client, spaceTenantId, "database"));
 
-  const items = prepareItems(content, target, options, ownerUserId);
-  const { originals: folded, addressed } = await foldReturnedCopies(
-    client,
-    spaceTenantId,
-    items,
-    content,
-    transfer.projectItemId,
-  );
+  const blobIds = await adoptBlobs(client, content.blobs, await readPreparedBlobs(client, transfer.id));
+  const items = prepareItems(withBlobs(content, blobIds), target, options, ownerUserId);
+  const {
+    originals: folded,
+    addressed,
+    originalsOfPages,
+  } = await foldReturnedCopies(client, spaceTenantId, items, content, transfer.projectItemId);
   const ids = new Map([...systemIds, ...folded]);
   const arriving = items.filter((item) => !folded.has(item.id));
   const arrivingIds = arriving.map((item) => item.id);
   await insertItems(client, arriving, systemIds, ownerUserId);
+  await repointSubpages(client, arrivingIds, folded);
+  const arrives = new Set(arrivingIds);
+  await restorePreparations(client, new Map([...content.preparations].filter(([itemId]) => arrives.has(itemId))));
+  await rewriteBlobReferences(
+    client,
+    content.blobReferences.filter((reference) => arrives.has(reference.itemId)),
+    blobIds,
+  );
+  await bringPages(client, {
+    pages: content.pages,
+    taken: content.docs,
+    folded,
+    originalsOfPages,
+    arrivingIds,
+    prepared: await readPreparedPages(client, transfer.id),
+    ownerUserId,
+  });
   await parkPrivateNotes(client, spaceTenantId, items, folded);
   await indexEmailsOfPeople(client, target, [...arrivingIds, ...addressed]);
   await insertRest(client, content, ids, folded);
@@ -180,6 +205,35 @@ async function mapCalendarProjects(
   );
   const own = rows[0];
   if (own) for (const id of spaceProjects) ids.set(id, own.id);
+}
+
+/** The content with each item naming the owner's blobs. */
+function withBlobs(content: SpaceContent, blobIds: ReadonlyMap<string, string>): SpaceContent {
+  const items = new Map(content.items.map((item) => [item.id, { ...item, properties: { ...item.properties } }]));
+  for (const reference of content.blobReferences) {
+    const blobId = blobIds.get(reference.blobId);
+    const item = items.get(reference.itemId);
+    if (reference.in !== "properties" || blobId === undefined || !item) continue;
+    const value = z.record(z.string(), z.unknown()).parse(item.properties[reference.key]);
+    item.properties[reference.key] = { ...value, blobId };
+  }
+  return { ...content, items: [...items.values()] };
+}
+
+/** A page under a copy that folded stays under the original. */
+async function repointSubpages(
+  client: PoolClient,
+  itemIds: readonly string[],
+  folded: ReadonlyMap<string, string>,
+): Promise<void> {
+  if (folded.size === 0) return;
+  await client.query(
+    `UPDATE items SET properties = jsonb_set(properties, '{parentItemId}',
+            to_jsonb($2::jsonb ->> lower(properties ->> 'parentItemId')))
+      WHERE tenant_id = app_tenant_default() AND id = ANY($1::uuid[])
+        AND $2::jsonb ? lower(properties ->> 'parentItemId')`,
+    [itemIds, JSON.stringify(Object.fromEntries(folded))],
+  );
 }
 
 interface PreparedItem extends ReturnedItem {
@@ -247,7 +301,7 @@ async function foldReturnedCopies(
   items: readonly PreparedItem[],
   content: SpaceContent,
   projectItemId: string,
-): Promise<FoldedCopies> {
+): Promise<FoldedCopies & { originalsOfPages: Map<string, string> }> {
   const originals = new Map<string, string>();
   for (const kind of ["person", "company"] as const) {
     for (const [original, copy] of await listCopies(client, spaceTenantId, kind)) originals.set(copy, original);
@@ -267,7 +321,44 @@ async function foldReturnedCopies(
     return [{ copyId: item.id, originalId, values }];
   });
   const name = z.string().safeParse(content.items.find((item) => item.id === projectItemId)?.properties.name);
-  return foldCopies(client, copies, name.success ? name.data : "");
+  const folded = await foldCopies(client, copies, name.success ? name.data : "");
+
+  // A copied subpage is its document, which is appended to the original; a copied file folds only as it was copied.
+  const originalsOfPages = await originalsStillThere(client, await listCopies(client, spaceTenantId, "page"), items);
+  const files = await originalsStillThere(client, await listCopies(client, spaceTenantId, "file"), items);
+  for (const item of items) {
+    const file = files.get(item.id);
+    if (file !== undefined && isAsCopied(item, bases.get(item.id))) folded.originals.set(item.id, file);
+  }
+  for (const [copy, original] of originalsOfPages) folded.originals.set(copy, original);
+  return { ...folded, originalsOfPages };
+}
+
+/** Of the copies among `items`, those whose original the owner still has; returns the originals by copy. */
+async function originalsStillThere(
+  client: PoolClient,
+  copies: ReadonlyMap<string, string>,
+  items: readonly PreparedItem[],
+): Promise<Map<string, string>> {
+  const returned = new Set(items.map((item) => item.id));
+  const present = [...copies].filter(([, copy]) => returned.has(copy));
+  const { rows } = await client.query<{ id: string }>(
+    `SELECT id FROM items WHERE tenant_id = app_tenant_default() AND id = ANY($1::uuid[]) AND deleted_at IS NULL
+      ORDER BY id FOR NO KEY UPDATE`,
+    [present.map(([original]) => original)],
+  );
+  const there = new Set(rows.map((row) => row.id));
+  return new Map(present.filter(([original]) => there.has(original)).map(([original, copy]) => [copy, original]));
+}
+
+/** Whether every value of a copy is the one it was made with. */
+function isAsCopied(item: PreparedItem, base: Readonly<Record<string, unknown>> | undefined): boolean {
+  if (!base) throw new Error("A copy of a file has no values it was made with");
+  const values: Record<string, unknown> = { ...item.properties, ...item.set };
+  for (const key of item.removed) delete values[key];
+  const made = { ...base };
+  for (const key of [...SPACE_ONLY_KEYS, PRIVATE_NOTE_KEY]) delete made[key];
+  return isDeepStrictEqual(values, made);
 }
 
 async function insertItems(

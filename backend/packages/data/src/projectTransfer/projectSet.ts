@@ -5,6 +5,7 @@ import type { PoolClient } from "pg";
 import { COMPANIES_MODULE_ID, PEOPLE_MODULE_ID, PROJECTS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
 import { getSelfPersonId } from "../selfPerson.js";
 import { projectSubtreeIdsSql } from "../projects/projectTree.js";
+import { listProjectFiles, type ProjectFiles } from "./projectFiles.js";
 import type { TransferPart } from "./parts/part.js";
 import { readSystemSchema, requireDatabaseId, requireDefinition, type SystemSchema } from "./systemSchema.js";
 
@@ -20,6 +21,8 @@ export interface ProjectSet {
    */
   personIds: readonly string[];
   companyIds: readonly string[];
+  /** The files that something outside the project uses too, sorted; they are copied and stay. */
+  fileCopyIds: readonly string[];
   /** The owner's own person, of whom only the name is copied. */
   selfPersonId: string | null;
   schema: SystemSchema;
@@ -45,6 +48,7 @@ export async function readProjectSet(
   const itemIds = new Set<string>();
   const databaseIds = new Set<string>();
   let frontier = await listProjects(client, schema, rootItemId);
+  let files: ProjectFiles = { movedIds: [], copiedIds: [] };
   while (frontier.length > 0) {
     for (const id of frontier) itemIds.add(id);
     const found = await listTasksOf(client, schema, frontier);
@@ -53,6 +57,11 @@ export async function readProjectSet(
     found.push(...(await listRowsOf(client, databases)));
     for (const part of parts) found.push(...(await part.related(client, { itemIds: frontier, schema })));
     frontier = [...new Set(found)].filter((id) => !itemIds.has(id));
+    // Last, once nothing else joins: whether a file moves depends on everything else that does.
+    if (frontier.length === 0) {
+      files = await listProjectFiles(client, schema, [...itemIds]);
+      frontier = files.movedIds.filter((id) => !itemIds.has(id));
+    }
   }
   const moved = [...itemIds].sort();
   const companiesId = requireDatabaseId(schema, COMPANIES_MODULE_ID);
@@ -63,6 +72,7 @@ export async function readProjectSet(
     rootItemId,
     itemIds: moved,
     databaseIds: [...databaseIds].sort(),
+    fileCopyIds: files.copiedIds,
     personIds,
     companyIds: await listLinked(client, [...moved, ...others], companiesId),
     selfPersonId,
