@@ -48,8 +48,8 @@ class WarmupMerge(val collections: CollectionReads, val overview: OverviewReposi
 class OfflineWarmup(
     private val api: AuthenticatedApi,
     private val mailList: suspend () -> Unit = {},
-    private val today: () -> String = ::localToday,
     private val merged: WarmupMerge? = null,
+    private val today: () -> String = ::localToday,
 ) {
     /** The account the window is signed in with, or `null` when nobody is. */
     internal fun account(): String? = api.session()?.let(::accountKey)
