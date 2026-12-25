@@ -211,7 +211,8 @@ internal class OfflineWrites(
 
     /** The refused writes of [queue] other than the texts of pages, by the ids of their failures. */
     private fun refusedChanges(queue: QueueState): Set<String> =
-        queue.failures.filterNot { it.write?.isPageText() == true }.map { it.id }.toSet()
+        queue.failures.filterNot { it.route == PAGE_TEXT_ROUTE || it.write?.isPageText() == true }
+            .map { it.id }.toSet()
 
     /** Replays the queue now, or once more after the replay under way; [afterReplay] runs when it finished. */
     fun replaySoon() {
