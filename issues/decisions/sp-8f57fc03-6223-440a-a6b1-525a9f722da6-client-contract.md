@@ -137,9 +137,10 @@ Server: sp-5ba81059-535d-4c56-b30e-f5b11f5880d3. All are rows of the recipient's
 | `project_invitation_accepted` (new, pushed) | the owner, once per acceptance; none for a decline | `?page=project&id=<project>&space=<space>` |
 | `space_role_changed` | the member | `?page=project&id=<project>&space=<space>` |
 | `space_member_removed`, `space_deleted` (the sharing ended) | the member | `?page=projects` |
+| `item_move_failed` (new, pushed; server sp-929bcb78-87d6-4d43-9da6-a271f6aca09d) | whoever moved a single item, once, when a move answered with `202` ended without moving it | `?page=item&id=<item>&database=<key of its system database>`, with `&space=<space>` when the item stayed in a shared project |
 
 The invitation mail links to `<origin>/?page=project-invitations`. The web answers `page=project` and `page=projects` with the account page, where
-the person's shared projects are. A waiting invitation is listed by `GET /api/space-invitations` whether or not a notification was allowed
+the person's shared projects are, and `page=item` as any page it does not know. A waiting invitation is listed by `GET /api/space-invitations` whether or not a notification was allowed
 or read; no client shows an invitation only because of a notification.
 
 ## 4. A person's own place and own links
@@ -187,7 +188,7 @@ Server: sp-929bcb78-87d6-4d43-9da6-a271f6aca09d. `POST /api/items/:id/move-to-pr
 |---|---|
 | dry run | `200 { "preview": { "changesAudience": boolean, "contents": <as in section 1> } }`; nothing is changed. `changesAudience` is `false` when both projects are in one tenant |
 | done at once | `200 { "item": { ... } }`, with the header of section 5 when the tenant changed |
-| has files or pages | `202 { "transfer": { "id", "state": "preparing" } }`; the item stays where it is, and then a read of the old address is `410 item_moved` |
+| has files or pages | `202 { "transfer": { "id", "state": "preparing" } }`; the item stays where it is, and then a read of the old address is `410 item_moved`. A move that ends without moving it leaves the item where it is and is told by the notification `item_move_failed` (section 3) |
 | refused | `403 space_read_only`, `403 space_owner_required` (out of a shared project by somebody else than its owner), `404`, `409 project_shared` (the root), `409 project_transfer_running`, `409 item_not_shareable`: with `details: { "reason": "eventsNotSaved | calendarSignIn", "events": [...] }` as in section 1, for the dry run too; with `"reason": null` and `[]` for a kind of item that belongs to no shared project (no event any more) |
 
 A subproject moved out of a shared project goes this way too, with everything below it; so does a project moved into one.
