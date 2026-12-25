@@ -171,4 +171,37 @@ class TasksMoveTest : MainDispatcherTest() {
         assertEquals(ItemMoveRefusal.READ_ONLY, vm.state.value.move.refusal)
         assertTrue(moves.previews.isEmpty())
     }
+
+    @Test fun `a new move after a refused one asks the waiting moves again`() = runTest(dispatcher) {
+        shared.tasks = listOf("a", "b", "c").map { aTask(it, project = OWN_PROJECT) }
+        moves.previewAnswer = RepositoryResult.Content(ItemMoveOutcome.Refused(ItemMoveRefusal.OWNER_REQUIRED))
+        val vm = tasks()
+        runCurrent()
+        vm.onAction(TasksAction.Batch(listOf("a", "b").map { TasksAction.MoveToProject(it, SHARED_PROJECT.id) }))
+        runCurrent()
+
+        vm.onAction(TasksAction.MoveToProject("c", SHARED_PROJECT.id))
+        runCurrent()
+
+        assertEquals(listOf("a", "b"), moves.previews.map { it.first })
+    }
+
+    @Test fun `a shared task's new project is not held over what a later read says at the same version`() =
+        runTest(dispatcher) {
+            val task = aTask("t", project = SHARED_PROJECT).inSpace()
+            shared.tasks = listOf(task)
+            fake.onUpdate = { item, change ->
+                assertEquals(SHARED_SUBPROJECT.id, (change as ItemChange.Project).projectId)
+                RepositoryResult.Content(item.copy(project = SHARED_SUBPROJECT))
+            }
+            val vm = tasks()
+            runCurrent()
+
+            vm.onAction(TasksAction.MoveToProject("t", SHARED_SUBPROJECT.id))
+            runCurrent()
+            vm.onAction(TasksAction.Refresh)
+            runCurrent()
+
+            assertEquals(SHARED_PROJECT.id, row(vm, "t").projectId)
+        }
 }

@@ -11,7 +11,7 @@ import kotlin.concurrent.atomics.ExperimentalAtomicApi
 
 /**
  * The habits of the person's own tenant and of every shared project, over the tenant reads of [shared]. A series is
- * completed and tracked in the tenant the last [load] saw it in, through [personal] or the repository [ofSpace] gives.
+ * completed and tracked in the tenant a [load] last saw it in, through [personal] or the repository [ofSpace] gives.
  */
 @OptIn(ExperimentalAtomicApi::class)
 class MergedHabitsRepository(
@@ -35,7 +35,10 @@ class MergedHabitsRepository(
                 }
                 val held = theirs.mapTo(mutableSetOf()) { it.seriesId }
                 val habits = own.value.habits.filterNot { it.seriesId in held } + theirs.distinctBy { it.seriesId }
-                seen.store(habits.associate { it.seriesId to it.tenant })
+                // A series of a space that did not answer stays where it was last seen.
+                val unread = tenants.filter { read[it] is RepositoryResult.Failure }.toSet()
+                seen.store(seen.load().filterValues { it in unread } + habits.associate { it.seriesId to it.tenant })
+                habits.forEach { habit -> shared.tenants.learn(listOfNotNull(habit.currentItemId), habit.tenant) }
                 RepositoryResult.Content(Habits(own.value.today, habits))
             }
         }
