@@ -503,7 +503,8 @@ existing iCloud or generic mailbox; its mail, folders and threads stay.
   - Gmail decides by where the pass reaches the message: the live step (`history.list`) by `mailContentStateOf` from
     its metadata (new mail `full`, old mail another client labels or moves `index`), the listing by its phase, which
     Gmail's search decides by the internal date (`full` inside the window, `index` beyond it).
-  - Graph decides by `mailContentStateOf` with `receivedDateTime` as the Date.
+  - Graph decides by `mailContentStateOf` with `receivedDateTime` as the Date. The stored date of a Graph message is
+    `sentDateTime` (the `Date` header, as for the other providers), else `receivedDateTime`.
 - `full`: `Emails.body` (the HTML part, else the text part), `preview_text` from it, every attachment's bytes as a
   blob with a `mail_attachments` row, a Files item and the `Emails.attachments`/`Threads.attachments` edges, attachment
   text folded into the search text (a PDF or DOCX is parsed in a worker thread with its own heap and time limit; a
