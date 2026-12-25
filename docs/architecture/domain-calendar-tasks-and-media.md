@@ -2171,6 +2171,9 @@ deletion and the time a pass read the calendars, which `heldDeletionStore.ts` wr
   the TypeScript recurrence owner and writes `missed` through a status-only handover; an existing latest occurrence is
   reserved `NOWAIT`, and so is the series' current task before an occurrence is created (55P03 rolls back the occurrence for
   retry). The series therefore never leaves a task while a member writes own values on it.
+- The advance, the skip and the nightly close pass over the `skipped_dates` of a series, so none of them stores such a
+  day. A skipped date is a day that was cancelled, or one whose stored task is in another tenant after its project was
+  shared. A series started again has none of its predecessor's.
 
 ### Manual order
 

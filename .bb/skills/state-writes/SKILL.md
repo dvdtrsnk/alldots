@@ -24,8 +24,10 @@ against item tables from a service, worker, or script.
 Why: idempotency, `ifVersion` checks, `owner`/`locked` enforcement, event
 emission and audit history all live there; a bypassing write is invisible to them.
 
-The one exception: an issue whose explicit Task is to build or extend the
-choke-point itself.
+Two exceptions: an issue whose explicit Task is to build or extend the
+choke-point itself, and the move of a project between its owner's personal tenant
+and the project's space (`data/projectTransfer/`), whose rules are in
+`docs/architecture/data-model-and-writes.md` (*One write path*).
 
 A domain's transactional side effect on an item or relation-edge write — one
 that must share the write's own open transaction, per §4 below — is never
@@ -221,7 +223,8 @@ injection without the invariant written down.
 
 ## Before committing, check
 
-- [ ] No raw SQL mutation of item tables outside the data layer's write path.
+- [ ] No raw SQL mutation of item tables outside the data layer's write path
+      (§1 names the exceptions).
 - [ ] Every field written is owned by the process this code runs in.
 - [ ] No agent/LLM-driven code path reaches a write without approval/`confirm`.
 - [ ] New write behavior is tested through the choke point, not the internals.

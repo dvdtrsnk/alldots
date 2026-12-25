@@ -118,8 +118,8 @@
   policy that widens visibility; one query reading several tenants' rows; one transaction
   that works in two tenants. The last has one exception,
   `projectTransfer/moveBetweenOwnTenants.ts`, whose tenants both belong to the owner of
-  the transfer it locks. It and `db/pool.ts` are the only code that sets `app.tenant_id`;
-  a third place is critical.
+  the transfer it locks. Outside tests and `testSupport/`, it and `db/pool.ts` are the
+  only code that sets `app.tenant_id`; a third place is critical.
 - A `SECURITY DEFINER` function that reads or writes a tenant table without confining
   itself to `app_current_tenant()` (filtering by it, or verifying the referenced row's
   tenant) is critical: it runs with the owner's privileges and so bypasses RLS for any

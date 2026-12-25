@@ -297,17 +297,18 @@ export async function createFullProject(pool: Pool, world: ProjectTreeWorld) {
       cp.createRelationProperty({ sourceDatabaseId: staying.id, key: "work", name: "Work", targetDatabaseId: tasks }),
     )
   ).property;
-  const countOf = (relationPropertyKey: string) =>
+  const countOf = (relationPropertyKey: string, key = `${relationPropertyKey}Count`) =>
     run(() =>
       cp.createProperty({
         databaseId: staying.id,
-        key: `${relationPropertyKey}Count`,
+        key,
         name: "Count",
         type: "rollup",
         config: { relationPropertyKey, aggregation: "count" },
       }),
     );
   const plantsCount = await countOf("plants");
+  const plantsTotal = await countOf("plants", "plantsTotal");
   const workCount = await countOf("work");
   const basil = await item(plants.id, { name: "Basil", height: 30, kind: herb.key });
   const mint = await item(plants.id, { name: "Mint", height: 50 });
@@ -320,7 +321,8 @@ export async function createFullProject(pool: Pool, world: ProjectTreeWorld) {
   await relate(plantStaying.id, basil, stayingRow);
   await relate(stayingTasks.id, stayingRow, task);
   await relate(stayingTasks.id, stayingRow, foreignTask);
-  for (const { id } of [plantsCount, workCount]) await run(() => recomputeRollupCell(pool, id, stayingRow));
+  for (const { id } of [plantsCount, plantsTotal, workCount])
+    await run(() => recomputeRollupCell(pool, id, stayingRow));
   const view = await run(() =>
     cp.createView({ databaseId: plants.id, type: "table", name: "All plants", config: { sort: [], filters: null } }),
   );
@@ -405,7 +407,7 @@ export async function createFullProject(pool: Pool, world: ProjectTreeWorld) {
     contacts: { person, self, company, employer },
     signalKey: signal.key,
     staying: { healthRecord, mailThread, diary, event, colleague, ownCompany, row: stayingRow, databaseId: staying.id },
-    stayingRollups: { plants: plantsCount.id, work: workCount.id },
+    stayingRollups: { plants: [plantsCount.id, plantsTotal.id], work: workCount.id },
     plants: {
       databaseId: plants.id,
       rows: { basil, mint, trashed: trashedRow },

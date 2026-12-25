@@ -312,7 +312,7 @@ transfer's id; both tenants come from the row, and each is entered in its own sc
   to the project.
 - **The move of a share** (`projectTransfer/shareMove.ts`) is one transaction (`moveBetweenOwnTenants`), whose commit
   also names the project in the space's profile, makes the space `active` and writes `settling`. A move whose project
-  changed while its rows were being locked starts anew, three times in one run. Content that no part of the move can carry
+  changed while its rows were being locked is tried up to three times in one run. Content that no part of the move can carry
   ends the share as `failed` with `project_not_shareable`, and nothing has changed. What crosses is described in
   [data-model-and-writes.md](data-model-and-writes.md#one-write-path). Its settle step queues the search documents of the
   space and those of the owner's items that lost an edge, in batches.

@@ -16,7 +16,7 @@ export interface ViewCrossing {
 /**
  * `raw` without the conditions and columns that name a column or an item that does not cross, and with every id of
  * `ids` replaced by its counterpart; `null` when nothing changes. A filter that loses a condition shows more rows,
- * never fewer, unless it stood under a `not`.
+ * never fewer.
  */
 export function adaptViewConfig(raw: Record<string, unknown>, crossing: ViewCrossing): ViewConfig | null {
   const adapted = parseViewConfig(replaceIds(withoutLeaving(parseViewConfig(raw), crossing), crossing.ids));
@@ -48,13 +48,20 @@ function withoutLeaving(config: ViewConfig, crossing: ViewCrossing): ViewConfig 
   };
 }
 
-function withoutLeavingConditions(node: FilterNode, crossing: ViewCrossing): FilterNode | null {
+/**
+ * `node` without the conditions that leave, `null` when nothing of it can stay. What is left lets every row through that
+ * `node` did, so an `or` goes as a whole with one of its branches. Under a `not` (`negated`) it is the other way round:
+ * what is left lets no other row through, so there it is the `and` that goes.
+ */
+function withoutLeavingConditions(node: FilterNode, crossing: ViewCrossing, negated = false): FilterNode | null {
   if (node.type === "and" || node.type === "or") {
-    const nodes = node.nodes.flatMap((child) => withoutLeavingConditions(child, crossing) ?? []);
-    return nodes.length === 0 ? null : { type: node.type, nodes };
+    const kept = node.nodes.map((child) => withoutLeavingConditions(child, crossing, negated));
+    const nodes = kept.filter((child) => child !== null);
+    const goesAsWhole = node.type === (negated ? "and" : "or") && nodes.length < kept.length;
+    return goesAsWhole || nodes.length === 0 ? null : { type: node.type, nodes };
   }
   if (node.type === "not") {
-    const child = withoutLeavingConditions(node.node, crossing);
+    const child = withoutLeavingConditions(node.node, crossing, !negated);
     return child && { type: "not", node: child };
   }
   const itemId = itemIdOfCondition(node);

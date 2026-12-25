@@ -107,7 +107,8 @@ errors (`error-handling`) follow.
 
 ## What this repository is strict about
 
-1. Every write to item/database state goes through the generic choke-point API.
+1. Every write to item/database state goes through the generic choke-point API;
+   the move of a shared project is the one exception (`state-writes` §1).
 2. One owner, one writer — per the module contract's ownership model.
 3. The backend handles no versions and no migrations: it always assumes it is
    the first version. A schema change edits `0001_baseline.sql` and the seed
