@@ -66,7 +66,8 @@ final class TranscriptMeetingMappingTests: XCTestCase {
                 summary: nil, decisions: [], actionItems: [], tab: .summary, query: "", segments: [], matchCount: 0,
                 speakerMenu: nil, candidates: [], candidatesLoading: false, player: SharedSDK.TranscriptPlayer(
                     available: false, failed: false, playing: false, position: 0, duration: 0, rate: 1
-                ), working: false, writeFailure: nil, readable: false, inSpace: false, readOnly: false
+                ), working: false, writeFailure: nil, readable: false, inSpace: false, readOnly: false,
+                picker: nil, move: emptyMove(), canSetProject: false
             )
             let mapped = SharedTranscriptScreenModel.state(state)
             XCTAssertEqual(mapped.phase, expected)
@@ -207,9 +208,9 @@ private func transcriptState() -> SharedSDK.TranscriptState {
         status: .done,
         eventId: "e1",
         eventName: "Client meeting",
-        project: SharedSDK.TranscriptContextItem(id: "pr1", name: "Web", inherited: true),
+        project: SharedSDK.TranscriptContextItem(id: "pr1", name: "Web", inherited: true, isShared: false),
         company: nil,
-        people: [SharedSDK.TranscriptContextItem(id: "p2", name: "Petr", inherited: false)],
+        people: [SharedSDK.TranscriptContextItem(id: "p2", name: "Petr", inherited: false, isShared: false)],
         summary: "Budget agreed.",
         decisions: ["Blog later"],
         actionItems: [
@@ -239,8 +240,15 @@ private func transcriptState() -> SharedSDK.TranscriptState {
         writeFailure: SharedSDK.Failed(kind: .rejected),
         readable: true,
         inSpace: true,
-        readOnly: true
+        readOnly: true,
+        picker: nil,
+        move: emptyMove(),
+        canSetProject: false
     )
+}
+
+private func emptyMove() -> SharedSDK.ItemMoveView {
+    SharedSDK.ItemMoveView(offer: nil, working: false, preparing: false, refusal: nil, failure: nil)
 }
 
 private func actionRow(

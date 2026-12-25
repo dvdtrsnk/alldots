@@ -123,7 +123,8 @@ final class UsageAndTrashMappingTests: XCTestCase {
                         databaseKey: "tasks",
                         databaseName: "Ukoly",
                         deletedAt: "d",
-                        daysLeft: 30
+                        daysLeft: 30,
+                        projectName: "Chata"
                     )
                 ],
                 databases: [
@@ -132,10 +133,12 @@ final class UsageAndTrashMappingTests: XCTestCase {
                         name: "Recepty",
                         itemCount: 42,
                         archivedAt: "a",
-                        daysLeft: KotlinInt(int: 27)
+                        daysLeft: KotlinInt(int: 27),
+                        projectName: "Chata"
                     ),
-                    SharedSDK.TrashDatabaseRow(id: "d2", name: "Napady", itemCount: 0, archivedAt: "b", daysLeft: nil)
+                    SharedSDK.TrashDatabaseRow(id: "d2", name: "Napady", itemCount: 0, archivedAt: "b", daysLeft: nil, projectName: nil)
                 ],
+                unavailableProjects: ["Loď"],
                 selected: ["d1"]
             )
         )
@@ -150,18 +153,20 @@ final class UsageAndTrashMappingTests: XCTestCase {
                     databaseKey: "tasks",
                     databaseName: "Ukoly",
                     deletedAt: "d",
-                    daysLeft: 30
+                    daysLeft: 30,
+                    projectName: "Chata"
                 )
             ]
         )
         XCTAssertEqual(
             state.databases,
             [
-                TrashDatabaseRow(id: "d1", name: "Recepty", itemCount: 42, archivedAt: "a", daysLeft: 27),
+                TrashDatabaseRow(id: "d1", name: "Recepty", itemCount: 42, archivedAt: "a", daysLeft: 27, projectName: "Chata"),
                 TrashDatabaseRow(id: "d2", name: "Napady", itemCount: 0, archivedAt: "b", daysLeft: nil)
             ]
         )
         XCTAssertEqual(state.totalItems, 3)
+        XCTAssertEqual(state.unavailableProjects, ["Loď"])
     }
 
     @MainActor
@@ -267,6 +272,7 @@ private func trashState(
     hasMore: Bool = false,
     loadingMore: Bool = false,
     selecting: Bool = false,
+    unavailableProjects: [String] = [],
     selected: [String] = [],
     working: Bool = false,
     writeFailure: SharedSDK.Failed? = nil
@@ -281,6 +287,7 @@ private func trashState(
         hasMore: hasMore,
         loadingMore: loadingMore,
         selecting: selecting,
+        unavailableProjects: unavailableProjects,
         selected: selected,
         working: working,
         writeFailure: writeFailure
