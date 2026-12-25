@@ -1,6 +1,7 @@
 import type { PoolClient } from "pg";
 import { getDatabaseByModuleId } from "../chokePoint/databasesStore.js";
 import { TASKS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
+import { requireRowCount } from "./movedRows.js";
 
 /**
  * Assigns each live task among `itemIds`, open or finished, to `userId` alone, whatever it had: one of nobody is in
@@ -10,9 +11,15 @@ import { TASKS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
 export async function assignMovedTasks(client: PoolClient, itemIds: readonly string[], userId: string): Promise<void> {
   const tasks = await getDatabaseByModuleId(client, TASKS_MODULE_ID);
   if (!tasks) throw new Error("The space has no Tasks database");
-  await client.query(
-    `UPDATE items SET properties = jsonb_set(properties, '{assignees}', jsonb_build_array($3::text))
+  const moved = await client.query<{ id: string }>(
+    `SELECT id FROM items
       WHERE tenant_id = app_tenant_default() AND database_id = $2 AND id = ANY($1::uuid[]) AND deleted_at IS NULL`,
-    [itemIds, tasks.id, userId],
+    [itemIds, tasks.id],
   );
+  const assigned = await client.query(
+    `UPDATE items SET properties = jsonb_set(properties, '{assignees}', jsonb_build_array($2::text))
+      WHERE tenant_id = app_tenant_default() AND id = ANY($1::uuid[])`,
+    [moved.rows.map((row) => row.id), userId],
+  );
+  requireRowCount({ rowCount: assigned.rowCount }, moved.rows.length, "the assignment of the moved tasks");
 }
