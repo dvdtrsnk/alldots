@@ -150,6 +150,8 @@ final class ProjectSharingMappingTests: XCTestCase {
                     transcripts: 8,
                     databases: 9,
                     heartbeats: 10,
+                    mailThreads: 18,
+                    lockedEvents: 19,
                     hasAgentInstructions: true
                 ),
                 copied: ProjectCopiedParts(people: 11, companies: 12),
@@ -164,9 +166,6 @@ final class ProjectSharingMappingTests: XCTestCase {
                     mcpTools: 17
                 ),
                 notShared: ProjectUnsharedParts(
-                    organizedByOthers: 18,
-                    readOnlyCalendar: 19,
-                    guestsInvited: 20,
                     sharedSubprojects: [ProjectSharedApart(projectId: "p9", name: "Zahrada")]
                 ),
                 connectedCalendarEvents: 21
@@ -315,6 +314,8 @@ private func sharingContents() -> SharedSDK.ProjectSharingContents {
             transcripts: 8,
             databases: 9,
             heartbeats: 10,
+            mailThreads: 18,
+            lockedEvents: 19,
             hasAgentInstructions: true
         ),
         copied: SharedSDK.ProjectCopiedParts(people: 11, companies: 12),
@@ -329,9 +330,6 @@ private func sharingContents() -> SharedSDK.ProjectSharingContents {
             mcpTools: 17
         ),
         notShared: SharedSDK.ProjectUnsharedParts(
-            organizedByOthers: 18,
-            readOnlyCalendar: 19,
-            guestsInvited: 20,
             sharedSubprojects: [SharedSDK.ProjectSharedApart(projectId: "p9", name: "Zahrada")]
         ),
         connectedCalendarEvents: 21

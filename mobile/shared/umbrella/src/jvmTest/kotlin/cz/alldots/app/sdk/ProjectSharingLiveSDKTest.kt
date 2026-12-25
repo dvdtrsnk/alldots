@@ -61,9 +61,9 @@ private const val PEOPLE = """{"members":[
     {"userId":"u2","displayName":"Eva","email":"eva@example.com","role":"editor","state":"active"}]}"""
 private const val PREVIEW = """{"preview":{"projectId":"p1","blocked":null,"contents":{
     "shared":{"subprojects":0,"tasks":1,"pages":0,"files":0,"fileBytes":0,"events":0,"recordings":0,"transcripts":0,
-    "databases":0,"heartbeats":0,"hasAgentInstructions":false},"copied":{"people":0,"companies":0},
+    "databases":0,"heartbeats":0,"mailThreads":0,"lockedEvents":0,"hasAgentInstructions":false},"copied":{"people":0,"companies":0},
     "staysYours":{"links":[],"trashedItems":0,"hasOlderPageVersions":false,"agentRuns":0,"mcpTools":0},
-    "notShared":{"organizedByOthers":0,"readOnlyCalendar":0,"guestsInvited":0,"sharedSubprojects":[]},
+    "notShared":{"sharedSubprojects":[]},
     "connectedCalendarEvents":0}}}"""
 
 /** The routes of the sharing of one project over a kept state, and one write of an item that can be made to fail. */

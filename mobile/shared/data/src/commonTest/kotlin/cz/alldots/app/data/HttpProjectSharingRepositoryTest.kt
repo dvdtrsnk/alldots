@@ -38,16 +38,16 @@ private fun sharingAnswer(
 private fun failure(direction: String) = """{"direction":"$direction","errorCode":"copy_failed"}"""
 
 private const val CONTENTS = """{"shared":{"subprojects":1,"tasks":2,"pages":3,"files":4,"fileBytes":5000000000,
-    "events":6,"recordings":7,"transcripts":8,"databases":9,"heartbeats":10,"hasAgentInstructions":true},
+    "events":6,"recordings":7,"transcripts":8,"databases":9,"heartbeats":10,"mailThreads":18,"lockedEvents":19,
+    "hasAgentInstructions":true},
     "copied":{"people":11,"companies":12},
     "staysYours":{"links":[{"databaseKey":"tasks","databaseName":null,"count":13},
     {"databaseKey":null,"databaseName":"Books","count":14}],"trashedItems":15,"hasOlderPageVersions":true,
     "agentRuns":16,"mcpTools":17},
-    "notShared":{"organizedByOthers":18,"readOnlyCalendar":19,"guestsInvited":20,
-    "sharedSubprojects":[{"projectId":"p9","name":"Zahrada"}]},"connectedCalendarEvents":21}"""
+    "notShared":{"sharedSubprojects":[{"projectId":"p9","name":"Zahrada"}]},"connectedCalendarEvents":21}"""
 
 private val READ_CONTENTS = ProjectSharingContents(
-    shared = ProjectSharedParts(1, 2, 3, 4, 5_000_000_000, 6, 7, 8, 9, 10, true),
+    shared = ProjectSharedParts(1, 2, 3, 4, 5_000_000_000, 6, 7, 8, 9, 10, 18, 19, true),
     copied = ProjectCopiedParts(11, 12),
     staysYours = ProjectKeptParts(
         listOf(ProjectKeptLinks("tasks", null, 13), ProjectKeptLinks(null, "Books", 14)),
@@ -56,7 +56,7 @@ private val READ_CONTENTS = ProjectSharingContents(
         16,
         17,
     ),
-    notShared = ProjectUnsharedParts(18, 19, 20, listOf(ProjectSharedApart("p9", "Zahrada"))),
+    notShared = ProjectUnsharedParts(listOf(ProjectSharedApart("p9", "Zahrada"))),
     connectedCalendarEvents = 21,
 )
 
@@ -209,6 +209,8 @@ class HttpProjectSharingRepositoryTest {
             preview("null", "null"),
             preview(contents = """{"shared":{}}"""),
             preview(contents = CONTENTS.replace("\"databaseKey\":null,", "")),
+            preview(contents = CONTENTS.replace("\"mailThreads\":18,", "")),
+            preview(contents = CONTENTS.replace("\"lockedEvents\":19,", "")),
         ).forEach { body ->
             assertEquals(INVALID, repository(recorder(body = body)).preview("p1"), body)
         }

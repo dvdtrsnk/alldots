@@ -102,6 +102,8 @@ extension CoreKit.ProjectSharedParts {
             transcripts: Int(parts.transcripts),
             databases: Int(parts.databases),
             heartbeats: Int(parts.heartbeats),
+            mailThreads: Int(parts.mailThreads),
+            lockedEvents: Int(parts.lockedEvents),
             hasAgentInstructions: parts.hasAgentInstructions
         )
     }
@@ -130,9 +132,6 @@ extension CoreKit.ProjectUnsharedParts {
 
     init(_ parts: SharedSDK.ProjectUnsharedParts) {
         self.init(
-            organizedByOthers: Int(parts.organizedByOthers),
-            readOnlyCalendar: Int(parts.readOnlyCalendar),
-            guestsInvited: Int(parts.guestsInvited),
             sharedSubprojects: parts.sharedSubprojects.map {
                 CoreKit.ProjectSharedApart(projectId: $0.projectId, name: $0.name)
             }

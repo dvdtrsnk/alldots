@@ -1044,14 +1044,15 @@ change overtook it, so the windows learn of the change (`ReadingAgain` in `Offli
 Writes whose answer has to be the server's own go out last (`AuthenticatedApi.send` with `goesLast`,
 `OfflineLayer.sendLast`): sharing an event into a space, accepting its merge, disconnecting a tool server of a space,
 linking a mail thread to a project of a space and removing the link, the task and the copy of an attachment a linked
-thread makes there, the confirmation of an Inbox card into a project of a space and its undo, and a decision made in the
-approvals of Semp or in a conversation. They first replay the queue, even during a backoff or while the process counts
-itself offline, and write the kept note texts of the personal tenant, and they are sent only when the queue as stored is
-empty and no such text waits, with every id the device made replaced by the server's. When that takes longer than 10
-seconds in all, or the server cannot be reached, they fail as `UNAVAILABLE`, and when the server refuses a queued write
-meanwhile as `REJECTED`, both without having been sent; a refused note text does not hold them back. With nothing
-waiting they go out at once. One that was sent makes the kept answers stale also when it failed, because its answer may
-have been lost. Every other write outside the offline set goes out without this wait.
+thread makes there, the confirmation of an Inbox card into a project of a space and its undo, starting and ending the
+sharing of a project, and a decision made in the approvals of Semp or in a conversation. They first replay the queue,
+even during a backoff or while the process counts itself offline, and write the kept note texts of the personal tenant,
+the end of a sharing those of the spaces too because the device loses the space of the project with it. They are sent
+only when the queue as stored is empty and no such text waits, with every id the device made replaced by the server's.
+When that takes longer than 10 seconds in all, or the server cannot be reached, they fail as `UNAVAILABLE`, and when the
+server refuses a queued write meanwhile as `REJECTED`, both without having been sent; a refused note text does not hold
+them back. With nothing waiting they go out at once. One that was sent makes the kept answers stale also when it failed,
+because its answer may have been lost. Every other write outside the offline set goes out without this wait.
 
 A change on the server makes stale only the kept answers it can affect
 (`docs/adr/2026-12-16-mobile-a-change-makes-stale-only-the-kept-answers-it-can-affect.md`). `KeptChange` (`shared/data`)

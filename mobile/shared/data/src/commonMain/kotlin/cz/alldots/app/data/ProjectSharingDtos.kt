@@ -90,6 +90,8 @@ internal data class ProjectSharedPartsDto(
     val transcripts: Int,
     val databases: Int,
     val heartbeats: Int,
+    val mailThreads: Int,
+    val lockedEvents: Int,
     val hasAgentInstructions: Boolean,
 )
 
@@ -109,12 +111,7 @@ internal data class ProjectKeptPartsDto(
 internal data class ProjectKeptLinksDto(val databaseKey: String?, val databaseName: String?, val count: Int)
 
 @Serializable
-internal data class ProjectUnsharedPartsDto(
-    val organizedByOthers: Int,
-    val readOnlyCalendar: Int,
-    val guestsInvited: Int,
-    val sharedSubprojects: List<ProjectSharedApartDto>,
-)
+internal data class ProjectUnsharedPartsDto(val sharedSubprojects: List<ProjectSharedApartDto>)
 
 @Serializable
 internal data class ProjectSharedApartDto(val projectId: String, val name: String)
@@ -130,9 +127,6 @@ internal fun ProjectSharingContentsDto.toContents(): ProjectSharingContents = Pr
         mcpTools = staysYours.mcpTools,
     ),
     notShared = ProjectUnsharedParts(
-        organizedByOthers = notShared.organizedByOthers,
-        readOnlyCalendar = notShared.readOnlyCalendar,
-        guestsInvited = notShared.guestsInvited,
         sharedSubprojects = notShared.sharedSubprojects.map { ProjectSharedApart(it.projectId, it.name) },
     ),
     connectedCalendarEvents = connectedCalendarEvents,
@@ -149,5 +143,7 @@ private fun ProjectSharedPartsDto.toParts() = ProjectSharedParts(
     transcripts = transcripts,
     databases = databases,
     heartbeats = heartbeats,
+    mailThreads = mailThreads,
+    lockedEvents = lockedEvents,
     hasAgentInstructions = hasAgentInstructions,
 )

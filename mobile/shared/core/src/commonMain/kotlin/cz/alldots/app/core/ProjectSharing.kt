@@ -45,7 +45,11 @@ data class ProjectSharingContents(
     val connectedCalendarEvents: Int,
 )
 
-/** What the others will see; [fileBytes] is the size of the [files]. */
+/**
+ * What the others will see; [fileBytes] is the size of the [files]. [mailThreads] are the conversations that go along,
+ * whole and with their later messages; [lockedEvents] are those of the [events] whose title, time, place, repetition,
+ * guests and deletion only the calendar they come from can change.
+ */
 data class ProjectSharedParts(
     val subprojects: Int,
     val tasks: Int,
@@ -57,6 +61,8 @@ data class ProjectSharedParts(
     val transcripts: Int,
     val databases: Int,
     val heartbeats: Int,
+    val mailThreads: Int,
+    val lockedEvents: Int,
     val hasAgentInstructions: Boolean,
 )
 
@@ -79,12 +85,7 @@ data class ProjectKeptParts(
 data class ProjectKeptLinks(val databaseKey: String?, val databaseName: String?, val count: Int)
 
 /** What is not shared at all; [sharedSubprojects] were shared on their own before and keep their own people. */
-data class ProjectUnsharedParts(
-    val organizedByOthers: Int,
-    val readOnlyCalendar: Int,
-    val guestsInvited: Int,
-    val sharedSubprojects: List<ProjectSharedApart>,
-)
+data class ProjectUnsharedParts(val sharedSubprojects: List<ProjectSharedApart>)
 
 /** A subproject that is shared on its own. */
 data class ProjectSharedApart(val projectId: String, val name: String)

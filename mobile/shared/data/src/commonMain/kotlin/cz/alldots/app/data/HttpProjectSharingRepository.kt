@@ -35,7 +35,8 @@ private val SHARING_REFUSALS = mapOf(
 /**
  * The sharing of a project, `GET /api/projects/:id/sharing` and the routes below it, always asked of the person's own
  * tenant. Nothing of it is kept on the device or queued ([OfflineRoutes]); a start and an end go out only after every
- * change that waits on the device (`goesLast`), so the project moves with all of it.
+ * change that waits on the device (`goesLast`), so the project moves with all of it; an end waits for the note texts of
+ * the spaces too, as the device loses the space of the project with it.
  */
 class HttpProjectSharingRepository(private val api: AuthenticatedApi) : ProjectSharingRepository {
 
@@ -78,6 +79,7 @@ class HttpProjectSharingRepository(private val api: AuthenticatedApi) : ProjectS
             "${sharingPath(projectId)}/end",
             body = buildJsonObject { put("trash", trash) }.toString(),
             goesLast = true,
+            afterSpaceTexts = true,
         ).sharingAnswer()
 
     private fun sharingPath(projectId: String) = "/api/projects/$projectId/sharing"

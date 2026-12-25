@@ -43,10 +43,10 @@ internal fun sharingOf(
 )
 
 internal fun contents(connectedCalendarEvents: Int = 0) = ProjectSharingContents(
-    shared = ProjectSharedParts(1, 2, 3, 4, 5L, 6, 7, 8, 9, 10, true),
+    shared = ProjectSharedParts(1, 2, 3, 4, 5L, 6, 7, 8, 9, 10, 11, 12, true),
     copied = ProjectCopiedParts(1, 2),
     staysYours = ProjectKeptParts(emptyList(), 0, false, 0, 0),
-    notShared = ProjectUnsharedParts(0, 0, 0, emptyList()),
+    notShared = ProjectUnsharedParts(emptyList()),
     connectedCalendarEvents = connectedCalendarEvents,
 )
 

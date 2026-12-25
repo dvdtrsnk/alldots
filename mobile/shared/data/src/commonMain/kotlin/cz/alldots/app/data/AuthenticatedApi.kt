@@ -210,9 +210,10 @@ class AuthenticatedApi(
     /**
      * Sends a request and answers what came back. [goesLast] is for a write whose answer has to be the server's own:
      * one that moves an item away from the personal tenant, links mail to a space or makes something there from it,
-     * confirms an Inbox card into a space or takes that back, deletes something with a credential, or decides an
-     * approval request whose outcome is then followed. It is never queued and goes out only after every change that
-     * waits on the device ([OfflineLayer.sendLast]).
+     * confirms an Inbox card into a space or takes that back, deletes something with a credential, starts or ends the
+     * sharing of a project, or decides an approval request whose outcome is then followed. It is never queued and goes
+     * out only after every change that waits on the device ([OfflineLayer.sendLast]); with [afterSpaceTexts] the note
+     * texts of the spaces are among them, for a write after which the device loses a space.
      */
     suspend fun send(
         method: HttpMethod,
@@ -223,6 +224,7 @@ class AuthenticatedApi(
         bodyContentType: ContentType = ContentType.Application.Json,
         requestTimeoutMillis: Long? = null,
         goesLast: Boolean = false,
+        afterSpaceTexts: Boolean = false,
     ): ApiResponse {
         val stored = storage.load()
         val session = stored.servedFor(spaceId, path) ?: return refusalOf(stored)
@@ -233,7 +235,7 @@ class AuthenticatedApi(
         val layer = offline
         val response = when {
             layer == null -> transmit(session, request)
-            goesLast -> layer.sendLast(session, request) { transmit(session, it) }
+            goesLast -> layer.sendLast(session, request, afterSpaceTexts) { transmit(session, it) }
             OfflineRoutes.keeps(method, path) -> layer.read(session, request) { transmit(session, it) }
             queued != null -> layer.write(session, queued, request) { transmit(session, it) }
             else -> layer.passOn(session, request) { transmit(session, it) }

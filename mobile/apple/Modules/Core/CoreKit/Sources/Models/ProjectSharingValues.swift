@@ -91,7 +91,9 @@ public struct ProjectSharingContents: Equatable, Sendable {
     }
 }
 
-/// What the others will see; `fileBytes` is the size of the `files`.
+/// What the others will see; `fileBytes` is the size of the `files`. `mailThreads` are the conversations that go along,
+/// whole and with their later messages; `lockedEvents` are those of the `events` whose title, time, place, repetition,
+/// guests and deletion only the calendar they come from can change.
 public struct ProjectSharedParts: Equatable, Sendable {
 
     public let subprojects: Int
@@ -104,6 +106,8 @@ public struct ProjectSharedParts: Equatable, Sendable {
     public let transcripts: Int
     public let databases: Int
     public let heartbeats: Int
+    public let mailThreads: Int
+    public let lockedEvents: Int
     public let hasAgentInstructions: Bool
 
     public init(
@@ -117,6 +121,8 @@ public struct ProjectSharedParts: Equatable, Sendable {
         transcripts: Int = 0,
         databases: Int = 0,
         heartbeats: Int = 0,
+        mailThreads: Int = 0,
+        lockedEvents: Int = 0,
         hasAgentInstructions: Bool = false
     ) {
         self.subprojects = subprojects
@@ -129,6 +135,8 @@ public struct ProjectSharedParts: Equatable, Sendable {
         self.transcripts = transcripts
         self.databases = databases
         self.heartbeats = heartbeats
+        self.mailThreads = mailThreads
+        self.lockedEvents = lockedEvents
         self.hasAgentInstructions = hasAgentInstructions
     }
 }
@@ -187,20 +195,9 @@ public struct ProjectKeptLinks: Equatable, Sendable {
 /// What is not shared at all; `sharedSubprojects` were shared on their own before and keep their own people.
 public struct ProjectUnsharedParts: Equatable, Sendable {
 
-    public let organizedByOthers: Int
-    public let readOnlyCalendar: Int
-    public let guestsInvited: Int
     public let sharedSubprojects: [ProjectSharedApart]
 
-    public init(
-        organizedByOthers: Int = 0,
-        readOnlyCalendar: Int = 0,
-        guestsInvited: Int = 0,
-        sharedSubprojects: [ProjectSharedApart] = []
-    ) {
-        self.organizedByOthers = organizedByOthers
-        self.readOnlyCalendar = readOnlyCalendar
-        self.guestsInvited = guestsInvited
+    public init(sharedSubprojects: [ProjectSharedApart] = []) {
         self.sharedSubprojects = sharedSubprojects
     }
 }
