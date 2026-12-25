@@ -521,6 +521,15 @@ describe("a meeting somebody else organizes", () => {
     ).toContainEqual({ value: "accepted" });
   });
 
+  it("puts the UID of the mail into no item or relation of the space", async () => {
+    const stored = await rows(
+      `SELECT properties::text AS text FROM items WHERE tenant_id = $1
+       UNION ALL SELECT metadata::text FROM item_relations WHERE tenant_id = $1`,
+      [spaceId],
+    );
+    expect(stored.map((row) => row.text).join("\n")).not.toContain(uid);
+  });
+
   it("lets a member add a recording, a file, a task and text", async () => {
     await addContent(spaceId, { userId: member.userId, role: "editor" }, eventId);
     await runQueuedPairingJobs(admin, pool, spaceId);
