@@ -1,6 +1,7 @@
 // The part `pages` of a shared project: the documents of its items and of their subpages. A page crosses as a new
 // document of its present content; the original stays with the owner, detached from the item that left. The notes of a
 // copied person or company are copied with their subpages.
+import { randomUUID } from "node:crypto";
 import { CORE_TASK_NAMES, enqueueJob } from "@alldots/queue";
 import type { PoolClient } from "pg";
 import * as Y from "yjs";
@@ -23,11 +24,12 @@ import {
   repointPageBlocks,
   type EncodedState,
   type PageSource,
+  enqueuePageText,
 } from "../pageDocs.js";
 import { copiedOwnerIds, listPageOwnerIds } from "../preparePages.js";
 import type { ProjectSet } from "../projectSet.js";
 import { requireDatabaseId, type SystemSchema } from "../systemSchema.js";
-import { readPreparedPages, type PreparedPage } from "../transferPagesStore.js";
+import { readPreparedPages, savePreparedPage, type PreparedPage } from "../transferPagesStore.js";
 import { NotPreparedError } from "../transferStorage.js";
 import type { PartInsert, TransferPart } from "./part.js";
 
@@ -61,6 +63,18 @@ async function takePages(half: TransferHalf, set: ProjectSet, target: SystemSche
     if (prepared.get(source.itemId)?.sourceLastUpdateId === source.lastUpdateId) continue;
     if (changed.size === MAX_PAGES_WRITTEN_IN_MOVE) throw new NotPreparedError("too many changed pages");
     changed.set(source.itemId, await presentState(client, source.docId));
+  }
+
+  // The return finds the originals of a share by these rows, those of a page written only now included.
+  for (const source of sources) {
+    if (prepared.has(source.itemId)) continue;
+    await savePreparedPage(client, {
+      transferId: transfer.id,
+      itemId: source.itemId,
+      sourceDocId: source.docId,
+      sourceLastUpdateId: "-1",
+      preparedDocId: randomUUID(),
+    });
   }
 
   const subpages = await readSubpageCopies(client, set);
@@ -149,6 +163,7 @@ async function writePage(
   }
   if (page.repointed.size > 0) await repointPreparedDoc(client, docId, page.repointed);
   if (source.kind === "page") {
+    enqueuePageText(client, page.itemId);
     await enqueueJob(
       client,
       CORE_TASK_NAMES.PAGE_TITLE_MIRROR,
@@ -169,13 +184,19 @@ async function repointPreparedDoc(client: PoolClient, docId: string, ids: Readon
     repointPageBlocks(doc, ids);
     if (Buffer.from(Y.encodeStateVector(doc)).equals(before)) return;
     const { state, stateVector } = encodeDoc(doc);
-    await client.query(
-      "UPDATE doc_snapshots SET state = $2, state_vector = $3 WHERE tenant_id = app_tenant_default() AND doc_id = $1",
-      [docId, state, stateVector],
+    requireAffectedRows(
+      await client.query(
+        "UPDATE doc_snapshots SET state = $2, state_vector = $3 WHERE tenant_id = app_tenant_default() AND doc_id = $1",
+        [docId, state, stateVector],
+      ),
+      "doc_snapshots repoint",
     );
-    await client.query(
-      "UPDATE doc_snapshot_history SET state = $2 WHERE tenant_id = app_tenant_default() AND doc_id = $1",
-      [docId, state],
+    requireAffectedRows(
+      await client.query(
+        "UPDATE doc_snapshot_history SET state = $2 WHERE tenant_id = app_tenant_default() AND doc_id = $1",
+        [docId, state],
+      ),
+      "doc_snapshot_history repoint",
     );
   } finally {
     doc.destroy();

@@ -16,6 +16,7 @@ import { withTransaction } from "../db/pool.js";
 import { loadDocWithClient, mutateDoc } from "../docs/docPersistence.js";
 import { openDocVersionAt } from "../docs/docHistory.js";
 import { getDocById, getOrCreateDoc } from "../docs/docsStore.js";
+import { docEtag } from "../docs/pageMarkdown.js";
 import { createSubpageWithClient } from "../docs/pageOperations.js";
 import { ensurePagesDatabase } from "../docs/pagesDatabase.js";
 import { LocalFsBlobStorageWriter } from "../mail/blobStorage.js";
@@ -107,6 +108,27 @@ async function docIdOf(itemId: string): Promise<string> {
   return rows[0].id;
 }
 
+async function pageVersion(itemId: string): Promise<string> {
+  const docId = await docIdOf(itemId);
+  const { rows } = await adminPool.query<{ state: Buffer }>(
+    `SELECT state FROM doc_snapshots WHERE doc_id = $1
+     UNION ALL SELECT update FROM doc_updates WHERE doc_id = $1`,
+    [docId],
+  );
+  const doc = new Y.Doc();
+  for (const row of rows) Y.applyUpdate(doc, row.state);
+  return docEtag(doc);
+}
+
+/** The items whose page text waits to be indexed. */
+async function queuedPageTexts(itemIds: readonly string[]): Promise<string[]> {
+  const { rows } = await adminPool.query<{ key: string }>(
+    "SELECT key FROM graphile_worker.jobs WHERE task_identifier = 'itemSearchPageText' AND key = ANY($1::text[]) ORDER BY key",
+    [itemIds],
+  );
+  return rows.map((row) => row.key);
+}
+
 async function newSubpage(parentId: string, title: string, text: string): Promise<string> {
   return own(async () => {
     const { pages } = await withTransaction(pool, (client) =>
@@ -135,15 +157,17 @@ async function writeAndErase(itemId: string, sentence: string): Promise<void> {
 
 /** Every row of every table of the tenant, as one string with binary columns read as text. */
 async function everythingOf(tenantId: string): Promise<string> {
+  // `name` is a table of the catalog, quoted by Postgres.
   const { rows: tables } = await adminPool.query<{ name: string }>(
-    `SELECT table_name AS name FROM information_schema.columns
+    `SELECT format('%I', table_name) AS name FROM information_schema.columns
       WHERE table_schema = 'public' AND column_name = 'tenant_id'`,
   );
   const found: string[] = [];
   for (const { name } of tables) {
-    const { rows } = await adminPool.query<Record<string, unknown>>(`SELECT * FROM "${name}" WHERE tenant_id = $1`, [
-      tenantId,
-    ]);
+    const { rows } = await adminPool.query<Record<string, unknown>>(
+      `SELECT * FROM public.${name} WHERE tenant_id = $1`,
+      [tenantId],
+    );
     for (const row of rows) {
       for (const value of Object.values(row)) {
         found.push(Buffer.isBuffer(value) ? value.toString("utf8") : JSON.stringify(value));
@@ -180,6 +204,7 @@ describe("a project with files, pages and subpages that is shared and ended", ()
   let inSpace: Date;
   let oldClient: Y.Doc;
   let spaceSaid: Record<string, string>;
+  let versionBefore: string;
 
   beforeAll(async () => {
     root = await owner.world.newProject({ name: "Garden" });
@@ -229,6 +254,7 @@ describe("a project with files, pages and subpages that is shared and ended", ()
       ])
     ).rows.map((row) => row.storage_key);
     beforeShare = await moment();
+    versionBefore = await pageVersion(subpage);
 
     shared = await shareWithEditor(adminPool, pool, owner, root);
   });
@@ -241,7 +267,12 @@ describe("a project with files, pages and subpages that is shared and ended", ()
     expect(await pageTexts(subpage)).toEqual(["raspberries by the fence"]);
   });
 
+  it("gives a moved page a new version", async () => {
+    expect(await pageVersion(subpage)).not.toBe(versionBefore);
+  });
+
   it("finds a word of a page and of a subpage in the space", async () => {
+    expect(await queuedPageTexts([root, subpage])).toEqual([root, subpage].sort());
     for (const itemId of [root, subpage]) {
       await asEditor(shared, () => handleItemSearchPageTextTask(pool, { itemId }));
     }
@@ -355,8 +386,13 @@ describe("a project with files, pages and subpages that is shared and ended", ()
         copyInSpace,
       ]);
       spaceSaid = { root: JSON.stringify(await pageTexts(root)) };
+      await adminPool.query("DELETE FROM graphile_worker._private_jobs");
       const back = await endShare(pool, owner, root);
       await runTransferStrictly(pool, back.id);
+    });
+
+    it("queues the text of the returned pages to be found again", async () => {
+      expect(await queuedPageTexts([root, subpage])).toEqual([root, subpage].sort());
     });
 
     it("has the content of the space in the original page", async () => {
@@ -449,6 +485,27 @@ describe("a file whose bytes the target holds already", () => {
       [moved],
     );
     expect(rows).toEqual([{ id: kept }]);
+  });
+
+  it("is copied all the same, and stays without a hash, when its row has none", async () => {
+    const root = await owner.world.newProject({ name: "Unhashed" });
+    const blobId = await newBlob("bytes without a hash");
+    const moved = await owner.world.newLinkedItem("files", "projects", root, { name: "a", file: { blobId } });
+    await adminPool.query("UPDATE blobs SET content_hash = NULL WHERE id = $1", [blobId]);
+    const share = await startShare(pool, owner, root);
+    await runTransferStrictly(pool, share.id);
+
+    const kept = await newBlob("bytes without a hash");
+    const back = await endShare(pool, owner, root);
+    await runTransferStrictly(pool, back.id);
+    const { rows } = await adminPool.query<{ id: string; content_hash: string | null }>(
+      `SELECT b.id, b.content_hash FROM items i JOIN blobs b ON b.tenant_id = i.tenant_id
+          AND b.id::text = i.properties -> 'file' ->> 'blobId' WHERE i.id = $1`,
+      [moved],
+    );
+    expect(rows[0]?.id).not.toBe(kept);
+    expect(rows[0]?.content_hash).toBeNull();
+    expect((await fileText(moved)).text).toBe("bytes without a hash");
   });
 });
 

@@ -406,7 +406,6 @@ describe("what stays with the owner", () => {
       "project_kept_dates",
       "project_mail_signals",
       "project_transfer_copies",
-      "project_transfer_pages",
       "project_transfer_parked_rows",
       "properties",
       "relation_definitions",
@@ -624,6 +623,7 @@ describe("what nobody else notices", () => {
     ]);
     expect(ofTenant(transfer.spaceTenantId)).toEqual([
       "itemSearchBackfill",
+      "itemSearchPageText",
       "pageTitleMirror",
       "projectTransfer",
       "remindersResync",

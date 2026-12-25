@@ -14,6 +14,7 @@ import { keepMovedCreateKeys } from "../movedCreateKeysStore.js";
 import type { TransferHalf } from "../moveBetweenOwnTenants.js";
 import { insertParkedRows, parkTakenRows, takePrivateNotes } from "../parkedRowsStore.js";
 import type { ProjectSet } from "../projectSet.js";
+import { readPreparedBlobs } from "../transferBlobsStore.js";
 import { DATABASE_KEY_SQL, mapSystemIds, requireDatabaseId, type SystemSchema } from "../systemSchema.js";
 import { insertEdges, placeTasks, readEdgesOfCopies, takeEdges } from "./edges.js";
 import { insertInlineSchema, insertViews, readInlineSchema, takeInlineSchema, takeViews } from "./inlineDatabases.js";
@@ -342,6 +343,8 @@ interface CopiedItem {
  */
 async function readCopies({ client, transfer }: TransferHalf, set: ProjectSet): Promise<Map<string, CopiedItem>> {
   const copies = new Map<string, CopiedItem>();
+  const prepared = await readPreparedBlobs(client, transfer.id);
+  const newBlobIds = [...prepared.values()].map((blob) => [blob.oldBlobId, blob.newBlobId] as const);
   for (const [kind, databaseKey, originals] of [
     ["person", PEOPLE_MODULE_ID, set.personIds],
     ["company", COMPANIES_MODULE_ID, set.companyIds],
@@ -356,7 +359,8 @@ async function readCopies({ client, transfer }: TransferHalf, set: ProjectSet): 
       client,
       transfer.spaceTenantId,
       kind,
-      rows.map((row) => ({ id: row.id, base: row.properties })),
+      // The return compares a file copy with what the space was given, which names the space's blobs.
+      rows.map((row) => ({ id: row.id, base: kind === "file" ? withIds(row.properties, newBlobIds) : row.properties })),
     );
     for (const row of rows) {
       const id = ids.get(row.id);
@@ -364,6 +368,12 @@ async function readCopies({ client, transfer }: TransferHalf, set: ProjectSet): 
     }
   }
   return copies;
+}
+
+function withIds(json: string, ids: readonly (readonly [string, string])[]): string {
+  let next = json;
+  for (const [from, to] of ids) next = next.replaceAll(from, to);
+  return next;
 }
 
 async function insertCopiedItems(

@@ -306,7 +306,14 @@ import {
   peopleLastContactItemUpdateHook,
 } from "./people/lastContactHooks.js";
 import { projectDerivedValueEdgeChangedHook } from "./derived/projectDerivedValueHook.js";
-import { hostItemDeleteHook, hostItemRestoreHook, pageItemDeleteHook, pageItemRestoreHook } from "./docs/pageTrash.js";
+import { PAGES_MODULE_ID } from "./seed/pagesModuleKey.js";
+import {
+  hostItemDeleteHook,
+  hostItemRestoreHook,
+  pageItemDeleteHook,
+  pageItemPurgePreLockHook,
+  pageItemRestoreHook,
+} from "./docs/pageTrash.js";
 import { mailboxItemRestoreHook } from "./mail/mailboxRestoreHook.js";
 import {
   keepWakeDaysInOnePlan,
@@ -431,6 +438,7 @@ const itemRestorePreLockHooks: readonly (readonly [string, ItemRestorePreLockHoo
 ];
 
 const itemPurgePreLockHooks: readonly (readonly [string, ItemPurgePreLockHook])[] = [
+  [PAGES_MODULE_ID, pageItemPurgePreLockHook],
   // See the delete hook of the same name.
   [PROJECTS_MODULE_ID, projectSpaceRootPreLockHook],
   // What a purged project or parent task held in a project space gets the root, once the purge removed its edges.

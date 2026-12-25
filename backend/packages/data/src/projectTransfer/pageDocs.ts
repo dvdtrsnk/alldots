@@ -2,15 +2,18 @@
 // writes directly: neither a member nor a hook is in it.
 import type { PoolClient } from "pg";
 import * as Y from "yjs";
+import { CORE_TASK_NAMES } from "@alldots/queue";
 import { getBlocksMap, readPageBlocks } from "@alldots/block-model";
 import { requireAffectedRows } from "../db/pool.js";
 import { getDatabaseByModuleId } from "../chokePoint/databasesStore.js";
 import { PAGES_MODULE_ID } from "../docs/pagesDatabase.js";
+import { TRASHED_PAGES_MAP_NAME } from "../docs/pageTrash.js";
 import { assertKnownValue } from "../dbRowValidation.js";
+import { enqueueSearchLaneJob } from "../search/searchLaneEnqueue.js";
 import type { CreatedBy, DocKind } from "../types.js";
 
-/** Where a trashed subpage stood; `docs/pageTrash.ts` writes it. */
-const TRASHED_PAGES_MAP_NAME = "trashedPages";
+/** Holds nothing: what is written into it and deleted again only changes the version of the document. */
+const TRANSFER_MAP_NAME = "transfer";
 
 const DOC_KINDS: readonly DocKind[] = ["page", "canvas"];
 const CREATED_BY: readonly CreatedBy[] = ["user", "ai_agent", "system"];
@@ -34,6 +37,16 @@ export interface PageSource {
 export interface EncodedState {
   state: Buffer;
   stateVector: Buffer;
+}
+
+/** The move deletes the search rows, which hold the text of the page, and writes documents without their jobs. */
+export function enqueuePageText(client: PoolClient, itemId: string): void {
+  enqueueSearchLaneJob(
+    client,
+    CORE_TASK_NAMES.ITEM_SEARCH_PAGE_TEXT,
+    { itemId },
+    { jobKey: itemId, jobKeyMode: "preserve_run_at" },
+  );
 }
 
 /** The live Pages items under any of `parentIds`, without those below them. */
@@ -134,13 +147,18 @@ export function encodeDoc(doc: Y.Doc): EncodedState {
 
 /**
  * The present content alone, as another tenant may read it: garbage collection drops every deleted text and keeps the
- * blocks, their ids, the state vector and what a device merges against.
+ * blocks, their ids and what a device merges against. The page's version differs from that of the source.
  */
 export async function presentState(client: PoolClient, docId: string): Promise<EncodedState> {
   const doc = await loadFullDoc(client, docId, { gc: true });
   try {
     const trashed = doc.getMap<unknown>(TRASHED_PAGES_MAP_NAME);
     for (const pageId of [...trashed.keys()]) trashed.delete(pageId);
+    doc.transact(() => {
+      const transfer = doc.getMap<boolean>(TRANSFER_MAP_NAME);
+      transfer.set("moved", true);
+      transfer.delete("moved");
+    });
     return encodeDoc(doc);
   } finally {
     doc.destroy();
@@ -222,9 +240,12 @@ export async function attachPreparedDoc(client: PoolClient, docId: string, itemI
     ),
     "docs attach",
   );
-  await client.query(
-    "UPDATE doc_snapshot_history SET represented_at = now() WHERE tenant_id = app_tenant_default() AND doc_id = $1",
-    [docId],
+  requireAffectedRows(
+    await client.query(
+      "UPDATE doc_snapshot_history SET represented_at = now() WHERE tenant_id = app_tenant_default() AND doc_id = $1",
+      [docId],
+    ),
+    "doc_snapshot_history attach",
   );
 }
 

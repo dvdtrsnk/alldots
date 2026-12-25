@@ -135,6 +135,8 @@ describe("row-level security as the runtime roles", () => {
         "personal_space_links",
         "project_transfer_copies",
         "project_transfer_parked_rows",
+        "project_transfer_blobs",
+        "project_transfer_pages",
       ]),
     );
   });
