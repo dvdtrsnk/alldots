@@ -48,7 +48,7 @@ class ProviderStreamFailure extends Error {
  * `ProviderStreamFailure`, so a storage failure keeps its own identity. A consumer that stops early destroys the source,
  * which leaves an IMAP connection not reusable.
  */
-function guardProviderStream(source: Readable): Readable {
+export function guardProviderStream(source: Readable): Readable {
   const guarded = new Transform({
     transform(chunk: Buffer, _encoding, callback) {
       timer.refresh();
@@ -72,7 +72,7 @@ function guardProviderStream(source: Readable): Readable {
  * storage write that fails before the stream's end leaves the provider's download running: it is destroyed, and its
  * close marks an IMAP connection not reusable, before the client is handed back.
  */
-async function storeProviderBytes(
+export async function storeProviderBytes(
   storage: BlobStorageWriter,
   storageKey: string,
   source: Readable,
