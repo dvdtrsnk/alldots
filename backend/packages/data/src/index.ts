@@ -819,6 +819,7 @@ export { RETENTION_DAYS, purgeExpiredTrash, handleItemTrashPurgeSweepTask } from
 export { purgeExpiredArchivedDatabases } from "./trash/purgeArchivedDatabases.js";
 export { forEachActiveTenant } from "./tenancy/forEachActiveTenant.js";
 export * from "./tenancy/provisioning.js";
+export { startProjectShare } from "./projectTransfer/startProjectShare.js";
 export { acceptInvitation } from "./tenancy/acceptInvitation.js";
 export { getUserTenantBinding } from "./tenancy/tenantsStore.js";
 export { getActiveMembership, lockActiveMembership, listActiveSpaceMemberships } from "./tenancy/membershipsStore.js";
