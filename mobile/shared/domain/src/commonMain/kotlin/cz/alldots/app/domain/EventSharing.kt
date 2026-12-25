@@ -38,9 +38,9 @@ class EventSharing(
     private val events: EventSharingRepository,
     private val projectsOf: (String) -> CatalogRepository,
 ) {
-    /** The spaces the person is an owner or an editor of. */
+    /** The spaces the person is an owner or an editor of, without those of a shared project. */
     suspend fun writableSpaces(): RepositoryResult<List<Space>> =
-        spaces.spaces().map { all -> all.filter { it.role != SpaceRole.VIEWER } }
+        spaces.spaces().map { all -> all.filter { it.role != SpaceRole.VIEWER && it.project == null } }
 
     suspend fun projects(spaceId: String): RepositoryResult<List<ProjectRef>> = projectsOf(spaceId).projects()
 

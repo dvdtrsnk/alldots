@@ -48,6 +48,7 @@ import cz.alldots.app.presentation.MemberPickerViewModel
 import cz.alldots.app.presentation.OverviewViewModel
 import cz.alldots.app.presentation.OverviewViewModelFactory
 import cz.alldots.app.presentation.PlayerSeats
+import cz.alldots.app.presentation.ProjectChoices
 import cz.alldots.app.presentation.RecorderViewModel
 import cz.alldots.app.presentation.RecordingsViewModel
 import cz.alldots.app.presentation.SempProjectAgentViewModel
@@ -102,7 +103,7 @@ class SpaceContentSDK internal constructor(
     private val access = api.spaceAccess(spaceId)
 
     /** The members of the space, and who of them is signed in. */
-    private val directory = SpaceDirectory(spaceId, spaces) {
+    internal val directory = SpaceDirectory(spaceId, spaces) {
         (auth.status.value as? SessionStatus.SignedIn)?.session?.user?.id
     }
 
@@ -143,11 +144,12 @@ class SpaceContentSDK internal constructor(
         ),
         calendarChanges,
         undo,
-        emptyFlow(),
+        api.enabledAppModules,
         access,
         directory,
         bindings = HttpEventBindingRepository(api),
         foreignZone = { zones.foreignZoneOf(spaceId) },
+        choices = ProjectChoices(Tenant.Space(spaceId), shared.catalog, shared.moves),
     )
 
     /**

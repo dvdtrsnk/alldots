@@ -8,8 +8,14 @@ import cz.alldots.app.domain.TaskScope
 import cz.alldots.app.domain.WorkItem
 import cz.alldots.app.domain.map
 import cz.alldots.app.domain.then
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+
+/** The query of the task list [scope], the same bytes for every tenant it is asked of. */
+internal fun taskListQuery(scope: TaskScope, assignee: String? = null): ItemQuery =
+    ItemQuery(filter = TaskFilters.forScope(scope, assignee), relations = WorkKeys.listRelations)
 
 /** The task lists, read from the `tasks` database of the generic item API. */
 internal class HttpTaskRepository(
@@ -18,14 +24,7 @@ internal class HttpTaskRepository(
 ) : TaskRepository {
     override suspend fun tasks(scope: TaskScope, assignee: String?): RepositoryResult<List<WorkItem>> =
         items.databaseId(WorkKeys.TASKS).then { database ->
-            val query = ItemQuery(filter = TaskFilters.forScope(scope, assignee), relations = WorkKeys.listRelations)
-            items.queryAll(database, query).map { found -> found.map { it.toWorkItem(ItemKind.TASK) } }
-        }
-
-    override suspend fun todayOfMember(userId: String): RepositoryResult<List<WorkItem>> =
-        items.databaseId(WorkKeys.TASKS).then { database ->
-            val query = ItemQuery(filter = TaskFilters.todayOfMember(userId), relations = WorkKeys.listRelations)
-            items.queryAll(database, query).map { found -> found.map { it.toWorkItem(ItemKind.TASK) } }
+            items.queryAll(database, taskListQuery(scope, assignee)).map { found -> found.map { it.toWorkItem(ItemKind.TASK) } }
         }
 
     override suspend fun create(task: NewTask): RepositoryResult<WorkItem> =
@@ -37,6 +36,7 @@ internal class HttpTaskRepository(
                 if (task.timeFrom != null) put(WorkKeys.TIME_FROM, task.timeFrom)
                 if (task.flagged) put(WorkKeys.FLAGGED, true)
                 if (task.description.isNotEmpty()) put(WorkKeys.DESCRIPTION, task.description)
+                task.assignees?.let { put(WorkKeys.ASSIGNEES, JsonArray(it.map(::JsonPrimitive))) }
             }
             val relations = buildMap {
                 task.projectId?.let { put(WorkKeys.PROJECT, listOf(it)) }
