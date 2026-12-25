@@ -97,7 +97,8 @@ class HttpAuthRepository(
             }
             is ApiResponse.Failure -> when (response.kind) {
                 FailureKind.UNAVAILABLE -> publish(stored, keptSession(stored))
-                else -> if (isStored(stored)) forget()
+                FailureKind.UNAUTHORIZED, FailureKind.NOT_FOUND, FailureKind.REJECTED, FailureKind.INVALID_DATA ->
+                    if (isStored(stored)) forget()
             }
         }
     }
