@@ -30,12 +30,7 @@ import { enqueueMovedTaskJobs } from "./parts/series.js";
 import { replaceIds } from "./parts/viewConfigTransfer.js";
 import { restoreParked, Unrestored } from "./restoreParked.js";
 import { settleReturnedValueLinks } from "./returnValueLinks.js";
-import {
-  insertReturnedEdges,
-  insertThreadProjectEdges,
-  readPointerEdges,
-  readThreadProjectEdges,
-} from "./returnEdges.js";
+import { insertReturnedEdges, readPointerEdges } from "./returnEdges.js";
 import { addReturnedOptions, insertReturnedSchema, takeBackTrashedRows, type OptionKeys } from "./returnSchema.js";
 import { takeSpaceContent, type ReturnedEdge, type ReturnedItem, type SpaceContent } from "./returnTake.js";
 import {
@@ -145,7 +140,6 @@ async function bringContent(half: TransferHalf, content: SpaceContent, first: bo
   await settleProposalsOfReturnedProject(client, spaceTenantId);
 
   const pointers = await readPointerEdges(client, spaceTenantId, transfer.personalTenantId, folded, unrestored);
-  const threads = await readThreadProjectEdges(client, spaceTenantId, target);
   await client.query("DELETE FROM moved_create_keys WHERE tenant_id = app_tenant_default() AND space_tenant_id = $1", [
     spaceTenantId,
   ]);
@@ -158,7 +152,6 @@ async function bringContent(half: TransferHalf, content: SpaceContent, first: bo
   // A task that is in an event again takes its day from it.
   const hosted = tasksOfHostEdges(target, [...others, ...pointers]);
   await enqueueMovedTaskJobs(client, { itemIds: [...arrivingIds, ...hosted] }, hosted);
-  await insertThreadProjectEdges(client, spaceTenantId, threads, unrestored);
   await settleReturnedValueLinks(client, parked.links);
   if (first && transfer.trashAfter) await trashProject(client, target, transfer.projectItemId);
 
