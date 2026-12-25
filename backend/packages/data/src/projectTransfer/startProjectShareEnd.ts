@@ -27,7 +27,8 @@ export interface StartProjectShareEndInput {
  * members keep working until it moves the project. One transaction in the space's scope writes the transfer and the job
  * and revokes the open invitations. The caller is in a system scope.
  *
- * A return that has not finished is returned as it is, whatever `trash` says now.
+ * A return that has not finished is returned as it is, whatever `trash` says now, unless it has moved the project and
+ * the project is shared again.
  *
  * Refused, with nothing written:
  * - an unknown user or one whose account is not `active`: `UnauthorizedError`;
@@ -38,8 +39,12 @@ export async function startProjectShareEnd(pool: Pool, input: StartProjectShareE
   const binding = await getUserTenantBinding(pool, input.userId);
   if (binding?.status !== "active") throw new UnauthorizedError();
   const running = await findUnfinishedReturn(pool, input.userId, input.projectId);
-  if (running) return running;
+  if (running?.state === "preparing") return running;
   const spaceId = await findSpaceOfProject(pool, input.userId, input.projectId);
+  if (spaceId === null) {
+    if (running) return running;
+    throw new NotFoundError("Project not found", { projectId: input.projectId });
+  }
 
   const started = await runInTenant(spaceId, () =>
     retryingTransientConflicts(() =>
@@ -49,7 +54,7 @@ export async function startProjectShareEnd(pool: Pool, input: StartProjectShareE
         await lockSpaceForMembershipChange(client, spaceId);
         requireSpaceOwner(await lockSpaceMemberships(client, spaceId, [input.userId]), input.userId);
         const own = await findUnfinishedReturn(client, input.userId, input.projectId);
-        if (own) return { transfer: own, revoked: [] };
+        if (own?.spaceTenantId === spaceId) return { transfer: own, revoked: [] };
         const revoked = await revokePendingSpaceInvitations(client, spaceId);
         const transfer = await insertReturnTransfer(client, {
           ownerUserId: input.userId,
@@ -68,9 +73,9 @@ export async function startProjectShareEnd(pool: Pool, input: StartProjectShareE
   return started.transfer;
 }
 
-async function findSpaceOfProject(pool: Pool, userId: string, projectId: string): Promise<string> {
+async function findSpaceOfProject(pool: Pool, userId: string, projectId: string): Promise<string | null> {
   for (const { tenantId } of await listActiveSpaceMemberships(pool, userId)) {
     if ((await runInTenant(tenantId, () => getSpaceProjectItemId(pool))) === projectId.toLowerCase()) return tenantId;
   }
-  throw new NotFoundError("Project not found", { projectId });
+  return null;
 }

@@ -1,3 +1,5 @@
+import { z } from "zod";
+import { updateUserLocale } from "../auth/usersStore.js";
 import type { Pool } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { runInTenant } from "@alldots/shared";
@@ -90,7 +92,7 @@ beforeAll(async () => {
       itemId: copy,
       propertiesPatch: {
         phones: "+420 999 999 999",
-        relationship: "friend",
+        relationship: "doctor",
         birthday: "1960-05-06",
       },
     });
@@ -102,6 +104,17 @@ beforeAll(async () => {
     `UPDATE items SET properties = properties || '{"lastContact":"2027-01-01"}' WHERE tenant_id = $1 AND id = $2`,
     [shared.spaceId, copy],
   );
+  // The owner reads Czech, and renames an option the copy has, which is no change of a member.
+  await updateUserLocale(adminPool, owner.userId, "cs");
+  await owner.world.run(async () => {
+    const contact = await owner.world.cp.getPropertyByKey(owner.world.databaseId("people"), "contact");
+    const signal = z
+      .object({ options: z.array(z.object({ key: z.string(), label: z.string().optional() })) })
+      .parse(contact?.config)
+      .options.find((option) => option.label === "Signal");
+    if (!contact || !signal) throw new Error("People has no option Signal");
+    await owner.world.cp.updatePropertyOption(contact.id, signal.key, { label: "Signal app" }, "en");
+  });
   // The owner changes the original meanwhile, in a field no member touches.
   await owner.world.run(() =>
     owner.world.cp.updateItem({
@@ -175,8 +188,10 @@ describe("a project that comes back", () => {
         withTransaction(pool, (client) => readPageMarkdown(client, project.contacts.person)),
       ),
     );
-    for (const noted of ["+420 999 999 999", "1960-05-06", "friend"]) expect(page).toContain(noted);
-    for (const unsaid of ["petra@green.example", "petra@new.example", "2027-01-01"]) expect(page).not.toContain(unsaid);
+    for (const noted of ["+420 999 999 999", "1960-05-06", "Lékař"]) expect(page).toContain(noted);
+    for (const unsaid of ["petra@green.example", "petra@new.example", "2027-01-01", "Signal"]) {
+      expect(page).not.toContain(unsaid);
+    }
   });
 
   it("lets mail find the person the editor made by the address", async () => {

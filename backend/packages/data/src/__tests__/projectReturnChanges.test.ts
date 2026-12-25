@@ -145,6 +145,10 @@ describe("a project that comes back with changes made while it was shared", () =
     expect(rows).toEqual([{ state: "broken", broken_by: "user", people: 2 }]);
   });
 
+  it("counts what could not be restored by its kind", async () => {
+    expect(await unrestoredOf(prepared.project.projects.root)).toEqual({ views: 1 });
+  });
+
   it("keeps a view as the space left it", async () => {
     const { rows } = await adminPool.query<{ config: unknown }>(
       "SELECT config FROM views WHERE tenant_id = $1 AND id = $2",
@@ -208,6 +212,14 @@ describe("a project that comes back with changes made while it was shared", () =
   });
 });
 
+async function unrestoredOf(projectId: string): Promise<unknown> {
+  const { rows } = await adminPool.query<{ unrestored_counts: unknown }>(
+    "SELECT unrestored_counts FROM project_transfers WHERE project_item_id = $1 AND direction = 'return'",
+    [projectId],
+  );
+  return rows[0]?.unrestored_counts;
+}
+
 /** The purge of an archived database deletes no blob here. */
 const NO_BLOBS: BlobStorageWriter = {
   writeStream: () => Promise.reject(new Error("not used by the purge")),
@@ -235,6 +247,24 @@ describe("a project whose inline database was deleted in its space", () => {
     );
     await runInTenant(shared.spaceId, () => purgeExpiredArchivedDatabases(pool, NO_BLOBS));
     await end(prepared);
+  });
+
+  it("counts the columns and rows that named the deleted database, and leaves no column without its relation", async () => {
+    expect(await unrestoredOf(prepared.project.projects.root)).toEqual({
+      pointers: 2,
+      properties: 1,
+      relation_definitions: 1,
+      rollup_dependencies: 2,
+      views: 1,
+    });
+    const { rows } = await adminPool.query(
+      `SELECT p.id FROM properties p
+        WHERE p.tenant_id = $1 AND p.config ->> 'relationDefinitionId' IS NOT NULL AND NOT EXISTS (
+          SELECT 1 FROM relation_definitions d
+           WHERE d.tenant_id = p.tenant_id AND d.id = (p.config ->> 'relationDefinitionId')::uuid)`,
+      [prepared.owner.tenantId],
+    );
+    expect(rows).toEqual([]);
   });
 
   it("lists the database that kept its trashed rows, the restored one in it and the other to restore", async () => {

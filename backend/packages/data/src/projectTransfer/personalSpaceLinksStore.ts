@@ -1,6 +1,7 @@
 // SQL for `personal_space_links`: the pointers a person keeps where an edge led out of a project that moved, with both
 // ends as tenant and item. An end is no foreign key, since the item it names is in another tenant.
 import type { PoolClient } from "pg";
+import { requireAffectedRows } from "../db/pool.js";
 import { requireRowCount } from "./movedRows.js";
 
 export interface PersonalSpaceLinkInput {
@@ -70,4 +71,49 @@ export async function listOwnEndsOfSpaceLinks(client: PoolClient, spaceTenantId:
     [spaceTenantId],
   );
   return rows.map((row) => row.id);
+}
+
+export interface PersonalSpaceLink {
+  id: string;
+  database_key: string;
+  relation_key: string;
+  item_a_tenant_id: string;
+  item_a: string;
+  item_b_tenant_id: string;
+  item_b: string;
+  /** JSON text. */
+  metadata: string;
+}
+
+/** The pointers that name the space, locked to the end of the transaction. */
+export async function lockPersonalSpaceLinks(client: PoolClient, spaceTenantId: string): Promise<PersonalSpaceLink[]> {
+  const { rows } = await client.query<PersonalSpaceLink>(
+    `SELECT id, database_key, relation_key, item_a_tenant_id, item_a, item_b_tenant_id, item_b, metadata::text AS metadata
+       FROM personal_space_links
+      WHERE tenant_id = app_tenant_default() AND (item_a_tenant_id = $1 OR item_b_tenant_id = $1)
+      ORDER BY id FOR UPDATE`,
+    [spaceTenantId],
+  );
+  return rows;
+}
+
+/** Writes both ends of a pointer the caller holds locked. */
+export async function setPersonalSpaceLinkEnds(
+  client: PoolClient,
+  link: Pick<PersonalSpaceLink, "id" | "item_a_tenant_id" | "item_a" | "item_b_tenant_id" | "item_b">,
+): Promise<void> {
+  const result = await client.query(
+    `UPDATE personal_space_links SET item_a_tenant_id = $2, item_a = $3, item_b_tenant_id = $4, item_b = $5
+      WHERE tenant_id = app_tenant_default() AND id = $1`,
+    [link.id, link.item_a_tenant_id, link.item_a, link.item_b_tenant_id, link.item_b],
+  );
+  requireAffectedRows(result, "personal_space_links ends");
+}
+
+export async function deletePersonalSpaceLink(client: PoolClient, id: string): Promise<void> {
+  const result = await client.query(
+    "DELETE FROM personal_space_links WHERE tenant_id = app_tenant_default() AND id = $1",
+    [id],
+  );
+  requireAffectedRows(result, "personal_space_links delete");
 }

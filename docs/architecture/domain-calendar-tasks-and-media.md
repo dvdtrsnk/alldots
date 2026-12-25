@@ -1482,13 +1482,15 @@ The move of a project into its space and back (`data/projectTransfer/`, *Project
   Event without a `timeZone` gets one when the zones of the two tenants differ: its snapshot's, else the owner's. A bound
   series gets the owner's `sourceOfTruth` binding with `private_details` false, its remote states become bound states
   (`bindEventRemoteStates`), a `pending` push becomes a bound push with its job, a `conflict` or `failed` one goes on as
-  a bound push in that state, and a skipped date the provider does not have yet is pushed. The other members' copies are
+  a bound push in that state (a series' push is `pending` instead when a cancellation of a day waits beside it, as after
+  any write of a space), and a skipped date the provider does not have yet is pushed. The other members' copies are
   paired after the commit (`calendarSpaceEventPairing`). Merge proposals of a moved Event are deleted.
 - **The move waits** for a sync pass of an account it takes an Event from (it holds the account's guard, waiting 2 s), a
   change of guests on its way and a leased push.
 - **Back to the owner** every binding of the space ends, and the records of the space's versions are deleted. Where the
   owner had an active binding, the source one first, the bound state of that calendar becomes `event_remote_state` again
-  and the Event is in that calendar; what a push of the source binding still needs goes on as a personal push. Every
+  and the Event is in that calendar; what a push of the source binding still needs goes on as a personal push. A push
+  waiting for another member's calendar ends with its binding and is not sent. Every
   other Event is in the calendar of the owner's own it was in before, else in their default one, so none is created at a
   provider. A state that names no returned Event is dropped and its calendar read in full by the next pass. The return
   waits while a bound push is leased, a sync pass of the owner's account runs or a followed state is held for a deletion
@@ -2384,7 +2386,7 @@ recordings, and the recordings not transcribed yet that a `recording_requests` r
   with the return.
 - A job that was waiting is queued again in the target. A running one holds the move until the transfer is 10 minutes
   old; after that the move takes the last checkpoint, the job is queued in the target, and the old run finds its items
-  gone and stops.
+  gone and stops. A provider call the old run is still making then is made again, and paid again.
 - A reference to what stays on the other side is emptied, parked and restored on the return: the project or Event of a
   recording request, the task of an action item and, where the space gets no copy of them, its person. The person of an
   action item otherwise becomes the copy in the space and the original again. A recording not transcribed yet follows
@@ -2411,8 +2413,8 @@ recordings, and the recordings not transcribed yet that a `recording_requests` r
 
 ### Recording intake
 
-- `recording_requests` (one per Files item) is written only by `transcription/recordingIntake.ts`, inside the managed
-  upload transaction under the blob lock. Files row, then existing transcript, then Events (sorted) are reserved
+- `recording_requests` (one per Files item) is written by `transcription/recordingIntake.ts`, inside the managed
+  upload transaction under the blob lock, and by the project move (`projectTransfer/parts/recordings.ts`). Files row, then existing transcript, then Events (sorted) are reserved
   `FOR UPDATE NOWAIT`; 55P03 or a busy try-advisory answers `409 recording_busy`, marking the transaction
   rollback-only.
 - The request is inserted `ON CONFLICT DO NOTHING`; first accepted values win. A NULL Event may get its first live
@@ -2470,9 +2472,10 @@ recordings, and the recordings not transcribed yet that a `recording_requests` r
 
 ### Action item states and refs
 
-- `transcript_action_item_states` is written only by `transcription/transcriptActionItemStates.ts` under the
+- `transcript_action_item_states` is written by `transcription/transcriptActionItemStates.ts` under the
   transcript's row lock (route `PUT /api/transcripts/:id/action-items/:actionItemId/state`); a purge removes its rows
-  through their foreign keys (data-model-and-writes.md, *Storage*).
+  through their foreign keys (data-model-and-writes.md, *Storage*). The project move
+  (`projectTransfer/parts/recordings.ts`) takes them to the other tenant.
 - `transcriptSegment` refs are validated and labelled in batches (`transcription/transcriptSegmentRef.ts`), labelled by
   `resolveTranscriptDisplayName` plus the time stretch.
 

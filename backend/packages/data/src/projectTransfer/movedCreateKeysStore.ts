@@ -21,6 +21,15 @@ export async function keepMovedCreateKeys(
   );
 }
 
+/** Forgets the keys of items that are back from the space; returns how many there were. */
+export async function deleteMovedCreateKeys(client: PoolClient, spaceTenantId: string): Promise<number> {
+  const result = await client.query(
+    "DELETE FROM moved_create_keys WHERE tenant_id = app_tenant_default() AND space_tenant_id = $1",
+    [spaceTenantId],
+  );
+  return result.rowCount ?? 0;
+}
+
 /** A keyed create named an item it had made and that has left the tenant. */
 export class MovedCreateError extends NotFoundError {
   constructor(

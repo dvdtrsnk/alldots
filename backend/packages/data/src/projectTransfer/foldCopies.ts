@@ -7,7 +7,10 @@ import { isDeepStrictEqual } from "node:util";
 import type { PoolClient } from "pg";
 import { insertPlannedBlocks } from "../docs/pageMarkdown.js";
 import { readPageBlocks } from "@alldots/block-model";
+import { loadModuleCatalogs, type ModuleCatalogs } from "@alldots/module-registry";
 import { z } from "zod";
+import { getTenantUserLocale } from "../auth/usersStore.js";
+import { toManifestLocale } from "../manifest/catalogResolution.js";
 import { requireRowCount } from "./movedRows.js";
 
 /** When somebody was last in touch: the later of two dates holds, so neither is a difference to note. */
@@ -88,14 +91,31 @@ async function noteDifference(
   projectName: string,
   differing: readonly [string, unknown][],
 ): Promise<void> {
-  const { rows } = await client.query<{ key: string; name: string | null; config: unknown }>(
-    "SELECT key, name, config FROM properties WHERE tenant_id = app_tenant_default() AND database_id = $1",
+  const { rows } = await client.query<{
+    database_key: string | null;
+    key: string;
+    name: string | null;
+    config: unknown;
+  }>(
+    `SELECT d.key AS database_key, p.key, p.name, p.config
+       FROM properties p JOIN databases d ON d.tenant_id = p.tenant_id AND d.id = p.database_id
+      WHERE p.tenant_id = app_tenant_default() AND p.database_id = $1`,
     [original.database_id],
   );
   const columns = new Map(rows.map((row) => [row.key, row]));
+  const catalogs = await loadCatalogs();
+  const catalog = catalogs[toManifestLocale((await getTenantUserLocale(client)) ?? "en")];
   const entries = differing.map(([key, value]) => {
     const column = columns.get(key);
-    return `${column?.name ?? key}: ${asText(value, optionLabels(column?.config))}`;
+    const scope = `property.${column?.database_key}.${key}`;
+    const name = column?.name ?? catalog?.[`${scope}.name`] ?? catalogs.en[`${scope}.name`] ?? key;
+    const stored = optionLabels(column?.config);
+    const label = (option: string): string =>
+      stored.get(option) ??
+      catalog?.[`${scope}.option.${option}`] ??
+      catalogs.en[`${scope}.option.${option}`] ??
+      option;
+    return `${name}: ${asText(value, label)}`;
   });
   const block = { id: randomUUID(), type: "text" as const, text: `${projectName} — ${entries.join("; ")}` };
   // The write takes nothing but the host's id, and the original's row is locked, trashed or not.
@@ -108,6 +128,18 @@ async function noteDifference(
   }));
 }
 
+let catalogsPromise: Promise<ModuleCatalogs> | undefined;
+/** The labels of the seeded columns and options; a failed load is tried again by the next call. */
+function loadCatalogs(): Promise<ModuleCatalogs> {
+  catalogsPromise ??= loadModuleCatalogs(new URL("../seed/seedTenDatabases.js", import.meta.url).href).catch(
+    (error: unknown) => {
+      catalogsPromise = undefined;
+      throw error;
+    },
+  );
+  return catalogsPromise;
+}
+
 const optionsSchema = z.object({ options: z.array(z.object({ key: z.string(), label: z.string().optional() })) });
 
 function optionLabels(config: unknown): ReadonlyMap<string, string> {
@@ -117,8 +149,8 @@ function optionLabels(config: unknown): ReadonlyMap<string, string> {
 }
 
 /** A value as a person reads it: a selected option by its label. */
-function asText(value: unknown, labels: ReadonlyMap<string, string>): string {
-  if (typeof value === "string") return labels.get(value) ?? value;
-  if (Array.isArray(value)) return value.map((entry) => asText(entry, labels)).join(", ");
+function asText(value: unknown, label: (option: string) => string): string {
+  if (typeof value === "string") return label(value);
+  if (Array.isArray(value)) return value.map((entry) => asText(entry, label)).join(", ");
   return JSON.stringify(value);
 }

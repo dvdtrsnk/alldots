@@ -335,7 +335,8 @@ transfer's id; both tenants come from the row, and each is entered in its own sc
   space is no longer `provisioning`. A `preparing` return waits for the account: it is looked at every 5 minutes,
   which counts no attempt and as progress. A share that fails or is cancelled turns its space from `provisioning` to
   `deleting` in the same commit (`abandonProvisioningSpace`) and leaves a space in any other status alone. A return
-  that fails changes neither tenant.
+  that fails changes neither tenant, except that what was written on a page in the space may already be appended to
+  the owner's detached original, which no route reads and a later return does not append again.
 - **After the move** nothing fails: the project has arrived, so a `settling` transfer ends only as `done`, whatever
   its owner's account is. The commit of the move sets `attempts` to 0. From the tenth failed attempt on the pause is
   one hour, and each failure is logged as an error with the transfer's id. As long as there is such a transfer the system
@@ -347,9 +348,9 @@ Inside a project space the project is the root of the tree and is guarded (*The 
 
 **The end of a project space.** Its owner ends the sharing with `startProjectShareEnd`
 (`projectTransfer/startProjectShareEnd.ts`), which writes a transfer with the direction `return` in the space's scope
-and revokes the open invitations. Until that transfer is finished or failed, invitations, acceptances, role changes,
-removals and a handover are refused with 409 `project_transfer_running`; a handover is refused during any transfer of
-the space. Members keep working until the move.
+and revokes the open invitations. While that transfer is `preparing`, invitations, acceptances, role changes, removals
+and a handover are refused with 409 `project_transfer_running`; a handover is refused during any transfer of the space.
+The move makes the space `deleting`, which answers them as a space that does not exist. Members keep working until the move.
 
 - **The move of a return** (`projectTransfer/returnMove.ts`) is one transaction (`moveBetweenOwnTenants`). Everything
   the seed did not make goes back, trashed rows included, and every membership ends with what the removal of a member
@@ -360,9 +361,10 @@ the space. Members keep working until the move.
   notes, except a last contact, of which the later date holds. A pointer becomes an edge again, or stays when its other end is in
   another space. A row that was parked returns when what it names still exists, a newer row with the same key wins,
   and what does not return is counted by kind in `project_transfers.unrestored_counts`.
-- **The space is left empty.** The purge of a space whose project went back first checks that only rows of its seed are
-  left. When anything else is there it logs `project_space_not_empty` and purges nothing in that run: it moves those
-  rows the same way for an `active` owner, and waits while the account is not active. The space of an owner whose
+- **The space is left empty.** The purge of a space whose project went back first checks for an item or a database that
+  the seed did not make. When there is one it logs `project_space_not_empty` and purges nothing in that run: it moves
+  what is left the same way for an `active` owner, and waits while the account is not active. Other rows alone do not
+  hold the purge back: the move takes every view, option and grant, and nothing writes them after it. The space of an owner whose
   account is gone or being deleted is purged, since there is nobody to bring the content to.
 - A project space is never deleted by `DELETE /api/spaces/:spaceId` (409 `project_shared`), which would erase the only
   copy of the project.
@@ -487,7 +489,9 @@ The rules:
   one transaction over two tenants. It starts in a system scope outside every transaction. Under the lock of the
   transfer's row it takes both tenants from that row alone, and it checks that the transfer waits for its move, that the
   personal tenant is the owner's, that their account is active and that they are the active owner of the space. An
-  account that is not active moves nothing and leaves the transfer `preparing`. `readHalf` runs in the scope of the tenant
+  account that is not active moves nothing and leaves the transfer `preparing`. A return that has moved already, run
+  again by the purge for rows that came late, is accepted in `settling` or `done` when the space is `deleting`; it has
+  no membership left to check. `readHalf` runs in the scope of the tenant
   the project leaves, `writeHalf` in that of the one it comes to. Each half is a managed transaction of its own tenant:
   what the first registered for the end of its transaction has run before the tenant changes, so a job, a search document
   or a callback never belongs to the other one. Every statement runs as the ordinary role and sees the rows of one tenant.

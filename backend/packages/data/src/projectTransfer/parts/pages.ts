@@ -24,6 +24,7 @@ import {
   repointPageBlocks,
   type EncodedState,
   type PageSource,
+  enqueuePageText,
 } from "../pageDocs.js";
 import { copiedOwnerIds, listPageOwnerIds } from "../preparePages.js";
 import type { ProjectSet } from "../projectSet.js";
@@ -162,6 +163,7 @@ async function writePage(
   }
   if (page.repointed.size > 0) await repointPreparedDoc(client, docId, page.repointed);
   if (source.kind === "page") {
+    enqueuePageText(client, page.itemId);
     await enqueueJob(
       client,
       CORE_TASK_NAMES.PAGE_TITLE_MIRROR,

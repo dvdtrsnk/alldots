@@ -550,6 +550,42 @@ describe("a change that still waits or is held when the project comes back", () 
   });
 });
 
+describe("a change that waits for the calendar of another member when the project comes back", () => {
+  it("ends with the binding and is not sent", async () => {
+    const owner = await newShareOwner(adminPool, pool);
+    const fake = provider();
+    fake.putEvent("work", remoteEvent("retro", { name: "Retro", date: "2027-01-07" }));
+    await syncAccountCalendars(pool, owner.tenantId, owner.userId, fake);
+    const projectId = (await owner.world.newChain(1))[0]!;
+    await owner.world.link("events", "project", await syncedEventId(adminPool, owner.tenantId, "retro"), projectId);
+    await runInTenant(owner.tenantId, async () =>
+      createChokePoint(pool).updateItem(
+        {
+          databaseId: owner.world.databaseId("events"),
+          itemId: await syncedEventId(adminPool, owner.tenantId, "retro"),
+          propertiesPatch: { name: "Retro changed" },
+        },
+        owner.userId,
+        owner.userId,
+        { writerKind: "user" },
+      ),
+    );
+    const share = await prepareShare(adminPool, pool, owner, projectId);
+    await runTransferStrictly(pool, share.id);
+    // The source of the Event is no longer a calendar of the owner.
+    await adminPool.query("UPDATE space_event_bindings SET user_id = NULL WHERE tenant_id = $1", [share.spaceTenantId]);
+    await clearQueue(adminPool);
+
+    await bringBack(owner, projectId);
+
+    expect(
+      await rows("SELECT event_item_id FROM calendar_event_push_state WHERE tenant_id = $1", [owner.tenantId]),
+    ).toEqual([]);
+    const sends = (await queuedJobs(adminPool)).filter((job) => job.task === CORE_TASK_NAMES.CALENDAR_EVENT_PUSH);
+    expect(sends).toEqual([]);
+  });
+});
+
 describe("an open merge proposal of a moved event", () => {
   it("is closed with its notification", async () => {
     const owner = await newShareOwner(adminPool, pool);

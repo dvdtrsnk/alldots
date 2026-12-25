@@ -1055,7 +1055,7 @@ describe("a transfer of the space's ownership while its agent writes", () => {
     await expectApprovalTrashes(run, itemId);
   });
 
-  it("refuses a destructive call that waited for it, and the run's next one asks the new owner", async () => {
+  it("holds a destructive call until it has committed, which then asks the new owner", async () => {
     const itemId = await createTask();
     const heartbeat = await createAgentHeartbeat(await createProject());
     await fireAsEditor(heartbeat);
@@ -1064,7 +1064,7 @@ describe("a transfer of the space's ownership while its agent writes", () => {
     const [calling, transferWaits] = [signal(), signal()];
     let transferring: Promise<void> | undefined;
     let working: Promise<void> | undefined;
-    const afterRefusal: unknown[] = [];
+    const afterCall: unknown[] = [];
     try {
       working = work(
         gatewayFor([
@@ -1075,14 +1075,12 @@ describe("a transfer of the space's ownership while its agent writes", () => {
           },
           async (context) => {
             await transferring;
-            afterRefusal.push(
+            afterCall.push(
               JSON.stringify(context.messages.at(-1)).includes("owner_violation"),
-              await approvalsOf(await onlyRunOf(heartbeat)),
               await isTrashed(itemId),
             );
-            return toolCall("item_delete", { itemId });
+            return fauxAssistantMessage("Asked");
           },
-          fauxAssistantMessage("Asked"),
         ]),
       );
       await calling.promise;
@@ -1096,7 +1094,7 @@ describe("a transfer of the space's ownership while its agent writes", () => {
       await Promise.all([transferring, working]);
     }
 
-    expect(afterRefusal).toEqual([true, { requested: [], told: [] }, false]);
+    expect(afterCall).toEqual([false, false]);
     const run = await onlyRunOf(heartbeat);
     expect(await approvalsOf(run)).toEqual({ requested: [editorId], told: [editorId] });
     await expectApprovalTrashes(run, itemId);
