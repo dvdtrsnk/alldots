@@ -1063,23 +1063,24 @@ describe("Google Calendar adapter", () => {
       const allDay = { start: { date: "2026-11-18" }, end: { date: "2026-11-19" } };
       const recurrenceSchema = z.object({ recurrence: z.array(z.string()) });
 
-      /** The event `standup` as Google holds it: a write replaces what it names, under `If-Match` when it has one. */
-      function holdSeries(recurrence: string[], given: Record<string, unknown> = {}) {
+      /** The event `id` as Google holds it: a write replaces what it names (`null` clears it), under `If-Match` when it has one. */
+      function holdSeries(recurrence: string[], given: Record<string, unknown> = {}, id = "standup") {
         let version = 1;
-        let held: Record<string, unknown> = { ...series, recurrence, ...given };
+        let held: Record<string, unknown> = { ...series, id, recurrence, ...given };
         const change = (properties: Record<string, unknown>) => {
           version += 1;
-          held = { ...held, ...properties, etag: `"e-${version}"` };
+          const next = { ...held, ...properties, etag: `"e-${version}"` };
+          held = Object.fromEntries(Object.entries(next).filter(([, value]) => value !== null));
         };
         google
-          .on("GET", `/calendars/${PRIMARY}/events/standup`, () => ({ status: 200, body: held }))
-          .on("PATCH", `/calendars/${PRIMARY}/events/standup`, (request) => {
+          .on("GET", `/calendars/${PRIMARY}/events/${id}`, () => ({ status: 200, body: held }))
+          .on("PATCH", `/calendars/${PRIMARY}/events/${id}`, (request) => {
             const condition = request.headers.get("if-match");
             if (condition !== null && condition !== held.etag) return { status: 412 };
             change(z.record(z.string(), z.unknown()).parse(request.body));
             return { status: 200, body: held };
           });
-        return { change, lines: () => recurrenceSchema.parse(held).recurrence };
+        return { change, event: () => held, lines: () => recurrenceSchema.parse(held).recurrence };
       }
 
       async function put(event: PutRemoteEventInput) {
@@ -1293,25 +1294,28 @@ describe("Google Calendar adapter", () => {
         expect(google.requests.at(-1)?.body).toMatchObject({ end: { dateTime: "2026-11-18T09:45:00" } });
       });
 
-      it("writes nothing over a change made between its read and its write, also without a stored etag", async () => {
-        const held = holdSeries([RULE, EXCLUDED]);
-        const plainFetch = google.fetch;
-        const racing: typeof fetch = async (input, init) => {
-          const answer = await plainFetch(input, init);
-          if (init?.method === "GET") held.change({ recurrence: [RULE, EXCLUDED, EXTRA] });
-          return answer;
-        };
-        const accountId = await createGoogleAccount(GRANT);
-        const adapter = new GoogleCalendarAdapter({ ...googleRuntime(), fetchImpl: racing }, accountId);
-        const event = { ref: { ...ref, etag: null }, fields: { ...fields, timeTo: "09:45" }, base: fields };
+      it.each([{ etag: '"e-1"' }, { etag: null }])(
+        "writes nothing over a change made between its read and its write, with the stored etag $etag",
+        async ({ etag }) => {
+          const held = holdSeries([RULE, EXCLUDED]);
+          const plainFetch = google.fetch;
+          const racing: typeof fetch = async (input, init) => {
+            const answer = await plainFetch(input, init);
+            if (init?.method === "GET") held.change({ recurrence: [RULE, EXCLUDED, EXTRA] });
+            return answer;
+          };
+          const accountId = await createGoogleAccount(GRANT);
+          const adapter = new GoogleCalendarAdapter({ ...googleRuntime(), fetchImpl: racing }, accountId);
+          const event = { ref: { ...ref, etag }, fields: { ...fields, timeTo: "09:45" }, base: fields };
 
-        await expect(runInTenant(tenant, () => adapter.putEvent(calendar, event, signal()))).rejects.toBeInstanceOf(
-          CalendarSyncEventConflictError,
-        );
+          await expect(runInTenant(tenant, () => adapter.putEvent(calendar, event, signal()))).rejects.toBeInstanceOf(
+            CalendarSyncEventConflictError,
+          );
 
-        expect(google.requests.at(-1)?.headers.get("if-match")).toBe('"e-1"');
-        expect(held.lines()).toEqual([RULE, EXCLUDED, EXTRA]);
-      });
+          expect(google.requests.at(-1)?.headers.get("if-match")).toBe('"e-1"');
+          expect(held.lines()).toEqual([RULE, EXCLUDED, EXTRA]);
+        },
+      );
 
       it.each<[string, Reply]>([
         ["gone", { status: 404 }],
@@ -1333,25 +1337,17 @@ describe("Google Calendar adapter", () => {
       ])("keeps them when a create under $what is repeated onto the event it made", async ({ icalUid }) => {
         const createKey = randomUUID();
         const id = icalUid === null ? googleEventIdOf(PRIMARY, createKey, 0) : "uidid";
-        const existing = {
-          ...series,
-          id,
-          recurrence: [RULE, EXCLUDED, EXTRA],
-          ...(icalUid === null
-            ? {}
-            : { iCalUID: icalUid, extendedProperties: { private: { alldotsCreateKey: createKey } } }),
-        };
+        const marked = { iCalUID: icalUid, extendedProperties: { private: { alldotsCreateKey: createKey } } };
+        const held = holdSeries([RULE, EXCLUDED, EXTRA], icalUid === null ? {} : marked, id);
         google
           .on("POST", `/calendars/${PRIMARY}/events`, () => ({ status: 409 }))
-          .on("GET", `/calendars/${PRIMARY}/events`, () => ({ status: 200, body: { items: [existing] } }))
-          .on("GET", `/calendars/${PRIMARY}/events/${id}`, () => ({ status: 200, body: existing }))
-          .on("PATCH", `/calendars/${PRIMARY}/events/${id}`, () => ({ status: 200, body: { id, etag: '"e-2"' } }));
+          .on("GET", `/calendars/${PRIMARY}/events`, () => ({ status: 200, body: { items: [held.event()] } }));
 
         await put({ ref: null, fields: { ...fields, timeTo: "09:45" }, createKey, icalUid });
 
-        const write = google.requests.at(-1);
-        expect([write?.method, write?.headers.get("if-match")]).toEqual(["PATCH", '"e-1"']);
-        expect(recurrenceSchema.parse(write?.body).recurrence).toEqual([RULE, EXCLUDED, EXTRA]);
+        expect(held.lines()).toEqual([RULE, EXCLUDED, EXTRA]);
+        expect(held.event()).toMatchObject({ etag: '"e-2"', end: { dateTime: "2026-11-18T09:45:00" } });
+        expect(google.requests.at(-1)?.headers.get("if-match")).toBe('"e-1"');
       });
     });
 
@@ -1607,14 +1603,14 @@ describe("Google Calendar adapter", () => {
       });
 
       it.each([
-        ["in UTC", "EXDATE:20261202T140000Z", "2026-12-02T09:00"],
-        ["in another zone", "EXDATE;TZID=Europe/Prague:20261202T150000", "2026-12-02T09:00"],
-        ["in the series' zone", "EXDATE:20261202T090000", "2026-12-02T09:00"],
-      ])("reads a day that Google excludes %s as the start it has in the series' zone", async (_case, line, start) => {
+        ["in UTC", "EXDATE:20261202T140000Z"],
+        ["in another zone", "EXDATE;TZID=Europe/Prague:20261202T150000"],
+        ["in the series' zone", "EXDATE:20261202T090000"],
+      ])("reads a day that Google excludes %s as the start it has in the series' zone", async (_case, line) => {
         google.on("GET", `/calendars/${PRIMARY}/events/read/instances`, () => ({ status: 200, body: { items: [] } }));
         const { get } = await reading({ ...single, recurrence: ["RRULE:FREQ=WEEKLY;BYDAY=WE", line] });
 
-        expect((await get())?.fields.exceptionDates).toEqual([start]);
+        expect((await get())?.fields.exceptionDates).toEqual(["2026-12-02T09:00"]);
       });
 
       it("reads an event whose zone is an offset at the same instant in its calendar's zone", async () => {

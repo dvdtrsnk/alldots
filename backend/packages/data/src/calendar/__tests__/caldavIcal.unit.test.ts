@@ -557,9 +557,7 @@ describe("writing the schedule of a series with lines the Events model does not 
     updateResource(text, { ...fieldsOf(text), ...change }).text;
   const linesOf = (text: string, ...names: string[]) =>
     text.split("\r\n").filter((line) => names.some((name) => new RegExp(`^${name}[;:]`).test(line)));
-  /** Without the rules of a generated VTIMEZONE, which follows the Event. */
-  const schedule = (text: string, ...names: string[]) => linesOf(text.split("BEGIN:VTIMEZONE")[0] ?? "", ...names);
-  const rulesOf = (text: string) => schedule(text, "RRULE", "EXRULE", "RDATE");
+  const rulesOf = (text: string) => linesOf(text, "RRULE", "EXRULE", "RDATE");
   /** `text` with an override of the occurrence at `start`, a line's end such as `:20261205T140000Z`. */
   const withOverride = (text: string, start: string, ...lines: string[]) =>
     text.replace(
@@ -630,23 +628,56 @@ describe("writing the schedule of a series with lines the Events model does not 
       expect(fieldsOf(cancelled).exceptionDates).toEqual([day]);
 
       const later = write(cancelled, moved);
-      expect(schedule(later, "RDATE", "EXDATE", "RECURRENCE-ID")).toEqual([left, "EXDATE:20261205T100000Z"]);
+      expect(linesOf(later, "RDATE", "EXDATE", "RECURRENCE-ID")).toEqual([left, "EXDATE:20261205T100000Z"]);
 
       const longer = write(cancelled, { endDate: "2026-12-03" });
-      expect(schedule(longer, "RDATE")).toEqual([line]);
+      expect(linesOf(longer, "RDATE")).toEqual([line]);
       expect(fieldsOf(longer).exceptionDates).toEqual([day]);
     });
 
     it("stays when it has a live override as well as an EXDATE", () => {
       const later = write(withOverride(byExdate, start, "SUMMARY:Extra"), moved);
 
-      expect(schedule(later, "RDATE", "SUMMARY")).toEqual([line, "SUMMARY:Extra"]);
+      expect(linesOf(later, "RDATE", "SUMMARY")).toEqual([line, "SUMMARY:Extra"]);
     });
+  });
+
+  it.each([
+    {
+      what: "a zoned one at the wall clock of a floating exclusion",
+      start: "20261202T140000",
+      lines: ["RDATE:20261209T140000Z", "EXDATE:20261209T140000"],
+    },
+    {
+      what: "one in the second hour of a clock change whose first hour is excluded",
+      start: ";TZID=Europe/Prague:20261018T023000",
+      lines: ["RDATE:20261025T013000Z", "EXDATE:20261025T003000Z"],
+    },
+  ])("keeps an extra date that only looks excluded: $what", ({ start, lines }) => {
+    const text = resource(`DTSTART${start.startsWith(";") ? "" : ":"}${start}`, "RRULE:FREQ=WEEKLY", ...lines);
+    const [day = ""] = fieldsOf(text).exceptionDates ?? [];
+    const exceptionDates = [`${day.slice(0, 10)}T10:00`];
+
+    const later = write(text, { timeFrom: "10:00", timeZone: "Europe/Prague", exceptionDates });
+
+    expect(linesOf(later, "EXDATE").at(-1)).toBe(
+      `EXDATE;TZID=Europe/Prague:${day.slice(0, 10).replaceAll("-", "")}T100000`,
+    );
+    expect(linesOf(later, "RDATE")).toContain(lines[0]);
+  });
+
+  it("removes a floating extra date with its floating exclusion, also when the series gets a zone", () => {
+    const text = resource("DTSTART:20261202T140000", RULE, "RDATE:20261209T150000", "EXDATE:20261209T150000");
+    const zoned = write(text, { timeZone: "Europe/Prague" });
+
+    expect(linesOf(zoned, "EXDATE")).toEqual(["EXDATE;TZID=Europe/Prague:20261209T150000"]);
+    expect(linesOf(zoned, "RDATE")).toContain("RDATE:20261209T150000");
+    expect(linesOf(write(text, { timeFrom: "10:00", exceptionDates: ["2026-12-09T10:00"] }), "RDATE")).toEqual([]);
   });
 
   it("does not leave an empty line of extra dates", () => {
     const text = resource(...TIMES, RULE, "RDATE:20261205T140000Z", "EXDATE:20261205T140000Z");
 
-    expect(schedule(write(text, { exceptionDates: null }), "RDATE", "EXDATE")).toEqual([]);
+    expect(linesOf(write(text, { exceptionDates: null }), "RDATE", "EXDATE")).toEqual([]);
   });
 });

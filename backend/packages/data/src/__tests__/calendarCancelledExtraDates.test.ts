@@ -42,6 +42,11 @@ afterAll(async () => {
 
 type Series = Awaited<ReturnType<typeof syncedCalDavSeries>>;
 
+/** The pass read the version of the resource the provider has. */
+async function expectRead(series: Series): Promise<void> {
+  expect((await series.state(series.seriesId)).etag).toBe(series.etag());
+}
+
 async function withSeries(
   place: SeriesPlace,
   vevents: string[][],
@@ -91,6 +96,7 @@ describe.each<{ place: SeriesPlace }>([{ place: "space" }, { place: "personal" }
 
         series.put([...WEEKLY, EXTRA_DATE, EXCLUSION]);
         await series.pass();
+        await expectRead(series);
         await expectCancelled();
 
         await series.edit(series.seriesId, { timeFrom: "10:00", timeTo: "10:30" });
@@ -100,16 +106,19 @@ describe.each<{ place: SeriesPlace }>([{ place: "space" }, { place: "personal" }
         ]);
         touch(series);
         await series.pass();
+        await expectRead(series);
         await expectCancelled();
       });
     });
 
     it("another rule gives back the regular occurrence of a day whose extra date is excluded", async () => {
       await withSeries(place, [[...WEEKLY, EXTRA_DATE, EXCLUSION]], async (series) => {
+        expect((await series.properties(series.seriesId)).exceptionDates).toEqual([`${DAY}T15:00`]);
         await series.edit(series.seriesId, { recurrence: { kind: "weekdays", days: ["wed", "thu"] } });
         await send(series, series.seriesId);
         touch(series);
         await series.pass();
+        await expectRead(series);
 
         expect((await series.properties(series.seriesId)).exceptionDates ?? []).toEqual([]);
         const { a, owner } = series.bound;

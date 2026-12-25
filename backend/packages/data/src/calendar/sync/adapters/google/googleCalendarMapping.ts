@@ -205,8 +205,8 @@ interface GoogleRecurrence {
   rule: string | null;
   exceptionDates: string[];
   /**
-   * Property names of the lines the Events model cannot hold (`RDATE`, `EXRULE`, a second `RRULE`). Their days are not
-   * shown; a write of the schedule keeps the lines (`keptRecurrenceLines`).
+   * Property names of the lines the Events model cannot hold (`RDATE`, `EXRULE`, a second `RRULE`). The app does
+   * not show what they say; `keptRecurrenceLines` has those a write of the schedule keeps.
    */
   unsupported: string[];
   /** `EXDATE` values that could not be read; left out, and kept by a write of the schedule. */

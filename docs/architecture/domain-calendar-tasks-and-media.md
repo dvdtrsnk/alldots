@@ -1493,11 +1493,12 @@ Code under `calendar/sync/`; the owner of `calendar_account_sync_state`, `calend
   override cancels the occurrence in its series' resource. A write of the series leaves a cancelled override whose
   start its `exceptionDates` still name as it is and adds no `EXDATE` for that day; it drops one they no longer name,
   as when the day is back or the series starts at another time. A write of the times or the recurrence of a series keeps
-  the lines the Events model does not hold, whose days the app does not show: `RDATE`, `EXRULE` and, while the Event has a
+  the lines the Events model does not hold and the app does not show: `RDATE`, `EXRULE` and, while the Event has a
   rule, every `RRULE` but the first, which the Event's rule replaces in its place, as it is the one a pass reads. An
   `RDATE` value that the resource excludes, by an `EXDATE` value or a cancelled override, goes when the `exceptionDates`
-  written do not name its start, because the write would bring it back; one with a live override stays. A new override
-  never replaces a live one: when the
+  written do not name its start, because the write would bring it back; one with a live override stays. Starts are compared
+  by instant, and in a series without a zone a floating time only with a floating one. A new override never replaces a
+  live one: when the
   resource as just read holds one of that occurrence, nothing is sent and the answer is
   `CalendarSyncEventConflictError`. This needs no ETag. A resource with an Event that cannot be read does not tell its
   days, so a new override is not written into it either (`invalidResponse`).

@@ -161,7 +161,7 @@ function refOfWritten(body: unknown): PutRemoteEventResult {
 }
 
 function goneConflict(): CalendarSyncEventConflictError {
-  return new CalendarSyncEventConflictError("Google Calendar no longer has the Event the update was written to");
+  return new CalendarSyncEventConflictError("Google Calendar no longer has the Event to update");
 }
 
 function invalidResponse(message: string): CalendarSyncProviderError {
