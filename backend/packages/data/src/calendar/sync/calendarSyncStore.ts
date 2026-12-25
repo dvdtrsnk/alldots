@@ -2,6 +2,7 @@
 // calendar) and `event_remote_state` (per synced Event). This module writes them, moves an Event's remote state into
 // `bound_event_remote_state`, and reads that one, writes the provider's answers there and deletes from it. The marks of
 // held deletions there, and the times from which passes read an account, are written by `heldDeletionStore.ts`.
+import { baseSnapshotSchema } from "./calendarSyncSchemas.js";
 import type { PoolClient } from "pg";
 import { z } from "zod";
 import { getDatabaseByModuleId } from "../../chokePoint/databasesStore.js";
@@ -890,6 +891,42 @@ export async function bindEventRemoteStates(
     [bindings.map((b) => b.eventItemId), bindings.map((b) => b.spaceEventId), spaceTenantId],
   );
   return result.rowCount ?? 0;
+}
+
+/** Deletes and returns the member's states that point at the space, which is ending. */
+export async function takeBoundStatesOfSpace(client: Queryable, spaceTenantId: string): Promise<BoundRemoteEvent[]> {
+  const { rows } = await client.query<Record<string, unknown>>(
+    `DELETE FROM bound_event_remote_state WHERE space_tenant_id = $1 RETURNING ${BOUND_REMOTE_COLUMNS}`,
+    [spaceTenantId],
+  );
+  return rows.map(boundRemoteOf);
+}
+
+/**
+ * The reverse of `bindEventRemoteStates`: the personal Event `eventItemId` follows the remote event again, without the
+ * marks its binding put on the snapshot. `false` when the Event or the remote event has a personal state already.
+ */
+export async function insertReturnedEventRemoteState(
+  client: Queryable,
+  eventItemId: string,
+  state: BoundRemoteEvent,
+): Promise<boolean> {
+  const snapshot = Object.fromEntries(
+    Object.entries(state.baseSnapshot).filter(([key]) => Object.hasOwn(baseSnapshotSchema.shape, key)),
+  );
+  const result = await client.query(
+    `INSERT INTO event_remote_state (event_item_id, calendar_item_id, remote_id, remote_href, etag, base_snapshot)
+     VALUES ($1, $2, $3, $4, $5, $6::jsonb) ON CONFLICT DO NOTHING`,
+    [eventItemId, state.calendarItemId, state.remoteId, state.href, state.etag, JSON.stringify(snapshot)],
+  );
+  return result.rowCount === 1;
+}
+
+/** Makes the next pass read the calendar in full, when the calendar is still tracked. */
+export async function clearCursorOfTrackedCalendar(client: Queryable, calendarItemId: string): Promise<void> {
+  await client.query("UPDATE calendar_remote_state SET sync_token = NULL, ctag = NULL WHERE calendar_item_id = $1", [
+    calendarItemId,
+  ]);
 }
 
 /** Returns the rows deleted. */

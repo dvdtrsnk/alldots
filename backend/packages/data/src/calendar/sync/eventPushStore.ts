@@ -170,6 +170,50 @@ export async function deleteEventPushState(client: Queryable, eventItemId: strin
   return result.rowCount ?? 0;
 }
 
+export interface TakenEventPush extends CalendarEventPushState {
+  eventItemId: string;
+  /** A push job holds its lease: what it sends may still reach the provider. */
+  leased: boolean;
+}
+
+/** Deletes and returns the push states of the Events. */
+export async function takeEventPushStates(
+  client: Queryable,
+  eventItemIds: readonly string[],
+): Promise<TakenEventPush[]> {
+  const { rows } = await client.query<Record<string, unknown>>(
+    `DELETE FROM calendar_event_push_state WHERE event_item_id = ANY($1::uuid[])
+     RETURNING event_item_id, operation, desired_revision, status, attempts, last_error_code,
+       coalesce(lease_until > now(), false) AS leased`,
+    [eventItemIds],
+  );
+  return rows.map((raw) => {
+    const row = pushStateRow.extend({ event_item_id: z.uuid(), leased: z.boolean() }).parse(raw);
+    return {
+      eventItemId: row.event_item_id,
+      operation: row.operation,
+      desiredRevision: row.desired_revision,
+      status: row.status,
+      attempts: row.attempts,
+      lastErrorCode: row.last_error_code,
+      leased: row.leased,
+    };
+  });
+}
+
+/** Records the push an Event brings along in the state it was in, for one that had ended as a conflict or a failure. */
+export async function insertSettledEventPush(
+  client: Queryable,
+  eventItemId: string,
+  push: { operation: CalendarEventPushOperation; status: "conflict" | "failed"; errorCode: string | null },
+): Promise<void> {
+  await client.query(
+    `INSERT INTO calendar_event_push_state (event_item_id, operation, status, last_error_code)
+     VALUES ($1, $2, $3, $4)`,
+    [eventItemId, push.operation, push.status, push.errorCode],
+  );
+}
+
 export type EventPushClaim =
   /** `lastErrorCode` is what earlier runs left on the claimed revision. */
   | { kind: "claimed"; desiredRevision: number; lastErrorCode: string | null }
