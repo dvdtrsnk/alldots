@@ -128,6 +128,27 @@ final class SharingContentsTextTests: XCTestCase {
         XCTAssertTrue(czech.contains("narozeninami i tvými poznámkami"))
     }
 
+    func testTheLineAboutHealthRecordsFollowsThePluralFormsAndIsNotThereForNone() throws {
+        let forms: [(Int, String, String)] = [
+            (1, "1 health record is shared whole", "1 zdravotní záznam ostatní uvidí celý"),
+            (2, "2 health records are shared whole", "2 zdravotní záznamy ostatní uvidí celé"),
+            (5, "5 health records are shared whole", "5 zdravotních záznamů ostatní uvidí celých")
+        ]
+        for (count, english, czech) in forms {
+            let contents = ProjectSharingContents(copied: ProjectCopiedParts(healthRecords: count))
+            XCTAssertTrue(try XCTUnwrap(try text(.copied, of: contents, "en")).hasPrefix(english), "\(count)")
+            XCTAssertTrue(try XCTUnwrap(try text(.copied, of: contents, "cs")).hasPrefix(czech), "\(count)")
+        }
+
+        let people = ProjectSharingContents(copied: ProjectCopiedParts(people: 1))
+        XCTAssertFalse(try XCTUnwrap(try text(.copied, of: people)).contains("health record"))
+        let both = ProjectSharingContents(copied: ProjectCopiedParts(people: 1, healthRecords: 1))
+        let lines = try XCTUnwrap(try text(.copied, of: both)).split(separator: "\n")
+        XCTAssertEqual(lines.count, 2)
+        XCTAssertTrue(lines[0].hasPrefix("People and companies (1)"))
+        XCTAssertTrue(lines[1].hasPrefix("1 health record"))
+    }
+
     func testTheNamesOfTheDatabasesOfTheLinks() throws {
         let links = [
             ProjectKeptLinks(databaseKey: "journal", count: 2),

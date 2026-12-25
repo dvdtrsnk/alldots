@@ -82,9 +82,16 @@ private extension SharingContentsText {
     }
 
     func copied(_ parts: ProjectCopiedParts) -> Section? {
+        var lines: [String] = []
         let count = parts.people + parts.companies
-        guard count != 0 else { return nil }
-        return Section(kind: .copied, header: nil, text: localized("sharing.contents.copied \(count)"))
+        if count != 0 {
+            lines.append(localized("sharing.contents.copied \(count)"))
+        }
+        if parts.healthRecords != 0 {
+            lines.append(localized("sharing.contents.health \(parts.healthRecords)"))
+        }
+        guard !lines.isEmpty else { return nil }
+        return Section(kind: .copied, header: nil, text: lines.joined(separator: "\n"))
     }
 
     func kept(_ parts: ProjectKeptParts) -> Section? {

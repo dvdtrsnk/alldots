@@ -530,6 +530,59 @@
         }
       }
     },
+    "sharing.contents.health %lld" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "cs" : {
+          "variations" : {
+            "plural" : {
+              "few" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld zdravotní záznamy ostatní uvidí celé, i s dokumenty a poznámkami. Uvidí i to, co v nich změníš později."
+                }
+              },
+              "many" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld zdravotních záznamů ostatní uvidí celých, i s dokumenty a poznámkami. Uvidí i to, co v nich změníš později."
+                }
+              },
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld zdravotní záznam ostatní uvidí celý, i s dokumenty a poznámkami. Uvidí i to, co v něm změníš později."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld zdravotních záznamů ostatní uvidí celých, i s dokumenty a poznámkami. Uvidí i to, co v nich změníš později."
+                }
+              }
+            }
+          }
+        },
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld health record is shared whole, with its documents and notes. What you change in it later is seen by the others too."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld health records are shared whole, with their documents and notes. What you change in them later is seen by the others too."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "sharing.contents.kept" : {
       "extractionState" : "manual",
       "localizations" : {
