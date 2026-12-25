@@ -86,12 +86,14 @@ private val SPACE_ROUTES = listOf(
     Triple(HttpMethod.Post, "/api/agent-guidance-drift/f1/resolve", """{"choice":"dismiss"}"""),
     Triple(HttpMethod.Get, "/api/agent-runs/r1", null),
     Triple(HttpMethod.Get, "/api/mcp-servers", null),
+    Triple(HttpMethod.Get, "/api/habits", null),
+    Triple(HttpMethod.Get, "/api/habits/s1", null),
+    Triple(HttpMethod.Put, "/api/tasks/series/s1/habit", null),
+    Triple(HttpMethod.Delete, "/api/tasks/series/s1/habit", null),
 )
 
 private val PERSONAL_ONLY = listOf(
     HttpMethod.Get to "/api/overview",
-    HttpMethod.Put to "/api/tasks/series/s1/habit",
-    HttpMethod.Delete to "/api/tasks/series/s1/habit",
     HttpMethod.Get to "/api/calendar/events/e1/attendance",
     HttpMethod.Post to "/api/calendar/events/e1/attendance/respond",
     HttpMethod.Get to "/api/events/e1/people",
@@ -111,7 +113,6 @@ private val PERSONAL_ONLY = listOf(
     HttpMethod.Get to "/api/semp-status/summary",
     HttpMethod.Get to "/api/journal/periods/day/2026-12-19",
     HttpMethod.Get to "/api/sleep/nights",
-    HttpMethod.Get to "/api/habits",
 )
 
 private const val CALENDAR_SCHEMA = """{"databases":[{"databaseId":"db-cal","key":"calendars"},

@@ -1,0 +1,251 @@
+package cz.alldots.app.data
+
+import cz.alldots.app.core.ProjectRef
+import cz.alldots.app.core.SpaceRole
+import cz.alldots.app.domain.CatalogRepository
+import cz.alldots.app.domain.ItemTenants
+import cz.alldots.app.domain.PlaceChange
+import cz.alldots.app.domain.ProjectTree
+import cz.alldots.app.domain.RepositoryResult
+import cz.alldots.app.domain.SharedProject
+import cz.alldots.app.domain.SharedProjectPlace
+import cz.alldots.app.domain.SharedProjectsRepository
+import cz.alldots.app.domain.Space
+import cz.alldots.app.domain.Tenant
+import io.ktor.http.HttpStatusCode
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.test.runTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertIs
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+private const val SCHEMA = """{"tenant":{"today":"2026-12-25"},"databases":[{"databaseId":"db-projects","key":"projects",
+    "name":"Projects","properties":[{"id":"t","key":"tags","name":"Areas","type":"multi_select",
+    "options":[{"key":"plain","label":"Plain"},{"key":"home","label":"Home","color":"#34C759"},
+    {"key":"work","label":"Work","color":"#FF9500"}]}]}]}"""
+
+private fun project(id: String, name: String, parent: String? = null, status: String? = null) =
+    """{"id":"$id","databaseId":"db-projects","properties":{"name":"$name"${status?.let { ",\"status\":\"$it\"" }.orEmpty()}},
+    "relations":{"parent":[${parent?.let { """{"id":"$it"}""" }.orEmpty()}]}}"""
+
+private fun page(vararg projects: String, next: String? = null) =
+    """{"items":[${projects.joinToString(",")}],"nextCursor":${next?.let { "\"$it\"" }}}"""
+
+/** One shared project as the person has it: its space and role, and the areas and parent of the places. */
+private fun shared(
+    spaceId: String,
+    id: String,
+    parent: String? = null,
+    areas: List<String>? = null,
+    role: SpaceRole = SpaceRole.EDITOR,
+    places: Map<String, List<String>> = emptyMap(),
+): SharedProject = SharedProject(
+    Space(spaceId, role, "UTC", id, "en"),
+    id,
+    id,
+    places.mapValues { SharedProjectPlace(it.key, spaceId, it.value, null) } +
+        (id to SharedProjectPlace(id, spaceId, areas, parent)),
+)
+
+class MergedCatalogRepositoryTest {
+    private var shared: List<SharedProject> = emptyList()
+    private var personal = page()
+    private val inSpace = mutableMapOf<String, String>()
+    private var failing = setOf<String>()
+    private var schemaStatus = HttpStatusCode.OK
+    private val tenants = ItemTenants()
+
+    private val recorder = Recorder { request ->
+        val path = request.url.encodedPath
+        val space = Regex("^/api/spaces/([^/]+)/api/").find(path)?.groupValues?.get(1)
+        when {
+            space in failing || (space == null && "personal" in failing) ->
+                json("{}", HttpStatusCode.InternalServerError)
+            path.endsWith("/api/schema") -> json(SCHEMA, schemaStatus)
+            path.endsWith("/api/databases") -> json("""{"databases":[{"id":"db-projects","key":"projects"}]}""")
+            path.endsWith("/query") -> json(if (space == null) personal else inSpace.getValue(space))
+            else -> json("{}", HttpStatusCode.NotFound)
+        }
+    }
+
+    private fun catalog(): CatalogRepository {
+        val projects = object : SharedProjectsRepository {
+            override suspend fun sharedProjects() = RepositoryResult.Content(shared)
+            override suspend fun setPlace(projectId: String, change: PlaceChange) = error("not used")
+        }
+        val reads = TenantReads { tenant ->
+            if (tenant is Tenant.Space) recorder.api.inSpace(tenant.id) else recorder.api
+        }
+        return MergedCatalogRepository(
+            HttpCatalogRepository(ItemsApi(recorder.api)),
+            projects,
+            reads,
+            tenants,
+            HttpCollectionReads(recorder.api),
+        )
+    }
+
+    private suspend fun projects(): List<ProjectRef> =
+        assertIs<RepositoryResult.Content<List<ProjectRef>>>(catalog().projects()).value
+
+    private suspend fun tree(): ProjectTree =
+        assertIs<RepositoryResult.Content<ProjectTree>>(catalog().projectTree()).value
+
+    @Test fun `without a shared project the catalog is the personal one`() = runTest {
+        personal = page(project("p", "Alfa"))
+
+        assertEquals(listOf(ProjectRef("p", "Alfa")), projects())
+        assertEquals(listOf("/api/databases", "/api/databases/db-projects/query"),
+            recorder.requests.map { it.url.encodedPath })
+    }
+
+    @Test fun `a shared project of the owner stands below its personal parent and only its root is marked`() = runTest {
+        shared = listOf(shared(SPACE_A, "Shared", parent = "p"))
+        personal = page(project("p", "Parent"))
+        inSpace[SPACE_A] = page(project("Shared", "Child"), project("s", "Grandchild", "Shared"))
+
+        val found = projects()
+
+        assertEquals(
+            listOf(
+                ProjectRef("p", "Parent"),
+                ProjectRef("Shared", "Child", parentId = "p", ancestors = listOf("Parent"), spaceId = SPACE_A,
+                    isShared = true),
+                ProjectRef("s", "Grandchild", parentId = "Shared", ancestors = listOf("Parent", "Child"),
+                    spaceId = SPACE_A),
+            ),
+            found,
+        )
+    }
+
+    @Test fun `the shared project of an invited person is at the top and stands where its name puts it`() = runTest {
+        shared = listOf(shared(SPACE_A, "s"))
+        personal = page(project("a", "alfa"), project("c", "Cyril"))
+        inSpace[SPACE_A] = page(project("s", "Beta"))
+
+        assertEquals(listOf("a", "s", "c"), projects().map { it.id })
+        assertNull(tree().parentOf("s"))
+    }
+
+    @Test fun `a parent in the trash makes a top-level project and a shared parent works`() = runTest {
+        shared = listOf(shared(SPACE_A, "lost", parent = "gone"), shared(SPACE_B, "nested", parent = "lost"))
+        inSpace[SPACE_A] = page(project("lost", "A"))
+        inSpace[SPACE_B] = page(project("nested", "B"))
+
+        val tree = tree()
+
+        assertNull(tree.parentOf("lost"))
+        assertEquals("lost", tree.parentOf("nested"))
+    }
+
+    @Test fun `an id of two tenants counts once as the shared one has it and is learned as shared`() = runTest {
+        shared = listOf(shared(SPACE_A, "s", role = SpaceRole.VIEWER))
+        personal = page(project("s", "Kept"), project("p", "Own"))
+        inSpace[SPACE_A] = page(project("s", "Shared"), project("below", "Sub", "s"))
+
+        val found = projects().associateBy { it.id }
+
+        assertEquals(3, found.size)
+        assertEquals(SPACE_A, found.getValue("s").spaceId)
+        assertEquals("Shared", found.getValue("s").title)
+        assertTrue(found.getValue("s").readOnly && found.getValue("below").readOnly)
+        assertEquals(false, found.getValue("p").readOnly)
+        assertEquals(Tenant.Space(SPACE_A), tenants.of("s"))
+        assertEquals(Tenant.Personal, tenants.of("p", Tenant.Space(SPACE_B)))
+    }
+
+    @Test fun `the area color is that of the first area with a color`() = runTest {
+        shared = listOf(shared(SPACE_A, "s", areas = listOf("plain", "work", "home"),
+            places = mapOf("none" to emptyList())))
+        inSpace[SPACE_A] = page(project("s", "S"), project("below", "B", "s"), project("none", "N", "s"))
+
+        val tree = tree()
+
+        assertEquals("#FF9500", tree.node("s")?.areaColor)
+        assertEquals("#FF9500", tree.node("below")?.areaColor)
+        assertNull(tree.node("none")?.areaColor)
+
+        schemaStatus = HttpStatusCode.InternalServerError
+        assertNull(tree().node("s")?.areaColor)
+    }
+
+    @Test fun `a shared tenant that fails is left out and a failed personal read fails`() = runTest {
+        shared = listOf(shared(SPACE_A, "a"), shared(SPACE_B, "b"))
+        personal = page(project("p", "Own"))
+        inSpace[SPACE_B] = page(project("b", "Beta"))
+        failing = setOf(SPACE_A)
+
+        assertEquals(listOf("b", "p"), projects().map { it.id })
+
+        failing = setOf("personal")
+        assertIs<RepositoryResult.Failure>(catalog().projects())
+    }
+
+    @Test fun `every page of every tenant is read`() = runTest {
+        var served = 0
+        shared = listOf(shared(SPACE_A, "a"))
+        val paged = Recorder { request ->
+            val path = request.url.encodedPath
+            when {
+                path.endsWith("/api/databases") -> json("""{"databases":[{"id":"db-projects","key":"projects"}]}""")
+                path.startsWith("/api/spaces") -> json(page(project("a", "A")))
+                else -> json(
+                    if (served++ == 0) page(project("first", "1"), next = "2") else page(project("second", "2")),
+                )
+            }
+        }
+        val reads = TenantReads { if (it is Tenant.Space) paged.api.inSpace(it.id) else paged.api }
+        val catalog = MergedCatalogRepository(
+            HttpCatalogRepository(ItemsApi(paged.api)),
+            object : SharedProjectsRepository {
+                override suspend fun sharedProjects() = RepositoryResult.Content(shared)
+                override suspend fun setPlace(projectId: String, change: PlaceChange) = error("not used")
+            },
+            reads,
+            tenants,
+            HttpCollectionReads(paged.api),
+        )
+
+        val found = assertIs<RepositoryResult.Content<List<ProjectRef>>>(catalog.projects()).value
+
+        assertEquals(listOf("first", "second", "a"), found.map { it.id })
+    }
+
+    @Test fun `the first pages of fifty shared projects are asked for in one go`() = runTest {
+        val spaces = List(50) { "space-$it" }
+        shared = spaces.map { shared(it, "id-$it") }
+        spaces.forEach { inSpace[it] = page(project("id-$it", it)) }
+        var databasesRead = 0
+        var queriesAsked = 0
+        var queriesWaiting = CompletableDeferred<Unit>()
+        val held = Recorder { request ->
+            val path = request.url.encodedPath
+            if (path.endsWith("/api/databases")) {
+                databasesRead++
+                json("""{"databases":[{"id":"db-projects","key":"projects"}]}""")
+            } else {
+                // No query is answered before all of them are out.
+                if (++queriesAsked == spaces.size + 1) queriesWaiting.complete(Unit)
+                queriesWaiting.await()
+                json(page())
+            }
+        }
+        val catalog = MergedCatalogRepository(
+            HttpCatalogRepository(ItemsApi(held.api)),
+            object : SharedProjectsRepository {
+                override suspend fun sharedProjects() = RepositoryResult.Content(shared)
+                override suspend fun setPlace(projectId: String, change: PlaceChange) = error("not used")
+            },
+            TenantReads { if (it is Tenant.Space) held.api.inSpace(it.id) else held.api },
+            tenants,
+            HttpCollectionReads(held.api),
+        )
+
+        assertIs<RepositoryResult.Content<List<ProjectRef>>>(catalog.projects())
+
+        assertEquals(51, databasesRead)
+        assertEquals(51, queriesAsked)
+    }
+}

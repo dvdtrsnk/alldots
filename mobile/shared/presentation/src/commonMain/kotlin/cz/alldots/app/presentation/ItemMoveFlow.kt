@@ -57,7 +57,8 @@ internal class ItemMoveFlow(
     /** What the offer shown is about. */
     private var offered: Target? = null
 
-    /** The preview that is out; a move that was sent is not held, so nothing drops its answer. */
+    /** Whether the request that is out is a preview, which can be dropped; the answer of a sent move never is. */
+    private var previewOut = false
     private var previewing: Job? = null
 
     /** Moves [itemId] of the tenant [from] into [project], or with `null` to the personal tenant without one. */
@@ -66,10 +67,11 @@ internal class ItemMoveFlow(
         offered = null
         val target = Target(itemId, from, project?.id, project?.tenant ?: Tenant.Personal)
         update(ItemMoveView(working = true))
+        previewOut = true
         previewing = scope.launch {
             val answer = moves.preview(itemId, from, target.projectId)
             ensureActive()
-            previewing = null
+            previewOut = false
             settle(answer) { preview ->
                 if (preview.changesAudience) {
                     offered = target
@@ -83,7 +85,7 @@ internal class ItemMoveFlow(
 
     /** Shows why the screen itself does not move the item; a move that was sent is left to its answer. */
     fun refuse(refusal: ItemMoveRefusal) {
-        if (view.working && previewing == null) return
+        if (view.working && !previewOut) return
         drop()
         update(ItemMoveView(refusal = refusal))
     }
@@ -97,14 +99,14 @@ internal class ItemMoveFlow(
 
     /** Takes down the offer and what is shown; the answer of a move that was sent is still shown when it comes. */
     fun dismiss() {
-        val sent = view.working && previewing == null
+        val sent = view.working && !previewOut
         drop()
         update(ItemMoveView(working = sent))
     }
 
     private fun drop() {
         previewing?.cancel()
-        previewing = null
+        previewOut = false
         offered = null
     }
 
