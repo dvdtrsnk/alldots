@@ -1,0 +1,24 @@
+# Decision: corrections of sp-ab4fa429-ca62-4a42-88a2-80eccc08f0f3
+
+Question: How do the merged calendars get the project tree, on which calendar is an event of a personal project made, and which existing test changes with batched reads? Read at `0a87c1abf`.
+
+- **Chosen:** all three merged repositories get the function `projects`, because the window and the agenda color their entries by the tree as the catalog colors its calendars. Rejected: only the catalog, which leaves the other two without the tree the same step tells them to read.
+- **Chosen:** the tree is read only when an active space holds a project. Rejected: with every active space, because spaces made by hand keep their color and nothing would use the answer.
+- **Chosen:** with a personal project the calendar of a space made by hand is dropped and the default calendar is used. Rejected: sending it, because the personal tenant does not have that calendar; refusing the form, because the project alone decides the tenant.
+- **Chosen:** `OfferedSpacesLiveSDKTest.kt` runs its Main dispatcher on a real clock, because a batched read waits 20 ms for others. Rejected: no waiting in tests, which would test another path than the app's.
+
+## Exact changes
+
+`issues/items/sp-ab4fa429-ca62-4a42-88a2-80eccc08f0f3.md`:
+
+- ````` get, last, `private val api: AuthenticatedApi` (the personal one). ````` became ````` get `projects: suspend () -> RepositoryResult<ProjectTree>` (`shared.catalog::projectTree`) and `api: AuthenticatedApi` (the personal one). The order of the parameters is `personal, spaces, zones, spaceOf, projects, api, tenants` for the window and the agenda (`tenants` is of step 2) and `personal, spaces, spaceOf, projects, api` for the catalog. `````
+- ````` the personal one and the project tree among them, side by side inside `api.batched { }` of sp-455c33cd-798f-41f0-b976-8f26ac1dcc5f. ````` became ````` the personal one among them, side by side inside `api.batched { }` of sp-455c33cd-798f-41f0-b976-8f26ac1dcc5f. The project tree is read beside them only when an active space holds a project. `````
+- ````` in `shared.catalog.projectTree()`, read beside the windows; a failed read ````` became ````` in the tree of `projects`, read beside the windows; a failed read `````
+- ````` `MergedCalendarCatalogRepository` gets `projects: suspend () -> RepositoryResult<ProjectTree>` (`shared.catalog::projectTree`) and sets `CalendarInfo.color` to `areaColor ?: color` of the node `space.project.id`, ````` became ````` `MergedCalendarCatalogRepository` sets `CalendarInfo.color` to `areaColor ?: color` of the node `space.project.id` in that tree, `````
+- ````` | a personal project | personal | `calendarId`, the default one when it is empty | the project | ````` became ````` | a personal project | personal | `calendarId`; the default one when it is empty or the calendar of a space made by hand | the project | `````
+- ````` two for an agenda page; without a space the requests of today; ````` became ````` two for an agenda page; without a space the requests of today; with only spaces made by hand the project tree is not read; `````
+- ````` test `src/jvmTest/.../SharedCalendarLiveSDKTest.kt` (new) ````` became ````` tests `src/jvmTest/.../SharedCalendarLiveSDKTest.kt` (new), `OfferedSpacesLiveSDKTest.kt` (its Main dispatcher runs on a real clock, because a batched read waits 20 ms) `````
+
+## Actor and model
+
+Actor: claude-delegated-by-david, in thr_i2njp3g943 for the controller thr_47nas5ebvw. Model: claude-opus-5-6. Date: 2026-12-25.
