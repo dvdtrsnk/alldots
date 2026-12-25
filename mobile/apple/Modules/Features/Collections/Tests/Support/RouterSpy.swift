@@ -26,6 +26,7 @@ final class RouterSpy: CollectionsRouting {
     var linkedMail: [String] = []
     var mailSignals: [String] = []
     var agents: [String] = []
+    var sharings: [String] = []
 
     // MARK: - CollectionsRouting
     func showItem(itemId: String, databaseKey: String?) {
@@ -51,6 +52,7 @@ final class RouterSpy: CollectionsRouting {
     func showLinkedMail(projectId: String) { linkedMail.append(projectId) }
     func showProjectMailSignals(projectId: String) { mailSignals.append(projectId) }
     func showProjectAgent(projectId: String) { agents.append(projectId) }
+    func showProjectSharing(projectId: String) { sharings.append(projectId) }
 }
 
 /// Polls `condition` on the main actor until it holds or `timeout` passes.

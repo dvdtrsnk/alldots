@@ -37,6 +37,30 @@ final class ProjectRefMappingTests: XCTestCase {
         XCTAssertEqual(ProjectPath.text(mapped.path), "Renovation > Painting > Kitchen")
     }
 
+    func testAProjectOfASharedSpaceKeepsItsSpaceItsMarkAndThatItIsReadOnly() {
+        let kotlin = SharedSDK.ProjectRef(
+            id: "s",
+            title: "Cottage",
+            color: nil,
+            parentId: nil,
+            ancestors: [],
+            spaceId: "space",
+            isShared: true,
+            readOnly: true
+        )
+        XCTAssertEqual(
+            CoreKit.ProjectRef(kotlin),
+            CoreKit.ProjectRef(id: "s", title: "Cottage", spaceId: "space", isShared: true, readOnly: true)
+        )
+    }
+
+    func testAProjectMadeWithoutASpaceHasNoSpaceAndNoMark() {
+        let made = CoreKit.ProjectRef(id: "a", title: "Renovation")
+        XCTAssertNil(made.spaceId)
+        XCTAssertFalse(made.isShared)
+        XCTAssertFalse(made.readOnly)
+    }
+
     func testTwoProjectsOfOneNameAreNotTheSameProject() {
         let top = CoreKit.ProjectRef(ProjectKotlin.topLevel(id: "d", title: "Painting"))
         let nested = CoreKit.ProjectRef(

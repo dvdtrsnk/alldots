@@ -281,3 +281,53 @@ final class MacWindowModelTests: XCTestCase {
         window.activeTabCommands.filter(\.isEnabled).map(\.id)
     }
 }
+
+// MARK: - Leaving
+extension MacWindowModelTests {
+
+    func testAPageIsToldThatItLeftByWhateverTakesItOffTheScreen() {
+        let steps: [(String, (MacWindowModel) -> Void)] = [
+            ("another page", { $0.open(.habits) }),
+            ("another tab", { $0.newTab(.habits) }),
+            ("its tab closed", { $0.close($0.tabs[1].id) }),
+            ("the window closed", { $0.retire() })
+        ]
+        for (name, step) in steps {
+            let window = MacWindowModel(shell: nil, destination: .inbox)
+            window.newTab(.trash)
+            let page = window.current.context
+            XCTAssertTrue(page.isActive, name)
+            step(window)
+            XCTAssertFalse(page.isActive, name)
+        }
+    }
+
+    func testAPageOfAClosedTabThatLeavesDoesNotComeBackWithTheTab() {
+        let window = MacWindowModel(shell: nil, destination: .inbox)
+        window.newTab(.recordings)
+        window.open(.project(id: "p"))
+        let page = window.current
+        let navigation = window.navigation(of: page)
+        window.close(window.activeTabId)
+        navigation.leave()
+        window.reopenTab()
+        XCTAssertEqual(window.current.destination, .recordings)
+        XCTAssertFalse(window.activeTab.pages.contains(page))
+    }
+
+    func testAPageWhoseTabMovedToAnotherWindowStillLeaves() throws {
+        let window = MacWindowModel(shell: nil, destination: .inbox)
+        window.newTab(.recordings)
+        window.open(.project(id: "p"))
+        let page = window.current
+        let navigation = window.navigation(of: page)
+        var moved: MacWindowModel?
+        window.openWindow = { moved = $0 }
+        window.moveToNewWindow(window.activeTabId)
+        let other = try XCTUnwrap(moved)
+        _ = other.navigation(of: page)
+        navigation.leave()
+        XCTAssertEqual(other.current.destination, .recordings)
+        XCTAssertEqual(window.current.destination, .inbox)
+    }
+}

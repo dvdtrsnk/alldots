@@ -30,6 +30,8 @@ public protocol CollectionsRouting: AnyObject {
     /// Which people, domains and keywords mark the project's mail, with the threads they match.
     func showProjectMailSignals(projectId: String)
     func showProjectAgent(projectId: String)
+    /// The sheet of the project's sharing.
+    func showProjectSharing(projectId: String)
 }
 
 // MARK: - Preview router
@@ -46,4 +48,5 @@ final class PreviewCollectionsRouter: CollectionsRouting {
     func showLinkedMail(projectId: String) {}
     func showProjectMailSignals(projectId: String) {}
     func showProjectAgent(projectId: String) {}
+    func showProjectSharing(projectId: String) {}
 }

@@ -69,6 +69,7 @@ internal data class ApiRequest(
     val requestTimeoutMillis: Long? = null,
     val space: String? = null,
     val shown: ShownValues? = null,
+    val readsOnly: Boolean = false,
 ) {
     /** The path the request goes out with: [path] for the personal tenant, else the form `/api/spaces/<id>` + [path]. */
     val wirePath: String get() = space?.let { "$SPACES_PATH/$it$path" } ?: path
