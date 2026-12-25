@@ -14,7 +14,7 @@ updatedAt: "2026-12-25T21:48:04.310Z"
 closedAt: "2026-12-25T21:48:04.310Z"
 source: null
 approval: {"specSha256":"0105632715b764ba950007d4a7abdf07d7d91f31bc697624d21a578b7a93aad6","source":"repository","actor":"claude-delegated-by-david","at":"2026-12-25T16:46:13.616Z"}
-resolution: {"pullRequests":[],"commit":"870baa02e30227a765af669b56151ef68b02ca9a","at":"2026-12-25T21:48:04.310Z"}
+resolution: {"pullRequests":[],"commit":"b98fb8a1935d98542301bb7e1aec5d91c74fccf5","at":"2026-12-25T21:48:04.310Z"}
 ---
 **Blocked by:** sp-6ba8b9a9-92b6-4773-9fdb-4be2ed46ddca
 
