@@ -53,7 +53,8 @@ final class OverviewMappingTests: XCTestCase {
             .content,
             refreshing: true,
             projects: [
-                SharedSDK.OverviewProjectItem(id: "p", name: "Alldots", color: nil, status: "done", closed: true, spaceId: nil, isShared: false)
+                SharedSDK.OverviewProjectItem(id: "p", name: "Alldots", color: nil, status: "done", closed: true,
+                    spaceId: nil, isShared: false)
             ],
             collections: [
                 SharedSDK.OverviewCollectionItem(
@@ -107,7 +108,8 @@ final class OverviewMappingTests: XCTestCase {
     func testEveryOverviewTargetMapsBothWays() {
         let targets: [CoreKit.OverviewTarget] = [
             .inbox, .mail, .recordings, .tasks, .finance, .appBlocking, .profile, .allProjects,
-            .project(id: "p"), .collection(ownerModuleId: "events", databaseId: "d"), .space(id: "s1")
+            .project(id: "p"), .project(id: "q",
+                spaceId: "s1"), .collection(ownerModuleId: "events", databaseId: "d"), .space(id: "s1")
         ]
         for target in targets {
             let shared = SharedOverviewScreenModel.sharedTarget(target)

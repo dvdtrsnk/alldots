@@ -105,7 +105,8 @@ final class SharedCollectionActionMappingTests: XCTestCase {
             .openItem(itemId: "p1", databaseKey: "projects")
         )
         XCTAssertEqual(
-            SharedCollectionScreenModel.effect(SharedSDK.CollectionEffectOpenItem(itemId: "p1", databaseKey: nil, spaceId: nil)),
+            SharedCollectionScreenModel.effect(SharedSDK.CollectionEffectOpenItem(itemId: "p1", databaseKey: nil,
+                spaceId: nil)),
             .openItem(itemId: "p1", databaseKey: nil)
         )
         XCTAssertEqual(

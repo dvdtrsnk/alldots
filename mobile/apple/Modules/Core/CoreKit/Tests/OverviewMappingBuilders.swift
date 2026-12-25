@@ -88,7 +88,7 @@ extension OverviewMappingTests {
             habitsEnabled: habitsEnabled,
             appBlockingEnabled: appBlockingEnabled,
             spaces: spaces,
-            inSpace: inSpace, unavailableProjects: []
+            inSpace: inSpace, unavailableProjects: unavailableProjects
         )
     }
 

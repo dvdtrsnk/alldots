@@ -3,6 +3,10 @@ import XCTest
 
 @testable import CoreKit
 
+private func noMove() -> SharedSDK.ItemMoveView {
+    SharedSDK.ItemMoveView(offer: nil, working: false, preparing: false, refusal: nil, failure: nil)
+}
+
 /// Checks every branch of the collection bridge's state mapping with Kotlin values built here: the real ViewModel
 /// needs a server, which a test does not have. Both modules declare most of these type names, so each is qualified
 /// with its module.
@@ -156,7 +160,8 @@ final class SharedCollectionMappingTests: XCTestCase {
             title: "Child project",
             canClearParent: true,
             search: "par",
-            candidates: [SharedSDK.MoveCandidate(id: "a", title: "Parent project", path: ["Parent project"], spaceId: nil, isShared: false)]
+            candidates: [SharedSDK.MoveCandidate(id: "a", title: "Parent project", path: ["Parent project"],
+                spaceId: nil, isShared: false)]
         )
         let tree = try XCTUnwrap(SharedCollectionScreenModel.state(treeState(picker: picker, refusal: nil)).tree)
         XCTAssertEqual(
@@ -228,7 +233,8 @@ final class SharedCollectionMappingTests: XCTestCase {
             inSpace: false,
             readOnly: false,
             table: nil,
-            closeOffer: nil, unavailableProjects: [], move: SharedSDK.ItemMoveView(offer: nil, working: false, preparing: false, refusal: nil, failure: nil)
+            closeOffer: nil,
+            unavailableProjects: [], move: noMove()
         )
         let mapped = SharedCollectionScreenModel.state(failed)
         XCTAssertEqual(mapped, CollectionState(phase: .error, failure: .unauthorized))
@@ -284,7 +290,8 @@ private extension SharedCollectionMappingTests {
             writeFailure: SharedSDK.Failed(kind: nil), uploadFailure: SharedSDK.Failed(kind: .invalidData),
             tree: nil, inSpace: false, readOnly: false,
             table: SharedSDK.CollectionTable(titleKey: "name", titleName: "Name", columns: [], rows: [], sort: nil),
-            closeOffer: SharedSDK.CloseOffer(status: "done", count: 2), unavailableProjects: [], move: SharedSDK.ItemMoveView(offer: nil, working: false, preparing: false, refusal: nil, failure: nil)
+            closeOffer: SharedSDK.CloseOffer(status: "done", count: 2),
+            unavailableProjects: [], move: noMove()
         )
     }
 
@@ -362,7 +369,8 @@ private extension SharedCollectionMappingTests {
             inSpace: inSpace,
             readOnly: readOnly,
             table: nil,
-            closeOffer: nil, unavailableProjects: [], move: SharedSDK.ItemMoveView(offer: nil, working: false, preparing: false, refusal: nil, failure: nil)
+            closeOffer: nil,
+            unavailableProjects: [], move: noMove()
         )
     }
 

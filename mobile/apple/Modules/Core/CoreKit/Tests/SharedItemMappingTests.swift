@@ -3,6 +3,10 @@ import XCTest
 
 @testable import CoreKit
 
+private func noMove() -> SharedSDK.ItemMoveView {
+    SharedSDK.ItemMoveView(offer: nil, working: false, preparing: false, refusal: nil, failure: nil)
+}
+
 /// Checks every branch of the item bridge's state mapping with Kotlin values built here.
 final class SharedItemMappingTests: XCTestCase {
 
@@ -116,9 +120,12 @@ final class SharedItemMappingTests: XCTestCase {
 
     @MainActor
     func testItemMapsTheProjectItsParentItsSubprojectsAndItsCloseOffer() {
-        let parent = SharedSDK.ProjectLine(id: "a", title: "Parent project", color: "#34C759", closed: false, spaceId: nil, isShared: false)
-        let child = SharedSDK.ProjectLine(id: "b", title: "Child project", color: nil, closed: true, spaceId: nil, isShared: false)
-        let grandchild = SharedSDK.ProjectLine(id: "c", title: "Grandchild project", color: nil, closed: false, spaceId: nil, isShared: false)
+        let parent = SharedSDK.ProjectLine(id: "a", title: "Parent project", color: "#34C759", closed: false,
+            spaceId: nil, isShared: false)
+        let child = SharedSDK.ProjectLine(id: "b", title: "Child project", color: nil, closed: true,
+            spaceId: nil, isShared: false)
+        let grandchild = SharedSDK.ProjectLine(id: "c", title: "Grandchild project", color: nil, closed: false,
+            spaceId: nil, isShared: false)
         let view = SharedSDK.ProjectView(
             parent: parent,
             subprojects: [
@@ -185,7 +192,7 @@ final class SharedItemMappingTests: XCTestCase {
             ownsSpace: false,
             readOnly: false,
             attribution: nil,
-            picture: nil, move: SharedSDK.ItemMoveView(offer: nil, working: false, preparing: false, refusal: nil, failure: nil), personalLinks: []
+            picture: nil, move: noMove(), personalLinks: []
         )
         XCTAssertEqual(
             SharedItemScreenModel.state(state).project,
@@ -228,7 +235,7 @@ final class SharedItemMappingTests: XCTestCase {
             ownsSpace: false,
             readOnly: false,
             attribution: nil,
-            picture: nil, move: SharedSDK.ItemMoveView(offer: nil, working: false, preparing: false, refusal: nil, failure: nil), personalLinks: []
+            picture: nil, move: noMove(), personalLinks: []
         )
         let mapped = SharedItemScreenModel.state(state)
         XCTAssertEqual(mapped.phase, .error)
@@ -338,14 +345,16 @@ private extension SharedItemMappingTests {
             ownsSpace: ownsSpace,
             readOnly: readOnly,
             attribution: attribution,
-            picture: SharedSDK.ItemPicture(propertyKey: "cover", blobId: "b1"), move: SharedSDK.ItemMoveView(offer: nil, working: false, preparing: false, refusal: nil, failure: nil), personalLinks: []
+            picture: SharedSDK.ItemPicture(propertyKey: "cover", blobId: "b1"),
+            move: noMove(), personalLinks: []
         )
     }
 
     /// A company, and a project that lies under another with the names above it.
     func pickerCandidates() -> [SharedSDK.TargetView] {
         [
-            SharedSDK.TargetView(id: "a1", databaseKey: "companies", title: "Work", color: nil, path: [], spaceId: nil, isShared: false),
+            SharedSDK.TargetView(id: "a1", databaseKey: "companies", title: "Work", color: nil, path: [],
+                spaceId: nil, isShared: false),
             SharedSDK.TargetView(
                 id: "p2",
                 databaseKey: "projects",
