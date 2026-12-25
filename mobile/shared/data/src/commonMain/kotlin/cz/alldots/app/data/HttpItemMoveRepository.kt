@@ -53,7 +53,7 @@ internal class HttpItemMoveRepository(
         from: Tenant,
         projectId: String?,
     ): RepositoryResult<ItemMoveOutcome<ItemMovePreview>> =
-        api(from).send(HttpMethod.Post, path(itemId), body = body(projectId, dryRun = true)).outcome {
+        api(from).send(HttpMethod.Post, path(itemId), body = body(projectId, dryRun = true)).outcome(from) {
             decodeEveryField<MovePreviewAnswerDto>().map {
                 ItemMovePreview(it.preview.changesAudience, it.preview.contents?.toContents())
             }
@@ -69,9 +69,11 @@ internal class HttpItemMoveRepository(
         if (answer is ApiResponse.Success && answer.status != ACCEPTED_STATUS) {
             // The server moved the item whatever its body says, so both tenants' screens read again.
             tenants.learn(listOf(itemId), to)
+            // The write was announced before the new tenant was known, so the screens of both read once more.
+            api(from).changes.announce()
             api(to).changes.announce()
         }
-        return answer.outcome {
+        return answer.outcome(from) {
             if (status == ACCEPTED_STATUS) {
                 decode<MoveTransferAnswerDto>().map { ItemMoveResult.Preparing(it.transfer.id) }
             } else {
@@ -87,7 +89,8 @@ internal class HttpItemMoveRepository(
         if (dryRun) put("dryRun", true)
     }.toString()
 
-    private inline fun <T> ApiResponse.outcome(
+    private suspend inline fun <T> ApiResponse.outcome(
+        from: Tenant,
         read: ApiResponse.Success.() -> RepositoryResult<T>,
     ): RepositoryResult<ItemMoveOutcome<T>> = when (this) {
         is ApiResponse.Success -> read().map { ItemMoveOutcome.Done(it) }
@@ -96,6 +99,10 @@ internal class HttpItemMoveRepository(
                 ItemMoveRefusal.NOT_FOUND
             } else {
                 REFUSALS[errorCode()]
+            }
+            // The api counts a read-only refusal against the space asked, but it may be the target's: ask again.
+            if (refusal == ItemMoveRefusal.READ_ONLY && from is Tenant.Space) {
+                api(from).spaceAccess(from.id).refreshFromServer()
             }
             when {
                 refusal != null -> RepositoryResult.Content(ItemMoveOutcome.Refused(refusal))

@@ -41,12 +41,15 @@ internal class TenantReads(private val api: (Tenant) -> AuthenticatedApi) {
         val tenantApi = api(request.tenant)
         val epoch = tenantApi.epochOf(request.tenant)
         val answer = tenantApi.send(request.method, request.path, request.query, request.body)
-        return if (tenantApi.epochOf(request.tenant) == epoch) {
+        return if (epochOf(request.tenant) == epoch) {
             answer
         } else {
             ApiResponse.Failure(FailureKind.NOT_FOUND, AuthenticatedApi.NOT_FOUND_STATUS)
         }
     }
+
+    /** How many times the device lost the space of [tenant]; `0` for the personal one. */
+    fun epochOf(tenant: Tenant): Int = api(tenant).epochOf(tenant)
 
     /** The id of the system database [key] of [tenant], remembered for the session. */
     suspend fun databaseId(tenant: Tenant, key: String): RepositoryResult<String> = itemsOf(tenant).databaseId(key)

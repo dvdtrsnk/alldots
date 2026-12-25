@@ -75,11 +75,17 @@ internal class MergedCatalogRepository(
     private suspend fun allNodes(): RepositoryResult<List<ProjectNode>> {
         val projects = (shared.sharedProjects() as? RepositoryResult.Content)?.value.orEmpty()
         val spaces = projects.map { Tenant.Space(it.space.id) }.distinct()
+        val epochs = spaces.associateWith { reads.epochOf(it) }
         val read = readProjects(listOf<Tenant>(Tenant.Personal) + spaces)
         return read.getValue(Tenant.Personal).map { own ->
             tenants.learn(own.map { it.id }, Tenant.Personal)
             val areaColors = areaColorsFor(projects)
-            val theirs = projects.flatMap { project ->
+            // A space may be lost while another tenant is still read: nothing of it is told or handed on.
+            val kept = projects.filter {
+                val space = Tenant.Space(it.space.id)
+                reads.epochOf(space) == epochs[space]
+            }
+            val theirs = kept.flatMap { project ->
                 val tenant = Tenant.Space(project.space.id)
                 val found = (read.getValue(tenant) as? RepositoryResult.Content)?.value.orEmpty()
                 tenants.learn(found.map { it.id }, tenant)
@@ -106,10 +112,10 @@ internal class MergedCatalogRepository(
 
     /** The color of each area of the person that has one; empty when no place names an area or without the schema. */
     private suspend fun areaColorsFor(projects: List<SharedProject>): Map<String, String> {
-        if (projects.none { project -> project.places.values.any { !it.areas.isNullOrEmpty() } }) return emptyMap()
-        val schema = (collections.schema() as? RepositoryResult.Content)?.value ?: return emptyMap()
-        val options = schema.database(WorkKeys.PROJECTS)?.properties?.firstOrNull { it.key == WorkKeys.TAGS }?.options
-        return options.orEmpty().mapNotNull { option -> option.color?.let { option.key to it } }.toMap()
+        val named = projects.any { project -> project.places.values.any { !it.areas.isNullOrEmpty() } }
+        val schema = if (named) (collections.schema() as? RepositoryResult.Content)?.value else null
+        val areas = schema?.database(WorkKeys.PROJECTS)?.properties?.firstOrNull { it.key == WorkKeys.TAGS }
+        return areas?.options.orEmpty().mapNotNull { option -> option.color?.let { option.key to it } }.toMap()
     }
 
     /** Every project of each of [from], a page of every tenant that has one in each round. */
@@ -140,7 +146,9 @@ internal class MergedCatalogRepository(
                         val items = found.getOrPut(page.tenant, ::mutableListOf)
                         items += decoded.value.items
                         val next = decoded.value.nextCursor?.takeIf { items.size < ItemsApi.MAX_ITEMS }
-                        if (next == null) results[page.tenant] = RepositoryResult.Content(items.take(ItemsApi.MAX_ITEMS))
+                        if (next == null) {
+                            results[page.tenant] = RepositoryResult.Content(items.take(ItemsApi.MAX_ITEMS))
+                        }
                         next?.let { page.copy(cursor = it) }
                     }
                 }
@@ -175,9 +183,9 @@ private val PROJECTS_QUERY = ItemQuery(relations = mapOf(PROJECT_PARENT_KEY to e
 /** The projects of [this] work can be tied to, as references in tree order; a project listed twice counts once. */
 private fun List<ProjectNode>.pickable(): List<ProjectRef> {
     val tree = ProjectTree.of(this)
-    return tree.ids
-        .filter { id -> tree.node(id)?.let { !it.closed && !it.system } == true }
-        .mapNotNull { tree.refOf(it) }
+    return distinctBy { it.id }
+        .filterNot { it.closed || it.system }
+        .mapNotNull { tree.refOf(it.id) }
         .sortedWith(byPath)
 }
 

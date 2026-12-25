@@ -69,7 +69,8 @@ class HttpSharedProjectsRepositoryTest {
 
     @Test fun `the areas of a project are those of its own place or of the nearest one above it`() = runTest {
         val project = read(recorder())[1]
-        val parents = mapOf("below" to "alfa", "sub" to "alfa", "deeper" to "sub", "loose" to "other", "other" to "loose")
+        val parents =
+            mapOf("below" to "alfa", "sub" to "alfa", "deeper" to "sub", "loose" to "other", "other" to "loose")
         val cases = mapOf(
             "alfa" to listOf("home"),
             "sub" to emptyList(),
@@ -97,9 +98,12 @@ class HttpSharedProjectsRepositoryTest {
                 RepositoryResult.Content(SharedProjectPlace("alfa", SPACE_A, emptyList(), null)),
                 answer,
             )
-            assertEquals("PUT /api/shared-projects/alfa/place", recorder.requests.single().let {
-                "${it.method.value} ${it.url.encodedPath}"
-            })
+            assertEquals(
+                "PUT /api/shared-projects/alfa/place",
+                recorder.requests.single().let {
+                    "${it.method.value} ${it.url.encodedPath}"
+                }
+            )
             assertEquals(body, recorder.bodies.single().decodeToString())
         }
     }

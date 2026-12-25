@@ -1,7 +1,6 @@
 package cz.alldots.app.data
 
 import cz.alldots.app.core.EventResponse
-import cz.alldots.app.core.FailureKind
 import cz.alldots.app.core.ItemKind
 import cz.alldots.app.core.TaskReminder
 import cz.alldots.app.core.TaskRepeat

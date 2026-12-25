@@ -56,11 +56,19 @@ class MergedCatalogRepositoryTest {
     private var failing = setOf<String>()
     private var schemaStatus = HttpStatusCode.OK
     private val tenants = ItemTenants()
+    private var listed = listOf(SPACE_A)
+    private var beforeSchema: suspend () -> Unit = {}
 
     private val recorder = Recorder { request ->
         val path = request.url.encodedPath
         val space = Regex("^/api/spaces/([^/]+)/api/").find(path)?.groupValues?.get(1)
+        if (path.endsWith("/api/schema")) beforeSchema()
         when {
+            path == "/api/spaces" -> json(
+                """{"spaces":[${listed.joinToString(",") {
+                    """{"id":"$it","role":"editor","timezone":"UTC","name":"S","locale":"en"}"""
+                }}]}""",
+            )
             space in failing || (space == null && "personal" in failing) ->
                 json("{}", HttpStatusCode.InternalServerError)
             path.endsWith("/api/schema") -> json(SCHEMA, schemaStatus)
@@ -97,8 +105,10 @@ class MergedCatalogRepositoryTest {
         personal = page(project("p", "Alfa"))
 
         assertEquals(listOf(ProjectRef("p", "Alfa")), projects())
-        assertEquals(listOf("/api/databases", "/api/databases/db-projects/query"),
-            recorder.requests.map { it.url.encodedPath })
+        assertEquals(
+            listOf("/api/databases", "/api/databases/db-projects/query"),
+            recorder.requests.map { it.url.encodedPath }
+        )
     }
 
     @Test fun `a shared project of the owner stands below its personal parent and only its root is marked`() = runTest {
@@ -111,10 +121,14 @@ class MergedCatalogRepositoryTest {
         assertEquals(
             listOf(
                 ProjectRef("p", "Parent"),
-                ProjectRef("Shared", "Child", parentId = "p", ancestors = listOf("Parent"), spaceId = SPACE_A,
-                    isShared = true),
-                ProjectRef("s", "Grandchild", parentId = "Shared", ancestors = listOf("Parent", "Child"),
-                    spaceId = SPACE_A),
+                ProjectRef(
+                    "Shared", "Child", parentId = "p", ancestors = listOf("Parent"), spaceId = SPACE_A,
+                    isShared = true
+                ),
+                ProjectRef(
+                    "s", "Grandchild", parentId = "Shared", ancestors = listOf("Parent", "Child"),
+                    spaceId = SPACE_A
+                ),
             ),
             found,
         )
@@ -157,8 +171,12 @@ class MergedCatalogRepositoryTest {
     }
 
     @Test fun `the area color is that of the first area with a color`() = runTest {
-        shared = listOf(shared(SPACE_A, "s", areas = listOf("plain", "work", "home"),
-            places = mapOf("none" to emptyList())))
+        shared = listOf(
+            shared(
+                SPACE_A, "s", areas = listOf("plain", "work", "home"),
+                places = mapOf("none" to emptyList())
+            )
+        )
         inSpace[SPACE_A] = page(project("s", "S"), project("below", "B", "s"), project("none", "N", "s"))
 
         val tree = tree()
@@ -181,6 +199,20 @@ class MergedCatalogRepositoryTest {
 
         failing = setOf("personal")
         assertIs<RepositoryResult.Failure>(catalog().projects())
+    }
+
+    @Test fun `a space lost while the schema is read is neither listed nor learned`() = runTest {
+        recorder.api.spaces.refresh()
+        shared = listOf(shared(SPACE_A, "s", areas = listOf("home")))
+        personal = page(project("p", "Own"))
+        inSpace[SPACE_A] = page(project("s", "Shared"))
+        beforeSchema = {
+            listed = emptyList()
+            recorder.api.spaces.refresh(unlisted = SPACE_A)
+        }
+
+        assertEquals(listOf("p"), projects().map { it.id })
+        assertEquals(Tenant.Personal, tenants.of("s"))
     }
 
     @Test fun `every page of every tenant is read`() = runTest {

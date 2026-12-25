@@ -116,7 +116,7 @@ class HttpItemMoveRepositoryTest {
 
             val expected = if (moved) ItemMoveResult.Moved else ItemMoveResult.Preparing("tr1")
             assertEquals(RepositoryResult.Content(ItemMoveOutcome.Done(expected)), answer)
-            assertEquals(1, fromChanges)
+            assertEquals(if (moved) 2 else 1, fromChanges)
             assertEquals(if (moved) 1 else 0, toChanges)
             assertEquals(if (moved) to else Tenant.Personal, tenants.of(item))
             jobs.forEach { it.cancel() }
@@ -143,6 +143,23 @@ class HttpItemMoveRepositoryTest {
             assertEquals(expected, repository.preview("i1", Tenant.Personal, "p1"), code)
             assertEquals(expected, repository.move("i1", Tenant.Personal, "p1", Tenant.Personal), code)
         }
+    }
+
+    @Test fun `a read-only refusal of a move reads the role of the source space again`() = runTest {
+        val recorder = Recorder { request ->
+            if (request.url.encodedPath == "/api/spaces") {
+                json("""{"spaces":[{"id":"$SPACE_A","role":"editor","timezone":"UTC","name":"S","locale":"en"}]}""")
+            } else {
+                json("""{"error":{"code":"space_read_only"}}""", HttpStatusCode.Forbidden)
+            }
+        }
+        recorder.api.spaces.refresh()
+        val moves = moves(recorder)
+        val access = moves.api(Tenant.Space(SPACE_A)).spaceAccess(SPACE_A)
+
+        moves.repository.move("i1", Tenant.Space(SPACE_A), "p1", Tenant.Space(SPACE_B))
+
+        assertEquals(false, access.readOnly.value)
     }
 
     @Test fun `a waiting change goes out before the move and without a connection nothing is sent or queued`() =
