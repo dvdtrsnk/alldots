@@ -934,7 +934,7 @@ it("loses its mark to a move and keeps the version that a pass of its own accoun
       expect(waiting.rowCount).toBe(1);
     });
     await pass.query("COMMIT");
-    await move;
+    expect(await move).toBe(1);
   } finally {
     pass.release();
   }

@@ -641,17 +641,21 @@ export async function listBoundEventRemoteStatesOfAccount(
   );
 }
 
-/** Removes the base of a day the space did not have (`withDayBase`) from states of the calendar, whatever else they hold. */
+/**
+ * Removes the base of a day the space did not have (`withDayBase`) from states of the calendar, whatever else they hold.
+ * Returns the rows changed, none when no state holds one by now.
+ */
 export async function forgetBoundDayBases(
   client: Queryable,
   calendarItemId: string,
   remoteIds: readonly string[],
-): Promise<void> {
-  await client.query(
+): Promise<number> {
+  const result = await client.query(
     `UPDATE bound_event_remote_state SET base_snapshot = base_snapshot - 'dayBase'
       WHERE calendar_item_id = $1 AND remote_id = ANY($2::text[]) AND base_snapshot ? 'dayBase'`,
     [calendarItemId, remoteIds],
   );
+  return result.rowCount ?? 0;
 }
 
 /** Stores the provider's answer of a bound remote event; returns the rows changed, none when the state is gone. */
