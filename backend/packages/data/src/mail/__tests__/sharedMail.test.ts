@@ -733,4 +733,34 @@ describe("the mail of a shared project", () => {
     );
     expect(read.body.replyTo ?? null).toBeNull();
   });
+
+  it("copies the adder's own sent message and holds it once when its recipient adds the conversation", async () => {
+    const threadId = await shared();
+    const [first] = (await threadDetail(owner)).messages;
+    if (!first) throw new Error("No message");
+    const created = await inMember(editor, () =>
+      createMailDraftCreateRouteHandler(pool)({
+        ...replyContext(editor),
+        body: {
+          mailboxId: editor.mailbox.id,
+          mode: "reply",
+          body: "my own answer",
+          replyTo: { spaceId, emailId: first.emailId },
+        },
+      }),
+    );
+    const transport = recordingTransport();
+    const sent = await inMember(editor, () =>
+      sendMailDraft(pool, created.body.id, sendAdapters(transportFor(transport))),
+    );
+    if (!sent.threadId) throw new Error("The sent message has no thread");
+    await runShare(editor, sent.threadId);
+
+    const raw = transport.sent[0]?.raw.toString("utf8") ?? "";
+    const header = /^Date: (.+)$/m.exec(raw)?.[1];
+    const dates = (await threadDetail(owner)).messages.map((message) => new Date(message.date ?? "").toISOString());
+    expect(dates).toContain(new Date(header ?? "").toISOString());
+    expect(sent.threadId).toBe(threadId);
+    expect(raw).toContain("In-Reply-To: <1@x.test>");
+  });
 });
