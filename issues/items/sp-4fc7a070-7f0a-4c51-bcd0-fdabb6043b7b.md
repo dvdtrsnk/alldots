@@ -10,10 +10,10 @@ parent: "sp-076b81db-7ecc-48fe-a6e5-04c085cd023e"
 assignees: []
 milestone: null
 createdAt: "2026-12-25T10:40:35.168Z"
-updatedAt: "2026-12-25T11:39:14.434Z"
+updatedAt: "2026-12-25T11:51:14.688Z"
 closedAt: null
 source: null
-approval: {"specSha256":"5fded933a4b16f79c2349005431aa1dd00bc847470606c355983c1671ce2c675","source":"repository","actor":"claude-delegated-by-david","at":"2026-12-25T11:39:14.434Z"}
+approval: {"specSha256":"8fc4996f7b5b28ec20606748a9f93fc57398f5866ba0f4ca4cbbc09a9af50656","source":"repository","actor":"claude-delegated-by-david","at":"2026-12-25T11:51:14.688Z"}
 resolution: null
 ---
 **Blocked by:** sp-31848f25-7f5b-47cb-a13b-abd86b416e1f, sp-384c97b9-5b1b-4a67-97d8-55cfd9709af0, sp-1870f753-d8e7-4272-a5c0-0581564535a7, sp-bd7ccdad-6a8a-406d-8421-d018e4ee8f99, sp-ee0b9151-87b8-4953-a412-f1c069d51c35
@@ -26,7 +26,7 @@ Today the app carries `space: String?` on almost every `AppDestination`, but the
 
 Interface: `issues/decisions/sp-8f57fc03-6223-440a-a6b1-525a9f722da6-client-contract.md`, sections 4 (personal links), 5 (something that moved), 6 (moving a single item). Screens: `issues/decisions/sp-8f57fc03-6223-440a-a6b1-525a9f722da6-approved-screens.md`, sections 1 and 5.
 
-**Start:** when its blockers are merged; the server is a fake one until sp-3e23e46f-de27-4f4e-936f-069c4a51487a. sp-4c9ca67a-5566-4825-a3ce-fb0a4e8dd28d may run beside it: it touches neither Overview, Collections, NoteEditor nor a file of the app named here. Taken from sp-ee0b9151-87b8-4953-a412-f1c069d51c35 as they are: `.itemMoveQuestion`, `.holdsScreen`, `ScreenHold` and `LostSpacesModel.projectName(of:)`.
+**Start:** when its blockers are merged; the server is a fake one until sp-3e23e46f-de27-4f4e-936f-069c4a51487a. sp-4c9ca67a-5566-4825-a3ce-fb0a4e8dd28d may run beside it: they share only `apple/Projects/App/Resources/Localizable.xcstrings`, `scripts/architecture-policy.json` and `docs/architecture.md`, each in entries of its own. Taken from sp-ee0b9151-87b8-4953-a412-f1c069d51c35 as they are: `.itemMoveQuestion`, `.holdsScreen`, `ScreenHold` and `LostSpacesModel.projectName(of:)`.
 **Host:** needs a trial by hand in a simulator: Mac mini (step 9).
 
 Paths are under `mobile/`. `App/` = `apple/Projects/App/Sources/`, `Ov/` and `Co/` = `apple/Modules/Features/{Overview,Collections}/Sources/`.
