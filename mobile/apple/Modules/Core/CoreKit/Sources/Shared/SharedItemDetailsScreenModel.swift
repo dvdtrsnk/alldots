@@ -65,6 +65,8 @@ extension SharedItemDetailsScreenModel {
         mapped.saving = state.saving
         mapped.repeatLock = state.repeatLock.map(repeatLock)
         mapped.repeatRevision = Int(state.repeatRevision)
+        mapped.offersReminder = state.offersReminder
+        mapped.move = CoreKit.ItemMoveView(state.move)
         return mapped
     }
 
@@ -130,6 +132,7 @@ extension SharedItemDetailsScreenModel {
         case .deleted: .deleted
         case .showPerson(let effect): .showPerson(personId: effect.personId)
         case .sharedToSpace(let effect): .sharedToSpace(spaceId: effect.spaceId, eventId: effect.eventId)
+        case .moved(let effect): .moved(itemId: effect.itemId, spaceId: effect.spaceId)
         }
     }
 
@@ -248,6 +251,8 @@ extension ItemDetailsAction {
         case .acceptMerge(let proposalId): SharedSDK.ItemDetailsActionAcceptMerge(proposalId: proposalId)
         case .dismissMerge(let proposalId): SharedSDK.ItemDetailsActionDismissMerge(proposalId: proposalId)
         case .dismissMergeRefusal: SharedSDK.ItemDetailsActionDismissMergeRefusal.shared
+        case .confirmMove: SharedSDK.ItemDetailsActionConfirmMove.shared
+        case .dismissMove: SharedSDK.ItemDetailsActionDismissMove.shared
         }
     }
 }

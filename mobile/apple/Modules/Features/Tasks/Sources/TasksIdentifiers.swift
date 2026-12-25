@@ -2,10 +2,8 @@
 enum TasksIdentifiers {
 
     static let screen = "tasks.screen"
-    /// Followed by the space's id: the header of the section of the tasks of a shared space in the member's day.
-    static let spaceSectionPrefix = "tasks.space."
-    /// The line that names the spaces whose tasks could not be read.
-    static let unavailableSpaces = "tasks.unavailableSpaces"
+    /// The line that names the shared projects whose tasks could not be read.
+    static let unavailableProjects = "tasks.unavailableProjects"
     /// The switch that puts a task or event of a space in the member's day or takes it out.
     static let inMyDay = "details.inMyDay"
     /// The line that says the member can only read the space.
