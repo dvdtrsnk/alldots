@@ -331,6 +331,26 @@ export async function listMailThreadLinks(
 }
 
 /**
+ * The thread links to `spaceId` that no request asked for: the move of a project cut them from `Threads.project` edges.
+ * In order of thread and project, after `after`.
+ */
+export async function listUnaskedMailThreadLinks(
+  client: PoolClient,
+  spaceId: string,
+  page: { after: MailThreadLink | null; limit: number },
+): Promise<MailThreadLink[]> {
+  const { rows } = await client.query<{ item_a: string; item_b: string }>(
+    `SELECT item_a, item_b FROM personal_space_links
+      WHERE tenant_id = app_tenant_default() AND database_key = 'threads' AND relation_key = 'project'
+        AND item_a_tenant_id = tenant_id AND item_b_tenant_id = $1 AND metadata->>'askedAt' IS NULL
+        AND ($2::uuid IS NULL OR (item_a, item_b) > ($2, $3::uuid))
+      ORDER BY item_a, item_b LIMIT $4`,
+    [spaceId, page.after?.threadItemId ?? null, page.after?.projectId ?? null, page.limit],
+  );
+  return rows.map((row) => ({ threadItemId: row.item_a, spaceId, projectId: row.item_b }));
+}
+
+/**
  * Ends the add `askedAt` names without a source: its link goes, but the pointer of a move goes back to what it was. A later
  * ask stays. `false` when no link was deleted.
  */

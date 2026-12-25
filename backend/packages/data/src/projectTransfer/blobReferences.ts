@@ -38,6 +38,16 @@ export async function listBlobReferences(client: PoolClient, itemIds: readonly s
 }
 
 /** A row of `blobs` as it goes to the other tenant; `createdAt` is text, which keeps the microseconds. */
+/** The blobs the mail attachments of the messages among `itemIds` name. */
+export async function listMailBlobIds(client: PoolClient, itemIds: readonly string[]): Promise<string[]> {
+  const { rows } = await client.query<{ blob_id: string }>(
+    `SELECT DISTINCT blob_id FROM mail_attachments
+      WHERE tenant_id = app_tenant_default() AND message_item_id = ANY($1::uuid[]) AND blob_id IS NOT NULL`,
+    [itemIds],
+  );
+  return rows.map((row) => row.blob_id);
+}
+
 export interface SourceBlob {
   id: string;
   mimeType: string;

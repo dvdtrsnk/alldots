@@ -58,6 +58,10 @@ export function setSharedMailRuntime(runtime: SharedMailRuntime | null): void {
   boundRuntime = runtime;
 }
 
+export function getSharedMailRuntime(): SharedMailRuntime | null {
+  return boundRuntime;
+}
+
 /** Throws without a binding, so the queue keeps the job. */
 export function requireSharedMailRuntime(): SharedMailRuntime {
   if (boundRuntime === null) throw new Error("The shared mail runtime is not bound");
