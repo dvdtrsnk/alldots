@@ -426,6 +426,8 @@ async function pairOne(
   PassEnd | { paired: LiveBoundEvent; stored: BoundRemoteEvent[]; changes: BoundChange[] } | { paired: null }
 > {
   const { userId } = pairing;
+  // The records are the space's, which the member's transaction cannot read. One written after this names a version the
+  // pairing does not know, so a later move compares nothing, keeps the space's values and tells the member.
   const openRecords = await readOwnSourceRecords(pool, match, userId);
   return withTransaction(pool, async (client) => {
     const entered = await enterClaimedStep(client, input, passId);
@@ -781,6 +783,14 @@ function resumedNotice({ resumed, spaceEventId }: Extract<BoundSpaceOutcome, { k
   return { isNoticeDue: resumed.isNoticeDue, spaceEventId: spaceEventId ?? resumed.change.live.row.spaceEventId };
 }
 
+/** Stores the state in the place of another one the calendar has of the same item of the space. */
+async function insertInPlace(client: PoolClient, state: BoundRemoteEvent): Promise<void> {
+  const { calendarItemId, spaceTenantId, spaceEventId } = state;
+  const former = await getBoundEventRemoteStateOfSpaceEvent(client, spaceTenantId, spaceEventId, calendarItemId);
+  if (former !== null) await deleteBoundEventRemoteStates(client, calendarItemId, [former.remoteId]);
+  await insertBoundEventRemoteState(client, state);
+}
+
 /**
  * Stores the state of an exception as the run that stopped would have, joined to the item that this made or found, so that
  * the push that waits there merges the provider's next version against it. It has no ETag: that push reads the provider.
@@ -798,7 +808,7 @@ async function joinStopped(
   if (current?.nonce !== state.nonce) return;
   await tellResumed(client, input, change, { isNoticeDue, spaceEventId });
   await deleteBoundEventRemoteStates(client, calendarItemId, [remoteId]);
-  await insertBoundEventRemoteState(client, { ...state, etag: null, nonce: newSyncNonce() });
+  await insertInPlace(client, { ...state, etag: null, nonce: newSyncNonce() });
 }
 
 /**
@@ -928,12 +938,7 @@ export async function applyBoundOperation(
     const isHeld = outcome.heldBack === true;
     const isBrought = follows === "brought";
     const insert = async (state: BoundRemoteEvent): Promise<void> => {
-      const { spaceTenantId, spaceEventId } = state;
-      if (spaceTenantId === binding.spaceId) {
-        const former = await getBoundEventRemoteStateOfSpaceEvent(client, spaceTenantId, spaceEventId, calendarItemId);
-        if (former !== null) await deleteBoundEventRemoteStates(client, calendarItemId, [former.remoteId]);
-      }
-      await insertBoundEventRemoteState(client, state);
+      await (state.spaceTenantId === binding.spaceId ? insertInPlace : insertBoundEventRemoteState)(client, state);
       pass.knownBoundStates.add(boundStateKey(state));
     };
     if (resumed.kind === "update" && !isHeld) {

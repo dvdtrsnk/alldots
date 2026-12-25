@@ -1336,7 +1336,7 @@ describe("a member's change that waits for its push", () => {
     expect(await queuedPushes(world)).toEqual([]);
   });
 
-  it("stays on an occurrence whose exception was set back by a pass that ended before it forgot the state", async () => {
+  it("reaches the calendar for an occurrence whose exception was set back by a pass that ended before it forgot the state", async () => {
     const world = await worlds.newWorld();
     const { a } = world;
     const seriesId = await worlds.attachRemote(world, a, weekly("weekly"), {
@@ -1350,12 +1350,16 @@ describe("a member's change that waits for its push", () => {
     expect(await propertiesOf(exception.id)).toMatchObject({ occurrenceDate: "2026-12-09", timeFrom: "09:00" });
     await worlds.edit(world, a, exception.id, { place: "Room B" });
 
-    expect(await runQueuedPush(world, a, exception.id)).toEqual({ kind: "nothing" });
+    // The first forgets the state of the exception that is gone, and the change starts over as one of the plain day.
+    expect(await runQueuedPush(world, a, exception.id)).toEqual({ kind: "superseded" });
+    expect((await worlds.boundStates(a)).map((state) => state.remoteId)).toEqual(["weekly"]);
+    expect(await runQueuedPush(world, a, exception.id)).toMatchObject({ kind: "sent" });
 
-    expect(await propertiesOf(exception.id)).toMatchObject({ occurrenceDate: "2026-12-09", place: "Room B" });
+    expect(await propertiesOf(exception.id)).toMatchObject({ date: "2026-12-09", place: "Room B" });
     expect(await overwrittenNotices(exception.id)).toBe(0);
     expect((await worlds.pushes(world)).map((push) => push.status)).toEqual(["sent"]);
-    expect((await worlds.boundStates(a)).map((state) => state.remoteId)).toEqual(["weekly"]);
+    const sent = a.fake.events("work").filter(({ seriesRemoteId }) => seriesRemoteId === "weekly");
+    expect(sent.map(({ fields }) => fields.place)).toEqual(["Room B"]);
   });
 
   it("is sent once also when the provider answers the write of an exception without an ETag", async () => {
