@@ -305,10 +305,37 @@ describe("a project with files, pages and subpages that is shared and ended", ()
     ).rejects.toMatchObject({ code: "project_shared" });
   });
 
+  it("lets the invited person read the notes of the linked person and their subpage", async () => {
+    const copy = await personInSpace();
+    expect(await syncedState(shared, copy)).toContain("Notes on Petra");
+    const pageBlock = (await pageTexts(copy)).find((text) => text.startsWith("page:"))!;
+    expect(await syncedState(shared, pageBlock.slice("page:".length))).toContain("pollen");
+  });
+
+  async function personInSpace(): Promise<string> {
+    const { rows } = await adminPool.query<{ id: string }>(
+      "SELECT id FROM items WHERE tenant_id = $1 AND properties ->> 'name' = 'Petra'",
+      [shared.spaceId],
+    );
+    return rows[0]!.id;
+  }
+
   describe("after the return", () => {
     let copyInSpace: string;
+    let addedSubpage: string;
 
     beforeAll(async () => {
+      // The invited person adds a sentence and a subpage to the notes of the person.
+      const personCopy = await personInSpace();
+      await asEditor(shared, () =>
+        withTransaction(pool, (client) => appendPageText(client, personCopy, "likes tulips")),
+      );
+      const added = await asEditor(shared, () =>
+        withTransaction(pool, (client) =>
+          createSubpageWithClient(client, { parent: { itemId: personCopy }, title: "Vet" }, "user"),
+        ),
+      );
+      addedSubpage = added.pages[0]!.pageItemId;
       // The person writes in the space; an old client sends what it wrote before the move.
       await asEditor(shared, () =>
         withTransaction(pool, (client) => appendPageText(client, root, "harvest in August")),
@@ -370,20 +397,36 @@ describe("a project with files, pages and subpages that is shared and ended", ()
       expect(await pageTexts(root)).toContain(`page:${trashedSubpage}`);
     });
 
-    it("has the notes of the person once, also after a second round trip", async () => {
+    it("has what was added to the notes of the person on the original, with the version from before", async () => {
+      expect(await pageTexts(person)).toEqual(expect.arrayContaining(["Notes on Petra", "likes tulips"]));
+      expect(await pageTexts(person)).toContain(`page:${addedSubpage}`);
+      const personDocId = await docIdOf(person);
+      const before = readPageBlocks(await own(() => openDocVersionAt(pool, personDocId, beforeShare))).map(plain);
+      expect(before).toContain("Notes on Petra");
+      expect(before).not.toContain("likes tulips");
+    });
+
+    it("has nothing of the notes twice after a second round trip", async () => {
       const notes = async () => ({ page: await pageTexts(person), subpage: await pageTexts(personSubpage) });
-      const expected = { page: ["Notes on Petra", `page:${personSubpage}`], subpage: ["pollen"] };
-      expect(await notes()).toEqual(expected);
+      const expected = await notes();
+      expect(expected.subpage).toEqual(["pollen"]);
+      expect([...expected.page].sort()).toEqual(
+        ["Notes on Petra", `page:${personSubpage}`, "likes tulips", `page:${addedSubpage}`].sort(),
+      );
       const again = await shareWithEditor(adminPool, pool, owner, root, shared.editor);
       const back = await endShare(pool, owner, root);
       await runTransferStrictly(pool, back.id);
       expect(again.spaceId).not.toBe(shared.spaceId);
       expect(await notes()).toEqual(expected);
-      const { rows } = await adminPool.query<{ n: number }>(
-        `SELECT count(*)::int AS n FROM items WHERE tenant_id = $1 AND properties ->> 'title' = 'Allergies'`,
+      const { rows } = await adminPool.query<{ title: string; n: number }>(
+        `SELECT properties ->> 'title' AS title, count(*)::int AS n FROM items
+          WHERE tenant_id = $1 AND properties ->> 'title' IN ('Allergies', 'Vet') GROUP BY 1 ORDER BY 1`,
         [owner.tenantId],
       );
-      expect(rows[0]?.n).toBe(1);
+      expect(rows).toEqual([
+        { title: "Allergies", n: 1 },
+        { title: "Vet", n: 1 },
+      ]);
     });
   });
 });
