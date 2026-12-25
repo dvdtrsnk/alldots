@@ -216,15 +216,15 @@ timeline, the agenda, the reminders, the search, the recordings (`/api/transcrip
   space_read_only`); the dry run answers `{ "preview": { "messages": 0, "attachments": 0, "attachmentBytes": 0, "attachmentsKnown": boolean } }` (`false` while older messages were not read, so there may be more), and a client shows it with the sentence that everybody in the
   project sees all messages, later ones too, before it adds. `DELETE` of it takes `?spaceId=&projectId=` and takes the conversation out.
   - In the space: `GET /api/mail/threads?projectId=&cursor=` (subprojects included), `GET /api/mail/threads/:id` (also by the id of the thread's item) with `"projects": [uuid]`, `"addedBy": [{ "userId", "displayName" }]`,
-    `"mine": uuid or null` (the reader's own thread), `"canRemove": boolean`; `GET /api/mail/messages/:emailId/content`, whose `contentState` `remote` has `"reason"`: `pending`,
+    `"mine": uuid or null` (the reader's own thread), `"canRemove": boolean`, `"itemId"` and `"tasks"`; `POST /api/mail/threads/:id/tasks`; `GET /api/mail/messages/:emailId/content`, whose `contentState` `remote` has `"reason"`: `pending`,
     `mailboxUnavailable`, `reauthorizationRequired`, `messageNotFound`, `providerUnreachable` or `attachmentTooLarge`; the attachments and their `save`; `DELETE
     /api/mail/threads/:threadId/project?projectId=`. The shapes are those of personal mail without account, folder and flags; a mail result of the search in a space has `"mine": uuid or null`. Everything else of mail is `404` in a space.
-  - `POST /api/mail/drafts` (personal) takes `"replyTo": { "spaceId", "emailId" }` and answers a draft in the person's own account; once sent, its conversation is added to the project.
+  - `POST /api/mail/drafts` (personal) takes `{ "mailboxId", "mode", "body"?, "replyTo": { "spaceId", "emailId" } }` and answers a draft in the person's own account; every read of the draft has `"replyTo"` with the `"projectIds"`. A sent answer of an owner or editor is added to the project; a forward and a viewer's answer are not.
 - **Events of a calendar** (sp-c07c84f7-756b-4e6a-b253-592796a9a1de, sp-19132209-9180-4f4c-8cf1-d49fd8c6e73c). `GET /api/events/:id/bindings` in a space also answers `"canChange": boolean` and `"lock": "organizedByOthers | readOnlyCalendar | guestsInvited" or
-  null`; an entry of its timeline has `"calendarLock"` with the same values, `null` when this person may change the event. A refused write is `403 calendar_event_locked` with `details.reason`. `GET
+  null`; an entry of its timeline has `"calendarLock"` with the same values, `null` when this person may change the event; so does an event answered as an item or a row of a query. The `lock` of the bindings is there also when `canChange` is `true`. A refused write is `403 calendar_event_locked` with `details.reason`. `GET
   /api/calendar/events/:id/attendance` in a space answers organizer and attendees to every member; `canRespond`, `canInvite` and `canRemove` say what this person may do.
 - An item of a shared project is attached to a message to Semp as a personal one is: `context` holds its `itemId` and the `databaseId` it has in the
-  project's tenant, and names no tenant; the server finds it (sp-e041f496-0481-4f23-9964-e2b9ced3bb7f). Runs and mail are the person's own only.
+  project's tenant, and names no tenant; the server finds it (sp-e041f496-0481-4f23-9964-e2b9ced3bb7f). A run is the person's own only. A conversation of the project's mail is attached as the item it is (`itemId`), one of the person's own mail as today.
 - A change in Semp's answer and an action that opens a project carry `"spaceId"`, `null` for a personal item
   (sp-e041f496-0481-4f23-9964-e2b9ced3bb7f).
 
@@ -248,14 +248,14 @@ letter names the decision that excludes it; "–" is a place that shows no such 
 | repeating task and its days | 11/02 | 08 | 08 | 09 | 10 | 08 | 09 | 09 | 13/04 | 13/02, 10 |
 | habit on a task | 13/02, V | – | 09, V | 09, V | 10, V | – | – | 09, V | 13/04, V | 13/02, V |
 | event, series and its days | 11/05 | 08 | 08 | – | 10 | 08 | 09, 10 | 09, 12 | 13/04 | 10 |
-| event whose calendar decides | 11/11, 11/12 | 08 | 08 | – | 10, 24 | 08 | 24 | 24 | 13/04 | 10 |
+| event whose calendar decides | 11/11, 11/12 | 08 | 08, 24 | – | 10, 24 | 08 | 24 | 24 | 13/04 | 10 |
 | page, subpage, picture in it | 11/04, H | – | 08 | – | – | 08 | – | 08, 12 | 13/04 | – |
 | file | 11/04 | 08 | 08 | – | – | 08 | 08, 09 | 08 | 13/04 | – |
-| recording, transcript | 11/05 | – | 12 | – | 12 (its event) | 08 | 12 | 12, 08 | 13/04, 12 | 12 |
+| recording, transcript | 11/05 | – | 12 | – | 12 (its event) | 08 | 12, 24 (who speaks) | 12, 08 | 13/04, 12 | 12 |
 | person | 11/02, 11/10 | 08 | 08 | 09 (on a row) | 10 (birthday) | 08 | 24 | 08, 24 | 13/04 | – |
 | company | 11/02, 11/10 | 08 | 08 | – | – | 08 | 24 | 08, 24 | 13/04 | – |
 | collection of the project and its rows | 11/02 | 08 | 08 | – | – | 08 | 08 | 08 | 13/04 | – |
-| mail conversation, its messages and attachments | 13/10, 11/13 | – | 24 | – | – | 24 | – | 24 | 13/04 | N |
+| mail conversation, its messages, attachments and tasks | 13/10, 11/13 | – | 24 | – | – | 24 | – | 24 | 13/04, 24 | N |
 | diary, health records, sleep, Library, Recipes | 13/01, P | P | 08, P | – | P | P | P | 08, P | P | P |
 | instructions and automations of the agent | 11/06 | – | 12 | – | – | – | – | 12 | 12 | – |
 | runs of the agent | 11/06 | – | 12 | – | – | – | – | 12 | 12 | A |

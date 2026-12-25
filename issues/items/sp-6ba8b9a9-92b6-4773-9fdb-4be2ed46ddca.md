@@ -10,10 +10,10 @@ parent: "sp-5c245428-a287-4510-a69a-8b09b356ad28"
 assignees: []
 milestone: null
 createdAt: "2026-12-25T08:59:48.114Z"
-updatedAt: "2026-12-25T12:26:50.702Z"
+updatedAt: "2026-12-25T12:18:23.856Z"
 closedAt: null
 source: null
-approval: {"specSha256":"7a7343d805e919c528c37a94681ed2cf95a7c8ebbc9c78e881e375fb4eab4da0","source":"repository","actor":"claude-delegated-by-david","at":"2026-12-25T12:26:50.702Z"}
+approval: {"specSha256":"7a7343d805e919c528c37a94681ed2cf95a7c8ebbc9c78e881e375fb4eab4da0","source":"repository","actor":"claude-delegated-by-david","at":"2026-12-25T12:18:23.856Z"}
 resolution: null
 ---
 **Blocked by:** sp-5d51c99c-ced5-4ecb-b910-0a318cf3c165, sp-79abbc6b-da28-4115-9b39-5650078a8969
