@@ -59,19 +59,19 @@ project_shared`.
   "blocked": "transferRunning | systemProject | partOfShared | accountInactive | null",
   "contents": {
     "shared": { "subprojects": 0, "tasks": 0, "pages": 0, "files": 0, "fileBytes": 0, "events": 0, "recordings": 0,
-                "transcripts": 0, "databases": 0, "heartbeats": 0, "hasAgentInstructions": false },
+                "transcripts": 0, "databases": 0, "heartbeats": 0, "mailThreads": 0, "lockedEvents": 0, "hasAgentInstructions": false },
     "copied": { "people": 0, "companies": 0 },
     "staysYours": { "links": [{ "databaseKey": "journal", "databaseName": null, "count": 2 }], "trashedItems": 0,
                     "hasOlderPageVersions": false, "agentRuns": 0, "mcpTools": 0 },
-    "notShared": { "organizedByOthers": 0, "readOnlyCalendar": 0, "guestsInvited": 0,
-                   "sharedSubprojects": [{ "projectId": "...", "name": "..." }] },
+    "notShared": { "sharedSubprojects": [{ "projectId": "...", "name": "..." }] },
     "connectedCalendarEvents": 0
   }
 } }
 ```
 
 `contents` is `null` when `blocked` is not. `databaseKey` is a system database's key and `databaseName` is `null`; for a database the
-person made it is the other way round. `connectedCalendarEvents` are the events among `shared.events` that stay in the owner's Google or
+person made it is the other way round; `staysYours.links` never holds `threads` or `emails`. `mailThreads` are conversations, copied whole and followed later. `lockedEvents` are the events among `shared.events` of which only
+their calendar changes name, time, place, repetition and guests (section 8). `copied` people and companies go with every value and their notes. `connectedCalendarEvents` are the events among `shared.events` that stay in the owner's Google or
 other connected calendar. Subprojects are always counted in `shared`, but for those already shared on their own: sharing has no choice of parts.
 
 ### Subprojects
@@ -130,8 +130,9 @@ Server: sp-8907ffd7-27f2-487c-b8fd-1b7c8abebf4e.
 |---|---|
 | `GET /api/shared-projects/places` | `{ "places": [{ "projectId", "spaceId", "areas": [option key], "parentProjectId": uuid or null }] }`: a row per project of a shared project that has a place, its subprojects too |
 | `PUT /api/shared-projects/:projectId/place` `{ "areas"?: [string], "parentProjectId"?: uuid or null }` | `{ "place": { ... } }`; a field left out stays; `400 validation_failed` (also a parent for a project that is not the root), `404` |
-| `GET /api/shared-projects/copies` | `{ "copies": [{ "spaceId", "kind": "person \| company \| file", "originalId", "copyId" }] }`: which person, company or file of a shared project is a copy of one of the person's own; empty for an invited person |
-| `GET /api/projects/:projectId/personal-links?subprojects=true` | `{ "links": [{ "databaseId", "databaseKey": string or null, "databaseName": string or null, "count", "items": [{ "id", "title", "threadId": uuid or null }] }] }`, at most 50 items per database, newest first; `threadId` is the id of the mail thread of an item of `threads` or `emails`, for `GET /api/mail/threads/:threadId` (it is not the id of the item), and `null` for every other item |
+| `GET /api/shared-projects/copies` | `{ "copies": [{ "spaceId", "kind": "person \| company \| file", "originalId", "copyId" }] }`: which person, company or file of a shared project is a copy of one of the person's own; for an invited person those they brought in |
+| `GET /api/projects/:projectId/personal-links?subprojects=true` | `{ "links": [{ "databaseId", "databaseKey": string or null, "databaseName": string or null, "count", "items": [{ "id", "title", "threadId": uuid or null }] }] }`, at most 50 items per database, newest first; mail is never among them, so `threadId` is always `null` |
+| `POST /api/shared-projects/:projectId/copies` `{ "itemId", "dryRun"?: true }` (sp-0c5ac93c-91d3-4c5e-9e59-8a625947d97c) | brings a person or company of the caller's own into the project, complete: `{ "copy": { "spaceId", "itemId" } }`; dry run `{ "preview": { "hasNotes": boolean, "companies": 0 } }`; `403 space_read_only`, `404` |
 
 In a read with `include=relations` a personal item's target in a shared project has `spaceId` beside its id and no title; the client reads the title in that tenant.
 
@@ -167,7 +168,7 @@ Server: sp-929bcb78-87d6-4d43-9da6-a271f6aca09d. `POST /api/items/:id/move-to-pr
 | dry run | `200 { "preview": { "changesAudience": boolean, "contents": <as in section 1> } }`; nothing is changed. `changesAudience` is `false` when both projects are in one tenant |
 | done at once | `200 { "item": { ... } }`, with the header of section 5 when the tenant changed |
 | has files or pages | `202 { "transfer": { "id", "state": "preparing" } }`; the item stays where it is, and then a read of the old address is `410 item_moved` |
-| refused | `403 space_read_only`, `403 space_owner_required` (out of a shared project by somebody else than its owner), `404`, `409 project_shared` (the root), `409 project_transfer_running`, `409 item_not_shareable` with `details.reason` `organizedByOthers`, `readOnlyCalendar` or `guestsInvited` |
+| refused | `403 space_read_only`, `403 space_owner_required` (out of a shared project by somebody else than its owner), `404`, `409 project_shared` (the root), `409 project_transfer_running`, `409 item_not_shareable` (a kind of item that belongs to no shared project; no event any more) |
 
 A subproject moved out of a shared project goes this way too, with everything below it; so does a project moved into one.
 
@@ -210,9 +211,18 @@ timeline, the agenda, the reminders, the search, the recordings (`/api/transcrip
 - A mail thread has `"suggestedProject": { "projectId", "spaceId" }` or `null`; an Inbox card's project options carry `"spaceId"`, `null` for a personal
   one, and a card proposed for a shared project holds that project's id as its `project` (sp-41f3c6c4-a290-4515-abc1-f8bf775523ed). The entry of the diary for a confirmed card that lies in a shared project has its
   `openTarget` with `"spaceId"`.
-- A mail thread's links to shared projects are `"spaceProjects": [{ "spaceId", "projectId" }]` in the thread, in the place of `spaceProject`; `PUT
-  /api/mail/threads/:threadId/space-project` adds one, `DELETE` of it takes `?spaceId=&projectId=` and removes that one
-  (sp-8907ffd7-27f2-487c-b8fd-1b7c8abebf4e).
+- **Mail** (sp-20cf1b6b-a500-4791-b4bb-f03bd0b4b200). A thread of the person's own mail has `"spaceProjects": [{ "spaceId", "projectId" }]`; `spaceProject`, the first of them, stays beside it until the
+  last implementation issue of epic 12. `PUT /api/mail/threads/:threadId/space-project` `{ "spaceId", "projectId", "dryRun"?: true }` adds the conversation, for every owner and editor (`403
+  space_read_only`); the dry run answers `{ "preview": { "messages": 0, "attachments": 0, "attachmentBytes": 0 } }`, and a client shows it with the sentence that everybody in the
+  project sees all messages, later ones too, before it adds. `DELETE` of it takes `?spaceId=&projectId=` and takes the conversation out.
+  - In the space: `GET /api/mail/threads?projectId=&cursor=` (subprojects included), `GET /api/mail/threads/:id` with `"projects": [uuid]`, `"addedBy": [{ "userId", "displayName" }]`,
+    `"mine": uuid or null` (the reader's own thread), `"canRemove": boolean`; `GET /api/mail/messages/:emailId/content`, whose `contentState` `remote` has `"reason"`: `pending`,
+    `mailboxUnavailable`, `reauthorizationRequired`, `messageNotFound`, `providerUnreachable` or `attachmentTooLarge`; the attachments and their `save`; `DELETE
+    /api/mail/threads/:threadId/project?projectId=`. The shapes are those of personal mail without account, folder and flags. Everything else of mail is `404` in a space.
+  - `POST /api/mail/drafts` (personal) takes `"replyTo": { "spaceId", "emailId" }` and answers a draft in the person's own account; once sent, its conversation is added to the project.
+- **Events of a calendar** (sp-c07c84f7-756b-4e6a-b253-592796a9a1de, sp-19132209-9180-4f4c-8cf1-d49fd8c6e73c). `GET /api/events/:id/bindings` in a space also answers `"canChange": boolean` and `"lock": "organizedByOthers | readOnlyCalendar | guestsInvited" or
+  null`; an entry of its timeline has `"calendarLock"` with the same values, `null` when this person may change the event. A refused write is `403 calendar_event_locked` with `details.reason`. `GET
+  /api/calendar/events/:id/attendance` in a space answers organizer and attendees to every member; `canRespond`, `canInvite` and `canRemove` say what this person may do.
 - An item of a shared project is attached to a message to Semp as a personal one is: `context` holds its `itemId` and the `databaseId` it has in the
   project's tenant, and names no tenant; the server finds it (sp-e041f496-0481-4f23-9964-e2b9ced3bb7f). Runs and mail are the person's own only.
 - A change in Semp's answer and an action that opens a project carry `"spaceId"`, `null` for a personal item

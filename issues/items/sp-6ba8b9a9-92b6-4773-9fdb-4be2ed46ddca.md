@@ -10,10 +10,10 @@ parent: "sp-5c245428-a287-4510-a69a-8b09b356ad28"
 assignees: []
 milestone: null
 createdAt: "2026-12-25T08:59:48.114Z"
-updatedAt: "2026-12-25T10:22:34.378Z"
+updatedAt: "2026-12-25T12:13:41.596Z"
 closedAt: null
 source: null
-approval: {"specSha256":"89b857d61c44843d62f1f129785916e4dc8f980e8b568957e979dd93a1d902f2","source":"repository","actor":"claude-delegated-by-david","at":"2026-12-25T10:22:34.378Z"}
+approval: {"specSha256":"7a7343d805e919c528c37a94681ed2cf95a7c8ebbc9c78e881e375fb4eab4da0","source":"repository","actor":"claude-delegated-by-david","at":"2026-12-25T12:13:41.596Z"}
 resolution: null
 ---
 **Blocked by:** sp-5d51c99c-ced5-4ecb-b910-0a318cf3c165, sp-79abbc6b-da28-4115-9b39-5650078a8969
@@ -55,7 +55,7 @@ A foreign key makes a writer wait for the move and then fail. A column without o
 - inline databases under a moved item (`databases.parent_item_id`), with their properties, relations, views and rows;
 - what the other parts add.
 
-People and companies linked to any of these are *copied*. Everything else at the other end of an edge stays.
+People and companies linked to any of these are *copied*, and so are the companies of a copied person; the people of a copied company are not. Everything else at the other end of an edge stays, linked mail too: its copy for the members is made after the move (sp-cfcf11ff-9a98-4a28-a40d-3ff5eea00bce).
 
 **Trash stays.** A trashed item is not in the set, and neither is what only it leads to. A task of a series that was cancelled for one day goes along as a skipped date of the series.
 
@@ -64,7 +64,7 @@ People and companies linked to any of these are *copied*. Everything else at the
 Read half, in the order of `docs/architecture/transactions-and-side-effects.md`: purge lock, item rows of the set in id order `FOR UPDATE` (a weaker lock does not stop the writers of section 2), the `databases` rows of its inline databases likewise, task-tree lock, the project-tree lock in shared mode (`lockProjectTreeShared`: it stops a change of the tree, and with the item locks nothing more is needed; exclusive, every new task of the person in any project would wait), then the set again. When it differs from the locked one, everything rolls back and starts anew.
 
 1. **Pointers.** An edge between a moved item and one that stays becomes a row of the new tenant table `personal_space_links` (`id`, relation key and database key of its side A, two ends of tenant and item id, `metadata`, `created_at`; unique over relation and ends; no foreign key on an end). An edge whose other end is copied gets none.
-2. **Copies.** Every person and company to copy gets a new id and a row in `project_transfer_copies` (space, kind, original, copy). The copy has the name, phones, contact and `emails` (which the seed of a space's People gets as a property), or the name, `ico` and `web`; nothing else. `selfPerson` is copied by name alone.
+2. **Copies.** Every person and company to copy gets a new id and a row in `project_transfer_copies` (space, kind, original, copy). The copy has every value of the item (owner's decision of 2026-12-25): name, relationship, phones, contact, birthday with `birthdayYearKnown`, last contact, columns of the person's own with their options, and `emails` (which the seed of a space's People gets as a property), or the name, `ico`, `web` and the like of a company; and the edges between a copied person and a copied company. Its notes page is added by sp-934e82ab-8cce-41ce-bf16-b8a050c7ed08. Links to anything else are not copied and give no trace. `project_transfer_copies` keeps in `base` the values the copy was made with, by which later issues tell a member's change from the owner's (sp-b76a935d-a98e-49ac-8805-76eccab2315e, sp-0c5ac93c-91d3-4c5e-9e59-8a625947d97c). `selfPerson` is copied by name alone.
 3. **Parked rows.** `item_origins`, `project_mail_signals`, sources of value links that stay, the `tags` of the projects, columns of inline databases that point to a database that stays, and grants on databases that stay go to `project_transfer_parked_rows` (transfer's space, table, item, row), from a closed list of tables with a typed reader each.
 4. **Delete.** Children before parents, table by table, with `DELETE ... RETURNING`; what it returns is what moves. Before the items are deleted, a fresh statement checks that nothing is left that would go with them by a cascade; anything found rolls back.
 5. **Create keys.** The rows of `idempotency_keys` of moved items go along, and `moved_create_keys` (personal tenant, key, item, space) keeps them for a device that repeats a create at the old address (issue 07 reads it).
@@ -116,13 +116,13 @@ A `settling` transfer never becomes `failed` (sp-5d51c99c-ced5-4ecb-b910-0a318cf
 
 - A project with subprojects, tasks with subtasks and a series, an inline database with views, people and companies is in the space after the move with the same ids, versions, times, order, pins, reminders and `project_kept_dates`; nothing of it is left in the personal tenant; the space is `active` with the owner as its only member.
 - **Nothing else moves.** Fixtures fill a second user's tenant with twins of the same keys and names, and the owner's tenant with foreign content. After the move every row of every tenant table of the second user is unchanged, and the owner's tenant differs only by the set, the pointers, the copies, the parked rows, the search rows, the kept create keys, the value links and rollups of items that stay, the Inbox cards that name a moved item and the log.
-- **Nothing private crosses.** Planted strings (a trashed task, an area's name, a person's relationship, birthday and notes, a diary title, a foreign project's name, a subtask's foreign project) are found in no column of the space's rows.
+- **Nothing private crosses.** Planted strings (a trashed task, an area's name, a diary title, a foreign project's name, a subtask's foreign project, and of a copied person the title of a linked diary entry, mail, health record and foreign project, and of a copied company the name of another person of it) are found in no column of the space's rows.
 - Each statement of the move sees rows of one tenant only (`current_setting('app.tenant_id')` and a count per half).
 - With the connection lost before the commit, at the commit's answer, and in each phase, a repeated job ends with the project once, whole, in exactly one tenant.
 - Races with two connections, each with the final values in the space or a refusal, never a lost confirmed write: an item update, a new subtask, a new edge, an option, a view, a task moved out of the project a moment before, a trash of a subproject, a new occurrence of a series, a change of a side row (`task_recurrence`) just before its delete.
 - While the move holds its locks, a new task with an edge in another project of the same person and in a second user's tenant does not wait (`waitForBackendBlockedBy`).
 - A lock that is not given in 5 seconds rolls back, and the next attempt succeeds.
-- An edge to a diary entry, a mail thread, a health record and a foreign project is a pointer with both ends; an edge to a person leads to the copy, and no pointer is made for it.
+- An edge to a diary entry, a mail thread, a health record and a foreign project is a pointer with both ends; an edge to a person leads to the copy, and no pointer is made for it. The copy has the relationship, birthday, last contact and own columns of the original and is linked to the copy of the person's company.
 - No notification, mail, calendar push, agent run or transcription starts because of the move (their tables and the queue are compared).
 - The jobs made in each half carry that half's tenant.
 - An owner whose account is suspended while the project is prepared: the move changes nothing, and the share is `cancelled`.
