@@ -1074,8 +1074,8 @@ GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.bound_event_remote_state TO al
 -- HMACs alone, `tag` of a constant and `fingerprint` of each shared field of the version, with the `sync_nonce` of the
 -- member's `bound_event_remote_state` as the key, so no other member can tell a value from it. It says something only
 -- while `tag` fits that nonce, which the member's transaction renews. `is_gone`: the version was the deletion of an
--- exception; `was_source`: the copy was the Event's source of truth; `is_notice_due`: the change took a value that waited
--- for its push, which the member is still to be told.
+-- exception; `was_source`: the copy was the Event's source of truth; `is_notice_due`: the member is still to be told that
+-- the change took a value that waited for its push, or that a move gave up one of theirs.
 CREATE TABLE public.bound_event_sync_records (
     tenant_id uuid DEFAULT public.app_tenant_default() NOT NULL,
     event_item_id uuid NOT NULL,

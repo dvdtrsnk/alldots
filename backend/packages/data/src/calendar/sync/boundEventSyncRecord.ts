@@ -66,7 +66,7 @@ export interface SyncRecord {
   isGone: boolean;
   /** The copy was the Event's source of truth. */
   wasSource: boolean;
-  /** The change took a value that waited for its push, which the member is still to be told. */
+  /** The member is still to be told that the change took a value that waited for its push, or gave up one of theirs. */
   isNoticeDue: boolean;
 }
 

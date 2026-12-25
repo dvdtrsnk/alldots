@@ -297,8 +297,8 @@ export function boundCancellations(
  * `earlier` one, with what a member changed after that. `lost` are the cancelled Events whose change was waiting for its
  * push: the caller tells the member before it deletes their states, and the push queued for each does when it does not
  * get there. After a move to the member's other copy they are the Events that lost their change with it, and
- * `overwritten` those that got that copy's value instead of theirs, which the caller tells too; `movedTo` is the
- * calendar of that copy. `follows` is set for a change of a copy that is not the Event's source: whether it was
+ * `overwritten` those that got that copy's value instead of theirs or kept one that the member had changed there, which
+ * the caller tells too; `movedTo` is the calendar of that copy. `follows` is set for a change of a copy that is not the Event's source: whether it was
  * `brought` into the space or only `stored`; `isSecondCopy` when that copy was paired beside the member's own source.
  * `namedBeside` says, of an exception whose state comes to name an item, whether that has only its series' content or
  * content of its own (`DayBase`). `comparedDays` are the exceptions of the member's other copy, by remote id, whose days a

@@ -43,7 +43,10 @@ export interface PushedSpaceEvent {
   restoresDay: boolean;
 }
 
-/** A change of a space Event a field of which another version of the member's event replaced. */
+/**
+ * A change of a space Event a field of which another version of the member's event replaced, or one of the member's in
+ * a copy the event moved to whose field the space keeps.
+ */
 export interface OverwrittenChange {
   /** The calendar that holds the version. */
   calendarItemId: string;
@@ -199,7 +202,7 @@ export function isLossTold(event: PushedSpaceEvent, state: BoundRemoteEvent): bo
 
 /**
  * Tells what the deletion of a bound event in `calendar` took of the waiting changes: the `lost` ones, before the
- * calendar's states are deleted, and those of which the version in the member's other calendar replaced a field.
+ * calendar's states are deleted, and those that a move to the member's other calendar lists as overwritten.
  */
 export async function settleDeletedChanges(
   client: PoolClient,
@@ -216,7 +219,7 @@ export async function settleDeletedChanges(
   }
 }
 
-/** Tells the binding member, in their personal tenant, that the provider's value replaced their change. */
+/** Tells the binding member, in their personal tenant, that another value replaced their change. */
 export async function notifyOverwritten(
   client: PoolClient,
   { ids, calendarItemId, accountItemId, spaceId }: OverwritingCalendar,

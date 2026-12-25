@@ -650,6 +650,11 @@ describe("what changes while the source member moves the event to another of the
   });
 
   describe("a second copy that lived beside the source's", () => {
+    type Shape = (remoteId: string, fields: Parameters<typeof weekly>[1]) => ReturnType<typeof remoteEvent>;
+    const aSeries: Shape = (remoteId, fields) => weekly(remoteId, fields, WEEKLY);
+    const aSingleEvent: Shape = (remoteId, fields) => lunch(remoteId, { ...ROOM, ...fields });
+    const TEXT = { description: "Agenda", url: "https://agenda.example" };
+
     /** The second copy, paired with another time; the space then goes on without it. */
     async function pairedBeside(others: ReturnType<typeof remoteEvent>[] = []) {
       const { world, eventId: seriesId } = await shared(weekly("weekly", {}, WEEKLY), { others });
@@ -660,19 +665,19 @@ describe("what changes while the source member moves the event to another of the
     }
 
     /** The pass of another member's copy changes the time in the space, which queues no push. */
-    async function bringOursBySync(world: BoundWorld, seriesId: string): Promise<void> {
-      world.b.fake.putEvent("work", weekly("weekly-b", {}, WEEKLY));
+    async function bringOursBySync(world: BoundWorld, eventId: string, shape: Shape = aSeries): Promise<void> {
+      world.b.fake.putEvent("work", shape("copy-b", {}));
       await worlds.pass(world.b);
-      world.b.fake.putEvent("work", weekly("weekly-b", { ...OURS }, WEEKLY));
+      world.b.fake.putEvent("work", shape("copy-b", OURS));
       await worlds.pass(world.b);
-      expect(await inSpace(seriesId)).toMatchObject(OURS);
+      expect(await inSpace(eventId)).toMatchObject(OURS);
       expect(await worlds.pushes(world)).toEqual([]);
     }
 
     const sends = async (world: BoundWorld, itemId: string) =>
       expect(await worlds.push(world, world.a, itemId)).toMatchObject({ kind: "sent" });
 
-    it.each([
+    const MEANWHILE = [
       {
         what: "a push changed the source's copy",
         others: [],
@@ -704,20 +709,101 @@ describe("what changes while the source member moves the event to another of the
         others: [],
         meanwhile: bringOursBySync,
       },
-    ])("changes nothing in the space when $what", async ({ others, meanwhile }) => {
-      const { world, seriesId } = await pairedBeside(others);
-      await meanwhile(world, seriesId);
-      const before = [await worlds.stored(seriesId), ...(await worlds.occurrencesOf(seriesId))];
-      const days = await shown(world);
-      move(world, []);
-      await worlds.pass(world.a);
+    ];
 
-      expect([await worlds.stored(seriesId), ...(await worlds.occurrencesOf(seriesId))]).toEqual(before);
-      expect(await shown(world)).toEqual(days);
-      expect(await worlds.boundStates(world.a)).toEqual([
-        { calendar: "other", remoteId: "copy", spaceEventId: seriesId },
-      ]);
-    });
+    it.each(each(MEANWHILE, PASS_WAYS))(
+      "keeps the space's time, which the member is told once, when $what, met by $way",
+      async ({ others, meanwhile, ...way }) => {
+        const { world, seriesId } = await pairedBeside(others);
+        await meanwhile(world, seriesId);
+        const before = [await worlds.stored(seriesId), ...(await worlds.occurrencesOf(seriesId))];
+        const days = await shown(world);
+        move(world, []);
+        await meet(world, way, seriesId);
+
+        expect([await worlds.stored(seriesId), ...(await worlds.occurrencesOf(seriesId))]).toEqual(before);
+        expect(await shown(world)).toEqual(days);
+        expect(await worlds.boundStates(world.a)).toEqual([
+          { calendar: "other", remoteId: "copy", spaceEventId: seriesId },
+        ]);
+        expect(await noticesOf(seriesId)).toEqual(TOLD);
+      },
+    );
+
+    it.each(each([{ bySync: false }, { bySync: true }], PASS_WAYS))(
+      "keeps the space's time of a single Event, which the member is told once, met by $way, another member's sync: $bySync",
+      async ({ bySync, ...way }) => {
+        const { world, eventId } = await shared(aSingleEvent("lunch", {}));
+        world.a.fake.putEvent("other", aSingleEvent("copy", THEIRS));
+        await worlds.pass(world.a);
+        if (bySync) {
+          await bringOursBySync(world, eventId, aSingleEvent);
+        } else {
+          await worlds.edit(world, world.b, eventId, OURS);
+          await sends(world, eventId);
+        }
+        move(world, []);
+        await meet(world, way, eventId);
+
+        expect(await inSpace(eventId)).toEqual({ ...ROOM, ...OURS });
+        expect(await noticesOf(eventId)).toEqual(TOLD);
+      },
+    );
+
+    it.each(PASS_WAYS)(
+      "keeps the space's time, which the member is told once, when the two were paired beside another member's source, met by $way",
+      async (way) => {
+        const world = await worlds.newWorld();
+        const { a, b, space } = world;
+        const eventId = await worlds.attachRemote(world, b, aSingleEvent("lunch-b", {}));
+        a.fake.putEvent("work", aSingleEvent("lunch", {}));
+        await worlds.pass(a);
+        a.fake.putEvent("other", aSingleEvent("copy", {}));
+        await worlds.pass(a);
+        a.fake.putEvent("other", aSingleEvent("copy", THEIRS));
+        await worlds.pass(a);
+        await runAsSystem("test", () => leaveSpace(pool, space, b.userId));
+        expect(await worlds.active(world, eventId)).toEqual(["a work sourceOfTruth", "a other observer"]);
+        move(world, []);
+        await meet(world, way, eventId);
+
+        expect(await worlds.active(world, eventId)).toEqual(["a other sourceOfTruth"]);
+        expect(await inSpace(eventId)).toEqual({ ...ROOM, ...OLD });
+        expect(await noticesOf(eventId)).toEqual(TOLD);
+      },
+    );
+
+    it.each([
+      { what: "another title", paired: { name: "Theirs" }, told: true },
+      { what: "another rule", paired: { recurrenceRule: "FREQ=WEEKLY;INTERVAL=2" }, told: true },
+      { what: "another description that is shared", paired: { description: "Theirs" }, told: true },
+      { what: "another link that is shared", paired: { url: "https://theirs.example" }, told: true },
+      { what: "another private description", paired: { description: "Theirs" }, privateDetails: true, told: false },
+      { what: "another private link", paired: { url: "https://theirs.example" }, privateDetails: true, told: false },
+      { what: "what it was paired with", paired: {}, told: false },
+      { what: "what its own sync brought", paired: {}, brought: { name: "Theirs" }, told: false },
+      { what: "the time the space has", paired: THEIRS, ours: THEIRS, told: false },
+    ])(
+      "tells the member that the space's series stays: $told, when the copy has $what",
+      async ({ paired, brought, ours = {}, privateDetails = false, told }) => {
+        const { world, eventId } = await shared(aSeries("weekly", TEXT), { privateDetails });
+        world.a.fake.putEvent("other", aSeries("copy", { ...TEXT, ...paired }));
+        await worlds.pass(world.a);
+        if (brought !== undefined) {
+          world.a.fake.putEvent("other", aSeries("copy", { ...TEXT, ...brought }));
+          await worlds.pass(world.a);
+          expect((await worlds.stored(eventId)).properties).toMatchObject(brought);
+        }
+        await worlds.edit(world, world.b, eventId, { ...ROOF, name: "Ours", ...ours });
+        await sends(world, eventId);
+        const { properties } = await worlds.stored(eventId);
+        move(world, []);
+        await meet(world, BY_PASS, eventId);
+
+        expect((await worlds.stored(eventId)).properties).toEqual(properties);
+        expect(await noticesOf(eventId)).toEqual(told ? TOLD : []);
+      },
+    );
 
     it("wins over a time another member's sync brought when the push of another change waits to send it too", async () => {
       const { world, seriesId } = await pairedBeside();
@@ -749,7 +835,7 @@ describe("what changes while the source member moves the event to another of the
       const expected = { name: "Ours", ...ROOF, timeFrom: "09:00", timeTo: "09:30" };
       expect((await worlds.stored(seriesId)).properties).toMatchObject(expected);
       expect(world.a.fake.event("other", "copy").fields).toMatchObject(expected);
-      expect(await noticesOf(seriesId)).toEqual([]);
+      expect(await noticesOf(seriesId)).toEqual(TOLD);
     });
   });
 

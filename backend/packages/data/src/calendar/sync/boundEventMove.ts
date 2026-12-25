@@ -107,7 +107,7 @@ import { listSyncRecordsByTag, writeSyncRecord } from "./boundEventSyncRecordSto
 import { enqueueCalendarBoundEventPush } from "./calendarAccountSyncEnqueue.js";
 import { refusedField } from "./calendarSyncPass.js";
 import { leaveVersionToMerge, listBoundEventRemoteStates, type BoundRemoteEvent } from "./calendarSyncStore.js";
-import { changedEventFields, mergeBoundEventFields } from "./eventMerge.js";
+import { changedEventFields, keepsOtherValue, mergeBoundEventFields } from "./eventMerge.js";
 import {
   awaitsMerge,
   baseFieldsOf,
@@ -264,15 +264,18 @@ async function carryOverMove(
   if (live !== null) move.waiting = await passOnWaitingChanges(move, source.id);
   const pairedCopy = pairedCopyOf(next.master);
   const paired = pairedCopy?.source;
-  if (former === null || pairedCopy === null || paired == null) return moved;
-  const known = copyIn(states, { calendarItemId: source.calendarItemId, spaceId, eventId }) ?? former;
   const scope = await recordScopeOf(client, events.id, binding);
-  if (paired.calendarItemId !== source.calendarItemId) return moved;
-  if (!isPairedVersion(paired.version, former, { known, open, scope, spaceId })) return moved;
+  const unseen = former === null ? null : unseenOf(former.master);
+  const tellKept = async () =>
+    live === null ? moved : { ...moved, ...(await tellKeptValues(move, live, next.master, { open, scope, unseen })) };
+  if (former === null || pairedCopy === null || paired == null) return tellKept();
+  const known = copyIn(states, { calendarItemId: source.calendarItemId, spaceId, eventId }) ?? former;
+  if (paired.calendarItemId !== source.calendarItemId) return tellKept();
+  if (!isPairedVersion(paired.version, former, { known, open, scope, spaceId })) return tellKept();
   if ([next.master, ...next.exceptions].some((state) => isUnoffered(state) || open.has(state.nonce))) {
     if (((await decideDeletion?.(null)) ?? "hold") === "hold") throw new UnfinishedCopyError();
     // Its next pass goes on from its records, and settles its days as the source's.
-    return moved;
+    return tellKept();
   }
   const resumed = await resumeCopies(move, { former: known, next }, pairedCopy.base, { binding, open, scope });
   move.resumedDays = resumed.days;
@@ -287,6 +290,43 @@ async function carryOverMove(
   if (unwritten.length > 0) throw new UnwrittenVersionsError(unwritten);
   const recordedIds = await recordCopy(move, [next.master, ...compared]);
   return { ...moved, comparedDays: compared.map(({ remoteId }) => remoteId), recordedIds };
+}
+
+/**
+ * Tells the member what the space keeps when nothing of the new copy's series or single Event is compared: a value they
+ * changed there since the pairing, which the next push writes over. A record of the version says so for a run that stops
+ * before the member's tenant told it; one that is open already gets that, and the pass that finishes it tells. Nothing of
+ * a version that is left to a merge, where the member's value stands.
+ */
+async function tellKeptValues(
+  move: Move,
+  item: ItemRow,
+  stored: BoundRemoteEvent,
+  { open, scope, unseen }: Omit<OpenRecords, "spaceId"> & { unseen: RemoteEventFields | null },
+): Promise<{ recordedIds?: string[] }> {
+  const { client, binding, left, overwritten } = move;
+  if (left.has(stored.remoteId) || awaitsMerge(stored)) return {};
+  const record = open.get(stored.nonce);
+  const { spaceId, privateDetails } = binding;
+  const resume = { version: null, item, scope, spaceId, ownDay: null, series: null };
+  const state = record === undefined ? stored : resumedState(record, stored, resume).state;
+  // Where the pairing kept nothing, all that the copy has otherwise than the space counts as changed.
+  const inSpace = async () => boundEventFields(await pushedEvent(move, item, move.waiting.get(item.id)), state);
+  const fields = pairedCopyOf(state)?.base ?? (await inSpace());
+  if (fields === null) return {};
+  const { base, provided, local } = await comparedCopy(move, item, state, { fields, unseen });
+  if (local === null || !keepsOtherValue(provided, { taken: base, local, privateDetails })) return {};
+  if (record !== undefined) {
+    await writeSyncRecord(client, { ...record, isNoticeDue: true });
+    return {};
+  }
+  overwritten.push(overwrittenIn(state, item, provided.name));
+  return { recordedIds: await recordCopy(move, [state]) };
+}
+
+function overwrittenIn(state: BoundRemoteEvent, item: ItemRow, name: string | null): OverwrittenChange {
+  const { calendarItemId } = state;
+  return { calendarItemId, eventItemId: item.id, name, version: overwrittenVersionOf(state) };
 }
 
 /** By their nonces, the records of the `states` whose version in the space is another than theirs. */
@@ -372,7 +412,7 @@ async function resumeCopies(
 
 /**
  * Records the versions of the new copy that the move dealt with, for a run that stops before the member's tenant ends the
- * bases of their days: none that is left to a merge. Answers their remote ids.
+ * bases of their days and tells what the member lost: none that is left to a merge. Answers their remote ids.
  */
 async function recordCopy(
   { client, events, binding, successor, overwritten, left }: Move,
@@ -678,18 +718,12 @@ async function carryFields(
     former?: BoundRemoteEvent | undefined;
   } = {},
 ): Promise<void> {
-  // Another provider may name the end of an event the first one has without, and give a timed one no zone of its own.
-  const known = withoutDerivedEnd(paired.fields, fieldsOf(state));
-  const provided = withoutDerivedEnd(providedOf(state, known), known);
-  const version = { fields: provided, detailsHidden: hiddenIn(state) };
-  const base = paired.unseen === null ? known : firstSeenBase(known, paired.unseen, version, item.properties);
-  if (provided.timeFrom !== null && provided.timeZone === null) provided.timeZone = base.timeZone;
-  const push = move.waiting.get(item.id);
-  const row = { ...state, baseSnapshot: { ...state.baseSnapshot, fields: base } };
-  const local = boundEventFields(await pushedEvent(move, item, push), row);
+  const { base, provided, local, row } = await comparedCopy(move, item, state, paired);
   if (local === null) return;
-  const merge = push === undefined ? null : mergeBoundEventFields({ ...base }, local, provided);
+  const version = { fields: provided, detailsHidden: hiddenIn(state) };
+  const merge = move.waiting.has(item.id) ? mergeBoundEventFields({ ...base }, local, provided) : null;
   let patch: Record<string, unknown>;
+  let isTold = merge !== null && merge.overwritten.length > 0;
   if (merge === null && series !== null) {
     const { privateDetails } = move.binding;
     const formerBase = former === undefined ? null : dayBaseOf(former);
@@ -707,18 +741,30 @@ async function carryFields(
     patch = exceptionPatch(version, item.properties, { privateDetails, taken, isNew: false });
   } else {
     const carried = merge === null ? withoutChangedHere(provided, base, local) : provided;
+    const { privateDetails } = move.binding;
+    // A series or a single Event: no pass settles it, so the next push writes over what the member changed there.
+    isTold ||= merge === null && keepsOtherValue(provided, { taken: carried, local, privateDetails });
     patch = spacePatch({ row, binding: move.binding }, { ...version, fields: carried }, item.properties);
   }
   Object.assign(patch, marks);
   if (!(await writeUnlessRefused(move, item, patch, stored, base))) return;
-  if (merge !== null && merge.overwritten.length > 0) {
-    move.overwritten.push({
-      calendarItemId: state.calendarItemId,
-      eventItemId: item.id,
-      name: merge.fields.name,
-      version: overwrittenVersionOf(state),
-    });
-  }
+  if (isTold) move.overwritten.push(overwrittenIn(state, item, merge === null ? provided.name : merge.fields.name));
+}
+
+/**
+ * The version `state` of the new copy (`provided`) and the item of the space (`local`, `null` for one no provider can
+ * have) with what they are compared with (`base`), which `row` has in the place of the stored version.
+ */
+async function comparedCopy(move: Move, item: ItemRow, state: BoundRemoteEvent, paired: PairedBase) {
+  // Another provider may name the end of an event the first one has without, and give a timed one no zone of its own.
+  const known = withoutDerivedEnd(paired.fields, fieldsOf(state));
+  const provided = withoutDerivedEnd(providedOf(state, known), known);
+  const version = { fields: provided, detailsHidden: hiddenIn(state) };
+  const base = paired.unseen === null ? known : firstSeenBase(known, paired.unseen, version, item.properties);
+  if (provided.timeFrom !== null && provided.timeZone === null) provided.timeZone = base.timeZone;
+  const row = { ...state, baseSnapshot: { ...state.baseSnapshot, fields: base } };
+  const local = boundEventFields(await pushedEvent(move, item, move.waiting.get(item.id)), row);
+  return { base, provided, local, row };
 }
 
 /** `provided` with the value of `base` in every field that the space has another value of. */

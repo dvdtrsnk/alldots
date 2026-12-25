@@ -1,6 +1,9 @@
 import "../domainWriteHooks.js";
 import type { Pool } from "pg";
+import { runInTenant } from "@alldots/shared";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { handleCalendarAccountSyncTask } from "../calendar/sync/calendarAccountSyncJob.js";
+import { CalendarSyncReauthorizationRequiredError } from "../calendar/sync/adapter.js";
 import type { BoundChange } from "../calendar/sync/boundEventSync.js";
 import {
   AT_ELEVEN,
@@ -57,6 +60,10 @@ async function stopping(kind: BoundChange["kind"], run: () => Promise<unknown>):
   Object.assign(STOP, { at: "after", kind });
   await expect(run()).rejects.toThrow("The run stopped");
 }
+
+/** An Event of one day with the times of the series. */
+const singleEvent: typeof weekly = (remoteId, fields, extra) =>
+  weekly(remoteId, { ...fields, recurrenceRule: null }, extra);
 
 const HERE = { place: "Room A" };
 const THERE = { place: "Clinic" };
@@ -148,16 +155,87 @@ describe("a copy with a version of its own that the Event moves to, after a pass
     },
   );
 
-  it.each(STOPS)("leaves the space as it is when the two had lived side by side (it stopped: $stops)", async (c) => {
-    const t = await beforeMove();
-    t.put(AT_THREE, {});
-    await worlds.pass(t.second);
-    t.a.fake.putEvent("work", weekly("weekly", THERE, SHARED_UID));
-    await runOrStop(c.stops, "update", () => worlds.pass(t.a));
-    await t.move();
+  it.each(STOPS)(
+    "tells the member that the space keeps its time when the two had lived side by side (it stopped: $stops)",
+    async ({ stops }) => {
+      const t = await beforeMove();
+      t.put(AT_THREE, {});
+      await worlds.pass(t.second);
+      t.a.fake.putEvent("work", weekly("weekly", THERE, SHARED_UID));
+      await runOrStop(stops, "update", () => worlds.pass(t.a));
+      await t.move();
 
-    expect(await t.ends()).toMatchObject({ space: { place: "Clinic", timeFrom: "09:00" }, told: 0, open: 0 });
-  });
+      expect(await t.ends()).toMatchObject({ space: { place: "Clinic", timeFrom: "09:00" }, told: 1, open: 0 });
+    },
+  );
+
+  it.each(STOPS)(
+    "tells the member that the space keeps its place when it was paired before the former one's change was stored (it stopped: $stops)",
+    async ({ stops }) => {
+      const t = await beforeMove();
+      t.a.fake.putEvent("work", weekly("weekly", THERE, SHARED_UID));
+      await runOrStop(stops, "update", () => worlds.pass(t.a));
+      t.put({ place: "Attic" }, {});
+      await worlds.pass(t.second);
+      t.a.fake.putEvent("work", weekly("weekly", { ...THERE, ...AT_THREE }, SHARED_UID));
+      await worlds.pass(t.a);
+      await t.move();
+
+      expect(await t.ends()).toMatchObject({ space: { place: "Clinic", timeFrom: "15:00" }, told: 1, open: 0 });
+    },
+  );
+
+  it.each(STOPS)(
+    "tells the member once that the space keeps its time after its own last pass, when the two had lived side by side (that stopped: $stops)",
+    async ({ stops }) => {
+      const t = await beforeMove();
+      t.put(AT_THREE, {});
+      await worlds.pass(t.second);
+      t.a.fake.putEvent("work", weekly("weekly", { ...HERE, name: "Renamed" }, SHARED_UID));
+      await worlds.pass(t.a);
+      t.put({ ...AT_THREE, ...THERE }, {});
+      await runOrStop(stops, "update", () => worlds.pass(t.second));
+      await t.move();
+
+      expect(await t.ends()).toMatchObject({ space: { place: "Clinic", timeFrom: "09:00" }, told: 1, open: 0 });
+    },
+  );
+
+  it.each([
+    { what: "a series", event: weekly, stops: false },
+    { what: "a series", event: weekly, stops: true },
+    { what: "a single Event", event: singleEvent, stops: false },
+    { what: "a single Event", event: singleEvent, stops: true },
+  ])(
+    "tells the member once that the space keeps the time of $what when its last pass stopped and its account waits for a sign-in (the move stopped: $stops)",
+    async ({ event, stops }) => {
+      const world = await worlds.newWorld();
+      const { a } = world;
+      await worlds.writeThrough(world, a, true);
+      const eventId = await worlds.attachRemote(world, a, event("former", HERE, SHARED_UID));
+      const second = await worlds.secondAccount(a, "second");
+      second.fake.putEvent("second", event("moved", { ...HERE, ...AT_THREE }, SHARED_UID));
+      await worlds.pass(second);
+      second.fake.putEvent("second", event("moved", { ...THERE, ...AT_THREE }, SHARED_UID));
+      await stopping("update", () => worlds.pass(second));
+      a.fake.deleteEvent("work", "former");
+      second.fake.failNext = new CalendarSyncReauthorizationRequiredError();
+      await runInTenant(a.tenantId, () =>
+        handleCalendarAccountSyncTask(pool, { accountItemId: second.accountId }, { adapters: second.fake.registry() }),
+      );
+      // The passes that mark the deletion and that read the calendars after the mark.
+      for (let passes = 0; passes < 2; passes += 1) await worlds.pass(a);
+      expect(await worlds.active(world, eventId)).toContainEqual("a work sourceOfTruth");
+      await runOrStop(stops, "cancel", () => worlds.pass(a));
+      expect(await worlds.active(world, eventId)).toEqual(["a second sourceOfTruth"]);
+      await worlds.settle(world, [a, second]);
+      for (const account of [a, second, a, second]) await worlds.pass(account);
+
+      expect((await worlds.stored(eventId)).properties).toMatchObject({ place: "Clinic", timeFrom: "09:00" });
+      expect(await copies.toldOverwritten(world)).toBe(1);
+      expect(await ends.openRecords([a, second])).toBe(0);
+    },
+  );
 
   it.each(STOPS)(
     "brings the time of a day that it had from the start, beside what its own last pass brought (that stopped: $stops)",

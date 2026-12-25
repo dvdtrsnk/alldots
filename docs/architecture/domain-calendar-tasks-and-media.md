@@ -599,7 +599,12 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
       instead as in a conflict, the provider winning a field both changed, with one `calendar_change_overwritten`. An
       intent names no fields and its push sends the item as the space has it, so every field the space has another value
       of waits with it, also one that another member's sync wrote. The schedule is one field, and
-      `exceptionDates` merge by day. With `private_details` the new copy's description and link stay out of the space.
+      `exceptionDates` merge by day. Of the series or single Event, a title, place, time, rule or shared detail that the
+      new copy has otherwise than what it was paired with, and the space otherwise than the new copy, stays the space's,
+      and the next push writes it over the member's: the transaction that deletes the state of the old copy tells the
+      member with one `calendar_change_overwritten`, also when nothing of the copies is compared. When a run stops before
+      that, the record of the new copy says that the message is due. A copy that differed when it was paired, or whose pairing
+      kept nothing to compare with, is told too, since nothing says since when. With `private_details` the new copy's description and link stay out of the space.
     - The exceptions both copies have, matched by the day they stand for, are compared in the same way. One that only
       the new copy has is a new exception of the source. The item of one that only the old copy had goes back to its
       series, or is `cancelled` when the new copy's series or the space's lacks the day, and a change of it that waited is
@@ -608,7 +613,8 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
       member's tenant leaves the new copy's version to a merge (`leaveVersionToMerge`), and the move is made again
       (`applyBoundChangeWithMove`). So the push of the item's waiting or next change reads the provider first and
       merges, wherever a run stopped, and does not overwrite the refused values.
-    - The limits: with two other copies of the member the oldest becomes the source, and what differs in the other one
+    - The limits: a copy that lived side by side brings nothing into an Event in the trash, and nobody is told. With two
+      other copies of the member the oldest becomes the source, and what differs in the other one
       is not carried over, also when the oldest is deleted next, but for a changed day, which a pass settles once that
       copy is the source.
   - **A deletion that is held** (`calendar/sync/heldDeletions.ts`, `heldDeletionStore.ts`, `boundEventCancellation.ts`).
@@ -1161,10 +1167,10 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
   - **The record of a version** (`calendar/sync/boundEventSyncRecord.ts`, `bound_event_sync_records`, a tenant table of
     the space). The space's transaction of a sync, a push or a move ends with one row per item and binding for each
     version it dealt with, but for the deletion of a series master or single Event, also when it had nothing to write: whether the copy was the source, whether the exception was
-    gone, whether the member is still to be told of a value that waited, and an HMAC of a constant and of each shared
+    gone, whether the member is still to be told of a value that waited or that a move gave up, and an HMAC of a constant and of each shared
     field, with the `sync_nonce` of the member's state as the key. A copy that follows records only the fields it
     brought. Nothing is recorded of an exception that is held back or left to a merge, of a version whose
-    item is in the trash, of private details, of the address or of the ETag, so the space has no trace of what it does not have.
+    item is in the trash, of private details, of the address or of the ETag, and nothing in the space tells a value it does not have.
     - The member's transaction that stores the version renews the nonce, and the record then says nothing. While its tag
       fits the nonce the record is **open**: a run wrote the space and stopped before it stored the state.
     - The pass reads the open records of its calendars before it fetches them (`readOpenSyncRecords`) and offers these
@@ -1180,7 +1186,7 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
       nobody has. A run of the old copy that stopped after the pairing changed that copy as any other run does, so the two
       count as living side by side. While the new copy has an open record, or an exception no pass has offered, the
       deletion is held until its account was read (*A deletion that is held*); what is open after that is left to its
-      pass, and nothing is compared.
+      pass, which also tells the member what the space keeps of the series, and nothing is compared.
     - A deletion that is held leaves the records open. What an open record owes the member is told with the
       cancellation, the move, or the end of the binding, before its states go.
     - The export leaves the table out and no route answers it. A record goes with its item and with its binding, and the
@@ -1270,8 +1276,8 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
     transaction and queues `calendarBoundEventPush` (key `calendar-bound-event-push:<item id>`). The row of an
     occurrence item also has the fields whose value a person wrote last (`person_fields`: a text's key, or `schedule`
     for the date, the times and the zone, never a value). Every change of one adds it, also without a source and when
-    only private details changed; a write of the calendar sync or the binding removes it, and so does a change of the
-    series that gives the occurrence the series' own value again. A row with only these has the status `none` and is no
+    only private details changed; a write of the calendar sync or the binding removes it. An occurrence that follows a
+    change of its series, whoever made that, only loses those whose whole value is the series' own again. A row with only these has the status `none` and is no
     push. A later change replaces
     the operation and the binding, but not that the change is the restore of an occurrence (`restoredDay`) or waits for
     a pass (`seriesChanged`, `seriesRead`, `seriesHidden`), which a later change of the item keeps, and so does the intent
