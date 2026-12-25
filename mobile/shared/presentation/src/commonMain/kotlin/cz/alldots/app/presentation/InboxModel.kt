@@ -227,4 +227,7 @@ internal class InboxModel {
             chosen?.let { InboxSpaceTarget(it.spaceId, shared.name, it.project) }
         }
     }
+
+    /** Every field the card shows, in order. */
+    fun fieldsOf(card: InboxCard): List<InboxField> = groupsOf(card).flatMap { it.fields }
 }

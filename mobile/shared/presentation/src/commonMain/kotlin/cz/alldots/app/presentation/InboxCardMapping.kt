@@ -37,9 +37,6 @@ internal fun InboxModel.groupsOf(card: InboxCard): List<InboxGroup> {
     return if (adds) groups + InboxGroup("sharedProject", listOf(ADDED_PROJECT_FIELD)) else groups
 }
 
-/** Every field the card shows, in order. */
-internal fun InboxModel.fieldsOf(card: InboxCard): List<InboxField> = groupsOf(card).flatMap { it.fields }
-
 /** Every card of the stack as the screen shows it, the top one first. */
 internal fun InboxModel.cardStates(): List<InboxCardState> = cards.map { cardState(it) }
 

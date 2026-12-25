@@ -8,13 +8,13 @@ import cz.alldots.app.domain.InboxGroup
 import cz.alldots.app.domain.InboxSchema
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.applying
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
-import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.test.runCurrent
-import kotlinx.coroutines.test.runTest
 
 /** The shared projects in the project field of an Inbox card. */
 @OptIn(ExperimentalCoroutinesApi::class)

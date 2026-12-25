@@ -1,6 +1,5 @@
 package cz.alldots.app.presentation
 
-import cz.alldots.app.core.ProjectRef
 import cz.alldots.app.domain.AUTO_LANGUAGE
 import cz.alldots.app.domain.InboxCard
 import cz.alldots.app.domain.InboxChoice
