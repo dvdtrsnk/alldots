@@ -17,7 +17,9 @@ import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.delay
@@ -215,6 +217,16 @@ class BatchedReadsTest {
 
         assertEquals(0, server.batches.size)
         assertEquals(listOf("GET $AGENDA?i=0"), server.requests)
+    }
+
+    @Test fun `a full batch whose scope ended before it was sent lets its callers go`() = runTest {
+        val api = api()
+        val ended = CoroutineScope(StandardTestDispatcher(testScheduler) + Job().apply { cancel() })
+        val carrier = BatchedReads(api, ended)
+
+        val answers = List(60) { index -> async { carrier.carry(ApiRequest(HttpMethod.Get, "$AGENDA?i=$index")) } }
+
+        assertEquals(List(60) { null }, answers.awaitAll())
     }
 
     @Test fun `a caller that is cancelled leaves the others`() = runTest {

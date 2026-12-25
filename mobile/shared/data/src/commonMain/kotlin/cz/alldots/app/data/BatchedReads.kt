@@ -105,7 +105,10 @@ internal class BatchedReads(private val api: AuthenticatedApi, private val scope
             timer?.cancel()
             timer = null
             val batch = drain()
-            scope.launch { send(batch) }
+            // A scope that ends before this starts would leave its callers waiting.
+            scope.launch { send(batch) }.invokeOnCompletion { cause ->
+                if (cause != null) batch.forEach { it.answer.complete(null) }
+            }
         } else if (timer == null) {
             timer = scope.launch {
                 delay(BATCH_WAIT_MILLIS)

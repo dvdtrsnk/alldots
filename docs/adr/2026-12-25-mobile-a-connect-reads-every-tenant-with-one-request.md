@@ -22,13 +22,13 @@ the socket. A tenant the answer could not read is caught up on its own, and a co
 tenant by tenant, so a server without the route leaves the device as it was.
 
 Reads made inside `AuthenticatedApi.batched` go out as `POST /api/batch-read`. Each answer returns to its own read and
-is kept and handled as the answer of a request of its own. A batch that cannot be read sends every read alone. Only the
-warm-up batches; a screen sends its reads one by one.
+is kept and handled as the answer of a request of its own. A batch that cannot be read sends every read alone. A read
+made outside `batched` goes out alone.
 
 This narrows two rules of accepted records, which stay accepted otherwise: that `GET /api/schema` is read on each
 connect ([[2026-11-20-mobile-screens-follow-the-sync-socket]]), and that each connect reads `GET /api/sync/changes`
 ([[2026-12-16-mobile-a-change-makes-stale-only-the-kept-answers-it-can-affect]]).
 
 Rejected: keeping the schema the connect answers in place of the kept `GET /api/schema`. It does not name the options
-of a property or their labels, which the device needs offline. Rejected: batching every read of a screen. A screen
-would wait for the others of its batch.
+of a property or their labels, which the device needs offline. Rejected: batching every read without the
+caller asking for it. A screen would wait for reads it does not show.
