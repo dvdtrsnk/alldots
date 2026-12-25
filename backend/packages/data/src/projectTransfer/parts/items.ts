@@ -15,11 +15,18 @@ import { COMPANY_EDGES_KEY } from "../copyRecordKeys.js";
 import { assertUnreferenced, insertRows, requireRowCount, takeRows } from "../movedRows.js";
 import { keepMovedCreateKeys } from "../movedCreateKeysStore.js";
 import type { TransferHalf } from "../moveBetweenOwnTenants.js";
-import { insertParkedRows, parkTakenRows, takePrivateNotes } from "../parkedRowsStore.js";
+import { parkTakenRows, takePrivateNotes } from "../parkedRowsStore.js";
 import type { ProjectSet } from "../projectSet.js";
 import { readPreparedBlobs } from "../transferBlobsStore.js";
 import { readWithheldValues, withoutWithheld } from "../returnedValuesStore.js";
-import { DATABASE_KEY_SQL, mapSystemIds, requireDatabaseId, type SystemSchema } from "../systemSchema.js";
+import {
+  DATABASE_KEY_SQL,
+  mapSystemIds,
+  requireDatabaseId,
+  requireDefinition,
+  type SystemSchema,
+} from "../systemSchema.js";
+import { saveSharedProjectPlaces } from "../../projects/sharedProjectPlacesStore.js";
 import { insertEdges, placeTasks, readEdgesOfCopies, takeEdges } from "./edges.js";
 import { insertInlineSchema, insertViews, readInlineSchema, takeInlineSchema, takeViews } from "./inlineDatabases.js";
 import { ITEMS_CLASSES } from "./itemsClasses.js";
@@ -27,10 +34,11 @@ import type { PartInsert, TransferPart } from "./part.js";
 import { enqueueMovedTaskJobs, insertSeries, skipMovedDays, stripTrails, takeSeries } from "./series.js";
 import { insertValueLinks, takeValueLinks } from "./valueLinks.js";
 
-/** The names of a person's areas: never told to a space, and given back with the project. */
+/** The names of a person's areas: never told to a space, and kept in the person's place of the project. */
 const AREAS_KEY = "tags";
 
 const propertiesSchema = z.record(z.string(), z.unknown());
+const areasSchema = z.array(z.string());
 
 export const itemsPart: TransferPart = {
   name: "items",
@@ -46,7 +54,7 @@ async function takeItems(half: TransferHalf, set: ProjectSet, target: SystemSche
 
   const personalValues = await readPersonalValues(client, set, target);
   const trails = await stripTrails(half, set);
-  await parkAreas(half, set);
+  await savePlaces(half, set);
   const copies = await readCopies(half, set);
   const options = await readUsedOptions(client, set, target, copies);
   const ids = new Map([...systemIds, ...[...copies].map(([original, copy]) => [original, copy.id] as const)]);
@@ -316,19 +324,32 @@ async function insertPersonalValues(
   requireRowCount(result, values.length, "the insert of the owner's personal values");
 }
 
-async function parkAreas({ client, transfer }: TransferHalf, set: ProjectSet): Promise<void> {
-  const { rows } = await client.query<{ id: string; row: string }>(
-    `SELECT id, jsonb_build_object('id', id, 'properties', jsonb_build_object($3::text, properties -> $3))::text AS row
-       FROM items
-      WHERE tenant_id = app_tenant_default() AND id = ANY($1::uuid[]) AND database_id = $2
-        AND jsonb_typeof(properties -> $3) = 'array' AND properties -> $3 <> '[]'`,
-    [set.itemIds, requireDatabaseId(set.schema, PROJECTS_MODULE_ID), AREAS_KEY],
+/** The owner's own place of each moved project: its areas, and for the root the project it was below. */
+async function savePlaces({ client, transfer }: TransferHalf, set: ProjectSet): Promise<void> {
+  const { rows } = await client.query<{ id: string; areas: unknown; parent_id: string | null }>(
+    `SELECT project.id, project.properties -> $3 AS areas,
+            (SELECT edge.item_a FROM item_relations edge
+              WHERE edge.tenant_id = app_tenant_default() AND edge.relation_definition_id = $4
+                AND edge.item_b = project.id AND project.id = $5 AND edge.item_a <> ALL($1::uuid[])
+              LIMIT 1) AS parent_id
+       FROM items project
+      WHERE project.tenant_id = app_tenant_default() AND project.id = ANY($1::uuid[]) AND project.database_id = $2`,
+    [
+      set.itemIds,
+      requireDatabaseId(set.schema, PROJECTS_MODULE_ID),
+      AREAS_KEY,
+      requireDefinition(set.schema, "projects.subprojects").id,
+      set.rootItemId,
+    ],
   );
-  await insertParkedRows(
+  await saveSharedProjectPlaces(
     client,
-    transfer.spaceTenantId,
-    "items",
-    rows.map(({ id, row }) => ({ itemId: id, row })),
+    rows.map((row) => ({
+      spaceId: transfer.spaceTenantId,
+      projectId: row.id,
+      areas: areasSchema.parse(row.areas ?? []),
+      parentProjectId: row.parent_id,
+    })),
   );
 }
 

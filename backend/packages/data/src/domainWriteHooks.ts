@@ -25,6 +25,7 @@ import {
   sharedHealthItemRestoreHook,
 } from "./projectTransfer/sharedHealthRecords/hooks.js";
 import { eraseRecordsOfMember, queueAccountErasure } from "./projectTransfer/sharedHealthRecords/lifecycle.js";
+import { forgetPlacesOfMember, sharedProjectPlacePurgeHook } from "./projects/sharedProjectPlacesHooks.js";
 import { registerAccountErasureHook, registerMembershipEndHook } from "./tenancy/membershipsStore.js";
 import { inboxTypeLockWriteHook, inboxTypeLockChangedHook } from "./inbox/inboxTypeLockHook.js";
 import { inboxTypeEdgeChangedHook } from "./inbox/inboxTypeEdgeHook.js";
@@ -710,6 +711,7 @@ const itemPurgeHooks: readonly ItemPurgeHook[] = [
   cancelledOccurrencePurgeHook,
   sharedCopyItemPurgeHook,
   sharedHealthItemPurgeHook,
+  sharedProjectPlacePurgeHook,
 ];
 
 const relationEdgeWriteHooks: readonly RelationEdgeWriteHook[] = [
@@ -815,6 +817,8 @@ for (const hook of itemDeleteHooks) registerItemDeleteHook(hook);
 // A member who goes takes the copies of their health records along.
 registerMembershipEndHook(eraseRecordsOfMember);
 registerAccountErasureHook(queueAccountErasure);
+// A member who goes loses where they had the shared project.
+registerMembershipEndHook(forgetPlacesOfMember);
 for (const hook of itemRestoreHooks) registerItemRestoreHook(hook);
 for (const hook of itemPurgeHooks) registerItemPurgeHook(hook);
 for (const hook of relationEdgeWriteHooks) registerRelationEdgeWriteHook(hook);
