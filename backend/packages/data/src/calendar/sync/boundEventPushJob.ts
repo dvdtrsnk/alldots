@@ -32,7 +32,7 @@ import { ValidationError } from "../../errors.js";
 import { EVENTS_MODULE_ID } from "../../seed/tenDatabaseKeys.js";
 import { getSystemTimezone } from "../../systemSettings.js";
 import { getActiveSpaceMembership } from "../../tenancy/membershipsStore.js";
-import { hasActivePersonalTenant, inPersonalTenantScopeOf } from "../../tenancy/userTenants.js";
+import { hasActivePersonalTenant, inPersonalTenantOf, inPersonalTenantScopeOf } from "../../tenancy/userTenants.js";
 import type { ItemRow } from "../../types.js";
 import { getSourceOfTruthBinding, getSpaceEventBindingById } from "../calendarBindingStore.js";
 import { boundMasterIdOf } from "../boundEventWriteGuard.js";
@@ -49,9 +49,10 @@ import {
   type RemoteEventFields,
   type RemoteEventRef,
 } from "./adapter.js";
+import { baseOfNamedDay, fieldsOf, unsettledDaysOf } from "./boundEventCopy.js";
 import { CALENDAR_SYNC_ADAPTERS } from "./adapters/index.js";
 import { applyBoundChangeInSpace, seriesRemoteIdOf, type BoundSpaceOutcome } from "./boundEventSync.js";
-import { applyBoundChangeWithMove } from "./boundEventMove.js";
+import { applyBoundChangeWithMove, followsSeriesCancelled, mergeBaseOf } from "./boundEventMove.js";
 import {
   boundDayOf,
   boundEventFields,
@@ -68,6 +69,7 @@ import {
   calendarOf,
   isStoredVersion,
   retryPush,
+  sentSnapshot,
   settle,
   settleRevision,
   sourceBindingOf,
@@ -114,9 +116,12 @@ import {
 } from "./eventPushEndpoint.js";
 import { isRestoredDayCode } from "./eventPushStore.js";
 import {
+  awaitsMerge,
   baseFieldsOf,
   comparedFields,
+  dayBaseOf,
   hasUnseenDetails,
+  isSentRestore,
   mergedEtagOf,
   participantsOf,
   snapshotFields,
@@ -505,11 +510,48 @@ async function planPush(client: PoolClient, context: PushContext): Promise<Plan>
     return target.item.id === target.masterId ? { kind: "nothing" } : planDayPush(client, context, ids);
   const endpoint = await endpointOf(client, ids, state.calendarItemId);
   if (endpoint === null) return { kind: "nothing" };
+  if (target.item.deletedAt === null && seriesRemoteIdOf(state) !== null) {
+    if (isCancelledPushCode(context.lastErrorCode)) return { kind: "loseDay", endpoint, ids };
+    // The day is cancelled in the space, so no change of it but its restore goes over what the member has of it. An
+    // exception that waits for a merge came after the day was cancelled, and the merge brings the day back.
+    const isCancelled = target.item.properties[EVENT_CANCELLED_PROPERTY_KEY] === true && !target.restoresDay;
+    if (isCancelled && !awaitsMerge(state)) {
+      const { item, series, privateDetails } = target;
+      const isOfSeries = series !== null && followsSeriesCancelled(item, series, privateDetails);
+      return isOfSeries ? { kind: "nothing" } : { kind: "loseDay", endpoint, ids };
+    }
+  }
+  // The space does not have the day as the member does, which the next pass settles: a write now would replace it unseen.
+  if (dayBaseOf(state) !== null) return { kind: "awaitException", endpoint, ids };
   if (target.item.deletedAt !== null) return { kind: "delete", endpoint, state, ids };
   const calendar = await getItemById(client, ids.calendarsDatabaseId, state.calendarItemId);
   if (calendar?.properties.readOnly === true) return { kind: "failed", code: "calendarNotWritable" };
-  const fields = boundEventFields(target, state);
-  return fields === null ? { kind: "failed", code: "invalidEvent" } : { kind: "update", endpoint, state, ids, fields };
+  const compared = await comparedState(client, context, state);
+  const fields = boundEventFields(target, compared);
+  return fields === null
+    ? { kind: "failed", code: "invalidEvent" }
+    : { kind: "update", endpoint, state: compared, ids, fields };
+}
+
+/**
+ * The state the Event is compared with: `state`, or for a cancelled day that is restored while the calendar has an
+ * exception of it, what the calendar's own series gives the day. That exception was never written into the space, so the
+ * push reads it and merges the two. One that an earlier run of the restore sent is the space's own, and is compared as
+ * any other version a push stored.
+ */
+async function comparedState(
+  client: PoolClient,
+  { target: { item, series, restoresDay: isRestore }, spaceId }: PushContext,
+  state: BoundRemoteEvent,
+): Promise<BoundRemoteEvent> {
+  const { recurrenceId } = fieldsOf(state);
+  const isCancelled = item.properties[EVENT_CANCELLED_PROPERTY_KEY] === true;
+  if (!isRestore || !isCancelled || awaitsMerge(state) || isSentRestore(state)) return state;
+  if (series === null || recurrenceId === null) return state;
+  const master = await getBoundEventRemoteStateOfSpaceEvent(client, spaceId, series.id, state.calendarItemId);
+  if (master === null) return state;
+  const base = mergeBaseOf(baseOfNamedDay(fieldsOf(master), recurrenceId), fieldsOf(state));
+  return { ...state, etag: null, baseSnapshot: { ...state.baseSnapshot, fields: base } };
 }
 
 async function sendPlan(context: PushContext, plan: Executable): Promise<MemberResult> {
@@ -645,7 +687,7 @@ async function updateRemote(
       remoteId: ref.remoteId,
       href: ref.href ?? state.href,
       etag: ref.etag,
-      baseSnapshot: snapshotOf({
+      baseSnapshot: sentSnapshot(context, {
         fields,
         seriesRemoteId: seriesRemoteIdOf(state),
         ...participantsOf(state.baseSnapshot),
@@ -669,7 +711,8 @@ function readRemoteVersion(
  * only when a sync pass read the calendar after a push met it and left the binding with this remote event. That of an
  * exception whose series is gone too is taken as the series'. When a pass gave the binding the event that replaced it,
  * or deleted its state, the push starts over with what is there by now. So does the restore of a day whose cancellation
- * was sent by a push that ended before it deleted the state: without the state it is sent as a new exception.
+ * was sent by a push that ended before it deleted the state: without the state it is sent as a new exception. The same
+ * holds for the restore of a day that was cancelled in the space when the exception went back to its series.
  */
 async function remoteGoneOf(
   context: PushContext,
@@ -691,7 +734,10 @@ async function remoteGoneOf(
     seriesRemoteIdOf(plan.state) === null
       ? "seriesGone"
       : await exceptionFateOf(context, adapter, plan.endpoint, { baseSnapshot }, series);
-  if (fate === "cancelled" && series !== undefined && isRestoredDayCode(context.lastErrorCode)) {
+  // A cancelled item is no occurrence that the series could have back: the space's series may lack the day.
+  const isCancelled = context.target.item.properties[EVENT_CANCELLED_PROPERTY_KEY] === true;
+  const isSentAnew = fate === "cancelled" || (fate === "reset" && isCancelled);
+  if (isSentAnew && series !== undefined && isRestoredDayCode(context.lastErrorCode)) {
     await storeInMemberTenant(context, plan, (client) =>
       deleteBoundEventRemoteStates(client, calendarItemId, [remoteId]),
     );
@@ -809,12 +855,16 @@ async function takeRemoteVersion(
 ): Promise<CalendarEventPushResult> {
   const { plan, remote, merge } = result;
   const { state, endpoint } = plan;
+  // A rule the provider changed takes no day away that a pass has still to settle.
+  const exceptionDays = await inPersonalTenantOf(context.pool, context.target.userId, async (client) =>
+    unsettledDaysOf(state, await listBoundEventRemoteStates(client, [state.calendarItemId])),
+  );
   let applied: BoundSpaceOutcome;
   try {
     applied = await applyBoundChangeInSpace(
       context.pool,
       { kind: "update", live: { row: state, binding: sourceBindingOf(context) }, event: remote },
-      { mergeOfRevision: context.revision },
+      { mergeOfRevision: context.revision, exceptionDays },
     );
   } catch (error) {
     if (!(error instanceof ValidationError)) throw error;

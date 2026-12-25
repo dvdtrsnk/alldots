@@ -5,6 +5,7 @@
 // whole.
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
+import { copiedEndDate } from "../duplicateCalendarItem.js";
 import { deriveEventTimeProperties } from "../eventTime.js";
 import { EVENT_SERIES_ID_PROPERTY_KEY } from "../eventOccurrenceId.js";
 import { EVENT_RECURRENCE_PROPERTY_KEY, rruleOfEventRecurrence } from "../eventRecurrenceRule.js";
@@ -240,12 +241,42 @@ export function awaitsMerge({ baseSnapshot }: { baseSnapshot: Record<string, unk
  * and every pass offers it again, until the space has the day, the exception is gone or the binding ended. The mark is no
  * part of the provider's version.
  */
-export function heldBackSnapshot(snapshot: Record<string, unknown>): Record<string, unknown> {
+export function heldBackSnapshot({ dayBase: _named, ...snapshot }: Record<string, unknown>): Record<string, unknown> {
   return { ...snapshot, heldBack: true };
 }
 
 export function isHeldBack({ baseSnapshot }: { baseSnapshot: Record<string, unknown> }): boolean {
   return baseSnapshot.heldBack === true;
+}
+
+/**
+ * The snapshot of an exception that names an item of the space which had only its series' content when a pass read it,
+ * while the member's copy followed the Event. `base` is what the copy's own series gives the day, with each value a sync
+ * of the copy has brought into the space since: what the exception differs in from it, the space does not have. The first
+ * pass that finds the copy to be the source of truth settles the day (`settleNamedDay`). The mark is no part of the
+ * provider's version.
+ */
+export function withDayBase(snapshot: Record<string, unknown>, base: RemoteEventFields): Record<string, unknown> {
+  return { ...snapshot, dayBase: base };
+}
+
+/** The base of a day whose state has the mark of `withDayBase`, `null` for any other state. */
+export function dayBaseOf({ baseSnapshot }: { baseSnapshot: Record<string, unknown> }): RemoteEventFields | null {
+  return baseSnapshot.dayBase === undefined ? null : remoteEventFieldsSchema.parse(baseSnapshot.dayBase);
+}
+
+/**
+ * The snapshot of an exception that a push sent as the restore of its day. Until the item is marked as sent it can still
+ * be cancelled, and the exception is then the space's own and no version of the member's. A version that a pass stores
+ * has no mark. The mark is no part of the provider's version.
+ */
+export function withSentRestore(snapshot: Record<string, unknown>): Record<string, unknown> {
+  return { ...snapshot, sentRestore: true };
+}
+
+/** Whether the state still holds the version with which a push restored the day (`withSentRestore`). */
+export function isSentRestore({ baseSnapshot }: { baseSnapshot: Record<string, unknown> }): boolean {
+  return baseSnapshot.sentRestore === true;
 }
 
 export function snapshotFields(snapshot: Record<string, unknown>): Record<string, unknown> {
@@ -300,6 +331,31 @@ function storedEnd({ date, endDate, timeFrom, timeTo }: ScheduleFields): string 
   return typeof end === "string" ? end : null;
 }
 
+/** An Event's properties or a provider's fields, read for when the Event is. */
+type Scheduled = Readonly<Partial<Record<(typeof SCHEDULE_GROUP_KEYS)[number] | "timeZone", unknown>>>;
+
+/**
+ * Whether two versions of an Event are at the same time. An end that only one names and that the Event rules derive from
+ * the start is no difference, and neither is a zone only one names.
+ */
+export function isSameSchedule(one: Scheduled, other: Scheduled): boolean {
+  const [a, b] = [scheduleOf(one), scheduleOf(other)];
+  const isSameZone = a.timeZone === null || b.timeZone === null || a.timeZone === b.timeZone;
+  return isSameZone && a.date === b.date && a.endDate === b.endDate && a.timeFrom === b.timeFrom && a.end === b.end;
+}
+
+function scheduleOf(event: Scheduled) {
+  const [date, endDate, timeFrom, timeTo, timeZone] = [
+    textOf(event.date),
+    textOf(event.endDate),
+    textOf(event.timeFrom),
+    textOf(event.timeTo),
+    textOf(event.timeZone),
+  ];
+  const end = date === null ? timeTo : storedEnd({ date, endDate, timeFrom, timeTo });
+  return { date, endDate, timeFrom, end, timeZone };
+}
+
 /**
  * `providerChanges` of a bound space Event: a schedule the provider moved is in it whole, with the end it is stored
  * with.
@@ -323,6 +379,45 @@ export function withoutDerivedEnd(fields: RemoteEventFields, other: ScheduleFiel
   return other.timeTo === null && sameStart && fields.timeTo === storedEnd(other)
     ? { ...fields, timeTo: null }
     : fields;
+}
+
+/**
+ * A timed exception without a zone is wall clock in the zone of its series, which the space series names although the
+ * provider does not: the space's own zone may be another.
+ */
+export function inSeriesZone(fields: RemoteEventFields, series: Record<string, unknown>): RemoteEventFields {
+  if (fields.timeFrom === null || fields.timeZone !== null) return fields;
+  return { ...fields, timeZone: readEventTimeZone(series) ?? null };
+}
+
+/** A title, place, description or link as an Event keeps it: a blank one is none. */
+export function filledText(value: unknown): string | null {
+  return typeof value === "string" && value.trim() !== "" ? value : null;
+}
+
+/**
+ * What an occurrence of the series is on `day` before any change of its own, in the shape of the provider's exception
+ * with `fields`. What the space does not hold of it is the exception's, which makes it no change; neither is the
+ * series' zone when the exception is `floating`, timed without a zone at the provider.
+ */
+export function seriesFieldsOn(
+  day: string,
+  series: Record<string, unknown>,
+  fields: RemoteEventFields,
+  { privateDetails, floating }: { privateDetails: boolean; floating: boolean },
+): RemoteEventFields {
+  const given: RemoteEventFields = {
+    ...fields,
+    name: filledText(series.name),
+    date: day,
+    endDate: copiedEndDate(series, day, undefined) ?? null,
+    timeFrom: filledText(series.timeFrom),
+    timeTo: filledText(series.timeTo),
+    timeZone: floating ? null : (readEventTimeZone(series) ?? fields.timeZone),
+    place: filledText(series.place),
+    ...(privateDetails ? {} : { description: filledText(series.description), url: filledText(series.url) }),
+  };
+  return withoutDerivedEnd(given, fields);
 }
 
 export function textOf(value: unknown): string | null {

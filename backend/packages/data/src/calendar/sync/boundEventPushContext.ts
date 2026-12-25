@@ -26,7 +26,8 @@ import {
 } from "./calendarSyncStore.js";
 import type { CalendarEventPushResult } from "./eventPushJob.js";
 import type { Endpoint } from "./eventPushEndpoint.js";
-import { hasUnseenDetails, snapshotOf } from "./remoteEventPatch.js";
+import { isRestoredDayCode } from "./eventPushStore.js";
+import { hasUnseenDetails, snapshotOf, withSentRestore } from "./remoteEventPatch.js";
 
 /** How long storing a result waits for the account's guard (a running sync pass) before the attempt is retried. */
 const BOUND_PUSH_GUARD_WAIT_MS = 30_000;
@@ -115,6 +116,12 @@ export async function storeVersion(
   const [current] = await listBoundEventRemoteStates(client, [state.calendarItemId], [state.remoteId]);
   if (current === undefined || seriesRemoteIdOf(current) !== seriesRemoteIdOf(state)) return;
   await updateBoundEventRemoteState(client, version);
+}
+
+/** The snapshot of `event`, the version this push sent. */
+export function sentSnapshot({ lastErrorCode }: PushContext, event: Parameters<typeof snapshotOf>[0]) {
+  const snapshot = snapshotOf(event);
+  return isRestoredDayCode(lastErrorCode) ? withSentRestore(snapshot) : snapshot;
 }
 
 /**

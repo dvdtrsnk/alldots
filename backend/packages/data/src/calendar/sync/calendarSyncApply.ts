@@ -35,7 +35,7 @@ import { accountOwnAddresses, reconcileSyncedInvitations, type RestatedEvent } f
 import { getTenantUserId } from "../../auth/usersStore.js";
 import { takeOverAwaitingSources } from "../calendarSourceTakeover.js";
 import { setMemberBindingsWritable } from "../calendarBindingStore.js";
-import { pairedCopyOf } from "./boundEventCopy.js";
+import { isToSettle, pairedCopyOf } from "./boundEventCopy.js";
 import { isOlderSequence, pairableEvents, type PairableEvent } from "./boundEventPairing.js";
 import type { RemoteEvent, RemoteEventFields } from "./adapter.js";
 import {
@@ -409,9 +409,14 @@ async function preparePass(
       [...target.changes.deletions, ...goneRemoteIds(ended)].filter((remoteId) => !fetched.has(remoteId)),
     );
     const deletions = [...deleted];
+    // A day that the space does not have as the member does is settled by the first pass that finds the copy to be the
+    // source, in the stored version when the provider sent none, or an older one.
+    const unsettled = live.filter(isToSettle).map(({ row }) => row);
     const upserts = [
       ...fetchedUpserts,
-      ...ended.flatMap((row) => (fetched.has(row.remoteId) || deleted.has(row.remoteId) ? [] : restoredEvent(row))),
+      ...[...ended, ...unsettled].flatMap((row) =>
+        fetched.has(row.remoteId) || deleted.has(row.remoteId) ? [] : restoredEvent(row),
+      ),
     ];
     const liveById = new Map(live.map((entry) => [entry.row.remoteId, entry]));
     const storedIds = new Set(storedEvents.map((event) => event.remoteId));
@@ -424,8 +429,9 @@ async function preparePass(
       if (series !== undefined && deleted.has(series.row.remoteId)) continue;
       const isPairedSeries = series !== undefined && pairedCopyOf(series.row) !== null;
       if (own !== undefined) {
-        if (!isOlderSequence(event, own.row.baseSnapshot))
-          changes.push({ kind: "update", live: own, event, isPairedSeries });
+        const isOlder = isOlderSequence(event, own.row.baseSnapshot);
+        const versions = !isOlder ? [event] : isToSettle(own) ? restoredEvent(own.row) : [];
+        for (const version of versions) changes.push({ kind: "update", live: own, event: version, isPairedSeries });
       } else if (series !== undefined && seriesRemoteIdOf(series.row) === null && !storedIds.has(event.remoteId)) {
         const master = fetchedUpserts.find(({ remoteId }) => remoteId === series.row.remoteId);
         const version = master === undefined ? series.row.baseSnapshot : snapshotOf(master);
