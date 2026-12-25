@@ -36,7 +36,8 @@ extension MacPlaceNavigation: MacNavigating {
 
     func step(_ steps: Int) { page.map { window?.step(steps, from: $0) } }
 
-    func leave() { page.map { window?.leave($0) } }
+    /// A page whose tab was moved leaves from the window that has it now, also when the one it was in is closed.
+    func leave() { page.map { ($0.navigation?.window ?? window)?.leave($0) } }
 
     func closePeek() { page.map { window?.closePeek(of: $0) } }
 

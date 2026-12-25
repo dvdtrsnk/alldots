@@ -314,4 +314,20 @@ extension MacWindowModelTests {
         XCTAssertEqual(window.current.destination, .recordings)
         XCTAssertFalse(window.activeTab.pages.contains(page))
     }
+
+    func testAPageWhoseTabMovedToAnotherWindowStillLeaves() throws {
+        let window = MacWindowModel(shell: nil, destination: .inbox)
+        window.newTab(.recordings)
+        window.open(.project(id: "p"))
+        let page = window.current
+        let navigation = window.navigation(of: page)
+        var moved: MacWindowModel?
+        window.openWindow = { moved = $0 }
+        window.moveToNewWindow(window.activeTabId)
+        let other = try XCTUnwrap(moved)
+        _ = other.navigation(of: page)
+        navigation.leave()
+        XCTAssertEqual(other.current.destination, .recordings)
+        XCTAssertEqual(window.current.destination, .inbox)
+    }
 }
