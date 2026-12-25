@@ -318,6 +318,20 @@ export function boundEventWorlds(admin: Pool, pool: Pool) {
       return { seriesId: await attach(world, person, seriesId), remoteId };
     },
 
+    /** The person with a second account of theirs, which has the one calendar `calendar` and passes of its own. */
+    async secondAccount(person: Person, calendar: string): Promise<Person> {
+      const fake = new FakeCalendarProvider();
+      fake.addCalendar({
+        remoteId: calendar,
+        url: `/cal/${calendar}/`,
+        name: calendar,
+        color: null,
+        readOnly: false,
+        ctag: null,
+      });
+      return { ...person, fake, accountId: await syncAccountCalendars(pool, person.tenantId, person.userId, fake) };
+    },
+
     /** Makes the next pass of the person list every event again. */
     async forgetCursors(person: Person): Promise<void> {
       // Raw SQL: only a provider's refusal of a cursor, which the fake never gives, clears it in production.
