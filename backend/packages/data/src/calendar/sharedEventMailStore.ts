@@ -2,7 +2,7 @@
 // personal tenant. This module is its only writer.
 import type { PoolClient } from "pg";
 import { z } from "zod";
-import { requireAffectedRows } from "../db/pool.js";
+import { requireAffectedRows, requireSingleRow } from "../db/pool.js";
 import { participantInvitationSchema } from "./eventParticipantEdgeHook.js";
 
 export const sharedGuestSchema = z.object({
@@ -129,14 +129,13 @@ export async function updateSharedGuests(
   eventId: string,
   guests: readonly SharedGuest[],
 ): Promise<number> {
-  const { rows } = await client.query<{ revision: number }>(
+  const result = await client.query<{ revision: number }>(
     `UPDATE shared_event_mail SET guests = $3::jsonb, revision = revision + 1
       WHERE space_tenant_id = $1 AND event_id = $2 RETURNING revision`,
     [spaceId, eventId, JSON.stringify(guests)],
   );
-  const [row] = rows;
-  if (row === undefined) throw new Error("The row of a meeting reached by mail is gone while it is held");
-  return row.revision;
+  requireAffectedRows(result, "the guests of a meeting reached by mail");
+  return requireSingleRow(result.rows, "shared_event_mail revision").revision;
 }
 
 export async function setSharedAdoptedFields(

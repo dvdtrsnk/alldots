@@ -294,12 +294,7 @@ describe("an event a move cannot take", () => {
       await owner.world.run(() =>
         owner.world.cp.createItem({
           databaseId: owner.world.databaseId("events"),
-          properties: {
-            name: "Meeting",
-            date: "2027-01-07",
-            timeFrom: "08:00",
-            recurrence: { kind: "weekdays", days: ["thu"] },
-          },
+          properties: { name: "Meeting", date: "2027-01-07" },
         }),
       )
     ).id;

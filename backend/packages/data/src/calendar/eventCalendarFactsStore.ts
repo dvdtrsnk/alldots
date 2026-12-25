@@ -207,19 +207,20 @@ export async function insertMailCalendarFacts(
 
 /**
  * Writes the attendees of a meeting whose guests were invited by mail, unless a later revision of the owner's row has
- * been written already, so writes that arrive out of order end with the latest.
+ * been written already, so writes that arrive out of order end with the latest. Answers whether it wrote.
  */
 export async function writeMailAttendees(
   client: PoolClient,
   eventId: string,
   attendees: readonly CalendarParticipant[],
   revision: number,
-): Promise<void> {
-  await client.query(
+): Promise<boolean> {
+  const result = await client.query(
     `UPDATE event_calendar_facts SET attendees = $2::jsonb, mail_revision = $3
       WHERE event_id = $1 AND invited_by IS NOT NULL AND (mail_revision IS NULL OR mail_revision <= $3)`,
     [eventId, JSON.stringify(attendees), revision],
   );
+  return result.rowCount === 1;
 }
 
 /** The live series masters and single Events of the space in scope that a received meeting's UID names. */

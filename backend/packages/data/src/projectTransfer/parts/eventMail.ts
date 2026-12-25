@@ -175,12 +175,17 @@ export async function insertMailMeetings(
   moved: readonly MovedMail[],
 ): Promise<void> {
   if (moved.length === 0) return;
-  await client.query(
+  const stripped = await client.query(
     `UPDATE item_relations SET metadata = metadata - 'invitation'
       WHERE tenant_id = app_tenant_default() AND relation_definition_id = $2
-        AND (item_a = ANY($1::uuid[]) OR item_b = ANY($1::uuid[]))`,
+        AND (item_a = ANY($1::uuid[]) OR item_b = ANY($1::uuid[])) AND metadata ? 'invitation'`,
     [moved.map((mail) => mail.eventId), requireDefinition(target, "events.people").id],
   );
+  // A meeting of the owner's has one attendee per invitation on its edges; a received one has neither.
+  const guests = moved.reduce((count, mail) => count + mail.attendees.length, 0);
+  if (stripped.rowCount !== guests) {
+    throw new Error(`Expected ${guests} invitations to stay behind, got ${stripped.rowCount ?? "null"}`);
+  }
   for (const mail of moved) {
     await insertMailCalendarFacts(
       client,
