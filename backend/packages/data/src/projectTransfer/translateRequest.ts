@@ -4,12 +4,7 @@
 import type { Pool } from "pg";
 import { withTransaction } from "../db/pool.js";
 import { listCopies } from "./copiesStore.js";
-import {
-  inPlace,
-  personalPlace,
-  type MovedItemUser,
-  type TenantPlace,
-} from "./locateMovedItem.js";
+import { inPlace, personalPlace, type MovedItemUser, type TenantPlace } from "./locateMovedItem.js";
 import { readMovedIds } from "./movedIdsStore.js";
 import { addReturnedOptions } from "./returnSchema.js";
 import { mapSystemIds, readSystemSchema, type SystemSchema } from "./systemSchema.js";
@@ -205,9 +200,7 @@ async function bringOptions(
   );
   if (options.length === 0) return;
   const renamed = await inPlace(user, target, () =>
-    withTransaction(pool, async (client) =>
-      addReturnedOptions(client, { options }, await readSystemSchema(client)),
-    ),
+    withTransaction(pool, async (client) => addReturnedOptions(client, { options }, await readSystemSchema(client))),
   );
   for (const [name, keys] of renamed) {
     const key = name.slice(databaseKey.length + 1);

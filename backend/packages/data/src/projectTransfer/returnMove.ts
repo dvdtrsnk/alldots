@@ -221,7 +221,13 @@ function movedIds(
   const files = new Set(content.blobReferences.map((reference) => reference.itemId));
   const system = [...moved.systemIds].map(([oldId, newId]) =>
     id(
-      databases.has(oldId) ? "database" : properties.has(oldId) ? "property" : definitions.has(oldId) ? "relationDefinition" : "item",
+      databases.has(oldId)
+        ? "database"
+        : properties.has(oldId)
+          ? "property"
+          : definitions.has(oldId)
+            ? "relationDefinition"
+            : "item",
       oldId,
       newId,
     ),

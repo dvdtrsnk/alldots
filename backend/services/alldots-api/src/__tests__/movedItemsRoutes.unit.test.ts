@@ -49,8 +49,9 @@ describe("the classification of writing routes", () => {
   });
 
   it("names every writing route as one that follows a moved item or one that stays", () => {
-    expect(writing.filter((route) => ![FOLLOWING_ROUTES, STAYING_ROUTES, FILTERED_READS].some((set) => set.has(route))))
-      .toEqual([]);
+    expect(
+      writing.filter((route) => ![FOLLOWING_ROUTES, STAYING_ROUTES, FILTERED_READS].some((set) => set.has(route))),
+    ).toEqual([]);
   });
 
   it("names no route that is not mounted and none twice", () => {

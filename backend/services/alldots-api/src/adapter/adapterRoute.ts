@@ -183,9 +183,7 @@ export function createAdapterRequestListener(
       let spaceAccess;
       try {
         spaceAccess =
-          spaceId === undefined
-            ? undefined
-            : await resolveSpaceIdentity(pool, sessionIdentity, spaceId, options.space);
+          spaceId === undefined ? undefined : await resolveSpaceIdentity(pool, sessionIdentity, spaceId, options.space);
       } catch (error) {
         if (!(error instanceof NotFoundError) || spaceId === undefined) throw error;
         const request = followed(await readRequest());

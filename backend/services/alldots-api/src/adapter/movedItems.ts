@@ -32,6 +32,7 @@ import {
   type TenantPlace,
   type TranslationSource,
 } from "@alldots/data";
+import { authenticateRequest } from "../authHandler.js";
 import { toItemEnvelopeWithBlobs } from "./itemEnvelope.js";
 import { toRelationEnvelope } from "./relationEnvelope.js";
 
@@ -281,11 +282,7 @@ function queryIds(req: IncomingMessage): string[] {
 }
 
 /** Refuses a read whose filter names an item that another tenant of the user holds. */
-export async function assertFilterNotMoved(
-  pool: Pool,
-  request: FollowedRequest,
-  tenantId: string,
-): Promise<void> {
+export async function assertFilterNotMoved(pool: Pool, request: FollowedRequest, tenantId: string): Promise<void> {
   if (!FILTERED_READS.has(request.route)) return;
   const named = [...uuidsIn(request.body), ...queryIds(request.req)];
   if (named.length === 0) return;
@@ -462,8 +459,7 @@ async function adaptBody(
   const values = body[field];
   const writesValues = [CREATE_ROUTE, PATCH_ROUTE, PERSONAL_ROUTE].includes(request.route);
   if (!writesValues || !isRecord(values)) return unchanged;
-  const databaseId =
-    request.route === CREATE_ROUTE ? params.id! : await databaseOfItem(pool, user, target, params.id!);
+  const databaseId = request.route === CREATE_ROUTE ? params.id! : await databaseOfItem(pool, user, target, params.id!);
   if (databaseId === undefined) return unchanged;
   const { properties, personal } = await adaptItemValues(
     pool,
@@ -475,7 +471,8 @@ async function adaptBody(
     // The keys and option keys are the request's; only the ids inside them are translated already.
     values,
   );
-  if (request.route === PERSONAL_ROUTE) return { body: { ...body, values: { ...properties, ...personal } }, personal: {} };
+  if (request.route === PERSONAL_ROUTE)
+    return { body: { ...body, values: { ...properties, ...personal } }, personal: {} };
   const adapted = { ...body, properties };
   if (request.route === PATCH_ROUTE && Object.keys(properties).length === 0 && Object.keys(personal).length > 0) {
     return { body: adapted, personal, personalOnly: params.id! };
@@ -583,7 +580,12 @@ async function createWithPointers(
   const body = request.body;
   if (!isRecord(body)) return null;
   const relations = relationsOf(body);
-  const moved = await locateMovedItems(pool, user, place.tenantId, relations.flatMap((r) => r.targetItemIds));
+  const moved = await locateMovedItems(
+    pool,
+    user,
+    place.tenantId,
+    relations.flatMap((r) => r.targetItemIds),
+  );
   if (moved.size === 0) return null;
   const kept = relations
     .map((r) => ({ ...r, targetItemIds: r.targetItemIds.filter((id) => !moved.has(id)) }))
@@ -603,4 +605,73 @@ async function createWithPointers(
     }
   }
   return answer;
+}
+
+/** A request for the page of one item, by a session user. */
+export interface PageRequest {
+  req: IncomingMessage;
+  res: ServerResponse;
+  spaceId: string | undefined;
+  itemId: string;
+}
+
+/** Where the page's item lives when the tenant the request names does not have it. */
+async function movedPage(pool: Pool, page: PageRequest) {
+  const session = await authenticateRequest(pool, page.req);
+  const user = userOf(session);
+  const places = await listPlaces(pool, user);
+  const requested = places.find((place) => place.tenantId === (page.spaceId ?? session.tenantId));
+  if (requested) {
+    const target = (await locateMovedItems(pool, user, requested.tenantId, [page.itemId])).get(page.itemId);
+    return { session, user, requested, source: { place: requested }, target };
+  }
+  if (page.spaceId === undefined || !(await isEndedProjectSpace(pool, user.userId, page.spaceId))) return null;
+  const personal = personalPlace(user);
+  const onward = (await locateMovedItems(pool, user, personal.tenantId, [page.itemId])).get(page.itemId);
+  const home = onward ?? ((await itemsHeldIn(pool, user, personal, [page.itemId])).size > 0 ? personal : undefined);
+  return { session, user, requested: undefined, source: { endedSpaceId: page.spaceId }, target: home };
+}
+
+/** Throws where the item of a page that could not be read has gone, or `error` when nothing explains it. */
+export async function refuseMovedPage(pool: Pool, page: PageRequest, error: unknown): Promise<never> {
+  if (!isRefusal(error)) throw error;
+  const moved = await movedPage(pool, page);
+  if (moved?.target) throw new ItemMovedError(page.itemId, moved.target);
+  throw error;
+}
+
+/**
+ * Runs a refused page write again where its item is, or, when the item is where the request says, with the links of
+ * `markdown` to people, companies and files turned into the copies that tenant has.
+ */
+export async function writeMovedPage<T>(
+  pool: Pool,
+  page: PageRequest,
+  error: unknown,
+  markdown: string,
+  /** `work` runs as `userId` in the tenant the page is in. */
+  write: (userId: string, work: <R>(run: () => Promise<R>) => Promise<R>, markdown: string) => Promise<T>,
+): Promise<T> {
+  if (!isRefusal(error)) throw error;
+  const moved = await movedPage(pool, page);
+  if (!moved) throw error;
+  const { session, user, requested, source, target } = moved;
+  const subjectPlace = target ?? requested;
+  if (!subjectPlace) throw error;
+
+  let translated = markdown;
+  if (!target) {
+    const named = await locateMovedItems(pool, user, subjectPlace.tenantId, uuidsIn(markdown));
+    for (const place of new Set(named.values())) {
+      const { ids } = await readRequestTranslation(pool, user, { place }, subjectPlace);
+      translated = translateText(translated, ids);
+    }
+    if (translated === markdown) throw error;
+  }
+  page.res.setHeader(SPACE_HEADER, subjectPlace.member ? subjectPlace.tenantId : "personal");
+  if (subjectPlace.member) await resolveSpaceIdentity(pool, session, subjectPlace.tenantId, "write");
+  if (target) {
+    translated = translateText(markdown, (await readRequestTranslation(pool, user, source, target)).ids);
+  }
+  return write(user.userId, (run) => inPlace(user, subjectPlace, run), translated);
 }

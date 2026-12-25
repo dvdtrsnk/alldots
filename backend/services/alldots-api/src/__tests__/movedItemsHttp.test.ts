@@ -171,7 +171,11 @@ describe("a request whose item moved", () => {
     const markdown = typeof body === "string";
     const response = await fetch(`${baseUrl}${path}`, {
       method,
-      headers: { ...person.headers, ...(markdown ? { "Content-Type": "text/markdown; charset=utf-8" } : {}), ...headers },
+      headers: {
+        ...person.headers,
+        ...(markdown ? { "Content-Type": "text/markdown; charset=utf-8" } : {}),
+        ...headers,
+      },
       ...(body === undefined ? {} : { body: markdown ? body : JSON.stringify(body) }),
     });
     const text = await response.text();
@@ -208,10 +212,11 @@ describe("a request whose item moved", () => {
     const [ada, bob] = [await person("Ada"), await person("Bob")];
     await world.link("tasks", "people", water, bob);
     await world.link("tasks", "people", await task("Meet Ada"), ada);
-    const version = async (id: string) =>
-      itemBody.parse((await call(owner, "GET", `/api/items/${id}`)).body).version;
+    const version = async (id: string) => itemBody.parse((await call(owner, "GET", `/api/items/${id}`)).body).version;
+    await call(owner, "POST", `/api/items/${dig}/page/insert`, { placement: { at: "end" }, markdown: "Before\n" });
+    const etag = (await call(owner, "GET", `/api/items/${dig}/page.md`)).etag ?? "";
     const versions = { dig: await version(dig), water: await version(water), project: await version(project.id) };
-    return { id: project.id, tasks: world.databaseId("tasks"), dig, water, ada, bob, versions };
+    return { id: project.id, tasks: world.databaseId("tasks"), dig, water, ada, bob, versions, etag };
   }
 
   /** What a device that knows the old address sends after the move, in order. */
@@ -250,6 +255,8 @@ describe("a request whose item moved", () => {
     });
     answers.assign = await call(owner, "PUT", `${items}/${project.dig}/relations/people/${project.ada}`, {});
     answers.unassign = await call(owner, "DELETE", `${items}/${project.water}/relations/people/${project.bob}`);
+    const markdown = `${base}/api/items/${project.dig}/page.md`;
+    answers.page = await call(owner, "PUT", markdown, "Offline text\n", { "If-Match": project.etag });
     answers.delete = await call(owner, "DELETE", `${items}/${project.water}`);
     return answers;
   }
@@ -265,7 +272,10 @@ describe("a request whose item moved", () => {
 
   const everyAnswer = (space: string) =>
     Object.fromEntries(
-      ["create", "subtask", "rename", "pin", "done", "assign", "unassign", "delete"].map((name) => [name, space]),
+      ["create", "subtask", "rename", "pin", "done", "assign", "unassign", "page", "delete"].map((name) => [
+        name,
+        space,
+      ]),
     );
 
   it("applies a day of an offline device in the space, and after the return at home", async () => {
@@ -281,6 +291,7 @@ describe("a request whose item moved", () => {
     expect(read.properties).toMatchObject({ name: "Dig deeper", alarm: true });
     const renamed = itemBody.parse((await call(owner, "GET", `${space}/api/items/${project.id}`)).body);
     expect(renamed.properties).toMatchObject({ name: "Garden beds", pinned: true });
+    expect((await call(owner, "GET", `${space}/api/items/${project.dig}/page.md`)).body).toBe("Offline text");
   });
 
   it("applies it at home when it is addressed to the space that ended", async () => {
@@ -300,6 +311,7 @@ describe("a request whose item moved", () => {
     expect(read.properties).toMatchObject({ name: "Dig deeper", alarm: true });
     const renamed = itemBody.parse((await call(owner, "GET", `/api/items/${project.id}`)).body);
     expect(renamed.properties).toMatchObject({ name: "Garden beds", pinned: true });
+    expect((await call(owner, "GET", `/api/items/${project.dig}/page.md`)).body).toBe("Offline text");
   });
 
   it("tells an owner's open device where its page went, in both directions, and stores what it sends there", async () => {
@@ -346,5 +358,20 @@ describe("a request whose item moved", () => {
     expect(warn.mock.calls.filter((args) => JSON.stringify(args).includes("realtime_message"))).toEqual([]);
     warn.mockRestore();
     socket.close();
+  });
+
+  it("tells a read of a page where its item went", async () => {
+    const owner = await newPerson();
+    const project = await newProject(owner);
+    const page = `/api/items/${project.dig}/page.md`;
+    const shared = await shareWithEditor(adminPool, runtimePool, owner, project.id);
+    expect(await call(owner, "GET", page)).toMatchObject({
+      status: 410,
+      body: { error: { code: "item_moved", details: { itemId: project.dig, spaceId: shared.spaceId } } },
+    });
+    const stranger = await newPerson();
+    expect((await call(stranger, "GET", page)).status).toBe(404);
+    expect((await call(stranger, "PUT", page, "Theirs\n", { "If-Match": project.etag })).status).toBe(404);
+    expect((await call(stranger, "GET", `/api/spaces/${shared.spaceId}${page}`)).status).toBe(404);
   });
 });

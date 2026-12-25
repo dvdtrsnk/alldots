@@ -1500,14 +1500,13 @@ const outboundCases = {
         );
         const docId = randomUUID();
         // What a move leaves behind: the document, detached from the item that now is the space's.
-        await adminPool.query(
-          "INSERT INTO docs (tenant_id, id, detached_item_id, kind) VALUES ($1, $2, $3, 'page')",
-          [tenantA.tenantId, docId, itemId],
-        );
+        await adminPool.query("INSERT INTO docs (tenant_id, id, detached_item_id, kind) VALUES ($1, $2, $3, 'page')", [
+          tenantA.tenantId,
+          docId,
+          itemId,
+        ]);
         a1.sendJson({ type: "doc:open", docId });
-        const frame = await a1.nextMatching(
-          (candidate) => candidate.kind === "text" && candidate.type === "doc:moved",
-        );
+        const frame = await a1.nextMatching((candidate) => candidate.kind === "text" && candidate.type === "doc:moved");
         expect(frame).toMatchObject({ body: { docId, itemId, movedTo: spaceId } });
         b1.sendJson({ type: "doc:open", docId });
         await expectNothingReceived(b1, tenantB);
