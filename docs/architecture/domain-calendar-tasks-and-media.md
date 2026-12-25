@@ -533,8 +533,28 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
   that has one; it does not change while the binding lives, also when an
   event with the Event's UID takes the place of that copy, *Pairing at the sync*), `state` `active` or `ended`. An Event may have several bindings; at most one active binding exists per
   Event, member and calendar, and at most one active `sourceOfTruth` per Event. The attach and the move of a shared
-  project make the `sourceOfTruth` binding, and only it is written to the provider (*Writing a bound Event through*); the guard, the push and `GET` of the binding's switch read the Event's
-  active `sourceOfTruth` binding.
+  project make the `sourceOfTruth` binding, and only it is written to the provider (*Writing a bound Event through*).
+  A `mirror` is a member's copy the Event takes values from and nothing writes to; an Event has at most one active
+  binding of the two roles together. The guard, the push and the binding's switch ask for the `sourceOfTruth`
+  (`getSourceOfTruthBinding`), so they never find a `mirror`, and the database refuses a `bound_event_push_state` row of
+  one. What reads the Event's source (the sync that applies changes, the pairing, the takeover and `GET
+  .../bindings`) asks `getEventSource`, which finds either.
+  - **What the calendar decides** (`event_calendar_facts`, `calendar/eventCalendarFactsStore.ts`). An Event without a
+    row is open. `lock` is `organizedByOthers` when the source's account is only an attendee, else `readOnlyCalendar`
+    for a read-only calendar, else `guestsInvited` with a guest besides the account. The move and the sync of the source
+    are its writers; a sync that finds the first guest, or the last one gone, changes the lock in the transaction that
+    applies the change. The lock outlives its source and ends with the sharing only.
+  - **A locked Event** (`boundEventWriteGuard.ts`). Name, date, times, zone, place, description, link, repetition,
+    calendar, trash, restore and guests may be changed only by a member with an active binding of their own that is the
+    `sourceOfTruth`, or a `writable` `observer` with the Event's UID (for `organizedByOthers` only when the copy lies in
+    the organizer's own calendar); everybody else gets `403 calendar_event_locked` with `details.reason` the lock. The
+    switch opens a locked Event to nobody. A qualifying observer's change makes its binding the `sourceOfTruth` in the
+    same transaction, and the former source becomes an `observer`; while a push waits the write is `409 conflict`. A
+    description or link change clears `private_details` of that binding. A trash without an active source is the
+    space owner's. Everything else of the Event is as any other Event's. `GET /api/events/:id/bindings` answers
+    `canChange` and `lock`; space timeline entries and item reads carry `calendarLock`, `null` when the reader may change
+    it. A member with only an answering binding reads the meeting's attendance from their own state and answers it
+    through `response`; others read organizer and attendees from the facts and change nothing.
   - An `observer` binding is a member's calendar copy of the event; its changes apply to the space Event only when the
     calendar is `writable`, the UID of the copy (the series master's for an exception) is the `icalUid` of the space
     Event's master and the source's member lets others change the Event (*What each binding applies*). A read-only copy
@@ -546,6 +566,10 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
     binding with `private_details` true, whatever the source's is: only the member who attached the Event was asked, and
     only about the event they attached. So `false` stands only on a `sourceOfTruth` binding of that member that is
     not `merged`, and the description and link of another member's copy and of a merged one stay out of the space.
+  - **A successor of a locked Event** is, in order: a `writable` `observer` that may change it, as `sourceOfTruth`; any
+    other `observer`; an `attendee`, the last two as `mirror`. A later takeover chooses the same way, and a qualifying
+    observer paired later replaces a `mirror`. The Event keeps its description and link. With nobody left it stays,
+    locked. A copy its calendar deleted while nobody else has one marks the Event cancelled with everything in it.
   - Endings: leaving, removal or an account's deletion end all of the member's active bindings in the space in the
     transaction that ends the membership; a change of role to `viewer` ends only their `sourceOfTruth` bindings, so
     their `observer` and `attendee` bindings stay and write no content; an ownership transfer leaves all of them. The
@@ -556,7 +580,8 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
     deletion that cancelled nothing because the member has another copy, *A deletion that is held*), the
     Event's oldest (`created_at`) active
     `observer` binding that is `writable` and whose member holds an `active` `owner` or `editor` membership becomes its
-    `sourceOfTruth`; an `attendee` binding never does. A successor of the same member that is not `merged` takes the
+    `sourceOfTruth`; an `attendee` binding never does (for a locked Event see *A successor of a locked Event*). A
+    successor of the same member that is not `merged` takes the
     ended binding's `private_details`; a `merged` one and another member's keep them true. The description and link the
     space has stay there in every case. With no such binding the Event has none until one qualifies (below): it stays a space Event and nothing is written to a
     provider for it. The ending and the handover run in the transaction of the change that causes the ending. A
@@ -1462,22 +1487,28 @@ The move of a project into its space and back (`data/projectTransfer/`, *Project
 
 - **The set** is the series masters and single Events of the projects in the set, and the live stored days of those
   series that have no project outside it. A day with another project stays with the owner and its day is a skipped date
-  of the series in the space, as a cancelled day is. Trashed items stay with the owner.
+  of the series in the space, as a cancelled day is. For a bound series `event_days_elsewhere` marks that date as one no
+  calendar is told: what is sent to a provider or compared with its version keeps the provider's entry for it, no
+  exception of it is offered to the space, a split gives the marks from its day on to the new series, and the day's item
+  keeps its own state and push, written as that one day of the series through the bound state. Trashed items stay with
+  the owner.
 - **The kind** of a series or single Event is read by one function (`readEventKind`, `parts/eventKinds.ts`):
   - *local*: in a calendar of the owner's own, or in none, with no remote event left. It moves without a binding. One
     whose move out of an account calendar waits to be sent makes the move wait; when that push is given up, the project
     is refused with `calendarEvents`.
-  - *bound*: in a writable account calendar, organized by one of the account's addresses or by nobody, and with no other
-    attendee on any stored day. It moves and stays bound to that calendar.
-  - *not yet at the provider*, or on its way to another calendar, with a pending push: the move waits.
+  - *bound*: in an account calendar. It moves and stays bound to that calendar: as `mirror` when the account only
+    attends or the calendar is read-only, else as `sourceOfTruth`, with the facts when the meeting is locked.
+  - *companion*: the page of a subscribed event. It moves as an Event with the lock `readOnlyCalendar`, and
+    `shared_companion_events` lets the feed's import go on refreshing it and keeps the feed's own entry out of the
+    owner's timeline.
+  - *not yet at the provider*, or on its way to another calendar, with a pending push: the move waits, as does a locked
+    meeting with a change that waits for its push.
   - anything else refuses the project with `project_not_shareable`: the part `mailEvents` for a mail invitation or a
-    guest invited by mail, the part `calendarEvents` for the page of a subscribed event, a read-only calendar, another
-    organizer, a guest in an account calendar or a push that is `conflict` or `failed` before the provider has the Event
-    where it is. A bound series with a live day of another project is refused too: leaving the day out would delete the
-    provider's exception.
+    guest invited by mail, the part `calendarEvents` for a push that is `conflict` or `failed` before the provider has
+    the Event where it is, or a calendar that cannot be read.
 - **Into the space** every Event gets the space's default calendar, and the edge to its own calendar is parked. A timed
   Event without a `timeZone` gets one when the zones of the two tenants differ: its snapshot's, else the owner's. A bound
-  series gets the owner's `sourceOfTruth` binding with `private_details` false, its remote states become bound states
+  series gets the owner's binding with `private_details` false (a locked one records no push), its remote states become bound states
   (`bindEventRemoteStates`), a `pending` push becomes a bound push with its job, a `conflict` or `failed` one goes on as
   a bound push in that state, and a skipped date the provider does not have yet is pushed. The other members' copies are
   paired after the commit (`calendarSpaceEventPairing`). Merge proposals of a moved Event are deleted.
@@ -1485,7 +1516,9 @@ The move of a project into its space and back (`data/projectTransfer/`, *Project
   change of guests on its way and a leased push.
 - **Back to the owner** every binding of the space ends, and the records of the space's versions are deleted. Where the
   owner had an active binding, the source one first, the bound state of that calendar becomes `event_remote_state` again
-  and the Event is in that calendar; what a push of the source binding still needs goes on as a personal push. Every
+  and the Event is in that calendar; what a push of the source binding still needs goes on as a personal push. A
+  companion gets its key back, the facts and marks go, and a date a mark stood for leaves the series unless the provider
+  excludes it too. Every
   other Event is in the calendar of the owner's own it was in before, else in their default one, so none is created at a
   provider. A state that names no returned Event is dropped and its calendar read in full by the next pass. The return
   waits while a bound push is leased, a sync pass of the owner's account runs or a followed state is held for a deletion
@@ -1493,6 +1526,8 @@ The move of a project into its space and back (`data/projectTransfer/`, *Project
 
 ### Subscribed events
 
+- A companion that moved into a space is refreshed there by the feed's import (`sharedCompanionJob.ts`), from the
+  owner's `shared_companion_events`.
 - A master row stores `recurrenceRule` (RRULE text), `exceptionDates`; an override row stores `recurrenceId`. Rows are
   identified by `(calendar, uid, recurrenceId)`.
 - Series are expanded on read in the subscribed source by the shared `calendar/recurrenceExpansion.ts`; nothing of
