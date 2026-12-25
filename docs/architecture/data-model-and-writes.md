@@ -37,7 +37,8 @@ RLS in [tenancy-and-security.md](tenancy-and-security.md). Paths are relative to
   - An edge inside the set moves. An edge to a person or a company leads to a copy in the space with every value of the
     original, and of the owner's own person with the name alone. The companies of a copied person are copied and linked
     too, the people of a copied company are not, and nothing else that is linked to an original leaves a trace in the
-    copy. The original stays, and the owner keeps the values the copy was made with (`project_transfer_copies.base`).
+    copy. The original stays, and the owner keeps, per field, the value the copy last took from it
+    (`project_transfer_copies.base`).
     Any other edge becomes a pointer of the owner (`personal_space_links`).
   - The Files items linked to a moved item move with their ids when every use of them is in the set, and are copied when
     something outside uses them too. The pages of the moved items and of their subpages at any depth go along, and so do
@@ -121,6 +122,15 @@ RLS in [tenancy-and-security.md](tenancy-and-security.md). Paths are relative to
     `hiddenUntil` and its own `date` as `effectiveDate`, `sinceTime` loses the Events that stay, and `skipped_dates` of a
     series gets the days that are on the other side. Every other derived value is computed by the owner's own job, which
     the move queues in the tenant the row is in.
+  - A shared project's copy of a person or company (`data/projectTransfer/syncSharedCopy.ts`) has two writers, divided by
+    field: the members of the space, and the job `syncSharedCopy` of the original's owner, as the system writer, for a
+    field that still holds what it last took (`base`). A field a member changed is theirs until it equals the original
+    again. A company the copy took from the original is unlinked when the original unlinks it; one a member linked stays.
+    Notes go from the original to the copy alone, as the difference to the present garbage-collected state of the
+    original, so text that was deleted there never crosses and what members wrote stays. `lastContact` is the later of the
+    original's value and of what the project gives, and never goes back. Nothing writes an original from a copy while
+    the project is shared. The copy follows while the original is live and its owner writes in the space; a copy in the
+    trash is left alone.
   - Provider-backed user state (mail flags) converges through desired/current state owned by the
     sync process (see transactions doc, _Provider write-backs_).
 - Tables outside the item model have one writing store too: e.g. every write to `approval_requests`

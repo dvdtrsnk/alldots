@@ -263,6 +263,8 @@ export const ITEMS_CLASSES: PartClasses = {
     "processingProposals.spaceConfirm": { holds: ["item", "tenant"], never: "names a project of a space" },
     "processingProposals.splitFromProposalId": { holds: ["item"], never: "an Inbox card never moves" },
   },
+  // The date of the original of a person's copy, which names nothing.
+  computed: { "people.lastContactFloor": [] },
   tasks: {
     [CORE_TASK_NAMES.ITEM_SEARCH_BACKFILL]: "ends",
     [CORE_TASK_NAMES.ITEM_SEARCH_REINDEX_DEPENDENTS]: "requeued",
@@ -276,6 +278,9 @@ export const ITEMS_CLASSES: PartClasses = {
     [CORE_TASK_NAMES.JOURNAL_INBOX_RECOMPUTE]: "stays",
     [CORE_TASK_NAMES.REMINDERS_RESYNC]: "none",
     [CORE_TASK_NAMES.ITEM_TRASH_PURGE_SWEEP]: "none",
+    // Run in the personal tenant of an original, which is copied and stays.
+    [CORE_TASK_NAMES.SYNC_SHARED_COPY]: "stays",
+    [CORE_TASK_NAMES.SYNC_SHARED_COPIES_OF_MEMBER]: "none",
     [CORE_TASK_NAMES.PROJECT_TRANSFER]: "none",
     [CORE_TASK_NAMES.PROJECT_TRANSFER_SWEEP]: "none",
   },
