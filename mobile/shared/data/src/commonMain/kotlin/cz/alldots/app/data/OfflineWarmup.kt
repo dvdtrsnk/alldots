@@ -152,9 +152,13 @@ class OfflineWarmup(
         calendar: HttpCalendarRepository,
         agenda: HttpCalendarAgendaRepository,
     ) {
-        for (months in WARMUP_MONTHS) {
-            val (from, to) = day.plusMonths(months).calendarWindow()
-            async { reads.read { calendar.window(from, to) } }
+        val windows = WARMUP_MONTHS.map { day.plusMonths(it).calendarWindow() }
+        suspend fun read(window: Pair<CalendarDay, CalendarDay>) =
+            reads.read { calendar.window(window.first, window.second) }
+        async {
+            // The first window keeps the calendars every window reads, so the others do not ask for them again.
+            read(windows.first())
+            windows.drop(1).forEach { async { read(it) } }
         }
         async { reads.read { agenda.page(day, null) } }
     }
