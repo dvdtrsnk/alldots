@@ -438,7 +438,7 @@ describe("confirming an Inbox card into a space", () => {
     });
 
     it.each([
-      ["tasks", { name: "Order soil", date: "2030-12-24", status: "notDone" }, "project"],
+      ["tasks", { name: "Order soil", date: "2099-12-24", status: "notDone" }, "project"],
       ["events", { name: "Planting", date: "2030-12-28", type: "meeting" }, "project"],
       ["people", { name: "Jana", relationship: "craftsman" }, "projects"],
       ["companies", { name: "Seeds Ltd", ico: "123" }, "projects"],
@@ -538,7 +538,7 @@ describe("confirming an Inbox card into a space", () => {
     describe("the times of a card made in Prague", () => {
       const NEW_YORK = "America/New_York";
       const PRAGUE = "Europe/Prague";
-      const DAY = "2030-01-15";
+      const DAY = "2099-01-15";
 
       it.each([
         ["an event", NEW_YORK, { timeFrom: "10:00", timeTo: "11:00" }, ["10:00", "11:00", PRAGUE]],
@@ -566,10 +566,10 @@ describe("confirming an Inbox card into a space", () => {
 
       it.each([
         [NEW_YORK, ["10:00", "11:00"], [DAY, "04:00", "05:00"]],
-        [NEW_YORK, ["03:00", "04:00"], ["2030-01-14", "21:00", "22:00"]],
-        [NEW_YORK, ["03:00"], ["2030-01-14", "21:00", null]],
-        [NEW_YORK, ["05:00", "06:00"], ["2030-01-14", "23:00", "24:00"]],
-        [NEW_YORK, ["05:00", "07:30"], ["2030-01-14", "23:00", "24:00"]],
+        [NEW_YORK, ["03:00", "04:00"], ["2099-01-14", "21:00", "22:00"]],
+        [NEW_YORK, ["03:00"], ["2099-01-14", "21:00", null]],
+        [NEW_YORK, ["05:00", "06:00"], ["2099-01-14", "23:00", "24:00"]],
+        [NEW_YORK, ["05:00", "07:30"], ["2099-01-14", "23:00", "24:00"]],
         ["Asia/Tokyo", ["15:00", "18:00"], [DAY, "23:00", "24:00"]],
         [NEW_YORK, [], [DAY, null, null]],
         [PRAGUE, ["10:00", "11:00"], [DAY, "10:00", "11:00"]],
@@ -663,7 +663,7 @@ describe("confirming an Inbox card into a space", () => {
     it.each([
       [
         "tasks",
-        { name: "Drive Jana", date: "2030-12-24", timeFrom: "08:00", timeTo: "09:30", status: "notDone" },
+        { name: "Drive Jana", date: "2099-12-24", timeFrom: "08:00", timeTo: "09:30", status: "notDone" },
         { description: "Third floor", flagged: true },
       ],
       [
@@ -718,9 +718,9 @@ describe("confirming an Inbox card into a space", () => {
     });
 
     it.each([
-      ["tasks", "2030-12-24"],
-      ["events", "2030-12-24"],
-      ["events", "2030-12-24T10:00:00Z"],
+      ["tasks", "2099-12-24"],
+      ["events", "2099-12-24"],
+      ["events", "2099-12-24T10:00:00Z"],
     ])("lists no times of an all-day card for %s that stores some (%s)", async (module, date) => {
       const cardId = await storedCard({
         proposal: {
@@ -732,7 +732,7 @@ describe("confirming an Inbox card into a space", () => {
       });
       const viewer = await newSpaceMember("viewer");
 
-      const values = { name: "Trip", date: "2030-12-24" };
+      const values = { name: "Trip", date: "2099-12-24" };
       expect(await createdOf(cardId)).toEqual([{ databaseKey: module, primary: true, values }]);
 
       await confirm(cardId);

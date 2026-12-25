@@ -4313,27 +4313,27 @@ describe("Processing proposal confirm/reject/revise (issue #105)", () => {
           "a task",
           "stores empty times when the card is all-day, though the envelope carried them",
           "tasks",
-          { date: "2027-12-01", ...TIMES },
+          { date: "2099-12-01", ...TIMES },
           true,
-          { date: "2027-12-01" },
+          { date: "2099-12-01" },
           NO_TIMES,
         ],
         [
           "a task",
           "stores the calendar date when the card is all-day and its date carries a time of day",
           "tasks",
-          { date: "2027-12-01T10:00" },
+          { date: "2099-12-01T10:00" },
           true,
-          { date: "2027-12-01" },
+          { date: "2099-12-01" },
           ["timeFrom", "timeTo"],
         ],
         [
           "a task",
           "stores the times when the card is not all-day",
           "tasks",
-          { date: "2027-12-01", ...TIMES },
+          { date: "2099-12-01", ...TIMES },
           false,
-          { ...TIMES, date: "2027-12-01" },
+          { ...TIMES, date: "2099-12-01" },
           [],
         ],
         [
@@ -5924,7 +5924,7 @@ describe("Processing proposal confirm/reject/revise (issue #105)", () => {
 
     it("confirm creates the task with the card's name and date, its Threads.tasks edge and the thread's project and people as inherited values", async () => {
       const { thread, project, people } = await newConversation();
-      const card = await createThreadCard(thread.itemId, { name: "Pay the invoice", date: "2027-11-20" });
+      const card = await createThreadCard(thread.itemId, { name: "Pay the invoice", date: "2099-11-20" });
 
       const confirmed = await confirm(card.id);
 
@@ -5937,7 +5937,7 @@ describe("Processing proposal confirm/reject/revise (issue #105)", () => {
       const history = confirmed.properties.history as Array<Record<string, unknown>>;
       expect(history[history.length - 1]).toMatchObject({ author: "user", message: "Confirmed by user." });
       const task = await scoped((client) => itemsStore.getItemById(client, tasksId, taskId));
-      expect(task?.properties).toMatchObject({ name: "Pay the invoice", date: "2027-11-20" });
+      expect(task?.properties).toMatchObject({ name: "Pay the invoice", date: "2099-11-20" });
       expect((await writtenState()).tasks).toEqual([taskId]);
       expect(await relatedIds("threads", "tasks", thread.itemId)).toEqual([taskId]);
       expect(await relatedIds("tasks", "project", taskId)).toEqual([project]);
@@ -5990,7 +5990,7 @@ describe("Processing proposal confirm/reject/revise (issue #105)", () => {
       const revised = await revise(card.id, {
         entityKind: "database",
         target: tasksId,
-        properties: { name: "Pay the November invoice", date: "2027-12-01" },
+        properties: { name: "Pay the November invoice", date: "2099-12-01" },
       });
       expect(revised.properties.proposal).toMatchObject({ properties: { name: "Pay the November invoice" } });
       const confirmed = await confirm(card.id);
@@ -5999,7 +5999,7 @@ describe("Processing proposal confirm/reject/revise (issue #105)", () => {
       const task = await scoped((client) =>
         itemsStore.getItemById(client, tasksId, z.string().parse(confirmed.properties.resultItemId)),
       );
-      expect(task?.properties).toMatchObject({ name: "Pay the November invoice", date: "2027-12-01" });
+      expect(task?.properties).toMatchObject({ name: "Pay the November invoice", date: "2099-12-01" });
     });
 
     const longName = "n".repeat(501);

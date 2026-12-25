@@ -597,6 +597,8 @@ describe("GET /api/trash/databases (issue gh-1873)", () => {
   });
 
   it("stamps a deadline of RETENTION_DAYS days when a database is archived, and drops it from the list again on a restore", async () => {
+    // Across a daylight saving change the stored 720 hours can end one calendar day off; UTC has none.
+    await setZone("UTC");
     const databaseId = await createUserDatabase("Stamped");
     await runInTenant(tenantId, () => chokePoint.archiveDatabase(databaseId));
 
