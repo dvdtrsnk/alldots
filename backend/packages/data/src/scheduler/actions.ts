@@ -11,6 +11,8 @@ import {
   getLatestRunOfOccurrence,
   type AgentRunRow,
 } from "../agentRuns/agentRunsStore.js";
+import { holdSpaceOwner } from "../auth/usersStore.js";
+import { holdProjectOfRun } from "../projects/projectHold.js";
 import { publishSempThreadInvalidation } from "../realtimeHook.js";
 import { finishTickRunWithMessage, getOrCreateTickThread } from "../semp/sempTickThreadStore.js";
 import { retryingTransientConflicts, withTransaction } from "../db/pool.js";
@@ -191,6 +193,12 @@ export function coreAgentRunAction(
     const task = context.itemId ? `${noted}\nTriggering item id: ${context.itemId}` : noted;
     // The tick thread is created on first use and linked to the run in the same transaction.
     const started = await withTransaction(pool, async (client) => {
+      // The heartbeat's project and the run's are held before the tick thread locks the heartbeat, as a move locks
+      // a project before its heartbeats.
+      await holdSpaceOwner(client);
+      for (const projectItemId of [context.projectItemId, runProjectItemId]) {
+        if (projectItemId) await holdProjectOfRun(client, projectItemId);
+      }
       const tickThread = await getOrCreateTickThread(client, context.heartbeatId);
       if (context.retryOfRunId !== undefined) {
         const retry = await createRetryRun(client, context.heartbeatId, context.retryOfRunId, tickThread.id);

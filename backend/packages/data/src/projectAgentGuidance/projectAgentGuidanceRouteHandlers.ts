@@ -2,7 +2,7 @@ import type { Pool } from "pg";
 import { z } from "zod";
 import { withTransaction } from "../db/pool.js";
 import { ConflictError, ValidationError } from "../errors.js";
-import { loadGuidanceSections, saveGuidanceSections } from "./projectAgentGuidanceSections.js";
+import { decideGuidanceProposal, loadGuidanceSections, saveGuidanceSections } from "./projectAgentGuidanceSections.js";
 import type { RouteParams, RouteBody, RouteUser } from "../customRoute.js";
 
 const requestSchema = z
@@ -13,6 +13,8 @@ const requestSchema = z
     expectedUpdatedAt: z.string().datetime({ offset: true }).nullable(),
   })
   .strict();
+const decisionSchema = z.object({ proposed: z.enum(["accept", "discard"]) }).strict();
+const bodySchema = z.union([requestSchema, decisionSchema]);
 function projectId(ctx: RouteParams & RouteBody & RouteUser): string {
   const result = z.string().uuid().safeParse(ctx.params.id);
   if (!result.success) throw new ValidationError("Project id must be a UUID", { field: "id" });
@@ -27,17 +29,17 @@ export function createProjectAgentGuidanceReadRouteHandler(pool: Pool) {
 export function createProjectAgentGuidanceSaveRouteHandler(pool: Pool) {
   return async (ctx: RouteParams & RouteBody & RouteUser) => {
     const id = projectId(ctx);
-    const parsed = requestSchema.safeParse(ctx.body);
+    const parsed = bodySchema.safeParse(ctx.body);
     if (!parsed.success) throw new ValidationError("Invalid guidance request", { field: "sections" });
     try {
       const body = await withTransaction(
         pool,
-        (tx) =>
-          saveGuidanceSections(tx, {
-            projectItemId: id,
-            actorUserId: ctx.identity.user.id,
-            ...parsed.data,
-          }),
+        (tx) => {
+          const author = { projectItemId: id, actorUserId: ctx.identity.user.id };
+          return "proposed" in parsed.data
+            ? decideGuidanceProposal(tx, { ...author, decision: parsed.data.proposed })
+            : saveGuidanceSections(tx, { ...author, ...parsed.data });
+        },
         { isolation: "serializable" },
       );
       return { status: 200, body };
