@@ -42,7 +42,9 @@ struct MacSidebarProjects: View {
                 }
             }
             .dropDestination(for: MacSempDrag.self) { drags, _ in
-                drags.compactMap(\.projectId).forEach { store.send(.tree(.clearParent(projectId: $0))) }
+                let moved = drags.compactMap(\.projectId)
+                if !moved.isEmpty { shell.asksMove(in: window) }
+                moved.forEach { store.send(.tree(.clearParent(projectId: $0))) }
                 return true
             } isTargeted: { isHeaderTargeted = $0 }
             if !preferences.isCollapsed(.projects) { tree(outline) }
@@ -80,6 +82,7 @@ private extension MacSidebarProjects {
         ForEach(outline.rows(from: outline.roots, isExpanded: preferences.expanded.contains)) {
             row($0, prefix: "")
         }
+        if !store.state.unavailableProjects.isEmpty { unavailable }
         if outline.isEmpty, store.state.phase == .error {
             Button { store.send(.retry) } label: {
                 // Two lines in most widths: the text of a system button with a shape stays on one.
@@ -93,6 +96,17 @@ private extension MacSidebarProjects {
             }
             .buttonStyle(.plain)
         }
+    }
+
+    /// Shared projects that could not be read are named, so that their absence is not taken for a loss.
+    var unavailable: some View {
+        let names = store.state.unavailableProjects.formatted(.list(type: .and))
+        return Text("sidebar.projects.unavailable \(names)", bundle: .module)
+            .font(MacTypography.caption)
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 2)
+            .accessibilityIdentifier(MacShellIdentifiers.unavailableProjects)
     }
 
     func row(_ row: ProjectOutline.Row, prefix: String) -> some View {
@@ -131,6 +145,8 @@ private struct MacProjectRow: View {
                 Text(verbatim: name)
                     .font(MacTypography.body.weight(isSelected ? .semibold : .regular))
                     .lineLimit(1)
+                // The name shortens before the mark does.
+                if row.node.isShared { SharedProjectMark().fixedSize() }
                 Spacer(minLength: 0)
                 if isHovering { Color.clear.frame(width: 46) }
             }
@@ -152,7 +168,7 @@ private struct MacProjectRow: View {
         }
         .onHover { isHovering = $0 }
         .contextMenu { menu }
-        .sempDraggable(SempTarget(kind: .project, title: name, itemId: row.id))
+        .sempDraggable(SempTarget(kind: .project, title: name, itemId: row.id, spaceId: row.node.spaceId))
         .dropDestination(for: MacSempDrag.self) { drags, _ in drop(drags) } isTargeted: { isTargeted = $0 }
         .task(id: isTargeted) { await openUnderDrag() }
         .macPopover(isPresented: $isRenaming, edge: .trailing, width: 260) { renameField }
@@ -184,7 +200,10 @@ private struct MacProjectDisclosure: ViewModifier {
 // MARK: - Subviews
 private extension MacProjectRow {
 
-    var destination: MacDestination { .project(id: row.id) }
+    var destination: MacDestination { .project(id: row.id, spaceId: row.node.spaceId) }
+
+    /// Where the person can only read, their own place of a shared project, its pin and leaving stay theirs.
+    var canMove: Bool { !row.node.readOnly || row.node.isShared }
 
     var name: String {
         row.node.title.isEmpty ? String(localized: "project.untitled", bundle: .module) : row.node.title
@@ -224,8 +243,10 @@ private extension MacProjectRow {
                 .menuIndicator(.hidden)
                 .fixedSize()
                 .macHelp(Text("project.more", bundle: .module))
-            Button { addSubproject() } label: { Image(systemName: "plus") }
-                .macHelp(Text("project.newSubproject", bundle: .module))
+            if !row.node.readOnly {
+                Button { addSubproject() } label: { Image(systemName: "plus") }
+                    .macHelp(Text("project.newSubproject", bundle: .module))
+            }
         }
         .macButton(.rowIcon)
     }
@@ -243,7 +264,9 @@ private extension MacProjectRow {
                 isRenaming = false
                 let new = title.trimmingCharacters(in: .whitespacesAndNewlines)
                 guard !new.isEmpty, new != row.node.title else { return }
-                shell.projectEdits.rename(row.id, to: new, over: original == row.node.title ? nil : original)
+                shell.projectEdits.rename(
+                    row.id, in: row.node.spaceId, to: new, over: original == row.node.title ? nil : original
+                )
             }
             .padding(10)
             .accessibilityIdentifier(MacShellIdentifiers.renameField)
@@ -259,14 +282,16 @@ private extension MacProjectRow {
         Divider()
         Button { window.showSharing(projectId: row.id) } label: { Text("project.share", bundle: .module) }
             .accessibilityIdentifier(MacShellIdentifiers.projectShare)
-        Button { addSubproject() } label: { Text("project.newSubproject", bundle: .module) }
-        Button { startRenaming() } label: { Text("project.rename", bundle: .module) }
-        if let status = shell.projectStatus {
+        if !row.node.readOnly {
+            Button { addSubproject() } label: { Text("project.newSubproject", bundle: .module) }
+            Button { startRenaming() } label: { Text("project.rename", bundle: .module) }
+        }
+        if !row.node.readOnly, let status = shell.projectStatus {
             Menu {
                 ForEach(status.options, id: \.key) { option in
                     Toggle(isOn: Binding(
                         get: { row.node.status == option.key },
-                        set: { _ in shell.projectEdits.setStatus(row.id, option.key) }
+                        set: { _ in shell.projectEdits.setStatus(row.id, in: row.node.spaceId, option.key) }
                     )) { Text(verbatim: option.label) }
                 }
             } label: {
@@ -275,26 +300,33 @@ private extension MacProjectRow {
             .disabled(!status.isEditable)
         }
         let isPinned = shell.content?.projects.contains { $0.id == row.id } ?? false
-        Button { shell.projectEdits.setPinned(row.id, !isPinned) } label: {
+        Button { shell.projectEdits.setPinned(row.id, in: row.node.spaceId, !isPinned) } label: {
             Text(isPinned ? "project.unpin" : "project.pin", bundle: .module)
         }
-        Divider()
-        Button {
-            shell.projects.send(.tree(.openMovePicker(projectId: row.id)))
-            // Without the list of the projects there is nothing to choose from.
-            window.movingProjectId = shell.projects.currentState.tree?.picker?.projectId
-        } label: {
-            Text("project.moveUnder", bundle: .module)
-        }
-        .disabled(shell.projects.state.tree == nil)
-        if row.node.hasParent {
-            Button { shell.projects.send(.tree(.clearParent(projectId: row.id))) } label: {
-                Text("project.topLevel", bundle: .module)
+        if canMove {
+            Divider()
+            Button {
+                shell.projects.send(.tree(.openMovePicker(projectId: row.id)))
+                // Without the list of the projects there is nothing to choose from.
+                window.movingProjectId = shell.projects.currentState.tree?.picker?.projectId
+            } label: {
+                Text("project.moveUnder", bundle: .module)
             }
-        }
-        Divider()
-        Button(role: .destructive) { shell.projectEdits.trash(row.id, title: name) } label: {
-            Text("project.trash", bundle: .module)
+            .disabled(shell.projects.state.tree == nil)
+            if row.node.hasParent {
+                Button {
+                    shell.asksMove(in: window)
+                    shell.projects.send(.tree(.clearParent(projectId: row.id)))
+                } label: {
+                    Text("project.topLevel", bundle: .module)
+                }
+            }
+            Divider()
+            Button(role: .destructive) {
+                shell.projectEdits.trash(row.id, in: row.node.spaceId, title: name)
+            } label: {
+                Text("project.trash", bundle: .module)
+            }
         }
     }
 }
@@ -308,13 +340,14 @@ private extension MacProjectRow {
 
     func addSubproject() {
         preferences.expand(prefix + row.id)
-        window.create(.project(parentId: row.id))
+        window.create(.project(parentId: row.id, spaceId: row.node.spaceId))
     }
 
     /// The shared tree decides whether a project may go here and tells why not.
     func drop(_ drags: [MacSempDrag]) -> Bool {
         // Let go of on its own row, the project was only picked up.
         let moved = drags.compactMap(\.projectId).filter { $0 != row.id }
+        if !moved.isEmpty { shell.asksMove(in: window) }
         moved.forEach { shell.projects.send(.tree(.move(projectId: $0, parentId: row.id))) }
         if !moved.isEmpty { preferences.expand(prefix + row.id) }
         return !moved.isEmpty
@@ -344,7 +377,8 @@ private extension ProjectOutline.Node {
     init(_ project: OverviewProject) {
         self.init(
             id: project.id, title: project.name, color: project.color, status: project.status, isDimmed: false,
-            isClosed: project.closed, hasParent: false
+            isClosed: project.closed, hasParent: false, spaceId: project.spaceId, isShared: project.isShared,
+            readOnly: false
         )
     }
 }

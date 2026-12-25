@@ -100,7 +100,7 @@
       "MacSettingsTests": { "project": "Modules/Mac/MacSettings", "sources": "Tests", "allowed": ["MacSettings", "CoreKit", "MacKit"], "mac": true },
       "MacSharing": { "project": "Modules/Mac/MacSharing", "sources": "Sources", "allowed": ["CoreKit", "DesignSystem", "MacKit"], "mac": true },
       "MacSharingTests": { "project": "Modules/Mac/MacSharing", "sources": "Tests", "allowed": ["MacSharing", "CoreKit", "MacKit"], "mac": true },
-      "MacShell": { "project": "Modules/Mac/MacShell", "sources": "Sources", "allowed": ["CoreKit", "DesignSystem", "MacKit"], "mac": true },
+      "MacShell": { "project": "Modules/Mac/MacShell", "sources": "Sources", "allowed": ["CoreKit", "DesignSystem", "ItemMoves", "MacKit"], "mac": true },
       "MacShellTests": { "project": "Modules/Mac/MacShell", "sources": "Tests", "allowed": ["MacShell", "CoreKit", "MacKit"], "mac": true },
       "MacSleep": { "project": "Modules/Mac/MacSleep", "sources": "Sources", "allowed": ["CoreKit", "DesignSystem", "MacKit"], "mac": true },
       "MacSleepTests": { "project": "Modules/Mac/MacSleep", "sources": "Tests", "allowed": ["MacSleep", "CoreKit", "MacKit"], "mac": true },

@@ -1,5 +1,6 @@
 import CoreKit
 import DesignSystem
+import ItemMoves
 import MacKit
 import SwiftUI
 
@@ -48,7 +49,20 @@ public struct MacShellView: View {
         .overlay { floating }
         // The sheet belongs to the window: the row and the page it was asked from go away when the project moves.
         .sheet(item: $window.sharing) { sharing(of: $0.id) }
-        .background { MacFocusKeeper(isCovered: window.isCovered) }
+        // Of two alerts on one view SwiftUI shows one, so this one hangs on a view of its own. An alert over a sheet
+        // is dropped, so it waits for the sharing sheet to close.
+        .background {
+            MacFocusKeeper(isCovered: window.isCovered)
+                .modifier(MacLostAlert(
+                    notice: window.lostNotice, isReady: window.sharing == nil, dismiss: { window.lostNotice = nil }
+                ))
+        }
+        .itemMoveQuestion(
+            projects.state.move,
+            isReady: shell.movingWindow === window && window.lostNotice == nil && window.sharing == nil,
+            confirm: { projects.send(.confirmMove) },
+            dismiss: { projects.send(.dismissMove) }
+        )
         .background {
             MacDiscardQuestion(question: window.discardQuestion) { window.answer($0, letsGo: $1) }
         }
@@ -268,6 +282,10 @@ private extension MacShellView {
                     send: { action in
                         // The parent opens, so that the project does not vanish from the sidebar.
                         if case .move(_, let parentId) = action { preferences.expand(parentId) }
+                        switch action {
+                        case .move, .clearParent: shell.asksMove(in: window)
+                        default: break
+                        }
                         projects.send(.tree(action))
                     },
                     close: endMove
@@ -354,6 +372,8 @@ struct MacPlaceView: View {
             .environment(\.macNavigator, MacNavigator(window.navigation(of: entry)))
             .environment(\.macPages, pages)
             .environment(\.screenModels, pages.models)
+            .environment(\.contentModels, pages.models.content(in: context.destination.spaceId))
+            .environment(\.screenHold, entry.hold)
             .environment(\.macSempObjects, window.sempObjects)
             .environment(\.macTextScale, preferences.textScale)
             .tint(Theme.Colors.appAccent)
@@ -363,6 +383,30 @@ struct MacPlaceView: View {
         switch context.destination {
         case .start: MacStartPage(window: window, shell: shell)
         default: pages.view(for: context.destination) ?? AnyView(MacPlaceholderPage(context.destination))
+        }
+    }
+}
+
+/// The sentence about the projects the window showed that the person lost.
+private struct MacLostAlert: ViewModifier {
+
+    // MARK: - Dependencies
+    let notice: MacLostNotice?
+    let isReady: Bool
+    let dismiss: @MainActor () -> Void
+
+    // MARK: - Body
+    func body(content: Content) -> some View {
+        content.alert(
+            Text(verbatim: notice?.title ?? ""),
+            // SwiftUI sets this to `false` also when it takes the alert down itself, so only the button dismisses.
+            isPresented: Binding(get: { isReady && notice != nil }, set: { _ in }),
+            presenting: notice
+        ) { _ in
+            Button(action: dismiss) { Text("common.ok", bundle: .module) }
+                .accessibilityIdentifier(MacShellIdentifiers.lostOk)
+        } message: { notice in
+            Text(verbatim: notice.message)
         }
     }
 }

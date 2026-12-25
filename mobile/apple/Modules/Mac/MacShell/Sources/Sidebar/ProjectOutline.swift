@@ -16,6 +16,12 @@ struct ProjectOutline: Equatable {
         let isDimmed: Bool
         let isClosed: Bool
         let hasParent: Bool
+        /// The shared project it is in; nil for a personal one.
+        let spaceId: String?
+        /// It is the root of a shared project.
+        let isShared: Bool
+        /// The person can only read it.
+        let readOnly: Bool
         fileprivate(set) var children: [String] = []
     }
 
@@ -86,7 +92,8 @@ private extension ProjectOutline.Node {
     init(_ row: ProjectTreeRow) {
         self.init(
             id: row.id, title: row.row.title, color: row.row.color, status: row.row.group?.key, isDimmed: row.dimmed,
-            isClosed: row.closed, hasParent: row.hasParent
+            isClosed: row.closed, hasParent: row.hasParent, spaceId: row.row.spaceId, isShared: row.row.isShared,
+            readOnly: row.row.readOnly
         )
     }
 }

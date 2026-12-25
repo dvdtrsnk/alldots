@@ -1,3 +1,4 @@
+import AppKit
 import Combine
 import CoreKit
 import Foundation
@@ -21,6 +22,8 @@ public final class MacWindowModel: ObservableObject {
     @Published var sharing: MacShownSharing? { didSet { tellCovered() } }
     /// The question to the person if what they typed into the quick create panel may go.
     @Published var discardQuestion: UUID?
+    /// The projects the window showed that the person lost, until they read it. A relaunch does not bring it back.
+    @Published var lostNotice: MacLostNotice?
 
     // MARK: - Properties
     let sempObjects = MacSempObjects()
@@ -33,8 +36,10 @@ public final class MacWindowModel: ObservableObject {
     public var openWindow: @MainActor (MacWindowModel) -> Void = { _ in }
     /// Closes the window, after its last tab was closed.
     public var closeWindow: @MainActor () -> Void = {}
+    /// The window that shows this model; the app sets it.
+    public var nativeWindow: @MainActor () -> NSWindow? = { nil }
     /// The tabs closed lately with the places they were in, the last one at the end.
-    private var closed: [(tab: MacTab, index: Int)] = []
+    private(set) var closed: [(tab: MacTab, index: Int)] = []
     /// How many tabs were opened behind the active one since it became active; the next one goes after them.
     private var openedBehind = 0
     /// The pages shown lately, the last one at the end: they stay mounted, so that going back to one is instant and
@@ -48,7 +53,7 @@ public final class MacWindowModel: ObservableObject {
     var answered: (Bool) -> Void = { _ in }
     /// The quick create panel that closed itself last; what it made may still be opened.
     var finished: MacCreateNavigation?
-    private let shell: MacShellModel?
+    let shell: MacShellModel?
     /// The pages of the app with what this window keeps for itself.
     private(set) lazy var pages = shell?.pages.forWindow()
 
@@ -69,6 +74,7 @@ public final class MacWindowModel: ObservableObject {
         tabs = [tab]
         activeTabId = tab.id
         settle()
+        shell?.register(self)
     }
 
     init(shell: MacShellModel?, tabs: [MacTab], active: Int, panel: MacPageStack?, isPanelOpen: Bool) {
@@ -78,6 +84,7 @@ public final class MacWindowModel: ObservableObject {
         self.isPanelOpen = isPanelOpen && panel != nil
         activeTabId = tabs[tabs.indices.contains(active) ? active : 0].id
         settle()
+        shell?.register(self)
     }
 
     // MARK: - Reading
@@ -342,8 +349,16 @@ extension MacWindowModel {
     }
 }
 
-// MARK: - Private
-private extension MacWindowModel {
+// MARK: - Settling
+extension MacWindowModel {
+
+    /// Puts the changed places in, for `change(_:)`.
+    func replace(tabs: [MacTab], closed: [(tab: MacTab, index: Int)], panel: MacPageStack?) {
+        self.tabs = tabs
+        self.closed = closed
+        self.panel = panel
+        settle()
+    }
 
     /// Tells every page whether it is in front, keeps the pages shown last mounted and remembers the visit.
     func settle() {
@@ -374,6 +389,10 @@ private extension MacWindowModel {
     func tellCovered() {
         for context in frontContexts where context.isCovered != isCovered { context.isCovered = isCovered }
     }
+}
+
+// MARK: - Private
+private extension MacWindowModel {
 
     func followOrder(_ peek: MacPageEntry?) {
         order = peek.map { peek in
