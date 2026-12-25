@@ -257,26 +257,31 @@ class CalendarUndoTest : MainDispatcherTest() {
             }
         }
 
-    @Test fun `the creation of an item in a shared project is taken back in its tenant`() = runTest(dispatcher) {
-        val theirs = FakeWork()
-        val tenants = ItemTenants()
-        val vm = shared(theirs, tenants)
-        // The merged repository learns a new item's tenant before it answers.
-        tenants.learn(listOf("new1"), Tenant.Space("s1"))
-        val form = factory.newCalendarItemViewModel("2026-10-17").also { runCurrent() }
+    @Test fun `the creation of an item in a shared project is taken back where the item is`() = runTest(dispatcher) {
+        for (back in listOf(false, true)) {
+            val theirs = FakeWork()
+            val tenants = ItemTenants()
+            work.deleted.clear()
+            val vm = shared(theirs, tenants)
+            // The merged repository learns a new item's tenant before it answers.
+            tenants.learn(listOf("new1"), Tenant.Space("s1"))
+            val form = factory.newCalendarItemViewModel("2026-10-17").also { runCurrent() }
 
-        form.onAction(
-            NewItemAction.Create(
-                NewItemKind.EVENT, "Lunch", "2026-10-17", false, 0, false, 0, "", "", projectId = "house",
-            ),
-        )
-        runCurrent()
-        undoOne()
+            form.onAction(
+                NewItemAction.Create(
+                    NewItemKind.EVENT, "Lunch", "2026-10-17", false, 0, false, 0, "", "", projectId = "house",
+                ),
+            )
+            runCurrent()
+            if (back) tenants.learn(listOf("new1"), Tenant.Personal)
+            undoOne()
 
-        assertEquals(listOf("new1"), theirs.deleted)
-        assertTrue(work.deleted.isEmpty())
-        form.close()
-        vm.close()
+            val (holding, other) = if (back) work to theirs else theirs to work
+            assertEquals(listOf("new1"), holding.deleted.toList(), "back=$back")
+            assertTrue(other.deleted.isEmpty(), "back=$back")
+            form.close()
+            vm.close()
+        }
     }
 
     @Test fun `a move in a space of another zone is taken back and redone to the same moment`() = runTest(dispatcher) {
