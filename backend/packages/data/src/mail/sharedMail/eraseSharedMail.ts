@@ -2,6 +2,7 @@
 // with its thread, past the trash: items, metadata, bodies, search rows, edges and blobs; the files of the freed blobs
 // are deleted by the job the commit queues. A Files item a member saved from an attachment is a file of the project.
 import type { PoolClient } from "pg";
+import { requireAffectedRows } from "../../db/pool.js";
 import { deleteBlobIfUnreferenced } from "../../blobs/blobsStore.js";
 import { EMAILS_MODULE_ID, THREADS_MODULE_ID } from "../../seed/emailModuleKeys.js";
 import { touchMailThreads } from "../mailThreadChanges.js";
@@ -71,7 +72,10 @@ export async function eraseSharedMailSources(client: PoolClient, sources: readon
         await syncKeptThreadProjects(client, threadId);
         continue;
       }
-      await client.query("DELETE FROM mail_threads WHERE tenant_id = app_tenant_default() AND id = $1", [threadId]);
+      const gone = await client.query("DELETE FROM mail_threads WHERE tenant_id = app_tenant_default() AND id = $1", [
+        threadId,
+      ]);
+      requireAffectedRows(gone, "kept mail thread delete");
       await eraseItem(client, await requireSpaceDatabaseId(client, THREADS_MODULE_ID), threadItemId);
     }
     await enqueueSharedMailSettle(client);

@@ -2,6 +2,7 @@
 // `Threads.project` edges that follow the sources. Callers run in the space and hold its trash purge lock, then its
 // mail-thread guard.
 import type { PoolClient } from "pg";
+import { requireAffectedRows } from "../../db/pool.js";
 import { z } from "zod";
 import { getDatabaseByModuleId } from "../../chokePoint/databasesStore.js";
 import { itemDeleteWithClient, purgeTrashedSubtreeWithClient, lockTrashPurge } from "../../chokePoint/itemTrash.js";
@@ -144,10 +145,11 @@ export async function mergeKeptThreads(
   const winnerItemId = rows.find((row) => row.id === winnerThreadId)?.item_id;
   if (!loserItemId || !winnerItemId) throw new Error("Invalid merge of kept mail threads");
   touchMailThreads(client, [loserThreadId, winnerThreadId]);
-  await client.query(
+  const rehomed = await client.query(
     "UPDATE mail_message_meta SET thread_id = $2 WHERE tenant_id = app_tenant_default() AND thread_id = $1",
     [loserThreadId, winnerThreadId],
   );
+  requireAffectedRows(rehomed, "kept mail messages of a merged thread");
   for (const source of await listSharedMailSources(client, {
     threadId: loserThreadId,
     includeRemoved: true,
@@ -155,11 +157,13 @@ export async function mergeKeptThreads(
   })) {
     await moveSharedMailSource(client, source, { threadId: winnerThreadId, sourceThreadId: source.sourceThreadId });
   }
-  await client.query(
+  // A thread nothing was merged into has no alias.
+  const aliases = await client.query(
     `UPDATE mail_thread_aliases SET to_thread_id = $2
       WHERE tenant_id = app_tenant_default() AND to_thread_id = $1`,
     [loserThreadId, winnerThreadId],
   );
+  if (aliases.rowCount === null) throw new Error("Repointing thread aliases answered no row count");
   await client.query(
     `INSERT INTO mail_thread_aliases (from_thread_id, to_thread_id) VALUES ($1, $2)
      ON CONFLICT (tenant_id, from_thread_id) DO UPDATE SET to_thread_id = EXCLUDED.to_thread_id`,
@@ -167,7 +171,10 @@ export async function mergeKeptThreads(
   );
   const threadsDatabaseId = await requireSpaceDatabaseId(client, THREADS_MODULE_ID);
   await transferMailThreadRelationsWithClient(client, threadsDatabaseId, loserItemId, winnerItemId);
-  await client.query("DELETE FROM mail_threads WHERE tenant_id = app_tenant_default() AND id = $1", [loserThreadId]);
+  const gone = await client.query("DELETE FROM mail_threads WHERE tenant_id = app_tenant_default() AND id = $1", [
+    loserThreadId,
+  ]);
+  requireAffectedRows(gone, "merged kept thread delete");
   await eraseItem(client, threadsDatabaseId, loserItemId);
   await syncKeptThreadProjects(client, winnerThreadId);
 }

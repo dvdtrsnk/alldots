@@ -145,23 +145,27 @@ export async function fillKeptMessage(
   const { emailId, message, body, attachments } = input;
   const emailsDatabaseId = await requireSpaceDatabaseId(client, EMAILS_MODULE_ID);
   await lockItemById(client, emailsDatabaseId, emailId);
-  const { rows } = await client.query<{ thread_id: string }>(
+  const claimed = await client.query<{ thread_id: string }>(
     `UPDATE mail_message_meta SET content_state = 'full', preview_text = $2
       WHERE tenant_id = app_tenant_default() AND item_id = $1 AND content_state = 'index'
       RETURNING thread_id`,
     [emailId, buildMailPreviewFromBody(undefined, body) || message.previewText],
   );
-  if (rows[0] === undefined) return { filled: false, used: new Set() };
+  const [kept] = claimed.rows;
+  if (claimed.rowCount === 0 || kept === undefined) return { filled: false, used: new Set() };
   await updateItemWithClient(
     client,
     { databaseId: emailsDatabaseId, itemId: emailId, propertiesPatch: { body } },
     { allowedSystemKeys: EMAIL_INGEST_ALLOWED_SYSTEM_KEYS },
   );
-  await client.query("DELETE FROM mail_attachments WHERE tenant_id = app_tenant_default() AND message_item_id = $1", [
-    emailId,
-  ]);
+  // None is recorded for a message indexed without a list of its attachments.
+  const replaced = await client.query(
+    "DELETE FROM mail_attachments WHERE tenant_id = app_tenant_default() AND message_item_id = $1",
+    [emailId],
+  );
+  if (replaced.rowCount === null) throw new Error("Replacing kept attachments answered no row count");
   const used = await insertAttachments(client, emailId, attachments);
   await reindex(client, emailsDatabaseId, emailId, message, body, attachments);
-  touchMailThreads(client, [rows[0].thread_id]);
+  touchMailThreads(client, [kept.thread_id]);
   return { filled: true, used };
 }

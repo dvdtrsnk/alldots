@@ -8,6 +8,7 @@ import type { Pool } from "pg";
 import { runAsSystem, runInSpace, runInTenant } from "@alldots/shared";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { createUser } from "../../auth/usersStore.js";
+import { readSyncChangesSince } from "../../sync/syncChangeLog.js";
 import { createChokePoint } from "../../chokePoint/chokePoint.js";
 import { getDatabaseByModuleId } from "../../chokePoint/databasesStore.js";
 import { withTransaction } from "../../db/pool.js";
@@ -264,6 +265,16 @@ async function spaceRows(): Promise<string[]> {
 
 const mailRows = async () =>
   (await spaceRows()).filter((row) => row.startsWith("mail_") || row.startsWith("shared_") || row.startsWith("blobs"));
+
+/** The Emails and Threads items of the space, which is what a device reads of the mail. */
+const keptItemIds = async () =>
+  (
+    await admin.query<{ id: string }>(
+      `SELECT i.id FROM items i JOIN databases d ON d.tenant_id = i.tenant_id AND d.id = i.database_id
+        WHERE i.tenant_id = $1 AND d.owner_module_id IN ('emails', 'threads')`,
+      [spaceId],
+    )
+  ).rows.map((row) => row.id);
 
 describe("the mail of a shared project", () => {
   beforeAll(async () => {
@@ -525,12 +536,18 @@ describe("the mail of a shared project", () => {
     const threadId = await conversation();
     await share(editor, threadId);
     await runShare(editor, threadId);
+    const changes = (since: string | null) =>
+      inSpaceAs(owner, () => withTransaction(pool, (client) => readSyncChangesSince(client, owner.userId, since)));
+    const [erased, { cursor }] = [await keptItemIds(), await changes(null)];
     await unshare(editor, threadId);
     await runSpaceJobs();
+    const told = JSON.stringify((await changes(cursor)).changes);
+    for (const id of erased) expect(told).toContain(id);
     await receive(editor, { id: "<5@x.test>", day: 5, refs: ["<1@x.test>"], body: "after" });
     await runShare(editor, threadId);
 
     expect(await mailRows()).toEqual([]);
+    expect(await keptItemIds()).toEqual([]);
     expect((await spaceRows()).join("\n")).not.toContain("hedge");
     expect(await filesUnder(filesRoot)).toEqual([]);
     expect(
@@ -812,6 +829,8 @@ describe("the mail of a shared project", () => {
     }
 
     expect(await mailRows()).toEqual([]);
+    expect(await keptItemIds()).toEqual([]);
+    expect((await spaceRows()).join("\n")).not.toContain("hedge");
     expect(await filesUnder(filesRoot)).toEqual([]);
   });
 

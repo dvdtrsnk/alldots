@@ -3,6 +3,7 @@
 import type { PoolClient } from "pg";
 import { z } from "zod";
 import { MAIL_CONTENT_UNAVAILABLE_REASONS, type MailContentUnavailableReason } from "../mailMessageContent.js";
+import { requireAffectedRows } from "../../db/pool.js";
 
 export interface SharedMailSource {
   threadId: string;
@@ -79,22 +80,24 @@ export async function openSharedMailSource(client: PoolClient, source: Omit<Shar
 }
 
 export async function markSharedMailSourceRemoved(client: PoolClient, source: SharedMailSource): Promise<void> {
-  await client.query(
+  const result = await client.query(
     `UPDATE shared_mail_sources SET removed_at = now()
       WHERE tenant_id = app_tenant_default() AND thread_id = $1 AND user_id = $2 AND source_thread_id = $3
         AND project_item_id = $4 AND removed_at IS NULL`,
     [source.threadId, source.userId, source.sourceThreadId, source.projectId],
   );
+  requireAffectedRows(result, "shared mail source removal");
 }
 
 /** Deletes the source only while it is still the removal `source.removedAt` names. */
-export async function deleteRemovedSharedMailSource(client: PoolClient, source: SharedMailSource): Promise<void> {
-  await client.query(
+export async function deleteRemovedSharedMailSource(client: PoolClient, source: SharedMailSource): Promise<boolean> {
+  const result = await client.query(
     `DELETE FROM shared_mail_sources
       WHERE tenant_id = app_tenant_default() AND thread_id = $1 AND user_id = $2 AND source_thread_id = $3
         AND project_item_id = $4 AND removed_at = $5::timestamptz`,
     [source.threadId, source.userId, source.sourceThreadId, source.projectId, source.removedAt],
   );
+  return result.rowCount !== 0;
 }
 
 /**
@@ -117,12 +120,13 @@ export async function moveSharedMailSource(
        WHERE shared_mail_sources.removed_at IS NOT NULL AND EXCLUDED.removed_at IS NULL`,
     [source.threadId, source.userId, source.sourceThreadId, source.projectId, to.threadId, to.sourceThreadId],
   );
-  await client.query(
+  const moved = await client.query(
     `DELETE FROM shared_mail_sources
       WHERE tenant_id = app_tenant_default() AND thread_id = $1 AND user_id = $2 AND source_thread_id = $3
         AND project_item_id = $4`,
     [source.threadId, source.userId, source.sourceThreadId, source.projectId],
   );
+  requireAffectedRows(moved, "shared mail source move");
 }
 
 export interface SharedMailMessageContribution {
@@ -176,12 +180,13 @@ export async function setSharedMailContentError(
   client: PoolClient,
   target: { emailId: string; userId?: string },
   contentError: MailContentUnavailableReason | null,
-): Promise<void> {
-  await client.query(
+): Promise<boolean> {
+  const result = await client.query(
     `UPDATE shared_mail_messages SET content_error = $3
       WHERE tenant_id = app_tenant_default() AND email_id = $1 AND ($2::uuid IS NULL OR user_id = $2)`,
     [target.emailId, target.userId ?? null, contentError],
   );
+  return result.rowCount !== 0;
 }
 
 /** The kept messages of the member's source messages that have their snippet only. */
@@ -208,10 +213,11 @@ export async function deleteSharedMailContributions(
   client: PoolClient,
   userId: string,
   emailIds: readonly string[],
-): Promise<void> {
-  await client.query(
+): Promise<boolean> {
+  const result = await client.query(
     `DELETE FROM shared_mail_messages
       WHERE tenant_id = app_tenant_default() AND user_id = $1 AND email_id = ANY($2::uuid[])`,
     [userId, [...emailIds]],
   );
+  return result.rowCount !== 0;
 }
