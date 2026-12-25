@@ -22,6 +22,8 @@ data class SearchResult(
     /** The tenant the match is in; a match of a space is named by [spaceName]. */
     val tenant: Tenant = Tenant.Personal,
     val spaceName: String? = null,
+    /** The match is of a shared project. */
+    val shared: Boolean = false,
 )
 
 /** The matches of one kind: [total] counts every match, [results] the ones listed. */

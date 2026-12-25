@@ -6,9 +6,13 @@ import cz.alldots.app.domain.OverviewProject
 import cz.alldots.app.domain.OverviewRepository
 import cz.alldots.app.domain.OverviewSummary
 import cz.alldots.app.domain.RepositoryResult
+import cz.alldots.app.domain.SharedProject
+import cz.alldots.app.domain.Tenant
+import cz.alldots.app.domain.counts
 import cz.alldots.app.domain.then
 import io.ktor.http.HttpMethod
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 
 /**
@@ -71,6 +75,79 @@ class HttpSpaceOverviewRepository internal constructor(private val items: ItemsA
         val pinnedProjects = ItemQuery(filter = Filter.equals("pinned", true))
     }
 }
+
+/**
+ * The overview of the person with what their shared projects add to it: the pinned projects of each, read with the same
+ * query, and the numbers of its habits, so a habit does not leave the overview when its project is shared. A shared
+ * project that cannot be read is named and adds nothing.
+ */
+class MergedOverviewRepository(
+    private val personal: OverviewRepository,
+    private val shared: SharedContent,
+) : OverviewRepository {
+    override suspend fun load(): RepositoryResult<Overview> = coroutineScope {
+        val own = async { personal.load() }
+        val projects = shared.projects()
+        if (projects.isEmpty()) return@coroutineScope own.await()
+        val tenants = projects.map { Tenant.Space(it.space.id) }
+        val ids = tenants.map { async { shared.reads.databaseId(it, WorkKeys.PROJECTS) } }.awaitAll()
+        val requests = projects.indices.flatMap { index ->
+            val tenant = tenants[index]
+            val databaseId = (ids[index] as? RepositoryResult.Content)?.value
+            listOfNotNull(
+                databaseId?.let {
+                    TenantRequest(
+                        tenant,
+                        HttpMethod.Post,
+                        "/api/databases/$it/query",
+                        body = PINNED_PROJECTS.copy(limit = ItemsApi.PAGE_SIZE).toJson(),
+                    )
+                },
+                TenantRequest(tenant, HttpMethod.Get, "/api/habits", listOf("days" to "1")),
+            )
+        }
+        val answers = requests.zip(shared.reads.send(requests))
+        own.await().then { read -> RepositoryResult.Content(read.with(projects, ids, answers)) }
+    }
+
+    private fun Overview.with(
+        shared: List<SharedProject>,
+        ids: List<RepositoryResult<String>>,
+        answers: List<Pair<TenantRequest, ApiResponse>>,
+    ): Overview {
+        val pinned = mutableListOf<OverviewProject>()
+        val unavailable = mutableListOf<String>()
+        var total = summary.habitCount
+        var scheduled = summary.habitsScheduledToday
+        var done = summary.habitsDoneToday
+        shared.forEachIndexed { index, project ->
+            val tenant = Tenant.Space(project.space.id)
+            val mine = answers.filter { it.first.tenant == tenant }
+            val query = mine.firstOrNull { it.first.method == HttpMethod.Post }?.second?.decode<ItemPageDto>()
+            if (ids[index] is RepositoryResult.Failure || query is RepositoryResult.Failure) {
+                unavailable += project.name
+            }
+            (query as? RepositoryResult.Content)?.value?.items?.forEach { item ->
+                pinned += item.toProject().copy(tenant = tenant, shared = item.id == project.id)
+            }
+            val habits = mine.firstOrNull { it.first.method == HttpMethod.Get }?.second
+                ?.decode<HabitsDto>()?.toHabits() as? RepositoryResult.Content
+            habits?.value?.habits?.counts()?.let {
+                total += it.total
+                scheduled += it.scheduledToday
+                done += it.doneToday
+            }
+        }
+        val theirs = pinned.map { it.id }.toSet()
+        return copy(
+            summary = summary.copy(habitCount = total, habitsScheduledToday = scheduled, habitsDoneToday = done),
+            projects = projects.filterNot { it.id in theirs } + pinned,
+            unavailableProjects = unavailable,
+        )
+    }
+}
+
+private val PINNED_PROJECTS = ItemQuery(filter = Filter.equals("pinned", true))
 
 private fun DatabaseDto.toCollection() = OverviewCollection(
     databaseId = id,

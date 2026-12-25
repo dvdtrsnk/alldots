@@ -49,7 +49,12 @@ data class CollectionQuery(
     }
 }
 
-data class CollectionPage(val items: List<CollectionItem>, val nextCursor: String?)
+data class CollectionPage(
+    val items: List<CollectionItem>,
+    val nextCursor: String?,
+    /** The names of the shared projects that could not be read. */
+    val unavailableProjects: List<String> = emptyList(),
+)
 
 /** One choice of a facet. [value] is `null` for the items without a value; [count] is how many items hold it. */
 data class FacetValue(val value: String?, val label: String?, val color: String?, val count: Int)
