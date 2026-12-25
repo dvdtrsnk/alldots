@@ -22,19 +22,20 @@ internal class AnsweredWrites {
     /** The tasks whose last answered tick or skip the screen has read back. */
     private val readBack = mutableSetOf<String>()
 
-    /**
-     * The status the person sees of the task [id], the screen showing [shown]: what their last tick or skip it does not
-     * show yet set.
-     */
-    fun statusSeen(id: String, shown: ItemChange): ItemChange =
-        ticks.lastOrNull { it.id == id }?.wanted ?: lastStatus(id) ?: shown
-
     /** What the last answered tick or skip of the task [id] set, unless the screen shows it by now. */
     fun lastStatus(id: String): ItemChange? = own[id to ItemChange.Done::class]
 
-    /** A tick or a skip of the task [id], shown at [shown], waits to set [wanted]. */
-    fun ticked(id: String, shown: ItemChange, wanted: ItemChange): Tick =
-        Tick(id, wanted, saw = lastStatus(id) ?: shown).also { ticks += it }
+    /**
+     * A tick or a skip of the task [id], shown at [shown], waits. [wanted] makes what it sets of the status the person
+     * sees: what their last tick or skip the screen does not show yet set, else [shown].
+     */
+    fun ticked(id: String, shown: ItemChange, wanted: (ItemChange) -> ItemChange): Tick {
+        val answered = lastStatus(id)
+        val waiting = ticks.lastOrNull { it.id == id }
+        val seen = waiting?.wanted ?: answered ?: shown
+        // Behind a waiting tick the person looks at their own tap, so what it was made to is what they saw.
+        return Tick(id, wanted(seen), saw = answered ?: waiting?.saw ?: shown).also { ticks += it }
+    }
 
     /**
      * The turn of [tick] is over. When it [wrote] its status, that is what the person saw for those that wait behind
@@ -47,20 +48,13 @@ internal class AnsweredWrites {
             readBack -= tick.id
             ticks.filter { it.id == tick.id }.forEach { it.saw = tick.wanted }
         }
-        forgetReadBack()
+        own.forget(readBack, ticks)
     }
 
     /** The screen shows a read made after every write answered so far. */
     fun windowShown() {
         readBack += own.keys.filter { (_, place) -> place == ItemChange.Done::class }.map { (id, _) -> id }
-        forgetReadBack()
-    }
-
-    /** A status read back is kept only while another tick or skip of its task waits. */
-    private fun forgetReadBack() {
-        val done = readBack.filter { id -> ticks.none { it.id == id } }.toSet()
-        own.keys.removeAll { (id, place) -> place == ItemChange.Done::class && id in done }
-        readBack -= done
+        own.forget(readBack, ticks)
     }
 
     /** The write of [change] to the item [id] was answered with [item]. */
@@ -108,6 +102,16 @@ internal class AnsweredWrites {
     /** Whether the last answer left the item [id] repeating otherwise than [shown] did, not by an own write. */
     fun repeatsOtherwise(id: String, shown: WorkItem): Boolean = left[id]?.repeatsOtherwise(shown) == true &&
         own.keys.none { (item, place) -> item == id && place == ItemChange.Repeat::class }
+}
+
+/** Forgets the status of each task of [readBack] that no tick or skip of [ticks] waits for. */
+private fun MutableMap<Pair<String, KClass<out ItemChange>>, ItemChange>.forget(
+    readBack: MutableSet<String>,
+    ticks: List<Tick>,
+) {
+    val done = readBack.filter { id -> ticks.none { it.id == id } }.toSet()
+    keys.removeAll { (id, place) -> place == ItemChange.Done::class && id in done }
+    readBack -= done
 }
 
 /** Changes of one kind write the same place of an item; done and won't do are both its status. */

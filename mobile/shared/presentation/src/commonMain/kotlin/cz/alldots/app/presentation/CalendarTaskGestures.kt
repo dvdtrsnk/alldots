@@ -10,20 +10,20 @@ import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.ScheduleEditing
 import cz.alldots.app.domain.Tenant
 import cz.alldots.app.domain.isEditable
+import cz.alldots.app.domain.setStatus
 
 /** The checkbox of a task, on its own row or in the event [inEventId]; in an event no longer shown, nothing. */
 internal fun CalendarGestureViewModel.toggleDone(itemId: String, inEventId: String?) {
     val task = entryOf(itemId) ?: return
-    if (inEventId != null && entryOf(inEventId) == null) return
-    if (task.tenant is Tenant.Space) {
-        tickInSpace(task, inEventId, skip = false)
-        return
-    }
-    queued(itemId, inEventId) { entry, event ->
-        if (event == null) {
-            edit.toggleDone(entry).then { undo?.toggled(entry) }
-        } else {
-            edit.toggleDoneInEvent(entry, event)
+    when {
+        inEventId != null && entryOf(inEventId) == null -> Unit
+        task.tenant is Tenant.Space -> tickInSpace(task, inEventId, skip = false)
+        else -> queued(itemId, inEventId) { entry, event ->
+            if (event == null) {
+                edit.toggleDone(entry).then { undo?.toggled(entry) }
+            } else {
+                edit.toggleDoneInEvent(entry, event)
+            }
         }
     }
 }
@@ -34,52 +34,59 @@ internal fun CalendarGestureViewModel.toggleDone(itemId: String, inEventId: Stri
  */
 internal fun CalendarGestureViewModel.skipTask(itemId: String, inEventId: String?) {
     val task = entryOf(itemId) ?: return
-    if (inEventId != null && entryOf(inEventId) == null) return
-    if (task.tenant is Tenant.Space) {
-        tickInSpace(task, inEventId, skip = true)
-        return
-    }
-    queued(itemId, inEventId) { entry, event ->
-        if (event == null) edit.skip(entry) else edit.skipInEvent(entry, event)
+    when {
+        inEventId != null && entryOf(inEventId) == null -> Unit
+        task.tenant is Tenant.Space -> tickInSpace(task, inEventId, skip = true)
+        else -> queued(itemId, inEventId) { entry, event ->
+            if (event == null) edit.skip(entry) else edit.skipInEvent(entry, event)
+        }
     }
 }
 
 /**
  * A tick, or with [skip] a skip, of a task of a space. The tap fixes the status the person wants by the one they see,
- * so nothing read later turns it round. At its turn it is written unless the task has it already, and it names what the
- * person saw when the task holds something else by then; the command of an event always names it. A task done
- * elsewhere is not opened in an event, and its row there cannot be ticked.
+ * so nothing read later turns it round. Its turn writes what [writeOf] answers. A task done elsewhere cannot be ticked
+ * in the row of an event.
  */
 private fun CalendarGestureViewModel.tickInSpace(task: CalendarEntry, inEventId: String?, skip: Boolean) {
     val row = inEventId?.let { entryOf(it) }?.rowOf(task.id)
     if (!skip && row?.state == EventTaskState.DONE_ELSEWHERE) return
     val shown = (row?.status ?: task.status).asStatusChange()
-    val open = ItemChange.Done(false)
-    val wanted = if (skip) ItemChange.WontDo else ItemChange.Done(answered.statusSeen(task.id, shown) == open)
-    val tick = answered.ticked(task.id, shown, wanted)
-    var wrote = false
-    var commanded = false
+    val tick = answered.ticked(task.id, shown) { seen ->
+        if (skip) ItemChange.WontDo else ItemChange.Done(seen == ItemChange.Done(false))
+    }
+    var write: StatusWrite? = null
     queued(
         task.id,
         inEventId,
         // A command waits for its answer, so a repeat would only list the refused change twice.
-        repeats = { !commanded },
-        ended = { succeeded -> answered.ended(tick, succeeded && wrote) },
+        repeats = { write?.byCommand != true },
+        ended = { succeeded -> answered.ended(tick, succeeded && write != null) },
     ) { entry, event ->
-        val there = event?.rowOf(entry.id)
-        val current = (there?.status ?: entry.status).asStatusChange()
-        // The row of an event does not show a write that waits to be sent, so the own last one is asked for too.
-        val own = answered.lastStatus(entry.id)
-        val held = current == wanted && (own == null || own == wanted)
-        wrote = !held && !(wanted == open && there?.state == EventTaskState.DONE_ELSEWHERE)
-        commanded = wrote && there != null && wanted != open
-        if (wrote) {
-            val over = tick.saw.takeIf { commanded || it != current }
-            edit.setStatus(entry, event, wanted.asStatus(), over?.asStatus())
-        } else {
-            RepositoryResult.Content(Unit)
-        }
+        write = answered.writeOf(tick, entry, event)
+        write?.let { edit.setStatus(entry, event, it.status.asStatus(), it.over?.asStatus()) }
+            ?: RepositoryResult.Content(Unit)
     }
+}
+
+/** The write of a status: [over] names what the person saw, and [byCommand] says it goes by the command of the event. */
+private class StatusWrite(val status: ItemChange, val over: ItemChange?, val byCommand: Boolean)
+
+/**
+ * What [tick] writes to [task] as it is now, in [event]; `null` when the task has its status already, or when it would
+ * open a task in an event that was done elsewhere. It names what the person saw when the task holds something else by
+ * now, and always for the command of an event.
+ */
+private fun AnsweredWrites.writeOf(tick: Tick, task: CalendarEntry, event: CalendarEntry?): StatusWrite? {
+    val row = event?.rowOf(task.id)
+    val current = (row?.status ?: task.status).asStatusChange()
+    // The row of an event does not show a write that waits to be sent, so the own last one is asked for too.
+    val own = lastStatus(task.id)
+    val open = ItemChange.Done(false)
+    val held = current == tick.wanted && (own == null || own == tick.wanted)
+    if (held || tick.wanted == open && row?.state == EventTaskState.DONE_ELSEWHERE) return null
+    val byCommand = row != null && tick.wanted != open
+    return StatusWrite(tick.wanted, tick.saw.takeIf { byCommand || it != current }, byCommand)
 }
 
 private fun CalendarEntry.rowOf(taskId: String): EventTaskEntry? = tasks.firstOrNull { it.id == taskId }

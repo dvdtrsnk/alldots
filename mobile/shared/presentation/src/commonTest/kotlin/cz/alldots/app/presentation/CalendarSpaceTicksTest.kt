@@ -69,6 +69,7 @@ class CalendarSpaceTicksTest : MainDispatcherTest() {
     private var listed = true
     private var tenant: Tenant = IN_SPACE
     private var viewer = false
+    private var lockedEvent = false
     private var read: CompletableDeferred<Unit>? = null
 
     private fun task(id: String) = entry(
@@ -88,7 +89,7 @@ class CalendarSpaceTicksTest : MainDispatcherTest() {
 
     private fun entries(): List<CalendarEntry> {
         if (reflects) applyWrites()
-        val meeting = entry("meeting", schedule = schedule("10:00", "11:00"), tenant = tenant)
+        val meeting = entry("meeting", schedule = schedule("10:00", "11:00"), tenant = tenant, readOnly = lockedEvent)
             .copy(tasks = if (inEvent && listed) listOf(row("t")) else emptyList())
         val own = if (inEvent && listed) listOf(task("other")) else listOf(task("t"), task("other"))
         return listOf(meeting) + own
@@ -181,6 +182,33 @@ class CalendarSpaceTicksTest : MainDispatcherTest() {
             assertEquals(expected, writesOfTheTask(), "two ticks: $twice")
             vm.close()
         }
+    }
+
+    @Test fun `a skip behind a waiting tick names what the tick was made to, whatever was read between`() =
+        runTest(dispatcher) {
+            val vm = loaded()
+            val write = CompletableDeferred<Unit>()
+            repository.writeGate = write
+            tick(vm, "other")
+            tick(vm)
+            server["t"] = DONE
+            repository.changes.changed()
+            runCurrent()
+            skip(vm)
+            repository.writeGate = null
+            write.complete(Unit)
+            runCurrent()
+            assertEquals(listOf("skip t" to OPEN), writesOfTheTask())
+            vm.close()
+        }
+
+    @Test fun `a task is ticked done in an event nobody can edit`() = runTest(dispatcher) {
+        inEvent = true
+        lockedEvent = true
+        val vm = loaded()
+        tick(vm)
+        assertEquals(listOf("complete t in meeting" to OPEN), writesOfTheTask())
+        vm.close()
     }
 
     @Test fun `a task that became missed meanwhile is done without naming what was seen`() = runTest(dispatcher) {

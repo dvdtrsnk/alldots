@@ -29,7 +29,8 @@ internal fun ShownTarget.of(key: String) =
 
 /**
  * The values this write of a space sets, by property key, on the routes whose writes are compared with the server's
- * item; `null` for any other route and for the personal tenant. A repetition is the value it was sent as.
+ * item; `null` for any other route and for the personal tenant. A repetition is the value it was sent as, and the
+ * command that closes a task in an event sets its status, `done` when the body names none.
  */
 internal fun ApiRequest.comparedChange(): JsonObject? {
     if (space == null) return null
@@ -69,13 +70,14 @@ internal fun ApiRequest.namedVersion(): String? =
  * command of an event stays as it is: its route takes no other field.
  */
 internal fun ApiRequest.againstVersion(version: String?): ApiRequest {
-    if (QueuedRoute.of(method, path) == QueuedRoute.COMPLETE_IN_EVENT) return this
     val named = version?.let { mapOf(IF_VERSION to it) }.orEmpty()
-    return if (method == HttpMethod.Delete) {
-        copy(query = query.filterNot { (name, _) -> name == IF_VERSION } + named.toList())
-    } else {
-        val sent = parseJsonObject(body) ?: return this
-        copy(body = JsonObject(sent - IF_VERSION + named.mapValues { JsonPrimitive(it.value) }).toString())
+    return when {
+        QueuedRoute.of(method, path) == QueuedRoute.COMPLETE_IN_EVENT -> this
+        method == HttpMethod.Delete ->
+            copy(query = query.filterNot { (name, _) -> name == IF_VERSION } + named.toList())
+        else -> parseJsonObject(body)?.let { sent ->
+            copy(body = JsonObject(sent - IF_VERSION + named.mapValues { JsonPrimitive(it.value) }).toString())
+        } ?: this
     }
 }
 
@@ -89,7 +91,7 @@ internal fun ApiRequest.isConditional(): Boolean = comparedChange() != null &&
 
 /**
  * What the server stored for this acknowledged write of a space, by property key: the values of the [answer] for the
- * keys of an item change or a repetition, the target of a relation as it was sent, none for one whose target was
+ * keys of an item change or a repetition, the status a command in an event sent, the target of a relation as it was sent, none for one whose target was
  * removed, the title a page got, and for an item or an occurrence this write created all its properties and the relations sent. A create answered with a later version
  * than the first was most often sent before and its answer lost, so the item may hold what others wrote since: it counts
  * as it was sent. Empty for the personal tenant, for a route that is not compared and for an occurrence somebody else had
@@ -109,10 +111,9 @@ internal fun ApiRequest.storedValues(answer: ApiResponse.Success): Map<String, J
             }
         QueuedRoute.OCCURRENCE ->
             properties?.takeIf { answer.status == CREATED_STATUS }?.let { it + sentRelations() }.orEmpty()
-        QueuedRoute.SET_RELATION, QueuedRoute.REMOVE_RELATION -> change + emptied()
+        // The answer of the command lists the event's tasks and no property.
+        QueuedRoute.SET_RELATION, QueuedRoute.REMOVE_RELATION, QueuedRoute.COMPLETE_IN_EVENT -> change + emptied()
         QueuedRoute.PAGE_TITLE -> stored?.get(TITLE)?.let { mapOf(TITLE to it) } ?: change
-        // The command's answer lists the event's tasks and no property.
-        QueuedRoute.COMPLETE_IN_EVENT -> change
         QueuedRoute.PATCH_ITEM, QueuedRoute.SET_TASK_RECURRENCE, QueuedRoute.CLEAR_TASK_RECURRENCE ->
             properties?.let { change.keys.associateWith { key -> it[key] ?: JsonNull } }.orEmpty()
         QueuedRoute.SET_PERSONAL, QueuedRoute.DELETE_ITEM, QueuedRoute.ADD_RELATION,

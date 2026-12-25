@@ -404,7 +404,10 @@ class SpaceCalendarConflictTest : SpaceConflictFixture() {
     @Test fun `a tick then a skip are written when nobody else set the status`() = runTest {
         listOf("name" to "Plan", "description" to "Eva's").forEach { change ->
             val inEvent = SpaceCalendarConflictTest()
-            inEvent.runWritten(this, change, "wontDo") { it.tickInEvent(); it.skipInEvent() }
+            inEvent.runWritten(this, change, "wontDo") {
+                it.tickInEvent()
+                it.skipInEvent()
+            }
             val own = SpaceCalendarConflictTest()
             own.runWritten(this, change, "wontDo") { it.tickThenSkip() }
         }

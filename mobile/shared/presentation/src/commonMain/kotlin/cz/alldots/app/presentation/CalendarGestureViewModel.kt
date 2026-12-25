@@ -30,6 +30,7 @@ import kotlinx.coroutines.sync.withLock
  * an event waits in a queue for the writes before it and their reloads, and then reads the item again, so quick taps
  * and drops one after another all happen, each on the version the earlier one left.
  */
+@Suppress("TooManyFunctions") // The one owner of the gestures: each kind of gesture and write is a function.
 abstract class CalendarGestureViewModel internal constructor(
     initialDay: String,
     loadWindow: LoadCalendarWindow,
@@ -42,11 +43,6 @@ abstract class CalendarGestureViewModel internal constructor(
     /** The item the current drag previews and the event it is over, kept apart from the state a reload clears. */
     private var dragTarget: Pair<String, String?>? = null
     private val writeLock = Mutex()
-
-    /** The ticks and skips of a space's tasks that the window does not show yet. */
-    internal val answered = AnsweredWrites()
-
-    override fun windowShown() = answered.windowShown()
 
     internal fun tap(itemId: String) {
         // A tap while an item is held only lets go of it; opening is for a tap on an item nothing holds.
@@ -177,22 +173,9 @@ abstract class CalendarGestureViewModel internal constructor(
                 }
                 update { it.copy(busy = true, problem = false, problemFailure = null) }
                 val first = guarded { operation(entry, host) }
-                // Refused, most often because the item changed elsewhere since the window was read: the window is read
-                // again and the change is made once more to the item as it is now.
-                val result = if (first is RepositoryResult.Failure && first.kind == FailureKind.REJECTED) {
-                    reload()
-                    state.first { !it.busy }
-                    val fresh = entryOf(itemId)
-                    val freshHost = hostId?.let { entryOf(it) }
-                    if (!repeats() || fresh == null || (hostId != null && freshHost == null)) {
-                        first
-                    } else {
-                        update { it.copy(busy = true) }
-                        guarded { operation(fresh, freshHost) }
-                    }
-                } else {
-                    first
-                }
+                // Refused, most often because the item changed elsewhere since the window was read.
+                val refused = first is RepositoryResult.Failure && first.kind == FailureKind.REJECTED
+                val result = if (refused) again(itemId, hostId, first, repeats, operation) else first
                 ended(result is RepositoryResult.Content)
                 when (result) {
                     is RepositoryResult.Content -> {
@@ -204,6 +187,30 @@ abstract class CalendarGestureViewModel internal constructor(
                 }
                 state.first { !it.busy }
             }
+        }
+    }
+
+    /**
+     * Reads the window again and makes the refused change once more to the item as it is now, when [repeats] allows it
+     * and the items are still there; answers [first] otherwise.
+     */
+    private suspend fun again(
+        itemId: String,
+        hostId: String?,
+        first: RepositoryResult<Unit>?,
+        repeats: () -> Boolean,
+        operation: suspend (CalendarEntry, CalendarEntry?) -> RepositoryResult<Unit>,
+    ): RepositoryResult<Unit>? {
+        reload()
+        state.first { !it.busy }
+        val fresh = entryOf(itemId)
+        val freshHost = hostId?.let { entryOf(it) }
+        val there = fresh != null && (hostId == null || freshHost != null)
+        return if (fresh != null && there && repeats()) {
+            update { it.copy(busy = true) }
+            guarded { operation(fresh, freshHost) }
+        } else {
+            first
         }
     }
 
