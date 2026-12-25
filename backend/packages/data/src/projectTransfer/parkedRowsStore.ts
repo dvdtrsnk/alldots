@@ -87,6 +87,21 @@ const PARKED_ROWS = {
     z.object({ item_id: id, template: json }),
     z.object({ series_id: id, skipped_dates: z.array(z.string()) }),
   ]),
+  /** The instructions of a project as they were when it was shared, and a proposed text its owner has not answered. */
+  project_agent_guidance: z.object({
+    project_item_id: id,
+    markdown: z.string(),
+    proposed_markdown: z.string().nullable(),
+    proposed_by_name: z.string().nullable(),
+  }),
+  /** By the id of the space's copy: the heartbeat as the move made it, and whether the original was switched on. */
+  project_heartbeats: z.object({ id, project_item_id: id, enabled: z.boolean(), made: json }),
+  project_mcp_grants: z.object({
+    project_item_id: id,
+    mcp_tool_registration_id: id,
+    granted: z.boolean(),
+    created_at: z.string(),
+  }),
 } as const;
 
 export type ParkedTable = keyof typeof PARKED_ROWS;
