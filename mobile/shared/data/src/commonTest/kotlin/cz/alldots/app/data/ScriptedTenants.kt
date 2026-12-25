@@ -1,5 +1,6 @@
 package cz.alldots.app.data
 
+import io.ktor.utils.io.errors.IOException
 import cz.alldots.app.core.InMemorySessionStorage
 import cz.alldots.app.core.StoredSession
 import cz.alldots.app.domain.CollectionDatabase
@@ -58,13 +59,16 @@ private val DATABASES = listOf("projects", "events", "people", "companies", "fil
  * A server of several tenants: every tenant has its own database ids ([databaseId]), lists its items in the order they
  * were added and pages them by the limit and cursor of the query.
  */
-class ScriptedTenants {
+class ScriptedTenants(offline: OfflineLayer? = null) {
     var projects = emptyList<Shared>()
     var copies = emptyList<Triple<String, String, String>>()
     val items = mutableMapOf<String, MutableList<Scripted>>()
     val related = mutableMapOf<String, Map<String, Int>>()
     val facets = mutableMapOf<String, String>()
     val failing = mutableSetOf<String>()
+
+    /** No request reaches the server while set. */
+    var unreachable = false
 
     /** What each habit of a tenant did today: `done`, another day state, or `null` for none planned. */
     val habits = mutableMapOf<String, List<String?>>()
@@ -76,7 +80,11 @@ class ScriptedTenants {
     val batches = mutableListOf<Int>()
 
     private val storage = InMemorySessionStorage().apply { save(StoredSession("https://s.example", "tok")) }
-    val api = AuthenticatedApi(ApiClient(MockEngine { handle(it) }), storage) {}
+    val api = AuthenticatedApi(
+        ApiClient(MockEngine { if (unreachable) throw IOException("unreachable") else handle(it) }),
+        storage,
+        offline = offline,
+    ) {}
     private val spaceApis = mutableMapOf<String, AuthenticatedApi>()
     fun apiOf(tenant: Tenant): AuthenticatedApi = if (tenant is Tenant.Space) {
         spaceApis.getOrPut(tenant.id) { api.inSpace(tenant.id) }

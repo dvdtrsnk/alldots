@@ -1,5 +1,7 @@
 package cz.alldots.app.data
 
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlin.time.TestTimeSource
 import cz.alldots.app.domain.CollectionDatabase
 import cz.alldots.app.domain.CollectionItem
 import cz.alldots.app.domain.CollectionPage
@@ -476,5 +478,46 @@ class MergedCollectionReadsTest {
         ).value()
 
         assertTrue("\"theirs\"" in server.bodies.single { it.first.startsWith("s1 ") }.second)
+    }
+
+    @Test fun `a date preset is sent to every tenant as it is`() = runTest {
+        val server = ScriptedTenants().apply { projects = listOf(Shared("s1", "root")) }
+        val reads = server.reads()
+
+        reads.page(server, "events", CollectionQuery(selections = listOf(FacetSelection.DatePreset("date", "next7"))))
+
+        val asked = server.bodies.filter { it.first.endsWith("/query") }
+        assertEquals(2, asked.size)
+        assertTrue(asked.all { "next7" in it.second })
+    }
+
+    @Test fun `pages read once are read again with the server out of reach`() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val layer = OfflineLayer(OfflineStore(newTestDirectory(), dispatcher), backgroundScope, TestTimeSource())
+        val server = ScriptedTenants(layer).apply {
+            projects = listOf(Shared("s1", "root", name = "Garden"))
+            add(MINE, item("a", "events"), item("c", "events"))
+            add("s1", item("b", "events"), item("d", "events"))
+        }
+        val reads = server.reads()
+        val events = server.database(reads, "events")
+        suspend fun pages(): Pair<List<List<String>>, List<String>> {
+            val found = mutableListOf<List<String>>()
+            val unavailable = mutableListOf<String>()
+            var cursor: String? = null
+            do {
+                val page = reads.query(events, CollectionQuery(sort = BY_NAME, limit = 3, cursor = cursor)).value()
+                found += page.items.map { it.title() }
+                unavailable += page.unavailableProjects
+                cursor = page.nextCursor
+            } while (cursor != null)
+            return found to unavailable
+        }
+        val first = pages()
+
+        server.unreachable = true
+
+        assertEquals(first, pages())
+        assertEquals(listOf("a", "b", "c", "d") to emptyList<String>(), first.first.flatten() to first.second)
     }
 }
