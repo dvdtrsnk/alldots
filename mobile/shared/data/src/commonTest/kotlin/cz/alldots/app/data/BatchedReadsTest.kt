@@ -64,15 +64,17 @@ private class BatchServer(dispatcher: CoroutineDispatcher) {
         val path = request.url.encodedPath + query
         requests += "${request.method.value} $path"
         val json = headersOf(HttpHeaders.ContentType, "application/json")
-        if (path == "/api/batch-read") {
-            val body = request.body.toByteArray().decodeToString()
-            val entries = parseJsonObject(body)!!.getValue("entries").jsonArray.map { it.jsonObject }
-            batches += entries
-            val answers = entries.joinToString(",") { entry(it) }
-            return respond("""{"entries":[$answers]}""", batchStatus, json)
+        return when (path) {
+            "/api/batch-read" -> {
+                val body = request.body.toByteArray().decodeToString()
+                val entries = parseJsonObject(body)!!.getValue("entries").jsonArray.map { it.jsonObject }
+                batches += entries
+                val answers = entries.joinToString(",") { entry(it) }
+                respond("""{"entries":[$answers]}""", batchStatus, json)
+            }
+            "/api/spaces" -> respond("""{"spaces":[]}""", HttpStatusCode.OK, json)
+            else -> respond("""{"path":"$path"}""", HttpStatusCode.OK, json)
         }
-        if (path == "/api/spaces") return respond("""{"spaces":[]}""", HttpStatusCode.OK, json)
-        return respond("""{"path":"$path"}""", HttpStatusCode.OK, json)
     }
 }
 
