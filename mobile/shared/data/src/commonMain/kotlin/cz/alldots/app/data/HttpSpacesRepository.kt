@@ -14,7 +14,6 @@ import cz.alldots.app.domain.SpaceMember
 import cz.alldots.app.domain.SpaceMemberState
 import cz.alldots.app.domain.SpaceOutcome
 import cz.alldots.app.domain.SpaceProfileChange
-import cz.alldots.app.domain.SpaceProject
 import cz.alldots.app.domain.SpacesRepository
 import cz.alldots.app.domain.map
 import cz.alldots.app.domain.then
@@ -173,16 +172,6 @@ internal fun <T, R : Any> List<T>.mapAll(transform: (T) -> R?): RepositoryResult
 private fun RepositoryResult<SpaceOutcome<*>>.isDone(): Boolean =
     this is RepositoryResult.Content && value is SpaceOutcome.Done
 
-private fun WriteThroughDto.toSwitch() = CalendarWriteThrough(writeThrough, connectedEvents)
-
-private fun SpaceProjectDto.toProject() = SpaceProject(id, name)
-
-/** `null` when the server names no space or no project. */
-private fun SpaceAcceptanceDto.toAccepted(): AcceptedInvitation? {
-    val space = spaceId ?: return null
-    return project?.let { AcceptedInvitation(space, it.toProject()) }
-}
-
 private fun SpaceDto.readSpace(): RepositoryResult<Space> =
     toSpace()?.let { RepositoryResult.Content(it) } ?: RepositoryResult.Failure(FailureKind.INVALID_DATA)
 
@@ -221,8 +210,3 @@ private fun SpaceMemberDto.toMember(): SpaceMember? {
 
 private fun SpaceInvitationDto.toInvitation(): SpaceInvitation? =
     role.toRole()?.let { SpaceInvitation(id, email, it, createdAt, expiresAt) }
-
-private fun SpaceInvitationOfferDto.toOffer(): SpaceInvitationOffer? = role.toRole()?.let {
-    val named = spaceName ?: project?.name.orEmpty()
-    SpaceInvitationOffer(id, named, inviterName, it, createdAt, expiresAt, project?.toProject())
-}

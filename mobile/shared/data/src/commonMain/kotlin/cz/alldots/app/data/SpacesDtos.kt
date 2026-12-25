@@ -1,5 +1,9 @@
 package cz.alldots.app.data
 
+import cz.alldots.app.domain.AcceptedInvitation
+import cz.alldots.app.domain.CalendarWriteThrough
+import cz.alldots.app.domain.SpaceInvitationOffer
+import cz.alldots.app.domain.SpaceProject
 import kotlinx.serialization.Serializable
 
 /** `GET /api/spaces`. */
@@ -80,3 +84,18 @@ internal data class WriteThroughDto(val writeThrough: Boolean, val connectedEven
 /** `POST /api/spaces/:spaceId/api/calendar/feed-link`: the path of the link, shown once. */
 @Serializable
 internal data class SpaceFeedLinkCreatedDto(val path: String, val createdAt: String)
+
+internal fun WriteThroughDto.toSwitch() = CalendarWriteThrough(writeThrough, connectedEvents)
+
+internal fun SpaceProjectDto.toProject() = SpaceProject(id, name)
+
+/** `null` when the server names no space or no project. */
+internal fun SpaceAcceptanceDto.toAccepted(): AcceptedInvitation? {
+    val space = spaceId ?: return null
+    return project?.let { AcceptedInvitation(space, it.toProject()) }
+}
+
+internal fun SpaceInvitationOfferDto.toOffer(): SpaceInvitationOffer? = role.toRole()?.let {
+    val named = spaceName ?: project?.name.orEmpty()
+    SpaceInvitationOffer(id, named, inviterName, it, createdAt, expiresAt, project?.toProject())
+}

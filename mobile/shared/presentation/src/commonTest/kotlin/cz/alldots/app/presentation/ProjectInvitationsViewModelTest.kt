@@ -25,7 +25,8 @@ private val INVITED_GARDEN_ROW = ProjectInvitationRow("i2", "p2", "Zahrada", "Ja
 class ProjectInvitationsViewModelTest : MainDispatcherTest() {
     private val changes = MutableSharedFlow<Unit>(extraBufferCapacity = 8)
 
-    private fun invited() = FakeSpaces(offers = listOf(offer("i1", project = INVITED_COTTAGE), offer("i2", project = INVITED_GARDEN)))
+    private fun invited() =
+        FakeSpaces(offers = listOf(offer("i1", project = INVITED_COTTAGE), offer("i2", project = INVITED_GARDEN)))
 
     private fun TestScope.opened(spaces: FakeSpaces): ProjectInvitationsViewModel =
         ProjectSharingViewModelFactory(FakeSharing(), spaces, changes).invitationsViewModel().also { runCurrent() }

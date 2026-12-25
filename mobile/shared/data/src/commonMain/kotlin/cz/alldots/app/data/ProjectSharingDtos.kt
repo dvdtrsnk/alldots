@@ -10,8 +10,8 @@ import cz.alldots.app.core.ProjectSharingContents
 import cz.alldots.app.core.ProjectUnsharedParts
 import cz.alldots.app.domain.RepositoryResult
 import kotlinx.serialization.KSerializer
-import kotlinx.serialization.SerializationException
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.serializer
 

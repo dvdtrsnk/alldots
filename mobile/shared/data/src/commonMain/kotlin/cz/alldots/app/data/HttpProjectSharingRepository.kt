@@ -118,7 +118,8 @@ private fun ProjectSharingDto.toSharing(): ProjectSharing? {
     val failed = failure?.direction?.toDirection()
     val unknownDirection = failure != null && failed == null
     val failedWithoutDirection = status == ProjectSharingStatus.FAILED && failed == null
-    if (status == null || memberRole == null || unknownDirection || failedWithoutDirection) return null
+    val unusableFailure = unknownDirection || failedWithoutDirection
+    if (status == null || memberRole == null || unusableFailure) return null
     val needsSpace = status == ProjectSharingStatus.SHARED || status == ProjectSharingStatus.ENDING ||
         failed == ProjectTransferDirection.RETURN
     return ProjectSharing(
