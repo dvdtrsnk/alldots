@@ -16,6 +16,7 @@ import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.SpaceFeedLink
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.launch
@@ -23,6 +24,7 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
@@ -692,20 +694,50 @@ class ProjectSharingViewModelTest : MainDispatcherTest() {
         vm.close()
     }
 
-    @Test fun `a read that was superseded and answers late is not published`() = runTest(dispatcher) {
-        val sharing = FakeSharing()
-        val gate = CompletableDeferred<Unit>()
-        sharing.readStep = {
-            gate.await()
-            RepositoryResult.Content(ProjectSharingOutcome.Done(sharingOf(ProjectSharingStatus.PREPARING)))
+    @Test fun `a read that answers after a retry or a close is not published`() = runTest(dispatcher) {
+        listOf<(ProjectSharingViewModel) -> Unit>(
+            { it.onAction(ProjectSharingAction.Retry) },
+            { it.close() },
+        ).forEach { end ->
+            val sharing = FakeSharing()
+            val gate = CompletableDeferred<Unit>()
+            var answered = false
+            sharing.readStep = {
+                withContext(NonCancellable) { gate.await() }
+                answered = true
+                RepositoryResult.Content(ProjectSharingOutcome.Done(sharingOf(ProjectSharingStatus.PREPARING)))
+            }
+            val vm = opened(sharing)
+            sharing.readStep = null
+            end(vm)
+            runCurrent()
+            val shown = vm.state.value
+            gate.complete(Unit)
+            runCurrent()
+            assertTrue(answered)
+            assertEquals(shown, vm.state.value)
+            vm.close()
         }
-        val vm = opened(sharing)
-        sharing.readStep = null
-        does(vm, ProjectSharingAction.Retry)
-        gate.complete(Unit)
-        runCurrent()
-        assertEquals(ProjectSharingPhase.NONE, vm.state.value.phase)
-        vm.close()
+    }
+
+    @Test fun `a start whose read before it fails or throws sends nothing and is told`() = runTest(dispatcher) {
+        listOf<Pair<FailureKind?, suspend () -> Nothing?>>(
+            FailureKind.UNAVAILABLE to { null },
+            null to { error("unexpected") },
+        ).forEach { (kind, step) ->
+            val sharing = FakeSharing()
+            val vm = previewing(sharing)
+            sharing.readStep = {
+                step()
+                RepositoryResult.Failure(FailureKind.UNAVAILABLE)
+            }
+            does(vm, ProjectSharingAction.Confirm)
+            assertEquals(listOf("preview $PROJECT"), sharing.sent)
+            assertEquals(ProjectSharingFailure(kind), vm.state.value.writeFailure)
+            assertEquals(listOf(SHARING_FRIEND), vm.state.value.invitees)
+            assertEquals(false, vm.state.value.working)
+            vm.close()
+        }
     }
 
     @Test fun `an unexpected exception is an error without a kind`() = runTest(dispatcher) {

@@ -89,7 +89,18 @@ class ProjectSharingViewModel internal constructor(
                         act { confirm() }
                     }
                 is ProjectSharingAction.SetCalendarWriteThrough -> setWriteThrough(action.on, current)
-                else -> if (current.phase == ProjectSharingPhase.SHARED) onShared(action, current)
+                ProjectSharingAction.CreateFeedLink,
+                ProjectSharingAction.ReplaceFeedLink,
+                ProjectSharingAction.RevokeFeedLink,
+                ProjectSharingAction.Leave,
+                is ProjectSharingAction.Invite,
+                is ProjectSharingAction.Revoke,
+                is ProjectSharingAction.ChangeRole,
+                is ProjectSharingAction.Remove,
+                is ProjectSharingAction.HandOver,
+                is ProjectSharingAction.End,
+                -> if (current.phase == ProjectSharingPhase.SHARED) onShared(action, current)
+                ProjectSharingAction.DismissFailure -> Unit
             }
         }
     }
@@ -315,8 +326,19 @@ class ProjectSharingViewModel internal constructor(
     /** Shares the project if it is still not shared; else what it is by now is shown and told. */
     private suspend fun confirm() {
         val current = state.value
-        val attempt = startSharing(projectId, current.invitees, current.calendarWriteThrough ?: true)
+        val tried = answer {
+            RepositoryResult.Content(
+                startSharing(projectId, current.invitees, current.calendarWriteThrough ?: true),
+            )
+        }
         currentCoroutineContext().ensureActive()
+        when (tried) {
+            is Answer.Rejected -> failed(ProjectSharingFailure(tried.kind))
+            is Answer.Done -> started(tried.value)
+        }
+    }
+
+    private suspend fun started(attempt: ProjectStart) {
         when (attempt) {
             is ProjectStart.NotSent -> when (val asked = sharingAnswer { attempt.read }) {
                 is SharingAnswer.Failed -> failed(asked.failure)

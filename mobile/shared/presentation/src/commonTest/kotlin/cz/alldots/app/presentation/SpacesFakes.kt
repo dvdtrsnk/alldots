@@ -50,6 +50,7 @@ class FakeSpaces(
     var writeThrough = false
     var connectedEvents = 0
     var offersFailure: FailureKind? = null
+    var acceptGate: (suspend () -> Unit)? = null
     var offersStep: (suspend () -> RepositoryResult<List<SpaceInvitationOffer>>)? = null
     var offerReads = 0
         private set
@@ -176,11 +177,13 @@ class FakeSpaces(
         return offersFailure?.let { RepositoryResult.Failure(it) } ?: RepositoryResult.Content(offers)
     }
 
-    override suspend fun accept(invitationId: String): RepositoryResult<SpaceOutcome<AcceptedInvitation?>> =
-        answer("accept $invitationId", invitationId) { found ->
+    override suspend fun accept(invitationId: String): RepositoryResult<SpaceOutcome<AcceptedInvitation?>> {
+        acceptGate?.invoke()
+        return answer("accept $invitationId", invitationId) { found ->
             spaces = spaces + Space("from-$invitationId", found.role, "UTC", found.spaceName, "cs", found.project)
             found.project?.let { AcceptedInvitation("from-$invitationId", it) }
         }
+    }
 
     override suspend fun decline(invitationId: String): RepositoryResult<SpaceOutcome<Unit>> =
         answer("decline $invitationId", invitationId) {}

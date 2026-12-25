@@ -9,12 +9,14 @@ import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.SpaceProject
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
@@ -205,19 +207,62 @@ class ProjectInvitationsViewModelTest : MainDispatcherTest() {
         vm.close()
     }
 
-    @Test fun `a load that was superseded and answers late is not published`() = runTest(dispatcher) {
+    @Test fun `a load that answers after a retry or a close is not published`() = runTest(dispatcher) {
+        listOf<(ProjectInvitationsViewModel) -> Unit>(
+            { it.onAction(ProjectInvitationsAction.Retry) },
+            { it.close() },
+        ).forEach { end ->
+            val spaces = invited()
+            val gate = CompletableDeferred<Unit>()
+            var answered = false
+            spaces.offersStep = {
+                withContext(NonCancellable) { gate.await() }
+                answered = true
+                RepositoryResult.Content(emptyList())
+            }
+            val vm = opened(spaces)
+            spaces.offersStep = null
+            end(vm)
+            runCurrent()
+            val shown = vm.state.value
+            gate.complete(Unit)
+            runCurrent()
+            assertTrue(answered)
+            assertEquals(shown, vm.state.value)
+            vm.close()
+        }
+    }
+
+    @Test fun `an accept that answers after a close publishes nothing and opens nothing`() = runTest(dispatcher) {
         val spaces = invited()
+        val gate = CompletableDeferred<Unit>()
+        spaces.acceptGate = { withContext(NonCancellable) { gate.await() } }
+        val vm = opened(spaces)
+        val effects = effectsOf(vm)
+        does(vm, ProjectInvitationsAction.Accept("i1"))
+        vm.close()
+        val shown = vm.state.value
+        gate.complete(Unit)
+        runCurrent()
+        assertEquals(listOf("accept i1"), spaces.writes)
+        assertEquals(shown, vm.state.value)
+        assertEquals(emptyList(), effects)
+    }
+
+    @Test fun `a read ended by a refused answer is made again`() = runTest(dispatcher) {
+        val spaces = invited()
+        val vm = opened(spaces)
         val gate = CompletableDeferred<Unit>()
         spaces.offersStep = {
             gate.await()
             RepositoryResult.Content(emptyList())
         }
-        val vm = opened(spaces)
+        windowChanged()
         spaces.offersStep = null
-        does(vm, ProjectInvitationsAction.Retry)
-        gate.complete(Unit)
-        runCurrent()
-        assertEquals(listOf(INVITED_COTTAGE_ROW, INVITED_GARDEN_ROW), vm.state.value.invitations)
+        spaces.offers = listOf(offer("i1", project = INVITED_COTTAGE))
+        spaces.refusal = SpaceRefusal.TRANSFER_RUNNING
+        does(vm, ProjectInvitationsAction.Accept("i1"))
+        assertEquals(listOf(INVITED_COTTAGE_ROW), vm.state.value.invitations)
         vm.close()
     }
 

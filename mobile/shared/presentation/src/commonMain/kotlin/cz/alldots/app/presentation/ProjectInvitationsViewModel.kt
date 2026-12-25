@@ -94,6 +94,8 @@ class ProjectInvitationsViewModel internal constructor(
     ) {
         val listed = state.value.invitations.any { it.id == invitationId }
         if (!listed || state.value.answeringId != null) return
+        // A read that runs is ended here, so what it would have brought is read once the answer is over.
+        if (loadJob?.isActive == true) missedChange = true
         loadJob?.cancel()
         update { it.copy(answeringId = invitationId, writeFailure = null) }
         loadJob = viewModelScope.launch {
