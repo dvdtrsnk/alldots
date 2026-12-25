@@ -23,6 +23,18 @@ Line breaks inside a quote are written as `⏎`.
 - ````` jvmTest `MovedItemsLiveSDKTest.kt` (new) ````` became ````` jvmTest `MovedItemsLiveSDKTest.kt` (new), `MovedUndoLiveSDKTest.kt` `````
 - ````` `mobile/docs/architecture.md`: *Live updates*, a new last paragraph of *Kept data* ````` became ````` `mobile/docs/architecture.md`: *Live updates*, the sentence of *Kept data* on what a connect reads, a new last paragraph of *Kept data* `````
 
+## The record of the connect and the app that closes screens
+
+Question: the pull request (2537) adds a decision record and changes one more sentence of *Kept data*; does the issue ask for them? Read at `b9855f8d3`.
+
+- **A decision record of its own** (chosen): two accepted records say that each connect reads `GET /api/schema` and `GET /api/sync/changes`, and their bodies are not edited. *Only `mobile/docs/architecture.md`* is rejected, because it would contradict two accepted records without a word. *Supersede them* is rejected, because every other rule in them holds.
+- **The sentence names the Apple app and `goneSpaces`** (chosen). *Leave "The app closes"* is rejected: from this issue on the loss reaches the screens by `goneSpaces`, which only the Apple app follows.
+
+Exact changes in `issues/items/sp-455c33cd-798f-41f0-b976-8f26ac1dcc5f.md`:
+
+- ````` At the end of *Kept data* a new paragraph on reading ahead, the shared projects included; today that section says nothing of it. ````` became ````` At the end of *Kept data* a new paragraph on reading ahead, the shared projects included; today that section says nothing of it. Its sentence "The app closes the screens of `SpaceContentSDK` on it" names the Apple app and `goneSpaces`: a project that came back closes nothing, and the Android app starts no socket.⏎⏎New `docs/adr/2026-12-25-mobile-a-connect-reads-every-tenant-with-one-request.md`: the one connect request with its fallback, and `batched`. It quotes the two rules of accepted records it narrows, that each connect reads `GET /api/schema` and `GET /api/sync/changes`; those records stay `accepted` and unchanged. `````
+- ````` *Live updates*, the sentence of *Kept data* on what a connect reads, a new last paragraph of *Kept data* ````` became ````` *Live updates*, the sentences of *Kept data* on what a connect reads and on which app closes the screens of `SpaceContentSDK`, a new last paragraph of *Kept data*⏎- `docs/adr/2026-12-25-mobile-a-connect-reads-every-tenant-with-one-request.md` (new) `````
+
 ## Actor and model
 
 Actor: claude-delegated-by-david, in thr_i2njp3g943 for the controller thr_47nas5ebvw. Model: claude-opus-5-6. Date: 2026-12-25.
