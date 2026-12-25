@@ -764,8 +764,8 @@ it**, since an agent of a personal tenant writes to every database of its person
 - **Back, instructions.** The space's text is the project's when the owner saved it last or it equals the text from
   before the sharing. Otherwise that older text is active, or none, and the space's is a **proposed text**
   (`project_agent_guidance.proposed_markdown`, `proposed_version`, `proposed_by_name`) that no prompt, check or run
-  reads. `GET /api/projects/:id/agent-guidance` gives it as `proposed`; a `PUT` of a text, or of
-  `{ "proposed": "accept" | "discard" }`, ends it.
+  reads. `GET /api/projects/:id/agent-guidance` gives it as `proposed` (`text`, `version`, `savedByName`, or `null`); a
+  `PUT` of a text, or of `{ "proposed": "accept" | "discard" }`, which answers what `GET` answers then, ends it.
   Instructions the owner emptied last stay empty (`project_agent_guidance_versions.cleared_by`).
 - **Back, heartbeats.** A heartbeat updates its original. One whose name, task, rule and state are as the move made them
   runs as before the sharing. A changed one takes the space's values when the owner changed it last
