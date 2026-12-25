@@ -46,7 +46,8 @@ internal suspend fun OfflineStore.refusedValues(
     val schema = keptSchema(account, request.space)?.let { it.decoded(SchemaDto.serializer()) }
     val database = schema?.databases?.firstOrNull { it.databaseId == item.text("databaseId") } ?: return emptyList()
     val change = request.comparedChange().orEmpty()
-    val words = ValueWords(people.person(account)?.locale) { kind, id -> nameOf(account, request.space, item, kind, id) }
+    val locale = people.person(account)?.locale
+    val words = ValueWords(locale) { kind, id -> nameOf(account, request.space, item, kind, id) }
     val theirs = replaced.onClockOf(schema.tenant.timezone, item)
     return replaced.keys.mapNotNull { key ->
         val property = database.properties.firstOrNull { it.names(key) }?.takeIf { it.name.isNotBlank() }
@@ -74,8 +75,9 @@ private const val PAGE_TITLE = "title"
 
 /** [this], values of [item], with the days and times of an event of another zone on the clock of the space's [zone]. */
 private fun Map<String, JsonElement>.onClockOf(zone: String, item: JsonObject): Map<String, JsonElement> {
-    val stored = item.objectAt("properties") ?: return this
-    val zones = stored.text(WorkKeys.TIME_ZONE)?.takeIf { zone.isNotEmpty() }?.let { EventZones(it, zone) } ?: return this
+    val stored = item.objectAt("properties")
+    val own = stored?.text(WorkKeys.TIME_ZONE)?.takeIf { zone.isNotEmpty() } ?: return this
+    val zones = EventZones(own, zone)
     val shown = (stored.schedule().shownIn(zones) as? RepositoryResult.Content)?.value?.properties(ItemKind.EVENT)
     return mapValues { (key, value) -> shown?.get(key) ?: value }
 }
@@ -105,9 +107,12 @@ private suspend fun OfflineStore.nameOf(
 private class ValueWords(private val locale: String?, private val name: suspend (PropertyKind, String) -> String?) {
 
     suspend fun of(property: SchemaPropertyDto, value: JsonElement): String? {
-        if (value is JsonPrimitive && value.booleanOrNull != null) return null
-        if (value.isNone()) return ""
-        val texts = (if (value is JsonArray) value.toList() else listOf(value)).map { one(property, it) }
+        val texts = when {
+            value is JsonPrimitive && value.booleanOrNull != null -> listOf(null)
+            value.isNone() -> emptyList()
+            value is JsonArray -> value.map { one(property, it) }
+            else -> listOf(one(property, value))
+        }
         return texts.takeIf { null !in it }?.joinToString(LIST_SEPARATOR)
     }
 
@@ -130,7 +135,11 @@ private class ValueWords(private val locale: String?, private val name: suspend 
         if (parts.size != ISO_DAY_PARTS) return value
         val (year, month, day) = parts
         val time = if (value.length >= TIME_END) " " + value.substring(TIME_START, TIME_END) else ""
-        val words = if (locale == CZECH) "$day. $month. $year" else MONTHS.getOrNull(month - 1)?.let { "$day $it $year" }
+        val words = if (locale == CZECH) {
+            "$day. $month. $year"
+        } else {
+            MONTHS.getOrNull(month - 1)?.let { "$day $it $year" }
+        }
         return words?.plus(time) ?: value
     }
 }

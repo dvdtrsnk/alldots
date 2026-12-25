@@ -293,8 +293,9 @@ public enum NoteEditorEffect: Equatable, Sendable {
     case openPage(pageId: String, title: String, focusTitle: Bool)
     /// No word around the cursor: the format applies to the text typed next at this place.
     case pendingMark(NoteEditorMark)
-    /// A note kept as text by its owner changed; the owner saves the Markdown.
-    case textChanged(String)
+    /// A note kept as text by its owner changed; the owner saves the Markdown. `shown` is the owner's text it was typed
+    /// over, when the owner has another one by now.
+    case textChanged(String, shown: String? = nil)
     /// The page is gone for the server, deleted or hidden because the app module that owns it was switched off: the
     /// screen leaves the stack on its own.
     case close

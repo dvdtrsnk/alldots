@@ -20,8 +20,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
-import kotlinx.serialization.json.JsonElement
-import kotlinx.serialization.json.JsonObject
 import kotlin.concurrent.atomics.AtomicBoolean
 import kotlin.concurrent.atomics.AtomicInt
 import kotlin.concurrent.atomics.AtomicReference
@@ -90,14 +88,14 @@ internal fun nextReplayDelayMillis(attempt: Int, random: () -> Double): Long {
 
 /**
  * The writes of the offline set
- * (docs/adr/2026-12-16-mobile-the-device-answers-a-write-at-once-and-the-server-decides.md).
- * A write of a route the device shows from the queue ([QueuedRoute.shownAtOnce]) is queued in the account's queue
- * ([KeptQueue]) and answered at once, with or without a connection. A write of any other queued route is sent directly
- * while nothing is queued and the process is not offline, and waits in the queue only when it gets no answer, a `5xx`
- * or a `429`; while the process is offline it is queued at once, and while other writes wait it is queued behind them
- * and its caller waits up to [QUEUED_WRITE_WAIT] for its own answer. So does a write of a space that is compared with the
- * server's item, also when nothing else waits, since only the queue compares. A write that waits answers what [QueuedAnswers]
- * makes up. [replayer] sends the queue.
+ * (docs/adr/2026-12-16-mobile-the-device-answers-a-write-at-once-and-the-server-decides.md). A write of a route the
+ * device shows from the queue ([QueuedRoute.shownAtOnce]) is queued in the account's queue ([KeptQueue]) and answered
+ * at once, with or without a connection. A write of any other queued route is sent directly while nothing is queued and
+ * the process is not offline, and waits in the queue only when it gets no answer, a `5xx` or a `429`; while the process
+ * is offline it is queued at once, and while other writes wait it is queued behind them and its caller waits up to
+ * [QUEUED_WRITE_WAIT] for its own answer. So does a write of a space that is compared with the server's item, also when
+ * nothing else waits, since only the queue compares. A write that waits answers what [QueuedAnswers] makes up.
+ * [replayer] sends the queue.
  */
 @Suppress("TooManyFunctions") // The one place that settles every state a queued write can come to.
 internal class OfflineWrites(
@@ -354,10 +352,10 @@ private class Replaying(
  * has answered is replaced by the server's id in its path, query and body; a write naming an id whose write was
  * dropped is dropped too. A write of a space is also compared with the item of the server ([ValueComparison]): when it
  * names a version or a target the server no longer has, and before it is sent when it names none. It goes out only while
- * the server holds what its person saw, and is refused whole otherwise. Each answer is decided by [replayOutcome]; every outcome that changes the queue makes the
- * kept answers stale and tells every window, and a write that could not be acted on is retried after
- * [nextReplayDelayMillis]. When the replay stops before the queue is empty, every caller that waits gets its made-up
- * answer at once.
+ * the server holds what its person saw, and is refused whole otherwise. Each answer is decided by [replayOutcome];
+ * every outcome that changes the queue makes the kept answers stale and tells every window, and a write that could not
+ * be acted on is retried after [nextReplayDelayMillis]. When the replay stops before the queue is empty, every caller
+ * that waits gets its made-up answer at once.
  */
 @OptIn(ExperimentalAtomicApi::class)
 internal class QueueReplayer(
@@ -501,14 +499,12 @@ internal class QueueReplayer(
         if (!answered || outcome != ReplayOutcome.Unanswered) state.answered(current)
         val item = (current as? ApiResponse.Success)?.let { parseJsonObject(it.body) }
         val compared = replaying.write.before != null
-        val comparison = item?.takeIf { compared }?.let { comparison(replaying, request, it) }
-        val replaced = comparison?.replaced().orEmpty()
-        val resent = if (compared) {
-            comparison?.conditional()
-        } else {
-            item?.text("version")?.let { request.body?.let { text -> withVersion(text, it) } }
-                ?.let { request.copy(body = it) }
+        val comparison = item?.takeIf { compared }?.let {
+            val day = store.spaceDay(replaying.account, request.space, clock.now())
+            ValueComparison(request, replaying.write, replaying.ids, it, day)
         }
+        val replaced = comparison?.replaced().orEmpty()
+        val resent = if (compared) comparison?.conditional() else item?.let(request::onVersionOf)
         return when {
             outcome is ReplayOutcome.Stays -> keepOrStop(replaying, outcome, current)
             item != null && replaced.isNotEmpty() -> {
@@ -520,11 +516,6 @@ internal class QueueReplayer(
             compared && outcome is ReplayOutcome.Refused -> drop(replaying, outcome.kind, current)
             else -> drop(replaying, FailureKind.REJECTED, null)
         }
-    }
-
-    private suspend fun comparison(replaying: Replaying, request: ApiRequest, item: JsonObject): ValueComparison {
-        val schema = store.keptSchema(replaying.account, request.space)
-        return ValueComparison(request, replaying.write, replaying.ids, item, SpaceDay.of(schema, clock.now()))
     }
 
     /** The write stays: it is retried later, counted when the server answered with an error, or the replay stops. */

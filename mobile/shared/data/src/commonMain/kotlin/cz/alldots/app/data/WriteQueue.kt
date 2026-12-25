@@ -334,17 +334,9 @@ internal class KeptQueue(private val store: OfflineStore) {
                 writes = state.writes - doomed.toSet(),
                 dropped = state.dropped + doomed.mapNotNull { write -> write.newId?.let { it to kind } },
                 settled = state.settled.filterNot { it.write.space == space },
-                failures = state.failures.filterNot {
-                    it.write?.space == space && it.write.isPageText()
-                }.map { if (it.write?.space == space) it.withoutValues() else it } + doomed.filterNot { it.isPageText() }.map { write ->
-                    QueuedWriteFailure(
-                        route = QueuedRoute.of(HttpMethod.parse(write.method), write.path)?.template ?: write.method,
-                        kind = kind,
-                        at = at,
-                        write = write.withoutSeen(),
-                        change = QueuedRoute.of(HttpMethod.parse(write.method), write.path)?.change ?: ChangeKind.OTHER,
-                    )
-                },
+                failures = state.failures.filterNot { it.write?.space == space && it.write.isPageText() }
+                    .map { if (it.write?.space == space) it.withoutValues() else it } +
+                    doomed.filterNot { it.isPageText() }.map { it.lost(kind, at) },
             )
         }
         return next to removed
@@ -427,7 +419,21 @@ internal class KeptQueue(private val store: OfflineStore) {
     }
 }
 
-/** [this] failure without any value of its space: the title of the item, what the person saw and what was not replaced. */
+/** The failure of [this] write of a space that is lost, refused with [kind] at [at]. */
+private fun QueuedWrite.lost(kind: FailureKind, at: String): QueuedWriteFailure {
+    val route = QueuedRoute.of(HttpMethod.parse(method), path)
+    return QueuedWriteFailure(
+        route = route?.template ?: method,
+        kind = kind,
+        at = at,
+        write = withoutSeen(),
+        change = route?.change ?: ChangeKind.OTHER,
+    )
+}
+
+/**
+ * [this] failure without any value of its space: the title of the item, what the person saw and what was not replaced.
+ */
 private fun QueuedWriteFailure.withoutValues() =
     copy(write = write?.withoutSeen(), title = null, replaced = emptyMap(), values = emptyList())
 

@@ -238,8 +238,11 @@ sealed interface NoteEditorEffect {
     /** No word around the cursor: [mark] applies to the text typed next at this place. */
     data class PendingMark(val mark: NoteEditorMark) : NoteEditorEffect
 
-    /** A note kept as text by its owner (not a page) changed; the owner saves [markdown]. */
-    data class TextChanged(val markdown: String) : NoteEditorEffect
+    /**
+     * A note kept as text by its owner (not a page) changed; the owner saves [markdown]. [shown] is the owner's text the
+     * change was typed over, when the owner has another one by now.
+     */
+    data class TextChanged(val markdown: String, val shown: String? = null) : NoteEditorEffect
 
     /**
      * The page is gone for the server, deleted or hidden because the app module that owns it was switched off: the

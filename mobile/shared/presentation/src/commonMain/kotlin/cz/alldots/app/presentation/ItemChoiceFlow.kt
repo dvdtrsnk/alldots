@@ -16,7 +16,7 @@ import cz.alldots.app.domain.UpdatePropertyOption
  * The writes of a choice of a select or multi-select itself: adding one and setting it on the item, renaming,
  * recoloring and removing one, each for every item of the database. Each goes through a use case that reads the
  * schema again after a write that went through, and [mutate] reads the item again afterwards. A blank name changes
- * nothing. A choice added by an edit that waited is set over the value its person saw ([shownInstead]). A refused write
+ * nothing. A refused write
  * and a property that is not a select or multi-select or that the person cannot edit
  * (refused without a request) are each an [ItemState.choiceFailure], never an [ItemState.writeFailure].
  */
@@ -26,20 +26,18 @@ internal class ItemChoiceFlow(
     private val writes: CollectionWrites,
     private val detail: () -> ItemDetail?,
     private val isBlocked: (ItemDetail, String) -> Boolean,
-    private val shownInstead: (ItemDetail, Set<String>) -> Map<String, FieldValue?>?,
     private val mutate: (String, suspend () -> RepositoryResult<Any?>) -> Unit,
 ) {
     private val addOption = AddPropertyOption(reads, writes)
     private val updateOption = UpdatePropertyOption(reads, writes)
     private val removeOption = RemovePropertyOption(reads, writes)
 
-    fun handle(action: ItemAction.Edit.Choice) {
+    /** Makes [action]; a choice it adds is set [over] what its person saw, for an edit that waited. */
+    fun handle(action: ItemAction.Edit.Choice, over: Map<String, FieldValue?>?) {
         val current = detail() ?: return
         val write: (suspend (CollectionProperty) -> RepositoryResult<Any?>)? = when (action) {
-            is ItemAction.Edit.AddChoice -> {
-                val over = shownInstead(current, setOf(action.propertyKey))
+            is ItemAction.Edit.AddChoice ->
                 named(action.label)?.let { name -> { addAndChoose(current, it, name, over) } }
-            }
             is ItemAction.Edit.RenameChoice ->
                 named(action.label)?.let { name -> { updateOption(it, action.key, name, null) } }
             is ItemAction.Edit.RecolorChoice -> { property -> updateOption(property, action.key, null, action.color) }

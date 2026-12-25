@@ -37,6 +37,10 @@ internal class SpaceDay(val tasksId: String? = null, val today: String? = null, 
     }
 }
 
+/** The [SpaceDay] of [space] at [now], by the schema the device keeps of it. */
+internal suspend fun OfflineStore.spaceDay(account: String, space: String?, now: String): SpaceDay =
+    SpaceDay.of(keptSchema(account, space), now)
+
 /**
  * The comparison of [write], one of a space that keeps what its person saw, with the server's [item] as it was just
  * read, on the space's [day]. [request] is the write with the server's ids.
@@ -59,7 +63,8 @@ internal class ValueComparison(
      * The server's values of the keys that hold neither what the write sets nor what its person saw, by key: another
      * member wrote them since, and the write is refused whole. Empty when the write may go out.
      */
-    fun replaced(): Map<String, JsonElement> = change.keys.associateWith(::held).filterNot { (key, held) -> passes(key, held) }
+    fun replaced(): Map<String, JsonElement> =
+        change.keys.associateWith(::held).filterNot { (key, held) -> passes(key, held) }
 
     /** The write refused by the server unless the item still is as it was read. */
     fun conditional(): ApiRequest =
@@ -84,9 +89,10 @@ internal class ValueComparison(
 
     /** Whether the nightly run made [held] of [seen]: it moves an open task to today and closes a missed occurrence. */
     private fun movedByNight(key: String, held: JsonElement, seen: JsonElement): Boolean {
+        val ofTasks = day.tasksId != null && item.text("databaseId") == day.tasksId
         val today = day.today
-        if (day.tasksId == null || item.text("databaseId") != day.tasksId || today == null) return false
-        val from = (seen as? JsonPrimitive)?.takeIf { it.isString }?.content ?: return false
+        val from = (seen as? JsonPrimitive)?.takeIf { ofTasks && it.isString }?.content
+        if (today == null || from == null) return false
         val now = (held as? JsonPrimitive)?.takeIf { it.isString }?.content
         return when (key) {
             WorkKeys.DATE -> now == today && from < today && properties.text(WorkKeys.STATUS) == STATUS_NOT_DONE
@@ -105,6 +111,10 @@ internal fun readingWrittenItem(request: ApiRequest): ApiRequest {
     return ApiRequest(HttpMethod.Get, "/api/items/$id", query, space = request.space)
 }
 
+/** This write on the version [item] has now, whatever changed in it since; `null` for one without a body. */
+internal fun ApiRequest.onVersionOf(item: JsonObject): ApiRequest? =
+    item.text("version")?.let { version -> body?.let { withVersion(it, version) } }?.let { copy(body = it) }
+
 private const val ITEM_SEGMENT = 3
 
 /**
@@ -120,14 +130,18 @@ private fun JsonElement.holds(sent: JsonElement): Boolean =
 
 /** Whether [this] and [other] are one value: none in any of its forms, numbers by what they count, else the same. */
 internal fun JsonElement.sameAs(other: JsonElement): Boolean = when {
-    isNone() || other.isNone() -> isNone() && other.isNone()
-    this is JsonPrimitive && other is JsonPrimitive ->
-        this == other || (!isString && !other.isString && doubleOrNull != null && doubleOrNull == other.doubleOrNull)
+    isNone() != other.isNone() -> false
+    isNone() -> true
+    this is JsonPrimitive && other is JsonPrimitive -> this == other || countsAs(other)
     this is JsonArray && other is JsonArray -> size == other.size && indices.all { this[it].sameAs(other[it]) }
     this is JsonObject && other is JsonObject ->
         (keys + other.keys).all { (this[it] ?: JsonNull).sameAs(other[it] ?: JsonNull) }
     else -> false
 }
+
+/** Whether [this] and [other] are numbers of the same size, such as `2` and `2.0`. */
+private fun JsonPrimitive.countsAs(other: JsonPrimitive): Boolean =
+    !isString && !other.isString && doubleOrNull?.let { it == other.doubleOrNull } == true
 
 /** Whether [this] is no value: `null`, an empty text, an empty list or `false`. */
 internal fun JsonElement.isNone(): Boolean = when (this) {

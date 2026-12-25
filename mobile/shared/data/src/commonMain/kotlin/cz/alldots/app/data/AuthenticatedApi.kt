@@ -13,9 +13,9 @@ import io.ktor.client.plugins.websocket.DefaultClientWebSocketSession
 import io.ktor.http.ContentType
 import io.ktor.http.HttpMethod
 import kotlinx.coroutines.flow.Flow
+import kotlinx.serialization.json.JsonObject
 import kotlin.concurrent.atomics.AtomicLong
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
-import kotlinx.serialization.json.JsonObject
 
 /**
  * The calls of a signed-in person: every request goes to the stored server with the stored token. A `401` means
@@ -257,9 +257,10 @@ class AuthenticatedApi(
      * for any read that follows writes. `null` in the personal tenant and when nothing of the item is kept.
      */
     internal suspend fun lastKnown(itemId: String): JsonObject? {
-        val space = spaceId ?: return null
-        val layer = offline ?: return null
-        val account = storage.load()?.let(::accountKey) ?: return null
+        val space = spaceId
+        val layer = offline
+        val account = storage.load()?.let(::accountKey)
+        if (space == null || layer == null || account == null) return null
         layer.writes.drained()
         return layer.store.queue.lastKnown(account, itemId, space)
     }

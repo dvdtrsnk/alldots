@@ -13,9 +13,9 @@ extension NoteEditor {
             let trail = options.trail + [options.title ?? face.title]
             show(subpage: .note(itemId: pageId, trail: trail, focusTitle: focusTitle), isNew: focusTitle)
         case .pendingMark(let mark): pend(mark)
-        case .textChanged(let markdown):
+        case .textChanged(let markdown, let shown):
             owesText = false
-            options.onTextChanged(markdown)
+            options.onTextChanged(markdown, shown)
         case .close:
             if !options.isEmbedded { navigator.leave() }
         }

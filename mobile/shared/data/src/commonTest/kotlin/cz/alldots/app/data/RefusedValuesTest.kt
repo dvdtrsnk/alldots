@@ -3,11 +3,11 @@ package cz.alldots.app.data
 import cz.alldots.app.core.TaskRepeat
 import cz.alldots.app.domain.ItemChange
 import cz.alldots.app.domain.Schedule
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
-import kotlinx.coroutines.test.TestScope
-import kotlinx.coroutines.test.runTest
 
 /** What the list of refused changes says of the values that were not written over another member's. */
 class RefusedValuesTest : SpaceConflictFixture() {

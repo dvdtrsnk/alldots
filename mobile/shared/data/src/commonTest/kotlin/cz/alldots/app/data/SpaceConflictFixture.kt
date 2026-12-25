@@ -22,10 +22,6 @@ import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.Url
 import io.ktor.http.headersOf
-import kotlin.test.assertEquals
-import kotlin.test.assertIs
-import kotlin.test.assertTrue
-import kotlin.time.Duration.Companion.minutes
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.first
@@ -42,6 +38,9 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import kotlin.test.assertIs
+import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.minutes
 
 internal const val CONFLICT_ITEM = "i1"
 internal const val CONFLICT_PATH = "/api/items/$CONFLICT_ITEM"
@@ -153,8 +152,8 @@ internal class SpaceItemServer {
     private fun item(relations: Boolean = false): String {
         val target = project?.let { """{"id":"$it","title":"Project $it","databaseKey":"projects"}""" }.orEmpty()
         val included = if (relations) """"relations":{"project":[$target]},""" else ""
-        return """{"id":"$CONFLICT_ITEM","databaseId":"$database","version":"$version","properties":${JsonObject(values)},""" +
-            """$included"links":{}}"""
+        return """{"id":"$CONFLICT_ITEM","databaseId":"$database","version":"$version",""" +
+            """"properties":${JsonObject(values)},$included"links":{}}"""
     }
 
     /** Makes the item a stored occurrence of the event `series-1`. */
@@ -188,41 +187,54 @@ internal class SpaceItemServer {
             writes += "${method.value} $path"
             bodies += body
         }
-        return when {
-            path == "/api/spaces" -> HttpStatusCode.OK to
-                """{"spaces":[{"id":"$SPACE_A","role":"$role","timezone":"UTC","name":"S","locale":"en"}]}"""
-            path == "/api/schema" -> HttpStatusCode.OK to CONFLICT_SCHEMA
-            path == "/api/calendar/timeline" -> HttpStatusCode.OK to
-                """{"items":[{"kind":"task","id":"$CONFLICT_ITEM","title":"Plan","date":"${text("date")}",""" +
-                """"timeFrom":"${text("timeFrom")}","version":"$version"}]}"""
-            path == "/api/spaces/$SPACE_A/members" -> HttpStatusCode.OK to
-                """{"members":[{"userId":"u1","displayName":"Eva","email":"e@s.example","role":"editor","state":"active"}]}"""
+        return ofSpace(path) ?: when {
             gone -> refusal(HttpStatusCode.NotFound, "not_found")
             reads && path == CONFLICT_PATH -> read(url)
             reads && path == SERIES_PATH -> HttpStatusCode.OK to series()
             reads -> refusal(HttpStatusCode.NotFound, "not_found")
             failing(body) -> refusal(HttpStatusCode.ServiceUnavailable, "unavailable")
             role == "viewer" -> refusal(HttpStatusCode.Forbidden, "space_read_only")
-            method == HttpMethod.Patch && path == CONFLICT_PATH -> patch(Json.parseToJsonElement(body).jsonObject)
-            path == SERIES_PATH -> patchSeries(Json.parseToJsonElement(body).jsonObject)
-            path == "/api/events/series/series-1/split" -> split(Json.parseToJsonElement(body).jsonObject)
-            path == "$CONFLICT_PATH/relations/project" -> relate(Json.parseToJsonElement(body).jsonObject)
-            path == "/api/tasks/$CONFLICT_ITEM/recurrence" ->
-                repeat(body.ifEmpty { null }?.let { Json.parseToJsonElement(it).jsonObject }, url.parameters["ifVersion"])
-            path == "/api/databases/db-project/items" -> HttpStatusCode.Created to
-                """{"id":"p-server","databaseId":"db-project","version":"1","properties":{"name":"New"},"links":{}}"""
-            path == "/api/databases/db-task/items" -> HttpStatusCode.Created to item()
-            path == OCCURRENCE_PATH -> {
-                val status = if (occurrenceStored) HttpStatusCode.OK else HttpStatusCode.Created
-                occurrenceStored = true
-                status to item()
-            }
-            path == TASK_OCCURRENCE_PATH -> {
-                // A stored occurrence of a task gets none of the relations its series is shown with.
-                project = null
-                HttpStatusCode.Created to item()
-            }
-            path == "$CONFLICT_PATH/page/title" -> retitle(Json.parseToJsonElement(body).jsonObject)
+            else -> written(method, url, path, if (body.isEmpty()) null else Json.parseToJsonElement(body).jsonObject)
+        }
+    }
+
+    /** What is read of the space itself, whatever became of the item. */
+    private fun ofSpace(path: String): Pair<HttpStatusCode, String>? = when (path) {
+        "/api/spaces" ->
+            """{"spaces":[{"id":"$SPACE_A","role":"$role","timezone":"UTC","name":"S","locale":"en"}]}"""
+        "/api/schema" -> CONFLICT_SCHEMA
+        "/api/calendar/timeline" ->
+            """{"items":[{"kind":"task","id":"$CONFLICT_ITEM","title":"Plan","date":"${text("date")}",""" +
+                """"timeFrom":"${text("timeFrom")}","version":"$version"}]}"""
+        "/api/spaces/$SPACE_A/members" ->
+            """{"members":[{"userId":"u1","displayName":"Eva","email":"e@s.example","role":"editor",""" +
+                """"state":"active"}]}"""
+        else -> null
+    }?.let { HttpStatusCode.OK to it }
+
+    private fun storeOccurrence(ofTask: Boolean): Pair<HttpStatusCode, String> {
+        val status = if (occurrenceStored) HttpStatusCode.OK else HttpStatusCode.Created
+        occurrenceStored = true
+        // A stored occurrence of a task gets none of the relations its series is shown with.
+        if (ofTask) project = null
+        return status to item()
+    }
+
+    private fun written(method: HttpMethod, url: Url, path: String, sent: JsonObject?): Pair<HttpStatusCode, String> {
+        val body = sent ?: JsonObject(emptyMap())
+        return when (path) {
+            CONFLICT_PATH -> patch(body).also { check(method == HttpMethod.Patch) }
+            SERIES_PATH -> patchSeries(body)
+            "/api/events/series/series-1/split" -> split(body)
+            "$CONFLICT_PATH/relations/project" -> relate(body)
+            "/api/tasks/$CONFLICT_ITEM/recurrence" -> repeat(sent, url.parameters["ifVersion"])
+            "$CONFLICT_PATH/page/title" -> retitle(body)
+            "/api/databases/db-project/items" ->
+                HttpStatusCode.Created to
+                    """{"id":"p-server","databaseId":"db-project","version":"1",""" +
+                    """"properties":{"name":"New"},"links":{}}"""
+            "/api/databases/db-task/items" -> HttpStatusCode.Created to item()
+            OCCURRENCE_PATH, TASK_OCCURRENCE_PATH -> storeOccurrence(ofTask = path == TASK_OCCURRENCE_PATH)
             else -> error("Unexpected $method $path")
         }
     }
@@ -231,7 +243,8 @@ internal class SpaceItemServer {
     private fun read(url: Url): Pair<HttpStatusCode, String> {
         val relations = "relations" in url.parameters["include"].orEmpty()
         val named = url.parameters.names().any { it.startsWith("relations.") }
-        return if (relations && !named) refusal(HttpStatusCode.BadRequest, "invalid") else HttpStatusCode.OK to item(relations)
+        if (relations && !named) return refusal(HttpStatusCode.BadRequest, "invalid")
+        return HttpStatusCode.OK to item(relations)
     }
 
     private val conflict get() = refusal(HttpStatusCode.Conflict, "version_conflict")
@@ -303,7 +316,8 @@ open class SpaceConflictFixture : QueueReplayFixture() {
             val path = if (asked.endsWith("/members")) asked else asked.removePrefix(IN_SPACE)
             if (request.method == HttpMethod.Get && path == CONFLICT_PATH) server.readHeld?.await()
             val before = server.writes.size
-            val (status, answer) = server.answer(request.method, request.url, path, request.body.toByteArray().decodeToString())
+            val body = request.body.toByteArray().decodeToString()
+            val (status, answer) = server.answer(request.method, request.url, path, body)
             if (server.loseNextAnswer && server.writes.size > before) {
                 server.loseNextAnswer = false
                 error("the answer is lost")

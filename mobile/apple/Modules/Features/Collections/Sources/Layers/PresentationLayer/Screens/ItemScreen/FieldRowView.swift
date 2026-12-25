@@ -49,8 +49,9 @@ struct FieldRowView: View {
         }
         .onDisappear(perform: commitText)
         .sheet(isPresented: $isPickingMembers) {
-            memberPicker(FieldRowView.memberIds(of: field.content)) { picked in
-                send(.edit(.setMembers(propertyKey: field.propertyKey, userIds: picked)))
+            let opened = FieldRowView.memberIds(of: field.content)
+            memberPicker(opened) { picked in
+                send(.edit(.setMembers(propertyKey: field.propertyKey, userIds: picked, shown: opened)))
             }
         }
     }

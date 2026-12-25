@@ -45,7 +45,11 @@ final class SharedItemActionMappingTests: XCTestCase {
         )
         XCTAssertEqual(
             action(.setChoices(propertyKey: "status", keys: ["done"])),
-            SharedSDK.ItemActionEditSetChoices(propertyKey: "status", keys: ["done"])
+            SharedSDK.ItemActionEditSetChoices(propertyKey: "status", keys: ["done"], shown: nil)
+        )
+        XCTAssertEqual(
+            action(.setChoices(propertyKey: "status", keys: ["done"], shown: [])),
+            SharedSDK.ItemActionEditSetChoices(propertyKey: "status", keys: ["done"], shown: [])
         )
         XCTAssertEqual(
             action(.toggleChoice(propertyKey: "tags", key: "a")),

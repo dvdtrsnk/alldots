@@ -64,6 +64,7 @@ extension SharedItemDetailsScreenModel {
         mapped.url = state.url
         mapped.saving = state.saving
         mapped.repeatLock = state.repeatLock.map(repeatLock)
+        mapped.repeatRevision = Int(state.repeatRevision)
         return mapped
     }
 
@@ -192,7 +193,11 @@ extension ItemDetailsAction {
         case .setTimeTo(let time): SharedSDK.ItemDetailsActionSetTimeTo(time: time)
         case .setAllDay(let allDay): SharedSDK.ItemDetailsActionSetAllDay(allDay: allDay)
         case .setRepeat(let repeats): SharedSDK.ItemDetailsActionSetRepeat(repeat: repeats.shared)
-        case .setRepeatRule(let rule): SharedSDK.ItemDetailsActionSetRepeatRule(rule: rule.shared)
+        case .setRepeatRule(let rule, let revision):
+            SharedSDK.ItemDetailsActionSetRepeatRule(
+                rule: rule.shared,
+                revision: revision.map { KotlinInt(int: Int32($0)) }
+            )
         case .skipOccurrence: SharedSDK.ItemDetailsActionSkipOccurrence.shared
         case .setHabit(let tracked): SharedSDK.ItemDetailsActionSetHabit(on: tracked)
         case .setSeriesEnd(let date): SharedSDK.ItemDetailsActionSetSeriesEnd(date: date)
@@ -201,7 +206,8 @@ extension ItemDetailsAction {
         case .selectProject(let id): SharedSDK.ItemDetailsActionSelectProject(projectId: id)
         case .togglePerson(let id): SharedSDK.ItemDetailsActionTogglePerson(personId: id)
         case .removeFile(let id): SharedSDK.ItemDetailsActionRemoveFile(fileId: id)
-        case .setAssignees(let userIds): SharedSDK.ItemDetailsActionSetAssignees(userIds: userIds)
+        case .setAssignees(let userIds, let shown):
+            SharedSDK.ItemDetailsActionSetAssignees(userIds: userIds, shown: shown)
         case .setAlert(let minutes):
             SharedSDK.ItemDetailsActionSetAlert(minutes: minutes.map { KotlinInt(int: Int32($0)) })
         case .setTravel(let minutes):

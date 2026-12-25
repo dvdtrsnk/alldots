@@ -95,25 +95,30 @@ private class OneTaskServer {
     }
 
     private suspend fun ApplicationCall.answer() {
-        val method = request.httpMethod
-        val body = if (method == HttpMethod.Get) "" else receiveText()
-        val sent = SHARED_TEXT.findAll(body).associate { it.groupValues[1] to it.groupValues[2] }
-        val named = sent["ifVersion"]
-        val path = request.path().removePrefix("/api/spaces/$SHARED_SPACE")
-        val writes = method != HttpMethod.Get && path.endsWith("/recurrence") || method == HttpMethod.Patch
-        when {
-            path == "/api/spaces" -> json(
+        when (val path = request.path().removePrefix("/api/spaces/$SHARED_SPACE")) {
+            "/api/spaces" -> json(
                 """{"spaces":[{"id":"$SHARED_SPACE","role":"editor","timezone":"UTC","name":"S","locale":"en"}]}""",
             )
-            path == "/api/schema" -> json(SHARED_SCHEMA)
-            writes && named != null && named != "$version" ->
+            "/api/schema" -> json(SHARED_SCHEMA)
+            "/api/items/$SHARED_TASK" -> if (request.httpMethod == HttpMethod.Get) read() else write(path)
+            else -> write(path)
+        }
+    }
+
+    private suspend fun ApplicationCall.read() {
+        val wait = beforeRead
+        beforeRead = {}
+        wait()
+        json(item())
+    }
+
+    private suspend fun ApplicationCall.write(path: String) {
+        val method = request.httpMethod
+        val sent = SHARED_TEXT.findAll(receiveText()).associate { it.groupValues[1] to it.groupValues[2] }
+        val named = sent["ifVersion"]
+        when {
+            named != null && named != "$version" ->
                 json("""{"error":{"code":"version_conflict","message":"No"}}""", HttpStatusCode.Conflict)
-            method == HttpMethod.Get && path == "/api/items/$SHARED_TASK" -> {
-                val wait = beforeRead
-                beforeRead = {}
-                wait()
-                json(item())
-            }
             method == HttpMethod.Patch && path == "/api/items/$SHARED_TASK" -> {
                 values += sent - "ifVersion"
                 version += 1

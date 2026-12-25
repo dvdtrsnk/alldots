@@ -29,8 +29,9 @@ public enum ItemDetailsAction: Equatable, Sendable {
     case setAllDay(Bool)
     /// A preset; `custom` is set with `setRepeatRule`.
     case setRepeat(TaskRepeat)
-    /// A rule the person composed in the custom repeat editor.
-    case setRepeatRule(RepeatRule)
+    /// A rule the person composed in the custom repeat editor, which opened on the `repeatRevision` of the state; `nil`
+    /// for the repeat shown.
+    case setRepeatRule(RepeatRule, revision: Int? = nil)
     /// Moves a repeating task to its next day without keeping this one, unlike `skip` (won't do).
     case skipOccurrence
     /// Tracks the repeating task as a habit, or stops; a task that does not repeat starts repeating every day.
@@ -45,8 +46,9 @@ public enum ItemDetailsAction: Equatable, Sendable {
     case selectProject(String?)
     case togglePerson(String)
     case removeFile(String)
-    /// Assigns a task of a space to exactly these members (user ids), from the member picker; none clears it.
-    case setAssignees([String])
+    /// Assigns a task of a space to exactly these members (user ids), from the member picker; none clears it. `shown`
+    /// are the ones the picker opened with.
+    case setAssignees([String], shown: [String]? = nil)
     /// Minutes before its start an event alerts, the member's own for an event of a space; `nil` is no alert.
     case setAlert(Int?)
     /// Minutes of travel before an event, the member's own for an event of a space; `nil` is none.

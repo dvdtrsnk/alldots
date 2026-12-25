@@ -13,7 +13,7 @@ extension CollectionAction.Table {
             self = .setText(itemIds: ids, propertyKey: key, text: text, shown: typedOver ?? [:])
         case .setNumber(let key, let number, _): self = .setNumber(itemIds: ids, propertyKey: key, number: number)
         case .setFlag(let key, let isOn): self = .setFlag(itemIds: ids, propertyKey: key, isOn: isOn)
-        case .setChoices(let key, let keys): self = .setChoices(itemIds: ids, propertyKey: key, keys: keys)
+        case .setChoices(let key, let keys, _): self = .setChoices(itemIds: ids, propertyKey: key, keys: keys)
         case .rename, .toggleChoice, .addChoice, .renameChoice, .recolorChoice, .removeChoice, .unlink, .relink,
              .addTarget, .removeTarget, .setMembers:
             return nil

@@ -236,9 +236,9 @@ internal class KeptAnswers(private val store: OfflineStore, private val maxAnswe
         val path = path(account, keptAnswerFileName(key))
         val text = readCacheFile(path) ?: return null
         val file = decodeOrNull { store.json.decodeFromString(KeptAnswerFile.serializer(), text) }
-        if (file != null && file.belongsTo(account, key)) return file.toAnswer()
-        deleteCachePath(path)
-        return null
+        val answer = file?.takeIf { it.belongsTo(account, key) }?.toAnswer()
+        if (answer == null) deleteCachePath(path)
+        return answer
     }
 
     /**

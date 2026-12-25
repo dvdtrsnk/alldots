@@ -30,14 +30,25 @@ internal class WaitingEdits {
         edits += later
     }
 
-    /** The next edit to write. One that [changes] nothing, as a blank name, replaces none before it. */
-    fun next(changes: (ItemAction.Edit) -> Boolean): WaitingEdit? {
+    /**
+     * The next edit to write. One that [changes] nothing, as a blank name, replaces none before it. An edit that is not
+     * written leaves what its person saw to the one that replaces it, which was made over it; [titleKey] is the property
+     * a name is written to.
+     */
+    fun next(titleKey: String?, changes: (ItemAction.Edit) -> Boolean): WaitingEdit? {
         while (true) {
             val edit = edits.removeFirstOrNull() ?: return null
             val value = edit.edit.replaced
-            if (value == null || edits.none { it.edit.replaced == value && changes(it.edit) }) return edit
+            val later = edits.indexOfFirst { value != null && it.edit.replaced == value && changes(it.edit) }
+            if (later < 0) return edit
+            val key = value as? String ?: titleKey
+            edits[later] = edits[later].let { WaitingEdit(it.edit, it.shown?.over(key, edit.shown)) }
         }
     }
+
+    /** [this] with the value [seen] holds of [key]. */
+    private fun Map<String, FieldValue?>.over(key: String?, seen: Map<String, FieldValue?>?) =
+        if (key == null || seen == null) this else plus(key to seen[key])
 
     fun clear() = edits.clear()
 

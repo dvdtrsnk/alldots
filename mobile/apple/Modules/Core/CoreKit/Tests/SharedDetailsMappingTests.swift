@@ -278,19 +278,17 @@ final class SharedDetailsMappingTests: XCTestCase {
 extension SharedDetailsMappingTests {
 
     @MainActor
-    func testDetailsMapsTheTextAFieldShowedWhenTypingBegan() {
-        typealias SDK = SharedSDK
-        XCTAssertNil((Details.action(.setTitle("A")) as? SDK.ItemDetailsActionSetTitle)?.shown)
-        XCTAssertEqual(
-            (Details.action(.setTitle("A", shown: "O")) as? SDK.ItemDetailsActionSetTitle)?.shown, "O"
-        )
-        XCTAssertEqual(
-            (Details.action(.setDescription("A", shown: "O")) as? SDK.ItemDetailsActionSetDescription)?.shown, "O"
-        )
-        XCTAssertEqual(
-            (Details.action(.setPlace("A", shown: "O")) as? SDK.ItemDetailsActionSetPlace)?.shown, "O"
-        )
-        XCTAssertEqual((Details.action(.setUrl("A", shown: "O")) as? SDK.ItemDetailsActionSetUrl)?.shown, "O")
+    func testDetailsMapsTheTextAFieldShowedWhenTypingBegan() throws {
+        for shown in [nil, "Old"] {
+            let title = Details.action(.setTitle("A", shown: shown))
+            XCTAssertEqual(try XCTUnwrap(title as? SharedSDK.ItemDetailsActionSetTitle).shown, shown)
+            let description = Details.action(.setDescription("A", shown: shown))
+            XCTAssertEqual(try XCTUnwrap(description as? SharedSDK.ItemDetailsActionSetDescription).shown, shown)
+            let place = Details.action(.setPlace("A", shown: shown))
+            XCTAssertEqual(try XCTUnwrap(place as? SharedSDK.ItemDetailsActionSetPlace).shown, shown)
+            let url = Details.action(.setUrl("A", shown: shown))
+            XCTAssertEqual(try XCTUnwrap(url as? SharedSDK.ItemDetailsActionSetUrl).shown, shown)
+        }
     }
 }
 
@@ -319,6 +317,7 @@ extension SharedDetailsMappingTests {
         XCTAssertEqual(Details.state(detailsState(.content, repeat: .weekly, skipped: true)).repeatLock, .skipped)
         XCTAssertEqual(Details.state(detailsState(.content, repeat: .weekly, missed: true)).repeatLock, .missed)
         XCTAssertNil(Details.state(detailsState(.content, repeat: .weekly)).repeatLock)
+        XCTAssertEqual(Details.state(detailsState(.content, repeat: .weekly)).repeatRevision, 3)
         XCTAssertNil(Details.state(detailsState(.content, done: true)).repeatLock)
     }
 

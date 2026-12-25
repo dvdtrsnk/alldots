@@ -35,9 +35,9 @@ internal fun ItemAction.Edit.typedOver(database: CollectionDatabase?): Map<Strin
     is ItemAction.Edit.Rename -> database?.title?.let { title -> shown?.let { typedValue(database, title.key, it) } }
     is ItemAction.Edit.SetText -> shown?.let { typedValue(database, propertyKey, it) }
     is ItemAction.Edit.SetNumber -> shown?.let { typedValue(database, propertyKey, it) }
+    is ItemAction.Edit.SetMembers -> shown?.let { mapOf(propertyKey to memberValue(it)) }
+    is ItemAction.Edit.SetChoices -> shown?.let { mapOf(propertyKey to choiceValue(it)) }
     is ItemAction.Edit.SetFlag,
-    is ItemAction.Edit.SetMembers,
-    is ItemAction.Edit.SetChoices,
     is ItemAction.Edit.ToggleChoice,
     is ItemAction.Edit.Choice,
     is ItemAction.Edit.Unlink,
@@ -79,6 +79,17 @@ internal fun changedChoices(
     } else {
         added.lastOrNull()?.let(::listOf) ?: held.filterNot { it in removed }
     }
+
+private fun memberValue(userIds: List<String>): FieldValue? =
+    userIds.ifEmpty { null }?.let { FieldValue.Members(it) }
+
+/**
+ * Whether the edit sets exactly what its picker opened with: a picker closed as it opened changes nothing, whatever
+ * another member wrote meanwhile.
+ */
+internal fun ItemAction.Edit.leavesAsOpened(): Boolean =
+    (this is ItemAction.Edit.SetMembers && shown?.toSet() == userIds.toSet()) ||
+        (this is ItemAction.Edit.SetChoices && shown?.toSet() == keys.toSet())
 
 internal fun choiceValue(keys: List<String>): FieldValue? = keys.ifEmpty { null }?.let { FieldValue.Choices(it) }
 

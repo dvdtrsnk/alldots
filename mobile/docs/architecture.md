@@ -1011,8 +1011,9 @@ note pages; a read outside the offline set waits until the queue is sent, and a 
 offline state. In a space a queued change of an item, a single relation, a repetition or a page title keeps the values
 its person saw (`QueuedWrite.before` and `over`, `SeenValues`) and is written only while the server still holds them
 (`ValueComparison`); otherwise the other member's value stays and the change is listed among the refused ones with both
-values (`docs/adr/2026-12-25-mobile-in-a-space-the-last-writer-does-not-win.md`). A read that asks for an answer while it is being read again behind has the request sent once more when a
-change overtook it, so the windows learn of the change (`ReadingAgain` in `OfflineLayer`)
+values (`docs/adr/2026-12-25-mobile-in-a-space-the-last-writer-does-not-win.md`). A read that asks for an answer while
+it is being read again behind has the request sent once more when a change overtook it, so the windows learn of the
+change (`ReadingAgain` in `OfflineLayer`)
 (`docs/adr/2026-11-23-mobile-keeps-the-answers-of-the-offline-set.md`,
 `docs/adr/2026-12-16-mobile-the-device-answers-a-write-at-once-and-the-server-decides.md`).
 

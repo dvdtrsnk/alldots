@@ -45,6 +45,8 @@ struct ChoiceEditor: View {
         }
         .onAppear { selection = heldKeys }
         .onChange(of: heldKeys) { _, keys in if !store.state.saving, keysBeforeNew == nil { selection = keys } }
+        // A refused click is not held: once nothing is being written, the ticks are the item's again.
+        .onChange(of: store.state.saving) { _, saving in if !saving, keysBeforeNew == nil { selection = heldKeys } }
         .onChange(of: options) { finishNew() }
         .onChange(of: store.state.choiceFailure) { _, failure in if failure != nil { finishNew(failed: true) } }
         .onChange(of: query) { current = exactIndex ?? 0 }
@@ -192,9 +194,11 @@ private extension ChoiceEditor {
         }
     }
 
+    /// Sets `keys` over the ticks shown, which are the person's own ahead of the write under way.
     func choose(_ keys: [String]) {
+        let shown = Set(selection) == Set(heldKeys) ? nil : selection
         selection = keys
-        if keys != heldKeys { commit(.setChoices(propertyKey: field.propertyKey, keys: keys)) }
+        if keys != heldKeys { commit(.setChoices(propertyKey: field.propertyKey, keys: keys, shown: shown)) }
         if field.kind == .select { close() }
     }
 

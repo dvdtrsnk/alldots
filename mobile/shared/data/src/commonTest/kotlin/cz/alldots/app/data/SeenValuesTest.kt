@@ -1,17 +1,17 @@
 package cz.alldots.app.data
 
 import io.ktor.http.HttpMethod
-import kotlin.test.Test
-import kotlin.test.assertEquals
-import kotlin.test.assertFalse
-import kotlin.test.assertNull
-import kotlin.test.assertTrue
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 /** Which value of a property a queued change of a space takes for the one its person saw, and how it is compared. */
 class SeenValuesTest : QueueReplayFixture() {
@@ -33,7 +33,8 @@ class SeenValuesTest : QueueReplayFixture() {
     private fun seen(name: String) = mapOf<String, JsonElement>("name" to JsonPrimitive(name))
 
     @Test fun `a change keeps the value and the condition of the version its screen names`() {
-        val write = SeenValues(empty) { sequenceOf(kept("2", "Newer"), kept("1", "Shown")) }.of(title("Mine", "1"), null)
+        val seen = SeenValues(empty) { sequenceOf(kept("2", "Newer"), kept("1", "Shown")) }
+        val write = seen.of(title("Mine", "1"), null)
         assertEquals(seen("Shown"), write.before)
         assertEquals("1", write.toRequest().namedVersion())
     }
@@ -63,7 +64,8 @@ class SeenValuesTest : QueueReplayFixture() {
 
     @Test fun `the parent of a project listed after its child is its own`() {
         val list = json(
-            """{"items":[{"id":"c","databaseId":"d","version":"1","relations":{"parent":[{"id":"p","databaseId":"d"}]}},""" +
+            """{"items":[{"id":"c","databaseId":"d","version":"1",""" +
+                """"relations":{"parent":[{"id":"p","databaseId":"d"}]}},""" +
                 """{"id":"p","databaseId":"d","version":"1","relations":{"parent":[{"id":"g","databaseId":"d"}]}}]}""",
         )
         val move = write("/api/items/p/relations/parent", """{"targetItemId":"x"}""", HttpMethod.Put)
@@ -117,6 +119,7 @@ class SeenValuesTest : QueueReplayFixture() {
         val before = json("""{"date":"2026-11-23","timeFrom":"09:00","timeTo":"10:00","endDate":null}""")
         val item = """{"id":"i1","databaseId":"e","version":"2","properties":{"timeZone":"America/New_York",""" +
             """"date":"2026-11-23","timeFrom":"10:00","timeTo":"11:00"}}"""
-        assertEquals(setOf("timeFrom", "timeTo"), replaced(write("/api/items/i1", body).copy(before = before), item).keys)
+        val write = write("/api/items/i1", body).copy(before = before)
+        assertEquals(setOf("timeFrom", "timeTo"), replaced(write, item).keys)
     }
 }

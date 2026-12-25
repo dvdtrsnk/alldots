@@ -13,14 +13,15 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 
 /**
- * Editing the items of a collection from its table: one value set on one or more items, and one or more items moved
- * to the trash. A change is shown at once and written item by item, each with the version it was read at. An item whose
+ * Editing the items of a collection from its table: one value set on one or more items, and one or more items moved to
+ * the trash. A change is shown at once and written item by item, each with the version it was read at. An item whose
  * write is refused is shown as it was, unless a newer read replaced it meanwhile, and the others go on; the failure is
  * shown once. A change of an item this flow is still writing shows too and is written after it, with the version the
  * first write answers. A change or a deletion of an item another flow is writing waits for that write to end, because
  * it would carry the older version. A change names what the person saw where the item holds something else by the time
- * it is written, as another member may have written it meanwhile. What went through is one step of the undo center, whatever the number of items. A
- * status written to one project alone may be offered to the projects below it ([offers]).
+ * it is written, as another member may have written it meanwhile. What went through is one step of the undo center,
+ * whatever the number of items. A status written to one project alone may be offered to the projects below it
+ * ([offers]).
  */
 internal class CollectionTableFlow(
     private val host: FlowHost<CollectionState, CollectionEffect>,
@@ -33,8 +34,9 @@ internal class CollectionTableFlow(
     private val offers: CollectionCloseOffers? = null,
 ) {
     /**
-     * An item being written: as it is shown, the changes [writing] that are on their way, and those that came since with
-     * what the person saw in their place ([seen]). [statusAlone] is whether its status, when that is among the changes, was set on this one item.
+     * An item being written: as it is shown, the changes [writing] that are on their way, and those that came since
+     * with what the person saw in their place ([seen]). [statusAlone] is whether its status, when that is among the
+     * changes, was set on this one item.
      */
     private class Edited(var shown: CollectionItem, var writing: Map<String, FieldValue?>, var statusAlone: Boolean) {
         var waiting: Map<String, FieldValue?> = emptyMap()

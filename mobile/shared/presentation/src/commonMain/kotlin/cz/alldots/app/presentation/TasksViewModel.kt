@@ -7,7 +7,6 @@ import cz.alldots.app.core.TasksTab
 import cz.alldots.app.domain.CatalogRepository
 import cz.alldots.app.domain.HabitsRepository
 import cz.alldots.app.domain.IsoDate
-import cz.alldots.app.domain.ItemChange
 import cz.alldots.app.domain.ItemChanges
 import cz.alldots.app.domain.ItemRepository
 import cz.alldots.app.domain.NewTask
@@ -105,6 +104,9 @@ class TasksViewModel internal constructor(
     private var pendingCreates = 0
 
     private val written = WrittenTasks()
+
+    /** What the writes left that were answered while later ones waited. */
+    private val answered = AnsweredWrites()
     private val itemUndo = ItemUndo(dependencies.items, dependencies.undo)
 
     /** The [UndoCenter.revision] the delete offered back made; a newer change ends the offer. */
@@ -300,6 +302,7 @@ class TasksViewModel internal constructor(
         val task = edit.task
         if (edit.lingers) lingering.start(task.id)
         replace(edit.optimistic(task))
+        if (pendingWrites == 0) answered.clear()
         pendingWrites += 1
         publishSaving()
         viewModelScope.launch {
@@ -310,19 +313,13 @@ class TasksViewModel internal constructor(
                     publishSaving()
                     return@withLock null
                 }
-                val written = try {
-                    spaceRows.itemsOf(current, dependencies.items, dependencies.spaces)
-                        .update(current, edit.change, edit.over)
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (_: Exception) {
-                    RepositoryResult.Failure(FailureKind.UNAVAILABLE)
-                }.map { it.copy(tenant = current.tenant) } // The repository of a space does not name the space.
+                val written = sent(current, edit)
                 pendingWrites -= 1
                 publishSaving()
                 // The next queued write reads the version this one left, so it is taken before the lock is released;
                 // while later writes wait, the row keeps what they show.
                 if (written is RepositoryResult.Content) {
+                    answered.record(task.id, edit.change, written.value)
                     this@TasksViewModel.written.record(task.id, current.version, written.value)
                     val latest = (loaded.firstOrNull { it.id == task.id } ?: spaceRows.find(task.id))
                         ?.takeIf { pendingWrites > 0 }
@@ -342,6 +339,16 @@ class TasksViewModel internal constructor(
             }
         }
     }
+
+    /** Writes [edit] of [current], which holds what the writes before it left. */
+    private suspend fun sent(current: WorkItem, edit: TaskWrite): RepositoryResult<WorkItem> = try {
+        spaceRows.itemsOf(current, dependencies.items, dependencies.spaces)
+            .update(current, edit.change, edit.over ?: answered.over(current.id, edit.change, edit.shown))
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (_: Exception) {
+        RepositoryResult.Failure(FailureKind.UNAVAILABLE)
+    }.map { it.copy(tenant = current.tenant) } // The repository of a space does not name the space.
 
     /**
      * Deletes the tasks [ids] names as one gesture. They and the loaded tasks below them leave the list at once and go

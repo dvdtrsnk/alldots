@@ -53,7 +53,7 @@ class TypedOverTest : MainDispatcherTest() {
             ItemDetailsAction.SetTitle("Mine", "Plan") to ItemChange.Title("Plan"),
             ItemDetailsAction.SetDescription("Mine", "") to ItemChange.Description(""),
             ItemDetailsAction.SetPlace("Mine", "Office") to ItemChange.Place("Office"),
-            ItemDetailsAction.SetUrl("https://mine.example", "https://a.example") to ItemChange.Url("https://a.example"),
+            ItemDetailsAction.SetUrl("https://m.example", "https://a.example") to ItemChange.Url("https://a.example"),
             ItemDetailsAction.SetTitle("Mine") to null,
         )
         for ((action, over) in cases) {
@@ -190,9 +190,12 @@ class TypedOverTest : MainDispatcherTest() {
 
     @Test fun `a cell of a table names what it showed when the typing began for the row it was typed in`() =
         runTest(dispatcher) {
-            val rows = listOf("p1", "p2").map { projectItem(it, "Eva's", extra = mapOf("note" to FieldValue.Text("E"))) }
+            val note = mapOf("note" to FieldValue.Text("E"))
+            val rows = listOf("p1", "p2").map { projectItem(it, "Eva's", extra = note) }
             collections.queryAnswer = { _, _ -> page(*rows.toTypedArray()) }
-            collections.updateAnswer = { RepositoryResult.Content(rows.first()) }
+            collections.updateAnswer = {
+                RepositoryResult.Content(rows.first { it.id == collections.updates.last().first })
+            }
             val vm = screens.collectionViewModel(CollectionTarget.Whole("projects", null))
             vm.onAction(CollectionAction.Table.Show)
             runCurrent()
@@ -219,7 +222,8 @@ class TypedOverTest : MainDispatcherTest() {
         collections.updateAnswer = {
             answers.await()
             // The server's answer brings a note another member wrote.
-            RepositoryResult.Content(row.copy(values = row.values + ("note" to FieldValue.Text("Eva's")), version = "v2"))
+            val theirs = row.values + ("note" to FieldValue.Text("Eva's"))
+            RepositoryResult.Content(row.copy(values = theirs, version = "v2"))
         }
         val vm = screens.collectionViewModel(CollectionTarget.Whole("projects", null))
         vm.onAction(CollectionAction.Table.Show)
@@ -231,7 +235,7 @@ class TypedOverTest : MainDispatcherTest() {
         answers.complete(Unit)
         runCurrent()
 
-        assertEquals<List<Map<String, FieldValue>?>>(
+        assertEquals<List<Map<String, FieldValue?>?>>(
             listOf(null, mapOf("note" to FieldValue.Text("Old"))),
             collections.updatedOver,
         )

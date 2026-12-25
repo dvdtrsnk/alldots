@@ -6,13 +6,6 @@ import cz.alldots.app.domain.ChangeKind
 import cz.alldots.app.domain.ItemChange
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.Schedule
-import kotlin.test.Test
-import kotlin.test.assertEquals
-import kotlin.test.assertFalse
-import kotlin.test.assertIs
-import kotlin.test.assertNull
-import kotlin.test.assertTrue
-import kotlin.time.Duration.Companion.minutes
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
@@ -22,6 +15,13 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonPrimitive
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertIs
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.minutes
 
 /**
  * A person's own changes of an item of a space in a row, with another member writing in between: an own change is no
@@ -321,7 +321,7 @@ class SpaceOwnChangesTest : SpaceConflictFixture() {
         assertTrue(device.refused().isEmpty())
     }
 
-    @Test fun `a refused change sent again while a later own one waits leaves that one what its person saw`() = runTest {
+    @Test fun `a refused change sent again leaves a later own one that waits what its person saw`() = runTest {
         val device = offlineChange(ItemChange.Title("Mine")) { edit("name" to "Eva's") }
         val shown = device.readAgain()
         device.disconnect()
@@ -365,8 +365,9 @@ class SpaceOwnChangesTest : SpaceConflictFixture() {
 
     @Test fun `a change queued by an earlier version of the app is written as that version would`() = runTest {
         val body = """{\"properties\":{\"name\":\"Mine\"},\"ifVersion\":\"1\"}"""
-        val written = """{"version":$OFFLINE_FILE_VERSION,"account":"$account","writes":[{"id":"w1","method":"PATCH",""" +
-            """"path":"$CONFLICT_PATH","body":"$body","queuedAt":"$QUEUED_AT","space":"$SPACE_A"}],"acknowledged":3,""" +
+        val written = """{"version":$OFFLINE_FILE_VERSION,"account":"$account",""" +
+            """"writes":[{"id":"w1","method":"PATCH","path":"$CONFLICT_PATH","body":"$body",""" +
+            """"queuedAt":"$QUEUED_AT","space":"$SPACE_A"}],"acknowledged":3,""" +
             """"settled":[{"write":{"id":"w0","method":"PATCH","path":"$CONFLICT_PATH","body":"$body",""" +
             """"queuedAt":"$QUEUED_AT","space":"$SPACE_A"},"seq":3}]}"""
         assertTrue(writeCacheFile("${layer().store.root}/$account/queue.json", written))

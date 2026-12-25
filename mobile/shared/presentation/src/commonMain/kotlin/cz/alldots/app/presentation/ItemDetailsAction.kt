@@ -49,8 +49,11 @@ sealed interface ItemDetailsAction {
     /** A preset; [TaskRepeat.CUSTOM] is set with [SetRepeatRule]. */
     data class SetRepeat(val repeat: TaskRepeat) : ItemDetailsAction
 
-    /** A rule the person composed in the custom repeat editor. */
-    data class SetRepeatRule(val rule: RepeatRule) : ItemDetailsAction
+    /**
+     * A rule the person composed in the custom repeat editor, which opened with the repetition numbered [revision]
+     * ([ItemDetailsState.repeatRevision]); `null` for the one shown.
+     */
+    data class SetRepeatRule(val rule: RepeatRule, val revision: Int? = null) : ItemDetailsAction
 
     /** The last day of a repeating event's series, `YYYY-MM-DD`; `null` repeats it without an end. */
     data class SetSeriesEnd(val date: String?) : ItemDetailsAction
@@ -78,8 +81,11 @@ sealed interface ItemDetailsAction {
     data class TogglePerson(val personId: String) : ItemDetailsAction
     data class RemoveFile(val fileId: String) : ItemDetailsAction
 
-    /** Assigns a task of a space to exactly these members, from the member picker; an empty list assigns none. */
-    data class SetAssignees(val userIds: List<String>) : ItemDetailsAction
+    /**
+     * Assigns a task of a space to exactly these members, from the member picker; an empty list assigns none. [shown]
+     * are the ones the picker opened with.
+     */
+    data class SetAssignees(val userIds: List<String>, val shown: List<String>? = null) : ItemDetailsAction
 
     /** What only the member has of an event of a space. */
     sealed interface OwnOfEvent : ItemDetailsAction

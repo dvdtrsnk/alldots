@@ -9,13 +9,13 @@ import cz.alldots.app.domain.ClockTime
 import cz.alldots.app.domain.ItemChange
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.SeriesPlace
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.JsonPrimitive
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
-import kotlinx.coroutines.test.TestScope
-import kotlinx.coroutines.test.runTest
-import kotlinx.serialization.json.JsonPrimitive
 
 /**
  * What becomes of a drag in the calendar and of a change of a repeating event when another member changed the event since
@@ -155,7 +155,7 @@ class SpaceCalendarConflictTest : SpaceConflictFixture() {
         assertEquals(listed, device.refused())
     }
 
-    @Test fun `the undo of a title of the later occurrences does not replace one another member gave since`() = runTest {
+    @Test fun `the undo of a title of the later occurrences keeps one another member gave since`() = runTest {
         val device = followingTitle { }
         server.editSeries("name" to "Eva's")
         device.changeFollowing(device.occurrence(), ItemChange.Title("Plan"), over = ItemChange.Title("Mine"))
@@ -205,7 +205,7 @@ class SpaceCalendarConflictTest : SpaceConflictFixture() {
             assertTrue(device.refused().isEmpty())
         }
 
-    @Test fun `a time another member gave a series stays when an occurrence with its own time is dragged with the later ones`() =
+    @Test fun `a time given to a series stays when an occurrence with its own time is dragged with the later ones`() =
         runTest {
             val device = Device(this)
             device.series()
@@ -265,11 +265,11 @@ class SpaceCalendarConflictTest : SpaceConflictFixture() {
         assertTrue(device.refused().isEmpty())
     }
 
-    @Test fun `a task occurrence stored by the choice of its project takes it over the one of its series`() = runTest {
+    @Test fun `a task occurrence stored by the choice of its project takes it over that of its series`() = runTest {
         storedByItsProject(ItemKind.TASK)
     }
 
-    @Test fun `an event occurrence stored by the choice of its project takes it over the one of its series`() = runTest {
+    @Test fun `an event occurrence stored by the choice of its project takes it over that of its series`() = runTest {
         storedByItsProject(ItemKind.EVENT)
     }
 }

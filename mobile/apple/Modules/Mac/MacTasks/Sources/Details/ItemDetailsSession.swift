@@ -96,11 +96,12 @@ final class ItemDetailsSession: ObservableObject {
         store.send(action)
     }
 
-    /// Sends the note as it is after each change. The notice of a change that failed stays while the person writes on.
-    /// The editor can hand over its last change after the details went away; they then live on until it is written.
-    func write(note: String) {
+    /// Sends the note as it is after each change, `shown` being the one it was typed over when the item has another.
+    /// The notice of a change that failed stays while the person writes on. The editor can hand over its last change
+    /// after the details went away; they then live on until it is written.
+    func write(note: String, shown: String? = nil) {
         guard !isDeleted else { return }
-        store.send(.setDescription(note))
+        store.send(.setDescription(note, shown: shown))
         if isLeaving { linger() }
     }
 

@@ -37,7 +37,7 @@ final class NoteEditorPageTests: XCTestCase {
         var options = NoteEditorOptions()
         var texts: [String] = []
         options.trail = ["Home"]
-        options.onTextChanged = { texts.append($0) }
+        options.onTextChanged = { text, _ in texts.append(text) }
         note.editor.apply(options, navigator: shell.navigator)
         note.editor.handle(.openPage(pageId: "p", title: "Trip", focusTitle: false))
         note.editor.handle(.textChanged("two"))
@@ -175,7 +175,7 @@ final class NoteEditorPageTests: XCTestCase {
         var texts: [String] = []
         var options = NoteEditorOptions()
         options.keepsText = true
-        options.onTextChanged = { texts.append($0) }
+        options.onTextChanged = { text, _ in texts.append(text) }
         note.editor.apply(options, navigator: note.editor.navigator)
         let observing = Task { [editor = note.editor] in await editor.store.observe { editor.handle($0) } }
         defer { observing.cancel() }

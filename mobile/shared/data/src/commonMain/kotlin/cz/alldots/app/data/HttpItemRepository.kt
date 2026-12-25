@@ -193,8 +193,9 @@ internal class HttpItemRepository(
                 .decode<CalendarStoredItem>()
                 .then { series ->
                     seriesProperties(change, series.properties, zones).then { properties ->
-                        val seen = known?.movedTo(series.properties, properties.keys) ?: shown
-                            ?.let { (seriesProperties(it, series.properties, zones) as? RepositoryResult.Content)?.value }
+                        val seen = known?.movedTo(series.properties, properties.keys) ?: shown?.let {
+                            (seriesProperties(it, series.properties, zones) as? RepositoryResult.Content)?.value
+                        }
                         writes.patch(series.id, properties, series.version, over = seen)
                     }.map { series.id }
                 }
@@ -282,7 +283,11 @@ internal class HttpItemRepository(
     }
 
     /** Writes [change] to [item] over what the person saw: [over], else the targets and the version [item] holds. */
-    private suspend fun write(item: WorkItem, change: ItemChange, over: ItemChange?): RepositoryResult<Unit> = when (change) {
+    private suspend fun write(
+        item: WorkItem,
+        change: ItemChange,
+        over: ItemChange?,
+    ): RepositoryResult<Unit> = when (change) {
         is ItemChange.Title,
         is ItemChange.Done,
         is ItemChange.WontDo,

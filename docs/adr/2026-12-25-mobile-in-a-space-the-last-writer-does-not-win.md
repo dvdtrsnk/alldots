@@ -40,7 +40,8 @@ gone on when the server refuses it.
   Sending it again replaces the value the person was shown, and is refused again when a third one came since.
 - **The server closes the window** between the comparison and the write: the four routes take the version, or for a
   relation the target, that the change was compared with, and check it under their own row lock.
-- **A screen that reads the item just before it writes passes what it showed.** Undo passes what its step left.
+- **A screen that reads the item just before it writes passes what it showed.** Undo passes what its step left, a
+  field that is typed in over time the text the typing began with, and a picker the values it opened with.
 
 The two objections of that ADR do not stand against this:
 

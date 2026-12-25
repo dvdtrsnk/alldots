@@ -28,26 +28,30 @@ internal class TaskWrite(
     val over: ItemChange? = inverse?.takeIf { it is ItemChange.OneTarget },
     val optimistic: (WorkItem) -> WorkItem,
 ) {
+    /** The change that sets what the row showed where this write goes when the person made it. */
+    val shown: ItemChange? get() = task.holding(change)
+
     /** This write, made in a card that showed [shown] of the task. */
     fun over(shown: ShownTask): TaskWrite =
         TaskWrite(task, change, reload, lingers, inverse, undoKind, shown.where(change, task) ?: over, optimistic)
-}
 
-/**
- * The change that sets what [this] showed of [task] where [change] writes; `null` where the row still shows the same,
- * whatever the server holds behind it, and for a change no card makes.
- */
-private fun ShownTask.where(change: ItemChange, task: WorkItem): ItemChange? {
-    val day = task.effectiveDate ?: task.schedule.date
-    val now = task.schedule
-    return when {
-        change is ItemChange.Title && title != task.title -> ItemChange.Title(title)
-        change is ItemChange.Description && notes != task.description.trim() -> ItemChange.Description(notes)
-        change is ItemChange.Flagged && flagged != task.flagged -> ItemChange.Flagged(flagged)
-        change is ItemChange.Project && projectId != task.project?.id -> ItemChange.Project(projectId)
-        change is ItemChange.Reschedule && Triple(date, timeFrom, timeTo) != Triple(day, now.timeFrom, now.timeTo) ->
-            ItemChange.Reschedule(now.copy(date = date, timeFrom = timeFrom, timeTo = timeTo))
-        else -> null
+    /**
+     * The change that sets what [this] showed of [task] where [change] writes; `null` where the row still shows the
+     * same, whatever the server holds behind it, and for a change no card makes.
+     */
+    private fun ShownTask.where(change: ItemChange, task: WorkItem): ItemChange? {
+        val day = task.effectiveDate ?: task.schedule.date
+        val now = task.schedule
+        val moved = Triple(date, timeFrom, timeTo) != Triple(day, now.timeFrom, now.timeTo)
+        return when {
+            change is ItemChange.Title && title != task.title -> ItemChange.Title(title)
+            change is ItemChange.Description && notes != task.description.trim() -> ItemChange.Description(notes)
+            change is ItemChange.Flagged && flagged != task.flagged -> ItemChange.Flagged(flagged)
+            change is ItemChange.Project && projectId != task.project?.id -> ItemChange.Project(projectId)
+            change is ItemChange.Reschedule && moved ->
+                ItemChange.Reschedule(now.copy(date = date, timeFrom = timeFrom, timeTo = timeTo))
+            else -> null
+        }
     }
 }
 

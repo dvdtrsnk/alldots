@@ -243,7 +243,8 @@ internal object QueuedWriteProjection {
                 node.text("occurrenceDate") == day
             // In a space the entry names the version of the item made up, not that of the series it was shown from.
             val version = write.queuedAt.takeIf { write.request.space != null }?.let { "version" to JsonPrimitive(it) }
-            val storedFields = mapOf("id" to JsonPrimitive(made), "readOnly" to JsonPrimitive(false)) + listOfNotNull(version)
+            val storedFields =
+                mapOf("id" to JsonPrimitive(made), "readOnly" to JsonPrimitive(false)) + listOfNotNull(version)
             if (stored) JsonObject(node + storedFields) else node
         })
     }
@@ -399,22 +400,4 @@ internal class QueuedViews(private val store: OfflineStore, private val today: (
         val route = QueuedRoute.of(request.method, request.path) ?: return null
         return PendingWrite(route, request, newId?.let { ids[it] ?: it }, queuedAt)
     }
-}
-
-private const val SCHEMA_PATH = "/api/schema"
-
-/** The kept `GET /api/schema` of the tenant [space] names, or `null` when it is not kept. */
-internal suspend fun OfflineStore.keptSchema(account: String, space: String?): JsonObject? =
-    answers.answer(account, ApiRequest(HttpMethod.Get, SCHEMA_PATH, space = space).key())
-        ?.let { parseJsonObject(it.body) }
-
-/** The database ids of [this] schema, by canonical key; none without one. */
-internal fun JsonObject?.databases(): Map<String, String> {
-    val databases = this?.get("databases") as? JsonArray ?: emptyList()
-    return databases.mapNotNull { element ->
-        val database = element as? JsonObject
-        val key = database?.text("key")
-        val id = database?.text("databaseId")
-        if (key != null && id != null) key to id else null
-    }.toMap()
 }

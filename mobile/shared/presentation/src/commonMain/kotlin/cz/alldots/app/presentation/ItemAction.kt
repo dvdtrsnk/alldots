@@ -45,11 +45,21 @@ sealed interface ItemAction {
         data class SetNumber(val propertyKey: String, val number: Double?, val shown: String? = null) : Edit
         data class SetFlag(val propertyKey: String, val on: Boolean) : Edit
 
-        /** Writes a member property: exactly these members, from the member picker; none clears it. */
-        data class SetMembers(val propertyKey: String, val userIds: List<String>) : Edit
+        /**
+         * Writes a member property: exactly these members, from the member picker; none clears it. [shown] are the ones
+         * the picker opened with.
+         */
+        data class SetMembers(
+            val propertyKey: String,
+            val userIds: List<String>,
+            val shown: List<String>? = null,
+        ) : Edit
 
-        /** Writes a select (one key or none) or multi-select (any number of keys). */
-        data class SetChoices(val propertyKey: String, val keys: List<String>) : Edit
+        /**
+         * Writes a select (one key or none) or multi-select (any number of keys). [shown] are the ones the person chose
+         * over, passed when the property holds others by now.
+         */
+        data class SetChoices(val propertyKey: String, val keys: List<String>, val shown: List<String>? = null) : Edit
 
         /** Chooses [key] in a select or multi-select, or takes it away when the item holds it once the edit is due. */
         data class ToggleChoice(val propertyKey: String, val key: String) : Edit

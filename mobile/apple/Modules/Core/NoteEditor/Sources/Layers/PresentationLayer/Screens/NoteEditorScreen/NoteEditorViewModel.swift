@@ -25,7 +25,7 @@ final class NoteEditorViewModel: ObservableObject {
     let focusTitle: Bool
     private let model: any NoteEditorScreenModel
     private let router: any NoteEditorRouting
-    private let onTextChanged: @MainActor (String) -> Void
+    private let onTextChanged: @MainActor (String, String?) -> Void
     private let isEditable: Bool
 
     // MARK: - Published Properties
@@ -49,7 +49,7 @@ final class NoteEditorViewModel: ObservableObject {
         focusTitle: Bool = false,
         model: any NoteEditorScreenModel,
         router: any NoteEditorRouting,
-        onTextChanged: @escaping @MainActor (String) -> Void,
+        onTextChanged: @escaping @MainActor (String, String?) -> Void,
         isEditable: Bool = true
     ) {
         self.variant = variant
@@ -170,8 +170,8 @@ final class NoteEditorViewModel: ObservableObject {
             guard canEdit else { return }
             requests += 1
             pendingMark = (mark, requests)
-        case .textChanged(let markdown):
-            onTextChanged(markdown)
+        case .textChanged(let markdown, let shown):
+            onTextChanged(markdown, shown)
         case .close:
             editingBlockId = nil
             pendingMark = nil

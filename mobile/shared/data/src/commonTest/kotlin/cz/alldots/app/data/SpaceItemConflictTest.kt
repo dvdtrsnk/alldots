@@ -7,11 +7,6 @@ import cz.alldots.app.domain.ItemChange
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.Schedule
 import cz.alldots.app.domain.WorkItem
-import kotlin.test.Test
-import kotlin.test.assertEquals
-import kotlin.test.assertIs
-import kotlin.test.assertTrue
-import kotlin.time.Duration.Companion.minutes
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.test.advanceTimeBy
@@ -20,6 +15,11 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonPrimitive
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertIs
+import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.minutes
 
 /**
  * What becomes of a change of an item when another member changed the item since its person saw it: of the same property
@@ -275,7 +275,8 @@ class SpaceItemConflictTest : SpaceConflictFixture() {
 
         assertEquals("Mine" to "p2", server.text("name") to server.project)
         assertTrue(server.bodies.none { "expectedTargetItemId" in it }, "${server.bodies}")
-        assertTrue(device.layer.queued().settled.all { it.stored.isEmpty() && it.against == null && it.version == null })
+        val settled = device.layer.queued().settled
+        assertTrue(settled.all { it.stored.isEmpty() && it.against == null && it.version == null })
         assertTrue(device.refused().isEmpty())
     }
 }

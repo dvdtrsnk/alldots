@@ -306,7 +306,7 @@ public enum ItemAction: Equatable, Sendable {
     case navigate(Navigate)
 
     /// Writes to the item's properties and values, one after the other: one made while another is being written, or
-    /// before the item is read, waits for its turn. `shown` is the text typed over, when the item shows another by now.
+    /// before the item is read, waits. `shown` is what the field or picker began with, when the item shows another.
     public enum Edit: Equatable, Sendable {
 
         case rename(String, shown: String? = nil)
@@ -315,9 +315,9 @@ public enum ItemAction: Equatable, Sendable {
         case setText(propertyKey: String, text: String, shown: String? = nil)
         case setNumber(propertyKey: String, number: Double?, shown: String? = nil)
         case setFlag(propertyKey: String, isOn: Bool)
-        case setChoices(propertyKey: String, keys: [String])
+        case setChoices(propertyKey: String, keys: [String], shown: [String]? = nil)
         /// Writes a member property: exactly these members (user ids), from the member picker; none clears it.
-        case setMembers(propertyKey: String, userIds: [String])
+        case setMembers(propertyKey: String, userIds: [String], shown: [String]? = nil)
         /// Chooses `key` in a select or multi-select, or takes it away when the item holds it once the edit is due.
         case toggleChoice(propertyKey: String, key: String)
         /// Adds a new choice named `label` to a select or multi-select and sets it on the item, a multi-select keeping

@@ -72,6 +72,8 @@ data class ItemDetailsState(
      * not repeat.
      */
     val repeatRule: RepeatRule? = null,
+    /** Grows whenever a read brings another repetition, so an editor that is open can name the one it opened with. */
+    val repeatRevision: Int = 0,
     val seriesEnd: String? = null,
     /** An open occurrence of a repeating task, which can move to its next day. */
     val canSkipOccurrence: Boolean = false,
