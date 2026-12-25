@@ -107,7 +107,8 @@ private extension SharingScreen {
             SharingTransferView(
                 title: "sharing.preparing.title",
                 message: "sharing.preparing.message",
-                progress: viewModel.state.progress
+                progress: viewModel.state.progress,
+                partOf: viewModel.state.isPartOfShared ? viewModel.state.projectName : nil
             )
         case .shared:
             SharingPeopleForm(viewModel: viewModel)
@@ -115,7 +116,8 @@ private extension SharingScreen {
             SharingTransferView(
                 title: "sharing.ending.title",
                 message: "sharing.ending.message",
-                progress: viewModel.state.progress
+                progress: viewModel.state.progress,
+                partOf: viewModel.state.isPartOfShared ? viewModel.state.projectName : nil
             )
         }
     }

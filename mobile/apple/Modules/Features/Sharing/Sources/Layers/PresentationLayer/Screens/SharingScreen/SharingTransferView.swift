@@ -9,11 +9,17 @@ struct SharingTransferView: View {
     let title: LocalizedStringKey
     let message: LocalizedStringKey
     let progress: ProjectTransferProgress?
+    /// The name of the shared project, when the sheet is one of its subprojects.
+    let partOf: String?
 
     // MARK: - Body
     var body: some View {
         ScrollView {
             VStack(spacing: Theme.Spacing.medium) {
+                if let partOf {
+                    Text("sharing.partOf \(partOf)", bundle: .module)
+                        .accessibilityIdentifier(SharingIdentifiers.partOf)
+                }
                 if let progress, progress.bytesTotal > 0 {
                     ProgressView(value: Double(min(progress.bytesDone, progress.bytesTotal)),
                                  total: Double(progress.bytesTotal))

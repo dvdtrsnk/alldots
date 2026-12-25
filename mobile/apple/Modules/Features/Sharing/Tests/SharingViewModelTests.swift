@@ -209,6 +209,23 @@ final class SharingViewModelTests: XCTestCase {
 
     // MARK: - Feed link
     @MainActor
+    func testOnlyThePressedButtonShowsTheProgressOfItsRequest() async throws {
+        let model = ScriptedProjectSharingScreenModel(state: shared())
+        let viewModel = SharingViewModel(model: model, router: SharingRouterSpy())
+        let observer = Task { await viewModel.observe() }
+        defer { observer.cancel() }
+
+        viewModel.perform(.revokeFeedLink)
+        model.publish(shared(working: true))
+        try await eventually { viewModel.state.working }
+        XCTAssertTrue(viewModel.isBusy(.feedRevocation))
+        XCTAssertFalse(viewModel.isBusy(.feed))
+
+        viewModel.setCalendarWriteThrough(false)
+        XCTAssertFalse(viewModel.isBusy(.feedRevocation))
+    }
+
+    @MainActor
     func testTheAddressOfTheLinkIsCopiedAndSubscribedWithWebcal() {
         let address = "https://api.example.com/feed/abc.ics"
         var copied: [String] = []

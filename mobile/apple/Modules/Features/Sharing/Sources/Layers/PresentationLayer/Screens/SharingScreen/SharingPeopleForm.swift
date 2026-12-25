@@ -57,7 +57,7 @@ private extension SharingPeopleForm {
         } footer: {
             if viewModel.state.invitationSent {
                 Text("sharing.invite.sent", bundle: .module)
-            } else if viewModel.isInviting {
+            } else if viewModel.isInviting && viewModel.isOwner {
                 Text("sharing.invite.footer", bundle: .module)
             }
         }

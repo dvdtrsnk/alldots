@@ -12,6 +12,7 @@ enum SharingButton: Equatable {
     case trash
     case leave
     case feed
+    case feedRevocation
     /// The menu of a person or of an invitation, by the id of its row.
     case person(String)
 }
@@ -133,6 +134,8 @@ final class SharingViewModel: ObservableObject {
     }
 
     func setCalendarWriteThrough(_ isOn: Bool) {
+        // The switch shows no progress of its own, so no button may take it over.
+        pressed = nil
         model.send(.setCalendarWriteThrough(isOn))
     }
 
@@ -158,7 +161,7 @@ final class SharingViewModel: ObservableObject {
         case .replaceFeedLink:
             send(.replaceFeedLink, from: .feed)
         case .revokeFeedLink:
-            send(.revokeFeedLink, from: .feed)
+            send(.revokeFeedLink, from: .feedRevocation)
         }
     }
 

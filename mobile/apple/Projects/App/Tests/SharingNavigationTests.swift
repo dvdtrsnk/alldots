@@ -1,5 +1,4 @@
 import CoreKit
-import SharingFeature
 import XCTest
 
 @testable import Alldots

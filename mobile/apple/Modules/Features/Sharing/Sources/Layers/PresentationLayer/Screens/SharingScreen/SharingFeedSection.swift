@@ -31,7 +31,10 @@ struct SharingFeedSection: View {
                 }
                 .accessibilityIdentifier(SharingIdentifiers.feedReplace)
                 Button(role: .destructive) { viewModel.confirmation = .revokeFeedLink } label: {
-                    Text("sharing.feed.revoke", bundle: .module)
+                    BusyLabel(
+                        title: Text("sharing.feed.revoke", bundle: .module),
+                        isBusy: viewModel.isBusy(.feedRevocation)
+                    )
                 }
                 .accessibilityIdentifier(SharingIdentifiers.feedRevoke)
             } else {
