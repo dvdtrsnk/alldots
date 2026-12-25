@@ -201,7 +201,6 @@ async function readUsedOptions(
       [...copies.values()].map((copy) => copy.properties),
       PROJECTS_MODULE_ID,
       AREAS_KEY,
-      JSON.stringify(Object.fromEntries([...copies].map(([id, copy]) => [id, JSON.parse(copy.properties)]))),
     ],
   );
   return rows.flatMap((row) => {
