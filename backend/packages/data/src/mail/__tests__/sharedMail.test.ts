@@ -554,6 +554,7 @@ describe("the mail of a shared project", () => {
 
     expect(await mailRows()).toEqual([]);
     expect(await keptItemIds()).toEqual([]);
+    expect((await listThreads(owner)).threads).toEqual([]);
     expect((await spaceRows()).join("\n")).not.toContain("hedge");
     expect(await filesUnder(filesRoot)).toEqual([]);
     expect(
