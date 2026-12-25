@@ -419,10 +419,31 @@ describe("relation.set", () => {
         expect(await targets()).toEqual(winner);
       }));
 
-    it("does not lift the refusal of an archived target database", async () =>
+    it.each([
+      {
+        label: "that is archived",
+        ownerModuleId: null,
+        close: (databaseId: string) => cp.archiveDatabase(databaseId),
+        reopen: (databaseId: string) => cp.restoreDatabase(databaseId),
+        refusal: { status: 403, code: "database_archived" },
+      },
+      {
+        label: "of a switched-off app module",
+        ownerModuleId: BOOKS_MODULE_ID,
+        close: () => setAppModulesForTest(pool, { books: false }),
+        reopen: () => setAppModulesForTest(pool, { books: true }),
+        refusal: { status: 403, code: "app_module_disabled" },
+      },
+    ])("does not lift the refusal of a target database $label", async ({ ownerModuleId, close, reopen, refusal }) =>
       runInTenant(tenant, async () => {
+        await setAppModulesForTest(pool, { books: true });
         const source = await cp.createDatabase({ name: "Source" });
-        const target = await cp.createDatabase({ name: "Target" });
+        const target = ownerModuleId
+          ? (await cp.listDatabases()).find((database) => database.ownerModuleId === ownerModuleId)
+          : await cp.createDatabase({ name: "Target" });
+        if (!target) throw new Error("Missing seeded database");
+        // The schema of a seeded database is locked, and the relation adds its other side there.
+        await admin.query("UPDATE databases SET schema_locked = false WHERE id = $1", [target.id]);
         const { property } = await cp.createRelationProperty({
           sourceDatabaseId: source.id,
           targetDatabaseId: target.id,
@@ -433,17 +454,24 @@ describe("relation.set", () => {
         const caller = await cp.createItem({ databaseId: source.id, properties: {} });
         const first = await cp.createItem({ databaseId: target.id, properties: {} });
         const second = await cp.createItem({ databaseId: target.id, properties: {} });
-        const input = { relationPropertyId: property.id, callerItemId: caller.id };
-        await cp.setRelation({ ...input, targetItemId: first.id });
-        await cp.archiveDatabase(target.id);
+        const set = (targetItemId: string, expectedTargetItemId?: string | null) =>
+          cp.setRelation(
+            { relationPropertyId: property.id, callerItemId: caller.id, targetItemId, expectedTargetItemId },
+            { writerKind: "user" },
+          );
+        await set(first.id);
+        await close(target.id);
 
-        await expect(
-          cp.setRelation({ ...input, targetItemId: second.id, expectedTargetItemId: null }),
-        ).rejects.toMatchObject({ status: 403, code: "database_archived" });
+        for (const expected of [null, first.id, second.id]) {
+          await expect(set(second.id, expected)).rejects.toMatchObject(refusal);
+        }
 
-        await cp.restoreDatabase(target.id);
+        await reopen(target.id);
         expect(await cp.listItemRelations(caller.id, property.id)).toMatchObject([{ targetItemId: first.id }]);
-      }));
+        await set(second.id, first.id);
+        expect(await cp.listItemRelations(caller.id, property.id)).toMatchObject([{ targetItemId: second.id }]);
+      }),
+    );
 
     describe("over an old target a read hides", () => {
       const HIDDEN_TARGETS = [
