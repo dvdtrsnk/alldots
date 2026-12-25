@@ -1,4 +1,5 @@
 import type { PoolClient } from "pg";
+import { currentActingUserId } from "@alldots/shared";
 import { appModuleClosedSql } from "../appModules/closedAppModuleDatabases.js";
 import { projectPersonalValues } from "../personalValues/personalReads.js";
 import { eventEnd, getCalendarClock, type WallClock } from "../calendarTime.js";
@@ -6,7 +7,12 @@ import { INVITATIONS_MODULE_ID } from "../seed/invitationsKeys.js";
 import { EVENTS_MODULE_ID, TASKS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
 import { taskDisplayDay } from "../tasks/taskDisplayDay.js";
 import { TASK_DISPLAY_DAY_SQL } from "../tasks/taskDisplayDaySql.js";
-import { EVENT_SERIES_ID_PROPERTY_KEY, SUBSCRIBED_EVENT_KEY_PROPERTY_KEY } from "./eventOccurrenceId.js";
+import {
+  EVENT_SERIES_ID_PROPERTY_KEY,
+  parseOccurrenceId,
+  SUBSCRIBED_EVENT_KEY_PROPERTY_KEY,
+} from "./eventOccurrenceId.js";
+import { listCalendarLocks, readsCalendarLocks } from "./calendarLockRead.js";
 import { isEventSeriesRow } from "./eventSeries.js";
 import { readTime } from "./eventTime.js";
 import { isCalendarDate } from "./eventValidationHook.js";
@@ -558,6 +564,7 @@ export type CalendarTimelineCompactItem = Pick<
   | "updatedAt"
   | "version"
   | "readOnly"
+  | "calendarLock"
 > &
   Partial<Pick<CalendarEventOccurrence, "seriesId" | "occurrenceDate">>;
 
@@ -565,7 +572,7 @@ export type CalendarTimelineCompactItem = Pick<
 function toCompactItem(entry: CalendarTimelineEntry): CalendarTimelineCompactItem | CalendarDerivedTimelineItem {
   if (entry.kind !== "event" && entry.kind !== "task") return entry;
   const { id, kind, title, calendarId, allDay, date, endDate, timeFrom, status, counts, attendance } = entry;
-  const { updatedAt, version, readOnly } = entry;
+  const { updatedAt, version, readOnly, calendarLock } = entry;
   const compact = {
     id,
     kind,
@@ -581,6 +588,7 @@ function toCompactItem(entry: CalendarTimelineEntry): CalendarTimelineCompactIte
     updatedAt,
     version,
     readOnly,
+    ...(calendarLock === undefined ? {} : { calendarLock }),
   };
   return "seriesId" in entry ? { ...compact, seriesId: entry.seriesId, occurrenceDate: entry.occurrenceDate } : compact;
 }
@@ -614,6 +622,19 @@ interface CalendarTimelineInput {
  * `from`..`to` inclusive. Titles collate in the tenant user's language, Czech when there is no user. The caller
  * validates the dates and bounds the range length. Read-only.
  */
+/** In a space, each Event entry carries `calendarLock`, `null` when the reader may change it. */
+async function markCalendarLocks(client: PoolClient, items: CalendarTimelineEntry[]): Promise<CalendarTimelineEntry[]> {
+  if (!readsCalendarLocks()) return items;
+  const userId = currentActingUserId();
+  if (userId == null) return items;
+  const itemIdOf = (id: string): string => parseOccurrenceId(id)?.seriesId ?? id;
+  const events = items.filter((item) => item.kind === "event");
+  const locks = await listCalendarLocks(client, userId, [...new Set(events.map((item) => itemIdOf(item.id)))]);
+  return items.map((item) =>
+    item.kind === "event" ? { ...item, calendarLock: locks.get(itemIdOf(item.id)) ?? null } : item,
+  );
+}
+
 export function readCalendarTimeline(
   client: PoolClient,
   input: CalendarTimelineInput & { shape: "full" },
@@ -648,8 +669,11 @@ export async function readCalendarTimeline(
     attached.filter((entry) => entry.kind === "event").map((entry) => entry.id),
     context.lookups,
   );
-  const items = attached.map((entry) =>
-    entry.kind === "event" && tentative.has(entry.id) ? { ...entry, attendance: "tentative" as const } : entry,
+  const items = await markCalendarLocks(
+    client,
+    attached.map((entry) =>
+      entry.kind === "event" && tentative.has(entry.id) ? { ...entry, attendance: "tentative" as const } : entry,
+    ),
   );
 
   const collator = new Intl.Collator(await context.lookups.locale());
@@ -664,12 +688,13 @@ export async function readCalendarTimeline(
       compareText(a.id, b.id)
     );
   });
+  const shaped = input.shape === "compact" ? items.map(toCompactItem) : items;
   return {
     timezone: context.timezone,
     today: context.today,
     now: context.now,
     from: input.from,
     to: input.to,
-    items: input.shape === "compact" ? items.map(toCompactItem) : items,
+    items: shaped,
   };
 }

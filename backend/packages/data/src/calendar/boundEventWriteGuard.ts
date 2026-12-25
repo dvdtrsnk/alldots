@@ -16,6 +16,12 @@
 // them in, so the switch and the binding cannot change between the check and the write's commit. The pre-lock hooks
 // take those two locks before the write locks the Event's row, so a writer of a bound Event orders its locks like the
 // sync does.
+//
+// An Event with a locked row in `event_calendar_facts` follows another rule, to which the switch adds nothing: only a
+// member whose own calendar has the Event with the right to change it may (`ALLOWS_CHANGE_SQL`), else the answer is
+// 403 `calendar_event_locked` with the lock as `reason`. Their change goes out through their own calendar, so the
+// pre-lock hook makes their binding the `sourceOfTruth` first. A locked Event without a source can still be trashed
+// and restored by the space's owner.
 import { isDeepStrictEqual } from "node:util";
 import type { PoolClient } from "pg";
 import { currentActingUserId, currentTenantScope } from "@alldots/shared";
@@ -33,16 +39,26 @@ import type {
   RelationEdgeWriteHook,
 } from "../chokePoint/hooks.js";
 import type { WriterKind } from "../chokePoint/writerKind.js";
-import { ForbiddenError } from "../errors.js";
+import { ConflictError, ForbiddenError } from "../errors.js";
 import { EVENTS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
-import { getCalendarWriteThrough } from "../tenancy/membershipsStore.js";
+import { getActiveSpaceMembership, getCalendarWriteThrough } from "../tenancy/membershipsStore.js";
 import type { DatabaseRow } from "../types.js";
 import { accountCalendarEventDeleteApprovalGuard, edgeCalendarId } from "./accountCalendarWriteGuard.js";
-import { getSourceOfTruthBinding, type SpaceEventBinding } from "./calendarBindingStore.js";
+import {
+  getEventSource,
+  getSourceOfTruthBinding,
+  handOverToWriter,
+  lockSourceRows,
+  type SpaceEventBinding,
+} from "./calendarBindingStore.js";
+import { ALLOWS_CHANGE_SQL } from "./calendarLockRead.js";
+import { getEventCalendarFacts, type CalendarLock } from "./eventCalendarFactsStore.js";
 import { EVENT_SERIES_ID_PROPERTY_KEY } from "./eventOccurrenceId.js";
 import { EVENT_RECURRENCE_END_PROPERTY_KEY, EVENT_RECURRENCE_PROPERTY_KEY } from "./eventRecurrenceRule.js";
+import { hasPendingBoundEventPush } from "./sync/boundEventPushStore.js";
 
 const CALENDAR_BINDING_READ_ONLY_CODE = "calendar_binding_read_only";
+const CALENDAR_EVENT_LOCKED_CODE = "calendar_event_locked";
 
 /** The Event keys a provider stores that the member's calendar holds in the space too; `alertMinutes` is personal. */
 export const PUSHED_BOUND_EVENT_KEYS = [
@@ -95,13 +111,63 @@ async function lockBoundSwitch(client: PoolClient, masterId: string): Promise<bo
   return locked?.id === binding.id ? writeThrough : null;
 }
 
+async function readCalendarLock(client: PoolClient, masterId: string): Promise<CalendarLock | null> {
+  if (currentTenantScope()?.kind !== "tenant") return null;
+  return (await getEventCalendarFacts(client, masterId))?.lock ?? null;
+}
+
+/**
+ * The acting member's oldest binding through which they may change the locked Event, their `sourceOfTruth` first;
+ * `null` when they have none. Their membership is held `FOR SHARE`, then the Event's source rows.
+ */
+async function lockWritersBinding(client: PoolClient, spaceId: string, masterId: string): Promise<string | null> {
+  const userId = currentActingUserId();
+  if (userId == null) return null;
+  const membership = await getActiveSpaceMembership(client, spaceId, userId, { lock: "share" });
+  if (membership === null || membership.role === "viewer") return null;
+  await lockSourceRows(client, spaceId, [masterId]);
+  const { rows } = await client.query<{ id: string }>(
+    `SELECT b.id FROM space_event_bindings b
+       JOIN event_calendar_facts f ON f.event_id = b.event_id
+      WHERE b.tenant_id = $1 AND b.event_id = $2 AND b.user_id = $3 AND ${ALLOWS_CHANGE_SQL}
+      ORDER BY (b.role <> 'sourceOfTruth'), b.created_at, b.id
+      LIMIT 1`,
+    [spaceId, masterId, userId],
+  );
+  return rows[0]?.id ?? null;
+}
+
+/** Why the acting member may not change the locked Event, or `null`; `trashes` for a trash or restore of the Event. */
+async function readLockRefusal(
+  client: PoolClient,
+  masterId: string,
+  lock: CalendarLock,
+  trashes: boolean,
+): Promise<ItemDeleteApprovalRefusal | null> {
+  const scope = currentTenantScope();
+  if (scope?.kind !== "tenant") return null;
+  if ((await lockWritersBinding(client, scope.tenantId, masterId)) !== null) return null;
+  if (trashes && scope.member?.role === "owner" && (await getEventSource(client, scope.tenantId, masterId)) === null) {
+    return null;
+  }
+  return {
+    message: "The event's calendar decides about this; only someone who may change it there can",
+    code: CALENDAR_EVENT_LOCKED_CODE,
+    details: { reason: lock },
+  };
+}
+
 /** Why `writerKind` may not change the Event bound under `masterId`, or `null` when it may; see the file comment. */
 async function readBindingRefusal(
   client: PoolClient,
   masterId: string,
   writerKind: WriterKind,
+  { trashes = false }: { trashes?: boolean } = {},
 ): Promise<ItemDeleteApprovalRefusal | null> {
-  if (writerKind === "system" || (await lockBoundSwitch(client, masterId)) !== false) return null;
+  if (writerKind === "system") return null;
+  const lock = await readCalendarLock(client, masterId);
+  if (lock !== null) return readLockRefusal(client, masterId, lock, trashes);
+  if ((await lockBoundSwitch(client, masterId)) !== false) return null;
   return {
     message: "The event follows its member's calendar; its changes are not written through to it",
     code: CALENDAR_BINDING_READ_ONLY_CODE,
@@ -109,9 +175,16 @@ async function readBindingRefusal(
 }
 
 /** Throws the refusal of `readBindingRefusal`. */
-async function assertBoundEventWritable(client: PoolClient, masterId: string, writerKind: WriterKind): Promise<void> {
-  const refusal = await readBindingRefusal(client, masterId, writerKind);
-  if (refusal !== null) throw new ForbiddenError(refusal.message, { eventId: masterId }, refusal.code);
+export async function assertBoundEventWritable(
+  client: PoolClient,
+  masterId: string,
+  writerKind: WriterKind,
+  options: { trashes?: boolean } = {},
+): Promise<void> {
+  const refusal = await readBindingRefusal(client, masterId, writerKind, options);
+  if (refusal !== null) {
+    throw new ForbiddenError(refusal.message, { ...refusal.details, eventId: masterId }, refusal.code);
+  }
 }
 
 /** The series an occurrence item belongs to, else the item itself, read before the item's row is locked. */
@@ -123,8 +196,31 @@ async function boundMasterIdOfStored(client: PoolClient, itemId: string): Promis
   return rows[0]?.series_id ?? itemId;
 }
 
-async function lockBoundSwitchOfStored(client: PoolClient, itemId: string): Promise<void> {
-  await lockBoundSwitch(client, await boundMasterIdOfStored(client, itemId));
+/**
+ * Before a write locks the Event's row: takes the locks the guard reads under, and for a locked Event makes the
+ * writer's own binding the source, so the change goes out through their calendar. Refused while a push of the Event
+ * waits, which the former source still has to send.
+ */
+async function prepareBoundWrite(
+  client: PoolClient,
+  itemId: string,
+  writerKind: WriterKind | undefined,
+  { sharesDetails = false }: { sharesDetails?: boolean } = {},
+): Promise<void> {
+  const masterId = await boundMasterIdOfStored(client, itemId);
+  const scope = currentTenantScope();
+  if (scope?.kind !== "tenant" || writerKind === "system" || (await readCalendarLock(client, masterId)) === null) {
+    await lockBoundSwitch(client, masterId);
+    return;
+  }
+  const bindingId = await lockWritersBinding(client, scope.tenantId, masterId);
+  if (bindingId === null || writerKind === undefined) return;
+  const source = await getEventSource(client, scope.tenantId, masterId);
+  if (source?.id === bindingId && !sharesDetails) return;
+  if (source?.id !== bindingId && (await hasPendingBoundEventPush(client, masterId))) {
+    throw new ConflictError("A change of the event is still on its way to its calendar", { eventId: masterId });
+  }
+  await handOverToWriter(client, scope.tenantId, masterId, bindingId, { sharesDetails });
 }
 
 function changesGuardedKey(
@@ -153,28 +249,44 @@ export const boundEventUpdateGuard: ItemUpdateHook = async ({
 
 export const boundEventDeleteGuard: ItemDeleteHook = async ({ client, database, item, writerKind }) => {
   if (!isEventsDatabase(database)) return;
-  await assertBoundEventWritable(client, boundMasterIdOf(item), writerKind);
+  await assertBoundEventWritable(client, boundMasterIdOf(item), writerKind, {
+    trashes: boundMasterIdOf(item) === item.id,
+  });
 };
 
 export const boundEventRestoreGuard: ItemRestoreHook = async ({ client, database, item, writerKind }) => {
   if (!isEventsDatabase(database)) return;
-  await assertBoundEventWritable(client, boundMasterIdOf(item), writerKind);
+  await assertBoundEventWritable(client, boundMasterIdOf(item), writerKind, {
+    trashes: boundMasterIdOf(item) === item.id,
+  });
 };
 
 // The membership and binding locks are taken before the Event's row, the order the bound Event's sync takes them in.
-export const boundEventUpdatePreLockHook: ItemUpdatePreLockHook = async ({ client, database, itemId, patch }) => {
+export const boundEventUpdatePreLockHook: ItemUpdatePreLockHook = async ({
+  client,
+  database,
+  itemId,
+  patch,
+  writerKind,
+}) => {
   if (!isEventsDatabase(database) || !GUARDED_BOUND_EVENT_KEYS.some((key) => Object.hasOwn(patch, key))) return;
-  await lockBoundSwitchOfStored(client, itemId);
+  const sharesDetails = Object.hasOwn(patch, "description") || Object.hasOwn(patch, "url");
+  await prepareBoundWrite(client, itemId, writerKind, { sharesDetails });
 };
 
-export const boundEventDeletePreLockHook: ItemDeletePreLockHook = async ({ client, database, itemId }) => {
+export const boundEventDeletePreLockHook: ItemDeletePreLockHook = async ({ client, database, itemId, writerKind }) => {
   if (!isEventsDatabase(database)) return;
-  await lockBoundSwitchOfStored(client, itemId);
+  await prepareBoundWrite(client, itemId, writerKind);
 };
 
-export const boundEventRestorePreLockHook: ItemRestorePreLockHook = async ({ client, database, itemId }) => {
+export const boundEventRestorePreLockHook: ItemRestorePreLockHook = async ({
+  client,
+  database,
+  itemId,
+  writerKind,
+}) => {
   if (!isEventsDatabase(database)) return;
-  await lockBoundSwitchOfStored(client, itemId);
+  await prepareBoundWrite(client, itemId, writerKind);
 };
 
 /**
@@ -183,7 +295,9 @@ export const boundEventRestorePreLockHook: ItemRestorePreLockHook = async ({ cli
  */
 export const eventDeleteApprovalGuard: ItemDeleteApprovalGuard = async (context) =>
   (await accountCalendarEventDeleteApprovalGuard(context)) ??
-  (await readBindingRefusal(context.client, boundMasterIdOf(context.item), "agent"));
+  (await readBindingRefusal(context.client, boundMasterIdOf(context.item), "agent", {
+    trashes: boundMasterIdOf(context.item) === context.item.id,
+  }));
 
 /** The series master or single Event at the Event's end of an `Events.calendar` edge; `null` for any other relation. */
 async function boundMasterIdOfEdge(

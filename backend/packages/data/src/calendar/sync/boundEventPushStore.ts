@@ -234,6 +234,17 @@ const waitingPushRow = eventItemIdRow.extend({
  * under the binding, that wait for their push, in id order. Read them with the master's row locked, which a write of an
  * occurrence item takes too.
  */
+export async function hasPendingBoundEventPush(client: Queryable, masterEventId: string): Promise<boolean> {
+  const { rows } = await client.query(
+    `SELECT 1 FROM bound_event_push_state p
+       JOIN items i ON i.tenant_id = p.tenant_id AND i.id = p.event_item_id
+      WHERE (i.id::text = $1 OR i.properties->>$2 = $1) AND p.status = 'pending'
+      LIMIT 1`,
+    [masterEventId, EVENT_SERIES_ID_PROPERTY_KEY],
+  );
+  return rows.length > 0;
+}
+
 export async function listWaitingBoundEventPushes(
   client: Queryable,
   masterEventId: string,

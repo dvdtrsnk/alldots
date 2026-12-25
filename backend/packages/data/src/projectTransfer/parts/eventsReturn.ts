@@ -1,10 +1,13 @@
 // The way back of the part `events`: every binding of the space ends, and a series the owner's calendar holds follows
-// that calendar as a personal one again, with the changes its provider still needs. Nothing is deleted at a provider.
+// that calendar as a personal one again, with the changes its provider still needs. A companion of a subscribed event
+// gets its key back, and what the space said of the calendar goes. Nothing is deleted at a provider.
 import { randomUUID } from "node:crypto";
 import type { PoolClient } from "pg";
 import { endBindingsOfSpace } from "../../calendar/calendarBindingStore.js";
 import { isOwnCalendar } from "../../calendar/calendarRowHooks.js";
-import { EVENT_SERIES_ID_PROPERTY_KEY } from "../../calendar/eventOccurrenceId.js";
+import { deleteEventCalendarFacts } from "../../calendar/eventCalendarFactsStore.js";
+import { EVENT_SERIES_ID_PROPERTY_KEY, SUBSCRIBED_EVENT_KEY_PROPERTY_KEY } from "../../calendar/eventOccurrenceId.js";
+import { takeSharedCompanions } from "../../calendar/sharedCompanionEvents.js";
 import { takeBoundEventPushes, type TakenBoundEventPush } from "../../calendar/sync/boundEventPushStore.js";
 import { deleteSyncRecordsOfItems } from "../../calendar/sync/boundEventSyncRecordStore.js";
 import { enqueueCalendarEventPush } from "../../calendar/sync/calendarAccountSyncEnqueue.js";
@@ -58,6 +61,10 @@ export async function takeEventsBack(
 
   const pushes = await takeBoundEventPushes(client);
   if (pushes.some((push) => push.leased)) throw new NotPreparedError("a calendar push runs");
+  await deleteEventCalendarFacts(
+    client,
+    events.map((event) => event.id),
+  );
   await deleteSyncRecordsOfItems(
     client,
     events.map((event) => event.id),
@@ -86,7 +93,19 @@ async function bringEventsBack(
   const states = await takeBoundStatesOfSpace(client, transfer.spaceTenantId);
   const followed = await followAgain(client, events, bindings, states);
   await placeInCalendars(client, ids, events, followed);
+  await restoreCompanionKeys(client, transfer.spaceTenantId);
   await handOverPushes(client, events, bindings, pushes);
+}
+
+/** A companion that moved into the space is the page of its subscribed event again. */
+async function restoreCompanionKeys(client: PoolClient, spaceId: string): Promise<void> {
+  const companions = await takeSharedCompanions(client, spaceId);
+  await client.query(
+    `UPDATE items SET properties = properties || jsonb_build_object($3::text, c.key)
+       FROM unnest($1::uuid[], $2::text[]) AS c(event_id, key)
+      WHERE items.tenant_id = app_tenant_default() AND items.id = c.event_id`,
+    [companions.map(({ eventId }) => eventId), companions.map(({ key }) => key), SUBSCRIBED_EVENT_KEY_PROPERTY_KEY],
+  );
 }
 
 async function guardOwnAccounts(

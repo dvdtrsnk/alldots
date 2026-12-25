@@ -15,6 +15,7 @@ export const SPACE_EXPORT_TABLES = {
     "doc_snapshots",
     "doc_updates",
     "docs",
+    "event_calendar_facts",
     "heartbeat_occurrences",
     "item_relations",
     "items",
@@ -111,6 +112,7 @@ export const SPACE_EXPORT_TABLES = {
     "project_transfer_parked_rows",
     "semp_message_speech",
     "semp_space_handoffs",
+    "shared_companion_events",
     "task_habits",
   ],
 } as const;

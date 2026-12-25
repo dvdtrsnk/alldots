@@ -1,6 +1,6 @@
 // What the deletion of a member's copy of a series master or single Event does to the space Event: nothing yet, its source
 // moves or ends, or the Event is cancelled for everybody. The space side only, in the transaction of one bound change
-// (`boundEventSync.ts`), which holds the member's membership and the Event's `sourceOfTruth` rows.
+// (`boundEventSync.ts`), which holds the member's membership and the rows of the Event's sources.
 import type { PoolClient } from "pg";
 import { getItemById } from "../../chokePoint/itemsStore.js";
 import { getSystemTimezone } from "../../systemSettings.js";
@@ -10,6 +10,8 @@ import {
   endEventSource,
   endSpaceEventBindingsById,
   getSpaceEventBindingById,
+  isSourceRole,
+  listEventBindings,
   lockActiveEventBindings,
   moveSourceToOwnCopy,
   recordEventCancellation,
@@ -94,11 +96,23 @@ export async function applyMasterDeletion(
   const { spaceId, masterEventId } = binding;
   const current = await getSpaceEventBindingById(client, spaceId, binding.bindingId);
   if (current?.state !== "active" || current.userId !== binding.userId) return { kind: "ended" };
-  if (current.role !== "sourceOfTruth") {
+  if (!isSourceRole(current.role)) {
     await endSpaceEventBindingsById(client, spaceId, [current.id]);
     return { kind: "applied", spaceEventId: row.spaceEventId };
   }
   const successor = await moveSourceToOwnCopy(client, spaceId, masterEventId, current);
+  // A mirror's deletion says nothing of the meeting while another member still has a copy of it.
+  if (
+    successor === null &&
+    current.role === "mirror" &&
+    (await listEventBindings(client, spaceId, masterEventId)).some(
+      (other) => other.state === "active" && other.id !== current.id,
+    )
+  ) {
+    await endEventSource(client, spaceId, masterEventId, current.id);
+    await enqueueCalendarSpaceEventPairing(client, spaceId, { eventId: masterEventId });
+    return { kind: "applied", spaceEventId: row.spaceEventId };
+  }
   if (successor === null) {
     const master = await getItemById(client, events.id, masterEventId);
     const decision = (await decideDeletion?.(filledText(master?.properties.icalUid))) ?? "hold";
@@ -115,6 +129,10 @@ export async function applyMasterDeletion(
     await queueWaitingPushes(client, masterEventId, current.id);
     return { kind: "applied", spaceEventId: row.spaceEventId, lost };
   }
-  const moved = await carryMove?.(client, { events, binding, source: current, successor });
+  // Only a source of truth has changes of the member's own to carry: nothing is written because a mirror moved.
+  const moved =
+    current.role === "sourceOfTruth"
+      ? await carryMove?.(client, { events, binding, source: current, successor })
+      : undefined;
   return { kind: "applied", spaceEventId: row.spaceEventId, movedTo: successor.calendarItemId, ...moved };
 }

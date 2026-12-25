@@ -15,7 +15,7 @@ import { NotFoundError } from "../../errors.js";
 import { EVENTS_MODULE_ID } from "../../seed/tenDatabaseKeys.js";
 import { listActiveSpaceMemberships, type MembershipRole } from "../../tenancy/membershipsStore.js";
 import { withTransaction } from "../../db/pool.js";
-import { getSourceOfTruthBinding, listEventCancellations, listOwnBindingsOfEvents } from "../calendarBindingStore.js";
+import { getEventSource, listEventCancellations, listOwnBindingsOfEvents } from "../calendarBindingStore.js";
 import { EVENT_SERIES_ID_PROPERTY_KEY } from "../eventOccurrenceId.js";
 import { EVENT_CANCELLED_PROPERTY_KEY } from "../syncedEventKeys.js";
 import type { RemoteEvent } from "./adapter.js";
@@ -143,7 +143,7 @@ async function listEventsByUidOfSource(
     const { spaceTenantId, spaceEventId: id, calendarItemId, baseSnapshot } = copy;
     const uid = baseSnapshot.icalUid;
     if (seriesRemoteIdOf(copy) !== null || spaceTenantId !== spaceId || typeof uid !== "string") continue;
-    const source = await getSourceOfTruthBinding(client, spaceId, id);
+    const source = await getEventSource(client, spaceId, id);
     if (source?.userId !== userId || source.calendarItemId !== calendarItemId) continue;
     const event = await getItemById(client, eventsDatabaseId, id);
     if (event === null || event.deletedAt !== null) continue;
@@ -200,7 +200,7 @@ async function lostSourceCalendar(
     .filter((copy) => copy.spaceId === spaceId && copy.eventId === eventId)
     .map((copy) => copy.calendarItemId);
   if (calendars.length === 0) return null;
-  const source = await getSourceOfTruthBinding(client, spaceId, eventId);
+  const source = await getEventSource(client, spaceId, eventId);
   return source?.userId === userId && calendars.includes(source.calendarItemId) ? source.calendarItemId : null;
 }
 

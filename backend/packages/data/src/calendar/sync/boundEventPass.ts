@@ -20,6 +20,7 @@ import {
   setFollowerRole,
   type NewSpaceEventBinding,
   type SpaceEventBinding,
+  isSourceRole,
 } from "../calendarBindingStore.js";
 import { logger } from "../logger.js";
 import { hasOccurrenceAt } from "../occurrenceReset.js";
@@ -116,7 +117,7 @@ import {
   withSeriesDetails,
   withStoredDetails,
 } from "./remoteEventPatch.js";
-import { invitationOf } from "./syncedInvitations.js";
+import { invitationOf, ownOrganizerOf, readCopyFacts } from "./syncedInvitations.js";
 import {
   boundStateKey,
   deleteReplacedCopy,
@@ -446,6 +447,7 @@ async function pairOne(
       writable: !target.calendar.readOnly,
       privateDetails: true,
       merged: match.merged,
+      ownOrganizer: await ownOrganizerOf(client, input.ids, target.calendarItemId, event.organizer),
     });
     const states = await listBoundEventRemoteStates(client, [target.calendarItemId]);
     const others = states.filter(
@@ -706,8 +708,15 @@ async function applyUnlessRefused(
     const kept = states.filter((state) => !isDeletedIn(pass, state));
     for (const day of exceptionDaysOf(row, kept)) exceptionDays.add(day);
   }
+  const calendarFacts =
+    change.kind === "cancel" || seriesRemoteIdOf(row) !== null
+      ? null
+      : await inPersonalTenantOf(pool, binding.userId, (client) =>
+          readCopyFacts(client, ids, row.calendarItemId, change.event),
+        );
   try {
     return await applyBoundChangeWithMove(pool, change, {
+      calendarFacts,
       isStoredAnew: () => inPersonalTenantOf(pool, binding.userId, (client) => isStoredAnew(client, change.live)),
       decideDeletion: (eventUid) =>
         inPersonalTenantOf(pool, binding.userId, (client) => decideDeletion(client, ids, pass, row, eventUid)),
@@ -757,7 +766,7 @@ async function isStoredAnew(client: PoolClient, { row }: LiveBoundEvent): Promis
  */
 async function becameSource(client: PoolClient, { spaceId, bindingId }: BoundBinding): Promise<boolean> {
   const current = await getSpaceEventBindingById(client, spaceId, bindingId, { lock: "share" });
-  return current?.role === "sourceOfTruth" && current.state === "active";
+  return current !== null && isSourceRole(current.role) && current.state === "active";
 }
 
 /** Tells the member the value of theirs that a run which stopped took, and could not tell, once the space has it. */

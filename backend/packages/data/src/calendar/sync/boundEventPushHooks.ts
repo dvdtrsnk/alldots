@@ -21,7 +21,7 @@ import {
   readActiveBinding,
   type ActiveSpaceEventBinding,
 } from "../boundEventWriteGuard.js";
-import { listEventBindings, type SpaceEventBinding } from "../calendarBindingStore.js";
+import { isSourceRole, listEventBindings, type SpaceEventBinding } from "../calendarBindingStore.js";
 import { enqueueCalendarBoundEventPush, enqueueCalendarSpaceEventPairing } from "./calendarAccountSyncEnqueue.js";
 import { DAY_FIELDS, keysOf } from "./boundEventDayFields.js";
 import {
@@ -76,7 +76,7 @@ async function bindingsOf(client: PoolClient, eventId: string): Promise<SpaceEve
 async function pairAgain(client: PoolClient, eventId: string): Promise<void> {
   const scope = currentTenantScope();
   if (scope?.kind !== "tenant") return;
-  if (!(await bindingsOf(client, eventId)).some((binding) => binding.role === "sourceOfTruth")) return;
+  if (!(await bindingsOf(client, eventId)).some((binding) => isSourceRole(binding.role))) return;
   await enqueueCalendarSpaceEventPairing(client, scope.tenantId, { eventId });
 }
 

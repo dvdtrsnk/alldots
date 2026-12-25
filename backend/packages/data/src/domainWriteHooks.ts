@@ -170,6 +170,7 @@ import {
   boundEventUpdatePreLockHook,
   eventDeleteApprovalGuard,
 } from "./calendar/boundEventWriteGuard.js";
+import { sharedCompanionDeleteHook, sharedCompanionRestoreHook } from "./calendar/sharedCompanionJob.js";
 import { eventIcalIdentityTransform, prepareEventIcalIdentity } from "./calendar/eventIcalIdentityTransform.js";
 import { nextOccurrenceDateTransform, prepareNextOccurrenceDate } from "./calendar/nextOccurrenceDateTransform.js";
 import {
@@ -592,6 +593,7 @@ const itemDeleteHooks: readonly ItemDeleteHook[] = [
   // A trashed account calendar Event is queued for deletion at its provider.
   eventPushItemDeleteHook,
   boundEventPushItemDeleteHook,
+  sharedCompanionDeleteHook,
   transcriptProblemDeleteHook,
   remindersResyncDeleteHook,
   proposalReferenceItemDeleteHook,
@@ -631,6 +633,7 @@ const itemRestoreHooks: readonly ItemRestoreHook[] = [
   // A restored account calendar Event is queued for its provider again.
   eventPushItemRestoreHook,
   boundEventPushItemRestoreHook,
+  sharedCompanionRestoreHook,
   // A Processing proposals card returns to `proposed` when the item it refers to comes back.
   proposalReferenceItemRestoreHook,
   // A restored project joins the subtrees of its ancestors again.
