@@ -19,7 +19,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
 import kotlinx.coroutines.withTimeout
@@ -89,11 +88,11 @@ private class PersonServer {
 /** What the diary, the recordings and Semp ask and show, in an app with and without the screens of shared projects. */
 @OptIn(ExperimentalCoroutinesApi::class)
 class PersonScreensLiveSDKTest {
-    private val main = UnconfinedTestDispatcher()
     private val server = PersonServer()
     private val storage = InMemorySessionStorage().apply { save(StoredSession(server.url, "tok")) }
 
-    @BeforeTest fun installMain() = Dispatchers.setMain(main)
+    // One thread, with the real clock: reads sent in one batch are collected for a real moment.
+    @BeforeTest fun installMain() = Dispatchers.setMain(Dispatchers.Default.limitedParallelism(1))
 
     @AfterTest fun tearDown() {
         Dispatchers.resetMain()
