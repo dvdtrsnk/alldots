@@ -3,6 +3,8 @@ package cz.alldots.app.data
 import cz.alldots.app.core.FailureKind
 import cz.alldots.app.core.InMemorySessionStorage
 import cz.alldots.app.core.StoredSession
+import cz.alldots.app.domain.ItemTenants
+import cz.alldots.app.domain.Tenant
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.SempChangeKind
 import cz.alldots.app.domain.SempHandoff
@@ -77,6 +79,7 @@ private const val MESSAGES =
 class HttpSempRepositoryTest {
     private val requests = mutableListOf<HttpRequestData>()
     private val bodies = mutableListOf<String>()
+    private val tenants = ItemTenants()
 
     private fun repository(
         handler: suspend MockRequestHandleScope.(HttpRequestData) -> HttpResponseData,
@@ -87,7 +90,8 @@ class HttpSempRepositoryTest {
             bodies += request.body.toByteArray().decodeToString()
             handler(request)
         }
-        return HttpSempRepository(AuthenticatedApi(ApiClient(engine), storage) {})
+        val api = AuthenticatedApi(ApiClient(engine), storage) {}
+        return HttpSempRepository(api, { api.inSpace(it) }, tenants)
     }
 
     private fun MockRequestHandleScope.json(body: String, status: HttpStatusCode = HttpStatusCode.OK) =
@@ -240,6 +244,61 @@ class HttpSempRepositoryTest {
 
         val context = Json.parseToJsonElement(bodies.last()).jsonObject.getValue("context").toString()
         assertEquals("""[{"kind":"item","itemId":"s1","databaseId":"d2"}]""", context)
+    }
+
+    @Test
+    fun `a change names the space the server does`() = runTest {
+        fun change(id: String, space: String) =
+            """{"itemId":"$id","databaseId":"d","change":"updated","changedKeys":[]$space,""" +
+                """"resolved":{"label":"x","databaseKey":"tasks","state":"active"}}"""
+        val changes = listOf(change("a", ""","spaceId":"s1""""), change("b", ""","spaceId":null"""), change("c", ""))
+        val repository = repository {
+            json(
+                """{"rows":[{"id":"a1","role":"assistant","text":"","context":[],""" +
+                    """"createdAt":"2026-10-21T13:24:06.000000Z","steps":[],""" +
+                    """"changes":[${changes.joinToString(",")}]}],"nextCursor":null}""",
+            )
+        }
+
+        val read = (repository.messages("t1", null) as RepositoryResult.Content).value
+
+        assertEquals(listOf(Tenant.Space("s1"), null, null), read.rows.single().changes.map { it.tenant })
+    }
+
+    @Test
+    fun `an item of a shared project is looked up there when the message is sent`() = runTest {
+        val repository = repository { request ->
+            when {
+                request.url.encodedPath.contains("/api/items/") ->
+                    json("""{"id":"x","databaseId":"there-${request.url.encodedPath.substringAfterLast('/')}"}""")
+                else -> json("""{"threadId":"t9","messageId":"m1","assistantMessageId":"m2"}""")
+            }
+        }
+        tenants.learn(listOf("moved", "s1"), Tenant.Space("s"))
+
+        repository.send(
+            SempSendRequest(
+                null,
+                null,
+                "Hi",
+                listOf(
+                    SempRefInput(SempRefKind.ITEM, "attached", "old", Tenant.Space("s")),
+                    SempRefInput(SempRefKind.ITEM, "moved", "old"),
+                    SempRefInput(SempRefKind.ITEM, "s1@2026-12-22", null),
+                ),
+            ),
+        )
+
+        assertEquals(
+            listOf("/api/spaces/s/api/items/moved", "/api/spaces/s/api/items/s1", "/api/semp/threads"),
+            requests.map { it.url.encodedPath },
+        )
+        assertEquals(
+            """[{"kind":"item","itemId":"attached","databaseId":"old"},""" +
+                """{"kind":"item","itemId":"moved","databaseId":"there-moved"},""" +
+                """{"kind":"item","itemId":"s1","databaseId":"there-s1"}]""",
+            Json.parseToJsonElement(bodies.last()).jsonObject.getValue("context").toString(),
+        )
     }
 
     @Test
