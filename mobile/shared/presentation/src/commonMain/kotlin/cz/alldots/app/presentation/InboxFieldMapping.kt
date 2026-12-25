@@ -1,5 +1,6 @@
 package cz.alldots.app.presentation
 
+import cz.alldots.app.core.ProjectRef
 import cz.alldots.app.domain.AUTO_LANGUAGE
 import cz.alldots.app.domain.InboxCard
 import cz.alldots.app.domain.InboxChoice
@@ -19,11 +20,10 @@ import cz.alldots.app.domain.missingFields
 import cz.alldots.app.domain.optionsOf
 import cz.alldots.app.domain.textOrNull
 import cz.alldots.app.domain.valueOf
-import cz.alldots.app.domain.visibleFields
 
 private const val DATE_LENGTH = 10
 
-internal fun InboxChoice.toItem(selected: Boolean, isNew: Boolean = false) = InboxChoiceItem(
+internal fun InboxChoice.toItem(selected: Boolean, isNew: Boolean = false, isShared: Boolean = false) = InboxChoiceItem(
     id = id,
     label = label,
     color = color,
@@ -37,6 +37,8 @@ internal fun InboxChoice.toItem(selected: Boolean, isNew: Boolean = false) = Inb
     suggested = suggested,
     none = none,
     isNew = isNew,
+    spaceId = spaceId,
+    isShared = isShared,
 )
 
 /** The choices a field offers now: what the card knows, else the items asked for from the server. */
@@ -46,8 +48,25 @@ internal fun InboxModel.choicesFor(card: InboxCard, field: InboxField): List<Inb
         ?: field.optionsSource?.let { choices[choicesKey(card.id, it)] }.orEmpty()
 }
 
+/**
+ * The choices of [field] the person can pick. A shared project is one only in the project field of a card that may go
+ * into its space, and only when they own it; the project field a card got beside its editor has, besides those, "none".
+ */
+internal fun InboxModel.offeredChoices(card: InboxCard, field: InboxField): List<InboxChoice> {
+    val all = choicesFor(card, field)
+    val projectField = field.key == InboxFieldKeys.PROJECT
+    val spaces = if (projectField && card.space != null) ownedSpaceIds() else emptySet()
+    val added = projectField && !card.hasProjectField()
+    return all.filter { if (it.spaceId == null) !added || it.none else it.spaceId in spaces }
+}
+
+/** The shared project the card goes into, as the one value of its project field; `null` for any other field. */
+private fun InboxModel.chosenShared(card: InboxCard, field: InboxField): ProjectRef? =
+    destinations[card.id]?.takeIf { field.key == InboxFieldKeys.PROJECT && card.space != null }?.project
+
 /** The ids of what the field holds now; a language that is not set is the automatic one. */
 internal fun InboxModel.selectedIds(card: InboxCard, field: InboxField): List<String> = when {
+    chosenShared(card, field) != null -> listOfNotNull(chosenShared(card, field)?.id)
     field.key == InboxChoiceKeys.TYPE -> listOfNotNull(answersOf(card.id).typeId)
     field.control == InboxControl.CHOICE -> listOfNotNull(card.chosenId(field))
     field.key == InboxFieldKeys.LANGUAGE -> listOf(card.valueOf(field.key).textOrNull ?: AUTO_LANGUAGE)
@@ -61,21 +80,27 @@ private fun InboxModel.selectedItems(
     options: List<InboxChoice>,
 ): List<InboxChoiceItem> {
     val value = card.valueOf(field.key)
+    val shared = chosenShared(card, field)
     return when {
+        shared != null -> listOf(
+            InboxChoice(shared.id, shared.title, shared.color, spaceId = shared.spaceId)
+                .toItem(selected = true, isShared = shared.isShared),
+        )
         // The file of a file card is the attachment that is stored: it is shown by the name it is given.
         field.key == InboxFieldKeys.FILE -> listOfNotNull(
             card.valueOf(InboxFieldKeys.NAME).textOrNull?.let { InboxChoice(null, it).toItem(selected = true) },
         )
         value is InboxValue.NewOption -> listOf(InboxChoice(null, value.label).toItem(selected = true, isNew = true))
         else -> selectedIds(card, field).map { id ->
-            (options.firstOrNull { it.id == id } ?: InboxChoice(id, "")).toItem(selected = true)
+            (options.firstOrNull { it.id == id } ?: InboxChoice(id, ""))
+                .toItem(selected = true, isShared = isShared(id))
         }
     }
 }
 
 internal fun InboxModel.fieldState(card: InboxCard, field: InboxField, missing: Set<String>): InboxFieldState {
     val value = card.valueOf(field.key)
-    val options = choicesFor(card, field)
+    val options = offeredChoices(card, field)
     val inline = field.control in INLINE_CONTROLS
     val selected = selectedItems(card, field, options)
     val selectedIds = selected.mapNotNull { it.id }.toSet()
@@ -138,7 +163,7 @@ private fun InboxInputType.toKeyboard() = when (this) {
 internal fun InboxModel.pickerState(): InboxPickerState? {
     val ref = picker
     val card = ref?.let { card(it.cardId) }
-    val field = card?.visibleFields()?.firstOrNull { it.key == ref.key }
+    val field = card?.let { fieldsOf(it) }?.firstOrNull { it.key == ref.key }
     return if (card == null || field == null) null else pickerOf(card, field)
 }
 
@@ -155,6 +180,6 @@ private fun InboxModel.pickerOf(card: InboxCard, field: InboxField): InboxPicker
         key = field.key,
         multi = field.control == InboxControl.MULTI,
         phase = phase,
-        options = choicesFor(card, field).map { it.toItem(selected = it.id in chosen) },
+        options = offeredChoices(card, field).map { it.toItem(selected = it.id in chosen, isShared = isShared(it.id)) },
     )
 }

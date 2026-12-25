@@ -382,7 +382,8 @@ internal fun mailAttachment(id: String = "a1", fileItemId: String? = null) = Mai
 internal fun mailDetail(
     messages: List<MailMessage> = listOf(mailMessage("e1"), mailMessage("e2", own = true), mailMessage("e3")),
     unread: Boolean = false,
-    spaceProject: MailSpaceProject? = null,
+    spaceProjects: List<MailSpaceProject> = emptyList(),
+    suggestedProject: MailSpaceProject? = null,
 ) = MailThreadDetail(
     threadId = "t1",
     subject = "Re: Nabídka",
@@ -399,7 +400,8 @@ internal fun mailDetail(
     companyLink = null,
     messages = messages,
     tasks = emptyList(),
-    spaceProject = spaceProject,
+    spaceProjects = spaceProjects,
+    suggestedProject = suggestedProject,
 )
 
 internal fun mailDraft(

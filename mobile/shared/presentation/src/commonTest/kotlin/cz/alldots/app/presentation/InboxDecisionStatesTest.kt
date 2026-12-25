@@ -218,8 +218,7 @@ class InboxDecisionStatesTest : InboxSpaceFixture() {
 
     private fun TestScope.decide(vm: InboxViewModel, decision: Decision) {
         if (decision == Decision.PERSONAL) {
-            vm.onAction(InboxAction.OpenDestinations("a"))
-            vm.onAction(InboxAction.PickSpace(null))
+            choosePersonal(vm)
         }
         vm.onAction(if (decision == Decision.DISCARD) InboxAction.Reject else InboxAction.Approve)
         runCurrent()
