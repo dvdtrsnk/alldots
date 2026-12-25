@@ -78,7 +78,9 @@ WITH schema_ids AS (
   JOIN items i ON i.tenant_id = m.tenant_id AND i.id = m.item_id AND i.database_id = (SELECT emails FROM schema_ids)
   WHERE m.tenant_id = app_tenant_default() AND m.thread_id = $1 AND i.deleted_at IS NULL
 ), dedup AS (
-  SELECT DISTINCT ON (message_id) * FROM copies ORDER BY message_id, activity DESC NULLS LAST, item_id DESC
+  SELECT DISTINCT ON (CASE WHEN mailbox_item_id IS NULL THEN item_id::text ELSE message_id END) * FROM copies
+  ORDER BY CASE WHEN mailbox_item_id IS NULL THEN item_id::text ELSE message_id END, activity DESC NULLS LAST,
+    item_id DESC
 )
 SELECT jsonb_build_object(
   'emailId', d.item_id, 'messageId', d.message_id, 'mailboxId', d.mailbox_item_id,

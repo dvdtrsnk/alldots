@@ -25,6 +25,8 @@ import {
   type MailThreadMoveCopy,
   type MailThreadMoveSelection,
 } from "./mailThreadActions.js";
+import { getSpaceMailThreadDetail, listSpaceMailThreads, spaceRequest } from "./sharedMail/spaceReads.js";
+import { removeKeptThread } from "./sharedMail/threadSharing.js";
 import { readMailThreadFacets, type MailThreadFacets } from "./mailThreadsFacetsStore.js";
 import {
   encodeMailThreadChangesCursor,
@@ -40,7 +42,7 @@ import {
   type MailThreadSpaceProject,
 } from "./mailThreadSpaceLinksStore.js";
 import type { CustomRouteResult, RouteParams, RouteUrl } from "../customRoute.js";
-import { requestUrl } from "../customRoute.js";
+import { requestUrl, requireUuidParam } from "../customRoute.js";
 
 type MailThreadListFilters = NonNullable<Parameters<typeof listMailThreads>[3]>;
 
@@ -114,6 +116,7 @@ async function withSpaceProjects<Row extends { threadId: string }>(client: PoolC
 export function createMailThreadListRouteHandler(pool: Pool) {
   return async (ctx: RouteUrl) => {
     const url = requestUrl(ctx.req);
+    if (spaceRequest() !== null) return { status: 200, body: await listSpaceMailThreads(pool, url) };
     const rawLimit = url.searchParams.get("limit");
     if (rawLimit !== null && !/^[0-9]{1,3}$/.test(rawLimit))
       throw new ValidationError("Invalid limit", { field: "limit" });
@@ -200,6 +203,10 @@ export function createMailThreadDetailRouteHandler(pool: Pool) {
     const raw = requestUrl(ctx.req).searchParams.get("allowRemoteImages");
     if (raw !== null && raw !== "true" && raw !== "false")
       throw new ValidationError("Invalid allowRemoteImages", { field: "allowRemoteImages" });
+    const member = spaceRequest();
+    if (member !== null) {
+      return { status: 200, body: await getSpaceMailThreadDetail(pool, member, threadId.data, raw === "true") };
+    }
     const body = await withTransaction(
       pool,
       async (client) => {
@@ -391,4 +398,16 @@ export function createMailThreadTrashRouteHandler(pool: Pool) {
  */
 export function createMailThreadRestoreRouteHandler(pool: Pool) {
   return (ctx: RouteParams) => moveMailThread(pool, ctx.params.threadId, selectMailThreadRestoreMoves);
+}
+
+/** `DELETE /api/mail/threads/:threadId/project?projectId=` in a space: its owner or an editor takes a thread out. */
+export function createMailThreadProjectRemoveRouteHandler(pool: Pool) {
+  return async (ctx: RouteParams & RouteUrl): Promise<CustomRouteResult<{ threadId: string }>> => {
+    if (spaceRequest() === null) throw new NotFoundError("Not found");
+    const id = requireUuidParam(ctx.params, "threadId");
+    const projectId = z.uuid().safeParse(requestUrl(ctx.req).searchParams.get("projectId"));
+    if (!projectId.success) throw new ValidationError("Invalid projectId", { field: "projectId" });
+    const threadId = await removeKeptThread(pool, { threadId: id, projectId: projectId.data });
+    return { status: 200, body: { threadId } };
+  };
 }

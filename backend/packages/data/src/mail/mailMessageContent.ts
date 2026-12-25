@@ -1,4 +1,5 @@
 import type { Readable } from "node:stream";
+import { readSpaceMailContent, spaceRequest, type SpaceMailMessageContent } from "./sharedMail/spaceReads.js";
 import { DatabaseError, type Pool, type PoolClient } from "pg";
 import { z } from "zod";
 import { currentTenantScope } from "@alldots/shared";
@@ -530,11 +531,15 @@ export async function readMailMessageContent(
  * allows them, anything other than `false` or absent is a 400.
  */
 export function createMailMessageContentRouteHandler(pool: Pool, dependencies: MailContentRouteDependencies) {
-  return async (ctx: RouteParams & RouteUrl & RouteUser): Promise<CustomRouteResult<MailMessageContent>> => {
+  return async (
+    ctx: RouteParams & RouteUrl & RouteUser,
+  ): Promise<CustomRouteResult<MailMessageContent | SpaceMailMessageContent>> => {
     const emailId = requireUuidParam(ctx.params, "emailId");
     const raw = requestUrl(ctx.req).searchParams.get("allowRemoteImages");
     if (raw !== null && raw !== "true" && raw !== "false")
       throw new ValidationError("Invalid allowRemoteImages", { field: "allowRemoteImages" });
+    if (spaceRequest() !== null)
+      return { status: 200, body: await readSpaceMailContent(pool, emailId, raw === "true") };
     const body = await readMailMessageContent(pool, dependencies, {
       emailId,
       userId: ctx.identity.user.id,
