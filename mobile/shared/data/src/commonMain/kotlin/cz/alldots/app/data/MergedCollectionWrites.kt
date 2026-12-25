@@ -3,6 +3,7 @@ package cz.alldots.app.data
 import cz.alldots.app.core.FailureKind
 import cz.alldots.app.core.ItemMoveRefusal
 import cz.alldots.app.core.ProjectRef
+import cz.alldots.app.domain.CONTEXT_RELATIONS
 import cz.alldots.app.domain.CollectionDatabase
 import cz.alldots.app.domain.CollectionItem
 import cz.alldots.app.domain.CollectionProperty
@@ -39,14 +40,16 @@ class MergedCollectionWrites(
     private val reads: MergedCollectionReads,
     private val shared: SharedContent,
 ) : CollectionWrites {
-    private val schemas = mutableMapOf<Tenant, HttpCollectionReads>()
+    private val tenantReads = mutableMapOf<Tenant, HttpCollectionReads>()
 
     private fun tenantOf(itemId: String): Tenant = shared.tenants.of(itemId, own)
 
     private fun writesOf(itemId: String): CollectionWrites = writes(tenantOf(itemId))
 
-    private suspend fun schemaOf(tenant: Tenant): RepositoryResult<CollectionSchema> =
-        schemas.getOrPut(tenant) { HttpCollectionReads(shared.api(tenant)) }.schema()
+    private fun readsOf(tenant: Tenant): HttpCollectionReads =
+        tenantReads.getOrPut(tenant) { HttpCollectionReads(shared.api(tenant)) }
+
+    private suspend fun schemaOf(tenant: Tenant): RepositoryResult<CollectionSchema> = readsOf(tenant).schema()
 
     /** [database] as [tenant] has it. */
     private suspend fun databaseOf(tenant: Tenant, database: CollectionDatabase): RepositoryResult<CollectionDatabase> {
@@ -174,15 +177,14 @@ class MergedCollectionWrites(
         if (tenant == Tenant.Personal || tenantOf(targetId) != Tenant.Personal) return null
         val theirs = (schemaOf(tenant) as? RepositoryResult.Content)?.value ?: return null
         val personal = (schemaOf(Tenant.Personal) as? RepositoryResult.Content)?.value ?: return null
-        val relation = theirs.databases.flatMap { database ->
-            listOfNotNull(database.property(propertyKey)?.takeIf { it.kind == PropertyKind.RELATION }
-                ?.let { database to it })
-        }.firstOrNull() ?: return null
-        val source = relation.first.key ?: return null
-        val targetKey = theirs.databaseById(relation.second.targetDatabaseId.orEmpty())?.key ?: return null
-        val sourceId = personal.database(source)?.id ?: return null
-        return personal.database(targetKey)?.properties
-            ?.firstOrNull { it.kind == PropertyKind.RELATION && it.targetDatabaseId == sourceId }?.key
+        val item = (readsOf(tenant).item(itemId, emptyList()) as? RepositoryResult.Content)?.value ?: return null
+        val source = theirs.databaseById(item.databaseId) ?: return null
+        val targetKey = source.property(propertyKey)?.takeIf { it.kind == PropertyKind.RELATION }
+            ?.targetDatabaseId?.let(theirs::databaseById)?.key ?: return null
+        val sourceId = source.key?.let(personal::database)?.id ?: return null
+        val back = personal.database(targetKey)?.properties.orEmpty()
+            .filter { it.kind == PropertyKind.RELATION && it.targetDatabaseId == sourceId }
+        return (back.firstOrNull { it.key in CONTEXT_RELATIONS } ?: back.firstOrNull())?.key
     }
 
     override suspend fun unlinkValue(itemId: String, propertyKey: String): RepositoryResult<Unit> =

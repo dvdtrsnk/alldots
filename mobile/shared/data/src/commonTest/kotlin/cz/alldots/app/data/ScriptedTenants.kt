@@ -133,7 +133,12 @@ class ScriptedTenants {
         if (tenant in failing) return HttpStatusCode.InternalServerError to JsonObject(emptyMap())
         val database = Regex("^/api/databases/$tenant-([^/]+)/(query|facets)$").find(path)
         val item = Regex("^/api/items/([^/]+)$").find(path)
+        val placed = Regex("^/api/shared-projects/([^/]+)/place$").find(path)
+        val written = Regex("^/api/items/([^/]+)(/.*)?$").find(path)
         val answered: JsonElement? = when {
+            placed != null -> place(placed.groupValues[1])
+            method != "GET" && written != null -> items[tenant].orEmpty()
+                .firstOrNull { it.id == written.groupValues[1] }?.let { json(tenant, it) } ?: JsonObject(emptyMap())
             path == "/api/spaces" -> spaces()
             path == "/api/shared-projects/places" -> places()
             path == "/api/shared-projects/copies" -> copies()
@@ -147,6 +152,13 @@ class ScriptedTenants {
             else -> null
         }
         return if (answered == null) HttpStatusCode.NotFound to JsonObject(emptyMap()) else HttpStatusCode.OK to answered
+    }
+
+    private fun place(projectId: String): JsonElement {
+        val project = projects.first { it.id == projectId }
+        return parseJsonObject(
+            """{"place":{"projectId":"$projectId","spaceId":"${project.space}","areas":null,"parentProjectId":null}}""",
+        )!!
     }
 
     private fun spaces() = buildJsonObject {
@@ -291,6 +303,7 @@ class ScriptedTenants {
                 property("color", "text"),
                 relation("parent", "projects"),
                 relation("company", "companies"),
+                relation("files", "files"),
             ),
             facetBar = "tags",
         )
