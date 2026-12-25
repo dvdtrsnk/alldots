@@ -20,6 +20,7 @@ import {
   repointPageBlocks,
   restoreTrashedPageEntry,
   trashedPageEntries,
+  enqueuePageText,
 } from "./pageDocs.js";
 
 const CREATED_BY: readonly CreatedBy[] = ["user", "ai_agent", "system"];
@@ -310,6 +311,7 @@ export async function bringPages(client: PoolClient, returned: ReturnedPages): P
     pages.filter((page) => page.kind === "page").map((page) => folded.get(page.itemId) ?? page.itemId),
   );
   for (const itemId of titled) {
+    enqueuePageText(client, itemId);
     await enqueueJob(
       client,
       CORE_TASK_NAMES.PAGE_TITLE_MIRROR,

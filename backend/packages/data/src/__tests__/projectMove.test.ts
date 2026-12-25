@@ -623,6 +623,7 @@ describe("what nobody else notices", () => {
     ]);
     expect(ofTenant(transfer.spaceTenantId)).toEqual([
       "itemSearchBackfill",
+      "itemSearchPageText",
       "pageTitleMirror",
       "projectTransfer",
       "remindersResync",
