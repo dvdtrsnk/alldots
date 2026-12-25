@@ -25,7 +25,9 @@ space, at `/api/projects/...` without a space in the path.
   "role": "owner | editor | viewer",
   "spaceId": "<uuid> | null",
   "progress": { "bytesDone": 0, "bytesTotal": 0 },
-  "failure": { "direction": "share | return", "errorCode": "..." }
+  "failure": { "direction": "share | return", "errorCode": "...",
+               "reason": "eventsNotSaved | calendarSignIn | storageFull | null",
+               "events": [{ "id": "...", "name": "...", "date": "2027-03-14", "account": "..." }] }
 } }
 ```
 
@@ -33,6 +35,10 @@ space, at `/api/projects/...` without a space in the path.
   `failure` is `null` except in `failed`. In `none` the role is `owner`.
 - `failed` with `share`: the project is as it was before, and a new `POST` tries again. `failed` with `return`: the project is still
   shared, and a new `POST .../end` tries again.
+- `failure.reason` is `null` when nothing but a new try helps. With `eventsNotSaved` and `calendarSignIn` a new try would end the same way, and
+  `failure.events` names what stands in the way, as in the preview below. Both are read anew for each answer, so once the person has dealt with every
+  event the reason is `null` and a new try can work. `storageFull`: the server has no room for a copy of the files now; `events` is `[]`.
+  A failed `share` has any of the three, a failed `return` `calendarSignIn` or `storageFull`; its events are items of the space.
 - For a member who is not the owner the state is `shared` until the project is gone; then the answer is `404 not_found`.
 
 ### The routes
@@ -47,6 +53,9 @@ space, at `/api/projects/...` without a space in the path.
 One to twenty invitations. `calendarWriteThrough` may be left out and is then `true`. A repeated `POST .../sharing` answers the running or
 the finished sharing with `202` and ignores its body, for the owner only; people are added to a shared project through its invitations.
 
+`409 project_not_shareable` has `details: { "reason": "systemProject | eventsNotSaved | calendarSignIn", "events": [...] }`, with the events as in the preview
+and `[]` for `systemProject`. It comes before anything is written.
+
 A shared project that is deleted goes through `POST .../end` with `"trash": true`; when that is done the project is in the owner's trash and `GET .../sharing` answers `404`. The
 whole project comes back first and then its root goes to the trash, as an ordinary project's row does on `DELETE`; subprojects and content stay live, as there. `DELETE /api/items/:id` of its root is `409
 project_shared`.
@@ -56,7 +65,8 @@ project_shared`.
 ```json
 { "preview": {
   "projectId": "...",
-  "blocked": "transferRunning | systemProject | partOfShared | accountInactive | null",
+  "blocked": "transferRunning | systemProject | partOfShared | accountInactive | eventsNotSaved | calendarSignIn | null",
+  "blockedEvents": [{ "id": "...", "name": "...", "date": "2027-03-14", "account": "..." }],
   "contents": {
     "shared": { "subprojects": 0, "tasks": 0, "pages": 0, "files": 0, "fileBytes": 0, "events": 0, "recordings": 0,
                 "transcripts": 0, "databases": 0, "heartbeats": 0, "mailThreads": 0, "lockedEvents": 0, "hasAgentInstructions": false },
@@ -69,7 +79,17 @@ project_shared`.
 } }
 ```
 
-`contents` is `null` when `blocked` is not. `databaseKey` is a system database's key and `databaseName` is `null`; for a database the
+`contents` is `null` when `blocked` is not. `blockedEvents` is `[]` except with these two reasons, and then never empty:
+
+- `eventsNotSaved`: a connected calendar does not have the event, or not where it belongs, and saving it there was given up. A change of the event by the
+  person (one its calendar stores, the choice of its calendar included) saves it again, and in the trash it is no longer in the way.
+- `calendarSignIn`: the event waits to be saved and the calendar's account needs a new sign-in or consent. After it the event is saved by itself; in the trash
+  it is no longer in the way either.
+
+Every event of the reason is listed, by date and then by name; with events of both kinds the reason is `eventsNotSaved`, and the others follow when those are
+done. `id` is the item to open, for a changed day of a series that day. `name`, `date` (the local day) and `account` (the address of the calendar's
+account) are `null` when there is none. An app built before sp-82e201e5-b328-4b06-bf68-fca4ec89c5d3 reads the two reasons as an answer it does not
+understand and shows its ordinary failure. `databaseKey` is a system database's key and `databaseName` is `null`; for a database the
 person made it is the other way round; `staysYours.links` never holds `threads` or `emails`. `mailThreads` are conversations, copied whole and followed later. `lockedEvents` are the events among `shared.events` of which only
 their calendar changes name, date and times, time zone, place, description, link, repetition, calendar, guests, trash and restore (section 8). `copied` people and companies go with every value and their notes; `copied.healthRecords` are the records linked to the project or a subproject, shown whole and followed later (sp-09838d58-02a7-4449-ae5b-3ebc3f79698d). `staysYours.links` counts a health record only when it is linked to something in the project and not to a project itself. `connectedCalendarEvents` are the events among `shared.events` that stay in the owner's Google or
 other connected calendar. Subprojects are always counted in `shared`, but for those already shared on their own: sharing has no choice of parts.
@@ -168,7 +188,7 @@ Server: sp-929bcb78-87d6-4d43-9da6-a271f6aca09d. `POST /api/items/:id/move-to-pr
 | dry run | `200 { "preview": { "changesAudience": boolean, "contents": <as in section 1> } }`; nothing is changed. `changesAudience` is `false` when both projects are in one tenant |
 | done at once | `200 { "item": { ... } }`, with the header of section 5 when the tenant changed |
 | has files or pages | `202 { "transfer": { "id", "state": "preparing" } }`; the item stays where it is, and then a read of the old address is `410 item_moved` |
-| refused | `403 space_read_only`, `403 space_owner_required` (out of a shared project by somebody else than its owner), `404`, `409 project_shared` (the root), `409 project_transfer_running`, `409 item_not_shareable` (a kind of item that belongs to no shared project; no event any more) |
+| refused | `403 space_read_only`, `403 space_owner_required` (out of a shared project by somebody else than its owner), `404`, `409 project_shared` (the root), `409 project_transfer_running`, `409 item_not_shareable`: with `details: { "reason": "eventsNotSaved | calendarSignIn", "events": [...] }` as in section 1, for the dry run too; with `"reason": null` and `[]` for a kind of item that belongs to no shared project (no event any more) |
 
 A subproject moved out of a shared project goes this way too, with everything below it; so does a project moved into one.
 
