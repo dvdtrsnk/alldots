@@ -85,11 +85,19 @@ private extension MacSyncStatusRow {
         VStack(alignment: .leading, spacing: 4) {
             Text(verbatim: Self.title(of: change)).fixedSize(horizontal: false, vertical: true)
             Text(verbatim: Self.reason(of: change)).font(MacTypography.caption).foregroundStyle(.secondary)
+            if let text = change.text {
+                Text(verbatim: Self.written(text))
+                    .font(MacTypography.caption)
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             ForEach(change.values.indices, id: \.self) { index in
                 values(change.values[index])
             }
             HStack(spacing: 8) {
-                Button { store.send(.retry(change.id)) } label: { Text("sync.refused.retry", bundle: .module) }
+                if change.canRetry {
+                    Button { store.send(.retry(change.id)) } label: { Text("sync.refused.retry", bundle: .module) }
+                }
                 Button(role: .destructive) { store.send(.discard(change.id)) } label: {
                     Text("sync.refused.discard", bundle: .module)
                 }
@@ -137,6 +145,11 @@ extension MacSyncStatusRow {
         return String(
             format: String(localized: "sync.change.titled", bundle: .module), locale: .current, kind, title
         )
+    }
+
+    /// A text the person wrote, whole, as their change.
+    static func written(_ text: String, bundle: Bundle = .module) -> String {
+        String(format: String(localized: "sync.refused.mine", bundle: bundle), locale: .current, text)
     }
 
     /// What the change set and what is there instead; `nil` when the values have no words.
