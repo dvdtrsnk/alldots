@@ -151,6 +151,14 @@ export async function assertRelationValueLinkHandoff(
   await assertValueLinkHandoff(client, { itemId: callerItemId, propertyKey: property.key, lockMode: "none" });
 }
 
+export interface SetRelationInput {
+  relationPropertyId: string;
+  callerItemId: string;
+  targetItemId: string | null;
+  /** The target the caller last saw, `null` for none; another one is a conflict, unless it is `targetItemId` already. */
+  expectedTargetItemId?: string | null;
+}
+
 /**
  * The target of a stored edge as a read shows it: `null` for one in the trash and for a satellite of a disabled app
  * module, which `expandItemRelations` leaves out.
@@ -177,7 +185,7 @@ export async function assertExpectedRelationTarget(
   context: RelationEdgeContext,
   caller: ItemRow,
   storedTargetId: string | null,
-  input: { targetItemId: string | null; expectedTargetItemId?: string | null },
+  input: SetRelationInput,
 ): Promise<void> {
   if (input.expectedTargetItemId === undefined) return;
   const current = await visibleTargetId(client, context.targetDatabaseId, storedTargetId);

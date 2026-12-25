@@ -36,6 +36,7 @@ import {
   normalizeRelationSides,
   type RelationEdgeContext,
   type RelationEndpointItems,
+  type SetRelationInput,
   type SystemRelationWriteContext,
 } from "./relationEdgeContext.js";
 import {
@@ -714,14 +715,6 @@ export async function transferMailThreadRelationsWithClient(
     markManagedTransactionRollbackOnly(client, error);
     throw error;
   }
-}
-
-export interface SetRelationInput {
-  relationPropertyId: string;
-  callerItemId: string;
-  targetItemId: string | null;
-  /** The target the caller last saw, `null` for none; another one is a conflict, unless it is `targetItemId` already. */
-  expectedTargetItemId?: string | null;
 }
 
 /** Replaces the single-valued side of a relation within the caller's transaction. */
