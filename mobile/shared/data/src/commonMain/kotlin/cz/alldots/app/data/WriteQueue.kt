@@ -226,13 +226,15 @@ internal class KeptQueue(private val store: OfflineStore) {
      * [stored] is what the server stored for a write of a space. It takes the place of what the person saw in every
      * change of the same item that waits, for the keys this one wrote: they made those changes over their own value.
      * The version named by a waiting change of a key they saw no value of moves with it ([seenAfter]). Nothing else
-     * moves what a waiting change has, so a value another member writes meanwhile is found.
+     * moves what a waiting change has, so a value another member writes meanwhile is found. A key of [unseen], which
+     * the server held already against what the person saw ([ValueComparison.foundSet]), keeps what they saw.
      */
     suspend fun complete(
         account: String,
         write: QueuedWrite,
         serverId: String?,
         stored: StoredAnswer = StoredAnswer(),
+        unseen: Set<String> = emptySet(),
     ): QueueState? = change(account) {
         val made = write.newId
         val seq = it.acknowledged + 1
@@ -242,7 +244,7 @@ internal class KeptQueue(private val store: OfflineStore) {
         val settled = SettledWrite(write.withoutSeen(), seq, stored.values, stored.against, stored.version)
         val waiting = it.writes.filterNot { queued -> queued.id == write.id }
         it.copy(
-            writes = if (settles) waiting.map { queued -> queued.seenAfter(settled, ids) } else waiting,
+            writes = if (settles) waiting.map { queued -> queued.seenAfter(settled, ids, unseen) } else waiting,
             settled = if (settles) (it.settled + settled).takeLast(MAX_SETTLED_WRITES) else it.settled,
             acknowledged = seq,
             ids = ids,

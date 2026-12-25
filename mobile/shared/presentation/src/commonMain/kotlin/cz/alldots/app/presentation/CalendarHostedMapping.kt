@@ -16,8 +16,15 @@ internal fun hostedTasks(entries: List<CalendarEntry>): Map<String, CalendarEntr
         .flatMap { event -> event.tasks.map { task -> task.toEntry(event) } }
         .associateBy { it.id }
 
+/** The status an event's row of a task says: done there or elsewhere is done, or given up when it was skipped. */
+internal val EventTaskEntry.status: String
+    get() = when {
+        skipped -> CalendarEntry.STATUS_WONT_DO
+        state == EventTaskState.DONE || state == EventTaskState.DONE_ELSEWHERE -> CalendarEntry.STATUS_DONE
+        else -> CalendarEntry.STATUS_OPEN
+    }
+
 private fun EventTaskEntry.toEntry(event: CalendarEntry): CalendarEntry {
-    val done = state == EventTaskState.DONE || state == EventTaskState.DONE_ELSEWHERE
     return CalendarEntry(
         id = id,
         kind = CalendarEntryKind.TASK,
@@ -29,11 +36,7 @@ private fun EventTaskEntry.toEntry(event: CalendarEntry): CalendarEntry {
         timeTo = null,
         effectiveTo = null,
         allDay = true,
-        status = when {
-            skipped -> CalendarEntry.STATUS_WONT_DO
-            done -> CalendarEntry.STATUS_DONE
-            else -> CalendarEntry.STATUS_OPEN
-        },
+        status = status,
         place = null,
         readOnly = false,
         version = null,

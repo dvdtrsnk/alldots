@@ -14,6 +14,7 @@ internal const val IF_VERSION = "ifVersion"
 internal const val EXPECTED_TARGET = "expectedTargetItemId"
 private const val TARGET = "targetItemId"
 private const val TITLE = "title"
+private const val DONE_STATUS = "done"
 
 /**
  * What a screen shows of the item a change of a space is made to, passed beside the request and never sent: [over], the
@@ -40,9 +41,10 @@ internal fun ApiRequest.comparedChange(): JsonObject? {
         QueuedRoute.SET_TASK_RECURRENCE -> one(WorkKeys.RECURRENCE, JsonObject(sent - IF_VERSION))
         QueuedRoute.CLEAR_TASK_RECURRENCE -> one(WorkKeys.RECURRENCE, null)
         QueuedRoute.PAGE_TITLE -> one(TITLE, sent[TITLE])
+        QueuedRoute.COMPLETE_IN_EVENT -> one(WorkKeys.STATUS, sent[WorkKeys.STATUS] ?: JsonPrimitive(DONE_STATUS))
         QueuedRoute.CREATE_ITEM, QueuedRoute.SET_PERSONAL, QueuedRoute.DELETE_ITEM, QueuedRoute.ADD_RELATION,
         QueuedRoute.REMOVE_RELATION, QueuedRoute.VALUE_LINK, QueuedRoute.OCCURRENCE, QueuedRoute.HOST_EVENT,
-        QueuedRoute.COMPLETE_IN_EVENT, QueuedRoute.PULL_FROM_EVENTS, QueuedRoute.TASK_DAY_TIME,
+        QueuedRoute.PULL_FROM_EVENTS, QueuedRoute.TASK_DAY_TIME,
         QueuedRoute.INVITATION_ANSWER, QueuedRoute.EVENT_ATTENDANCE_ANSWER, QueuedRoute.EVENT_INVITEES,
         QueuedRoute.PERIOD_PAGE, QueuedRoute.SLEEP_NIGHT, QueuedRoute.NOTIFICATION_PREFERENCES,
         QueuedRoute.ACCOUNT_PROFILE, QueuedRoute.PAGE_SUBPAGES, QueuedRoute.PAGE_DUPLICATE,
@@ -62,8 +64,12 @@ internal fun ApiRequest.setsRelation(): Boolean = QueuedRoute.of(method, path) =
 internal fun ApiRequest.namedVersion(): String? =
     parseJsonObject(body)?.text(IF_VERSION) ?: query.firstOrNull { (name, _) -> name == IF_VERSION }?.second
 
-/** This write refused by the server unless the item still has [version]; one that names no version for `null`. */
+/**
+ * This write refused by the server unless the item still has [version]; one that names no version for `null`. The
+ * command of an event stays as it is: its route takes no other field.
+ */
 internal fun ApiRequest.againstVersion(version: String?): ApiRequest {
+    if (QueuedRoute.of(method, path) == QueuedRoute.COMPLETE_IN_EVENT) return this
     val named = version?.let { mapOf(IF_VERSION to it) }.orEmpty()
     return if (method == HttpMethod.Delete) {
         copy(query = query.filterNot { (name, _) -> name == IF_VERSION } + named.toList())
@@ -105,10 +111,12 @@ internal fun ApiRequest.storedValues(answer: ApiResponse.Success): Map<String, J
             properties?.takeIf { answer.status == CREATED_STATUS }?.let { it + sentRelations() }.orEmpty()
         QueuedRoute.SET_RELATION, QueuedRoute.REMOVE_RELATION -> change + emptied()
         QueuedRoute.PAGE_TITLE -> stored?.get(TITLE)?.let { mapOf(TITLE to it) } ?: change
+        // The command's answer lists the event's tasks and no property.
+        QueuedRoute.COMPLETE_IN_EVENT -> change
         QueuedRoute.PATCH_ITEM, QueuedRoute.SET_TASK_RECURRENCE, QueuedRoute.CLEAR_TASK_RECURRENCE ->
             properties?.let { change.keys.associateWith { key -> it[key] ?: JsonNull } }.orEmpty()
         QueuedRoute.SET_PERSONAL, QueuedRoute.DELETE_ITEM, QueuedRoute.ADD_RELATION,
-        QueuedRoute.VALUE_LINK, QueuedRoute.HOST_EVENT, QueuedRoute.COMPLETE_IN_EVENT, QueuedRoute.PULL_FROM_EVENTS,
+        QueuedRoute.VALUE_LINK, QueuedRoute.HOST_EVENT, QueuedRoute.PULL_FROM_EVENTS,
         QueuedRoute.TASK_DAY_TIME, QueuedRoute.INVITATION_ANSWER, QueuedRoute.EVENT_ATTENDANCE_ANSWER,
         QueuedRoute.EVENT_INVITEES, QueuedRoute.PERIOD_PAGE, QueuedRoute.SLEEP_NIGHT,
         QueuedRoute.NOTIFICATION_PREFERENCES, QueuedRoute.ACCOUNT_PROFILE, QueuedRoute.PAGE_SUBPAGES,

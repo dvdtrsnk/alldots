@@ -81,17 +81,21 @@ internal class RecordingCalendarRepository(
         return RepositoryResult.Content(Unit)
     }
 
-    override suspend fun setTaskDone(entry: CalendarEntry, done: Boolean): RepositoryResult<Unit> {
+    override suspend fun setTaskDone(entry: CalendarEntry, done: Boolean, over: String?): RepositoryResult<Unit> {
         calls += "done ${entry.id} $done"
         return RepositoryResult.Content(Unit)
     }
 
-    override suspend fun skipTask(entry: CalendarEntry): RepositoryResult<Unit> {
+    override suspend fun skipTask(entry: CalendarEntry, over: String?): RepositoryResult<Unit> {
         calls += "skip ${entry.id}"
         return RepositoryResult.Content(Unit)
     }
 
-    override suspend fun skipTaskInEvent(task: CalendarEntry, event: CalendarEntry): RepositoryResult<Unit> {
+    override suspend fun skipTaskInEvent(
+        task: CalendarEntry,
+        event: CalendarEntry,
+        over: String?,
+    ): RepositoryResult<Unit> {
         calls += "skip ${task.id} in ${event.id}"
         return RepositoryResult.Content(Unit)
     }
@@ -112,7 +116,11 @@ internal class RecordingCalendarRepository(
         return if (refused) RepositoryResult.Failure(FailureKind.REJECTED) else RepositoryResult.Content(Unit)
     }
 
-    override suspend fun completeTaskInEvent(task: CalendarEntry, event: CalendarEntry): RepositoryResult<Unit> {
+    override suspend fun completeTaskInEvent(
+        task: CalendarEntry,
+        event: CalendarEntry,
+        over: String?,
+    ): RepositoryResult<Unit> {
         calls += "complete ${task.id} in ${event.id}"
         return RepositoryResult.Content(Unit)
     }

@@ -43,6 +43,11 @@ abstract class CalendarGestureViewModel internal constructor(
     private var dragTarget: Pair<String, String?>? = null
     private val writeLock = Mutex()
 
+    /** The ticks and skips of a space's tasks that the window does not show yet. */
+    internal val answered = AnsweredWrites()
+
+    override fun windowShown() = answered.windowShown()
+
     internal fun tap(itemId: String) {
         // A tap while an item is held only lets go of it; opening is for a tap on an item nothing holds.
         if (state.value.selectedItemId != null) {
@@ -141,6 +146,9 @@ abstract class CalendarGestureViewModel internal constructor(
      * when their turn comes, so the write names the version the earlier writes left. An item that is gone by then
      * is left alone. A refused write is made once more after the window is read again.
      *
+     * [repeats] says, once a write was refused, whether it may be made once more. [ended] is told once, when the turn
+     * is over and before the window is read again, whether the write succeeded.
+     *
      * The move or the delete [placing] the write makes is drawn at once when the item is one of the window, and the
      * drag that moved it ends; it goes back when the write does not happen. Any other write keeps the drag's preview
      * until the window read after it is shown.
@@ -149,6 +157,8 @@ abstract class CalendarGestureViewModel internal constructor(
         itemId: String,
         hostId: String?,
         placing: CalendarPlacing? = null,
+        repeats: () -> Boolean = { true },
+        ended: (Boolean) -> Unit = {},
         operation: suspend (CalendarEntry, CalendarEntry?) -> RepositoryResult<Unit>,
     ) {
         val drawn = writesShown.place(placing)
@@ -162,6 +172,7 @@ abstract class CalendarGestureViewModel internal constructor(
                     // Its move draws nothing on a window without the item.
                     writesShown.unplace(placing)
                     update { it.copy(drag = null) }
+                    ended(false)
                     return@withLock
                 }
                 update { it.copy(busy = true, problem = false, problemFailure = null) }
@@ -173,7 +184,7 @@ abstract class CalendarGestureViewModel internal constructor(
                     state.first { !it.busy }
                     val fresh = entryOf(itemId)
                     val freshHost = hostId?.let { entryOf(it) }
-                    if (fresh == null || (hostId != null && freshHost == null)) {
+                    if (!repeats() || fresh == null || (hostId != null && freshHost == null)) {
                         first
                     } else {
                         update { it.copy(busy = true) }
@@ -182,6 +193,7 @@ abstract class CalendarGestureViewModel internal constructor(
                 } else {
                     first
                 }
+                ended(result is RepositoryResult.Content)
                 when (result) {
                     is RepositoryResult.Content -> {
                         writesShown.written(placing)

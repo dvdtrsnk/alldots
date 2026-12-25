@@ -89,6 +89,28 @@ class EditCalendarEntry(internal val repository: CalendarRepository) {
         return if (fits) repository.skipTaskInEvent(task, event) else refused(false)
     }
 
+    /**
+     * Gives [task] the [status] its person wants: done, open again or won't do. In [event], when it lists the task, done
+     * and won't do go by the event's command; anything else is written on the task. [over] is the status they saw, where
+     * the task holds another by now ([CalendarRepository.setTaskDone]).
+     */
+    suspend fun setStatus(
+        task: CalendarEntry,
+        event: CalendarEntry?,
+        status: String,
+        over: String?,
+    ): RepositoryResult<Unit> {
+        val host = event?.takeIf { status != CalendarEntry.STATUS_OPEN && it.tasks.any { row -> row.id == task.id } }
+        val fits = task.isEditable && task.kind == CalendarEntryKind.TASK && (host == null || task.canSitIn(host))
+        return when {
+            !fits -> refused(false)
+            host != null && status == CalendarEntry.STATUS_DONE -> repository.completeTaskInEvent(task, host, over)
+            host != null -> repository.skipTaskInEvent(task, host, over)
+            status == CalendarEntry.STATUS_WONT_DO -> repository.skipTask(task, over)
+            else -> repository.setTaskDone(task, status == CalendarEntry.STATUS_DONE, over)
+        }
+    }
+
     /** A task dragged out of its events to [schedule]: it sits in none of them afterwards. */
     suspend fun pullOutOfEvents(task: CalendarEntry, schedule: CalendarSchedule): RepositoryResult<Unit> =
         // A task without a time gets the day the person dropped it on, also when that is the day it is shown on.

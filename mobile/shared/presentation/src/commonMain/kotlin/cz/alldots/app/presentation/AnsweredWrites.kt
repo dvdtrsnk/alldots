@@ -5,6 +5,9 @@ import cz.alldots.app.domain.WorkItem
 import cz.alldots.app.domain.holding
 import kotlin.reflect.KClass
 
+/** A tick or a skip of the task [id] that waits for its turn: it sets [wanted], and its person [saw] it so. */
+internal class Tick(val id: String, val wanted: ItemChange, var saw: ItemChange)
+
 /**
  * What the answered writes of a screen, and the reads that came meanwhile, left while later writes wait for their turn,
  * by the id the screen names an item with. A later write is made against the version of the last of them, which may hold
@@ -13,6 +16,52 @@ import kotlin.reflect.KClass
 internal class AnsweredWrites {
     private val left = mutableMapOf<String, WorkItem>()
     private val own = mutableMapOf<Pair<String, KClass<out ItemChange>>, ItemChange>()
+
+    private val ticks = mutableListOf<Tick>()
+
+    /** The tasks whose last answered tick or skip the screen has read back. */
+    private val readBack = mutableSetOf<String>()
+
+    /**
+     * The status the person sees of the task [id], the screen showing [shown]: what their last tick or skip it does not
+     * show yet set.
+     */
+    fun statusSeen(id: String, shown: ItemChange): ItemChange =
+        ticks.lastOrNull { it.id == id }?.wanted ?: lastStatus(id) ?: shown
+
+    /** What the last answered tick or skip of the task [id] set, unless the screen shows it by now. */
+    fun lastStatus(id: String): ItemChange? = own[id to ItemChange.Done::class]
+
+    /** A tick or a skip of the task [id], shown at [shown], waits to set [wanted]. */
+    fun ticked(id: String, shown: ItemChange, wanted: ItemChange): Tick =
+        Tick(id, wanted, saw = lastStatus(id) ?: shown).also { ticks += it }
+
+    /**
+     * The turn of [tick] is over. When it [wrote] its status, that is what the person saw for those that wait behind
+     * it; one that failed or wrote nothing is forgotten.
+     */
+    fun ended(tick: Tick, wrote: Boolean) {
+        ticks -= tick
+        if (wrote) {
+            own[tick.id to ItemChange.Done::class] = tick.wanted
+            readBack -= tick.id
+            ticks.filter { it.id == tick.id }.forEach { it.saw = tick.wanted }
+        }
+        forgetReadBack()
+    }
+
+    /** The screen shows a read made after every write answered so far. */
+    fun windowShown() {
+        readBack += own.keys.filter { (_, place) -> place == ItemChange.Done::class }.map { (id, _) -> id }
+        forgetReadBack()
+    }
+
+    /** A status read back is kept only while another tick or skip of its task waits. */
+    private fun forgetReadBack() {
+        val done = readBack.filter { id -> ticks.none { it.id == id } }.toSet()
+        own.keys.removeAll { (id, place) -> place == ItemChange.Done::class && id in done }
+        readBack -= done
+    }
 
     /** The write of [change] to the item [id] was answered with [item]. */
     fun record(id: String, change: ItemChange, item: WorkItem) {
