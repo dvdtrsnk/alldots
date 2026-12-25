@@ -17,6 +17,15 @@ const SOURCE_ROLES_SQL = "('sourceOfTruth', 'mirror')";
 /** Whether the Event takes its values from a binding of this role. */
 export const isSourceRole = (role: BindingRole): boolean => role === "sourceOfTruth" || role === "mirror";
 
+/**
+ * The role of a binding `b` that stops being the source. A copy of a meeting others organize that is not in the
+ * organizer's calendar stays one its member answers through.
+ */
+const DEMOTED_ROLE_SQL = `CASE WHEN EXISTS (
+  SELECT 1 FROM event_calendar_facts f
+   WHERE f.event_id = b.event_id AND f.lock = 'organizedByOthers'
+     AND b.own_organizer IS DISTINCT FROM lower(f.organizer->>'email')) THEN 'attendee' ELSE 'observer' END`;
+
 export interface SpaceEventBinding {
   id: string;
   role: BindingRole;
@@ -561,8 +570,8 @@ async function promoteSuccessor(client: PoolClient, spaceId: string, eventId: st
     [spaceId, eventId],
   );
   await client.query(
-    `UPDATE space_event_bindings SET role = 'observer'
-      WHERE tenant_id = $1 AND event_id = $2 AND state = 'active' AND role = 'mirror'`,
+    `UPDATE space_event_bindings b SET role = ${DEMOTED_ROLE_SQL}
+      WHERE b.tenant_id = $1 AND b.event_id = $2 AND b.state = 'active' AND b.role = 'mirror'`,
     [spaceId, eventId],
   );
   const ended = z.object({ user_id: z.uuid().nullable(), private_details: z.boolean() }).parse(former.rows[0]);
@@ -758,8 +767,9 @@ export async function handOverToWriter(
 ): Promise<void> {
   // An Event has at most one active source, so the old one gives way first.
   await client.query(
-    `UPDATE space_event_bindings SET role = 'observer'
-      WHERE tenant_id = $1 AND event_id = $2 AND state = 'active' AND role IN ${SOURCE_ROLES_SQL} AND id <> $3`,
+    `UPDATE space_event_bindings b SET role = ${DEMOTED_ROLE_SQL}
+      WHERE b.tenant_id = $1 AND b.event_id = $2 AND b.state = 'active' AND b.role IN ${SOURCE_ROLES_SQL}
+        AND b.id <> $3`,
     [spaceId, eventId, bindingId],
   );
   const result = await client.query(

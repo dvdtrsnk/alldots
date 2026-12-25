@@ -551,7 +551,8 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
     `sourceOfTruth`, or a `writable` `observer` with the Event's UID (for `organizedByOthers`, either one only when its copy lies in
     the organizer's own calendar); everybody else gets `403 calendar_event_locked` with `details.reason` the lock. The
     switch opens a locked Event to nobody. A qualifying observer's change makes its binding the `sourceOfTruth` in the
-    same transaction, and the former source becomes an `observer`; while a push waits the write is `409 conflict`. A
+    same transaction, and the former source becomes an `observer` (an `attendee` where others organize the meeting
+    and its copy is not in the organizer's calendar, so its member still answers); while a push waits the write is `409 conflict`. A
     description or link change clears `private_details` of that binding. A trash without an active source is the
     space owner's. Everything else of the Event is as any other Event's. `GET /api/events/:id/bindings` answers
     `canChange` and `lock`; space timeline entries and item reads carry `calendarLock`, `null` when the reader may change

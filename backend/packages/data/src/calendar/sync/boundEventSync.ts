@@ -847,7 +847,9 @@ async function writeInSpace(
       ? admitsMember && isObserverAdmitted
       : (isObserverAdmitted &&
           (facts.lock !== "organizedByOthers" || current.ownOrganizer === facts.organizer?.email?.toLowerCase())) ||
-        (await isNewerVersion(client, events.id, binding.masterEventId, change));
+        // An observer of a meeting others organize, outside their calendar, holds an import: its versions are its own.
+        ((facts.lock !== "organizedByOthers" || current.role !== "observer") &&
+          (await isNewerVersion(client, events.id, binding.masterEventId, change)));
   const mayWrite =
     membership.role !== "viewer" && (isSource || (followsCopy && (await isSameEvent(client, events.id, binding))));
   if (isSource && options.calendarFacts != null && change.kind !== "cancel" && seriesRemoteIdOf(row) === null) {

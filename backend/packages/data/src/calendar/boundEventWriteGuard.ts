@@ -209,12 +209,18 @@ async function prepareBoundWrite(
 ): Promise<void> {
   const masterId = await boundMasterIdOfStored(client, itemId);
   const scope = currentTenantScope();
-  if (scope?.kind !== "tenant" || writerKind === "system" || (await readCalendarLock(client, masterId)) === null) {
+  // A caller with no write of its own, the sync among them, takes over no source.
+  if (
+    scope?.kind !== "tenant" ||
+    writerKind === undefined ||
+    writerKind === "system" ||
+    (await readCalendarLock(client, masterId)) === null
+  ) {
     await lockBoundSwitch(client, masterId);
     return;
   }
   const bindingId = await lockWritersBinding(client, scope.tenantId, masterId);
-  if (bindingId === null || writerKind === undefined) return;
+  if (bindingId === null) return;
   const source = await getEventSource(client, scope.tenantId, masterId);
   if (source?.id === bindingId && !sharesDetails) return;
   if (source?.id !== bindingId && (await hasPendingBoundEventPush(client, masterId))) {
@@ -287,8 +293,9 @@ export const boundEventUpdatePreLockHook: ItemUpdatePreLockHook = async ({
 }) => {
   if (!isEventsDatabase(database)) return;
   // A save that repeats what the Event holds moves no source.
-  const changed = await listChangedGuardedKeys(client, itemId, patch);
-  if (changed.length === 0) return;
+  const ownWrite = writerKind !== undefined && writerKind !== "system";
+  const changed = ownWrite ? await listChangedGuardedKeys(client, itemId, patch) : [];
+  if (ownWrite && changed.length === 0) return;
   const sharesDetails = changed.includes("description") || changed.includes("url");
   await prepareBoundWrite(client, itemId, writerKind, { sharesDetails });
 };

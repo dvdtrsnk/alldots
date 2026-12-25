@@ -215,6 +215,34 @@ describe("a meeting somebody else organizes", () => {
     expect(writesOf(world.a)).toEqual([]);
   });
 
+  it("takes no version from a copy a member imported, however late its SEQUENCE", async () => {
+    const { world, eventId } = await foreignMeeting();
+    world.b.fake.putEvent("work", meeting({ etag: '"meeting-2"', organizer: boss, attendees: [] }));
+    await kit.settle(world, [world.a, world.b]);
+    world.b.fake.putEvent(
+      "work",
+      meeting({ etag: '"meeting-3"', sequence: 9, organizer: boss, attendees: [] }, { timeFrom: "16:00" }),
+    );
+    await kit.settle(world, [world.b]);
+
+    expect((await kit.stored(eventId)).properties.timeFrom).toBe("10:00");
+  });
+
+  it("leaves the invited member answering when the organizer's own copy takes over", async () => {
+    const { world, eventId } = await foreignMeeting();
+    world.b.fake.putEvent("work", meeting({ etag: '"meeting-2"', organizer: boss, attendees: [] }));
+    await kit.settle(world, [world.a, world.b]);
+    // The member's calendar is the organizer's own: the fake accounts all have one address.
+    await admin.query(
+      "UPDATE space_event_bindings SET own_organizer = $3 WHERE tenant_id = $1 AND user_id = $2 AND state = 'active'",
+      [world.space, world.b.userId, boss.email],
+    );
+
+    await kit.edit(world, world.b, eventId, { timeFrom: "08:00" });
+
+    expect(await kit.active(world, eventId)).toEqual(["a work attendee", "b work sourceOfTruth"]);
+  });
+
   it("is changed by nobody who holds no calendar of the organizer's", async () => {
     const { world, eventId } = await foreignMeeting();
     for (const person of [world.a, world.b, world.owner]) {
