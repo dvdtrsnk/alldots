@@ -6,6 +6,7 @@ import { endBindingsOfSpace } from "../../calendar/calendarBindingStore.js";
 import { isOwnCalendar } from "../../calendar/calendarRowHooks.js";
 import { EVENT_SERIES_ID_PROPERTY_KEY } from "../../calendar/eventOccurrenceId.js";
 import { takeBoundEventPushes, type TakenBoundEventPush } from "../../calendar/sync/boundEventPushStore.js";
+import { deleteSyncRecordsOfItems } from "../../calendar/sync/boundEventSyncRecordStore.js";
 import { enqueueCalendarEventPush } from "../../calendar/sync/calendarAccountSyncEnqueue.js";
 import {
   getAccountOfCalendar,
@@ -57,6 +58,10 @@ export async function takeEventsBack(
 
   const pushes = await takeBoundEventPushes(client);
   if (pushes.some((push) => push.leased)) throw new NotPreparedError("a calendar push runs");
+  await deleteSyncRecordsOfItems(
+    client,
+    events.map((event) => event.id),
+  );
   const bindings = new Map<string, OwnBinding>();
   for (const binding of await endBindingsOfSpace(client, transfer.spaceTenantId)) {
     if (binding.userId !== transfer.ownerUserId) continue;
