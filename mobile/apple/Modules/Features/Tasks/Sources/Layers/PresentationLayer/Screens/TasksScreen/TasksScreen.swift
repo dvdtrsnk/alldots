@@ -26,14 +26,19 @@ struct TasksScreen: View {
     /// The tab the person just chose, kept until the shared state says it too, so the switch does not jump back.
     @State private var pendingTab: TasksTab?
     @State var creations = TaskCreations()
-    /// Where the open card is in the list and how tall the list is, to scroll the card above the keyboard.
+    /// Where the open card and the edges that can cover it stand on the screen, to scroll the card above the keyboard.
     @State var cardFrame = CGRect.zero
-    @State var listHeight: CGFloat = 0
+    @State var edges = CardReveal.Edges()
+    /// Whether the last change of the open card was made at the end of its notes.
+    @State var isNotesEndWritten = false
+    /// How the person moves the list; a scroll the screen makes itself is no phase of a `List`.
+    @State var scrollPhase = ScrollPhase.idle
+    /// Whether the person scrolled the open card under the keyboard and has not written in it since.
+    @State var isCardLeft = false
     @StateObject var reorder = ReorderSession<TaskSectionKind, String>()
     @FocusState var focus: EditorField?
 
-    static let cardId = "tasks.card"
-    static let listSpace = "tasks.list"
+    static let newCardId = "tasks.card"
 
     /// The fields of a card that can hold the keyboard.
     enum EditorField: Hashable {
@@ -102,21 +107,7 @@ extension TasksScreen {
     var list: some View {
         ScrollViewReader { proxy in
             reorderable(
-                List {
-                    tabRow
-                    Section { groups }
-                    if !pinnedRows.isEmpty {
-                        Section { ForEach(pinnedRows, id: \.row.id) { rowView($0.row, in: $0.kind) } }
-                    }
-                    spaceSections
-                    if showsNothingMatches { nothingMatches }
-                    if !searching && !isSearching && controls.canEdit { addRows }
-                }
-                .listStyle(.plain)
-                .environment(\.defaultMinListRowHeight, 1)
-                .contentMargins(.bottom, keyboardLift, for: .scrollContent)
-                .coordinateSpace(.named(Self.listSpace))
-                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { listHeight = $0 }
+                endingAboveKeyboard(proxy, rows)
             )
             .scrollDismissesKeyboard(.interactively)
             .readOnlyNotice(controls)
@@ -135,6 +126,7 @@ extension TasksScreen {
             }
             .safeAreaInset(edge: .bottom) { bottomBar }
             .ignoresSafeArea(.keyboard, edges: .bottom)
+            .background { keyboardEdge }
             .onCollectionKeyboardLift { lift, duration in
                 withAnimation(reduceMotion ? nil : .timingCurve(0.17, 0.84, 0.44, 1, duration: duration)) {
                     keyboardLift = lift
@@ -152,9 +144,22 @@ extension TasksScreen {
             .onChange(of: viewModel.state.flaggedOnly) { _, _ in creations.settle() }
             .onChange(of: viewModel.state.habitsOnly) { _, _ in creations.settle() }
             .animation(.default, value: viewModel.state.deleted)
-            .onChange(of: cardFrame.maxY) { _, _ in revealCard(proxy) }
-            .onChange(of: keyboardLift) { _, _ in revealCard(proxy) }
         }
+    }
+
+    var rows: some View {
+        List {
+            tabRow
+            Section { groups }
+            if !pinnedRows.isEmpty {
+                Section { ForEach(pinnedRows, id: \.row.id) { rowView($0.row, in: $0.kind) } }
+            }
+            spaceSections
+            if showsNothingMatches { nothingMatches }
+            if !searching && !isSearching && controls.canEdit { addRows }
+        }
+        .listStyle(.plain)
+        .environment(\.defaultMinListRowHeight, 1)
     }
 
     var tabRow: some View {
@@ -198,13 +203,6 @@ extension TasksScreen {
         return editorCard
     }
 
-    /// The card, with its place in the list kept so that it can be scrolled above the keyboard.
-    func tracked(_ card: TaskEditorCard) -> some View {
-        card
-            .id(Self.cardId)
-            .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(Self.listSpace)) } action: { cardFrame = $0 }
-    }
-
     var editorCard: TaskEditorCard {
         TaskEditorCard(
             draft: draft,
@@ -244,7 +242,7 @@ extension TasksScreen {
     /// The end of the list: the card of a new task, or the row with the dashed circle, and the empty area under it.
     @ViewBuilder var addRows: some View {
         if case .new? = session?.target {
-            tracked(editorCard).transition(.identity)
+            tracked(editorCard).id(Self.newCardId).transition(.identity)
         } else {
             Button(action: beginNew) {
                 Circle()
