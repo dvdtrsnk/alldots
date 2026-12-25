@@ -130,7 +130,7 @@ Server: sp-8907ffd7-27f2-487c-b8fd-1b7c8abebf4e.
 |---|---|
 | `GET /api/shared-projects/places` | `{ "places": [{ "projectId", "spaceId", "areas": [option key], "parentProjectId": uuid or null }] }`: a row per project of a shared project that has a place, its subprojects too |
 | `PUT /api/shared-projects/:projectId/place` `{ "areas"?: [string], "parentProjectId"?: uuid or null }` | `{ "place": { ... } }`; a field left out stays; `400 validation_failed` (also a parent for a project that is not the root), `404` |
-| `GET /api/projects/:projectId/personal-links?subprojects=true` | `{ "links": [{ "databaseId", "databaseKey": string or null, "databaseName": string or null, "count", "items": [{ "id", "title", "threadId"? }] }] }`, at most 50 items per database, newest first; `threadId` is the id of the mail thread of an item of `threads` or `emails`, for `GET /api/mail/threads/:threadId`: it is not the id of the item |
+| `GET /api/projects/:projectId/personal-links?subprojects=true` | `{ "links": [{ "databaseId", "databaseKey": string or null, "databaseName": string or null, "count", "items": [{ "id", "title", "threadId": uuid or null }] }] }`, at most 50 items per database, newest first; `threadId` is the id of the mail thread of an item of `threads` or `emails`, for `GET /api/mail/threads/:threadId` (it is not the id of the item), and `null` for every other item |
 
 The pin and its order are the member values `pinned` and `pinnedOrder` of the project, written as today with `PUT /api/items/:id/personal` in the
 space. `areas` are keys of `Projects.tags` of the personal tenant, which is a multi-select. A project without a row of its own has the areas of its

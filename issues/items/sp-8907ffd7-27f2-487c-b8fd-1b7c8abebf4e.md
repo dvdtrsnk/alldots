@@ -10,10 +10,10 @@ parent: "sp-2b40b0a0-dc8f-4aaf-884c-81d7e0258d2b"
 assignees: []
 milestone: null
 createdAt: "2026-12-25T09:07:21.653Z"
-updatedAt: "2026-12-25T11:39:15.848Z"
+updatedAt: "2026-12-25T11:45:17.037Z"
 closedAt: null
 source: null
-approval: {"specSha256":"c8a98d359a9506fefd3d5295cfcc2c22501e07212fbd552d028839f31ac173cd","source":"repository","actor":"claude-delegated-by-david","at":"2026-12-25T11:39:15.848Z"}
+approval: {"specSha256":"77b0a830a8d6751d74ba4ecb486d141e0538dbb2eb48e9e2d2c821c8f9d7aa25","source":"repository","actor":"claude-delegated-by-david","at":"2026-12-25T11:45:17.037Z"}
 resolution: null
 ---
 **Blocked by:** sp-5ba81059-535d-4c56-b30e-f5b11f5880d3
@@ -36,7 +36,7 @@ Tenant table `shared_project_places` of a personal tenant: `space_tenant_id`, `p
 
 ### 2. Personal links
 
-- `GET /api/projects/:projectId/personal-links`, with `?subprojects=true`, answers the person's own links to the project and to its content, grouped by database and item as `GET /api/items/:id/related` does, from their personal tenant only. An item of Threads or Emails has the id of its mail thread beside its own (`threadId`: `mail_threads.id`, `mail_message_meta.thread_id`), because no route finds a thread by its item.
+- `GET /api/projects/:projectId/personal-links`, with `?subprojects=true`, answers the person's own links to the project and to its content, grouped by database and item as `GET /api/items/:id/related` does, from their personal tenant only. An item of Threads or Emails has the id of its mail thread beside its own (`threadId`: `mail_threads.id`, `mail_message_meta.thread_id`; `null` for every other item), because no route finds a thread by its item.
 - A relation read of a personal item (`include=relations`, the page of a diary entry, a mail thread, a health record) lists the target in a shared project with `spaceId` beside its id. A title is not read across tenants; the client has it.
 - `PUT` and `DELETE` of such a relation accept a target in a project the person is an active member of, and write or delete the row. The rules of the relation (one or many) hold over edges and rows together.
 - `journal/journalEventLinks.ts` keeps links of a diary page to events of shared projects as rows.
