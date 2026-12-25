@@ -374,6 +374,7 @@ The move makes the space `deleting`, which answers them as a space that does not
   set another place for an item the space keeps under its root, the pointer's edge takes the place of the root's. A row that was parked returns when what it names still exists (a grant of a tool only when nothing of
   its project waits for the owner), a newer row with the same key wins,
   and what does not return is counted by kind in `project_transfers.unrestored_counts`.
+  The mail the space keeps comes back with them (*Mail of a shared project* in `domain-mail-and-inbox.md`).
 - **The space is left empty.** The purge of a space whose project went back first checks for an item or a database that
   the seed did not make. When there is one it logs `project_space_not_empty` and purges nothing in that run: it moves
   what is left the same way for an `active` owner, and waits while the account is not active. It also waits, logging

@@ -846,6 +846,7 @@ internals proven against the real library by its unit test; an upgrade must re-p
   edge), the project signal apply, thread project triage and the mail purge hook.
 - It serializes all thread decisions of a tenant across mailboxes for the lifetime of the transaction that takes
   it; no sync pass, content read, attachment save or project triage holds it across a provider or model call.
+- A return takes it in the space and in the owner's tenant; trashing or erasing a thread without a mailbox takes it.
 - Of the writers of Emails items, only those that hold several in one transaction take it. Single-item writers
   (generic item PATCH, draft writes, person linking) do not.
 
@@ -1009,10 +1010,27 @@ changed since (`mail/mailThreadChanges.ts`, hooks in `mail/mailThreadChangeHooks
   committed `sharedMailBytes` job deletes until they are gone. The change log tells the devices. `sharedMailSettle`
   then deletes the link in the adder's tenant and the source; a link asked for again after the removal stays.
 - A member who leaves or becomes a viewer keeps what they added in the space and adds nothing new. Account erasure takes
-  every source of the user out first. A space that ends takes all of it.
-- While a space holds kept mail, the return of its project is refused (`project_not_shareable`): the purge of the
-  returned space would erase it. When a project's sharing ends, a thread's link to it becomes the thread's
-  `Threads.project` edge again where there is room, and otherwise stays as a pointer, which no read of mail answers.
+  every source of the user out first. A space that ends without returning a project takes all of it.
+- **Sharing a project takes its conversations along.** The set is every live thread with a `Threads.project` edge to a
+  project of the set and a message that may be kept (`listProjectMailThreadIds`, the count a preview shows). The move
+  touches no mail row: the edge becomes the thread's link to the space. The settle step `shareProjectMail`
+  (`projectTransfer/shareMail.ts`) then adds each such thread as the owner, 50 at a time, through the same add a member
+  makes, and gives the kept thread the edges to the tasks and files the owner's thread reaches. A link no request asked
+  for (no `metadata.askedAt`) is the step's work list, so a repeated run adds nothing twice.
+- **The return takes the mail back** (`projectTransfer/returnMail.ts`), in the transaction of the move, after asking the
+  adders' providers once more for bodies never read (`fetchKeptBodies`, at most two minutes in all):
+  - A kept conversation the owner added and whose thread still has a message folds into that thread: the messages the
+    thread lacks move into it (matched by Message-ID, sender and date), the rest end with the space. The owner's thread
+    gets the project as its `Threads.project` edge, and `moved_ids` names the space's thread and messages as the owner's.
+  - Every other one, also one only other members added, moves to the owner with its ids, text and attachments.
+  - A thread gets one project: the one it has already, else the returned project, else another of the set.
+  - Other members' links to the space are deleted in their tenants by the settle step `removeMemberMailLinks`; their
+    own mail is not touched. The space keeps no mail row.
+- **Mail without a mailbox** in a personal tenant is what a return brought (`mail/mailboxlessThreads.ts`). It is in no
+  folder, no unread count and no sync, and no action writes it to a provider. A project's Inbox list, search and related
+  lists show it. Nobody can answer as its account; an answer is a mail of the user's own mailbox. A thread taken out of
+  its last project goes to the trash with its messages (restoring the thread restores them), and purging its last
+  project erases it. Sharing it again copies its stored text.
 - Reading in the space form (nothing else of mail answers there): `GET /api/mail/threads?projectId=&cursor=` (project
   and subprojects, newest first), `GET /api/mail/threads/:threadId` (thread id or Threads item id; without account,
   folders and flags, plus `projects`, `addedBy`, `mine` (the reader's own added thread), `canRemove`, `itemId`,
@@ -1225,6 +1243,7 @@ changed since (`mail/mailThreadChanges.ts`, hooks in `mail/mailThreadChangeHooks
 
 ## Mailbox removal, restore and purge
 
+- A message without a mailbox (mail that came back with a shared project) belongs to none, so no removal reaches it.
 - Only `removeMailbox` (`mail/mailboxRemoval.ts`, `DELETE /api/mail/mailboxes/:id`) removes a mailbox.
   `mailboxDeleteHook` refuses a `user`/`agent` trash of a system Mailboxes item (403 `forbidden`); the
   matching `mailboxDeleteApprovalGuard` (`registerItemDeleteApprovalGuard`) refuses an agent's `item.delete`
