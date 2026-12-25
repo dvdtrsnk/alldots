@@ -9,7 +9,8 @@ public enum MacTasksPages: MacAreaPages {
         switch destination {
         case .tasks(let start): AnyView(TasksPage(start: start, models: models))
         case .item(let kind, let id, nil): AnyView(ItemDetailsPage(kind: kind, itemId: id, models: models))
-        case .start, .inbox, .journal, .calendar, .invitations, .item, .meeting, .collection, .collectionItem, .note, .mail,
+        case .start, .inbox, .journal, .calendar, .invitations, .item, .meeting, .collection, .collectionItem, .note,
+             .mail,
              .mailThread, .mailCompose, .projectMailSignals, .semp, .projectAgent, .habits, .habit, .sleep, .recordings,
              .transcript, .trash, .settings, .pending: nil
         }

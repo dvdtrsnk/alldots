@@ -27,8 +27,8 @@ public final class MacShellModel: ObservableObject {
     private let moves: MacMoves
 
     // MARK: - Properties
-    /// The projects of each shared space, as far as the app has seen them: the tasks and mail pages of a project name no
-    /// tenant.
+    /// The projects of each shared space, as far as the app has seen them: the tasks and mail pages of a project
+    /// name no tenant.
     private(set) var sharedProjects: [String: Set<String>] = [:]
     /// The window that moved a project last, which alone asks about the move.
     private(set) weak var movingWindow: MacWindowModel?

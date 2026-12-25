@@ -20,7 +20,7 @@ final class MacDestinationTenantTests: XCTestCase {
     ]
 
     func testAPageFollowsItsItemAndEverythingOfItsSharedProject() {
-        let cases: [(from: String?, moved: MovedItem, to: String??)] = [
+        let cases: [(from: String?, moved: MovedItem, after: String??)] = [
             (nil, moved("i", nil, "s"), "s"),
             ("s", moved("i", "s", nil), .some(nil)),
             ("s", moved("i", "s", "t"), "t"),
@@ -33,8 +33,8 @@ final class MacDestinationTenantTests: XCTestCase {
             ("s", moved("other", nil, "t", everything: true), nil)
         ]
         for page in pages {
-            for (from, item, to) in cases {
-                let expected: MacPageChange = to.map { .becomes(page($0)) } ?? .stays
+            for (from, item, after) in cases {
+                let expected: MacPageChange = after.map { .becomes(page($0)) } ?? .stays
                 XCTAssertEqual(page(from).change(by: item), expected, "\(page(from)) \(item)")
             }
         }
@@ -176,7 +176,7 @@ final class MacDestinationTenantTests: XCTestCase {
     }
 
     // MARK: - Values
-    private func moved(_ itemId: String, _ from: String?, _ to: String?, everything: Bool = false) -> MovedItem {
-        MovedItem(itemId: itemId, from: from, to: to, everything: everything)
+    private func moved(_ itemId: String, _ from: String?, _ tenant: String?, everything: Bool = false) -> MovedItem {
+        MovedItem(itemId: itemId, from: from, to: tenant, everything: everything)
     }
 }

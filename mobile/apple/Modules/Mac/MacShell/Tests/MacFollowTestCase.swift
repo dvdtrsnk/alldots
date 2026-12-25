@@ -58,8 +58,8 @@ class MacFollowTestCase: XCTestCase {
         MacWindowModel(shell: shell, destination: destination)
     }
 
-    func moved(_ itemId: String, _ from: String?, _ to: String?, everything: Bool = false) {
-        lost.send(MovedItem(itemId: itemId, from: from, to: to, everything: everything))
+    func moved(_ itemId: String, _ from: String?, _ tenant: String?, everything: Bool = false) {
+        lost.send(MovedItem(itemId: itemId, from: from, to: tenant, everything: everything))
     }
 
     /// Marks `page` as being typed in until the token is let go of or released.

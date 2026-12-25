@@ -9,6 +9,7 @@ public enum MacPageChange: Equatable {
     case goes
 }
 
+// MARK: - Tenant
 extension MacDestination {
 
     /// The tenant of what the page shows; nil is the person's own, and also a page that names no tenant.

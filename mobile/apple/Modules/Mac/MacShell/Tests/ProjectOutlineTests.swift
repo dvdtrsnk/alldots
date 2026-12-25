@@ -32,31 +32,38 @@ final class ProjectOutlineTests: XCTestCase {
     }
 
     func testARowKnowsItsTenantWhetherItIsTheRootOfASharedProjectAndWhatThePersonMayDo() {
-        let cases: [(spaceId: String?, isShared: Bool, readOnly: Bool, canEdit: Bool, canMove: Bool)] = [
-            (nil, false, false, true, true),
-            ("s", true, false, true, true),
-            ("s", false, false, true, true),
-            ("s", true, true, false, true),
-            ("s", false, true, false, false)
+        let cases: [(access: Access, canEdit: Bool, canMove: Bool)] = [
+            (Access(), true, true),
+            (Access(spaceId: "s", isShared: true), true, true),
+            (Access(spaceId: "s"), true, true),
+            (Access(spaceId: "s", isShared: true, readOnly: true), false, true),
+            (Access(spaceId: "s", readOnly: true), false, false)
         ]
-        for expected in cases {
+        for (access, canEdit, canMove) in cases {
             let row = CollectionRow(
                 id: "a", title: "a", group: nil, date: nil, subtitle: [], fileType: nil,
-                spaceId: expected.spaceId, isShared: expected.isShared, readOnly: expected.readOnly
+                spaceId: access.spaceId, isShared: access.isShared, readOnly: access.readOnly
             )
             let outline = ProjectOutline(sections: [Self.section("home", [
                 ProjectTreeRow(row: row, depth: 0, childCount: 0, expanded: true, dimmed: false, hasParent: false)
             ])])
             let node = outline.nodes["a"]
-            XCTAssertEqual(node?.spaceId, expected.spaceId)
-            XCTAssertEqual(node?.isShared, expected.isShared)
-            XCTAssertEqual(node?.canEdit, expected.canEdit, "\(expected)")
-            XCTAssertEqual(node?.canMove, expected.canMove, "\(expected)")
-            XCTAssertEqual(node?.sempTarget(named: "Cottage").spaceId, expected.spaceId)
+            XCTAssertEqual(node?.spaceId, access.spaceId)
+            XCTAssertEqual(node?.isShared, access.isShared)
+            XCTAssertEqual(node?.canEdit, canEdit, "\(access)")
+            XCTAssertEqual(node?.canMove, canMove, "\(access)")
+            XCTAssertEqual(node?.sempTarget(named: "Cottage").spaceId, access.spaceId)
         }
     }
 
     // MARK: - Values
+    private struct Access {
+
+        var spaceId: String?
+        var isShared = false
+        var readOnly = false
+    }
+
     private static func section(_ key: String, _ tree: [ProjectTreeRow]) -> CollectionSection {
         CollectionSection(kind: .option, key: key, label: key, color: nil, rows: tree.map(\.row), tree: tree)
     }

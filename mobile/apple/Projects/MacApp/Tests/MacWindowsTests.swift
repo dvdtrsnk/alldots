@@ -237,14 +237,6 @@ final class MacWindowsTests: XCTestCase {
         window.close()
     }
 
-    func testASharedProjectAskedForFromTheSettingsOpensInItsTenant() async throws {
-        let (windows, window) = try await open()
-        let model = try XCTUnwrap(windows.active)
-        MacSettingsNavigation(windows: windows).openSharedProject(id: "p", spaceId: "s1", name: "Cottage")
-        XCTAssertEqual(model.current.destination, .project(id: "p", spaceId: "s1"))
-        window.close()
-    }
-
     // MARK: - Helpers
     private static let key = "macWindows"
 
@@ -308,8 +300,8 @@ extension MacWindowsTests {
         let model = try XCTUnwrap(windows.active)
         let settings = MacSettingsNavigation(windows: windows)
         settings.openSharedProject(id: "p", spaceId: "s1", name: "Cottage")
-        XCTAssertEqual(model.sharing?.id, "p")
-        model.sharing = nil
+        XCTAssertNil(model.sharing)
+        XCTAssertEqual(model.current.destination, .project(id: "p", spaceId: "s1"))
         settings.showSharing(projectId: "q")
         XCTAssertEqual(model.sharing?.id, "q")
         window.close()
