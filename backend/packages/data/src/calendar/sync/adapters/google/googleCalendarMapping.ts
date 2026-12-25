@@ -160,7 +160,10 @@ export function googleLocalStart(time: GoogleEventTime, series: GoogleSeries): s
   return series.allDay ? date : formatLocalStart({ date, time: instant.toFormat("HH:mm") });
 }
 
-/** `20261202` as its day; `20261202T090000` (in `zone`) and `20261202T080000Z` as the instant. */
+/**
+ * `20261202` as its day; `20261202T090000` (in `zone`) and `20261202T080000Z` as the instant. A time that a clock change
+ * repeats is the first of the two (RFC 5545), while luxon would pick one by the offset of the server's own day.
+ */
 function icalValueStart(value: string, zone: string | null): string | DateTime | null {
   const match = /^(\d{4})(\d{2})(\d{2})(?:T(\d{2})(\d{2})(\d{2})(Z?))?$/.exec(value.trim());
   if (match === null) return null;
@@ -168,7 +171,8 @@ function icalValueStart(value: string, zone: string | null): string | DateTime |
   const date = `${year}-${month}-${day}`;
   if (hour === undefined) return isDay(date) ? date : null;
   const sourceZone = utc === "Z" ? "UTC" : zone;
-  return sourceZone === null ? null : instantIn(`${date}T${hour}:${minute}:${second}`, sourceZone);
+  if (sourceZone === null) return null;
+  return instantIn(`${date}T${hour}:${minute}:${second}`, sourceZone)?.getPossibleOffsets()[0] ?? null;
 }
 
 /** An `EXDATE` value as a local start of the series, whatever zone it is written in. */

@@ -665,12 +665,16 @@ function writeRule(component: ICAL.Component, rule: string | null): void {
  */
 function startKey(time: ICAL.Time, property: ICAL.Property, zone: SeriesZone): string {
   if (time.isDate) return isoDate(time);
-  const start = inZone(time, property, zone);
-  return zone === null && ownZone(time, property).kind === "floating" ? localStartText(start) : instantKey(start);
+  const own = ownZone(time, property);
+  if (own.kind === "converted") return String(own.time.toUnixTime() * 1000);
+  const source = own.kind === "named" ? own.zone : zone;
+  if (source === null) return localStartText(wallOf(time, "UTC"));
+  return instantKey(wallOf(time, source).plus({ seconds: time.second }));
 }
 
+/** A wall clock time that a clock change repeats is the first of the two (RFC 5545). */
 function instantKey(start: DateTime): string {
-  return String(start.toMillis());
+  return String((start.getPossibleOffsets()[0] ?? start).toMillis());
 }
 
 /** The starts (`startKey`) that the properties `name` of the components hold. */

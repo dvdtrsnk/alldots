@@ -1,6 +1,6 @@
 import ICAL from "ical.js";
 import { DateTime } from "luxon";
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { RemoteEventFields } from "../sync/adapter.js";
 import {
   generateVtimezone,
@@ -544,6 +544,15 @@ describe("changing the attendees of a CalDAV resource", () => {
 });
 
 describe("writing the schedule of a series with lines the Events model does not hold", () => {
+  // In winter luxon takes a wall clock time that the clock change repeats for the second of the two.
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-01T09:00:00Z") });
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   const RULE = "RRULE:FREQ=WEEKLY;BYDAY=WE";
   const OTHERS = [
     "RRULE:FREQ=MONTHLY;BYDAY=1FR",
@@ -645,7 +654,7 @@ describe("writing the schedule of a series with lines the Events model does not 
   it.each([
     {
       what: "a zoned one at the wall clock of a floating exclusion",
-      start: "20261202T140000",
+      start: ":20261202T140000",
       lines: ["RDATE:20261209T140000Z", "EXDATE:20261209T140000"],
     },
     {
@@ -653,8 +662,18 @@ describe("writing the schedule of a series with lines the Events model does not 
       start: ";TZID=Europe/Prague:20261018T023000",
       lines: ["RDATE:20261025T013000Z", "EXDATE:20261025T003000Z"],
     },
+    {
+      what: "one in that second hour, with the exclusion as wall clock",
+      start: ";TZID=Europe/Prague:20261018T023000",
+      lines: ["RDATE:20261025T013000Z", "EXDATE;TZID=Europe/Prague:20261025T023000"],
+    },
+    {
+      what: "one half a minute after an exclusion",
+      start: ":20261202T140000Z",
+      lines: ["RDATE:20261209T140030Z", "EXDATE:20261209T140000Z"],
+    },
   ])("keeps an extra date that only looks excluded: $what", ({ start, lines }) => {
-    const text = resource(`DTSTART${start.startsWith(";") ? "" : ":"}${start}`, "RRULE:FREQ=WEEKLY", ...lines);
+    const text = resource(`DTSTART${start}`, "RRULE:FREQ=WEEKLY", ...lines);
     const [day = ""] = fieldsOf(text).exceptionDates ?? [];
     const exceptionDates = [`${day.slice(0, 10)}T10:00`];
 

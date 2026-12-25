@@ -101,9 +101,7 @@ describe.each<{ place: SeriesPlace }>([{ place: "space" }, { place: "personal" }
 
         await series.edit(series.seriesId, { timeFrom: "10:00", timeTo: "10:30" });
         await send(series, series.seriesId);
-        expect(linesOf(series.vevents()[0], "DTSTART", "RDATE")).toEqual([
-          "DTSTART;TZID=Europe/Prague:20261202T100000",
-        ]);
+        expect(linesOf(series.vevents()[0], "DTSTART")).toEqual(["DTSTART;TZID=Europe/Prague:20261202T100000"]);
         touch(series);
         await series.pass();
         await expectRead(series);

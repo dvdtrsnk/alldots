@@ -1246,6 +1246,18 @@ describe("Google Calendar adapter", () => {
         expect(held.lines()).toEqual([RULE, extra]);
       });
 
+      it("takes an exclusion in the hour that a clock change repeats for the first one", async () => {
+        const held = holdSeries([
+          RULE,
+          "EXDATE;TZID=America/New_York:20271107T013000",
+          "RDATE:20271107T053000Z,20271107T063000Z",
+        ]);
+
+        await put({ ref, fields: { ...fields, exceptionDates: null }, base: fields });
+
+        expect(held.lines()).toEqual([RULE, "RDATE:20271107T063000Z"]);
+      });
+
       it("keeps the extra date on an excluded day of the rule through a start time, whole days and a time", async () => {
         const extra = "RDATE;TZID=America/New_York:20261202T140000";
         const held = holdSeries([RULE, EXCLUDED, extra]);
