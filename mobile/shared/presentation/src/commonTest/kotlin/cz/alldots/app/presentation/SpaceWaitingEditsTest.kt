@@ -97,8 +97,11 @@ class SpaceWaitingEditsTest : MainDispatcherTest() {
         project = project.copy(values = left + set, version = "${project.version.toInt() + 1}")
     }
 
-    /** An edit of the budget that waits behind a rename; [meanwhile] happens before the rename is answered. */
-    private suspend fun TestScope.budgetBehindRename(meanwhile: (SpaceAccess) -> Unit): ItemViewModel {
+    /** The [edit] waits behind a rename; [meanwhile] happens before the rename is answered. */
+    private suspend fun TestScope.editBehindRename(
+        edit: ItemAction.Edit = ItemAction.Edit.SetNumber("budget", 2000.0),
+        meanwhile: (SpaceAccess) -> Unit,
+    ): ItemViewModel {
         val access = accessAs(SpaceRole.EDITOR)
         val vm = page(access)
         val answer = collections.updateAnswer
@@ -110,7 +113,7 @@ class SpaceWaitingEditsTest : MainDispatcherTest() {
         }
         vm.onAction(ItemAction.Edit.Rename("Mine"))
         runCurrent()
-        vm.onAction(ItemAction.Edit.SetNumber("budget", 2000.0))
+        vm.onAction(edit)
         runCurrent()
         meanwhile(access)
         runCurrent()
@@ -123,15 +126,25 @@ class SpaceWaitingEditsTest : MainDispatcherTest() {
 
     @Test fun `an edit that waits when its person becomes a viewer is said to be refused`() =
         runTest(dispatcher) {
-            val vm = budgetBehindRename { it.writeRefused() }
+            val vm = editBehindRename { it.writeRefused() }
 
             assertEquals("budget", vm.state.value.writeFailure?.propertyKey)
             assertTrue(budgets.isEmpty(), "$budgets")
             vm.close()
         }
 
+    @Test fun `a new choice that waits when its person becomes a viewer fails as a change of the choices`() =
+        runTest(dispatcher) {
+            val vm = editBehindRename(ItemAction.Edit.AddChoice("tags", "Client")) { it.writeRefused() }
+
+            assertEquals(ItemWriteFailure("tags", FailureKind.REJECTED), vm.state.value.choiceFailure)
+            assertNull(vm.state.value.writeFailure)
+            assertTrue(collections.calls.none { it.startsWith("addOption") })
+            vm.close()
+        }
+
     @Test fun `an edit that waits is written when its person can still edit`() = runTest(dispatcher) {
-        val vm = budgetBehindRename { }
+        val vm = editBehindRename { }
 
         assertEquals(listOf<FieldValue>(FieldValue.Number(2000.0)), budgets)
         assertNull(vm.state.value.writeFailure)
@@ -153,7 +166,7 @@ class SpaceWaitingEditsTest : MainDispatcherTest() {
 
     @Test fun `an edit that waited keeps another property that a member changed meanwhile`() =
         runTest(dispatcher) {
-            val vm = budgetBehindRename { saved(mapOf("status" to FieldValue.Choices(listOf("done")))) }
+            val vm = editBehindRename { saved(mapOf("status" to FieldValue.Choices(listOf("done")))) }
 
             assertEquals(FieldValue.Number(2000.0), project.values["budget"])
             assertEquals(FieldValue.Choices(listOf("done")), project.values["status"])

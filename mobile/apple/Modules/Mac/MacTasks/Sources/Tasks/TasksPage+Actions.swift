@@ -33,7 +33,7 @@ extension TasksPage {
         case .new:
             if let add = open.draft.addAction() { create(add, from: open.draft) }
         case .existing(let row):
-            send(open.draft.actions(changing: row), over: ShownTask(row))
+            if let change = open.draft.change(of: row) { write(change) }
         }
     }
 
@@ -106,10 +106,10 @@ extension TasksPage {
         store.send(action)
     }
 
-    /// The writes of one gesture. `shown` is what the card they were made in showed of its task.
-    func send(_ actions: [TasksAction], over shown: ShownTask? = nil) {
+    /// The writes of one gesture.
+    func send(_ actions: [TasksAction]) {
         guard !actions.isEmpty else { return }
-        write(actions.count == 1 && shown == nil ? actions[0] : .batch(actions, shown: shown))
+        write(actions.count == 1 ? actions[0] : .batch(actions))
     }
 
     /// Opens the details once the writes asked for before are answered, which the shared model waits for.
