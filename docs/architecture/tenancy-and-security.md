@@ -351,7 +351,7 @@ removals and a handover are refused with 409 `project_transfer_running`; a hando
 the space. Members keep working until the move.
 
 - **The move of a return** (`projectTransfer/returnMove.ts`) is one transaction (`moveBetweenOwnTenants`). Everything
-  the seed did not make goes back, trashed rows included, and every membership ends with what the removal of a member
+  the seed did not make goes back, trashed rows included, but the space's MCP servers, and every membership ends with what the removal of a member
   takes away. The same commit makes the space `deleting` and writes `settling`. A space that holds content of a part
   the move cannot carry ends the return as `failed` with `project_not_shareable`, with the space unchanged.
 - **What comes back.** A copy of a person or a company folds into its original with what a member changed in it, told
