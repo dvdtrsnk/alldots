@@ -13,11 +13,23 @@ would see goes to the owner.
    there is a section with the waiting invitations in the profile or the settings, on iPhone, iPad and Mac, with accept and decline, also
    when no notification is allowed.
 
+## His decision after the preview (2026-12-25)
+
+"Měly by se všechny tyto sdílené objekty ukazovat úplně stejně jako ty nesdílené všem uživatelům s přístupem do toho projektu." It replaces the controller's first
+decision below.
+
+- Every task, event, page, file, recording and other item of a shared project is shown to every member where an unshared one is shown to its owner, whoever it is
+  assigned to: in the calendar (day, week, month, agenda), in Today, Planned and All, in lists, search and counts, and to Semp.
+- The initials on the row say whose task it is, and the filter "Assigned to me" narrows a list.
+- Reminders are not "shown". A task reminds the people it is assigned to, and every member while it is assigned to nobody; each with their own setting.
+- A person's own hiding works on these items as on their own: a hidden calendar, a filter, the switch "In my day" turned off for one item.
+- What belongs to one person stays theirs: their habit on a task (the task itself is shown to everybody), pin, area, order, note and links ("Only for you").
+
 ## The controller's four decisions
 
 They follow the recommendations of the proposal and are easy to change; each is in one place of one issue.
 
-1. Today holds a person's own and the unassigned tasks of shared projects. Tasks assigned to somebody else are in the project and in All.
+1. Replaced by the owner's decision above. (It kept tasks assigned to somebody else out of Today.)
 2. Events of a shared project have the project's color, orange (`#FF9500`) without one.
 3. Members who may edit the project may change its events in the owner's connected calendar too. The owner can switch it off when sharing and later.
 4. The limits of the first version stay: new mail is not assigned to a shared project by itself, an invited person cannot link their own mail to it,

@@ -42,7 +42,11 @@ Tenant table `shared_project_places` of a personal tenant: `space_tenant_id`, `p
 - `journal/journalEventLinks.ts` keeps links of a diary page to events of shared projects as rows.
 - `mail_thread_space_links` is folded into `personal_space_links`: the table goes, the routes `PUT` and `DELETE /api/mail/threads/:threadId/space-project` and their readers use the rows, and a thread may have several projects as in the personal tenant: the thread answers `spaceProjects`, `PUT` adds one and `DELETE` with `?spaceId=&projectId=` removes that one (contract, section 8). Mail stays with the owner of the project (`ownerOnly`).
 
-### 3. Documents
+### 3. Copies
+
+People, companies and files used elsewhere too exist twice while a project is shared: the owner's original and the copy in the project (`project_transfer_copies`). `GET /api/shared-projects/copies` answers the pairs of the person's own personal tenant, for active memberships and originals that are not in the trash: `{ "copies": [{ "spaceId", "kind": "person | company | file", "originalId", "copyId" }] }` (contract, section 4). A client leaves the copy out where it shows the original, and finds what hangs on the copy from the original. An invited person gets an empty list, and the former owner keeps theirs after a handover while they are a member.
+
+### 4. Documents
 
 `docs/architecture/tenancy-and-security.md` (the two tables, the routes), `docs/architecture/domain-mail-and-inbox.md` (*Links to a space project*).
 
@@ -68,6 +72,7 @@ Tenant table `shared_project_places` of a personal tenant: `space_tenant_id`, `p
 ## Acceptance criteria
 
 - After a share of a project with two areas and a parent, and with one subproject in another area and one in none, the owner's rows say exactly that; after the return each project has the values its row had then, and a subproject made meanwhile has those of the project above it.
+- `GET /api/shared-projects/copies` lists a person, a company and a file used elsewhere for the owner, none for an invited person or a stranger, none whose original is in the trash, and nothing after the return.
 - A parent for a subproject of the shared project is refused.
 - An invited person sets areas and a parent of their own; neither the owner nor the space's rows show it.
 - The owner lists the diary entries, threads and health records of a shared project and of its subprojects, with the counts from before the sharing, and the `threadId` of each thread and mail opens it; an invited person gets an empty list, then adds a diary entry of their own and sees only that.

@@ -130,7 +130,10 @@ Server: sp-8907ffd7-27f2-487c-b8fd-1b7c8abebf4e.
 |---|---|
 | `GET /api/shared-projects/places` | `{ "places": [{ "projectId", "spaceId", "areas": [option key], "parentProjectId": uuid or null }] }`: a row per project of a shared project that has a place, its subprojects too |
 | `PUT /api/shared-projects/:projectId/place` `{ "areas"?: [string], "parentProjectId"?: uuid or null }` | `{ "place": { ... } }`; a field left out stays; `400 validation_failed` (also a parent for a project that is not the root), `404` |
+| `GET /api/shared-projects/copies` | `{ "copies": [{ "spaceId", "kind": "person \| company \| file", "originalId", "copyId" }] }`: which person, company or file of a shared project is a copy of one of the person's own; empty for an invited person |
 | `GET /api/projects/:projectId/personal-links?subprojects=true` | `{ "links": [{ "databaseId", "databaseKey": string or null, "databaseName": string or null, "count", "items": [{ "id", "title", "threadId": uuid or null }] }] }`, at most 50 items per database, newest first; `threadId` is the id of the mail thread of an item of `threads` or `emails`, for `GET /api/mail/threads/:threadId` (it is not the id of the item), and `null` for every other item |
+
+In a read with `include=relations` a personal item's target in a shared project has `spaceId` beside its id and no title; the client reads the title in that tenant.
 
 The pin and its order are the member values `pinned` and `pinnedOrder` of the project, written as today with `PUT /api/items/:id/personal` in the
 space. `areas` are keys of `Projects.tags` of the personal tenant, which is a multi-select. A project without a row of its own has the areas of its
@@ -197,6 +200,9 @@ timeline, the agenda, the reminders, the search, the recordings (`/api/transcrip
 
 ## 8. A person's habits, Semp, mail
 
+- The timeline and the agenda of a shared project hold every task and event for every member, whoever a task is assigned to, except those whose own
+  `timelineVisibility` is `hidden`. `notifications` and `alarm` of a task entry are `false` for a member when only others are assigned to it
+  (sp-43490af8-c2c2-4099-aa81-b1aa860332c8).
 - Habit routes and habit fields of a task answer in a space as in the personal tenant (sp-43490af8-c2c2-4099-aa81-b1aa860332c8); each member has
   their own.
 - `GET` of a project agent's instructions has `"proposed": { "text", "version", "savedByName" }` or `null`; `PUT` with `{ "proposed": "accept" | "discard" }` ends it and answers what `GET` answers then
