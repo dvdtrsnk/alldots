@@ -2,14 +2,24 @@ package cz.alldots.app.data
 
 import cz.alldots.app.core.EntityRef
 import cz.alldots.app.core.ProjectRef
+import cz.alldots.app.core.SpaceRole
 import cz.alldots.app.domain.CLOSED_PROJECT_STATUSES
 import cz.alldots.app.domain.CatalogRepository
+import cz.alldots.app.domain.CollectionReads
+import cz.alldots.app.domain.ItemTenants
 import cz.alldots.app.domain.PROJECT_PARENT_KEY
 import cz.alldots.app.domain.ProjectNode
 import cz.alldots.app.domain.ProjectTree
 import cz.alldots.app.domain.RepositoryResult
+import cz.alldots.app.domain.SharedProject
+import cz.alldots.app.domain.SharedProjectsRepository
+import cz.alldots.app.domain.Tenant
 import cz.alldots.app.domain.map
 import cz.alldots.app.domain.then
+import io.ktor.http.HttpMethod
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 
@@ -22,14 +32,8 @@ import kotlinx.serialization.json.booleanOrNull
  * before its children.
  */
 internal class HttpCatalogRepository(private val items: ItemsApi) : CatalogRepository {
-    override suspend fun projects(): RepositoryResult<List<ProjectRef>> = allProjects().map { found ->
-        val nodes = found.map { it.toProjectNode() }
-        val tree = ProjectTree.of(nodes)
-        nodes
-            .filterNot { it.closed || it.system }
-            .mapNotNull { tree.refOf(it.id) }
-            .sortedWith(byPath)
-    }
+    override suspend fun projects(): RepositoryResult<List<ProjectRef>> =
+        allProjects().map { found -> found.map { it.toProjectNode() }.pickable() }
 
     override suspend fun projectTree(): RepositoryResult<ProjectTree> =
         allProjects().map { found -> ProjectTree.of(found.map { it.toProjectNode() }) }
@@ -40,12 +44,119 @@ internal class HttpCatalogRepository(private val items: ItemsApi) : CatalogRepos
         }
 
     private suspend fun allProjects(): RepositoryResult<List<ItemDto>> =
-        everything(WorkKeys.PROJECTS, ItemQuery(relations = mapOf(PROJECT_PARENT_KEY to emptyList())))
+        everything(WorkKeys.PROJECTS, PROJECTS_QUERY)
 
     private suspend fun everything(key: String, query: ItemQuery): RepositoryResult<List<ItemDto>> =
         items.databaseId(key).then { items.queryAll(it, query) }
 
     private fun ItemDto.name(): String = properties.text(WorkKeys.NAME).orEmpty()
+}
+
+/**
+ * The projects of every tenant of the person: their own and those of their shared projects, a shared one standing
+ * below the project its place names and among the others by its name. A shared tenant that cannot be read is left out,
+ * the personal one must be read. The people are those of [personal]. [collections] reads the personal schema, whose
+ * `tags` give a shared project the color of the person's area.
+ */
+internal class MergedCatalogRepository(
+    private val personal: CatalogRepository,
+    private val shared: SharedProjectsRepository,
+    private val reads: TenantReads,
+    private val tenants: ItemTenants,
+    private val collections: CollectionReads,
+) : CatalogRepository {
+    override suspend fun projects(): RepositoryResult<List<ProjectRef>> = allNodes().map { it.pickable() }
+
+    override suspend fun projectTree(): RepositoryResult<ProjectTree> = allNodes().map { ProjectTree.of(it) }
+
+    override suspend fun people(): RepositoryResult<List<EntityRef>> = personal.people()
+
+    /** The nodes of the shared tenants before the personal ones: of a project in two answers the shared one counts. */
+    private suspend fun allNodes(): RepositoryResult<List<ProjectNode>> {
+        val projects = (shared.sharedProjects() as? RepositoryResult.Content)?.value.orEmpty()
+        val spaces = projects.map { Tenant.Space(it.space.id) }.distinct()
+        val read = readProjects(listOf<Tenant>(Tenant.Personal) + spaces)
+        return read.getValue(Tenant.Personal).map { own ->
+            tenants.learn(own.map { it.id }, Tenant.Personal)
+            val areaColors = areaColorsFor(projects)
+            val theirs = projects.flatMap { project ->
+                val tenant = Tenant.Space(project.space.id)
+                val found = (read.getValue(tenant) as? RepositoryResult.Content)?.value.orEmpty()
+                tenants.learn(found.map { it.id }, tenant)
+                project.nodesOf(found, areaColors)
+            }
+            theirs + own.map { it.toProjectNode() }
+        }
+    }
+
+    private fun SharedProject.nodesOf(found: List<ItemDto>, areaColors: Map<String, String>): List<ProjectNode> {
+        val nodes = found.map { it.toProjectNode() }
+        val parents = nodes.associate { it.id to it.parentId }
+        return nodes.map { node ->
+            val root = node.id == id
+            node.copy(
+                tenant = Tenant.Space(space.id),
+                shared = root,
+                parentId = if (root) parentId else node.parentId,
+                readOnly = space.role == SpaceRole.VIEWER,
+                areaColor = areasOf(node.id, parents::get).firstNotNullOfOrNull { areaColors[it] },
+            )
+        }
+    }
+
+    /** The color of each area of the person that has one; empty when no place names an area or without the schema. */
+    private suspend fun areaColorsFor(projects: List<SharedProject>): Map<String, String> {
+        if (projects.none { project -> project.places.values.any { !it.areas.isNullOrEmpty() } }) return emptyMap()
+        val schema = (collections.schema() as? RepositoryResult.Content)?.value ?: return emptyMap()
+        val options = schema.database(WorkKeys.PROJECTS)?.properties?.firstOrNull { it.key == WorkKeys.TAGS }?.options
+        return options.orEmpty().mapNotNull { option -> option.color?.let { option.key to it } }.toMap()
+    }
+
+    /** Every project of each of [from], a page of every tenant that has one in each round. */
+    private suspend fun readProjects(from: List<Tenant>): Map<Tenant, RepositoryResult<List<ItemDto>>> {
+        val ids = coroutineScope {
+            from.map { tenant -> async { tenant to reads.databaseId(tenant, WorkKeys.PROJECTS) } }.awaitAll()
+        }
+        val results = mutableMapOf<Tenant, RepositoryResult<List<ItemDto>>>()
+        val found = mutableMapOf<Tenant, MutableList<ItemDto>>()
+        var pending = ids.mapNotNull { (tenant, id) ->
+            when (id) {
+                is RepositoryResult.Content -> ProjectPage(tenant, id.value, cursor = null)
+                is RepositoryResult.Failure -> {
+                    results[tenant] = id
+                    null
+                }
+            }
+        }
+        while (pending.isNotEmpty()) {
+            val answers = reads.send(pending.map { it.request() })
+            pending = pending.zip(answers).mapNotNull { (page, answer) ->
+                when (val decoded = answer.decode<ItemPageDto>()) {
+                    is RepositoryResult.Failure -> {
+                        results[page.tenant] = decoded
+                        null
+                    }
+                    is RepositoryResult.Content -> {
+                        val items = found.getOrPut(page.tenant, ::mutableListOf)
+                        items += decoded.value.items
+                        val next = decoded.value.nextCursor?.takeIf { items.size < ItemsApi.MAX_ITEMS }
+                        if (next == null) results[page.tenant] = RepositoryResult.Content(items.take(ItemsApi.MAX_ITEMS))
+                        next?.let { page.copy(cursor = it) }
+                    }
+                }
+            }
+        }
+        return results
+    }
+
+    private data class ProjectPage(val tenant: Tenant, val databaseId: String, val cursor: String?) {
+        fun request() = TenantRequest(
+            tenant,
+            HttpMethod.Post,
+            "/api/databases/$databaseId/query",
+            body = PROJECTS_QUERY.copy(cursor = cursor, limit = ItemsApi.PAGE_SIZE).toJson(),
+        )
+    }
 }
 
 /** The project [this] item is, as the tree reads it; its `parent` relation must have been asked for. */
@@ -57,6 +168,18 @@ internal fun ItemDto.toProjectNode(): ProjectNode = ProjectNode(
     closed = properties.text(WorkKeys.STATUS) in CLOSED_PROJECT_STATUSES,
     system = (properties[WorkKeys.SYSTEM_ACTIVE] as? JsonPrimitive)?.booleanOrNull != null,
 )
+
+/** The query every project is read with: its `parent` expanded, so it knows where it is nested. */
+private val PROJECTS_QUERY = ItemQuery(relations = mapOf(PROJECT_PARENT_KEY to emptyList()))
+
+/** The projects of [this] work can be tied to, as references in tree order; a project listed twice counts once. */
+private fun List<ProjectNode>.pickable(): List<ProjectRef> {
+    val tree = ProjectTree.of(this)
+    return tree.ids
+        .filter { id -> tree.node(id)?.let { !it.closed && !it.system } == true }
+        .mapNotNull { tree.refOf(it) }
+        .sortedWith(byPath)
+}
 
 /** Projects by the names from the top level down, name by name, ignoring case: a parent comes before its children. */
 private val byPath = Comparator<ProjectRef> { first, second ->
