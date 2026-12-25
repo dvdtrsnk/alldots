@@ -176,10 +176,20 @@ internal class InboxModel {
     /**
      * A card proposed for a shared project holds its id as its own project: it starts with that destination when its
      * options are there. Each value of the own project is looked at once, so that a later choice of the person stands.
+     * A new value ends the destination the earlier one gave at once, also before the options are read; a project the
+     * person picked stays.
      */
     fun adoptProposals() {
         if (owned.isEmpty()) return
-        cards.filter { it.id != confirming?.cardId && it.space != null }.forEach(::adoptProposal)
+        val open = cards.filter { it.id != confirming?.cardId }
+        open.forEach(::endEarlierProposal)
+        open.filter { it.space != null }.forEach(::adoptProposal)
+    }
+
+    private fun endEarlierProposal(card: InboxCard) {
+        if (card.id !in looked || looked[card.id] == card.idsOf(InboxFieldKeys.PROJECT).firstOrNull()) return
+        if (destinations[card.id]?.project?.id == looked[card.id]) destinations.remove(card.id)
+        looked.remove(card.id)
     }
 
     private fun adoptProposal(card: InboxCard) {

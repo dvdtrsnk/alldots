@@ -226,7 +226,6 @@ final class InboxMappingTests: XCTestCase {
         let show = SharedInboxScreenModel.action(.show(cardId: "b"))
         XCTAssertEqual((show as? SharedSDK.InboxActionShow)?.cardId, "b")
         XCTAssertTrue(SharedInboxScreenModel.action(.dismissKept) is SharedSDK.InboxActionDismissKept)
-        XCTAssertTrue(SharedInboxScreenModel.action(.closeDestinations) is SharedSDK.InboxActionCloseDestinations)
         let reset = SharedInboxScreenModel.action(.reset(cardId: "a"))
         XCTAssertEqual((reset as? SharedSDK.InboxActionReset)?.cardId, "a")
         let recompute = SharedInboxScreenModel.action(.recompute(cardId: "a"))

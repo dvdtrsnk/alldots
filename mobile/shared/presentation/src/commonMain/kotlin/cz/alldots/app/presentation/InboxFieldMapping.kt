@@ -51,6 +51,8 @@ internal fun InboxModel.choicesFor(card: InboxCard, field: InboxField): List<Inb
 internal fun InboxModel.selectedIds(card: InboxCard, field: InboxField): List<String> = when {
     chosenShared(card, field) != null -> listOfNotNull(chosenShared(card, field)?.id)
     field.key == InboxChoiceKeys.TYPE -> listOfNotNull(answersOf(card.id).typeId)
+    // The field added beside an editor shows the destination alone: nothing else in it reaches a confirmation.
+    field.key == InboxFieldKeys.PROJECT && !card.hasProjectField() -> emptyList()
     field.control == InboxControl.CHOICE -> listOfNotNull(card.chosenId(field))
     field.key == InboxFieldKeys.LANGUAGE -> listOf(card.valueOf(field.key).textOrNull ?: AUTO_LANGUAGE)
     field.key == InboxFieldKeys.EVENT_ID && card.valueOf(InboxFieldKeys.NO_EVENT).isOn -> emptyList()

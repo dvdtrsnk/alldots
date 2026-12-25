@@ -9,6 +9,7 @@ import cz.alldots.app.domain.InboxSchema
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.applying
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
@@ -128,6 +129,54 @@ class InboxSharedProjectTest : InboxSpaceFixture() {
             vm.onAction(InboxAction.Refresh)
             runCurrent()
             assertNull(vm.target())
+            vm.close()
+        }
+    }
+
+    @Test fun `a card computed again with another shared project starts at that and goes there`() =
+        runTest(dispatcher) {
+            val card = cardOf(InboxCardKind.EVENT)
+            val vm = viewModel(ScriptedInbox(stackOf(proposing(card, "g1")), stackOf(proposing(card, "g0"))))
+
+            vm.onAction(InboxAction.Refresh)
+            runCurrent()
+            assertEquals("g0", vm.target()?.project?.id)
+            approve(vm)
+
+            assertEquals(listOf("confirm a v0 s1/g0"), decisions.calls)
+            vm.close()
+        }
+
+    @Test fun `a card computed again with a personal project or none stays personal, options read or not`() =
+        runTest(dispatcher) {
+            for (second in listOf(proposing(card(), "p1"), card())) {
+                val inbox = ScriptedInbox(stackOf(proposing(card(), "g1")), stackOf(second.copy(version = "v1")))
+                val vm = viewModel(inbox)
+                assertEquals(HOME, vm.target())
+                inbox.onOptions = { _, _ -> awaitCancellation() }
+
+                vm.onAction(InboxAction.Refresh)
+                runCurrent()
+                assertNull(vm.target())
+                approve(vm)
+
+                assertEquals(emptyList(), decisions.calls)
+                assertTrue(inbox.calls.any { it.startsWith("confirm a") })
+                vm.close()
+            }
+        }
+
+    @Test fun `a shared project the person picked stays through a new computation`() = runTest(dispatcher) {
+        for (card in listOf(card(), cardOf(InboxCardKind.EVENT))) {
+            val vm = viewModel(ScriptedInbox(stackOf(card), stackOf(proposing(card, "g0"))))
+            vm.onAction(InboxAction.OpenPicker("a", "project"))
+            chooseGarden(vm)
+            runCurrent()
+
+            vm.onAction(InboxAction.Refresh)
+            runCurrent()
+
+            assertEquals(HOME, vm.target())
             vm.close()
         }
     }
