@@ -96,7 +96,7 @@ async function followOnce(
   const forget = async () => {
     await inTenant(personalTenantId, async () => {
       await store.deleteRecordProjectLinks(client, spaceId, originalId);
-      await store.deleteShownRow(client, spaceId, originalId);
+      if (row) await store.deleteShownRow(client, spaceId, originalId);
     });
   };
   if (!record) {
@@ -529,7 +529,7 @@ async function dropLeftParts(run: Run, changed: { any: boolean }, sourceIds: rea
     await store.deletePart(client, part.itemId, copyId);
     changed.any = true;
     if (parts.some((other) => other.itemId === part.itemId && other.recordItemId !== copyId)) continue;
-    const keys = await eraseItems(client, [part.itemId]);
+    const { storageKeys: keys } = await eraseItems(client, [part.itemId]);
     await enqueueByteDeletion(client, {
       recordItemIds: [copyId],
       storageKeys: part.storageKey === null ? keys : [...new Set([...keys, part.storageKey])],

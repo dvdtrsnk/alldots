@@ -194,24 +194,26 @@ export async function removeOwnRecordLink(
         return;
       }
       await inTenant(spaceId, async () => {
-        await deleteProjectEdge(client, record.itemId, projectId);
+        const edges = await deleteProjectEdge(client, record.itemId, projectId);
         // The projects it is still named for may all be in the trash.
         if ((await listShownAt(client, record.itemId)).length === 0) await eraseCopies(client, [record.itemId]);
-        await publishSyncReset(client);
+        if (edges > 0) await publishSyncReset(client);
       });
       await inTenant(personalTenantId, () => enqueueSharedCopySync(client, spaceId, originalId));
     }),
   );
 }
 
-async function deleteProjectEdge(client: PoolClient, copyId: string, projectId: string): Promise<void> {
-  await asHealthCopyWriter(client, () =>
-    client.query(
+/** Returns how many edges went; there is none where no copy is made yet. */
+async function deleteProjectEdge(client: PoolClient, copyId: string, projectId: string): Promise<number> {
+  return asHealthCopyWriter(client, async () => {
+    const deleted = await client.query(
       `DELETE FROM item_relations
         WHERE tenant_id = app_tenant_default() AND item_a = ANY($1::uuid[]) AND item_b = ANY($1::uuid[])`,
       [[copyId, projectId]],
-    ),
-  );
+    );
+    return deleted.rowCount ?? 0;
+  });
 }
 
 /** Queues the job of a record in the tenant of the person it belongs to, from a transaction of the space. */

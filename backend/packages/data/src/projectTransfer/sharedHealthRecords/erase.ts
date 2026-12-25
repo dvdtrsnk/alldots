@@ -21,25 +21,33 @@ export async function enqueueByteDeletion(client: PoolClient, bytes: ErasedBytes
 }
 
 /**
- * Erases `itemIds`, items of the space in scope that copies are made of, with the blobs nothing else names; returns the
- * storage keys whose bytes are to be deleted.
+ * Erases those of `itemIds` that are there, items of the space in scope that copies are made of, with the blobs nothing
+ * else names; returns how many went and the storage keys whose bytes are to be deleted.
  */
-export async function eraseItems(client: PoolClient, itemIds: readonly string[]): Promise<string[]> {
-  if (itemIds.length === 0) return [];
+export async function eraseItems(
+  client: PoolClient,
+  itemIds: readonly string[],
+): Promise<{ erased: number; storageKeys: string[] }> {
+  if (itemIds.length === 0) return { erased: 0, storageKeys: [] };
   const references = await listBlobReferences(client, itemIds);
-  await asHealthCopyWriter(client, async () => {
-    for (const table of ["value_link_sources WHERE source_item_id", "value_links WHERE item_id"]) {
-      // The names of this list are what is interpolated.
-      await client.query(`DELETE FROM ${table} = ANY($1::uuid[]) AND tenant_id = app_tenant_default()`, [itemIds]);
-    }
-    await client.query("DELETE FROM items WHERE tenant_id = app_tenant_default() AND id = ANY($1::uuid[])", [itemIds]);
+  const erased = await asHealthCopyWriter(client, async () => {
+    const deleted = await client.query(
+      `WITH sources AS (
+         DELETE FROM value_link_sources WHERE source_item_id = ANY($1::uuid[]) AND tenant_id = app_tenant_default()
+       ), links AS (
+         DELETE FROM value_links WHERE item_id = ANY($1::uuid[]) AND tenant_id = app_tenant_default()
+       )
+       DELETE FROM items WHERE tenant_id = app_tenant_default() AND id = ANY($1::uuid[])`,
+      [itemIds],
+    );
+    return deleted.rowCount ?? 0;
   });
-  const keys: string[] = [];
+  const storageKeys: string[] = [];
   for (const blobId of [...new Set(references.map((reference) => reference.blobId))].sort()) {
     const key = await deleteErasedBlob(client, blobId);
-    if (key !== null) keys.push(key);
+    if (key !== null) storageKeys.push(key);
   }
-  return keys;
+  return { erased, storageKeys };
 }
 
 /**
@@ -49,31 +57,26 @@ export async function eraseItems(client: PoolClient, itemIds: readonly string[])
 export async function takeCopies(client: PoolClient, recordItemIds: readonly string[]): Promise<ErasedBytes> {
   const erased: ErasedBytes = { recordItemIds: [...recordItemIds], storageKeys: [] };
   if (recordItemIds.length === 0) return erased;
-  const { rows: parts } = await client.query<{ item_id: string; storage_key: string | null; kept: boolean }>(
-    `WITH erased AS (
-       DELETE FROM shared_health_record_items
-        WHERE tenant_id = app_tenant_default() AND record_item_id = ANY($1::uuid[])
-        RETURNING item_id, storage_key
-     )
-     SELECT e.item_id, e.storage_key, EXISTS (
-              SELECT 1 FROM shared_health_record_items o
-               WHERE o.tenant_id = app_tenant_default() AND o.item_id = e.item_id
-                 AND o.record_item_id <> ALL($1::uuid[])) AS kept
-       FROM erased e`,
+  const taken = await client.query<{ item_id: string; storage_key: string | null }>(
+    `DELETE FROM shared_health_record_items
+      WHERE tenant_id = app_tenant_default() AND record_item_id = ANY($1::uuid[])
+      RETURNING item_id, storage_key`,
     [recordItemIds],
   );
-  const gone = [...new Set([...recordItemIds, ...parts.filter((part) => !part.kept).map((part) => part.item_id)])];
-  const there = await client.query<{ id: string }>(
-    "SELECT id FROM items WHERE tenant_id = app_tenant_default() AND id = ANY($1::uuid[])",
-    [gone],
-  );
-  const keys = await eraseItems(
-    client,
-    there.rows.map((row) => row.id),
-  );
-  const reserved = parts.flatMap((part) => (!part.kept && part.storage_key !== null ? [part.storage_key] : []));
-  erased.storageKeys = [...new Set([...keys, ...reserved])];
-  if (there.rows.length === 0) return erased;
+  const kept = new Set<string>();
+  if (taken.rowCount) {
+    const { rows } = await client.query<{ item_id: string }>(
+      `SELECT item_id FROM shared_health_record_items
+        WHERE tenant_id = app_tenant_default() AND item_id = ANY($1::uuid[])`,
+      [taken.rows.map((part) => part.item_id)],
+    );
+    for (const row of rows) kept.add(row.item_id);
+  }
+  const parts = taken.rows.filter((part) => !kept.has(part.item_id));
+  const gone = await eraseItems(client, [...new Set([...recordItemIds, ...parts.map((part) => part.item_id)])]);
+  const reserved = parts.flatMap((part) => (part.storage_key !== null ? [part.storage_key] : []));
+  erased.storageKeys = [...new Set([...gone.storageKeys, ...reserved])];
+  if (gone.erased === 0) return erased;
   await removeUnusedOptions(client);
   await publishSyncReset(client);
   return erased;

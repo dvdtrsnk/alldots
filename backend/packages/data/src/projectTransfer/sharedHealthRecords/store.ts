@@ -2,7 +2,7 @@
 // `project_transfer_copies` in the tenant of the person a record belongs to. Only that row decides what is shown.
 import type { PoolClient } from "pg";
 import { z } from "zod";
-import { requireRowCount } from "../movedRows.js";
+import { requireAffectedRows } from "../../db/pool.js";
 
 export interface SharedRecord {
   /** The copy. */
@@ -80,7 +80,7 @@ export async function setRecordState(
   itemId: string,
   state: { suspended?: boolean; removed?: boolean; removedProjectIds?: readonly string[] },
 ): Promise<void> {
-  requireRowCount(
+  requireAffectedRows(
     await client.query(
       `UPDATE shared_health_records
           SET suspended_at = CASE WHEN $2::boolean IS NULL THEN suspended_at WHEN $2 THEN coalesce(suspended_at, now()) END,
@@ -89,15 +89,17 @@ export async function setRecordState(
         WHERE tenant_id = app_tenant_default() AND item_id = $1`,
       [itemId, state.suspended ?? null, state.removed ?? null, state.removedProjectIds ?? null],
     ),
-    1,
     "shared_health_records state",
   );
 }
 
 export async function deleteRecord(client: PoolClient, itemId: string): Promise<void> {
-  await client.query("DELETE FROM shared_health_records WHERE tenant_id = app_tenant_default() AND item_id = $1", [
-    itemId,
-  ]);
+  requireAffectedRows(
+    await client.query("DELETE FROM shared_health_records WHERE tenant_id = app_tenant_default() AND item_id = $1", [
+      itemId,
+    ]),
+    "shared_health_records delete",
+  );
 }
 
 export interface PartRow {
@@ -144,10 +146,13 @@ export async function savePart(client: PoolClient, part: PartRow): Promise<void>
 }
 
 export async function deletePart(client: PoolClient, itemId: string, recordItemId: string): Promise<void> {
-  await client.query(
-    `DELETE FROM shared_health_record_items
-      WHERE tenant_id = app_tenant_default() AND item_id = $1 AND record_item_id = $2`,
-    [itemId, recordItemId],
+  requireAffectedRows(
+    await client.query(
+      `DELETE FROM shared_health_record_items
+        WHERE tenant_id = app_tenant_default() AND item_id = $1 AND record_item_id = $2`,
+      [itemId, recordItemId],
+    ),
+    "shared_health_record_items delete",
   );
 }
 
@@ -218,22 +223,24 @@ export async function saveShownRow(
   client: PoolClient,
   row: Pick<ShownRow, "spaceTenantId" | "originalId" | "shownProjectIds" | "linkedTaskIds">,
 ): Promise<void> {
-  requireRowCount(
+  requireAffectedRows(
     await client.query(
       `UPDATE project_transfer_copies SET shown_project_ids = $3::uuid[], base = $4::jsonb
         WHERE tenant_id = app_tenant_default() AND space_tenant_id = $1 AND original_id = $2 AND kind = 'healthRecord'`,
       [row.spaceTenantId, row.originalId, row.shownProjectIds, JSON.stringify({ linkedTaskIds: row.linkedTaskIds })],
     ),
-    1,
     "project_transfer_copies shown projects",
   );
 }
 
 export async function deleteShownRow(client: PoolClient, spaceTenantId: string, originalId: string): Promise<void> {
-  await client.query(
-    `DELETE FROM project_transfer_copies
-      WHERE tenant_id = app_tenant_default() AND space_tenant_id = $1 AND original_id = $2 AND kind = 'healthRecord'`,
-    [spaceTenantId, originalId],
+  requireAffectedRows(
+    await client.query(
+      `DELETE FROM project_transfer_copies
+        WHERE tenant_id = app_tenant_default() AND space_tenant_id = $1 AND original_id = $2 AND kind = 'healthRecord'`,
+      [spaceTenantId, originalId],
+    ),
+    "project_transfer_copies delete",
   );
 }
 
@@ -243,13 +250,14 @@ export async function deleteRecordProjectLinks(
   spaceTenantId: string,
   originalId: string,
   projectIds?: readonly string[],
-): Promise<void> {
-  await client.query(
+): Promise<number> {
+  const deleted = await client.query(
     `DELETE FROM personal_space_links
       WHERE tenant_id = app_tenant_default() AND database_key = 'healthRecords' AND relation_key = 'projects'
         AND item_a = $1 AND item_b_tenant_id = $2 AND ($3::uuid[] IS NULL OR item_b = ANY($3::uuid[]))`,
     [originalId, spaceTenantId, projectIds ?? null],
   );
+  return deleted.rowCount ?? 0;
 }
 
 /** The tasks of the space the person linked to their record. */
