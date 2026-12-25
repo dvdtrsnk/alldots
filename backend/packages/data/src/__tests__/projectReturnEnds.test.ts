@@ -345,6 +345,12 @@ describe("what else comes back", () => {
       { state: "done" },
       { state: "done" },
     ]);
+    const { rows } = await adminPool.query<{ named: number }>(
+      `SELECT count(*)::int AS named FROM items c, jsonb_array_elements(c.properties -> 'results') r
+        WHERE c.id = $1 AND r ? 'spaceId'`,
+      [cardId],
+    );
+    expect(rows).toEqual([{ named: 0 }]);
   });
 });
 
