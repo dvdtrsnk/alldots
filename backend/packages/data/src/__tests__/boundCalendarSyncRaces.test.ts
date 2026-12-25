@@ -1427,7 +1427,7 @@ describe("a member's change that waits for its push", () => {
     expect(a.fake.event("work", "weekly-2026-12-09").fields).toMatchObject(late);
   });
 
-  it("gives the provider's change to a later pass when its push fails for good", async () => {
+  it("leaves the provider's change to the push that failed for good, which merges it", async () => {
     const world = await worlds.newWorld();
     const { a } = world;
     const eventId = await worlds.attachRemote(world, a, timed("lunch", "Lunch"));
@@ -1438,6 +1438,7 @@ describe("a member's change that waits for its push", () => {
     expect(await runQueuedPush(world, a, eventId)).toEqual({ kind: "failed", code: "unsupported" });
 
     await worlds.pass(a);
+    expect(await runQueuedPush(world, a, eventId)).toMatchObject({ kind: "merged" });
 
     expect(a.fake.fetches.at(-1)?.cursor).not.toBeNull();
     expect(await propertiesOf(eventId)).toMatchObject({ place: "Roof", ...ONE });
