@@ -82,10 +82,10 @@ import {
   lastFieldsOf,
   setBackPatch,
 } from "./boundEventPatch.js";
+import { dayWithChoices } from "./boundEventLeft.js";
 import {
   applyBoundChangeInSpace,
   cancelItem,
-  dayWithChoices,
   lockLiveItem,
   pendingPushTo,
   setBackToSeries,

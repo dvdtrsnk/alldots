@@ -74,11 +74,10 @@ import {
   type ChosenFields,
   type DayBase,
   type DayComparison,
-  type DayInSpace,
   fieldsOfDayBase,
 } from "./boundEventDay.js";
 import { replacedIn } from "./boundEventOverwritten.js";
-import { bringsSomething, leftOf, whileWaiting } from "./boundEventLeft.js";
+import { bringsSomething, dayWithChoices, leftOf, leftOfTrashedDay, whileWaiting } from "./boundEventLeft.js";
 import type { BoundChangeOptions, BoundSpaceOutcome, SourceVersionRead } from "./boundEventSyncTypes.js";
 import { enqueueCalendarBoundEventPush } from "./calendarAccountSyncEnqueue.js";
 import { applyMasterDeletion, cancelGoneDays } from "./boundEventCancellation.js";
@@ -391,22 +390,6 @@ async function isDayGivenUp(client: PoolClient, series: ItemRow, day: string): P
 }
 
 /**
- * The item of a day, live or in the trash, as a version of the member's is compared with it: with its series and what a
- * person wrote last. `null` when there is no item.
- */
-export async function dayWithChoices(
-  client: PoolClient,
-  eventsDatabaseId: string,
-  itemId: string,
-  { series, privateDetails }: { series: ItemRow; privateDetails: boolean },
-): Promise<(DayInSpace & { chosen: ChosenFields }) | null> {
-  const item = await getItemById(client, eventsDatabaseId, itemId);
-  if (item === null) return null;
-  const chosen = await listPersonFields(client, itemId);
-  return { item: item.properties, series: series.properties, privateDetails, chosen };
-}
-
-/**
  * The trashed item the provider's new exception belongs to, while its cancellation waits for the push to `source`, which
  * then deletes the exception. In the source's calendar it is the one whose content the exception is: an earlier push
  * wrote it and stopped before it stored the state. It is the day's, whatever the content (`anyContent`), for a copy
@@ -554,7 +537,20 @@ async function createException(
       const exception = { event, recurrenceId, base, held };
       return takeException(client, events, binding, itemId, exception, master.properties, writer);
     }
-    const { source, isSecondCopy } = writer;
+    const { source, isSecondCopy, sourceVersionOf } = writer;
+    if (!writer.isSource && writer.mayWrite) {
+      const found = await leftOfTrashedDay(
+        client,
+        eventsDatabaseId,
+        master,
+        { event, day: dayOfStart(recurrenceId), base, held },
+        { source, privateDetails: binding.privateDetails, sourceVersionOf },
+      );
+      if (found !== null) {
+        const applied = { kind: "applied", spaceEventId: found.itemId } as const;
+        return found.left === null ? { ...applied, namedBeside: "series" } : { ...applied, left: found.left };
+      }
+    }
     const trashedId =
       writer.isSource || isSecondCopy
         ? await trashedItemOf(

@@ -432,6 +432,12 @@ async function restoreInSpace(
         );
   const final = since.size === 0 ? merge : mergeKeptDay(row, { held, sent }, privateDetails, since);
   const isKept = final.notTaken.length > 0 || resumed?.isNoticeDue === true;
+  // A value that a stopped run replaced and the space has chosen since is told by the notice of the kept value alone.
+  const chosenSince = new Set(valuesOf(held, final.notTaken).map((value) => JSON.stringify(value)));
+  const replaced = (applied.kind === "applied" ? (applied.replaced ?? []) : []).flatMap((notice) => {
+    const values = notice.values.filter((value) => !chosenSince.has(JSON.stringify(value)));
+    return values.length === 0 ? [] : [{ ...notice, values }];
+  });
   await inPersonalTenantScopeOf(context.pool, context.target.userId, () =>
     storeInMemberTenant(context, plan, async (client) => {
       const { spaceTenantId, spaceEventId, day } = row;
@@ -439,7 +445,7 @@ async function restoreInSpace(
       if (!(await storeRestoredDay(client, stored))) return;
       const calendar = calendarOf(plan.ids, endpoint, spaceId);
       const { name } = final.fields;
-      await notifyReplaced(client, calendar, applied.kind === "applied" ? (applied.replaced ?? []) : []);
+      await notifyReplaced(client, calendar, replaced);
       if (isKept) await notifyOverwritten(client, calendar, eventItemId, name, `restored:${randomUUID()}`);
     }),
   );
