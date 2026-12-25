@@ -113,6 +113,25 @@ final class ProjectDeletionTests: XCTestCase {
         window.close()
     }
 
+    func testAPageThatGoesWhileTheServerTakesTheProjectIsStillLeft() async throws {
+        let model = ScriptedProjectSharingScreenModel(state: ProjectSharingState(phase: .shared))
+        let models = ScriptedScreenModelFactory()
+        models.projectSharing = { _ in model }
+        let deletion = ProjectDeletion(MacSharedProjectDeletion(models: models) { _, _ in
+            model.publish(ProjectSharingState(phase: .shared, working: true))
+            return true
+        })
+        deletion.run("p", title: "Alldots") {
+            self.ran.append("ordinary")
+        } gone: {
+            self.ran.append("gone")
+        }
+        try await wait { model.actions == [.end(trash: true)] }
+        deletion.cancel()
+        model.publish(ProjectSharingState(phase: .ending))
+        try await wait { ran == ["gone"] }
+    }
+
     func testAPageThatLeftTheWindowDeletesNothing() async throws {
         let item = ScriptedItemScreenModel(state: ItemState(phase: .content))
         let sharing = ScriptedProjectSharingScreenModel(state: ProjectSharingState(phase: .loading))

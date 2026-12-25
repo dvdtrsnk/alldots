@@ -40,13 +40,11 @@ final class ProjectDeletion: ObservableObject {
         let window = NSApp.keyWindow
         running = Task { [weak self, shared] in
             let outcome = await shared(projectId, title: title, over: window)
+            // The page of a project that went is left, also when it is no longer on screen.
+            if outcome == .gone { gone() }
             guard let self, !Task.isCancelled else { return }
             running = nil
-            switch outcome {
-            case .ordinary: ordinary()
-            case .handled: break
-            case .gone: gone()
-            }
+            if outcome == .ordinary { ordinary() }
         }
     }
 }
