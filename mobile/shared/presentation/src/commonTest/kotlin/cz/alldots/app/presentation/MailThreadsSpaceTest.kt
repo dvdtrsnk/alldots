@@ -19,7 +19,7 @@ private val LINKED = MailThreadQuery(spaceProject = GARDEN_LINK)
 @OptIn(ExperimentalCoroutinesApi::class)
 class MailThreadsSpaceTest : MainDispatcherTest() {
     private val cache = MemoryMailThreadListCache()
-    private val catalogs = FakeSpaceCatalogs()
+    private val catalogs = FakeSharedCatalog()
 
     private fun viewModel(mail: ScriptedMailRepository) = MailViewModelFactory(
         mail,
@@ -28,7 +28,7 @@ class MailThreadsSpaceTest : MainDispatcherTest() {
         ScriptedMailboxRepository(),
         mail,
         mail,
-        mailSpaces(catalogs = catalogs),
+        mailSpaces(catalog = catalogs),
         threadLists = cache,
     ).threadsViewModel(START)
 

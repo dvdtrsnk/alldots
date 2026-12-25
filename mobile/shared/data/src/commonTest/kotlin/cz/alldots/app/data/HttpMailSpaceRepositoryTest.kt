@@ -177,14 +177,14 @@ class HttpMailSpaceRepositoryTest {
         }
     }
 
-    @Test fun `a refusal that names the space reads the spaces of the person again and an unlink reads nothing`() =
+    @Test fun `a refusal that names the space reads the spaces of the person again`() =
         runTest {
             val refusals = listOf(
                 HttpStatusCode.Forbidden to refused("space_owner_required"),
                 HttpStatusCode.NotFound to refused("not_found"),
             )
             for ((status, body) in refusals) {
-                for ((write, reads) in listOf(link to 1, createTask to 1, copy to 1, unlink to 0)) {
+                for ((write, reads) in listOf(link to 1, createTask to 1, copy to 1, unlink to 1)) {
                     val recorder = server(body, status)
 
                     write(HttpMailSpaceRepository(recorder.api))
