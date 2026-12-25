@@ -54,3 +54,28 @@ extension MailSpaceProjectView {
         return MailSpaceItem(kind: .project, spaceId: project.spaceId, itemId: project.projectId)
     }
 }
+
+// MARK: - Question
+extension MailShareQuestion {
+
+    var title: String {
+        String(localized: "mail.space.confirm.title \(project.title)", bundle: .module)
+    }
+
+    /// Who will see what, with the size of it once it is counted.
+    var message: String {
+        var lines = [String(localized: "mail.space.confirm.message", bundle: .module)]
+        if let preview {
+            if preview.attachments == 0 {
+                lines.append(String(localized: "mail.space.confirm.messages \(preview.messages)", bundle: .module))
+            } else {
+                let size = MailFormatting.fileSize(preview.attachmentBytes)
+                lines.append(String(localized: "mail.space.confirm.size \(preview.messages) \(size)", bundle: .module))
+            }
+            if !preview.attachmentsKnown {
+                lines.append(String(localized: "mail.space.confirm.more", bundle: .module))
+            }
+        }
+        return lines.joined(separator: "\n")
+    }
+}

@@ -66,10 +66,27 @@ extension CoreKit.MailSpacePicker {
     @MainActor
     init(_ picker: SharedSDK.MailSpacePicker) {
         self.init(
-            spaceId: picker.spaceId,
             projects: picker.projects.map(CoreKit.ProjectRef.init),
             projectsPhase: SharedItemDetailsScreenModel.choices(picker.projectsPhase),
             failure: picker.failure.map(CoreKit.MailSpaceFailure.init)
+        )
+    }
+}
+
+// MARK: - Question
+extension CoreKit.MailShareQuestion {
+
+    init(_ question: SharedSDK.MailShareQuestion) {
+        self.init(
+            project: CoreKit.MailSpaceProjectView(question.project),
+            preview: question.preview.map {
+                CoreKit.MailSharePreview(
+                    messages: Int($0.messages),
+                    attachments: Int($0.attachments),
+                    attachmentBytes: $0.attachmentBytes,
+                    attachmentsKnown: $0.attachmentsKnown
+                )
+            }
         )
     }
 }
@@ -104,13 +121,16 @@ extension CoreKit.MailThreadSpaceState {
     @MainActor
     init(_ state: SharedSDK.MailThreadSpaceState) {
         self.init(
-            spaces: state.spaces.map(CoreKit.ShareSpace.init),
-            link: state.link.map(CoreKit.MailSpaceProjectView.init),
+            canLink: state.canLink,
+            links: state.links.map(CoreKit.MailSpaceProjectView.init),
+            suggested: state.suggested.map(CoreKit.MailSpaceProjectView.init),
+            question: state.question.map(CoreKit.MailShareQuestion.init),
             writingLink: state.writingLink,
             picker: state.picker.map(CoreKit.MailSpacePicker.init),
             creatingTask: state.creatingTask,
             taskForm: state.taskForm.map {
                 CoreKit.MailSpaceTaskForm(
+                    project: CoreKit.MailSpaceProjectView($0.project),
                     suggestedName: $0.suggestedName,
                     failure: $0.failure.map(CoreKit.MailSpaceFailure.init)
                 )
@@ -133,11 +153,14 @@ extension CoreKit.MailThreadSpaceAction {
     var shared: any SharedSDK.MailThreadSpaceAction {
         switch self {
         case .openPicker: SharedSDK.MailThreadSpaceActionOpenPicker.shared
-        case .chooseSpace(let id): SharedSDK.MailThreadSpaceActionChooseSpace(spaceId: id)
-        case .link(let id): SharedSDK.MailThreadSpaceActionLink(projectId: id)
+        case .retryProjects: SharedSDK.MailThreadSpaceActionRetryProjects.shared
+        case .link(let spaceId, let projectId):
+            SharedSDK.MailThreadSpaceActionLink(spaceId: spaceId, projectId: projectId)
+        case .confirmLink: SharedSDK.MailThreadSpaceActionConfirmLink.shared
+        case .dismissLink: SharedSDK.MailThreadSpaceActionDismissLink.shared
         case .closePicker: SharedSDK.MailThreadSpaceActionClosePicker.shared
-        case .unlink: SharedSDK.MailThreadSpaceActionUnlink.shared
-        case .openTaskForm: SharedSDK.MailThreadSpaceActionOpenTaskForm.shared
+        case .unlink(let project): SharedSDK.MailThreadSpaceActionUnlink(project: project.shared)
+        case .openTaskForm(let project): SharedSDK.MailThreadSpaceActionOpenTaskForm(project: project.shared)
         case .createTask(let name, let day): SharedSDK.MailThreadSpaceActionCreateTask(name: name, day: day)
         case .closeTaskForm: SharedSDK.MailThreadSpaceActionCloseTaskForm.shared
         }

@@ -51,7 +51,6 @@ final class InboxMappingTests: XCTestCase {
             content.result,
             InboxResult(label: "Task", databaseKey: "tasks", itemId: "t1", spaceId: "s1", spaceName: "Family")
         )
-        XCTAssertNil(content.destinations)
         XCTAssertEqual(content.kept, ["Plan"])
         XCTAssertEqual(content.changedItem, "Call")
         XCTAssertEqual(content.problem, .decision)
@@ -128,7 +127,9 @@ final class InboxMappingTests: XCTestCase {
                 disabled: true,
                 suggested: true,
                 none: false,
-                isNew: true
+                isNew: true,
+                spaceId: "s1",
+                isShared: true
             )
         )
     }
