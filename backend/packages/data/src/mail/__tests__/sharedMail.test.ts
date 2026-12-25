@@ -49,6 +49,7 @@ import {
 import { handleShareMailThreadTask } from "../sharedMail/shareMailThreadJob.js";
 import { handleSharedMailBytesTask, handleSharedMailSettleTask } from "../sharedMail/sharedMailJobs.js";
 import { getSpaceMailThreadDetail, listSpaceMailThreads, readSpaceMailContent } from "../sharedMail/spaceReads.js";
+import { toGraphMessageEnvelope } from "../graphRestClient.js";
 import { AttachmentCapExceededError } from "../providerTypes.js";
 
 const PDF = Buffer.from(`%PDF-1.4 ${"report ".repeat(200)}`);
@@ -148,6 +149,7 @@ interface Sent {
   index?: boolean;
   folders?: ("inbox" | "junk" | "trash")[];
   from?: string;
+  date?: Date;
   /** A stored attachment `plan.pdf` of its own. */
   file?: boolean;
 }
@@ -162,6 +164,7 @@ function receive(member: Member, sent: Sent): Promise<{ emailId: string; threadI
       refs: sent.refs ?? [],
       subject: "Garden plan",
       ...(sent.from === undefined ? {} : { from: sent.from }),
+      ...(sent.date === undefined ? {} : { date: sent.date }),
       content: sent.index
         ? { contentState: "index", snippet: "snippet only", attachments: [] }
         : {
@@ -432,6 +435,24 @@ describe("the mail of a shared project", () => {
     expect((await listThreads(owner)).threads).toEqual([]);
     expect(await mailRows()).toEqual([]);
     expect(await filesUnder(filesRoot)).toEqual([]);
+  });
+
+  it("is there once when one member has it from Graph and the other from another provider", async () => {
+    const header = "2026-10-01T09:00:00Z";
+    const { date } = toGraphMessageEnvelope({
+      id: "graph-1",
+      sentDateTime: header,
+      receivedDateTime: "2026-10-01T09:00:07Z",
+    });
+    const first = await receive(editor, { id: "<1@x.test>", day: 1 });
+    const graph = await receive(owner, { id: "<1@x.test>", day: 1, date });
+    await share(editor, first.threadId);
+    await runShare(editor, first.threadId);
+    await share(owner, graph.threadId);
+    await runShare(owner, graph.threadId);
+
+    expect((await listThreads(owner)).threads).toHaveLength(1);
+    expect((await threadDetail(owner)).messages).toHaveLength(1);
   });
 
   it("does not let a message with a foreign Message-ID and another sender hide anything", async () => {
