@@ -22,7 +22,7 @@ public struct MovedItem: Equatable, Sendable {
 @MainActor
 public protocol LostSpacesModel: AnyObject, Sendable {
 
-    /// The id of each project that is gone, not of one that came back to the person. Every call returns a new stream;
+    /// The id of each space whose project is gone, not of one whose project came back to the person. Every call returns a new stream;
     /// cancelling its task ends it.
     func ids() -> AsyncStream<String>
 

@@ -19,7 +19,7 @@ final class SharedLostSpaces: LostSpacesModel {
     }
 
     func moved() -> AsyncStream<MovedItem> {
-        // Every move matters, so nothing is dropped while the observer is busy.
+        // Every move matters, so this relay drops nothing while the observer is busy.
         relay(sdk.sync.movedItems, buffering: .unbounded) { Self.value($0) }
     }
 

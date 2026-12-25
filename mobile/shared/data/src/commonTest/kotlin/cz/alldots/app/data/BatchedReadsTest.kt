@@ -28,9 +28,9 @@ import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
@@ -67,7 +67,8 @@ private class BatchServer(dispatcher: CoroutineDispatcher) {
         return when (path) {
             "/api/batch-read" -> {
                 val body = request.body.toByteArray().decodeToString()
-                val entries = parseJsonObject(body)!!.getValue("entries").jsonArray.map { it.jsonObject }
+                val parsed = checkNotNull(parseJsonObject(body)) { "not a JSON object: $body" }
+                val entries = parsed.getValue("entries").jsonArray.map { it.jsonObject }
                 batches += entries
                 val answers = entries.joinToString(",") { entry(it) }
                 respond("""{"entries":[$answers]}""", batchStatus, json)
@@ -78,7 +79,7 @@ private class BatchServer(dispatcher: CoroutineDispatcher) {
     }
 }
 
-private fun JsonElement.text() = (this as JsonPrimitive).content
+private fun JsonElement.text() = jsonPrimitive.content
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class BatchedReadsTest {

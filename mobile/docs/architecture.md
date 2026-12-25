@@ -579,12 +579,13 @@ A `spaces` frame (the list, a role in it or the invitations changed) reads the l
 back or is lost is settled, then makes every kept answer stale, replays the queue, makes the warm-up due and raises every
 topic of the personal tenant and of each listed space; a list that cannot be read is read again with the backoff of a
 reconnect. A `doc:moved` frame records the move (`AuthenticatedApi.moved`), makes the answers of the tenant it left that
-name the item stale, raises the open note and `ITEMS` in both tenants. The apps follow two flows of `SyncSDK`:
-`movedItems` (each item learned to be in another tenant, with `everything` for a whole shared project that came back) and
-`goneSpaces` (the projects the person lost, not one that came back), which `LostSpacesModel` of CoreKit relays on Apple.
-Reads that show many things go out together as `POST /api/batch-read` (`AuthenticatedApi.batched`, `BatchedReads`): a
-database query or facet count, the timeline, agenda, reminders, search, habits, recordings and open approvals wait
-20 ms or for 60 of them, and each answer comes back to its read, is kept under that read's own key and is handled as the
+name the item stale, raises the open note and `ITEMS` in both tenants. `SyncSDK` offers two flows: `movedItems` (each
+item learned to be in another tenant, with `everything` for a whole shared project that came back) and `goneSpaces` (the
+projects the person lost, not one that came back). `LostSpacesModel` of CoreKit relays both on Apple; the Android app,
+which starts no socket, follows neither.
+Reads made inside `AuthenticatedApi.batched` (the warm-up's task lists, calendar windows and agenda page, and a shared
+project's projects) go out together as `POST /api/batch-read` (`BatchedReads`), which takes a database query or facet
+count, the timeline, agenda, reminders, search, habits, recordings and open approvals: they wait 20 ms or for 60 of them, and each answer comes back to its read, is kept under that read's own key and is handled as the
 answer of a request of its own. An entry the server had no room for is asked once more; after a batch that cannot be
 read, every read goes out alone. A frame with a `spaceId` makes
 stale the kept answers and pages of that space only (`KeptChange.InSpace`; a `Naming` change without a space concerns the
@@ -1123,8 +1124,8 @@ deletes its answers, its members list, its pages and its acknowledged writes, dr
 the unsent and the refused texts of its pages, and `SpaceMembership.gone` emits its id. Any other answer decides nothing.
 `SpaceMembership.lost` emits the id of a space that ended either way, once for each read that found it. The deletion is
 one hold of the store's lock. An answer whose request went out before it is not kept, nor is a page whose save it
-overtook, nor a list older than the kept one. The app closes the screens of `SpaceContentSDK` on `lost` as *Apple
-routing* says, the sync socket drops the cursor of the space, and `HomeSDK.space` answers a new `SpaceContentSDK` after
+overtook, nor a list older than the kept one. The Apple app closes the screens of `SpaceContentSDK` for a project that
+is gone (`goneSpaces`) as *Apple routing* says, the sync socket drops the cursor of the space, and `HomeSDK.space` answers a new `SpaceContentSDK` after
 a loss. A list that cannot be read, or a `404` for a space the list still has, deletes nothing.
 
 A text of a space's page that the server refuses because the member is a viewer (`403 space_read_only`) leaves the page,
