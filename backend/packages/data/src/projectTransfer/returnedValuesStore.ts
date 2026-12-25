@@ -5,6 +5,7 @@ import { isDeepStrictEqual } from "node:util";
 import type { PoolClient } from "pg";
 import { z } from "zod";
 import { parseAddressListProperty } from "../mail/addressListParsing.js";
+import { requireAffectedRows } from "../db/pool.js";
 import { requireRowCount } from "./movedRows.js";
 
 /** One text with several entries, which are compared and left out entry by entry. */
@@ -103,7 +104,8 @@ export async function pruneReturnedValues(client: PoolClient, itemId: string): P
     `SELECT v.id, p.key, v.value, i.properties FROM project_returned_values v
        JOIN properties p ON p.tenant_id = v.tenant_id AND p.id = v.property_id AND p.type <> 'relation'
        JOIN items i ON i.tenant_id = v.tenant_id AND i.id = v.item_id
-      WHERE v.tenant_id = app_tenant_default() AND v.item_id = $1`,
+      WHERE v.tenant_id = app_tenant_default() AND v.item_id = $1
+        FOR UPDATE OF v`,
     [itemId],
   );
   const gone = rows.filter((row) => {
@@ -131,7 +133,8 @@ export async function pruneReturnedCompanies(client: PoolClient, itemIds: readon
             JOIN relation_definitions rd ON rd.tenant_id = edge.tenant_id AND rd.id = edge.relation_definition_id
            WHERE edge.tenant_id = v.tenant_id AND (rd.property_id_a = v.property_id OR rd.property_id_b = v.property_id)
              AND ((edge.item_a = v.item_id AND to_jsonb(edge.item_b::text) = v.value)
-               OR (edge.item_b = v.item_id AND to_jsonb(edge.item_a::text) = v.value)))`,
+               OR (edge.item_b = v.item_id AND to_jsonb(edge.item_a::text) = v.value)))
+        FOR UPDATE OF v`,
     [itemIds],
   );
   await deleteReturnedValues(
@@ -142,9 +145,13 @@ export async function pruneReturnedCompanies(client: PoolClient, itemIds: readon
 
 async function deleteReturnedValues(client: PoolClient, ids: readonly string[]): Promise<void> {
   if (ids.length === 0) return;
-  await client.query(
-    "DELETE FROM project_returned_values WHERE tenant_id = app_tenant_default() AND id = ANY($1::uuid[])",
-    [ids],
+  // The caller locked the rows when it read them, so none of them is gone.
+  requireAffectedRows(
+    await client.query(
+      "DELETE FROM project_returned_values WHERE tenant_id = app_tenant_default() AND id = ANY($1::uuid[])",
+      [ids],
+    ),
+    "project_returned_values delete",
   );
 }
 
