@@ -433,7 +433,7 @@ describe("what changes while the source member moves the event to another of the
     expect(await inSpace(eventId)).toEqual(expected);
     expect(atProvider(world, "moved")).toEqual(expected);
     // A run that stops after the space was written loses the notification.
-    expect(await noticesOf(eventId)).toEqual(told && !way.stops ? TOLD : []);
+    expect(await noticesOf(eventId)).toEqual(told ? TOLD : []);
     expect(await worlds.personalEventCount(world.a, "Lunch")).toBe(0);
   });
 
@@ -845,7 +845,7 @@ describe("what changes while the source member moves the event to another of the
       expect(await inSpace(id)).toEqual(both);
       const exceptions = world.a.fake.events("other").filter(({ seriesRemoteId }) => seriesRemoteId !== null);
       expect(exceptions.map(({ fields }) => contentOf({ ...fields }))).toEqual(days.length === 0 ? [] : [both]);
-      expect(await noticesOf(id)).toEqual(told && !way.stops ? TOLD : []);
+      expect(await noticesOf(id)).toEqual(told ? TOLD : []);
     });
 
     it.each(

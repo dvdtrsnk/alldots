@@ -96,8 +96,8 @@ import {
   fingerprintOf,
   resumedState,
   syncTagOf,
-  withoutRecordedFields,
-  withRecordedFields,
+  withFieldsOf,
+  type RecordScope,
   type SyncRecord,
 } from "./boundEventSyncRecord.js";
 import { recordScopeOf } from "./boundEventSyncResume.js";
@@ -144,6 +144,16 @@ class UnwrittenVersionsError extends Error {
   }
 }
 
+/**
+ * The new copy has something that its own sync has not finished, which this move would have to compare: the deletion is
+ * held until that did (`holdDeletion`).
+ */
+class UnfinishedCopyError extends Error {
+  constructor() {
+    super("The copy that is to be the source has a change its sync did not finish");
+  }
+}
+
 interface Move extends MovedChanges {
   /** The versions of the new copy that this run could not write, which are not left to a merge yet. */
   unwritten: LeftVersion[];
@@ -167,8 +177,9 @@ interface Move extends MovedChanges {
  * `applyBoundChangeInSpace` for a change that may move the Event's source to the member's other copy, which then brings
  * what changed meanwhile. The versions of that copy with values an Event rule refuses, and all it changed of an Event in
  * the trash, are left to a merge in the member's tenant first, each in a transaction of its own, and the move is made
- * again without them: once the source has moved, no push sends the space's values over them, wherever the run stops. Call
- * it with no transaction open.
+ * again without them: once the source has moved, no push sends the space's values over them, wherever the run stops. While
+ * that copy has a change its own sync did not finish, the deletion is held, but not once every account was read since
+ * (`decideDeletion`). Call it with no transaction open.
  */
 export async function applyBoundChangeWithMove(
   pool: Pool,
@@ -180,10 +191,11 @@ export async function applyBoundChangeWithMove(
     try {
       return await applyBoundChangeInSpace(pool, change, {
         ...options,
-        carryMove: (client, move) => carryOverMove(pool, client, move, left),
+        carryMove: (client, move) => carryOverMove(pool, client, move, { left, ...options }),
         settleNamedDay: (client, day) => settleNamedDay(client, day, options.isStoredAnew),
       });
     } catch (error) {
+      if (error instanceof UnfinishedCopyError) return { kind: "held" };
       if (!(error instanceof UnwrittenVersionsError)) throw error;
       for (const version of error.versions) {
         const { read, mergeBase } = version;
@@ -207,7 +219,7 @@ async function carryOverMove(
   pool: Pool,
   client: PoolClient,
   { events, binding, source, successor }: CopyMove,
-  leftVersions: LeftVersions,
+  { left: leftVersions, decideDeletion }: Pick<BoundChangeOptions, "decideDeletion"> & { left: LeftVersions },
 ): Promise<MovedChanges & { comparedDays?: string[]; recordedIds?: string[] }> {
   const { spaceId, masterEventId: eventId, userId } = binding;
   const move: Move = {
@@ -251,11 +263,16 @@ async function carryOverMove(
   const pairedCopy = pairedCopyOf(next.master);
   const paired = pairedCopy?.source;
   if (former === null || pairedCopy === null || paired == null) return moved;
-  if (paired.calendarItemId !== source.calendarItemId || paired.version !== versionOfCopy(former)) {
+  const known = copyIn(states, { calendarItemId: source.calendarItemId, spaceId, eventId }) ?? former;
+  const scope = await recordScopeOf(client, events.id, binding);
+  if (paired.calendarItemId !== source.calendarItemId) return moved;
+  if (!isPairedVersion(paired.version, former, { known, open, scope, spaceId })) return moved;
+  if ([next.master, ...next.exceptions].some((state) => isUnoffered(state) || open.has(state.nonce))) {
+    if (((await decideDeletion?.(null)) ?? "hold") === "hold") throw new UnfinishedCopyError();
+    // Its next pass goes on from its records, and settles its days as the source's.
     return moved;
   }
-  const known = copyIn(states, { calendarItemId: source.calendarItemId, spaceId, eventId }) ?? former;
-  const resumed = await resumeCopies(move, { former: known, next }, pairedCopy.base, { binding, open });
+  const resumed = await resumeCopies(move, { former: known, next }, pairedCopy.base, { binding, open, scope });
   move.resumedDays = resumed.days;
   const compare = { former: resumed.former, next };
   if (live === null) {
@@ -264,11 +281,9 @@ async function carryOverMove(
     return moved;
   }
   await carryMaster(move, master, compare, resumed.base);
-  const compared = await carryExceptions(move, master, { ...compare, window: paired.window }, open);
+  const compared = await carryExceptions(move, master, { ...compare, known, window: paired.window }, open);
   if (unwritten.length > 0) throw new UnwrittenVersionsError(unwritten);
-  // The record of a run of the new copy says more than the state: the next pass goes on from that.
-  const settled = open.has(next.master.nonce) ? compared : [next.master, ...compared];
-  const recordedIds = await recordCopy(move, settled);
+  const recordedIds = await recordCopy(move, [next.master, ...compared]);
   return { ...moved, comparedDays: compared.map(({ remoteId }) => remoteId), recordedIds };
 }
 
@@ -283,46 +298,74 @@ async function openRecordsOf(
   return new Map(records.flatMap((record) => [[byTag.get(record.tag) ?? "", record] as const]));
 }
 
+/** The open records among which a move looks up those of its two copies. */
+interface OpenRecords {
+  open: ReadonlyMap<string, SyncRecord>;
+  scope: RecordScope;
+  spaceId: string;
+}
+
 /**
- * The copies as they are compared after runs that stopped (`open`). A value of the new copy that such a run of the old one
- * brought into the space is no change that came with the move, though the pairing did not know it; nor is a field that a
- * run of the new copy brought, whose state has an older value. `base` is that of the pairing for the two series, and the
- * exceptions of the old copy are as the run would have stored them. The new copy's own keep their records for its pass.
+ * Whether the old copy has the version it was paired with. The pairing named the states whose version in the space was
+ * another one already (`versionOfCopy`); a run that stopped after it changed the copy as one that ends does, unless the
+ * version it dealt with is the stored one. `known` is the copy with the exceptions that no pass had stored yet.
+ */
+function isPairedVersion(
+  version: string,
+  former: EventCopy,
+  { known, open, scope, spaceId }: OpenRecords & { known: EventCopy },
+): boolean {
+  const left = [known.master, ...known.exceptions].filter((state) => open.has(state.nonce));
+  const nonces = left.map(({ nonce }) => nonce);
+  if (nonces.length > 0 && version === versionOfCopy(former, nonces)) return true;
+  if (version !== versionOfCopy(former, [])) return false;
+  return left.every((state) => {
+    const record = open.get(state.nonce);
+    if (record === undefined || record.isGone || isUnoffered(state)) return false;
+    const stored = { fields: fieldsOf(state), detailsHidden: hiddenIn(state) };
+    const read = { version: stored, item: null, scope, spaceId, ownDay: null, series: known.master };
+    return resumedState(record, state, read).isSame;
+  });
+}
+
+/**
+ * The old copy as the runs that stopped (`open`) would have stored it, for the comparison: a value that such a run brought
+ * into the space is none of the space's own. `base` is that of the pairing for the two series, which knew the old copy as
+ * it was stored, and so did those of the exceptions (`days`).
  */
 async function resumeCopies(
   { client, events }: Move,
   { former, next }: { former: EventCopy; next: EventCopy },
   base: RemoteEventFields,
-  { binding, open }: { binding: BoundBinding; open: ReadonlyMap<string, SyncRecord> },
+  { binding, open, scope }: Omit<OpenRecords, "spaceId"> & { binding: BoundBinding },
 ): Promise<{ former: EventCopy; base: RemoteEventFields; days: Map<string, RemoteEventFields> }> {
-  const days = new Map<string, RemoteEventFields>();
-  if (open.size === 0) return { former, base, days };
-  const scope = await recordScopeOf(client, events.id, binding);
-  const { spaceId } = binding;
   const { master } = former;
-  const ofFormer = open.get(master.nonce);
-  const ofNext = open.get(next.master.nonce);
-  const version = fieldsOf(next.master);
-  let known = ofFormer === undefined ? base : withRecordedFields(base, version, ofFormer, { state: master, scope });
-  if (ofNext !== undefined) known = withoutRecordedFields(known, version, ofNext);
-  const nextDays = exceptionsByDay(next.exceptions);
-  const exceptions: BoundRemoteEvent[] = [];
-  for (const state of former.exceptions) {
+  const { spaceId } = binding;
+  /** `beside` is the new copy's version, whose values are tried first. */
+  const resume = async (state: BoundRemoteEvent, beside: BoundRemoteEvent | undefined): Promise<BoundRemoteEvent> => {
     const record = open.get(state.nonce);
-    if (record === undefined) exceptions.push(state);
-    if (record === undefined || record.isGone) continue;
+    if (record === undefined) return state;
+    const version = beside === undefined ? null : { fields: fieldsOf(beside) };
+    const item = await getItemById(client, events.id, record.eventItemId);
+    return resumedState(record, state, { version, item, scope, spaceId, ownDay: null, series: master }).state;
+  };
+  const days = new Map<string, RemoteEventFields>();
+  const exceptions: BoundRemoteEvent[] = [];
+  const nextDays = exceptionsByDay(next.exceptions);
+  for (const state of former.exceptions) {
+    if (open.get(state.nonce)?.isGone === true) continue;
     const { recurrenceId } = fieldsOf(state);
     const beside = recurrenceId === null ? undefined : nextDays.get(dayOfStart(recurrenceId));
-    const paired = beside === undefined ? undefined : pairedCopyOf(beside)?.base;
-    if (beside !== undefined && paired !== undefined) {
-      days.set(beside.remoteId, withRecordedFields(paired, fieldsOf(beside), record, { state, scope }));
-    }
-    const item = await getItemById(client, events.id, record.eventItemId);
-    const others = beside === undefined ? [] : [fieldsOf(beside)];
-    const read = { version: null, item, scope, spaceId, ownDay: null, series: master, others };
-    exceptions.push(resumedState(record, state, read).state);
+    const resumed = await resume(state, beside);
+    exceptions.push(resumed);
+    if (resumed === state || beside === undefined) continue;
+    const to = settledFieldsOf(resumed);
+    const paired = pairedCopyOf(beside)?.base;
+    days.set(beside.remoteId, paired === undefined ? to : withFieldsOf(paired, { from: settledFieldsOf(state), to }));
   }
-  return { former: { master, exceptions }, base: known, days };
+  const resumed = await resume(master, next.master);
+  const known = withFieldsOf(base, { from: fieldsOf(master), to: fieldsOf(resumed) });
+  return { former: { master, exceptions }, base: resumed === master ? base : known, days };
 }
 
 /**
@@ -500,13 +543,18 @@ async function carryMaster(
 
 /**
  * The exceptions of both copies, by the day they stand for. One of the new copy that has no item in the space yet is left
- * to the sync, which creates it as the source's, and so is one with an `open` record. `seriesBefore` is the space's
- * series without what the move brought. Answers the new copy's exceptions whose day it compared.
+ * to the sync, which creates it as the source's. `seriesBefore` is the space's series without what the move brought, and
+ * `open` has the records of the old copy, which `known` is as it was stored. Answers the new copy's exceptions whose day it compared.
  */
 async function carryExceptions(
   move: Move,
   seriesBefore: ItemRow,
-  { former, next, window }: { former: EventCopy; next: EventCopy; window: { start: string; end: string } },
+  {
+    former,
+    next,
+    known,
+    window,
+  }: { former: EventCopy; next: EventCopy; known: EventCopy; window: { start: string; end: string } },
   open: ReadonlyMap<string, SyncRecord>,
 ): Promise<BoundRemoteEvent[]> {
   const { client, events, binding } = move;
@@ -515,7 +563,7 @@ async function carryExceptions(
   const formerDays = exceptionsByDay(former.exceptions);
   const nextDays = exceptionsByDay(next.exceptions);
   for (const [day, state] of nextDays) {
-    if (state.spaceTenantId !== binding.spaceId || open.has(state.nonce)) continue;
+    if (state.spaceTenantId !== binding.spaceId) continue;
     const item = await lockLiveItem(client, events, state.spaceEventId);
     const series = await getItemById(client, events.id, binding.masterEventId);
     if (item === null || series === null) {
@@ -536,8 +584,10 @@ async function carryExceptions(
     const known = formerState === undefined ? withSharedDetails(fields, seriesBefore) : fields;
     await carryFields(move, item, state, { fields: known, unseen }, { series, former: formerState });
   }
+  const storedDays = exceptionsByDay(known.exceptions);
   for (const [day, state] of formerDays) {
-    const { date } = fieldsOf(state);
+    // The date that a run brought which stopped may not be known.
+    const { date } = fieldsOf(storedDays.get(day) ?? state);
     const isRead = [day, date].every((each) => each >= window.start && each <= window.end);
     if (nextDays.has(day) || !isRead || state.spaceTenantId !== binding.spaceId) continue;
     await dropException(move, state, day, ownSeries, open.get(state.nonce));

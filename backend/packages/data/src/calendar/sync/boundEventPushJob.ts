@@ -55,7 +55,8 @@ import { CALENDAR_SYNC_ADAPTERS } from "./adapters/index.js";
 import { lastFieldsOf } from "./boundEventPatch.js";
 import { applyBoundChangeInSpace, seriesRemoteIdOf, type BoundSpaceOutcome } from "./boundEventSync.js";
 import { followsSeriesCancelled } from "./boundEventMove.js";
-import { resumedState, syncTagOf, type SyncRecord } from "./boundEventSyncRecord.js";
+import { readOpenSyncRecords } from "./boundEventOpenRecords.js";
+import { resumedState, storedReadOf, syncTagOf, type SyncRecord } from "./boundEventSyncRecord.js";
 import { getSyncRecord } from "./boundEventSyncRecordStore.js";
 import {
   boundDayOf,
@@ -315,15 +316,16 @@ async function runPush(
  */
 async function tellCancelled({ pool, spaceId }: ClaimedPush, target: BoundPushTarget): Promise<void> {
   if ((await withTransaction(pool, (c) => getActiveSpaceMembership(c, spaceId, target.userId))) === null) return;
-  await inPersonalTenantScopeOf(pool, target.userId, () =>
-    withTransaction(pool, async (client) => {
+  await inPersonalTenantScopeOf(pool, target.userId, async () => {
+    const open = await readOpenSyncRecords(pool, [target.calendarItemId]);
+    await withTransaction(pool, async (client) => {
       const ids = await resolveCalendarSyncIds(client);
       const endpoint = ids === null ? null : await endpointOf(client, ids, target.calendarItemId);
       if (ids !== null && endpoint !== null) {
-        await tellCancelledChange(client, calendarOf(ids, endpoint, spaceId), target);
+        await tellCancelledChange(client, calendarOf(ids, endpoint, spaceId), target, storedReadOf(open));
       }
-    }),
-  );
+    });
+  });
 }
 
 /** Ends the job's lease and queues the push of a change recorded while it ran. A failure here never replaces the outcome. */

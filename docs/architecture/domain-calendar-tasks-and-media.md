@@ -613,10 +613,10 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
   - **A deletion that is held** (`calendar/sync/heldDeletions.ts`, `heldDeletionStore.ts`, `boundEventCancellation.ts`).
     The deletion of a series master or single Event seen through the `sourceOfTruth` binding cancels the Event for
     everybody, so it is not taken for a cancellation while the member may have moved the event: when the pass can
-    neither replace the copy (`replaceMaster`) nor make another copy of the member's the source, it writes nothing in
-    the space, and the binding stays the source. The member's state of the copy is marked with the time (`goneSince` in
-    its `base_snapshot`), and a new mark queues a pass of the account and of every other one of the member's that is
-    waited for.
+    neither replace the copy (`replaceMaster`) nor make another copy of the member's the source, or that copy has a
+    change its own pass did not finish, it writes nothing in the space, and the binding stays the source. The member's
+    state of the copy is marked with the time (`goneSince` in its `base_snapshot`), and a new mark queues a pass of the
+    account and of every other one of the member's that is waited for.
     - The accounts waited for have Calendars on and the consent, and do not wait for a new sign-in or grant. Every pass
       of theirs that ends or fails stores from when on it read the calendars
       (`calendar_account_sync_state.last_pass_read_since`), and the first one of each account after the mark queues the
@@ -1173,9 +1173,12 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
       recorded one. In a push the merge base of a field is the version read now when that fits, else the value of the
       item when that does, else neither. A day that the source's record names is settled, and what a following copy's
       record names counts as brought by it. An exception recorded as gone that is there again is a new one.
-    - A move compares a copy whose run stopped with what its record says: a field whose HMAC fits the value of the new
-      copy came with no change of the member's, and neither did one that a run of the new copy brought. A day of the new
-      copy with an open record is left to the pass, as the record says more than the state.
+    - A copy that is paired beside one whose run stopped names these states with its version, and a move compares the two
+      with what the record says: the value of the new copy where the HMAC fits, else that of the item, else one that
+      nobody has. A run of the old copy that stopped after the pairing changed that copy as any other run does, so the two
+      count as living side by side. While the new copy has an open record, or an exception no pass has offered, the
+      deletion is held until its account was read (*A deletion that is held*); what is open after that is left to its
+      pass, and nothing is compared.
     - A deletion that is held leaves the records open. What an open record owes the member is told with the
       cancellation, the move, or the end of the binding, before its states go.
     - The export leaves the table out and no route answers it. A record goes with its item and with its binding, and the

@@ -3,6 +3,7 @@
 import type { Pool, PoolClient } from "pg";
 import { lockItemForShare } from "../../chokePoint/itemsStore.js";
 import { runAfterCommit, withTransaction } from "../../db/pool.js";
+import { getSourceOfTruthBinding, type SpaceEventBinding } from "../calendarBindingStore.js";
 import { dayOfStart } from "../syncedEventFields.js";
 import type { RemoteEvent, RemoteEventFields } from "./adapter.js";
 import {
@@ -11,8 +12,10 @@ import {
   ownSeriesDay,
   pairedCopyOf,
   pairedWithException,
+  seriesOf,
   storedEvent,
   withPairedCopy,
+  type EventCopy,
 } from "./boundEventCopy.js";
 import {
   type DayBase,
@@ -23,6 +26,7 @@ import {
   withDayBase,
 } from "./boundEventDay.js";
 import { deletedVersionOf, notifyOverwritten, overwrittenVersionOf } from "./boundEventOverwritten.js";
+import type { SpaceEventMatch } from "./boundEventPairing.js";
 import { lastFieldsOf } from "./boundEventPatch.js";
 import { newState, ownTenantId } from "./boundEventReplacement.js";
 import {
@@ -55,6 +59,8 @@ import { endGoneMarks } from "./heldDeletionStore.js";
 import {
   hasUnseenDetails,
   heldBackSnapshot,
+  isUnoffered,
+  mergeBaseSnapshot,
   providedVersion,
   snapshotOf,
   unofferedSnapshot,
@@ -74,6 +80,80 @@ export const seriesKey = (calendarItemId: string, remoteId: string): string => `
 
 /** The remote id of the series an exception belongs to, or of the event itself. */
 export const seriesOfState = (state: BoundRemoteEvent): string => seriesRemoteIdOf(state) ?? state.remoteId;
+
+/** Whether the pass deletes the remote event of the state, which it may not have applied yet. */
+export function isDeletedIn({ boundOperations }: PreparedPass, state: BoundRemoteEvent): boolean {
+  return boundOperations.some(
+    ({ change: { kind, live } }) =>
+      kind === "cancel" && live.row.calendarItemId === state.calendarItemId && live.row.remoteId === state.remoteId,
+  );
+}
+
+/** Whether `event` is another version of a series than the stored one, which the writes of its days are refused for. */
+export function isNewSeriesVersion(row: BoundRemoteEvent, event: RemoteEvent): boolean {
+  return seriesRemoteIdOf(row) === null && event.fields.recurrenceRule !== null && row.etag !== event.etag;
+}
+
+/** What is stored of an exception that a push merges with the change that waits, by the provider's version it reads. */
+export function leftToMerge(event: RemoteEvent, mergeBase: RemoteEventFields) {
+  return { etag: null, baseSnapshot: mergeBaseSnapshot(event, mergeBase) };
+}
+
+/**
+ * The member's copy of the Event that is its source of truth, in another calendar than that of the new `binding`, as the
+ * pass leaves it. `openNonces` are of the states that the space has another version of, which this pass does not store.
+ */
+export async function ownSourceCopy(
+  client: PoolClient,
+  pass: PreparedPass,
+  { spaceId, eventId }: SpaceEventMatch,
+  { userId, calendarItemId }: SpaceEventBinding,
+  openRecords: PreparedPass["openRecords"],
+): Promise<{
+  source: SpaceEventBinding;
+  copy: EventCopy;
+  exceptions: Map<string, BoundRemoteEvent>;
+  openNonces: string[];
+} | null> {
+  const source = await getSourceOfTruthBinding(client, spaceId, eventId);
+  if (source === null || source.userId !== userId || source.calendarItemId === calendarItemId) return null;
+  const states = await listBoundEventRemoteStates(client, [source.calendarItemId]);
+  const stored = copyIn(states, { calendarItemId: source.calendarItemId, spaceId, eventId });
+  if (stored === null) return null;
+  const copy = copyAfterPass(stored, pass);
+  const left = stored.exceptions.filter((state) => isUnoffered(state) && !isDeletedIn(pass, state));
+  const nonces = new Set([copy.master, ...copy.exceptions, ...left].map(({ nonce }) => nonce));
+  const openNonces = [...nonces].filter((nonce) => openRecords.has(nonce));
+  return { source, copy, exceptions: exceptionsByDay(copy.exceptions), openNonces };
+}
+
+/**
+ * The copy as this pass leaves it: it has fetched what it applies to the copy later. A change the pass then does not
+ * apply leaves the copy at another version than the one named here, so that the two count as living side by side.
+ */
+function copyAfterPass({ master, exceptions }: EventCopy, { boundOperations }: PreparedPass): EventCopy {
+  // One that no pass has offered to the space yet is none, as for the move that compares the copies.
+  const offered = exceptions.filter((state) => !isUnoffered(state));
+  const after = new Map([master, ...offered].map((state) => [state.remoteId, state]));
+  for (const { target, change } of boundOperations) {
+    if (target.calendarItemId !== master.calendarItemId || seriesOf(change) !== master.remoteId) continue;
+    const { row } = change.live;
+    if (change.kind === "cancel") {
+      // The deletion of the whole copy moves the source, which then compares the two.
+      if (row.remoteId !== master.remoteId) after.delete(row.remoteId);
+    } else {
+      // The state of an exception that no item of the space is joined to names the member's own tenant.
+      const spaceTenantId = change.kind === "create" ? ownTenantId() : row.spaceTenantId;
+      const { event } = change;
+      after.set(event.remoteId, newState(row.calendarItemId, event, spaceTenantId, row.spaceEventId));
+    }
+  }
+  const { remoteId } = master;
+  return {
+    master: after.get(remoteId) ?? master,
+    exceptions: [...after.values()].filter((state) => state.remoteId !== remoteId),
+  };
+}
 
 /** Tells what the open record of a run that stopped says is due of the state `row`, which goes. */
 export async function tellOpenRecord(

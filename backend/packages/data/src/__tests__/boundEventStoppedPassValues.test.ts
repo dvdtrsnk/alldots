@@ -373,6 +373,22 @@ describe("an event that goes, or whose member does, after a run that stopped", (
     expect(await copies.toldOverwritten(t.world)).toBe(0);
     expect(await ends.openRecords([a])).toBe(0);
   });
+
+  it.each([{ stops: false }, { stops: true }])(
+    "a place that a person took back is told as lost when the Event is cancelled (the last pass stopped: $stops)",
+    async ({ stops }) => {
+      const t = await sourceEvent("a single Event");
+      t.put(THERE);
+      await (stops ? t.stopPass() : t.pass());
+      await t.edit(HERE);
+      t.world.a.fake.deleteEvent("work", t.remoteId);
+      await worlds.settle(t.world, [t.world.a]);
+
+      expect((await worlds.stored(t.itemId)).properties.cancelled).toBe(true);
+      expect(await copies.toldOverwritten(t.world)).toBe(1);
+      expect(await ends.openRecords([t.world.a])).toBe(0);
+    },
+  );
 });
 
 describe("the next version after a run that stopped", () => {

@@ -187,7 +187,9 @@ export async function pushDay(context: PushContext, plan: DayPlan): Promise<Cale
 async function loseDay(context: PushContext, plan: DayCalendar): Promise<CalendarEventPushResult> {
   const calendar = calendarOf(plan.ids, plan.endpoint, context.spaceId);
   const overwritten = await inPersonalTenantScopeOf(context.pool, context.target.userId, () =>
-    storeInMemberTenant(context, plan, (client) => tellCancelledChange(client, calendar, context.target)),
+    storeInMemberTenant(context, plan, (client) =>
+      tellCancelledChange(client, calendar, context.target, (state) => state),
+    ),
   );
   return settle(context, "sent", null, overwritten.length > 0 ? { kind: "merged", overwritten } : { kind: "nothing" });
 }

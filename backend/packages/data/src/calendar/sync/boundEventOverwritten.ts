@@ -156,21 +156,26 @@ export function deletedVersionOf({ etag }: Pick<BoundRemoteEvent, "etag">): stri
   return `deleted:${etag ?? ""}`;
 }
 
+/** What a state has once the run that stopped before it was stored is taken into account, `null` without the exception. */
+export type StoredRead = (state: BoundRemoteEvent, event: PushedSpaceEvent) => BoundRemoteEvent | null;
+
 /**
  * Tells, in the member's tenant, that a change of `event` is lost with its remote event, which the provider deleted, or
  * with its day, which the provider took off the series. Nothing when the calendar no longer has a state of the Event or,
  * for a day it has no exception for, of its series, for it never had the change or it was told, or when the change
  * leaves the fields as the provider had them, unless it restored the day. Call it before the state is deleted, in that
- * transaction. Returns the lost fields.
+ * transaction. Returns the lost fields. `read` tells what the provider had by a run that stopped.
  */
 export async function tellCancelledChange(
   client: PoolClient,
   calendar: OverwritingCalendar,
   event: PushedSpaceEvent,
+  read: StoredRead,
 ): Promise<RemoteEventFieldKey[]> {
   const { spaceId, calendarItemId } = calendar;
   const { item, series } = event;
-  const own = await getBoundEventRemoteStateOfSpaceEvent(client, spaceId, item.id, calendarItemId);
+  const named = await getBoundEventRemoteStateOfSpaceEvent(client, spaceId, item.id, calendarItemId);
+  const own = named === null ? null : read(named, event);
   const state =
     own ??
     (series === null ? null : await getBoundEventRemoteStateOfSpaceEvent(client, spaceId, series.id, calendarItemId));
@@ -200,8 +205,9 @@ export async function settleDeletedChanges(
   client: PoolClient,
   calendar: OverwritingCalendar,
   { lost = [], overwritten = [] }: { lost?: readonly PushedSpaceEvent[]; overwritten?: readonly OverwrittenChange[] },
+  read: StoredRead,
 ): Promise<void> {
-  for (const event of lost) await tellCancelledChange(client, calendar, event);
+  for (const event of lost) await tellCancelledChange(client, calendar, event, read);
   for (const { calendarItemId, eventItemId, name, version } of overwritten) {
     // The other calendar may be of another account of the member.
     const accountItemId = await getAccountOfCalendar(client, calendar.ids, calendarItemId);

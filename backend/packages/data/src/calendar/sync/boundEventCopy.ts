@@ -88,24 +88,28 @@ export function exceptionsByDay(exceptions: readonly BoundRemoteEvent[]): Map<st
   return days;
 }
 
-/** Names the version of the copy: what the provider holds of it, which exceptions it has included. */
-export function versionOfCopy({ master, exceptions }: EventCopy): string {
+/**
+ * Names the version of the copy: what the provider holds of it, which exceptions it has included. `openNonces` are those of
+ * its states whose version in the space is another one, which a run that stopped had not stored.
+ */
+export function versionOfCopy({ master, exceptions }: EventCopy, openNonces: readonly string[]): string {
   const versions = [master, ...exceptions].map(({ remoteId, etag, baseSnapshot }) => {
     const fields = snapshotFields(baseSnapshot);
     return JSON.stringify([remoteId, etag, ...REMOTE_EVENT_FIELD_KEYS.map((key) => fields[key] ?? null)]);
   });
-  return createHash("sha256").update(versions.sort().join("\n")).digest("hex");
+  const named = [...versions.sort(), ...[...openNonces].sort()];
+  return createHash("sha256").update(named.join("\n")).digest("hex");
 }
 
 export function fieldsOf(state: Pick<BoundRemoteEvent, "baseSnapshot">): RemoteEventFields {
   return baseFieldsOf(snapshotFields(state.baseSnapshot));
 }
 
-/** The record of a copy that is paired while `source` is the copy the Event follows. */
-export function pairedBeside(source: EventCopy, window: CalendarSyncWindow): PairedCopy {
+/** The record of a copy that is paired while `source` is the copy the Event follows; `openNonces` as in `versionOfCopy`. */
+export function pairedBeside(source: EventCopy, openNonces: readonly string[], window: CalendarSyncWindow): PairedCopy {
   return {
     base: fieldsOf(source.master),
-    source: { calendarItemId: source.master.calendarItemId, version: versionOfCopy(source), window },
+    source: { calendarItemId: source.master.calendarItemId, version: versionOfCopy(source, openNonces), window },
   };
 }
 

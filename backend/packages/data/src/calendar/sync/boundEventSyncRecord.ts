@@ -26,6 +26,7 @@ import {
 import { followingSnapshot, pairedCopyOf, withPairedCopy } from "./boundEventCopy.js";
 import { lastFieldsOf } from "./boundEventPatch.js";
 import { seriesRemoteIdOf } from "./boundEventSync.js";
+import type { StoredRead } from "./boundEventOverwritten.js";
 import type { BoundRemoteEvent } from "./calendarSyncStore.js";
 import {
   baseFieldsOf,
@@ -156,8 +157,6 @@ export interface ResumeInput {
   ownDay: RemoteEventFields | null;
   /** The state of the member's series, of an exception. */
   series: BoundRemoteEvent | null;
-  /** What the member's other copy has of the event, which can be the version of the record. */
-  others?: readonly RemoteEventFields[];
 }
 
 /** `neitherOf` for a rule, one that every calendar can read. */
@@ -170,13 +169,14 @@ function otherRule(versions: readonly RemoteEventFields[]): string | null {
 
 /**
  * The fields of the version that `record` was made of, as far as they can be told: each value of the version read now
- * that fits, else that of the item or of `others`, else one that neither the version nor the item has. A field without an HMAC has that of the stored version.
+ * that fits, else that of the item or of the stored version, else one that neither the version nor the item has. A field
+ * without an HMAC has that of the stored version.
  * `isSame`: the version read now is that version, in all that the binding shares.
  */
 function recordedFields(
   { fingerprint }: SyncRecord,
   state: BoundRemoteEvent,
-  { version, item, scope, others = [] }: ResumeInput,
+  { version, item, scope }: ResumeInput,
 ): { fields: RemoteEventFields; isSame: boolean } {
   const { nonce } = state;
   const base = dayBaseOf(state);
@@ -191,7 +191,7 @@ function recordedFields(
           isOverride,
         );
   const versions = [version?.fields, held].flatMap((fields) => fields ?? []);
-  const candidates = [...versions, ...others].map((fields) => ({ fields, compared: zoned(fields, base, scope) }));
+  const candidates = [...versions, stored].map((fields) => ({ fields, compared: zoned(fields, base, scope) }));
   const merged: Record<string, unknown> = { ...stored };
   let isWhole = version !== null;
   for (const field of sharedFields(state, scope.privateDetails)) {
@@ -211,7 +211,7 @@ function recordedFields(
   }
   if (fingerprint.exceptionDates !== undefined) {
     const recorded = new Set(fingerprint.exceptionDates);
-    const known = new Set([...versions, ...others, stored].flatMap(({ exceptionDates }) => exceptionDates ?? []));
+    const known = new Set([...versions, stored].flatMap(({ exceptionDates }) => exceptionDates ?? []));
     const dates = [...known].filter((date) => recorded.has(hmacOfDate(nonce, date)));
     merged.exceptionDates = dates.length === 0 ? null : dates;
     const read = version?.fields.exceptionDates ?? [];
@@ -223,45 +223,21 @@ function recordedFields(
 }
 
 /**
- * `base` with the value of `version`, another copy of the event, in each field in which that is no change since the version
- * of `record`, by the HMACs that were made with `state`.
+ * `base` with the value of `to` in each field in which it has that of `from`: `from` is what was known of a version when
+ * `base` was made of it, and `to` what is known now. What `base` got since stays.
  */
-export function withRecordedFields(
+export function withFieldsOf(
   base: RemoteEventFields,
-  version: RemoteEventFields,
-  { fingerprint }: SyncRecord,
-  { state, scope }: { state: BoundRemoteEvent; scope: RecordScope },
+  { from, to }: { from: RemoteEventFields; to: RemoteEventFields },
 ): RemoteEventFields {
-  const { nonce } = state;
-  const compared = zoned(version, dayBaseOf(state), scope);
-  const fitting: Record<string, unknown> = { ...base };
-  for (const field of sharedFields(state, scope.privateDetails)) {
-    if (fingerprint[field] !== hmacOfField(nonce, field, compared)) continue;
-    for (const key of field === "recurrenceRule" ? ([field] as const) : keysOf(field)) fitting[key] = version[key];
-  }
-  if (fingerprint.exceptionDates !== undefined) {
-    const read = (version.exceptionDates ?? []).map((date) => hmacOfDate(nonce, date));
-    const recorded = new Set(fingerprint.exceptionDates);
-    if (read.length === recorded.size && read.every((date) => recorded.has(date))) {
-      fitting.exceptionDates = version.exceptionDates;
-    }
-  }
-  return baseFieldsOf(fitting);
-}
-
-/** `base` with the value of `version` in each field that `record` has: a run brought another one since. */
-export function withoutRecordedFields(
-  base: RemoteEventFields,
-  version: RemoteEventFields,
-  { fingerprint }: SyncRecord,
-): RemoteEventFields {
-  const left: Record<string, unknown> = { ...base };
+  const since = changedFields(from, base);
+  const known: Record<string, unknown> = { ...base };
   for (const field of [...DAY_FIELDS, "recurrenceRule", "exceptionDates"] as const) {
-    if (fingerprint[field] === undefined) continue;
+    if (since.has(field)) continue;
     const keys = field === "recurrenceRule" || field === "exceptionDates" ? ([field] as const) : keysOf(field);
-    for (const key of keys) left[key] = version[key];
+    for (const key of keys) known[key] = to[key];
   }
-  return baseFieldsOf(left);
+  return baseFieldsOf(known);
 }
 
 /** Whether two versions have the same value of the field. */
@@ -314,4 +290,16 @@ export function resumedState(
   const day = withDayBase({ ...snapshot, fields }, withBrought(known, fieldsOfDayBase(known), fields));
   const isPaired = series !== null && pairedCopyOf(series)?.source != null;
   return stored(isPaired ? withPairedCopy(day, { base: fields, source: null }) : day);
+}
+
+/** `StoredRead` by the open records of the states, by nonce. */
+export function storedReadOf(openRecords: ReadonlyMap<string, SyncRecord>): StoredRead {
+  return (state, { item, series, spaceZone, privateDetails }) => {
+    const record = openRecords.get(state.nonce);
+    if (record === undefined) return state;
+    if (record.isGone) return null;
+    const scope = { series: (series ?? item).properties, spaceZone, privateDetails };
+    const input = { version: null, item, scope, spaceId: state.spaceTenantId, ownDay: null, series: null };
+    return resumedState(record, state, input).state;
+  };
 }

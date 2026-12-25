@@ -11,6 +11,7 @@ import type { ItemRow } from "../../types.js";
 import type { CalendarChanges, CalendarSyncWindow, RemoteCalendar, RemoteEvent, RemoteEventFields } from "./adapter.js";
 import type { PairableEvent } from "./boundEventPairing.js";
 import { seriesRemoteIdOf, type BoundChange } from "./boundEventSync.js";
+import type { SyncRecord } from "./boundEventSyncRecord.js";
 import { lockCalendarAccountSync } from "./calendarAccountSyncGuard.js";
 import type { NotifiedCalendar } from "./calendarChangeNotifications.js";
 import type { AppliedSeriesVersion } from "./seriesSplit.js";
@@ -67,10 +68,7 @@ export type TrackedCalendarsSnapshot = ReadonlyArray<
 >;
 
 /** What a space has recorded of a version that no state names yet, for a run that stopped (`boundEventSyncRecord.ts`). */
-export interface OpenSyncRecord {
-  eventItemId: string;
-  isGone: boolean;
-  isNoticeDue: boolean;
+export interface OpenSyncRecord extends SyncRecord {
   /** Whether its binding is active. */
   isLive: boolean;
 }

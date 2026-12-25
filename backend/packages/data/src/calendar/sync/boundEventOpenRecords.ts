@@ -6,6 +6,7 @@ import { runDetachedAsSystem, runInTenant } from "@alldots/shared";
 import { getTenantUserId } from "../../auth/usersStore.js";
 import { withTransaction } from "../../db/pool.js";
 import { getActiveSpaceMembership } from "../../tenancy/membershipsStore.js";
+import { getSourceOfTruthBinding } from "../calendarBindingStore.js";
 import { ownTenantId } from "./boundEventReplacement.js";
 import { seriesRemoteIdOf } from "./boundEventSync.js";
 import { syncTagOf } from "./boundEventSyncRecord.js";
@@ -35,12 +36,22 @@ export async function readOpenSyncRecords(
         ),
       ),
     );
-    for (const { tag, eventItemId, isGone, isNoticeDue, isLive } of records) {
-      const nonce = nonces.get(tag);
-      if (nonce !== undefined) open.set(nonce, { eventItemId, isGone, isNoticeDue, isLive });
+    for (const record of records) {
+      const nonce = nonces.get(record.tag);
+      if (nonce !== undefined) open.set(nonce, record);
     }
   }
   return open;
+}
+
+/** The open records of the user's calendar that the space Event follows; none when it follows another user's. */
+export async function readOwnSourceRecords(
+  pool: Pool,
+  { spaceId, eventId }: { spaceId: string; eventId: string },
+  userId: string,
+): Promise<ReadonlyMap<string, OpenSyncRecord>> {
+  const source = await withTransaction(pool, (client) => getSourceOfTruthBinding(client, spaceId, eventId));
+  return source?.userId === userId ? readOpenSyncRecords(pool, [source.calendarItemId]) : new Map();
 }
 
 /** The states by the space of their Event, which an exception that no item is joined to has from its series. */
