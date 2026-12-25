@@ -29,7 +29,7 @@ import {
   type PutRemoteEventResult,
   type RemoteEventFields,
 } from "./adapter.js";
-import { mergeKeptDay, replacedSinceBrought, type RestoredDay } from "./boundEventDay.js";
+import { mergeKeptDay, replacedSinceBrought, type RestoredDay, valuesOf } from "./boundEventDay.js";
 import {
   forgetKeptDay,
   getKeptDay,
@@ -41,6 +41,7 @@ import {
   boundDayFields,
   boundStartOf,
   notifyOverwritten,
+  notifyReplaced,
   tellCancelledChange,
   type StoredRead,
 } from "./boundEventOverwritten.js";
@@ -430,15 +431,17 @@ async function restoreInSpace(
           privateDetails,
         );
   const final = since.size === 0 ? merge : mergeKeptDay(row, { held, sent }, privateDetails, since);
-  const isToTell = final.notTaken.length > 0 || final.replaced.length > 0 || resumed?.isNoticeDue === true;
+  const isKept = final.notTaken.length > 0 || resumed?.isNoticeDue === true;
   await inPersonalTenantScopeOf(context.pool, context.target.userId, () =>
     storeInMemberTenant(context, plan, async (client) => {
       const { spaceTenantId, spaceEventId, day } = row;
       const stored = { spaceTenantId, spaceEventId, day, ...final.stored, nonce: newSyncNonce() };
       if (!(await storeRestoredDay(client, stored))) return;
-      if (!isToTell) return;
       const calendar = calendarOf(plan.ids, endpoint, spaceId);
-      await notifyOverwritten(client, calendar, eventItemId, final.fields.name, `restored:${randomUUID()}`);
+      const { name } = final.fields;
+      const values = valuesOf(held, final.replaced);
+      if (values.length > 0) await notifyReplaced(client, calendar, [{ eventItemId, name, values }]);
+      if (isKept) await notifyOverwritten(client, calendar, eventItemId, name, `restored:${randomUUID()}`);
     }),
   );
   return { fields: final.fields };

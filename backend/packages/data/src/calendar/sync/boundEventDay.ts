@@ -4,6 +4,7 @@
 // `givenBackFields` which ones go when the member's exception does; both decide per field, with the date, the times and
 // the zone as one.
 import { isDeepStrictEqual } from "node:util";
+import { DateTime } from "luxon";
 import { z } from "zod";
 import { copiedEndDate } from "../duplicateCalendarItem.js";
 import { occurrenceDayOf } from "../cancelledOccurrences.js";
@@ -23,6 +24,7 @@ import {
   isSameSchedule,
   providedVersion,
   SCHEDULE_GROUP_KEYS,
+  scheduleOf,
   seriesFieldsOn,
   snapshotFields,
   textOf,
@@ -239,6 +241,75 @@ export function takenFields(event: DayVersion, comparison: DayComparison, day: D
       return isFree && isChanged(base, field, fields);
     }),
   );
+}
+
+/** A value the space had that a member's change replaced, as their notice tells it. */
+export const replacedValueSchema = z.discriminatedUnion("kind", [
+  z.strictObject({ kind: z.literal("text"), value: z.string() }),
+  z.strictObject({ kind: z.literal("rule"), value: z.string() }),
+  z.strictObject({ kind: z.literal("schedule"), date: z.string(), time: z.string().nullable() }),
+]);
+export type ReplacedValue = z.infer<typeof replacedValueSchema>;
+
+/** What a write of a member's version into the item of the space is made of, each as a push reads it. */
+export interface ItemWrite {
+  before: RemoteEventFields;
+  after: RemoteEventFields;
+  /** The version the member's change was made on: the stored one, or the base the sync compares with. */
+  madeOn: RemoteEventFields;
+  /** Of an exception, what its series gives the day. */
+  given?: RemoteEventFields | null;
+  /** The values a sync of this copy brought into the item. */
+  brought?: Partial<RemoteEventFields> | null;
+}
+
+/** The values `fields` has of the fields `keys`, its schedule as one and no empty one. */
+export function valuesOf(fields: RemoteEventFields, keys: readonly string[]): ReplacedValue[] {
+  const isScheduled = keys.some((key) => key === "schedule" || key === "timeZone" || SCHEDULE_KEYS.has(key));
+  const values: ReplacedValue[] = [];
+  if (isScheduled) values.push({ kind: "schedule", date: fields.date, time: fields.timeFrom?.slice(0, 5) ?? null });
+  for (const key of ["name", "place", "description", "url", "recurrenceRule"] as const) {
+    const value = keys.includes(key) ? textOf(fields[key]) : null;
+    if (value !== null) values.push({ kind: key === "recurrenceRule" ? "rule" : "text", value });
+  }
+  return values;
+}
+
+const SCHEDULE_KEYS: ReadonlySet<string> = new Set(SCHEDULE_GROUP_KEYS);
+
+/** Whether two schedules start and end at the same instants, whatever their zones are called. */
+function isSameTime(one: RemoteEventFields, other: RemoteEventFields): boolean {
+  if (isSameSchedule(one, other)) return true;
+  const [a, b] = [scheduleOf(one), scheduleOf(other)];
+  if (a.timeFrom === null || b.timeFrom === null || a.timeZone === null || b.timeZone === null) return false;
+  const instants = ({ date, endDate, timeFrom, end, timeZone }: typeof a): number[] =>
+    [
+      [date, timeFrom],
+      [endDate ?? date, end],
+    ].map(([day, time]) => DateTime.fromISO(`${day}T${time}`, { zone: timeZone ?? undefined }).toMillis());
+  const [from, to] = [instants(a), instants(b)];
+  return from[0] === to[0] && from[1] === to[1];
+}
+
+/**
+ * The values the write takes from the item that the member did not have in front of them when they changed theirs: a
+ * field of which the item has another value than the version the change was made on, and gets the member's. Not one that
+ * the item has from its series or from a sync of the copy, and no empty one. Answered as the item has them.
+ */
+export function replacedValues({ before, after, madeOn, given, brought }: ItemWrite): ReplacedValue[] {
+  const replaced: ReplacedValue[] = [];
+  for (const group of CHOSEN_GROUPS) {
+    const isSchedule = group.includes("date");
+    const same = (one: RemoteEventFields, other: RemoteEventFields): boolean =>
+      isSchedule ? isSameTime(one, other) : !differsIn(group, one, other);
+    if (same(before, after) || same(before, madeOn) || same(madeOn, after)) continue;
+    if (given != null && same(before, given)) continue;
+    if (brought != null && group.every((key) => Object.hasOwn(brought, key))) {
+      if (same(before, { ...before, ...brought })) continue;
+    }
+    replaced.push(...valuesOf(before, group));
+  }
+  return replaced;
 }
 
 /**

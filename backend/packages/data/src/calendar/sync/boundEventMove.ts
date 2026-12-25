@@ -1,3 +1,4 @@
+import { EVENT_SERIES_ID_PROPERTY_KEY } from "../eventOccurrenceId.js";
 // What a move of a bound event between the source member's own calendars brings along. The deletion of the source's copy
 // makes the member's other copy the Event's source of truth (`applyMasterDeletion`), and in the same transaction of the
 // space this module does what a push that meets a provider's change does: what the member changed on the way is written to
@@ -9,6 +10,7 @@
 // A day the member changed in the copy while it followed is not lost with that, nor when the copy becomes the source in
 // any other way than a move: its state holds what the member started from (`boundEventDay.ts`), and the first pass that
 // finds the copy to be the source settles it (`settleNamedDay`).
+import { cancelGoneDays } from "./boundEventCancellation.js";
 import { isDeepStrictEqual } from "node:util";
 import type { Pool, PoolClient } from "pg";
 import { withSavepoint } from "../../db/pool.js";
@@ -51,6 +53,7 @@ import {
   withDayBase,
   withGiven,
   type DayBase,
+  type ReplacedValue,
 } from "./boundEventDay.js";
 import type { DayField } from "./boundEventDayFields.js";
 import {
@@ -59,6 +62,8 @@ import {
   overwrittenVersionOf,
   type OverwrittenChange,
   type PushedSpaceEvent,
+  replacedIn,
+  type ReplacedNotice,
 } from "./boundEventOverwritten.js";
 import {
   deleteBoundEventPush,
@@ -79,7 +84,6 @@ import {
 } from "./boundEventPatch.js";
 import {
   applyBoundChangeInSpace,
-  cancelGoneDays,
   cancelItem,
   dayWithChoices,
   lockLiveItem,
@@ -128,6 +132,7 @@ import {
 interface MovedChanges {
   lost: PushedSpaceEvent[];
   overwritten: OverwrittenChange[];
+  replaced: ReplacedNotice[];
 }
 
 /** A version of the new copy that is left to a merge: as it was read, and the snapshot that is stored for that. */
@@ -238,12 +243,13 @@ async function carryOverMove(
     waiting: new Map(),
     lost: [],
     overwritten: [],
+    replaced: [],
     unwritten: [],
     left: new Map(),
     stored: new Map(),
   };
-  const { lost, overwritten, unwritten } = move;
-  const moved = { lost, overwritten };
+  const { lost, overwritten, replaced, unwritten } = move;
+  const moved = { lost, overwritten, replaced };
   const live = await lockLiveItem(client, events, eventId);
   const master = live ?? (await getItemById(client, events.id, eventId));
   if (master === null) return moved;
@@ -253,6 +259,11 @@ async function carryOverMove(
   const open = await openRecordsOf(client, userId, read);
   // One that the pass has not offered yet is none: it is offered after the move, as a new exception.
   const stored = read.filter((state) => !isUnoffered(state) || open.has(state.nonce));
+  for (const state of stored) {
+    const record = open.get(state.nonce);
+    if (record?.replaced == null) continue;
+    replaced.push({ eventItemId: record.eventItemId, name: lastFieldsOf(state).name, values: record.replaced });
+  }
   const left = stillLeft(stored, leftVersions, successor.calendarItemId);
   move.left = left;
   const states = stored.map((state) =>
@@ -422,7 +433,7 @@ async function resumeCopies(
  * bases of their days and tells what the member lost: none that is left to a merge. Answers their remote ids.
  */
 async function recordCopy(
-  { client, events, binding, successor, overwritten, left }: Move,
+  { client, events, binding, successor, overwritten, left, replaced }: Move,
   states: readonly BoundRemoteEvent[],
 ): Promise<string[]> {
   const scope = await recordScopeOf(client, events.id, binding);
@@ -438,6 +449,7 @@ async function recordCopy(
       isGone: false,
       wasSource: true,
       isNoticeDue: overwritten.some(({ eventItemId }) => eventItemId === state.spaceEventId),
+      replaced: replacedOfItem({ replaced }, state.spaceEventId),
     });
     recorded.push(state.remoteId);
   }
@@ -902,6 +914,7 @@ async function dropException(
     isGone: true,
     wasSource: true,
     isNoticeDue: record?.isNoticeDue === true || (lost !== null && isLossTold(lost, state)),
+    replaced: record?.replaced ?? null,
   });
   if (hasDay) {
     await setBackToSeries(client, { item, series, day, givenBack: push === undefined ? givenBack : null }, binding);
@@ -911,21 +924,33 @@ async function dropException(
   await deleteBoundEventPush(client, item.id);
 }
 
+/** What the move replaced in the item and has to tell, `null` for nothing. */
+function replacedOfItem({ replaced }: Pick<Move, "replaced">, eventItemId: string): ReplacedValue[] | null {
+  const values = replaced.filter((notice) => notice.eventItemId === eventItemId).flatMap((notice) => notice.values);
+  return values.length === 0 ? null : values;
+}
+
 /**
  * Writes what the move brings to one item. `false` when it is left to the merge of the item's next push, compared with
  * `base`, as an Event rule refuses it: the item keeps its values. `state` is the version as it was read, which
  * `leaveVersionToMerge` has to find again.
  */
 async function writeUnlessRefused(
-  { client, events, binding, unwritten, left, stored }: Move,
+  move: Move,
   item: ItemRow,
   patch: Record<string, unknown>,
   state: BoundRemoteEvent,
   base: RemoteEventFields,
 ): Promise<boolean> {
+  const { client, events, binding, unwritten, left, stored } = move;
   if (left.has(state.remoteId)) return false;
+  const seriesId = item.properties[EVENT_SERIES_ID_PROPERTY_KEY];
+  const series = typeof seriesId === "string" ? await getItemById(client, events.id, seriesId) : null;
+  const brought = dayBaseOf(state)?.brought ?? null;
+  const taken = await replacedIn(client, { item, patch, series: series?.properties ?? null, madeOn: base, brought });
   try {
     await withSavepoint(client, () => writeBoundItem(client, events.id, item.id, patch, binding.userId));
+    move.replaced.push(...(taken.replaced ?? []));
     return true;
   } catch (error) {
     if (!(error instanceof ValidationError)) throw error;
@@ -999,8 +1024,11 @@ async function settleNamedDay(
   const taken = takenFields(event, { kind: "unsettled", base: day.base, row, chosen }, shown);
   const fields = inOwnZone(event.fields, day.base, series.properties);
   const patch = exceptionPatch({ ...event, fields }, item.properties, { privateDetails, taken, isNew });
+  const madeOn = providedVersion(row)?.fields ?? lastFieldsOf(row);
+  const brought = day.base.brought;
+  const told = await replacedIn(client, { item, patch, series: series.properties, madeOn, brought });
   await writeBoundItem(client, events.id, item.id, patch, userId);
-  return pending === null ? applied : { ...applied, resumePush: true };
+  return pending === null ? { ...applied, ...told } : { ...applied, ...told, resumePush: true };
 }
 
 /** Whether a cancelled occurrence item has, but for being cancelled, only what its series gives the day. */

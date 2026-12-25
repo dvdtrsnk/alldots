@@ -2,6 +2,7 @@
 // (`boundEventSyncRecord.ts`). This module is its only writer. The rows are read and written in the scope of the space.
 import { z } from "zod";
 import type { Queryable } from "../../db/pool.js";
+import { replacedValueSchema } from "./boundEventDay.js";
 import type { SyncRecord } from "./boundEventSyncRecord.js";
 
 const hmac = z.string().optional();
@@ -25,9 +26,11 @@ const recordRow = z.object({
   is_gone: z.boolean(),
   was_source: z.boolean(),
   is_notice_due: z.boolean(),
+  replaced_values: z.array(replacedValueSchema).nullable(),
 });
 
-const RECORD_COLUMNS = "r.event_item_id, r.binding_id, r.tag, r.fingerprint, r.is_gone, r.was_source, r.is_notice_due";
+const RECORD_COLUMNS =
+  "r.event_item_id, r.binding_id, r.tag, r.fingerprint, r.is_gone, r.was_source, r.is_notice_due, r.replaced_values";
 
 function recordOf(raw: Record<string, unknown>): SyncRecord {
   const row = recordRow.parse(raw);
@@ -39,6 +42,7 @@ function recordOf(raw: Record<string, unknown>): SyncRecord {
     isGone: row.is_gone,
     wasSource: row.was_source,
     isNoticeDue: row.is_notice_due,
+    replaced: row.replaced_values,
   };
 }
 
@@ -54,11 +58,12 @@ export async function writeSyncRecord(client: Queryable, record: SyncRecord): Pr
   );
   await client.query(
     `INSERT INTO bound_event_sync_records AS r
-       (event_item_id, binding_id, tag, fingerprint, is_gone, was_source, is_notice_due)
-     SELECT i.id, $2, decode($3, 'base64'), $4::jsonb, $5, $6, $7 FROM items i WHERE i.id = $1
+       (event_item_id, binding_id, tag, fingerprint, is_gone, was_source, is_notice_due, replaced_values)
+     SELECT i.id, $2, decode($3, 'base64'), $4::jsonb, $5, $6, $7, $8::jsonb FROM items i WHERE i.id = $1
      ON CONFLICT (tenant_id, event_item_id, binding_id) DO UPDATE SET
        tag = EXCLUDED.tag, fingerprint = EXCLUDED.fingerprint, is_gone = EXCLUDED.is_gone,
-       was_source = EXCLUDED.was_source, is_notice_due = EXCLUDED.is_notice_due`,
+       was_source = EXCLUDED.was_source, is_notice_due = EXCLUDED.is_notice_due,
+       replaced_values = EXCLUDED.replaced_values`,
     [
       record.eventItemId,
       record.bindingId,
@@ -67,6 +72,7 @@ export async function writeSyncRecord(client: Queryable, record: SyncRecord): Pr
       record.isGone,
       record.wasSource,
       record.isNoticeDue,
+      record.replaced === null ? null : JSON.stringify(record.replaced),
     ],
   );
 }

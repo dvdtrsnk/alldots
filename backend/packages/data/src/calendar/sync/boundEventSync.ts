@@ -26,7 +26,6 @@ import { getSystemTimezone } from "../../systemSettings.js";
 import type { DatabaseRow, ItemRow } from "../../types.js";
 import { getActiveSpaceMembership, getCalendarWriteThrough } from "../../tenancy/membershipsStore.js";
 import { copyItemMemberValues, lockMembersWithValues } from "../../personalValues/memberPropertyValuesStore.js";
-import { changedEventFields } from "./eventMerge.js";
 import {
   endMemberBindings,
   getSourceOfTruthBinding,
@@ -38,9 +37,9 @@ import {
   type MemberBindingKey,
   type SpaceEventBinding,
 } from "../calendarBindingStore.js";
-import { EVENT_OCCURRENCE_DATE_PROPERTY_KEY, EVENT_SERIES_ID_PROPERTY_KEY } from "../eventOccurrenceId.js";
+import { EVENT_SERIES_ID_PROPERTY_KEY } from "../eventOccurrenceId.js";
 import { EVENT_RECURRENCE_END_PROPERTY_KEY, EVENT_RECURRENCE_PROPERTY_KEY } from "../eventRecurrenceRule.js";
-import { changesDays, hasOccurrenceAt, isDayGone, isPastEvent } from "../occurrenceReset.js";
+import { changesDays, hasOccurrenceAt, isDayGone } from "../occurrenceReset.js";
 import {
   clearsRecurrenceReplacedByProviderRule,
   dayOfStart,
@@ -58,7 +57,6 @@ import {
   type UnsentBoundEventPush,
   isBoundEventPushSent,
   listPersonFields,
-  recordBoundEventPushCancelled,
   recordBoundEventPushIntent,
   restartBoundSeriesDayAttempts,
 } from "./boundEventPushStore.js";
@@ -73,17 +71,24 @@ import {
   takenFields,
   withGiven,
   withoutChosenSince,
-  waitedFields,
   type ChosenFields,
   type DayBase,
   type DayComparison,
   type DayInSpace,
+  fieldsOfDayBase,
 } from "./boundEventDay.js";
-import type { OverwrittenChange, PushedSpaceEvent } from "./boundEventOverwritten.js";
+import { replacedIn } from "./boundEventOverwritten.js";
+import { bringsSomething, leftOf, whileWaiting } from "./boundEventLeft.js";
+import type { BoundChangeOptions, BoundSpaceOutcome, SourceVersionRead } from "./boundEventSyncTypes.js";
 import { enqueueCalendarBoundEventPush } from "./calendarAccountSyncEnqueue.js";
-import { applyMasterDeletion } from "./boundEventCancellation.js";
-import type { DeletionDecision } from "./heldDeletions.js";
-import { recordChange, repeatedOutcome, resumeChange, type BoundWriter } from "./boundEventSyncResume.js";
+import { applyMasterDeletion, cancelGoneDays } from "./boundEventCancellation.js";
+import {
+  recordChange,
+  repeatedOutcome,
+  replacedByRecord,
+  resumeChange,
+  type BoundWriter,
+} from "./boundEventSyncResume.js";
 import { withoutPairedCopy } from "./boundEventCopy.js";
 import { findOccurrenceItemId, trashedOccurrenceIds } from "./boundEventOccurrences.js";
 import { withMergedExceptionDates } from "./eventMerge.js";
@@ -101,10 +106,10 @@ import {
   itemWhenLeftOf,
   waitedOf,
   localEventFields,
-  type LeftVersion,
   REMOTE_EVENT_FIELD_KEYS,
   snapshotFields,
   snapshotOf,
+  providedVersion,
 } from "./remoteEventPatch.js";
 import {
   besideOf,
@@ -122,6 +127,14 @@ import {
   lastFieldsOf,
   type SetBackDay,
 } from "./boundEventPatch.js";
+
+export type {
+  BoundChangeOptions,
+  BoundSpaceOutcome,
+  CopyMove,
+  NamedDay,
+  SourceVersionRead,
+} from "./boundEventSyncTypes.js";
 
 /** What the sync of a bound Event needs of its binding: the space, the member, its role and what the member shares. */
 export interface BoundBinding {
@@ -289,65 +302,6 @@ export function boundCancellations(
   });
 }
 
-/**
- * `ended`: the binding is not active any more, or its member is no member of the space, so nothing was written.
- * `held`: the source's copy of a series master or single Event is gone and it is not known yet whether the member
- * cancelled the event (`decideDeletion`), so nothing was written.
- * `pendingPush`: a member's change of the Event waits for its push to the calendar the provider's change came from, so
- * nothing was written; the stored state must stay, for the push to meet the provider's version and merge. With `stopped`
- * an earlier run made an item of the new exception, which `state` names: that takes the place of the stored one.
- * `storedAnew`: a push stored a version of its own since the change was read, which may be the newer one, so nothing was
- * written.
- * `applied`: the provider's answer may be stored; `spaceEventId` is the space Event the state of an exception names,
- * `null` when it names the member's own tenant: the series is gone from the space or, with `heldBack`, the exception is
- * held back. With `resumePush` the exception met an occurrence
- * that has a push waiting: `resumeExceptionPush` follows once the exception's state is stored. `mergeBase` is what the
- * occurrence was before the member's change that push carries; the state is stored with it instead of the exception's
- * fields and without an ETag, so that the push reads the exception and merges it with the change. `reset`: the
- * exception's item is a plain occurrence of the series again, by this change with no push state (`done`), or since an
- * `earlier` one, with what a member changed after that. `lost` are the cancelled Events whose change was waiting for its
- * push: the caller tells the member before it deletes their states, and the push queued for each does when it does not
- * get there. After a move to the member's other copy they are the Events that lost their change with it, and
- * `overwritten` those that got that copy's value instead of theirs or kept one that the member had changed there, which
- * the caller tells too; `movedTo` is the calendar of that copy. `follows` is set for a change of a copy that is not the Event's source: whether it was
- * `brought` into the space or only `stored`; `isSecondCopy` when that copy was paired beside the member's own source.
- * `namedBeside` says, of an exception whose state comes to name an item, whether that has only its series' content or
- * content of its own (`DayBase`). `comparedDays` are the exceptions of the member's other copy, by remote id, whose days a
- * move compared, so that their states keep no base (`withDayBase`), and `recordedIds` the events of that copy of which it
- * wrote a record (`SyncRecord`), whose states get another nonce. `resumed` is set when an earlier run had written the
- * space and stopped: the change with the state as that run would have stored it, and whether the member is still to be
- * told of a value it took.
- */
-export type BoundSpaceOutcome =
-  | { kind: "ended" }
-  | { kind: "held" }
-  /** `readsFirst`: that push had ended, so it reads the provider before it writes. */
-  | { kind: "pendingPush"; readsFirst?: true; stopped?: { state: BoundRemoteEvent; isNoticeDue: boolean } }
-  | { kind: "storedAnew" }
-  | {
-      kind: "applied";
-      spaceEventId: string | null;
-      heldBack?: true;
-      resumePush?: true;
-      /** The push that `resumePush` queues had ended, so it reads the provider before it writes. */
-      readsFirst?: true;
-      mergeBase?: RemoteEventFields;
-      /** The space cannot take the version now: the state keeps it beside its merge base. */
-      left?: LeftVersion;
-      /** A version that was left changes a value the space chose since, which stays. */
-      keptInSpace?: true;
-      reset?: "done" | "earlier";
-      lost?: PushedSpaceEvent[];
-      overwritten?: OverwrittenChange[];
-      movedTo?: string;
-      follows?: "brought" | "stored";
-      isSecondCopy?: boolean;
-      namedBeside?: "series" | "content";
-      comparedDays?: string[];
-      recordedIds?: string[];
-      resumed?: { change: BoundChange; isNoticeDue: boolean };
-    };
-
 /** The base of the day of an exception that no state joins to an item; `ownDay` is as in `BoundChangeOptions`. */
 export function baseOfUnjoined(
   { live, event, former }: Extract<BoundChange, { kind: "create" }>,
@@ -399,7 +353,7 @@ export function spacePatch(
   return patch;
 }
 
-async function liveItem(client: PoolClient, eventsDatabaseId: string, itemId: string): Promise<ItemRow | null> {
+export async function liveItem(client: PoolClient, eventsDatabaseId: string, itemId: string): Promise<ItemRow | null> {
   const item = await getItemById(client, eventsDatabaseId, itemId);
   return item === null || item.deletedAt !== null ? null : item;
 }
@@ -564,8 +518,11 @@ async function takeException(
   const fields = inOwnZone(event.fields, base, series);
   const isNew = held === null || isNewVersion(event, held);
   const patch = exceptionPatch({ ...event, fields }, item.properties, { privateDetails, taken, isNew });
+  const madeOn = held === null ? fieldsOfDayBase(base) : (providedVersion(held)?.fields ?? lastFieldsOf(held));
+  const replaced = await replacedIn(client, { item, patch, series, madeOn, brought: base.brought });
   await writeBoundItem(client, events.id, item.id, patch, binding.userId);
-  return pending === null ? applied : { ...applied, resumePush: true, ...readsFirst };
+  const written = { ...applied, ...replaced };
+  return pending === null ? written : { ...written, resumePush: true, ...readsFirst };
 }
 
 /**
@@ -906,15 +863,21 @@ async function writeInSpace(
   if (resumed?.isSame === true) return repeatedOutcome(client, found, resumed, writer);
   const next = resumed?.change ?? found;
   const outcome = await applyChange(client, next, writer, options);
+  const carried = resumed === null ? [] : replacedByRecord(resumed.record, next);
+  const told =
+    outcome.kind === "applied" && carried.length > 0
+      ? { ...outcome, replaced: [...(outcome.replaced ?? []), ...carried] }
+      : outcome;
   const recorded = { ...options, state: stateOf(change), open: resumed?.record ?? null };
-  await recordChange(client, next, outcome, writer, recorded);
+  await recordChange(client, next, told, writer, recorded);
   // The push has to find the state of the item, which only an earlier run joined the exception to.
   const isUnjoined = stateOf(found)?.spaceTenantId !== binding.spaceId;
   if (resumed !== null && outcome.kind === "pendingPush" && isUnjoined && next.kind !== "create") {
-    return { ...outcome, stopped: { state: next.live.row, isNoticeDue: resumed.record.isNoticeDue } };
+    const { isNoticeDue } = resumed.record;
+    return { ...outcome, stopped: { state: next.live.row, isNoticeDue, replaced: carried } };
   }
-  if (resumed === null || outcome.kind !== "applied") return outcome;
-  return { ...outcome, resumed: { change: next, isNoticeDue: resumed.record.isNoticeDue } };
+  if (resumed === null || told.kind !== "applied") return told;
+  return { ...told, resumed: { change: next, isNoticeDue: resumed.record.isNoticeDue } };
 }
 
 /** One change of an exception, or of a new version of a master, under the locks of `writeInSpace`. */
@@ -1024,64 +987,21 @@ async function applyChange(
       ? await settledPatch(client, events.id, change, item.properties)
       : spacePatch(live, free === null ? change.event : { ...change.event, fields: free.fields }, item.properties);
   if (isException && isMerged) patch[EVENT_CANCELLED_PROPERTY_KEY] = null;
+  // A push tells what it replaced itself.
+  const series = isException ? await liveItem(client, events.id, binding.masterEventId) : null;
+  const madeOn = comparedBaseOf(row, change.event.fields);
+  const brought = dayBaseOf(row)?.brought ?? null;
+  const replaced = isPush
+    ? {}
+    : await replacedIn(client, { item, patch, series: series?.properties ?? null, madeOn, brought });
   await writeBoundItem(client, events.id, item.id, patch, binding.userId);
   if (!isException && changesDays(change.event.fields, snapshotFields(row.baseSnapshot))) {
     // An observer's exception does not take the item over.
     const keptDays = isSource ? options.exceptionDays : undefined;
     await cancelGoneDays(client, events.id, live.binding, { source, keptDays });
   }
-  const written: BoundSpaceOutcome = isSource ? applied : { ...applied, follows: "brought" };
+  const written: BoundSpaceOutcome = { ...applied, ...replaced, ...(isSource ? {} : { follows: "brought" }) };
   return free?.isKept === true ? { ...written, keptInSpace: true } : written;
-}
-
-function waitedMark(row: BoundRemoteEvent): Pick<LeftVersion, "waited"> {
-  const waited = waitedOf(row);
-  return waited === null ? {} : { waited };
-}
-
-/** `left`, a version left because a change of the item waits, with what that change had changed. */
-async function whileWaiting(
-  left: LeftVersion,
-  {
-    item,
-    source,
-    privateDetails,
-    sourceVersionOf,
-  }: {
-    item: ItemRow;
-    source: SpaceEventBinding | null;
-    privateDetails: boolean;
-    sourceVersionOf: SourceVersionRead | undefined;
-  },
-): Promise<LeftVersion> {
-  const { base, itemWhenLeft } = left;
-  if (itemWhenLeft === null || source === null) return left;
-  const stored = (await sourceVersionOf?.(source, item)) ?? null;
-  const isPrivate = privateDetails || source.privateDetails;
-  return { ...left, waited: waitedFields({ item: itemWhenLeft, source: stored, base, privateDetails: isPrivate }) };
-}
-
-/** Whether the version has something to write once the item is free, or something to tell its member. */
-function bringsSomething(version: RemoteEventFields, { base, itemWhenLeft, waited }: LeftVersion): boolean {
-  if (itemWhenLeft === null || waited === undefined) return true;
-  const { fields, isKept } = withoutChosenSince(version, { base, itemWhenLeft, now: itemWhenLeft, waited });
-  // A value the item has already is none to bring, as one of a detail first seen is.
-  const toWrite = new Set(changedEventFields(itemWhenLeft, fields));
-  return isKept || changedEventFields(base, fields).some((key) => toWrite.has(key));
-}
-
-/** What is left of the change of `item`, live or trashed, which the space cannot take now. */
-async function leftOf(
-  client: PoolClient,
-  { live: { row }, event }: Exclude<BoundChange, { kind: "cancel" }>,
-  item: ItemRow,
-  isSource: boolean,
-): Promise<LeftVersion> {
-  const base = comparedBaseOf(row, event.fields);
-  const known = itemWhenLeftOf(row);
-  if (known !== null || isSource) return { base, itemWhenLeft: known, ...waitedMark(row) };
-  const isException = seriesRemoteIdOf(row) !== null;
-  return { base, itemWhenLeft: localEventFields(item.properties, await getSystemTimezone(client), isException) };
 }
 
 /**
@@ -1102,35 +1022,6 @@ async function isDayWithoutItem(
   }
   if (!isPairedSeries || source?.userId !== binding.userId) return true;
   return (await pendingPushTo(client, source, row.spaceEventId))?.operation !== "delete";
-}
-
-/**
- * The provider changed the days of the series, which the caller holds and has written: marks each live occurrence item
- * no provider holds `cancelled` when its day is none of the series any more, except a past one, which took place.
- * A change of it that waited for its push is lost, and that push tells it. A waiting restore, whose day the series may lack, goes on. `keptDays` are the days
- * the provider has an exception of, whether its item took anything of it or not.
- */
-export async function cancelGoneDays(
-  client: PoolClient,
-  eventsDatabaseId: string,
-  { masterEventId, userId }: BoundBinding,
-  { source, keptDays }: { source: SpaceEventBinding | null; keptDays: ReadonlySet<string> | undefined },
-): Promise<void> {
-  const series = await liveItem(client, eventsDatabaseId, masterEventId);
-  if (series === null) return;
-  const spaceZone = await getSystemTimezone(client);
-  for (const itemId of await seriesItemIds(client, eventsDatabaseId, masterEventId)) {
-    const item = await lockItemById(client, eventsDatabaseId, itemId);
-    const day = item?.properties[EVENT_OCCURRENCE_DATE_PROPERTY_KEY];
-    if (item === null || typeof day !== "string" || item.properties[EVENT_CANCELLED_PROPERTY_KEY] === true) continue;
-    if (keptDays?.has(day) || isPastEvent(item.properties, spaceZone)) continue;
-    if (!(await isDayGone(client, series.properties, day))) continue;
-    const pending = await pendingPushTo(client, source, itemId);
-    if (pending?.restoresDay && !pending.isEnded) continue;
-    await cancelItem(client, eventsDatabaseId, itemId, userId);
-    if (source === null || (await recordBoundEventPushCancelled(client, itemId, source.id)) === null) continue;
-    await enqueueCalendarBoundEventPush(client, itemId);
-  }
 }
 
 /**
@@ -1180,69 +1071,6 @@ export async function inSpaceAsMember<T>(
       throw error;
     }
   }
-}
-
-type AppliedChange = Extract<BoundSpaceOutcome, { kind: "applied" }>;
-
-/** A move of the Event's source from one of the member's calendars to another. */
-export interface CopyMove {
-  events: DatabaseRow;
-  /** The sync's view of `source`, as it was. */
-  binding: BoundBinding;
-  /** The binding that ended, as it was read. */
-  source: SpaceEventBinding;
-  successor: SpaceEventBinding;
-}
-
-/** A day of the source's copy that the space does not have as the member does, and what the provider has of it now. */
-export interface NamedDay {
-  events: DatabaseRow;
-  change: Exclude<BoundChange, { kind: "create" }>;
-  base: DayBase;
-  source: SpaceEventBinding;
-}
-
-export type SourceVersionRead = (source: SpaceEventBinding, item: ItemRow) => Promise<RemoteEventFields | null>;
-
-export interface BoundChangeOptions {
-  /**
-   * The provider's version the push of this revision merged: it is written although that change is still pending,
-   * unless a newer one is.
-   */
-  mergeOfRevision?: number;
-  /**
-   * Whether a push stored another version of the event since the change was read. Asked while the space transaction holds
-   * the Event's row with no change of it pending; it must read in a transaction of its own that waits for no lock.
-   */
-  isStoredAnew?: () => Promise<boolean>;
-  /** The stored version of the source's copy of the item, `null` when it cannot be told (`readSourceVersion`). */
-  sourceVersionOf?: SourceVersionRead | undefined;
-  /**
-   * What becomes of the Event whose source's copy is deleted while no other copy of the member's is bound to it, by the
-   * Event's UID; without it the deletion is held. It must read in a transaction of its own that waits for no lock.
-   */
-  decideDeletion?: (eventUid: string | null) => Promise<DeletionDecision>;
-  /**
-   * Runs in the space's transaction after a deletion made the member's other copy the Event's source, before any item is
-   * locked: writes what the member changed with the move and leaves the waiting changes to that copy's calendar.
-   */
-  carryMove?: (
-    client: PoolClient,
-    move: CopyMove,
-  ) => Promise<Pick<AppliedChange, "lost" | "overwritten" | "comparedDays" | "recordedIds">>;
-  /**
-   * Runs instead of the change when it is of a day marked with its base (`withDayBase`) and the copy is the Event's source
-   * by now, under the locks of the change and before any item is locked.
-   */
-  settleNamedDay?: (client: PoolClient, day: NamedDay) => Promise<BoundSpaceOutcome>;
-  /** For a series: the days the calendar has an exception of, those the same pass brings included. */
-  exceptionDays?: ReadonlySet<string>;
-  /** For an exception: what the member's own series gives its day by now, `null` when that is not known. */
-  ownDay?: RemoteEventFields | null;
-  /** For an exception that has a state of its own: that of the member's series. */
-  ownSeries?: BoundRemoteEvent | null;
-  /** The change takes a value that waited for its push, which the caller tells the member once the state is stored. */
-  takesWaiting?: boolean;
 }
 
 /**

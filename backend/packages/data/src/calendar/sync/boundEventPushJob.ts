@@ -50,7 +50,14 @@ import {
   type RemoteEventRef,
 } from "./adapter.js";
 import { exceptionDaysOf, fieldsOf } from "./boundEventCopy.js";
-import { asMergeBase, dayBaseOf, ownSeriesFieldsOn } from "./boundEventDay.js";
+import {
+  asMergeBase,
+  dayBaseOf,
+  ownSeriesFieldsOn,
+  replacedValues,
+  valuesOf,
+  type ReplacedValue,
+} from "./boundEventDay.js";
 import { forgetKeptDay, keepBoundDay, type KeptDayKey } from "./boundEventKeptDayStore.js";
 import { CALENDAR_SYNC_ADAPTERS } from "./adapters/index.js";
 import { comparedBaseOf, lastFieldsOf } from "./boundEventPatch.js";
@@ -64,6 +71,7 @@ import {
   boundEventFields,
   deletedVersionOf,
   notifyOverwritten,
+  notifyReplaced,
   overwrittenVersionOf,
   tellCancelledChange,
 } from "./boundEventOverwritten.js";
@@ -179,7 +187,14 @@ type MemberResult =
   | { kind: "sent"; recurrenceId: string | null }
   | { kind: "deleted" }
   | { kind: "conflict" }
-  | { kind: "merge"; plan: Extract<Executable, { kind: "update" }>; remote: RemoteEvent; merge: EventMerge }
+  | {
+      kind: "merge";
+      plan: Extract<Executable, { kind: "update" }>;
+      remote: RemoteEvent;
+      merge: EventMerge;
+      /** The values of the item that the merge takes, which the member is told. */
+      replaced: ReplacedValue[];
+    }
   /** The exception is gone and its series is not; the space takes its deletion. */
   | { kind: "remoteGone"; plan: Extract<Executable, { kind: "update" }>; isReset: boolean }
   /** The remote event is gone and the binding has another one with its UID by now, or the state of it is gone too. */
@@ -610,9 +625,13 @@ async function tellOpenRecord(
   { state, endpoint, ids }: Pick<Extract<Executable, { kind: "goneDay" }>, "state" | "endpoint" | "ids">,
 ): Promise<void> {
   const open = openRecordOf(target, state);
-  if (open?.isNoticeDue !== true) return;
+  if (open === undefined || open === null) return;
+  const calendar = calendarOf(ids, endpoint, spaceId);
+  const { name } = lastFieldsOf(state);
+  if (open.replaced !== null) await notifyReplaced(client, calendar, [{ eventItemId, name, values: open.replaced }]);
+  if (!open.isNoticeDue) return;
   const version = open.isGone ? deletedVersionOf(state) : overwrittenVersionOf(state);
-  await notifyOverwritten(client, calendarOf(ids, endpoint, spaceId), eventItemId, lastFieldsOf(state).name, version);
+  await notifyOverwritten(client, calendar, eventItemId, name, version);
 }
 
 async function deleteRemote(
@@ -842,7 +861,9 @@ function mergeOf(
 ): MemberResult {
   const base = comparedFields(state.baseSnapshot, remote, { ...plan.fields }, false);
   const merge = mergeBoundEventFields(base, plan.fields, remote.fields);
-  return { kind: "merge", plan, remote, merge };
+  const taken = { before: plan.fields, after: merge.fields, madeOn: baseFieldsOf(base) };
+  const replaced = merge.overwritten.length === 0 ? [] : replacedValues(taken);
+  return { kind: "merge", plan, remote, merge, replaced };
 }
 
 /**
@@ -870,7 +891,9 @@ async function takeRemoteDeletion(
     storeInMemberTenant(context, plan, async (client) => {
       await deleteBoundEventRemoteStates(client, state.calendarItemId, [state.remoteId]);
       if ((overwritten.length > 0 && reset !== "earlier") || resumed?.isNoticeDue === true) {
-        await notifyOverwritten(client, calendar, context.eventItemId, plan.fields.name, deletedVersionOf(state));
+        const values = isReset ? valuesOf(plan.fields, overwritten) : [];
+        const version = deletedVersionOf(state);
+        await notifyOverwritten(client, calendar, context.eventItemId, plan.fields.name, version, values);
       }
     }),
   );
@@ -913,7 +936,7 @@ async function takeRemoteVersion(
   context: PushContext,
   result: Extract<MemberResult, { kind: "merge" }>,
 ): Promise<CalendarEventPushResult> {
-  const { plan, remote, merge } = result;
+  const { plan, remote, merge, replaced } = result;
   const { state, endpoint } = plan;
   // A rule the provider changed takes no day away that the calendar has an exception of.
   const exceptionDays = await inPersonalTenantOf(context.pool, context.target.userId, async (client) =>
@@ -936,14 +959,18 @@ async function takeRemoteVersion(
   if (applied.kind === "ended") return settle(context, "sent", null, { kind: "nothing" });
   if (applied.kind === "pendingPush") return { kind: "superseded" };
   const isNoticeDue = applied.kind === "applied" && applied.resumed?.isNoticeDue === true;
+  // What an earlier run of a sync replaced and could not tell.
+  const carried = applied.kind === "applied" ? (applied.replaced ?? []) : [];
   const needsPush = changedEventFields(remote.fields, merge.fields).length > 0;
   const outcome = await inPersonalTenantScopeOf(context.pool, context.target.userId, async () => {
     await storeInMemberTenant(context, plan, async (client) => {
       await storeMerged(client, state, remote, { ref: remote, fields: remote.fields });
+      const calendar = calendarOf(plan.ids, endpoint, context.spaceId);
+      await notifyReplaced(client, calendar, carried);
       if (merge.overwritten.length > 0 || isNoticeDue) {
-        const calendar = calendarOf(plan.ids, endpoint, context.spaceId);
-        const version = overwrittenVersionOf(remote);
-        await notifyOverwritten(client, calendar, context.eventItemId, merge.fields.name, version);
+        // Without an ETag the version has no name of its own.
+        const version = remote.etag === null ? `overwritten:${randomUUID()}` : overwrittenVersionOf(remote);
+        await notifyOverwritten(client, calendar, context.eventItemId, merge.fields.name, version, replaced);
       }
     });
     if (!needsPush) return "sent" as const;

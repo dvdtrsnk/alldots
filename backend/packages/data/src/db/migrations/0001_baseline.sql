@@ -1110,7 +1110,8 @@ GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.bound_event_kept_days TO alldo
 -- member's `bound_event_remote_state` as the key, so no other member can tell a value from it. It says something only
 -- while `tag` fits that nonce, which the member's transaction renews. `is_gone`: the version was the deletion of an
 -- exception; `was_source`: the copy was the Event's source of truth; `is_notice_due`: the member is still to be told that
--- the change took a value that waited for its push, or that a move gave up one of theirs.
+-- the change took a value that waited for its push, or that a move gave up one of theirs. `replaced_values`: the former
+-- values of the item that the version replaced, which the member is still to be told; no route answers them.
 CREATE TABLE public.bound_event_sync_records (
     tenant_id uuid DEFAULT public.app_tenant_default() NOT NULL,
     event_item_id uuid NOT NULL,
@@ -1120,6 +1121,7 @@ CREATE TABLE public.bound_event_sync_records (
     is_gone boolean NOT NULL,
     was_source boolean NOT NULL,
     is_notice_due boolean NOT NULL,
+    replaced_values jsonb,
     CONSTRAINT bound_event_sync_records_fingerprint_check CHECK ((jsonb_typeof(fingerprint) = 'object'::text)),
     CONSTRAINT bound_event_sync_records_tag_check CHECK ((octet_length(tag) = 32))
 );

@@ -57,8 +57,8 @@ import { dayBaseOf, newDayBase, withDayBase, withGiven } from "./boundEventDay.j
 import { applyBoundChangeWithMove } from "./boundEventMove.js";
 import { returnCancelledEvent } from "./boundEventReturn.js";
 import {
-  deletedVersionOf,
   notifyOverwritten,
+  notifyReplaced,
   overwrittenVersionOf,
   settleDeletedChanges,
   tellCancelledChange,
@@ -134,6 +134,10 @@ import {
   isNewSeriesVersion,
   leftToMerge,
   ownSourceCopy,
+  joinStopped,
+  resumedNotice,
+  tellResumed,
+  insertInPlace,
 } from "./boundEventPassStates.js";
 import { readOwnSourceRecords, spaceOfState } from "./boundEventOpenRecords.js";
 import { storedReadOf } from "./boundEventSyncRecord.js";
@@ -239,7 +243,9 @@ export async function tellLeftCancellations(
     changes.push(...cancelled.map((change) => ({ spaceId, ...change })));
   }
   const due = rows.flatMap((row) => {
-    const spaceId = openRecords.get(row.nonce)?.isNoticeDue === true ? spaceOfState(row, rows) : null;
+    const open = openRecords.get(row.nonce);
+    const isDue = open !== undefined && (open.isNoticeDue || open.replaced !== null);
+    const spaceId = isDue ? spaceOfState(row, rows) : null;
     return spaceId === null ? [] : [{ row, spaceId }];
   });
   if (changes.length === 0 && due.length === 0) return null;
@@ -786,57 +792,6 @@ async function becameSource(client: PoolClient, { spaceId, bindingId }: BoundBin
   return current?.role === "sourceOfTruth" && current.state === "active";
 }
 
-/** Tells the member the value of theirs that a run which stopped took, and could not tell, once the space has it. */
-async function tellResumed(
-  client: PoolClient,
-  { accountItemId, ids }: CalendarSyncApplyInput,
-  change: BoundChange,
-  notice: { isNoticeDue: boolean; spaceEventId: string } | null,
-): Promise<void> {
-  if (notice?.isNoticeDue !== true) return;
-  const { row, binding } = change.live;
-  const [name, version] =
-    change.kind === "cancel"
-      ? [lastFieldsOf(row).name, deletedVersionOf(row)]
-      : [change.event.fields.name, overwrittenVersionOf(change.event)];
-  const calendar = { calendarItemId: row.calendarItemId, spaceId: binding.spaceId, accountItemId, ids };
-  await notifyOverwritten(client, calendar, notice.spaceEventId, name, version);
-}
-
-/** What `tellResumed` has to tell of an applied change. */
-function resumedNotice({ resumed, spaceEventId }: Extract<BoundSpaceOutcome, { kind: "applied" }>) {
-  if (resumed === undefined) return null;
-  return { isNoticeDue: resumed.isNoticeDue, spaceEventId: spaceEventId ?? resumed.change.live.row.spaceEventId };
-}
-
-/** Stores the state in the place of another one the calendar has of the same item of the space. */
-async function insertInPlace(client: PoolClient, state: BoundRemoteEvent): Promise<void> {
-  const { calendarItemId, spaceTenantId, spaceEventId } = state;
-  const former = await getBoundEventRemoteStateOfSpaceEvent(client, spaceTenantId, spaceEventId, calendarItemId);
-  if (former !== null) await deleteBoundEventRemoteStates(client, calendarItemId, [former.remoteId]);
-  await insertBoundEventRemoteState(client, state);
-}
-
-/**
- * Stores the state of an exception as the run that stopped would have, joined to the item that this made or found, so that
- * the push that waits there merges the provider's next version against it. It has no ETag: that push reads the provider.
- */
-async function joinStopped(
-  client: PoolClient,
-  input: CalendarSyncApplyInput,
-  change: BoundChange,
-  state: BoundRemoteEvent,
-  isNoticeDue: boolean,
-): Promise<void> {
-  const { calendarItemId, remoteId, spaceEventId } = state;
-  await lockItemForShare(client, input.ids.calendarsDatabaseId, calendarItemId);
-  const [current] = await listBoundEventRemoteStates(client, [calendarItemId], [remoteId]);
-  if (current?.nonce !== state.nonce) return;
-  await tellResumed(client, input, change, { isNoticeDue, spaceEventId });
-  await deleteBoundEventRemoteStates(client, calendarItemId, [remoteId]);
-  await insertInPlace(client, { ...state, etag: null, nonce: newSyncNonce() });
-}
-
 /**
  * One change of a bound space Event: the space transaction first, then, in the member's tenant under the account's
  * guard, the provider's answer stored with the remote state. A pass repeated after a failure in between tells by the
@@ -892,8 +847,8 @@ export async function applyBoundOperation(
     });
   }
   if (outcome?.kind === "pendingPush" && outcome.stopped !== undefined) {
-    const { state, isNoticeDue } = outcome.stopped;
-    return inClaimedStep(pool, input, passId, (client) => joinStopped(client, input, change, state, isNoticeDue));
+    const { state, ...due } = outcome.stopped;
+    return inClaimedStep(pool, input, passId, (client) => joinStopped(client, input, change, state, due));
   }
   if (outcome === null && change.kind === "create" && change.former !== undefined) {
     const { former } = change;
@@ -965,6 +920,8 @@ export async function applyBoundOperation(
       return null;
     }
     await tellResumed(client, input, change, resumedNotice(outcome));
+    const told = { calendarItemId, spaceId: binding.spaceId, accountItemId: input.accountItemId, ids: input.ids };
+    await notifyReplaced(client, told, outcome.replaced ?? []);
     const { left } = outcome;
     if (outcome.keptInSpace === true && outcome.spaceEventId !== null) {
       const { accountItemId, ids } = input;
