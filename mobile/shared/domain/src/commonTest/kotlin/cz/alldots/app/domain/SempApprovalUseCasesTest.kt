@@ -85,7 +85,8 @@ class SempApprovalUseCasesTest {
             refreshed += spaceId
             onServer?.let { spaces = it }
         },
-    ) { inSpaces.getValue(it) }
+        { inSpaces.getValue(it) },
+    )
     private val list = ListSempApprovals(tenants)
 
     private suspend fun content(after: SempApprovalsCursor? = null, pending: Boolean = true): SempApprovalList =
@@ -105,6 +106,21 @@ class SempApprovalUseCasesTest {
             assertEquals(SempApprovalSpace("S1", "Family"), shown.rows[1].space)
             assertNull(shown.next)
             assertEquals(emptyList(), shown.unavailableSpaces)
+        }
+
+    @Test
+    fun `rows and unavailable ones are named by the project of the space and a hand-made space by its name`() =
+        runTest {
+            spaces = RepositoryResult.Content(
+                listOf(OWNED.copy(project = SpaceProject("p1", "Cottage")), OWNED.copy(id = "S4", name = "Hand")),
+            )
+            inSpaces["S1"] = TenantApprovals(null to page(request("s1", 20)))
+            inSpaces["S4"] = TenantApprovals(null to UNAVAILABLE)
+
+            val shown = content()
+
+            assertEquals(listOf("s1" to "Cottage"), shown.shown())
+            assertEquals(listOf(SempApprovalSpace("S4", "Hand")), shown.unavailableSpaces)
         }
 
     @Test
