@@ -291,6 +291,18 @@ export async function addTaskRecurrenceSkippedDates(
   requireAffectedRows(result, "task_recurrence series row");
 }
 
+/** The dates the series passes over. Run holding the series row lock. */
+export async function getTaskRecurrenceSkippedDates(
+  client: PoolClient,
+  seriesId: string,
+): Promise<ReadonlySet<string>> {
+  const { rows } = await client.query<{ skipped: string[] }>(
+    "SELECT skipped_dates::text[] AS skipped FROM task_recurrence WHERE series_id = $1::uuid",
+    [seriesId],
+  );
+  return new Set(requireSingleRow(rows, "task_recurrence series row").skipped);
+}
+
 /**
  * The status of the series' non-deleted stored occurrence on `occurrenceDate`, or null without one. Run holding the
  * series row lock, so a concurrent advance cannot create the occurrence before the caller's write.

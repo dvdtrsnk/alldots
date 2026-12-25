@@ -5,6 +5,7 @@ import {
   addTaskRecurrenceSkippedDates,
   findSeriesOccurrence,
   getTaskRecurrenceBySeriesId,
+  getTaskRecurrenceSkippedDates,
 } from "./taskRecurrenceStore.js";
 import type { Pool, PoolClient } from "pg";
 import { z } from "zod";
@@ -134,6 +135,7 @@ export function createTaskRecurrenceSkipRouteHandler(pool: Pool) {
         const passed = occurrenceDatesInRange(series.rule, anchorDate, occurrenceDate, after);
         skipped.push(...passed.filter((date) => date > occurrenceDate));
       }
+      const skippedDates = await getTaskRecurrenceSkippedDates(client, seriesId);
       let next: string | null = null;
       for (let step = 0; step <= MAX_CLOSED_AHEAD && next === null; step++) {
         const candidate = firstOccurrenceAfter(series.rule, after, after, after, anchorDate);
@@ -141,8 +143,8 @@ export function createTaskRecurrenceSkipRouteHandler(pool: Pool) {
           throw new ValidationError("The series has no occurrence after this one", { field: "occurrenceDate" });
         }
         const stored = await findSeriesOccurrence(client, databaseId, seriesId, candidate);
-        if (stored === null) next = candidate;
-        else if (stored.status === "notDone") {
+        if (stored === null && !skippedDates.has(candidate)) next = candidate;
+        else if (stored?.status === "notDone") {
           throw new ConflictError("The next occurrence is already stored", { seriesId, occurrenceDate: candidate });
         } else after = candidate;
       }

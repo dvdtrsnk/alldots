@@ -39,7 +39,7 @@ RLS in [tenancy-and-security.md](tenancy-and-security.md). Paths are relative to
   - What the space keeps per member (pins, order, reminders) becomes the owner's own value there. What it has no place
     for, as the areas of a project, is parked with the owner (`project_transfer_parked_rows`). Rollups and other
     `computed` values are not carried: the space computes them anew. A stored day of a series whose current task is on the
-  other side is a skipped date of the series, wherever that is.
+    other side is a skipped date of the series, wherever that is: the series neither shows it nor stores it again.
   - Before a parent row is deleted the move looks for rows that still refer to it, so no `CASCADE` or `SET NULL` takes a
     row it did not move.
 - A writer that stores an item's id where no foreign key ties it (a view's configuration, the trail of a task, a new day
