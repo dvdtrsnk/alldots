@@ -346,8 +346,8 @@ of the Apple app target and of `AlldotsTests`.
 | --- | --- | --- |
 | Router | `HomeRouter` (`showDetail(id)`, `closeDetail()`) and `SettingsRouter` (`showAbout()`) at the feature root, each with an `internal fun handle(effect)` | `HomeRouting` (`showDetail(itemId:)`) and `SettingsRouting` (`showAbout()`) in each feature's `Sources/Routing/`; the feature ViewModel maps effects in its private `route(_:)` |
 | Implemented by | `SceneNavigation` (`android/app/.../navigation/SceneNavigation.kt`), whose `home` and `settings` objects queue `NavigationCommand`s | `AppHomeRouter` and `AppSettingsRouter` (`apple/Projects/App/Sources/Routing/`) over the window's `NavigationContext` |
-| Stacks | one `NavHostController` per tab in `AppSceneState`; the selected tab and the About sheet are `rememberSaveable` state | one NavigatorUI `ManagedNavigationStack` per tab, registered in `NavigationContext` when it appears, under the scene's root `Navigator` in `AppScene`'s `@State`; the selected tab is `AppScene`'s `@State` (`TabView(selection:)`, `.home` unless `init(composition:selectedTab:)` names another) |
-| Destinations | the type-safe routes `HomeRoute`, `DetailRoute(itemId)` and `SettingsRoute` (`AppRoutes.kt`), declared with `composable<T>`; each detail is a new entry, unless the detail of the same id is on top; About sets `aboutVisible`, which shows `AboutSheet` | `AppDestination` (`.detail(itemId:)`, `.about`), with the views from `.onNavigationProvidedView` in `AppScene`; each detail is pushed, unless the detail of the same id is on top |
+| Stacks | one `NavHostController` per tab in `AppSceneState`; the selected tab and the About sheet are `rememberSaveable` state | one NavigatorUI `ManagedNavigationStack` per tab, registered in `NavigationContext` when it appears, under the root `Navigator` in the `@State` of `SceneTabs`, which lives as long as the tabs of one session; the selected tab is `AppScene`'s `@State` (`TabView(selection:)`, `.overview` unless `init(composition:selectedTab:)` names another) |
+| Destinations | the type-safe routes `HomeRoute`, `DetailRoute(itemId)` and `SettingsRoute` (`AppRoutes.kt`), declared with `composable<T>`; each detail is a new entry, unless the detail of the same id is on top; About sets `aboutVisible`, which shows `AboutSheet` | the cases of `AppDestination` (`apple/Projects/App/Sources/Navigation/AppDestination.swift`), with the views of `AppScene.destinationView`, provided by `.onNavigationProvidedView` in `SceneTabs`; a destination is pushed, unless the same one is on top, or presented as a sheet (`presentsAsSheet`) |
 | Back | the detail's top-bar arrow calls `closeDetail()` directly, which pops the top detail only; system Back on the Settings root selects Home | the system back button; the About sheet closes itself with `dismiss` |
 
 **Android launch intent.** `MainActivity` is the exported launcher activity, so
@@ -402,10 +402,15 @@ already on top; it never uses `launchSingleTop`, which would keep the top entry'
 
 **Apple scene lifetime.** NavigatorUI keeps the destination provider of
 `.onNavigationProvidedView` in the root navigation state for as long as that state
-lives. `AppScene` therefore holds the root `Navigator` in its own `@State`, never in
-`AppComposition`. Every closure it hands NavigatorUI calls static functions and
-captures only the composition, never `self`, whose `@State` storage holds that
-root state. The destination provider captures the composition weakly as well,
+lives, and registers it once, in a task of the view the modifier is on, with the root
+navigator that view is under then. `SceneTabs`, the view of the tabs of a signed-in
+session, therefore holds the root `Navigator` in its own `@State`, never `AppScene` or
+`AppComposition`: the navigator begins and ends with the tabs of one session, and
+exactly one provider is registered with it. Tabs handed another root navigator would
+have no provider, so their pages would show nothing, and a second provider for the
+same navigator crashes NavigatorUI. Every closure `SceneTabs` hands NavigatorUI calls
+static functions and captures only the composition, never `self`, whose `@State`
+storage holds that root state. The destination provider captures the composition weakly as well,
 because on macOS AppKit kept a closed window's tab bar environment, root navigator
 included, alive in `SceneLifetimeTests`, which checks that a closed scene releases
 its composition and its screen model factory.

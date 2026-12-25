@@ -90,7 +90,8 @@ Mac app is native, not Mac Catalyst, because Kotlin/Native has no Catalyst targe
 - Each window of the iPhone and iPad app is one `AppScene` with its own
   `AppComposition`, so its windows share neither screen models nor navigation. Keep anything a scene creates
   inside its composition, never in a global. The one exception is the root
-  NavigatorUI `Navigator`, which `AppScene` holds in its own `@State`, and no
+  NavigatorUI `Navigator`, which `SceneTabs`, the view of the tabs of a signed-in
+  session, holds in its own `@State` for as long as those tabs live, and no
   closure handed to NavigatorUI may capture `self` (`mobile-navigation` §3):
   otherwise a closed window keeps its composition and Kotlin SDK alive.
 
@@ -302,8 +303,8 @@ app's; §0 says what a Mac area checks instead.
       `.toolbar`.
 - [ ] No new import or Tuist dependency outside the table in §2; `SharedSDK`
       only in CoreKit's Sources and Tests.
-- [ ] No closure handed to NavigatorUI captures the scene view, and the
-      composition does not hold the root navigator.
+- [ ] No closure handed to NavigatorUI captures the view that holds the root
+      navigator (`SceneTabs`), and neither the composition nor `AppScene` holds it.
 - [ ] Every feature ViewModel is created only inside its screen's
       `@StateObject` autoclosure, through the feature's screen factory.
 - [ ] Every new string is in the module's String Catalog in `en` and `cs`;

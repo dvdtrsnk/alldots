@@ -74,12 +74,15 @@
   scene's `NavigationContext` and its NavigatorUI stacks; a feature never
   imports NavigatorUI, owns a navigation path or presents another feature's
   screen. Navigation state belongs to one scene, so two windows never share it.
-  The scene view holds the root navigator in its `@State`; no closure handed to
-  NavigatorUI captures the scene view, and the destination provider captures
+  `SceneTabs`, the view of the tabs of a signed-in session, holds the root
+  navigator in its `@State`, so that the navigator lives as long as the tabs of
+  one session and one destination provider is registered with it; no closure
+  handed to NavigatorUI captures that view, and the destination provider captures
   the composition weakly, because NavigatorUI keeps it in the root navigation
   state and a strong path back would keep a closed window's composition and
   Kotlin SDK alive.
-  (`docs/adr/2026-10-24-app-owned-mobile-navigation-through-feature-routers.md`)
+  (`docs/adr/2026-10-24-app-owned-mobile-navigation-through-feature-routers.md`,
+  `docs/adr/2026-12-25-mobile-the-root-navigator-lives-as-long-as-the-tabs-of-one-session.md`)
 - Every user-visible string, accessibility labels included, comes from the
   module's `Resources/Localizable.xcstrings` (`Text("key", bundle: .module)`,
   `String(localized:bundle:)`), with a translated Czech value and the dotted
