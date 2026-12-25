@@ -100,6 +100,19 @@ async function pauseAndQueue(
   await enqueueProjectTransfer(client, transferId, { runAt });
 }
 
+async function ownerIsActive(client: PoolClient, transfer: ProjectTransfer): Promise<boolean> {
+  return (await getUserTenantBinding(client, transfer.ownerUserId))?.status === "active";
+}
+
+/** A return waits until its owner's account is active again, which is neither an attempt nor a lack of progress. */
+async function pauseForOwner(client: PoolClient, transfer: ProjectTransfer): Promise<void> {
+  await pauseAndQueue(client, transfer.id, {
+    seconds: INACTIVE_OWNER_PAUSE_SECONDS,
+    attempts: transfer.attempts,
+    progress: true,
+  });
+}
+
 /** The project has moved, and what is left to do keeps failing. */
 function logUnsettled(transferId: string, attempts: number): void {
   logger.error({ transferId, attempts }, "Project transfer moved its project but does not settle");
@@ -108,7 +121,7 @@ function logUnsettled(transferId: string, attempts: number): void {
 /**
  * Takes the lease of an unfinished transfer nobody works on, or ends the transfer or pauses it when a rule says so;
  * `null` when there is nothing to run. A lease that ran out with its run still named is a run that died, which counts
- * as a failed attempt.
+ * as a failed attempt unless the transfer waits for its owner.
  */
 async function claimTransfer(pool: Pool, transferId: string): Promise<ProjectTransfer | null> {
   return withTransaction(pool, async (client) => {
@@ -118,18 +131,9 @@ async function claimTransfer(pool: Pool, transferId: string): Promise<ProjectTra
     const attempts = transfer.attempts + (transfer.leaseId === null ? 0 : 1);
 
     if (transfer.state === "preparing") {
-      const owner = await getUserTenantBinding(client, transfer.ownerUserId);
-      if (owner?.status !== "active") {
-        if (transfer.direction === "return") {
-          // Waiting is no attempt and no lack of progress: the return goes on once the account is active again.
-          await pauseAndQueue(client, transfer.id, {
-            seconds: INACTIVE_OWNER_PAUSE_SECONDS,
-            attempts: transfer.attempts,
-            progress: true,
-          });
-          return null;
-        }
-        await endTransfer(client, transfer, { state: "cancelled", errorCode: "owner_inactive", attempts });
+      if (!(await ownerIsActive(client, transfer))) {
+        if (transfer.direction === "return") await pauseForOwner(client, transfer);
+        else await endTransfer(client, transfer, { state: "cancelled", errorCode: "owner_inactive", attempts });
         return null;
       }
       if (
@@ -223,10 +227,17 @@ async function recordFailure(pool: Pool, claimed: ProjectTransfer, leaseId: stri
   logger.warn({ transferId: claimed.id, errorName: errorName(error) }, "Project transfer attempt failed");
   await whileHeld(pool, { transferId: claimed.id, leaseId }, async (client, { transfer, stalled }) => {
     const attempts = transfer.attempts + 1;
-    const errorCode =
-      transfer.state === "preparing" && error instanceof TransferFailedError
-        ? error.code
-        : exhaustion(transfer.state, attempts, stalled);
+    const endedByStep = transfer.state === "preparing" && error instanceof TransferFailedError;
+    if (
+      !endedByStep &&
+      transfer.state === "preparing" &&
+      transfer.direction === "return" &&
+      !(await ownerIsActive(client, transfer))
+    ) {
+      await pauseForOwner(client, transfer);
+      return;
+    }
+    const errorCode = endedByStep ? error.code : exhaustion(transfer.state, attempts, stalled);
     if (errorCode !== null) {
       await endTransfer(client, transfer, { state: "failed", errorCode, attempts });
       return;
@@ -238,8 +249,8 @@ async function recordFailure(pool: Pool, claimed: ProjectTransfer, leaseId: stri
 
 /**
  * One run of the `projectTransfer` job, in a system scope. A transfer another run works on, that is pausing, that ended
- * or that is gone is left alone. Rejects only when the outcome could not be stored; the lease then runs out and the
- * sweep queues the next run.
+ * or that is gone is left alone. Rejects when the lease could not be taken or the outcome not be stored; the sweep
+ * then queues the next run once no lease is live.
  */
 export async function handleProjectTransferTask(
   pool: Pool,

@@ -300,8 +300,8 @@ transfer's id; both tenants come from the row, and each is entered in its own sc
   takes no request and no accepted invitation. The deploy seed leaves one without a profile to its transfer, because the
   owner's locale and time zone cannot be read in the space's scope.
 - **Failure.** A failed attempt is repeated after 5 s, doubled by each failure up to 5 minutes. While the transfer is
-  `preparing`, the tenth one, or 30 minutes without progress, ends it as `failed`, and a project that is trashed or
-  gone ends it at once. A share that is still `preparing` is `cancelled` when its owner's account is not active or its
+  `preparing`, the tenth one, or 30 minutes without progress, ends it as `failed`; a share whose project is trashed or
+  gone ends at once. A share that is still `preparing` is `cancelled` when its owner's account is not active or its
   space is no longer `provisioning`. A `preparing` return waits for the account: it is looked at every 5 minutes,
   which counts no attempt and as progress. A share that fails or is cancelled turns its space from `provisioning` to
   `deleting` in the same commit (`abandonProvisioningSpace`) and leaves a space in any other status alone. A return

@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, onTestFinished, vi } from "vitest";
 import type { Pool } from "pg";
 import { runAsSystem, runInSpace, runInTenant } from "@alldots/shared";
 import { runSeed } from "../db/runSeed.js";
@@ -11,6 +11,7 @@ import {
   type TransferStep,
   type TransferSteps,
 } from "../projectTransfer/transferSteps.js";
+import { logger } from "../projectTransfer/logger.js";
 import type { ProjectTransfer } from "../projectTransfer/transferStore.js";
 import { getSystemTimezone } from "../systemSettings.js";
 import { acceptSpaceInvitation } from "../tenancy/spaceInvitations.js";
@@ -405,6 +406,28 @@ describe("an owner whose account is not active", () => {
     expect(await tenantStatus(adminPool, transfer.spaceTenantId)).toBe("deleting");
   });
 
+  it("counts no failure of a return whose owner's account was closed during the run", async () => {
+    const other = await newShareOwner(adminPool, pool);
+    const { projectId, transfer } = await newShare(other);
+    await adminPool.query("UPDATE project_transfers SET direction = 'return', attempts = 9 WHERE id = $1", [
+      transfer.id,
+    ]);
+    const closeAccountAndFail: TransferStep = {
+      name: "closeAccountAndFail",
+      run: async () => {
+        await setTestTenantStatus(adminPool, other.tenantId, "suspended");
+        throw new Error("not reachable");
+      },
+    };
+
+    await runTransfer(pool, transfer.id, {
+      share: { prepare: [], settle: [] },
+      return: { prepare: [closeAccountAndFail], settle: [] },
+    });
+
+    expect(await stored(projectId)).toMatchObject({ state: "preparing", attempts: 9, lease_id: null });
+  });
+
   it("makes a return wait without an attempt, and the return goes on afterwards", async () => {
     const other = await newShareOwner(adminPool, pool);
     const { projectId, transfer } = await newShare(other);
@@ -501,6 +524,8 @@ describe("a transfer that has moved", () => {
     };
     await runTransfer(pool, transfer.id, steps);
     await setTestTenantStatus(adminPool, other.tenantId, "suspended");
+    const logged = vi.spyOn(logger, "error");
+    onTestFinished(() => logged.mockRestore());
 
     for (let attempt = 2; attempt <= 11; attempt += 1) {
       await letLeaseRunOut(adminPool, transfer.id);
@@ -515,7 +540,13 @@ describe("a transfer that has moved", () => {
     await runTransfer(pool, transfer.id, steps);
     expect(await stored(projectId)).toMatchObject({ state: "settling", attempts: 12, lease_id: null });
     expect(await pauseOf()).toBe(60);
-    expect(await transferJobs(adminPool, transfer.id)).toHaveLength(1);
+    const minutesToRun = (await transferJobs(adminPool, transfer.id)).map((runAt) =>
+      Math.round((runAt.getTime() - Date.now()) / 60_000),
+    );
+    expect(minutesToRun).toEqual([60]);
+    expect(logged.mock.calls.map(([fields]) => fields)).toEqual(
+      [10, 11, 12].map((attempts) => ({ transferId: transfer.id, attempts })),
+    );
     expect(await tenantStatus(adminPool, transfer.spaceTenantId)).toBe("active");
 
     settle = () => Promise.resolve();

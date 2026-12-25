@@ -24,7 +24,7 @@ export interface TransferRun {
    * the end of the transaction. Throws when the lease was lost, so the transaction writes nothing.
    */
   readonly hold: (client: PoolClient) => Promise<void>;
-  /** Records that the work advanced, in a transaction of its own; a transfer without progress ends as `failed`. */
+  /** Records that the work advanced, in a transaction of its own; without progress a `preparing` transfer ends as `failed`. */
   readonly progress: () => Promise<void>;
 }
 
@@ -51,7 +51,7 @@ export interface TransferPlan {
 
 export type TransferSteps = Readonly<Record<TransferDirection, TransferPlan>>;
 
-/** Ends the transfer as `failed` with `code` instead of trying again. */
+/** Ends a transfer that is `preparing` as `failed` with `code` instead of trying again. */
 export class TransferFailedError extends Error {
   constructor(readonly code: TransferErrorCode) {
     super(`The transfer cannot go on: ${code}`);
