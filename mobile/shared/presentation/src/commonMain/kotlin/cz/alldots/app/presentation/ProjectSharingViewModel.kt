@@ -4,14 +4,16 @@ import androidx.lifecycle.viewModelScope
 import cz.alldots.app.core.FailureKind
 import cz.alldots.app.core.ProjectInvitee
 import cz.alldots.app.core.ProjectSharingRefusal
-import cz.alldots.app.core.ProjectTransferDirection
 import cz.alldots.app.core.SpaceRole
+import cz.alldots.app.domain.InviteeCheck
 import cz.alldots.app.domain.ProjectSharing
 import cz.alldots.app.domain.ProjectSharingRepository
-import cz.alldots.app.domain.ProjectSharingStatus
+import cz.alldots.app.domain.ProjectStart
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.SpaceOutcome
 import cz.alldots.app.domain.SpacesRepository
+import cz.alldots.app.domain.StartProjectSharing
+import cz.alldots.app.domain.checkInvitees
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
@@ -26,11 +28,6 @@ internal const val PROJECT_TRANSFER_POLL_MILLIS = 2_000L
 
 private const val SLOWEST_POLL_MILLIS = 30_000L
 private const val MAX_POLL_DOUBLINGS = 4
-private const val MAX_INVITEES = 20
-private const val MAX_ADDRESS_LENGTH = 254
-
-/** What the server takes for an address. */
-private val ADDRESS = Regex("[^\\s@]+@[^\\s@]+\\.[^\\s@]+")
 
 /** The phases in which what is shown may be read again after a write of the window. */
 private val QUIET_PHASES =
@@ -42,7 +39,8 @@ private val TRANSFER_PHASES = setOf(ProjectSharingPhase.PREPARING, ProjectSharin
  * The sharing of one project: who it is shared with, what sharing it would do, and the end of the sharing. Nothing is
  * sent before [ProjectSharingAction.Confirm] but reads. While the project is being moved the state is asked for again
  * and again, as no frame of the sync socket carries the progress. One action runs at a time and everything is read
- * again after it. The screen ends on its own when the sharing ends or the person has the project no more.
+ * again after it. The screen ends on its own when a sharing it shows as ending is over, after the person's own end, or
+ * when they have the project no more.
  */
 @Suppress("TooManyFunctions") // The one owner of the screen's state: how it reads and what each action does.
 class ProjectSharingViewModel internal constructor(
@@ -52,6 +50,7 @@ class ProjectSharingViewModel internal constructor(
     changes: Flow<Unit> = emptyFlow(),
 ) : ScreenViewModel<ProjectSharingState, ProjectSharingAction, ProjectSharingEffect>(ProjectSharingState()) {
     private val reader = ProjectSharingReader(projectId, sharing, spaces)
+    private val startSharing = StartProjectSharing(sharing)
 
     /** The read, the poll or the action that runs. */
     private var job: Job? = null
@@ -234,11 +233,10 @@ class ProjectSharingViewModel internal constructor(
 
     private fun continueWith(invitees: List<ProjectInvitee>) {
         val trimmed = invitees.map { it.copy(email = it.email.trim()) }
-        val invalid = trimmed.firstOrNull { !isAddress(it.email) }
-        when {
-            trimmed.size !in 1..MAX_INVITEES || trimmed.any { it.role == SpaceRole.OWNER } -> Unit
-            invalid != null -> update { it.copy(invalidAddress = invalid.email) }
-            else -> {
+        when (val checked = checkInvitees(trimmed)) {
+            InviteeCheck.Unusable -> Unit
+            is InviteeCheck.InvalidAddress -> update { it.copy(invalidAddress = checked.address) }
+            InviteeCheck.Accepted -> {
                 update { it.copy(invitees = trimmed) }
                 act { preview() }
             }
@@ -267,10 +265,11 @@ class ProjectSharingViewModel internal constructor(
     }
 
     private fun invite(email: String, role: SpaceRole, space: String) {
-        when {
-            role == SpaceRole.OWNER -> Unit
-            !isAddress(email) -> update { it.copy(invalidAddress = email) }
-            else -> act { write({ spaces.invite(space, email, role) }) { copy(invitationSent = true) } }
+        when (val checked = checkInvitees(listOf(ProjectInvitee(email, role)))) {
+            InviteeCheck.Unusable -> Unit
+            is InviteeCheck.InvalidAddress -> update { it.copy(invalidAddress = checked.address) }
+            InviteeCheck.Accepted ->
+                act { write({ spaces.invite(space, email, role) }) { copy(invitationSent = true) } }
         }
     }
 
@@ -313,33 +312,22 @@ class ProjectSharingViewModel internal constructor(
         }
     }
 
-    /**
-     * Shares the project if it is still not shared. A start of a running or finished sharing is answered as a success
-     * that ignores its body, so the invitation would be lost without a word.
-     */
+    /** Shares the project if it is still not shared; else what it is by now is shown and told. */
     private suspend fun confirm() {
-        val asked = reader.ask()
-        currentCoroutineContext().ensureActive()
-        when (asked) {
-            is SharingAnswer.Failed -> failed(asked.failure)
-            is SharingAnswer.Done -> if (asked.value.isNotShared()) {
-                start()
-            } else {
-                showAnswer(asked.value, ProjectSharingFailure(null, ProjectSharingRefusal.ALREADY_SHARED))
-            }
-        }
-    }
-
-    private suspend fun start() {
         val current = state.value
-        val answered = sharingAnswer {
-            sharing.start(projectId, current.invitees, current.calendarWriteThrough ?: true)
-        }
+        val attempt = startSharing(projectId, current.invitees, current.calendarWriteThrough ?: true)
         currentCoroutineContext().ensureActive()
-        when (answered) {
-            is SharingAnswer.Done -> showAnswer(answered.value, null)
-            is SharingAnswer.Failed ->
-                lostOr(answered.failure, setOf(ProjectSharingPhase.PREPARING, ProjectSharingPhase.SHARED)) { }
+        when (attempt) {
+            is ProjectStart.NotSent -> when (val asked = sharingAnswer { attempt.read }) {
+                is SharingAnswer.Failed -> failed(asked.failure)
+                is SharingAnswer.Done ->
+                    showAnswer(asked.value, ProjectSharingFailure(null, ProjectSharingRefusal.ALREADY_SHARED))
+            }
+            is ProjectStart.Sent -> when (val answered = sharingAnswer { attempt.answer }) {
+                is SharingAnswer.Done -> showAnswer(answered.value, null)
+                is SharingAnswer.Failed ->
+                    lostOr(answered.failure, setOf(ProjectSharingPhase.PREPARING, ProjectSharingPhase.SHARED)) { }
+            }
         }
     }
 
@@ -349,6 +337,7 @@ class ProjectSharingViewModel internal constructor(
         when (answered) {
             is SharingAnswer.Done -> {
                 endsToTrash = trash
+                update { it.withoutConfirmations() }
                 val read = reader.read()
                 currentCoroutineContext().ensureActive()
                 // The end went through, so what its own answer says stands for a read that failed.
@@ -357,6 +346,7 @@ class ProjectSharingViewModel internal constructor(
             is SharingAnswer.Failed ->
                 lostOr(answered.failure, setOf(ProjectSharingPhase.ENDING, ProjectSharingPhase.NONE)) {
                     endsToTrash = trash
+                    update { it.withoutConfirmations() }
                 }
         }
     }
@@ -421,7 +411,7 @@ class ProjectSharingViewModel internal constructor(
      * everything is read again.
      */
     private suspend fun succeeded(done: (ProjectSharingState) -> ProjectSharingState = { it }) {
-        update { done(it.copy(feedLinkUrl = null, invitationSent = false)) }
+        update { done(it.withoutConfirmations()) }
         val read = reader.read()
         currentCoroutineContext().ensureActive()
         afterAction(read, null)
@@ -457,10 +447,8 @@ class ProjectSharingViewModel internal constructor(
     }
 }
 
-private fun isAddress(email: String): Boolean = email.length <= MAX_ADDRESS_LENGTH && ADDRESS.matches(email)
-
-private fun ProjectSharing.isNotShared(): Boolean = status == ProjectSharingStatus.NONE ||
-    (status == ProjectSharingStatus.FAILED && failed == ProjectTransferDirection.SHARE)
+/** What a write made before is gone with the next one: the address of a new link and the sent invitation. */
+private fun ProjectSharingState.withoutConfirmations() = copy(feedLinkUrl = null, invitationSent = false)
 
 /** Whether [userId] is a person the owner may change: a listed one other than the owner. */
 private fun ProjectSharingState.manages(userId: String): Boolean =

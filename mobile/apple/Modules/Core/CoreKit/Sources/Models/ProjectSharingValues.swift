@@ -141,15 +141,17 @@ public struct ProjectSharedParts: Equatable, Sendable {
     }
 }
 
-/// The people and companies linked to the project, which are copied with their contacts.
+/// The people, companies and health records linked to the project, which are copied; the first two with their contacts.
 public struct ProjectCopiedParts: Equatable, Sendable {
 
     public let people: Int
     public let companies: Int
+    public let healthRecords: Int
 
-    public init(people: Int = 0, companies: Int = 0) {
+    public init(people: Int = 0, companies: Int = 0, healthRecords: Int = 0) {
         self.people = people
         self.companies = companies
+        self.healthRecords = healthRecords
     }
 }
 

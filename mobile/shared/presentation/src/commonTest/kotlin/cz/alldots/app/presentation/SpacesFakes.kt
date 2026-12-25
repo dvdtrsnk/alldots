@@ -50,6 +50,7 @@ class FakeSpaces(
     var writeThrough = false
     var connectedEvents = 0
     var offersFailure: FailureKind? = null
+    var offersStep: (suspend () -> RepositoryResult<List<SpaceInvitationOffer>>)? = null
     var offerReads = 0
         private set
     var keptMembers: List<SpaceMember>? = null
@@ -171,6 +172,7 @@ class FakeSpaces(
 
     override suspend fun offers(): RepositoryResult<List<SpaceInvitationOffer>> {
         offerReads += 1
+        offersStep?.let { return it() }
         return offersFailure?.let { RepositoryResult.Failure(it) } ?: RepositoryResult.Content(offers)
     }
 

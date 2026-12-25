@@ -44,7 +44,7 @@ internal fun sharingOf(
 
 internal fun contents(connectedCalendarEvents: Int = 0) = ProjectSharingContents(
     shared = ProjectSharedParts(1, 2, 3, 4, 5L, 6, 7, 8, 9, 10, 11, 12, true),
-    copied = ProjectCopiedParts(1, 2),
+    copied = ProjectCopiedParts(1, 2, 3),
     staysYours = ProjectKeptParts(emptyList(), 0, false, 0, 0),
     notShared = ProjectUnsharedParts(emptyList()),
     connectedCalendarEvents = connectedCalendarEvents,
@@ -60,6 +60,8 @@ internal class FakeSharing(var current: ProjectSharing = sharingOf(ProjectSharin
     var preview = ProjectSharingPreview(blocked = null, contents = contents())
     var readFailure: FailureKind? = null
     var readRefusal: ProjectSharingRefusal? = null
+    var readStep: (suspend () -> RepositoryResult<ProjectSharingOutcome<ProjectSharing>>)? = null
+    var previewStep: (suspend () -> RepositoryResult<ProjectSharingOutcome<ProjectSharingPreview>>)? = null
     var startStep: (suspend () -> RepositoryResult<ProjectSharingOutcome<ProjectSharing>>)? = null
     var endStep: (suspend () -> RepositoryResult<ProjectSharingOutcome<ProjectSharing>>)? = null
     var reads = 0
@@ -68,6 +70,7 @@ internal class FakeSharing(var current: ProjectSharing = sharingOf(ProjectSharin
 
     override suspend fun sharing(projectId: String): RepositoryResult<ProjectSharingOutcome<ProjectSharing>> {
         reads += 1
+        readStep?.let { return it() }
         val failed = readFailure
         val refused = readRefusal
         return when {
@@ -79,6 +82,7 @@ internal class FakeSharing(var current: ProjectSharing = sharingOf(ProjectSharin
 
     override suspend fun preview(projectId: String): RepositoryResult<ProjectSharingOutcome<ProjectSharingPreview>> {
         sent += "preview $projectId"
+        previewStep?.let { return it() }
         return RepositoryResult.Content(ProjectSharingOutcome.Done(preview))
     }
 

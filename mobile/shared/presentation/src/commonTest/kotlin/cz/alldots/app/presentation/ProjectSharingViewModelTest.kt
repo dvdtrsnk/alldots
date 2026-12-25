@@ -1,5 +1,6 @@
 package cz.alldots.app.presentation
 
+import androidx.lifecycle.ViewModelStore
 import cz.alldots.app.core.FailureKind
 import cz.alldots.app.core.ProjectInvitee
 import cz.alldots.app.core.ProjectSharingBlock
@@ -15,6 +16,7 @@ import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.SpaceFeedLink
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
@@ -62,6 +64,7 @@ private val SHARING_SHARED_ACTIONS = listOf(
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
+@Suppress("LargeClass") // The rows of one ViewModel share its helpers.
 class ProjectSharingViewModelTest : MainDispatcherTest() {
     private val changes = MutableSharedFlow<Unit>(extraBufferCapacity = 8)
 
@@ -670,4 +673,76 @@ class ProjectSharingViewModelTest : MainDispatcherTest() {
         assertEquals(listOf("leave s1"), spaces.writes)
         assertEquals(listOf<ProjectSharingEffect>(ProjectSharingEffect.ProjectGone), effects)
     }
+
+    @Test fun `an end takes the confirmation of the sent invitation with it`() = runTest(dispatcher) {
+        val vm = opened(shared())
+        does(vm, ProjectSharingAction.Invite("new@example.com", SpaceRole.EDITOR))
+        assertTrue(vm.state.value.invitationSent)
+        does(vm, ProjectSharingAction.End(trash = false))
+        assertEquals(false, vm.state.value.invitationSent)
+        vm.close()
+    }
+
+    @Test fun `a preview that fails is told over the state read again`() = runTest(dispatcher) {
+        val sharing = FakeSharing()
+        sharing.previewStep = { RepositoryResult.Failure(FailureKind.UNAVAILABLE) }
+        val vm = previewing(sharing)
+        assertEquals(ProjectSharingPhase.NONE, vm.state.value.phase)
+        assertEquals(ProjectSharingFailure(FailureKind.UNAVAILABLE), vm.state.value.writeFailure)
+        vm.close()
+    }
+
+    @Test fun `a read that was superseded and answers late is not published`() = runTest(dispatcher) {
+        val sharing = FakeSharing()
+        val gate = CompletableDeferred<Unit>()
+        sharing.readStep = {
+            gate.await()
+            RepositoryResult.Content(ProjectSharingOutcome.Done(sharingOf(ProjectSharingStatus.PREPARING)))
+        }
+        val vm = opened(sharing)
+        sharing.readStep = null
+        does(vm, ProjectSharingAction.Retry)
+        gate.complete(Unit)
+        runCurrent()
+        assertEquals(ProjectSharingPhase.NONE, vm.state.value.phase)
+        vm.close()
+    }
+
+    @Test fun `an unexpected exception is an error without a kind`() = runTest(dispatcher) {
+        val sharing = FakeSharing()
+        sharing.readStep = { error("unexpected") }
+        val vm = opened(sharing)
+        assertEquals(ProjectSharingPhase.ERROR, vm.state.value.phase)
+        assertEquals(ProjectSharingFailure(null), vm.state.value.failure)
+        vm.close()
+    }
+
+    @Test fun `closing ends the read and ignores later actions and clearing the store does the same`() =
+        runTest(dispatcher) {
+            var cancelled = 0
+            val sharing = FakeSharing()
+            sharing.readStep = {
+                try {
+                    awaitCancellation()
+                } finally {
+                    cancelled += 1
+                }
+            }
+            val vm = opened(sharing)
+            vm.close()
+            does(vm, ProjectSharingAction.Retry)
+            assertEquals(1, cancelled)
+            assertEquals(1, sharing.reads)
+
+            val store = ViewModelStore()
+            val owned = store.provide {
+                ProjectSharingViewModelFactory(sharing, FakeSpaces(), changes).sharingViewModel(PROJECT)
+            }
+            runCurrent()
+            store.clear()
+            does(owned, ProjectSharingAction.Retry)
+            assertTrue(owned.isClosed)
+            assertEquals(2, cancelled)
+            assertEquals(2, sharing.reads)
+        }
 }

@@ -66,8 +66,8 @@ data class ProjectSharedParts(
     val hasAgentInstructions: Boolean,
 )
 
-/** The people and companies linked to the project, which are copied with their contacts. */
-data class ProjectCopiedParts(val people: Int, val companies: Int)
+/** The people, companies and health records linked to the project, which are copied; the first two with their contacts. */
+data class ProjectCopiedParts(val people: Int, val companies: Int, val healthRecords: Int)
 
 /** What stays the owner's: the links to their own things, and what the move leaves behind. */
 data class ProjectKeptParts(

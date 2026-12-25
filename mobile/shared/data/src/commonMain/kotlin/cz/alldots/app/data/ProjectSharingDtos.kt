@@ -96,7 +96,7 @@ internal data class ProjectSharedPartsDto(
 )
 
 @Serializable
-internal data class ProjectCopiedPartsDto(val people: Int, val companies: Int)
+internal data class ProjectCopiedPartsDto(val people: Int, val companies: Int, val healthRecords: Int)
 
 @Serializable
 internal data class ProjectKeptPartsDto(
@@ -118,7 +118,7 @@ internal data class ProjectSharedApartDto(val projectId: String, val name: Strin
 
 internal fun ProjectSharingContentsDto.toContents(): ProjectSharingContents = ProjectSharingContents(
     shared = shared.toParts(),
-    copied = ProjectCopiedParts(copied.people, copied.companies),
+    copied = ProjectCopiedParts(copied.people, copied.companies, copied.healthRecords),
     staysYours = ProjectKeptParts(
         links = staysYours.links.map { ProjectKeptLinks(it.databaseKey, it.databaseName, it.count) },
         trashedItems = staysYours.trashedItems,

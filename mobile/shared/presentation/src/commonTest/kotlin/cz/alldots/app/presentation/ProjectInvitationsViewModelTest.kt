@@ -1,11 +1,15 @@
 package cz.alldots.app.presentation
 
+import androidx.lifecycle.ViewModelStore
 import cz.alldots.app.core.FailureKind
 import cz.alldots.app.core.ProjectSharingRefusal
 import cz.alldots.app.core.SpaceRefusal
 import cz.alldots.app.core.SpaceRole
+import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.SpaceProject
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
@@ -14,6 +18,7 @@ import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 private val INVITED_COTTAGE = SpaceProject("p1", "Chalupa")
 private val INVITED_GARDEN = SpaceProject("p2", "Zahrada")
@@ -168,4 +173,88 @@ class ProjectInvitationsViewModelTest : MainDispatcherTest() {
         assertEquals(listOf(INVITED_COTTAGE_ROW, INVITED_GARDEN_ROW), vm.state.value.invitations)
         vm.close()
     }
+
+    @Test fun `a retry while an answer runs leaves the answer to finish`() = runTest(dispatcher) {
+        val spaces = invited()
+        val vm = opened(spaces)
+        val effects = effectsOf(vm)
+        vm.onAction(ProjectInvitationsAction.Accept("i1"))
+        does(vm, ProjectInvitationsAction.Retry)
+        assertEquals(listOf("accept i1"), spaces.writes)
+        assertEquals(
+            listOf<ProjectInvitationsEffect>(ProjectInvitationsEffect.OpenProject("p1", "from-i1", "Chalupa")),
+            effects,
+        )
+        vm.close()
+    }
+
+    @Test fun `a change during a load is read once the load is over`() = runTest(dispatcher) {
+        val spaces = invited()
+        val gate = CompletableDeferred<Unit>()
+        spaces.offersStep = {
+            gate.await()
+            RepositoryResult.Content(emptyList())
+        }
+        val vm = opened(spaces)
+        windowChanged()
+        spaces.offersStep = null
+        gate.complete(Unit)
+        runCurrent()
+        assertEquals(listOf(INVITED_COTTAGE_ROW, INVITED_GARDEN_ROW), vm.state.value.invitations)
+        assertEquals(2, spaces.offerReads)
+        vm.close()
+    }
+
+    @Test fun `a load that was superseded and answers late is not published`() = runTest(dispatcher) {
+        val spaces = invited()
+        val gate = CompletableDeferred<Unit>()
+        spaces.offersStep = {
+            gate.await()
+            RepositoryResult.Content(emptyList())
+        }
+        val vm = opened(spaces)
+        spaces.offersStep = null
+        does(vm, ProjectInvitationsAction.Retry)
+        gate.complete(Unit)
+        runCurrent()
+        assertEquals(listOf(INVITED_COTTAGE_ROW, INVITED_GARDEN_ROW), vm.state.value.invitations)
+        vm.close()
+    }
+
+    @Test fun `an unexpected exception is an error without a kind`() = runTest(dispatcher) {
+        val spaces = invited()
+        spaces.offersStep = { error("unexpected") }
+        val vm = opened(spaces)
+        assertEquals(ProjectInvitationsState(ProjectInvitationsPhase.ERROR, null), vm.state.value)
+        vm.close()
+    }
+
+    @Test fun `closing ends the load and ignores later actions and clearing the store does the same`() =
+        runTest(dispatcher) {
+            var cancelled = 0
+            val hanging = invited()
+            hanging.offersStep = {
+                try {
+                    awaitCancellation()
+                } finally {
+                    cancelled += 1
+                }
+            }
+            val vm = opened(hanging)
+            vm.close()
+            does(vm, ProjectInvitationsAction.Retry)
+            assertEquals(1, cancelled)
+            assertEquals(1, hanging.offerReads)
+
+            val store = ViewModelStore()
+            val owned = store.provide {
+                ProjectSharingViewModelFactory(FakeSharing(), hanging, changes).invitationsViewModel()
+            }
+            runCurrent()
+            store.clear()
+            does(owned, ProjectInvitationsAction.Retry)
+            assertTrue(owned.isClosed)
+            assertEquals(2, cancelled)
+            assertEquals(2, hanging.offerReads)
+        }
 }

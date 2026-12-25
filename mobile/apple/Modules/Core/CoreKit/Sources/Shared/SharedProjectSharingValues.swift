@@ -79,7 +79,8 @@ extension CoreKit.ProjectSharingContents {
             shared: CoreKit.ProjectSharedParts(contents.shared),
             copied: CoreKit.ProjectCopiedParts(
                 people: Int(contents.copied.people),
-                companies: Int(contents.copied.companies)
+                companies: Int(contents.copied.companies),
+                healthRecords: Int(contents.copied.healthRecords)
             ),
             staysYours: CoreKit.ProjectKeptParts(contents.staysYours),
             notShared: CoreKit.ProjectUnsharedParts(contents.notShared),

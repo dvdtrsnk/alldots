@@ -42,7 +42,7 @@ final class ProjectSharingBridgeTests: XCTestCase {
 
     // MARK: - Lifetime
     @MainActor
-    func testReleasingABridgeClosesItsKotlinViewModel() throws {
+    func testReleasingABridgeClosesItsKotlinViewModel() async throws {
         var sharing: SharedProjectSharingScreenModel? = try XCTUnwrap(
             isolatedFactory().makeProjectSharing(projectId: "p1") as? SharedProjectSharingScreenModel
         )
@@ -50,10 +50,16 @@ final class ProjectSharingBridgeTests: XCTestCase {
             isolatedFactory().makeProjectInvitations() as? SharedProjectInvitationsScreenModel
         )
         let leases = try [XCTUnwrap(sharing?.lease), XCTUnwrap(invitations?.lease)]
+        let sharingEffects = try XCTUnwrap(sharing?.effects())
+        let invitationEffects = try XCTUnwrap(invitations?.effects())
         XCTAssertTrue(leases.allSatisfy { !$0.isClosed })
         sharing = nil
         invitations = nil
         XCTAssertTrue(leases.allSatisfy(\.isClosed))
+        let sharingFinished = await finishes(sharingEffects, within: 5)
+        let invitationsFinished = await finishes(invitationEffects, within: 5)
+        XCTAssertTrue(sharingFinished, "Closing the Kotlin ViewModel must end its effect stream")
+        XCTAssertTrue(invitationsFinished, "Closing the Kotlin ViewModel must end its effect stream")
     }
 }
 
@@ -80,6 +86,18 @@ private extension ProjectSharingBridgeTests {
         _ = await XCTWaiter.fulfillment(of: [matched], timeout: timeout)
         observer.cancel()
         return found.values.first
+    }
+
+    @MainActor
+    func finishes<Element>(_ stream: AsyncStream<Element>, within timeout: TimeInterval) async -> Bool {
+        let finished = XCTestExpectation(description: "The stream finished")
+        let iteration = Task { @MainActor in
+            for await _ in stream {}
+            finished.fulfill()
+        }
+        let result = await XCTWaiter.fulfillment(of: [finished], timeout: timeout)
+        iteration.cancel()
+        return result == .completed
     }
 }
 

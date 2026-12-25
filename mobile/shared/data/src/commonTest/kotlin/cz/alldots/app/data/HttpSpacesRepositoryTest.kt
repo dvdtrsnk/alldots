@@ -296,6 +296,8 @@ class HttpSpacesRepositoryTest {
 
     @Test fun `an acceptance says which project it gave when the server names one`() = runTest {
         listOf(
+            "" to null,
+            "accepted" to null,
             """{"ok":true}""" to null,
             """{"spaceId":"s1"}""" to null,
             """{"spaceId":"s1","project":{"id":"p1","name":"Chalupa"}}""" to
@@ -410,11 +412,16 @@ class HttpSpacesRepositoryOfflineTest {
     private val requests = mutableListOf<String>()
     private var reachable = true
     private var members = MEMBERS
+    private var answersRefused = false
 
     private fun TestScope.repository(): HttpSpacesRepository {
         val engine = MockEngine { request ->
             if (!reachable) error("no network")
             requests += "${request.method.value} ${request.url.encodedPath}"
+            val path = request.url.encodedPath
+            if (answersRefused && path.startsWith("/api/space-invitations/")) {
+                return@MockEngine respond(refusalBody("not_found"), HttpStatusCode.NotFound)
+            }
             val body = when (request.url.encodedPath) {
                 "/api/spaces" -> if (request.method == HttpMethod.Get) SPACES else """{"space":$SPACE}"""
                 "/api/spaces/s1/members" -> members
@@ -442,6 +449,23 @@ class HttpSpacesRepositoryOfflineTest {
         assertEquals(members, repository.members("s1").content())
         assertEquals(offers, repository.offers().content())
         assertEquals(sent, requests.size)
+    }
+
+    @Test fun `after a refused answer to an invitation the list is read from the server`() = runTest {
+        listOf<suspend (HttpSpacesRepository) -> RepositoryResult<SpaceOutcome<Any?>>>(
+            { it.accept("o1") },
+            { it.decline("o1") },
+        ).forEach { answer ->
+            val repository = repository()
+            repository.offers().content()
+            answersRefused = true
+            assertEquals(SpaceOutcome.Refused(SpaceRefusal.NOT_FOUND), answer(repository).content())
+            requests.clear()
+
+            repository.offers().content()
+
+            assertEquals(listOf("GET /api/space-invitations"), requests)
+        }
     }
 
     @Test fun `the current members are read from the server past the kept answer which stays as it was`() = runTest {

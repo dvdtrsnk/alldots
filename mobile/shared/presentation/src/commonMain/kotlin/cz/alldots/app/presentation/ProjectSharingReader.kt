@@ -1,12 +1,12 @@
 package cz.alldots.app.presentation
 
 import cz.alldots.app.core.ProjectSharingRefusal
-import cz.alldots.app.core.ProjectTransferDirection
 import cz.alldots.app.core.SpaceRole
 import cz.alldots.app.domain.CalendarWriteThrough
 import cz.alldots.app.domain.ProjectSharing
 import cz.alldots.app.domain.ProjectSharingRepository
 import cz.alldots.app.domain.ProjectSharingStatus
+import cz.alldots.app.domain.ProjectStanding
 import cz.alldots.app.domain.SpaceInvitation
 import cz.alldots.app.domain.SpaceMember
 import cz.alldots.app.domain.SpaceMemberState
@@ -100,18 +100,12 @@ private fun List<SpaceMember>.toPeople(): List<ProjectPersonRow> =
         .sortedByDescending { it.role == SpaceRole.OWNER }
         .map { ProjectPersonRow(it.userId, it.displayName.ifBlank { it.email }, it.role) }
 
-/** A failed share leaves the project as it was, a failed return leaves it shared. */
 private fun ProjectSharing.toState(projectId: String) = ProjectSharingState(
-    phase = when (status) {
-        ProjectSharingStatus.NONE -> ProjectSharingPhase.NONE
-        ProjectSharingStatus.PREPARING -> ProjectSharingPhase.PREPARING
-        ProjectSharingStatus.SHARED -> ProjectSharingPhase.SHARED
-        ProjectSharingStatus.ENDING -> ProjectSharingPhase.ENDING
-        ProjectSharingStatus.FAILED -> if (failed == ProjectTransferDirection.RETURN) {
-            ProjectSharingPhase.SHARED
-        } else {
-            ProjectSharingPhase.NONE
-        }
+    phase = when (standing) {
+        ProjectStanding.NOT_SHARED -> ProjectSharingPhase.NONE
+        ProjectStanding.PREPARING -> ProjectSharingPhase.PREPARING
+        ProjectStanding.SHARED -> ProjectSharingPhase.SHARED
+        ProjectStanding.ENDING -> ProjectSharingPhase.ENDING
     },
     projectName = rootProjectName,
     isPartOfShared = rootProjectId != projectId,

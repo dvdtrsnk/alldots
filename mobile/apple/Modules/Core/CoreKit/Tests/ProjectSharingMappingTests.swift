@@ -154,7 +154,7 @@ final class ProjectSharingMappingTests: XCTestCase {
                     lockedEvents: 19,
                     hasAgentInstructions: true
                 ),
-                copied: ProjectCopiedParts(people: 11, companies: 12),
+                copied: ProjectCopiedParts(people: 11, companies: 12, healthRecords: 20),
                 staysYours: ProjectKeptParts(
                     links: [
                         ProjectKeptLinks(databaseKey: "tasks", count: 13),
@@ -318,7 +318,7 @@ private func sharingContents() -> SharedSDK.ProjectSharingContents {
             lockedEvents: 19,
             hasAgentInstructions: true
         ),
-        copied: SharedSDK.ProjectCopiedParts(people: 11, companies: 12),
+        copied: SharedSDK.ProjectCopiedParts(people: 11, companies: 12, healthRecords: 20),
         staysYours: SharedSDK.ProjectKeptParts(
             links: [
                 SharedSDK.ProjectKeptLinks(databaseKey: "tasks", databaseName: nil, count: 13),

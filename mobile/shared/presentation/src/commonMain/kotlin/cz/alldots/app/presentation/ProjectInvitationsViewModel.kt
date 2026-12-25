@@ -17,7 +17,8 @@ import kotlinx.coroutines.launch
 /**
  * The invitations to projects, read without any notification: at the start, on a retry and after every write of the
  * window, which also brings a list that failed back. One invitation is answered at a time; an accepted one asks to
- * open its project, and one that is no longer there leaves the list and is told.
+ * open its project, and one that is no longer there leaves the list and is told. A write of the window that happens
+ * during a load or an answer is read once that is over.
  */
 class ProjectInvitationsViewModel internal constructor(
     private val spaces: SpacesRepository,
@@ -27,6 +28,9 @@ class ProjectInvitationsViewModel internal constructor(
 ) {
     private var loadJob: Job? = null
 
+    /** Whether the window wrote while a load or an answer ran. */
+    private var missedChange = false
+
     init {
         reloadOnChanges(changes) { refresh() }
         load()
@@ -35,7 +39,8 @@ class ProjectInvitationsViewModel internal constructor(
     override fun onAction(action: ProjectInvitationsAction) {
         if (isClosed) return
         when (action) {
-            ProjectInvitationsAction.Retry -> load()
+            // A load would end the answer that runs, and with it what the answer asks to open.
+            ProjectInvitationsAction.Retry -> if (state.value.answeringId == null) load()
             is ProjectInvitationsAction.Accept -> answerInvitation(action.invitationId) {
                 spaces.accept(action.invitationId)
             }
@@ -48,6 +53,7 @@ class ProjectInvitationsViewModel internal constructor(
 
     private fun load() {
         loadJob?.cancel()
+        missedChange = false
         update { ProjectInvitationsState() }
         loadJob = viewModelScope.launch {
             val read = answer { spaces.offers() }
@@ -58,18 +64,28 @@ class ProjectInvitationsViewModel internal constructor(
                     is Answer.Rejected -> ProjectInvitationsState(ProjectInvitationsPhase.ERROR, read.kind)
                 }
             }
+            catchUp()
         }
     }
 
     /** Reads again without leaving the list or the failure: what is shown stays until the answer replaces it. */
     private fun refresh() {
-        if (state.value.phase == ProjectInvitationsPhase.LOADING || state.value.answeringId != null) return
+        if (state.value.phase == ProjectInvitationsPhase.LOADING || state.value.answeringId != null) {
+            missedChange = true
+            return
+        }
         loadJob?.cancel()
         loadJob = viewModelScope.launch {
             val read = answer { spaces.offers() }
             ensureActive()
             if (read is Answer.Done) update { it.showing(read.value) }
         }
+    }
+
+    private fun catchUp() {
+        if (!missedChange) return
+        missedChange = false
+        refresh()
     }
 
     private fun answerInvitation(
@@ -86,6 +102,7 @@ class ProjectInvitationsViewModel internal constructor(
             val failure = (written as? SpaceWrite.Failed)?.failure?.toSharingFailure()
             if (failure != null && failure.refusal != ProjectSharingRefusal.NOT_FOUND) {
                 update { it.copy(answeringId = null, writeFailure = failure) }
+                catchUp()
                 return@launch
             }
             update { state ->
@@ -105,6 +122,7 @@ class ProjectInvitationsViewModel internal constructor(
                     is Answer.Rejected -> it.copy(answeringId = null)
                 }
             }
+            catchUp()
         }
     }
 }

@@ -7,6 +7,8 @@ import cz.alldots.app.core.ProjectSharingRefusal
 import cz.alldots.app.core.ProjectTransferDirection
 import cz.alldots.app.core.ProjectTransferProgress
 import cz.alldots.app.core.SpaceRole
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 
 /** Where the sharing of a project stands, as the server says it. */
 enum class ProjectSharingStatus { NONE, PREPARING, SHARED, ENDING, FAILED }
@@ -25,7 +27,24 @@ data class ProjectSharing(
     val spaceId: String?,
     val progress: ProjectTransferProgress?,
     val failed: ProjectTransferDirection?,
-)
+) {
+    /** Where the project stands: a failed share leaves it as it was, a failed return leaves it shared. */
+    val standing: ProjectStanding
+        get() = when (status) {
+            ProjectSharingStatus.NONE -> ProjectStanding.NOT_SHARED
+            ProjectSharingStatus.PREPARING -> ProjectStanding.PREPARING
+            ProjectSharingStatus.SHARED -> ProjectStanding.SHARED
+            ProjectSharingStatus.ENDING -> ProjectStanding.ENDING
+            ProjectSharingStatus.FAILED -> if (failed == ProjectTransferDirection.RETURN) {
+                ProjectStanding.SHARED
+            } else {
+                ProjectStanding.NOT_SHARED
+            }
+        }
+}
+
+/** Where a project stands with its sharing, whatever became of the last move. */
+enum class ProjectStanding { NOT_SHARED, PREPARING, SHARED, ENDING }
 
 /** What sharing a project would do: it is [blocked] and has no [contents], or it has them. */
 data class ProjectSharingPreview(val blocked: ProjectSharingBlock?, val contents: ProjectSharingContents?)
@@ -58,4 +77,56 @@ interface ProjectSharingRepository {
 
     /** Owner only; with [trash] the project goes to the owner's trash once it is back. */
     suspend fun end(projectId: String, trash: Boolean): RepositoryResult<ProjectSharingOutcome<ProjectSharing>>
+}
+
+/** What is wrong with the people who are to be invited to a project, or that nothing is. */
+sealed interface InviteeCheck {
+    data object Accepted : InviteeCheck
+
+    /** A list that the screens cannot make: empty, too long, or with an owner. */
+    data object Unusable : InviteeCheck
+
+    data class InvalidAddress(val address: String) : InviteeCheck
+}
+
+private const val MAX_INVITEES = 20
+private const val MAX_ADDRESS_LENGTH = 254
+
+/** Who may be invited to a project: 1 to 20 people at once, none as owner, each with an address the server takes. */
+fun checkInvitees(invitees: List<ProjectInvitee>): InviteeCheck {
+    if (invitees.size !in 1..MAX_INVITEES || invitees.any { it.role == SpaceRole.OWNER }) return InviteeCheck.Unusable
+    val invalid = invitees.firstOrNull {
+        it.email.length > MAX_ADDRESS_LENGTH || !InviteeSearch.isEmailAddress(it.email)
+    }
+    return invalid?.let { InviteeCheck.InvalidAddress(it.email) } ?: InviteeCheck.Accepted
+}
+
+/** How an attempt to share a project went. */
+sealed interface ProjectStart {
+    /** The start was sent and [answer] is what came of it. */
+    data class Sent(val answer: RepositoryResult<ProjectSharingOutcome<ProjectSharing>>) : ProjectStart
+
+    /** Nothing was sent: [read] failed, or shows a project that is being shared already or is shared. */
+    data class NotSent(val read: RepositoryResult<ProjectSharingOutcome<ProjectSharing>>) : ProjectStart
+}
+
+/**
+ * Shares a project only when it is not shared. The server answers a start of a running or finished sharing as a
+ * success and ignores its body, so the invitations would be lost without a word.
+ */
+class StartProjectSharing(private val sharing: ProjectSharingRepository) {
+    suspend operator fun invoke(
+        projectId: String,
+        invitations: List<ProjectInvitee>,
+        calendarWriteThrough: Boolean,
+    ): ProjectStart {
+        val read = sharing.sharing(projectId)
+        currentCoroutineContext().ensureActive()
+        val current = ((read as? RepositoryResult.Content)?.value as? ProjectSharingOutcome.Done)?.value
+        return if (current?.standing == ProjectStanding.NOT_SHARED) {
+            ProjectStart.Sent(sharing.start(projectId, invitations, calendarWriteThrough))
+        } else {
+            ProjectStart.NotSent(read)
+        }
+    }
 }
