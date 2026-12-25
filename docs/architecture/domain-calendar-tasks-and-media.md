@@ -178,7 +178,8 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
   `assignees`. A duplicate made by hand is a new task.
 - In a space a new task without the key `assignees` is assigned to the person who makes it, the acting user of the
   write (`tasks/defaultAssignees.ts`, a pre-write transform of the Tasks module): at every route, and for who
-  confirms an Inbox card. `[]` and `null` mean nobody and stay. A task of a
+  confirms an Inbox card. `[]` and `null` mean nobody and stay. A writer that names who asked for the write
+  (`askedByUserId`) makes the task theirs. Else a task of a
   project's agent (a writer with `agentProjectItemId`, also when a person approved the write) or of work without an
   acting user is assigned to nobody, and an occurrence of a series takes its series' assignees or none. A repeated
   create with the same key answers the first task as it is. The Tasks of a personal tenant have no `assignees`.
