@@ -46,6 +46,8 @@ public struct MacShellView: View {
             }
         }
         .overlay { floating }
+        // The sheet belongs to the window: the row and the page it was asked from go away when the project moves.
+        .sheet(item: $window.sharing) { sharing(of: $0.id) }
         .background { MacFocusKeeper(isCovered: window.isCovered) }
         .background {
             MacDiscardQuestion(question: window.discardQuestion) { window.answer($0, letsGo: $1) }
@@ -272,6 +274,20 @@ private extension MacShellView {
                 )
             }
         }
+    }
+}
+
+// MARK: - Sharing
+private extension MacShellView {
+
+    /// The sheet of the area that shares projects, with the environment of a page.
+    func sharing(of projectId: String) -> some View {
+        pages.sharing(projectId: projectId)
+            .environment(\.macNavigator, MacNavigator(window.navigation(of: window.current)))
+            .environment(\.macPages, pages)
+            .environment(\.screenModels, pages.models)
+            .environment(\.macPagePlacement, .window)
+            .tint(Theme.Colors.appAccent)
     }
 }
 

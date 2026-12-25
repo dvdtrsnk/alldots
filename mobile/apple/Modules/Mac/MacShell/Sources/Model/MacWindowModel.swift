@@ -17,6 +17,8 @@ public final class MacWindowModel: ObservableObject {
     @Published var isSearching = false { didSet { tellCovered() } }
     /// The project this window chooses a parent for. The choice itself is in the projects all windows share.
     @Published var movingProjectId: String? { didSet { tellCovered() } }
+    /// The sharing sheet over the window. A relaunch does not bring it back.
+    @Published var sharing: MacShownSharing? { didSet { tellCovered() } }
     /// The question to the person if what they typed into the quick create panel may go.
     @Published var discardQuestion: UUID?
 
@@ -85,8 +87,9 @@ public final class MacWindowModel: ObservableObject {
     public var canReopen: Bool { !closed.isEmpty }
     public var isSempOpen: Bool { isPanelOpen }
     public var tabCount: Int { tabs.count }
-    /// Whether something floats over the page: the search or the quick create panel.
-    public var isCovered: Bool { isSearching || creating != nil || movingProjectId != nil }
+    /// Whether something floats over the page: the search, the quick create panel, the choice of a parent or the
+    /// sharing sheet.
+    public var isCovered: Bool { isSearching || creating != nil || movingProjectId != nil || sharing != nil }
     /// The peek of the active tab, unless the Semp panel stands in its place.
     var shownPeek: MacPageStack? { isPanelAlone ? nil : activeTab.peek }
     /// Whether the Semp panel floats over the page and the peek.
@@ -328,6 +331,7 @@ extension MacWindowModel {
 
     /// What Escape does when nothing on the page used it: it closes what is on top. False when nothing is.
     public func escape() -> Bool {
+        if sharing != nil { sharing = nil; return true }
         if isSearching { endSearch(); return true }
         if creating != nil { endCreate(); return true }
         if movingProjectId != nil { movingProjectId = nil; return true }

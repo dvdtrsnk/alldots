@@ -13,6 +13,7 @@ struct MacCollectionPage: View {
     @StateObject private var sessions = ItemSessions()
     @StateObject private var uploads = UploadQueue()
     @StateObject private var work = CollectionWork()
+    @StateObject private var projectDeletion: ProjectDeletion
     @StateObject private var dragState = CollectionDragState()
     @Environment(\.macNavigator)
     private var navigator
@@ -38,6 +39,7 @@ struct MacCollectionPage: View {
     // MARK: - Init
     init(target: CollectionTarget, models: any ScreenModelFactory) {
         self.target = target
+        _projectDeletion = StateObject(wrappedValue: ProjectDeletion(MacSharedProjectDeletion(models: models)))
         _store = StateObject(wrappedValue: {
             let store = CollectionStore(models.makeCollection(target: target))
             store.send(.table(.show))
@@ -282,7 +284,14 @@ private extension MacCollectionPage {
 
     /// One item says what its deletion reaches; several are only counted.
     func delete(_ ids: [String], _ title: String) {
-        if ids.count == 1, let session = session(ids[0]) {
+        if ids.count == 1, databaseKey == DatabaseKey.projects {
+            // The list stays when a shared project goes; only the page of an item leaves.
+            projectDeletion.run(
+                ids[0], title: title,
+                ordinary: { session(ids[0])?.whenRead { $0.send(.deletion(.request)) } },
+                gone: {}
+            )
+        } else if ids.count == 1, let session = session(ids[0]) {
             session.whenRead { $0.send(.deletion(.request)) }
         } else if !ids.isEmpty {
             deletion = PendingDeletion(ids: ids)

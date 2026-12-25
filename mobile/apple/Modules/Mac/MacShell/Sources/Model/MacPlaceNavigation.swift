@@ -50,6 +50,12 @@ extension MacPlaceNavigation: MacNavigating {
 
     /// The quick create panel is closed by what is in it.
     func endCreate() {}
+
+    func showSharing(projectId: String) { window?.showSharing(projectId: projectId) }
+
+    func openSharedProject(id: String, spaceId: String, name: String?) {
+        window?.openSharedProject(id: id, spaceId: spaceId, name: name)
+    }
 }
 
 /// The shell of the content of one quick create panel. Once the person closed the panel, its content does nothing: it
@@ -109,6 +115,14 @@ extension MacCreateNavigation: MacNavigating {
     }
 
     func holdsDraft(_ holds: Bool) { holdsMore = holds }
+
+    func showSharing(projectId: String) {
+        if let window, window.isInUse(self) { window.showSharing(projectId: projectId) }
+    }
+
+    func openSharedProject(id: String, spaceId: String, name: String?) {
+        if let window, window.isInUse(self) { window.openSharedProject(id: id, spaceId: spaceId, name: name) }
+    }
 
     func endCreate() { window?.endCreate(self) }
 }

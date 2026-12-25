@@ -18,6 +18,8 @@ public final class MacShellModel: ObservableObject {
     let sync: ScreenStore<SyncStatusState, SyncStatusAction, Never>
     /// How many requests of Semp wait for a decision.
     let bubble: ScreenStore<SempBubbleState, SempBubbleAction, SempBubbleEffect>
+    /// The invitations to projects that wait, shared by all windows.
+    let invitations: ScreenStore<ProjectInvitationsState, ProjectInvitationsAction, ProjectInvitationsEffect>
     let projectEdits: MacProjectEdits
     /// Ends the session of this Mac.
     let signOut: @MainActor () -> Void
@@ -26,6 +28,9 @@ public final class MacShellModel: ObservableObject {
     private var observations: [Task<Void, Never>] = []
     private var refusals: AnyCancellable?
     private var colors: AnyCancellable?
+    private var answerRefusals: AnyCancellable?
+    /// The window an invitation was last accepted in, which opens its project.
+    private weak var accepting: MacWindowModel?
 
     // MARK: - Init
     public init(
@@ -44,6 +49,7 @@ public final class MacShellModel: ObservableObject {
         projects = ScreenStore(pages.models.makeCollection(target: .whole(databaseKey: "projects", databaseId: nil)))
         sync = ScreenStore(pages.models.makeSyncStatus())
         bubble = ScreenStore(models.makeSempBubble())
+        invitations = ScreenStore(pages.models.makeProjectInvitations())
         // The columns of the table say what the status of a project may be.
         projects.send(.table(.show))
         projectEdits = MacProjectEdits(models: pages.models)
@@ -51,12 +57,35 @@ public final class MacShellModel: ObservableObject {
             Task { [overview] in await overview.observe() },
             Task { [projects] in await projects.observe() },
             Task { [sync] in await sync.observe() },
-            Task { [bubble] in await bubble.observe() }
+            Task { [bubble] in await bubble.observe() },
+            Task { [weak self, invitations] in
+                await invitations.observe { effect in
+                    switch effect {
+                    case .openProject(let projectId, let spaceId, let name):
+                        self?.accepting?.openSharedProject(id: projectId, spaceId: spaceId, name: name)
+                    }
+                }
+            }
         ]
     }
 
-    /// Tells why a move of a project was refused, once whichever window asked for it.
+    /// Tells why a move of a project or the answer to an invitation was refused, once whichever window asked for it.
     public func start() {
+        answerRefusals = invitations.$state
+            .map { $0.writeFailure?.macMessage }
+            .removeDuplicates()
+            .compactMap { $0 }
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] message in
+                MainActor.assumeIsolated {
+                    self?.invitations.send(.dismissFailure)
+                    let alert = MacAlert(
+                        title: String(localized: "invitation.failed", bundle: .module), message: message
+                    )
+                    let window = NSApp.keyWindow
+                    Task { await alert.present(over: window) }
+                }
+            }
         colors = overview.$state.combineLatest(projects.$state)
             .receive(on: DispatchQueue.main)
             .sink { overview, projects in
@@ -98,6 +127,12 @@ public final class MacShellModel: ObservableObject {
     }
 
     // MARK: - Methods
+    /// Accepts the invitation; its project then opens in `window`, if that window is still there.
+    func accept(_ invitationId: String, in window: MacWindowModel) {
+        accepting = window
+        invitations.send(.accept(invitationId: invitationId))
+    }
+
     /// The app is in front again: the counts the server changed on its own are read again.
     public func becameActive() {
         overview.send(.refresh)
