@@ -546,7 +546,8 @@ process over `HttpPushRepository` (`shared/data`: `POST /api/push-subscriptions`
   and `NavigationContext.whenShown(_:route:)` waits for the Calendar stack to register.
   A `link_href` of `?page=project-invitations` (`NotificationTarget.ProjectInvitations`), of
   `?page=project&id=<project>&space=<space>` (`.Project`, only with both values) or of `?page=projects` (`.Projects`)
-  opens the spaces page of the profile on the iPhone and iPad and nothing on the Mac.
+  opens the spaces page of the profile on the iPhone and iPad; on the Mac `project-invitations` opens the settings
+  page of the invitations, `project` opens the sharing sheet of that project and `projects` the list of projects.
   A `link_href` with an `approvalRequestId` is a request of Semp that waits for approval
   (`NotificationTarget.Approval`, with the `space_id` when it belongs to a space): it opens in the Semp chat instead, on
   the approvals with that request on top (`SempRoute.approval`), over the page an open chat shows, unless the wake guard
