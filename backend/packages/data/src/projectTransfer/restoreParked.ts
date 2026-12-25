@@ -4,7 +4,7 @@ import { isDeepStrictEqual } from "node:util";
 import type { PoolClient } from "pg";
 import { z } from "zod";
 import { readTrail, trailToStored, type TrailEntry } from "../tasks/taskTrail.js";
-import { listParkedRows, type ParkedRow } from "./parkedRowsStore.js";
+import { listParkedRows, type ParkedRow, type ParkedTable } from "./parkedRowsStore.js";
 import { replaceIds } from "./parts/viewConfigTransfer.js";
 import type { ReturnedEdge } from "./returnTake.js";
 
@@ -31,7 +31,7 @@ async function exists(client: PoolClient, table: Referent, ids: readonly (string
 }
 
 /** Inserts a parked row unless one with its key is there; the column names come from the row's checked shape. */
-async function insertRow(client: PoolClient, table: string, row: object): Promise<boolean> {
+async function insertRow(client: PoolClient, table: ParkedTable, row: object): Promise<boolean> {
   const columns = Object.keys(row)
     .map((column) => `"${column}"`)
     .join(", ");
@@ -46,7 +46,7 @@ async function insertRow(client: PoolClient, table: string, row: object): Promis
 async function restoreRow(
   client: PoolClient,
   unrestored: Unrestored,
-  table: string,
+  table: ParkedTable,
   row: object,
   referentsExist: boolean,
 ): Promise<void> {
@@ -191,8 +191,8 @@ async function restoreDefinition(
   unrestored: Unrestored,
 ): Promise<boolean> {
   const columns = [row.property_id_a, row.property_id_b].filter((id) => id !== null);
-  await client.query(
-    `DELETE FROM relation_definitions d
+  const { rows: given } = await client.query<{ id: string; property_id_a: string }>(
+    `SELECT d.id, d.property_id_a FROM relation_definitions d
       WHERE d.tenant_id = app_tenant_default() AND d.id <> $2 AND d.property_id_b IS NULL
         AND d.property_id_a = ANY($1::uuid[])
         AND NOT EXISTS (SELECT 1 FROM item_relations e
@@ -203,8 +203,9 @@ async function restoreDefinition(
     `SELECT p.id FROM properties p
       WHERE p.tenant_id = app_tenant_default() AND p.id = ANY($1::uuid[])
         AND NOT EXISTS (SELECT 1 FROM relation_definitions d
-                         WHERE d.tenant_id = p.tenant_id AND p.id IN (d.property_id_a, d.property_id_b))`,
-    [columns],
+                         WHERE d.tenant_id = p.tenant_id AND p.id IN (d.property_id_a, d.property_id_b)
+                           AND d.id <> ALL($2::uuid[]))`,
+    [columns, given.map((definition) => definition.id)],
   );
   const left = columns.filter((id) => free.some((property) => property.id === id));
   // A column that stayed keeps what it has when the parked one cannot come back.
@@ -212,6 +213,10 @@ async function restoreDefinition(
     unrestored.add("relation_definitions");
     return false;
   }
+  await client.query(
+    "DELETE FROM relation_definitions WHERE tenant_id = app_tenant_default() AND id = ANY($1::uuid[])",
+    [given.map((definition) => definition.id)],
+  );
   const [first, second = null] = left;
   const swapped = first !== row.property_id_a;
   const paired = second !== null;

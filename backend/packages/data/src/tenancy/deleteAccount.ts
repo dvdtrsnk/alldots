@@ -132,7 +132,7 @@ async function deleteSpaceOwnedAlone(pool: Pool, spaceId: string, userId: string
   await runInTenant(spaceId, () =>
     withTransaction(pool, async (client) => {
       // Before the tenant row, the order a move takes them in.
-      const transferIds = await lockUnfinishedTransferIds(client, userId);
+      const transferIds = await lockUnfinishedTransferIds(client, userId, spaceId);
       if (!(await lockSpaceRowForAccountDeletion(client, spaceId))) return;
       const memberships = await lockAllSpaceMemberships(client, spaceId);
       const own = memberships.get(userId);
@@ -152,6 +152,8 @@ interface AccountDeletion {
   tenantId: string;
   /** Runs under the user's lock, before the spaces are looked at; throws the refusal of a stale confirmation. */
   confirm: (client: PoolClient, locked: { passwordHash: string | null }) => Promise<void>;
+  /** What of `confirm` a second attempt asks again. */
+  reconfirm: (client: PoolClient, locked: { passwordHash: string | null }) => Promise<void>;
   /** Runs in the transaction that begins the deletion of the personal tenant. */
   afterBegin?: (client: PoolClient, tenantId: string) => Promise<void>;
 }
@@ -191,14 +193,14 @@ async function attemptAccountDeletion(
  * then begins its deletion in its own transaction, in sequence, and a second attempt begins the deletion of the personal
  * tenant. Every step is repeatable. The caller runs in a system scope or none, never inside the personal tenant.
  *
- * The confirmation of the first attempt holds for the second: a session that stops being recently re-authenticated in
- * between does not leave the account alive with its spaces deleted.
+ * The second attempt asks `reconfirm`, not `confirm`: a session that stops being recently re-authenticated in between
+ * does not leave the account alive with its spaces deleted, while a password changed in between is still refused.
  */
 async function beginAccountDeletion(pool: Pool, deletion: AccountDeletion): Promise<void> {
   const ownedAlone = await attemptAccountDeletion(pool, deletion, deletion.confirm);
   if (ownedAlone.length === 0) return;
   for (const spaceId of ownedAlone) await deleteSpaceOwnedAlone(pool, spaceId, deletion.userId);
-  const stillOwned = await attemptAccountDeletion(pool, deletion, async () => {});
+  const stillOwned = await attemptAccountDeletion(pool, deletion, deletion.reconfirm);
   if (stillOwned.length > 0) throw new SpaceOwnershipPendingError(stillOwned);
 }
 
@@ -228,6 +230,7 @@ export async function deleteOwnAccount(pool: Pool, input: DeleteOwnAccountInput)
           throw new ReauthenticationRequiredError();
         }
       },
+      reconfirm: async () => {},
     });
     return;
   }
@@ -248,14 +251,11 @@ export async function deleteOwnAccount(pool: Pool, input: DeleteOwnAccountInput)
     throw new ReauthenticationFailedError();
   }
 
-  await beginAccountDeletion(pool, {
-    userId: input.userId,
-    tenantId: input.tenantId,
-    confirm: async (_client, lockedUser) => {
-      // A password change committed since verification replaced the hash, so the verified credential is stale.
-      if (lockedUser.passwordHash !== currentHash) throw new ReauthenticationFailedError();
-    },
-  });
+  // A password change committed since verification replaced the hash, so the verified credential is stale.
+  const confirm: AccountDeletion["confirm"] = async (_client, lockedUser) => {
+    if (lockedUser.passwordHash !== currentHash) throw new ReauthenticationFailedError();
+  };
+  await beginAccountDeletion(pool, { userId: input.userId, tenantId: input.tenantId, confirm, reconfirm: confirm });
 }
 
 export interface DeleteAccountAsAdminInput {
@@ -280,6 +280,7 @@ export async function deleteAccountAsAdmin(pool: Pool, input: DeleteAccountAsAdm
     userId: input.targetUserId,
     tenantId: targetTenantId,
     confirm: async () => {},
+    reconfirm: async () => {},
     afterBegin: (client, tenantId) =>
       recordAdminAction(client, {
         actorUserId: input.actorUserId,
