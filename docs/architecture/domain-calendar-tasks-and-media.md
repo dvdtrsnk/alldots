@@ -1482,7 +1482,8 @@ The move of a project into its space and back (`data/projectTransfer/`, *Project
   Event without a `timeZone` gets one when the zones of the two tenants differ: its snapshot's, else the owner's. A bound
   series gets the owner's `sourceOfTruth` binding with `private_details` false, its remote states become bound states
   (`bindEventRemoteStates`), a `pending` push becomes a bound push with its job, a `conflict` or `failed` one goes on as
-  a bound push in that state, and a skipped date the provider does not have yet is pushed. The other members' copies are
+  a bound push in that state (a series' push is `pending` instead when a cancellation of a day waits beside it, as after
+  any write of a space), and a skipped date the provider does not have yet is pushed. The other members' copies are
   paired after the commit (`calendarSpaceEventPairing`). Merge proposals of a moved Event are deleted.
 - **The move waits** for a sync pass of an account it takes an Event from (it holds the account's guard, waiting 2 s), a
   change of guests on its way and a leased push.
