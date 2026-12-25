@@ -396,7 +396,9 @@ The move makes the space `deleting`, which answers them as a space that does not
   came from gets them again. A value the owner removes and enters anew is theirs and goes to every project.
 - **The space is left empty.** The purge of a space whose project went back first checks for an item or a database that
   the seed did not make. When there is one it logs `project_space_not_empty` and purges nothing in that run: it moves
-  what is left the same way for an `active` owner, and waits while the account is not active. Other rows alone do not
+  what is left the same way for an `active` owner, and waits while the account is not active. It also waits, logging
+  nothing, until the return transfer is `done`, whose settle step still deletes files. A move that met something not
+  prepared is left for the next run; any other failure fails the purge of that tenant alone, which the job repeats. Other rows alone do not
   hold the purge back: the move takes every view, option and grant, and nothing writes them after it. The space of an owner whose
   account is gone or being deleted is purged, since there is nobody to bring the content to.
 - A project space is never deleted by `DELETE /api/spaces/:spaceId` (409 `project_shared`), which would erase the only
