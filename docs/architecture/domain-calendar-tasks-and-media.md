@@ -25,7 +25,8 @@ agents, approvals and the AI gateway in [agents-approvals-and-ai.md](agents-appr
 - Meetings arrive by email invitation (iMIP, `calendar/invitationIngestAction.ts`), except for an internet account
   with Calendars on, whose invitations come from its synced calendars (`calendar/sync/syncedInvitations.ts`) and whose
   e-mails the iMIP ingest skips; external calendars arrive by ICS subscription (`calendar/subscribedEventsImport.ts`), read-only, and through internet accounts, synced both ways.
-  Each stays inside one tenant until a member attaches it to a space or shares its project.
+  Each stays inside one tenant until a member attaches it to a space, or shares its project where *Events of a shared
+  project* lets it move.
 - An internet account's calendar is a Calendars row of `kind` `account` linked to its Mailboxes item by the
   `Calendars.account` ↔ `Mailboxes.calendars` relation (one-to-many). Its remote identity lives in tenant side tables
   keyed by item: `calendar_remote_state` (per calendar: `remote_id`, `remote_url`, `sync_token`, `ctag`,
@@ -544,8 +545,9 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
     `sourceOfTruth`, whose changes apply whatever the UID, but for the description and the link, which stay private. An
     `attendee` binding is a copy of an event someone else organizes (the account is an attendee). Every pairing makes its
     binding with `private_details` true, whatever the source's is: only the member who attached the Event was asked, and
-    only about the event they attached. So `false` stands only on a `sourceOfTruth` binding of that member that is
-    not `merged`, and the description and link of another member's copy and of a merged one stay out of the space.
+    only about the event they attached. So `false` stands only on a `sourceOfTruth` binding that is not `merged`, of
+    that member or of the owner whose shared project brought the Event, and the description and link of another member's
+    copy and of a merged one stay out of the space.
   - Endings: leaving, removal or an account's deletion end all of the member's active bindings in the space in the
     transaction that ends the membership; a change of role to `viewer` ends only their `sourceOfTruth` bindings, so
     their `observer` and `attendee` bindings stay and write no content; an ownership transfer leaves all of them. The
@@ -1464,7 +1466,8 @@ The move of a project into its space and back (`data/projectTransfer/`, *Project
   series that have no project outside it. A day with another project stays with the owner and its day is a skipped date
   of the series in the space, as a cancelled day is. Trashed items stay with the owner.
 - **The kind** of a series or single Event is read by one function (`readEventKind`, `parts/eventKinds.ts`):
-  - *local*: in a calendar of the owner's own, or in none, with no remote event left. It moves without a binding. One
+  - *local*: in a calendar of the owner's own, or in none, with no remote event left, and one in a writable account
+    calendar that has no remote event and no push that is not `sent`. It moves without a binding. One
     whose move out of an account calendar waits to be sent makes the move wait; when that push is given up, the project
     is refused with `calendarEvents`.
   - *bound*: in a writable account calendar, organized by one of the account's addresses or by nobody, and with no other
@@ -1540,7 +1543,8 @@ The move of a project into its space and back (`data/projectTransfer/`, *Project
 
 Code under `calendar/sync/`; the owner of `calendar_account_sync_state`, `calendar_remote_state` and
 `event_remote_state` and `bound_event_remote_state` (`calendarSyncStore.ts` is their writer, but for the mark of a held
-deletion and the time a pass read the calendars, which `heldDeletionStore.ts` writes), of `calendar_push_channels`
+deletion and the time a pass read the calendars, which `heldDeletionStore.ts` writes, and for the writes when an Event
+comes back from a shared project, which are `returnedRemoteStateStore.ts`'s), of `calendar_push_channels`
 (`calendarPushChannelsStore.ts`) and the only writer as `CALENDAR_SYNC_WRITER`.
 
 - **Adapters.** `adapter.ts` is the contract: `listCalendars`, `fetchChanges(calendar, cursor, { window, known })` →

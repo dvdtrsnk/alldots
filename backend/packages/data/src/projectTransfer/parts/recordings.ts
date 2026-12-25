@@ -23,7 +23,7 @@ import {
   type OpenTranscriptionJob,
 } from "../../transcription/transcriptionJob.js";
 import type { TransferHalf } from "../moveBetweenOwnTenants.js";
-import { insertRows, takeRows } from "../movedRows.js";
+import { insertRows, requireRowCount, takeRows } from "../movedRows.js";
 import { insertParkedRows, listParkedRows } from "../parkedRowsStore.js";
 import type { ProjectSet } from "../projectSet.js";
 import { requireDatabaseId, type SystemSchema } from "../systemSchema.js";
@@ -138,10 +138,11 @@ const pick = (computed: Record<string, unknown>, keys: readonly string[]): Recor
 async function addComputed(client: PoolClient, values: readonly Computed[]): Promise<void> {
   for (const { id, computed } of values) {
     if (Object.keys(computed).length === 0) continue;
-    await client.query(
+    const result = await client.query(
       "UPDATE items SET computed = computed || $2::jsonb WHERE tenant_id = app_tenant_default() AND id = $1",
       [id, JSON.stringify(computed)],
     );
+    requireRowCount(result, 1, "the computed values of a moved item");
   }
 }
 
@@ -165,7 +166,9 @@ async function insertRecordings(
     client,
     taken.computed.map(({ id, computed }) => ({ id, computed: pick(computed, CROSSING_KEYS) })),
   );
-  const here = (column: string) => `CASE WHEN x."${column}" = ANY($2::uuid[]) THEN x."${column}" END`;
+  // The column is interpolated: its type is the closed list of what can be.
+  const here = (column: "project_item_id" | "event_item_id" | "task_item_id") =>
+    `CASE WHEN x."${column}" = ANY($2::uuid[]) THEN x."${column}" END`;
   await insertRows(
     client,
     "recording_requests",
@@ -295,9 +298,11 @@ async function takeForOwner(half: TransferHalf, itemIds: readonly string[]): Pro
     const own = `coalesce(($3::jsonb ->> x.owner_person_id::text)::uuid, x.owner_person_id)`;
     await insertRecordings(client, taken, itemIds, ids, own);
     const parked = await listParkedRows(client, transfer.spaceTenantId, "items");
+    // What was parked for an item that was purged in the space has nowhere to go back to.
+    const returned = new Set(itemIds);
     await addComputed(
       client,
-      parked.flatMap(({ id, computed }) => (computed ? [{ id, computed }] : [])),
+      parked.flatMap(({ id, computed }) => (computed && returned.has(id) ? [{ id, computed }] : [])),
     );
     await restoreParkedLinks(client, transfer.spaceTenantId);
   };
@@ -331,7 +336,8 @@ export const recordingsPart: TransferPart = {
       [CORE_TASK_NAMES.TRANSCRIPTION_JOB]: "part",
       [CORE_TASK_NAMES.TRANSCRIPTION_CREATE]: "part",
       [CORE_TASK_NAMES.TRANSCRIPT_CARD_RECOMPUTE]: "stays",
-      [CORE_TASK_NAMES.TRANSCRIPT_SPEAKER_SUGGESTION]: "part",
+      // A space asks for no speakers, so a waiting run has nothing to do there.
+      [CORE_TASK_NAMES.TRANSCRIPT_SPEAKER_SUGGESTION]: "ends",
     },
   },
   related: (client, { itemIds, schema }) => relatedRecordings(client, schema, itemIds),

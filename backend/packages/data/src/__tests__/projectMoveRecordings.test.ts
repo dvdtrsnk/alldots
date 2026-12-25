@@ -148,7 +148,9 @@ describe("the recordings of a shared project", () => {
     await clearQueue(adminPool);
     await runTransferStrictly(pool, share.id);
     spaceId = share.spaceTenantId;
-    const table = (name: string) => rows(`SELECT * FROM ${name} WHERE tenant_id = $1`, [spaceId]);
+    // The name is interpolated: it is one of the closed list of the type.
+    const table = (name: "recording_requests" | "transcript_action_item_states" | "item_automation") =>
+      rows(`SELECT * FROM ${name} WHERE tenant_id = $1`, [spaceId]);
     spaceAfter = {
       computed: await computedOf(spaceId, item.transcript),
       fileComputed: await computedOf(spaceId, item.file),

@@ -326,9 +326,9 @@ A change to any of these paths must keep the order:
   5 s: the transfer's row → the owner's account → the space's `tenants` row `FOR NO KEY UPDATE` → every membership of the space `FOR UPDATE`,
   in `user_id` order, which waits for the running transactions of members and, with the tenant row, for work without a
   member → the tenant purge advisory lock of the space → the space's rows, deleted children before parents. Then in
-  the owner's tenant the sync guards of the calendar accounts that Events return to, the originals and the other rows
-  that receive something, and the edges last, because the cardinality trigger locks each relation definition of the owner
-  until the commit.
+  the owner's tenant the originals and the other rows that receive something, then the edges, because the cardinality
+  trigger locks each relation definition of the owner until the commit, and then the sync guards of the calendar accounts
+  that Events return to, each waited for 2 s at most.
 - **Permanent purge:** tenant purge advisory lock → module purge pre-lock hooks (an occurrence item's
   series row, for one) → item row (`lockTrashedItemBefore`) → its dependents. A transaction that locks
   item rows before it purges takes the advisory lock first (`lockTrashPurge`).
