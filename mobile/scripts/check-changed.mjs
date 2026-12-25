@@ -26,7 +26,7 @@ const MOBILE = join(dirname(fileURLToPath(import.meta.url)), "..");
 const APPLE = join(MOBILE, "apple");
 const REPOSITORY_PREFIX = "mobile/";
 /** The core modules both apps link. */
-const SHARED_BY_BOTH_APPS = new Set(["CoreKit", "DesignSystem", "Dependencies"]);
+const SHARED_BY_BOTH_APPS = new Set(["CoreKit", "DesignSystem", "Dependencies", "ItemMoves"]);
 
 /** `ALLDOTS_MAC_DERIVED_DATA`, or a directory of the checkout's own outside it; `mac-tests` says why and does the same. */
 export function macDerivedData(environment = process.env) {

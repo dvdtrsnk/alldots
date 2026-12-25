@@ -49,8 +49,8 @@ What of the rest holds for the Mac app:
 ## 1. The core modules build for both platforms
 
 A target names its `AlldotsProject.Platform`: `.iOS` (the default) for the iPhone
-app and its modules, `.mac` for the Mac app's, `.all` for CoreKit, DesignSystem and
-Dependencies (minimums iOS 27.0 and macOS 26.0 from
+app and its modules, `.mac` for the Mac app's, `.all` for CoreKit, DesignSystem,
+Dependencies and ItemMoves (minimums iOS 27.0 and macOS 26.0 from
 `Tuist/ProjectDescriptionHelpers/ProjectConfiguration.swift`). Everything builds arm64
 only (`ProjectConfiguration.architectures`, the `ARCHS` of every project and of
 the Swift packages) and compiles in Swift 6 with complete strict concurrency. The
@@ -106,7 +106,7 @@ Mac app is native, not Mac Catalyst, because Kotlin/Native has no Catalyst targe
 | `<Name>Feature` (`Modules/Features/<Name>`: Account, Auth, Calendar, Collections, Inbox, Journal, Mail, Notes, Overview, Recordings, Semp, Sleep, Tasks) | screens, feature ViewModels, routing protocol, identifiers, strings | CoreKit, DesignSystem; NoteEditor for Inbox, Journal, Notes and Tasks |
 | `Alldots` (`Projects/App`) | `AlldotsApp`, `AppScene`, `AppComposition`, navigation, routers | CoreKit, Dependencies, DesignSystem, every feature, `NavigatorUI` |
 
-Test targets (`CoreKitTests`, `DesignSystemTests`, `NoteEditorTests`,
+Test targets (`CoreKitTests`, `DesignSystemTests`, `ItemMovesTests`, `NoteEditorTests`,
 `<Name>FeatureTests`, `AlldotsTests`) depend on the target they test, the feature tests on CoreKit
 too, and `AlldotsTests` on `NavigatorUI`, because `NavigationTests` and
 `AppSceneNavigationTests` drive the app's real stacks. `CoreKitTests` is the

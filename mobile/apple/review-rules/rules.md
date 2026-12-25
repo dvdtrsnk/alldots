@@ -1,7 +1,7 @@
 - Two apps over one core: the iPhone and iPad app (`Projects/App`,
   `Modules/Features/*`, `Modules/Core/NoteEditor`) and the Mac app
-  (`Projects/MacApp`, `Modules/Mac/*`) share CoreKit, DesignSystem and
-  Dependencies, which build for both. In those three a platform check used where
+  (`Projects/MacApp`, `Modules/Mac/*`) share CoreKit, DesignSystem,
+  Dependencies and ItemMoves, which build for both. In those four a platform check used where
   a shared abstraction would do is a finding, not a style nitpick; a new
   `#if os(macOS)` branch in an iPhone module is one too, because the module does
   not build for the Mac. The files of `Projects/App` that

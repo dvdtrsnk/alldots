@@ -38,6 +38,9 @@ class SyncSDK internal constructor(
     /** The id of each space the person lost, not one whose shared project came back to them. */
     val goneSpaces: Flow<String> get() = socket.goneSpaces
 
+    /** The name of the project of a space of [goneSpaces], `null` for a space that had none. */
+    fun goneProjectName(spaceId: String): String? = socket.goneProjectName(spaceId)
+
     /**
      * Whether the window is offline and how many of its changes wait or were refused; one new ViewModel per call,
      * which the caller owns. Without a data directory it is always online with nothing waiting.

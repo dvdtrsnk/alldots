@@ -26,6 +26,10 @@ public protocol LostSpacesModel: AnyObject, Sendable {
     /// cancelling its task ends it.
     func ids() -> AsyncStream<String>
 
+    /// The name of the project of a space of `ids()`, which the device has forgotten otherwise; `nil` when the list of
+    /// the projects never named one.
+    func projectName(of spaceId: String) -> String?
+
     /// Each item the device learns to be in another tenant. Every call returns a new stream; cancelling its task ends
     /// it.
     func moved() -> AsyncStream<MovedItem>
@@ -39,6 +43,9 @@ public final class ScriptedLostSpaces: LostSpacesModel {
     private var continuations: [AsyncStream<String>.Continuation] = []
     private var movedContinuations: [AsyncStream<MovedItem>.Continuation] = []
 
+    /// What `projectName(of:)` answers, by the id of the space.
+    public var projectNames: [String: String] = [:]
+
     // MARK: - Init
     public init() {}
 
@@ -47,6 +54,10 @@ public final class ScriptedLostSpaces: LostSpacesModel {
         let (stream, continuation) = AsyncStream.makeStream(of: String.self)
         continuations.append(continuation)
         return stream
+    }
+
+    public func projectName(of spaceId: String) -> String? {
+        projectNames[spaceId]
     }
 
     public func moved() -> AsyncStream<MovedItem> {
