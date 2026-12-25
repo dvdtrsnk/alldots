@@ -225,8 +225,8 @@ timeline, the agenda, the reminders, the search, the recordings (`/api/transcrip
 
 - The timeline and the agenda of a shared project hold every event for every member, and the tasks assigned to them or to nobody. The member's own `timelineVisibility` goes first: `shown`
   brings any task in, `hidden` leaves any item out (sp-43490af8-c2c2-4099-aa81-b1aa860332c8). A list or search of tasks answers all of them, with `assignees`; the client applies the same rule to Today and Planned.
-- A task created in a shared project without `assignees` is answered with the person who made it in it; `[]` and `null` mean nobody and stay (sp-fff1bb0e-bcbd-42f5-bc48-c5c7236ddf42). A task that is moved into a
-  shared project is assigned to who moved it.
+- A task created in a shared project without `assignees` is answered with the person who made it in it; `[]` and `null` mean nobody and stay (sp-fff1bb0e-bcbd-42f5-bc48-c5c7236ddf42). Every task that is moved
+  into a shared project, open or finished, is assigned to who moved it, and those of a project that is shared to its owner.
 - Habit routes and habit fields of a task answer in a space as in the personal tenant (sp-43490af8-c2c2-4099-aa81-b1aa860332c8); each member has
   their own.
 - `GET` of a project agent's instructions has `"proposed": { "text", "version", "savedByName" }` or `null`; `PUT` with `{ "proposed": "accept" | "discard" }` ends it and answers what `GET` answers then

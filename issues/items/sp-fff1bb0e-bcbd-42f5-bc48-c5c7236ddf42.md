@@ -10,10 +10,10 @@ parent: "sp-5c245428-a287-4510-a69a-8b09b356ad28"
 assignees: []
 milestone: null
 createdAt: "2026-12-25T15:59:04.682Z"
-updatedAt: "2026-12-25T16:00:28.400Z"
+updatedAt: "2026-12-25T16:10:22.305Z"
 closedAt: null
 source: null
-approval: {"specSha256":"af240381883027292587e8e0c28b86a352225f8b45f9e3edb21c89e3ac67c5cb","source":"repository","actor":"claude-delegated-by-david","at":"2026-12-25T16:00:28.400Z"}
+approval: {"specSha256":"149296a5b9654771a245aa3f4cb5725238589d5b786ebcd15fc09441ebc9838f","source":"repository","actor":"claude-delegated-by-david","at":"2026-12-25T16:10:22.305Z"}
 resolution: null
 ---
 **Blocked by:** sp-6ba8b9a9-92b6-4773-9fdb-4be2ed46ddca
@@ -44,15 +44,15 @@ Paths are under `backend/packages/data/src/` unless they start with `backend/` o
 
 ### 2. A project that is shared
 
-`projectTransfer/assignMovedTasks.ts` (new), `assignMovedTasks(client, itemIds, userId)`: in the half of a move that writes into a space, each live and open task among the moved items gets `assignees: [userId]`, whatever it had. Open is the status `notDone`. It writes the rows directly, as the move does, so nobody is notified.
+`projectTransfer/assignMovedTasks.ts` (new), `assignMovedTasks(client, itemIds, userId)`: in the half of a move that writes into a space, each live task among the moved items, open or finished, gets `assignees: [userId]`, whatever it had. **Trap:** a finished task is in the calendar too, on the day it was done, and one of nobody is in everybody's day; left without an assignee, years of finished tasks would fill the calendar of each invited person. It writes the rows directly, as the move does, so nobody is notified.
 
 - The move of a project into its space calls it with the project's owner: their Calendar and Today stay as they were, an invited person's stay empty of old tasks. This holds for each sharing, since the return clears assignees (sp-b76a935d-a98e-49ac-8805-76eccab2315e); the return itself is not changed.
-- Finished tasks stay without an assignee. The template of a series has none; its next occurrence takes them from the current task.
+- The template of a series has none; its next occurrence takes them from the current task.
 - sp-929bcb78-87d6-4d43-9da6-a271f6aca09d calls it with the person who moves a single item.
 
 ### 3. A person who leaves
 
-When a membership ends and the space goes on (leave, removal, the deletion of an account), the person's id is taken out of `assignees` of the open tasks of the space, in the transaction of the end. A task that was theirs alone is then assigned to nobody and in everybody's day; else it would be in nobody's. Finished tasks keep the name.
+When a membership ends and the space goes on (leave, removal, the deletion of an account), the person's id is taken out of `assignees` of the open tasks (`notDone`) of the space, in the transaction of the end. A task that was theirs alone is then assigned to nobody and in everybody's day; else it would be in nobody's. Finished tasks keep the name.
 
 ### 4. Documents
 
@@ -84,7 +84,7 @@ When a membership ends and the space goes on (leave, removal, the deletion of an
 - A repeated request with the same create key by another member answers the first task with its first assignee.
 - The next occurrence of a series keeps two assignees, whoever completes it, and stays with nobody when it had nobody; the nightly rollover the same.
 - In a personal tenant no task gets the key, by the same table.
-- A project with open, finished and repeating tasks, a subtask and a subproject is shared: every open one is assigned to the owner alone, no finished one to anybody, and no notification is written. Ended and shared again by the same owner it is the same; after the end no task has the key.
+- A project with open, finished and repeating tasks, a subtask and a subproject is shared: every one is assigned to the owner alone, the finished ones too, and no notification is written. The timeline of the owner is what it was, past days included, and that of an invited member holds none of them. Ended and shared again by the same owner it is the same; after the end no task has the key.
 - A member with a task of their own, one together with another member and a finished one leaves, and another is removed: the first has nobody, the second the other member, the third is unchanged; the timeline of the others holds the first.
 - A person who is no member cannot be named, as today.
 

@@ -34,7 +34,7 @@ projektu = je přiřazený pouze tvůrci, ale může být přiřazen i více lid
   assigned only to somebody else is not there. The switch "In my day" of one item overrules this both ways, for this person only; what is in the day can remind.
 - A new task belongs to who makes it and to nobody else, wherever it is made; who confirms an Inbox card, who asks Semp and who moves a personal task into the project makes it. The form shows
   it, and it can be given to several people at once or to nobody. The next day of a repeating task keeps its people.
-- Taken by the planner and the controller, told to the owner: the open tasks a project has when it is shared are assigned to its owner; what the project's agent makes by itself is assigned to
+- Taken by the planner and the controller, told to the owner: the tasks a project has when it is shared are assigned to its owner, finished ones too; what the project's agent makes by itself is assigned to
   nobody; when a person leaves, their open tasks lose them, so that one nobody else has is in everybody's day.
 
 ## His decision on mail, people and events (2026-12-25)
