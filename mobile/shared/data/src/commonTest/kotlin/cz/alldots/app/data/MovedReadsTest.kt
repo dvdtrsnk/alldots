@@ -35,7 +35,8 @@ class MovedReadsTest : MovedItemsFixture() {
             runCurrent()
             assertIs<ApiResponse.Success>(again, "the kept answer is given while it is read again")
             assertTrue(told > 0)
-            assertNull(device.layer.store.answers.answer(account, ApiRequest(HttpMethod.Get, "/api/items/$MOVED_TASK").key()))
+            val key = ApiRequest(HttpMethod.Get, "/api/items/$MOVED_TASK").key()
+            assertNull(device.layer.store.answers.answer(account, key))
 
             val answer = assertIs<ApiResponse.Failure>(device.item(MOVED_TASK))
             assertEquals(FailureKind.UNAVAILABLE, answer.kind)

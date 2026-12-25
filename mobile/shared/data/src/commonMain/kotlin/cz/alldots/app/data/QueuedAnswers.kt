@@ -254,3 +254,17 @@ internal fun JsonElement.itemWithId(id: String, whole: Boolean = false): JsonObj
 private fun JsonObject?.orEmpty(): Map<String, JsonElement> = this ?: emptyMap()
 
 private fun JsonArray?.orEmpty(): List<JsonElement> = this ?: emptyList()
+
+/**
+ * The items this write is about, by the server's ids where [ids] has them: the one of its path, or the one it creates
+ * and the targets of its relations.
+ */
+internal fun QueuedWrite.subjects(ids: Map<String, String>): List<String> {
+    val named = pathItemId(path)
+    val targets = if (named == null) {
+        QueuedAnswers.lookups(QueuedRoute.CREATE_ITEM, toRequest()).takeIf { newId != null }.orEmpty()
+    } else {
+        emptyList()
+    }
+    return (listOfNotNull(named ?: newId) + targets).map { ids[it] ?: it }
+}

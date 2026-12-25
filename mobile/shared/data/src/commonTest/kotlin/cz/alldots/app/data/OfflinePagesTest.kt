@@ -6,12 +6,6 @@ import cz.alldots.app.domain.PageDocument
 import cz.alldots.app.domain.PageWrite
 import cz.alldots.app.domain.RepositoryResult
 import io.ktor.http.HttpMethod
-import kotlin.test.Test
-import kotlin.test.assertEquals
-import kotlin.test.assertIs
-import kotlin.test.assertNull
-import kotlin.test.assertTrue
-import kotlin.time.TestTimeSource
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -23,6 +17,12 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertIs
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+import kotlin.time.TestTimeSource
 
 private val PAGE_SESSION = StoredSession("https://s.example", "tok")
 private val NO_PAGE_ANSWER = ApiResponse.Failure(FailureKind.UNAVAILABLE, null)

@@ -184,15 +184,15 @@ class AuthenticatedApi(
      * is read through this api, so a request cannot wait for it. With [told], a move known before is told once more.
      */
     internal suspend fun moved(itemId: String, from: String?, to: MovedTo, told: Boolean = false) {
-        if (!moves.moved(itemId, from, to.space)) {
-            if (told && from != to.space) moves.told(itemId, from, to.space)
-            return
+        val news = moves.moved(itemId, from, to.space)
+        if (!news && told && from != to.space) moves.told(itemId, from, to.space)
+        val layer = offline
+        val account = if (news) storage.load()?.let(::accountKey) else null
+        if (layer != null && account != null) {
+            layer.itemMoved(account, itemId, from, to.space)
+            val space = to.space
+            if (space != null && spaces.active?.contains(space) != true) layer.launch { spaces.refresh() }
         }
-        val layer = offline ?: return
-        val account = storage.load()?.let(::accountKey) ?: return
-        layer.itemMoved(account, itemId, from, to.space)
-        val space = to.space
-        if (space != null && spaces.active?.contains(space) != true) layer.launch { spaces.refresh() }
     }
 
     /**
@@ -304,13 +304,16 @@ class AuthenticatedApi(
      * api's tenant.
      */
     private suspend fun followed(session: StoredSession, request: ApiRequest, answer: ApiResponse): ApiResponse {
-        val moved = (answer as? ApiResponse.Failure)?.itemMoved()
-        if (moved == null || request.method != HttpMethod.Get) return answer
-        if (currentCoroutineContext()[FollowsMovedItemsKey] == null) return answer
-        val there = dispatch(session, request.copy(space = moved.to.space)) as? ApiResponse.Success
-            ?: return answer
+        val follows = request.method == HttpMethod.Get && currentCoroutineContext()[FollowsMovedItemsKey] != null
+        val moved = (answer as? ApiResponse.Failure)?.itemMoved()?.takeIf { follows }
+        val there = moved?.let { dispatch(session, request.copy(space = it.to.space)) as? ApiResponse.Success }
+        return if (moved == null || there == null) answer else renamed(session, there, moved.to.space)
+    }
+
+    /** [there], an answer of the tenant [tenant], with its databases named by the ids of this api's tenant. */
+    private suspend fun renamed(session: StoredSession, there: ApiResponse.Success, tenant: String?): ApiResponse {
         val own = databaseIds(session, spaceId)
-        val theirs = databaseIds(session, moved.to.space)
+        val theirs = databaseIds(session, tenant)
         val translated = theirs.entries.mapNotNull { (key, id) -> own[key]?.let { id to it } }.toMap()
         val body = parseJsonObject(there.body) ?: return there
         val renamed = body.rewritten(change = { node ->

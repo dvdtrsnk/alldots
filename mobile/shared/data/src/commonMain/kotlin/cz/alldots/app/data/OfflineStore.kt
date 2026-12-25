@@ -79,6 +79,7 @@ internal class KeptBody(val root: JsonElement, val since: Long)
  * call takes the store's one lock and runs on [dispatcher], so the windows of the process, which share one store per
  * directory through [OfflineLayer.shared], never interleave their reads, writes and clears.
  */
+@Suppress("TooManyFunctions") // The one owner of the directory: what changes several kinds of files is here.
 internal class OfflineStore(
     directory: String,
     val dispatcher: CoroutineDispatcher = Dispatchers.Default,
