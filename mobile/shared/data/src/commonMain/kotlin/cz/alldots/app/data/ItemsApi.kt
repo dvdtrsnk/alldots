@@ -123,8 +123,8 @@ internal class ItemsApi(private val api: AuthenticatedApi) {
         api.offline?.writes?.drained()
     }
 
-    private companion object {
-        const val DATABASE_PAGE_SIZE = "200"
+    companion object {
+        private const val DATABASE_PAGE_SIZE = "200"
         const val PAGE_SIZE = 200
         const val MAX_ITEMS = 1_000
     }

@@ -363,7 +363,9 @@ The move makes the space `deleting`, which answers them as a space that does not
   and what does not return is counted by kind in `project_transfers.unrestored_counts`.
 - **The space is left empty.** The purge of a space whose project went back first checks for an item or a database that
   the seed did not make. When there is one it logs `project_space_not_empty` and purges nothing in that run: it moves
-  what is left the same way for an `active` owner, and waits while the account is not active. Other rows alone do not
+  what is left the same way for an `active` owner, and waits while the account is not active. It also waits, logging
+  nothing, until the return transfer is `done`, whose settle step still deletes files. A move that met something not
+  prepared is left for the next run; any other failure fails the purge of that tenant alone, which the job repeats. Other rows alone do not
   hold the purge back: the move takes every view, option and grant, and nothing writes them after it. The space of an owner whose
   account is gone or being deleted is purged, since there is nobody to bring the content to.
 - A project space is never deleted by `DELETE /api/spaces/:spaceId` (409 `project_shared`), which would erase the only
@@ -1267,9 +1269,9 @@ decides what is pushed is always their own, read in their personal tenant.
   space with another `active` member (409 `space_ownership_pending`, `details.spaceIds` listing those spaces).
   Nothing is begun while any of these refuses.
   A project space with no other `active` member is deleted with the account, an open invitation included, and the
-  unfinished transfers of the account are cancelled first. The confirmation accepted by the first transaction counts
-  for the second within the same request, so a session that lapses in between cannot delete shared projects and
-  leave the account alive.
+  unfinished transfers of the account are cancelled first. The second transaction does not ask for a recent
+  re-authentication again, so a session that lapses in between cannot delete shared projects and leave the account
+  alive; a password changed in between is still refused.
   - A user who owns spaces alone (no other `active` member; members that left or were removed do not count), a space
     that is still `provisioning` included, leaves that transaction with the spaces' ids and nothing changed. Each
     such space then begins its deletion in its own transaction in its scope, one after another: the space row

@@ -219,6 +219,11 @@ internal object QueuedAnswers {
     private const val SCHEMA_PATH = "/api/schema"
 }
 
+private val PATH_ITEM = Regex("^/api/(?:items|tasks/series|events/series|events/pages|tasks|events)/([^/?]+)")
+
+/** The id of the item [path] is about (`/api/items/:id/…`, `/api/events/series/:id/…`), or `null`. */
+internal fun pathItemId(path: String): String? = PATH_ITEM.find(path)?.groupValues?.get(1)
+
 /** The [index]-th segment of [path] (`/api/items/i1`: 1 is `api`, 3 is `i1`), or `null`. */
 internal fun segment(path: String, index: Int): String? = path.substringBefore('?').split('/').getOrNull(index)
 
@@ -249,3 +254,17 @@ internal fun JsonElement.itemWithId(id: String, whole: Boolean = false): JsonObj
 private fun JsonObject?.orEmpty(): Map<String, JsonElement> = this ?: emptyMap()
 
 private fun JsonArray?.orEmpty(): List<JsonElement> = this ?: emptyList()
+
+/**
+ * The items this write is about, by the server's ids where [ids] has them: the one of its path, or the one it creates
+ * and the targets of its relations.
+ */
+internal fun QueuedWrite.subjects(ids: Map<String, String>): List<String> {
+    val named = pathItemId(path)
+    val targets = if (named == null) {
+        QueuedAnswers.lookups(QueuedRoute.CREATE_ITEM, toRequest()).takeIf { newId != null }.orEmpty()
+    } else {
+        emptyList()
+    }
+    return (listOfNotNull(named ?: newId) + targets).map { ids[it] ?: it }
+}
