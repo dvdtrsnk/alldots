@@ -102,6 +102,12 @@ internal class MovedServer {
     /** The status that answers a read of an item in a space: `0` for no answer, `null` for the true one. */
     var probeAnswer: Int? = null
 
+    /** The status that answers a read of an item in the tenant it is in, `null` for the true answer. */
+    var readAnswer: Int? = null
+
+    /** The next probe of a space waits for this before it is answered. */
+    var heldProbe: CompletableDeferred<Unit>? = null
+
     /** The next write waits for this before it is answered. */
     var held: CompletableDeferred<Unit>? = null
 
@@ -145,6 +151,7 @@ internal class MovedServer {
         requests += Recorded(asked, method.value, path, headers["Idempotency-Key"])
         if (method != HttpMethod.Get) held?.also { held = null }?.await()
         val probes = asked != null && method == HttpMethod.Get && path == "/api/items/$ROOT_PROJECT"
+        if (probes) heldProbe?.also { heldProbe = null }?.await()
         val probed = probeAnswer?.takeIf { probes }
         if (probed == 0) error("no answer")
         val answer = probed?.let { refusal(it, "failed") } ?: respondTo(method, asked, path, body, headers)
@@ -213,7 +220,7 @@ internal class MovedServer {
             """"relations":{},"links":{}}"""
 
     private fun query(asked: String?, path: String): Answer {
-        val database = QUERY_PATH.matchEntire(path)!!.groupValues[1]
+        val database = checkNotNull(QUERY_PATH.matchEntire(path)) { path }.groupValues[1]
         val items = rows.filter { (id, row) -> tenantOf(id) == asked && databaseId(row.database, asked) == database }
         val listed = items.entries.joinToString(",") { (id, row) -> json(id, row, asked) }
         return Answer(200, """{"items":[$listed],"nextCursor":null}""")
@@ -223,6 +230,7 @@ internal class MovedServer {
         val row = rows[itemId] ?: return refusal(404, "not_found")
         val tenant = tenantOf(itemId)
         if (tenant != asked) return gone(itemId, tenant)
+        readAnswer?.let { return refusal(it, "failed") }
         return if (rest == "/page.md") {
             Answer(200, row.page.orEmpty(), etag = "\"${row.pageVersion}\"")
         } else {
@@ -257,7 +265,7 @@ internal class MovedServer {
         if (subject != null && subject !in rows) return refusal(404, "not_found", header)
         if (role == "viewer" && tenant != null) return refusal(403, "space_read_only", header)
         val answer = when {
-            CREATE_PATH.matches(path) -> create(path, sent!!, target, tenant, header)
+            CREATE_PATH.matches(path) -> create(path, checkNotNull(sent) { path }, target, tenant, header)
             subject != null -> change(method, subject, item.groupValues[2], body, sent, headers, header)
             else -> Answer(200, "{}", header)
         }
@@ -269,7 +277,7 @@ internal class MovedServer {
     private fun create(path: String, sent: JsonObject, parent: String?, tenant: String?, header: String?): Answer {
         made += 1
         val id = "40000000-0000-4000-8000-${made.toString().padStart(12, '0')}"
-        val database = CREATE_PATH.matchEntire(path)!!.groupValues[1].split('-')[1]
+        val database = checkNotNull(CREATE_PATH.matchEntire(path)) { path }.groupValues[1].split('-')[1]
         val name = sent.getValue("properties").jsonObject.getValue("name").jsonPrimitive.content
         val row = MovedRow(database, name, parent = parent)
         rows[id] = row
@@ -302,7 +310,7 @@ internal class MovedServer {
                 sent?.get("values")?.jsonObject?.forEach { (key, value) -> row.values[key] = value.toString() }
                 Answer(200, "{}", header)
             }
-            method == HttpMethod.Patch && rest.isEmpty() -> patch(itemId, row, sent!!, header)
+            method == HttpMethod.Patch && rest.isEmpty() -> patch(itemId, row, checkNotNull(sent) { itemId }, header)
             else -> Answer(204, "", header)
         }
     }
@@ -379,13 +387,13 @@ open class MovedItemsFixture : QueueReplayFixture() {
                 """"relations":[{"propertyKey":"project","targetItemIds":["$parent"]}]}"""
             val path = "/api/databases/${databaseId("tasks", space)}/items"
             val answer = assertIs<ApiResponse.Success>(at(space).send(HttpMethod.Post, path, body = body))
-            return parseJsonObject(answer.body)!!.text("id")!!
+            return checkNotNull(parseJsonObject(answer.body)?.text("id")) { answer.body }
         }
 
         suspend fun rows(space: String?): List<String> {
             val path = "/api/databases/${databaseId("tasks", space)}/query"
             val answer = assertIs<ApiResponse.Success>(at(space).send(HttpMethod.Post, path, body = "{}"))
-            return parseJsonObject(answer.body)!!.getValue("items").jsonArray.map {
+            return checkNotNull(parseJsonObject(answer.body)) { answer.body }.getValue("items").jsonArray.map {
                 it.jsonObject.getValue("properties").jsonObject.getValue("name").jsonPrimitive.content
             }
         }

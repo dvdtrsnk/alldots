@@ -587,12 +587,13 @@ A `spaces` frame (the list, a role in it or the invitations changed) reads the l
 back or is lost is settled, then makes every kept answer stale, replays the queue, makes the warm-up due and raises every
 topic of the personal tenant and of each listed space; a list that cannot be read is read again with the backoff of a
 reconnect. A `doc:moved` frame records the move (`AuthenticatedApi.moved`), makes the answers of the tenant it left that
-name the item stale, raises the open note and `ITEMS` in both tenants. The apps follow two flows of `SyncSDK`:
-`movedItems` (each item learned to be in another tenant, with `everything` for a whole shared project that came back) and
-`goneSpaces` (the projects the person lost, not one that came back), which `LostSpacesModel` of CoreKit relays on Apple.
-Reads that show many things go out together as `POST /api/batch-read` (`AuthenticatedApi.batched`, `BatchedReads`): a
-database query or facet count, the timeline, agenda, reminders, search, habits, recordings and open approvals wait
-20 ms or for 60 of them, and each answer comes back to its read, is kept under that read's own key and is handled as the
+name the item stale, raises the open note and `ITEMS` in both tenants. `SyncSDK` offers two flows: `movedItems` (each
+item learned to be in another tenant, with `everything` for a whole shared project that came back) and `goneSpaces` (the
+projects the person lost, not one that came back). `LostSpacesModel` of CoreKit relays both on Apple; the Android app,
+which starts no socket, follows neither.
+Reads made inside `AuthenticatedApi.batched` (the warm-up's task lists, calendar windows and agenda page, and a shared
+project's projects) go out together as `POST /api/batch-read` (`BatchedReads`), which takes a database query or facet
+count, the timeline, agenda, reminders, search, habits, recordings and open approvals: they wait 20 ms or for 60 of them, and each answer comes back to its read, is kept under that read's own key and is handled as the
 answer of a request of its own. An entry the server had no room for is asked once more; after a batch that cannot be
 read, every read goes out alone. A frame with a `spaceId` makes
 stale the kept answers and pages of that space only (`KeptChange.InSpace`; a `Naming` change without a space concerns the
@@ -1116,7 +1117,7 @@ space too. The key of a kept answer, a queued write and a kept page, the
 cached schema and the database ids of `ItemsApi` include the space, and the personal keys and files stay as they were; a
 space's files carry a prefix of its id, and `spaces.json` of the account names the spaces the device keeps anything of.
 A personal answer about one space, its members (`GET /api/spaces/<id>/members`), is asked of the personal tenant but
-kept as the space's (`keptSpaceOf`). A queued write is projected onto the kept answers of its own scope only and replayed
+kept as the space's (`keptSpaceOf`). A queued write is projected onto the kept answers of the scope its item is in now (`shownIn`) only and replayed
 to its space's path. The member's own values (`PUT /api/items/:id/personal`) set the same fields of a timeline or agenda
 entry as a change of the item does, and an entry the member took off their day is left out while the item's own read and
 the lists keep the item.
@@ -1124,15 +1125,15 @@ the lists keep the item.
 The space list (`SpaceMembership`) is read on each socket connect and whenever a request of a space answers `404`. The
 list read becomes the kept answer of `GET /api/spaces` first, so the calendars and the reminder plan stop asking a space
 it does not have. For each space that the list does not have, and the device knew or kept something of, the space is
-asked for its root project, or for an item the device shows in it. `410 item_moved` says the project came back:
+asked for its root project, or for an item the device shows in it; one for which the device knows neither is lost. `410 item_moved` says the project came back:
 `OfflineLayer.moveSpace` moves what waits and every page with an unsent text to the tenant it names, forgets the rest of
 what is kept of the space but its schema, and refuses nothing. `404` says the space is lost: `OfflineLayer.forgetSpaces`
 deletes its answers, its members list, its pages and its acknowledged writes, drops its queued writes as refused, lists
 the unsent and the refused texts of its pages, and `SpaceMembership.gone` emits its id. Any other answer decides nothing.
 `SpaceMembership.lost` emits the id of a space that ended either way, once for each read that found it. The deletion is
 one hold of the store's lock. An answer whose request went out before it is not kept, nor is a page whose save it
-overtook, nor a list older than the kept one. The app closes the screens of `SpaceContentSDK` on `lost` as *Apple
-routing* says, the sync socket drops the cursor of the space, and `HomeSDK.space` answers a new `SpaceContentSDK` after
+overtook, nor a list older than the kept one. The Apple app closes the screens of `SpaceContentSDK` for a project that
+is gone (`goneSpaces`) as *Apple routing* says, the sync socket drops the cursor of the space, and `HomeSDK.space` answers a new `SpaceContentSDK` after
 a loss. A list that cannot be read, or a `404` for a space the list still has, deletes nothing.
 
 A text of a space's page that the server refuses because the member is a viewer (`403 space_read_only`) leaves the page,
@@ -1140,17 +1141,19 @@ which shows the server's text again, and is listed among the refused changes, on
 version it was written for or discarded. The newest refused text of a page is the listed one, and it keeps the server's
 text it was written against for the merge of an editor still open on it, until a later text of the page is saved. A text
 that no server takes, because the page answers `404` or its space is lost, is listed the same way with no way to send it
-again, unless the person deleted the item on this device. Every other refusal keeps the text in the page
+again; a `404` of a page whose item the person deleted on this device lists nothing. Every other refusal keeps the text
+in the page
 (`docs/adr/2026-12-22-mobile-a-text-refused-for-a-viewer-leaves-the-page.md`,
 `docs/adr/2026-12-26-mobile-a-waiting-change-keeps-its-address-and-its-text-is-listed.md`).
 
 An item can move between the person's tenant and a space while the device holds changes of it
 (`docs/adr/2026-12-26-mobile-a-waiting-change-keeps-its-address-and-its-text-is-listed.md`). A queued write is never
 rewritten for that: it goes out to the address it was made with, and the header `X-Alldots-Space` of the answer tells
-where the item is now. A read of a moved item answers `410 item_moved`: what is kept of it is forgotten, the move is
-told on `AuthenticatedApi.movedItems` and the read fails as `UNAVAILABLE`. `KeptMoves` holds the moves the process
-learned; what must outlive it is on the queued write (`movedTo`, `shownIn`) and in the tenant of the page file. A step
-of undo or redo follows a move instead of failing (`FollowsMovedItems`).
+where the item is now. A read of a moved item answers `410 item_moved`: the kept answer is forgotten, the move is told
+on `AuthenticatedApi.movedItems` and the read fails as `UNAVAILABLE`. Three reads go after the item instead: a page's,
+whose kept page moves with it, the queue's read of the item of a stale change, and those of a step of undo or redo
+(`FollowsMovedItems`). `KeptMoves` holds the moves the process learned; what must outlive it is on the queued write
+(`movedTo`, `shownIn`) and in the tenant of the page file.
 
 A space's recordings, recorder and transcripts are served from the space
 (`docs/adr/2026-12-20-mobile-a-spaces-recordings-and-transcripts-are-served-from-the-space.md`): `SpaceContentSDK` builds

@@ -23,7 +23,7 @@ internal class SyncTenants(
     private val databaseKeys = HashMap<String?, Map<String, String>?>()
 
     /**
-     * Reads every tenant and raises every topic of each. Returns the tenants whose schema version is new, with it.
+     * Reads every tenant and raises every topic of each. Returns the tenants whose schema is to be read, with its mark.
      */
     suspend fun connected(): List<Pair<String?, String>> = connectedInOneRequest() ?: connectedTenantByTenant()
 
@@ -40,14 +40,15 @@ internal class SyncTenants(
         val tenants = answer?.tenants?.takeIf { listed != null }?.sortedBy { it.space.orEmpty() } ?: return null
         val spaces = tenants.mapNotNull { it.space }
         positions.retain(spaces)
-        val changed = tenants.map { it.space to positions.changeOf(it, askedBy) }.toMap()
-        offline?.connected(changed.getValue(null), spaces.map { changed.getValue(it) })
+        val caught = tenants.associate { it.space to positions.changeOf(it, askedBy) }
+        offline?.connected(caught.getValue(null).change, spaces.map { caught.getValue(it).change })
+        caught.values.forEach { it.applied() }
         databaseKeys.clear()
         tenants.forEach { databaseKeys[it.space] = it.caughtUp?.databaseKeys ?: readDatabaseKeys(it.space) }
         raiseEveryTopic(spaces)
         return tenants.takeIf { offline != null }.orEmpty().mapNotNull { tenant ->
             tenant.caughtUp?.schemaVersion
-                ?.takeIf { positions.isNewSchema(tenant.space, it) }
+                ?.let { positions.newSchema(tenant.space, it) }
                 ?.let { tenant.space to it }
         }
     }
@@ -56,7 +57,10 @@ internal class SyncTenants(
     private suspend fun connectedTenantByTenant(): List<Pair<String?, String>> {
         val spaces = (api.spaces.refresh(requestTimeoutMillis = timeoutMillis) ?: api.spaces.active).orEmpty().sorted()
         positions.retain(spaces)
-        offline?.connected(positions.catchUp(null), spaces.map { positions.catchUp(it) })
+        val personal = positions.catchUp(null)
+        val shared = spaces.map { positions.catchUp(it) }
+        offline?.connected(personal.change, shared.map { it.change })
+        (listOf(personal) + shared).forEach { it.applied() }
         databaseKeys.clear()
         (listOf(null) + spaces).forEach { space -> databaseKeys[space] = readDatabaseKeys(space) }
         raiseEveryTopic(spaces)
@@ -70,12 +74,13 @@ internal class SyncTenants(
 
     /**
      * Reads the schema of each tenant of [due], one after the other, so that the offline layer keeps it. A read that
-     * fails leaves the version new, so the next connect reads it again.
+     * gets no answer leaves the mark new, so the next connect reads it again. One answered from what the layer keeps
+     * counts as read: an answer it holds as stale is read from the server behind, and stays stale until that succeeds.
      */
     suspend fun readSchemas(due: List<Pair<String?, String>>) {
-        for ((space, version) in due) {
+        for ((space, mark) in due) {
             val answer = (space?.let(api::inSpace) ?: api).send(HttpMethod.Get, "/api/schema")
-            if (answer is ApiResponse.Success) positions.schemaRead(space, version)
+            if (answer is ApiResponse.Success) positions.schemaRead(space, mark)
         }
     }
 

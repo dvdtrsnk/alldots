@@ -1,15 +1,18 @@
 package cz.alldots.app.data
 
 import cz.alldots.app.core.FailureKind
+import cz.alldots.app.domain.FollowsMovedItems
 import cz.alldots.app.domain.MovedItem
 import cz.alldots.app.domain.Tenant
 import io.ktor.http.HttpMethod
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
@@ -88,5 +91,53 @@ class MovedReadsTest : MovedItemsFixture() {
         assertTrue(server.requests.none { it.path == "/api/spaces" })
         runCurrent()
         assertTrue(server.requests.any { it.path == "/api/spaces" })
+    }
+
+    @Test fun `a read of an undo step follows the item and names this tenant's databases`() = runTest {
+        val device = MovedDevice(this)
+        server.share()
+
+        val plain = device.item(MOVED_TASK)
+        val followed = withContext(FollowsMovedItems) { device.item(MOVED_TASK) }
+
+        assertEquals(410, assertIs<ApiResponse.Failure>(plain).status)
+        val body = assertIs<ApiResponse.Success>(followed).body
+        assertEquals(databaseId("tasks", null), parseJsonObject(body)?.text("databaseId"))
+    }
+
+    @Test fun `a followed read keeps the move only when the other tenant gives no usable answer`() = runTest {
+        for ((there, expected) in listOf(404 to FailureKind.NOT_FOUND, 503 to FailureKind.UNAVAILABLE)) {
+            with(MovedReadsTest()) {
+                val device = MovedDevice(this@runTest)
+                server.share()
+                server.readAnswer = there
+
+                val answer = withContext(FollowsMovedItems) { device.item(MOVED_TASK) }
+
+                val failure = assertIs<ApiResponse.Failure>(answer)
+                assertEquals(expected, failure.kind, "$there")
+                assertEquals(if (there == 404) 404 else 410, failure.status, "$there")
+            }
+        }
+    }
+
+    @Test fun `a reader that goes away as it learns of a move leaves the move applied`() = runTest {
+        val device = MovedDevice(this)
+        device.disconnect()
+        device.layer.observed(UNANSWERED)
+        device.rename(MOVED_TASK, "Mine")
+        server.reachable = true
+        server.writesDown = true
+        server.share()
+        var reader: Job? = null
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler), CoroutineStart.UNDISPATCHED) {
+            device.own.movedItems.collect { reader?.cancel() }
+        }
+
+        reader = launch { device.item(MOVED_TASK) }
+        runCurrent()
+
+        assertTrue(reader.isCancelled)
+        assertEquals(listOf<String?>(FIRST_SPACE), device.queued().writes.map { it.shownIn })
     }
 }

@@ -3,7 +3,9 @@ package cz.alldots.app.data
 import cz.alldots.app.core.StoredSession
 import io.ktor.http.HttpMethod
 import io.ktor.server.websocket.DefaultWebSocketServerSession
+import io.ktor.websocket.Frame
 import io.ktor.websocket.close
+import io.ktor.websocket.send
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -222,6 +224,72 @@ internal class SyncSocketConnectTest : SyncSocketHarness() {
         assertEquals("", asked())
         asked()
         assertEquals("personal:11,$SPACE_A:12,$SPACE_B:31,$third:14", asked())
+        window.socket.stop()
+    }
+
+    @Test fun `an answer that is not of the tenants it names is read tenant by tenant`() = runBlocking<Unit> {
+        server.spaces = listOf(SPACE_A)
+        val personal = tenant("personal", "1")
+        val space = tenant(SPACE_A, "2")
+        server.connectReply = { reply(personal, space) }
+        server.spaceChanges[SPACE_A] = { """{"cursor":"3","reset":false,"changes":[]}""" }
+        val window = connected()
+        val unreadable = listOf(
+            reply(space),
+            reply(personal, space, space),
+            reply(personal, space.replace(server.spaceJson(SPACE_A), server.spaceJson(SPACE_B))),
+            reply(personal, tenant(SPACE_A, "not-a-cursor")),
+        )
+
+        unreadable.forEach { answer ->
+            server.requests.clear()
+            reconnect { server.connectReply = { answer } }
+
+            assertEquals(1, requested("GET /api/spaces"), answer)
+            assertEquals(1, requested("GET /api/sync/changes"), answer)
+        }
+        window.socket.stop()
+    }
+
+    @Test fun `a connect stopped before its changes are applied sends its old cursors again`() =
+        runBlocking<Unit> {
+            server.spaces = listOf(SPACE_A)
+            server.connectReply = { reply(tenant("personal", "100"), tenant(SPACE_A, "200")) }
+            val window = connected()
+            assertEquals("", asked())
+            server.connectReply = { reply(tenant("personal", "101"), failed(SPACE_A)) }
+            server.spaceChanges[SPACE_A] = {
+                Thread.sleep(QUIET_MILLIS)
+                """{"cursor":"201","reset":false,"changes":[]}"""
+            }
+
+            checkNotNull(session).close()
+            connection()
+            assertEquals("personal:100,$SPACE_A:200", asked())
+            withTimeout(WAIT_MILLIS) { server.spaceChangesAsked.receive() }
+            window.socket.stop()
+            window.socket.start()
+            connection()
+
+            assertEquals("personal:100,$SPACE_A:200", asked())
+            window.socket.stop()
+        }
+
+    @Test fun `a space lost and joined again has its schema read again`() = runBlocking<Unit> {
+        server.spaces = listOf(SPACE_A)
+        server.connectReply = { reply(tenant("personal", "1"), tenant(SPACE_A, "2")) }
+        val window = connected()
+        requestedAtLeast("GET /api/spaces/$SPACE_A/api/schema", 1)
+        listOf(emptyList(), listOf(SPACE_A)).forEach { listed ->
+            server.spaces = listed
+            checkNotNull(session).send(Frame.Text("""{"type":"spaces"}"""))
+            everyTopicRaised()
+        }
+        server.requests.clear()
+
+        reconnect()
+
+        requestedAtLeast("GET /api/spaces/$SPACE_A/api/schema", 1)
         window.socket.stop()
     }
 

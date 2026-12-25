@@ -58,8 +58,9 @@ internal fun nextReconnectDelayMillis(attempt: Int, random: () -> Double): Long 
  *
  * With [offline], every connect and every text frame tells the offline layer that what it keeps may have changed and
  * that the server is reached, before the frame raises anything: a frame makes stale only what its change can affect
- * ([keptChange]), and a connect what changed since the cursor of the last connect of the same account, which it reads
- * from `GET /api/sync/changes` ([SyncPositions.catchUp]); everything when that cannot be told
+ * ([keptChange]), and a connect what changed since the cursor of the last connect of the same account, which the one
+ * request of a connect answers ([SyncPositions.changeOf]) and, for a tenant it could not read or without a readable
+ * answer, `GET /api/sync/changes` ([SyncPositions.catchUp]); everything when that cannot be told
  * (docs/adr/2026-12-16-mobile-a-change-makes-stale-only-the-kept-answers-it-can-affect.md). A frame that a page
  * changed raises its item on [pages], so an open note reads it again
  * (docs/adr/2026-11-23-note-edits-merge-three-ways-and-wait-on-the-device.md). A frame that an app module was

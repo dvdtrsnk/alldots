@@ -11,6 +11,9 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 
+/** A path whose `DELETE` removes the item itself, not something of it. */
+private val DELETES_ITEM = Regex("^/api/(?:items|tasks/series|events/series|tasks|events)/[^/?]+$")
+
 private const val QUEUE = "queue.json"
 private val PAGE_TEXT_PATH = Regex("/api/items/[^/]+/page\\.md")
 
@@ -119,11 +122,15 @@ internal data class SettledWrite(
     val version: String? = null,
 )
 
-/** What the answer to a write tells of its item, as [SettledWrite] keeps it; nothing for the personal tenant. */
-internal class StoredAnswer(
+/**
+ * What the answer to a write tells of its item, as [SettledWrite] keeps it: the tenant it moved to, and what is stored of
+ * it, nothing for the personal tenant.
+ */
+internal data class StoredAnswer(
     val values: Map<String, JsonElement> = emptyMap(),
     val against: String? = null,
     val version: String? = null,
+    val movedTo: MovedTo? = null,
 )
 
 /**
@@ -297,7 +304,7 @@ internal class KeptQueue(private val store: OfflineStore) {
     fun deletes(account: String, itemId: String): Boolean {
         val state = load(account)
         return (state.writes + state.settled.map { it.write }).any {
-            it.method == HttpMethod.Delete.value && itemId in it.subjects(state.ids)
+            it.method == HttpMethod.Delete.value && DELETES_ITEM.matches(it.path) && itemId in it.subjects(state.ids)
         }
     }
 
@@ -328,14 +335,13 @@ internal class KeptQueue(private val store: OfflineStore) {
         serverId: String?,
         stored: StoredAnswer = StoredAnswer(),
         unseen: Set<String> = emptySet(),
-        movedTo: MovedTo? = null,
     ): QueueState? = change(account) {
         val made = write.newId
         val seq = it.acknowledged + 1
         val lost = it.writes.none { queued -> queued.id == write.id }
         val settles = !lost && (made == null || serverId != null)
         val ids = if (made != null && serverId != null) it.ids + (made to serverId) else it.ids
-        val answered = write.withoutSeen().copy(movedTo = movedTo)
+        val answered = write.withoutSeen().copy(movedTo = stored.movedTo)
         val settled = SettledWrite(answered, seq, stored.values, stored.against, stored.version)
         // A write that names what this one created is shown where that is.
         val waiting = it.writes.filterNot { queued -> queued.id == write.id }.map { queued -> placed(queued, ids) }

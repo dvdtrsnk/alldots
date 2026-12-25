@@ -6,6 +6,12 @@ private const val CHANGES_PATH = "/api/sync/changes"
 private val CURSOR = Regex("[0-9]{1,18}")
 
 /**
+ * What a tenant may have made stale. [applied] keeps the cursor the change goes up to, and is called once the change
+ * is applied: a connect that is stopped before that asks for the same changes again.
+ */
+internal class Caught(val change: KeptChange, val applied: () -> Unit = {})
+
+/**
  * How far the sync socket has read each tenant, by the space it is of (`null` for the personal one): the cursor of
  * its last catch-up and the version of the schema read for it. A catch-up of its own takes at most [timeoutMillis].
  */
@@ -43,51 +49,65 @@ internal class SyncPositions(
         cursors.remove(space)
     }
 
-    fun isNewSchema(space: String?, version: String): Boolean = schemaVersions[space] != version
+    /**
+     * The mark of the schema [version] of [space] when its full schema has to be read, else `null`. A space that was
+     * lost and joined again lost what was kept of it, so its mark is a new one.
+     */
+    fun newSchema(space: String?, version: String): String? {
+        val mark = "${space?.let(api::spaceEpoch) ?: 0}:$version"
+        return mark.takeIf { schemaVersions[space] != it }
+    }
 
-    fun schemaRead(space: String?, version: String) {
-        schemaVersions[space] = version
+    fun schemaRead(space: String?, mark: String) {
+        schemaVersions[space] = mark
     }
 
     /**
      * What [tenant] may have made stale, as it was answered to [askedBy]; its cursor is kept only while that account is
      * the one signed in. A tenant with an error is caught up on its own.
      */
-    suspend fun changeOf(tenant: ConnectTenant, askedBy: String?): KeptChange {
+    suspend fun changeOf(tenant: ConnectTenant, askedBy: String?): Caught {
         val caughtUp = tenant.caughtUp
         return when {
             caughtUp == null -> catchUp(tenant.space)
-            askedBy != account() || !keepsCursors() -> KeptChange.Everything.inSpace(tenant.space)
+            askedBy != account() || !keepsCursors() -> Caught(KeptChange.Everything.inSpace(tenant.space))
             else -> {
-                val since = cursors.put(tenant.space, caughtUp.cursor)
-                if (since == null || caughtUp.reset) {
+                val since = cursors[tenant.space]
+                val change = if (since == null || caughtUp.reset) {
                     KeptChange.Everything.inSpace(tenant.space)
                 } else {
                     keptChangeOf(caughtUp.changes, tenant.space)
                 }
+                Caught(change) { keep(tenant.space, caughtUp.cursor, askedBy) }
             }
         }
     }
 
     /**
      * What the server changed while the socket was away, read from `GET /api/sync/changes` since the cursor of the last
-     * catch-up of the account signed in, for at most [timeoutMillis]; the cursor it answers is kept for
-     * the next connect. [KeptChange.Everything] without an offline layer, on the first connect of an account, when the
-     * server answers `reset` and when the read fails, which keeps the cursor as it was. The read starts once the socket
-     * is open, so a change the socket was not there for is either answered or arrives as a frame.
+     * catch-up of the account signed in, for at most [timeoutMillis]; the cursor it answers is kept for the next
+     * connect once the change is applied ([Caught.applied]). [KeptChange.Everything] without an offline layer, on the
+     * first connect of an account, when the server answers `reset` and when the read fails, which keeps the cursor as
+     * it was. The read starts once the socket is open, so a change the socket was not there for is either answered or
+     * arrives as a frame.
      */
-    suspend fun catchUp(space: String?): KeptChange {
-        if (!keepsCursors()) return KeptChange.Everything.inSpace(space)
+    suspend fun catchUp(space: String?): Caught {
+        if (!keepsCursors()) return Caught(KeptChange.Everything.inSpace(space))
+        val askedBy = cursorsOf
         val since = cursors[space]
         val path = if (since == null) CHANGES_PATH else "$CHANGES_PATH?since=$since"
         val tenant = space?.let(api::inSpace) ?: api
         val read = tenant.readFromServer(path, timeoutMillis).decode<SyncChangesAnswer>()
         val answer = (read as? RepositoryResult.Content)?.value?.takeIf { CURSOR.matches(it.cursor) }
-        answer?.let { cursors[space] = it.cursor }
-        return when {
+        val change = when {
             answer == null || since == null || answer.reset -> KeptChange.Everything.inSpace(space)
             else -> keptChangeOf(answer.changes, space)
         }
+        return Caught(change) { answer?.let { keep(space, it.cursor, askedBy) } }
+    }
+
+    private fun keep(space: String?, cursor: String, askedBy: String?) {
+        if (askedBy == account() && askedBy == cursorsOf) cursors[space] = cursor
     }
 
     /**

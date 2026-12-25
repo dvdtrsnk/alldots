@@ -424,6 +424,24 @@ class OfflineWarmupTest {
         assertEquals(1, server.count("GET /api/overview"))
     }
 
+    @Test fun `a project lost and joined again within 30 minutes is read again`() = runTest {
+        val layer = layer()
+        val api = api(layer)
+        server.spaces = listOf(SPACE_A)
+        warmedUpFor(api, layer)
+
+        server.spaces = emptyList()
+        api.spaces.refresh()
+        server.spaces = listOf(SPACE_A)
+        api.spaces.refresh()
+        server.requests.clear()
+        time += 1.minutes
+        layer.connected()
+        settle()
+
+        assertTrue(spaceRequests(SPACE_A).any { it.startsWith("GET /api/spaces/$SPACE_A/api/schema") })
+    }
+
     @Test fun `a project lost halfway stops its own reads only`() = runTest {
         val layer = layer()
         val api = api(layer)

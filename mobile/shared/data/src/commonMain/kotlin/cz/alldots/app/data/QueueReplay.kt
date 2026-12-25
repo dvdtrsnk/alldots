@@ -508,8 +508,8 @@ internal class QueueReplayer(
                 val movedTo = outcome.answer.movedTo
                 // What the server stored is read as the tenant that answered has it.
                 val answering = if (movedTo == null) request else request.copy(space = movedTo.space)
-                val stored = answering.stored(outcome.answer)
-                store.queue.complete(replaying.account, write, serverId, stored, unseen, movedTo)?.let(publish)
+                val stored = answering.stored(outcome.answer).copy(movedTo = movedTo)
+                store.queue.complete(replaying.account, write, serverId, stored, unseen)?.let(publish)
                 waiters.complete(write.id, outcome.answer)
                 state.settledOrChanged(write)
                 true
@@ -738,10 +738,6 @@ private fun ApiRequest.withIdempotencyKey(route: QueuedRoute, key: String): ApiR
     return copy(extraHeaders = extraHeaders + (IDEMPOTENCY_KEY_HEADER to key))
 }
 
-/**
- * Reads the item [request] writes, in the tenant it is in now: the read and its answer, after at most
- * [MAX_FOLLOWED_MOVES] moves.
- */
 /**
  * How [request], the write [queued], goes out against the [item] that [reading] answered. A change queued in the
  * personal tenant whose item is in a space now is compared there, with nothing known of what the person saw: it goes

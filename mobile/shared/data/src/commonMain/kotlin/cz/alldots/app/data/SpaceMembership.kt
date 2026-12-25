@@ -22,18 +22,20 @@ private const val BINDING_READ_ONLY_CODE = "calendar_binding_read_only"
 
 /**
  * Which spaces the signed-in person is an active member of, as the device last read `GET /api/spaces` from the server.
- * [refresh] reads it again; every space that is no longer listed and that the device knows of, from the earlier list,
- * from what it kept, or because a request of it answered the unknown-space `404`, loses what the device kept of it
- * ([OfflineLayer.forgetSpaces]) and is emitted on [lost], for the screens of that space to end on. It is emitted once
- * by each read that finds the loss: a later request of the space that answers `404` finds it again, so a screen opened
- * late ends too. The list read is the one the device keeps from then on ([OfflineLayer.keepSpaces]), before anything
- * is told, so whoever reads the spaces again on [lost] finds the space gone. A list that cannot be read changes nothing.
+ * [refresh] reads it again. Every space that is no longer listed and that the device knows of, from the earlier list,
+ * from what it kept, or because a request of it answered the unknown-space `404`, is asked about ([whereIs]): a lost
+ * one loses what the device kept of it ([OfflineLayer.forgetSpaces]), one whose shared project came back has it moved
+ * ([OfflineLayer.moveSpace]), and both are emitted on [lost], for the screens of that space to end on; without an
+ * answer that says either, the space is left for the next read. It is emitted once by each read that ends the space: a
+ * later request of the space that answers `404` finds it again, so a screen opened late ends too. The list read is the
+ * one the device keeps from then on ([OfflineLayer.keepSpaces]), before anything is told, so whoever reads the spaces
+ * again on [lost] finds the space gone. A list that cannot be read changes nothing.
  */
 @OptIn(ExperimentalAtomicApi::class)
 internal class SpaceMembership(private val api: AuthenticatedApi) {
     private val mutableLost = MutableSharedFlow<String>(extraBufferCapacity = LOST_BUFFER)
 
-    /** The id of each space the device lost, once for each read that found it. */
+    /** The id of each space that ended, lost or returned, once for each read that found it. */
     val lost: Flow<String> = mutableLost.asSharedFlow()
 
     private val mutableGone = MutableSharedFlow<String>(extraBufferCapacity = LOST_BUFFER)
@@ -110,18 +112,25 @@ internal class SpaceMembership(private val api: AuthenticatedApi) {
         private set
 
     /**
-     * Reads the list and forgets what it no longer names. [unlisted] is a space a request of which answered `404`,
-     * which is lost when the list does not hold it. A read that started after this call was made and finished while it
+     * Reads the list and ends each space it no longer names, by what became of it: lost, returned, or left for the next
+     * read. [unlisted] is a space a request of which answered `404`, which is ended too when the list does not hold
+     * it. A read that started after this call was made and finished while it
      * waited is used instead of another one, unless it does not list [unlisted]. Returns the ids of the active spaces,
      * or `null` when the list could not be read.
      */
     suspend fun refresh(unlisted: String? = null, requestTimeoutMillis: Long? = null): Set<String>? =
-        refresh(unlisted) { api.readFromServer(SPACES_PATH, requestTimeoutMillis) as? ApiResponse.Success }
+        refresh(unlisted, requestTimeoutMillis) {
+            api.readFromServer(SPACES_PATH, requestTimeoutMillis) as? ApiResponse.Success
+        }
 
     /** [refresh] with another way to [read] the list: a body of the shape of `GET /api/spaces`, `null` for none. */
-    internal suspend fun refreshBy(read: suspend () -> ApiResponse.Success?): Set<String>? = refresh(null, read)
+    internal suspend fun refreshBy(read: suspend () -> ApiResponse.Success?): Set<String>? = refresh(null, null, read)
 
-    private suspend fun refresh(unlisted: String?, read: suspend () -> ApiResponse.Success?): Set<String>? {
+    private suspend fun refresh(
+        unlisted: String?,
+        requestTimeoutMillis: Long?,
+        read: suspend () -> ApiResponse.Success?,
+    ): Set<String>? {
         val seen = readsStarted
         return lock.withLock {
             if (readsStarted > seen && (unlisted == null || active?.contains(unlisted) == true)) return@withLock active
@@ -133,31 +142,35 @@ internal class SpaceMembership(private val api: AuthenticatedApi) {
             val spaces = (answer.decode<SpacesDto>() as? RepositoryResult.Content)?.value?.spaces
                 ?: return@withLock null
             val listed = spaces.map { it.id }.toSet()
+            val kept = api.offline?.keptSpaces(account).orEmpty()
+            val unnamed = (known + kept + listOfNotNull(unlisted)) - listed
+            // Asked before the list is kept: a caller that goes away here leaves everything as it was.
+            val fates = unnamed.map { it to api.fateOf(account, it, requestTimeoutMillis) }
             // No reader asks a space again that the kept list does not name, so nobody would find the loss once more if
             // a caller that goes away stopped the rest.
             withContext(NonCancellable) {
                 if (sent != null) api.offline?.keepSpaces(account, answer, sent)
                 api.offline?.store?.spaces?.noteProjects(account, projectsOf(answer.body))
-                val kept = api.offline?.keptSpaces(account).orEmpty()
-                val unnamed = (known + kept + listOfNotNull(unlisted)) - listed
                 known = listed
                 active = listed
                 roles = spaces.mapNotNull { space -> space.role.toRole()?.let { space.id to it } }.toMap()
-                unnamed.forEach { end(account, it) }
+                fates.forEach { (space, fate) -> end(account, space, fate) }
             }
             listed
         }
     }
 
     /** Ends the space [space], which the list does not name any more, by what became of it. */
-    private suspend fun end(account: String, space: String) {
-        val fate = api.fateOf(account, space)
+    private suspend fun end(account: String, space: String, fate: Fate) {
         when (fate) {
             Fate.Undecided -> return
             Fate.Lost -> api.offline?.forgetSpaces(account, setOf(space))
-            // Told before: only a screen opened since has to end.
-            Fate.ReturnedBefore -> Unit
             is Fate.Returned -> api.offline?.moveSpace(account, space, fate.to, fate.itemId)
+            // What could not be moved when the space came back is still kept of it.
+            is Fate.ReturnedBefore ->
+                if (space in api.offline?.keptSpaces(account).orEmpty()) {
+                    api.offline?.moveSpace(account, space, fate.to, fate.itemId)
+                }
         }
         lose(space)
         mutableLost.emit(space)
@@ -175,13 +188,13 @@ private suspend fun AuthenticatedApi.listedRole(space: String): SpaceRole? {
  * Whether the space [space] is lost or its shared project came back to the person, as its server tells of its root
  * project, or of an item the device shows in it. Without an answer that says either, nothing is decided.
  */
-private suspend fun AuthenticatedApi.fateOf(account: String, space: String): Fate {
+private suspend fun AuthenticatedApi.fateOf(account: String, space: String, requestTimeoutMillis: Long?): Fate {
     val store = offline?.store
     val item = store?.let { it.spaces.project(account, space) ?: it.itemShownIn(account, space) }
     return when {
-        moves.tenantOf("", space) != space -> Fate.ReturnedBefore
+        moves.tenantOf("", space) != space -> Fate.ReturnedBefore(moves.tenantOf("", space), item.orEmpty())
         item == null -> Fate.Lost
-        else -> fateBy(whereIs(space, item), item)
+        else -> fateBy(whereIs(space, item, requestTimeoutMillis), item)
     }
 }
 
@@ -200,7 +213,7 @@ private sealed interface Fate {
 
     data object Undecided : Fate
 
-    data object ReturnedBefore : Fate
+    data class ReturnedBefore(val to: String?, val itemId: String) : Fate
 
     data class Returned(val to: String?, val itemId: String) : Fate
 }

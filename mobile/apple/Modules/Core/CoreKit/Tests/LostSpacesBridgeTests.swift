@@ -10,17 +10,23 @@ final class LostSpacesBridgeTests: XCTestCase {
         let lost = try XCTUnwrap(isolatedFactory().makeLostSpaces() as? SharedLostSpaces)
 
         // Nothing is lost or moved without a session.
+        var idsEnded = false
+        var movedEnded = false
         let ids = Task { @MainActor in
             var received: [String] = []
             for await id in lost.ids() { received.append(id) }
+            idsEnded = true
             return received
         }
         let moved = Task { @MainActor in
             var received: [MovedItem] = []
             for await item in lost.moved() { received.append(item) }
+            movedEnded = true
             return received
         }
         try await Task.sleep(for: .milliseconds(100))
+        XCTAssertFalse(idsEnded)
+        XCTAssertFalse(movedEnded)
         ids.cancel()
         moved.cancel()
         let receivedIds = await ids.value
