@@ -214,7 +214,12 @@ async function takeForSpace(half: TransferHalf, set: ProjectSet): Promise<PartIn
  */
 async function parkRequests(client: PoolClient, spaceTenantId: string, itemIds: readonly string[]) {
   const { rows } = await client.query<{ file_item_id: string }>(
-    `SELECT file_item_id, project_item_id, event_item_id FROM recording_requests
+    `SELECT file_item_id,
+            CASE WHEN (file_item_id = ANY($1::uuid[])) <> (project_item_id = ANY($1::uuid[]))
+                 THEN project_item_id END AS project_item_id,
+            CASE WHEN (file_item_id = ANY($1::uuid[])) <> (event_item_id = ANY($1::uuid[]))
+                 THEN event_item_id END AS event_item_id
+       FROM recording_requests
       WHERE tenant_id = app_tenant_default() AND CASE WHEN file_item_id = ANY($1::uuid[])
               THEN NOT (project_item_id = ANY($1::uuid[])) OR NOT (event_item_id = ANY($1::uuid[]))
               ELSE project_item_id = ANY($1::uuid[]) OR event_item_id = ANY($1::uuid[]) END
@@ -235,7 +240,9 @@ async function parkRequests(client: PoolClient, spaceTenantId: string, itemIds: 
  */
 async function parkActionItemLinks(client: PoolClient, spaceTenantId: string, itemIds: readonly string[]) {
   const { rows } = await client.query<{ transcript_item_id: string }>(
-    `SELECT s.transcript_item_id, s.action_item_id, s.task_item_id,
+    `SELECT s.transcript_item_id, s.action_item_id,
+            CASE WHEN (s.transcript_item_id = ANY($1::uuid[])) <> (s.task_item_id = ANY($1::uuid[]))
+                 THEN s.task_item_id END AS task_item_id,
             CASE WHEN s.transcript_item_id = ANY($1::uuid[]) AND NOT (s.owner_person_id = ANY($1::uuid[]))
                   AND NOT EXISTS (SELECT 1 FROM item_relations edge WHERE edge.tenant_id = s.tenant_id
                         AND (edge.item_a = s.owner_person_id AND edge.item_b = ANY($1::uuid[])

@@ -2412,8 +2412,8 @@ recordings, and the recordings not transcribed yet that a `recording_requests` r
 
 ### Recording intake
 
-- `recording_requests` (one per Files item) is written only by `transcription/recordingIntake.ts`, inside the managed
-  upload transaction under the blob lock. Files row, then existing transcript, then Events (sorted) are reserved
+- `recording_requests` (one per Files item) is written by `transcription/recordingIntake.ts`, inside the managed
+  upload transaction under the blob lock, and by the project move (`projectTransfer/parts/recordings.ts`). Files row, then existing transcript, then Events (sorted) are reserved
   `FOR UPDATE NOWAIT`; 55P03 or a busy try-advisory answers `409 recording_busy`, marking the transaction
   rollback-only.
 - The request is inserted `ON CONFLICT DO NOTHING`; first accepted values win. A NULL Event may get its first live
@@ -2471,9 +2471,10 @@ recordings, and the recordings not transcribed yet that a `recording_requests` r
 
 ### Action item states and refs
 
-- `transcript_action_item_states` is written only by `transcription/transcriptActionItemStates.ts` under the
+- `transcript_action_item_states` is written by `transcription/transcriptActionItemStates.ts` under the
   transcript's row lock (route `PUT /api/transcripts/:id/action-items/:actionItemId/state`); a purge removes its rows
-  through their foreign keys (data-model-and-writes.md, *Storage*).
+  through their foreign keys (data-model-and-writes.md, *Storage*). The project move
+  (`projectTransfer/parts/recordings.ts`) takes them to the other tenant.
 - `transcriptSegment` refs are validated and labelled in batches (`transcription/transcriptSegmentRef.ts`), labelled by
   `resolveTranscriptDisplayName` plus the time stretch.
 
