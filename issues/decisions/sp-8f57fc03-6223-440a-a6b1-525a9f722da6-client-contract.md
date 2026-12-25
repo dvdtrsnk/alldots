@@ -41,11 +41,11 @@ space, at `/api/projects/...` without a space in the path.
 |---|---|---|---|
 | `GET /api/projects/:id/sharing` | | `200` the state | `404 not_found` |
 | `GET /api/projects/:id/sharing/preview` | | `200` below | `404 not_found`, `403 space_owner_required` |
-| `POST /api/projects/:id/sharing` | `{ "invitations": [{ "email": "...", "role": "editor | viewer" }], "calendarWriteThrough": true }` | `202` the state | `400 validation_failed`, `404`, `409 project_not_shareable`, `409 project_transfer_running`, `409 project_shared` (part of a shared one), `429 rate_limited` |
+| `POST /api/projects/:id/sharing` | `{ "invitations": [{ "email": "...", "role": "editor | viewer" }], "calendarWriteThrough": true }` | `202` the state | `400 validation_failed`, `403 space_owner_required` (a member who is not the owner), `404`, `409 project_not_shareable`, `409 project_transfer_running`, `409 project_shared` (part of a shared one), `429 rate_limited` |
 | `POST /api/projects/:id/sharing/end` | `{ "trash": false }` | `202` the state | `403 space_owner_required`, `404`, `409 project_not_shared` |
 
 One to twenty invitations. `calendarWriteThrough` may be left out and is then `true`. A repeated `POST .../sharing` answers the running or
-the finished sharing with `202` and ignores its body; people are added to a shared project through its invitations.
+the finished sharing with `202` and ignores its body, for the owner only; people are added to a shared project through its invitations.
 
 A shared project that is deleted goes through `POST .../end` with `"trash": true`; when that is done the project is in the owner's trash and `GET .../sharing` answers `404`. The
 whole project comes back first and then goes to the trash as an ordinary project does on `DELETE`, its subprojects with it as there. `DELETE /api/items/:id` of its root is `409
@@ -72,13 +72,17 @@ project_shared`.
 
 `contents` is `null` when `blocked` is not. `databaseKey` is a system database's key and `databaseName` is `null`; for a database the
 person made it is the other way round. `connectedCalendarEvents` are the events among `shared.events` that stay in the owner's Google or
-other connected calendar. Subprojects are always counted in `shared`: sharing has no choice of parts.
+other connected calendar. Subprojects are always counted in `shared`, but for those already shared on their own: sharing has no choice of parts.
 
 ### Subprojects
 
 Every subproject of a shared project is shared with it without a further step, also one that is made, or moved in, later: it is a row of
 the same space. `GET .../sharing` for it answers the state of the root, with `rootProjectId` other than `projectId`. It leaves the sharing only
 by the move of a single item (section 6).
+
+One exception: a subproject that was already shared on its own when its parent is shared later stays in its own space, with its own people. The
+preview names it in `notShared.sharedSubprojects`, it is not counted in `shared`, and `GET .../sharing` for it answers its own state, with itself as
+the root. A project that is shared cannot be moved into another shared one: `409 project_shared` (section 6).
 
 ## 2. Members and invitations
 

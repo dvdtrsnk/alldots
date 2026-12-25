@@ -7,7 +7,8 @@ would see goes to the owner.
 ## His two remarks
 
 1. "Souhlas, podprojekty by měly být automaticky sdílené také." Subprojects are shared with their project without a further step, also one that is
-   made, added or moved in later. One that is moved out of a shared project leaves by the move of a single item (contract, section 6).
+   made, added or moved in later. One that is moved out of a shared project leaves by the move of a single item (contract, section 6). A subproject that was already shared on its own
+   before its parent stays in its own sharing, and the sheet says so before the parent is shared.
 2. "Pozvaný by měl vidět pozvánku přímo ve své aplikaci, zatím třeba v nějaké sekci v profilu nebo nastavení." So besides the card on top of the overview
    there is a section with the waiting invitations in the profile or the settings, on iPhone, iPad and Mac, with accept and decline, also
    when no notification is allowed.
