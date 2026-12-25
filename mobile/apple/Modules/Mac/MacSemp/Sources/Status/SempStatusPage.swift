@@ -26,7 +26,7 @@ struct SempStatusPage: View {
                 switch effect {
                 case .openChat(let threadId, _), .openThread(let threadId):
                     navigator.follow(.semp(.thread(id: threadId)))
-                case .openProject(let projectId): navigator.follow(.project(id: projectId))
+                case .openProject(let projectId, _): navigator.follow(.project(id: projectId))
                 case .openMailbox(let mailboxId): navigator.open(.settings(.internetAccount(id: mailboxId)))
                 }
             }

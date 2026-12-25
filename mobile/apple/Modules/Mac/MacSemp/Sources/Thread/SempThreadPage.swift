@@ -241,7 +241,7 @@ private extension SempThreadPage {
             )
         // The Mac has no page of a run of a space.
         case .openRun: break
-        case .openItem(let itemId, let databaseKey): navigator.follow(.item(id: itemId, databaseKey: databaseKey))
+        case .openItem(let itemId, let databaseKey, _): navigator.follow(.item(id: itemId, databaseKey: databaseKey))
         case .openApprovals: navigator.follow(.semp(.approvals))
         case .openStatus: navigator.follow(.semp(.status))
         case .openHistory: toggleChats()

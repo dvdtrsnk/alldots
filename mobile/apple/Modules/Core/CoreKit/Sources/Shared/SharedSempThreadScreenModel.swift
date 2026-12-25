@@ -107,7 +107,8 @@ extension SharedSempThreadScreenModel {
     static func effect(_ effect: any SharedSDK.SempThreadEffect) -> SempThreadEffect {
         switch onEnum(of: effect) {
         case .openRun(let run): .openRun(runId: run.runId, messageId: run.messageId, spaceId: run.spaceId)
-        case .openItem(let item): .openItem(itemId: item.itemId, databaseKey: item.databaseKey)
+        case .openItem(let item):
+            .openItem(itemId: item.itemId, databaseKey: item.databaseKey, spaceId: item.spaceId)
         case .openApprovals: .openApprovals
         case .openStatus: .openStatus
         case .openHistory: .openHistory

@@ -5401,6 +5401,22 @@
         }
       }
     },
+    "trash.unavailableProjects %@" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nepodařilo se načíst: %@. Zbytek vidíš."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Could not load: %@. The rest is shown."
+          }
+        }
+      }
+    },
     "trash.untitled" : {
       "localizations" : {
         "cs" : {

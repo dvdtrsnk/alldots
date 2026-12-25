@@ -76,7 +76,7 @@ extension SharedSempStatusScreenModel {
         switch onEnum(of: effect) {
         case .openChat(let open): .openChat(threadId: open.threadId, messageId: open.messageId)
         case .openThread(let open): .openThread(threadId: open.threadId)
-        case .openProject(let open): .openProject(projectId: open.projectId)
+        case .openProject(let open): .openProject(projectId: open.projectId, spaceId: open.spaceId)
         case .openMailbox(let open): .openMailbox(mailboxId: open.mailboxId)
         }
     }
