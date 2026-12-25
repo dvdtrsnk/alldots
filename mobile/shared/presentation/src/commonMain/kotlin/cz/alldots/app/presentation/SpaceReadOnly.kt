@@ -2,7 +2,13 @@ package cz.alldots.app.presentation
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import cz.alldots.app.domain.CollectionDatabase
+import cz.alldots.app.domain.CollectionItem
+import cz.alldots.app.domain.CollectionProperty
+import cz.alldots.app.domain.PROJECT_PARENT_KEY
 import cz.alldots.app.domain.SpaceAccess
+import cz.alldots.app.domain.canWrite
+import cz.alldots.app.domain.nestsProjects
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.launch
@@ -38,13 +44,56 @@ internal fun ViewModel.followRole(access: SpaceAccess?, changed: () -> Unit) {
  * moves an item between sections. A table still takes the member's own values, which [CollectionTableFlow] tells from
  * the others.
  */
-internal fun CollectionAction.ignoredBy(screen: ScreenViewModel<*, *, *>, readOnly: Boolean): Boolean =
-    screen.isClosed || (readOnly && !allowedWhenReadOnly())
+internal fun CollectionAction.ignoredBy(
+    screen: ScreenViewModel<*, *, *>,
+    readOnly: Boolean,
+    row: CollectionItem? = null,
+): Boolean = screen.isClosed || (readOnly && !allowedWhenReadOnly() && !placesShared(row))
+
+/**
+ * Whether this action places [row], a project of a shared one the person only reads: its area, and at its root its
+ * parent, are the person's own.
+ */
+private fun CollectionAction.placesShared(row: CollectionItem?): Boolean = row?.readOnly == true && when (this) {
+    is CollectionAction.MoveToSection -> true
+    is CollectionAction.Tree.Move,
+    is CollectionAction.Tree.ClearParent,
+    is CollectionAction.Tree.OpenMovePicker,
+    -> row.shared
+    else -> false
+}
+
+/** The item whose place this action changes, or offers to change. */
+internal val CollectionAction.placedItemId: String?
+    get() = when (this) {
+        is CollectionAction.MoveToSection -> itemId
+        is CollectionAction.Tree.Move -> projectId
+        is CollectionAction.Tree.ClearParent -> projectId
+        is CollectionAction.Tree.OpenMovePicker -> projectId
+        else -> null
+    }
+
+private val PLACE_KEYS = setOf("tags", "pinned")
+
+/**
+ * Whether [this] is a project of a shared one the person only reads that still takes [key] from them: their area,
+ * their pin and, at its root, its parent.
+ */
+internal fun CollectionItem.takesFromViewer(database: CollectionDatabase, key: String): Boolean =
+    readOnly && database.nestsProjects && (key in PLACE_KEYS || (key == PROJECT_PARENT_KEY && shared))
+
+/** Whether the person may write [property] of [this] on a screen that is [screenReadOnly]. */
+internal fun CollectionItem.writableOn(
+    database: CollectionDatabase,
+    property: CollectionProperty,
+    screenReadOnly: Boolean,
+): Boolean = canWrite(property, (screenReadOnly || readOnly) && !takesFromViewer(database, property.key))
 
 private fun CollectionAction.allowedWhenReadOnly(): Boolean = when (this) {
     is CollectionAction.Table.Delete, CollectionAction.Table.Subprojects.Close -> false
     is CollectionAction.Table -> true
-    is CollectionAction.Write, is CollectionAction.SectionChange -> false
+    is CollectionAction.Tree.SearchMovePicker, CollectionAction.Tree.CloseMovePicker -> true
+    CollectionAction.ConfirmMove, is CollectionAction.Write, is CollectionAction.SectionChange -> false
     CollectionAction.Retry,
     CollectionAction.Refresh,
     is CollectionAction.Search,
@@ -54,6 +103,7 @@ private fun CollectionAction.allowedWhenReadOnly(): Boolean = when (this) {
     CollectionAction.LoadMore,
     is CollectionAction.OpenItem,
     CollectionAction.DismissWriteFailure,
+    CollectionAction.DismissMove,
     is CollectionAction.Filter,
     -> true
 }

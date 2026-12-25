@@ -80,7 +80,11 @@ internal class CollectionUndo(
             is RepositoryResult.Failure -> moved
             is RepositoryResult.Content -> when (moved.value) {
                 ProjectMoveOutcome.Moved -> RepositoryResult.Content(Unit)
-                is ProjectMoveOutcome.Refused -> RepositoryResult.Failure(FailureKind.REJECTED)
+                // Undo asks no question, so a step that would change who sees the project is not taken.
+                is ProjectMoveOutcome.Refused,
+                is ProjectMoveOutcome.NeedsItemMove,
+                is ProjectMoveOutcome.RefusedBySharing,
+                -> RepositoryResult.Failure(FailureKind.REJECTED)
             }
         }
     }

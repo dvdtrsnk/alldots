@@ -7,6 +7,11 @@ sealed interface ItemAction {
     data object Refresh : ItemAction
     data object DismissWriteFailure : ItemAction
 
+    /** Sends the move offered in [ItemState.move]. */
+    data object ConfirmMove : ItemAction
+
+    data object DismissMove : ItemAction
+
     /** What only a project has: its subprojects. */
     sealed interface Project : ItemAction {
         /**
@@ -125,5 +130,8 @@ sealed interface ItemAction {
     sealed interface Navigate : ItemAction {
         data class OpenRelated(val databaseId: String) : Navigate
         data class OpenTarget(val id: String, val databaseKey: String?) : Navigate
+
+        /** Opens an item only the person sees, in their own tenant. */
+        data class OpenPersonalLink(val itemId: String, val databaseKey: String?) : Navigate
     }
 }

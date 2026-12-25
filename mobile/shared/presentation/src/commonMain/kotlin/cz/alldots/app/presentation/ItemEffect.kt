@@ -2,7 +2,7 @@ package cz.alldots.app.presentation
 
 sealed interface ItemEffect {
     /** Open another item; [databaseKey] is `null` for a database a person created. */
-    data class OpenItem(val itemId: String, val databaseKey: String?) : ItemEffect
+    data class OpenItem(val itemId: String, val databaseKey: String?, val spaceId: String? = null) : ItemEffect
 
     /**
      * Open a collection of the items a related collection of this item holds. [filterJson] is the filter that

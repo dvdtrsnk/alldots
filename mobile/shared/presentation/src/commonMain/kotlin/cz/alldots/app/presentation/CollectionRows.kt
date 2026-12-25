@@ -3,6 +3,7 @@ package cz.alldots.app.presentation
 import cz.alldots.app.domain.CollectionDatabase
 import cz.alldots.app.domain.CollectionItem
 import cz.alldots.app.domain.FieldValue
+import cz.alldots.app.domain.spaceId
 import cz.alldots.app.domain.PROJECTS_DATABASE_KEY
 import cz.alldots.app.domain.PropertyKind
 import cz.alldots.app.domain.RelationTarget
@@ -37,6 +38,9 @@ internal fun CollectionItem.toRow(database: CollectionDatabase, subtreeOf: Strin
         subproject = subproject?.title,
         subprojectColor = subproject?.color,
         color = (values[COLOR_KEY] as? FieldValue.Text)?.text?.takeIf(HEX_COLOR::matches),
+        spaceId = tenant.spaceId,
+        isShared = shared,
+        readOnly = readOnly,
     )
 }
 
