@@ -977,7 +977,9 @@ changed since (`mail/mailThreadChanges.ts`, hooks in `mail/mailThreadChangeHooks
 - Lifecycle: the link is `null` and matches no filter while the user does not actively own the space or the space is not
   `active`, and is shown again when they own it again; the row stays meanwhile and `DELETE`, which reads no membership,
   removes it. A new owner has no link, because the row is the previous owner's. Archive, trash and restore of the thread
-  keep it, a merge keeps one (_Merges and Threads relations_), and it is deleted with its `mail_threads` row.
+  keep it, a merge keeps one (_Merges and Threads relations_), and it is deleted with its `mail_threads` row. When the
+  sharing of its project ends, the return turns each link into the thread's `Threads.project` edge where there is room,
+  counts the others and deletes every link to that space.
 - The owner makes a task and copies of attachments in the linked project from the thread
   (`mail/mailThreadSpaceCopyRoutes.ts`). `POST /api/mail/threads/:threadId/space-tasks` with `{ spaceId, projectId,
   name, date? }` answers 201 `{ spaceId, taskId }`; the copy of an attachment is under *On-demand content and

@@ -337,9 +337,9 @@ Inside a project space the project is the root of the tree and is guarded (*The 
 
 **The end of a project space.** Its owner ends the sharing with `startProjectShareEnd`
 (`projectTransfer/startProjectShareEnd.ts`), which writes a transfer with the direction `return` in the space's scope
-and revokes the open invitations. Until that transfer is finished or failed, invitations, acceptances, role changes,
-removals and a handover are refused with 409 `project_transfer_running`; a handover is refused during any transfer of
-the space. Members keep working until the move.
+and revokes the open invitations. While that transfer is `preparing`, invitations, acceptances, role changes, removals
+and a handover are refused with 409 `project_transfer_running`; a handover is refused during any transfer of the space.
+The move makes the space `deleting`, which answers them as a space that does not exist. Members keep working until the move.
 
 - **The move of a return** (`projectTransfer/returnMove.ts`) is one transaction (`moveBetweenOwnTenants`). Everything
   the seed did not make goes back, trashed rows included, and every membership ends with what the removal of a member
