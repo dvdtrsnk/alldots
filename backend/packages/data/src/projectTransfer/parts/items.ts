@@ -7,7 +7,7 @@ import { insertCopies } from "../copiesStore.js";
 import { assertUnreferenced, insertRows, requireRowCount, takeRows } from "../movedRows.js";
 import { keepMovedCreateKeys } from "../movedCreateKeysStore.js";
 import type { TransferHalf } from "../moveBetweenOwnTenants.js";
-import { insertParkedRows, parkTakenRows } from "../parkedRowsStore.js";
+import { insertParkedRows, parkTakenRows, takePrivateNotes } from "../parkedRowsStore.js";
 import type { ProjectSet } from "../projectSet.js";
 import { DATABASE_KEY_SQL, mapSystemIds, requireDatabaseId, type SystemSchema } from "../systemSchema.js";
 import { insertEdges, placeTasks, readEdgesOfCopies, takeEdges } from "./edges.js";
@@ -32,12 +32,13 @@ async function takeItems(half: TransferHalf, set: ProjectSet, target: SystemSche
   const systemIds = mapSystemIds(set.schema, target);
   await assertItemsCross(client, set, target, systemIds);
 
-  const personal = await readPersonalValues(client, set, target);
+  const personalValues = await readPersonalValues(client, set, target);
   const trails = await stripTrails(half, set);
   await parkAreas(half, set);
   const copies = await readCopies(half, set);
   const options = await readUsedOptions(client, set, target, copies);
   const ids = new Map([...systemIds, ...[...copies].map(([original, copy]) => [original, copy.id] as const)]);
+  const personal = [...personalValues, ...(await takeKeptNotes(client, set, target, copies))];
 
   const inline = await readInlineSchema(client, set.databaseIds, new Set(systemIds.keys()));
   const edges = await takeEdges(half, set, inline, ids, new Set(copies.keys()));
@@ -111,7 +112,7 @@ async function takeItems(half: TransferHalf, set: ProjectSet, target: SystemSche
 }
 
 /** The values of rollups are left behind with the rest of `computed`; the space computes those of its rows. */
-async function enqueueRollups(client: PoolClient): Promise<void> {
+export async function enqueueRollups(client: PoolClient): Promise<void> {
   const { rows } = await client.query<{ id: string }>(
     `SELECT id FROM properties p
       WHERE tenant_id = app_tenant_default() AND type = 'rollup'
@@ -229,6 +230,34 @@ async function readPersonalValues(client: PoolClient, set: ProjectSet, target: S
     const property = target.properties.get(`${row.database_key}.${row.key}`);
     return property ? [{ itemId: row.item_id, propertyId: property.id, value: row.value }] : [];
   });
+}
+
+const PRIVATE_NOTE_KEY = "privateNote";
+
+/** The private notes the owner had when the project came back the last time; that of a person goes to the new copy. */
+async function takeKeptNotes(
+  client: PoolClient,
+  set: ProjectSet,
+  target: SystemSchema,
+  copies: ReadonlyMap<string, CopiedItem>,
+): Promise<PersonalValue[]> {
+  const notes = await takePrivateNotes(client, [...set.itemIds, ...copies.keys()]);
+  if (notes.length === 0) return [];
+  const { rows } = await client.query<{ id: string; database_key: string }>(
+    `SELECT i.id, ${DATABASE_KEY_SQL} AS database_key FROM items i
+       JOIN databases d ON d.tenant_id = i.tenant_id AND d.id = i.database_id AND d.system
+      WHERE i.tenant_id = app_tenant_default() AND i.id = ANY($1::uuid[])`,
+    [notes.map((note) => note.item_id)],
+  );
+  const databaseKeys = new Map(rows.map((row) => [row.id, row.database_key]));
+  const kept = new Map<string, PersonalValue>();
+  for (const note of notes) {
+    const property = target.properties.get(`${databaseKeys.get(note.item_id)}.${PRIVATE_NOTE_KEY}`);
+    if (!property) continue;
+    const itemId = copies.get(note.item_id)?.id ?? note.item_id;
+    kept.set(itemId, { itemId, propertyId: property.id, value: JSON.stringify(note.value) });
+  }
+  return [...kept.values()];
 }
 
 async function insertPersonalValues(

@@ -39,6 +39,14 @@ export async function getSpaceProfile(client: Pool | PoolClient): Promise<SpaceP
   return row ? toProfile(row) : null;
 }
 
+/** The project the space in scope is the space of, `null` for any other. */
+export async function getSpaceProjectItemId(client: Pool | PoolClient): Promise<string | null> {
+  const { rows } = await client.query<{ project_item_id: string | null }>(
+    "SELECT project_item_id FROM space_profiles WHERE tenant_id = app_tenant_default()",
+  );
+  return rows[0]?.project_item_id ?? null;
+}
+
 /** Writes the profile of the space in scope; a space has exactly one. */
 export async function insertSpaceProfile(
   client: PoolClient,

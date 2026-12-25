@@ -1,5 +1,5 @@
 import type { Pool } from "pg";
-import { errorName, runAsSystem, runInTenant } from "@alldots/shared";
+import { errorName, runAsSystem, runInTenant, runMemberlessContentWork } from "@alldots/shared";
 import { logger } from "./logger.js";
 
 // Process-local; only used to rotate which tenant a call starts with.
@@ -28,7 +28,7 @@ export async function forEachActiveTenant(pool: Pool, work: (tenantId: string) =
       if (!row) continue;
       const tenantId = row.id;
       try {
-        await runInTenant(tenantId, () => work(tenantId));
+        await runMemberlessContentWork(() => runInTenant(tenantId, () => work(tenantId)));
       } catch (err) {
         logger.error({ errorName: errorName(err), tenantId }, "Per-tenant work failed");
         errors.push(err);

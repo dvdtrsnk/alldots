@@ -1,8 +1,10 @@
 // The part `events` of a shared project. Until events and their calendar bindings can cross, a project with an event is
 // refused. An event that only a task names stays behind a pointer.
 import { CORE_TASK_NAMES } from "@alldots/queue";
+import { CALENDARS_MODULE_ID, SUBSCRIBED_EVENTS_MODULE_ID } from "../../seed/calendarsKeys.js";
+import { EVENTS_MODULE_ID } from "../../seed/tenDatabaseKeys.js";
 import { requireDefinition } from "../systemSchema.js";
-import { finds, refusingPart } from "./part.js";
+import { finds, holdsItemsOf, refusingPart } from "./part.js";
 
 const ACCOUNT_ROWS_STAY = { class: "stays" } as const;
 
@@ -83,4 +85,8 @@ export const eventsPart = refusingPart(
         WHERE edge.tenant_id = app_tenant_default() AND edge.relation_definition_id = $2 AND edge.item_a = ANY($1::uuid[])`,
       [itemIds, requireDefinition(schema, "projects.events").id],
     ),
+  async (client, schema) =>
+    (await holdsItemsOf(client, schema, EVENTS_MODULE_ID)) ||
+    (await holdsItemsOf(client, schema, CALENDARS_MODULE_ID)) ||
+    (await holdsItemsOf(client, schema, SUBSCRIBED_EVENTS_MODULE_ID)),
 );

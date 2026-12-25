@@ -244,6 +244,9 @@ transactional contract is:
 - A predicate that decides whether to lock belongs in the locking statement itself (re-evaluated
   against the latest committed row), not in an earlier read.
 - No lock is held across external work; no hook waits on a provider.
+- Work that no member asked for and that writes content of a space (a job, a heartbeat, a system task that fans out
+  over tenants) runs inside `runMemberlessContentWork`. Its transaction first takes the space's `tenants` row
+  `FOR SHARE` and needs it `active`, so a move of the space waits for it and no new one starts.
 - A deadlock (`40P01`) or serialization failure (`40001`) is never mapped to a domain error inside the
   data layer. Inside `retryingTransientConflicts` (`data/db/pool.ts`), a READ COMMITTED
   `withTransaction` that fails with one is rolled back and its body run again in a fresh transaction,
@@ -317,6 +320,12 @@ A change to any of these paths must keep the order:
   locks are held to the commit. No search-lane work is registered in it, so it takes no search-flush lock. A lock that
   is not given in time rolls the move back, and the job repeats it. A writer that waited for a row of the project finds
   none afterwards, or fails at its commit with `23503`.
+- **Project return** (`data/projectTransfer/returnMove.ts`), one transaction over two tenants with a `lock_timeout` of
+  5 s: the transfer's row → the owner's account → the space's `tenants` row `FOR NO KEY UPDATE` → every membership of the space `FOR UPDATE`,
+  in `user_id` order, which waits for the running transactions of members and, with the tenant row, for work without a
+  member → the tenant purge advisory lock of the space → the space's rows, deleted children before parents. Then in
+  the owner's tenant the originals and the other rows that receive something, and the edges last, because the
+  cardinality trigger locks each relation definition of the owner until the commit.
 - **Permanent purge:** tenant purge advisory lock → module purge pre-lock hooks (an occurrence item's
   series row, for one) → item row (`lockTrashedItemBefore`) → its dependents. A transaction that locks
   item rows before it purges takes the advisory lock first (`lockTrashPurge`).

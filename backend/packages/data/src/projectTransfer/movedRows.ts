@@ -16,7 +16,11 @@ export type MovedTable =
   | "idempotency_keys"
   | "value_links"
   | "value_link_sources"
-  | "agent_database_grants";
+  | "agent_database_grants"
+  | "view_items"
+  | "item_origins"
+  | "project_mail_signals"
+  | "idempotent_responses";
 
 const MAX_BATCH_ROWS = 1_000;
 const MAX_BATCH_CHARACTERS = 8_000_000;
@@ -45,6 +49,8 @@ export async function insertRows(
   rows: readonly string[],
   columns: Readonly<Record<string, string>> = {},
   params: readonly unknown[] = [],
+  /** `skip`: a row whose key the target has already stays as the target has it. */
+  onConflict: "throw" | "skip" = "throw",
 ): Promise<void> {
   if (rows.length === 0) return;
   const { rows: catalog } = await client.query<{ name: string }>(
@@ -55,12 +61,13 @@ export async function insertRows(
   const names = catalog.map((column) => column.name);
   const sql = `INSERT INTO ${table} (${names.map((name) => `"${name}"`).join(", ")})
      SELECT ${names.map((name) => columns[name] ?? `x."${name}"`).join(", ")}
-       FROM jsonb_populate_recordset(null::${table}, $1::jsonb) x`;
+       FROM jsonb_populate_recordset(null::${table}, $1::jsonb) x
+     ${onConflict === "skip" ? "ON CONFLICT DO NOTHING" : ""}`;
   let inserted = 0;
   for (const batch of batches(rows)) {
     inserted += (await client.query(sql, [`[${batch.join(",")}]`, ...params])).rowCount ?? 0;
   }
-  requireRowCount({ rowCount: inserted }, rows.length, `the insert of moved ${table}`);
+  if (onConflict === "throw") requireRowCount({ rowCount: inserted }, rows.length, `the insert of moved ${table}`);
 }
 
 function* batches(rows: readonly string[]): Generator<readonly string[]> {
