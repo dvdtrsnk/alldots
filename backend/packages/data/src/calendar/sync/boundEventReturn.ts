@@ -12,7 +12,7 @@ import { getActiveSpaceMembership } from "../../tenancy/membershipsStore.js";
 import type { DatabaseRow } from "../../types.js";
 import { listEventCancellations, lockSourceRows } from "../calendarBindingStore.js";
 import { namesStart } from "../cancelledOccurrences.js";
-import { EVENT_OCCURRENCE_DATE_PROPERTY_KEY, EVENT_SERIES_ID_PROPERTY_KEY } from "../eventOccurrenceId.js";
+import { EVENT_OCCURRENCE_DATE_PROPERTY_KEY } from "../eventOccurrenceId.js";
 import { isDayGone } from "../occurrenceReset.js";
 import {
   dayOfStart,
@@ -28,7 +28,7 @@ import {
   type PairableEvent,
   type SpaceEventMatch,
 } from "./boundEventPairing.js";
-import { inSpaceAsMember, lockLiveItem } from "./boundEventSync.js";
+import { inSpaceAsMember, lockLiveItem, seriesItemIds } from "./boundEventSync.js";
 import { enqueueCalendarSpaceEventPairing } from "./calendarAccountSyncEnqueue.js";
 import { filledText } from "./remoteEventPatch.js";
 
@@ -69,11 +69,11 @@ async function clearCancelled(
 }
 
 /**
- * Takes the cancellation of the Event `match` back for the member's `copy`: neither the Event nor an item the
- * cancellation marked is `cancelled` any more, but for the days the copy leaves out, and the copies of the other members
- * are looked for again. An Event that lost the mark in an earlier run and still has no source stays as it is. `false`,
- * with nothing written, when the Event may not come back any more: it is trashed, has another source, or another live
- * Event of the space has the UID by now, or the member may not write there.
+ * Takes the cancellation of the Event `match` back for the member's `copy`. The Event is not `cancelled` any more, and
+ * neither is an item of it that the cancellation marked or that was created since, but for the days the copy leaves out.
+ * The copies of the other members are looked for again. An Event that lost the mark in an earlier run and still has no
+ * source stays as it is. `false`, with nothing written, when the Event may not come back any more: it is trashed, has
+ * another source, or another live Event of the space has the UID by now, or the member may not write there.
  *
  * The locks are the member's membership, the UIDs as an attach takes them, the Event's `sourceOfTruth` rows, which an
  * ending of the Event's bindings holds too, then the items, the series first.
@@ -99,10 +99,13 @@ export async function returnCancelledEvent(
     if (live.some(({ id }) => id !== eventId)) return false;
     if (master.properties[EVENT_CANCELLED_PROPERTY_KEY] !== true) return true;
     await clearCancelled(client, events, eventId, userId);
-    for (const itemId of record.cancellation.itemIds.filter((id) => id !== eventId)) {
+    for (const itemId of await seriesItemIds(client, events.id, eventId)) {
       const item = await lockLiveItem(client, events, itemId);
       if (item?.properties[EVENT_CANCELLED_PROPERTY_KEY] !== true) continue;
-      if (item.properties[EVENT_SERIES_ID_PROPERTY_KEY] !== eventId) continue;
+      // The item of a day that was opened since took the mark from its series.
+      const isOfCancellation =
+        record.cancellation.itemIds.includes(itemId) || Date.parse(item.createdAt) >= record.endedAt.getTime();
+      if (!isOfCancellation) continue;
       if (await hasDayOf(client, copy, item.properties)) await clearCancelled(client, events, itemId, userId);
     }
     await enqueueCalendarSpaceEventPairing(client, spaceId, { eventId });

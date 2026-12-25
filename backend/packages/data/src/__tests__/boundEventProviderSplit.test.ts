@@ -72,6 +72,7 @@ it.each([
   const { world, seriesId } = await sharedSeries();
   const { a, b, owner } = world;
   await setNotify(a, given.notify);
+  const added = (await noticesOf(a, "calendar_event_added")).length;
   a.fake.putEvent("work", weekly("weekly", { recurrenceRule: ENDED }));
   a.fake.putEvent("work", continued(given.start));
   await worlds.pass(a);
@@ -90,7 +91,7 @@ it.each([
     },
   ];
   expect(await changesTold(a)).toEqual(told);
-  expect(await noticesOf(a, "calendar_event_added")).toHaveLength(given.notify ? 1 : 0);
+  expect(await noticesOf(a, "calendar_event_added")).toHaveLength(added + (given.notify ? 1 : 0));
 
   await worlds.forgetCursors(a);
   await worlds.settle(world, [a]);
@@ -127,19 +128,29 @@ it.each(Object.entries(UNTOLD))("tells nobody of a series that ends earlier when
   expect(await changesTold(a)).toEqual([]);
 });
 
-it("tells nobody of a series that does not end earlier, or that the space itself changed", async () => {
+it.each([
+  { what: "place", fields: { place: "Room B" } },
+  { what: "rule", fields: { recurrenceRule: "FREQ=WEEKLY;BYDAY=TH" } },
+])("tells nobody of a series whose $what alone changed", async ({ fields }) => {
   const { world, seriesId } = await sharedSeries();
-  const { a, owner } = world;
-  a.fake.putEvent("work", weekly("weekly", { place: "Room B" }));
+  const { a } = world;
+  a.fake.putEvent("work", weekly("weekly", fields));
   a.fake.putEvent("work", continued(LOST));
   await worlds.pass(a);
-  expect((await worlds.stored(seriesId)).properties.place).toBe("Room B");
+  expect((await worlds.stored(seriesId)).properties).toMatchObject(fields);
   expect(await changesTold(a)).toEqual([]);
+});
 
-  await worlds.split(world, owner, seriesId, { from: LOST });
+it("tells nobody of a series that the space itself ended earlier", async () => {
+  const world = await worlds.newWorld();
+  const { a, owner } = world;
+  await worlds.writeThrough(world, a, true);
+  const { seriesId, remoteId } = await worlds.attachOwnRecurrence(world, a);
+  await worlds.edit(world, owner, seriesId, { recurrenceEnd: LAST });
   expect(await worlds.push(world, a, seriesId)).toMatchObject({ kind: "sent" });
+  a.fake.putEvent("work", a.fake.event("work", remoteId));
   a.fake.putEvent("work", weekly("later", { date: LOST }));
   await worlds.settle(world, [a]);
-  expect((await worlds.timeline(world, owner, "2026-12-02", LAST)).map(({ date }) => date)).toContain(LAST);
+  expect(await worlds.personalEventCount(a, "Weekly")).toBe(1);
   expect(await changesTold(a)).toEqual([]);
 });

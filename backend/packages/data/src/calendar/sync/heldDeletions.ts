@@ -88,7 +88,8 @@ export async function recordPassRead(
     const holding = await getAccountOfCalendar(client, ids, calendarItemId);
     if (holding !== null) accounts.add(holding);
   }
-  for (const holding of accounts) await enqueueCalendarAccountSync(client, holding);
+  // In the order in which `holdDeletion` takes the accounts' jobs.
+  for (const holding of [...accounts].sort()) await enqueueCalendarAccountSync(client, holding);
 }
 
 /**

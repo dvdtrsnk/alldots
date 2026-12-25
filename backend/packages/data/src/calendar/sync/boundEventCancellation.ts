@@ -65,6 +65,13 @@ async function cancelEvent(
   return lost;
 }
 
+/** Queues the pushes that wait under the binding, which ended: they settle as for an Event that lost its source. */
+async function queueWaitingPushes(client: PoolClient, masterEventId: string, bindingId: string): Promise<void> {
+  for (const { eventItemId } of await listWaitingBoundEventPushes(client, masterEventId, bindingId)) {
+    await enqueueCalendarBoundEventPush(client, eventItemId);
+  }
+}
+
 /**
  * The provider deleted the member's copy of a series master or single Event. Seen through the `sourceOfTruth`, the
  * member's other writable copy that is bound to the Event becomes the source: they moved it between their own
@@ -97,14 +104,14 @@ export async function applyMasterDeletion(
     if (decision === "hold") return { kind: "held" };
     if (decision === "endSource") {
       await endEventSource(client, spaceId, masterEventId, current.id);
-      for (const { eventItemId } of await listWaitingBoundEventPushes(client, masterEventId, current.id)) {
-        await enqueueCalendarBoundEventPush(client, eventItemId);
-      }
+      await queueWaitingPushes(client, masterEventId, current.id);
       await enqueueCalendarSpaceEventPairing(client, spaceId, { eventId: masterEventId });
       return { kind: "applied", spaceEventId: row.spaceEventId };
     }
     await lockActiveEventBindings(client, spaceId, masterEventId);
     const lost = await cancelEvent(client, events.id, live, current);
+    // The trash of a day waited too; `lost` are the changes.
+    await queueWaitingPushes(client, masterEventId, current.id);
     return { kind: "applied", spaceEventId: row.spaceEventId, lost };
   }
   const moved = await carryMove?.(client, { events, binding, source: current, successor });

@@ -315,3 +315,26 @@ export function isHeldVersion(
     isDeepStrictEqual(snapshotOf(withSeriesDetails(held, seriesVersion)), snapshotOf(event)),
   );
 }
+
+/**
+ * The state `event` takes over from `row`: what was applied last stays the base, so its differences are applied, and a
+ * day that the space does not have as the member does stays marked with its own.
+ */
+export function takenOver({ goneSince: _former, ...row }: BoundRemoteEvent, event: RemoteEvent): BoundRemoteEvent {
+  const { fields, detailsHidden, awaitsMerge, pairedCopy, dayBase } = row.baseSnapshot;
+  return {
+    ...row,
+    remoteId: event.remoteId,
+    href: event.href,
+    // A push that comes before the pass applied the event reads it first and merges.
+    etag: null,
+    baseSnapshot: {
+      ...snapshotOf(event),
+      fields,
+      ...(detailsHidden === true ? { detailsHidden } : {}),
+      ...(awaitsMerge === true ? { awaitsMerge, provided: { fields: event.fields, etag: event.etag } } : {}),
+      ...(pairedCopy === undefined ? {} : { pairedCopy }),
+      ...(dayBase === undefined ? {} : { dayBase }),
+    },
+  };
+}

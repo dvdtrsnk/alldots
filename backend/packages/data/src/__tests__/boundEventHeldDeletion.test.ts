@@ -6,6 +6,7 @@ import { runAsSystem, runDetachedAsSystem, runInTenant } from "@alldots/shared";
 import {
   CalendarSyncProviderError,
   CalendarSyncReauthorizationRequiredError,
+  type CalendarSyncAdapter,
   type RemoteEvent,
 } from "../calendar/sync/adapter.js";
 import { handleCalendarAccountSyncTask } from "../calendar/sync/calendarAccountSyncJob.js";
@@ -157,6 +158,64 @@ describe("the source member moves the event", () => {
     expect((await worlds.stored(eventId)).properties).toMatchObject({ timeFrom: "12:00", ...fields });
     expect(await worlds.personalEventCount(a, "Lunch")).toBe(0);
     expect(await toldIn(world)).toEqual([]);
+  });
+
+  it.each([{ calendar: "work" }, { calendar: "other" }])(
+    "to $calendar with another time, which the pass reads that cannot read the old copy again",
+    async ({ calendar }) => {
+      const { world, seriesId } = await sharedSeries();
+      const { a } = world;
+      a.fake.deleteEvent("work", "weekly");
+      await worlds.pass(a);
+      const moved = weekly("moved", { timeFrom: "11:00", timeTo: "11:30" }, { icalUid: "weekly@provider.example" });
+      a.fake.putEvent(calendar, moved);
+      const icalUid = "weekly@provider.example";
+      a.fake.putEvent(calendar, exceptionOf("moved", DAY, { timeFrom: "15:00", timeTo: "15:30" }, { icalUid }));
+      const adapter = a.fake.adapter();
+      const read = vi.fn(() => Promise.reject(new CalendarSyncProviderError("providerUnavailable", "unavailable")));
+      const unread = { imap: () => ({ ...adapter, getEvent: read }) };
+      for (let passes = 0; passes < 2; passes += 1) {
+        await runAccountSyncPass(pool, a.tenantId, a.accountId, { registry: () => unread });
+      }
+      expect(read).toHaveBeenCalledTimes(2);
+      expect(await worlds.heldCopies(a)).toEqual(["weekly"]);
+      expect(await worlds.personalEventCount(a, "Weekly")).toBe(0);
+      await worlds.settle(world, [a]);
+
+      expect(await shown(world)).toEqual(["12-02 11:00", "12-09 15:00", "12-16 11:00", "12-23 11:00", "12-30 11:00"]);
+      expect(await active(world, seriesId)).toEqual([`a ${calendar} sourceOfTruth`]);
+      expect(await worlds.personalEventCount(a, "Weekly")).toBe(0);
+    },
+  );
+
+  it("in the same calendar to a day that no full fetch lists", async () => {
+    const { world, eventId } = await sharedLunch();
+    const { a } = world;
+    const [far, end] = ["2030-05-08", "2028-12-02"];
+    const adapter = a.fake.adapter();
+    const windowed: CalendarSyncAdapter = {
+      ...adapter,
+      fetchChanges: async (...args) => {
+        const changes = await adapter.fetchChanges(...args);
+        return changes.full
+          ? { ...changes, upserts: changes.upserts.filter(({ fields }) => fields.date < end) }
+          : changes;
+      },
+    };
+    const unread = () => Promise.reject(new CalendarSyncProviderError("providerUnavailable", "unavailable"));
+    const passWith = (used: CalendarSyncAdapter) =>
+      runAccountSyncPass(pool, a.tenantId, a.accountId, { registry: () => ({ imap: () => used }) });
+    a.fake.deleteEvent("work", "lunch");
+    await passWith(windowed);
+    a.fake.putEvent("work", lunch("moved", { date: far }));
+    await passWith({ ...windowed, getEvent: unread });
+    expect(await worlds.heldCopies(a)).toEqual(["lunch"]);
+    for (let passes = 0; passes < 3; passes += 1) await passWith(windowed);
+
+    expect(await worlds.stored(eventId)).toMatchObject({ properties: { date: far } });
+    expect(await isCancelled(eventId)).toBe(false);
+    expect(await active(world, eventId)).toEqual(["a work sourceOfTruth"]);
+    expect(await worlds.personalEventCount(a, "Lunch")).toBe(0);
   });
 
   const NEW = "renamed.ics";
@@ -457,6 +516,21 @@ describe("the provider has the event again while its deletion is held", () => {
 });
 
 describe("while the deletion is held", () => {
+  it("the trash of a day waits, and is settled with the cancellation", async () => {
+    const { world, seriesId } = await sharedSeries();
+    const { a, owner } = world;
+    const { item } = await worlds.openOccurrence(world, owner, seriesId, DAY);
+    a.fake.deleteEvent("work", "weekly");
+    await worlds.pass(a);
+    await worlds.trash(world, owner, item.id);
+    expect(await worlds.push(world, a, item.id)).toEqual({ kind: "waiting", code: "remoteEventGone" });
+    await worlds.settle(world, [a]);
+
+    expect(await isCancelled(seriesId)).toBe(true);
+    expect((await worlds.pushes(world)).filter(({ status }) => status === "pending")).toEqual([]);
+    expect(await toldIn(world)).toEqual([]);
+  });
+
   it("every change waits without a call, an attempt or a sync, and reaches the new source", async () => {
     const { world, seriesId } = await sharedSeries();
     const { a, owner } = world;

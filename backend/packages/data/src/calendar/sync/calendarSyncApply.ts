@@ -493,6 +493,7 @@ async function preparePass(
     knownBoundStates,
     endedBoundStates,
     releasedSeries: new Set(),
+    pairedBindingIds: new Set(),
     heldCalendars: new Set(),
     refusedBoundChanges: 0,
     appliedSeries: [],

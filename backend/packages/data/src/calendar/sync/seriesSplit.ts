@@ -3,6 +3,7 @@
 import type { PoolClient } from "pg";
 import { getSystemTimezone } from "../../systemSettings.js";
 import { readSyncedEventSeries } from "../eventSeries.js";
+import { changesDays } from "../occurrenceReset.js";
 import { recurrenceDatesInZone, shiftDays } from "../recurrenceExpansion.js";
 import { namesLocalStart, readEventTimeZone } from "../syncedEventFields.js";
 import type { RemoteEvent, RemoteEventFields } from "./adapter.js";
@@ -68,6 +69,7 @@ export async function tellSplitSeries(
 ): Promise<void> {
   const told = new Set<string>();
   for (const version of appliedSeries) {
+    if (!changesDays(version.event.fields, version.before)) continue;
     for (const operation of operations) {
       if (operation.kind !== "upsert" || operation.target.calendarItemId !== version.calendarItemId) continue;
       const { event } = operation;

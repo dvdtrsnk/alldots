@@ -120,6 +120,8 @@ export interface PreparedPass {
   endedBoundStates: BoundRemoteEvent[];
   /** The series (`seriesKey`) whose binding ended during the pass, whose remote events are Event operations now. */
   releasedSeries: Set<string>;
+  /** The bindings the pass made for the copies it paired. */
+  pairedBindingIds: Set<string>;
   /**
    * The calendars whose cursor stays, so that the next pass fetches their changes again: a change of a bound Event was
    * left to a push, which may end without it, or met a state a push stored since the pass was prepared, or a personal

@@ -51,6 +51,7 @@ import {
   restoredEvent,
   seriesOf,
   storedEvent,
+  takenOver,
   unsettledDaysOf,
   withoutPairedCopy,
   withPairedCopy,
@@ -201,8 +202,8 @@ async function readCancelledChanges(
 }
 
 /**
- * Tells the changes of `rows` that were lost when their Events were cancelled and that nothing told: the pass or push
- * that cancelled them ended before it did, or a push is about to. The pass deletes these states, without which the push
+ * Tells the changes of `rows` that were lost when their Events were cancelled and that nothing told: the pass that
+ * cancelled them ended before it did, or a push is about to. The pass deletes these states, without which the push
  * that waits to tell a change no longer knows it.
  */
 export async function tellLeftCancellations(
@@ -249,7 +250,8 @@ export async function tellLeftCancellations(
  * A binding has one remote master. An event whose UID the pass's deletion of a bound event frees takes over that one's
  * binding (`replaceMaster`), and the new copy of the member's source gets that of a deleted copy with another UID as if
  * the binding were new, or, when that one became the source since the lookup, as a new version of the copy that was the
- * source then; any other event of a binding that has a master already stays a personal Event.
+ * source then. One that has the UID of a copy in its own calendar whose deletion stays held is left to the next pass, for
+ * which the calendar's cursor stays. Any other event of a binding that has a master already stays a personal Event.
  */
 export async function pairRemoteEvents(
   pool: Pool,
@@ -300,6 +302,13 @@ export async function pairRemoteEvents(
       continue;
     }
     if (match === undefined) continue;
+    if (isWritable && deleted === null && match.lostFrom === calendarItemId) {
+      // The deletion of the copy it replaces stays held in this pass. The one that reads it needs the new copy, which the
+      // provider lists again for the same cursor.
+      for (const event of [candidate.event, ...candidate.overrides]) paired.add(event);
+      pass.heldCalendars.add(calendarItemId);
+      continue;
+    }
     const overrides = candidate.overrides.map((override) => withSeriesDetails(override, snapshotOf(candidate.event)));
     const freed = isBesideSource ? deleted : null;
     const outcome = await pairOne(pool, input, passId, { ...pairing, pass }, { ...candidate, overrides }, match, freed);
@@ -308,6 +317,7 @@ export async function pairRemoteEvents(
     if (isWritable) given.add(spaceEventKey(match));
     if (freed !== null) dropChangesOf(pass, freed.row);
     for (const row of outcome.stored) pass.knownBoundStates.add(boundStateKey(row));
+    pass.pairedBindingIds.add(outcome.paired.binding.bindingId);
     pass.boundOperations.push(...outcome.changes.map((change) => ({ target: candidate.target, change })));
     paired.add(candidate.event);
     for (const override of candidate.overrides) paired.add(override);
@@ -384,29 +394,6 @@ export function ownTenantId(): string {
   const scope = currentTenantScope();
   if (scope?.kind !== "tenant") throw new Error("Bound states are written in the scope of a tenant");
   return scope.tenantId;
-}
-
-/**
- * The state `event` takes over from `row`: what was applied last stays the base, so its differences are applied, and a
- * day that the space does not have as the member does stays marked with its own.
- */
-function takenOver({ goneSince: _former, ...row }: BoundRemoteEvent, event: RemoteEvent): BoundRemoteEvent {
-  const { fields, detailsHidden, awaitsMerge, pairedCopy, dayBase } = row.baseSnapshot;
-  return {
-    ...row,
-    remoteId: event.remoteId,
-    href: event.href,
-    // A push that comes before the pass applied the event reads it first and merges.
-    etag: null,
-    baseSnapshot: {
-      ...snapshotOf(event),
-      fields,
-      ...(detailsHidden === true ? { detailsHidden } : {}),
-      ...(awaitsMerge === true ? { awaitsMerge, provided: { fields: event.fields, etag: event.etag } } : {}),
-      ...(pairedCopy === undefined ? {} : { pairedCopy }),
-      ...(dayBase === undefined ? {} : { dayBase }),
-    },
-  };
 }
 
 /**
@@ -955,6 +942,11 @@ export async function applyBoundOperation(
       await holdDeletion(client, row);
       return null;
     });
+  }
+  if (outcome.kind === "ended" && pass.pairedBindingIds.has(change.live.binding.bindingId)) {
+    // The Event ended while this pass bound the copy. The next one looks the copy up again, which may bring it back.
+    pass.releasedSeries.add(seriesKey(target.calendarItemId, seriesOf(change)));
+    return null;
   }
   if (outcome.kind === "ended") {
     const series = await withTransaction(pool, (client) => listBoundEventRemoteStates(client, [target.calendarItemId]));
