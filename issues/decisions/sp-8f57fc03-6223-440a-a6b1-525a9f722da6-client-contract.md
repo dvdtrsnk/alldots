@@ -130,7 +130,7 @@ Server: sp-8907ffd7-27f2-487c-b8fd-1b7c8abebf4e.
 |---|---|
 | `GET /api/shared-projects/places` | `{ "places": [{ "projectId", "spaceId", "areas": [option key], "parentProjectId": uuid or null }] }`: a row per project of a shared project that has a place, its subprojects too |
 | `PUT /api/shared-projects/:projectId/place` `{ "areas"?: [string], "parentProjectId"?: uuid or null }` | `{ "place": { ... } }`; a field left out stays; `400 validation_failed` (also a parent for a project that is not the root), `404` |
-| `GET /api/projects/:projectId/personal-links?subprojects=true` | `{ "links": [{ "databaseId", "databaseKey": string or null, "databaseName": string or null, "count", "items": [{ "id", "title" }] }] }`, at most 50 items per database, newest first |
+| `GET /api/projects/:projectId/personal-links?subprojects=true` | `{ "links": [{ "databaseId", "databaseKey": string or null, "databaseName": string or null, "count", "items": [{ "id", "title", "threadId"? }] }] }`, at most 50 items per database, newest first; `threadId` is the id of the mail thread of an item of `threads` or `emails`, for `GET /api/mail/threads/:threadId`: it is not the id of the item |
 
 The pin and its order are the member values `pinned` and `pinnedOrder` of the project, written as today with `PUT /api/items/:id/personal` in the
 space. `areas` are keys of `Projects.tags` of the personal tenant, which is a multi-select. A project without a row of its own has the areas of its
@@ -207,6 +207,8 @@ timeline, the agenda, the reminders, the search, the recordings (`/api/transcrip
 - A mail thread's links to shared projects are `"spaceProjects": [{ "spaceId", "projectId" }]` in the thread, in the place of `spaceProject`; `PUT
   /api/mail/threads/:threadId/space-project` adds one, `DELETE` of it takes `?spaceId=&projectId=` and removes that one
   (sp-8907ffd7-27f2-487c-b8fd-1b7c8abebf4e).
+- An item of a shared project is attached to a message to Semp as a personal one is: `context` holds its `itemId` and the `databaseId` it has in the
+  project's tenant, and names no tenant; the server finds it (sp-e041f496-0481-4f23-9964-e2b9ced3bb7f). Runs and mail are the person's own only.
 - A change in Semp's answer and an action that opens a project carry `"spaceId"`, `null` for a personal item
   (sp-e041f496-0481-4f23-9964-e2b9ced3bb7f).
 
