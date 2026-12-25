@@ -2,6 +2,8 @@ package cz.alldots.app.data
 
 import cz.alldots.app.core.FailureKind
 import cz.alldots.app.core.SpaceRole
+import cz.alldots.app.domain.AcceptedInvitation
+import cz.alldots.app.domain.CalendarWriteThrough
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.Space
 import cz.alldots.app.domain.SpaceFeedLink
@@ -12,6 +14,7 @@ import cz.alldots.app.domain.SpaceMember
 import cz.alldots.app.domain.SpaceMemberState
 import cz.alldots.app.domain.SpaceOutcome
 import cz.alldots.app.domain.SpaceProfileChange
+import cz.alldots.app.domain.SpaceProject
 import cz.alldots.app.domain.SpacesRepository
 import cz.alldots.app.domain.map
 import cz.alldots.app.domain.then
@@ -23,7 +26,8 @@ import kotlinx.serialization.json.put
  * The spaces of the person, `GET /api/spaces` and the routes below it, and their invitations, `GET
  * /api/space-invitations` and its answers. The three reads are kept on the device ([OfflineRoutes]); [currentMembers]
  * reads the members past what is kept, and leaves that as it is. No write is queued, so without a connection a write
- * fails as unavailable.
+ * fails as unavailable. A successful [accept] and [leave] read the list of spaces again before they return, whose
+ * failure changes neither result.
  */
 class HttpSpacesRepository(private val api: AuthenticatedApi) : SpacesRepository {
 
@@ -116,27 +120,38 @@ class HttpSpacesRepository(private val api: AuthenticatedApi) : SpacesRepository
     override suspend fun revokeFeedLink(spaceId: String): RepositoryResult<SpaceOutcome<Unit>> =
         api.send(HttpMethod.Delete, calendarPath(spaceId, "feed-link")).spaceOutcome { ignoreBody() }
 
-    override suspend fun writeThrough(spaceId: String): RepositoryResult<SpaceOutcome<Boolean>> =
+    override suspend fun writeThrough(spaceId: String): RepositoryResult<SpaceOutcome<CalendarWriteThrough>> =
         api.send(HttpMethod.Get, calendarPath(spaceId, "write-through")).spaceOutcome {
-            decode<WriteThroughDto>().map { it.writeThrough }
+            decode<WriteThroughDto>().map { it.toSwitch() }
         }
 
-    override suspend fun setWriteThrough(spaceId: String, on: Boolean): RepositoryResult<SpaceOutcome<Boolean>> =
+    override suspend fun setWriteThrough(
+        spaceId: String,
+        on: Boolean,
+    ): RepositoryResult<SpaceOutcome<CalendarWriteThrough>> =
         api.send(
             HttpMethod.Put,
             calendarPath(spaceId, "write-through"),
             body = buildJsonObject { put("writeThrough", on) }.toString(),
-        ).spaceOutcome { decode<WriteThroughDto>().map { it.writeThrough } }
+        ).spaceOutcome { decode<WriteThroughDto>().map { it.toSwitch() } }
 
-    override suspend fun leave(spaceId: String): RepositoryResult<SpaceOutcome<Unit>> =
-        api.send(HttpMethod.Post, "/api/spaces/$spaceId/leave").spaceOutcome { ignoreBody() }
+    override suspend fun leave(spaceId: String): RepositoryResult<SpaceOutcome<Unit>> {
+        val left = api.send(HttpMethod.Post, "/api/spaces/$spaceId/leave").spaceOutcome { ignoreBody() }
+        // Nothing else reads the list after a leave; what the device keeps of the space goes before this returns.
+        if (left.isDone()) api.spaces.refresh(unlisted = spaceId)
+        return left
+    }
 
     override suspend fun offers(): RepositoryResult<List<SpaceInvitationOffer>> =
         api.send(HttpMethod.Get, "/api/space-invitations").decode<SpaceInvitationOffersDto>()
             .then { dto -> dto.invitations.mapAll { it.toOffer() } }
 
-    override suspend fun accept(invitationId: String): RepositoryResult<SpaceOutcome<Unit>> =
-        api.send(HttpMethod.Post, "/api/space-invitations/$invitationId/accept").spaceOutcome { ignoreBody() }
+    override suspend fun accept(invitationId: String): RepositoryResult<SpaceOutcome<AcceptedInvitation?>> {
+        val accepted = api.send(HttpMethod.Post, "/api/space-invitations/$invitationId/accept")
+            .spaceOutcome { decode<SpaceAcceptanceDto>().map { it.toAccepted() } }
+        if (accepted.isDone()) api.spaces.refresh()
+        return accepted
+    }
 
     override suspend fun decline(invitationId: String): RepositoryResult<SpaceOutcome<Unit>> =
         api.send(HttpMethod.Post, "/api/space-invitations/$invitationId/decline").spaceOutcome { ignoreBody() }
@@ -155,10 +170,23 @@ internal fun <T, R : Any> List<T>.mapAll(transform: (T) -> R?): RepositoryResult
     }
 }
 
+private fun RepositoryResult<SpaceOutcome<*>>.isDone(): Boolean =
+    this is RepositoryResult.Content && value is SpaceOutcome.Done
+
+private fun WriteThroughDto.toSwitch() = CalendarWriteThrough(writeThrough, connectedEvents)
+
+private fun SpaceProjectDto.toProject() = SpaceProject(id, name)
+
+/** `null` when the server names no space or no project. */
+private fun SpaceAcceptanceDto.toAccepted(): AcceptedInvitation? {
+    val space = spaceId ?: return null
+    return project?.let { AcceptedInvitation(space, it.toProject()) }
+}
+
 private fun SpaceDto.readSpace(): RepositoryResult<Space> =
     toSpace()?.let { RepositoryResult.Content(it) } ?: RepositoryResult.Failure(FailureKind.INVALID_DATA)
 
-private fun SpaceRole.wireName(): String = when (this) {
+internal fun SpaceRole.wireName(): String = when (this) {
     SpaceRole.OWNER -> "owner"
     SpaceRole.EDITOR -> "editor"
     SpaceRole.VIEWER -> "viewer"
@@ -178,7 +206,8 @@ private fun String.toMemberState(): SpaceMemberState? = when (this) {
     else -> null
 }
 
-private fun SpaceDto.toSpace(): Space? = role.toRole()?.let { Space(id, it, timezone, name, locale) }
+private fun SpaceDto.toSpace(): Space? =
+    role.toRole()?.let { Space(id, it, timezone, name, locale, project?.toProject()) }
 
 private fun SpaceMemberDto.toMember(): SpaceMember? {
     val memberRole = role.toRole()
@@ -186,12 +215,14 @@ private fun SpaceMemberDto.toMember(): SpaceMember? {
     return if (memberRole == null || memberState == null) {
         null
     } else {
-        SpaceMember(userId, displayName.orEmpty(), email, memberRole, memberState)
+        SpaceMember(userId, displayName.orEmpty(), email.orEmpty(), memberRole, memberState)
     }
 }
 
 private fun SpaceInvitationDto.toInvitation(): SpaceInvitation? =
     role.toRole()?.let { SpaceInvitation(id, email, it, createdAt, expiresAt) }
 
-private fun SpaceInvitationOfferDto.toOffer(): SpaceInvitationOffer? =
-    role.toRole()?.let { SpaceInvitationOffer(id, spaceName, inviterName, it, createdAt, expiresAt) }
+private fun SpaceInvitationOfferDto.toOffer(): SpaceInvitationOffer? = role.toRole()?.let {
+    val named = spaceName ?: project?.name.orEmpty()
+    SpaceInvitationOffer(id, named, inviterName, it, createdAt, expiresAt, project?.toProject())
+}
