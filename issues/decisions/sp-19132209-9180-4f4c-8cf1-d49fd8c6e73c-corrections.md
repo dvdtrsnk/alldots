@@ -32,6 +32,15 @@ Line breaks inside a quote are written as `⏎`.
 - ````` - An editor who moves an item out, a viewer who moves one in, ````` became ````` - An editor moves two meetings in, one with guests invited from their mailbox and one that came to them by mail, and the project returns: both are local events of the owner that the owner can change, nothing in the owner's tenant names the editor's mailbox or the UID of either meeting, a change by the owner mails nobody, no mail left because of the return, and the editor's Invitations item is unchanged.⏎- An editor who moves an item out, a viewer who moves one in, `````
 - ````` `transferSteps.ts`, `transferJob.ts`, tests) ````` became ````` `transferSteps.ts`, `transferJob.ts`, `parts/eventMail.ts`, `parts/eventsReturn.ts`, tests) `````
 
+## Correction of a sentence
+
+The review of pull request 2525 found the sentence about resending ambiguous: it could read as an invitation that was never sent a second time. Options: *leave it, since the criterion is clear*
+(rejected: the Task and the criterion should say the same), **reword it** (chosen). The rule does not change.
+
+`issues/items/sp-19132209-9180-4f4c-8cf1-d49fd8c6e73c.md`:
+
+- ````` sends an invitation that was never sent again; a sent one is `409` as in a personal tenant) ````` became ````` sends an invitation that has never been sent; one already sent is `409`, as in a personal tenant) `````
+
 ## Actor and model
 
 Actor: claude-delegated-by-david, in thr_i2njp3g943 for the controller thr_47nas5ebvw. Model: claude-opus-5-6. Date: 2026-12-25.
