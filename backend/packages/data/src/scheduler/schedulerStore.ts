@@ -311,10 +311,16 @@ export async function getFireableHeartbeat(
   moduleRuleKinds: HeartbeatRuleKindRegistry = new Map(),
 ): Promise<HeartbeatRow | null> {
   const { rows } = await client.query<HeartbeatDbRow>(
-    `SELECT ${COLUMNS} FROM project_heartbeats h WHERE h.id = $1 AND ${agentReadableHeartbeatSql("h")}`,
+    `SELECT ${COLUMNS} FROM project_heartbeats WHERE id = $1 AND ${agentReadableHeartbeatSql("project_heartbeats")}`,
     [id],
   );
   return rows[0] ? mapRow(rows[0], moduleRuleKinds) : null;
+}
+
+/** Whether the heartbeat still fires here: no move took it away and it waits for no review. */
+export async function isHeartbeatFireable(client: PoolClient, id: string): Promise<boolean> {
+  const sql = `SELECT 1 FROM project_heartbeats h WHERE h.id = $1 AND ${agentReadableHeartbeatSql("h")}`;
+  return (await client.query(sql, [id])).rows.length > 0;
 }
 
 /**
@@ -343,7 +349,8 @@ export async function getHeartbeatForProject(
   moduleRuleKinds: HeartbeatRuleKindRegistry = new Map(),
 ): Promise<HeartbeatRow | null> {
   const { rows } = await client.query<HeartbeatDbRow>(
-    `SELECT ${COLUMNS} FROM project_heartbeats WHERE id = $1 AND project_item_id = $2 AND transferred_to IS NULL`,
+    `SELECT ${COLUMNS} FROM project_heartbeats h
+      WHERE h.id = $1 AND h.project_item_id = $2 AND ${agentReadableHeartbeatSql("h")}`,
     [heartbeatId, projectItemId],
   );
   return rows[0] ? mapRow(rows[0], moduleRuleKinds, { tolerateUnknownRuleKind: true }) : null;

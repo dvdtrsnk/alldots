@@ -342,6 +342,9 @@ async function takeHeartbeats(
       rule: mapIds(original.rule, systemIds),
       action_config: mapIds(original.action_config, systemIds),
       next_fire_at: original.enabled ? (due.get(original.id) ?? original.next_fire_at) : null,
+      // How the owner's runs ended stays with the owner.
+      last_error: null,
+      carried_outcome: null,
     };
     await client.query(
       `UPDATE project_heartbeats SET transferred_to = $2, enabled = false, next_fire_at = NULL
