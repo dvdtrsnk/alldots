@@ -143,6 +143,8 @@ sp-74f39d4c-d2c0-45d2-b09e-6233d35aacfd cover them; a move that holds its locks 
   source did not change, and writes the few that did again.
 - The project stays usable during all of it. When the sharing fails for good, the hidden space is purged, provided it is still
   `provisioning`, and the project is as it was. An invitation is sent after the move only.
+- After the move's commit nothing fails. What is left (search, old files, invitations, the purge) is tried ten times and then every hour,
+  and the operator is told. `failed` would tell the owner that the project is as it was, although it has moved.
 
 ## 5. The return is not the same machine turned round
 
