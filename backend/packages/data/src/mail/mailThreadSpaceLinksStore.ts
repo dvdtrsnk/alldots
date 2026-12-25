@@ -127,3 +127,12 @@ export async function listMailThreadIdsOfSpaceProject(
   );
   return rows.map((row) => row.thread_id);
 }
+
+/** Every link of the scoped user to a space that ends; returns how many there were. */
+export async function deleteMailThreadSpaceLinksOfSpace(client: PoolClient, spaceId: string): Promise<number> {
+  const result = await client.query(
+    "DELETE FROM mail_thread_space_links WHERE tenant_id = app_tenant_default() AND space_tenant_id = $1",
+    [spaceId],
+  );
+  return result.rowCount ?? 0;
+}

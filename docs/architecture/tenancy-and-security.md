@@ -335,6 +335,29 @@ transfer's id; both tenants come from the row, and each is entered in its own sc
 Inside a project space the project is the root of the tree and is guarded (*The project tree* in
 [data-model-and-writes.md](data-model-and-writes.md#the-project-tree)).
 
+**The end of a project space.** Its owner ends the sharing with `startProjectShareEnd`
+(`projectTransfer/startProjectShareEnd.ts`), which writes a transfer with the direction `return` in the space's scope
+and revokes the open invitations. While that transfer is `preparing`, invitations, acceptances, role changes, removals
+and a handover are refused with 409 `project_transfer_running`; a handover is refused during any transfer of the space.
+The move makes the space `deleting`, which answers them as a space that does not exist. Members keep working until the move.
+
+- **The move of a return** (`projectTransfer/returnMove.ts`) is one transaction (`moveBetweenOwnTenants`). Everything
+  the seed did not make goes back, trashed rows included, and every membership ends with what the removal of a member
+  takes away. The same commit makes the space `deleting` and writes `settling`. A space that holds content of a part
+  the move cannot carry ends the return as `failed` with `project_not_shareable`, with the space unchanged.
+- **What comes back.** A copy of a person or a company folds into its original with what a member changed in it, told
+  by the values the copy was made with: an empty field is filled, and a value that differs is written to the original's
+  notes, except a last contact, of which the later date holds. A pointer becomes an edge again, or stays when its other end is in
+  another space. A row that was parked returns when what it names still exists, a newer row with the same key wins,
+  and what does not return is counted by kind in `project_transfers.unrestored_counts`.
+- **The space is left empty.** The purge of a space whose project went back first checks for an item or a database that
+  the seed did not make. When there is one it logs `project_space_not_empty` and purges nothing in that run: it moves
+  what is left the same way for an `active` owner, and waits while the account is not active. Other rows alone do not
+  hold the purge back: the move takes every view, option and grant, and nothing writes them after it. The space of an owner whose
+  account is gone or being deleted is purged, since there is nobody to bring the content to.
+- A project space is never deleted by `DELETE /api/spaces/:spaceId` (409 `project_shared`), which would erase the only
+  copy of the project.
+
 `POST /api/spaces` and `GET /api/spaces` are mounted with `crossTenant: true`: the handler runs in system scope
 for any signed-in caller, takes the user from the session only and enters one space's scope at a time, so no
 query reads two tenants. A creation is counted per user under the `spaceCreate` throttle (20 a day).
@@ -455,7 +478,9 @@ The rules:
   one transaction over two tenants. It starts in a system scope outside every transaction. Under the lock of the
   transfer's row it takes both tenants from that row alone, and it checks that the transfer waits for its move, that the
   personal tenant is the owner's, that their account is active and that they are the active owner of the space. An
-  account that is not active moves nothing and leaves the transfer `preparing`. `readHalf` runs in the scope of the tenant
+  account that is not active moves nothing and leaves the transfer `preparing`. A return that has moved already, run
+  again by the purge for rows that came late, is accepted in `settling` or `done` when the space is `deleting`; it has
+  no membership left to check. `readHalf` runs in the scope of the tenant
   the project leaves, `writeHalf` in that of the one it comes to. Each half is a managed transaction of its own tenant:
   what the first registered for the end of its transaction has run before the tenant changes, so a job, a search document
   or a callback never belongs to the other one. Every statement runs as the ordinary role and sees the rows of one tenant.
@@ -1213,7 +1238,8 @@ decides what is pushed is always their own, read in their personal tenant.
   the space is no longer listed.
 - Deleting a space: `DELETE /api/spaces/:spaceId` (`crossTenant`) takes `{ name }`, the space's name, as the
   confirmation. In one transaction in the space's scope it takes the membership-change locks, requires the
-  caller to be the owner (404 for a non-member, 403 `space_owner_required` for another member), then checks the
+  caller to be the owner (404 for a non-member, 403 `space_owner_required` for another member), refuses a project
+  space (409 `project_shared`, *Project spaces*), then checks the
   name (400 `validation_failed`, so an editor is refused before the name is looked at) and calls
   `beginTenantDeletion`.
 - Account deletion (`deleteOwnAccount`, `deleteAccountAsAdmin`; the account route is `crossTenant` and the admin
@@ -1222,6 +1248,10 @@ decides what is pushed is always their own, read in their personal tenant.
   turn the last active admin, a stale password hash or missing re-authentication, and an owner of a
   space with another `active` member (409 `space_ownership_pending`, `details.spaceIds` listing those spaces).
   Nothing is begun while any of these refuses.
+  A project space with no other `active` member is deleted with the account, an open invitation included, and the
+  unfinished transfers of the account are cancelled first. The second transaction does not ask for a recent
+  re-authentication again, so a session that lapses in between cannot delete shared projects and leave the account
+  alive; a password changed in between is still refused.
   - A user who owns spaces alone (no other `active` member; members that left or were removed do not count), a space
     that is still `provisioning` included, leaves that transaction with the spaces' ids and nothing changed. Each
     such space then begins its deletion in its own transaction in its scope, one after another: the space row

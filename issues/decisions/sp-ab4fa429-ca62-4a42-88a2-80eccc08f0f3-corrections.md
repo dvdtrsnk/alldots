@@ -22,6 +22,17 @@ Question: How do the merged calendars get the project tree, on which calendar is
 - ````` Of these only `HomeSDK.kt` and `docs/architecture.md` are touched by ````` became ````` Of these only `HomeSDK.kt`, `OfferedSpacesLiveSDKTest.kt` and `docs/architecture.md` are touched by `````
 - ````` too, in other properties and paragraphs. `D/SearchCalendar.kt` ````` became ````` too, in other properties and paragraphs. In `OfferedSpacesLiveSDKTest.kt` this issue changes the Main dispatcher and what the calendar and its form need, sp-384c97b9-5b1b-4a67-97d8-55cfd9709af0 the cases on spaces, places and the batch. `D/SearchCalendar.kt` `````
 
+## Files of 12/10 that 12/08 changes too
+
+Question: Which files does 12/10 share with 12/08? Read at `4d99413cc`.
+
+- `CalendarSpacesTest.kt` is named with the part each issue changes. *A dependency between the two* is rejected: one test file overlaps, in different cases.
+
+Exact changes in `issues/items/sp-ab4fa429-ca62-4a42-88a2-80eccc08f0f3.md`:
+
+- ````` Of these only `HomeSDK.kt`, `OfferedSpacesLiveSDKTest.kt` and `docs/architecture.md` ````` became ````` Of these only `HomeSDK.kt`, `OfferedSpacesLiveSDKTest.kt`, `CalendarSpacesTest.kt` and `docs/architecture.md` `````
+- ````` the cases on spaces, places and the batch. `D/SearchCalendar.kt` ````` became ````` the cases on spaces, places and the batch; in `CalendarSpacesTest.kt` sp-384c97b9-5b1b-4a67-97d8-55cfd9709af0 changes the ids its search answers. `D/SearchCalendar.kt` `````
+
 ## Actor and model
 
 Actor: claude-delegated-by-david, in thr_i2njp3g943 for the controller thr_47nas5ebvw. Model: claude-opus-5-6. Date: 2026-12-25.

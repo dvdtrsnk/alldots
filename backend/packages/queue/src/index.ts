@@ -8,6 +8,7 @@ import {
   getTraceId,
   mintTraceId,
   runAsSystem,
+  runMemberlessContentWork,
   runInTenant,
   TenantScopeMissingError,
   withTraceContext,
@@ -677,7 +678,7 @@ async function runInTaskScope(
     );
     return;
   }
-  await runInTenant(tenantId, () => handler(payload, helpers));
+  await runMemberlessContentWork(() => runInTenant(tenantId, () => handler(payload, helpers)));
 }
 
 /**
