@@ -36,7 +36,6 @@ const STAYING: PartClasses = {
       },
       keys: { inbox_attachments_pkey: "rowStays" },
     },
-    item_automation: { class: "stays", columns: { item_id: "item" }, keys: { item_automation_pkey: "rowStays" } },
     library_cover_candidates: {
       class: "stays",
       columns: { item_id: "item" },
