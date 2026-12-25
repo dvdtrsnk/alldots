@@ -74,6 +74,19 @@ final class SharingNavigationTests: XCTestCase {
     }
 
     @MainActor
+    func testADeletionThatEndsWhileAnotherSheetIsOverThePageKeepsThePageAndTheSheet() {
+        let context = NavigationContext()
+        let stacks = registerAll(context)
+        context.push(project("p1", space: "s1"), in: .overview)
+        context.presentSheet(.profile(), from: .overview)
+
+        AppSharingRouter(context: context, tab: .overview, projectId: "p1").closeAbandonedProject()
+
+        XCTAssertEqual(stacks[.overview]?.pushed, [project("p1", space: "s1")])
+        XCTAssertEqual(stacks[.overview]?.presented, .profile())
+    }
+
+    @MainActor
     func testEachTargetOpensItsPlaceOverAnOpenSheet() {
         let targets: [(NotificationTarget, [AppDestination], [AppDestination])] = [
             (.projectInvitations, [], [.profile()]),

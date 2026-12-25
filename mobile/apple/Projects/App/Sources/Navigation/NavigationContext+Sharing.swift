@@ -25,9 +25,11 @@ extension NavigationContext {
         whenShown(.overview) { $0.presentSheet(.profile(), from: .overview) }
     }
 
-    /// Leaves the project `projectId` when its page is the top one of `tab`, in whatever tenant it is read by now.
+    /// Leaves the project `projectId` when its page is what `tab` shows in front, in whatever tenant it is read by
+    /// now. A sheet other than the project's sharing keeps the page under it, so that nothing typed there is lost.
     func closeProject(_ projectId: String, ifInFrontOf tab: AppTab) {
-        guard case .collectionItem(projectId, _, _, _) = stack(for: tab)?.top else { return }
+        guard let stack = stack(for: tab), case .collectionItem(projectId, _, _, _) = stack.top else { return }
+        if let sheet = stack.presented, sheet != .projectSharing(projectId: projectId, tab: tab) { return }
         closeProject(in: tab)
     }
 
