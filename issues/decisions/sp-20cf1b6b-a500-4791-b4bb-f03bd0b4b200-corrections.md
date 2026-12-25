@@ -1,0 +1,70 @@
+# Decision: what building 13/10 showed about kept mail
+
+Question: the implementer of `sp-20cf1b6b-a500-4791-b4bb-f03bd0b4b200` (thr_i927vn473g) found seven points the record left open or had wrong, and the controller agreed to them; the eighth came up while they were checked. Where are they said, and
+what else names the same things? Read at `c5a129e95` (13/10) and `70e8891d4` (11/03).
+
+1. **A return would erase the mail.** The return deletes the space with what no part took, and the part for mail comes with sp-cfcf11ff-9a98-4a28-a40d-3ff5eea00bce. Options: *leave it, since no screen
+   ends a sharing yet* (rejected: it loses mail without a word), **the return is refused until then** (chosen), in the way 11/03 refuses other parts that are not built.
+   sp-cfcf11ff-9a98-4a28-a40d-3ff5eea00bce removes the refusal; its Task did not say so and now does.
+   Who adds it: *whichever of the two issues lands second* (rejected: the record of sp-b76a935d-a98e-49ac-8805-76eccab2315e does not know of it, so it could be missed), *both records say it* (rejected: two owners
+   of one check), **13/10 waits for 11/03 and always adds it** (chosen).
+2. **`returnEdges.ts`** of 11/03 reads `mail_thread_space_links`, which this issue removes.
+3. **`Threads.company`.** One seed function makes the Threads database for both kinds of tenant. Options: *a second function without the relation* (rejected: two definitions of one
+   database), **the relation is there** (chosen). What the copy leaves out stays as it was.
+4. **Not said before:** one project edge per project of the live sources, `409 mail_thread_not_shareable`, whose thread `mine` is, and who is told the links of a thread.
+   The contract of the clients named neither the refusal nor that `mine` needs the reader's own source, so it changes here too.
+5. **Junk and Trash at Gmail.** A message there keeps its labels, so "in no other folder" would copy what the person threw away.
+6. **Files.** The list was compared with the branch's own commits; every changed file is covered.
+7. **One date for one message.** A message is the same by `Message-ID`, sender and date. Graph gave the time of receipt, Gmail and IMAP the `Date` header, so the same message was there
+   twice. Options: *leave the date out of the comparison* (rejected: a foreign `Message-ID` could hide a message more easily), *compare with a tolerance* (rejected: no number is right,
+   mail can wait for days), **Graph stores the time of sending** (chosen). A cursor or window of a sync keeps the time of receipt, or a late mail would be missed.
+8. **One message, two results.** `mine` names only a thread the reader added, so a mail that another member added and that lies in the reader's own mailbox too was found twice. The search asks one tenant per
+   request, and the tenants are put together in one place, `SearchEverywhere.kt` of the shared layer; the web does not use this search. A personal result had nothing to compare by. Options: *widen `mine` to any
+   thread with the same message* (rejected: the field says that the reader added the conversation, and the space would have to look into their personal tenant), *leave it out on the server* (rejected for the same look into
+   another tenant), *compare title, sender and date on the device* (rejected: two mails can share all three), **`messageId` on every mail result, compared on the device** (chosen). A made-up
+   `Message-ID` is answered as `null`, since `<no-message-id-uid-1@generated>` stands in many mailboxes.
+   12/24 kept the project's result and dropped the person's own; now the person's own stays. `mine` is compared as well, because a result names only the newest message of its thread, and that can differ
+   between the two. When somebody else added the conversation, the personal result does not lead to the project; the mail is then found on the project's page.
+
+## Exact changes
+
+Line breaks inside a quote are written as `⏎`.
+
+`issues/items/sp-20cf1b6b-a500-4791-b4bb-f03bd0b4b200.md`:
+
+- ````` **Blocked by:** sp-6ba8b9a9-92b6-4773-9fdb-4be2ed46ddca ````` became ````` **Blocked by:** sp-6ba8b9a9-92b6-4773-9fdb-4be2ed46ddca, sp-b76a935d-a98e-49ac-8805-76eccab2315e `````
+- ````` mailThreadSpaceCopyRoutes,threadMergePrecedence}.ts ````` became ````` mailThreadSpaceCopyRoutes,threadMergePrecedence}.ts, backend/packages/data/src/mail/__tests__/ `````
+- ````` with the relations between them and `Threads.project`, `.tasks` and `.attachments`; ````` became ````` with the relations between them and `Threads.project`, `.tasks`, `.attachments` and `.company` (the Threads database comes from the same seed function as the personal one); `````
+- ````` drafts, messages only in Junk or Trash, read ````` became ````` drafts, messages only in Junk or Trash (section 2), read `````
+- ````` (`false` while an `index` message is among them), for the sentence that says that everybody sees all of its messages, later ones too. ````` became ````` (`false` while an `index` message is among them), for the sentence that says that everybody sees all of its messages, later ones too. A thread with nothing to copy is refused with `409 mail_thread_not_shareable`. `````
+- ````` - The job reads the thread as the person ````` became ````` - The space's thread has one edge `Threads.project` per project of its live sources.⏎- **Messages only in Junk or Trash** stay out. A Gmail message in Trash or Junk keeps its user labels, which are folders too, so for Gmail either of the two counts as "only there", whatever other label the message has.⏎- The job reads the thread as the person `````
+- ````` Two space threads that a new message joins are merged. The first copy of a message stands, whatever a later one says. ````` became ````` Two space threads that a new message joins are merged. The first copy of a message stands, whatever a later one says. So that the date is the same for every provider, the ingest of Microsoft Graph stores `sentDateTime` as the date of a message, which is the `Date` header as Gmail and IMAP store it, and `receivedDateTime` only when it is missing. Whatever uses the date as a cursor or window of a sync keeps `receivedDateTime`. `````
+- ````` - The end of the space purges all of it with the space. ````` became ````` - The end of the space purges all of it with the space.⏎- **No return erases it.** Until sp-cfcf11ff-9a98-4a28-a40d-3ff5eea00bce is in, a space that holds kept mail refuses its return, since the purge would erase the mail. This issue adds the refusal, in the way sp-b76a935d-a98e-49ac-8805-76eccab2315e refuses a part that is not built: the return ends `failed` with `project_not_shareable`, the space stays `active`, and nothing changes. `````
+- ````` `mine`: the reader's own `threadId` or `null`, `canRemove`, ````` became ````` `mine`: the `threadId` of the reader's own added source, or `null`, `canRemove`, `````
+- ````` a mail result of the search carries `mine`, the reader's own `threadId` or `null`. ````` became ````` a mail result of the search in a space carries the same `mine`. Every mail result of the search, personal or of a space, also carries `messageId`: the stored RFC `Message-ID` of the message its `itemId` names, the newest of the thread, or `null` when the message came without one (the stand-ins `<no-message-id-…>` that the ingest makes are never answered: two mailboxes can have the same one). By it a client that puts several tenants together shows one message once. In the person's own mail, the links of a thread to projects (`spaceProjects`) are listed to any active member of an active space, a viewer too. `````
+- ````` mailDraftPrefill,mailDraftRouteHandlers,send,mailSyncPass, ````` became ````` mailDraftPrefill,mailDraftRouteHandlers,mailDraftSendInput,mailDraftsStore,draft,outgoingMime,send,attachments,mailAgentTools,mailModuleManifest,mailSyncPass,mailSyncJob,threadValueEdges,graphRestClient, `````
+- ````` backend/packages/data/src/seed/seedTenDatabases.ts ````` became ````` backend/packages/data/src/seed/seedTenDatabases.ts, backend/packages/data/src/seed/seedSystem.ts `````
+- ````` projectTransfer/{personalSpaceLinksStore,transferTables}.ts ````` became ````` projectTransfer/{personalSpaceLinksStore,returnEdges,returnTake,transferTables}.ts (`returnTake.ts` refuses kept mail, `returnEdges.ts` reads `personal_space_links` instead of the table that goes)⏎- backend/packages/data/src/transcription/transcriptionActions.ts (in a space the trigger also gets the relation of the thread's attachments, so a saved audio attachment is not transcribed by itself)⏎- backend/packages/data/src/{domainWriteHooks,index,worker}.ts, backend/packages/data/package.json, backend/packages/data/src/testSupport/keptMailFixture.ts, backend/packages/data/src/__tests__/ `````
+- ````` backend/packages/shared/src/ (the task's name) ````` became ````` backend/packages/queue/src/index.ts (the task's name), backend/packages/shared/src/ `````
+- ````` - backend/services/alldots-api/src/ (`routeMatrix/`, `__tests__/`) ````` became ````` - backend/services/alldots-api/src/ (`routeMatrix/`, `adapter/routeTable.ts`: a route without a space form does not fall to `:threadId`; `queueRuntime.ts`, `__tests__/`) `````
+- ````` A message with a foreign `Message-ID` but another sender does not replace or hide anything. ````` became ````` A message with a foreign `Message-ID` but another sender does not replace or hide anything.⏎- The same message that one member has through Microsoft Graph and another through IMAP is there once, also when the two providers received it at different times; the sync of the Graph account misses and repeats nothing.⏎- A Gmail message in Trash that still has a user label is not copied; a thread that has only such messages is `409 mail_thread_not_shareable`, and nothing is written.⏎- The return of a space that holds kept mail ends `failed` with `project_not_shareable`; the space stays `active`, and the mail is still there and readable for every member. `````
+- ````` - An attachment saved as a file of the project stays readable ````` became ````` - The search answers the same `messageId` for a message in the personal tenant and for its copy in the space, and `null` in both for a message without a `Message-ID`, one through IMAP and one through Microsoft Graph.⏎- An attachment saved as a file of the project stays readable `````
+
+`issues/items/sp-cfcf11ff-9a98-4a28-a40d-3ff5eea00bce.md`:
+
+- ````` before the space becomes `deleting`: ````` became ````` before the space becomes `deleting`. This removes the refusal of a return for a space that holds kept mail (`project_not_shareable`), which sp-20cf1b6b-a500-4791-b4bb-f03bd0b4b200 adds (section 4) and which stands until this issue, and its test becomes one of the return: `````
+
+`issues/decisions/sp-8f57fc03-6223-440a-a6b1-525a9f722da6-client-contract.md`:
+
+- ````` adds the conversation, for every owner and editor (`403⏎  space_read_only`); ````` became ````` adds the conversation, for every owner and editor (`403⏎  space_read_only`; `409 mail_thread_not_shareable` when it has no message to copy); `````
+- ````` `"mine": uuid or null` (the reader's own thread), ````` became ````` `"mine": uuid or null` (the reader's own thread, when they added the conversation themselves), `````
+- ````` a mail result of the search in a space has `"mine": uuid or null`. ````` became ````` a mail result of the search in a space has `"mine": uuid or null`, and one of either tenant has `"messageId": string or null`, the RFC `Message-ID` of the message its `itemId` names; a client lists a result of a space only when no personal result of the same answer has the same `messageId` or is its `mine`. `````
+
+`issues/items/sp-82e201e5-b328-4b06-bf68-fca4ec89c5d3.md`:
+
+- ````` The same message is found once: when the person's own conversation (`mine` of the space's result) is in the answer too, only the project's one is listed and leads to both. ````` became ````` The same message is found once, and the person's own result is the one that stays: `D/SearchEverywhere.kt`, where the tenants are put together, leaves out a mail result of a space when a personal mail result of the same answer has the same `messageId` or its `threadId` is the `mine` of the space's one. `null` equals nothing. It does so before the lists are interleaved and cut, and `total` counts what was left out no more. Results of two spaces are both listed, for they open two projects. `D/Search.kt` (`SearchResult`: `messageId: String? = null`, `mine: String? = null`), `SearchResultDto` in `X/OverviewDtos.kt` and `X/HttpSearchRepository.kt` read both fields (contract, section 8). `````
+- ````` a mail of a space opens in the space; the person's own copy of it is not a second result. ````` became ````` a mail of a space opens in the space.⏎- `SearchSpacesTest`: a message found in the personal tenant and in a space is listed once, as the personal one, by `messageId` and, when the newest messages differ, by `mine`; `total` counts it once; with `messageId` `null` in both, two are listed; a mail that only the space has is listed; one in two spaces is listed twice. `HttpSearchRepositoryTest`: both fields, there, `null` and missing. `````
+
+## Actor and model
+
+Actor: claude-delegated-by-david, in thr_i2njp3g943 for the controller thr_47nas5ebvw. Model: claude-opus-5-6. Date: 2026-12-25.
