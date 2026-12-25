@@ -6,6 +6,7 @@
     "packages/data/src/auth/usersStore.ts::8b558d3e6405",
     "packages/data/src/blobs/blobsStore.ts::b10efc2265b5",
     "packages/data/src/calendar/sync/calendarSyncStore.ts::45bb2a9a9f6f",
+    "packages/data/src/calendar/sync/heldDeletionStore.ts::53c56fa8eb68",
     "packages/data/src/chokePoint/databasesStore.ts::837e13369ec4",
     "packages/data/src/chokePoint/databasesStore.ts::8eccb253eb8b",
     "packages/data/src/chokePoint/databasesStore.ts::a76203cbcbcd",
