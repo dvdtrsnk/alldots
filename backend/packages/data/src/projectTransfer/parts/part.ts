@@ -93,7 +93,7 @@ export interface Frontier {
 export type PartInsert = (half: TransferHalf, copies: ReadonlyMap<string, string>) => Promise<void>;
 
 /** Puts what a part took out of a space into the owner's tenant in scope. */
-export type PartReturn = (half: TransferHalf) => Promise<void>;
+export type PartReturn = (half: TransferHalf, ids: ReadonlyMap<string, string>) => Promise<void>;
 
 export interface TransferPart {
   readonly name: PartName;

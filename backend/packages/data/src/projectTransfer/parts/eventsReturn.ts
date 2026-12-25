@@ -16,7 +16,11 @@ import {
   type BoundRemoteEvent,
   type CalendarSyncIds,
 } from "../../calendar/sync/calendarSyncStore.js";
-import { insertSettledEventPush, isRestoredDayCode, recordEventPushIntent } from "../../calendar/sync/eventPushStore.js";
+import {
+  insertSettledEventPush,
+  isRestoredDayCode,
+  recordEventPushIntent,
+} from "../../calendar/sync/eventPushStore.js";
 import { CALENDARS_MODULE_ID } from "../../seed/calendarsKeys.js";
 import type { TransferHalf } from "../moveBetweenOwnTenants.js";
 import { readSystemSchema, requireDatabaseId, requireDefinition, type SystemSchema } from "../systemSchema.js";

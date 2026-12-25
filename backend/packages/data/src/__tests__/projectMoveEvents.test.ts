@@ -226,9 +226,9 @@ describe("the events of a shared project", () => {
     });
 
     it("follows the remote event as a personal one again and imports nothing twice", async () => {
-      expect(await rows("SELECT event_item_id FROM event_remote_state WHERE tenant_id = $1", [owner.tenantId])).toEqual([
-        { event_item_id: event.bound },
-      ]);
+      expect(await rows("SELECT event_item_id FROM event_remote_state WHERE tenant_id = $1", [owner.tenantId])).toEqual(
+        [{ event_item_id: event.bound }],
+      );
       fake.putEvent(
         "work",
         remoteEvent("review", { name: "Review again", date: "2027-01-09", timeFrom: "10:00" }, { etag: '"review-3"' }),

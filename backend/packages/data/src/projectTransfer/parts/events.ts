@@ -6,7 +6,12 @@ import { isDeepStrictEqual } from "node:util";
 import type { PoolClient } from "pg";
 import { CORE_TASK_NAMES } from "@alldots/queue";
 import { insertActiveSpaceEventBinding } from "../../calendar/calendarBindingStore.js";
-import { exceptionDatesWith, namesStart, occurrenceDayOf, readCancelledDays } from "../../calendar/cancelledOccurrences.js";
+import {
+  exceptionDatesWith,
+  namesStart,
+  occurrenceDayOf,
+  readCancelledDays,
+} from "../../calendar/cancelledOccurrences.js";
 import { EVENT_SERIES_ID_PROPERTY_KEY } from "../../calendar/eventOccurrenceId.js";
 import { deleteProposalsOfEvents } from "../../calendar/eventMergeProposals.js";
 import { isEventSeriesRow } from "../../calendar/eventSeries.js";
@@ -23,11 +28,7 @@ import {
   resolveCalendarSyncIds,
   type CalendarSyncIds,
 } from "../../calendar/sync/calendarSyncStore.js";
-import {
-  isRestoredDayCode,
-  takeEventPushStates,
-  type TakenEventPush,
-} from "../../calendar/sync/eventPushStore.js";
+import { isRestoredDayCode, takeEventPushStates, type TakenEventPush } from "../../calendar/sync/eventPushStore.js";
 import { EVENT_EXCEPTION_DATES_PROPERTY_KEY, readExceptionDates } from "../../calendar/syncedEventFields.js";
 import { getItemsByIds } from "../../chokePoint/itemsStore.js";
 import { CALENDARS_MODULE_ID, SUBSCRIBED_EVENTS_MODULE_ID } from "../../seed/calendarsKeys.js";
@@ -292,7 +293,12 @@ async function applyPatches(
                         THEN jsonb_build_object($4::text, $3::text) ELSE '{}'::jsonb END,
               version = version + 1, updated_at = now()
         WHERE tenant_id = app_tenant_default() AND id = $1`,
-      [itemId, JSON.stringify(properties), zonesDiffer ? (snapshotZone ?? sourceZone) : null, EVENT_TIME_ZONE_PROPERTY_KEY],
+      [
+        itemId,
+        JSON.stringify(properties),
+        zonesDiffer ? (snapshotZone ?? sourceZone) : null,
+        EVENT_TIME_ZONE_PROPERTY_KEY,
+      ],
     );
     requireRowCount(result, 1, "the update of a moved event");
   }
