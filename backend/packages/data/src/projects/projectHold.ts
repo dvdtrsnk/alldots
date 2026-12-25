@@ -32,3 +32,10 @@ export async function holdProjectOfRun(client: PoolClient, projectItemId: string
     throw new NotFoundError("Project not found");
   }
 }
+
+/** Waits for a move that holds the project and keeps the project from a later one; a missing project is left alone. */
+export async function awaitProjectMove(client: PoolClient, projectItemId: string): Promise<void> {
+  await client.query("SELECT 1 FROM items WHERE tenant_id = app_tenant_default() AND id = $1 FOR KEY SHARE", [
+    projectItemId,
+  ]);
+}
