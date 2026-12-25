@@ -1,5 +1,6 @@
 package cz.alldots.app.sdk
 
+import androidx.lifecycle.viewModelScope
 import cz.alldots.app.core.InMemorySessionStorage
 import cz.alldots.app.core.ItemKind
 import cz.alldots.app.core.StoredSession
@@ -10,6 +11,7 @@ import cz.alldots.app.presentation.ItemDetailsViewModel
 import cz.alldots.app.presentation.ItemPhase
 import cz.alldots.app.presentation.ItemViewModel
 import cz.alldots.app.presentation.RefusedValueRow
+import cz.alldots.app.presentation.ScreenViewModel
 import cz.alldots.app.presentation.SyncStatusAction
 import cz.alldots.app.presentation.SyncStatusViewModel
 import io.ktor.http.ContentType
@@ -29,6 +31,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.job
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
@@ -143,6 +146,13 @@ private class OneTaskServer {
         respondText(body, ContentType.Application.Json, status)
 }
 
+/** Closes this screen and waits for its cancelled work, which still needs the main dispatcher the test then takes away. */
+internal fun ScreenViewModel<*, *, *>.closeAndJoin() {
+    val work = viewModelScope.coroutineContext.job
+    close()
+    runBlocking { withTimeout(SHARED_WAIT_MILLIS) { work.join() } }
+}
+
 /**
  * What the screens of a space of a real [HomeSDK], with its queue and its kept answers, do with a change of a task that
  * another member changed meanwhile, and what the person is told.
@@ -160,7 +170,7 @@ class SpaceConflictLiveSDKTest {
 
     @BeforeTest fun open() {
         Dispatchers.setMain(UnconfinedTestDispatcher())
-        status = sdk.sync.statusViewModel().also { closers += it::close }
+        status = sdk.sync.statusViewModel().also { screen -> closers += { screen.closeAndJoin() } }
     }
 
     @AfterTest fun tearDown() {
@@ -193,13 +203,13 @@ class SpaceConflictLiveSDKTest {
 
     private suspend fun sheet(): ItemDetailsViewModel =
         sdk.space(SHARED_SPACE).itemDetailsViewModel(ItemKind.TASK, SHARED_TASK).also { sheet ->
-            closers += sheet::close
+            closers += { sheet.closeAndJoin() }
             until("the sheet shows the task") { sheet.state.value.title == "Plan" }
         }
 
     private suspend fun page(): ItemViewModel =
         sdk.space(SHARED_SPACE).collections.itemViewModel(SHARED_TASK, "tasks").also { page ->
-            closers += page::close
+            closers += { page.closeAndJoin() }
             until("the page shows the task") { page.state.value.phase == ItemPhase.CONTENT }
         }
 

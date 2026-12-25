@@ -84,8 +84,12 @@ internal fun ApiRequest.storedValues(answer: ApiResponse.Success): Map<String, J
     val change = comparedChange().orEmpty()
     return when (QueuedRoute.of(method, path).takeIf { space != null }) {
         QueuedRoute.CREATE_ITEM ->
-            properties?.let { if (stored.text("version") == FIRST_VERSION) it else sentProperties() }
-                ?.let { it + sentRelations() }.orEmpty()
+            if (properties == null) {
+                emptyMap()
+            } else {
+                val sent = parseJsonObject(body)?.objectAt("properties").orEmpty()
+                sentRelations() + if (stored.text("version") == FIRST_VERSION) properties else sent
+            }
         QueuedRoute.OCCURRENCE ->
             properties?.takeIf { answer.status == CREATED_STATUS }?.let { it + sentRelations() }.orEmpty()
         QueuedRoute.SET_RELATION -> change
@@ -102,9 +106,6 @@ internal fun ApiRequest.stored(answer: ApiResponse.Success): StoredAnswer {
 
 /** The version of an item nobody changed since it was created. */
 private const val FIRST_VERSION = "1"
-
-private fun ApiRequest.sentProperties(): Map<String, JsonElement> =
-    parseJsonObject(body)?.objectAt("properties").orEmpty()
 
 /** The first target of each relation this create sets, by key. */
 internal fun ApiRequest.sentRelations(): Map<String, JsonElement> =

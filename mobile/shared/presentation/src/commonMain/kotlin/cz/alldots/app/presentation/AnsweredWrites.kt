@@ -26,7 +26,13 @@ internal class AnsweredWrites {
         left += items.associateBy { it.id }
     }
 
-    /** No write waits any more, so the next one is made to what the screen then shows. */
+    /** The screen shows the item [id] as its last write left it, so the next one is made to what it shows. */
+    fun taken(id: String) {
+        left -= id
+        own.keys.removeAll { (item, _) -> item == id }
+    }
+
+    /** The screen shows every item as it was left. */
     fun clear() {
         left.clear()
         own.clear()

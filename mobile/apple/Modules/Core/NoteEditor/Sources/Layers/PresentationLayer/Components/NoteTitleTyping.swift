@@ -19,7 +19,9 @@ struct NoteTitleTyping: Equatable {
         if taken { began = title }
     }
 
-    mutating func renameFailed() {
+    /// The page is still called `title`, and so is what is typed over a title that was not taken.
+    mutating func renameFailed(title: String) {
+        if began == sent { began = title }
         sent = nil
     }
 

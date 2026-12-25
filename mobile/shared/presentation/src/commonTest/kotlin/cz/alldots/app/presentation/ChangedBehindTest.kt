@@ -240,6 +240,29 @@ class ChangedBehindTest : MainDispatcherTest() {
             vm.close()
         }
 
+    @Test fun `a task answered while another one waited names what its person saw also once nothing waits`() =
+        runTest(dispatcher) {
+            work.onTasks = { RepositoryResult.Content(listOf(aTask("a"), aTask("b"))) }
+            val vm = work.factory(accessAs(SpaceRole.EDITOR)).tasksViewModel({ WORK_TODAY }, TasksStart())
+            runCurrent()
+            work.onUpdate = { item, _ ->
+                RepositoryResult.Content(if (item.id == "b") item.copy(title = "Eva's", version = "v2") else item)
+            }
+            vm.onAction(TasksAction.SetNotes("b", "Mine"))
+            vm.onAction(TasksAction.Rename("a", "Mine"))
+            runCurrent()
+            // The row still shows the title it had, on the version of the answer.
+            vm.onAction(TasksAction.Rename("b", "Mine"))
+            runCurrent()
+
+            assertEquals(
+                listOf("b" to "v1", "a" to "v1", "b" to "v2"),
+                work.updates.map { (item) -> item.id to item.version },
+            )
+            assertEquals<List<ItemChange?>>(listOf(null, null, ItemChange.Title("Task b")), work.updatedOver)
+            vm.close()
+        }
+
     @Test fun `a project a space refused leaves the list with the next read`() = runTest(dispatcher) {
         work.onTasks = { RepositoryResult.Content(listOf(aTask("a"))) }
         // The queue answers at once; the server refuses the project later, and its task stays in the version it had.

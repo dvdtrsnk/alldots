@@ -293,7 +293,7 @@ class TasksViewModel internal constructor(
                     habitSeries = result.value.habitSeries ?: habitSeries
                     loaded = result.value.tasks.map(written::notOlderThan)
                     spaceRows.read(result.value.spaces, written::notOlderThan)
-                    if (pendingWrites > 0) answered.read(loaded + spaceRows.tasks())
+                    if (pendingWrites > 0) answered.read(loaded + spaceRows.tasks()) else answered.clear()
                     update { shaped(it.copy(phase = TasksPhase.CONTENT, failure = null, switching = false)) }
                 }
             }
@@ -304,7 +304,6 @@ class TasksViewModel internal constructor(
         val task = edit.task
         if (edit.lingers) lingering.start(task.id)
         replace(edit.optimistic(task))
-        if (pendingWrites == 0) answered.clear()
         pendingWrites += 1
         publishSaving()
         viewModelScope.launch {
@@ -328,6 +327,7 @@ class TasksViewModel internal constructor(
                     this@TasksViewModel.written.record(task.id, against, written.value)
                     val latest = (loaded.firstOrNull { it.id == task.id } ?: spaceRows.find(task.id))
                         ?.takeIf { pendingWrites > 0 }
+                    if (latest == null) answered.taken(task.id)
                     replace(latest?.copy(version = written.value.version) ?: written.value)
                 }
                 written

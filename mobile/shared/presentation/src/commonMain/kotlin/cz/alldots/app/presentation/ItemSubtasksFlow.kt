@@ -116,6 +116,7 @@ internal class ItemSubtasksFlow(
             ensureActive()
             if (result !is Answer.Done || pendingWrites > 0) return@launch
             below = result.value.map(written::notOlderThan).below(parent)
+            answered.clear()
             changed()
         }
     }
@@ -138,6 +139,7 @@ internal class ItemSubtasksFlow(
             answered.record(id, change, saved)
             // A tick that waits for this one keeps showing itself, on the version this one left.
             val latest = below.named(id)?.takeIf { pendingWrites > 0 }
+            if (latest == null) answered.taken(id)
             show(latest?.copy(version = saved.version) ?: saved)
             dependencies.undo.edited(before, saved, change)
         }
@@ -174,7 +176,6 @@ internal class ItemSubtasksFlow(
         refused: () -> Unit = {},
         done: (WorkItem) -> Unit,
     ) {
-        if (pendingWrites == 0) answered.clear()
         pendingWrites += 1
         changed()
         scope.launch {

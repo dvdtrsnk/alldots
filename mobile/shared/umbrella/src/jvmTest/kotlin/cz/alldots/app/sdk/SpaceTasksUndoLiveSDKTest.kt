@@ -120,9 +120,9 @@ class SpaceTasksUndoLiveSDKTest {
                 sessionStorage = InMemorySessionStorage().apply { save(StoredSession(server.url, "tok")) },
                 dataDirectory = directory.path,
             )
-            val status = sdk.sync.statusViewModel().also { closers += it::close }
+            val status = sdk.sync.statusViewModel().also { closers += { it.closeAndJoin() } }
             val list = sdk.space(LIST_SPACE).tasksViewModel({ "2026-12-10" }, TasksStart())
-            closers += list::close
+            closers += { list.closeAndJoin() }
             withTimeout(LIST_WAIT_MILLIS) { list.state.first { it.phase == TasksPhase.CONTENT } }
 
             list.onAction(TasksAction.Batch((1..3).map { TasksAction.Rename("t$it", "Mine $it") }))
