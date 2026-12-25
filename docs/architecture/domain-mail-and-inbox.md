@@ -1011,7 +1011,9 @@ changed since (`mail/mailThreadChanges.ts`, hooks in `mail/mailThreadChangeHooks
 - Kept mail is content of other people wherever a model gets it (`mail.thread.get` carries the notice). A new kept
   message starts no agent, and its addresses, subject and body never become notification text of another member.
 - The list, its changes and the detail of a personal thread carry `spaceProjects: { spaceId, projectId }[]` and
-  `spaceProject`, the first of them or `null`: ids only, nothing of the space is read for them.
+  `spaceProject`, the first of them or `null`: ids only, nothing of the space is read for them. A link is shown, and
+  matches the list's `spaceId` filter, only while the user is an active member of the space and the space is `active`;
+  the row stays meanwhile.
 - The owner of a space makes a task and copies of attachments in a linked project from their own thread
   (`mail/mailThreadSpaceCopyRoutes.ts`). `POST /api/mail/threads/:threadId/space-tasks` with `{ spaceId, projectId,
   name, date? }` answers 201 `{ spaceId, taskId }`; the copy of an attachment is under *On-demand content and

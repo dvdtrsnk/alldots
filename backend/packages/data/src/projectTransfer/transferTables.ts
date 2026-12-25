@@ -132,15 +132,10 @@ const STAYING: PartClasses = {
       keys: { push_deliveries_pkey: "rowStays", push_deliveries_pair_idx: "rowStays" },
     },
     // Rows of a space alone: a personal tenant, whose project moves, has none.
-    shared_mail_messages: {
-      class: "stays",
-      columns: { email_id: "row", user_id: "user", source_email_id: [] },
-      keys: { shared_mail_messages_pkey: "rowStays" },
-    },
+    shared_mail_messages: { class: "stays", columns: { email_id: "row", user_id: [], source_email_id: [] } },
     shared_mail_sources: {
       class: "stays",
-      columns: { thread_id: "row", user_id: "user", source_thread_id: [], project_item_id: [] },
-      keys: { shared_mail_sources_pkey: "rowStays" },
+      columns: { thread_id: [], user_id: [], source_thread_id: [], project_item_id: [] },
     },
     tenant_app_modules: { class: "stays", columns: {} },
     tenant_exports: {

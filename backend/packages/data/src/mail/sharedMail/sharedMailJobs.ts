@@ -3,6 +3,7 @@
 import type { Pool } from "pg";
 import { z } from "zod";
 import { currentTenantScope, runDetachedAsSystem, runInTenant, TenantScopeMissingError } from "@alldots/shared";
+import { tenantBlobStorageKey } from "../../blobs/blobsStore.js";
 import { withTransaction } from "../../db/pool.js";
 import { deleteMailThreadLinks } from "../../projectTransfer/personalSpaceLinksStore.js";
 import { getUserTenantBinding } from "../../tenancy/tenantsStore.js";
@@ -57,7 +58,10 @@ export async function handleSharedMailBytesTask(
   storage: BlobStorageWriter,
   payload: unknown,
 ): Promise<void> {
+  const own = await withTransaction(pool, (client) => tenantBlobStorageKey(client, ""));
   for (const storageKey of bytesPayloadSchema.parse(payload).storageKeys) {
+    // The blob rows of another tenant are not visible here, so only a key of this one can be shown to be unnamed.
+    if (!storageKey.startsWith(own)) continue;
     const { rowCount } = await withTransaction(pool, (client) =>
       client.query("SELECT 1 FROM blobs WHERE tenant_id = app_tenant_default() AND storage_key = $1", [storageKey]),
     );
