@@ -10,4 +10,12 @@ export const SHARED_PROJECTS_ROUTES: RouteMatrixEntry[] = [
     public: false,
     tenancy: "account",
   },
+  {
+    name: "list the pages sharings left at a person or company",
+    method: "GET",
+    path: `/api/items/${EXAMPLE_ID}/returned-pages`,
+    surface: "api",
+    public: false,
+    tenancy: "tenant",
+  },
 ];

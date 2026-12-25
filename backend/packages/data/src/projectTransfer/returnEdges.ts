@@ -117,21 +117,25 @@ async function insertEdgeWithRoom(client: PoolClient, edge: ReturnedEdge): Promi
 /**
  * Inserts the edges of a returned project. `own` are those between items that just came back, which the space kept
  * consistent; `touching` reach items the owner had all along and go in where there is room. A pointer whose edge is in
- * is deleted; one without room stays as a pointer.
+ * is deleted; one without room stays as a pointer. Returns the `touching` edges that were inserted.
  */
 export async function insertReturnedEdges(
   client: PoolClient,
   edges: { own: readonly ReturnedEdge[]; touching: readonly ReturnedEdge[]; pointers: readonly PointerEdge[] },
   unrestored: Unrestored,
-): Promise<void> {
+): Promise<ReturnedEdge[]> {
   await insertEdges(client, edges.own);
+  const linked: ReturnedEdge[] = [];
   for (const edge of edges.touching) {
-    if ((await insertEdgeWithRoom(client, edge)) === "refused") unrestored.add("item_relations");
+    const result = await insertEdgeWithRoom(client, edge);
+    if (result === "refused") unrestored.add("item_relations");
+    if (result === "inserted") linked.push(edge);
   }
   for (const pointer of edges.pointers) {
     if ((await insertEdgeWithRoom(client, pointer)) === "refused") unrestored.add("pointers");
     else await deletePersonalSpaceLink(client, pointer.pointerId);
   }
+  return linked;
 }
 
 /** The mail threads that pointed at a project of the space get it as their project again, where they have none. */

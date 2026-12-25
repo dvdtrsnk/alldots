@@ -11,9 +11,10 @@ import { spaceReadOnlyError, withTransaction } from "../db/pool.js";
 import { NotFoundError } from "../errors.js";
 import { PROJECTS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
 import { listActiveSpaceMemberships, lockActiveMembership, type MembershipRole } from "../tenancy/membershipsStore.js";
+import { getSpaceProjectItemId } from "../tenancy/spaceProfilesStore.js";
 import { deleteCopyRow, listFollowedOfSpace, lockCopyRows } from "./copiesStore.js";
 import { followCopy, forgetPurgedParts, hasNotes, makeCopy, readOriginal, type CopyRun } from "./copyRecord.js";
-import { withinBothTenants } from "./moveBetweenOwnTenants.js";
+import { withinBothTenants, type InTenant } from "./moveBetweenOwnTenants.js";
 import { enqueueSharedCopySync } from "./sharedCopyQueue.js";
 import { isProjectSpace } from "./transferStore.js";
 
@@ -47,14 +48,24 @@ export async function handleSyncSharedCopyTask(pool: Pool, payload: unknown): Pr
     withinBothTenants(pool, async (client, inTenant) => {
       const role = await lockSharing(client, spaceId, userId);
       if (role !== "owner" && role !== "editor") return;
-      const found = await inTenant(personalTenantId, async () => ({
-        row: (await lockCopyRows(client, spaceId, [originalId])).get(originalId),
-        original: await readOriginal(client, originalId),
-      }));
+      const projectId = await readProjectId(inTenant, spaceId);
+      const found = await inTenant(personalTenantId, async () => {
+        // The original's row before the copy's, as `bringIntoSharedProject` takes them.
+        const original = await readOriginal(client, originalId, projectId);
+        return { original, row: (await lockCopyRows(client, spaceId, [originalId])).get(originalId) };
+      });
       if (!found.row || !found.original) return;
-      await followCopy({ client, inTenant, personalTenantId, spaceTenantId: spaceId }, found.original, found.row);
+      const run = { client, inTenant, personalTenantId, spaceTenantId: spaceId, projectId };
+      await followCopy(run, found.original, found.row);
     }),
   );
+}
+
+/** The project a space of a project is the space of. */
+async function readProjectId(inTenant: InTenant, spaceId: string): Promise<string> {
+  const projectId = await inTenant(spaceId, (space) => getSpaceProjectItemId(space));
+  if (projectId === null) throw new Error("A space with copies has no project");
+  return projectId;
 }
 
 const memberPayloadSchema = z.object({ spaceId: z.uuid() }).strict();
@@ -97,14 +108,15 @@ export async function bringIntoSharedProject(
       const role = await lockSharing(client, spaceId, input.userId);
       if (role === null) throw new NotFoundError("Not found");
       if (role === "viewer") throw spaceReadOnlyError();
-      const run: CopyRun = { client, inTenant, personalTenantId, spaceTenantId: spaceId };
+      const projectId = await readProjectId(inTenant, spaceId);
+      const run: CopyRun = { client, inTenant, personalTenantId, spaceTenantId: spaceId, projectId };
       const found = await inTenant(personalTenantId, async () => {
         // Two requests at once, or one beside the job, go one after the other.
         await client.query(
           "SELECT id FROM items WHERE tenant_id = app_tenant_default() AND id = $1 AND deleted_at IS NULL FOR UPDATE",
           [input.itemId],
         );
-        const original = await readOriginal(client, input.itemId);
+        const original = await readOriginal(client, input.itemId, projectId);
         if (!original) throw new NotFoundError("Item not found", { itemId: input.itemId });
         return { original, row: (await lockCopyRows(client, spaceId, [original.id])).get(original.id) };
       });
