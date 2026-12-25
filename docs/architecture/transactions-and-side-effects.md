@@ -311,12 +311,14 @@ A change to any of these paths must keep the order:
   `mail_thread_change_counters` row → its `mail_thread_changes` rows. The counter row is held from the flush to
   `COMMIT` and only ever waited for by a transaction that already finished its body, so it closes no cycle.
 - **Project move** (`data/projectTransfer/shareMove.ts`), one transaction over two tenants with a `lock_timeout` of 5 s: the
-  transfer's row → the owner's account and membership → the tenant purge advisory lock → the Inbox cards that name an item
+  transfer's row → the owner's account and membership → the tenant purge advisory lock → the sync guards of the calendar
+  accounts whose Events move (id order, 2 s each) → the Inbox cards that name an item
   of the project (id order, before the items as a confirm locks them) → the columns of its inline databases (before the
   items, as a write of a select value locks them) → the item rows (`FOR UPDATE`, since the move deletes them; id order,
   one statement) → the inline `databases` rows (id order) → the task tree lock and then the projects-tree lock, both
   shared → the items' edges (`FOR UPDATE`, id order: a removal of an edge locks neither end) → the project's content and
-  the cards read again, which have to be what was locked → the dependents, children before parents. Everything is written in the space after that, the edges last, because their cardinality
+  the cards read again, which have to be what was locked → the pages' `doc_snapshots` rows, then their `docs` rows, as
+  document writers lock them → the dependents, children before parents. Everything is written in the space after that, the edges last, because their cardinality
   locks are held to the commit. No search-lane work is registered in it, so it takes no search-flush lock. A lock that
   is not given in time rolls the move back, and the job repeats it. A writer that waited for a row of the project finds
   none afterwards, or fails at its commit with `23503`.
@@ -324,8 +326,9 @@ A change to any of these paths must keep the order:
   5 s: the transfer's row → the owner's account → the space's `tenants` row `FOR NO KEY UPDATE` → every membership of the space `FOR UPDATE`,
   in `user_id` order, which waits for the running transactions of members and, with the tenant row, for work without a
   member → the tenant purge advisory lock of the space → the space's rows, deleted children before parents. Then in
-  the owner's tenant the originals and the other rows that receive something, and the edges last, because the
-  cardinality trigger locks each relation definition of the owner until the commit.
+  the owner's tenant the originals and the other rows that receive something, then the edges, because the cardinality
+  trigger locks each relation definition of the owner until the commit, and then the sync guards of the calendar accounts
+  that Events return to, each waited for 2 s at most.
 - **Permanent purge:** tenant purge advisory lock → module purge pre-lock hooks (an occurrence item's
   series row, for one) → item row (`lockTrashedItemBefore`) → its dependents. A transaction that locks
   item rows before it purges takes the advisory lock first (`lockTrashPurge`).

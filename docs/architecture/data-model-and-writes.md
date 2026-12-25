@@ -39,15 +39,24 @@ RLS in [tenancy-and-security.md](tenancy-and-security.md). Paths are relative to
     too, the people of a copied company are not, and nothing else that is linked to an original leaves a trace in the
     copy. The original stays, and the owner keeps the values the copy was made with (`project_transfer_copies.base`).
     Any other edge becomes a pointer of the owner (`personal_space_links`).
+  - The Files items linked to a moved item move with their ids when every use of them is in the set, and are copied when
+    something outside uses them too. The pages of the moved items and of their subpages at any depth go along, and so do
+    those of the copied people and companies (*Pages and blocks*). A trashed subpage stays in the owner's trash, where it
+    is neither restored nor purged until its parent is back (`ConflictError` `project_shared`).
   - What the space keeps per member (pins, order, reminders) becomes the owner's own value there. What it has no place
     for, as the areas of a project, is parked with the owner (`project_transfer_parked_rows`). Rollups and other
-    `computed` values are not carried: the space computes them anew. A stored day of a series whose current task is on the
-    other side is a skipped date of the series, wherever that is: the series neither shows it nor stores it again.
+    `computed` values are not carried: the space computes them anew. Files and transcriptions are the exception: their
+    `computed` values cross (*Recordings of a shared project* in `domain-calendar-tasks-and-media.md`). A stored day of a series whose
+    current task is on the other side is a skipped date of the series, wherever that is: the series neither shows it nor
+    stores it again.
   - An item that stays with the owner is updated in place, without a hook too, only where it named what left: the Inbox
     cards of moved items (`settleProposalsOfSharedProject`), the rollups over a moved column, which become empty, and the
     trashed rows of a moved inline database, which go to its hidden one.
   - Before a parent row is deleted the move looks for rows that still refer to it, so no `CASCADE` or `SET NULL` takes a
     row it did not move.
+- The files and pages of a project are prepared before the move and only tied to their items in it
+  (`prepareBlobs.ts`, `preparePages.ts`). A move that finds a file without a copy, or more than 50 pages changed since
+  they were prepared, rolls back and is repeated after a new preparation.
 - A writer that stores an item's id where no foreign key ties it (a view's configuration, the trail of a task, a new day
   of a series, an Inbox card) holds that item `FOR KEY SHARE` (`itemsStore.holdItems`), so that it waits for a move or a
   purge of the item and then does not find it. The classes of the move name that writer for each such column. Those of
@@ -261,6 +270,9 @@ empties the write registries.
   and the purge sweep.
   Creating a database runs no DDL; deleting one (`deleteDatabaseWithItems`) deletes its remaining items
   and then the row, in the caller's transaction.
+- A `file` or `image` value and the preparation of a transcription in `computed` name blobs of the item's own tenant.
+  A transfer of a project copies the bytes under a key of the other tenant, gives the copy a row there with a new id and
+  rewrites these names; a tenant that holds the same bytes already keeps its blob.
 - Attribution is a user id. `items.created_by` and `items.last_edited_by`, and `docs.last_edited_by_user`, are nullable
   and keyed `(tenant_id, <column>) REFERENCES tenant_memberships (tenant_id, user_id)`, so they name a member of the row's
   tenant in any membership state. They are read from the acting user of the tenant scope
@@ -300,7 +312,8 @@ empties the write registries.
 | `item_origins.inbox_item_id`, `.source_transcript_id`; `mail_drafts.source_email_item_id`; `recording_requests.event_item_id`, `.project_item_id`; `transcript_action_item_states.task_item_id`, `.owner_person_id`; `task_recurrence.trashed_active_item_id`; `semp_problems.project_item_id`; `semp_threads.subject_proposal_id`; `views.creator_project_item_id`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      | `SET NULL (column)` | Optional references whose row outlives the item; every reader already treats the item as possibly gone, and null reads the same as a missing item.                                                                                                                                                                    |
 | `item_origins.proposal_id`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               | no key              | Provenance read after its Processing proposals card is purged (siblings grouped by card); `NOT NULL`.                                                                                                                                                                                                                 |
 | `project_transfers.project_item_id`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      | no key              | A row of a global table that names the project in either of two tenants and outlives the purge of the space.                                                                                                                                                                                                          |
-| `personal_space_links.item_a`, `.item_b`; `project_transfer_copies.original_id`, `.copy_id`; `project_transfer_parked_rows.item_id`; `moved_create_keys.item_id` | no key | Written by the move of a shared project alone; they may name a row of either tenant. `original_id` and `copy_id` name a person or a company, whose original stays in the row's own tenant, or for the kind `database` an inline database that moved and the hidden one of its trashed rows. |
+| `personal_space_links.item_a`, `.item_b`; `project_transfer_copies.original_id`, `.copy_id`; `project_transfer_parked_rows.item_id`; `moved_create_keys.item_id` | no key | Written by the move of a shared project alone; they may name a row of either tenant. `original_id` and `copy_id` name a person, a company, a Files item or a subpage, whose original stays in the row's own tenant, or for the kind `database` an inline database that moved and the hidden one of its trashed rows. |
+| `docs.detached_item_id`; `project_transfer_pages.item_id` | no key | Written by `projectTransfer/` alone; they name an item of either tenant. A detached document does not go with a purge of its item: the return deletes the originals of the items purged in the space. |
 | `databases.parent_item_id`, `.owner_project_item_id`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     | no key              | `items.database_id` references `databases`, so a key would close a cycle the tenant purge cannot order; an inline database whose owner is purged while it still holds items outlives the owner.                                                                                                                       |
 | `mail_message_meta.mailbox_item_id`; `mail_drafts.mailbox_item_id`; `mail_message_move_sync_state.mailbox_item_id`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       | no key              | A mailbox and its emails are separate purge roots in no fixed order; the email's rows must outlive a purged mailbox.                                                                                                                                                                                                  |
 | `mail_message_move_sync_state.message_item_id`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           | no key              | The provider-move ledger, which no path deletes; a cascade would drop an operation the drain may still own, `NO ACTION` would block every moved message's purge.                                                                                                                                                      |
@@ -637,9 +650,25 @@ decision and its rejected alternatives are in
 
 ## Pages and blocks
 
+### Documents and their items
+
+- A document belongs to an item (`docs.item_id`) or is detached (`docs.detached_item_id`, the item it was the page of);
+  exactly one of the two is set. Only `projectTransfer/` makes and writes a detached document: the original of a page
+  that went into a shared space, which keeps its whole history with the owner, and the pages a transfer prepares. No
+  route, socket, search or history sweep reads it as a page; the owner's export holds it.
+- A writer of a document checks in its own transaction, after its lock on `doc_snapshots`, that the document still
+  belongs to an item, and else answers as for a missing one. A move locks `doc_snapshots` before `docs`, as writers do.
+- What goes into a space is a new document of the present content alone: the state after Yjs garbage collection, which
+  keeps the blocks and their ids and drops every deleted text, without `trashedPages`. Its version differs from the
+  original's: a write to its `transfer` map, deleted again, advances the state vector. Its history starts at the move.
+- On the way back the original returns to its item, and every update written in the space is appended to it with its
+  time and kind of author; what the space's history had already folded into a baseline comes as one `system` update of
+  the return's time. A page without an original moves as it is, with its history. The original of an item purged in the
+  space is deleted.
+
 ### Block model (`shared/block-model/`, package `@alldots/block-model`)
 
-- A page is the Yjs document of an item (`docs.item_id`, at most one per item). Blocks are `Y.Map`s
+- A page is the Yjs document of an item (`docs.item_id`, at most one per item; *Documents and their items*). Blocks are `Y.Map`s
   in `doc.getMap('blocks')`; order is the flat `Y.Array` `doc.getArray('order')`; hierarchy is only
   `indent` (0–5).
 - Closed type set: `text`, `h1`–`h3`, `bullet`, `number`, `todo`, `quote`, `toggle`, `page`. Inline text

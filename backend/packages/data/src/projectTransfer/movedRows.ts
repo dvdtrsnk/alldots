@@ -20,7 +20,15 @@ export type MovedTable =
   | "view_items"
   | "item_origins"
   | "project_mail_signals"
-  | "idempotent_responses";
+  | "idempotent_responses"
+  | "docs"
+  | "doc_snapshots"
+  | "doc_updates"
+  | "doc_history_updates"
+  | "doc_snapshot_history"
+  | "recording_requests"
+  | "transcript_action_item_states"
+  | "item_automation";
 
 const MAX_BATCH_ROWS = 1_000;
 const MAX_BATCH_CHARACTERS = 8_000_000;
