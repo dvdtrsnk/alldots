@@ -143,9 +143,20 @@ tenant_memberships (tenant_id, user_id)`, next to the single-column key to `user
   (see *Links to a space project* in `domain-mail-and-inbox.md`). `space_tenant_id` and `project_item_id` name rows of
   another tenant and have no key. A read gives the link only while the user actively owns the space, and reads nothing of
   the space.
+- `personal_space_links`, `project_transfer_copies`, `project_transfer_parked_rows` and `moved_create_keys` are tenant
+  tables of a personal tenant that hold what a project left behind when it moved into its space. A pointer
+  (`personal_space_links`) is an edge between an item of the owner's and one of the space: the names of its relation
+  (`database_key`, `relation_key`), both ends as tenant and item, and the edge's id and metadata. The other three name
+  the space (`space_tenant_id`). A copy row names the person or company that stayed and its copy in the space with the
+  values the copy was made with (`base`), or the inline database that moved and the hidden database its trashed rows
+  stay in. A parked row is a row, or a part of one, that the space has no place for (`table_name`, `parked_row`), kept
+  for the way back. A create key names the item it made and the space the item is in now. An id of the space has no
+  key, because it is a row of another tenant. Only `projectTransfer/` writes them, each through its own store.
 - An operation that writes in two tenants, as the attach of an Event, the hand-off of a task and the confirmation of an
   Inbox card into a space do, uses transactions in the person's personal tenant and in the space, each in its own scope,
-  never one transaction over both.
+  never one transaction over both. There is one exception: the move of a project between its owner's personal tenant and
+  the space it has of its own is one transaction over both, because the project must be in exactly one of them at every
+  moment. Only `moveBetweenOwnTenants` opens it (*Scope API*), and both tenants belong to the same person.
 - A card confirmed into a space, and its reopen, start and end in the personal tenant with the space in between
   (*Confirming a card into a space* in `domain-mail-and-inbox.md`). The first confirmation takes the space from the body;
   the settle job, a repeated confirmation and the reopen take it from the card, a row of the user's own personal tenant,
@@ -299,6 +310,12 @@ transfer's id; both tenants come from the row, and each is entered in its own sc
   cut to 120 characters, or the neutral word for projects when it has none, and the owner's locale) and the seed with the
   owner's time zone; what is there already is left as it is. The profile's name is a copy for messages that have no access
   to the project.
+- **The move of a share** (`projectTransfer/shareMove.ts`) is one transaction (`moveBetweenOwnTenants`), whose commit
+  also names the project in the space's profile, makes the space `active` and writes `settling`. A move whose project
+  changed while its rows were being locked is tried up to three times in one run. Content that no part of the move can carry
+  ends the share as `failed` with `project_not_shareable`, and nothing has changed. What crosses is described in
+  [data-model-and-writes.md](data-model-and-writes.md#one-write-path). Its settle step queues the search documents of the
+  space and those of the owner's items that lost an edge, in batches.
 - **Status.** `provisionTenant` never activates a project space, so it stays `provisioning`: it is in no list of spaces and
   takes no request and no accepted invitation. The deploy seed leaves one without a profile to its transfer, because the
   owner's locale and time zone cannot be read in the space's scope.
@@ -311,7 +328,9 @@ transfer's id; both tenants come from the row, and each is entered in its own sc
   that fails changes neither tenant.
 - **After the move** nothing fails: the project has arrived, so a `settling` transfer ends only as `done`, whatever
   its owner's account is. The commit of the move sets `attempts` to 0. From the tenth failed attempt on the pause is
-  one hour, and each failure is logged as an error with the transfer's id.
+  one hour, and each failure is logged as an error with the transfer's id. As long as there is such a transfer the system
+  check `projectTransfers` is `alerting`, and the operators are told once (`process_stale`, process `projectTransfer`,
+  without an id of the transfer or a tenant).
 
 Inside a project space the project is the root of the tree and is guarded (*The project tree* in
 [data-model-and-writes.md](data-model-and-writes.md#the-project-tree)).
@@ -432,6 +451,14 @@ The rules:
   publish re-enters the tenant of the caller's scope without its member ([Requests in a space](#requests-in-a-space),
   "Every transaction"). Do not use it for other work in the caller's tenant, which would then run without the member's
   checks.
+- `moveBetweenOwnTenants(pool, transferId, { readHalf, writeHalf })` (`projectTransfer/moveBetweenOwnTenants.ts`) is the
+  one transaction over two tenants. It starts in a system scope outside every transaction. Under the lock of the
+  transfer's row it takes both tenants from that row alone, and it checks that the transfer waits for its move, that the
+  personal tenant is the owner's, that their account is active and that they are the active owner of the space. An
+  account that is not active moves nothing and leaves the transfer `preparing`. `readHalf` runs in the scope of the tenant
+  the project leaves, `writeHalf` in that of the one it comes to. Each half is a managed transaction of its own tenant:
+  what the first registered for the end of its transaction has run before the tenant changes, so a job, a search document
+  or a callback never belongs to the other one. Every statement runs as the ordinary role and sees the rows of one tenant.
 - Use `AsyncLocalStorage.run` only, never `enterWith`, which would leak the scope into the
   surrounding async context.
 - `enforceTenantScope(site)` runs at every database access site. When `ALLDOTS_TENANT_SCOPE` is unset,
@@ -459,6 +486,10 @@ system):
 - `pool.query` runs `BEGIN`, a transaction-local `set_config`, the statement and `COMMIT` on one client;
 - `pool.connect()` sets the GUC for the session, and `release` resets it. A failed reset destroys the
   connection.
+
+The transaction of `moveBetweenOwnTenants` begins in a system scope and is the only one in which the setting changes: it is
+set to the tenant of each half right before the half, so it changes from one tenant to the other once. No other code
+outside `pool.ts` sets `app.tenant_id`, which `moveBetweenOwnTenants.test.ts` checks in the sources.
 
 In a scope with a member each of these also re-reads the membership (see [Requests in a space](#requests-in-a-space)).
 
@@ -492,6 +523,7 @@ Only these sources may supply a tenant identity:
 - an MCP run credential;
 - the secret of a space's calendar feed link, whose hash selects the link's row and with it the space and the member;
 - a row of `project_transfers` named by the job of a transfer, which gives the owner's personal tenant and the space;
+  the move reads it again under the row's lock and checks both against their owner;
 - a router function that resolves an external identifier.
 
 A tenant id from a request body, query string, caller-settable header, job payload

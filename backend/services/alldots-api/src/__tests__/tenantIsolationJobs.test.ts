@@ -1135,12 +1135,28 @@ let journalDaysSeeded = 0;
 
 let startedShare: Awaited<ReturnType<typeof startProjectShare>> | undefined;
 
-async function startShareOf(tenant: Tenant) {
+/** A share of a new owner: its run moves the project out of that owner's tenant, which is none of those compared. */
+async function startShare() {
+  const tenant = await buildTenant(await createTestTenant(adminPool));
   const databaseId = await moduleDatabaseId(tenant, "projects");
   const project = await inTenant(tenant, () => chokePoint.createItem({ databaseId, properties: { name: "Garden" } }));
   return runAsSystem("test:start-project-share", () =>
     startProjectShare(pool, { userId: tenant.userId, projectId: project.id }),
   );
+}
+
+const MOVED_SHARE = { state: "done", error_code: null, status: "active", name: "Garden", is_in_space: true };
+
+/** The outcome of each share, with its space and the tenant its project is in. */
+async function movedShares(transferIds: string[]) {
+  const { rows } = await adminPool.query(
+    `SELECT t.state, t.error_code, s.status, p.name, i.tenant_id = s.id AS is_in_space
+       FROM project_transfers t JOIN tenants s ON s.id = t.space_tenant_id
+       JOIN space_profiles p ON p.tenant_id = s.id JOIN items i ON i.id = t.project_item_id
+      WHERE t.id = ANY($1::uuid[])`,
+    [transferIds],
+  );
+  return rows;
 }
 
 const cases: Record<string, TaskCase> = {
@@ -2560,31 +2576,16 @@ const cases: Record<string, TaskCase> = {
       };
     },
   },
-  // The run writes in the space the share made and reads the project of A; A itself stays as it was.
+  // The run moves the project of a new owner into the space the share made; no other tenant takes part.
   [CORE_TASK_NAMES.PROJECT_TRANSFER]: {
     tenancy: "system",
     touchesTenantTables: false,
     async seed() {
-      startedShare = await startShareOf(tenantA);
+      startedShare = await startShare();
       await discardQueuedJobs();
-      const { id, spaceTenantId } = startedShare;
+      const { id } = startedShare;
       return async () => {
-        // No move is registered, so the share ends once its space is complete.
-        const { rows } = await adminPool.query(
-          `SELECT t.state, t.error_code, s.status, p.name, p.locale
-             FROM project_transfers t JOIN tenants s ON s.id = t.space_tenant_id
-             JOIN space_profiles p ON p.tenant_id = s.id WHERE t.id = $1 AND s.id = $2`,
-          [id, spaceTenantId],
-        );
-        expect(rows).toEqual([
-          {
-            state: "failed",
-            error_code: "move_missing",
-            status: "deleting",
-            name: "Garden",
-            locale: expect.any(String),
-          },
-        ]);
+        expect(await movedShares([id])).toEqual([MOVED_SHARE]);
       };
     },
     payload: () => ({ transferId: startedShare?.id }),
@@ -2593,16 +2594,11 @@ const cases: Record<string, TaskCase> = {
     tenancy: "system",
     touchesTenantTables: false,
     async seed() {
-      const shares = [await startShareOf(tenantA), await startShareOf(tenantB)];
+      const shares = [await startShare(), await startShare()];
       // Without their jobs only the sweep brings the transfers on; the worker then runs what it queued.
       await discardQueuedJobs();
       return async () => {
-        const { rows } = await adminPool.query(
-          "SELECT state, error_code FROM project_transfers WHERE id = ANY($1::uuid[])",
-          [shares.map((share) => share.id)],
-        );
-        const ended = { state: "failed", error_code: "move_missing" };
-        expect(rows).toEqual([ended, ended]);
+        expect(await movedShares(shares.map((share) => share.id))).toEqual([MOVED_SHARE, MOVED_SHARE]);
       };
     },
   },

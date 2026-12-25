@@ -2774,6 +2774,29 @@ GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.member_property_values TO alld
 GRANT SELECT ON TABLE public.member_property_values TO alldots_side;
 
 -- ----------------------------------------------------------------------------------------------------
+-- moved_create_keys
+-- ----------------------------------------------------------------------------------------------------
+
+-- The create keys of items that moved into a space, kept for a device that repeats a create at the old address.
+-- `item_id` and `space_tenant_id` name rows of the space and have no key: the space is another tenant.
+CREATE TABLE public.moved_create_keys (
+    tenant_id uuid DEFAULT public.app_tenant_default() NOT NULL,
+    key text NOT NULL,
+    item_id uuid NOT NULL,
+    space_tenant_id uuid NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL
+);
+
+COMMENT ON TABLE public.moved_create_keys IS 'alldots:tenancy=tenant';
+
+ALTER TABLE ONLY public.moved_create_keys
+    ADD CONSTRAINT moved_create_keys_pkey PRIMARY KEY (tenant_id, key);
+
+CREATE INDEX moved_create_keys_item_idx ON public.moved_create_keys USING btree (tenant_id, item_id);
+
+GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.moved_create_keys TO alldots_side;
+
+-- ----------------------------------------------------------------------------------------------------
 -- notification_preferences
 -- ----------------------------------------------------------------------------------------------------
 
@@ -2902,6 +2925,37 @@ ALTER TABLE ONLY public.person_email_index
 CREATE INDEX person_email_index_item_id_idx ON public.person_email_index USING btree (item_id);
 
 GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.person_email_index TO alldots_side;
+
+-- ----------------------------------------------------------------------------------------------------
+-- personal_space_links
+-- ----------------------------------------------------------------------------------------------------
+
+-- An edge between an item of the owner's personal tenant and an item of a space, which `item_relations` cannot hold
+-- because its ends are in one tenant. `database_key` and `relation_key` name the relation property of side A;
+-- `database_key` is the id of a database that has no key. An end has no key: it may be in another tenant.
+CREATE TABLE public.personal_space_links (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    tenant_id uuid DEFAULT public.app_tenant_default() NOT NULL,
+    database_key text NOT NULL,
+    relation_key text NOT NULL,
+    item_a_tenant_id uuid NOT NULL,
+    item_a uuid NOT NULL,
+    item_b_tenant_id uuid NOT NULL,
+    item_b uuid NOT NULL,
+    metadata jsonb DEFAULT '{}'::jsonb NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL
+);
+
+COMMENT ON TABLE public.personal_space_links IS 'alldots:tenancy=tenant';
+
+ALTER TABLE ONLY public.personal_space_links
+    ADD CONSTRAINT personal_space_links_pkey PRIMARY KEY (tenant_id, id);
+
+CREATE UNIQUE INDEX personal_space_links_edge_uq ON public.personal_space_links USING btree (tenant_id, item_a, item_b, database_key, relation_key);
+
+CREATE INDEX personal_space_links_item_b_idx ON public.personal_space_links USING btree (tenant_id, item_b);
+
+GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.personal_space_links TO alldots_side;
 
 -- ----------------------------------------------------------------------------------------------------
 -- process_heartbeats
@@ -3068,6 +3122,60 @@ ALTER TABLE ONLY public.project_mcp_grants
 CREATE INDEX project_mcp_grants_tool_registration_idx ON public.project_mcp_grants USING btree (mcp_tool_registration_id);
 
 GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.project_mcp_grants TO alldots_side;
+
+-- ----------------------------------------------------------------------------------------------------
+-- project_transfer_copies
+-- ----------------------------------------------------------------------------------------------------
+
+-- What the move of a project copied instead of moving. A `person` and a `company` stay in the personal tenant
+-- (`original_id`) and have a copy in the space (`copy_id`). A `database` moved into the space (`original_id`) and has a
+-- copy of its columns in the personal tenant (`copy_id`) that holds its trashed rows. `base` holds the values the copy of
+-- a person or company was made with, by which a member's change is told from the owner's.
+CREATE TABLE public.project_transfer_copies (
+    tenant_id uuid DEFAULT public.app_tenant_default() NOT NULL,
+    space_tenant_id uuid NOT NULL,
+    kind text NOT NULL,
+    original_id uuid NOT NULL,
+    copy_id uuid NOT NULL,
+    base jsonb,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT project_transfer_copies_base_check CHECK (((base IS NULL) = (kind = 'database'::text)) AND ((base IS NULL) OR (jsonb_typeof(base) = 'object'::text))),
+    CONSTRAINT project_transfer_copies_kind_check CHECK ((kind = ANY (ARRAY['person'::text, 'company'::text, 'database'::text])))
+);
+
+COMMENT ON TABLE public.project_transfer_copies IS 'alldots:tenancy=tenant';
+
+ALTER TABLE ONLY public.project_transfer_copies
+    ADD CONSTRAINT project_transfer_copies_pkey PRIMARY KEY (tenant_id, space_tenant_id, original_id);
+
+CREATE UNIQUE INDEX project_transfer_copies_copy_uq ON public.project_transfer_copies USING btree (tenant_id, copy_id);
+
+GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.project_transfer_copies TO alldots_side;
+
+-- ----------------------------------------------------------------------------------------------------
+-- project_transfer_parked_rows
+-- ----------------------------------------------------------------------------------------------------
+
+-- What a project left behind when it moved into a space because the space has no place for it: `parked_row` is a row of
+-- `table_name`, or a part of one, and `item_id` the moved item it belongs to. The project gets it back when it returns.
+CREATE TABLE public.project_transfer_parked_rows (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    tenant_id uuid DEFAULT public.app_tenant_default() NOT NULL,
+    space_tenant_id uuid NOT NULL,
+    table_name text NOT NULL,
+    item_id uuid,
+    parked_row jsonb NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL
+);
+
+COMMENT ON TABLE public.project_transfer_parked_rows IS 'alldots:tenancy=tenant';
+
+ALTER TABLE ONLY public.project_transfer_parked_rows
+    ADD CONSTRAINT project_transfer_parked_rows_pkey PRIMARY KEY (tenant_id, id);
+
+CREATE INDEX project_transfer_parked_rows_space_idx ON public.project_transfer_parked_rows USING btree (tenant_id, space_tenant_id, table_name);
+
+GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.project_transfer_parked_rows TO alldots_side;
 
 -- ----------------------------------------------------------------------------------------------------
 -- project_transfers
@@ -4540,6 +4648,9 @@ ALTER TABLE ONLY public.member_property_values
 ALTER TABLE ONLY public.member_property_values
     ADD CONSTRAINT member_property_values_property_id_fkey FOREIGN KEY (property_id) REFERENCES public.properties(id) ON DELETE CASCADE;
 
+ALTER TABLE ONLY public.moved_create_keys
+    ADD CONSTRAINT moved_create_keys_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id);
+
 ALTER TABLE ONLY public.notification_preferences
     ADD CONSTRAINT notification_preferences_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id);
 
@@ -4570,6 +4681,9 @@ ALTER TABLE ONLY public.project_agent_guidance
 ALTER TABLE ONLY public.project_agent_guidance
     ADD CONSTRAINT project_agent_guidance_owner_user_id_tenant_fkey FOREIGN KEY (tenant_id, owner_user_id) REFERENCES public.tenant_memberships(tenant_id, user_id);
 
+ALTER TABLE ONLY public.personal_space_links
+    ADD CONSTRAINT personal_space_links_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id);
+
 ALTER TABLE ONLY public.project_agent_guidance
     ADD CONSTRAINT project_agent_guidance_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id);
 
@@ -4593,6 +4707,12 @@ ALTER TABLE ONLY public.project_mail_signals
 
 ALTER TABLE ONLY public.project_mcp_grants
     ADD CONSTRAINT project_mcp_grants_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id);
+
+ALTER TABLE ONLY public.project_transfer_copies
+    ADD CONSTRAINT project_transfer_copies_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id);
+
+ALTER TABLE ONLY public.project_transfer_parked_rows
+    ADD CONSTRAINT project_transfer_parked_rows_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id);
 
 ALTER TABLE ONLY public.project_transfers
     ADD CONSTRAINT project_transfers_owner_user_id_fkey FOREIGN KEY (owner_user_id) REFERENCES public.users(id);
@@ -5389,6 +5509,12 @@ CREATE POLICY tenant_isolation ON public.member_property_values AS RESTRICTIVE U
 
 CREATE POLICY tenant_rows ON public.member_property_values USING (true) WITH CHECK (true);
 
+ALTER TABLE public.moved_create_keys ENABLE ROW LEVEL SECURITY;
+
+CREATE POLICY tenant_isolation ON public.moved_create_keys AS RESTRICTIVE USING ((tenant_id = ( SELECT public.app_tenant_default() AS app_tenant_default))) WITH CHECK ((tenant_id = ( SELECT public.app_tenant_default() AS app_tenant_default)));
+
+CREATE POLICY tenant_rows ON public.moved_create_keys USING (true) WITH CHECK (true);
+
 ALTER TABLE public.notification_preferences ENABLE ROW LEVEL SECURITY;
 
 CREATE POLICY tenant_isolation ON public.notification_preferences AS RESTRICTIVE USING ((tenant_id = ( SELECT public.app_tenant_default() AS app_tenant_default))) WITH CHECK ((tenant_id = ( SELECT public.app_tenant_default() AS app_tenant_default)));
@@ -5406,6 +5532,12 @@ ALTER TABLE public.person_email_index ENABLE ROW LEVEL SECURITY;
 CREATE POLICY tenant_isolation ON public.person_email_index AS RESTRICTIVE USING ((tenant_id = ( SELECT public.app_tenant_default() AS app_tenant_default))) WITH CHECK ((tenant_id = ( SELECT public.app_tenant_default() AS app_tenant_default)));
 
 CREATE POLICY tenant_rows ON public.person_email_index USING (true) WITH CHECK (true);
+
+ALTER TABLE public.personal_space_links ENABLE ROW LEVEL SECURITY;
+
+CREATE POLICY tenant_isolation ON public.personal_space_links AS RESTRICTIVE USING ((tenant_id = ( SELECT public.app_tenant_default() AS app_tenant_default))) WITH CHECK ((tenant_id = ( SELECT public.app_tenant_default() AS app_tenant_default)));
+
+CREATE POLICY tenant_rows ON public.personal_space_links USING (true) WITH CHECK (true);
 
 ALTER TABLE public.project_agent_guidance ENABLE ROW LEVEL SECURITY;
 
@@ -5442,6 +5574,18 @@ ALTER TABLE public.project_mcp_grants ENABLE ROW LEVEL SECURITY;
 CREATE POLICY tenant_isolation ON public.project_mcp_grants AS RESTRICTIVE USING ((tenant_id = ( SELECT public.app_tenant_default() AS app_tenant_default))) WITH CHECK ((tenant_id = ( SELECT public.app_tenant_default() AS app_tenant_default)));
 
 CREATE POLICY tenant_rows ON public.project_mcp_grants USING (true) WITH CHECK (true);
+
+ALTER TABLE public.project_transfer_copies ENABLE ROW LEVEL SECURITY;
+
+CREATE POLICY tenant_isolation ON public.project_transfer_copies AS RESTRICTIVE USING ((tenant_id = ( SELECT public.app_tenant_default() AS app_tenant_default))) WITH CHECK ((tenant_id = ( SELECT public.app_tenant_default() AS app_tenant_default)));
+
+CREATE POLICY tenant_rows ON public.project_transfer_copies USING (true) WITH CHECK (true);
+
+ALTER TABLE public.project_transfer_parked_rows ENABLE ROW LEVEL SECURITY;
+
+CREATE POLICY tenant_isolation ON public.project_transfer_parked_rows AS RESTRICTIVE USING ((tenant_id = ( SELECT public.app_tenant_default() AS app_tenant_default))) WITH CHECK ((tenant_id = ( SELECT public.app_tenant_default() AS app_tenant_default)));
+
+CREATE POLICY tenant_rows ON public.project_transfer_parked_rows USING (true) WITH CHECK (true);
 
 ALTER TABLE public.properties ENABLE ROW LEVEL SECURITY;
 

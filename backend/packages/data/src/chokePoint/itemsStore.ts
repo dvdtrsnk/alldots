@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import type { PoolClient } from "pg";
 import { z } from "zod";
 import { currentActingUserId } from "@alldots/shared";
 import {
@@ -865,6 +866,26 @@ export async function getItemsByIdsIncludingDeleted(client: Queryable, itemIds: 
   const { rows } = await client.query<ItemDbRow>(
     `SELECT id, database_id, properties, computed, created_at, updated_at, deleted_at, version, created_by, last_edited_by
      FROM items WHERE id = ANY($1::uuid[]) AND database_id = ANY($2::uuid[])`,
+    [itemIds, await visibleDatabaseIds(client)],
+  );
+  return rows.map(mapItemRow);
+}
+
+/**
+ * The items of `itemIds` that are there, live or trashed, each held to the end of the transaction. For a writer that
+ * stores their ids where no foreign key ties them: it waits for a purge or a move of an item and then does not find it.
+ * With `skipLocked` it waits for nobody and does not find an item another transaction has locked.
+ */
+export async function holdItems(
+  client: PoolClient,
+  itemIds: readonly string[],
+  options: { skipLocked?: boolean } = {},
+): Promise<ItemRow[]> {
+  if (itemIds.length === 0) return [];
+  const { rows } = await client.query<ItemDbRow>(
+    `SELECT id, database_id, properties, computed, created_at, updated_at, deleted_at, version, created_by, last_edited_by
+     FROM items WHERE tenant_id = app_tenant_default() AND id = ANY($1::uuid[]) AND database_id = ANY($2::uuid[])
+     ORDER BY id FOR KEY SHARE${options.skipLocked === true ? " SKIP LOCKED" : ""}`,
     [itemIds, await visibleDatabaseIds(client)],
   );
   return rows.map(mapItemRow);

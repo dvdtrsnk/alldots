@@ -1,3 +1,4 @@
+import { DateTime } from "luxon";
 import type { PoolClient } from "pg";
 import { isDeepStrictEqual } from "node:util";
 import { createItemWithClient, rolloverTaskWithClient } from "../chokePoint/itemWrites.js";
@@ -8,15 +9,22 @@ import { copyItemMemberValues } from "../personalValues/memberPropertyValuesStor
 import { withoutSpacePersonalValues } from "../personalValues/personalWriteGuard.js";
 import { carriedAssignees } from "./carriedAssignees.js";
 import { firstOccurrenceAfter, firstStartOnOrAfter, latestOccurrenceOnOrBefore } from "./nextDueDate.js";
-import { getTaskRecurrenceBySeriesId, moveTaskRecurrenceToItem } from "./taskRecurrenceStore.js";
+import {
+  findSeriesOccurrence,
+  getTaskRecurrenceBySeriesId,
+  getTaskRecurrenceSkippedDates,
+  moveTaskRecurrenceToItem,
+} from "./taskRecurrenceStore.js";
 
 /**
  * Closes an open occurrence of an active series whose next date has arrived as `missed` and stores the series' latest
  * due occurrence: a fixed series' last rule date on or before `today`, a floating series' `today`. The dates between
- * stay virtual. A series that has ended leaves its last occurrence open. A created occurrence takes the assignees of the
- * series' current task and, in a space, every member's own values of it, whichever occurrence is closed. The series moves
- * to the created occurrence unless its current task is the occurrence of a date after `today`. Before it creates one it
- * locks the current task with `NOWAIT`: a member may hold that task and wait for this occurrence or the series.
+ * stay virtual. A date the series skips stores nothing: a fixed series goes back to the last date it does not skip, and
+ * while there is none after the open occurrence, or a floating series skips today, that one stays open. A series that
+ * has ended leaves its last occurrence open. A created occurrence takes the assignees of the series' current task and,
+ * in a space, every member's own values of it, whichever occurrence is closed. The series moves to the created
+ * occurrence unless its current task is the occurrence of a date after `today`. Before it creates one it locks the
+ * current task with `NOWAIT`: a member may hold that task and wait for this occurrence or the series.
  */
 export async function closeMissedOccurrence(
   client: PoolClient,
@@ -50,19 +58,25 @@ export async function closeMissedOccurrence(
   if (next === null || next > today) return;
   // A floating series counts from completion, so its missed occurrence is followed by one due today (or the Monday
   // after, when it skips weekends), not by a date its anchor would already have passed.
-  const latest =
+  let latest =
     series.mode === "floating"
       ? firstStartOnOrAfter(series.rule, today)
       : latestOccurrenceOnOrBefore(series.rule, series.anchorDate, today);
   if (!latest) return;
-  const found = await client.query<{ id: string }>(
-    `SELECT id FROM items WHERE database_id = $1 AND deleted_at IS NULL
-       AND properties->>'seriesId' = $2 AND properties->>'occurrenceDate' = $3 ORDER BY id LIMIT 1`,
-    [databaseId, properties.seriesId, latest],
-  );
-  const existing = found.rows[0] ? await lockItemByIdNowait(client, databaseId, found.rows[0].id) : null;
+  const skippedDates = await getTaskRecurrenceSkippedDates(client, properties.seriesId);
+  let found = await findSeriesOccurrence(client, databaseId, properties.seriesId, latest);
+  while (found === null && skippedDates.has(latest)) {
+    if (series.mode === "floating") return;
+    const before = DateTime.fromISO(latest, { zone: "utc" }).minus({ days: 1 }).toFormat("yyyy-MM-dd");
+    latest = latestOccurrenceOnOrBefore(series.rule, series.anchorDate, before);
+    if (latest === null || latest <= properties.occurrenceDate) return;
+    found = await findSeriesOccurrence(client, databaseId, properties.seriesId, latest);
+    // The series would have no open occurrence to go on from.
+    if (found !== null && found.status !== "notDone") return;
+  }
+  const existing = found ? await lockItemByIdNowait(client, databaseId, found.id) : null;
   if (
-    found.rows[0] &&
+    found &&
     (!existing ||
       existing.deletedAt ||
       existing.properties.seriesId !== properties.seriesId ||

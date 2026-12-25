@@ -279,6 +279,8 @@ import { journalItemRestoreHook } from "./journal/journalRestoreHook.js";
 import { inboxItemCreateHook } from "./inbox/inboxCreateHook.js";
 import { idempotentResponsesPurgeHook } from "./inbox/idempotentResponsesPurgeHook.js";
 import {
+  proposalReferenceHoldCreateHook,
+  proposalReferenceHoldUpdateHook,
   proposalReferenceItemDeleteHook,
   proposalReferenceItemRestoreHook,
   proposalReferenceItemUpdateHook,
@@ -482,6 +484,8 @@ const itemCreateHooks: readonly ItemCreateHook[] = [
   // hooks, so a refused write throws before it enqueues.
   remindersResyncCreateHook,
   taskAssignedCreateHook,
+  // A Processing proposals card holds the items it names.
+  proposalReferenceHoldCreateHook,
   // In a project space, an item that ends the transaction without a project gets the root.
   projectSpaceItemCreateHook,
 ];
@@ -539,6 +543,8 @@ const itemUpdateHooks: readonly ItemUpdateHook[] = [
   boundEventPushItemUpdateHook,
   remindersResyncUpdateHook,
   taskAssignedUpdateHook,
+  // A Processing proposals card holds the items it newly names.
+  proposalReferenceHoldUpdateHook,
   // An open Processing proposals card that refers to an archived project becomes `invalid` in the same transaction.
   proposalReferenceItemUpdateHook,
 ];

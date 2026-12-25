@@ -216,6 +216,9 @@ class HomeSDK(
     /** The shared spaces of the person: the list with its invitations, and the settings of one space. */
     val spaces: SpacesSDK = SpacesSDK.create(auth.api)
 
+    /** The sharing of a project and the invitations to projects. */
+    val sharing: ProjectSharingSDK = ProjectSharingSDK.create(auth.api)
+
     /**
      * The id of each space the person lost, once, after the device deleted what it kept of it: the sync socket reads
      * the spaces list again on every connect, and so does a request of a space that the server answers `404`.

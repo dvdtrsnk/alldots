@@ -10,10 +10,10 @@ parent: "sp-5c245428-a287-4510-a69a-8b09b356ad28"
 assignees: []
 milestone: null
 createdAt: "2026-12-25T12:10:07.592Z"
-updatedAt: "2026-12-25T14:02:49.611Z"
+updatedAt: "2026-12-25T18:00:04.650Z"
 closedAt: null
 source: null
-approval: {"specSha256":"b9e62c7aa40454850fcc113e8a450ac46994b0620128d65b34ee93693cdf3c86","source":"repository","actor":"claude-delegated-by-david","at":"2026-12-25T14:02:49.611Z"}
+approval: {"specSha256":"1a524a4ad72c44a0d8a1273c90c3e4c9e857ebd4c35bf64c190a369cdf9fb3e4","source":"repository","actor":"claude-delegated-by-david","at":"2026-12-25T18:00:04.650Z"}
 resolution: null
 ---
 **Blocked by:** sp-80e30530-0b02-4807-9faf-954a102c7921, sp-20cf1b6b-a500-4791-b4bb-f03bd0b4b200, sp-b76a935d-a98e-49ac-8805-76eccab2315e, sp-934e82ab-8cce-41ce-bf16-b8a050c7ed08
@@ -34,13 +34,15 @@ Paths are under `backend/packages/data/src/` unless they start with `backend/` o
 
 ### 2. Back
 
-In the move back (sp-b76a935d-a98e-49ac-8805-76eccab2315e), before the space becomes `deleting`:
+In the move back (sp-b76a935d-a98e-49ac-8805-76eccab2315e), before the space becomes `deleting`. This removes the refusal of a return for a space that holds kept mail (`project_not_shareable`), which sp-20cf1b6b-a500-4791-b4bb-f03bd0b4b200 adds (section 4) and which stands until this issue, and its test becomes one of the return:
 
 | The space's thread | Becomes |
 |---|---|
-| has a source of the project's owner whose thread lives | the owner's own thread with an ordinary edge `Threads.project`, and its edges to tasks and files; the copy does not move. Messages of the copy that the owner's thread lacks move into it, looked up under `lockMailThreadMutation` of the personal tenant |
+| has a source of the project's owner whose thread still has a live message | the owner's own thread with an ordinary edge `Threads.project`, and its edges to tasks and files; the copy does not move. Messages of the copy that the owner's thread lacks move into it, looked up under `lockMailThreadMutation` of the personal tenant |
 | only other people added it, or the owner's own is gone | moves to the owner with its ids as a thread without a mailbox, text and attachments included |
 
+- A live message is one that may be shared by the rule of sp-20cf1b6b-a500-4791-b4bb-f03bd0b4b200: not in the trash, and not only in the mailbox's Trash, Junk or Drafts. So a thread the owner deleted, in the app or in their mailbox, falls into the second row; what is left of it stays where it is and gets no edge to the project.
+- When the item of a thread of the first row is in the trash, the return takes it out: the item only, nothing is written to the mailbox. Without it the thread would be shown at the project and be gone from it when the trash is purged 30 days later. The project shows after the return the conversations it showed before.
 - A copied thread that does not move, and each of its messages the owner's thread has, get a row in `moved_ids` (sp-80e30530-0b02-4807-9faf-954a102c7921), so a late request finds the owner's own.
 - Mail without a mailbox is shown at its project, in search and in related lists, and in no folder list, count of unread or sync. Nobody can answer it as its account; a reply is a new mail of the owner's own. When it is taken out of its last project it goes to the trash for 30 days, for it has no other home. Sharing again copies it from its stored text.
 - A body that was never read is asked for once more before the move, for at most two minutes in all; what is missing comes with its snippet and reason.
@@ -54,9 +56,10 @@ In the move back (sp-b76a935d-a98e-49ac-8805-76eccab2315e), before the space bec
 
 ## Touches
 
-- backend/packages/data/src/projectTransfer/{parts/mail,transferParts,transferTables,transferSteps,returnMove,projectSet}.ts, tests
-- backend/packages/data/src/mail/{mailThreadPredicates,mailThreadListQuery,mailThreadDetail,mailMessageContent,mailThreadActions,mailDraftPrefill,threadValueEdges}.ts, backend/packages/data/src/mail/sharedMail/
-- docs/architecture/domain-mail-and-inbox.md
+- backend/packages/data/src/projectTransfer/{shareMail,returnMail}.ts (new), backend/packages/data/src/projectTransfer/{returnMove,returnTake,returnEdges,prepareBlobs,blobReferences,movedRows,personalSpaceLinksStore,transferSteps,transferTables}.ts, tests
+- backend/packages/data/src/mail/mailboxlessThreads.ts (new), backend/packages/data/src/mail/{mailThreadPredicates,mailThreadListQuery,mailThreadCandidates,mailThreadActions,mailThreadSpaceProjectRoutes}.ts, backend/packages/data/src/mail/sharedMail/, tests
+- backend/packages/data/src/domainWriteHooks.ts
+- docs/architecture/domain-mail-and-inbox.md, docs/architecture/tenancy-and-security.md (one line under *What comes back*)
 
 ## Scope
 
@@ -74,6 +77,7 @@ In the move back (sp-b76a935d-a98e-49ac-8805-76eccab2315e), before the space bec
 - The step stopped after each commit and repeated gives each conversation once. The move itself holds no lock longer because of mail, with 500 conversations.
 - **After the return** the owner has their own two threads at the project as before, and a third that a member added, with text and attachment. The member still has theirs. No row, blob or file of the copies is left.
 - A conversation both had added is the owner's own with the message only the member had received.
+- **What the owner deleted before the return**, each checked right after it and again after the purge of the trash 30 days later. The item of a thread is in the trash and its messages live: the project has the owner's own thread, once, out of the trash. Its messages are in the trash, or all of them were moved to the mailbox's Trash, or are gone: the project has the copy, once, as a thread without a mailbox, and what is left of the owner's own has no edge to the project. No message changed its folder because of the return.
 - The third conversation is in no folder list and no unread count; it is found by search; taken out of the project it is in the trash; sharing the project again shows it to the members, once.
 - No mail leaves and no flag, move or deletion reaches a provider, in either direction.
 - A move back that fails leaves the mail in the space readable.

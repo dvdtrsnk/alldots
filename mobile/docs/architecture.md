@@ -80,14 +80,14 @@ DesignSystem      -> (nothing)
 Dependencies      -> CoreKit, FactoryKit
 NoteEditor        -> CoreKit, DesignSystem
 <X>Feature        -> CoreKit, DesignSystem   (Account, Auth, Calendar, Collections, Mail, Overview,
-                                              Recordings, Semp, Sleep, Spaces)
+                                              Recordings, Semp, Sharing, Sleep, Spaces)
 InboxFeature, JournalFeature, TasksFeature -> CoreKit, DesignSystem, NoteEditor
 NotesFeature      -> CoreKit, NoteEditor
 MacKit            -> CoreKit, DesignSystem
-MacShell, MacNotes, MacSettings, MacMail, MacCalendar, MacSemp, MacHabits, MacSleep -> CoreKit, DesignSystem, MacKit
+MacShell, MacNotes, MacSettings, MacSharing, MacMail, MacCalendar, MacSemp, MacHabits, MacSleep -> CoreKit, DesignSystem, MacKit
 MacInbox, MacJournal, MacTasks, MacCollections, MacRecordings -> CoreKit, DesignSystem, MacKit, MacNotes
 AlldotsMac (the Mac app) -> CoreKit, Dependencies, DesignSystem, every Mac module
-Alldots (the app) -> CoreKit, Dependencies, DesignSystem, the fifteen feature modules, NavigatorUI
+Alldots (the app) -> CoreKit, Dependencies, DesignSystem, the sixteen feature modules, NavigatorUI
 
 CoreKitTests          -> CoreKit (its import of SharedSDK links the framework through autolinking)
 DesignSystemTests     -> DesignSystem
@@ -183,11 +183,17 @@ iPhone and iPad app; the Mac app differs in this:
   with `RecordingMacNavigator`.
 - `MacNotifications` schedules the reminders and sets the Dock badge; the Mac has no
   silent pushes, system alarms, background tasks or App Intents.
-- It has no screens of the shared spaces, so nothing of a space may be offered there.
-  CoreKit's `SpacesOffer` passes `offersSpaces = false` to `HomeSDK` and `DevicePushSDK`
+- Of shared projects it has the sharing sheet (`MacSharing`, "Share…" of a project) and
+  the waiting invitations, on top of the sidebar and in the Settings window. The sheet
+  takes a project id alone, and the shared layer finds the tenant; the invitations take
+  none and are answered by their own id. No `MacDestination` names a
+  tenant, so `openSharedProject` of `MacWindowModel` is the one door to a project of
+  another one, for an accepted invitation and a notification, and it shows the sharing
+  sheet. It has no other screen of a shared space, so nothing else of a space may be
+  offered there. CoreKit's `SpacesOffer` passes `offersSpaces = false` to `HomeSDK` and `DevicePushSDK`
   on macOS, and the shared layer then lists no space to the search, the calendar, the
   lists, the Inbox and the reminders of the personal tenant (`offeredSpaces`). An
-  effect or a notification that still names a space opens nothing: its item must never
+  effect or a notification that names an item of a space opens nothing: it must never
   open, or be written, as one of the person's own. What the person's own Inbox and Semp
   tell of a space is still said in words: that a card was saved into one, what an undo
   left there, and how work handed off to one ended, whose links open web pages only.
@@ -539,6 +545,12 @@ process over `HttpPushRepository` (`shared/data`: `POST /api/push-subscriptions`
   Podrobnosti sheet, `task_id` (a task's reminder) the task's, all over the Calendar
   stack; with a `space_id` the item opens in that space (`NotificationTarget.Event` and `.Task` carry it). The target waits in `AppNotifications` until a signed-in scene takes it,
   and `NavigationContext.whenShown(_:route:)` waits for the Calendar stack to register.
+  A `link_href` of `?page=project-invitations` (`NotificationTarget.ProjectInvitations`), of
+  `?page=project&id=<project>&space=<space>` (`.Project`, only with both values) or of `?page=projects` (`.Projects`)
+  opens on the iPhone and iPad the profile sheet with the waiting invitations, the page of that shared project, or the
+  list of all projects, each on the Overview tab over whatever sheet was open; on the Mac `project-invitations` opens
+  the settings page of the invitations, `project` opens the sharing sheet of that project and `projects` the list of
+  projects.
   A `link_href` with an `approvalRequestId` is a request of Semp that waits for approval
   (`NotificationTarget.Approval`, with the `space_id` when it belongs to a space): it opens in the Semp chat instead, on
   the approvals with that request on top (`SempRoute.approval`), over the page an open chat shows, unless the wake guard
@@ -939,7 +951,7 @@ differ between the two platforms or where an app does something only its platfor
 | `apple/Modules/Core/DesignSystem/Sources/MessageComposer.swift`, `View+MessageComposer.swift` | the system message composer, iOS only: `MessageComposer.swift`, wrapped whole in `#if os(iOS)`, is the app's second UIKit view controller, a `UIViewControllerRepresentable` over MessageUI's `MFMessageComposeViewController`, which SwiftUI has no view for, reached through `import SwiftUI` and the one file that imports `MessageUI` (`docs/adr/2026-12-03-the-message-composer-is-the-second-uikit-view-controller-of-the-apple-app.md`). `MessageDraft` holds the recipient and the text and answers `canSend`, false on macOS and wherever the device cannot send messages; `messageComposer(draft:)` shows the composer as a sheet on iOS and nothing on macOS. One place shows it: the Tasks feature's invitee picker offers "Send Link in Messages" for a person or number without an e-mail address when `canSend`, with the Event's title, day, time and place as the text |
 | `apple/Modules/Core/DesignSystem/Sources/BarItem.swift`, `View+TrailingBarItems.swift`, `TrailingBarItemsBridge.swift` | the trailing items of a pushed screen's navigation bar (`docs/adr/2026-12-21-mobile-pushed-screens-list-their-trailing-bar-items-through-the-design-system.md`). A screen lists `BarItem`s (icon buttons and menus whose `BarMenuEntry`s are actions, choices, inline groups and submenus) with `trailingBarItems(_:)`. On iOS `TrailingBarItemsBridge.swift`, wrapped whole in `#if os(iOS)` with UIKit reached through `import SwiftUI`, holds a `UIViewControllerRepresentable` in the screen's background whose controller writes `navigationItem.rightBarButtonItems` of the controller the stack pushed in `viewWillAppear` and when the items' signature changes, because SwiftUI's `.toolbar` reaches that item only after the screen is laid out and its icons then appear after the push's slide. On macOS the same list is a SwiftUI `.toolbar` |
 | `apple/Projects/App/Sources/Background/CaptureBackgroundTasks.swift`, `CaptureBackgroundTask.swift`, `CaptureSending.swift`, `apple/Projects/App/Tests/CaptureBackgroundTasksTests.swift` | the background sending of the Inbox captures waiting in the outbox (`docs/adr/2026-11-27-apple-app-sends-waiting-inbox-captures-from-background-tasks.md`): the two `BGTaskScheduler` tasks, their scheduling and the only `import BackgroundTasks` are iOS only and wrapped whole in `#if os(iOS)`, because macOS has no `BGTaskScheduler` for apps; `CaptureSending` is compiled into both apps and sends when the app becomes active, and only on iOS schedules the tasks after a capture and when the app moves to the background |
-| `apple/Modules/Core/DesignSystem/Sources/ShortcutImporter.swift`, `apple/Modules/Features/Sleep/Sources/Layers/PresentationLayer/Screens/SleepScreen/TriggerCodePasteboard.swift`, `apple/Modules/Features/Spaces/Sources/Layers/PresentationLayer/Screens/SpaceSettingsScreen/FeedLinkPasteboard.swift` | platform files, all reached through `import SwiftUI` and never `import UIKit` or `import AppKit`. `ShortcutImporter` (used by the Sleep and Account features and the app) opens a `.shortcut` file with SwiftUI's `openURL` on both platforms; on iOS, when the system refuses to open it, `#if os(iOS)` presents a `UIActivityViewController` that offers Shortcuts, because SwiftUI cannot present a share sheet from the answer of a failed open (`ShareLink` needs a tap). `TriggerCodePasteboard` writes a trigger's code and `FeedLinkPasteboard` a calendar feed link's address to `UIPasteboard` on iOS and `NSPasteboard` on macOS, because SwiftUI has no API that writes the pasteboard |
+| `apple/Modules/Core/DesignSystem/Sources/ShortcutImporter.swift`, `apple/Modules/Features/Sleep/Sources/Layers/PresentationLayer/Screens/SleepScreen/TriggerCodePasteboard.swift`, `apple/Modules/Features/Spaces/Sources/Layers/PresentationLayer/Screens/SpaceSettingsScreen/FeedLinkPasteboard.swift`, `apple/Modules/Features/Sharing/Sources/Layers/PresentationLayer/Screens/SharingScreen/FeedLinkPasteboard.swift` | platform files, all reached through `import SwiftUI` and never `import UIKit` or `import AppKit`. `ShortcutImporter` (used by the Sleep and Account features and the app) opens a `.shortcut` file with SwiftUI's `openURL` on both platforms; on iOS, when the system refuses to open it, `#if os(iOS)` presents a `UIActivityViewController` that offers Shortcuts, because SwiftUI cannot present a share sheet from the answer of a failed open (`ShareLink` needs a tap). `TriggerCodePasteboard` writes a trigger's code and `FeedLinkPasteboard` a calendar feed link's address to `UIPasteboard` on iOS and `NSPasteboard` on macOS, because SwiftUI has no API that writes the pasteboard |
 | `scripts/kmp-framework` | `SDK_NAME` selects the Kotlin target (`iphoneos`: `IosArm64`, `iphonesimulator`: `IosSimulatorArm64`, `macosx`: `MacosArm64`) and the embed folder (`.app/Frameworks` or `.app/Contents/Frameworks`) |
 | `build-logic/src/main/kotlin/alldots.kmp.gradle.kts` | the `macosArm64` target is built for `macosMinimum`, the iOS targets for `iosMinimum` |
 
@@ -1006,6 +1018,32 @@ it holds the steps. Following the Settings feature, a new feature touches:
 - The feature's Gradle module, Apple targets and copy keys in
   `scripts/architecture-policy.json`.
 
+## Sharing a project
+
+A project is shared, its people are managed and its sharing is ended through `ProjectSharingViewModel`, one per
+project, and the invitations that wait for an answer are accepted or declined through `ProjectInvitationsViewModel`
+(`shared/presentation`, built by `ProjectSharingSDK`). Every app has them, and only the Apple apps host them.
+`ProjectSharingRepository` talks to `/api/projects/<id>/sharing` of the person's own data; members, invitations, roles,
+the feed link and the calendar write-through switch of a shared project are the requests of `SpacesRepository`, by the
+id of the space the sharing names.
+
+- Nothing but reads is sent before the person confirms the preview of what sharing would do.
+- Moving a project takes a while and no frame of the sync socket carries its progress, so while the state is preparing
+  or ending the ViewModel asks for it again and again, more slowly while the asking fails. A sheet that was closed and
+  opened again reads where the move is from the server.
+- A start and an end of a sharing go out after every write that waits in the queue (`goesLast`), so the project moves
+  with what the person changed. When the waiting writes cannot be sent, they are not sent either.
+- Nothing of the sharing is kept on the device and nothing of it is queued: its routes are not in `OfflineRoutes`.
+- The invitations are read at the start, on a retry and after a change the window sees; no notification is needed.
+- A space may answer with no project, and an invitation with no space name; the app takes both until the screens that
+  manage a space by its own id are removed (sp-095075f8-d646-4718-a275-e72b19a0fec9).
+
+On the iPhone and iPad the feature `Sharing` shows them. "Share" on a project page opens the sharing sheet of that
+project over its tab. The waiting invitations are a card on top of the overview and a section of the profile sheet,
+each with its own `ProjectInvitationsViewModel`, and an accepted project opens at once. When the person's own leave or
+deletion takes the project away, the sheet asks the app to close the project page, which shows the root of its tab; a
+project lost any other way is told by the app as the loss of a space.
+
 ## Kept data
 
 The shared layer keeps the answers of the offline set, the pages and the write queue, and the mail thread lists.
@@ -1013,10 +1051,11 @@ The shared layer keeps the answers of the offline set, the pages and the write q
 read them again behind, answer the writes they show from the queue at once (with or without a connection) and send
 them in order behind, list the writes the server refused for the person to send again or discard, and keep the text of
 note pages; a read outside the offline set waits until the queue is sent, and a frame of the sync socket ends the
-offline state. In a space a queued change of an item, a single relation, a repetition or a page title keeps the values
-its person saw (`QueuedWrite.before` and `over`, `SeenValues`) and is written only while the server still holds them
+offline state. In a space a queued change of an item, a single relation, a repetition, a page title or the command that
+closes a task in an event keeps the values its person saw (`QueuedWrite.before` and `over`, `SeenValues`) and is written only while the server still holds them
 (`ValueComparison`); otherwise the other member's value stays and the change is listed among the refused ones with both
-values (`docs/adr/2026-12-25-mobile-in-a-space-the-last-writer-does-not-win.md`). A read that asks for an answer while
+values (`docs/adr/2026-12-25-mobile-in-a-space-the-last-writer-does-not-win.md`). The command takes no version
+(`docs/adr/2026-12-25-mobile-a-command-that-closes-a-task-in-an-event-is-compared-without-a-version.md`). A read that asks for an answer while
 it is being read again behind has the request sent once more when a change overtook it, so the windows learn of the
 change (`ReadingAgain` in `OfflineLayer`)
 (`docs/adr/2026-11-23-mobile-keeps-the-answers-of-the-offline-set.md`,
@@ -1025,14 +1064,15 @@ change (`ReadingAgain` in `OfflineLayer`)
 Writes whose answer has to be the server's own go out last (`AuthenticatedApi.send` with `goesLast`,
 `OfflineLayer.sendLast`): sharing an event into a space, accepting its merge, disconnecting a tool server of a space,
 linking a mail thread to a project of a space and removing the link, the task and the copy of an attachment a linked
-thread makes there, the confirmation of an Inbox card into a project of a space and its undo, and a decision made in the
-approvals of Semp or in a conversation. They first replay the queue, even during a backoff or while the process counts
-itself offline, and write the kept note texts of the personal tenant, and they are sent only when the queue as stored is
-empty and no such text waits, with every id the device made replaced by the server's. When that takes longer than 10
-seconds in all, or the server cannot be reached, they fail as `UNAVAILABLE`, and when the server refuses a queued write
-meanwhile as `REJECTED`, both without having been sent; a refused note text does not hold them back. With nothing
-waiting they go out at once. One that was sent makes the kept answers stale also when it failed, because its answer may
-have been lost. Every other write outside the offline set goes out without this wait.
+thread makes there, the confirmation of an Inbox card into a project of a space and its undo, starting and ending the
+sharing of a project, and a decision made in the approvals of Semp or in a conversation. They first replay the queue,
+even during a backoff or while the process counts itself offline, and write the kept note texts of the personal tenant,
+the end of a sharing those of the spaces too because the device loses the space of the project with it. They are sent
+only when the queue as stored is empty and no such text waits, with every id the device made replaced by the server's.
+When that takes longer than 10 seconds in all, or the server cannot be reached, they fail as `UNAVAILABLE`, and when the
+server refuses a queued write meanwhile as `REJECTED`, both without having been sent; a refused note text does not hold
+them back. With nothing waiting they go out at once. One that was sent makes the kept answers stale also when it failed,
+because its answer may have been lost. Every other write outside the offline set goes out without this wait.
 
 A change on the server makes stale only the kept answers it can affect
 (`docs/adr/2026-12-16-mobile-a-change-makes-stale-only-the-kept-answers-it-can-affect.md`). `KeptChange` (`shared/data`)

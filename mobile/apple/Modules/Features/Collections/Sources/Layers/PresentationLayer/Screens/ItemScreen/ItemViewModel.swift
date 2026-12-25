@@ -55,6 +55,7 @@ final class ItemViewModel: ObservableObject {
         case .linkedMail: router.showLinkedMail(projectId: itemId)
         case .mailSignals: router.showProjectMailSignals(projectId: itemId)
         case .agent: router.showProjectAgent(projectId: itemId)
+        case .sharing: router.showProjectSharing(projectId: itemId)
         case .files:
             router.showCollection(
                 .ofItem(
@@ -73,6 +74,7 @@ final class ItemViewModel: ObservableObject {
 enum ProjectDestination: Equatable {
 
     case tasks, mail, mailSignals, agent, files
+    case sharing
     /// The person's own threads linked to the project of a space.
     case linkedMail
     /// The parent of the project, or one of its subprojects.
