@@ -236,11 +236,15 @@ async function syncSeries(
     pass: (batches: { batchEvents?: number } = {}) =>
       asMember(() => handleCalendarAccountSyncTask(pool, { accountItemId: accountId }, { adapters, ...batches })),
     properties: async (id: string) => (await worlds.stored(id)).properties,
-    /** What the member's tenant stores of the provider's version of the Event. */
+    /**
+     * What the member's tenant stores of the provider's version of the Event. A new day that no run has settled names its
+     * series, whose own state comes first here.
+     */
     state: async (id: string) => {
       const { rows: states } = await admin.query(
         isSpace
-          ? "SELECT etag, base_snapshot FROM bound_event_remote_state WHERE tenant_id = $1 AND space_event_id = $2"
+          ? `SELECT etag, base_snapshot FROM bound_event_remote_state WHERE tenant_id = $1 AND space_event_id = $2
+              ORDER BY remote_id LIKE '[%'`
           : "SELECT etag, base_snapshot FROM event_remote_state WHERE tenant_id = $1 AND event_item_id = $2",
         [member.tenantId, id],
       );
