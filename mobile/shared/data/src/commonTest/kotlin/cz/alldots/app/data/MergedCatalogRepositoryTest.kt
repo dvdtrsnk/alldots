@@ -217,13 +217,13 @@ class MergedCatalogRepositoryTest {
         assertIs<RepositoryResult.Failure>(catalog().projects())
     }
 
-    @Test fun `without the list of shared projects the catalog is the personal one`() = runTest {
+    @Test fun `a failed list of shared projects fails the answer`() = runTest {
         shared = listOf(shared(SPACE_A, "s"))
         personal = page(project("p", "Own"))
         inSpace[SPACE_A] = page(project("s", "Shared"))
         sharedUnlisted = true
 
-        assertEquals(listOf("p"), projects().map { it.id })
+        assertEquals(RepositoryResult.Failure(FailureKind.UNAVAILABLE), catalog().projects())
     }
 
     @Test fun `a space lost while the schema is read is neither listed nor learned`() = runTest {

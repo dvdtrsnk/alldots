@@ -54,8 +54,8 @@ internal class HttpCatalogRepository(private val items: ItemsApi) : CatalogRepos
 
 /**
  * The projects of every tenant of the person: their own and those of their shared projects, a shared one standing
- * below the project its place names and among the others by its name. A shared tenant that cannot be read is left out,
- * and so are all of them when [shared] cannot list them; the personal one must be read. The people are those of [personal]. [collections] reads the personal schema, whose
+ * below the project its place names and among the others by its name. A shared tenant that cannot be read is left out;
+ * the personal one and the list of [shared] projects, which is read from it, must be read. The people are those of [personal]. [collections] reads the personal schema, whose
  * `tags` give a shared project the color of the person's area.
  */
 internal class MergedCatalogRepository(
@@ -72,8 +72,10 @@ internal class MergedCatalogRepository(
     override suspend fun people(): RepositoryResult<List<EntityRef>> = personal.people()
 
     /** The nodes of the shared tenants before the personal ones: of a project in two answers the shared one counts. */
-    private suspend fun allNodes(): RepositoryResult<List<ProjectNode>> {
-        val projects = (shared.sharedProjects() as? RepositoryResult.Content)?.value.orEmpty()
+    private suspend fun allNodes(): RepositoryResult<List<ProjectNode>> =
+        shared.sharedProjects().then { nodesWith(it) }
+
+    private suspend fun nodesWith(projects: List<SharedProject>): RepositoryResult<List<ProjectNode>> {
         val spaces = projects.map { Tenant.Space(it.space.id) }.distinct()
         val epochs = spaces.associateWith { reads.epochOf(it) }
         val read = readProjects(listOf<Tenant>(Tenant.Personal) + spaces)
