@@ -450,6 +450,27 @@ describe("a file whose bytes the target holds already", () => {
     );
     expect(rows).toEqual([{ id: kept }]);
   });
+
+  it("is copied all the same, and stays without a hash, when its row has none", async () => {
+    const root = await owner.world.newProject({ name: "Unhashed" });
+    const blobId = await newBlob("bytes without a hash");
+    const moved = await owner.world.newLinkedItem("files", "projects", root, { name: "a", file: { blobId } });
+    await adminPool.query("UPDATE blobs SET content_hash = NULL WHERE id = $1", [blobId]);
+    const share = await startShare(pool, owner, root);
+    await runTransferStrictly(pool, share.id);
+
+    const kept = await newBlob("bytes without a hash");
+    const back = await endShare(pool, owner, root);
+    await runTransferStrictly(pool, back.id);
+    const { rows } = await adminPool.query<{ id: string; content_hash: string | null }>(
+      `SELECT b.id, b.content_hash FROM items i JOIN blobs b ON b.tenant_id = i.tenant_id
+          AND b.id::text = i.properties -> 'file' ->> 'blobId' WHERE i.id = $1`,
+      [moved],
+    );
+    expect(rows[0]?.id).not.toBe(kept);
+    expect(rows[0]?.content_hash).toBeNull();
+    expect((await fileText(moved)).text).toBe("bytes without a hash");
+  });
 });
 
 /** A time of its own between two writes, which the history tells apart by the millisecond. */
