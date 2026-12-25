@@ -1112,6 +1112,7 @@ const EXPECTED_RUNTIME_EXPORTS = [
   "startItemAutomationAttempt",
   "startProcessHeartbeat",
   "startProjectShare",
+  "startProjectShareEnd",
   "startSempMessageTurn",
   "startSempTurnCancelListener",
   "startTenantDeactivationListener",

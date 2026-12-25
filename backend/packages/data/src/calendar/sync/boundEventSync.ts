@@ -76,7 +76,7 @@ import {
   fieldsOfDayBase,
 } from "./boundEventDay.js";
 import { replacedIn } from "./boundEventOverwritten.js";
-import { bringsSomething, leftOf, whileWaiting } from "./boundEventLeft.js";
+import { bringsSomething, dayWithChoices, leftOf, leftOfTrashedDay, whileWaiting } from "./boundEventLeft.js";
 import type { BoundChangeOptions, BoundSpaceOutcome, SourceVersionRead } from "./boundEventSyncTypes.js";
 import { enqueueCalendarBoundEventPush } from "./calendarAccountSyncEnqueue.js";
 import { applyMasterDeletion, cancelGoneDays } from "./boundEventCancellation.js";
@@ -97,7 +97,6 @@ import {
   lockLiveItem,
   pendingPushTo,
   isDayGivenUp,
-  dayWithChoices,
 } from "./boundEventDayItems.js";
 import { findOccurrenceItemId, trashedOccurrenceIds } from "./boundEventOccurrences.js";
 import { withMergedExceptionDates } from "./eventMerge.js";
@@ -499,7 +498,20 @@ async function createException(
       const exception = { event, recurrenceId, base, held };
       return takeException(client, events, binding, itemId, exception, master.properties, writer);
     }
-    const { source, isSecondCopy } = writer;
+    const { source, isSecondCopy, sourceVersionOf } = writer;
+    if (!writer.isSource && writer.mayWrite) {
+      const found = await leftOfTrashedDay(
+        client,
+        eventsDatabaseId,
+        master,
+        { event, day: dayOfStart(recurrenceId), base, held },
+        { source, privateDetails: binding.privateDetails, sourceVersionOf },
+      );
+      if (found !== null) {
+        const applied = { kind: "applied", spaceEventId: found.itemId } as const;
+        return found.left === null ? { ...applied, namedBeside: "series" } : { ...applied, left: found.left };
+      }
+    }
     const trashedId =
       writer.isSource || isSecondCopy
         ? await trashedItemOf(

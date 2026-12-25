@@ -1,6 +1,4 @@
 // The items of a bound series' days in the space: how the sync reads and locks them and gives a day back.
-import { REMOTE_EVENT_FIELD_KEYS } from "./remoteEventPatch.js";
-import { CLEARED_BY_EXCEPTION_KEYS } from "./boundEventPatch.js";
 import type { PoolClient } from "pg";
 import { runItemUpdatePreLockHooks } from "../../chokePoint/hooks.js";
 import { getItemById, lockItemById } from "../../chokePoint/itemsStore.js";
@@ -22,15 +20,10 @@ import {
   readExceptionDates,
   type LocalStart,
 } from "../syncedEventFields.js";
-import {
-  getUnsentBoundEventPush,
-  listUnsettledRestores,
-  type UnsentBoundEventPush,
-  listPersonFields,
-} from "./boundEventPushStore.js";
-import { type ChosenFields, type DayInSpace } from "./boundEventDay.js";
+import { getUnsentBoundEventPush, listUnsettledRestores, type UnsentBoundEventPush } from "./boundEventPushStore.js";
 import { seriesItemIds, trashedOccurrenceIds } from "./boundEventOccurrences.js";
-import { dropHeld } from "./boundEventPatch.js";
+import { CLEARED_BY_EXCEPTION_KEYS, dropHeld } from "./boundEventPatch.js";
+import { REMOTE_EVENT_FIELD_KEYS } from "./remoteEventPatch.js";
 
 /** Every key a sync's write of a stored Event may name, for the hooks that lock by the keys of a patch. */
 const ANY_CONTENT_PATCH: Readonly<Record<string, unknown>> = Object.fromEntries(
@@ -135,20 +128,4 @@ export async function pendingPushTo(
 export async function isDayGivenUp(client: PoolClient, series: ItemRow, day: string): Promise<boolean> {
   if (await isDayGone(client, series.properties, day)) return true;
   return (await trashedOccurrenceIds(client, series.databaseId, series.id, { day, byStart: true })).length > 0;
-}
-
-/**
- * The item of a day, live or in the trash, as a version of the member's is compared with it: with its series and what a
- * person wrote last. `null` when there is no item.
- */
-export async function dayWithChoices(
-  client: PoolClient,
-  eventsDatabaseId: string,
-  itemId: string,
-  { series, privateDetails }: { series: ItemRow; privateDetails: boolean },
-): Promise<(DayInSpace & { chosen: ChosenFields }) | null> {
-  const item = await getItemById(client, eventsDatabaseId, itemId);
-  if (item === null) return null;
-  const chosen = await listPersonFields(client, itemId);
-  return { item: item.properties, series: series.properties, privateDetails, chosen };
 }

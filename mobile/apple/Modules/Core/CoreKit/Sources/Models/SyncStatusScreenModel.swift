@@ -28,7 +28,8 @@ public struct RefusedValue: Equatable, Sendable {
 /// A change the server refused: `id` names it for a retry or a discard, `title` is what its item is called when the
 /// device knew it, `kind` what it did and `reason` why the server refused it. `inboxItem` is set for a change of a
 /// captured Inbox item that was refused because its card is in a space, and `values` are what a change of a space did
-/// not write over another member's.
+/// not write over another member's. `text` is what the person wrote and no server holds, and `canRetry` whether the
+/// change can be sent once more.
 public struct RefusedChange: Equatable, Sendable, Identifiable {
 
     public let id: String
@@ -37,6 +38,8 @@ public struct RefusedChange: Equatable, Sendable, Identifiable {
     public let reason: FailureKind
     public let inboxItem: InboxItemRefusal?
     public let values: [RefusedValue]
+    public let text: String?
+    public let canRetry: Bool
 
     public init(
         id: String,
@@ -44,7 +47,9 @@ public struct RefusedChange: Equatable, Sendable, Identifiable {
         kind: RefusedChangeKind,
         reason: FailureKind,
         inboxItem: InboxItemRefusal? = nil,
-        values: [RefusedValue] = []
+        values: [RefusedValue] = [],
+        text: String? = nil,
+        canRetry: Bool = true
     ) {
         self.id = id
         self.title = title
@@ -52,6 +57,8 @@ public struct RefusedChange: Equatable, Sendable, Identifiable {
         self.reason = reason
         self.inboxItem = inboxItem
         self.values = values
+        self.text = text
+        self.canRetry = canRetry
     }
 }
 

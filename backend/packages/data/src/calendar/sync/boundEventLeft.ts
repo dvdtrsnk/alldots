@@ -1,17 +1,43 @@
 // The version of a copy that follows which the space cannot take now, for a change of the item waits or it is in the
 // trash: what is kept of it beside its merge base, and whether there is anything to keep it for (`boundEventSync.ts`).
 import type { PoolClient } from "pg";
+import { getItemById, lockItemById } from "../../chokePoint/itemsStore.js";
 import { getSystemTimezone } from "../../systemSettings.js";
 import type { ItemRow } from "../../types.js";
 import type { SpaceEventBinding } from "../calendarBindingStore.js";
-import type { RemoteEventFields } from "./adapter.js";
-import { waitedFields, withoutChosenSince } from "./boundEventDay.js";
+import type { RemoteEvent, RemoteEventFields } from "./adapter.js";
+import {
+  mergeBaseOfDay,
+  waitedFields,
+  withoutChosenSince,
+  type ChosenFields,
+  type DayBase,
+  type DayInSpace,
+} from "./boundEventDay.js";
+import { trashedOccurrenceIds } from "./boundEventOccurrences.js";
 import { comparedBaseOf } from "./boundEventPatch.js";
 import { seriesRemoteIdOf, type BoundChange } from "./boundEventSync.js";
 import type { SourceVersionRead } from "./boundEventSyncTypes.js";
+import { listPersonFields } from "./boundEventPushStore.js";
 import type { BoundRemoteEvent } from "./calendarSyncStore.js";
 import { changedEventFields } from "./eventMerge.js";
 import { itemWhenLeftOf, localEventFields, waitedOf, type LeftVersion } from "./remoteEventPatch.js";
+
+/**
+ * The item of a day, live or in the trash, as a version of the member's is compared with it: with its series and what a
+ * person wrote last. `null` when there is no item.
+ */
+export async function dayWithChoices(
+  client: PoolClient,
+  eventsDatabaseId: string,
+  itemId: string,
+  { series, privateDetails }: { series: ItemRow; privateDetails: boolean },
+): Promise<(DayInSpace & { chosen: ChosenFields }) | null> {
+  const item = await getItemById(client, eventsDatabaseId, itemId);
+  if (item === null) return null;
+  const chosen = await listPersonFields(client, itemId);
+  return { item: item.properties, series: series.properties, privateDetails, chosen };
+}
 
 export function waitedMark(row: BoundRemoteEvent): Pick<LeftVersion, "waited"> {
   const waited = waitedOf(row);
@@ -61,4 +87,34 @@ export async function leftOf(
   if (known !== null || isSource) return { base, itemWhenLeft: known, ...waitedMark(row) };
   const isException = seriesRemoteIdOf(row) !== null;
   return { base, itemWhenLeft: localEventFields(item.properties, await getSystemTimezone(client), isException) };
+}
+
+/**
+ * A new exception of a copy that follows, of a day whose item is in the trash: it makes no item. Its state names the
+ * trashed one and leaves the version; `null` when the day is not in the trash.
+ */
+export async function leftOfTrashedDay(
+  client: PoolClient,
+  eventsDatabaseId: string,
+  series: ItemRow,
+  exception: { event: RemoteEvent; day: string; base: DayBase; held: BoundRemoteEvent | null },
+  waiting: {
+    source: SpaceEventBinding | null;
+    privateDetails: boolean;
+    sourceVersionOf: SourceVersionRead | undefined;
+  },
+): Promise<{ itemId: string; left: LeftVersion | null } | null> {
+  const { event, day, base, held } = exception;
+  const [itemId] = await trashedOccurrenceIds(client, eventsDatabaseId, series.id, { day, byStart: true });
+  if (itemId === undefined) return null;
+  const item = await lockItemById(client, eventsDatabaseId, itemId);
+  if (item === null || item.deletedAt === null) return null;
+  const { privateDetails } = waiting;
+  const inSpace = await dayWithChoices(client, eventsDatabaseId, itemId, { series, privateDetails });
+  const found = {
+    base: mergeBaseOfDay(event, base, held, inSpace),
+    itemWhenLeft: localEventFields(item.properties, await getSystemTimezone(client), true),
+  };
+  const left = await whileWaiting(found, { item, ...waiting });
+  return { itemId, left: bringsSomething(event.fields, left) ? left : null };
 }

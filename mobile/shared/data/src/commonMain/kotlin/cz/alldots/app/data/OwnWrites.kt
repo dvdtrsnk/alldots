@@ -43,7 +43,7 @@ internal fun QueuedWrite.seenAfter(
     ids: Map<String, String>,
     unseen: Set<String> = emptySet(),
 ): QueuedWrite {
-    val ofOneItem = space == settled.write.space && itemId(ids) == settled.write.itemId(ids)
+    val ofOneItem = shownIn == settled.write.shownIn && itemId(ids) == settled.write.itemId(ids)
     val seen = before?.takeIf { ofOneItem } ?: return this
     val request = toRequest()
     val stored = (request.comparedChange()?.keys.orEmpty() - unseen)
@@ -77,8 +77,8 @@ internal class Followed(val version: String, val stored: Map<String, JsonElement
  * keys asked for are properties of the item or, with [relation], its relations.
  */
 internal class OwnWrites(private val queue: QueueState, item: String, space: String?, val relation: Boolean) {
-    private val waiting = queue.writes.filter { it.space == space && it.itemId(queue.ids) == item }
-    private val settled = queue.settled.filter { it.write.space == space && it.write.itemId(queue.ids) == item }
+    private val waiting = queue.writes.filter { it.shownIn == space && it.itemId(queue.ids) == item }
+    private val settled = queue.settled.filter { it.write.shownIn == space && it.write.itemId(queue.ids) == item }
 
     /** The last write that waits and sets [key]; one that creates the item sets every key. */
     fun waitingFor(key: String): QueuedWrite? = waiting.lastOrNull { it.fills(relation) || it.sent(key) != null }

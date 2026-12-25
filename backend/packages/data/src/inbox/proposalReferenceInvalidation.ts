@@ -6,6 +6,7 @@ import {
   getItemById,
   getItemsByIdsIncludingDeleted,
   holdItems,
+  setTrashedItemProperty,
   updateItemProperties,
 } from "../chokePoint/itemsStore.js";
 import { updateItemWithClient } from "../chokePoint/itemWrites.js";
@@ -239,6 +240,41 @@ export async function settleProposalsOfSharedProject(
       propertiesPatch: patch,
     });
     publishInboxCardChange(client, card.id, patch.status === undefined ? "updated" : "closed");
+    await enqueueJournalInboxRecomputeForProposal(client, card.id);
+  }
+}
+
+/**
+ * The results that name the space of a project that came back are in this tenant again. A card closed because the
+ * project was shared stays closed. Runs no write hooks, which nothing of a move does.
+ */
+export async function settleProposalsOfReturnedProject(client: PoolClient, spaceId: string): Promise<void> {
+  const config = await readConfig(client);
+  if (!config) return;
+  const { rows } = await client.query<{ id: string }>(
+    `SELECT id FROM items
+      WHERE tenant_id = app_tenant_default() AND database_id = $1
+        AND properties -> 'results' @> jsonb_build_array(jsonb_build_object('spaceId', $2::text))
+      ORDER BY id FOR NO KEY UPDATE`,
+    [config.processingProposalsDatabaseId, spaceId],
+  );
+  for (const { id } of rows) {
+    const card = await getItemById(client, config.processingProposalsDatabaseId, id);
+    if (!card) throw new Error("A locked proposal is gone");
+    const results = readConfirmationResults(card.properties).map(({ spaceId: named, ...result }) =>
+      named === spaceId ? result : { ...result, ...(named === undefined ? {} : { spaceId: named }) },
+    );
+    if (card.deletedAt) {
+      // A card in the trash is in no inbox and no journal, so nothing is told about it.
+      await setTrashedItemProperty(client, config.processingProposalsDatabaseId, card.id, "results", results);
+      continue;
+    }
+    await updateItemProperties(client, {
+      databaseId: config.processingProposalsDatabaseId,
+      itemId: card.id,
+      propertiesPatch: { results },
+    });
+    publishInboxCardChange(client, card.id, "updated");
     await enqueueJournalInboxRecomputeForProposal(client, card.id);
   }
 }

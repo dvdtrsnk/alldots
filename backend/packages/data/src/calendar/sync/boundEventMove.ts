@@ -82,6 +82,7 @@ import {
   lastFieldsOf,
   setBackPatch,
 } from "./boundEventPatch.js";
+import { dayWithChoices } from "./boundEventLeft.js";
 import {
   applyBoundChangeInSpace,
   cancelItem,
@@ -95,7 +96,7 @@ import {
   type CopyMove,
   type NamedDay,
 } from "./boundEventSync.js";
-import { dayWithChoices, lockLiveItem, pendingPushTo, withoutReturnedDays } from "./boundEventDayItems.js";
+import { lockLiveItem, pendingPushTo, withoutReturnedDays } from "./boundEventDayItems.js";
 import {
   fingerprintOf,
   resumedState,

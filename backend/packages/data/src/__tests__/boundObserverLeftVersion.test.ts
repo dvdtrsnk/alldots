@@ -162,3 +162,41 @@ describe("a field that the waiting change of the space changes too", () => {
     expect((await worlds.stored(t.itemId)).properties).toMatchObject({ name: "Theirs", place: "Hall" });
   });
 });
+
+it.each(
+  (["an editor's copy", "the source member's second copy"] as const).flatMap((copy) => [
+    { copy, trash: "waits", sent: false },
+    { copy, trash: "was sent", sent: true },
+  ]),
+)("leaves the first exception of a trashed day until the day is live, $copy, the trash $trash", async (row) => {
+  const world = await worlds.newWorld();
+  const { a, b, owner } = world;
+  await worlds.writeThrough(world, a, true);
+  const others = [exceptionOf("source", DAY, {}, OWN)];
+  const seriesId = await worlds.attachRemote(world, a, weekly("source", {}, OWN), { others });
+  const [day] = await worlds.occurrencesOf(seriesId);
+  if (day === undefined) throw new Error("The series has no day");
+  const isSecond = row.copy !== "an editor's copy";
+  const follower = isSecond ? await worlds.secondAccount(a, "second") : b;
+  const calendar = isSecond ? "second" : "work";
+  follower.fake.putEvent(calendar, weekly("copy", {}, OWN));
+  await worlds.pass(follower);
+
+  await worlds.trash(world, owner, day.id);
+  if (row.sent) await worlds.push(world, a, day.id);
+  const theirs = { place: "Clinic", timeFrom: "10:00", timeTo: "10:30" };
+  follower.fake.putEvent(calendar, exceptionOf("copy", DAY, theirs, OWN));
+  await worlds.pass(follower);
+  expect(await worlds.occurrencesOf(seriesId)).toEqual([]);
+
+  await worlds.restore(world, owner, day.id);
+  for (let round = 0; round < 3; round += 1) {
+    await worlds.push(world, a, day.id);
+    await worlds.pass(a);
+    await worlds.pass(follower);
+  }
+
+  const items = await worlds.occurrencesOf(seriesId);
+  expect(items.map(({ id }) => id)).toEqual([day.id]);
+  expect(items[0]?.properties).toMatchObject({ place: "Clinic", timeFrom: "10:00" });
+});

@@ -1093,33 +1093,48 @@ A shared space's content is kept apart from the personal tenant's
 offline set, the queue and the app module tables decide on the inner `/api/...` path, and only the request that goes out
 is `/api/spaces/<spaceId>` + path (`AuthenticatedApi.inSpace`). A request of a family that stays personal (`SpaceRoutes`)
 is refused in a space as `NOT_FOUND` without being sent; a space serves `GET /api/calendar/timeline`, `/agenda` and a
-calendar's `cancellation-impact` and the member's `/api/calendar/feed-link` besides `/api/calendar/reminders`, the task routes under `/api/tasks/` except a series'
-`/habit`, the event series routes under `/api/events/series/` and `POST /api/calendar/items/:id/duplicate`. The key of a kept answer, a queued write and a kept page, the
+calendar's `cancellation-impact` and the member's `/api/calendar/feed-link` besides `/api/calendar/reminders`, the task routes under `/api/tasks/`, the event series routes under `/api/events/series/` and `POST /api/calendar/items/:id/duplicate`. The habit of a series, `/api/habits` and `/api/habits/<series>` are sent to a
+space too. The key of a kept answer, a queued write and a kept page, the
 cached schema and the database ids of `ItemsApi` include the space, and the personal keys and files stay as they were; a
 space's files carry a prefix of its id, and `spaces.json` of the account names the spaces the device keeps anything of.
 A personal answer about one space, its members (`GET /api/spaces/<id>/members`), is asked of the personal tenant but
-kept as the space's (`keptSpaceOf`). A queued write is projected onto the kept answers of its own scope only and replayed
+kept as the space's (`keptSpaceOf`). A queued write is projected onto the kept answers of the scope its item is in now (`shownIn`) only and replayed
 to its space's path. The member's own values (`PUT /api/items/:id/personal`) set the same fields of a timeline or agenda
 entry as a change of the item does, and an entry the member took off their day is left out while the item's own read and
 the lists keep the item.
 
 The space list (`SpaceMembership`) is read on each socket connect and whenever a request of a space answers `404`. The
 list read becomes the kept answer of `GET /api/spaces` first, so the calendars and the reminder plan stop asking a space
-it does not have. For each space that the list does not have, and the device knew or kept something of,
-`OfflineLayer.forgetSpaces` deletes its answers, its members list, its pages, its acknowledged writes and the refused
-texts of its pages, drops its other queued writes as refused and `SpaceMembership.lost` emits its id, once for each read
-that found the loss. The deletion is one hold of the store's lock. An answer whose request went out before it is
-not kept, nor is a page whose save it overtook, nor a list older than the kept one. The app closes the screens of
-`SpaceContentSDK` on it as *Apple routing* says, the sync socket drops the cursor of the space, and `HomeSDK.space`
-answers a new `SpaceContentSDK` after a loss. A list that cannot be read, or a `404` for a space the list still has,
-deletes nothing.
+it does not have. For each space that the list does not have, and the device knew or kept something of, the space is
+asked for its root project, or for an item the device shows in it; one for which the device knows neither is lost. `410 item_moved` says the project came back:
+`OfflineLayer.moveSpace` moves what waits and every page with an unsent text to the tenant it names, forgets the rest of
+what is kept of the space but its schema, and refuses nothing. `404` says the space is lost: `OfflineLayer.forgetSpaces`
+deletes its answers, its members list, its pages and its acknowledged writes, drops its queued writes as refused, lists
+the unsent and the refused texts of its pages, and `SpaceMembership.gone` emits its id. Any other answer decides nothing.
+`SpaceMembership.lost` emits the id of a space that ended either way, once for each read that found it. The deletion is
+one hold of the store's lock. An answer whose request went out before it is not kept, nor is a page whose save it
+overtook, nor a list older than the kept one. The app closes the screens of `SpaceContentSDK` on `lost` as *Apple
+routing* says, the sync socket drops the cursor of the space, and `HomeSDK.space` answers a new `SpaceContentSDK` after
+a loss. A list that cannot be read, or a `404` for a space the list still has, deletes nothing.
 
 A text of a space's page that the server refuses because the member is a viewer (`403 space_read_only`) leaves the page,
 which shows the server's text again, and is listed among the refused changes, one per page, to be sent again against the
 version it was written for or discarded. The newest refused text of a page is the listed one, and it keeps the server's
-text it was written against for the merge of an editor still open on it, until a later text of the page is saved. Every
-other refusal but a `404`, which forgets the page, keeps the text in the page
-(`docs/adr/2026-12-22-mobile-a-text-refused-for-a-viewer-leaves-the-page.md`).
+text it was written against for the merge of an editor still open on it, until a later text of the page is saved. A text
+that waits in a page and that no server takes, because the page answers `404` or its space is lost, is listed the same
+way with no way to send it again; a `404` of a page whose item the person deleted on this device lists nothing. Every other refusal keeps the text
+in the page
+(`docs/adr/2026-12-22-mobile-a-text-refused-for-a-viewer-leaves-the-page.md`,
+`docs/adr/2026-12-26-mobile-a-waiting-change-keeps-its-address-and-its-text-is-listed.md`).
+
+An item can move between the person's tenant and a space while the device holds changes of it
+(`docs/adr/2026-12-26-mobile-a-waiting-change-keeps-its-address-and-its-text-is-listed.md`). A queued write is never
+rewritten for that: it goes out to the address it was made with, and the header `X-Alldots-Space` of the answer tells
+where the item is now. A read of a moved item answers `410 item_moved`: the kept answer is forgotten, the move is told
+on `AuthenticatedApi.movedItems` and the read fails as `UNAVAILABLE`. Three reads go after the item instead: a page's,
+whose kept page moves with it, the queue's read of the item of a stale change, and those of a step of undo or redo
+(`FollowsMovedItems`). `KeptMoves` holds the moves the process learned; what must outlive it is on the queued write
+(`movedTo`, `shownIn`) and in the tenant of the page file.
 
 A space's recordings, recorder and transcripts are served from the space
 (`docs/adr/2026-12-20-mobile-a-spaces-recordings-and-transcripts-are-served-from-the-space.md`): `SpaceContentSDK` builds
@@ -1488,6 +1503,34 @@ _Mobile_ section).
   leaves at the top level: the server also lists them as a `projects` related row, which the data layer drops when
   `subprojects` is above 0 so the confirmation does not name them twice.
 
+## Projects of several tenants
+
+A shared project lives in a tenant of its own and stays one of the person's projects.
+
+- A value of `core`, `presentation` or CoreKit names a tenant with `spaceId`, `null` for the personal one.
+  `ProjectNode`, `ItemTenants` and `ItemMoveRepository` of `domain` name it with `Tenant`; `Tenant.spaceId` and
+  `tenantOf` convert. `ProjectRef.isShared` is set on the root of a
+  shared project only, which carries the mark, and `readOnly` on every project of a tenant where the person is a viewer.
+- `SharedContent` (`shared/data`) is what a window shows the projects of several tenants with: `sharedProjects`, the
+  `tenants` registry, the `catalog` and the `moves`. It takes the api of a space from `HomeSDK.space` at the moment of
+  each request, so a space that was lost and joined again is read with its new one.
+- `SharedProjectsRepository` lists the spaces that hold a project and the person's own places of them
+  (`GET /api/shared-projects/places`): the areas, which are keys of the personal `Projects.tags`, and the personal project
+  the shared one stands below. A project without areas of its own has those of the nearest project above it in the same
+  shared project. When the places cannot be read the projects come without them.
+- `ItemTenants` holds which tenant an item is in, one per `HomeSDK`: the merged catalog and a finished move tell it,
+  the latest word wins, and a lost space is forgotten. `TenantItemRepository` sends each call to the tenant of the item.
+- `TenantReads` sends the requests of the merged catalog and reads the database ids they need, and it is the only place
+  that knows how many requests go to the server for those. Each goes through the api of its tenant, so its answer is kept
+  under that tenant, and the answer of a space lost meanwhile is a failure.
+  `MergedCatalogRepository` reads every project of
+  every tenant through it: a shared tenant that cannot be read is left out; a failed personal read, that of
+  `sharedProjects` included, fails.
+- A move of one item to a project of another tenant is `ItemMoveRepository` over `POST /api/items/:id/move-to-project`,
+  sent to the tenant that holds the item. Its dry run, which is sent as a read, says whether the people who see the item change; `ItemMoveFlow`
+  (`shared/presentation`) asks for a confirmation when they do. The move goes out after every waiting change and is never
+  queued.
+
 ## Decisions
 
 - [`docs/adr/2026-10-24-monorepo-holds-backend-web-and-mobile.md`](../../docs/adr/2026-10-24-monorepo-holds-backend-web-and-mobile.md)
@@ -1506,4 +1549,5 @@ _Mobile_ section).
 - [`docs/adr/2026-12-19-mobile-plans-the-reminders-of-every-tenant-the-person-belongs-to.md`](../../docs/adr/2026-12-19-mobile-plans-the-reminders-of-every-tenant-the-person-belongs-to.md)
 - [`docs/adr/2026-12-14-projects-form-a-tree-through-a-self-relation-and-a-parent-reads-its-subtree.md`](../../docs/adr/2026-12-14-projects-form-a-tree-through-a-self-relation-and-a-parent-reads-its-subtree.md)
 - [`docs/adr/2026-12-24-mobile-the-mac-app-draws-its-control-layer-in-liquid-glass.md`](../../docs/adr/2026-12-24-mobile-the-mac-app-draws-its-control-layer-in-liquid-glass.md)
+- [`docs/adr/2026-12-25-mobile-an-item-is-routed-to-the-tenant-the-reads-named.md`](../../docs/adr/2026-12-25-mobile-an-item-is-routed-to-the-tenant-the-reads-named.md)
 - [`docs/adr/2026-09-10-no-speculative-generality-beyond-issue-scope.md`](../../docs/adr/2026-09-10-no-speculative-generality-beyond-issue-scope.md)

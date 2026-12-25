@@ -99,6 +99,11 @@ export interface TransferPart {
    * other tenant, which nobody changes while its project moves.
    */
   take(half: TransferHalf, set: ProjectSet, target: SystemSchema): Promise<PartInsert>;
+  /**
+   * Whether the space in scope holds content of the part, live or trashed. A part that cannot bring it back has this, so
+   * that no return leaves such content in a space that is purged.
+   */
+  heldBySpace?(client: PoolClient, schema: SystemSchema): Promise<boolean>;
 }
 
 /** A project that cannot be shared because of what it holds; `details.part` names the part. */
@@ -111,16 +116,35 @@ export function refusingPart(
   name: PartName,
   classes: PartClasses,
   hasContent: (client: PoolClient, frontier: Frontier) => Promise<boolean>,
+  heldBySpace: (client: PoolClient, schema: SystemSchema) => Promise<boolean>,
 ): TransferPart {
   return {
     name,
     classes,
+    heldBySpace,
     async related(client, frontier) {
       if (await hasContent(client, frontier)) throw projectNotShareable(name);
       return [];
     },
     take: () => Promise.resolve(() => Promise.resolve()),
   };
+}
+
+/**
+ * When a space was seeded, which tells the seed's rows from those made since: the seed is one transaction, so its
+ * system project, its calendar and its heartbeats carry the same time.
+ */
+export const SPACE_SEEDED_AT_SQL = `(SELECT min(seeded.created_at) FROM items seeded
+  WHERE seeded.tenant_id = app_tenant_default() AND seeded.properties ->> 'systemActive' = 'true')`;
+
+/** Whether the space in scope holds any item of the database with `databaseKey`, but those of the seed. */
+export function holdsItemsOf(client: PoolClient, schema: SystemSchema, databaseKey: string): Promise<boolean> {
+  return finds(
+    client,
+    `SELECT 1 FROM items WHERE tenant_id = app_tenant_default() AND database_id = $1
+        AND created_at IS DISTINCT FROM ${SPACE_SEEDED_AT_SQL}`,
+    [schema.databases.get(databaseKey) ?? null],
+  );
 }
 
 /** Whether `sql`, a `SELECT` of at most one row, finds one. */
