@@ -16,7 +16,7 @@ import {
   EVENT_RECURRENCE_RULE_PROPERTY_KEY,
   readEventTimeZone,
   readExceptionDates,
-  startsAt,
+  exclusionsAt,
 } from "../syncedEventFields.js";
 import type { RemoteEvent, RemoteEventFields } from "./adapter.js";
 import { remoteEventFieldsSchema } from "./calendarSyncSchemas.js";
@@ -130,7 +130,7 @@ export function withKnownFields(fields: RemoteEventFields, known: RemoteEventFie
   return {
     ...completed,
     recurrenceRule,
-    exceptionDates: isMoved ? startsAt(exceptionDates, fields.timeFrom) : exceptionDates,
+    exceptionDates: isMoved ? exclusionsAt(exceptionDates, timeFrom, fields.timeFrom, known.timeZone) : exceptionDates,
   };
 }
 

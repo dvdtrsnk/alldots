@@ -56,7 +56,14 @@ import {
   type SpaceEventBinding,
 } from "./calendarBindingStore.js";
 import { takeOverSpaceEventSource } from "./calendarSourceTakeover.js";
-import { exceptionDatesWith, namesStart, readCancelledDays } from "./cancelledOccurrences.js";
+import {
+  exceptionDatesWith,
+  exceptionDatesWithout,
+  namesStart,
+  readCancelledDays,
+  regularDayOf,
+  regularStartOf,
+} from "./cancelledOccurrences.js";
 import { EVENT_SERIES_ID_PROPERTY_KEY, parseOccurrenceId } from "./eventOccurrenceId.js";
 import { EVENT_RECURRENCE_END_PROPERTY_KEY, EVENT_RECURRENCE_PROPERTY_KEY } from "./eventRecurrenceRule.js";
 import { logger } from "./logger.js";
@@ -90,6 +97,7 @@ import {
   EVENT_EXCEPTION_DATES_PROPERTY_KEY,
   EVENT_TIME_ZONE_PROPERTY_KEY,
   readExceptionDates,
+  type LocalStart,
   SYNCED_EVENT_PROPERTY_KEYS,
 } from "./syncedEventFields.js";
 
@@ -341,21 +349,35 @@ function spaceEventContent(
   return { properties, personalValues };
 }
 
-/** The content of the series master or single Event: a day the member cancelled is an exception date of the space's. */
-function spaceMasterContent({ master, cancelledDays }: AttachPlan, privateDetails: boolean): SpaceEventContent {
-  const content = spaceEventContent(master, null, privateDetails);
-  if (cancelledDays.length === 0) return content;
-  const exceptionDates = exceptionDatesWith(master.item.properties, cancelledDays);
-  return {
-    ...content,
-    properties: { ...content.properties, [EVENT_EXCEPTION_DATES_PROPERTY_KEY]: exceptionDates },
-  };
+/**
+ * The days the space's series leaves out: those of the member's, a day the member cancelled among them. The regular entry
+ * of a day that a live occurrence stands for is not one, as a restored day stays on the member's list.
+ */
+function spaceExceptionDates({ master, cancelledDays, exceptions, plainDays }: AttachPlan): LocalStart[] {
+  let listed = exceptionDatesWith(master.item.properties, cancelledDays);
+  for (const item of [...exceptions.map((day) => day.item), ...plainDays]) {
+    const day = regularDayOf(item.properties, master.item.properties);
+    if (day === null) continue;
+    const series = { ...master.item.properties, [EVENT_EXCEPTION_DATES_PROPERTY_KEY]: listed };
+    listed = exceptionDatesWithout(series, regularStartOf(series, day)) ?? [];
+  }
+  return listed;
+}
+
+/** The content of the series master or single Event, with the days the space's series leaves out. */
+function spaceMasterContent(plan: AttachPlan, privateDetails: boolean): SpaceEventContent {
+  const content = spaceEventContent(plan.master, null, privateDetails);
+  const listed = spaceExceptionDates(plan);
+  const stored = readExceptionDates(plan.master.item.properties[EVENT_EXCEPTION_DATES_PROPERTY_KEY]) ?? [];
+  if (isDeepStrictEqual(listed, stored)) return content;
+  const exceptionDates = listed.length === 0 ? null : listed;
+  return { ...content, properties: { ...content.properties, [EVENT_EXCEPTION_DATES_PROPERTY_KEY]: exceptionDates } };
 }
 
 /** Whether the provider's version the last sync or push stored misses a day the space's series leaves out. */
-function hasUnsentCancellation({ master, cancelledDays }: AttachPlan): boolean {
-  const sent = readExceptionDates(snapshotFields(master.baseSnapshot).exceptionDates) ?? [];
-  return exceptionDatesWith(master.item.properties, cancelledDays).some((start) => !namesStart(sent, start));
+function hasUnsentCancellation(plan: AttachPlan): boolean {
+  const sent = readExceptionDates(snapshotFields(plan.master.baseSnapshot).exceptionDates) ?? [];
+  return spaceExceptionDates(plan).some((start) => !namesStart(sent, start));
 }
 
 interface SpaceWrite {

@@ -20,12 +20,16 @@ import { createActionQueueAffinity } from "../../scheduler/actions.js";
 import { getSystemTimezone } from "../../systemSettings.js";
 import { assertValidTimezone } from "../../timezone.js";
 import type { ItemRow } from "../../types.js";
-import { exceptionDatesWith, occurrenceDayOf, originalStartOf } from "../cancelledOccurrences.js";
-import { EVENT_SERIES_ID_PROPERTY_KEY } from "../eventOccurrenceId.js";
+import { exceptionDatesWith, isRegularStartOf, occurrenceDayOf, originalStartOf } from "../cancelledOccurrences.js";
+import { EVENT_OCCURRENCE_DATE_PROPERTY_KEY, EVENT_SERIES_ID_PROPERTY_KEY } from "../eventOccurrenceId.js";
 import { readSyncedEventSeries } from "../eventSeries.js";
 import { logger } from "../logger.js";
 import { changesDays, hasOccurrenceAt } from "../occurrenceReset.js";
-import { clearsRecurrenceReplacedByProviderRule, SYNCED_EVENT_PROPERTY_KEYS } from "../syncedEventFields.js";
+import {
+  clearsRecurrenceReplacedByProviderRule,
+  dayOfStart,
+  SYNCED_EVENT_PROPERTY_KEYS,
+} from "../syncedEventFields.js";
 import {
   EVENT_EXCEPTION_DATES_PROPERTY_KEY,
   EVENT_RECURRENCE_ID_PROPERTY_KEY,
@@ -758,6 +762,9 @@ async function createRemote(
       // The UID the provider holds: what a copy of the Event in another account is found by.
       baseSnapshot: snapshotOf({ fields, seriesRemoteId, organizer: null, attendees: [], icalUid: ref.icalUid }),
     });
+    if (series !== null && isRestoredDayCode(context.lastErrorCode)) {
+      await keepRestoredDay(client, context, series, fields.recurrenceId);
+    }
     return "sent";
   });
   if (taken) {
@@ -765,6 +772,33 @@ async function createRemote(
     return { kind: "conflict" };
   }
   return { kind: "sent", operation };
+}
+
+/**
+ * Stores, on a restored exception that came as the provider's own and so has no `occurrenceDate`, the day whose regular
+ * occurrence it stands for: what an attach of the series takes off its list by. The start it names tells that only until
+ * the series gets another start time.
+ */
+async function keepRestoredDay(
+  client: PoolClient,
+  { ids, eventItemId }: PushContext,
+  series: Series,
+  recurrenceId: string | null,
+): Promise<void> {
+  const item = await getItemById(client, ids.eventsDatabaseId, eventItemId);
+  const master = await getItemById(client, ids.eventsDatabaseId, series.eventItemId);
+  if (item === null || item.deletedAt !== null || master === null || recurrenceId === null) return;
+  if (item.properties[EVENT_OCCURRENCE_DATE_PROPERTY_KEY] != null) return;
+  if (!isRegularStartOf(master.properties, recurrenceId)) return;
+  await updateItemWithClient(
+    client,
+    {
+      databaseId: ids.eventsDatabaseId,
+      itemId: eventItemId,
+      propertiesPatch: { [EVENT_OCCURRENCE_DATE_PROPERTY_KEY]: dayOfStart(recurrenceId) },
+    },
+    { writer: CALENDAR_SYNC_WRITER, allowedSystemKeys: [EVENT_OCCURRENCE_DATE_PROPERTY_KEY] },
+  );
 }
 
 async function updateRemote(

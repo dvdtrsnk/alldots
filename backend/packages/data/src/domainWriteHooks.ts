@@ -120,6 +120,7 @@ import { mailItemPurgeHook } from "./mail/mailPurgeHook.js";
 import {
   cancelledOccurrencePurgeHook,
   cancelledOccurrencePurgePreLockHook,
+  cancelledOccurrenceRestoreHook,
   cancelledOccurrenceRestorePreLockHook,
 } from "./calendar/cancelledOccurrences.js";
 import {
@@ -624,6 +625,8 @@ const itemRestoreHooks: readonly ItemRestoreHook[] = [
   remindersResyncRestoreHook,
   // A restored account calendar Event is queued for its provider again.
   eventPushItemRestoreHook,
+  // Before the push of the restore is recorded, the day is off the list of its series.
+  cancelledOccurrenceRestoreHook,
   boundEventPushItemRestoreHook,
   // A Processing proposals card returns to `proposed` when the item it refers to comes back.
   proposalReferenceItemRestoreHook,

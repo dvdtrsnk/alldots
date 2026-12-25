@@ -2,11 +2,16 @@
 // change, the adapters it opened, the store of a result in the member's tenant and the end of the push in the space.
 import type { Pool, PoolClient } from "pg";
 import { isDeepStrictEqual } from "node:util";
-import { getItemById, lockItemForShare } from "../../chokePoint/itemsStore.js";
+import { getDatabaseByModuleId } from "../../chokePoint/databasesStore.js";
+import { runItemUpdatePreLockHooks } from "../../chokePoint/hooks.js";
+import { getItemById, lockItemById, lockItemForShare } from "../../chokePoint/itemsStore.js";
 import { withTransaction } from "../../db/pool.js";
 import { inPersonalTenantScopeOf } from "../../tenancy/userTenants.js";
+import { EVENTS_MODULE_ID } from "../../seed/tenDatabaseKeys.js";
 import { endSpaceEventBindingsById, lockActiveEventBindings } from "../calendarBindingStore.js";
+import { exceptionDatesWithout, listedStartOf, writeExceptionDates } from "../cancelledOccurrences.js";
 import { logger } from "../logger.js";
+import { EVENT_EXCEPTION_DATES_PROPERTY_KEY, type LocalStart } from "../syncedEventFields.js";
 import type { CalendarSyncAdapter, CalendarSyncAdapterRegistry, CalendarSyncWindow, RemoteEvent } from "./adapter.js";
 import type { OverwritingCalendar, PushedSpaceEvent } from "./boundEventOverwritten.js";
 import {
@@ -59,6 +64,11 @@ export interface ClaimedPush {
   lastErrorCode: string | null;
   /** The database of the Event when the prologue read a series master or single Event in the trash, `null` otherwise. */
   trashedInDatabaseId: string | null;
+  /**
+   * The occurrence item this push restores, `null` for any other push. `start`: the start it stands for in the calendar,
+   * set once the push knows it.
+   */
+  restored: { databaseId: string; seriesId: string; itemId: string; start: LocalStart | null } | null;
 }
 
 export interface PushContext extends ClaimedPush {
@@ -189,7 +199,8 @@ export async function settleRevision(
   claimed: ClaimedPush,
   outcome: BoundEventPushOutcome,
 ): Promise<boolean> {
-  const { spaceId, eventItemId, revision, trashedInDatabaseId } = claimed;
+  const { spaceId, eventItemId, revision, trashedInDatabaseId, restored } = claimed;
+  if (restored !== null) return settleRestore(client, claimed, restored, outcome);
   if (trashedInDatabaseId === null) {
     return recordBoundEventPushOutcome(client, eventItemId, revision, outcome);
   }
@@ -198,6 +209,35 @@ export async function settleRevision(
   const item = await getItemById(client, trashedInDatabaseId, eventItemId);
   const current = await recordBoundEventPushOutcome(client, eventItemId, revision, outcome);
   if (current && item?.deletedAt != null) await endSpaceEventBindingsById(client, spaceId, bindingIds);
+  return current;
+}
+
+/**
+ * The end of the push of a restore: the entry of the start the item stands for leaves the series' list, also when the day
+ * was not written. The series is locked first, as a write of it takes its row before the push's.
+ */
+async function settleRestore(
+  client: PoolClient,
+  { eventItemId, revision }: ClaimedPush,
+  { databaseId, seriesId, itemId, start }: NonNullable<ClaimedPush["restored"]>,
+  outcome: BoundEventPushOutcome,
+): Promise<boolean> {
+  const database = await getDatabaseByModuleId(client, EVENTS_MODULE_ID);
+  if (database === null) return recordBoundEventPushOutcome(client, eventItemId, revision, outcome);
+  await runItemUpdatePreLockHooks(EVENTS_MODULE_ID, {
+    client,
+    database,
+    itemId: seriesId,
+    patch: { [EVENT_EXCEPTION_DATES_PROPERTY_KEY]: null },
+  });
+  const series = await lockItemById(client, databaseId, seriesId);
+  const current = await recordBoundEventPushOutcome(client, eventItemId, revision, outcome);
+  const item = await getItemById(client, databaseId, itemId);
+  if (!current || series === null || series.deletedAt !== null || item === null || item.deletedAt !== null) {
+    return current;
+  }
+  const left = start ?? listedStartOf(item.properties, series.properties);
+  if (left !== null) await writeExceptionDates(client, series, exceptionDatesWithout(series.properties, left));
   return current;
 }
 

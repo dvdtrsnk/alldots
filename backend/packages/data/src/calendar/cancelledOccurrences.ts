@@ -1,19 +1,23 @@
 // The days a series was cancelled on here. Each is kept by its trashed occurrence item, which its `exceptionDates` need
 // not name; the purge of that item hands the day over to them.
 import { isDeepStrictEqual } from "node:util";
+import { currentTenantScope } from "@alldots/shared";
 import type { PoolClient } from "pg";
 import {
   runItemUpdatePreLockHooks,
   type ItemPurgeHook,
   type ItemPurgePreLockHook,
+  type ItemRestoreHook,
   type ItemRestorePreLockHook,
   type ItemTrashPreLockHookContext,
 } from "../chokePoint/hooks.js";
 import { getItemById, lockItemById } from "../chokePoint/itemsStore.js";
 import { updateItemWithClient } from "../chokePoint/itemWrites.js";
 import { CALENDAR_BINDING_WRITER } from "../chokePoint/writerKind.js";
+import { isSpaceTenant } from "../personalValues/personalContext.js";
 import { EVENTS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
 import { isEventsDatabase } from "./boundEventWriteGuard.js";
+import { getSourceOfTruthBinding } from "./calendarBindingStore.js";
 import { EVENT_OCCURRENCE_DATE_PROPERTY_KEY, EVENT_SERIES_ID_PROPERTY_KEY } from "./eventOccurrenceId.js";
 import { isEventSeriesRow } from "./eventSeries.js";
 import { readTime } from "./eventTime.js";
@@ -25,6 +29,9 @@ import {
   formatLocalStart,
   namesLocalStart,
   readExceptionDates,
+  isRegularEntry,
+  readEventTimeZone,
+  seriesTimeOf,
   startsAt,
   withinExceptionDatesLimit,
   type LocalStart,
@@ -94,6 +101,110 @@ export function exceptionDatesWith(properties: Record<string, unknown>, days: re
   return withinExceptionDatesLimit([...stored.filter((entry) => !missingDays.has(dayOfStart(entry))), ...missing]);
 }
 
+/** The start of the regular occurrence of `day` in the series with `properties`. */
+export function regularStartOf(properties: Readonly<Record<string, unknown>>, day: string): LocalStart {
+  return formatLocalStart({ date: day, time: seriesTimeOf(properties) });
+}
+
+/** Whether `start` is at the time the series with `properties` starts, or a bare day. */
+export function isRegularStartOf(properties: Readonly<Record<string, unknown>>, start: LocalStart): boolean {
+  return isRegularEntry(start, seriesTimeOf(properties), readEventTimeZone(properties) ?? null);
+}
+
+/**
+ * The day whose regular occurrence the item stands for: its `occurrenceDate`, else that of the original start it names
+ * when the series starts then. `null` for an item that names another start, which is an extra date or an exception from
+ * before the series got another start time.
+ */
+export function regularDayOf(
+  occurrence: Readonly<Record<string, unknown>>,
+  series: Readonly<Record<string, unknown>>,
+): string | null {
+  const day = occurrence[EVENT_OCCURRENCE_DATE_PROPERTY_KEY];
+  if (isCalendarDate(day)) return day;
+  const start = occurrence[EVENT_RECURRENCE_ID_PROPERTY_KEY];
+  return typeof start === "string" && start !== "" && isRegularStartOf(series, start) ? dayOfStart(start) : null;
+}
+
+/** The series' `exceptionDates` without the entry of `start`, every regular one of its day for a regular start. */
+export function exceptionDatesWithout(
+  properties: Readonly<Record<string, unknown>>,
+  start: LocalStart,
+): LocalStart[] | null {
+  const stored = readExceptionDates(properties[EVENT_EXCEPTION_DATES_PROPERTY_KEY]) ?? [];
+  const isRegular = isRegularStartOf(properties, start);
+  const kept = stored.filter((entry) =>
+    isRegular ? !(dayOfStart(entry) === dayOfStart(start) && isRegularStartOf(properties, entry)) : entry !== start,
+  );
+  return kept.length === 0 ? null : kept;
+}
+
+/** The series' `exceptionDates` with `start`, which leaves the other entries of its day when it is an extra date. */
+export function exceptionDatesWithStart(properties: Record<string, unknown>, start: LocalStart): LocalStart[] {
+  if (isRegularStartOf(properties, start)) return exceptionDatesWith(properties, [dayOfStart(start)]);
+  const stored = readExceptionDates(properties[EVENT_EXCEPTION_DATES_PROPERTY_KEY]) ?? [];
+  return stored.includes(start) ? stored : withinExceptionDatesLimit([...stored, start]);
+}
+
+/**
+ * Writes `exceptionDates` onto the series as the calendar binding, which records no push; nothing when the series holds
+ * that list already. The caller holds the series row.
+ */
+export async function writeExceptionDates(
+  client: PoolClient,
+  series: { id: string; databaseId: string; properties: Record<string, unknown> },
+  exceptionDates: LocalStart[] | null,
+): Promise<void> {
+  const stored = readExceptionDates(series.properties[EVENT_EXCEPTION_DATES_PROPERTY_KEY]);
+  if (isDeepStrictEqual(exceptionDates ?? [], stored ?? [])) return;
+  await updateItemWithClient(
+    client,
+    {
+      databaseId: series.databaseId,
+      itemId: series.id,
+      propertiesPatch: { [EVENT_EXCEPTION_DATES_PROPERTY_KEY]: exceptionDates },
+    },
+    { writer: CALENDAR_BINDING_WRITER, allowedSystemKeys: [EVENT_EXCEPTION_DATES_PROPERTY_KEY] },
+  );
+}
+
+/**
+ * The start an occurrence item of `series` stands for when no calendar tells it apart: the one it names when the list
+ * excludes just that, which the trash of an extra date does, else the regular one of its day. `null` for an item that
+ * names no day.
+ */
+export function listedStartOf(
+  occurrence: Readonly<Record<string, unknown>>,
+  series: Readonly<Record<string, unknown>>,
+): LocalStart | null {
+  const named = occurrence[EVENT_RECURRENCE_ID_PROPERTY_KEY];
+  const regular = regularDayOf(occurrence, series);
+  const stored = readExceptionDates(series[EVENT_EXCEPTION_DATES_PROPERTY_KEY]) ?? [];
+  if (regular === null && typeof named === "string" && stored.includes(named)) return named;
+  const day = occurrenceDayOf(occurrence);
+  return day === null ? null : regularStartOf(series, day);
+}
+
+/**
+ * The restore of an occurrence in a space gives its day back: the regular entry leaves the series' list. An item that
+ * names another start keeps the list as it is while a calendar is the source, whose push of the restore decides.
+ */
+export const cancelledOccurrenceRestoreHook: ItemRestoreHook = async ({ client, database, item }) => {
+  if (!isEventsDatabase(database)) return;
+  const seriesId = item.properties[EVENT_SERIES_ID_PROPERTY_KEY];
+  if (typeof seriesId !== "string" || !(await isSpaceTenant(client))) return;
+  const series = await lockItemById(client, database.id, seriesId);
+  if (series === null || series.deletedAt !== null || !isEventSeriesRow(series.properties)) return;
+  const day = regularDayOf(item.properties, series.properties);
+  let start = day === null ? null : regularStartOf(series.properties, day);
+  if (start === null) {
+    const scope = currentTenantScope();
+    if (scope?.kind !== "tenant" || (await getSourceOfTruthBinding(client, scope.tenantId, seriesId)) !== null) return;
+    start = listedStartOf(item.properties, series.properties);
+  }
+  if (start !== null) await writeExceptionDates(client, series, exceptionDatesWithout(series.properties, start));
+};
+
 /** Whether an entry of `exceptionDates` names the occurrence that starts at `start`. */
 export function namesStart(exceptionDates: readonly LocalStart[], start: LocalStart): boolean {
   const [date = "", time] = start.split("T");
@@ -148,6 +259,30 @@ export const cancelledOccurrencePurgeHook: ItemPurgeHook = async ({ client, data
     { writer: CALENDAR_BINDING_WRITER, allowedSystemKeys: [EVENT_EXCEPTION_DATES_PROPERTY_KEY] },
   );
 };
+
+/**
+ * Whether a live occurrence item of the series stands for `start`: the regular one of its day, or for an extra date the
+ * very start it names.
+ */
+export async function hasLiveOccurrenceAt(
+  client: PoolClient,
+  eventsDatabaseId: string,
+  seriesId: string,
+  series: Record<string, unknown>,
+  start: LocalStart,
+): Promise<boolean> {
+  const day = dayOfStart(start);
+  const { rows } = await client.query<{ properties: Record<string, unknown> }>(
+    `SELECT properties FROM items
+      WHERE database_id = $1 AND deleted_at IS NULL AND properties->>$4 = $2
+        AND coalesce(properties->>'occurrenceDate', left(properties->>'recurrenceId', 10)) = $3`,
+    [eventsDatabaseId, seriesId, day, EVENT_SERIES_ID_PROPERTY_KEY],
+  );
+  const isRegular = isRegularStartOf(series, start);
+  return rows.some(({ properties }) =>
+    isRegular ? regularDayOf(properties, series) === day : properties[EVENT_RECURRENCE_ID_PROPERTY_KEY] === start,
+  );
+}
 
 async function hasLiveOccurrence(
   client: PoolClient,

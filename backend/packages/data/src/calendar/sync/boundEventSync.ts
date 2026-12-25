@@ -37,6 +37,13 @@ import {
   type MemberBindingKey,
   type SpaceEventBinding,
 } from "../calendarBindingStore.js";
+import {
+  exceptionDatesWithout,
+  listedStartOf,
+  regularDayOf,
+  regularStartOf,
+  writeExceptionDates,
+} from "../cancelledOccurrences.js";
 import { EVENT_SERIES_ID_PROPERTY_KEY } from "../eventOccurrenceId.js";
 import { EVENT_RECURRENCE_END_PROPERTY_KEY, EVENT_RECURRENCE_PROPERTY_KEY } from "../eventRecurrenceRule.js";
 import { changesDays, hasOccurrenceAt, isDayGone } from "../occurrenceReset.js";
@@ -44,9 +51,12 @@ import {
   clearsRecurrenceReplacedByProviderRule,
   dayOfStart,
   EVENT_CANCELLED_PROPERTY_KEY,
+  EVENT_EXCEPTION_DATES_PROPERTY_KEY,
   EVENT_RECURRENCE_ID_PROPERTY_KEY,
   EVENT_RECURRENCE_RULE_PROPERTY_KEY,
+  readExceptionDates,
   SYNCED_EVENT_PROPERTY_KEYS,
+  type LocalStart,
 } from "../syncedEventFields.js";
 import { TIMELINE_VISIBILITY_KEY } from "../timelineVisibilityKeys.js";
 import type { RemoteEvent, RemoteEventFields } from "./adapter.js";
@@ -54,6 +64,7 @@ import {
   deleteBoundEventPush,
   getPendingBoundEventPush,
   getUnsentBoundEventPush,
+  listUnsettledRestores,
   type UnsentBoundEventPush,
   isBoundEventPushSent,
   listPersonFields,
@@ -351,6 +362,66 @@ export function spacePatch(
   }
   dropHeld(patch, current);
   return patch;
+}
+
+/**
+ * `patch`, a write of the source's series, without the entries it adds for days that came back in the space: the regular
+ * one of a day the source's calendar has an exception of (`exceptionDays`), and that of the start of an occurrence item
+ * whose restore under this source waits for its push or was refused. The exclusion read then is that of the sent trash.
+ */
+export async function withoutReturnedDays(
+  client: PoolClient,
+  eventsDatabaseId: string,
+  series: ItemRow,
+  patch: Record<string, unknown>,
+  { sourceBindingId, exceptionDays }: { sourceBindingId: string; exceptionDays: ReadonlySet<string> | undefined },
+): Promise<Record<string, unknown>> {
+  const next = readExceptionDates(patch[EVENT_EXCEPTION_DATES_PROPERTY_KEY]);
+  const held = readExceptionDates(series.properties[EVENT_EXCEPTION_DATES_PROPERTY_KEY]) ?? [];
+  const added = (next ?? []).filter((entry) => !held.includes(entry));
+  if (next === null || added.length === 0) return patch;
+  const written = { ...series.properties, ...patch };
+  const restored = await listUnsettledRestores(
+    client,
+    await seriesItemIds(client, eventsDatabaseId, series.id),
+    sourceBindingId,
+  );
+  const blocked = [...(exceptionDays ?? [])].map((day) => regularStartOf(written, day));
+  for (const id of restored) {
+    const item = await getItemById(client, eventsDatabaseId, id);
+    const start = item === null ? null : listedStartOf(item.properties, written);
+    if (start !== null) blocked.push(start);
+  }
+  let kept: LocalStart[] | null = added;
+  for (const start of blocked) {
+    kept = exceptionDatesWithout({ ...written, [EVENT_EXCEPTION_DATES_PROPERTY_KEY]: kept }, start);
+  }
+  const list = next.filter((entry) => held.includes(entry) || (kept ?? []).includes(entry));
+  const result: Record<string, unknown> = {
+    ...patch,
+    [EVENT_EXCEPTION_DATES_PROPERTY_KEY]: list.length === 0 ? null : list,
+  };
+  dropHeld(result, series.properties);
+  return result;
+}
+
+/**
+ * The provider's exception left the item of a day live: the regular entry of that day leaves the series' list, in the
+ * caller's transaction, which holds the series' row.
+ */
+async function giveDayBack(
+  client: PoolClient,
+  eventsDatabaseId: string,
+  masterEventId: string,
+  itemId: string,
+): Promise<void> {
+  if (itemId === masterEventId) return;
+  const item = await liveItem(client, eventsDatabaseId, itemId);
+  const series = await liveItem(client, eventsDatabaseId, masterEventId);
+  const day = item === null || series === null ? null : regularDayOf(item.properties, series.properties);
+  if (series === null || day === null) return;
+  const start = regularStartOf(series.properties, day);
+  await writeExceptionDates(client, series, exceptionDatesWithout(series.properties, start));
 }
 
 export async function liveItem(client: PoolClient, eventsDatabaseId: string, itemId: string): Promise<ItemRow | null> {
@@ -919,6 +990,9 @@ async function applyChange(
     const isSecondCopy = !isSource && row.baseSnapshot.pairedCopy !== undefined && source?.userId === binding.userId;
     const writer = { mayWrite, isSource, isSecondCopy, source, wakesNoPush, sourceVersionOf: options.sourceVersionOf };
     const outcome = await createException(client, events, change, writer, options.ownDay ?? null);
+    if (outcome.kind === "applied" && outcome.spaceEventId !== null) {
+      await giveDayBack(client, events.id, binding.masterEventId, outcome.spaceEventId);
+    }
     return isSource || outcome.kind !== "applied" ? outcome : { follows: "stored", isSecondCopy, ...outcome };
   }
   const item = mayWrite ? await lockLiveItem(client, events, row.spaceEventId) : null;
@@ -982,11 +1056,15 @@ async function applyChange(
           now,
           waited,
         });
-  const patch =
+  let patch =
     isSource && isException && !isPush && free === null
       ? await settledPatch(client, events.id, change, item.properties)
       : spacePatch(live, free === null ? change.event : { ...change.event, fields: free.fields }, item.properties);
   if (isException && isMerged) patch[EVENT_CANCELLED_PROPERTY_KEY] = null;
+  if (!isException && isSource) {
+    const given = { sourceBindingId: current.id, exceptionDays: options.exceptionDays };
+    patch = await withoutReturnedDays(client, events.id, item, patch, given);
+  }
   // A push tells what it replaced itself.
   const series = isException ? await liveItem(client, events.id, binding.masterEventId) : null;
   const madeOn = comparedBaseOf(row, change.event.fields);
@@ -995,6 +1073,7 @@ async function applyChange(
     ? {}
     : await replacedIn(client, { item, patch, series: series?.properties ?? null, madeOn, brought });
   await writeBoundItem(client, events.id, item.id, patch, binding.userId);
+  if (isException) await giveDayBack(client, events.id, binding.masterEventId, item.id);
   if (!isException && changesDays(change.event.fields, snapshotFields(row.baseSnapshot))) {
     // An observer's exception does not take the item over.
     const keptDays = isSource ? options.exceptionDays : undefined;
@@ -1113,14 +1192,24 @@ export async function writeAsSource(
   pool: Pool,
   binding: BoundBinding,
   spaceEventId: string,
-  patchOf: (current: Record<string, unknown>) => Record<string, unknown>,
+  patchOf: (
+    current: Record<string, unknown>,
+    client: PoolClient,
+    eventsDatabaseId: string,
+  ) => Record<string, unknown> | Promise<Record<string, unknown>>,
+  { leavesList }: { leavesList?: { seriesId: string; start: LocalStart } } = {},
 ): Promise<void> {
   await underSource(pool, binding, async (client, events) => {
+    // The series' row before its occurrence item's.
+    const series = leavesList === undefined ? null : await lockLiveItem(client, events, leavesList.seriesId);
     const item = await lockLiveItem(client, events, spaceEventId);
     if (item === null) return;
-    const patch = patchOf(item.properties);
+    const patch = await patchOf(item.properties, client, events.id);
     dropHeld(patch, item.properties);
     await writeBoundItem(client, item.databaseId, item.id, patch, binding.userId);
+    if (series !== null && leavesList !== undefined) {
+      await writeExceptionDates(client, series, exceptionDatesWithout(series.properties, leavesList.start));
+    }
   });
 }
 
