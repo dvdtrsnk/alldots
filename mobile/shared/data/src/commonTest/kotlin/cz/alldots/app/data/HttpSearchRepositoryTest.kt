@@ -73,6 +73,22 @@ class HttpSearchRepositoryTest {
     }
 
     @Test
+    fun theMessageIdAndTheOwnThreadOfAMailMatchAreReadWhenThereAndOtherwiseNone() = runTest {
+        fun mail(extra: String) = """{"threadId":"th","itemId":"m","databaseKey":"emails","title":"t",
+            "subtitleParts":[]$extra}"""
+        val body = """{"groups":[{"type":"mail","total":3,"items":[
+            ${mail(""","messageId":"<a@b>","mine":"own"""")},
+            ${mail(""","messageId":null,"mine":null""")},
+            ${mail("")}]}]}"""
+
+        val result = repository(body = body).search("x", SearchGroupType.MAIL, 4)
+
+        val found = assertIs<RepositoryResult.Content<List<SearchGroup>>>(result).value.single().results
+        assertEquals(listOf("<a@b>", null, null), found.map { it.messageId })
+        assertEquals(listOf("own", null, null), found.map { it.mine })
+    }
+
+    @Test
     fun theRequestCarriesTheTextTheScopeAndTheLimit() = runTest {
         repository().search("půlmaraton", SearchGroupType.CONTACT, 50)
 
