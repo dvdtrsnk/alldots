@@ -11,6 +11,9 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 
+/** A path whose `DELETE` removes the item itself, not something of it. */
+private val DELETES_ITEM = Regex("^/api/(?:items|tasks/series|events/series|tasks|events)/[^/?]+$")
+
 private const val QUEUE = "queue.json"
 private val PAGE_TEXT_PATH = Regex("/api/items/[^/]+/page\\.md")
 
@@ -301,7 +304,7 @@ internal class KeptQueue(private val store: OfflineStore) {
     fun deletes(account: String, itemId: String): Boolean {
         val state = load(account)
         return (state.writes + state.settled.map { it.write }).any {
-            it.method == HttpMethod.Delete.value && itemId in it.subjects(state.ids)
+            it.method == HttpMethod.Delete.value && DELETES_ITEM.matches(it.path) && itemId in it.subjects(state.ids)
         }
     }
 

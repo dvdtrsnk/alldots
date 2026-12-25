@@ -1090,7 +1090,7 @@ calendar's `cancellation-impact` and the member's `/api/calendar/feed-link` besi
 cached schema and the database ids of `ItemsApi` include the space, and the personal keys and files stay as they were; a
 space's files carry a prefix of its id, and `spaces.json` of the account names the spaces the device keeps anything of.
 A personal answer about one space, its members (`GET /api/spaces/<id>/members`), is asked of the personal tenant but
-kept as the space's (`keptSpaceOf`). A queued write is projected onto the kept answers of its own scope only and replayed
+kept as the space's (`keptSpaceOf`). A queued write is projected onto the kept answers of the scope its item is in now (`shownIn`) only and replayed
 to its space's path. The member's own values (`PUT /api/items/:id/personal`) set the same fields of a timeline or agenda
 entry as a change of the item does, and an entry the member took off their day is left out while the item's own read and
 the lists keep the item.

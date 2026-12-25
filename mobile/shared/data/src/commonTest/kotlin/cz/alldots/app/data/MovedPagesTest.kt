@@ -270,4 +270,19 @@ class MovedPagesTest : MovedItemsFixture() {
         assertTrue(device.status().refused.isEmpty())
         assertTrue(device.waitingPages().isEmpty())
     }
+
+    @Test fun `a page of which only a relation was removed here lists its text when the item is gone`() = runTest {
+        val device = MovedDevice(this)
+        val opened = device.open(MOVED_NOTE)
+        device.disconnect()
+        device.type(MOVED_NOTE, TYPED, opened)
+        device.at(null).send(io.ktor.http.HttpMethod.Delete, "/api/items/$MOVED_NOTE/relations/project")
+        server.rows.remove(MOVED_NOTE)
+
+        device.reconnect()
+        device.layer.pages.writeWaiting()
+        runCurrent()
+
+        assertEquals(1, device.status().refused.count { it.text != null })
+    }
 }

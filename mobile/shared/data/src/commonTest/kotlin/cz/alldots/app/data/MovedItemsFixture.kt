@@ -105,6 +105,9 @@ internal class MovedServer {
     /** The status that answers a read of an item in the tenant it is in, `null` for the true answer. */
     var readAnswer: Int? = null
 
+    /** The next probe of a space waits for this before it is answered. */
+    var heldProbe: CompletableDeferred<Unit>? = null
+
     /** The next write waits for this before it is answered. */
     var held: CompletableDeferred<Unit>? = null
 
@@ -148,6 +151,7 @@ internal class MovedServer {
         requests += Recorded(asked, method.value, path, headers["Idempotency-Key"])
         if (method != HttpMethod.Get) held?.also { held = null }?.await()
         val probes = asked != null && method == HttpMethod.Get && path == "/api/items/$ROOT_PROJECT"
+        if (probes) heldProbe?.also { heldProbe = null }?.await()
         val probed = probeAnswer?.takeIf { probes }
         if (probed == 0) error("no answer")
         val answer = probed?.let { refusal(it, "failed") } ?: respondTo(method, asked, path, body, headers)

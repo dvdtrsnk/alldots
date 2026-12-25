@@ -112,8 +112,9 @@ internal class SpaceMembership(private val api: AuthenticatedApi) {
         private set
 
     /**
-     * Reads the list and forgets what it no longer names. [unlisted] is a space a request of which answered `404`,
-     * which is lost when the list does not hold it. A read that started after this call was made and finished while it
+     * Reads the list and ends each space it no longer names, by what became of it: lost, returned, or left for the next
+     * read. [unlisted] is a space a request of which answered `404`, which is ended too when the list does not hold
+     * it. A read that started after this call was made and finished while it
      * waited is used instead of another one, unless it does not list [unlisted]. Returns the ids of the active spaces,
      * or `null` when the list could not be read.
      */
@@ -141,25 +142,26 @@ internal class SpaceMembership(private val api: AuthenticatedApi) {
             val spaces = (answer.decode<SpacesDto>() as? RepositoryResult.Content)?.value?.spaces
                 ?: return@withLock null
             val listed = spaces.map { it.id }.toSet()
+            val kept = api.offline?.keptSpaces(account).orEmpty()
+            val unnamed = (known + kept + listOfNotNull(unlisted)) - listed
+            // Asked before the list is kept: a caller that goes away here leaves everything as it was.
+            val fates = unnamed.map { it to api.fateOf(account, it, requestTimeoutMillis) }
             // No reader asks a space again that the kept list does not name, so nobody would find the loss once more if
             // a caller that goes away stopped the rest.
             withContext(NonCancellable) {
                 if (sent != null) api.offline?.keepSpaces(account, answer, sent)
                 api.offline?.store?.spaces?.noteProjects(account, projectsOf(answer.body))
-                val kept = api.offline?.keptSpaces(account).orEmpty()
-                val unnamed = (known + kept + listOfNotNull(unlisted)) - listed
                 known = listed
                 active = listed
                 roles = spaces.mapNotNull { space -> space.role.toRole()?.let { space.id to it } }.toMap()
-                unnamed.forEach { end(account, it, requestTimeoutMillis) }
+                fates.forEach { (space, fate) -> end(account, space, fate) }
             }
             listed
         }
     }
 
     /** Ends the space [space], which the list does not name any more, by what became of it. */
-    private suspend fun end(account: String, space: String, requestTimeoutMillis: Long?) {
-        val fate = api.fateOf(account, space, requestTimeoutMillis)
+    private suspend fun end(account: String, space: String, fate: Fate) {
         when (fate) {
             Fate.Undecided -> return
             Fate.Lost -> api.offline?.forgetSpaces(account, setOf(space))

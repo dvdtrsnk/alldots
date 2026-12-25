@@ -3,6 +3,7 @@ package cz.alldots.app.data
 import cz.alldots.app.domain.MovedItem
 import cz.alldots.app.domain.Tenant
 import io.ktor.http.HttpMethod
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
@@ -119,6 +120,23 @@ class ReturnedSpaceTest : MovedItemsFixture() {
         assertEquals(listOf(null), device.queued().writes.map { it.shownIn })
         assertTrue(device.status().refused.isEmpty())
         assertTrue(gone.isEmpty())
+    }
+
+    @Test fun `a read of the list that goes away during the question leaves the space for the next one`() = runTest {
+        val device = waiting()
+        server.writesDown = true
+        server.end()
+        server.heldProbe = CompletableDeferred()
+
+        val first = launch { device.connect() }
+        runCurrent()
+        first.cancel()
+        runCurrent()
+
+        assertTrue(first.isCompleted)
+        assertTrue(lost.isEmpty())
+        device.connect()
+        assertEquals(listOf(null), device.queued().writes.map { it.shownIn })
     }
 
     @Test fun `a change of the values of a member is sent after the sharing ended without being compared`() = runTest {
