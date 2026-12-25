@@ -98,8 +98,14 @@ final class NoteEditorViewModel: ObservableObject {
         send(.typing(typing))
     }
 
+    /// Whether the note takes `edit`: one that cannot be changed still opens its subpages, which changes nothing.
+    func takes(_ edit: NoteEditorBlockEdit) -> Bool {
+        if case .openPage = edit { return true }
+        return canEdit
+    }
+
     func edit(_ edit: NoteEditorBlockEdit) {
-        guard canEdit else { return }
+        guard takes(edit) else { return }
         send(.blocks(edit))
     }
 

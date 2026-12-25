@@ -316,7 +316,7 @@ private extension NoteEditorScreen {
 
     func edit(_ edit: NoteEditorBlockEdit) {
         if case .makeSubpage = edit, !viewModel.variant.offersSubpages { return }
-        guard viewModel.canEdit, let edit = NoteFolding.applying(edit, in: state.blocks) else { return }
+        guard viewModel.takes(edit), let edit = NoteFolding.applying(edit, in: state.blocks) else { return }
         if case .toggleDone(let blockId) = edit, state.blocks.first(where: { $0.id == blockId })?.done == false {
             confirmations += 1
         }
