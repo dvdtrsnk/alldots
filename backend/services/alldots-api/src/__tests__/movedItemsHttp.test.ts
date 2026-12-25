@@ -69,6 +69,15 @@ function device(socket: WebSocket) {
 
 describe("a request whose item moved", () => {
   const harness = movedItemsHarness();
+  const propertyList = z.object({ properties: z.array(z.object({ id: z.string(), key: z.string() })) });
+
+  /** The id of the status property of tasks, as the address `base` knows it. */
+  async function statusOf(owner: Person, base: string, tasks: string): Promise<string> {
+    const answer = await call(owner, "GET", `${base}/api/databases/${tasks}/properties`);
+    const found = propertyList.parse(answer.body).properties.find((property) => property.key === "status");
+    if (!found) throw new Error("A task has no status");
+    return found.id;
+  }
   const { newPerson, call, newProject, socketOf } = harness;
 
   async function connect(person: Person) {
@@ -82,7 +91,11 @@ describe("a request whose item moved", () => {
   }
 
   /** What a device that knows the old address sends after the move, in order. */
-  async function replayDay(owner: Person, base: string, project: Awaited<ReturnType<typeof newProject>>) {
+  async function replayDay(
+    owner: Person,
+    base: string,
+    project: Awaited<ReturnType<typeof newProject>> & { status: string },
+  ) {
     const answers: Record<string, Awaited<ReturnType<typeof call>>> = {};
     const items = `${base}/api/items`;
     answers.create = await call(
@@ -117,6 +130,13 @@ describe("a request whose item moved", () => {
     });
     answers.assign = await call(owner, "PUT", `${items}/${project.dig}/relations/people/${project.ada}`, {});
     answers.unassign = await call(owner, "DELETE", `${items}/${project.water}/relations/people/${project.bob}`);
+    answers.option = await call(owner, "POST", `${base}/api/properties/${project.status}/options`, {
+      label: "Soaking",
+    });
+    answers.use = await call(owner, "PATCH", `${items}/${project.dig}`, {
+      properties: { status: "soaking" },
+      ifVersion: itemBody.safeParse(answers.rename.body).data?.version,
+    });
     const markdown = `${base}/api/items/${project.dig}/page.md`;
     answers.page = await call(owner, "PUT", markdown, "Offline text\n", { "If-Match": project.etag });
     answers.delete = await call(owner, "DELETE", `${items}/${project.water}`);
@@ -134,23 +154,24 @@ describe("a request whose item moved", () => {
 
   const everyAnswer = (space: string) =>
     Object.fromEntries(
-      ["create", "subtask", "rename", "pin", "done", "assign", "unassign", "page", "delete"].map((name) => [
-        name,
-        space,
-      ]),
+      ["create", "subtask", "rename", "pin", "done", "assign", "unassign", "option", "use", "page", "delete"].map(
+        (name) => [name, space],
+      ),
     );
 
   it("applies a day of an offline device in the space, and after the return at home", async () => {
     const owner = await newPerson();
     const project = await newProject(owner);
+    const status = await statusOf(owner, "", project.tasks);
     const shared: SharedProject = await shareWithEditor(harness.adminPool, harness.runtimePool, owner, project.id);
 
-    const inSpace = await replayDay(owner, "", project);
-    expect(statuses(inSpace)).toEqual(everyAnswer(shared.spaceId));
+    const inSpace = await replayDay(owner, "", { ...project, status });
+    // The status property stays at home, so the option is made there and goes to the space with its first use.
+    expect(statuses(inSpace)).toEqual({ ...everyAnswer(shared.spaceId), option: null });
 
     const space = `/api/spaces/${shared.spaceId}`;
     const read = itemBody.parse((await call(owner, "GET", `${space}/api/items/${project.dig}`)).body);
-    expect(read.properties).toMatchObject({ name: "Dig deeper", alarm: true });
+    expect(read.properties).toMatchObject({ name: "Dig deeper", alarm: true, status: "soaking" });
     const renamed = itemBody.parse((await call(owner, "GET", `${space}/api/items/${project.id}`)).body);
     expect(renamed.properties).toMatchObject({ name: "Garden beds", pinned: true });
     expect((await call(owner, "GET", `${space}/api/items/${project.dig}/page.md`)).body).toBe("Offline text");
@@ -164,13 +185,14 @@ describe("a request whose item moved", () => {
     const listed = databaseList.parse((await call(owner, "GET", `${space}/api/databases`)).body);
     const spaceTasks = listed.databases.find((database) => database.key === "tasks")?.id;
     if (!spaceTasks) throw new Error("The space has no tasks");
+    const status = await statusOf(owner, space, spaceTasks);
     const transfer = await endShare(harness.runtimePool, owner, project.id);
     await runTransferStrictly(harness.runtimePool, transfer.id);
 
-    const answers = await replayDay(owner, space, { ...project, tasks: spaceTasks });
+    const answers = await replayDay(owner, space, { ...project, tasks: spaceTasks, status });
     expect(statuses(answers)).toEqual(everyAnswer("personal"));
     const read = itemBody.parse((await call(owner, "GET", `/api/items/${project.dig}`)).body);
-    expect(read.properties).toMatchObject({ name: "Dig deeper", alarm: true });
+    expect(read.properties).toMatchObject({ name: "Dig deeper", alarm: true, status: "soaking" });
     const renamed = itemBody.parse((await call(owner, "GET", `/api/items/${project.id}`)).body);
     expect(renamed.properties).toMatchObject({ name: "Garden beds", pinned: true });
     expect((await call(owner, "GET", `/api/items/${project.dig}/page.md`)).body).toBe("Offline text");
