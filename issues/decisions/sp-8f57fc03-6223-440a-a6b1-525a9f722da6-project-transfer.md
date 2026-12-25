@@ -136,6 +136,8 @@ sp-74f39d4c-d2c0-45d2-b09e-6233d35aacfd cover them; a move that holds its locks 
 - Every event moves (owner's decision of 2026-12-25). One of a writable calendar that the owner organizes stays bound to it as `sourceOfTruth`, with a change that waits for its
   push; with guests it is locked (`guestsInvited`): only a person whose own calendar has the same event with the right to change it changes its calendar fields. One that somebody else organizes, or of a read-only or subscribed calendar, is bound to a source that no code can write to (`mirror`). For one whose guests or organizer are
   reached by mail, mailbox and invitations stay in the owner's tenant. The rows are moved and no hook runs, so nobody is mailed and nothing is deleted at a provider.
+- A health record does not cross in the transaction either. It stays with the owner behind a pointer; a step after the move copies it into the space, and the return erases
+  the copy instead of taking it along (section 4b of the decision on shared projects). A grant of the project's agent on a sensitive database is parked.
 - Mail does not cross in the transaction. The thread stays with the owner behind a pointer, and a step after the move copies it into the space; see section 4a of
   the decision on shared projects.
 
@@ -186,7 +188,8 @@ membership and the role as for any request in a space, translates the ids of dat
 same route there and says in the answer where the item lives now. A read gets `410 item_moved` with the space, so that a screen
 opens the right one. An item that only is the target of a write (a personal task linked to a moved project) makes a pointer, or is
 mapped to its copy. A create whose first answer was lost gets the item it made. A write whose space has ended by a return follows into the
-owner's personal tenant for as long as the account exists.
+owner's personal tenant for as long as the account exists. The space is purged by then, so the return keeps in the owner's tenant which id and which
+key became which (`moved_ids`), for everything it had to renumber or rename.
 
 Reason: the waiting changes of a device name databases, properties, options and other waiting items. A phone cannot translate them, and
 one entry sent back and forth would hold its whole queue. On the server there is one place, the map of copies is at hand, and a phone that

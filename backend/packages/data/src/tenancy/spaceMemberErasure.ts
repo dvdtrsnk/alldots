@@ -2,7 +2,8 @@ import type { Pool, PoolClient } from "pg";
 import { runInTenant } from "@alldots/shared";
 import { getTenantOwnerUserId } from "../auth/usersStore.js";
 import { eraseUserFromItems } from "../chokePoint/itemsStore.js";
-import { detachUserFromSpaceEventBindings } from "../calendar/calendarBindingStore.js";
+import { detachUserFromSpaceEventBindings, endMemberSpaceEventBindings } from "../calendar/calendarBindingStore.js";
+import { deleteSyncRecordsOfUser } from "../calendar/sync/boundEventSyncRecordStore.js";
 import { clearCredentialAccessActor } from "../credentials/externalCredentialsStore.js";
 import { withTransaction } from "../db/pool.js";
 import { clearDocEditorUser } from "../docs/docsStore.js";
@@ -131,6 +132,9 @@ export async function detachUsersFromSpaces(pool: Pool, userIds: readonly string
             ),
             ...(await eraseUserContentMarks(client, userId)),
             invitations: await reassignSpaceInvitations(client, spaceId, userId, ownerUserId),
+            // A sync holds the binding before it writes a record, so the bindings end before the records go.
+            endedEventBindings: await endMemberSpaceEventBindings(client, spaceId, userId),
+            eventSyncRecords: await deleteSyncRecordsOfUser(client, spaceId, userId),
             eventBindings: await detachUserFromSpaceEventBindings(client, spaceId, userId),
           };
           logger.info({ spaceId, step: "spaceMember", counts }, "tenant_purge_step");

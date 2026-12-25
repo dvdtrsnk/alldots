@@ -35,7 +35,11 @@ přidávat přepisy, upravovat jejich stránku, lidé, ..... Ale ne měnit nic j
 - People and companies are seen completely: relationship, birthday, last contact and notes too.
 - Every event is there. Members add recordings, transcripts, page, people, files and tasks to one that somebody else organizes, of a read-only calendar or with guests. Its other fields are shown and
   cannot be edited, with one line why; a person whose own calendar lets them change it edits it as usual.
-- Personal as before: diary, health, sleep, Library and Recipes linked to the project, the trash from before the sharing. A subproject already shared on its own keeps its people.
+- Personal as before: diary, sleep, Library and Recipes linked to the project, the trash from before the sharing. A subproject already shared on its own keeps its people.
+
+**Health records**, his decision later the same day: "zdravotní záznamy by ve sdíleném projektu měly být sdílené také". A record linked to the project is seen by every member whole, with documents, photos and notes, and only that record.
+The sheet names their number in a line of its own, and before a record is added later the app says that everybody will see it, also later changes. Only the person it belongs to changes it; the others read it, and see whose it is. After a removal, a leave of that
+person and the end nothing of it stays with the others. No agent and no Semp reads it in a shared project.
 
 It replaces every sentence below that says otherwise. Taken for the first version (planner, told to the owner through the controller): a habit, pin, area, order, reminder and private note are each member's own; approvals,
 problems and chats of the project's agent go to the owner and to who asked; page versions from before the sharing are readable after its end only; new mail does not start the project's agent.
@@ -54,13 +58,13 @@ They follow the recommendations of the proposal and are easy to change; each is 
 - The mark is two small people (`person.2.fill`) in the secondary color behind the name: in the list, tree, board and gallery, at the pinned projects of the
   overview, in search, in pickers, and in the sidebar of the Mac. Subprojects of a shared project have none.
 - "Share" is the second button on top of a project. On the Mac it is in the "…" menu of the project and in the menu of its row.
-- The project shows "Only for you" with the person's own links by kind and number (diary, health and so on). Its mail stands with the other related things, for everybody.
+- The project shows "Only for you" with the person's own links by kind and number (diary, Library and so on). Its mail stands with the other related things, for everybody.
 - Area, pin and order are each person's own.
 
 ## 2. Sharing
 
 - First step: an address, the role ("Can edit" or "Can read"), and the sentence that the invitation arrives when the person has an account.
-- Second step: "Before you share the project": what others will see, with numbers, mail among it ("with attachments and later messages"); people and companies "with everything you keep about them, also notes and birthdays"; what stays
+- Second step: "Before you share the project": what others will see, with numbers, mail among it ("with attachments and later messages"); people and companies "with everything you keep about them, also notes and birthdays"; health records in a line of their own; what stays
   only the owner's; what is not shared. Only lines the project has. Then "Share and invite".
 - While files are copied the sheet says that the sharing is being prepared, and the project works. The invitation goes out after that. When it fails, the
   project is as it was, and the sheet offers a new try.

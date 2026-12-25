@@ -625,7 +625,7 @@ describe("a held day of a copy that became the source, before a pass read it", (
     const f = await withDayOfTheSource();
     await f.change(f.moved(DAY, { timeFrom: "11:00", timeTo: "11:30" }));
 
-    expect(await f.shown()).toEqual(["11:00 Weekly"]);
+    expect(await f.shown()).toEqual(["11:00 Retro"]);
     expect(await worlds.occurrencesOf(f.seriesId)).toHaveLength(1);
   });
 
@@ -882,7 +882,7 @@ describe("a copy that becomes the source while a pass reads its day", () => {
 
     await worlds.pass(second);
     const days = await worlds.timeline(world, world.owner, DAY, DAY);
-    expect(days.map(({ title, timeFrom }) => `${timeFrom ?? "-"} ${title ?? "-"}`)).toEqual(["11:00 Weekly"]);
+    expect(days.map(({ title, timeFrom }) => `${timeFrom ?? "-"} ${title ?? "-"}`)).toEqual(["11:00 Planning"]);
   });
 
   it("keeps the base of a day that waits for its merge when its hidden details are completed", async () => {

@@ -248,7 +248,10 @@ describe.each(CASES)("after a pass that stopped before the day ($place, sync tok
     const dayId = await s.open(DAY);
     await changedAndStopped(s);
     await s.trash(dayId);
-    expect(await s.push(dayId)).toEqual({ kind: "sent", operation: "delete" });
+    // The member's tenant has stored the exception, so the trash waits for the next pass, as it does after a whole one.
+    expect(await s.push(dayId)).toEqual(
+      place === "space" ? { kind: "waiting", code: "seriesChanged" } : { kind: "sent", operation: "delete" },
+    );
     await s.restore(dayId);
 
     expect(await s.push(dayId)).toEqual({ kind: "waiting", code: "seriesChanged" });
