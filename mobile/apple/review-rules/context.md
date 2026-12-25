@@ -62,12 +62,12 @@ same shared ViewModels, so the two apps are expected to behave alike
 - `Modules/Core/NoteEditor` — the note editor the Inbox, Journal, Notes and
   Tasks features use.
 - `Projects/App` — the `Alldots` app target: `AlldotsApp` (one `WindowGroup`),
-  `AppScene` (a `TabView(selection:)` with a NavigatorUI
-  `ManagedNavigationStack` per tab, the selected tab and the scene's root
-  `Navigator` in its own `@State`, and the view of every `AppDestination`,
-  built by static functions from closures that capture only the composition,
-  the destination provider weakly), `AppComposition` (one per scene: the
-  screen model factory, the scene's `NavigationContext`, whose `push` skips
+  `AppScene` (the selected tab in its own `@State`, and the view of every
+  `AppDestination`), `SceneTabs` (the tabs of one signed-in session: a
+  `TabView(selection:)` with a NavigatorUI `ManagedNavigationStack` per tab and
+  the root `Navigator` in its own `@State`, built by static functions, with a
+  destination provider that captures only the composition, weakly),
+  `AppComposition` (one per scene: the screen model factory, the scene's `NavigationContext`, whose `push` skips
   the destination already on top of a stack as Android does, the routers, the
   version and build from `Bundle.main`), `NavigatorStackAdapter` (a tab's
   NavigatorUI stack, which remembers what it pushed to tell the stack's top),
