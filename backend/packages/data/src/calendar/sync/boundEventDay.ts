@@ -482,7 +482,9 @@ export function waitedFields({
       (source === null || differsIn(group, source, item)) &&
       differsIn(group, item, base),
   ).map((group) => group[0] ?? "");
-  return { groups, source };
+  // It is stored in the state of another member, so it has nothing that the space does not.
+  const hidden = privateDetails ? { description: null, url: null } : {};
+  return { groups, source: source === null ? null : { ...source, ...hidden, alertMinutes: null } };
 }
 
 /**
