@@ -260,7 +260,7 @@ export async function settleProposalsOfReturnedProject(client: PoolClient, space
   for (const { id } of rows) {
     const card = await getItemById(client, config.processingProposalsDatabaseId, id);
     // A card in the trash is left as it is: it says nothing until it is restored.
-    if (!card) continue;
+    if (!card || card.deletedAt) continue;
     const results = readConfirmationResults(card.properties).map(({ spaceId: named, ...result }) =>
       named === spaceId ? result : { ...result, ...(named === undefined ? {} : { spaceId: named }) },
     );
