@@ -1,5 +1,6 @@
 // How a sync's write into the space takes up what an earlier run of it left there: one that stopped before the member's
 // tenant stored the version (`boundEventSyncRecord.ts`). Runs in the space's transaction, under the locks of the change.
+import { listDaysElsewhere } from "../eventDaysElsewhereStore.js";
 import type { PoolClient } from "pg";
 import { getItemById } from "../../chokePoint/itemsStore.js";
 import { getSystemTimezone } from "../../systemSettings.js";
@@ -86,7 +87,12 @@ export async function recordScopeOf(
   { masterEventId, privateDetails }: Pick<BoundBinding, "masterEventId" | "privateDetails">,
 ): Promise<RecordScope> {
   const master = await getItemById(client, eventsDatabaseId, masterEventId);
-  return { series: master?.properties ?? {}, spaceZone: await getSystemTimezone(client), privateDetails };
+  return {
+    series: master?.properties ?? {},
+    spaceZone: await getSystemTimezone(client),
+    privateDetails,
+    daysElsewhere: await listDaysElsewhere(client, masterEventId),
+  };
 }
 
 /** What a run answers that finds the space as the one before it left it. */

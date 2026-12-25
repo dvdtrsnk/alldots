@@ -7,7 +7,7 @@
 // its state and writes nothing. A provider's change never writes over a member's change that waits for its push to the
 // Event's source of truth: the push brings both sides together. The space side runs in the space's scope, one
 // transaction per change; the member's tenant side (the stored snapshot) is the apply's own transaction.
-import { isNewerVersion } from "./boundEventVersion.js";
+import { isDayElsewhere, isNewerVersion } from "./boundEventVersion.js";
 import type { Pool, PoolClient } from "pg";
 import { runDetachedAsSystem, runInSpace } from "@alldots/shared";
 import { getDatabaseByModuleId } from "../../chokePoint/databasesStore.js";
@@ -835,6 +835,8 @@ async function writeInSpace(
   }
   const current = await getSpaceEventBindingById(client, binding.spaceId, binding.bindingId, { lock: "share" });
   if (current?.state !== "active" || current.userId !== binding.userId) return { kind: "ended" };
+  // The day is in another project of its owner: no calendar's exception of it is offered to the space.
+  if (await isDayElsewhere(client, binding.masterEventId, change)) return HELD_BACK;
   const isSource = isSourceRole(current.role);
   const facts = await getEventCalendarFacts(client, binding.masterEventId);
   const isObserverAdmitted = current.role === "observer" && current.writable;

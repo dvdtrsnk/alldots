@@ -3811,6 +3811,26 @@ ALTER TABLE ONLY public.event_calendar_facts
 GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.event_calendar_facts TO alldots_data;
 
 -- ----------------------------------------------------------------------------------------------------
+-- event_days_elsewhere
+-- ----------------------------------------------------------------------------------------------------
+
+-- The days of a space series whose items are in another project of its owner: each is on the series' exceptionDates,
+-- and no calendar is told of that entry.
+CREATE TABLE public.event_days_elsewhere (
+    tenant_id uuid DEFAULT public.app_tenant_default() NOT NULL,
+    series_id uuid NOT NULL,
+    day text NOT NULL,
+    CONSTRAINT event_days_elsewhere_day_check CHECK ((day ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'::text))
+);
+
+COMMENT ON TABLE public.event_days_elsewhere IS 'alldots:tenancy=tenant';
+
+ALTER TABLE ONLY public.event_days_elsewhere
+    ADD CONSTRAINT event_days_elsewhere_pkey PRIMARY KEY (tenant_id, series_id, day);
+
+GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.event_days_elsewhere TO alldots_data;
+
+-- ----------------------------------------------------------------------------------------------------
 -- shared_companion_events
 -- ----------------------------------------------------------------------------------------------------
 
@@ -4487,6 +4507,9 @@ ALTER TABLE ONLY public.calendar_account_sync_state
 ALTER TABLE ONLY public.event_calendar_facts
     ADD CONSTRAINT event_calendar_facts_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id);
 
+ALTER TABLE ONLY public.event_days_elsewhere
+    ADD CONSTRAINT event_days_elsewhere_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id);
+
 ALTER TABLE ONLY public.shared_companion_events
     ADD CONSTRAINT shared_companion_events_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id);
 
@@ -5075,6 +5098,9 @@ ALTER TABLE ONLY public.calendar_account_sync_state
 ALTER TABLE ONLY public.event_calendar_facts
     ADD CONSTRAINT event_calendar_facts_event_id_tenant_fkey FOREIGN KEY (tenant_id, event_id) REFERENCES public.items(tenant_id, id) ON DELETE CASCADE DEFERRABLE INITIALLY DEFERRED;
 
+ALTER TABLE ONLY public.event_days_elsewhere
+    ADD CONSTRAINT event_days_elsewhere_series_id_tenant_fkey FOREIGN KEY (tenant_id, series_id) REFERENCES public.items(tenant_id, id) ON DELETE CASCADE DEFERRABLE INITIALLY DEFERRED;
+
 ALTER TABLE ONLY public.bound_event_push_state
     ADD CONSTRAINT bound_event_push_state_event_item_id_tenant_fkey FOREIGN KEY (tenant_id, event_item_id) REFERENCES public.items(tenant_id, id) ON DELETE CASCADE DEFERRABLE INITIALLY DEFERRED;
 
@@ -5332,6 +5358,12 @@ ALTER TABLE public.event_calendar_facts ENABLE ROW LEVEL SECURITY;
 CREATE POLICY tenant_isolation ON public.event_calendar_facts AS RESTRICTIVE USING ((tenant_id = ( SELECT public.app_tenant_default() AS app_tenant_default))) WITH CHECK ((tenant_id = ( SELECT public.app_tenant_default() AS app_tenant_default)));
 
 CREATE POLICY tenant_rows ON public.event_calendar_facts USING (true) WITH CHECK (true);
+
+ALTER TABLE public.event_days_elsewhere ENABLE ROW LEVEL SECURITY;
+
+CREATE POLICY tenant_isolation ON public.event_days_elsewhere AS RESTRICTIVE USING ((tenant_id = ( SELECT public.app_tenant_default() AS app_tenant_default))) WITH CHECK ((tenant_id = ( SELECT public.app_tenant_default() AS app_tenant_default)));
+
+CREATE POLICY tenant_rows ON public.event_days_elsewhere USING (true) WITH CHECK (true);
 
 ALTER TABLE public.shared_companion_events ENABLE ROW LEVEL SECURITY;
 

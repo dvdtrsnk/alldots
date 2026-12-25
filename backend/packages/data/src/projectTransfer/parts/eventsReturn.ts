@@ -1,6 +1,14 @@
 // The way back of the part `events`: every binding of the space ends, and a series the owner's calendar holds follows
 // that calendar as a personal one again, with the changes its provider still needs. A companion of a subscribed event
 // gets its key back, and what the space said of the calendar goes. Nothing is deleted at a provider.
+import { requireRowCount } from "../movedRows.js";
+import {
+  dayOfStart,
+  EVENT_EXCEPTION_DATES_PROPERTY_KEY,
+  readExceptionDates,
+} from "../../calendar/syncedEventFields.js";
+import { baseFieldsOf, snapshotFields } from "../../calendar/sync/remoteEventPatch.js";
+import { takeDaysElsewhere } from "../../calendar/eventDaysElsewhereStore.js";
 import { randomUUID } from "node:crypto";
 import type { PoolClient } from "pg";
 import { endBindingsOfSpace } from "../../calendar/calendarBindingStore.js";
@@ -61,6 +69,10 @@ export async function takeEventsBack(
 
   const pushes = await takeBoundEventPushes(client);
   if (pushes.some((push) => push.leased)) throw new NotPreparedError("a calendar push runs");
+  const daysElsewhere = await takeDaysElsewhere(
+    client,
+    events.map((event) => event.id),
+  );
   await deleteEventCalendarFacts(
     client,
     events.map((event) => event.id),
@@ -77,7 +89,9 @@ export async function takeEventsBack(
       bindings.set(binding.eventId, { calendarItemId: binding.calendarItemId, isSource });
     }
   }
-  return (half) => bringEventsBack(half, events, bindings, pushes);
+  return async (half) => {
+    await bringEventsBack(half, events, bindings, pushes, daysElsewhere);
+  };
 }
 
 async function bringEventsBack(
@@ -85,6 +99,7 @@ async function bringEventsBack(
   events: readonly ReturnedEvent[],
   bindings: ReadonlyMap<string, OwnBinding>,
   pushes: readonly TakenBoundEventPush[],
+  daysElsewhere: ReadonlyMap<string, ReadonlySet<string>>,
 ): Promise<void> {
   const ids = await resolveCalendarSyncIds(client);
   if (ids === null) throw new Error("The tenant has no calendar databases");
@@ -94,7 +109,37 @@ async function bringEventsBack(
   const followed = await followAgain(client, events, bindings, states);
   await placeInCalendars(client, ids, events, followed);
   await restoreCompanionKeys(client, transfer.spaceTenantId);
+  await restoreDaysElsewhere(client, daysElsewhere, states);
   await handOverPushes(client, events, bindings, pushes);
+}
+
+/** A series and its day of another project are together again, unless the provider excludes the day too. */
+async function restoreDaysElsewhere(
+  client: PoolClient,
+  daysElsewhere: ReadonlyMap<string, ReadonlySet<string>>,
+  states: readonly BoundRemoteEvent[],
+): Promise<void> {
+  for (const [seriesId, days] of daysElsewhere) {
+    const excluded = new Set(
+      states
+        .filter((state) => state.spaceEventId === seriesId)
+        .flatMap((state) => baseFieldsOf(snapshotFields(state.baseSnapshot)).exceptionDates ?? [])
+        .map(dayOfStart),
+    );
+    const { rows } = await client.query<{ properties: Record<string, unknown> }>(
+      "SELECT properties FROM items WHERE tenant_id = app_tenant_default() AND id = $1 FOR UPDATE",
+      [seriesId],
+    );
+    const dates = readExceptionDates(rows[0]?.properties[EVENT_EXCEPTION_DATES_PROPERTY_KEY]) ?? [];
+    const kept = dates.filter((start) => !days.has(dayOfStart(start)) || excluded.has(dayOfStart(start)));
+    const result = await client.query(
+      `UPDATE items SET properties = properties || jsonb_build_object($2::text, $3::jsonb),
+              version = version + 1, updated_at = now()
+        WHERE tenant_id = app_tenant_default() AND id = $1`,
+      [seriesId, EVENT_EXCEPTION_DATES_PROPERTY_KEY, JSON.stringify(kept)],
+    );
+    requireRowCount(result, 1, "the return of a series with a day of another project");
+  }
 }
 
 /** A companion that moved into the space is the page of its subscribed event again. */

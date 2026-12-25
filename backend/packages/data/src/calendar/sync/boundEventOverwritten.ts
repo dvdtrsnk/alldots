@@ -1,5 +1,6 @@
 // A change of a bound space Event that the member's calendar overwrote or deleted before its push reached it: what of it
 // is lost, and the notification that tells the member of the calendar. The push job and the sync pass tell it alike.
+import { asCalendarHasDaysElsewhere } from "../eventDaysElsewhere.js";
 import type { PoolClient } from "pg";
 import { getTenantUserId } from "../../auth/usersStore.js";
 import { writeNotification } from "../../notifications/notify.js";
@@ -41,6 +42,8 @@ export interface PushedSpaceEvent {
   spaceZone: string;
   /** Whether the change is the restore of a day of its series. */
   restoresDay: boolean;
+  /** Of a series: its days that are in another project, which no calendar is told (`event_days_elsewhere`). */
+  daysElsewhere: ReadonlySet<string>;
 }
 
 /**
@@ -77,7 +80,8 @@ export function boundEventFields(target: PushedSpaceEvent, state: BoundRemoteEve
   const local = localEventFields(item.properties, target.spaceZone, isOverride);
   if (local === null) return null;
   const base = baseFieldsOf(snapshotFields(state.baseSnapshot));
-  const fields: RemoteEventFields = { ...local, alertMinutes: base.alertMinutes };
+  const exceptionDates = asCalendarHasDaysElsewhere(local.exceptionDates, base.exceptionDates, target.daysElsewhere);
+  const fields: RemoteEventFields = { ...local, exceptionDates, alertMinutes: base.alertMinutes };
   if (target.privateDetails) {
     for (const key of PRIVATE_DETAIL_KEYS) assignBaseField(fields, base, key);
   }

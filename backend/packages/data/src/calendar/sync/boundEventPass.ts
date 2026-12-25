@@ -2,6 +2,7 @@
 // pairing of a member's copies of space Events, the changes of bound events applied to the space and stored in the
 // member's tenant, the series a binding that ended gives back to the personal sync, and the pushes that waited for the
 // account. The space side of one change is `boundEventSync.ts`.
+import { listDaysElsewhere } from "../eventDaysElsewhereStore.js";
 import { isDeepStrictEqual } from "node:util";
 import type { Pool, PoolClient } from "pg";
 import { errorName, runDetachedAsSystem, runInTenant } from "@alldots/shared";
@@ -205,7 +206,11 @@ async function readCancelledChanges(
           if (item === null) continue;
           const masterId = boundMasterIdOf(item);
           const series = masterId === item.id ? null : await getItemById(client, events.id, masterId);
-          changes.push({ calendarItemId, event: { item, series, privateDetails, spaceZone, restoresDay } });
+          const daysElsewhere = await listDaysElsewhere(client, series?.id ?? item.id);
+          changes.push({
+            calendarItemId,
+            event: { item, series, privateDetails, spaceZone, restoresDay, daysElsewhere },
+          });
         }
         return changes;
       }),

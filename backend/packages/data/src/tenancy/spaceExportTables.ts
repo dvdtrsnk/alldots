@@ -16,6 +16,7 @@ export const SPACE_EXPORT_TABLES = {
     "doc_updates",
     "docs",
     "event_calendar_facts",
+    "event_days_elsewhere",
     "heartbeat_occurrences",
     "item_relations",
     "items",

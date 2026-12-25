@@ -1,6 +1,7 @@
 // What the deletion of a member's copy of a series master or single Event does to the space Event: nothing yet, its source
 // moves or ends, or the Event is cancelled for everybody. The space side only, in the transaction of one bound change
 // (`boundEventSync.ts`), which holds the member's membership and the rows of the Event's sources.
+import { listDaysElsewhere } from "../eventDaysElsewhereStore.js";
 import type { PoolClient } from "pg";
 import { getItemById } from "../../chokePoint/itemsStore.js";
 import { getSystemTimezone } from "../../systemSettings.js";
@@ -46,6 +47,7 @@ async function cancelEvent(
   const spaceZone = await getSystemTimezone(client);
   const lost: PushedSpaceEvent[] = [];
   const cancelledBefore: string[] = [];
+  const daysElsewhere = await listDaysElsewhere(client, row.spaceEventId);
   const cancel = async (itemId: string, series: ItemRow | null): Promise<void> => {
     const cancelled = await cancelItem(client, eventsDatabaseId, itemId, binding.userId);
     if (cancelled === null) return;
@@ -54,7 +56,7 @@ async function cancelEvent(
     const change = await recordBoundEventPushCancelled(client, itemId, source.id);
     if (change === null) return;
     await enqueueCalendarBoundEventPush(client, itemId);
-    lost.push({ item, series, privateDetails: source.privateDetails, spaceZone, ...change });
+    lost.push({ item, series, privateDetails: source.privateDetails, spaceZone, daysElsewhere, ...change });
   };
   // The occurrence items are listed with the series row held, which the creation of one takes.
   await cancel(row.spaceEventId, null);

@@ -21,6 +21,7 @@
 // makes: it takes the alert from there, and with private details the other two. Nothing is written from them to the
 // space. An occurrence item the provider
 // holds no override for has no remote state: `boundEventDayPush.ts` compares it with its series and writes the day.
+import { listDaysElsewhere } from "../eventDaysElsewhereStore.js";
 import { randomUUID } from "node:crypto";
 import type { Pool, PoolClient } from "pg";
 import { z } from "zod";
@@ -265,6 +266,7 @@ async function readTarget(
     spaceZone: await getSystemTimezone(client),
     isSource: source?.id === binding.id,
     restoresDay: restoresDay(lastErrorCode),
+    daysElsewhere: await listDaysElsewhere(client, masterId),
     record: await getSyncRecord(client, item.id, binding.id),
   };
 }
@@ -772,8 +774,8 @@ function resumedPlan(
   open: SyncRecord,
   version: RemoteEvent | null,
 ): { state: BoundRemoteEvent; fields: RemoteEventFields } | null {
-  const { item, series, spaceZone, privateDetails } = target;
-  const scope = { series: (series ?? item).properties, spaceZone, privateDetails };
+  const { item, series, spaceZone, privateDetails, daysElsewhere } = target;
+  const scope = { series: (series ?? item).properties, spaceZone, privateDetails, daysElsewhere };
   const resumed = resumedState(open, state, { version, item, scope, spaceId, ownDay: null, series: null });
   const fields = boundEventFields(target, resumed.state);
   return fields === null ? null : { state: resumed.state, fields };

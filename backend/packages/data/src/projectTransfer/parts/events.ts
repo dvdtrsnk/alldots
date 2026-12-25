@@ -2,6 +2,7 @@
 // calendar, which it stays bound to (as `mirror` when the calendar decides about it), or when it is the companion of a
 // subscribed event. One that came as a mail or has guests invited by mail refuses the project. An Event that only a
 // task names stays behind a pointer. No write, mail or invitation goes to a provider because of the move.
+import { insertDaysElsewhere } from "../../calendar/eventDaysElsewhereStore.js";
 import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import type { PoolClient } from "pg";
@@ -136,17 +137,8 @@ async function relatedEvents(client: PoolClient, schema: SystemSchema, itemIds: 
   );
   const found = [...masters, ...days].map((row) => row.id);
   const { series } = await classify(client, schema, found);
-  for (const { master, days: moving, kind } of series) {
+  for (const { kind } of series) {
     if (kind.kind === "refused") throw projectNotShareable(kind.part);
-    // The provider keeps an exception for such a day, which the series in the space could only leave out by deleting it.
-    // Nothing is deleted through a mirror.
-    if (
-      kind.kind === "bound" &&
-      kind.role === "sourceOfTruth" &&
-      (await readDaysLeftBehind(client, master, moving)).length > 0
-    ) {
-      throw projectNotShareable("calendarEvents");
-    }
   }
   return found;
 }
@@ -165,6 +157,8 @@ async function guardAccounts(client: PoolClient, set: ProjectSet): Promise<void>
 
 interface TakenSeries {
   series: MovedSeries;
+  /** The days whose items are in another project, which the series in the space leaves out. */
+  daysElsewhere: string[];
   pushes: readonly TakenEventPush[];
   /** Whether the series in the space leaves out a day the provider still has. */
   cancels: boolean;
@@ -173,16 +167,15 @@ interface TakenSeries {
 const text = (value: unknown): string | null => (typeof value === "string" && value !== "" ? value : null);
 
 /**
- * The days the series in the space leaves out, and whether the provider of a bound one still has one of them: those
- * cancelled here, whose items stay with the owner, and those of the days that stay.
+ * The days the series in the space leaves out: those cancelled here, whose items stay with the owner, and those of the
+ * items that are in another project. `cancels` says whether the provider of a bound series still has a cancelled one;
+ * a day of another project is deleted nowhere.
  */
 async function readLeftOutDays(client: PoolClient, { master, days, kind }: MovedSeries) {
-  if (!isEventSeriesRow(master.properties)) return { exceptionDates: null, cancels: false };
-  const left = [
-    ...(await readCancelledDays(client, master.databaseId, master)),
-    ...(await readDaysLeftBehind(client, master, days)),
-  ];
-  const exceptionDates = exceptionDatesWith(master.properties, left);
+  if (!isEventSeriesRow(master.properties)) return { exceptionDates: null, cancels: false, daysElsewhere: [] };
+  const cancelled = await readCancelledDays(client, master.databaseId, master);
+  const elsewhere = await readDaysLeftBehind(client, master, days);
+  const exceptionDates = exceptionDatesWith(master.properties, [...cancelled, ...elsewhere]);
   let cancels = false;
   if (kind.kind === "bound") {
     const remote = await getEventRemoteState(client, master.id);
@@ -191,9 +184,9 @@ async function readLeftOutDays(client: PoolClient, { master, days, kind }: Moved
       readExceptionDates(
         typeof fields === "object" && fields !== null && "exceptionDates" in fields ? fields.exceptionDates : null,
       ) ?? [];
-    cancels = exceptionDates.some((start) => !namesStart(sent, start));
+    cancels = exceptionDatesWith(master.properties, cancelled).some((start) => !namesStart(sent, start));
   }
-  return { exceptionDates, cancels };
+  return { exceptionDates, cancels, daysElsewhere: kind.kind === "bound" ? elsewhere : [] };
 }
 
 async function takeEvents(
@@ -218,7 +211,7 @@ async function takeEvents(
     if (kind.kind === "bound" && (await hasWaitingAttendeesChange(client, master.id))) {
       throw new NotPreparedError("a change of guests waits");
     }
-    const { exceptionDates, cancels } = await readLeftOutDays(client, moved);
+    const { exceptionDates, cancels, daysElsewhere } = await readLeftOutDays(client, moved);
     if (kind.kind === "companion") companions.push({ key: kind.key, eventId: master.id });
     const response = kind.kind === "bound" ? await readOwnResponse(client, master.id) : null;
     if (response !== null) responses.push({ eventId: master.id, response });
@@ -246,7 +239,7 @@ async function takeEvents(
     if (kind.kind === "bound" && kind.facts !== null && pushes.some((push) => push.status === "pending")) {
       throw new NotPreparedError("an event waits to reach its provider");
     }
-    taken.push({ series: moved, pushes, cancels });
+    taken.push({ series: moved, pushes, cancels, daysElsewhere });
   }
 
   const moved = await bindEventRemoteStates(client, transfer.spaceTenantId, bound);
@@ -267,6 +260,9 @@ async function takeEvents(
     await applyPatches(half.client, patches, zone);
     await removeCompanionKeys(half.client, companions);
     await insertFacts(half.client, taken);
+    for (const { series: moved, daysElsewhere } of taken) {
+      if (daysElsewhere.length > 0) await insertDaysElsewhere(half.client, moved.master.id, daysElsewhere);
+    }
     await insertOwnResponses(half, target, responses);
     await bindInSpace(half, taken);
   };
@@ -466,6 +462,7 @@ export const eventsPart: TransferPart = {
           space_event_id: { holds: ["item"], never: "names an event of a space" },
         },
       },
+      event_days_elsewhere: { class: "rebuilt", columns: { series_id: "item" } },
       event_calendar_facts: {
         class: "rebuilt",
         columns: { event_id: "item", organizer: [], attendees: [] },
