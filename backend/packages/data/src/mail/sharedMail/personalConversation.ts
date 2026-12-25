@@ -103,14 +103,18 @@ export async function listKeptSourceMessages(client: PoolClient, threadId: strin
      JOIN items i ON i.tenant_id = m.tenant_id AND i.id = m.item_id AND i.database_id = $2 AND i.deleted_at IS NULL
      LEFT JOIN LATERAL (
        SELECT count(*) AS held,
-         bool_and(COALESCE(folder.properties->>'specialPurpose' IN ('junk', 'trash', 'drafts'), false)) AS set_aside
+         bool_and(COALESCE(folder.properties->>'specialPurpose' IN ('junk', 'trash', 'drafts'), false)) AS only_aside,
+         bool_or(COALESCE(folder.properties->>'specialPurpose' IN ('junk', 'trash', 'drafts'), false)) AS any_aside
        FROM folder_definition fd
        JOIN item_relations r ON r.tenant_id = m.tenant_id AND r.relation_definition_id = fd.id
          AND (CASE WHEN fd.email_is_a THEN r.item_a ELSE r.item_b END) = m.item_id
        JOIN items folder ON folder.tenant_id = m.tenant_id AND folder.deleted_at IS NULL
          AND folder.id = CASE WHEN fd.email_is_a THEN r.item_b ELSE r.item_a END
      ) f ON true
-     WHERE m.tenant_id = app_tenant_default() AND m.thread_id = $1 AND NOT (f.held > 0 AND f.set_aside)
+     LEFT JOIN mail_account_sync_state account ON account.tenant_id = m.tenant_id AND account.item_id = m.mailbox_item_id
+     WHERE m.tenant_id = app_tenant_default() AND m.thread_id = $1
+       -- A Gmail message in Trash or Junk keeps its labels, which are folders too.
+       AND NOT (f.held > 0 AND CASE WHEN account.sync_mode = 'gmail_api' THEN f.any_aside ELSE f.only_aside END)
        AND NOT EXISTS (SELECT 1 FROM mail_drafts d
                         WHERE d.tenant_id = m.tenant_id AND d.email_item_id = m.item_id AND d.sent_at IS NULL)
      ORDER BY NULLIF(i.properties->>'date', '') NULLS FIRST, m.item_id`,

@@ -49,6 +49,7 @@ import {
 import { handleShareMailThreadTask } from "../sharedMail/shareMailThreadJob.js";
 import { handleSharedMailBytesTask, handleSharedMailSettleTask } from "../sharedMail/sharedMailJobs.js";
 import { getSpaceMailThreadDetail, listSpaceMailThreads, readSpaceMailContent } from "../sharedMail/spaceReads.js";
+import { AttachmentCapExceededError } from "../providerTypes.js";
 
 const PDF = Buffer.from(`%PDF-1.4 ${"report ".repeat(200)}`);
 const BCC = "planted-bcc@example.test";
@@ -73,6 +74,7 @@ let ingest: ReturnType<typeof createMoveFixtureIngest>;
 let providerReads: string[];
 let providerBody: () => Promise<string>;
 let beforeAttachmentRead: () => Promise<void>;
+let providerAttachment: () => Readable | Promise<Readable>;
 
 async function newAccount(role: Member["role"]): Promise<Member> {
   const tenantId = await createTestTenant(admin, { status: "provisioning" });
@@ -126,7 +128,7 @@ const providers = (member: Member): MailContentProviders => ({
               contentType: "application/pdf",
               contentId: null,
               disposition: "attachment",
-              openStream: () => Readable.from([PDF]),
+              openStream: () => providerAttachment(),
             },
           ],
         },
@@ -144,7 +146,7 @@ interface Sent {
   body?: string;
   /** Stored with a snippet alone; the text is with the provider. */
   index?: boolean;
-  folder?: "inbox" | "junk";
+  folders?: ("inbox" | "junk" | "trash")[];
   from?: string;
   /** A stored attachment `plan.pdf` of its own. */
   file?: boolean;
@@ -156,7 +158,7 @@ function receive(member: Member, sent: Sent): Promise<{ emailId: string; threadI
       id: sent.id,
       day: sent.day,
       mailbox: member.mailbox,
-      folders: [sent.folder ?? "inbox"],
+      folders: sent.folders ?? ["inbox"],
       refs: sent.refs ?? [],
       subject: "Garden plan",
       ...(sent.from === undefined ? {} : { from: sent.from }),
@@ -273,6 +275,7 @@ describe("the mail of a shared project", () => {
     providerReads = [];
     providerBody = () => Promise.resolve("the text behind the greenhouse");
     beforeAttachmentRead = () => Promise.resolve();
+    providerAttachment = () => Readable.from([PDF]);
     ingest = createMoveFixtureIngest(pool, new LocalFsBlobStorageWriter(mailRoot));
     owner = await newAccount("owner");
     spaceId = await createSpace(pool, { ownerUserId: owner.userId, name: "Shared" });
@@ -356,9 +359,40 @@ describe("the mail of a shared project", () => {
     });
   });
 
+  it("keeps the text and says why when the provider refuses an attachment as too large", async () => {
+    const threadId = await conversation();
+    providerAttachment = () => Promise.reject(new AttachmentCapExceededError());
+    await share(editor, threadId);
+    await runShare(editor, threadId);
+
+    const second = (await threadDetail(owner)).messages[1];
+    if (!second) throw new Error("No second message");
+    expect(await inSpaceAs(owner, () => readSpaceMailContent(pool, second.emailId, false))).toMatchObject({
+      contentState: "full",
+    });
+    const { rows } = await admin.query(
+      "SELECT content_error FROM shared_mail_messages WHERE content_error IS NOT NULL",
+    );
+    expect(rows).toEqual([{ content_error: "attachmentTooLarge" }]);
+  });
+
   it("copies nothing but the conversation", async () => {
     const threadId = await conversation();
-    await receive(editor, { id: "<junk@x.test>", day: 5, refs: ["<1@x.test>"], body: "planted junk", folder: "junk" });
+    await receive(editor, {
+      id: "<junk@x.test>",
+      day: 5,
+      refs: ["<1@x.test>"],
+      body: "planted junk",
+      folders: ["junk"],
+    });
+    // A trashed Gmail message keeps its labels.
+    await receive(editor, {
+      id: "<trashed@x.test>",
+      day: 7,
+      refs: ["<1@x.test>"],
+      body: "planted trash",
+      folders: ["inbox", "trash"],
+    });
     await receive(editor, { id: "<other@x.test>", day: 6, body: "planted other thread" });
     await admin.query(
       `UPDATE mail_message_meta SET envelope = envelope || jsonb_build_object('bcc', jsonb_build_array(
@@ -369,7 +403,7 @@ describe("the mail of a shared project", () => {
     await runShare(editor, threadId);
 
     const rows = (await spaceRows()).join("\n");
-    for (const planted of [BCC, "planted junk", "planted other thread", "Secret account"]) {
+    for (const planted of [BCC, "planted junk", "planted trash", "planted other thread", "Secret account"]) {
       expect(rows).not.toContain(planted);
     }
   });
@@ -491,6 +525,27 @@ describe("the mail of a shared project", () => {
       createMailDraftReadRouteHandler(pool)({ ...replyContext(owner), params: { id: created.body.id }, body: null }),
     );
     expect(read.body.replyTo).toEqual({ ...replyTo, projectIds: [project] });
+  });
+
+  it("ends the job of an answer whose project was trashed meanwhile", async () => {
+    const threadId = await shared();
+    const [first] = (await threadDetail(owner)).messages;
+    if (!first) throw new Error("No message");
+    const created = await inMember(owner, () =>
+      createMailDraftCreateRouteHandler(pool)({
+        ...replyContext(owner),
+        body: { mailboxId: owner.mailbox.id, mode: "reply", replyTo: { spaceId, emailId: first.emailId } },
+      }),
+    );
+    await inMember(owner, () => sendMailDraft(pool, created.body.id, sendAdapters(transportFor(recordingTransport()))));
+    await admin.query("UPDATE items SET deleted_at = now() WHERE id = $1", [project]);
+
+    await inMember(owner, () =>
+      handleShareMailReplyTask(pool, { spaceId, emailId: first.emailId, draftItemId: created.body.id }),
+    );
+
+    const { rows } = await admin.query("SELECT 1 FROM shared_mail_sources WHERE source_thread_id <> $1", [threadId]);
+    expect(rows).toHaveLength(0);
   });
 
   const projectFiles = async () => {

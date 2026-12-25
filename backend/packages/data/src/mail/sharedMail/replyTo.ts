@@ -76,7 +76,12 @@ async function readRepliedThread(
       const threadId = (await getMailMessageMetaByItemId(client, replyTo.emailId))?.threadId;
       if (!threadId) return null;
       const sources = await listSharedMailSources(client, { threadId });
-      return { role: membership.role, threadId, projectIds: [...new Set(sources.map((source) => source.projectId))] };
+      // A project trashed since takes no answer.
+      const { rows } = await client.query<{ id: string }>(
+        "SELECT id FROM items WHERE tenant_id = app_tenant_default() AND id = ANY($1::uuid[]) AND deleted_at IS NULL",
+        [sources.map((source) => source.projectId)],
+      );
+      return { role: membership.role, threadId, projectIds: rows.map((row) => row.id) };
     }),
   );
 }

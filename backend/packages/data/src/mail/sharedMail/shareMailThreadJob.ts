@@ -8,13 +8,13 @@ import { isCommitOutcomeUnknown, withTransaction } from "../../db/pool.js";
 import {
   deleteStoredBytes,
   fetchRemoteAttachment,
-  guardProviderStream,
   readAttachmentSource,
   storeProviderBytes,
 } from "../mailAttachmentSave.js";
 import {
   fetchProviderBody,
   MailContentUnavailableError,
+  providerPhase,
   readLiveEmail,
   readMailMessageLocator,
   requireMailContentStorage,
@@ -280,7 +280,8 @@ async function readContent(run: Run, source: SourceMessage, copies: KeptBytes[])
     const target = requireMailContentStorage(run.providers, "filesStorage");
     const key = await run.space(() => reserveKeptKey(run.pool, metadata.filename));
     try {
-      const written = await storeProviderBytes(target, key, guardProviderStream(await part.openStream()));
+      const stream = await providerPhase(locator, () => part.openStream());
+      const written = await storeProviderBytes(target, key, stream);
       const bytes = { ...written, text: await extractKeptText(target, key, metadata.contentType) };
       copies.push(bytes);
       attachments.push({ ...metadata, byteSize: written.byteSize, bytes });
