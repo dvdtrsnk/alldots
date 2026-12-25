@@ -40,6 +40,7 @@ import type { TransferHalf } from "../moveBetweenOwnTenants.js";
 import { readSystemSchema, requireDefinition, type SystemSchema } from "../systemSchema.js";
 import { NotPreparedError } from "../transferStorage.js";
 import { insertEdges } from "./edges.js";
+import { requireNoWaitingMail, returnMailMeetings } from "./eventMail.js";
 import { lockAccountOrWait } from "./eventAccounts.js";
 import type { PartReturn } from "./part.js";
 
@@ -66,6 +67,11 @@ export async function takeEventsBack(
     [itemIds, space.databases.get("events") ?? null, EVENT_SERIES_ID_PROPERTY_KEY],
   );
   const events = rows.map((row) => ({ id: row.id, masterId: row.master_id }));
+  await requireNoWaitingMail(
+    client,
+    transfer.spaceTenantId,
+    events.map((event) => event.id),
+  );
 
   const pushes = await takeBoundEventPushes(client);
   if (pushes.some((push) => push.leased)) throw new NotPreparedError("a calendar push runs");
@@ -92,6 +98,7 @@ export async function takeEventsBack(
   }
   return async (half) => {
     await bringEventsBack(half, events, bindings, pushes, daysElsewhere);
+    await returnMailMeetings(half);
   };
 }
 

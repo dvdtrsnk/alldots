@@ -19,7 +19,11 @@ import { currentTenantScope } from "@alldots/shared";
 import { inPersonalTenantOf } from "../tenancy/userTenants.js";
 import { assertBoundEventWritable } from "./boundEventWriteGuard.js";
 import { getEventCalendarFacts } from "./eventCalendarFactsStore.js";
-import { enqueueEventInvitation, readEventInvitationSnapshot, type EventInvitationSnapshot } from "./eventInvitationJob.js";
+import {
+  enqueueEventInvitation,
+  readEventInvitationSnapshot,
+  type EventInvitationSnapshot,
+} from "./eventInvitationJob.js";
 import { EVENT_PEOPLE_PROPERTY_KEY, readEventParticipantMetadata } from "./eventParticipantEdgeHook.js";
 import { enqueueSharedFacts } from "./sharedEventMailJob.js";
 import { getSharedEventMail, updateSharedGuests, type SharedGuest } from "./sharedEventMailStore.js";
@@ -286,7 +290,11 @@ export async function inviteSharedEventPerson(
     return row?.guests.find((guest) => person.emails.includes(guest.invitation.email));
   });
   if (sent?.invitation.sentAt !== undefined) {
-    throw new ConflictError("The person already has an invitation to the Event", { personId: person.personId }, "conflict");
+    throw new ConflictError(
+      "The person already has an invitation to the Event",
+      { personId: person.personId },
+      "conflict",
+    );
   }
   await changeRow(pool, input.actingUserId, meeting, {
     invite: sent === undefined ? [{ personId: person.personId, name: person.name, email }] : [],

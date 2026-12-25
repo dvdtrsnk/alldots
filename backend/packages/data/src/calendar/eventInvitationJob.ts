@@ -274,7 +274,10 @@ function endWithoutSending(payload: EventInvitationPayload, reason: PermanentRea
 }
 
 /** The Event's own fields, or the reason no message about it can be built. */
-async function readLiveSnapshot(client: PoolClient, eventId: string): Promise<EventInvitationSnapshot | PermanentReason> {
+async function readLiveSnapshot(
+  client: PoolClient,
+  eventId: string,
+): Promise<EventInvitationSnapshot | PermanentReason> {
   const events = await getDatabaseByModuleId(client, EVENTS_MODULE_ID);
   const event = events === null ? null : await getItemById(client, events.id, eventId);
   if (event === null) return "eventMissing";
@@ -367,9 +370,7 @@ async function recordSharedInvitationSent(
       spaceId,
       payload.eventId,
       row.guests.map((candidate) =>
-        candidate === guest
-          ? { ...candidate, invitation: { ...invitation, sentAt: sentAt.toISOString() } }
-          : candidate,
+        candidate === guest ? { ...candidate, invitation: { ...invitation, sentAt: sentAt.toISOString() } } : candidate,
       ),
     );
     if (invitation.sentAt === undefined && invitation.status !== "declined" && live.sequence > sentSequence) {
