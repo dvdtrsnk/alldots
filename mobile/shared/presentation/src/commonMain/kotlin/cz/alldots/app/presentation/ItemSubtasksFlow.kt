@@ -13,6 +13,7 @@ import cz.alldots.app.domain.TaskRepository
 import cz.alldots.app.domain.TaskScope
 import cz.alldots.app.domain.TaskSections
 import cz.alldots.app.domain.WorkItem
+import cz.alldots.app.domain.holding
 import cz.alldots.app.domain.singleLineTitle
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job

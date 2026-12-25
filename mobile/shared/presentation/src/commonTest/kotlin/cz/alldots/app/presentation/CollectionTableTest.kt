@@ -501,6 +501,37 @@ class CollectionTableTest : MainDispatcherTest() {
             vm.close()
         }
     }
+
+    @Test fun `a cell changed again while its change is being written names what that one wrote`() =
+        runTest(dispatcher) {
+            fun note(text: String): Map<String, FieldValue?> = mapOf("note" to FieldValue.Text(text))
+            // What the answer of the first change holds, what the editor of the second showed, and what that one names.
+            val cases = listOf(
+                Triple("Eva's", "Mine", note("Mine")),
+                Triple("Eva's", "Old", note("Mine")),
+                Triple("Mine", "Mine", null),
+                Triple("Mine", "Old", null),
+            )
+            for ((answered, shown, over) in cases) {
+                fake.updatedOver.clear()
+                val row = projectItem("p1", "Plan", extra = mapOf("note" to FieldValue.Text("Old")))
+                val vm = open(row)
+                val gate = CompletableDeferred<Unit>()
+                fake.updateAnswer = {
+                    gate.await()
+                    val values = row.values + ("note" to FieldValue.Text(answered))
+                    RepositoryResult.Content(row.copy(values = values, version = "v2"))
+                }
+                vm.onAction(CollectionAction.Table.SetText(listOf("p1"), "note", "Mine"))
+                runCurrent()
+                vm.onAction(CollectionAction.Table.SetText(listOf("p1"), "note", "Mine too", mapOf("p1" to shown)))
+                gate.complete(Unit)
+                runCurrent()
+
+                assertEquals<List<Map<String, FieldValue?>?>>(listOf(null, over), fake.updatedOver, "$answered $shown")
+                vm.close()
+            }
+        }
 }
 
 /** The table over the projects, whose rows are a tree in sections. */

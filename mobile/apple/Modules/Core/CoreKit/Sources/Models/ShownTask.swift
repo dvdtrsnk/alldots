@@ -18,11 +18,4 @@ public struct ShownTask: Equatable, Sendable {
         projectId = row.projectId
         flagged = row.flagged
     }
-
-    /// What a card opened on `row` showed, when the lists of `state` show the task otherwise by now.
-    public init?(_ row: TaskRow, changedIn state: TasksState) {
-        let rows = state.groups.flatMap(\.rows) + state.spaceGroups.flatMap(\.rows)
-        self.init(row)
-        guard let now = rows.first(where: { $0.id == row.id }), Self(now) != self else { return nil }
-    }
 }

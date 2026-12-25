@@ -151,7 +151,10 @@ Order inside the caller's transaction:
   page (`PATCH /api/items/:id/page/title`) take `ifVersion`. A single relation (`PUT /api/items/:id/relations/:key`)
   takes `expectedTargetItemId`, `null` for none, because an edge does not advance `items.version`; a stored target that
   a read hides (in the trash or of a switched-off app module) counts as none, and the target that is already set is a
-  success. A write into an archived database is refused before any of it.
+  success. A write into an archived database is refused before any of it. A new route that replaces a value of an item
+  a space can hold takes an optional expectation the same way and checks it after the item's row lock: a queued change
+  of the mobile app is written only while the server still holds what its person saw, and only the server can keep
+  another write out between that comparison and the write.
 
 ### Pre-write transforms
 

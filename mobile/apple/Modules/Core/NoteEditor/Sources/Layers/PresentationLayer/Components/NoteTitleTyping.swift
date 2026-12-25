@@ -4,7 +4,7 @@ struct NoteTitleTyping: Equatable {
 
     // MARK: - Properties
     private var began: String?
-    /// The title sent last, until the page has another one or the rename failed.
+    /// The title sent last, until the page has another one.
     private var sent: String?
 
     // MARK: - Methods
@@ -17,12 +17,6 @@ struct NoteTitleTyping: Equatable {
     mutating func pageRenamed(to title: String, taken: Bool) {
         sent = nil
         if taken { began = title }
-    }
-
-    /// The page is still called `title`, and so is what is typed over a title that was not taken.
-    mutating func renameFailed(title: String) {
-        if began == sent { began = title }
-        sent = nil
     }
 
     /// The field sends `text` for a page that is called `title`: the title it was typed over, when that is another one.

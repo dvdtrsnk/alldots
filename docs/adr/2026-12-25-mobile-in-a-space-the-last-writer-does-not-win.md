@@ -41,7 +41,9 @@ gone on when the server refuses it.
   is refused. A value the device never saw counts as another member's.
 - **The person is told and decides.** A refused change is listed with the property, its value and the one that stayed.
   Both are said in words by shared code, days in the language of the person included, because only it has the kept schema
-  and items that name them; a value it cannot name leaves the property alone.
+  and items that name them; a value it cannot name leaves the property alone. These words are a deliberate exception to
+  [[2026-10-24-mobile-copy-localized-natively-from-typed-state]], under which shared state carries no text to show. The
+  sentences around them and every label stay in the resources of each app.
   Sending it again replaces the value the person was shown, and is refused again when a third one came since.
 - **The server closes the window** between the comparison and the write: the four routes take the version, or for a
   relation the target, that the change was compared with, and check it under their own row lock.
@@ -63,4 +65,5 @@ The two objections of that ADR do not stand against this:
 - A change is sometimes listed although no other member wrote that property: when the device kept no answer that shows
   what the person saw. Nothing is lost, and one tap writes it.
 - A value that another member changed and put back is written over as if nobody had touched it.
-- A new route that replaces a value of a space's item belongs to `comparedChange` and needs a condition on the server.
+- The change of a new route that replaces a value of a space's item belongs to `comparedChange`. The condition such a
+  route takes on the server is in `docs/architecture/data-model-and-writes.md`, *Item writes*.

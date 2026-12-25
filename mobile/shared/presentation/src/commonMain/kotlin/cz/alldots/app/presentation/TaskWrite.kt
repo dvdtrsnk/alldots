@@ -8,6 +8,7 @@ import cz.alldots.app.domain.IsoDate
 import cz.alldots.app.domain.ItemChange
 import cz.alldots.app.domain.Tenant
 import cz.alldots.app.domain.WorkItem
+import cz.alldots.app.domain.holding
 import cz.alldots.app.domain.singleLineTitle
 
 /**

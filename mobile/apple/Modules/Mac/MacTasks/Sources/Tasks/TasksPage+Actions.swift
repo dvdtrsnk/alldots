@@ -33,7 +33,7 @@ extension TasksPage {
         case .new:
             if let add = open.draft.addAction() { create(add, from: open.draft) }
         case .existing(let row):
-            send(open.draft.actions(changing: row), over: ShownTask(row, changedIn: state))
+            send(open.draft.actions(changing: row), over: ShownTask(row))
         }
     }
 
@@ -106,7 +106,7 @@ extension TasksPage {
         store.send(action)
     }
 
-    /// The writes of one gesture. `shown` is what the card they were made in showed of its task, when that changed.
+    /// The writes of one gesture. `shown` is what the card they were made in showed of its task.
     func send(_ actions: [TasksAction], over shown: ShownTask? = nil) {
         guard !actions.isEmpty else { return }
         write(actions.count == 1 && shown == nil ? actions[0] : .batch(actions, shown: shown))

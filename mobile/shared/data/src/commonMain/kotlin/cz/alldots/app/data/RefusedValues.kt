@@ -108,7 +108,7 @@ private class ValueWords(private val locale: String?, private val name: suspend 
 
     suspend fun of(property: SchemaPropertyDto, value: JsonElement): String? {
         val texts = when {
-            value is JsonPrimitive && value.booleanOrNull != null -> listOf(null)
+            value is JsonPrimitive && !value.isString && value.booleanOrNull != null -> listOf(null)
             value.isNone() -> emptyList()
             value is JsonArray -> value.map { one(property, it) }
             else -> listOf(one(property, value))

@@ -244,7 +244,9 @@ class SpaceCalendarConflictTest : SpaceConflictFixture() {
         val device = Device(this)
         val sheet = device.occurrence()
         server.editSeries("name" to "Eva's")
-        device.answerTo(sheet, ItemChange.SeriesEnd("2026-12-01"))
+        // The sheet shows the new end already and says which one it replaces.
+        val end = ItemChange.SeriesEnd("2026-12-01")
+        device.answerTo(sheet.copy(seriesEnd = end.date), end, over = ItemChange.SeriesEnd(null))
         device.reconnect()
 
         assertEquals("2026-12-01" to "Eva's", server.seriesText("recurrenceEnd") to server.seriesText("name"))

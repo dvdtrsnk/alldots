@@ -30,6 +30,7 @@ import cz.alldots.app.domain.SharedEvent
 import cz.alldots.app.domain.SpaceAccess
 import cz.alldots.app.domain.SpaceDirectory
 import cz.alldots.app.domain.WorkItem
+import cz.alldots.app.domain.holding
 import cz.alldots.app.domain.isInDayOf
 import cz.alldots.app.domain.pathMatches
 import kotlinx.coroutines.CancellationException
@@ -162,6 +163,12 @@ class ItemDetailsViewModel internal constructor(
 
     /** What the writes left that were answered while later ones waited. */
     private val answered = AnsweredWrites()
+
+    /**
+     * The changes that were not made, each with the one that sets what the sheet showed in its place before. A field
+     * typed into meanwhile was typed over the change, whose value the item does not hold.
+     */
+    private val notMade = mutableMapOf<ItemChange, ItemChange>()
 
     /** The number of the repetition shown, and the version of the item that last showed the one before it. */
     private var repeatRevision = 0
@@ -446,6 +453,7 @@ class ItemDetailsViewModel internal constructor(
         names = dependencies.directory?.namesFor(found.mentionedUsers(), names) ?: names
         currentCoroutineContext().ensureActive()
         if (asOf != revision) return readBeside()
+        answered.clear()
         hold(found)
         publish()
         showBindingRefusal()
@@ -507,7 +515,6 @@ class ItemDetailsViewModel internal constructor(
         val change = made.change
         val over = made.shownInsteadOf(current)
         item = current.applied(change)
-        if (pendingWrites == 0) answered.clear()
         pendingWrites += 1
         revision += 1
         publish(asking = asking)
@@ -528,8 +535,7 @@ class ItemDetailsViewModel internal constructor(
                         latest.copy(version = shownRepeatVersion(current, made) ?: latest.version)
                     }
                     // Only a space compares; a personal split moves the series from where the occurrence is by now.
-                    val seen = (over ?: answered.over(itemId, change, made.shown))
-                        .takeIf { dependencies.access != null }
+                    val seen = replacedBy(made, over).takeIf { dependencies.access != null }
                     val first = dependencies.items.guardedUpdate(target, change, following, seen)
                     val result = if (following) first else madeAgain(change, first)
                     ensureActive()
@@ -541,11 +547,13 @@ class ItemDetailsViewModel internal constructor(
                         is RepositoryResult.Content -> {
                             names = dependencies.directory?.namesFor(result.value.mentionedUsers(), names) ?: names
                             ensureActive()
+                            notMade -= change
                             answered.record(itemId, change, result.value)
                             accept(result.value)
                             dependencies.undo.edited(current, result.value, change, following)
                         }
                         is RepositoryResult.Failure -> {
+                            made.shown?.let { notMade[change] = notMade[it] ?: it }
                             habit?.repeatFailed()
                             update { it.copy(saving = saving) }
                             failed(result.kind, refusals)
@@ -558,6 +566,18 @@ class ItemDetailsViewModel internal constructor(
                 if (!told) dependencies.calendar.ended(shown, null)
             }
         }
+    }
+
+    /**
+     * What the person saw where [made] writes, when the item it is written to does not say it: [over], what the writes
+     * and reads before it left behind the screen, or the value before a change that was not made. The end of a series is
+     * always named, as the item holds the new one already and the repository would compare with that.
+     */
+    private fun replacedBy(made: SheetChange, over: ItemChange?): ItemChange? {
+        val named = over
+            ?: answered.over(itemId, made.change, made.shown)
+            ?: made.shown?.takeIf { it in notMade || it is ItemChange.SeriesEnd }
+        return notMade[named] ?: named
     }
 
     /**
@@ -586,12 +606,16 @@ class ItemDetailsViewModel internal constructor(
             null
         }
 
-    /** Shows [next]; a repetition other than the one shown gets a number of its own. */
+    /**
+     * Shows [next]; a repetition other than the one shown gets a number of its own, and a change that [next] holds was
+     * made after all.
+     */
     private fun hold(next: WorkItem) {
         item?.takeIf(next::repeatsOtherwise)?.let { before ->
             repeatRevision += 1
             earlierRepeatVersion = before.version
         }
+        notMade.keys.removeAll { next.holding(it) == it }
         item = next
     }
 
@@ -611,6 +635,7 @@ class ItemDetailsViewModel internal constructor(
         val latest = item
         revision += 1
         if (pendingWrites == 0 || latest == null) {
+            answered.clear()
             hold(written)
         } else {
             hold(latest.copy(id = written.id, version = written.version, series = written.series))

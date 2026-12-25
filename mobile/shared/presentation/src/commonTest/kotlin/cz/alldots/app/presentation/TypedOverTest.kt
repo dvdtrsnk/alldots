@@ -134,6 +134,9 @@ class TypedOverTest : MainDispatcherTest() {
                 TasksAction.MoveToProject("a", null),
             )
 
+            // The card is of a task the list does not show by now.
+            vm.onAction(TasksAction.SetFlaggedOnly(true))
+            assertTrue(vm.state.value.groups.all { it.rows.isEmpty() })
             vm.onAction(TasksAction.Batch(actions, opened))
             runCurrent()
             assertEquals(
@@ -262,5 +265,18 @@ class TypedOverTest : MainDispatcherTest() {
             assertNull(vm.state.value.problem)
             vm.close()
         }
+    }
+
+    @Test fun `a title sent once more while it is on its way is written once`() = runTest(dispatcher) {
+        val pages = FakeNotePages()
+        val vm = note(pages)
+        // Return sends the title, and so does the field that then loses the keyboard.
+        vm.onAction(NoteEditorAction.SetTitle("Mine"))
+        vm.onAction(NoteEditorAction.SetTitle("Mine", "Mine"))
+        runCurrent()
+        vm.onAction(NoteEditorAction.SetTitle("Mine", "Mine"))
+        runCurrent()
+        assertEquals<List<String?>>(listOf("Eva's"), pages.renamedOver)
+        vm.close()
     }
 }

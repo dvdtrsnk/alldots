@@ -40,7 +40,18 @@ internal fun ApiRequest.comparedChange(): JsonObject? {
         QueuedRoute.SET_TASK_RECURRENCE -> one(WorkKeys.RECURRENCE, JsonObject(sent - IF_VERSION))
         QueuedRoute.CLEAR_TASK_RECURRENCE -> one(WorkKeys.RECURRENCE, null)
         QueuedRoute.PAGE_TITLE -> one(TITLE, sent[TITLE])
-        else -> null
+        QueuedRoute.CREATE_ITEM, QueuedRoute.SET_PERSONAL, QueuedRoute.DELETE_ITEM, QueuedRoute.ADD_RELATION,
+        QueuedRoute.REMOVE_RELATION, QueuedRoute.VALUE_LINK, QueuedRoute.OCCURRENCE, QueuedRoute.HOST_EVENT,
+        QueuedRoute.COMPLETE_IN_EVENT, QueuedRoute.PULL_FROM_EVENTS, QueuedRoute.TASK_DAY_TIME,
+        QueuedRoute.INVITATION_ANSWER, QueuedRoute.EVENT_ATTENDANCE_ANSWER, QueuedRoute.EVENT_INVITEES,
+        QueuedRoute.PERIOD_PAGE, QueuedRoute.SLEEP_NIGHT, QueuedRoute.NOTIFICATION_PREFERENCES,
+        QueuedRoute.ACCOUNT_PROFILE, QueuedRoute.PAGE_SUBPAGES, QueuedRoute.PAGE_DUPLICATE,
+        QueuedRoute.OPTION_UPDATE, QueuedRoute.OPTION_REMOVE, QueuedRoute.TASK_SKIP, QueuedRoute.SERIES_END,
+        QueuedRoute.TRANSCRIPT_SPEAKER, QueuedRoute.ACTION_ITEM_STATE, QueuedRoute.ACTION_ITEM_TASK,
+        QueuedRoute.ACTION_ITEM_TASK_REMOVE, QueuedRoute.INBOX_ITEM_EDIT, QueuedRoute.INBOX_ITEM_DELETE,
+        QueuedRoute.INBOX_ITEM_TYPE, QueuedRoute.PROPOSAL_CONFIRM, QueuedRoute.PROPOSAL_REJECT,
+        QueuedRoute.PROPOSAL_REOPEN, QueuedRoute.PROPOSAL_RECOMPUTE, QueuedRoute.APPROVAL_DECISION, null,
+        -> null
     }
 }
 
@@ -94,7 +105,20 @@ internal fun ApiRequest.storedValues(answer: ApiResponse.Success): Map<String, J
             properties?.takeIf { answer.status == CREATED_STATUS }?.let { it + sentRelations() }.orEmpty()
         QueuedRoute.SET_RELATION -> change
         QueuedRoute.PAGE_TITLE -> stored?.get(TITLE)?.let { mapOf(TITLE to it) } ?: change
-        else -> properties?.let { change.keys.associateWith { key -> it[key] ?: JsonNull } }.orEmpty()
+        QueuedRoute.PATCH_ITEM, QueuedRoute.SET_TASK_RECURRENCE, QueuedRoute.CLEAR_TASK_RECURRENCE ->
+            properties?.let { change.keys.associateWith { key -> it[key] ?: JsonNull } }.orEmpty()
+        QueuedRoute.SET_PERSONAL, QueuedRoute.DELETE_ITEM, QueuedRoute.ADD_RELATION, QueuedRoute.REMOVE_RELATION,
+        QueuedRoute.VALUE_LINK, QueuedRoute.HOST_EVENT, QueuedRoute.COMPLETE_IN_EVENT, QueuedRoute.PULL_FROM_EVENTS,
+        QueuedRoute.TASK_DAY_TIME, QueuedRoute.INVITATION_ANSWER, QueuedRoute.EVENT_ATTENDANCE_ANSWER,
+        QueuedRoute.EVENT_INVITEES, QueuedRoute.PERIOD_PAGE, QueuedRoute.SLEEP_NIGHT,
+        QueuedRoute.NOTIFICATION_PREFERENCES, QueuedRoute.ACCOUNT_PROFILE, QueuedRoute.PAGE_SUBPAGES,
+        QueuedRoute.PAGE_DUPLICATE, QueuedRoute.OPTION_UPDATE, QueuedRoute.OPTION_REMOVE, QueuedRoute.TASK_SKIP,
+        QueuedRoute.SERIES_END, QueuedRoute.TRANSCRIPT_SPEAKER, QueuedRoute.ACTION_ITEM_STATE,
+        QueuedRoute.ACTION_ITEM_TASK, QueuedRoute.ACTION_ITEM_TASK_REMOVE, QueuedRoute.INBOX_ITEM_EDIT,
+        QueuedRoute.INBOX_ITEM_DELETE, QueuedRoute.INBOX_ITEM_TYPE, QueuedRoute.PROPOSAL_CONFIRM,
+        QueuedRoute.PROPOSAL_REJECT, QueuedRoute.PROPOSAL_REOPEN, QueuedRoute.PROPOSAL_RECOMPUTE,
+        QueuedRoute.APPROVAL_DECISION, null,
+        -> emptyMap()
     }
 }
 

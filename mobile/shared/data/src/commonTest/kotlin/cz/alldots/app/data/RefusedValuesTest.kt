@@ -37,6 +37,11 @@ class RefusedValuesTest : SpaceConflictFixture() {
         assertEquals(listOf(Triple("Name", "Mine", "Eva's")), values)
     }
 
+    @Test fun `a refused text that reads as a truth value is listed as any other text`() = runTest {
+        val values = refusedValues(ItemChange.Title("True")) { edit("name" to "false") }
+        assertEquals(listOf(Triple("Name", "True", "false")), values)
+    }
+
     @Test fun `a refused day and time are listed as a person writes them`() = runTest {
         val move = ItemChange.Reschedule(Schedule("2026-11-24", "10:00", null))
         val values = refusedValues(move) { edit("date" to "2026-12-01", "timeFrom" to "15:00") }

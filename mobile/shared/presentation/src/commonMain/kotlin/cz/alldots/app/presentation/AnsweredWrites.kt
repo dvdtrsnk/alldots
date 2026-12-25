@@ -1,9 +1,8 @@
 package cz.alldots.app.presentation
 
-import cz.alldots.app.core.TaskStatus
 import cz.alldots.app.domain.ItemChange
 import cz.alldots.app.domain.WorkItem
-import cz.alldots.app.domain.inverse
+import cz.alldots.app.domain.holding
 import kotlin.reflect.KClass
 
 /**
@@ -21,9 +20,16 @@ internal class AnsweredWrites {
         own[id to change.place] = change
     }
 
-    /** The screen took [items] from a read while writes wait. */
+    /**
+     * The screen took [items] from a read while writes wait. Where one holds something else than an own write set, the
+     * person sees that from now on, so the own write is no longer what a later one replaces.
+     */
     fun read(items: List<WorkItem>) {
         left += items.associateBy { it.id }
+        own.entries.removeAll { (at, change) ->
+            val held = left[at.first]?.holding(change)
+            held != null && held != change
+        }
     }
 
     /** The screen shows the item [id] as its last write left it, so the next one is made to what it shows. */
@@ -62,18 +68,3 @@ private val ItemChange.place: KClass<out ItemChange>
 /** Whether [this] repeats in another way than [other]. */
 internal fun WorkItem.repeatsOtherwise(other: WorkItem): Boolean =
     repeat != other.repeat || repeatRule != other.repeatRule
-
-/**
- * The change that sets what this item holds where [change] writes: also the end of its series, and a status that no
- * single write puts back.
- */
-internal fun WorkItem.holding(change: ItemChange): ItemChange? = when {
-    change is ItemChange.SeriesEnd -> ItemChange.SeriesEnd(seriesEnd)
-    change is ItemChange.Done || change is ItemChange.WontDo -> when (status) {
-        TaskStatus.NOT_DONE -> ItemChange.Done(false)
-        TaskStatus.DONE -> ItemChange.Done(true)
-        TaskStatus.WONT_DO -> ItemChange.WontDo
-        TaskStatus.MISSED -> null
-    }
-    else -> inverse(change)
-}

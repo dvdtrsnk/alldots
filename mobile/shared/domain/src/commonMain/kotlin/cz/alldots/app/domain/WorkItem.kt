@@ -260,6 +260,21 @@ fun WorkItem.inverse(change: ItemChange): ItemChange? = when (change) {
     -> null
 }
 
+/**
+ * The change that sets what this item holds where [change] writes: also the end of its series, and a status that no
+ * single write puts back.
+ */
+fun WorkItem.holding(change: ItemChange): ItemChange? = when {
+    change is ItemChange.SeriesEnd -> ItemChange.SeriesEnd(seriesEnd)
+    change is ItemChange.Done || change is ItemChange.WontDo -> when (status) {
+        TaskStatus.NOT_DONE -> ItemChange.Done(false)
+        TaskStatus.DONE -> ItemChange.Done(true)
+        TaskStatus.WONT_DO -> ItemChange.WontDo
+        TaskStatus.MISSED -> null
+    }
+    else -> inverse(change)
+}
+
 /** What a person can pick for the project and the people of an item. */
 data class Choices(val projects: List<ProjectRef>, val people: List<EntityRef>)
 

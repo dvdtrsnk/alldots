@@ -100,19 +100,6 @@ final class TaskDraftTests: XCTestCase {
         )
     }
 
-    func testACardNamesWhatItShowedOnceTheListShowsTheTaskOtherwise() {
-        let renamed = TaskRow(
-            id: "t1", title: "Evin úklid", notes: "Dvě věty.", flagged: false, date: "2026-10-16",
-            timeFrom: "14:00", timeTo: "15:30", projectId: "p1", projectTitle: "Domov"
-        )
-        let listed = { TasksState(groups: [TaskGroup(kind: .today, rows: [$0])]) }
-        let shared = TasksState(spaceGroups: [SpaceTaskGroup(spaceId: "s", spaceName: "Rodina", rows: [renamed])])
-        XCTAssertNil(ShownTask(row, changedIn: listed(row)))
-        XCTAssertNil(ShownTask(row, changedIn: TasksState()))
-        XCTAssertEqual(ShownTask(row, changedIn: listed(renamed)), ShownTask(row))
-        XCTAssertEqual(ShownTask(row, changedIn: shared), ShownTask(row))
-    }
-
     func testAnEmptiedTitleKeepsTheTitleTheTaskHas() {
         var draft = TaskDraft(row: row)
         draft.title = "   "

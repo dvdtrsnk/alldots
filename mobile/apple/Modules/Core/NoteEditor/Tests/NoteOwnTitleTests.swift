@@ -62,20 +62,13 @@ final class NoteOwnTitleTests: XCTestCase {
         XCTAssertNil(typing.send("Herbs and more", title: "Herbs"))
     }
 
-    func testATitleTypedAfterARenameFailedIsTypedOverTheOneThePageHas() {
+    func testATitleSentIsTheOneTypedOverUntilThePageHasAnother() {
+        // The shared model knows whether the rename behind it failed.
         var typing = NoteTitleTyping()
         typing.begin(title: "Beds")
         _ = typing.send("Herbs", title: "Beds")
-        typing.renameFailed(title: "Beds")
         typing.begin(title: "Beds")
-        XCTAssertNil(typing.send("Raised beds", title: "Beds"))
-
-        typing = NoteTitleTyping()
-        typing.begin(title: "Beds")
-        _ = typing.send("Herbs", title: "Beds")
-        typing.begin(title: "Beds")
-        typing.renameFailed(title: "Beds")
-        XCTAssertNil(typing.send("Raised beds", title: "Beds"), "the typing began before the rename failed")
+        XCTAssertEqual(typing.send("Raised beds", title: "Beds"), "Herbs")
     }
 
     func testASubpageOfASubpageOpensUnderTheTitleOfTheOneItIsOn() async throws {

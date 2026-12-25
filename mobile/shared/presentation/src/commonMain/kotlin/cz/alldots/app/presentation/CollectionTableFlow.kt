@@ -158,9 +158,11 @@ internal class CollectionTableFlow(
                             redone += it.update(database, item.id, change, over = before)
                         }
                         held = saved
-                        // Where this very write went, the person saw what it wrote, however the server answers it.
-                        seen = edited.getValue(item.id).seen - change.keys
-                        change = edited.getValue(item.id).take()
+                        val waited = edited.getValue(item.id).seen
+                        val next = edited.getValue(item.id).take()
+                        // Over this very write, the person saw what it wrote, however the server answers it.
+                        seen = waited + change.filterKeys { it in next }
+                        change = next
                     }
                     edited.remove(item.id)
                 }

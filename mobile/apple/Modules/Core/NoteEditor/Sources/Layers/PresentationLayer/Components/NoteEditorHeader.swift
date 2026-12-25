@@ -59,7 +59,6 @@ struct NoteEditorHeader: View {
             title = Self.fieldTitle(title, shown: shown, next: next, isTyping: isTitleFocused)
             typing.pageRenamed(to: next, taken: title == next)
         }
-        .onChange(of: state.problem) { _, problem in if problem != nil { typing.renameFailed(title: state.ownTitle) } }
     }
 }
 

@@ -262,17 +262,20 @@ final class NoteEditorViewModelTests: XCTestCase {
         for readOnly in [true, false] {
             var state = NoteEditorState(phase: .content, blocks: [NoteEditorBlock(id: "a", type: .text)], maxIndent: 5)
             state.readOnly = readOnly
-            let model = ScriptedNoteEditorScreenModel(state: state, effects: [.pendingMark(.bold), .textChanged("x")])
-            var written: [String] = []
+            let model = ScriptedNoteEditorScreenModel(
+                state: state,
+                effects: [.pendingMark(.bold), .textChanged("x"), .textChanged("y", shown: "old")]
+            )
+            var written: [[String?]] = []
             let viewModel = NoteEditorViewModel(
                 variant: .light,
                 model: model,
                 router: NoSubpagesRouter(),
-                onTextChanged: { text, _ in written.append(text) }
+                onTextChanged: { written.append([$0, $1]) }
             )
             let observing = Task { await viewModel.observe() }
             defer { observing.cancel() }
-            try await eventually { written == ["x"] }
+            try await eventually { written == [["x", nil], ["y", "old"]] }
 
             XCTAssertEqual(viewModel.pendingMark == nil, readOnly)
         }

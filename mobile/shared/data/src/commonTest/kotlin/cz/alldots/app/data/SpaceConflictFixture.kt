@@ -339,6 +339,8 @@ open class SpaceConflictFixture : QueueReplayFixture() {
         private val repository = WorkData(tenant).details
         val calendar = HttpCalendarRepository(tenant, CalendarChanges())
         val pages = HttpNotePageRepository(tenant, HttpJournalRepository(tenant))
+        val lists = HttpCollectionReads(tenant)
+        val table = HttpCollectionWrites(tenant, lists)
         private val rows = ItemWrites(tenant)
 
         /** Makes the task as a new row of a table. */

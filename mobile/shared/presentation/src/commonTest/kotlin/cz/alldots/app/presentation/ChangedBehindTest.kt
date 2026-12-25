@@ -263,6 +263,35 @@ class ChangedBehindTest : MainDispatcherTest() {
             vm.close()
         }
 
+    @Test fun `a task read again after an own write names nothing where its person saw what was read`() =
+        runTest(dispatcher) {
+            var stored = listOf(aTask("a"), aTask("b"))
+            work.onTasks = { RepositoryResult.Content(stored) }
+            val answer = CompletableDeferred<Unit>()
+            val vm = work.factory(accessAs(SpaceRole.EDITOR)).tasksViewModel({ WORK_TODAY }, TasksStart())
+            runCurrent()
+            work.onUpdate = { item, change ->
+                if (item.id == "a") answer.await()
+                RepositoryResult.Content(
+                    if (change is ItemChange.Title) item.copy(title = change.text, version = "v2") else item,
+                )
+            }
+            vm.onAction(TasksAction.Rename("b", "Mine"))
+            vm.onAction(TasksAction.SetNotes("a", "Mine"))
+            runCurrent()
+            stored = listOf(aTask("a"), aTask("b").copy(title = "Eva's", version = "v3"))
+            work.elsewhere.emit(Unit)
+            runCurrent()
+            vm.onAction(TasksAction.Rename("b", "Mine too"))
+            answer.complete(Unit)
+            runCurrent()
+
+            assertEquals(listOf("b", "a", "b"), work.updates.map { (item) -> item.id })
+            assertEquals("v3", work.updates.last().first.version)
+            assertNull(work.updatedOver.last(), "The person replaced Eva's title, not their own before it")
+            vm.close()
+        }
+
     @Test fun `a project a space refused leaves the list with the next read`() = runTest(dispatcher) {
         work.onTasks = { RepositoryResult.Content(listOf(aTask("a"))) }
         // The queue answers at once; the server refuses the project later, and its task stays in the version it had.

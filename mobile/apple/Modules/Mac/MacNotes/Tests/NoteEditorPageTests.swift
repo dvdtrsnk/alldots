@@ -35,19 +35,20 @@ final class NoteEditorPageTests: XCTestCase {
         let note = NoteEditorFixture("one")
         let shell = RecordingMacNavigator()
         var options = NoteEditorOptions()
-        var texts: [String] = []
+        var texts: [[String?]] = []
         options.trail = ["Home"]
-        options.onTextChanged = { text, _ in texts.append(text) }
+        options.onTextChanged = { texts.append([$0, $1]) }
         note.editor.apply(options, navigator: shell.navigator)
         note.editor.handle(.openPage(pageId: "p", title: "Trip", focusTitle: false))
         note.editor.handle(.textChanged("two"))
+        note.editor.handle(.textChanged("three", shown: "one"))
         note.editor.handle(.close)
         options.isEmbedded = true
         options.title = "Day"
         note.editor.apply(options, navigator: shell.navigator)
         note.editor.handle(.close)
         note.editor.handle(.openPage(pageId: "q", title: "", focusTitle: true))
-        XCTAssertEqual(texts, ["two"])
+        XCTAssertEqual(texts, [["two", nil], ["three", "one"]])
         XCTAssertEqual(shell.calls, [
             .open(.note(itemId: "p", trail: ["Home", ""], focusTitle: false), .current),
             .leave,
