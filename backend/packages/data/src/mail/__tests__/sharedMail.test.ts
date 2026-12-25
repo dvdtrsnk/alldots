@@ -8,7 +8,7 @@ import type { Pool } from "pg";
 import { runAsSystem, runInSpace, runInTenant } from "@alldots/shared";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { createUser } from "../../auth/usersStore.js";
-import { readSyncChangesSince } from "../../sync/syncChangeLog.js";
+import { setInvalidationHook, type InvalidationEvent } from "../../realtimeHook.js";
 import { createChokePoint } from "../../chokePoint/chokePoint.js";
 import { getDatabaseByModuleId } from "../../chokePoint/databasesStore.js";
 import { withTransaction } from "../../db/pool.js";
@@ -536,13 +536,19 @@ describe("the mail of a shared project", () => {
     const threadId = await conversation();
     await share(editor, threadId);
     await runShare(editor, threadId);
-    const changes = (since: string | null) =>
-      inSpaceAs(owner, () => withTransaction(pool, (client) => readSyncChangesSince(client, owner.userId, since)));
-    const [erased, { cursor }] = [await keptItemIds(), await changes(null)];
-    await unshare(editor, threadId);
-    await runSpaceJobs();
-    const told = JSON.stringify((await changes(cursor)).changes);
-    for (const id of erased) expect(told).toContain(id);
+    const erased = await keptItemIds();
+    const told: InvalidationEvent[] = [];
+    setInvalidationHook((event) => told.push(event));
+    try {
+      await unshare(editor, threadId);
+      await runSpaceJobs();
+    } finally {
+      setInvalidationHook(() => {});
+    }
+    // The realtime server logs these for every device of the space.
+    for (const itemId of erased) {
+      expect(told).toContainEqual(expect.objectContaining({ scope: "item", itemId, op: "delete" }));
+    }
     await receive(editor, { id: "<5@x.test>", day: 5, refs: ["<1@x.test>"], body: "after" });
     await runShare(editor, threadId);
 
