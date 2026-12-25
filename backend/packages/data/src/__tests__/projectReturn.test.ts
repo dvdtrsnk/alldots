@@ -192,7 +192,8 @@ describe("a project that comes back", () => {
       );
     const page = await markdown(returned ?? "");
     for (const noted of ["+420 999 999 999", "1960-05-06", "Lékař"]) expect(page).toContain(noted);
-    for (const unsaid of ["petra@green.example", "petra@new.example", "2027-01-01", "Signal"]) expect(page).not.toContain(unsaid);
+    for (const unsaid of ["petra@green.example", "petra@new.example", "2027-01-01", "Signal"])
+      expect(page).not.toContain(unsaid);
     for (const noted of ["+420 999 999 999", "1960-05-06"]) {
       expect(await markdown(project.contacts.person)).not.toContain(noted);
     }

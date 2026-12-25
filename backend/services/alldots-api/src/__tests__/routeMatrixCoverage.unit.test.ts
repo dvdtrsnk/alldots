@@ -51,8 +51,13 @@ function findSpaceDisagreements(
   return definitions
     .filter((definition) => {
       const pattern = pathPatternToRegExp(definition.path);
+      // An entry that spells out the path of another mounted route belongs to that route, not to a parameter of this one.
+      const ownPaths = new Set(
+        definitions.filter((other) => other.method === definition.method && other !== definition).map((o) => o.path),
+      );
       return apiEntries
         .filter((candidate) => candidate.method === definition.method && pattern.test(candidate.path.split("?")[0]!))
+        .filter((candidate) => !ownPaths.has(candidate.path.split("?")[0]!))
         .some((candidate) => candidate.space !== definition.space);
     })
     .map(({ method, path, space }) => ({ method, path, space }));

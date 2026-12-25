@@ -1053,6 +1053,7 @@ describe("SearchOutputSchema (issue #1842)", () => {
         { kind: "date", value: "2026-03-04T09:30:00.000000Z" },
       ],
       snippet: "nabídka na nový web",
+      messageId: null,
     };
     const parse = (type: string, result: object) =>
       SearchOutputSchema.safeParse({ groups: [{ type, total: 1, items: [result], nextCursor: null }] }).success;
