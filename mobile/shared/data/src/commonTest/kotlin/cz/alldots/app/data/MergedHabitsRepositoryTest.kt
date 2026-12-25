@@ -12,6 +12,7 @@ import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
+import kotlin.test.assertTrue
 
 private fun habitJson(seriesId: String, name: String) =
     """{"seriesId":"$seriesId","name":"$name","status":"active","enabledOn":"2026-12-01",
@@ -100,6 +101,28 @@ class MergedHabitsRepositoryTest {
             listOf(true, true, false, false),
             recorder.requests.map { it.url.encodedPath.startsWith("/api/spaces/$SPACE_B/api/") },
         )
+    }
+
+    @Test fun `a series of a project that did not answer is still completed there`() = runTest {
+        habits[SPACE_B] = listOf(habitJson("b", "B"))
+        val repository = repository()
+        load(repository)
+        failing = setOf(SPACE_B)
+        load(repository)
+        failing = emptySet()
+        recorder.requests.clear()
+
+        repository.complete("b", "2026-12-25")
+
+        assertTrue(recorder.requests.single().url.encodedPath.startsWith("/api/spaces/$SPACE_B/api/"))
+    }
+
+    @Test fun `the open task of a shared habit is known to be in its space`() = runTest {
+        habits[SPACE_B] = listOf(habitJson("b", "B").replace("\"days\":[]", "\"currentItemId\":\"task-b\",\"days\":[]"))
+
+        load(repository())
+
+        assertEquals(Tenant.Space(SPACE_B), shared.tenants.of("task-b"))
     }
 
     @Test fun `fifty shared projects are read in one call`() = runTest {

@@ -330,9 +330,8 @@ class TasksViewModel internal constructor(
         viewModelScope.launch {
             writes.withLock {
                 ensureActive()
-                val first = moveQueue.isEmpty()
                 moveQueue.addAll(moves)
-                nextMove(asked = first)
+                nextMove(asked = true)
             }
         }
     }
@@ -484,7 +483,8 @@ class TasksViewModel internal constructor(
                 if (written is RepositoryResult.Content) {
                     answered.record(task.id, edit.change, written.value)
                     // A target set in a space leaves the version as it is, also when the space refuses it later.
-                    val unversioned = edit.change is ItemChange.OneTarget && dependencies.access != null
+                    val inSpace = dependencies.access != null || current.tenant != Tenant.Personal
+                    val unversioned = edit.change is ItemChange.OneTarget && inSpace
                     val against = current.version.takeUnless { unversioned }
                     this@TasksViewModel.written.record(task.id, against, written.value)
                     val latest = loaded.named(task.id)?.takeIf { pendingWrites > 0 }
