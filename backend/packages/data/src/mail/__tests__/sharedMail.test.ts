@@ -25,8 +25,21 @@ import { createRuntimeRolePool, createTestTenant, getTestPool, resetDatabase } f
 import { LocalFsBlobStorageWriter } from "../blobStorage.js";
 import type { MailContentProviders } from "../mailMessageContent.js";
 import { getMailThreadDetail } from "../mailThreadDetail.js";
-import { createMailDraftCreateRouteHandler, createMailDraftReadRouteHandler } from "../mailDraftRouteHandlers.js";
+import {
+  createMailDraftCreateRouteHandler,
+  createMailDraftReadRouteHandler,
+  createMailDraftUpdateRouteHandler,
+} from "../mailDraftRouteHandlers.js";
 import { sendMailDraft } from "../mailDraftSend.js";
+import { createMailThreadGetUserTool } from "../mailAgentTools.js";
+import { mailGlobalSearchGroup } from "../mailGlobalSearchGroup.js";
+import { reassignThread } from "../mailMessageMetaStore.js";
+import { createMailThreadProjectRemoveRouteHandler } from "../mailThreadRoutes.js";
+import { saveSpaceMailAttachment } from "../sharedMail/spaceReads.js";
+import { deleteSpace } from "../../tenancy/spaceDeletion.js";
+import { detachUsersFromSpaces } from "../../tenancy/spaceMemberErasure.js";
+import { handleTenantPurgeTask } from "../../tenancy/tenantPurgeJob.js";
+import { leaveSpace } from "../../tenancy/spaceMembers.js";
 import { handleShareMailReplyTask } from "../sharedMail/replyTo.js";
 import { recordingTransport, sendAdapters, transportFor } from "../../testSupport/mailSendFakes.js";
 import {
@@ -59,6 +72,7 @@ let ingest: ReturnType<typeof createMoveFixtureIngest>;
 /** The users the provider was asked for, one entry per message read. */
 let providerReads: string[];
 let providerBody: () => Promise<string>;
+let beforeAttachmentRead: () => Promise<void>;
 
 async function newAccount(role: Member["role"]): Promise<Member> {
   const tenantId = await createTestTenant(admin, { status: "provisioning" });
@@ -82,8 +96,22 @@ const inMember = <T>(member: Member, fn: () => Promise<T>): Promise<T> => runInT
 const inSpaceAs = <T>(member: Member, fn: () => Promise<T>): Promise<T> =>
   runAsSystem("test", () => runInSpace(spaceId, { userId: member.userId, role: member.role }, fn));
 
+/** The personal files of mail; `beforeAttachmentRead` runs while a copy is being made. */
+function attachmentStorage(): LocalFsBlobStorageWriter {
+  const storage = new LocalFsBlobStorageWriter(mailRoot);
+  const read = storage.readStream.bind(storage);
+  storage.readStream = (key, range) =>
+    Readable.from(
+      (async function* () {
+        await beforeAttachmentRead();
+        yield* read(key, range);
+      })(),
+    );
+  return storage;
+}
+
 const providers = (member: Member): MailContentProviders => ({
-  attachmentStorage: new LocalFsBlobStorageWriter(mailRoot),
+  attachmentStorage: attachmentStorage(),
   filesStorage: new LocalFsBlobStorageWriter(filesRoot),
   createGmailClient: () => ({
     fetchMessage: async () => {
@@ -118,6 +146,8 @@ interface Sent {
   index?: boolean;
   folder?: "inbox" | "junk";
   from?: string;
+  /** A stored attachment `plan.pdf` of its own. */
+  file?: boolean;
 }
 
 function receive(member: Member, sent: Sent): Promise<{ emailId: string; threadId: string }> {
@@ -132,7 +162,21 @@ function receive(member: Member, sent: Sent): Promise<{ emailId: string; threadI
       ...(sent.from === undefined ? {} : { from: sent.from }),
       content: sent.index
         ? { contentState: "index", snippet: "snippet only", attachments: [] }
-        : { contentState: "full", bodyText: sent.body ?? sent.id, attachments: [] },
+        : {
+            contentState: "full",
+            bodyText: sent.body ?? sent.id,
+            attachments: sent.file
+              ? [
+                  {
+                    filename: "plan.pdf",
+                    contentType: "application/pdf",
+                    contentId: null,
+                    disposition: "attachment" as const,
+                    openStream: () => Readable.from([PDF]),
+                  },
+                ]
+              : [],
+          },
     });
     return { emailId, threadId: await moveFixtureThreadOf(pool, emailId) };
   });
@@ -228,6 +272,7 @@ describe("the mail of a shared project", () => {
     mailRoot = await mkdtemp(join(tmpdir(), "alldots-shared-mail-mail-"));
     providerReads = [];
     providerBody = () => Promise.resolve("the text behind the greenhouse");
+    beforeAttachmentRead = () => Promise.resolve();
     ingest = createMoveFixtureIngest(pool, new LocalFsBlobStorageWriter(mailRoot));
     owner = await newAccount("owner");
     spaceId = await createSpace(pool, { ownerUserId: owner.userId, name: "Shared" });
@@ -446,5 +491,246 @@ describe("the mail of a shared project", () => {
       createMailDraftReadRouteHandler(pool)({ ...replyContext(owner), params: { id: created.body.id }, body: null }),
     );
     expect(read.body.replyTo).toEqual({ ...replyTo, projectIds: [project] });
+  });
+
+  const projectFiles = async () => {
+    const { rows } = await admin.query<{ id: string }>(
+      `SELECT i.id FROM items i JOIN databases d ON d.tenant_id = i.tenant_id AND d.id = i.database_id
+        WHERE i.tenant_id = $1 AND d.owner_module_id = 'files' AND i.deleted_at IS NULL`,
+      [spaceId],
+    );
+    return rows.map((row) => row.id);
+  };
+
+  const removeAsSpaceMember = async (member: Member) => {
+    const [thread] = (await listThreads(member)).threads;
+    if (!thread) throw new Error("No thread in the space");
+    return inSpaceAs(member, () =>
+      createMailThreadProjectRemoveRouteHandler(pool)({
+        params: { threadId: thread.threadId },
+        req: { url: `/?projectId=${project}` },
+      }),
+    );
+  };
+
+  async function shared(): Promise<string> {
+    const threadId = await conversation();
+    await share(editor, threadId);
+    await runShare(editor, threadId);
+    return threadId;
+  }
+
+  it("is found by a word, tells the adder which thread is theirs and is marked for a model", async () => {
+    const threadId = await shared();
+    const search = (member: Member) =>
+      inSpaceAs(member, () =>
+        withTransaction(pool, (client) =>
+          mailGlobalSearchGroup.prepare(undefined)(client, {
+            q: "greenhouse",
+            limit: 10,
+            humanActor: true,
+            buildQuery: () => ({ sql: "", params: [] }),
+          }),
+        ),
+      );
+    expect((await search(owner)).items.map((item) => ("mine" in item ? item.mine : undefined))).toEqual([null]);
+    expect((await search(editor)).items.map((item) => ("mine" in item ? item.mine : undefined))).toEqual([threadId]);
+
+    const [thread] = (await listThreads(owner)).threads;
+    const read = await inSpaceAs(owner, () =>
+      createMailThreadGetUserTool(pool)(owner.userId, { threadId: thread?.threadId }),
+    );
+    expect(read.result).toContain("content of others");
+  });
+
+  it.each(["while the bytes are copied", "while the provider is read"])(
+    "brings nothing back when it is taken out %s",
+    async (moment) => {
+      const first = await receive(editor, { id: "<1@x.test>", day: 1, body: "about the hedge", file: true });
+      await receive(editor, { id: "<2@x.test>", day: 2, refs: ["<1@x.test>"], index: true });
+      let taken = false;
+      const takeOut = async () => {
+        if (taken) return;
+        taken = true;
+        await unshare(editor, first.threadId);
+      };
+      if (moment === "while the bytes are copied") beforeAttachmentRead = takeOut;
+      else providerBody = () => takeOut().then(() => "too late");
+      await share(editor, first.threadId);
+      await runShare(editor, first.threadId);
+      await runSpaceJobs();
+
+      expect(taken).toBe(true);
+      expect(await mailRows()).toEqual([]);
+      expect(await filesUnder(filesRoot)).toEqual([]);
+    },
+  );
+
+  it("stays out when another member removes it, though the adder gets a new message before and after", async () => {
+    const threadId = await shared();
+    await removeAsSpaceMember(owner);
+    await receive(editor, { id: "<5@x.test>", day: 5, refs: ["<1@x.test>"], body: "before the link is gone" });
+    await runShare(editor, threadId);
+    await runSpaceJobs();
+    await receive(editor, { id: "<6@x.test>", day: 6, refs: ["<1@x.test>"], body: "after it" });
+    await runShare(editor, threadId);
+
+    expect(await mailRows()).toEqual([]);
+    expect(
+      (await admin.query("SELECT 1 FROM personal_space_links WHERE tenant_id = $1", [editor.tenantId])).rows,
+    ).toEqual([]);
+  });
+
+  it("counts two merged threads of one account as one source", async () => {
+    const threadId = await shared();
+    const other = await receive(editor, { id: "<b@x.test>", day: 7, body: "another conversation" });
+    await share(editor, other.threadId);
+    await runShare(editor, other.threadId);
+    await inMember(editor, () => withTransaction(pool, (client) => reassignThread(client, other.threadId, threadId)));
+    await runShare(editor, threadId);
+
+    expect((await listThreads(owner)).threads).toHaveLength(1);
+    expect((await threadDetail(owner)).messages).toHaveLength(4);
+    await unshare(editor, threadId);
+    await runSpaceJobs();
+    expect(await mailRows()).toEqual([]);
+  });
+
+  it("is there once when two members add it at the same time", async () => {
+    const threadId = await conversation();
+    const own = await receive(owner, { id: "<1@x.test>", day: 1, body: "first about the hedge" });
+    await Promise.all([share(editor, threadId), share(owner, own.threadId)]);
+    await Promise.all([runShare(editor, threadId), runShare(owner, own.threadId)]);
+
+    expect((await listThreads(owner)).threads).toHaveLength(1);
+    expect((await threadDetail(owner)).messages).toHaveLength(3);
+  });
+
+  it("keeps a saved attachment as a file of the project and makes none by itself", async () => {
+    await shared();
+    expect(await projectFiles()).toEqual([]);
+    const second = (await threadDetail(owner)).messages[1];
+    const file = second?.attachments[0];
+    if (!second || !file) throw new Error("No attachment");
+    const saved = await inSpaceAs(owner, () =>
+      saveSpaceMailAttachment(pool, { emailId: second.emailId, attachmentId: file.attachmentId }),
+    );
+    await removeAsSpaceMember(owner);
+    await runSpaceJobs();
+
+    expect(await projectFiles()).toEqual([saved.fileItemId]);
+    expect(await filesUnder(filesRoot)).toHaveLength(1);
+  });
+
+  it("keeps what a member added when they leave, and adds nothing of theirs any more", async () => {
+    const threadId = await shared();
+    const viewer = await joinSpace("viewer");
+    await expect(removeAsSpaceMember(viewer)).rejects.toMatchObject({ code: "space_read_only" });
+    await runAsSystem("test", () => leaveSpace(pool, spaceId, editor.userId));
+    await receive(editor, { id: "<5@x.test>", day: 5, refs: ["<1@x.test>"], body: "after leaving" });
+    await runShare(editor, threadId);
+
+    expect((await threadDetail(owner)).messages).toHaveLength(3);
+  });
+
+  it.each([
+    ["the adder's account is erased", () => runAsSystem("test", () => detachUsersFromSpaces(pool, [editor.userId]))],
+    [
+      "the space ends",
+      async () => {
+        await runAsSystem("test", () =>
+          deleteSpace(pool, { spaceId, actorUserId: owner.userId, confirmName: "Shared" }),
+        );
+        await handleTenantPurgeTask(pool, { files: filesRoot, mailAttachments: mailRoot });
+      },
+    ],
+  ])("leaves no row and no file of it when %s", async (_name, end) => {
+    await shared();
+    await end();
+    if (await admin.query("SELECT 1 FROM tenants WHERE id = $1", [spaceId]).then((r) => r.rowCount)) {
+      await runSpaceJobs();
+    }
+
+    expect(await mailRows()).toEqual([]);
+    expect(await filesUnder(filesRoot)).toEqual([]);
+  });
+
+  it("shows the snippet and why while the account is switched off, and the text after", async () => {
+    const threadId = await conversation();
+    const pausedAt = (value: string) =>
+      admin.query(`UPDATE mail_account_sync_state SET sync_paused_at = ${value} WHERE tenant_id = $1`, [
+        editor.tenantId,
+      ]);
+    await pausedAt("now()");
+    await share(editor, threadId);
+    await expect(runShare(editor, threadId)).rejects.toThrow();
+    const missing = (await threadDetail(owner)).messages[1];
+    if (!missing) throw new Error("No second message");
+    expect(await inSpaceAs(owner, () => readSpaceMailContent(pool, missing.emailId, false))).toMatchObject({
+      contentState: "remote",
+      reason: "mailboxUnavailable",
+    });
+
+    await pausedAt("NULL");
+    await runShare(editor, threadId);
+    expect(await inSpaceAs(owner, () => readSpaceMailContent(pool, missing.emailId, false))).toMatchObject({
+      contentState: "full",
+    });
+  });
+
+  it("does not share a forward or a viewer's answer, and drops replyTo for one who left", async () => {
+    await shared();
+    const viewer = await joinSpace("viewer");
+    const [first] = (await threadDetail(owner)).messages;
+    if (!first) throw new Error("No message");
+    const replyTo = { spaceId, emailId: first.emailId };
+    const draft = (member: Member, mode: "reply" | "forward") =>
+      inMember(member, () =>
+        createMailDraftCreateRouteHandler(pool, { maxFileSizeBytes: 1_000_000 })({
+          ...replyContext(member),
+          body: {
+            mailboxId: member.mailbox.id,
+            mode,
+            body: "text",
+            replyTo,
+          },
+        }),
+      );
+    const send = (member: Member, id: string) =>
+      inMember(member, () => sendMailDraft(pool, id, sendAdapters(transportFor(recordingTransport()))));
+    const replyJobs = async () =>
+      (
+        await admin.query<{ payload: { payload?: unknown } }>(
+          `SELECT j.payload FROM graphile_worker._private_jobs j
+             JOIN graphile_worker._private_tasks t ON t.id = j.task_id WHERE t.identifier = 'shareMailReply'`,
+        )
+      ).rows;
+
+    const forward = await draft(owner, "forward");
+    await inMember(owner, () =>
+      createMailDraftUpdateRouteHandler(pool)({
+        ...replyContext(owner),
+        params: { id: forward.body.id },
+        body: { ifVersion: forward.body.version, to: [{ address: "x@example.test" }] },
+      }),
+    );
+    await send(owner, forward.body.id);
+    expect(await replyJobs()).toEqual([]);
+
+    const answer = await draft(viewer, "reply");
+    await send(viewer, answer.body.id);
+    for (const job of await replyJobs()) {
+      await inMember(viewer, () => handleShareMailReplyTask(pool, job.payload.payload));
+    }
+    expect(
+      (await admin.query("SELECT 1 FROM personal_space_links WHERE tenant_id = $1", [viewer.tenantId])).rows,
+    ).toEqual([]);
+
+    const kept = await draft(viewer, "reply");
+    await runAsSystem("test", () => leaveSpace(pool, spaceId, viewer.userId));
+    const read = await inMember(viewer, () =>
+      createMailDraftReadRouteHandler(pool)({ ...replyContext(viewer), params: { id: kept.body.id }, body: null }),
+    );
+    expect(read.body.replyTo ?? null).toBeNull();
   });
 });
