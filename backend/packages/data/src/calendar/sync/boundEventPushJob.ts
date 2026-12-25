@@ -899,6 +899,7 @@ async function takeRemoteDeletion(
   await inPersonalTenantScopeOf(context.pool, context.target.userId, () =>
     storeInMemberTenant(context, plan, async (client) => {
       await deleteBoundEventRemoteStates(client, state.calendarItemId, [state.remoteId]);
+      await notifyReplaced(client, calendar, applied.kind === "applied" ? (applied.replaced ?? []) : []);
       if ((overwritten.length > 0 && reset !== "earlier") || resumed?.isNoticeDue === true) {
         const values = isReset ? valuesOf(plan.fields, overwritten) : [];
         const version = deletedVersionOf(state);
@@ -956,7 +957,12 @@ async function takeRemoteVersion(
     applied = await applyBoundChangeInSpace(
       context.pool,
       { kind: "update", live: { row: state, binding: sourceBindingOf(context) }, event: remote },
-      { mergeOfRevision: context.revision, exceptionDays, takesWaiting: merge.overwritten.length > 0 },
+      {
+        mergeOfRevision: context.revision,
+        exceptionDays,
+        replaces: replaced,
+        takesWaiting: merge.overwritten.length > 0 && replaced.length === 0,
+      },
     );
   } catch (error) {
     if (!(error instanceof ValidationError)) throw error;
@@ -968,18 +974,18 @@ async function takeRemoteVersion(
   if (applied.kind === "ended") return settle(context, "sent", null, { kind: "nothing" });
   if (applied.kind === "pendingPush") return { kind: "superseded" };
   const isNoticeDue = applied.kind === "applied" && applied.resumed?.isNoticeDue === true;
-  // What an earlier run of a sync replaced and could not tell.
-  const carried = applied.kind === "applied" ? (applied.replaced ?? []) : [];
+  // With what an earlier run replaced and could not tell.
+  const carried = applied.kind === "applied" ? (applied.replaced ?? []).flatMap((notice) => notice.values) : [];
+  const values = carried.length === 0 ? replaced : carried;
   const needsPush = changedEventFields(remote.fields, merge.fields).length > 0;
   const outcome = await inPersonalTenantScopeOf(context.pool, context.target.userId, async () => {
     await storeInMemberTenant(context, plan, async (client) => {
       await storeMerged(client, state, remote, { ref: remote, fields: remote.fields });
       const calendar = calendarOf(plan.ids, endpoint, context.spaceId);
-      await notifyReplaced(client, calendar, carried);
-      if (merge.overwritten.length > 0 || isNoticeDue) {
+      if (merge.overwritten.length > 0 || isNoticeDue || values.length > 0) {
         // Without an ETag the version has no name of its own.
         const version = remote.etag === null ? `overwritten:${randomUUID()}` : overwrittenVersionOf(remote);
-        await notifyOverwritten(client, calendar, context.eventItemId, merge.fields.name, version, replaced);
+        await notifyOverwritten(client, calendar, context.eventItemId, merge.fields.name, version, values);
       }
     });
     if (!needsPush) return "sent" as const;

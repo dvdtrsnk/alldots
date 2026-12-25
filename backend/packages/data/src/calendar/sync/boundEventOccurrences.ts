@@ -1,4 +1,5 @@
 import type { PoolClient } from "pg";
+import { EVENT_SERIES_ID_PROPERTY_KEY } from "../eventOccurrenceId.js";
 
 /**
  * The live occurrence item of a series for the day of `recurrenceId`: the one that names exactly this start, else one
@@ -35,6 +36,17 @@ export async function trashedOccurrenceIds(
         AND (properties->>'occurrenceDate' = $3 OR ($4 AND left(properties->>'recurrenceId', 10) = $3))
       ORDER BY id`,
     [eventsDatabaseId, seriesId, day, byStart],
+  );
+  return rows.map((row) => row.id);
+}
+
+/** The live occurrence items of the series. */
+export async function seriesItemIds(client: PoolClient, eventsDatabaseId: string, masterId: string): Promise<string[]> {
+  const { rows } = await client.query<{ id: string }>(
+    `SELECT id FROM items
+      WHERE database_id = $1 AND deleted_at IS NULL AND properties->>$3 = $2
+      ORDER BY id`,
+    [eventsDatabaseId, masterId, EVENT_SERIES_ID_PROPERTY_KEY],
   );
   return rows.map((row) => row.id);
 }

@@ -2,6 +2,7 @@
 // pairing of a member's copies of space Events, the changes of bound events applied to the space and stored in the
 // member's tenant, the series a binding that ended gives back to the personal sync, and the pushes that waited for the
 // account. The space side of one change is `boundEventSync.ts`.
+import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import type { Pool, PoolClient } from "pg";
 import { errorName, runDetachedAsSystem, runInTenant } from "@alldots/shared";
@@ -926,7 +927,8 @@ export async function applyBoundOperation(
     if (outcome.keptInSpace === true && outcome.spaceEventId !== null) {
       const { accountItemId, ids } = input;
       const calendar = { ids, calendarItemId, accountItemId, spaceId: binding.spaceId };
-      const version = overwrittenVersionOf(event);
+      // Without an ETag the version has no name of its own.
+      const version = event.etag === null ? `overwritten:${randomUUID()}` : overwrittenVersionOf(event);
       await notifyOverwritten(client, calendar, outcome.spaceEventId, event.fields.name, version);
     }
     const isHeld = outcome.heldBack === true;
