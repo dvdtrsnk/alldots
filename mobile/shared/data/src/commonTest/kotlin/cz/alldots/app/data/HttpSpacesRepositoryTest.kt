@@ -5,6 +5,8 @@ import cz.alldots.app.core.InMemorySessionStorage
 import cz.alldots.app.core.SpaceRefusal
 import cz.alldots.app.core.SpaceRole
 import cz.alldots.app.core.StoredSession
+import cz.alldots.app.domain.AcceptedInvitation
+import cz.alldots.app.domain.CalendarWriteThrough
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.Space
 import cz.alldots.app.domain.SpaceFeedLink
@@ -15,6 +17,7 @@ import cz.alldots.app.domain.SpaceMember
 import cz.alldots.app.domain.SpaceMemberState
 import cz.alldots.app.domain.SpaceOutcome
 import cz.alldots.app.domain.SpaceProfileChange
+import cz.alldots.app.domain.SpaceProject
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
 import io.ktor.http.HttpHeaders
@@ -22,8 +25,10 @@ import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.jsonPrimitive
 import kotlin.test.Test
@@ -173,9 +178,13 @@ class HttpSpacesRepositoryTest {
         writes.forEach { (route, body, call) ->
             val recorder = recorder(body = """{"ok":true}""")
             call(repository(recorder))
-            val request = recorder.requests.single()
-            assertEquals(route, "${request.method.value} ${request.url.encodedPath}")
-            assertEquals(body.orEmpty(), recorder.bodies.single().decodeToString(), route)
+            // A leave and an acceptance read the list of spaces again.
+            val reread = route.endsWith("/leave") || route.endsWith("/accept")
+            assertEquals(
+                listOfNotNull(route, "GET /api/spaces".takeIf { reread }),
+                recorder.requests.map { "${it.method.value} ${it.url.encodedPath}" },
+            )
+            assertEquals(body.orEmpty(), recorder.bodies.first().decodeToString(), route)
         }
     }
 
@@ -211,9 +220,11 @@ class HttpSpacesRepositoryTest {
 
     @Test fun `the member's switch is read and set in the path of the space`() = runTest {
         val read = recorder(body = """{"writeThrough":true}""")
-        assertEquals(true, repository(read).writeThrough("s1").done())
-        val off = recorder(body = """{"writeThrough":false}""")
-        assertEquals(false, repository(off).setWriteThrough("s1", false).done())
+        assertEquals(CalendarWriteThrough(true, 0), repository(read).writeThrough("s1").done())
+        val connected = recorder(body = """{"writeThrough":false,"connectedEvents":3}""")
+        assertEquals(CalendarWriteThrough(false, 3), repository(connected).writeThrough("s1").done())
+        val off = recorder(body = """{"writeThrough":false,"connectedEvents":3}""")
+        assertEquals(CalendarWriteThrough(false, 3), repository(off).setWriteThrough("s1", false).done())
 
         assertEquals(
             listOf("GET /api/spaces/s1/api/calendar/write-through", "PUT /api/spaces/s1/api/calendar/write-through"),
@@ -264,6 +275,70 @@ class HttpSpacesRepositoryTest {
         )
     }
 
+    @Test fun `a space its members and its invitations are read with and without a project`() = runTest {
+        val project = """"project":{"id":"p1","name":"Chalupa"}"""
+        val spaces = repository(recorder(body = """{"spaces":[$SPACE,${SPACE.dropLast(1)},$project}]}"""))
+            .spaces().content()
+        assertEquals(listOf(null, SpaceProject("p1", "Chalupa")), spaces.map { it.project })
+
+        val members = """{"members":[{"userId":"u1","displayName":"Jana","email":null,"role":"owner",
+            "state":"active"}]}"""
+        assertEquals("", repository(recorder(body = members)).members("s1").done().single().email)
+
+        val offer = """"inviterName":"Jana","role":"viewer","createdAt":"c","expiresAt":"e""""
+        val offers = """{"invitations":[{"id":"o1","spaceName":"Rodina",$offer},
+            {"id":"o2",$offer,$project},{"id":"o3",$offer}]}"""
+        assertEquals(
+            listOf("Rodina" to null, "Chalupa" to SpaceProject("p1", "Chalupa"), "" to null),
+            repository(recorder(body = offers)).offers().content().map { it.spaceName to it.project },
+        )
+    }
+
+    @Test fun `an acceptance says which project it gave when the server names one`() = runTest {
+        listOf(
+            "" to null,
+            "accepted" to null,
+            """{"ok":true}""" to null,
+            """{"spaceId":"s1"}""" to null,
+            """{"spaceId":"s1","project":{"id":"p1","name":"Chalupa"}}""" to
+                AcceptedInvitation("s1", SpaceProject("p1", "Chalupa")),
+        ).forEach { (body, accepted) ->
+            assertEquals(accepted, repository(recorder(body = body)).accept("o1").done(), body)
+        }
+    }
+
+    @Test fun `a leave and an acceptance stand when the list of spaces cannot be read after them`() = runTest {
+        listOf<suspend (HttpSpacesRepository) -> RepositoryResult<SpaceOutcome<Any?>>>(
+            { it.leave("s1") },
+            { it.accept("o1") },
+        ).forEach { call ->
+            val recorder = Recorder { request ->
+                if (request.url.encodedPath == "/api/spaces") {
+                    json("", HttpStatusCode.InternalServerError)
+                } else {
+                    json("""{"ok":true}""")
+                }
+            }
+            assertIs<SpaceOutcome.Done<Any?>>(call(repository(recorder)).content())
+            assertEquals("/api/spaces", recorder.requests.last().url.encodedPath)
+        }
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test fun `after a leave the space is named as lost`() = runTest {
+        val recorder = Recorder { request ->
+            json(if (request.url.encodedPath == "/api/spaces") """{"spaces":[]}""" else """{"ok":true}""")
+        }
+        val lost = mutableListOf<String>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            recorder.api.lostSpaces.collect { lost += it }
+        }
+
+        repository(recorder).leave("s1").done()
+
+        assertEquals(listOf("s1"), lost)
+    }
+
     @Test fun `each refusal code of the server is its own refusal on every write`() = runTest {
         val refusals = listOf(
             HttpStatusCode.NotFound to ("not_found" to SpaceRefusal.NOT_FOUND),
@@ -272,6 +347,7 @@ class HttpSpacesRepositoryTest {
             HttpStatusCode.Conflict to ("space_member_is_owner" to SpaceRefusal.MEMBER_IS_OWNER),
             HttpStatusCode.TooManyRequests to ("rate_limited" to SpaceRefusal.RATE_LIMITED),
             HttpStatusCode.BadRequest to ("validation_failed" to SpaceRefusal.VALIDATION_FAILED),
+            HttpStatusCode.Conflict to ("project_transfer_running" to SpaceRefusal.TRANSFER_RUNNING),
         )
 
         refusals.forEach { (status, coded) ->
@@ -336,11 +412,16 @@ class HttpSpacesRepositoryOfflineTest {
     private val requests = mutableListOf<String>()
     private var reachable = true
     private var members = MEMBERS
+    private var answersRefused = false
 
     private fun TestScope.repository(): HttpSpacesRepository {
         val engine = MockEngine { request ->
             if (!reachable) error("no network")
             requests += "${request.method.value} ${request.url.encodedPath}"
+            val path = request.url.encodedPath
+            if (answersRefused && path.startsWith("/api/space-invitations/")) {
+                return@MockEngine respond(refusalBody("not_found"), HttpStatusCode.NotFound)
+            }
             val body = when (request.url.encodedPath) {
                 "/api/spaces" -> if (request.method == HttpMethod.Get) SPACES else """{"space":$SPACE}"""
                 "/api/spaces/s1/members" -> members
@@ -368,6 +449,23 @@ class HttpSpacesRepositoryOfflineTest {
         assertEquals(members, repository.members("s1").content())
         assertEquals(offers, repository.offers().content())
         assertEquals(sent, requests.size)
+    }
+
+    @Test fun `after a refused answer to an invitation the list is read from the server`() = runTest {
+        listOf<suspend (HttpSpacesRepository) -> RepositoryResult<SpaceOutcome<Any?>>>(
+            { it.accept("o1") },
+            { it.decline("o1") },
+        ).forEach { answer ->
+            val repository = repository()
+            repository.offers().content()
+            answersRefused = true
+            assertEquals(SpaceOutcome.Refused(SpaceRefusal.NOT_FOUND), answer(repository).content())
+            requests.clear()
+
+            repository.offers().content()
+
+            assertEquals(listOf("GET /api/space-invitations"), requests)
+        }
     }
 
     @Test fun `the current members are read from the server past the kept answer which stays as it was`() = runTest {

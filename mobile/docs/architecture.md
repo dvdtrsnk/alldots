@@ -539,6 +539,9 @@ process over `HttpPushRepository` (`shared/data`: `POST /api/push-subscriptions`
   Podrobnosti sheet, `task_id` (a task's reminder) the task's, all over the Calendar
   stack; with a `space_id` the item opens in that space (`NotificationTarget.Event` and `.Task` carry it). The target waits in `AppNotifications` until a signed-in scene takes it,
   and `NavigationContext.whenShown(_:route:)` waits for the Calendar stack to register.
+  A `link_href` of `?page=project-invitations` (`NotificationTarget.ProjectInvitations`), of
+  `?page=project&id=<project>&space=<space>` (`.Project`, only with both values) or of `?page=projects` (`.Projects`)
+  opens the spaces page of the profile on the iPhone and iPad and nothing on the Mac.
   A `link_href` with an `approvalRequestId` is a request of Semp that waits for approval
   (`NotificationTarget.Approval`, with the `space_id` when it belongs to a space): it opens in the Semp chat instead, on
   the approvals with that request on top (`SempRoute.approval`), over the page an open chat shows, unless the wake guard
@@ -1006,6 +1009,26 @@ it holds the steps. Following the Settings feature, a new feature touches:
 - The feature's Gradle module, Apple targets and copy keys in
   `scripts/architecture-policy.json`.
 
+## Sharing a project
+
+A project is shared, its people are managed and its sharing is ended through `ProjectSharingViewModel`, one per
+project, and the invitations that wait for an answer are accepted or declined through `ProjectInvitationsViewModel`
+(`shared/presentation`, built by `ProjectSharingSDK`). Every app has them, and only the Apple apps host them.
+`ProjectSharingRepository` talks to `/api/projects/<id>/sharing` of the person's own data; members, invitations, roles,
+the feed link and the calendar write-through switch of a shared project are the requests of `SpacesRepository`, by the
+id of the space the sharing names.
+
+- Nothing but reads is sent before the person confirms the preview of what sharing would do.
+- Moving a project takes a while and no frame of the sync socket carries its progress, so while the state is preparing
+  or ending the ViewModel asks for it again and again, more slowly while the asking fails. A sheet that was closed and
+  opened again reads where the move is from the server.
+- A start and an end of a sharing go out after every write that waits in the queue (`goesLast`), so the project moves
+  with what the person changed. When the waiting writes cannot be sent, they are not sent either.
+- Nothing of the sharing is kept on the device and nothing of it is queued: its routes are not in `OfflineRoutes`.
+- The invitations are read at the start, on a retry and after a change the window sees; no notification is needed.
+- A space may answer with no project, and an invitation with no space name; the app takes both until the screens that
+  manage a space by its own id are removed (sp-095075f8-d646-4718-a275-e72b19a0fec9).
+
 ## Kept data
 
 The shared layer keeps the answers of the offline set, the pages and the write queue, and the mail thread lists.
@@ -1025,14 +1048,15 @@ change (`ReadingAgain` in `OfflineLayer`)
 Writes whose answer has to be the server's own go out last (`AuthenticatedApi.send` with `goesLast`,
 `OfflineLayer.sendLast`): sharing an event into a space, accepting its merge, disconnecting a tool server of a space,
 linking a mail thread to a project of a space and removing the link, the task and the copy of an attachment a linked
-thread makes there, the confirmation of an Inbox card into a project of a space and its undo, and a decision made in the
-approvals of Semp or in a conversation. They first replay the queue, even during a backoff or while the process counts
-itself offline, and write the kept note texts of the personal tenant, and they are sent only when the queue as stored is
-empty and no such text waits, with every id the device made replaced by the server's. When that takes longer than 10
-seconds in all, or the server cannot be reached, they fail as `UNAVAILABLE`, and when the server refuses a queued write
-meanwhile as `REJECTED`, both without having been sent; a refused note text does not hold them back. With nothing
-waiting they go out at once. One that was sent makes the kept answers stale also when it failed, because its answer may
-have been lost. Every other write outside the offline set goes out without this wait.
+thread makes there, the confirmation of an Inbox card into a project of a space and its undo, starting and ending the
+sharing of a project, and a decision made in the approvals of Semp or in a conversation. They first replay the queue,
+even during a backoff or while the process counts itself offline, and write the kept note texts of the personal tenant,
+the end of a sharing those of the spaces too because the device loses the space of the project with it. They are sent
+only when the queue as stored is empty and no such text waits, with every id the device made replaced by the server's.
+When that takes longer than 10 seconds in all, or the server cannot be reached, they fail as `UNAVAILABLE`, and when the
+server refuses a queued write meanwhile as `REJECTED`, both without having been sent; a refused note text does not hold
+them back. With nothing waiting they go out at once. One that was sent makes the kept answers stale also when it failed,
+because its answer may have been lost. Every other write outside the offline set goes out without this wait.
 
 A change on the server makes stale only the kept answers it can affect
 (`docs/adr/2026-12-16-mobile-a-change-makes-stale-only-the-kept-answers-it-can-affect.md`). `KeptChange` (`shared/data`)
