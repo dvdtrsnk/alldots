@@ -2,6 +2,8 @@ package cz.alldots.app.presentation
 
 import cz.alldots.app.core.AppModuleKey
 import cz.alldots.app.core.AudioRecorder
+import cz.alldots.app.domain.CatalogRepository
+import cz.alldots.app.domain.ItemMoveRepository
 import cz.alldots.app.domain.ItemRepository
 import cz.alldots.app.domain.MeetingRepository
 import cz.alldots.app.domain.RecordingsRepository
@@ -29,6 +31,8 @@ class RecordingsViewModelFactory(
     private val changes: Flow<Unit> = emptyFlow(),
     private val enabledAppModules: Flow<Set<AppModuleKey>> = emptyFlow(),
     private val switchedOffAppModules: Flow<Set<AppModuleKey>> = emptyFlow(),
+    private val catalog: CatalogRepository? = null,
+    private val moves: ItemMoveRepository? = null,
 ) {
     /** One new ViewModel per call; the caller owns it (see [ScreenViewModel]). */
     fun recordingsViewModel(): RecordingsViewModel = RecordingsViewModel(recordings, changes, switchedOffAppModules)
@@ -38,7 +42,13 @@ class RecordingsViewModelFactory(
         RecorderViewModel(eventId, recorder, recordings, meetings::page)
 
     fun transcriptViewModel(transcriptId: String): TranscriptViewModel =
-        TranscriptViewModel(transcriptId, transcripts, seats.seat(), switchedOffAppModules)
+        TranscriptViewModel(
+            transcriptId,
+            transcripts,
+            seats.seat(),
+            switchedOffAppModules,
+            projects = moveChoices(catalog, moves),
+        )
 
     fun meetingViewModel(eventId: String): MeetingViewModel =
         MeetingViewModel(eventId, details, meetings, recordings, transcripts, changes, enabledAppModules)
