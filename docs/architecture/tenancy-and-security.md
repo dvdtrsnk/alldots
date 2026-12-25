@@ -535,6 +535,11 @@ Only these sources may supply a tenant identity:
 - the authenticated session;
 - a space named by the request path, once the session user's active membership in it has been read (see
   [Requests in a space](#requests-in-a-space));
+- the tenant that holds an item a session user's request names and the asked tenant does not: one of the user's own
+  tenant and the spaces their active memberships name, each read in its own scope
+  (`projectTransfer/locateMovedItem.ts`);
+- a finished return in `project_transfers`, by which the former owner's request to a space that ended is served in
+  their personal tenant;
 - a space named by the arguments of a `space.*` tool of a Semp chat, once the active `owner` membership of the run's
   actor in it has been read;
 - a space named by the body of a personal route, or stored in a row of the user's own personal tenant, once that user's
@@ -614,7 +619,9 @@ A request names a space through the space-scoped path `/api/spaces/<id>/api/<res
   path.
 - **Edge check.** After authentication and before the body is read, `resolveSpaceIdentity` reads the session user's
   `active` membership in the named tenant, which must be an `active` tenant of kind `space`. A user without one (not a
-  member, removed, left), a personal tenant and an unknown id are one 404 `not_found` with one body. A `viewer` on a
+  member, removed, left), a personal tenant and an unknown id are one 404 `not_found` with one body (the former owner of
+  a space whose project came back is served instead, see
+  [Request handling](edges-io-and-errors.md#request-handling)). A `viewer` on a
   `write` route is refused 403 `space_read_only`, and an editor or a viewer on an `owner` route 403
   `space_owner_required`. The handler then runs in `runInSpace`, whose scope carries the acting
   member (user id and the role the edge read), with an identity whose `tenantId` is the space, `role` is `member` and

@@ -79,6 +79,8 @@ export type OutboundFrame = WithSpace<OutboundFrameBody>;
 type WithSpace<Frame> = Frame extends unknown ? Frame & { spaceId?: string } : never;
 
 type OutboundFrameBody =
+  | { type: "spaces" }
+  | { type: "doc:moved"; docId: string; itemId: string; movedTo: string | null }
   | {
       type: "invalidate";
       scope: "item";

@@ -127,7 +127,9 @@
 - An endpoint, socket frame, MCP tool or job must answer another tenant's id exactly as
   it answers a random id: same status, body and headers, and no branch such as an
   ETag/304 check taken before the tenant check. A difference is critical, because it
-  tells the caller that the foreign row exists.
+  tells the caller that the foreign row exists. The one exception is a session user who is a member of the tenant that
+  holds the item: a request for an item that moved between their tenants is answered `410 item_moved` or followed
+  there (`adapter/movedItems.ts`).
 - The SQL-injection finding of `tasks/security.md` item 2 (critical) covers test code, DDL
   and trigger or function bodies. Where a statement cannot take parameters, quote inside
   Postgres (`format('%I')`, `format('%L')`) or pass the value through a table or setting.

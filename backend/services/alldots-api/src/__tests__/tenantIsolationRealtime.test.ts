@@ -146,6 +146,8 @@ const OUTBOUND_TYPES = [
   "agent:event",
   "agent:delta",
   "doc:ack",
+  "doc:moved",
+  "spaces",
 ] as const satisfies readonly OutboundFrame["type"][];
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -1291,6 +1293,16 @@ const notifyCases = {
       },
     },
   },
+  reset: {
+    scenarios: {
+      "A's tenant reset tells A's sockets to read their spaces again": async () => {
+        await runInTenant(tenantA.tenantId, () => publishRealtimeMessage(pool, { type: "reset" }));
+        const frame = await a1.nextMatching((candidate) => candidate.kind === "text" && candidate.type === "spaces");
+        await expectNothingReceived(b1, tenantB);
+        return observedTypes([frame]);
+      },
+    },
+  },
   session_revoked: {
     scenarios: {
       "A's second session closes A2 only": async () => {
@@ -1478,6 +1490,30 @@ const outboundCases = {
   notification: producedBy("notification", notifyCases.notification_created),
   "agent:event": producedBy("agent:event", notifyCases.agent_run_event),
   "agent:delta": producedBy("agent:delta", streamCases.agent_run_delta),
+  spaces: producedBy("spaces", notifyCases.reset),
+  "doc:moved": {
+    scenarios: {
+      "a page that left for a space of A's is named to A only": async () => {
+        const spaceId = await createSpace(pool, { ownerUserId: tenantA.userId, name: "Moved pages" });
+        const itemId = await runInSpace(spaceId, { userId: tenantA.userId, role: "owner" }, () =>
+          createTestProjectItem(pool),
+        );
+        const docId = randomUUID();
+        // What a move leaves behind: the document, detached from the item that now is the space's.
+        await adminPool.query("INSERT INTO docs (tenant_id, id, detached_item_id, kind) VALUES ($1, $2, $3, 'page')", [
+          tenantA.tenantId,
+          docId,
+          itemId,
+        ]);
+        a1.sendJson({ type: "doc:open", docId });
+        const frame = await a1.nextMatching((candidate) => candidate.kind === "text" && candidate.type === "doc:moved");
+        expect(frame).toMatchObject({ body: { docId, itemId, movedTo: spaceId } });
+        b1.sendJson({ type: "doc:open", docId });
+        await expectNothingReceived(b1, tenantB);
+        return ["doc:moved"];
+      },
+    },
+  },
   "doc:ack": {
     scenarios: {
       "A1's stored update is acknowledged to A1 only, never to B1": async () => {

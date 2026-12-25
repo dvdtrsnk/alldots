@@ -1,6 +1,7 @@
 // A member's write of personal values: `PUT /api/items/:id/personal`. Unlike every other item write it changes no
 // shared content, so a viewer may make it; in a space it writes the member's own `member_property_values` rows and in a
 // personal tenant, where a personal property is an ordinary value, it updates the item.
+import { createActionQueueAffinity } from "../scheduler/actions.js";
 import type { PoolClient } from "pg";
 import { NotFoundError, ValidationError } from "../errors.js";
 import { runAfterCommit, withTransaction } from "../db/pool.js";
@@ -131,6 +132,17 @@ export async function setPersonalValuesWithClient(
     }),
   );
   return (await projectItemsForRead(client, [item]))[0]!;
+}
+
+/** A person's own values of an item of the tenant in scope, for a late request that names them beside shared ones. */
+export function writeOwnPersonalValues(
+  pool: ChokePointDeps["pool"],
+  itemId: string,
+  values: Record<string, unknown>,
+  userId: string,
+): Promise<ItemRow> {
+  const ops = createPersonalValueOps({ pool, queueAffinity: createActionQueueAffinity() });
+  return ops.setPersonalValues({ itemId, values }, userId, userId, { writerKind: "user" });
 }
 
 export function createPersonalValueOps(deps: Pick<ChokePointDeps, "pool" | "queueAffinity">) {
