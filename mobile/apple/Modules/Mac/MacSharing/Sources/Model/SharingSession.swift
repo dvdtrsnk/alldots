@@ -95,7 +95,9 @@ final class SharingSession: ObservableObject {
         guard effect == .projectGone, !askedToGo else { return }
         let alert = MacAlert(
             title: String(localized: "sharing.gone.title", bundle: .module),
-            message: String(format: String(localized: "sharing.gone.message", bundle: .module), projectName)
+            message: String(
+                format: String(localized: "sharing.gone.message", bundle: .module), locale: .current, projectName
+            )
         )
         let parent = window?.sheetParent ?? window
         let present = present

@@ -8,8 +8,10 @@ public enum OverviewScreenFactory {
 
     // MARK: - Screens
     /// `title` is the name of the space when the overview is the one of a space, and nil for the personal overview.
+    /// `top` is drawn above the first row of the list, and may show nothing.
     public static func overview(
         title: String? = nil,
+        top: AnyView? = nil,
         makeModel: @escaping @MainActor () -> any OverviewScreenModel,
         makeSearch: @escaping @MainActor () -> any SearchScreenModel,
         router: any OverviewRouting
@@ -18,7 +20,8 @@ public enum OverviewScreenFactory {
             viewModel: OverviewViewModel(model: makeModel(), router: router),
             makeSearch: makeSearch,
             router: router,
-            title: title
+            title: title,
+            top: top
         )
     }
 }

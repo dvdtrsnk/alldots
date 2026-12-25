@@ -92,6 +92,8 @@ final class MacPageProjectDeletionTests: XCTestCase {
         let models = ScriptedScreenModelFactory()
         models.projectSharing = { _ in model }
         return MacSharedProjectDeletion(models: models) { [self] alert, _ in
+            // As `MacAlert.present`: in a cancelled task nothing is shown.
+            guard !Task.isCancelled else { return false }
             alerts.append(alert)
             if alert.confirm != nil { meanwhile() }
             return true

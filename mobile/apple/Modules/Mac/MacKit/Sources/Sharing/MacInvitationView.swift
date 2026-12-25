@@ -31,7 +31,10 @@ public struct MacInvitationView: View {
     public var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(String(format: String(localized: "invitation.from", bundle: .module), invitation.inviterName))
+                Text(String(
+                    format: String(localized: "invitation.from", bundle: .module),
+                    locale: .current, invitation.inviterName
+                ))
                     .font(MacTypography.caption)
                     .foregroundStyle(.secondary)
                 Text(verbatim: invitation.projectName)
@@ -70,7 +73,9 @@ private extension MacInvitationView {
     }
 
     func label(_ key: String.LocalizationValue) -> Text {
-        Text(verbatim: String(format: String(localized: key, bundle: .module), invitation.projectName))
+        Text(verbatim: String(
+            format: String(localized: key, bundle: .module), locale: .current, invitation.projectName
+        ))
     }
 }
 

@@ -60,8 +60,8 @@ enum SharingQuestion {
     ) -> MacAlert {
         var titleText = String(localized: title, bundle: .module)
         var messageText = String(localized: message, bundle: .module)
-        if let name { titleText = String(format: titleText, name) }
-        if let person { messageText = String(format: messageText, person) }
+        if let name { titleText = String(format: titleText, locale: .current, name) }
+        if let person { messageText = String(format: messageText, locale: .current, person) }
         return MacAlert(
             title: titleText, message: messageText, confirm: String(localized: confirm, bundle: .module),
             cancel: String(localized: "sharing.cancel", bundle: .module), isDestructive: isDestructive

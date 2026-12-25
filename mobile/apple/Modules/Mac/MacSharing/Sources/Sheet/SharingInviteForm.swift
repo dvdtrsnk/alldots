@@ -52,7 +52,9 @@ struct SharingAddressFields: View {
             .onSubmit(submit)
             .accessibilityIdentifier(MacSharingIdentifiers.email)
         if let address = session.state.invalidAddress {
-            Text(String(format: String(localized: "sharing.invalidAddress", bundle: .module), address))
+            Text(String(
+                format: String(localized: "sharing.invalidAddress", bundle: .module), locale: .current, address
+            ))
                 .foregroundStyle(.red)
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -99,7 +101,7 @@ struct SharingPartOfShared: View {
 
     // MARK: - Body
     var body: some View {
-        Text(String(format: String(localized: "sharing.part", bundle: .module), name))
+        Text(String(format: String(localized: "sharing.part", bundle: .module), locale: .current, name))
             .fixedSize(horizontal: false, vertical: true)
     }
 }

@@ -120,7 +120,9 @@ private extension SharingPeople {
             .menuStyle(.button)
             .menuIndicator(.hidden)
             .fixedSize()
-            .macHelp(Text(verbatim: String(format: String(localized: "sharing.actions", bundle: .module), name)))
+            .macHelp(Text(verbatim: String(
+                format: String(localized: "sharing.actions", bundle: .module), locale: .current, name
+            )))
     }
 
     @ViewBuilder var invite: some View {

@@ -71,15 +71,17 @@ private extension MacSharedProjectDeletion {
     ) async -> Outcome {
         model.send(action)
         MacPageWork.shared.keep(while: { model.state.working }, isRefused: { model.state.writeFailure != nil })
-        // The request ends by itself, so it is waited for without a limit. It is waited for also when the page that
-        // asked is gone, so that its failure is still told: a task of its own takes no cancellation from the caller.
-        let waiting = Task { @MainActor in
-            await first(of: model, within: nil, where: { !$0.working })
+        // The request ends by itself, so it is waited for without a limit. It is waited for, and its failure told, also
+        // when the page that asked is gone: a task of its own takes no cancellation from the caller, and an alert
+        // presented in a cancelled task does not show.
+        let waiting = Task { @MainActor () -> Outcome in
+            guard let ended = await first(of: model, within: nil, where: { !$0.working }),
+                  session == MacPageWork.shared.endedSessions else { return .handled }
+            guard let failure = ended.writeFailure else { return .gone }
+            _ = await present(failureAlert(failure.macMessage), window)
+            return .handled
         }
-        guard let ended = await waiting.value, session == MacPageWork.shared.endedSessions else { return .handled }
-        guard let failure = ended.writeFailure else { return .gone }
-        _ = await present(failureAlert(failure.macMessage), window)
-        return .handled
+        return await waiting.value
     }
 
     func failureAlert(_ message: String) -> MacAlert {

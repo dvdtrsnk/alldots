@@ -6,7 +6,9 @@ extension MacAlert {
     public static func deletingSharedProject(named name: String) -> MacAlert {
         MacAlert(
             title: String(localized: "sharing.trash.title", bundle: .module),
-            message: String(format: String(localized: "sharing.trash.message", bundle: .module), name),
+            message: String(
+                format: String(localized: "sharing.trash.message", bundle: .module), locale: .current, name
+            ),
             confirm: String(localized: "sharing.trash.confirm", bundle: .module),
             cancel: String(localized: "sharing.cancel", bundle: .module),
             isDestructive: true
