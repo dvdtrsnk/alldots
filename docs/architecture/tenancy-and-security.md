@@ -151,7 +151,8 @@ tenant_memberships (tenant_id, user_id)`, next to the single-column key to `user
   (`personal_space_links`) is an edge between an item of the owner's and one of the space: the names of its relation
   (`database_key`, `relation_key`), both ends as tenant and item, and the edge's id and metadata. The other three name
   the space (`space_tenant_id`). A copy row names the person or company that stayed and its copy in the space with the
-  values the copy was made with (`base`), a copied file or subpage, or the inline database that moved and the hidden database its trashed rows
+  value of each field the copy last took from it, what the original has where a member keeps another value, and the edge
+  to each company that came from the original (`base`), a copied file or subpage, or the inline database that moved and the hidden database its trashed rows
   stay in. A parked row is a row, or a part of one, that the space has no place for (`table_name`, `parked_row`), kept
   for the way back. A create key names the item it made and the space the item is in now. An id of the space has no
   key, because it is a row of another tenant. Only `projectTransfer/` writes them, each through its own store.
@@ -525,9 +526,19 @@ system):
 - `pool.connect()` sets the GUC for the session, and `release` resets it. A failed reset destroys the
   connection.
 
-The transaction of `moveBetweenOwnTenants` begins in a system scope and is the only one in which the setting changes: it is
-set to the tenant of each half right before the half, so it changes from one tenant to the other once. No other code
-outside `pool.ts` sets `app.tenant_id`, which `moveBetweenOwnTenants.test.ts` checks in the sources.
+Two kinds of transaction change the setting, both begun in a system scope by `projectTransfer/moveBetweenOwnTenants.ts`:
+the setting is set to the tenant of each part right before the part. That of `moveBetweenOwnTenants` changes it from one
+tenant to the other once; that of `withinBothTenants`, which keeps a shared project's copy of a person or company in step,
+goes back and forth between the personal tenant of the original and the space. No other code outside `pool.ts` sets
+`app.tenant_id`, which `moveBetweenOwnTenants.test.ts` checks in the sources.
+
+Two paths cross from a personal tenant into a space this way, each for one user. The job `syncSharedCopy` runs in the
+tenant of an original, queued in the transaction that writes the original (its page: at most one run per 10 seconds of
+writes), and `POST /api/shared-projects/:projectId/copies` brings a person or company of the session user's own into a
+project (`bringIntoSharedProject`). Both first lock, `FOR SHARE`, the space's tenant row while `active` and the user's
+`active` membership, and go on only as owner or editor (the route answers a viewer `403 space_read_only`, and `404` for a
+project or item that is not the user's), so the end of the sharing and the removal of the member wait for them. A member
+who can write again has their copies of that space queued from their own tenant (`syncSharedCopiesOfMember`).
 
 In a scope with a member each of these also re-reads the membership (see [Requests in a space](#requests-in-a-space)).
 
