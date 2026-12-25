@@ -74,7 +74,7 @@ final class SharingNavigationTests: XCTestCase {
     }
 
     @MainActor
-    func testADeletionThatEndsWhileAnotherSheetIsOverThePageKeepsThePageAndTheSheet() {
+    func testADeletionThatEndsWhileAnotherSheetIsOverThePageLeavesThePageOnceTheSheetCloses() {
         let context = NavigationContext()
         let stacks = registerAll(context)
         context.push(project("p1", space: "s1"), in: .overview)
@@ -84,6 +84,11 @@ final class SharingNavigationTests: XCTestCase {
 
         XCTAssertEqual(stacks[.overview]?.pushed, [project("p1", space: "s1")])
         XCTAssertEqual(stacks[.overview]?.presented, .profile())
+
+        stacks[.overview]?.dismissPresented()
+        context.closeLostSpaces()
+
+        XCTAssertEqual(stacks[.overview]?.pushed, [])
     }
 
     @MainActor

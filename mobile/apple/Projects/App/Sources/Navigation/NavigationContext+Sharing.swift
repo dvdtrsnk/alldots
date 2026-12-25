@@ -25,12 +25,26 @@ extension NavigationContext {
         whenShown(.overview) { $0.presentSheet(.profile(), from: .overview) }
     }
 
-    /// Leaves the project `projectId` when its page is what `tab` shows in front, in whatever tenant it is read by
-    /// now. A sheet other than the project's sharing keeps the page under it, so that nothing typed there is lost.
+    /// Leaves the project `projectId` when its page is what `tab` shows, in whatever tenant it is read by now. While a
+    /// sheet other than the project's sharing is over the page, so that nothing typed there is lost, the leaving waits
+    /// until that sheet closes.
     func closeProject(_ projectId: String, ifInFrontOf tab: AppTab) {
-        guard let stack = stack(for: tab), case .collectionItem(projectId, _, _, _) = stack.top else { return }
-        if let sheet = stack.presented, sheet != .projectSharing(projectId: projectId, tab: tab) { return }
-        closeProject(in: tab)
+        abandonedProjects[tab] = projectId
+        leaveAbandonedProjects()
+    }
+
+    /// Leaves each project whose leaving waits and can happen now. A page that is no longer on top is let be.
+    func leaveAbandonedProjects() {
+        guard !isBlocked else { return }
+        for (tab, projectId) in abandonedProjects {
+            guard let stack = layers(of: tab).first, case .collectionItem(projectId, _, _, _) = stack.top else {
+                abandonedProjects[tab] = nil
+                continue
+            }
+            if let sheet = stack.presented, sheet != .projectSharing(projectId: projectId, tab: tab) { continue }
+            abandonedProjects[tab] = nil
+            closeProject(in: tab)
+        }
     }
 
     /// Leaves the project that the person has no more: its sheets close and `tab` shows its root.
