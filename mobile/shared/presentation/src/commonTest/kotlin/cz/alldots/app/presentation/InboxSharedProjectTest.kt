@@ -1,0 +1,143 @@
+package cz.alldots.app.presentation
+
+import cz.alldots.app.domain.InboxCard
+import cz.alldots.app.domain.InboxCardKind
+import cz.alldots.app.domain.InboxControl
+import cz.alldots.app.domain.InboxField
+import cz.alldots.app.domain.InboxGroup
+import cz.alldots.app.domain.InboxSchema
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+/** The shared projects in the project field of an Inbox card. */
+@OptIn(ExperimentalCoroutinesApi::class)
+class InboxSharedProjectTest : InboxSpaceFixture() {
+    private val withoutProject = InboxSchema(
+        "event",
+        listOf(InboxGroup("main", listOf(InboxField("name", InboxControl.TEXT, label = "Name")))),
+    )
+
+    private fun cardOf(kind: InboxCardKind, proposed: String? = null) = card().let { card ->
+        val envelope = checkNotNull(card.envelope)
+        card.copy(
+            kind = kind,
+            baseKind = kind,
+            schema = withoutProject,
+            envelope = envelope.copy(relations = proposed?.let { mapOf("project" to listOf(it)) }.orEmpty()),
+        )
+    }
+
+    private fun proposing(card: InboxCard, project: String) = card.copy(
+        envelope = checkNotNull(card.envelope).copy(relations = mapOf("project" to listOf(project))),
+    )
+
+    private fun InboxViewModel.options() = state.value.picker?.options?.map { it.id to it.isShared }
+
+    private fun InboxViewModel.projectField() = top().groups.flatMap { it.fields }.firstOrNull { it.key == "project" }
+
+    private fun edits(inbox: ScriptedInbox) = inbox.calls.filter { it.startsWith("edit") }
+
+    @Test fun `a task card lists personal and owned shared projects`() = runTest(dispatcher) {
+        val vm = viewModel(ScriptedInbox(stackOf(card())))
+        vm.onAction(InboxAction.OpenPicker("a", "project"))
+        assertEquals(listOf("p1" to false, "g0" to true, "g1" to false, null to false), vm.options())
+        vm.close()
+    }
+
+    @Test fun `an event, a person and a company card get the field with the shared options and none`() =
+        runTest(dispatcher) {
+            for (kind in listOf(InboxCardKind.EVENT, InboxCardKind.PERSON, InboxCardKind.COMPANY)) {
+                val vm = viewModel(ScriptedInbox(stackOf(cardOf(kind))))
+                assertEquals("", vm.projectField()?.label)
+                assertEquals("sharedProject", vm.top().groups.last().key)
+                vm.onAction(InboxAction.OpenPicker("a", "project"))
+                assertEquals(listOf("g0" to true, "g1" to false, null to false), vm.options())
+                vm.close()
+            }
+        }
+
+    @Test fun `no field and no option where a card cannot go into a shared project`() = runTest(dispatcher) {
+        val cases = listOf(
+            listOf(sharedProject(FAMILY, "g0")) to cardOf(InboxCardKind.EVENT).copy(space = null),
+            listOf(sharedProject(FAMILY, "g0")) to cardOf(InboxCardKind.RECORDING),
+            listOf(sharedProject(TEAM, "v0")) to cardOf(InboxCardKind.EVENT),
+            emptyList<cz.alldots.app.domain.SharedProject>() to cardOf(InboxCardKind.EVENT),
+        )
+        for ((shared, subject) in cases) {
+            projects.listed = shared
+            val inbox = ScriptedInbox(stackOf(subject))
+            val vm = viewModel(inbox)
+            assertNull(vm.projectField())
+            vm.close()
+        }
+        val vm = viewModel(ScriptedInbox(stackOf(card(fit = null))))
+        vm.onAction(InboxAction.OpenPicker("a", "project"))
+        assertEquals(listOf("p1" to false, null to false), vm.options())
+        vm.close()
+    }
+
+    @Test fun `a shared option sets the destination and sends nothing until a personal one takes it back`() =
+        runTest(dispatcher) {
+            val inbox = ScriptedInbox(stackOf(proposing(card(), "p7")))
+            val vm = viewModel(inbox)
+
+            chooseGarden(vm)
+            runCurrent()
+            assertEquals(HOME, vm.target())
+            assertEquals(listOf("g1"), vm.projectField()?.selected?.map { it.id })
+            assertEquals(emptyList(), edits(inbox))
+
+            choosePersonal(vm)
+            runCurrent()
+            assertNull(vm.target())
+            assertEquals(listOf("edit a v0 [project]"), edits(inbox))
+            vm.close()
+        }
+
+    @Test fun `none on the added field takes the destination back and writes nothing`() = runTest(dispatcher) {
+        val inbox = ScriptedInbox(stackOf(cardOf(InboxCardKind.EVENT)))
+        val vm = viewModel(inbox)
+        chooseGarden(vm)
+        vm.onAction(InboxAction.Pick("a", "project", null))
+        runCurrent()
+        assertNull(vm.target())
+        assertEquals(emptyList(), edits(inbox))
+        vm.close()
+    }
+
+    @Test fun `a card proposed for a shared project starts there and none is not overruled`() = runTest(dispatcher) {
+        val proposed = listOf(proposing(card(), "g1"), cardOf(InboxCardKind.EVENT, proposed = "g1"))
+        for (card in proposed) {
+            val vm = viewModel(ScriptedInbox(stackOf(card), stackOf(card)))
+            assertEquals(HOME, vm.target())
+
+            vm.onAction(InboxAction.Pick("a", "project", null))
+            runCurrent()
+            vm.onAction(InboxAction.Refresh)
+            runCurrent()
+            assertNull(vm.target())
+            vm.close()
+        }
+    }
+
+    @Test fun `ownership lost while the picker is open takes option and destination away`() = runTest(dispatcher) {
+        val vm = viewModel(ScriptedInbox(stackOf(card(), cardOf(InboxCardKind.EVENT).copy(id = "b"))))
+        chooseGarden(vm)
+        vm.onAction(InboxAction.OpenPicker("a", "project"))
+        assertTrue(vm.options().orEmpty().any { it.first == "g1" })
+
+        projects.listed = emptyList()
+        vm.onAction(InboxAction.Refresh)
+        runCurrent()
+
+        assertNull(vm.target())
+        assertEquals(listOf("p1" to false, null to false), vm.options())
+        assertTrue(vm.state.value.cards[1].groups.flatMap { it.fields }.none { it.key == "project" })
+        vm.close()
+    }
+}

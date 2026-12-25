@@ -6,25 +6,20 @@ import cz.alldots.app.domain.InboxAnswers
 import cz.alldots.app.domain.InboxCard
 import cz.alldots.app.domain.InboxCardStatus
 import cz.alldots.app.domain.InboxChoice
+import cz.alldots.app.domain.InboxFieldKeys
 import cz.alldots.app.domain.InboxSpaceProject
 import cz.alldots.app.domain.InboxType
+import cz.alldots.app.domain.SharedProject
+import cz.alldots.app.domain.idsOf
 import kotlinx.coroutines.sync.Mutex
 
 /** The picker that is open: the field [key] of the card [cardId]. */
 internal data class InboxPickerRef(val cardId: String, val key: String)
 
-/** The open project [project] of the space [spaceId], where the person sends a card. */
+/** The open shared project [project] of the space [spaceId], where the person sends a card. */
 internal data class InboxDestination(val spaceId: String, val project: ProjectRef) {
     fun target() = InboxSpaceProject(spaceId, project.id)
 }
-
-/** The choice of a destination that is open over the card [cardId]. */
-internal data class InboxDestinationsRef(
-    val cardId: String,
-    val spaceId: String? = null,
-    val projects: List<ProjectRef> = emptyList(),
-    val phase: ChoicesPhase = ChoicesPhase.IDLE,
-)
 
 /**
  * One decision on the card [cardId] that waits for the server's own answer: its approval into [destination], or without
@@ -56,7 +51,8 @@ internal data class InboxDecision(
 
 /**
  * What the Inbox holds apart from its screen state: the cards as the domain knows them, the person's answers that no
- * card holds (the type of a clarified capture, the secret of a server, the space a card goes into), the choices of the
+ * card holds (the type of a clarified capture, the secret of a server, the shared project a card goes into), the
+ * choices of the
  * pickers and what is being written. The flows of the screen change it; [InboxViewModel] shows it.
  */
 internal class InboxModel {
@@ -69,9 +65,11 @@ internal class InboxModel {
     var handled = 0
     var dropped = 0
 
-    /** The spaces the person owns. */
-    var spaces: List<ShareSpace> = emptyList()
-    var picking: InboxDestinationsRef? = null
+    /** The shared projects the person owns. */
+    var owned: List<SharedProject> = emptyList()
+
+    /** The cards whose own project was already looked at for a proposed shared one ([adoptProposals]). */
+    private val looked = mutableSetOf<String>()
 
     /** The decision that waits for the server's own answer; `null` also once a failed change gave it up. */
     var confirming: InboxConfirming? = null
@@ -148,7 +146,7 @@ internal class InboxModel {
     /**
      * Forgets what belongs to cards that are not in the stack any more, and the destination of a card that may not go
      * into a space or whose space the person does not own. A card Semp computes keeps it: whether the card may go is
-     * known with the new proposal.
+     * known with the new proposal. Then takes the proposals that can be taken now ([adoptProposals]).
      */
     fun prune() {
         val ids = cards.map { it.id }.toSet()
@@ -157,19 +155,47 @@ internal class InboxModel {
         choices.keys.retainAll { key -> key.substringBefore('|') in ids }
         asked.retainAll { key -> key.substringBefore('|') in ids }
         failed.retainAll { key -> key.substringBefore('|') in ids }
-        if (picker?.cardId !in ids) picker = null
+        looked.retainAll(ids)
         refusals.keys.retainAll(ids)
-        val owned = spaces.map { it.id }.toSet()
+        val spaces = ownedSpaceIds()
         destinations.entries.retainAll { (id, destination) ->
             val card = card(id)
             val fits = card != null && (card.space != null || card.status == InboxCardStatus.COMPUTING)
-            fits && destination.spaceId in owned
+            fits && destination.spaceId in spaces
         }
-        val open = picking
-        when {
-            open == null -> Unit
-            owned.isEmpty() || card(open.cardId)?.space == null -> picking = null
-            open.spaceId != null && open.spaceId !in owned -> picking = InboxDestinationsRef(open.cardId)
+        picker = picker?.takeIf { ref ->
+            card(ref.cardId)?.let { card -> fieldsOf(card).any { it.key == ref.key } } == true
+        }
+        adoptProposals()
+    }
+
+    fun ownedSpaceIds(): Set<String> = owned.map { it.space.id }.toSet()
+
+    /**
+     * A card proposed for a shared project holds its id as its own project: it starts with that destination, once, when
+     * its options are there, so that a later choice of the person stands.
+     */
+    fun adoptProposals() {
+        if (owned.isEmpty()) return
+        val spaces = ownedSpaceIds()
+        for (card in cards) {
+            if (card.id in looked || card.id == confirming?.cardId || card.space == null) continue
+            val source = fieldsOf(card).firstOrNull { it.key == InboxFieldKeys.PROJECT }?.optionsSource ?: continue
+            val options = choices[choicesKey(card.id, source)] ?: continue
+            looked += card.id
+            val proposed = card.idsOf(InboxFieldKeys.PROJECT).firstOrNull() ?: continue
+            val choice = options.firstOrNull { it.id == proposed && it.spaceId in spaces } ?: continue
+            destinationOf(choice)?.let { destinations.getOrPut(card.id) { it } }
         }
     }
+
+    /** The destination the option of a shared project stands for; `null` for any other choice. */
+    fun destinationOf(choice: InboxChoice): InboxDestination? {
+        val spaceId = choice.spaceId ?: return null
+        val id = choice.id ?: return null
+        return InboxDestination(spaceId, ProjectRef(id, choice.label, choice.color, spaceId = spaceId, isShared = isShared(id)))
+    }
+
+    /** Whether [id] is the root of a shared project the person owns. */
+    fun isShared(id: String?): Boolean = owned.any { it.id == id }
 }
