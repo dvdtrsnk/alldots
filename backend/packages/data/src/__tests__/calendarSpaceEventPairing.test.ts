@@ -1185,8 +1185,16 @@ describe("the alert and travel time of a paired copy", () => {
     const copyId = await personalEventId(world.b, "weekly-b");
     const dayId = await personalEventId(world.b, "weekly-b-0");
     betweenTheTransactions(async () => {
-      await editPersonalEvent(world.b, copyId, series);
-      await editPersonalEvent(world.b, dayId, day);
+      // The alert is the provider's too, so the copy waits for its push until that is sent.
+      for (const [id, patch] of [
+        [copyId, series],
+        [dayId, day],
+      ] as const) {
+        await editPersonalEvent(world.b, id, patch);
+        await runInTenant(world.b.tenantId, () =>
+          handleCalendarEventPushTask(pool, { eventItemId: id }, { adapters: world.b.fake.registry() }),
+        );
+      }
     });
     await expect(runPairing(world, { eventId: ids.series })).rejects.toBeInstanceOf(ConflictError);
 

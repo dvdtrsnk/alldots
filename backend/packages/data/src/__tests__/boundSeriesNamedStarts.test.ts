@@ -11,6 +11,7 @@ import { parseCalendarResource, updateResource } from "../calendar/sync/adapters
 import { keptRecurrenceLines } from "../calendar/sync/adapters/google/googleCalendarMapping.js";
 import { handleCalendarBoundEventPushTask } from "../calendar/sync/boundEventPushJob.js";
 import { handleCalendarAccountSyncTask } from "../calendar/sync/calendarAccountSyncJob.js";
+import { exclusionsAt } from "../calendar/syncedEventFields.js";
 import { leaveSpace } from "../tenancy/spaceMembers.js";
 import { boundEventWorlds, exceptionOf, weekly } from "../testSupport/boundEventWorld.js";
 import {
@@ -389,22 +390,24 @@ describe("the resource itself", () => {
   const write = (text: string, change: Partial<RemoteEventFields>): string =>
     updateResource(text, { ...fieldsOf(text), ...change }).text;
   const schedule = (text: string) => linesOf(veventsOf(text)[0], "DTSTART", "RRULE", "RDATE", "EXDATE");
-  /** A later start as the app gives it: every exclusion at the new time. */
+  /** A later start as the app gives it: the exclusions at the series' own start move with it, any other stays. */
   const later = (text: string, time: string): string => {
-    const { exceptionDates } = fieldsOf(text);
+    const { exceptionDates, timeFrom } = fieldsOf(text);
     return write(text, {
       timeFrom: time,
       timeTo: null,
       timeZone: "Europe/Prague",
-      exceptionDates:
-        exceptionDates?.map((start) => (start.includes("T") ? `${start.slice(0, 10)}T${time}` : start)) ?? null,
+      exceptionDates: exceptionDates === null ? null : exclusionsAt(exceptionDates, timeFrom, time, "Europe/Prague"),
     });
   };
 
   it("a cancelled extra date named only through the zone of the tenant does not come back", () => {
     const text = calendarResource("u", [...FLOATING, "EXDATE:20261212T150000", "RDATE:20261212T140000Z"]);
     const moved = later(text, "10:00");
-    expect(schedule(moved).filter((line) => line.startsWith("RDATE"))).toEqual(["RDATE:20261212T140000Z"]);
+    expect(linesOf(veventsOf(moved)[0], "RDATE", "EXDATE")).toEqual([
+      "RDATE:20261212T140000Z",
+      "EXDATE;TZID=Europe/Prague:20261212T150000",
+    ]);
   });
 
   it("a change to whole days and back keeps a live timed extra date", () => {
