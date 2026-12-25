@@ -742,3 +742,101 @@ describe("an event of an account calendar that something is still working on", (
     expect((await calendarsOf(owner.tenantId, [eventId])).get(eventId)).toBe(calendar);
   });
 });
+
+describe("a return that something is still working on", () => {
+  /** A synced Event with an unsent change, moved into the space of its project. */
+  async function shared() {
+    const owner = await newShareOwner(adminPool, pool);
+    const fake = provider();
+    fake.putEvent("work", remoteEvent("retro", { name: "Retro", date: "2027-01-07" }));
+    const accountId = await syncAccountCalendars(pool, owner.tenantId, owner.userId, fake);
+    const projectId = (await owner.world.newChain(1))[0]!;
+    const eventId = await syncedEventId(adminPool, owner.tenantId, "retro");
+    await owner.world.link("events", "project", eventId, projectId);
+    await runInTenant(owner.tenantId, () =>
+      createChokePoint(pool).updateItem(
+        { databaseId: owner.world.databaseId("events"), itemId: eventId, propertiesPatch: { name: "Retro changed" } },
+        owner.userId,
+        owner.userId,
+        { writerKind: "user" },
+      ),
+    );
+    const share = await prepareShare(adminPool, pool, owner, projectId);
+    await runTransferStrictly(pool, share.id);
+    return { owner, accountId, projectId, spaceId: share.spaceTenantId };
+  }
+
+  type Shared = Awaited<ReturnType<typeof shared>>;
+
+  /** Each holds the return and gives what lets it go on. */
+  const HOLDS: [string, (world: Shared) => Promise<() => Promise<unknown>>][] = [
+    [
+      "a leased bound push",
+      async ({ spaceId }) => {
+        await adminPool.query(
+          `UPDATE bound_event_push_state SET lease_id = gen_random_uuid(), lease_until = now() + interval '1 hour'
+            WHERE tenant_id = $1`,
+          [spaceId],
+        );
+        return () =>
+          adminPool.query(
+            "UPDATE bound_event_push_state SET lease_id = NULL, lease_until = NULL WHERE tenant_id = $1",
+            [spaceId],
+          );
+      },
+    ],
+    [
+      "a sync pass of the account",
+      async ({ owner, accountId }) => {
+        const [held, done] = [signal(), signal()];
+        const pass = runInTenant(owner.tenantId, () =>
+          withTransaction(pool, async (client) => {
+            await lockCalendarAccountSync(client, accountId);
+            held.resolve();
+            await done.promise;
+          }),
+        );
+        await Promise.race([held.promise, pass]);
+        return () => {
+          done.resolve();
+          return pass;
+        };
+      },
+    ],
+    [
+      "a deletion at the provider that is being decided",
+      async ({ owner }) => {
+        await adminPool.query(
+          `UPDATE bound_event_remote_state SET base_snapshot = base_snapshot || '{"goneSince":"2026-12-25T00:00:00Z"}'
+            WHERE tenant_id = $1`,
+          [owner.tenantId],
+        );
+        return () =>
+          adminPool.query(
+            "UPDATE bound_event_remote_state SET base_snapshot = base_snapshot - 'goneSince' WHERE tenant_id = $1",
+            [owner.tenantId],
+          );
+      },
+    ],
+  ];
+
+  it.each(HOLDS)("waits for %s", async (_label, hold) => {
+    const world = await shared();
+    const release = await hold(world);
+    const back = await runAsSystem("test", () =>
+      startProjectShareEnd(pool, { userId: world.owner.userId, projectId: world.projectId, trash: false }),
+    );
+    try {
+      await runTransfer(pool, back.id);
+      expect(await transfersOf(adminPool, world.projectId)).toMatchObject([{ state: "done" }, { state: "preparing" }]);
+      expect(
+        await rows("SELECT 1 FROM space_event_bindings WHERE tenant_id = $1 AND state = 'active'", [world.spaceId]),
+      ).toHaveLength(1);
+    } finally {
+      await release();
+    }
+    await letLeaseRunOut(adminPool, back.id);
+    await runTransferStrictly(pool, back.id);
+    expect(await transfersOf(adminPool, world.projectId)).toMatchObject([{ state: "done" }, { state: "done" }]);
+  });
+});
