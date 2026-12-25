@@ -58,11 +58,17 @@ public struct MoveCandidate: Equatable, Sendable, Identifiable {
     public let id: String
     public let title: String
     public let path: [String]
+    /// The shared project it is in; nil for a personal one.
+    public let spaceId: String?
+    /// It is the root of a shared project.
+    public let isShared: Bool
 
-    public init(id: String, title: String, path: [String]) {
+    public init(id: String, title: String, path: [String], spaceId: String? = nil, isShared: Bool = false) {
         self.id = id
         self.title = title
         self.path = path
+        self.spaceId = spaceId
+        self.isShared = isShared
     }
 }
 

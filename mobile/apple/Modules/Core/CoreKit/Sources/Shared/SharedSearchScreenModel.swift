@@ -83,7 +83,8 @@ extension SharedSearchScreenModel {
             journalType: result.journalType,
             journalPeriod: result.journalPeriod,
             spaceId: result.spaceId,
-            spaceName: result.spaceName
+            spaceName: result.spaceName,
+            isShared: result.isShared
         )
     }
 

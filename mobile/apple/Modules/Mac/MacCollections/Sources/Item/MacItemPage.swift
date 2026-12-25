@@ -230,7 +230,7 @@ private extension MacItemPage {
 
     func route(_ effect: ItemEffect) {
         switch effect {
-        case .openItem(let id, let databaseKey): navigator.follow(.item(id: id, databaseKey: databaseKey))
+        case .openItem(let id, let databaseKey, _): navigator.follow(.item(id: id, databaseKey: databaseKey))
         case .openCollection(let databaseId, let databaseKey, let filterJson, let relationKey):
             let related = RelatedTarget(
                 itemId: itemId,

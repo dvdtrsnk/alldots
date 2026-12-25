@@ -66,7 +66,9 @@ extension SharedItemScreenModel {
             ownsSpace: state.ownsSpace,
             readOnly: state.readOnly,
             attribution: state.attribution.map(Attribution.init),
-            picture: state.picture.map(ItemPicture.init)
+            picture: state.picture.map(ItemPicture.init),
+            move: ItemMoveView(state.move),
+            personalLinks: state.personalLinks.map(personalLinks)
         )
     }
 
@@ -79,6 +81,8 @@ extension SharedItemScreenModel {
         case .retry: SharedSDK.ItemActionRetry.shared
         case .refresh: SharedSDK.ItemActionRefresh.shared
         case .dismissWriteFailure: SharedSDK.ItemActionDismissWriteFailure.shared
+        case .confirmMove: SharedSDK.ItemActionConfirmMove.shared
+        case .dismissMove: SharedSDK.ItemActionDismissMove.shared
         case .edit(let edit): editAction(edit)
         case .picker(let picker): pickerAction(picker)
         case .page(let page): pageAction(page)
@@ -91,7 +95,8 @@ extension SharedItemScreenModel {
 
     static func effect(_ effect: any SharedSDK.ItemEffect) -> ItemEffect {
         switch onEnum(of: effect) {
-        case .openItem(let open): .openItem(itemId: open.itemId, databaseKey: open.databaseKey)
+        case .openItem(let open):
+            .openItem(itemId: open.itemId, databaseKey: open.databaseKey, spaceId: open.spaceId)
         case .openCollection(let open):
             .openCollection(
                 databaseId: open.databaseId,
@@ -182,6 +187,8 @@ extension SharedItemScreenModel {
         switch action {
         case .openRelated(let databaseId): SharedSDK.ItemActionNavigateOpenRelated(databaseId: databaseId)
         case .openTarget(let id, let key): SharedSDK.ItemActionNavigateOpenTarget(id: id, databaseKey: key)
+        case .openPersonalLink(let itemId, let key):
+            SharedSDK.ItemActionNavigateOpenPersonalLink(itemId: itemId, databaseKey: key)
         }
     }
 }
@@ -205,7 +212,19 @@ extension SharedItemScreenModel {
             databaseName: header.databaseName,
             icon: header.icon,
             color: header.color,
-            title: header.title
+            title: header.title,
+            readOnly: header.readOnly,
+            isShared: header.isShared
+        )
+    }
+
+    static func personalLinks(_ group: SharedSDK.PersonalLinkGroup) -> PersonalLinkGroup {
+        PersonalLinkGroup(
+            databaseId: group.databaseId,
+            databaseKey: group.databaseKey,
+            databaseName: group.databaseName,
+            count: Int(group.count),
+            items: group.items.map { PersonalLinkItem(id: $0.id, title: $0.title) }
         )
     }
 
@@ -296,7 +315,14 @@ extension SharedItemScreenModel {
     }
 
     static func line(_ line: SharedSDK.ProjectLine) -> ProjectLine {
-        ProjectLine(id: line.id, title: line.title, color: line.color, closed: line.closed)
+        ProjectLine(
+            id: line.id,
+            title: line.title,
+            color: line.color,
+            closed: line.closed,
+            spaceId: line.spaceId,
+            isShared: line.isShared
+        )
     }
 
     static func closeOffer(_ offer: SharedSDK.CloseOffer) -> CloseOffer {

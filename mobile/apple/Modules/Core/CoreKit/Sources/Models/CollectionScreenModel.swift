@@ -95,6 +95,12 @@ public struct CollectionRow: Equatable, Sendable, Identifiable {
     public let subprojectColor: String?
     /// The `#RRGGBB` colour the item was given, as a project is; nil for an item without one.
     public let color: String?
+    /// The shared project it is in; nil for a personal one.
+    public let spaceId: String?
+    /// It is the root of a shared project.
+    public let isShared: Bool
+    /// The person can only read it.
+    public let readOnly: Bool
 
     public init(
         id: String,
@@ -106,7 +112,10 @@ public struct CollectionRow: Equatable, Sendable, Identifiable {
         rating: Int? = nil,
         subproject: String? = nil,
         subprojectColor: String? = nil,
-        color: String? = nil
+        color: String? = nil,
+        spaceId: String? = nil,
+        isShared: Bool = false,
+        readOnly: Bool = false
     ) {
         self.id = id
         self.title = title
@@ -118,6 +127,9 @@ public struct CollectionRow: Equatable, Sendable, Identifiable {
         self.subproject = subproject
         self.subprojectColor = subprojectColor
         self.color = color
+        self.spaceId = spaceId
+        self.isShared = isShared
+        self.readOnly = readOnly
     }
 }
 
@@ -252,6 +264,10 @@ public struct CollectionState: Equatable, Sendable {
     /// The offer to close the active projects below one that was set to done or archived from the table, until it is
     /// answered with `.table(.subprojects(_))`.
     public var closeOffer: CloseOffer?
+    /// The names of the shared projects that could not be read.
+    public var unavailableProjects: [String]
+    /// The move to a project of another tenant that is being asked about or made.
+    public var move: ItemMoveView
 
     public init(
         phase: CollectionPhase = .loading,
@@ -283,7 +299,9 @@ public struct CollectionState: Equatable, Sendable {
         inSpace: Bool = false,
         readOnly: Bool = false,
         table: CollectionTable? = nil,
-        closeOffer: CloseOffer? = nil
+        closeOffer: CloseOffer? = nil,
+        unavailableProjects: [String] = [],
+        move: ItemMoveView = ItemMoveView()
     ) {
         self.phase = phase
         self.failure = failure
@@ -315,6 +333,8 @@ public struct CollectionState: Equatable, Sendable {
         self.readOnly = readOnly
         self.table = table
         self.closeOffer = closeOffer
+        self.unavailableProjects = unavailableProjects
+        self.move = move
     }
 }
 
@@ -330,6 +350,9 @@ public enum CollectionAction: Equatable, Sendable {
     case selectLayout(CollectionLayout)
     case loadMore
     case openItem(id: String)
+    /// Sends the move offered in `move`.
+    case confirmMove
+    case dismissMove
     /// Clears the last failed write and, in the project tree, the last refused move.
     case dismissWriteFailure
     /// Moves the item from the section keyed `fromSection` to the section keyed `toSection` of the property the list
@@ -381,7 +404,7 @@ public enum CollectionAction: Equatable, Sendable {
 
 public enum CollectionEffect: Equatable, Sendable {
 
-    case openItem(itemId: String, databaseKey: String?)
+    case openItem(itemId: String, databaseKey: String?, spaceId: String? = nil)
     /// The new item last asked for was not stored; the state says why in its write failure.
     case createRefused
     /// The collection's app module was switched off: the screen leaves the stack on its own.

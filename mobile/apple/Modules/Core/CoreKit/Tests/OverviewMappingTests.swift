@@ -53,7 +53,7 @@ final class OverviewMappingTests: XCTestCase {
             .content,
             refreshing: true,
             projects: [
-                SharedSDK.OverviewProjectItem(id: "p", name: "Alldots", color: nil, status: "done", closed: true)
+                SharedSDK.OverviewProjectItem(id: "p", name: "Alldots", color: nil, status: "done", closed: true, spaceId: nil, isShared: false)
             ],
             collections: [
                 SharedSDK.OverviewCollectionItem(
@@ -162,7 +162,7 @@ final class OverviewMappingTests: XCTestCase {
             journalType: "day",
             journalPeriod: "2026-10-16",
             spaceId: nil,
-            spaceName: nil
+            spaceName: nil, isShared: false
         )
         let state = SharedSearchScreenModel.state(
             searchState(

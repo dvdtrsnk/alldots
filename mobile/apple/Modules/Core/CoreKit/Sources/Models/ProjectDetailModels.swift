@@ -8,12 +8,25 @@ public struct ProjectLine: Equatable, Sendable, Identifiable {
     public let color: String?
     /// The project is done or archived.
     public let closed: Bool
+    /// The shared project it is in; nil for a personal one.
+    public let spaceId: String?
+    /// It is the root of a shared project.
+    public let isShared: Bool
 
-    public init(id: String, title: String, color: String?, closed: Bool) {
+    public init(
+        id: String,
+        title: String,
+        color: String?,
+        closed: Bool,
+        spaceId: String? = nil,
+        isShared: Bool = false
+    ) {
         self.id = id
         self.title = title
         self.color = color
         self.closed = closed
+        self.spaceId = spaceId
+        self.isShared = isShared
     }
 }
 

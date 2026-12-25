@@ -76,7 +76,9 @@ extension SharedCollectionScreenModel {
             inSpace: state.inSpace,
             readOnly: state.readOnly,
             table: state.table.map(table),
-            closeOffer: state.closeOffer.map(SharedItemScreenModel.closeOffer)
+            closeOffer: state.closeOffer.map(SharedItemScreenModel.closeOffer),
+            unavailableProjects: state.unavailableProjects,
+            move: ItemMoveView(state.move)
         )
     }
 
@@ -90,6 +92,8 @@ extension SharedCollectionScreenModel {
         case .selectLayout(let layout): SharedSDK.CollectionActionSelectLayout(layout: sharedLayout(layout))
         case .loadMore: SharedSDK.CollectionActionLoadMore.shared
         case .openItem(let id): SharedSDK.CollectionActionOpenItem(id: id)
+        case .confirmMove: SharedSDK.CollectionActionConfirmMove.shared
+        case .dismissMove: SharedSDK.CollectionActionDismissMove.shared
         case .dismissWriteFailure: SharedSDK.CollectionActionDismissWriteFailure.shared
         case .moveToSection(let itemId, let fromSection, let toSection):
             SharedSDK.CollectionActionMoveToSection(itemId: itemId, from: fromSection, to: toSection)
@@ -136,7 +140,8 @@ extension SharedCollectionScreenModel {
 
     static func effect(_ effect: any SharedSDK.CollectionEffect) -> CollectionEffect {
         switch onEnum(of: effect) {
-        case .openItem(let open): .openItem(itemId: open.itemId, databaseKey: open.databaseKey)
+        case .openItem(let open):
+            .openItem(itemId: open.itemId, databaseKey: open.databaseKey, spaceId: open.spaceId)
         case .createRefused: .createRefused
         case .close: .close
         }
@@ -256,7 +261,10 @@ extension SharedCollectionScreenModel {
             rating: row.rating.map { Int(truncating: $0) },
             subproject: row.subproject,
             subprojectColor: row.subprojectColor,
-            color: row.color
+            color: row.color,
+            spaceId: row.spaceId,
+            isShared: row.isShared,
+            readOnly: row.readOnly
         )
     }
 
@@ -314,7 +322,9 @@ extension SharedCollectionScreenModel {
             title: picker.title,
             canClearParent: picker.canClearParent,
             search: picker.search,
-            candidates: picker.candidates.map { MoveCandidate(id: $0.id, title: $0.title, path: $0.path) }
+            candidates: picker.candidates.map {
+                MoveCandidate(id: $0.id, title: $0.title, path: $0.path, spaceId: $0.spaceId, isShared: $0.isShared)
+            }
         )
     }
 

@@ -156,7 +156,7 @@ final class SharedCollectionMappingTests: XCTestCase {
             title: "Child project",
             canClearParent: true,
             search: "par",
-            candidates: [SharedSDK.MoveCandidate(id: "a", title: "Parent project", path: ["Parent project"])]
+            candidates: [SharedSDK.MoveCandidate(id: "a", title: "Parent project", path: ["Parent project"], spaceId: nil, isShared: false)]
         )
         let tree = try XCTUnwrap(SharedCollectionScreenModel.state(treeState(picker: picker, refusal: nil)).tree)
         XCTAssertEqual(
@@ -228,7 +228,7 @@ final class SharedCollectionMappingTests: XCTestCase {
             inSpace: false,
             readOnly: false,
             table: nil,
-            closeOffer: nil
+            closeOffer: nil, unavailableProjects: [], move: SharedSDK.ItemMoveView(offer: nil, working: false, preparing: false, refusal: nil, failure: nil)
         )
         let mapped = SharedCollectionScreenModel.state(failed)
         XCTAssertEqual(mapped, CollectionState(phase: .error, failure: .unauthorized))
@@ -250,7 +250,7 @@ private extension SharedCollectionMappingTests {
             rating: KotlinInt(int: 4),
             subproject: "Child project",
             subprojectColor: "#AF52DE",
-            color: "#30B0C7"
+            color: "#30B0C7", spaceId: nil, isShared: false, readOnly: false
         )
         return SharedSDK.CollectionState(
             phase: .content,
@@ -284,7 +284,7 @@ private extension SharedCollectionMappingTests {
             writeFailure: SharedSDK.Failed(kind: nil), uploadFailure: SharedSDK.Failed(kind: .invalidData),
             tree: nil, inSpace: false, readOnly: false,
             table: SharedSDK.CollectionTable(titleKey: "name", titleName: "Name", columns: [], rows: [], sort: nil),
-            closeOffer: SharedSDK.CloseOffer(status: "done", count: 2)
+            closeOffer: SharedSDK.CloseOffer(status: "done", count: 2), unavailableProjects: [], move: SharedSDK.ItemMoveView(offer: nil, working: false, preparing: false, refusal: nil, failure: nil)
         )
     }
 
@@ -292,7 +292,7 @@ private extension SharedCollectionMappingTests {
     func treeRow(_ id: String, _ title: String) -> SharedSDK.CollectionRow {
         SharedSDK.CollectionRow(
             id: id, title: title, group: nil, date: nil, subtitle: [], fileType: nil, rating: nil,
-            subproject: nil, subprojectColor: nil, color: nil
+            subproject: nil, subprojectColor: nil, color: nil, spaceId: nil, isShared: false, readOnly: false
         )
     }
 
@@ -362,7 +362,7 @@ private extension SharedCollectionMappingTests {
             inSpace: inSpace,
             readOnly: readOnly,
             table: nil,
-            closeOffer: nil
+            closeOffer: nil, unavailableProjects: [], move: SharedSDK.ItemMoveView(offer: nil, working: false, preparing: false, refusal: nil, failure: nil)
         )
     }
 
