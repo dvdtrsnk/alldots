@@ -10,6 +10,9 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
 import kotlin.concurrent.atomics.AtomicReference
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
 
@@ -33,6 +36,11 @@ internal class SpaceMembership(private val api: AuthenticatedApi) {
     /** The id of each space the device lost, once for each read that found it. */
     val lost: Flow<String> = mutableLost.asSharedFlow()
 
+    private val mutableGone = MutableSharedFlow<String>(extraBufferCapacity = LOST_BUFFER)
+
+    /** The id of each space of [lost] the person lost, not one whose shared project came back to them. */
+    val gone: Flow<String> = mutableGone.asSharedFlow()
+
     // Written only under [lock]; read without it.
     private val epochs = AtomicReference<Map<String, Int>>(emptyMap())
 
@@ -54,14 +62,9 @@ internal class SpaceMembership(private val api: AuthenticatedApi) {
         while (true) {
             val current = accesses.load()
             current[space]?.let { return it }
-            val created = SpaceAccess { fromServer -> if (fromServer) serverRoleIn(space) else roleIn(space) }
+            val created = SpaceAccess { fromServer -> if (fromServer) serverRoleIn(space) else api.listedRole(space) }
             if (accesses.compareAndSet(current, current + (space to created))) return created
         }
-    }
-
-    private suspend fun roleIn(space: String): SpaceRole? {
-        val listed = (HttpSpacesRepository(api).spaces() as? RepositoryResult.Content)?.value ?: return null
-        return listed.firstOrNull { it.id == space }?.role
     }
 
     private suspend fun serverRoleIn(space: String): SpaceRole? = if (refresh() == null) null else roles[space]
@@ -112,7 +115,13 @@ internal class SpaceMembership(private val api: AuthenticatedApi) {
      * waited is used instead of another one, unless it does not list [unlisted]. Returns the ids of the active spaces,
      * or `null` when the list could not be read.
      */
-    suspend fun refresh(unlisted: String? = null, requestTimeoutMillis: Long? = null): Set<String>? {
+    suspend fun refresh(unlisted: String? = null, requestTimeoutMillis: Long? = null): Set<String>? =
+        refresh(unlisted) { api.readFromServer(SPACES_PATH, requestTimeoutMillis) as? ApiResponse.Success }
+
+    /** [refresh] with another way to [read] the list: a body of the shape of `GET /api/spaces`, `null` for none. */
+    internal suspend fun refreshBy(read: suspend () -> ApiResponse.Success?): Set<String>? = refresh(null, read)
+
+    private suspend fun refresh(unlisted: String?, read: suspend () -> ApiResponse.Success?): Set<String>? {
         val seen = readsStarted
         return lock.withLock {
             if (readsStarted > seen && (unlisted == null || active?.contains(unlisted) == true)) return@withLock active
@@ -120,26 +129,89 @@ internal class SpaceMembership(private val api: AuthenticatedApi) {
             val session = api.session() ?: return@withLock null
             val account = accountKey(session)
             val sent = api.offline?.readingSpaces(account)
-            val answer = api.readFromServer(SPACES_PATH, requestTimeoutMillis)
+            val answer = read() ?: return@withLock null
             val spaces = (answer.decode<SpacesDto>() as? RepositoryResult.Content)?.value?.spaces
                 ?: return@withLock null
             val listed = spaces.map { it.id }.toSet()
             // No reader asks a space again that the kept list does not name, so nobody would find the loss once more if
             // a caller that goes away stopped the rest.
             withContext(NonCancellable) {
-                if (sent != null && answer is ApiResponse.Success) api.offline?.keepSpaces(account, answer, sent)
+                if (sent != null) api.offline?.keepSpaces(account, answer, sent)
+                api.offline?.store?.spaces?.noteProjects(account, projectsOf(answer.body))
                 val kept = api.offline?.keptSpaces(account).orEmpty()
-                val gone = (known + kept + listOfNotNull(unlisted)) - listed
-                api.offline?.forgetSpaces(account, gone)
+                val unnamed = (known + kept + listOfNotNull(unlisted)) - listed
                 known = listed
                 active = listed
                 roles = spaces.mapNotNull { space -> space.role.toRole()?.let { space.id to it } }.toMap()
-                gone.forEach {
-                    lose(it)
-                    mutableLost.emit(it)
-                }
+                unnamed.forEach { end(account, it) }
             }
             listed
         }
     }
+
+    /** Ends the space [space], which the list does not name any more, by what became of it. */
+    private suspend fun end(account: String, space: String) {
+        val fate = api.fateOf(account, space)
+        when (fate) {
+            Fate.Undecided -> return
+            Fate.Lost -> api.offline?.forgetSpaces(account, setOf(space))
+            // Told before: only a screen opened since has to end.
+            Fate.ReturnedBefore -> Unit
+            is Fate.Returned -> api.offline?.moveSpace(account, space, fate.to, fate.itemId)
+        }
+        lose(space)
+        mutableLost.emit(space)
+        if (fate == Fate.Lost) mutableGone.emit(space)
+    }
 }
+
+/** The member's role in [space] by the list the device keeps of the spaces. */
+private suspend fun AuthenticatedApi.listedRole(space: String): SpaceRole? {
+    val listed = (HttpSpacesRepository(this).spaces() as? RepositoryResult.Content)?.value ?: return null
+    return listed.firstOrNull { it.id == space }?.role
+}
+
+/**
+ * Whether the space [space] is lost or its shared project came back to the person, as its server tells of its root
+ * project, or of an item the device shows in it. Without an answer that says either, nothing is decided.
+ */
+private suspend fun AuthenticatedApi.fateOf(account: String, space: String): Fate {
+    val store = offline?.store
+    val item = store?.let { it.spaces.project(account, space) ?: it.itemShownIn(account, space) }
+    return when {
+        moves.tenantOf("", space) != space -> Fate.ReturnedBefore
+        item == null -> Fate.Lost
+        else -> fateBy(whereIs(space, item), item)
+    }
+}
+
+private fun fateBy(answer: ApiResponse, item: String): Fate {
+    val failure = answer as? ApiResponse.Failure
+    val moved = failure?.itemMoved()
+    return when {
+        moved != null -> Fate.Returned(moved.to.space, item)
+        failure?.status == AuthenticatedApi.NOT_FOUND_STATUS -> Fate.Lost
+        else -> Fate.Undecided
+    }
+}
+
+private sealed interface Fate {
+    data object Lost : Fate
+
+    data object Undecided : Fate
+
+    data object ReturnedBefore : Fate
+
+    data class Returned(val to: String?, val itemId: String) : Fate
+}
+
+/** The root project of each space of [body], a list of spaces; none where it names none. */
+private fun projectsOf(body: String): Map<String, String> =
+    (parseJsonObject(body)?.get("spaces") as? JsonArray).orEmpty().mapNotNull { element ->
+        val space = element as? JsonObject
+        val id = space?.text("id")
+        val project = space?.objectAt("project")?.text("id")
+        if (id != null && project != null) id to project else null
+    }.toMap()
+
+private fun JsonArray?.orEmpty(): List<JsonElement> = this ?: emptyList()

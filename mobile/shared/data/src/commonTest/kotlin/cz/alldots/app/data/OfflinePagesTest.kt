@@ -14,6 +14,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
@@ -377,6 +378,7 @@ class OfflinePagesTest {
         server.scripted[3] = ApiResponse.Failure(FailureKind.NOT_FOUND, 404)
         assertEquals(FailureKind.NOT_FOUND, layer.pages.write("p1", "# Mine", "\"v1\"", PLAN, null).failure())
         assertNull(layer.pages.localText("p1", null))
+        assertEquals(listOf<String?>("# Mine"), layer.status.first().refused.map { it.text })
     }
 
     @Test fun `a write whose merge read is refused answers why and keeps the text`() = runTest {
@@ -474,12 +476,13 @@ class OfflinePagesTest {
         assertEquals("$PLAN one two", server.pages["p1"])
     }
 
-    @Test fun `a write of an item the server no longer has forgets the page with its text`() = runTest {
+    @Test fun `a write of an item the server no longer has lists the text and forgets the page`() = runTest {
         val layer = layer()
         layer.pages.read("p1", null)
         server.gone += "p1"
         assertEquals(FailureKind.NOT_FOUND, layer.pages.write("p1", "# Lost", "\"v1\"", PLAN, null).failure())
         assertNull(layer.pages.localText("p1", null))
+        assertEquals(listOf<String?>("# Lost"), layer.status.first().refused.map { it.text })
     }
 
     @Test fun `a read while a local text waits writes it first`() = runTest {
@@ -504,6 +507,7 @@ class OfflinePagesTest {
         layer.wrote()
         assertEquals(FailureKind.NOT_FOUND, layer.pages.read("p1", null).failure())
         assertNull(layer.pages.localText("p1", null))
+        assertEquals(1, layer.status.first().refused.count { "Written offline" in it.text.orEmpty() })
     }
 
     @Test fun `a kept page survives a restart`() = runTest {

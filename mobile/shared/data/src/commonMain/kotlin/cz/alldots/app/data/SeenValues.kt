@@ -47,7 +47,7 @@ internal class SeenValues(private val queue: QueueState, private val naming: (St
         val named = request.namedVersion() ?: shown?.version
         val versionless = named == null && QueuedRoute.of(request.method, request.path) == QueuedRoute.PATCH_ITEM
         if (change == null || item == null || versionless) return write
-        val own = OwnWrites(queue, item, write.space, relation = request.setsRelation())
+        val own = OwnWrites(queue, item, write.shownIn, relation = request.setsRelation())
         val over = shown?.over?.resolvedValues(queue.ids).orEmpty()
         val values = change.keys.associateWith { key ->
             own.waitingFor(key)?.let { waiting -> Seen(waiting.before?.get(key), waiting.over[key]) }

@@ -62,15 +62,20 @@ private suspend fun KeptChange.Naming.namedAffects(key: String, path: String, bo
 
 /**
  * The change a frame announces; a frame this client does not read may have changed anything. A frame of the space
- * [spaceId] changes that space's answers only.
+ * [spaceId] changes that space's answers only, but for a `spaces` frame, which may change those of every tenant.
  */
-internal fun SyncFrame?.keptChange(spaceId: String? = null): KeptChange = when (this) {
-    null, SyncFrame.AppModulesChanged, SyncFrame.ApprovalsChanged -> KeptChange.Everything
-    is SyncFrame.DatabaseChanged -> itemId?.let { KeptChange.Naming(setOf(databaseId, it)) } ?: KeptChange.Everything
-    is SyncFrame.PageChanged -> KeptChange.Naming(setOf(itemId))
-    is SyncFrame.MailThreadChanged -> KeptChange.Naming(setOf(threadId))
-    is SyncFrame.Notified, SyncFrame.SummaryChanged -> KeptChange.Naming(emptySet())
-}.inSpace(spaceId)
+internal fun SyncFrame?.keptChange(spaceId: String? = null): KeptChange {
+    val change = when (this) {
+        null, SyncFrame.AppModulesChanged, SyncFrame.ApprovalsChanged, SyncFrame.SpacesChanged -> KeptChange.Everything
+        is SyncFrame.DocMoved -> KeptChange.Naming(setOf(itemId))
+        is SyncFrame.DatabaseChanged ->
+            itemId?.let { KeptChange.Naming(setOf(databaseId, it)) } ?: KeptChange.Everything
+        is SyncFrame.PageChanged -> KeptChange.Naming(setOf(itemId))
+        is SyncFrame.MailThreadChanged -> KeptChange.Naming(setOf(threadId))
+        is SyncFrame.Notified, SyncFrame.SummaryChanged -> KeptChange.Naming(emptySet())
+    }
+    return if (this == SyncFrame.SpacesChanged) change else change.inSpace(spaceId)
+}
 
 /** [this] as a change of the space [spaceId], or as it is for the personal tenant without one. */
 internal fun KeptChange.inSpace(spaceId: String?): KeptChange =
