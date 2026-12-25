@@ -81,13 +81,16 @@ export interface MailThreadLink {
   projectId: string;
 }
 
-/** `false` when the link is there already; it then counts as made now, so an older removal leaves it. */
+/**
+ * `false` when the link is there already. Either way it counts as asked for now (`metadata.askedAt`), so an older
+ * removal leaves it, while its place among the thread's links stays.
+ */
 export async function upsertMailThreadLink(client: PoolClient, link: MailThreadLink): Promise<boolean> {
   const { rows } = await client.query<{ inserted: boolean }>(
     `INSERT INTO personal_space_links
-       (database_key, relation_key, item_a_tenant_id, item_a, item_b_tenant_id, item_b)
-     VALUES ('threads', 'project', app_tenant_default(), $1, $2, $3)
-     ON CONFLICT (tenant_id, item_a, item_b, database_key, relation_key) DO UPDATE SET created_at = now()
+       (database_key, relation_key, item_a_tenant_id, item_a, item_b_tenant_id, item_b, metadata)
+     VALUES ('threads', 'project', app_tenant_default(), $1, $2, $3, jsonb_build_object('askedAt', now()))
+     ON CONFLICT (tenant_id, item_a, item_b, database_key, relation_key) DO UPDATE SET metadata = EXCLUDED.metadata
      RETURNING (xmax = 0) AS inserted`,
     [link.threadItemId, link.spaceId, link.projectId],
   );
@@ -113,15 +116,15 @@ export async function listMailThreadLinks(
 /** `false` when none was deleted. */
 export async function deleteMailThreadLinks(
   client: PoolClient,
-  filter: { threadItemId: string; spaceId?: string; projectId?: string; createdNotAfter?: string },
+  filter: { threadItemId: string; spaceId?: string; projectId?: string; askedNotAfter?: string },
 ): Promise<boolean> {
   const { rowCount } = await client.query(
     `DELETE FROM personal_space_links
       WHERE tenant_id = app_tenant_default() AND database_key = 'threads' AND relation_key = 'project'
         AND item_a_tenant_id = tenant_id AND item_b_tenant_id <> tenant_id AND item_a = $1
         AND ($2::uuid IS NULL OR item_b_tenant_id = $2) AND ($3::uuid IS NULL OR item_b = $3)
-        AND ($4::timestamptz IS NULL OR created_at <= $4)`,
-    [filter.threadItemId, filter.spaceId ?? null, filter.projectId ?? null, filter.createdNotAfter ?? null],
+        AND ($4::timestamptz IS NULL OR (metadata->>'askedAt')::timestamptz <= $4)`,
+    [filter.threadItemId, filter.spaceId ?? null, filter.projectId ?? null, filter.askedNotAfter ?? null],
   );
   return (rowCount ?? 0) > 0;
 }

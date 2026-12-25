@@ -36,7 +36,7 @@ export async function handleSharedMailSettleTask(pool: Pool): Promise<void> {
               threadItemId: thread.itemId,
               spaceId,
               projectId: source.projectId,
-              createdNotAfter: removedAt,
+              askedNotAfter: removedAt,
             });
             if (deleted) announceMailThreadChanged(client, thread.threadId);
           }),
