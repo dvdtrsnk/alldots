@@ -75,7 +75,9 @@ class LoadItemDetail(private val reads: CollectionReads) {
                             itemResult.value,
                             database,
                             related.mapNotNull { row ->
-                                schema.databaseById(row.databaseId)?.let { RelatedDetail(it, row.count, row.filter, projectMail = row.projectMail) }
+                                schema.databaseById(row.databaseId)?.let {
+                                    RelatedDetail(it, row.count, row.filter, projectMail = row.projectMail)
+                                }
                             }.withEmptyProjectCollections(database, schema, relatedRead),
                             schema.today,
                             if (database.nestsProjects) {

@@ -118,13 +118,13 @@ private val byTime = compareBy<CalendarEntry>({ it.date }, { it.timeFrom != null
  * zone) and invitation count; a space whose read fails is left out and named in [CalendarWindow.unavailableSpaces],
  * while a failed personal read fails the window. An item both the personal tenant and a space answer is shown as the
  * space has it, and [tenants] learns where each item is. An entry of a space in a shared project takes the colour of
- * [projects], and a birthday of a space's person who is one of [copies] is left out. A write goes to the tenant of the entry it is for; a new item is created in the tenant its draft names.
- *
- * Every schedule it takes and answers is on the person's clock: a space's are converted from the zone its timeline
- * names to the personal timeline's and back in a write of a schedule, which uses the zones of the last window read or,
- * before one was read, those of [zones]. A space that [zones] show to be in another zone is asked for a day more on
- * each side; without the person's zone there the request stays as it is. A space whose timeline names a zone the device
- * does not know is left out as unavailable and takes no write of a schedule.
+ * [projects], and a birthday of a space's person who is one of [copies] is left out. A write goes to the tenant of the
+ * entry it is for; a new item is created in the tenant its draft names. Every schedule it takes and answers is on the
+ * person's clock: a space's are converted from the zone its timeline names to the personal timeline's and back in a
+ * write of a schedule, which uses the zones of the last window read or, before one was read, those of [zones]. A space
+ * that [zones] show to be in another zone is asked for a day more on each side; without the person's zone there the
+ * request stays as it is. A space whose timeline names a zone the device does not know is left out as unavailable and
+ * takes no write of a schedule.
  */
 @Suppress("LongParameterList") // What both tenants' reads and their colors need.
 class MergedCalendarRepository(

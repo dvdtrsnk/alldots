@@ -77,6 +77,47 @@ class SearchSpacesTest : MainDispatcherTest() {
         )
     }
 
+    @Test fun `a message found personally and in a space is listed once and one of two spaces twice`() =
+        runTest(dispatcher) {
+            fun mail(thread: String, messageId: String?, mine: String? = null) = SearchResult(
+                "item-$thread", thread, "emails", thread, emptyList(), null, null, null,
+                messageId = messageId, mine = mine,
+            )
+            fun found(vararg results: SearchResult) = SearchEverything(
+                ScriptedSearchRepository({
+                    RepositoryResult.Content(
+                        listOf(SearchGroup(SearchGroupType.MAIL, results.size, results.toList())),
+                    )
+                }),
+            )
+            val spaces = SpaceSearches {
+                listOf(
+                    SpaceSearch(
+                        FAMILY,
+                        found(
+                            mail("by-message", "<a>"),
+                            mail("by-thread", "<newer>", mine = "p-thread"),
+                            mail("no-ids", null),
+                            mail("only-space", "<c>"),
+                            mail("twice-a", "<d>"),
+                        ),
+                    ),
+                    SpaceSearch(TEAM, found(mail("twice-b", "<d>"))),
+                )
+            }
+            val personalMail = found(mail("p-message", "<a>"), mail("p-thread", "<b>"), mail("p-none", null))
+
+            val answer = SearchEverywhere(personalMail, spaces)("x", SearchGroupType.MAIL)
+
+            val group = assertIs<RepositoryResult.Content<SearchAnswer>>(answer).value.groups.single()
+            assertEquals(
+                setOf("p-message", "p-thread", "p-none", "no-ids", "only-space", "twice-a", "twice-b"),
+                group.results.map { it.threadId }.toSet(),
+            )
+            assertEquals(7, group.results.size)
+            assertEquals(7, group.total)
+        }
+
     @Test fun `a list of all kinds is cut to four after it is interleaved`() = runTest(dispatcher) {
         fun found(vararg ids: String) = SearchEverything(
             ScriptedSearchRepository({ tasks(ids.size, *ids.map { task(it, it) }.toTypedArray()) }),

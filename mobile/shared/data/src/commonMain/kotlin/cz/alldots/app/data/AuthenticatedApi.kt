@@ -307,7 +307,8 @@ class AuthenticatedApi(
         val layer = offline
         return when {
             layer == null -> transmit(session, request)
-            OfflineRoutes.keeps(request.method, request.path, request.space) -> layer.read(session, request) { transmit(session, it) }
+            OfflineRoutes.keeps(request.method, request.path, request.space) ->
+                layer.read(session, request) { transmit(session, it) }
             else -> layer.passOn(session, request) { transmit(session, it) }
         }
     }
@@ -487,7 +488,8 @@ class AuthenticatedApi(
      */
     fun playbackSource(path: String): RepositoryResult<PlaybackSource> {
         val stored = storage.load()
-        val session = stored.servedFor(spaceId, HttpMethod.Get, path) ?: return RepositoryResult.Failure(refusalOf(stored).kind)
+        val session = stored.servedFor(spaceId, HttpMethod.Get, path)
+            ?: return RepositoryResult.Failure(refusalOf(stored).kind)
         return RepositoryResult.Content(
             PlaybackSource(session.serverUrl + wirePath(spaceId, path), "Bearer ${session.token}"),
         )

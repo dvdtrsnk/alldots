@@ -8,6 +8,7 @@ import cz.alldots.app.domain.InMemoryRecentSearches
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.SearchGroup
 import cz.alldots.app.domain.SearchResult
+import cz.alldots.app.domain.Tenant
 import cz.alldots.app.domain.SearchSubtitlePart
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -223,6 +224,27 @@ class SearchViewModelTest : MainDispatcherTest() {
                     "journal",
                     JournalPageRef(JournalPeriodKind.DAY, "2026-10-16"),
                 ),
+            ),
+            received,
+        )
+        vm.close()
+    }
+
+    @Test fun `a mail of a space opens in the space`() = runTest(dispatcher) {
+        val shared = MAIL_RESULT.copy(tenant = Tenant.Space("space-1"), spaceName = "Home")
+        val answer = RepositoryResult.Content(listOf(SearchGroup(SearchGroupType.MAIL, 1, listOf(shared))))
+        val vm = viewModel(ScriptedSearchRepository({ answer }))
+        val received = mutableListOf<SearchEffect>()
+        val collector = launch { vm.effects.collect { received += it } }
+        vm.onAction(SearchAction.QueryChanged("a"))
+        advanceTimeBy(DEBOUNCE)
+        runCurrent()
+        vm.onAction(SearchAction.Open(SearchGroupType.MAIL, "space-1:th1"))
+        runCurrent()
+        collector.cancel()
+        assertEquals(
+            listOf<SearchEffect>(
+                SearchEffect.OpenResult(SearchGroupType.MAIL, "m1", "th1", "emails", null, "space-1"),
             ),
             received,
         )

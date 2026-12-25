@@ -456,7 +456,7 @@ class ItemViewModel internal constructor(
         val mail = row.projectMail
         val effect = when {
             mail != null -> ItemEffect.OpenProjectMail(mail.projectId, mail.spaceId)
-            row.database.key == THREADS_KEY && current.database.nestsProjects && spaceId != null ->
+            row.database.key == THREADS_KEY && current.database.key == PROJECTS_DATABASE_KEY && spaceId != null ->
                 ItemEffect.OpenProjectMail(current.item.id, spaceId)
             else -> ItemEffect.OpenCollection(row.database.id, row.database.key, row.filter?.json, row.relationKey)
         }

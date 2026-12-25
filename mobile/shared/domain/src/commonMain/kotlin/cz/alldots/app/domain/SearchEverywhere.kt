@@ -40,9 +40,9 @@ data class SearchAnswer(val groups: List<SearchGroup>, val unavailableSpaces: Li
  * it does not answer, so the matches of a kind are interleaved: the first of each tenant, the personal one first, then
  * the second of each, cut to the kind's limit again; its total is the sum. A match found twice counts once, and a copy
  * whose original matched too is left out. A mail of a space is left out when the person's own mail matched the same
- * message or the thread they added it from, and is then not counted; it is found in two spaces as two. A match of a space says it is of a shared project when it is one, and names
- * the project, else the space. A failed personal search fails the answer; a space that fails is left out and listed in
- * [SearchAnswer.unavailableSpaces].
+ * message or the thread they added it from, and is then not counted; it is found in two spaces as two. A match of a
+ * space says it is of a shared project when it is one, and names the project, else the space. A failed personal search
+ * fails the answer; a space that fails is left out and listed in [SearchAnswer.unavailableSpaces].
  */
 class SearchEverywhere(
     private val personal: SearchEverything,

@@ -6,8 +6,9 @@ private const val CHANGES_PATH = "/api/sync/changes"
 private val CURSOR = Regex("[0-9]{1,18}")
 
 /**
- * What a tenant may have made stale, and in a space what [mail] may have left it. [applied] keeps the cursor the change goes up to, and is called once the change
- * is applied: a connect that is stopped before that asks for the same changes again.
+ * What a tenant may have made stale, and in a space what [mail] may have left it. [applied] keeps the cursor the change
+ * goes up to, and is called once the change is applied: a connect that is stopped before that asks for the same changes
+ * again.
  */
 internal class Caught(val change: KeptChange, val mail: MailGone? = null, val applied: () -> Unit = {})
 

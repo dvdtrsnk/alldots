@@ -5,12 +5,11 @@ import io.ktor.http.HttpMethod
 
 /**
  * The reads of the offline set: the requests whose answers [OfflineLayer] keeps on the device
- * (docs/adr/2026-12-16-mobile-a-change-makes-stale-only-the-kept-answers-it-can-affect.md).
- * The mailboxes and the counts of the mail filters are among them, so the mail screen opens without a
- * connection over the thread lists the device keeps for it. Of a space, the list, the conversations and the message
- * contents of its projects' mail are kept too, and never those of the person's own. Files, mail threads, search, the runs and
- * projects of Semp, the account's sessions and AI usage details, and the session are not, so their reads always go to
- * the server.
+ * (docs/adr/2026-12-16-mobile-a-change-makes-stale-only-the-kept-answers-it-can-affect.md). The mailboxes and the
+ * counts of the mail filters are among them, so the mail screen opens without a connection over the thread lists the
+ * device keeps for it. Of a space, the list, the conversations and the message contents of its projects' mail are kept
+ * too, and never those of the person's own. Files, mail threads, search, the runs and projects of Semp, the account's
+ * sessions and AI usage details, and the session are not, so their reads always go to the server.
  */
 internal object OfflineRoutes {
     private val keptGets: List<Regex> = listOf(
