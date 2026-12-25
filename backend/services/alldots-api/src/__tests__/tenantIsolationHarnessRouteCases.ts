@@ -1413,8 +1413,8 @@ export const ROUTE_CASES: Record<string, RouteCase> = {
     threadTaskGatewayCalls.length = 0;
 
     await leavesAUnchanged(async () => {
-      const named = await expectExcludesA(b.member, create(own, { name: "Own task", date: "2027-12-01" }));
-      expect(JSON.parse(named.text)).toEqual({ id: expect.any(String), name: "Own task", date: "2027-12-01" });
+      const named = await expectExcludesA(b.member, create(own, { name: "Own task", date: "2099-12-01" }));
+      expect(JSON.parse(named.text)).toEqual({ id: expect.any(String), name: "Own task", date: "2099-12-01" });
       expect(threadTaskGatewayCalls).toHaveLength(0);
       const generated = await expectExcludesA(b.member, create(own, {}));
       expect(JSON.parse(generated.text)).toEqual({ id: expect.any(String), name: THREAD_TASK_AI_NAME, date: null });
@@ -2359,7 +2359,7 @@ export const ROUTE_CASES: Record<string, RouteCase> = {
     const [own, foreign] = [await taskAndEvent(b), await taskAndEvent(a)];
     await sendOk(b.member, PUT(hostEventPath(own.taskId, own.eventId)));
     await sendOk(a.member, PUT(hostEventPath(foreign.taskId, foreign.eventId)));
-    const request = (id: string) => DELETE(`/api/tasks/${id}/host-events`, { date: "2027-10-30", timeFrom: "09:00" });
+    const request = (id: string) => DELETE(`/api/tasks/${id}/host-events`, { date: "2099-10-30", timeFrom: "09:00" });
     const before = await hostEventState(a, foreign.taskId);
     expect(before.edges).toHaveLength(1);
     await expectForeign404(b.member, [foreign.taskId], ([id]) => request(id!));
@@ -2367,7 +2367,7 @@ export const ROUTE_CASES: Record<string, RouteCase> = {
     const cleared = await sendOk(b.member, request(own.taskId));
     expect(JSON.parse(cleared)).toEqual({ taskId: own.taskId, hostEvents: [] });
     const item = await sendOk(b.member, GET(`/api/items/${own.taskId}`));
-    expect(readString(item, "properties", "date")).toBe("2027-10-30");
+    expect(readString(item, "properties", "date")).toBe("2099-10-30");
     expect(readString(item, "properties", "timeFrom")).toBe("09:00");
   },
   "task day time set": async () => {

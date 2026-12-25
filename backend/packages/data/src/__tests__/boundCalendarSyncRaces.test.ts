@@ -37,6 +37,7 @@ import {
 import { boundEventWorlds, exceptionOf, weekly, type BoundWorld, type Person } from "../testSupport/boundEventWorld.js";
 import { holdTransaction, outcomeOf } from "../testSupport/heldTransaction.js";
 import { backendPid, waitForBackendBlockedBy } from "../testSupport/lockWaits.js";
+import { pinServerDay } from "../testSupport/pinServerDay.js";
 import { createRuntimeRolePool, getTestPool, resetDatabase, setTestTenantStatus } from "../testSupport/testDb.js";
 
 // A member's sync pass whose bound events change under it: a binding that ends while the pass runs or before one that
@@ -1761,18 +1762,22 @@ describe("a push that meets a deletion its account's pass has not seen", () => {
     await expectSettledOnce(world, eventId);
   });
 
-  it("is told by a pass whose cancellation finds the Event cancelled by a push that ended there", async () => {
-    const { world, eventId } = await confirmedDeletion();
-    await worlds.forgetCursors(world.a);
-    HOOKS.at("beforeSpaceStep", async () => {
-      endAfterSpaceStep();
-      await meanwhile(() => runQueuedPush(world, world.a, eventId));
+  describe("with the Event inside the sync window", () => {
+    pinServerDay("2026-12-01");
+
+    it("is told by a pass whose cancellation finds the Event cancelled by a push that ended there", async () => {
+      const { world, eventId } = await confirmedDeletion();
+      await worlds.forgetCursors(world.a);
+      HOOKS.at("beforeSpaceStep", async () => {
+        endAfterSpaceStep();
+        await meanwhile(() => runQueuedPush(world, world.a, eventId));
+      });
+
+      await worlds.pass(world.a);
+
+      expect(await worlds.boundStates(world.a)).toEqual([]);
+      await expectSettledOnce(world, eventId);
     });
-
-    await worlds.pass(world.a);
-
-    expect(await worlds.boundStates(world.a)).toEqual([]);
-    await expectSettledOnce(world, eventId);
   });
 
   it("waits again after a pass that read the event back and left its change to the push", async () => {

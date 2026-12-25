@@ -59,6 +59,7 @@ import { createActionQueueAffinity } from "../scheduler/actions.js";
 import { seedSystem } from "../seed/seedSystem.js";
 import { calendarResource, veventsOf } from "../testSupport/calDavSeries.js";
 import { FakeCalDavServer } from "../testSupport/fakeCalDavServer.js";
+import { pinServerDay } from "../testSupport/pinServerDay.js";
 import { createRuntimeRolePool, createTestTenant, getTestPool, resetDatabase } from "../testSupport/testDb.js";
 
 const LOGIN = { username: "owner@example.test", password: "app-specific-password" };
@@ -1862,6 +1863,8 @@ describe("CalDAV adapter against a fake server", () => {
 });
 
 describe("a calendar sync pass with the CalDAV adapter", () => {
+  pinServerDay("2026-12-01");
+
   let admin: Pool;
   let runtime: Pool;
   let tenant: string;

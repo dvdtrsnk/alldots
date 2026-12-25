@@ -38,6 +38,7 @@ import {
   useCalendarHttpProviders,
   type HttpCalendarProviderName,
 } from "../testSupport/calendarHttpProviders.js";
+import { pinServerDay } from "../testSupport/pinServerDay.js";
 import { createRuntimeRolePool, createTestTenant, getTestPool, resetDatabase } from "../testSupport/testDb.js";
 
 // The sync of a member's account calendar applied to the space Events bound to it: a provider's changes, a new
@@ -812,6 +813,8 @@ describe("a binding that ends", () => {
 });
 
 describe("an event whose details the calendar hides from the member", () => {
+  pinServerDay("2026-12-01");
+
   type Properties = Record<string, unknown>;
   type GoogleEvent = CalendarHttpProviders["googleEvent"];
 
