@@ -72,7 +72,12 @@ export interface HeldTable {
 
 /** The names are fixed here because `holdTableWrites` puts one into its statement. */
 type HoldableTable =
-  "agent_guidance_drift_findings" | "approval_requests" | "notifications" | "project_mcp_grants" | "semp_messages";
+  | "agent_guidance_drift_findings"
+  | "approval_requests"
+  | "notifications"
+  | "project_mcp_grants"
+  | "semp_messages"
+  | "tenant_app_modules";
 
 export async function holdTableWrites(admin: Pool, table: HoldableTable): Promise<HeldTable> {
   const client = await admin.connect();

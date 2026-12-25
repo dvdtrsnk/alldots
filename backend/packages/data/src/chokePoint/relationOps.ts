@@ -320,6 +320,7 @@ export async function assertRelationTargetLinkableWithClient(
     callerItemId: input.callerItemId ?? PROPOSED_CALLER_ITEM_ID,
     targetItemId: input.targetItemId,
     writer,
+    checkOnly: true,
   });
 
   // The proposed item is the caller, so the target is item B exactly when the caller's property is side A.
@@ -363,6 +364,7 @@ export async function assertRelationCreatableWithClient(
     targetItemId: input.targetItemId,
     metadata: input.metadata,
     writer,
+    checkOnly: true,
   });
 }
 

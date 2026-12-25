@@ -40,7 +40,7 @@ export function ConfirmButton({
         {confirmLabel}
       </button>
       <button type="button" className="button" onClick={() => setAsking(false)}>
-        {t("spaces.confirm.cancel")}
+        {t("sharedProjects.confirm.cancel")}
       </button>
     </span>
   );

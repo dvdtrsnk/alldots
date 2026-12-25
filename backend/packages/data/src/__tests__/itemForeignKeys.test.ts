@@ -16,6 +16,7 @@ import { PROJECTS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
 import { raiseProblem } from "../semp/sempProblemsStore.js";
 import {
   createRuntimeRolePool,
+  createTestSpace,
   createTestTenant,
   getTestPool,
   resetDatabase,
@@ -539,6 +540,12 @@ const KEYS: ItemKey[] = [
   },
 ];
 
+/**
+ * The key of a table only a space may have a row of, one per space: its behaviour has a test of its own, since the
+ * tenants of the others are personal.
+ */
+const SPACE_KEY = { table: "space_profiles", column: "project_item_id", behaviour: "noAction" } as const;
+
 const CONFDELTYPE: Record<Behaviour, string> = { cascade: "c", noAction: "a", setNull: "n" };
 
 let adminPool: Pool;
@@ -683,14 +690,16 @@ describe("foreign keys to items", () => {
         deferred: row.deferred,
       }))
       .sort((a, b) => a.key.localeCompare(b.key));
-    const expected = KEYS.map((key) => ({
-      key: `${key.table}.${key.column}`,
-      columns: ["tenant_id", key.column],
-      referenced: ["tenant_id", "id"],
-      action: CONFDELTYPE[key.behaviour],
-      deferrable: true,
-      deferred: true,
-    })).sort((a, b) => a.key.localeCompare(b.key));
+    const expected = [...KEYS, SPACE_KEY]
+      .map((key) => ({
+        key: `${key.table}.${key.column}`,
+        columns: ["tenant_id", key.column],
+        referenced: ["tenant_id", "id"],
+        action: CONFDELTYPE[key.behaviour],
+        deferrable: true,
+        deferred: true,
+      }))
+      .sort((a, b) => a.key.localeCompare(b.key));
     expect(actual).toEqual(expected);
   });
 
@@ -703,14 +712,16 @@ describe("foreign keys to items", () => {
          FROM pg_index i JOIN pg_class c ON c.oid = i.indrelid
         WHERE c.relnamespace = 'public'::regnamespace`,
     );
-    const unindexed = KEYS.filter(
-      (key) =>
-        !rows.some(
-          (row) =>
-            row.table_name === key.table &&
-            (row.leading[0] === key.column || (row.leading[0] === "tenant_id" && row.leading[1] === key.column)),
-        ),
-    ).map((key) => `${key.table}.${key.column}`);
+    const unindexed = [...KEYS, SPACE_KEY]
+      .filter(
+        (key) =>
+          !rows.some(
+            (row) =>
+              row.table_name === key.table &&
+              (row.leading[0] === key.column || (row.leading[0] === "tenant_id" && row.leading[1] === key.column)),
+          ),
+      )
+      .map((key) => `${key.table}.${key.column}`);
     expect(unindexed).toEqual([]);
   });
 
@@ -770,6 +781,37 @@ describe("foreign keys to items", () => {
         expect(await countRows(tenantA, key.table)).toBe(before);
       });
     }
+  });
+
+  it("names only an item of the space in its profile, and refuses a delete that would leave it there", async () => {
+    const { tenantId: spaceId } = await createTestSpace(adminPool);
+    const constraint = "space_profiles_project_item_id_tenant_fkey";
+    const databaseId = await inTenant(
+      spaceId,
+      async (client) => (await createDatabase(client, { name: "Item FK probe" })).id,
+    );
+    const itemId = await inTenant(
+      spaceId,
+      async (client) => (await insertItem(client, { databaseId, properties: {} })).id,
+    );
+    const foreign = await inTenant(tenantA, (client) => newItem(client, sharedA));
+    const nameProject = (projectId: string | null) =>
+      inTenant(spaceId, (client) => client.query("UPDATE space_profiles SET project_item_id = $1", [projectId]));
+
+    await expect(nameProject(foreign)).rejects.toMatchObject({ code: "23503", constraint });
+    await expect(nameProject(randomUUID())).rejects.toMatchObject({ code: "23503", constraint });
+    await nameProject(itemId);
+    await expect(inTenant(spaceId, (client) => deleteItem(client, itemId))).rejects.toMatchObject({
+      code: "23503",
+      constraint,
+    });
+    expect(await countReferencing(spaceId, SPACE_KEY, itemId)).toBe(1);
+
+    await inTenant(spaceId, async (client) => {
+      await deleteItem(client, itemId);
+      await client.query("UPDATE space_profiles SET project_item_id = NULL");
+    });
+    expect(await countReferencing(spaceId, { table: "items", column: "id" }, itemId)).toBe(0);
   });
 
   it("keeps a problem raised for a project, without the project, once the project is gone", async () => {

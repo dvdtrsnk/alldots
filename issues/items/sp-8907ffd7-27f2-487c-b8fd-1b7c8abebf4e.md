@@ -10,10 +10,10 @@ parent: "sp-2b40b0a0-dc8f-4aaf-884c-81d7e0258d2b"
 assignees: []
 milestone: null
 createdAt: "2026-12-25T09:07:21.653Z"
-updatedAt: "2026-12-25T10:58:06.568Z"
+updatedAt: "2026-12-25T11:45:17.037Z"
 closedAt: null
 source: null
-approval: {"specSha256":"9efbc3c7a295f978463fad871da82b5dbbef1f6c133aee065d65690bbc33d5b0","source":"repository","actor":"claude-delegated-by-david","at":"2026-12-25T10:58:06.568Z"}
+approval: {"specSha256":"77b0a830a8d6751d74ba4ecb486d141e0538dbb2eb48e9e2d2c821c8f9d7aa25","source":"repository","actor":"claude-delegated-by-david","at":"2026-12-25T11:45:17.037Z"}
 resolution: null
 ---
 **Blocked by:** sp-5ba81059-535d-4c56-b30e-f5b11f5880d3
@@ -36,7 +36,7 @@ Tenant table `shared_project_places` of a personal tenant: `space_tenant_id`, `p
 
 ### 2. Personal links
 
-- `GET /api/projects/:projectId/personal-links`, with `?subprojects=true`, answers the person's own links to the project and to its content, grouped by database and item as `GET /api/items/:id/related` does, from their personal tenant only.
+- `GET /api/projects/:projectId/personal-links`, with `?subprojects=true`, answers the person's own links to the project and to its content, grouped by database and item as `GET /api/items/:id/related` does, from their personal tenant only. An item of Threads or Emails has the id of its mail thread beside its own (`threadId`: `mail_threads.id`, `mail_message_meta.thread_id`; `null` for every other item), because no route finds a thread by its item.
 - A relation read of a personal item (`include=relations`, the page of a diary entry, a mail thread, a health record) lists the target in a shared project with `spaceId` beside its id. A title is not read across tenants; the client has it.
 - `PUT` and `DELETE` of such a relation accept a target in a project the person is an active member of, and write or delete the row. The rules of the relation (one or many) hold over edges and rows together.
 - `journal/journalEventLinks.ts` keeps links of a diary page to events of shared projects as rows.
@@ -70,7 +70,7 @@ Tenant table `shared_project_places` of a personal tenant: `space_tenant_id`, `p
 - After a share of a project with two areas and a parent, and with one subproject in another area and one in none, the owner's rows say exactly that; after the return each project has the values its row had then, and a subproject made meanwhile has those of the project above it.
 - A parent for a subproject of the shared project is refused.
 - An invited person sets areas and a parent of their own; neither the owner nor the space's rows show it.
-- The owner lists the diary entries, threads and health records of a shared project and of its subprojects, with the counts from before the sharing; an invited person gets an empty list, then adds a diary entry of their own and sees only that.
+- The owner lists the diary entries, threads and health records of a shared project and of its subprojects, with the counts from before the sharing, and the `threadId` of each thread and mail opens it; an invited person gets an empty list, then adds a diary entry of their own and sees only that.
 - A new link of a diary entry to a shared project is an edge after the return.
 - A person who is no member can neither link nor learn whether the project exists.
 - A thread linked before this change's routes and one linked by the move behave the same: listed at the project, found from the thread, gone for a former owner. A thread with two shared projects answers both, and removing one leaves the other.

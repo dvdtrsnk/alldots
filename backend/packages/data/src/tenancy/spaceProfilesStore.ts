@@ -47,6 +47,17 @@ export async function insertSpaceProfile(
   await client.query("INSERT INTO space_profiles (name, locale) VALUES ($1, $2)", [profile.name, profile.locale]);
 }
 
+/** `insertSpaceProfile` that leaves a profile that is already there as it is. */
+export async function insertSpaceProfileIfAbsent(
+  client: PoolClient,
+  profile: { name: string; locale: SupportedLocale },
+): Promise<void> {
+  await client.query("INSERT INTO space_profiles (name, locale) VALUES ($1, $2) ON CONFLICT (tenant_id) DO NOTHING", [
+    profile.name,
+    profile.locale,
+  ]);
+}
+
 /**
  * Rewrites the profile of the space in scope with the fields of `update` that are present. Reports whether the stored
  * locale changed, judged under the row's lock.
