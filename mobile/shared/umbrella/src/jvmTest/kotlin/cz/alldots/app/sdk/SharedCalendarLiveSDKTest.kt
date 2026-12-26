@@ -39,6 +39,8 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
+private const val MAIN_SETTLE_MILLIS = 500L
+
 private const val CALENDAR_WAIT_MILLIS = 60_000L
 private const val FAMILY = "bbbbbbbb-2222-4222-8222-bbbbbbbbbbbb"
 private const val COTTAGE = "20000000-0000-4000-8000-000000000001"
@@ -152,6 +154,8 @@ class SharedCalendarLiveSDKTest {
     @AfterTest fun tearDown() {
         closers.forEach { it() }
         server.stop()
+        // A cancelled coroutine still ends on Main, so it gets the time to do so while Main is there.
+        runBlocking { delay(MAIN_SETTLE_MILLIS) }
         Dispatchers.resetMain()
         dataDirectory.deleteRecursively()
     }
