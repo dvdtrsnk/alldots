@@ -167,7 +167,7 @@ export async function saveCopyBase(
 
 /**
  * Records that `offer` reached the space: the new base, and no offer. A row that is gone, or has another offer by now,
- * is left as it is.
+ * is left as it is, which `false` says.
  */
 export async function confirmCopyOffer(
   client: PoolClient,
@@ -175,12 +175,13 @@ export async function confirmCopyOffer(
   originalId: string,
   offer: Record<string, unknown>,
   base: Record<string, unknown> | null,
-): Promise<void> {
-  await client.query(
+): Promise<boolean> {
+  const result = await client.query(
     `UPDATE project_transfer_copies SET base = $4::jsonb, offer = NULL
       WHERE tenant_id = app_tenant_default() AND space_tenant_id = $1 AND original_id = $2 AND offer = $3::jsonb`,
     [spaceTenantId, originalId, JSON.stringify(offer), base === null ? null : JSON.stringify(base)],
   );
+  return result.rowCount === 1;
 }
 
 /** Forgets a copy that `offer` was going to make and that was not made. */
@@ -189,12 +190,13 @@ export async function withdrawCopyOffer(
   spaceTenantId: string,
   originalId: string,
   offer: Record<string, unknown>,
-): Promise<void> {
-  await client.query(
+): Promise<boolean> {
+  const result = await client.query(
     `DELETE FROM project_transfer_copies
       WHERE tenant_id = app_tenant_default() AND space_tenant_id = $1 AND original_id = $2 AND offer = $3::jsonb`,
     [spaceTenantId, originalId, JSON.stringify(offer)],
   );
+  return result.rowCount === 1;
 }
 
 /** Forgets one copy that is gone, so it can be made again. */
