@@ -62,15 +62,15 @@ internal class ItemBindingFlow(
      * Whether the person may change what the calendar holds of the event; `false` until the bindings were read, so that
      * nothing is changed that the server may refuse.
      */
-    fun allowsCalendar(me: String?): Boolean = read?.allows(me) == true
+    val allowsCalendar: Boolean get() = read?.canChange == true
 
     /**
      * Why the event's calendar keeps the person from changing it, `null` when it lets them. Until the bindings were read
      * it is [known], the lock of the item the sheet shows.
      */
-    fun lock(known: EventLock?, me: String?): EventLock? {
+    fun lock(known: EventLock?): EventLock? {
         val bindings = read ?: return known
-        return bindings.lock.takeUnless { bindings.allows(me) }
+        return bindings.lock.takeUnless { bindings.canChange }
     }
 
     /** Whether the person's answer to the event goes through their own calendar: it carries their invitation. */
@@ -81,10 +81,6 @@ internal class ItemBindingFlow(
 
 private fun EventBindings.activeSourceOfTruth(): EventBinding? =
     bindings.firstOrNull { it.role == EventBindingRole.SOURCE_OF_TRUTH && it.state == EventBindingState.ACTIVE }
-
-/** A server that does not say [EventBindings.canChange] leaves the event to the member whose calendar holds it. */
-private fun EventBindings.allows(me: String?): Boolean = canChange
-    ?: activeSourceOfTruth().let { source -> source == null || source.userId == me || writeThrough }
 
 private fun EventBindingRole.toItem(): ItemBindingRole = when (this) {
     EventBindingRole.SOURCE_OF_TRUTH -> ItemBindingRole.SOURCE_OF_TRUTH

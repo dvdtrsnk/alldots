@@ -88,17 +88,6 @@ class HttpEventBindingRepositoryTest {
         )
     }
 
-    @Test fun `an answer that does not say what the person may change is read without it`() = runTest {
-        val old = Recorder { json("""{"bindings":[],"privateDetails":false,"writeThrough":false}""") }
-
-        assertEquals(
-            RepositoryResult.Content(
-                EventBindings(emptyList(), privateDetails = false, writeThrough = false, canChange = null, lock = null),
-            ),
-            HttpEventBindingRepository(old.api.inSpace("s1")).bindings("e1"),
-        )
-    }
-
     @Test fun `an unknown event has no bindings and other failures keep their kind`() = runTest {
         val unknown = Recorder { json("""{"error":{"code":"not_found"}}""", HttpStatusCode.NotFound) }
         assertEquals(

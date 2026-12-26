@@ -402,7 +402,7 @@ class ItemDetailsViewModel internal constructor(
     }
 
     /** Whether the fields the calendar holds cannot be changed; never for a task or a personal event. */
-    private val calendarLocked: Boolean get() = calendarBinding?.allowsCalendar(dependencies.directory?.me) == false
+    private val calendarLocked: Boolean get() = calendarBinding?.allowsCalendar == false
 
     /**
      * Whether the event stays where it is. While a share or an accepted merge takes it out of the personal calendar, or
@@ -847,7 +847,7 @@ class ItemDetailsViewModel internal constructor(
                 responseGoesToCalendar = calendarBinding?.answersThroughCalendar(dependencies.directory?.me) == true,
                 cancelled = current.cancelled,
                 bindingReadOnly = calendarLocked,
-                calendarLock = calendarBinding?.lock(current.calendarLock, dependencies.directory?.me),
+                calendarLock = calendarBinding?.lock(current.calendarLock),
                 habit = habitsEnabled && habit?.tracked == true,
                 habitSaving = habit?.saving ?: false,
                 canTrackHabit = habitsEnabled && current.kind == ItemKind.TASK,
