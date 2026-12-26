@@ -402,8 +402,8 @@ export async function createRelationWithClient(
     input.callerItemId,
     input.targetItemId,
   );
-  await assertNoPointerHoldsValue(client, edgeContext, itemA, itemB);
   return runRelationMutation(client, edgeContext, context, input, true, hooks, async () => {
+    await assertNoPointerHoldsValue(client, edgeContext, itemA, itemB);
     const { edge, inserted } = await relationsStore.createItemRelationReportingInsert(client, {
       relationDefinitionId: edgeContext.reldef.id,
       itemA,
@@ -469,8 +469,8 @@ export async function createRelationIfAbsentWithClient(
     input.callerItemId,
     input.targetItemId,
   );
-  await assertNoPointerHoldsValue(client, edgeContext, itemA, itemB);
   return runRelationMutation(client, edgeContext, context, input, true, hooks, async () => {
+    await assertNoPointerHoldsValue(client, edgeContext, itemA, itemB);
     const inserted = await relationsStore.insertItemRelationIfAbsent(client, {
       relationDefinitionId: edgeContext.reldef.id,
       itemA,
@@ -765,7 +765,7 @@ export async function setRelationWithClient(
     return existing;
   }
   const end = { definitionId: edgeContext.reldef.id, sideA, itemId: input.callerItemId };
-  if (!(await releasePointerValues(client, end, input.expectedTargetItemId))) {
+  if (!(await releasePointerValues(client, end, input.expectedTargetItemId, writer))) {
     await assertExpectedRelationTarget(client, edgeContext, caller, oldTarget, input, writer);
   }
   if (existing && oldTarget !== null && input.targetItemId !== null) {

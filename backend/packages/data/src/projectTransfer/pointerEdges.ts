@@ -5,7 +5,7 @@ import { z } from "zod";
 import { withTransaction } from "../db/pool.js";
 import { CardinalityViolationError, ConflictError, ValidationError } from "../errors.js";
 import { deleteRelationWithClient } from "../chokePoint/relationOps.js";
-import { isSingleValuedSide } from "../chokePoint/relationPointerValues.js";
+import { isSingleValuedSide, lockRelationCardinality } from "../chokePoint/relationPointerValues.js";
 import * as relationsStore from "../chokePoint/relationsStore.js";
 import { deletePointersOfEnd, listPointerTargets } from "./personalSpaceLinksStore.js";
 import type { RelationEdge } from "../chokePoint/relationOps.js";
@@ -149,6 +149,14 @@ async function makeRoom(
   );
   const definition = rows[0];
   if (!definition) return;
+  if (isSingleValuedSide(definition.cardinality, true) || isSingleValuedSide(definition.cardinality, false)) {
+    // The person's own items before the relation, the order an edge write takes them in.
+    await client.query(
+      "SELECT 1 FROM items WHERE tenant_id = app_tenant_default() AND id = ANY($1::uuid[]) ORDER BY id FOR UPDATE",
+      [[ends.itemA, ends.itemB]],
+    );
+    await lockRelationCardinality(client, definition.id);
+  }
   for (const sideA of [true, false]) {
     if (!isSingleValuedSide(definition.cardinality, sideA)) continue;
     const [itemId, tenantId, other] = sideA
