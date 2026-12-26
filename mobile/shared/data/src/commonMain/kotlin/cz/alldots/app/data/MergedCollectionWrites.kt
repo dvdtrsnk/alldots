@@ -106,7 +106,10 @@ class MergedCollectionWrites(
         return updatePlaced(database, project, itemId, version, values, over)
     }
 
-    /** [update] of a shared project whose areas change: the rest goes to its space, the areas to the person's place. */
+    /**
+     * [update] of a shared project whose areas change: the rest goes to its space, the areas to the person's place.
+     * The areas are a member's own place: last writer wins, no conflict check.
+     */
     @Suppress("ReturnCount", "LongParameterList") // One early return per failure; the arguments are those of the write.
     private suspend fun updatePlaced(
         database: CollectionDatabase,

@@ -147,6 +147,22 @@ class MergedCollectionWritesTest {
         assertEquals(emptyList(), unread.sent())
     }
 
+    @Test fun `the areas of a shared project are written over whatever was shown`() = runTest {
+        val world = world()
+        val shown = mapOf("tags" to FieldValue.Choices(listOf("home")))
+
+        val answer = world.writes.update(
+            world.projects,
+            "root",
+            "stale",
+            mapOf("tags" to FieldValue.Choices(listOf("work"))),
+            shown,
+        )
+
+        assertIs<RepositoryResult.Content<CollectionItem>>(answer)
+        assertEquals(listOf("$MINE $PLACE" to """{"areas":["work"]}"""), world.sent())
+    }
+
     @Test fun `a viewer of a shared project still places it and pins it`() = runTest {
         val world = world(role = "viewer")
 
