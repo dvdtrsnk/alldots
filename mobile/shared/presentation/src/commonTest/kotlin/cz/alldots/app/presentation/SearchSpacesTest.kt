@@ -11,10 +11,6 @@ import cz.alldots.app.domain.SearchResult
 import cz.alldots.app.domain.SpaceProject
 import cz.alldots.app.domain.SpaceSearch
 import cz.alldots.app.domain.SpaceSearches
-import kotlin.test.Test
-import kotlin.test.assertEquals
-import kotlin.test.assertIs
-import kotlin.test.assertTrue
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -22,6 +18,10 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertIs
+import kotlin.test.assertTrue
 
 private const val DEBOUNCE = 250L
 

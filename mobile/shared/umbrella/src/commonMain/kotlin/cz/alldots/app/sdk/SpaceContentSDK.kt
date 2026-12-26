@@ -18,9 +18,9 @@ import cz.alldots.app.data.HttpSempProjectTaskRepository
 import cz.alldots.app.data.HttpSempRunRepository
 import cz.alldots.app.data.HttpSempSpaceAgentRepository
 import cz.alldots.app.data.HttpSpaceOverviewRepository
-import cz.alldots.app.data.RecordingsData
-import cz.alldots.app.data.MergedCollectionWrites
 import cz.alldots.app.data.MergedCollectionReads
+import cz.alldots.app.data.MergedCollectionWrites
+import cz.alldots.app.data.RecordingsData
 import cz.alldots.app.data.SharedContent
 import cz.alldots.app.data.SpaceCalendars
 import cz.alldots.app.data.WorkData
@@ -52,10 +52,10 @@ import cz.alldots.app.presentation.MemberPickerViewModel
 import cz.alldots.app.presentation.OverviewViewModel
 import cz.alldots.app.presentation.OverviewViewModelFactory
 import cz.alldots.app.presentation.PlayerSeats
+import cz.alldots.app.presentation.ProjectChoices
 import cz.alldots.app.presentation.ProjectMailThreadViewModel
 import cz.alldots.app.presentation.ProjectMailViewModel
 import cz.alldots.app.presentation.ProjectMailViewModelFactory
-import cz.alldots.app.presentation.ProjectChoices
 import cz.alldots.app.presentation.RecorderViewModel
 import cz.alldots.app.presentation.RecordingsViewModel
 import cz.alldots.app.presentation.SempProjectAgentViewModel

@@ -179,8 +179,8 @@ internal object ItemDetailsChanges {
             is ItemDetailsAction.SetInMyDay, is ItemDetailsAction.LoadShareProjects, is ItemDetailsAction.ShareToSpace,
             ItemDetailsAction.DismissShareRefusal, is ItemDetailsAction.AcceptMerge,
             is ItemDetailsAction.DismissMerge, ItemDetailsAction.DismissMergeRefusal, ItemDetailsAction.ConfirmMove,
-        ItemDetailsAction.DismissMove, ItemDetailsAction.ConfirmBring, ItemDetailsAction.LinkOnlyForMe,
-        ItemDetailsAction.DismissBring,
+            ItemDetailsAction.DismissMove, ItemDetailsAction.ConfirmBring, ItemDetailsAction.LinkOnlyForMe,
+            ItemDetailsAction.DismissBring,
             ItemDetailsAction.LoadSubtasks, is ItemDetailsAction.AddSubtask, is ItemDetailsAction.ToggleSubtask,
             is ItemDetailsAction.SetUrl, is ItemDetailsAction.SelectCalendar,
             -> null

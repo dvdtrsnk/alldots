@@ -20,11 +20,11 @@ import cz.alldots.app.domain.LoadProjectContext
 import cz.alldots.app.domain.PROJECTS_DATABASE_KEY
 import cz.alldots.app.domain.PROJECT_PARENT_KEY
 import cz.alldots.app.domain.PageContent
+import cz.alldots.app.domain.ProjectMailRef
 import cz.alldots.app.domain.PropertyKind
 import cz.alldots.app.domain.PropertyOption
 import cz.alldots.app.domain.QUERY_ALL_LIMIT
 import cz.alldots.app.domain.QueryAllItems
-import cz.alldots.app.domain.ProjectMailRef
 import cz.alldots.app.domain.RelatedCollection
 import cz.alldots.app.domain.RelationTarget
 import cz.alldots.app.domain.RepositoryResult
@@ -197,7 +197,8 @@ class MergedCollectionReads(
         items.forEach { known[it.id] = it.parentId() }
         if (items.all { resolves(it.id, project, known) }) return known
         val id = databaseIdIn(tenant, database) ?: return known
-        val all = readAll(listOf(Source(tenant, project, id, CollectionQuery(expand = listOf(PROJECT_PARENT_KEY)))), database)
+        val all =
+            readAll(listOf(Source(tenant, project, id, CollectionQuery(expand = listOf(PROJECT_PARENT_KEY)))), database)
         all.items.getValue(tenant).forEach { known[it.id] = it.parentId() }
         return known
     }
@@ -858,7 +859,9 @@ class MergedCollectionReads(
                         key,
                         database.id,
                         row.count,
-                        row.filter?.let { FilterTree(replacing(ApiJson.parseToJsonElement(it.json), mapOf(target.value to itemId)).toString()) },
+                        row.filter?.let {
+                            FilterTree(replacing(ApiJson.parseToJsonElement(it.json), mapOf(target.value to itemId)).toString())
+                        },
                     )
             }
         }

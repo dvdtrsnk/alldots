@@ -1,9 +1,9 @@
 package cz.alldots.app.presentation
 
-import cz.alldots.app.core.FailureKind
-import cz.alldots.app.core.SpaceRole
 import cz.alldots.app.core.EntityRef
+import cz.alldots.app.core.FailureKind
 import cz.alldots.app.core.ItemKind
+import cz.alldots.app.core.SpaceRole
 import cz.alldots.app.domain.CopyPreview
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.Tenant
@@ -18,7 +18,6 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 private val spaceProject = item("p-shared", PROJECTS, "Chata")
-private val spaceTask = item("t1", TASKS_DB, "Call")
 private val eva = item("p-eva", PEOPLE_DB, "Eva")
 
 @OptIn(ExperimentalCoroutinesApi::class)

@@ -6,8 +6,6 @@ import cz.alldots.app.core.FailureKind
 import cz.alldots.app.core.ItemKind
 import cz.alldots.app.core.ProjectRef
 import cz.alldots.app.core.TaskStatus
-import cz.alldots.app.domain.TaskLists
-import cz.alldots.app.domain.ItemTenants
 import cz.alldots.app.domain.AttendanceAnswer
 import cz.alldots.app.domain.CalendarChanges
 import cz.alldots.app.domain.CatalogRepository
@@ -24,6 +22,7 @@ import cz.alldots.app.domain.HabitsRepository
 import cz.alldots.app.domain.ItemChange
 import cz.alldots.app.domain.ItemChanges
 import cz.alldots.app.domain.ItemRepository
+import cz.alldots.app.domain.ItemTenants
 import cz.alldots.app.domain.NewTask
 import cz.alldots.app.domain.ProjectNode
 import cz.alldots.app.domain.ProjectTree
@@ -32,6 +31,7 @@ import cz.alldots.app.domain.Schedule
 import cz.alldots.app.domain.SeriesPlace
 import cz.alldots.app.domain.SpaceAccess
 import cz.alldots.app.domain.SpaceDirectory
+import cz.alldots.app.domain.TaskLists
 import cz.alldots.app.domain.TaskRepository
 import cz.alldots.app.domain.TaskScope
 import cz.alldots.app.domain.WorkItem

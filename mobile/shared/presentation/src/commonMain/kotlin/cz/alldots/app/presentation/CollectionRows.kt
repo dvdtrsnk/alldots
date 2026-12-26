@@ -3,10 +3,10 @@ package cz.alldots.app.presentation
 import cz.alldots.app.domain.CollectionDatabase
 import cz.alldots.app.domain.CollectionItem
 import cz.alldots.app.domain.FieldValue
-import cz.alldots.app.domain.spaceId
 import cz.alldots.app.domain.PROJECTS_DATABASE_KEY
 import cz.alldots.app.domain.PropertyKind
 import cz.alldots.app.domain.RelationTarget
+import cz.alldots.app.domain.spaceId
 
 private const val MAX_SUBTITLE = 3
 private const val MONTH_LENGTH = 7

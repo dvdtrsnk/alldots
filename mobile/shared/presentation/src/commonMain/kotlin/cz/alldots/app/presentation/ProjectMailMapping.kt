@@ -1,6 +1,5 @@
 package cz.alldots.app.presentation
 
-import cz.alldots.app.domain.MailAttachment
 import cz.alldots.app.domain.ProjectMailMessage
 
 /** A message of a project's mail as the screen shows it, with what it asked for itself laid over it. */

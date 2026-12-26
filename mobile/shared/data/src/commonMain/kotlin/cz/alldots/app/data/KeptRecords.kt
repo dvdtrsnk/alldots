@@ -56,7 +56,6 @@ private val ITEM_READ = Regex("/api/items/([^/]+)(?:/(?:page|related))?")
 
 /** What a `404` of the request of [key] says is gone of a space: an item, which may be a health record's. */
 internal fun itemGoneByNotFound(key: String): Pair<String, MailGone>? {
-    val space = requestSpaceOf(key) ?: return null
-    val id = requestPathOf(key)?.let(ITEM_READ::matchEntire)?.groupValues?.get(1) ?: return null
-    return space to MailGone.Named(setOf(id))
+    val id = requestPathOf(key)?.let(ITEM_READ::matchEntire)?.groupValues?.get(1)
+    return requestSpaceOf(key)?.takeIf { id != null }?.let { it to MailGone.Named(setOf(id.orEmpty())) }
 }

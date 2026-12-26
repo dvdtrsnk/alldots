@@ -23,7 +23,9 @@ internal class CollectionLoaded(
     val unavailableProjects: List<String> = emptyList(),
 ) {
     /** The same answer with [items] in place of its own: an item changed or moved. */
-    fun withItems(items: List<CollectionItem>) = CollectionLoaded(opened, items, nextCursor, projects, unavailableProjects)
+    fun withItems(
+        items: List<CollectionItem>
+    ) = CollectionLoaded(opened, items, nextCursor, projects, unavailableProjects)
 
     /** The same answer with [projects] in place of its own: a project moved. */
     fun withProjects(projects: ProjectContext) =

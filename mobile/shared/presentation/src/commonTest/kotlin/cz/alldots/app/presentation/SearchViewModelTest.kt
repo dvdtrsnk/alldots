@@ -8,8 +8,8 @@ import cz.alldots.app.domain.InMemoryRecentSearches
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.SearchGroup
 import cz.alldots.app.domain.SearchResult
-import cz.alldots.app.domain.Tenant
 import cz.alldots.app.domain.SearchSubtitlePart
+import cz.alldots.app.domain.Tenant
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.toList

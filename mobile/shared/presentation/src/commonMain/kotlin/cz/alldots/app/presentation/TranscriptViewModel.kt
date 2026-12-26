@@ -6,12 +6,12 @@ import cz.alldots.app.core.AudioPlayer
 import cz.alldots.app.core.FailureKind
 import cz.alldots.app.core.RecordingStatus
 import cz.alldots.app.core.TranscriptActionState
-import cz.alldots.app.domain.spaceId
 import cz.alldots.app.domain.CatalogRepository
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.SpaceAccess
 import cz.alldots.app.domain.TranscriptDetail
 import cz.alldots.app.domain.TranscriptRepository
+import cz.alldots.app.domain.spaceId
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.awaitCancellation
@@ -215,7 +215,8 @@ class TranscriptViewModel internal constructor(
 
     private fun openSpeakerMenu(speaker: String) {
         update {
-            it.copy(speakerMenu = speaker, candidates = emptyList(), ownCandidates = emptyList(), candidatesLoading = true)
+            val emptied = it.copy(candidates = emptyList(), ownCandidates = emptyList())
+            emptied.copy(speakerMenu = speaker, candidatesLoading = true)
         }
         viewModelScope.launch {
             val result = answer { transcripts.candidates(transcriptId) }
@@ -246,7 +247,8 @@ class TranscriptViewModel internal constructor(
         val speaker = state.value.speakerMenu ?: return
         val own = state.value.ownCandidates.firstOrNull { it.personId == personId }
         update {
-            it.copy(speakerMenu = null, candidates = emptyList(), ownCandidates = emptyList(), candidatesLoading = false)
+            val emptied = it.copy(candidates = emptyList(), ownCandidates = emptyList())
+            emptied.copy(speakerMenu = null, candidatesLoading = false)
         }
         if (own == null) {
             change(itemId = null) { transcripts.assignSpeaker(transcriptId, speaker, personId) }
@@ -277,9 +279,9 @@ class TranscriptViewModel internal constructor(
 
     /** The person's own people with no copy in the shared project, none for a member who only reads. */
     private suspend fun ownPeople(): List<TranscriptCandidateRow> {
-        val source = choices?.copies ?: return emptyList()
-        val spaceId = choices.own.spaceId ?: return emptyList()
-        if (readOnly) return emptyList()
+        val source = choices?.copies
+        val spaceId = choices?.own?.spaceId
+        if (source == null || spaceId == null || readOnly) return emptyList()
         return (source.own(spaceId, PEOPLE_DATABASE, "") as? RepositoryResult.Content)?.value.orEmpty()
             .map { TranscriptCandidateRow(it.id, it.title, current = false) }
     }

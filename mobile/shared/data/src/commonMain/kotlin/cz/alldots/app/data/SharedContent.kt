@@ -3,13 +3,13 @@ package cz.alldots.app.data
 import cz.alldots.app.domain.CatalogRepository
 import cz.alldots.app.domain.CollectionReads
 import cz.alldots.app.domain.CollectionWrites
+import cz.alldots.app.domain.ItemMoveRepository
+import cz.alldots.app.domain.ItemTenants
+import cz.alldots.app.domain.NoSharedProjects
+import cz.alldots.app.domain.PersonalLinksRepository
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.SharedCopiesRepository
 import cz.alldots.app.domain.SharedProject
-import cz.alldots.app.domain.ItemMoveRepository
-import cz.alldots.app.domain.PersonalLinksRepository
-import cz.alldots.app.domain.ItemTenants
-import cz.alldots.app.domain.NoSharedProjects
 import cz.alldots.app.domain.SharedProjectsRepository
 import cz.alldots.app.domain.SpacesRepository
 import cz.alldots.app.domain.Tenant
