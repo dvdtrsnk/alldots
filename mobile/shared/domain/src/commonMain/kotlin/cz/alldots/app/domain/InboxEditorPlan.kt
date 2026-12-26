@@ -57,15 +57,6 @@ fun InboxCard.visibleGroups(): List<InboxGroup> =
     editorGroups().map { group -> group.copy(fields = group.fields.filter { isVisible(it) }) }
         .filter { it.fields.isNotEmpty() }
 
-/**
- * [visibleGroups] of a card that goes into a project of a space, which takes the place of the card's own project. The
- * field of that project still shows when it is what makes the card invalid, so that it can be repaired.
- */
-fun InboxCard.visibleGroupsInSpace(): List<InboxGroup> =
-    visibleGroups().map { group ->
-        group.copy(fields = group.fields.filterNot { it.key == InboxFieldKeys.PROJECT && it.key != invalid?.field })
-    }.filter { it.fields.isNotEmpty() }
-
 /** Every field the card shows now, in order. */
 fun InboxCard.visibleFields(): List<InboxField> = visibleGroups().flatMap { it.fields }
 

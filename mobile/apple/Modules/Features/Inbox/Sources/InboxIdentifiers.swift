@@ -11,17 +11,9 @@ enum InboxIdentifiers {
     static let toastShow = "inbox.toast.show"
     static let toastUndo = "inbox.toast.undo"
     static let kept = "inbox.kept"
-    static let destination = "inbox.destination"
+    static let destinationNotice = "inbox.destination.notice"
     static let destinationShared = "inbox.destination.shared"
     static let destinationRefusal = "inbox.destination.refusal"
-    static let destinationSheet = "inbox.destination.sheet"
-    static let destinationClose = "inbox.destination.close"
-    static let destinationPersonal = "inbox.destination.personal"
-    static let destinationRetry = "inbox.destination.retry"
-    /// Followed by the space id.
-    static let destinationSpacePrefix = "inbox.destination.space."
-    /// Followed by the project id.
-    static let destinationProjectPrefix = "inbox.destination.project."
     static let problem = "inbox.problem"
     static let reset = "inbox.reset"
     static let recompute = "inbox.recompute"

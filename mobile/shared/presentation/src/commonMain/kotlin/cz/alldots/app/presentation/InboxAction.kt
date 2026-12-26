@@ -1,8 +1,5 @@
 package cz.alldots.app.presentation
 
-/** An [InboxAction] of the choice where a card goes. */
-sealed interface InboxDestinationAction : InboxAction
-
 /** An [InboxAction] of the notice about what an approval created. */
 sealed interface InboxResultAction : InboxAction
 
@@ -32,20 +29,6 @@ sealed interface InboxAction {
     data class OpenPicker(val cardId: String, val key: String) : InboxAction
 
     data object ClosePicker : InboxAction
-
-    /** Opens the choice of where a card goes: the personal tenant, or a project of a space the person owns. */
-    data class OpenDestinations(val cardId: String) : InboxDestinationAction
-
-    /**
-     * Picks a space of the open choice, whose projects are then read, also again after a failure; `null` sends the card
-     * to the personal tenant and closes the choice.
-     */
-    data class PickSpace(val spaceId: String?) : InboxDestinationAction
-
-    /** Sends the card into the project [projectId] of the picked space and closes the choice. */
-    data class PickProject(val projectId: String) : InboxDestinationAction
-
-    data object CloseDestinations : InboxDestinationAction
 
     /** The secret typed for the card (the key of an MCP server); it is sent with the approval and nowhere else. */
     data class SetSecret(val cardId: String, val text: String) : InboxAction

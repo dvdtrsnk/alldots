@@ -10,6 +10,7 @@ import cz.alldots.app.domain.InboxOutcome
 import cz.alldots.app.domain.InboxSpaceConfirmation
 import cz.alldots.app.domain.InboxSpaceReopening
 import cz.alldots.app.domain.RepositoryResult
+import cz.alldots.app.domain.Tenant
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -85,7 +86,6 @@ class InboxSpaceConfirmationTest : InboxSpaceFixture() {
             InboxAction.SetTime("a", "date", "09:00"),
             InboxAction.Pick("a", "project", "p1"),
             InboxAction.OpenPicker("a", "project"),
-            InboxAction.OpenDestinations("a"),
             InboxAction.Reset("a"),
             InboxAction.Recompute("a"),
             InboxAction.Approve,
@@ -106,8 +106,22 @@ class InboxSpaceConfirmationTest : InboxSpaceFixture() {
         assertEquals(1, vm.state.value.handled)
         assertEquals(InboxResultState("Task", "tasks", "item-9", "s1", "Rodina"), vm.state.value.result)
         assertEquals(listOf(CONFIRM_A), decisions.calls)
+        assertEquals(Tenant.Space("s1"), tenants.of("item-9"))
         assertEquals(setOf("stack", "options"), inbox.calls.map { it.substringBefore(' ') }.toSet())
         vm.close()
+    }
+
+    @Test fun `a confirmation into a space closes the picker of its card alone`() = runTest(dispatcher) {
+        decisions.onConfirm = { neverAnswers<InboxSpaceConfirmation>()() }
+        for ((opened, left) in listOf("a" to null, "b" to "b")) {
+            val vm = headedForGarden(ScriptedInbox(stackOf(card(), card("b"))))
+            vm.onAction(InboxAction.OpenPicker(opened, "project"))
+
+            approve(vm)
+
+            assertEquals(left, vm.state.value.picker?.cardId)
+            vm.close()
+        }
     }
 
     @Test fun `a named card goes to its own destination and leaves the card above it`() = runTest(dispatcher) {
@@ -118,7 +132,7 @@ class InboxSpaceConfirmationTest : InboxSpaceFixture() {
         vm.onAction(InboxAction.Decide("b", approve = true))
         runCurrent()
 
-        assertEquals(listOf("confirm b v0 s1/p1"), decisions.calls)
+        assertEquals(listOf("confirm b v0 s1/g1"), decisions.calls)
         assertEquals(listOf("a"), vm.ids())
         assertEquals(InboxResultState("Task", "tasks", "item-9", "s1", "Rodina"), vm.state.value.result)
         assertTrue(inbox.calls.none { "confirm" in it })
@@ -261,7 +275,7 @@ class InboxSpaceConfirmationTest : InboxSpaceFixture() {
         inbox.onConfirm = { _, _ -> OFFLINE }
         val vm = headedForGarden(inbox)
         approve(vm)
-        spaces.spaces = emptyList()
+        projects.listed = emptyList()
         vm.onAction(InboxAction.Refresh)
         runCurrent()
         assertEquals(InboxSpaceRefusal.PROJECT_UNAVAILABLE, vm.top().refusal)
@@ -323,8 +337,7 @@ class InboxSpaceConfirmationTest : InboxSpaceFixture() {
             val inbox = ScriptedInbox(stackOf(card(), card("b")))
             val vm = headedForGarden(inbox)
             approve(vm)
-            vm.onAction(InboxAction.OpenDestinations("a"))
-            vm.onAction(InboxAction.PickSpace(null))
+            choosePersonal(vm)
             assertNull(vm.target())
 
             decisions.onConfirm = confirm
@@ -342,8 +355,7 @@ class InboxSpaceConfirmationTest : InboxSpaceFixture() {
             val inbox = ScriptedInbox(stackOf(card(), card("b")))
             val vm = headedForGarden(inbox)
             approve(vm)
-            vm.onAction(InboxAction.OpenDestinations("a"))
-            vm.onAction(InboxAction.PickSpace(null))
+            choosePersonal(vm)
 
             approve(vm)
 
@@ -369,8 +381,7 @@ class InboxSpaceConfirmationTest : InboxSpaceFixture() {
             }
             val vm = headedForGarden(inbox)
             approve(vm)
-            vm.onAction(InboxAction.OpenDestinations("a"))
-            vm.onAction(InboxAction.PickSpace(null))
+            choosePersonal(vm)
             approve(vm)
 
             changes.emit(Unit)
@@ -447,7 +458,7 @@ class InboxSpaceConfirmationTest : InboxSpaceFixture() {
 
     @Test fun `a card that leaves long after its space was refused is not a failed decision`() = runTest(dispatcher) {
         decisions.onConfirm = {
-            spaces.spaces = emptyList()
+            projects.listed = emptyList()
             refused(InboxSpaceRefusal.NOT_FOUND)
         }
         val both = stackOf(card(), card("b"))
@@ -465,7 +476,7 @@ class InboxSpaceConfirmationTest : InboxSpaceFixture() {
 
     @Test fun `a confirmation goes out on the card the edits before it left`() = runTest(dispatcher) {
         val vm = confirmedDuringAnEdit { card -> RepositoryResult.Content(card.copy(version = "v7")) }
-        assertEquals(listOf("confirm a v7 s1/p1"), decisions.calls)
+        assertEquals(listOf("confirm a v7 s1/g1"), decisions.calls)
         assertEquals(1, vm.state.value.handled)
         vm.close()
     }
@@ -538,7 +549,7 @@ class InboxSpaceConfirmationTest : InboxSpaceFixture() {
 
             gates[2].complete(RepositoryResult.Content("v3"))
             runCurrent()
-            assertEquals(listOf("confirm a v3 s1/p1"), decisions.calls)
+            assertEquals(listOf("confirm a v3 s1/g1"), decisions.calls)
             assertEquals(listOf("b"), vm.ids())
             assertFalse(vm.state.value.busy)
             vm.close()
@@ -572,7 +583,7 @@ class InboxSpaceConfirmationTest : InboxSpaceFixture() {
             }
         }
 
-    /** The Inbox after its top card was confirmed into [GARDEN] while an edit of it waited, which [edited] answers. */
+    /** The Inbox after its top card was confirmed into [PLOT] while an edit of it waited, which [edited] answers. */
     private fun TestScope.confirmedDuringAnEdit(
         edited: suspend (InboxCard) -> RepositoryResult<InboxCard>,
     ): InboxViewModel {
