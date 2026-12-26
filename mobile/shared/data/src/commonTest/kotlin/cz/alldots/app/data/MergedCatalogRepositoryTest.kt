@@ -306,7 +306,8 @@ class MergedCatalogRepositoryTest {
                     }
                     path == "/api/batch-read" -> {
                         val body = request.body.toByteArray().decodeToString()
-                        val entries = parseJsonObject(body)!!.getValue("entries").jsonArray
+                        val asked = requireNotNull(parseJsonObject(body)) { "Not a JSON object: $body" }
+                        val entries = asked.getValue("entries").jsonArray
                         batches += entries.size
                         val answers = entries.joinToString(",") { """{"status":200,"etag":null,"body":${page()}}""" }
                         json("""{"entries":[$answers]}""")

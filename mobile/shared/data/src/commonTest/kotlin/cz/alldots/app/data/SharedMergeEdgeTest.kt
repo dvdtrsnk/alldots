@@ -24,6 +24,7 @@ import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.TestTimeSource
@@ -339,6 +340,53 @@ class SharedMergeEdgeTest {
         assertEquals(1, counted.single().values.sumOf { it.count })
     }
 
+    @Test fun `the related counts of an item with a copy add, rewrite and recount what its copy has`() = runTest {
+        fun filter(person: String) = """{"type":"relation_contains","property":"people","value":"$person"}"""
+        val server = ScriptedTenants().apply {
+            projects = listOf(Shared("s1", "root"))
+            copies = listOf(Triple("s1", "p", "p-copy"))
+            add("s1", row("friend", "people"))
+            related[MINE] = mapOf("tasks" to 1)
+            related["s1"] = mapOf("tasks" to 2, "events" to 4, "people" to 9)
+            relatedFilters["s1"] = filter("p-copy")
+        }
+        val reads = server.reads()
+        server.database(reads, "people")
+
+        val rows = reads.related("p", includeSubprojects = false).content().associateBy { it.databaseKey.orEmpty() }
+
+        assertEquals(mapOf("tasks" to 3, "events" to 4, "people" to 1), rows.mapValues { it.value.count })
+        assertEquals(filter("p"), rows.getValue("events").filter?.json)
+        assertEquals("$MINE-events", rows.getValue("events").databaseId)
+    }
+
+    @Test fun `only a shared project's screen needs the person's schema`() =
+        runTest {
+            val server = ScriptedTenants().apply {
+                projects = listOf(Shared("s1", "root"))
+                byHand = listOf("hand")
+                failingRequests += "$MINE GET /api/schema"
+            }
+
+            assertIs<RepositoryResult.Failure>(server.reads(Tenant.Space("s1")).schema())
+            assertIs<RepositoryResult.Content<*>>(server.reads(Tenant.Space("hand")).schema())
+        }
+
+    @Test fun `related counts and a project's subtree fail where the personal projects cannot be read`() = runTest {
+        val server = ScriptedTenants().apply {
+            projects = listOf(Shared("s1", "child", parent = "a"))
+            add(MINE, row("a"))
+            related[MINE] = mapOf("events" to 2)
+            failingRequests += "$MINE POST /api/databases/$MINE-projects/query"
+        }
+        val reads = server.reads()
+        val events = server.database(reads, "events")
+        val below = CollectionQuery(scope = CollectionScope.Related("projects", "a", includeSubprojects = true))
+
+        assertIs<RepositoryResult.Failure>(reads.related("a", includeSubprojects = true))
+        assertIs<RepositoryResult.Failure>(reads.query(events, below))
+    }
+
     @Test fun `facets whose items cannot be read keep what the server counted`() = runTest {
         val server = ScriptedTenants().apply {
             projects = listOf(Shared("s1", "root"))
@@ -584,9 +632,11 @@ class SharedMergeEdgeTest {
         val server = ScriptedTenants().apply { projects = listOf(Shared("s1", "root")) }
         val space = Tenant.Space("s1")
         val reads = server.reads(space)
-        val areas = server.database(reads, "projects").property("tags")!!
-        val status = server.database(reads, "projects").property("status")!!
-        val personal = server.database(server.reads(), "projects").property("tags")!!
+        val projects = server.database(reads, "projects")
+        val areas = assertNotNull(projects.property("tags"), "projects have no tags")
+        val status = assertNotNull(projects.property("status"), "projects have no status")
+        val mine = server.database(server.reads(), "projects")
+        val personal = assertNotNull(mine.property("tags"), "projects have no tags")
         val writes = MergedCollectionWrites(space, { server.shared.writesOf(it) }, reads, server.shared)
 
         writes.removeOption(areas, "work")

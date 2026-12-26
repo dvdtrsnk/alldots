@@ -15,6 +15,7 @@ import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
+import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 private const val PLACE = "PUT /api/shared-projects/root/place"
@@ -96,7 +97,8 @@ class MergedCollectionWritesTest {
                 assertEquals(emptyList(), sent, "$case")
             } else {
                 assertEquals(case.request, sent.single().first, "$case")
-                assertTrue(case.body!! in sent.single().second, "$case sent ${sent.single().second}")
+                val body = assertNotNull(case.body, "$case names no body")
+                assertTrue(body in sent.single().second, "$case sent ${sent.single().second}")
             }
         }
     }

@@ -67,6 +67,9 @@ class ScriptedTenants(offline: OfflineLayer? = null) {
     var copies = emptyList<Triple<String, String, String>>()
     val items = mutableMapOf<String, MutableList<Scripted>>()
     val related = mutableMapOf<String, Map<String, Int>>()
+
+    /** The filter each related row of a tenant comes with. */
+    val relatedFilters = mutableMapOf<String, String>()
     val facets = mutableMapOf<String, String>()
     val failing = mutableSetOf<String>()
 
@@ -123,7 +126,7 @@ class ScriptedTenants(offline: OfflineLayer? = null) {
 
     suspend fun database(reads: CollectionReads, key: String): CollectionDatabase {
         val schema = assertIs<RepositoryResult.Content<CollectionSchema>>(reads.schema()).value
-        return schema.database(key)!!
+        return requireNotNull(schema.database(key)) { "The schema has no database $key" }
     }
 
     private suspend fun MockRequestHandleScope.handle(request: HttpRequestData): HttpResponseData {
@@ -133,7 +136,7 @@ class ScriptedTenants(offline: OfflineLayer? = null) {
         val path = space?.groupValues?.get(2) ?: full
         val body = request.body.toByteArray().decodeToString()
         if (full == "/api/batch-read") {
-            val entries = parseJsonObject(body)!!.getValue("entries").jsonArray
+            val entries = parsed(body).getValue("entries").jsonArray
             batches += entries.size
             val answers = entries.map { entry ->
                 val asked = entry.jsonObject
@@ -196,9 +199,9 @@ class ScriptedTenants(offline: OfflineLayer? = null) {
 
     private fun place(projectId: String): JsonElement {
         val project = projects.first { it.id == projectId }
-        return parseJsonObject(
+        return parsed(
             """{"place":{"projectId":"$projectId","spaceId":"${project.space}","areas":null,"parentProjectId":null}}""",
-        )!!
+        )
     }
 
     private fun habits(tenant: String): JsonElement {
@@ -206,7 +209,7 @@ class ScriptedTenants(offline: OfflineLayer? = null) {
             """{"seriesId":"$tenant-$index","status":"active","enabledOn":"2026-01-01","stats":{"currentStreak":0,""" +
                 """"bestStreak":0,"doneCount":0${today?.let { ""","today":"$it"""" }.orEmpty()}}}"""
         }
-        return parseJsonObject("""{"today":"2026-12-25","habits":[${habits.joinToString(",")}]}""")!!
+        return parsed("""{"today":"2026-12-25","habits":[${habits.joinToString(",")}]}""")
     }
 
     private fun spaces() = buildJsonObject {
@@ -305,6 +308,7 @@ class ScriptedTenants(offline: OfflineLayer? = null) {
                     put("databaseKey", key)
                     put("databaseId", databaseId(tenant, key))
                     put("count", count)
+                    relatedFilters[tenant]?.let { filter -> put("filter", parsed(filter)) }
                 },
             )
         }
@@ -402,10 +406,13 @@ class ScriptedTenants(offline: OfflineLayer? = null) {
             database("healthRecords", listOf(title)),
             database("tasks", listOf(title, relation("project", "projects"))),
         )
-        return parseJsonObject(
+        return parsed(
             """{"tenant":{"today":"2026-12-25"},"databases":[$projects,${others.joinToString(",")}]}""",
-        )!!
+        )
     }
+
+    private fun parsed(json: String): JsonObject =
+        requireNotNull(parseJsonObject(json)) { "Not a JSON object: $json" }
 }
 
 /** The title of an item of a list. */

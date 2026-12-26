@@ -74,12 +74,17 @@ class MergedCollectionReads(
     override suspend fun refreshSchema(): RepositoryResult<CollectionSchema> =
         reads.refreshSchema().then { described(it) }
 
+    @Suppress("ReturnCount") // Each early return is a failure or a case with nothing more to do.
     private suspend fun described(schema: CollectionSchema): RepositoryResult<CollectionSchema> {
-        val personal = own.spaceId?.let { space ->
-            if (shared.projects().none { it.space.id == space }) null
-            else (shared.personalReads.schema() as? RepositoryResult.Content)?.value
+        val space = own.spaceId
+        var areas = schema
+        // A space made by hand keeps its own areas; a shared project is shown with the person's.
+        if (space != null && shared.projects().any { it.space.id == space }) {
+            when (val personal = shared.personalReads.schema()) {
+                is RepositoryResult.Failure -> return personal
+                is RepositoryResult.Content -> areas = schema.withAreasOf(personal.value)
+            }
         }
-        val areas = if (personal == null) schema else schema.withAreasOf(personal)
         val options = shared.states.all().flatMap { it.options.load().entries }.groupBy({ it.key }, { it.value })
         if (options.isEmpty()) return RepositoryResult.Content(areas)
         return RepositoryResult.Content(
@@ -100,6 +105,7 @@ class MergedCollectionReads(
     /** A read from the start takes nothing over from the parents an earlier one saw. */
     private fun forgetParents() = shared.states.all().forEach { it.parents.store(emptyMap()) }
 
+    @Suppress("ReturnCount") // Each early return is a failure or a case with nothing more to do.
     override suspend fun query(
         database: CollectionDatabase,
         query: CollectionQuery,
@@ -110,7 +116,10 @@ class MergedCollectionReads(
         val merged = query.cursor?.let(::isMergedCursor)
         if (merged == false) return readOwn(database, query, projects)
         val copies = copiesFor(database, query, projects, anew = query.cursor == null)
-        val sources = sourcesOf(database, query, projects, copies)
+        val sources = when (val read = sourcesOf(database, query, projects, copies)) {
+            is RepositoryResult.Failure -> return read
+            is RepositoryResult.Content -> read.value
+        }
         return when {
             sources != null -> pages.merge(database, query, sources, copies)
             merged == null -> readOwn(database, query, projects)
@@ -240,7 +249,8 @@ class MergedCollectionReads(
         items: List<CollectionItem>,
     ): RelationTarget? {
         val mine = items.firstOrNull { it.id == parentId && it.tenant == Tenant.Personal }
-            ?: personalProjects().firstOrNull { it.id == parentId }
+            // A root whose personal parent cannot be read is shown without one.
+            ?: (personalProjects() as? RepositoryResult.Content)?.value?.firstOrNull { it.id == parentId }
         val found = mine ?: spaceProject(parentId) ?: return null
         val root = mine == null && shared.projects().any { it.id == parentId }
         return RelationTarget(
@@ -263,12 +273,15 @@ class MergedCollectionReads(
         return (read as? RepositoryResult.Content)?.value?.copy(tenant = tenant)
     }
 
-    private suspend fun personalProjects(): List<CollectionItem> {
+    @Suppress("ReturnCount") // Each early return is a failure or a case with nothing more to do.
+    private suspend fun personalProjects(): RepositoryResult<List<CollectionItem>> {
         val personal = if (own == Tenant.Personal) reads else shared.personalReads
-        val database = (personal.schema() as? RepositoryResult.Content)?.value?.database(PROJECTS_DATABASE_KEY)
-            ?: return emptyList()
-        val read = LoadProjectContext(personal)(database)
-        return (read as? RepositoryResult.Content)?.value?.items.orEmpty()
+        val database = when (val read = personal.schema()) {
+            is RepositoryResult.Failure -> return read
+            is RepositoryResult.Content ->
+                read.value.database(PROJECTS_DATABASE_KEY) ?: return RepositoryResult.Content(emptyList())
+        }
+        return LoadProjectContext(personal)(database).map { it.items }
     }
 
     /** Reads the options of a space for the keys of its items the person's own schema lacks. */
@@ -315,26 +328,36 @@ class MergedCollectionReads(
         query: CollectionQuery,
         projects: List<SharedProject>,
         copies: CopyList,
-    ): List<Source>? {
+    ): RepositoryResult<List<Source>?> {
+        val alone = RepositoryResult.Content(null)
         val key = database.key
-        if (key == null || projects.isEmpty() || isMadeByHand(projects)) return null
+        if (key == null || projects.isEmpty() || isMadeByHand(projects)) return alone
         val everything = query.scope == CollectionScope.Everything
         val queries: List<Pair<SharedProject, CollectionQuery>> = when {
             key == PROJECTS_DATABASE_KEY && everything -> projects.map { it to query }
-            own != Tenant.Personal -> return null
+            own != Tenant.Personal -> return alone
             everything && key in MERGED_DATABASES -> projects.map { it to query }
-            everything -> return null
-            else -> scoped(key, query, projects, copies).ifEmpty { return null }
+            everything -> return alone
+            else -> when (val read = scoped(key, query, projects, copies)) {
+                is RepositoryResult.Failure -> return read
+                is RepositoryResult.Content -> read.value.ifEmpty { return alone }
+            }
         }
         val expanded = key == PROJECTS_DATABASE_KEY
-        val personalId = databaseIdIn(Tenant.Personal, database) ?: return null
+        val personalId = when {
+            own == Tenant.Personal -> database.id
+            else -> when (val read = shared.reads.databaseId(Tenant.Personal, key)) {
+                is RepositoryResult.Failure -> return read
+                is RepositoryResult.Content -> read.value
+            }
+        }
         val personal = personalSource(personalId, database, query)
         val others = queries.mapNotNull { (project, asked) ->
             val tenant = Tenant.Space(project.space.id)
             val id = databaseIdIn(tenant, database).orEmpty()
             Source(tenant, project, id, if (expanded) asked.withParent() else asked)
         }
-        return listOf(personal) + others
+        return RepositoryResult.Content(listOf(personal) + others)
     }
 
     /**
@@ -346,18 +369,22 @@ class MergedCollectionReads(
         query: CollectionQuery,
         projects: List<SharedProject>,
         copies: CopyList,
-    ): List<Pair<SharedProject, CollectionQuery>> = when (val scope = query.scope) {
-        CollectionScope.Everything -> emptyList()
+    ): RepositoryResult<List<Pair<SharedProject, CollectionQuery>>> = when (val scope = query.scope) {
+        CollectionScope.Everything -> RepositoryResult.Content(emptyList())
         is CollectionScope.Related -> {
             val copied = copies.of(scope.itemId)
             if (copied.isNotEmpty()) {
-                projects.mapNotNull { project ->
-                    copied[project.space.id]?.let { project to query.copy(scope = scope.copy(itemId = it)) }
-                }
+                RepositoryResult.Content(
+                    projects.mapNotNull { project ->
+                        copied[project.space.id]?.let { project to query.copy(scope = scope.copy(itemId = it)) }
+                    },
+                )
             } else if (scope.includeSubprojects && key != PROJECTS_DATABASE_KEY) {
-                below(scope.itemId, projects).map { it to query.copy(scope = scope.copy(itemId = it.id)) }
+                below(scope.itemId, projects).map { under ->
+                    under.map { it to query.copy(scope = scope.copy(itemId = it.id)) }
+                }
             } else {
-                emptyList()
+                RepositoryResult.Content(emptyList())
             }
         }
         is CollectionScope.Matching -> matched(key, query, scope.filter, projects, copies)
@@ -369,13 +396,18 @@ class MergedCollectionReads(
         filter: FilterTree,
         projects: List<SharedProject>,
         copies: CopyList,
-    ): List<Pair<SharedProject, CollectionQuery>> {
+    ): RepositoryResult<List<Pair<SharedProject, CollectionQuery>>> {
         val tree = ApiJson.parseToJsonElement(filter.json)
         val ids = referenced(tree)
         val copied = ids.filter { copies.of(it.second).isNotEmpty() }.map { it.second }
         val subtrees = ids.filter { it.first == SUBTREE && key != PROJECTS_DATABASE_KEY }.map { it.second }
-        val under = subtrees.associateWith { below(it, projects) }
-        return projects.mapNotNull { project ->
+        val under = subtrees.associateWith {
+            when (val read = below(it, projects)) {
+                is RepositoryResult.Failure -> return read
+                is RepositoryResult.Content -> read.value
+            }
+        }
+        val asked = projects.mapNotNull { project ->
             val replaced = buildMap {
                 copied.forEach { id -> copies.of(id)[project.space.id]?.let { put(id, it) } }
                 under.forEach { (id, shared) -> if (shared.any { it.id == project.id }) put(id, project.id) }
@@ -386,22 +418,32 @@ class MergedCollectionReads(
                 project to query.copy(scope = scoped)
             }
         }
+        return RepositoryResult.Content(asked)
     }
 
     /** The shared projects that stand below the personal project [projectId], directly or through others. */
     @Suppress("ReturnCount") // Each early return is a case with nothing more to do.
-    private suspend fun below(projectId: String, projects: List<SharedProject>): List<SharedProject> {
-        if (projects.any { it.id == projectId }) return emptyList()
-        val personal = personalProjects()
-        val database = (reads.schema() as? RepositoryResult.Content)?.value?.database(PROJECTS_DATABASE_KEY)
-            ?: return emptyList()
+    private suspend fun below(
+        projectId: String,
+        projects: List<SharedProject>,
+    ): RepositoryResult<List<SharedProject>> {
+        val none = RepositoryResult.Content(emptyList<SharedProject>())
+        if (projects.any { it.id == projectId }) return none
+        val personal = when (val read = personalProjects()) {
+            is RepositoryResult.Failure -> return read
+            is RepositoryResult.Content -> read.value
+        }
+        val database = when (val read = reads.schema()) {
+            is RepositoryResult.Failure -> return read
+            is RepositoryResult.Content -> read.value.database(PROJECTS_DATABASE_KEY) ?: return none
+        }
         val parentOf = personal.associate { it.id to it.parentId() }
         return if (personal.none { it.id == projectId } || database.kindOfParent() == null) {
-            emptyList()
+            none
         } else {
             // The way up leads over shared projects too: their root's place, and inside a space its own parent.
             val roots = projects.associateBy { it.id }
-            projects.filter { project ->
+            val under = projects.filter { project ->
                 var current = project.parentId
                 val visited = mutableSetOf<String>()
                 while (current != null && current != projectId && visited.add(current)) {
@@ -411,6 +453,7 @@ class MergedCollectionReads(
                 }
                 current == projectId
             }
+            RepositoryResult.Content(under)
         }
     }
 
@@ -424,8 +467,10 @@ class MergedCollectionReads(
     ): RepositoryResult<List<FacetResult>> {
         val projects = shared.projects()
         val copies = copiesFor(database, query, projects, anew = false)
-        val sources = sourcesOf(database, query, projects, copies)
-            ?: return reads.facets(database, query, propertyKeys)
+        val sources = when (val read = sourcesOf(database, query, projects, copies)) {
+            is RepositoryResult.Failure -> return read
+            is RepositoryResult.Content -> read.value ?: return reads.facets(database, query, propertyKeys)
+        }
         val counted = database.key == PROJECTS_DATABASE_KEY ||
             (database.key in COPIED_DATABASES && !copies.isEmpty)
         val personal = sources.first()
@@ -465,7 +510,7 @@ class MergedCollectionReads(
         if (tenant != own) return itemElsewhere(tenant, itemId, expand, projects)
         val read = reads.item(itemId, expand)
         if (projects.isEmpty() || isMadeByHand(projects)) return read.map { it.copy(tenant = own) }
-        return read.then { item -> RepositoryResult.Content(described(item.copy(tenant = own), projects)) }
+        return read.then { item -> described(item.copy(tenant = own), projects) }
     }
 
     /** The item [itemId] of [tenant], naming the database of [own] that holds its kind. */
@@ -495,12 +540,18 @@ class MergedCollectionReads(
     }
 
     @Suppress("ReturnCount") // Each early return is a case with nothing more to do.
-    private suspend fun described(item: CollectionItem, projects: List<SharedProject>): CollectionItem {
-        val schema = (schema() as? RepositoryResult.Content)?.value ?: return item
-        val database = schema.databaseById(item.databaseId) ?: return item
+    private suspend fun described(
+        item: CollectionItem,
+        projects: List<SharedProject>,
+    ): RepositoryResult<CollectionItem> {
+        val schema = when (val read = schema()) {
+            is RepositoryResult.Failure -> return read
+            is RepositoryResult.Content -> read.value
+        }
+        val database = schema.databaseById(item.databaseId) ?: return RepositoryResult.Content(item)
         val project = projects.firstOrNull { Tenant.Space(it.space.id) == own }
         val viewed = if (project != null) seen(database, listOf(item), project).single() else item
-        return SharedTargets(shared.reads, schema).of(viewed, projects)
+        return RepositoryResult.Content(SharedTargets(shared.reads, schema).of(viewed, projects))
     }
 
     /** [item], just answered by [tenant], as the person knows it. */
@@ -516,10 +567,12 @@ class MergedCollectionReads(
     /** The project [itemId] read from [tenant], as the person knows it. */
     internal suspend fun itemIn(tenant: Tenant, itemId: String): RepositoryResult<CollectionItem> {
         val api = shared.api(tenant)
-        val database = (schema() as? RepositoryResult.Content)?.value?.database(PROJECTS_DATABASE_KEY)
-            ?: return RepositoryResult.Failure(FailureKind.UNAVAILABLE)
-        return HttpCollectionReads(api).item(itemId, listOf(PROJECT_PARENT_KEY)).then { item ->
-            RepositoryResult.Content(seenAs(database, item.copy(databaseId = database.id), tenant))
+        return schema().then { schema ->
+            val database = schema.database(PROJECTS_DATABASE_KEY)
+                ?: return@then RepositoryResult.Failure(FailureKind.NOT_FOUND)
+            HttpCollectionReads(api).item(itemId, listOf(PROJECT_PARENT_KEY)).then { item ->
+                RepositoryResult.Content(seenAs(database, item.copy(databaseId = database.id), tenant))
+            }
         }
     }
 
@@ -530,7 +583,22 @@ class MergedCollectionReads(
         val own = reads.related(itemId, includeSubprojects)
         val projects = shared.projects()
         if (this.own != Tenant.Personal || projects.isEmpty()) return own
-        return own.then { rows -> RepositoryResult.Content(relatedOfAll(itemId, includeSubprojects, rows, projects)) }
+        return own.then { rows -> relatedOfAll(itemId, includeSubprojects, rows, projects) }
+    }
+
+    /** Which item of which space is asked for what is related to [itemId]: its copy, or a project below it. */
+    private suspend fun relatedTargets(
+        itemId: String,
+        includeSubprojects: Boolean,
+        copied: Map<String, String>,
+        projects: List<SharedProject>,
+    ): RepositoryResult<Map<Tenant, String>> = when {
+        copied.isNotEmpty() ->
+            RepositoryResult.Content(copied.map { (space, copy) -> tenantOf(space) to copy }.toMap())
+        includeSubprojects -> below(itemId, projects).map { under ->
+            under.associate { Tenant.Space(it.space.id) as Tenant to it.id }
+        }
+        else -> RepositoryResult.Content(emptyMap())
     }
 
     @Suppress("CyclomaticComplexMethod", "ReturnCount") // One branch per case.
@@ -539,18 +607,17 @@ class MergedCollectionReads(
         includeSubprojects: Boolean,
         rows: List<RelatedCollection>,
         projects: List<SharedProject>,
-    ): List<RelatedCollection> {
+    ): RepositoryResult<List<RelatedCollection>> {
         val copies = shared.copies.copies(anew = true)
-        val copied = copies.of(itemId)
-        val targets: Map<Tenant, String> = if (copied.isNotEmpty()) {
-            copied.map { (space, copy) -> tenantOf(space) to copy }.toMap()
-        } else if (includeSubprojects) {
-            below(itemId, projects).associate { Tenant.Space(it.space.id) to it.id }
-        } else {
-            emptyMap()
+        val targets = when (val read = relatedTargets(itemId, includeSubprojects, copies.of(itemId), projects)) {
+            is RepositoryResult.Failure -> return read
+            is RepositoryResult.Content -> read.value
         }
-        if (targets.isEmpty()) return rows
-        val schema = (schema() as? RepositoryResult.Content)?.value ?: return rows
+        if (targets.isEmpty()) return RepositoryResult.Content(rows)
+        val schema = when (val read = schema()) {
+            is RepositoryResult.Failure -> return read
+            is RepositoryResult.Content -> read.value
+        }
         val asked = targets.entries.toList()
         val answers = shared.reads.send(
             asked.map { (tenant, id) ->
@@ -593,7 +660,7 @@ class MergedCollectionReads(
                 if (listed is RepositoryResult.Content) merged[key] = row.copy(count = listed.value.size)
             }
         }
-        return merged.values.toList()
+        return RepositoryResult.Content(merged.values.toList())
     }
 
     override suspend fun deleteImpact(itemId: String): RepositoryResult<DeleteImpact> = reads.deleteImpact(itemId)
