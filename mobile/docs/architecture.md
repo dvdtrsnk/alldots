@@ -487,7 +487,13 @@ came back to its owner raises none, because `LostSpacesModel.ids()` does not nam
 it. An own leave is named by it, but the sharing sheet in front is of no shared
 project, and leaving closes the project's page, so the window the person leaves in
 raises none; another window that shows the project does. When what is in front is
-something else, such as a mail reply the person writes, nothing closes yet. The context keeps the lost space until no stack
+something else, such as a mail reply the person writes, nothing closes yet. A deletion of a
+shared project whose sheet was closed before it ended still leaves that project's
+page once the project is gone, when that page is what its tab shows; while a sheet
+of something else is over it, it waits until that sheet is closed, so that typed
+text stays. No alert is shown. A deletion that is refused, or that leaves the
+project shared after all, closes nothing. The window's `NavigationContext` owns the
+wait, which ends on sign-out, when the window goes, and after ten minutes. The context keeps the lost space until no stack
 holds anything of it, or until `reset()`, and is asked again
 (`closeLostSpaces()`) when the depth or the sheet of a stack changed, or an
 event's sheet switched between its pages, so the stacks close once something of

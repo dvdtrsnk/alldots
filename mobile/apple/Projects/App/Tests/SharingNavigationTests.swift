@@ -95,6 +95,23 @@ final class SharingNavigationTests: XCTestCase {
     }
 
     @MainActor
+    func testTheWaitForAnAbandonedDeletionEndsWithTheSessionAndWithTheWindow() async throws {
+        for endsSession in [true, false] {
+            var context: NavigationContext? = NavigationContext()
+            var cancelled = false
+            AppSharingRouter(context: try XCTUnwrap(context), projectId: "p1").awaitAbandonedDeletion {
+                try? await Task.sleep(for: .seconds(60))
+                cancelled = Task.isCancelled
+            }
+
+            if endsSession { context?.reset() } else { context = nil }
+            try await eventually { cancelled }
+
+            XCTAssertTrue(cancelled, "session: \(endsSession)")
+        }
+    }
+
+    @MainActor
     func testEachTargetOpensItsPlaceOverAnOpenSheet() {
         let targets: [(NotificationTarget, [AppDestination], [AppDestination])] = [
             (.projectInvitations, [], [.profile()]),

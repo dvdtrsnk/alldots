@@ -36,6 +36,10 @@ final class NavigationContext {
     var abandonedProjects: [AppTab: String] = [:]
     /// The waits for deletions whose sheets were closed, which end with the session and with the window.
     var abandonedDeletions: [Task<Void, Never>] = []
+
+    deinit {
+        abandonedDeletions.forEach { $0.cancel() }
+    }
 }
 
 // MARK: - Stack registration

@@ -59,6 +59,42 @@ extension SmokeFlowTests {
     }
 }
 
+// MARK: - Personal links
+extension SmokeFlowTests {
+
+    /// "Only for you" on a shared project's page opens a group, and an item of it opens. It reads and changes nothing.
+    /// It is skipped where the server has no shared project with a personal link, as the runner's own server has none.
+    @MainActor
+    func testAPersonalLinkOfASharedProjectOpens() throws {
+        try XCTSkipUnless(UITestServer.isAvailable, "The runner has no test server to sign in to")
+        let app = XCUIApplication()
+        app.launchSignedIn()
+        openAllProjects(of: app)
+        let rows = app.descendants(matching: .any).matching(NSPredicate(
+            format: "identifier BEGINSWITH %@ AND label CONTAINS[c] %@",
+            CollectionsIdentifiers.rowPrefix,
+            "shared project"
+        ))
+        try XCTSkipUnless(rows.firstMatch.waitForExistence(timeout: 15), "The server has no shared project")
+        rows.firstMatch.tap()
+
+        let section = app.descendants(matching: .any)[CollectionsIdentifiers.projectPersonalLinks].firstMatch
+        app.scrollUntilHittable(section)
+        try XCTSkipUnless(section.exists, "The shared project has no personal link")
+        let group = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "identifier BEGINSWITH %@", CollectionsIdentifiers.personalLinkGroupPrefix))
+            .firstMatch
+        app.scrollUntilHittable(group)
+        group.tap()
+        let link = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "identifier BEGINSWITH %@", CollectionsIdentifiers.personalLinkPrefix))
+            .firstMatch
+        app.scrollUntilHittable(link)
+        link.tap()
+        XCTAssertTrue(section.waitForNonExistence(timeout: 10), "The linked item must open over the project")
+    }
+}
+
 // MARK: - Helpers
 private extension SmokeFlowTests {
 

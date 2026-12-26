@@ -22,6 +22,7 @@ struct ItemScreen: View {
     @State private var isShowingSettings = false
     /// Whether the editor of the item's page is open.
     @State private var isEditingPage = false
+    @State private var isShowingRowSheet = false
     /// Set while a project's notes are edited or their blocks are selected: the bar then offers the check that ends it.
     @StateObject private var noteFocus = NoteEditorFocus()
 
@@ -127,6 +128,7 @@ private extension ItemScreen {
         }
         .readOnlyNotice(SpaceControls(state))
         .refreshesInBackground { viewModel.send(.refresh) }
+        .onPreferenceChange(RowSheetShownKey.self) { isShowingRowSheet = $0 }
         .holdsScreen(isShowingSheet)
         .itemMoveQuestion(
             state.move,
@@ -160,6 +162,7 @@ private extension ItemScreen {
     /// Whether a sheet of the screen is shown.
     var isShowingSheet: Bool {
         isShowingSettings || viewModel.state.picker != nil || viewModel.state.preview != nil || isEditingPage
+            || isShowingRowSheet
     }
 
     var pickerBinding: Binding<Bool> {

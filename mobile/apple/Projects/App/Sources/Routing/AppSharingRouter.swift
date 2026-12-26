@@ -7,7 +7,8 @@ import SharingFeature
 final class AppSharingRouter {
 
     // MARK: - Dependencies
-    private let context: NavigationContext
+    /// Weak, so that the wait for an abandoned deletion, which holds the router, does not hold the window.
+    private weak var context: NavigationContext?
     private let tab: AppTab
     /// The project of the sheet; nil for a router of no sheet, which leaves no project.
     private let projectId: String?
@@ -24,18 +25,18 @@ final class AppSharingRouter {
 extension AppSharingRouter: SharingRouting {
 
     func openProject(projectId: String, spaceId: String, name: String) {
-        context.showSharedProject(projectId: projectId, spaceId: spaceId, name: name)
+        context?.showSharedProject(projectId: projectId, spaceId: spaceId, name: name)
     }
 
     func closeProject() {
-        context.closeProject(in: tab)
+        context?.closeProject(in: tab)
     }
 
     func closeAbandonedProject() {
-        if let projectId { context.closeProject(projectId, ifInFrontOf: tab) }
+        if let projectId { context?.closeProject(projectId, ifInFrontOf: tab) }
     }
 
     func awaitAbandonedDeletion(_ wait: @escaping @MainActor () async -> Void) {
-        context.awaitAbandonedDeletion(wait)
+        context?.awaitAbandonedDeletion(wait)
     }
 }
