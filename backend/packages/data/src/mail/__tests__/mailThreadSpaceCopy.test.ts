@@ -455,6 +455,13 @@ describe("what the owner makes in the linked space from a mail thread", () => {
       expect(detail.tasks).toEqual([]);
     });
 
+    it("assigns the task to who makes it from the conversation", async () => {
+      const { threadId } = await linkedThread();
+      await makeTask(threadId);
+      const [task] = await itemsOf(spaceId, "tasks");
+      expect(task?.properties.assignees).toEqual([owner.userId]);
+    });
+
     it("has no day when none was given", async () => {
       const { threadId } = await linkedThread();
       await makeTask(threadId);

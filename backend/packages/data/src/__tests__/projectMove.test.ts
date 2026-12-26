@@ -157,7 +157,9 @@ describe("what arrives in the space", () => {
       expect(without(row, "computed", "database_id", "properties")).toEqual(rest);
       expect(row.computed).toEqual({});
       expect(row.database_id).toBe(databaseInSpace(databaseId));
-      expect(row.properties).toEqual(without(properties as Row, ...(left[row.id as string] ?? [])));
+      // A moved task is its owner's, so that it stays in their day and in no invited member's.
+      const assigned = databaseId === source.databases.get("tasks") ? { assignees: [owner.userId] } : {};
+      expect(row.properties).toEqual({ ...without(properties as Row, ...(left[row.id as string] ?? [])), ...assigned });
     }
   });
 

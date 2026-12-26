@@ -1265,6 +1265,28 @@ const cases: Record<string, TaskCase> = {
       await expect(readFile(join(process.env.FILES_STORAGE_DIR!, key!), "utf8")).resolves.toBe("kept");
     },
   },
+  [CORE_TASK_NAMES.FORMER_MEMBER_UNASSIGN]: {
+    tenancy: "tenant",
+    async seed(tenant) {
+      const databaseId = await moduleDatabaseId(tenant, "tasks");
+      // Only the Tasks of a space have assignees.
+      const { rowCount } = await adminPool.query(
+        "SELECT 1 FROM properties WHERE database_id = $1 AND key = 'assignees'",
+        [databaseId],
+      );
+      const assignees = rowCount === 0 ? {} : { assignees: [tenant.userId] };
+      await inTenant(tenant, () => chokePoint.createItem({ databaseId, properties: { name: "Held", ...assignees } }));
+      return { userId: tenant.userId };
+    },
+    async expectDone(tenant, payload) {
+      await expectRows(
+        tenant,
+        "SELECT id FROM items WHERE properties -> 'assignees' ? $1",
+        [str(payload, "userId")],
+        [],
+      );
+    },
+  },
   [CORE_TASK_NAMES.SEMP_THREAD_TITLE]: {
     tenancy: "tenant",
     async seed(tenant) {
@@ -3221,7 +3243,7 @@ describe("background task isolation across two tenants: api runtime", () => {
   });
 
   describe("space tenants", () => {
-    /** The jobs a space runs that read or write rows: search indexing, value links, the push of a bound event, the pairing of calendar copies and the reply of an attendee member. */
+    /** The jobs a space runs that read or write rows: search indexing, value links, the push of a bound event, the pairing of calendar copies, the reply of an attendee member and the unassigning of a deleted account. */
     const SPACE_JOB_NAMES = [
       CORE_TASK_NAMES.ITEM_SEARCH_BACKFILL,
       CORE_TASK_NAMES.ITEM_SEARCH_REINDEX_DEPENDENTS,
@@ -3230,6 +3252,7 @@ describe("background task isolation across two tenants: api runtime", () => {
       CORE_TASK_NAMES.CALENDAR_BOUND_EVENT_PUSH,
       CORE_TASK_NAMES.CALENDAR_SPACE_EVENT_PAIRING,
       CORE_TASK_NAMES.CALENDAR_BOUND_EVENT_REPLY,
+      CORE_TASK_NAMES.FORMER_MEMBER_UNASSIGN,
     ] as const;
 
     let spaceOfA: Tenant;
