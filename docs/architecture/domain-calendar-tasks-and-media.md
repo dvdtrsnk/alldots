@@ -118,9 +118,9 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
   no item for. `calendar/syncedEventFields.ts` refuses
   any other writer naming them (`403 owner_violation`), except the calendar module's own writes: the cleared raw
   rule, the new start time of a series on its `exceptionDates`, the zone and original start of an occurrence item, the
-  zone and `exceptionDates` of a split's new series and, both written as `CALENDAR_BINDING_WRITER`, the original start of
-  an occurrence that a split moves to another day and the start of a purged occurrence item on its series'
-  `exceptionDates`, the start a restored occurrence item of a space takes off that list; and except the `timeZone` of an Event that an Inbox card creates in a space of another zone
+  zone and `exceptionDates` of a split's new series and, each written as `CALENDAR_BINDING_WRITER`, the original start of
+  an occurrence that a split moves to another day, the start of a purged occurrence item on its series'
+  `exceptionDates` and the start a restored occurrence item of a space takes off that list; and except the `timeZone` of an Event that an Inbox card creates in a space of another zone
   (`withZoneOfOtherTenant`; *Confirming a card into a space* in `domain-mail-and-inbox.md`). It judges the values for every
   writer (`400 validation_failed`): a valid IANA zone (no fixed offsets), non-blank RRULE text, a list of local starts,
   a local start; a raw rule never next to `recurrence` or on an occurrence item, `recurrenceId` only on one. A local
@@ -209,8 +209,10 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
   (*Writing a bound Event through*). It is not sent to an account calendar's provider.
 - The same readers leave out the days that the `exceptionDates` of a series with `recurrence` name, where an entry names one start: a bare day, or a start at the series' own time, stands for the regular occurrence of its
   day in the series' zone, and one at another time (an extra date, a day of a further `RRULE`) takes no regular occurrence
-  along. An Event trashed while it names a regular start of its series keeps that start's day in `occurrenceDate`, so the day is still known after the series gets another start time. An entry is on the list only while the start is given up, so the version of a following copy adds none for an occurrence that has a live item which is not cancelled. Such a series has the list
-  from its provider, the push of a cancelled occurrence, an attach, a split or the purge of a cancelled occurrence.
+  along. An Event trashed while it names a regular start of its series keeps that start's day in `occurrenceDate`, so the day is still known after the series gets another start time. An entry is there for a start that is given up, so what a following copy of the series sends adds none for an occurrence
+  that has a live item which is not cancelled; a restore takes its entry off again (below). Such a series has the list
+  from its provider, the push of a cancelled occurrence, an attach, a split, the purge of a cancelled occurrence or the
+  move of a shared project.
   A list holds at most 1000 entries; days added to a full one push out the oldest (`withinExceptionDatesLimit`).
 - `seriesId` and `occurrenceDate` are system-owned (owner process `calendar`); only
   `calendar/materializeEventOccurrence.ts` and the series split (`calendar/eventSeriesFuture.ts`) write them, except

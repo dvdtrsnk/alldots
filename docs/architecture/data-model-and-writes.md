@@ -186,7 +186,8 @@ Order inside the caller's transaction:
   `version` on every item read and write result). Every write that advances `updated_at`
   (`updateItemProperties`, the property-migration rewrites) increments it in the same statement;
   `computed` writes, trash, restore and the derived `lastContact` of a person (`keepVersion`, which
-  `people/lastContact.ts` passes, as does the `occurrenceDate` an Event gets as it is trashed) leave both unchanged. `ifVersion` is compared with the
+  `people/lastContact.ts` passes, as does `trashedRegularDayHook` of `calendar/cancelledOccurrences.ts` for the
+  `occurrenceDate` an Event gets as it is trashed) leave both unchanged. `ifVersion` is compared with the
   locked row's `version`, never with a timestamp: two writes in one transaction-start millisecond
   still get distinct versions.
 - Three more writes take an optional expectation and check it in their own transaction, after the row lock of the item;
