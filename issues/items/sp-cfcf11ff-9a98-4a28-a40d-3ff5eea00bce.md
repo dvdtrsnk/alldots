@@ -10,10 +10,10 @@ parent: "sp-5c245428-a287-4510-a69a-8b09b356ad28"
 assignees: []
 milestone: null
 createdAt: "2026-12-25T12:10:07.592Z"
-updatedAt: "2026-12-26T04:01:38.517Z"
+updatedAt: "2026-12-26T04:13:00.621Z"
 closedAt: null
 source: null
-approval: {"specSha256":"499f33606c53216417b9ad3ab8930c19683eba4a04ea353861694798e85fb812","source":"repository","actor":"claude-delegated-by-david","at":"2026-12-26T04:01:38.517Z"}
+approval: {"specSha256":"8a5b6c4b91eec5659b3ebe13f90c213e331b1b13805cb5dfa045612c97c0cb70","source":"repository","actor":"claude-delegated-by-david","at":"2026-12-26T04:13:00.621Z"}
 resolution: null
 ---
 **Blocked by:** sp-80e30530-0b02-4807-9faf-954a102c7921, sp-20cf1b6b-a500-4791-b4bb-f03bd0b4b200, sp-b76a935d-a98e-49ac-8805-76eccab2315e, sp-934e82ab-8cce-41ce-bf16-b8a050c7ed08
@@ -28,7 +28,7 @@ Paths are under `backend/packages/data/src/` unless they start with `backend/` o
 ### 1. Into the space
 
 - The set: every live thread with an edge `Threads.project` to a project of the set. The move makes the pointer it makes for any personal item (sp-6ba8b9a9-92b6-4773-9fdb-4be2ed46ddca); no row of mail crosses in the move itself.
-- The settle step `shareProjectMail`, after the invitations, adds each of these threads as the owner, in the way of the add of sp-20cf1b6b-a500-4791-b4bb-f03bd0b4b200 (section 2): it marks the pointer pending, and `shareMailThread` opens the source and copies. 50 threads per run, repeatable; a pointer whose source is there or was taken out is not marked again. An edge between the thread and a task, or a file, that moved becomes an edge of the copy.
+- The settle step `shareProjectMail`, after the invitations, adds each of these threads as the owner, in the way of the add of sp-20cf1b6b-a500-4791-b4bb-f03bd0b4b200 (section 2): it marks the pointer pending, and `shareMailThread` opens the source and copies. 50 threads per run, repeatable; a pointer whose source is there or was taken out is not marked again. A thread with nothing to copy is not marked. Its pointer stays in every case, also when the job withdraws the add, so the return finds it. An edge between the thread and a task, or a file, that moved becomes an edge of the copy.
 - The preview counts them as `shared.mailThreads` with the same query. A project moved in later by sp-929bcb78-87d6-4d43-9da6-a271f6aca09d does the same.
 - A thread assigned to the project between the move and the settle step is found by its pointer; mail triage gives none any more (sp-41f3c6c4-a290-4515-abc1-f8bf775523ed).
 
@@ -74,6 +74,7 @@ In the move back (sp-b76a935d-a98e-49ac-8805-76eccab2315e), before the space bec
 ## Acceptance criteria
 
 - A project with two conversations, a task made from one and a file of the other is shared: an invited person reads both, the task leads to the mail, and the numbers are those of the preview. The owner's mailbox, folders and unread counts are unchanged.
+- A thread whose messages are only in Junk or Trash when the project is shared has no copy in the space, and after the return it is at the project again.
 - The step stopped after each commit and repeated gives each conversation once. The move itself holds no lock longer because of mail, with 500 conversations.
 - **After the return** the owner has their own two threads at the project as before, and a third that a member added, with text and attachment. The member still has theirs. No row, blob or file of the copies is left.
 - A conversation both had added is the owner's own with the message only the member had received.
