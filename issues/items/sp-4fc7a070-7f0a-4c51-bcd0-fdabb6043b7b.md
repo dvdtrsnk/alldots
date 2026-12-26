@@ -10,10 +10,10 @@ parent: "sp-076b81db-7ecc-48fe-a6e5-04c085cd023e"
 assignees: []
 milestone: null
 createdAt: "2026-12-25T10:40:35.168Z"
-updatedAt: "2026-12-26T15:50:29.164Z"
+updatedAt: "2026-12-26T17:01:53.321Z"
 closedAt: null
 source: null
-approval: {"specSha256":"4e487754220a63ca54e789420e03ec91708667e314fc241e813333507cb3650f","source":"repository","actor":"claude-delegated-by-david","at":"2026-12-26T15:50:29.164Z"}
+approval: {"specSha256":"f86b195e09360a3e73530292da2903d88db6bc6581777e8c82f7b981e5c1cb1b","source":"repository","actor":"claude-delegated-by-david","at":"2026-12-26T17:01:53.321Z"}
 resolution: null
 ---
 **Blocked by:** sp-31848f25-7f5b-47cb-a13b-abd86b416e1f, sp-384c97b9-5b1b-4a67-97d8-55cfd9709af0, sp-1870f753-d8e7-4272-a5c0-0581564535a7, sp-bd7ccdad-6a8a-406d-8421-d018e4ee8f99, sp-ee0b9151-87b8-4953-a412-f1c069d51c35
@@ -27,7 +27,7 @@ Today the app carries `space: String?` on almost every `AppDestination`, but the
 Interface: `issues/decisions/sp-8f57fc03-6223-440a-a6b1-525a9f722da6-client-contract.md`, sections 4 (personal links), 5 (something that moved), 6 (moving a single item). Screens: `issues/decisions/sp-8f57fc03-6223-440a-a6b1-525a9f722da6-approved-screens.md`, sections 1 and 5.
 
 **Start:** when its blockers are merged; the server is a fake one until sp-3e23e46f-de27-4f4e-936f-069c4a51487a. sp-4c9ca67a-5566-4825-a3ce-fb0a4e8dd28d may run beside it: they share only `apple/Projects/App/Resources/Localizable.xcstrings`, `scripts/architecture-policy.json` and `docs/architecture.md`, each in entries of its own. Taken from sp-ee0b9151-87b8-4953-a412-f1c069d51c35 as they are: `.itemMoveQuestion`, `.holdsScreen`, `ScreenHold` and `LostSpacesModel.projectName(of:)`.
-**Host:** needs a trial by hand in a simulator: Mac mini (step 9).
+**Host:** Mac mini, for the trial by hand in a simulator as far as it goes (step 9).
 
 Paths are under `mobile/`. `App/` = `apple/Projects/App/Sources/`, `Ov/` and `Co/` = `apple/Modules/Features/{Overview,Collections}/Sources/`.
 
@@ -116,7 +116,7 @@ NavigatorUI can neither tell nor replace the entries of a path, so an entry stay
 
 ### 9. The trial
 
-A small proxy under `mobile/build/moved-screens-trial/` (ignored by Git, not committed), like that of sp-31848f25-7f5b-47cb-a13b-abd86b416e1f section 8: before `ui-test-server.mjs` it answers itself `GET /api/spaces`, the places, `batch-read`, `personal-links`, the items of two shared projects and the `410`, and sends the frames `spaces` and `doc:moved` on a request. A signed build runs against it on a standard iPhone and an iPad reserved through `bb device-lab`. The pull request has a table with one row for each: share the open project with the notes being typed and then left; end the sharing the same way; the event sheet on its page with a transcript open while its project moves; a covered tab; a project lost while in front and while a mail is written; a project that cannot be reached; a move under a shared project with each audience and one refusal; "Only for you" with diary, mail and a book; a viewer's row and page; dark, and the largest text size, of the overview, the list, the gallery and the page.
+What can be tried by hand in a simulator is tried; no row below has to be, and a row not tried holds up neither the pull request nor this issue. A small proxy under `mobile/build/moved-screens-trial/` (ignored by Git, not committed), like that of sp-31848f25-7f5b-47cb-a13b-abd86b416e1f section 8, serves for it: before `ui-test-server.mjs` it answers itself `GET /api/spaces`, the places, `batch-read`, `personal-links`, the items of two shared projects and the `410`, and sends the frames `spaces` and `doc:moved` on a request. The build runs against it on a standard iPhone and, where it can, an iPad, both reserved through `bb device-lab`. The body of the pull request has a table that says for each row what was tried, on which device and what was seen, or NOT TRIED; sp-3e23e46f-de27-4f4e-936f-069c4a51487a tries those rows at the end of the epic. The rows: share the open project with the notes being typed and then left; end the sharing the same way; the event sheet on its page with a transcript open while its project moves; a covered tab; a project lost while in front and while a mail is written; a project that cannot be reached; a move under a shared project with each audience and one refusal; "Only for you" with diary, mail and a book; a viewer's row and page; dark, and the largest text size, of the overview, the list, the gallery and the page.
 
 ## Touches
 
@@ -153,7 +153,8 @@ A small proxy under `mobile/build/moved-screens-trial/` (ignored by Git, not com
 - `ItemViewModelTests`, `CollectionViewModelTests`: the `spaceId` reaches the router as the effect has it; both answers of the question are sent once. `SpaceControlsTests`: what a viewer may do with the root and with a subproject of a shared project, and an editor with both; the Semp target of a row names its tenant, `nil` for a personal one.
 - `SharedPlaceViewerTest`: in the list of projects `takesNewParent` is true for a personal project and for the root of a shared one the person can only read, and false for a subproject they can only read. A table in the same test proves that `takesNewSection` and the move agree: for each row the field is read, `MoveToSection` to another section is sent, and something was written exactly when the field was true. Its rows, in the tree and in a list without it: a personal project, an editor's subproject, the root and a subproject of a shared project the person only reads, such a subproject whose parent is not among the loaded projects, a dimmed project, a derived value of the section property, a board, an item of another database in a list that is `readOnly`; and the field follows a role that changes while the list is open, in the list and in the gallery. `SharedProjectsMappingTests`: the CoreKit row has what the shared row says, for both fields. `ProjectTreeDropTests`, `CollectionViewModelTests`: a row with only one of the two fields is lifted, and a drop of the other kind sends nothing.
 - `OverviewRowsTests`: no section of spaces, the mark of a pinned project, the row of projects that did not load.
-- Every new key has a text in English and in Czech. The table of step 9 is in the pull request; VoiceOver reads the name, then "shared project", for a row, a tile and a card.
+- Every new key has a text in English and in Czech. The label of a row, a tile and a card for VoiceOver is the name, then "shared project".
+- The table of step 9 is in the body of the pull request with every row, each with what was tried and seen or with NOT TRIED.
 - The checks of *how Apple work is checked in epic 12* in `issues/decisions/sp-8f57fc03-6223-440a-a6b1-525a9f722da6.md` are green. The Swift tests named here are written and compile; they are listed as "NOT RUN (owner decision: Apple build-only)".
 
 ## Execution
