@@ -16,6 +16,7 @@
     "./testSupport/keptMail": "./src/testSupport/keptMailFixture.ts",
     "./testSupport/lockWaits": "./src/testSupport/lockWaits.ts",
     "./testSupport/mcpContractServers": "./src/testSupport/mcpContractServers.ts",
+    "./testSupport/projectTransferFixtures": "./src/testSupport/projectTransferFixtures.ts",
     "./testSupport/projectTreeFixtures": "./src/testSupport/projectTreeFixtures.ts",
     "./testSupport/projectReturnFixtures": "./src/testSupport/projectReturnFixtures.ts",
     "./testSupport/projectTransferFixtures": "./src/testSupport/projectTransferFixtures.ts",

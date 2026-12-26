@@ -21,6 +21,7 @@ import { transitionTenantStatus } from "../tenancy/tenantsStore.js";
 import { listCopies } from "./copiesStore.js";
 import { logger } from "./logger.js";
 import { moveBetweenOwnTenants, type TransferHalf } from "./moveBetweenOwnTenants.js";
+import { readEventsInTheWay } from "./parts/eventKinds.js";
 import type { PartInsert } from "./parts/part.js";
 import { listOwnEndsOfSpaceLinks } from "./personalSpaceLinksStore.js";
 import { isSameSet, readProjectSet, type ProjectSet } from "./projectSet.js";
@@ -31,7 +32,7 @@ import { TRANSFER_PARTS } from "./transferParts.js";
 import { enqueueProjectTransfer } from "./transferQueue.js";
 import { NotPreparedError } from "./transferStorage.js";
 import type { TransferRun, TransferStep } from "./transferSteps.js";
-import { settleTransfer, TransferFailedError } from "./transferStore.js";
+import { blockedCode, settleTransfer, TransferFailedError } from "./transferStore.js";
 import { listUnclassified, listUnclassifiedTasks } from "./transferTables.js";
 
 /** How often in one run the move starts anew because the project changed while its rows were being locked. */
@@ -154,6 +155,8 @@ async function lockProject({ client, transfer }: TransferHalf): Promise<{ set: P
   );
   const set = await readProjectSet(client, transfer.projectItemId, TRANSFER_PARTS);
   if (!set || !isSameSet(seen, set)) throw new ProjectSetChangedError();
+  const blocked = await readEventsInTheWay(client, set.schema, set.itemIds);
+  if (blocked) throw new TransferFailedError(blockedCode(blocked));
   const locked = new Set(cardIds);
   const named = await listProposalsNamingItems(client, set.itemIds);
   if (named.some((id) => !locked.has(id))) throw new ProjectSetChangedError();

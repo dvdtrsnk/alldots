@@ -2877,7 +2877,7 @@ CREATE TABLE public.notifications (
     tenant_id uuid DEFAULT public.app_tenant_default() NOT NULL,
     resolved_at timestamp with time zone,
     body text,
-    CONSTRAINT notifications_kind_check CHECK ((kind = ANY (ARRAY['approval_pending'::text, 'agent_run_error'::text, 'heartbeat_error'::text, 'automation_error'::text, 'mail_sync_error'::text, 'process_stale'::text, 'queue_backlog'::text, 'mail_sync_stalled'::text, 'backup_restore_failed'::text, 'agent_guidance_drift'::text, 'agent_guidance_drift_resolved'::text, 'semp_problem'::text, 'calendar_invitation'::text, 'calendar_event_added'::text, 'calendar_event_changed'::text, 'calendar_event_cancelled'::text, 'calendar_change_overwritten'::text, 'calendar_merge_proposed'::text, 'space_invitation'::text, 'space_member_removed'::text, 'space_role_changed'::text, 'space_deleted'::text, 'task_assigned'::text])))
+    CONSTRAINT notifications_kind_check CHECK ((kind = ANY (ARRAY['approval_pending'::text, 'agent_run_error'::text, 'heartbeat_error'::text, 'automation_error'::text, 'mail_sync_error'::text, 'process_stale'::text, 'queue_backlog'::text, 'mail_sync_stalled'::text, 'backup_restore_failed'::text, 'agent_guidance_drift'::text, 'agent_guidance_drift_resolved'::text, 'semp_problem'::text, 'calendar_invitation'::text, 'calendar_event_added'::text, 'calendar_event_changed'::text, 'calendar_event_cancelled'::text, 'calendar_change_overwritten'::text, 'calendar_merge_proposed'::text, 'space_invitation'::text, 'space_member_removed'::text, 'space_role_changed'::text, 'space_deleted'::text, 'task_assigned'::text, 'project_invitation_accepted'::text])))
 );
 
 COMMENT ON TABLE public.notifications IS 'alldots:tenancy=tenant';
@@ -3412,6 +3412,8 @@ CREATE TABLE public.project_transfers (
     unrestored_counts jsonb DEFAULT '{}'::jsonb NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     finished_at timestamp with time zone,
+    calendar_write_through boolean,
+    removed_member_ids uuid[] DEFAULT '{}'::uuid[] NOT NULL,
     CONSTRAINT project_transfers_direction_check CHECK ((direction = ANY (ARRAY['share'::text, 'return'::text]))),
     CONSTRAINT project_transfers_error_code_check CHECK (((state = ANY (ARRAY['failed'::text, 'cancelled'::text])) = (error_code IS NOT NULL))),
     CONSTRAINT project_transfers_finished_check CHECK (((state = ANY (ARRAY['done'::text, 'failed'::text, 'cancelled'::text])) = (finished_at IS NOT NULL))),
@@ -3420,6 +3422,8 @@ CREATE TABLE public.project_transfers (
 );
 
 COMMENT ON TABLE public.project_transfers IS 'alldots:tenancy=global';
+COMMENT ON COLUMN public.project_transfers.calendar_write_through IS 'The owner''s switch a share sets once the project moved; NULL once set, and on a return.';
+COMMENT ON COLUMN public.project_transfers.removed_member_ids IS 'The members a return removed, who are told.';
 
 ALTER TABLE ONLY public.project_transfers
     ADD CONSTRAINT project_transfers_pkey PRIMARY KEY (id);
@@ -4175,10 +4179,12 @@ CREATE TABLE public.space_invitations (
     accepted_at timestamp with time zone,
     declined_at timestamp with time zone,
     revoked_at timestamp with time zone,
+    sent_at timestamp with time zone,
     CONSTRAINT space_invitations_role_check CHECK ((role = ANY (ARRAY['editor'::text, 'viewer'::text])))
 );
 
 COMMENT ON TABLE public.space_invitations IS 'alldots:tenancy=global';
+COMMENT ON COLUMN public.space_invitations.sent_at IS 'When the invitee was told; NULL while the invitation of a share waits for the project to move.';
 
 ALTER TABLE ONLY public.space_invitations
     ADD CONSTRAINT space_invitations_pkey PRIMARY KEY (id);

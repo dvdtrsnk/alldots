@@ -18,6 +18,7 @@ export interface SpaceSummary extends SpaceProfile {
   id: string;
   role: MembershipRole;
   timezone: string;
+  project: SpaceProject | null;
 }
 
 interface SpaceProfileDbRow {
@@ -47,6 +48,34 @@ export async function getSpaceProjectItemId(client: Pool | PoolClient): Promise<
   return rows[0]?.project_item_id ?? null;
 }
 
+/** The project of a space as its members are told of it; `null` for a space made by hand. */
+export interface SpaceProject {
+  id: string;
+  name: string;
+}
+
+/** The project the space in scope is the space of, with the name the space keeps of it. */
+export async function getSpaceProject(client: Pool | PoolClient): Promise<SpaceProject | null> {
+  const { rows } = await client.query<{ project_item_id: string | null; name: string }>(
+    "SELECT project_item_id, name FROM space_profiles WHERE tenant_id = app_tenant_default()",
+  );
+  const row = rows[0];
+  return row?.project_item_id ? { id: row.project_item_id, name: row.name } : null;
+}
+
+/**
+ * Keeps the copy of the project's name in step with it; a space made by hand or of another project is left alone.
+ * Returns whether the space was renamed.
+ */
+export async function renameSpaceOfProject(client: PoolClient, projectItemId: string, name: string): Promise<boolean> {
+  const { rowCount } = await client.query(
+    `UPDATE space_profiles SET name = $2, updated_at = now()
+      WHERE tenant_id = app_tenant_default() AND project_item_id = $1 AND name <> $2`,
+    [projectItemId, name],
+  );
+  return rowCount === 1;
+}
+
 /** Writes the profile of the space in scope; a space has exactly one. */
 export async function insertSpaceProfile(
   client: PoolClient,
@@ -70,7 +99,13 @@ export async function insertSpaceProfileIfAbsent(
 export async function setSpaceProject(client: PoolClient, projectItemId: string): Promise<void> {
   requireAffectedRows(
     await client.query(
-      `UPDATE space_profiles SET project_item_id = $1, updated_at = now()
+      // The space takes the name the project has now: it may have been renamed since the share began. 120 characters is
+      // `SPACE_NAME_MAX_LENGTH`.
+      `UPDATE space_profiles SET project_item_id = $1, updated_at = now(),
+         name = coalesce(
+           (SELECT nullif(left(btrim(properties ->> 'name'), 120), '') FROM items
+             WHERE tenant_id = app_tenant_default() AND id = $1),
+           name)
         WHERE tenant_id = app_tenant_default() AND project_item_id IS NULL`,
       [projectItemId],
     ),
@@ -115,7 +150,13 @@ export async function readSpaceSummary(pool: Pool, spaceId: string, role: Member
       const { rows } = await client.query<SpaceProfileDbRow>("SELECT name, locale, color, icon FROM space_profiles");
       return toProfile(requireSingleRow(rows, "space_profiles row"));
     });
-    return { id: spaceId, role, timezone: await getSystemTimezone(pool), ...profile };
+    return {
+      id: spaceId,
+      role,
+      timezone: await getSystemTimezone(pool),
+      project: await getSpaceProject(pool),
+      ...profile,
+    };
   });
 }
 

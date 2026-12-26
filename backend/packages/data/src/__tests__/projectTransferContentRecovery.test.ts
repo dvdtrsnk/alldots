@@ -14,6 +14,7 @@ import { createBlob, tenantBlobStorageKey } from "../blobs/blobsStore.js";
 import { withTransaction } from "../db/pool.js";
 import { createSubpageWithClient } from "../docs/pageOperations.js";
 import { LocalFsBlobStorageWriter } from "../mail/blobStorage.js";
+import { readProjectSharing } from "../projectTransfer/sharingState.js";
 import { handleProjectTransferTask } from "../projectTransfer/transferJob.js";
 import { TransferLeaseLostError, transferStorages } from "../projectTransfer/transferStorage.js";
 import { TRANSFER_STEPS, type TransferSteps } from "../projectTransfer/transferSteps.js";
@@ -217,10 +218,15 @@ describe("two workers on one transfer of files and pages", () => {
 });
 
 describe("a disk without enough space", () => {
-  it("ends the share with storage_full and changes nothing", async () => {
+  it.each(["share", "return"] as const)("ends the %s with storage_full and changes nothing", async (direction) => {
     const { root } = await newProject();
-    const transfer = await startShare(pool, owner, root);
-    const before = await snapshotTenant(adminPool, owner.tenantId);
+    let transfer = await startShare(pool, owner, root);
+    if (direction === "return") {
+      await runTransferStrictly(pool, transfer.id);
+      transfer = await endShare(pool, owner, root);
+    }
+    const source = direction === "share" ? owner.tenantId : transfer.spaceTenantId;
+    const before = await snapshotTenant(adminPool, source);
     const storages = transferStorages();
     const full = {
       ...storages,
@@ -233,8 +239,10 @@ describe("a disk without enough space", () => {
       handleProjectTransferTask(pool, { transferId: transfer.id }, TRANSFER_STEPS, () => full),
     );
 
-    expect(await transfersOf(adminPool, root)).toMatchObject([{ state: "failed", error_code: "storage_full" }]);
-    expect(await snapshotTenant(adminPool, owner.tenantId)).toEqual(before);
+    expect((await transfersOf(adminPool, root)).at(-1)).toMatchObject({ state: "failed", error_code: "storage_full" });
+    expect(await snapshotTenant(adminPool, source)).toEqual(before);
+    const { failure } = await runAsSystem("test", () => readProjectSharing(pool, owner.userId, root));
+    expect(failure).toMatchObject({ direction, reason: "storageFull", events: [] });
   });
 });
 

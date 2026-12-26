@@ -9,7 +9,7 @@ import type { PoolClient } from "pg";
 import { CORE_TASK_NAMES } from "@alldots/queue";
 import { insertActiveSpaceEventBinding, putCalendarAddresses } from "../../calendar/calendarBindingStore.js";
 import {
-  exceptionDatesWithStarts,
+  listedDaysOfSeries,
   namesStart,
   occurrenceDayOf,
   readCancelledStarts,
@@ -32,15 +32,9 @@ import {
   enqueueCalendarBoundEventPush,
   enqueueCalendarSpaceEventPairing,
 } from "../../calendar/sync/calendarAccountSyncEnqueue.js";
-import {
-  bindEventRemoteStates,
-  getEventRemoteState,
-  resolveCalendarSyncIds,
-  type CalendarSyncIds,
-} from "../../calendar/sync/calendarSyncStore.js";
+import { bindEventRemoteStates, getEventRemoteState } from "../../calendar/sync/calendarSyncStore.js";
 import { isRestoredDayCode, takeEventPushStates, type TakenEventPush } from "../../calendar/sync/eventPushStore.js";
 import { EVENT_EXCEPTION_DATES_PROPERTY_KEY, readExceptionDates } from "../../calendar/syncedEventFields.js";
-import { getItemsByIds } from "../../chokePoint/itemsStore.js";
 import { CALENDARS_MODULE_ID, SUBSCRIBED_EVENTS_MODULE_ID } from "../../seed/calendarsKeys.js";
 import { getSystemTimezone } from "../../systemSettings.js";
 import type { ItemRow } from "../../types.js";
@@ -53,49 +47,11 @@ import { NotPreparedError } from "../transferStorage.js";
 import { insertEdges } from "./edges.js";
 import { lockAccountOrWait } from "./eventAccounts.js";
 import { takeEventsBack } from "./eventsReturn.js";
-import { readEventKind, type EventKind } from "./eventKinds.js";
+import { classifyEvents, readEventsInTheWay, type MovedSeries } from "./eventKinds.js";
 import { insertMailMeetings, mailUidOf, takeMailMeetings, tryLockMeetingUid } from "./eventMail.js";
 import { holdsItemsOf, projectNotShareable, type PartInsert, type TransferPart } from "./part.js";
 
 const ACCOUNT_ROWS_STAY = { class: "stays" } as const;
-
-/** A series master or single Event with the live days of the series that move with it. */
-interface MovedSeries {
-  master: ItemRow;
-  days: ItemRow[];
-  kind: EventKind;
-}
-
-async function readSeries(client: PoolClient, schema: SystemSchema, itemIds: readonly string[]) {
-  const eventsDatabaseId = requireDatabaseId(schema, "events");
-  const { rows } = await client.query<{ id: string }>(
-    `SELECT id FROM items WHERE tenant_id = app_tenant_default() AND id = ANY($1::uuid[]) AND database_id = $2
-      ORDER BY id`,
-    [itemIds, eventsDatabaseId],
-  );
-  const items = await getItemsByIds(
-    client,
-    rows.map((row) => row.id),
-  );
-  const seriesOf = (item: ItemRow) => item.properties[EVENT_SERIES_ID_PROPERTY_KEY];
-  return items
-    .filter((item) => typeof seriesOf(item) !== "string")
-    .map((master) => ({ master, days: items.filter((day) => seriesOf(day) === master.id) }));
-}
-
-async function classify(
-  client: PoolClient,
-  schema: SystemSchema,
-  itemIds: readonly string[],
-): Promise<{ ids: CalendarSyncIds; series: MovedSeries[] }> {
-  const ids = await resolveCalendarSyncIds(client);
-  if (ids === null) throw new Error("The tenant has no calendar databases");
-  const series: MovedSeries[] = [];
-  for (const { master, days } of await readSeries(client, schema, itemIds)) {
-    series.push({ master, days, kind: await readEventKind({ client, ids, schema }, master, days) });
-  }
-  return { ids, series };
-}
 
 /** The live days of the series that do not move, for they are another project's. */
 async function readDaysLeftBehind(client: PoolClient, master: ItemRow, moved: readonly ItemRow[]): Promise<string[]> {
@@ -136,22 +92,12 @@ async function relatedEvents(client: PoolClient, schema: SystemSchema, itemIds: 
       itemIds,
     ],
   );
-  const found = [...masters, ...days].map((row) => row.id);
-  const { series } = await classify(client, schema, found);
-  const uids: string[] = [];
-  for (const { master, kind } of series) {
-    if (kind.kind === "refused") throw projectNotShareable(kind.part);
-    const uid = kind.kind === "mailOrganizer" || kind.kind === "mailGuest" ? mailUidOf({ master, kind }) : null;
-    if (uid !== null) uids.push(uid);
-  }
-  // The answers that mail brings name one Event of the space by the UID.
-  if (new Set(uids).size < uids.length) throw projectNotShareable("mailEvents");
-  return found;
+  return [...masters, ...days].map((row) => row.id);
 }
 
 /** Holds the accounts whose calendars the Events are in, so no sync pass runs beside the move. */
 async function guardAccounts(client: PoolClient, set: ProjectSet): Promise<void> {
-  const { series } = await classify(client, set.schema, set.itemIds);
+  const { series } = await classifyEvents(client, set.schema, set.itemIds);
   const accounts = new Set<string>();
   for (const { master, kind } of series) {
     if (kind.kind === "bound" || kind.kind === "unsent") accounts.add(kind.accountItemId);
@@ -187,7 +133,9 @@ async function readLeftOutDays(client: PoolClient, { master, days, kind }: Moved
   if (!isEventSeriesRow(master.properties)) return { exceptionDates: null, cancels: false, daysElsewhere: [] };
   const cancelled = await readCancelledStarts(client, master.databaseId, master);
   const elsewhere = await readDaysLeftBehind(client, master, days);
-  const exceptionDates = exceptionDatesWithStarts(master.properties, [...cancelled, ...elsewhere]);
+  // A day that was restored is live, so the list the series keeps must not leave it out.
+  const live = days.map((day) => day.properties);
+  const exceptionDates = listedDaysOfSeries(master.properties, [...cancelled, ...elsewhere], live);
   let cancels = false;
   if (kind.kind === "bound") {
     const remote = await getEventRemoteState(client, master.id);
@@ -196,14 +144,16 @@ async function readLeftOutDays(client: PoolClient, { master, days, kind }: Moved
       readExceptionDates(
         typeof fields === "object" && fields !== null && "exceptionDates" in fields ? fields.exceptionDates : null,
       ) ?? [];
-    cancels = exceptionDatesWithStarts(master.properties, cancelled).some((start) => !namesStart(sent, start));
+    cancels = listedDaysOfSeries(master.properties, cancelled, live).some((start) => !namesStart(sent, start));
   }
   return { exceptionDates, cancels, daysElsewhere: elsewhere };
 }
 
 async function takeEvents(half: TransferHalf, set: ProjectSet, target: SystemSchema): Promise<PartInsert> {
   const { client, transfer } = half;
-  const { ids, series } = await classify(client, set.schema, set.itemIds);
+  const blocked = await readEventsInTheWay(client, set.schema, set.itemIds);
+  if (blocked) throw projectNotShareable(blocked);
+  const { ids, series } = await classifyEvents(client, set.schema, set.itemIds);
   if (series.length === 0) return () => Promise.resolve();
   const zone = await getSystemTimezone(client);
   const eventIds = series.flatMap(({ master, days }) => [master.id, ...days.map((day) => day.id)]);
@@ -215,7 +165,7 @@ async function takeEvents(half: TransferHalf, set: ProjectSet, target: SystemSch
   const bound: { eventItemId: string; spaceEventId: string }[] = [];
   for (const moved of series) {
     const { master, days, kind } = moved;
-    if (kind.kind === "refused") throw projectNotShareable(kind.part);
+    if (kind.kind === "refused") throw new Error("An Event in the way was not listed");
     if (kind.kind === "unsent") throw new NotPreparedError("an event waits to reach its provider");
     if (kind.kind === "bound" && (await hasWaitingAttendeesChange(client, master.id))) {
       throw new NotPreparedError("a change of guests waits");
@@ -248,9 +198,9 @@ async function takeEvents(half: TransferHalf, set: ProjectSet, target: SystemSch
     if (kind.kind === "bound" && kind.facts !== null && pushes.some((push) => push.status === "pending")) {
       throw new NotPreparedError("an event waits to reach its provider");
     }
-    // A mirror has no push state, so a change that was given up could be shown nowhere in the space.
+    // Given up since the Events in the way were read; the next run names the Event.
     if (kind.kind === "bound" && kind.facts !== null && kind.role === "mirror" && pushes.some(isGivenUp)) {
-      throw projectNotShareable("calendarEvents");
+      throw new NotPreparedError("a calendar push was given up");
     }
     taken.push({ series: moved, pushes, cancels, daysElsewhere });
   }

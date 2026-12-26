@@ -16,6 +16,8 @@ import {
   setGraphCalendarSyncRuntime,
   setCalendarPushRuntime,
   setInvitationReplyDelivery,
+  setShareInvitationDelivery,
+  type ShareInvitationDelivery,
   setThreadProjectTriageRuntime,
   setSharedMailRuntime,
   setThreadTaskPeopleDelivery,
@@ -33,6 +35,8 @@ export interface ApiQueueRuntimeOptions {
   crontab?: string;
   /** Revokes Apple refresh tokens during the tenant purge; without it a tenant holding one is not purged. */
   appleTokenRevoker?: AppleTokenRevoker;
+  /** How the invitations of a shared project are mailed; without it an invitee is only notified. */
+  shareInvitationDelivery?: ShareInvitationDelivery;
 }
 
 export interface ApiQueueRuntime {
@@ -54,7 +58,8 @@ export interface ApiQueueRuntime {
  * Module tasks that need composition-root dependencies get them through bindings set before the
  * runner starts and cleared in `stop()`: the calendar invitation and reply senders
  * (`setEventInvitationDelivery`, `setInvitationReplyDelivery`, over the mail transports), the
- * thread project triage (`setThreadProjectTriageRuntime`), the thread task people sync
+ * thread project triage (`setThreadProjectTriageRuntime`), the mail of a share's invitations
+ * (`setShareInvitationDelivery`), the thread task people sync
  * (`setThreadTaskPeopleDelivery`), the provider reads of the shared mail copy (`setSharedMailRuntime`), the Google calendar sync, over the Gmail OAuth client
  * (`setGoogleCalendarSyncRuntime`), and the Microsoft calendar sync's token refresh
  * (`setGraphCalendarSyncRuntime`, only with the Graph OAuth client configured), and the calendar push channels
@@ -101,6 +106,7 @@ export async function createApiQueueRuntime(
 
   setEventInvitationDelivery({ pool, transports: mailTransports });
   setInvitationReplyDelivery({ pool, transports: mailTransports });
+  setShareInvitationDelivery(options.shareInvitationDelivery ?? null);
   setThreadProjectTriageRuntime({ pool, gateway: aiGateway });
   setThreadTaskPeopleDelivery({ pool });
   setSharedMailRuntime({
@@ -128,6 +134,7 @@ export async function createApiQueueRuntime(
   } catch (error) {
     setEventInvitationDelivery(null);
     setInvitationReplyDelivery(null);
+    setShareInvitationDelivery(null);
     setThreadProjectTriageRuntime(null);
     setThreadTaskPeopleDelivery(null);
     setSharedMailRuntime(null);
@@ -143,6 +150,7 @@ export async function createApiQueueRuntime(
       stopped ??= runner.stop().finally(() => {
         setEventInvitationDelivery(null);
         setInvitationReplyDelivery(null);
+        setShareInvitationDelivery(null);
         setThreadProjectTriageRuntime(null);
         setThreadTaskPeopleDelivery(null);
         setSharedMailRuntime(null);

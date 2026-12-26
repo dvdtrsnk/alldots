@@ -4,6 +4,7 @@ import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { Readable } from "node:stream";
 import { expect, vi } from "vitest";
 import { runAsSystem, runInTenant } from "@alldots/shared";
+import { runTransfer } from "@alldots/data/testSupport/projectTransferFixtures";
 import { createTestProjectItem, createTestTenant, setTenantAiBudget, stubDnsLookup } from "@alldots/data/testSupport";
 import {
   createAgentRun,
@@ -381,6 +382,58 @@ async function expectRolesRefused(
 async function expectOwnerOnly(requestFor: (probe: RoleProbe) => Request): Promise<void> {
   const { owner, request } = await expectRolesRefused(["editor", "viewer"], OWNER_REQUIRED, requestFor);
   await sendOk(owner, request);
+}
+
+/** A shared project of B with an editor and a viewer, made once for the cases of the sharing routes. */
+interface SharedProbe {
+  projectId: string;
+  members: readonly (readonly ["editor" | "viewer", Member])[];
+}
+
+let sharedProbe: Promise<SharedProbe> | undefined;
+
+async function shareProjectOfB(): Promise<SharedProbe> {
+  const projectId = await runInTenant(b.tenantId, () => createTestProjectItem(pool));
+  const invited = [
+    ["editor", await newSpaceMember()],
+    ["viewer", await newSpaceMember()],
+  ] as const;
+  const invitations = invited.map(([role, member]) => ({ email: member.email, role }));
+  await sendOk(b.member, POST(`/api/projects/${projectId}/sharing`, { invitations }));
+  const transfers = await adminPool.query<{ id: string }>(
+    "SELECT id FROM project_transfers WHERE project_item_id = $1",
+    [projectId],
+  );
+  await runTransfer(pool, transfers.rows[0]?.id ?? "");
+  for (const [, member] of invited) {
+    const { rows } = await adminPool.query<{ id: string }>("SELECT id FROM space_invitations WHERE email = $1", [
+      member.email,
+    ]);
+    await sendOk(member, POST(`/api/space-invitations/${rows[0]?.id}/accept`));
+  }
+  return { projectId, members: invited };
+}
+
+/**
+ * The sharing routes against the three who may not use them: a user who reads nothing of the project gets the answer of
+ * an unknown id, and `refusal`, if there is one, is what its editor and viewer get.
+ */
+async function expectSharingAccess(
+  request: (projectId: string | undefined) => Request,
+  refusal: readonly [number, string] | null,
+): Promise<void> {
+  const { projectId, members } = await (sharedProbe ??= shareProjectOfB());
+  await expectForeign404(a.member, [projectId], ([id]) => request(id));
+  for (const [role, member] of members) {
+    const answer = await send(member, request(projectId));
+    if (refusal === null) {
+      expect(answer.status, `${role}: ${answer.text}`).toBe(200);
+      expect(JSON.parse(answer.text), role).toMatchObject({ sharing: { state: "shared", role } });
+      continue;
+    }
+    expect(answer.status, `${role}: ${answer.text}`).toBe(refusal[0]);
+    expect(readString(answer.text, "error", "code"), role).toBe(refusal[1]);
+  }
 }
 
 export const ROUTE_CASES: Record<string, RouteCase> = {
@@ -5221,6 +5274,36 @@ export const ROUTE_CASES: Record<string, RouteCase> = {
   },
   // A's space is the name B's answers must lack: B lists only the space it created, and B's creation adds no member
   // to A's.
+  "read project sharing": () =>
+    leavesAUnchanged(async () => {
+      const own = await sendOk(b.member, GET(`/api/projects/${b.projectItemId}/sharing`));
+      expect(JSON.parse(own)).toMatchObject({ sharing: { state: "none", role: "owner" } });
+      await expectForeign404(b.member, [a.projectItemId], ([id]) => GET(`/api/projects/${id}/sharing`));
+      await expectSharingAccess((id) => GET(`/api/projects/${id}/sharing`), null);
+    }),
+  "preview project sharing": () =>
+    leavesAUnchanged(async () => {
+      const projectId = await runInTenant(b.tenantId, () => createTestProjectItem(pool));
+      const own = await sendOk(b.member, GET(`/api/projects/${projectId}/sharing/preview`));
+      expect(JSON.parse(own)).toMatchObject({ preview: { projectId, blocked: null } });
+      await expectForeign404(b.member, [a.projectItemId], ([id]) => GET(`/api/projects/${id}/sharing/preview`));
+      await expectSharingAccess((id) => GET(`/api/projects/${id}/sharing/preview`), OWNER_REQUIRED);
+    }),
+  "share project": () =>
+    leavesAUnchanged(async () => {
+      const share = { invitations: [{ email: `${randomUUID()}@example.test`, role: "editor" }] };
+      await expectForeign404(b.member, [a.projectItemId], ([id]) => POST(`/api/projects/${id}/sharing`, share));
+      await expectSharingAccess((id) => POST(`/api/projects/${id}/sharing`, share), OWNER_REQUIRED);
+      // The owner's own request goes through: `expectSharingAccess` shares a project of B.
+    }),
+  "end project sharing": () =>
+    leavesAUnchanged(async () => {
+      const body = { trash: false };
+      const unshared = await send(b.member, POST(`/api/projects/${b.projectItemId}/sharing/end`, body));
+      expect(readString(unshared.text, "error", "code")).toBe("project_not_shared");
+      await expectForeign404(b.member, [a.projectItemId], ([id]) => POST(`/api/projects/${id}/sharing/end`, body));
+      await expectSharingAccess((id) => POST(`/api/projects/${id}/sharing/end`, body), OWNER_REQUIRED);
+    }),
   "create space": () =>
     leavesAUnchanged(async () => {
       const answer = await expectExcludesA(b.member, POST("/api/spaces", { name: "B's space" }));

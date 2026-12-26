@@ -181,8 +181,9 @@ export function createSpaceMembersRoutes(
       path: "/api/space-invitations/:invitationId/accept",
       crossTenant: true,
       handler: async (ctx) => {
-        await acceptSpaceInvitation(pool, idParam(ctx.params, "invitationId"), ctx.identity.user.id);
-        return OK;
+        const invitationId = idParam(ctx.params, "invitationId");
+        const accepted = await acceptSpaceInvitation(pool, invitationId, ctx.identity.user.id);
+        return { status: 200, body: { ok: true, ...accepted } };
       },
     },
     {

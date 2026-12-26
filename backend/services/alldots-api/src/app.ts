@@ -90,6 +90,7 @@ import { sendJson } from "./adapter/http.js";
 import { createClientIpThrottle, type ClientIpThrottle } from "./clientIpThrottle.js";
 import { createSharedProjectRoutes } from "./sharedProjectsHandler.js";
 import { createSpaceRoutes } from "./spacesHandler.js";
+import { createProjectSharingRoutes } from "./projectSharingHandler.js";
 import { createSpaceMembersRoutes } from "./spaceMembersHandler.js";
 import { createMailContentProviders } from "./mailSyncAdapters.js";
 import { isAllowedOrigin, isAppleSignInFormPost } from "./originCheck.js";
@@ -162,6 +163,7 @@ export function createResourceRouteDefinitions(
     ...createSpaceRoutes(pool, throttle),
     ...createSharedProjectRoutes(pool),
     ...createSpaceMembersRoutes(pool, options, throttle),
+    ...createProjectSharingRoutes(pool, throttle),
     ...createSempThreadRoutes(pool, heartbeatRuleKinds),
     ...createAdminRoutes(pool, options),
     ...createDatabaseRoutes(genericApplicationService, options.moduleRegistry, pool),

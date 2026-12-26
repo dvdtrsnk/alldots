@@ -391,7 +391,7 @@ export async function activateMembership(
 export interface SpaceMemberRow {
   userId: string;
   displayName: string | null;
-  email: string;
+  email: string | null;
   role: MembershipRole;
   state: MembershipState;
 }

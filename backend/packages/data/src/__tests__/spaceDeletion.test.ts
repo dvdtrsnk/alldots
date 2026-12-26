@@ -240,8 +240,9 @@ async function invite(spaceId: string, owner: Member, email: string): Promise<st
   return invitationId;
 }
 
-const accept = (invitationId: string, member: Member): Promise<void> =>
-  asSystem(() => acceptSpaceInvitation(pool, invitationId, member.userId));
+const accept = async (invitationId: string, member: Member): Promise<void> => {
+  await asSystem(() => acceptSpaceInvitation(pool, invitationId, member.userId));
+};
 
 const isAccepted = async (invitationId: string): Promise<boolean> =>
   (await scalar("SELECT count(*) AS n FROM space_invitations WHERE id = $1 AND accepted_at IS NOT NULL", [

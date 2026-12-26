@@ -30,6 +30,7 @@ import {
   type BoundRemoteEvent,
   type CalendarSyncIds,
 } from "../../calendar/sync/calendarSyncStore.js";
+import { listSignInAccounts } from "../../calendar/sync/calendarSignInStore.js";
 import {
   insertSettledEventPush,
   isRestoredDayCode,
@@ -43,6 +44,7 @@ import { CALENDARS_MODULE_ID } from "../../seed/calendarsKeys.js";
 import type { TransferHalf } from "../moveBetweenOwnTenants.js";
 import { readSystemSchema, requireDefinition, type SystemSchema } from "../systemSchema.js";
 import { NotPreparedError } from "../transferStorage.js";
+import { TransferFailedError } from "../transferStore.js";
 import { insertEdges } from "./edges.js";
 import { requireNoWaitingMail, returnMailMeetings } from "./eventMail.js";
 import { lockAccountOrWait } from "./eventAccounts.js";
@@ -118,7 +120,7 @@ async function bringEventsBack(
   await guardOwnAccounts(client, ids, bindings);
 
   const states = await takeBoundStatesOfSpace(client, transfer.spaceTenantId);
-  const followed = await followAgain(client, events, bindings, states);
+  const followed = await followAgain(client, ids, events, bindings, states);
   await placeInCalendars(client, ids, events, followed);
   await restoreCompanionKeys(client, transfer.spaceTenantId);
   await followSplits(client, ids, daysElsewhere);
@@ -217,12 +219,18 @@ async function guardOwnAccounts(
   for (const accountItemId of [...accounts].sort()) await lockAccountOrWait(client, accountItemId);
 }
 
+async function accountNeedsSignIn(client: PoolClient, ids: CalendarSyncIds, calendarItemId: string): Promise<boolean> {
+  const accountItemId = await getAccountOfCalendar(client, ids, calendarItemId);
+  return accountItemId !== null && (await listSignInAccounts(client, [accountItemId])).length > 0;
+}
+
 /**
  * Gives each Event the remote event the owner's calendar holds for it, and returns the calendar of each that got one.
  * A state that is left over is dropped, and its calendar read in full by the next pass.
  */
 async function followAgain(
   client: PoolClient,
+  ids: CalendarSyncIds,
   events: readonly ReturnedEvent[],
   bindings: ReadonlyMap<string, OwnBinding>,
   states: readonly BoundRemoteEvent[],
@@ -234,14 +242,21 @@ async function followAgain(
     const state = states.find((held) => held.spaceEventId === event.id && held.calendarItemId === calendarItemId);
     if (!state) continue;
     // What the held deletion decides has to happen first: a personal Event carries no such mark.
-    if (state.goneSince !== undefined) throw new NotPreparedError("a deletion at the provider is being decided");
+    if (state.goneSince !== undefined) {
+      // No pass of an account that needs a sign-in decides it.
+      if (await accountNeedsSignIn(client, ids, state.calendarItemId)) {
+        throw new TransferFailedError("calendar_sign_in_required");
+      }
+      throw new NotPreparedError("a deletion at the provider is being decided");
+    }
     if (await insertReturnedEventRemoteState(client, event.id, state)) {
       followed.set(event.id, state.calendarItemId);
       used.add(state);
     }
   }
+  // Without an ETag the state holds less than the provider has, which only a read in full brings again.
   for (const state of states) {
-    if (!used.has(state)) await clearCursorOfTrackedCalendar(client, state.calendarItemId);
+    if (!used.has(state) || state.etag === null) await clearCursorOfTrackedCalendar(client, state.calendarItemId);
   }
   return followed;
 }

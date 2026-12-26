@@ -31,7 +31,6 @@ import {
   prepareShare,
   queuedJobs,
   runTransferStrictly,
-  observingErrors,
   runTransfer,
   startShare,
   transfersOf,
@@ -95,18 +94,6 @@ function provider(): FakeCalendarProvider {
   const fake = new FakeCalendarProvider();
   fake.addCalendar({ remoteId: "work", url: "/cal/work/", name: "Work", color: null, readOnly: false, ctag: null });
   return fake;
-}
-
-/** What the first step that fails throws when the project is shared; `undefined` when none does. */
-async function shareRefusal(owner: ShareOwner, projectId: string): Promise<unknown> {
-  const share = await startShare(pool, owner, projectId);
-  const errors: unknown[] = [];
-  await runTransfer(
-    pool,
-    share.id,
-    observingErrors((_step, error) => errors.push(error)),
-  );
-  return errors[0];
 }
 
 /** Moves the Event between two of the owner's calendars, as the owner does. */
@@ -318,10 +305,9 @@ describe("an event a move cannot take", () => {
   };
 
   /** Each makes the Event of the project. */
-  const CASES: [string, "calendarEvents" | "mailEvents", (owner: ShareOwner) => Promise<string>][] = [
+  const CASES: [string, (owner: ShareOwner) => Promise<string>][] = [
     [
       "a guest invited by mail to one day of a series",
-      "mailEvents",
       async (owner) => {
         const eventId = (
           await owner.world.run(() =>
@@ -346,7 +332,6 @@ describe("an event a move cannot take", () => {
     ],
     [
       "an event of a mail invitation",
-      "mailEvents",
       async (owner) => {
         const eventId = await localEvent(owner);
         await receivedBy(owner, eventId, {});
@@ -355,7 +340,6 @@ describe("an event a move cannot take", () => {
     ],
     [
       "a received meeting with a guest invited by mail",
-      "mailEvents",
       async (owner) => {
         const eventId = await localEvent(owner);
         await receivedBy(owner, eventId, { uid: "received-and-invited@example.test" });
@@ -366,7 +350,6 @@ describe("an event a move cannot take", () => {
     ],
     [
       "an event of two mail invitations",
-      "mailEvents",
       async (owner) => {
         const eventId = await localEvent(owner);
         await receivedBy(owner, eventId, { uid: "first@example.test" });
@@ -376,23 +359,22 @@ describe("an event a move cannot take", () => {
     ],
   ];
 
-  it.each(CASES)("refuses the project with %s and changes nothing", async (_label, part, newEvent) => {
+  it.each(CASES)("refuses the project with %s and changes nothing", async (_label, newEvent) => {
     const owner = await newShareOwner(adminPool, pool);
     const eventId = await newEvent(owner);
     const projectId = (await owner.world.newChain(1))[0]!;
     await owner.world.link("events", "project", eventId, projectId);
     const before = await snapshotTenant(adminPool, owner.tenantId);
 
-    expect(await shareRefusal(owner, projectId)).toMatchObject({
-      cause: { code: "project_not_shareable", details: { part } },
+    await expect(startShare(pool, owner, projectId)).rejects.toMatchObject({
+      code: "project_not_shareable",
+      details: { reason: "eventsNotSaved" },
     });
     const after = await snapshotTenant(adminPool, owner.tenantId);
     for (const table of ["items", "item_relations", "event_remote_state"]) {
       expect(after.get(table)).toEqual(before.get(table));
     }
-    expect(await transfersOf(adminPool, projectId)).toMatchObject([
-      { error_code: "project_not_shareable", finished: true },
-    ]);
+    expect(await transfersOf(adminPool, projectId)).toEqual([]);
   });
 });
 
@@ -653,6 +635,50 @@ describe("a day of a series that has another project", () => {
   });
 });
 
+describe("a day of a series that was trashed and restored", () => {
+  it.each(["no calendar", "the owner's account calendar"] as const)(
+    "is live once in the space, in %s",
+    async (where) => {
+      const owner = await newShareOwner(adminPool, pool);
+      const { world } = owner;
+      const fake = provider();
+      const projectId = (await world.newChain(1))[0]!;
+      let series: string;
+      if (where === "no calendar") {
+        series = await world.newLinkedItem("events", "project", projectId, {
+          name: "Standup",
+          date: "2027-01-06",
+          timeFrom: "08:00",
+          recurrence: { kind: "weekdays", days: ["wed"] },
+        });
+      } else {
+        const weekly = { name: "Sync", date: "2027-01-06", recurrenceRule: "FREQ=WEEKLY;BYDAY=WE" };
+        fake.putEvent("work", remoteEvent("sync", weekly));
+        await syncAccountCalendars(pool, owner.tenantId, owner.userId, fake);
+        series = await syncedEventId(adminPool, owner.tenantId, "sync");
+        await world.link("events", "project", series, projectId);
+      }
+      const day = await runInTenant(owner.tenantId, async () => {
+        const opened = await openSeriesDay(pool, series, "2027-01-13", owner.userId);
+        const events = world.databaseId("events");
+        await createChokePoint(pool).softDeleteItem(events, opened);
+        await createChokePoint(pool).restoreItem(events, opened);
+        return opened;
+      });
+      await clearQueue(adminPool);
+
+      const share = await prepareShare(adminPool, pool, owner, projectId);
+      await runTransferStrictly(pool, share.id);
+
+      const moved = await itemsOf(share.spaceTenantId, [series, day]);
+      expect([...moved.keys()].sort()).toEqual([series, day].sort());
+      expect(moved.get(series)?.exceptionDates ?? []).toEqual([]);
+      await runQueuedBoundEventPushes(adminPool, pool, share.spaceTenantId, fake.registry());
+      if (where !== "no calendar") expect(fake.event("work", "sync").fields.exceptionDates ?? []).toEqual([]);
+    },
+  );
+});
+
 describe("a change of an event that waits for its provider", () => {
   it("reaches the provider once, from the space and again from the owner", async () => {
     const owner = await newShareOwner(adminPool, pool);
@@ -813,6 +839,35 @@ describe("a return that something is still working on", () => {
   }
 
   type Shared = Awaited<ReturnType<typeof shared>>;
+
+  it("keeps a version of the provider that waits for its merge, and reads the calendar in full", async () => {
+    const { owner, projectId } = await shared();
+    const { rows: states } = await adminPool.query<{ fields: Row }>(
+      "SELECT base_snapshot->'fields' AS fields FROM bound_event_remote_state WHERE tenant_id = $1",
+      [owner.tenantId],
+    );
+    const fields = states[0]!.fields;
+    const provided = { fields: { ...fields, place: "Hall" }, etag: '"retro-2"' };
+    await adminPool.query(
+      `UPDATE bound_event_remote_state
+          SET etag = NULL, base_snapshot = base_snapshot || jsonb_build_object('awaitsMerge', true, 'provided', $2::jsonb)
+        WHERE tenant_id = $1`,
+      [owner.tenantId, JSON.stringify(provided)],
+    );
+    await clearQueue(adminPool);
+
+    await bringBack(owner, projectId);
+
+    expect(
+      await rows(
+        "SELECT base_snapshot->'awaitsMerge' AS waits, base_snapshot->'provided' AS provided FROM event_remote_state WHERE tenant_id = $1",
+        [owner.tenantId],
+      ),
+    ).toEqual([{ waits: true, provided }]);
+    expect(
+      await rows("SELECT sync_token, ctag FROM calendar_remote_state WHERE tenant_id = $1", [owner.tenantId]),
+    ).toEqual([{ sync_token: null, ctag: null }]);
+  });
 
   /** Each holds the return and gives what lets it go on. */
   const HOLDS: [string, (world: Shared) => Promise<() => Promise<unknown>>][] = [

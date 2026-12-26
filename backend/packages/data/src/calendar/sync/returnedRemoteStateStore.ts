@@ -5,7 +5,8 @@ import type { BoundRemoteEvent } from "./calendarSyncStore.js";
 
 /**
  * The reverse of `bindEventRemoteStates`: the personal Event `eventItemId` follows the remote event again, without the
- * marks its binding put on the snapshot. `false` when the Event or the remote event has a personal state already.
+ * marks its binding put on the snapshot, but for a version of the provider that still waits for its merge, which the
+ * personal sync knows. `false` when the Event or the remote event has a personal state already.
  */
 export async function insertReturnedEventRemoteState(
   client: Queryable,
@@ -13,7 +14,9 @@ export async function insertReturnedEventRemoteState(
   state: BoundRemoteEvent,
 ): Promise<boolean> {
   const snapshot = Object.fromEntries(
-    Object.entries(state.baseSnapshot).filter(([key]) => Object.hasOwn(baseSnapshotSchema.shape, key)),
+    Object.entries(state.baseSnapshot).filter(
+      ([key]) => Object.hasOwn(baseSnapshotSchema.shape, key) || key === "awaitsMerge" || key === "provided",
+    ),
   );
   const result = await client.query(
     `INSERT INTO event_remote_state (event_item_id, calendar_item_id, remote_id, remote_href, etag, base_snapshot)

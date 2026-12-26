@@ -904,3 +904,17 @@ export async function setMemberBindingsWritable(
   );
   return result.rowCount ?? 0;
 }
+
+/** How many Events of the space are edited through the member's own connected calendar. */
+export async function countMemberSourceOfTruthEvents(
+  client: Pool | PoolClient,
+  spaceId: string,
+  userId: string,
+): Promise<number> {
+  const { rows } = await client.query<{ events: string }>(
+    `SELECT count(*) AS events FROM space_event_bindings
+      WHERE tenant_id = $1 AND user_id = $2 AND state = 'active' AND role = 'sourceOfTruth'`,
+    [spaceId, userId],
+  );
+  return Number(rows[0]?.events ?? 0);
+}

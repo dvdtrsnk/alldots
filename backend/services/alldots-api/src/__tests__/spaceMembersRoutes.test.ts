@@ -66,7 +66,7 @@ const offerList = z.object({
   invitations: z.array(
     z.strictObject({
       id: z.string(),
-      spaceName: z.string(),
+      project: z.strictObject({ id: z.string(), name: z.string() }).nullable(),
       inviterName: z.string(),
       role: z.string(),
       createdAt: z.string(),
@@ -79,7 +79,7 @@ const memberList = z.object({
     z.strictObject({
       userId: z.string(),
       displayName: z.string().nullable(),
-      email: z.string(),
+      email: z.string().nullable(),
       role: z.string(),
       state: z.string(),
     }),
@@ -299,15 +299,15 @@ describe("space membership routes", () => {
       expect(mails.filter((mail) => mail.to === nobody)).toEqual([]);
       expect(mails.find((mail) => mail.to === invitee.email)).toEqual({
         to: invitee.email,
-        spaceName: "Family",
+        projectName: "Family",
         inviterName: "Olga",
         locale: "cs",
-        url: "https://alldots.example.test/?page=space-invitations",
+        url: "https://alldots.example.test/?page=project-invitations",
       });
       expect(await invitationRows(spaceId, invitee.email)).toHaveLength(1);
       expect(await invitationRows(spaceId, nobody)).toHaveLength(1);
       expect(await offersOf(invitee)).toEqual([
-        expect.objectContaining({ spaceName: "Family", inviterName: "Olga", role: "editor" }),
+        expect.objectContaining({ project: null, inviterName: "Olga", role: "editor" }),
       ]);
     });
 
@@ -1020,9 +1020,9 @@ describe("space membership routes", () => {
       const [notice] = await waitForNotices(invitee, 1);
       expect(notice).toMatchObject({
         kind: "space_invitation",
-        title: "Olga vás pozval(a) do prostoru „Family“",
+        title: "Olga vás pozval(a) do projektu „Family“",
         body: "Připojit se můžete jako editor.",
-        link_href: "?page=space-invitations",
+        link_href: "?page=project-invitations",
         source_table: "space_invitations",
         source_id: await pendingId(spaceId, invitee.email),
         tenant_id: invitee.tenantId,
@@ -1185,8 +1185,8 @@ describe("space membership routes", () => {
       expect(await membershipNoticesOf(removed)).toEqual([
         expect.objectContaining({
           kind: "space_member_removed",
-          title: "Byli jste odebráni z prostoru „Family“",
-          link_href: "?page=spaces",
+          title: "Byli jste odebráni z projektu „Family“",
+          link_href: "?page=projects",
           source_table: "tenants",
           source_id: spaceId,
           tenant_id: removed.tenantId,
@@ -1195,9 +1195,9 @@ describe("space membership routes", () => {
       expect(await membershipNoticesOf(demoted)).toEqual([
         expect.objectContaining({
           kind: "space_role_changed",
-          title: 'Your role in the space "Family" changed',
+          title: 'Your role in the project "Family" changed',
           body: 'Your role in "Family" is now viewer.',
-          link_href: "?page=spaces",
+          link_href: "?page=projects",
           tenant_id: demoted.tenantId,
         }),
       ]);
@@ -1205,7 +1205,7 @@ describe("space membership routes", () => {
       expect(successorNotices).toEqual([
         expect.objectContaining({
           kind: "space_role_changed",
-          body: "Vaše role v prostoru „Family“ je nyní vlastník.",
+          body: "Vaše role v projektu „Family“ je nyní vlastník.",
           tenant_id: successor.tenantId,
         }),
       ]);
@@ -1255,15 +1255,15 @@ describe("space membership routes", () => {
       expect(await membershipNoticesOf(editor)).toEqual([
         expect.objectContaining({
           kind: "space_deleted",
-          title: "Prostor „Family“ byl smazán",
-          link_href: "?page=spaces",
+          title: "Projekt „Family“ už s vámi není sdílený",
+          link_href: "?page=projects",
           tenant_id: editor.tenantId,
         }),
       ]);
       expect(await membershipNoticesOf(viewer)).toEqual([
         expect.objectContaining({
           kind: "space_deleted",
-          title: 'The space "Family" was deleted',
+          title: 'The project "Family" is no longer shared with you',
           tenant_id: viewer.tenantId,
         }),
       ]);

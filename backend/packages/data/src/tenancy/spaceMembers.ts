@@ -21,6 +21,7 @@ import { assertNoReturnRunning, assertNoTransferRunning } from "../projectTransf
 import { unassignFormerMember } from "../tasks/unassignFormerMember.js";
 import { handOverSpaceAgents } from "./spaceAgentHandover.js";
 import { notifyMembershipChange } from "./spaceNotifications.js";
+import { getSpaceProjectItemId } from "./spaceProfilesStore.js";
 import { endSpaceExports } from "./tenantExportsStore.js";
 
 /** The roles the owner hands out; `owner` changes hands only through `transferSpaceOwnership`. */
@@ -50,10 +51,20 @@ function requireActiveNonOwner(memberships: ReadonlyMap<string, SpaceMembership>
   }
 }
 
-/** Members of every state, for any active member of the space. */
+/**
+ * Members of every state, for any active member of the space. In the space of a shared project a member who is not the
+ * owner gets an address only for an active member without a name.
+ */
 export async function listMembersOfSpace(pool: Pool, spaceId: string, actorUserId: string): Promise<SpaceMemberRow[]> {
-  if (!(await getActiveSpaceMembership(pool, spaceId, actorUserId))) throw new NotFoundError("Not found");
-  return listSpaceMembers(pool, spaceId);
+  const actor = await getActiveSpaceMembership(pool, spaceId, actorUserId);
+  if (!actor) throw new NotFoundError("Not found");
+  const members = await listSpaceMembers(pool, spaceId);
+  if (actor.role === "owner") return members;
+  if ((await runInTenant(spaceId, () => getSpaceProjectItemId(pool))) === null) return members;
+  return members.map((member) => ({
+    ...member,
+    email: member.state === "active" && member.displayName === null ? member.email : null,
+  }));
 }
 
 export async function changeSpaceMemberRole(pool: Pool, action: SpaceMemberAction & { role: unknown }): Promise<void> {

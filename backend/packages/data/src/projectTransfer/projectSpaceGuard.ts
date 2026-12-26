@@ -9,6 +9,7 @@ import type {
   ItemPurgePreLockHook,
   ItemRestoreHook,
   ItemTrashPreLockHookContext,
+  ItemUpdateHook,
   RelationEdgeChangedHook,
   RelationEdgeWriteHook,
 } from "../chokePoint/hooks.js";
@@ -24,6 +25,8 @@ import {
   TASKS_MODULE_ID,
   TRANSCRIPTS_MODULE_ID,
 } from "../seed/tenDatabaseKeys.js";
+import { SPACE_NAME_MAX_LENGTH } from "../tenancy/createSpace.js";
+import { renameSpaceOfProject } from "../tenancy/spaceProfilesStore.js";
 import { getTaskTreeDefinitionId, listTaskDescendantIds } from "../tasks/taskTree.js";
 
 /** Key of the relation property that holds the project of a Task, an Event and a Transcript. */
@@ -103,6 +106,14 @@ function projectSharedError(projectId: string): ConflictError {
 export const projectSpaceRootPreLockHook = async ({ client, itemId }: ItemTrashPreLockHookContext): Promise<void> => {
   const root = await getProjectSpaceRoot(client);
   if (root !== null && itemId.toLowerCase() === root) throw projectSharedError(root);
+};
+
+/** The space of a shared project carries its name, so a rename of the project renames it in the same transaction. */
+export const projectSpaceNameUpdateHook: ItemUpdateHook = async ({ client, database, item, propertiesPatch }) => {
+  if (database.ownerModuleId !== PROJECTS_MODULE_ID || !("name" in propertiesPatch)) return;
+  const { name } = item.properties;
+  const shown = typeof name === "string" ? [...name.trim()].slice(0, SPACE_NAME_MAX_LENGTH).join("") : "";
+  if (shown !== "") await renameSpaceOfProject(client, item.id, shown);
 };
 
 /**

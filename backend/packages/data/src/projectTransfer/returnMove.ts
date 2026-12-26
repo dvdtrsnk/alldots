@@ -76,7 +76,7 @@ import { readPreparedPages, takeSharedPageItems } from "./transferPagesStore.js"
 import { enqueueProjectTransfer } from "./transferQueue.js";
 import { NotPreparedError } from "./transferStorage.js";
 import type { TransferRun, TransferStep } from "./transferSteps.js";
-import { recordUnrestored, settleTransfer, TransferFailedError } from "./transferStore.js";
+import { recordRemovedMembers, recordUnrestored, settleTransfer, TransferFailedError } from "./transferStore.js";
 import { listUnclassified, listUnclassifiedTasks } from "./transferTables.js";
 
 /** What only a space has; an item of a personal tenant carries none of it. */
@@ -145,9 +145,14 @@ export async function moveSpaceBack({ pool, transfer, hold }: Pick<TransferRun, 
 /** Ends every membership, then the space: a writer that waited finds no membership. */
 async function endSpace({ client, transfer }: TransferHalf): Promise<void> {
   const memberships = await lockAllSpaceMemberships(client, transfer.spaceTenantId);
+  const removed: string[] = [];
   for (const [userId, membership] of memberships) {
-    if (membership.state === "active") await endMembership(client, transfer.spaceTenantId, userId, "removed");
+    if (membership.state !== "active") continue;
+    await endMembership(client, transfer.spaceTenantId, userId, "removed");
+    // The owner gets the project back.
+    if (membership.role !== "owner") removed.push(userId);
   }
+  await recordRemovedMembers(client, transfer.id, removed);
   await beginTenantDeletion(client, transfer.spaceTenantId);
 }
 

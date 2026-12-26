@@ -87,8 +87,9 @@ tenant_memberships (tenant_id, user_id)`, next to the single-column key to `user
   until the project has moved in.
 - `project_transfers` is a global table (`id`, `owner_user_id`, `personal_tenant_id`, `space_tenant_id`,
   `project_item_id`, `direction`, `trash_after`, `state`, `lease_id`, `lease_until`, `attempts`, `progress_at`,
-  `error_code`, `bytes_total`, `bytes_done`, `created_at`, `finished_at`) with the primary key `id`: one move of a project
-  between its owner's personal tenant and the space it has of its own (see _Project spaces_). It holds ids and states and
+  `error_code`, `bytes_total`, `bytes_done`, `calendar_write_through`, `removed_member_ids`, `created_at`,
+  `finished_at`) with the primary key `id`: one move of a project
+  between its owner's personal tenant and the space it has of its own (see *Project spaces*). It holds ids and states and
   no content; a failure is stored as a code. Two partial unique indexes allow one `preparing` transfer per project and one
   per space. The space and the project have no key, since a finished transfer outlives the purge of its space; the owner
   and the personal tenant have one. Its only writer is `projectTransfer/transferStore.ts`, and only `alldots_data` holds a
@@ -99,10 +100,11 @@ tenant_memberships (tenant_id, user_id)`, next to the single-column key to `user
   new or former member. The invitation, role, removal, leave and transfer actions delete no row; the purge of a
   space and of a user's personal tenant delete them.
 - `space_invitations` is a global table (`id`, `tenant_id`, `email`, `role`, `invited_by`, `created_at`,
-  `expires_at`, `accepted_at`, `declined_at`, `revoked_at`). `email` is normalized as `users.email` is, `role` is
+  `expires_at`, `accepted_at`, `declined_at`, `revoked_at`, `sent_at`). `email` is normalized as `users.email` is, `role` is
   `editor` or `viewer`, and a partial unique index allows one invitation per `(tenant_id, email)` that is neither
   accepted, declined nor revoked. An invitation is open for 14 days. A new invitation of an address renews the
-  one it had, expired or not, with the new role and a new term. The purge of an account deletes every row addressed to
+  one it had, expired or not, with the new role and a new term. An invitation written with the share of a project is
+  held back, with no term and no `sent_at`, until the project has moved. The purge of an account deletes every row addressed to
   its user, in any state and any space. Only `alldots_data` holds a privilege on the table.
 - `space_calendar_feeds` is a global table (`tenant_id`, `user_id`, `token_hash`, `created_at`) with the primary key
   `(tenant_id, user_id)`, so a member has at most one calendar feed link per space, a unique `token_hash` and a key to
@@ -112,8 +114,8 @@ tenant_memberships (tenant_id, user_id)`, next to the single-column key to `user
   deletes the rest before it deletes the space's memberships.
 - `space_event_bindings` is a global table (`id`, `tenant_id`, `event_id`, `user_id`, `role`, `calendar_item_id`,
   `writable`, `private_details`, `merged`, `state`, `created_at`, `ended_at`, `cancellation`) with the primary key `id`:
-  which member's calendar copies follow a space Event, as `sourceOfTruth`, `mirror`, `observer` or `attendee` (see _Calendar
-  bindings_ in `domain-calendar-tasks-and-media.md`). `calendar_item_id` is the member's calendar in their personal
+  which member's calendar copies follow a space Event, as `sourceOfTruth`, `mirror`, `observer` or `attendee` (see *Calendar
+  bindings* in `domain-calendar-tasks-and-media.md`). `calendar_item_id` is the member's calendar in their personal
   tenant and has no key; `user_id` is null once the member's account is erased, and has a key to the member's row of
   `tenant_memberships`. It holds no content and no address; `cancellation` holds the UID of the copy whose deletion
   cancelled the Event
@@ -150,17 +152,17 @@ tenant_memberships (tenant_id, user_id)`, next to the single-column key to `user
 - `event_merge_proposals` is a tenant table of the member's personal tenant (`id`, `tenant_id`, `event_item_id`,
   `space_tenant_id`, `space_event_id`, `state`, `created_at`, `decided_at`) with the primary key `(tenant_id, id)`, a
   composite key from `event_item_id` to `items` that deletes with the Event, and a unique index over `(tenant_id,
-event_item_id, space_tenant_id, space_event_id)`: an offer to merge a personal Event into a space Event (see _Calendar
-  bindings_ in `domain-calendar-tasks-and-media.md`). `space_tenant_id` and `space_event_id` name rows of another tenant
+  event_item_id, space_tenant_id, space_event_id)`: an offer to merge a personal Event into a space Event (see *Calendar
+  bindings* in `domain-calendar-tasks-and-media.md`). `space_tenant_id` and `space_event_id` name rows of another tenant
   and have no key; the space is read only as the member, in the member's own scope, one tenant at a time. Its only writer
   is `calendar/eventMergeProposals.ts`. `GET /api/events/:id/merge-proposals` and `POST
-/api/calendar/merge-proposals/:id/{accept,dismiss}` are personal-form routes that reach the table through the session's
+  /api/calendar/merge-proposals/:id/{accept,dismiss}` are personal-form routes that reach the table through the session's
   user (`inPersonalTenantOf`) and answer another user's proposal, and an id that is none, with 404 (an empty list for the
   `GET`); the space form answers 404.
 - `semp_space_handoffs` is a tenant table of a personal tenant (`id`, `tenant_id`, `thread_id`, `space_tenant_id`,
   `project_item_id`, `agent_run_id`, `state`, `created_at`, `finished_at`) with the primary key `(tenant_id, id)` and a
   composite key from `thread_id` to `semp_threads` that deletes with the thread: a task a Semp chat handed to an agent in
-  a space its person owns (see _Handing work to a space_ in `agents-approvals-and-ai.md`). `space_tenant_id`,
+  a space its person owns (see *Handing work to a space* in `agents-approvals-and-ai.md`). `space_tenant_id`,
   `project_item_id` and `agent_run_id` name rows of another tenant and have no key. The run in the space names the
   hand-off back in `agent_runs.handoff_id`, unique per tenant and without a key for the same reason.
 - A mail thread added to a shared project is linked by rows of `personal_space_links` in the adder's personal tenant.
@@ -198,9 +200,9 @@ event_item_id, space_tenant_id, space_event_id)`: an offer to merge a personal E
   Inbox card into a space do, uses transactions in the person's personal tenant and in the space, each in its own scope,
   never one transaction over both. There is one exception: the move of a project between its owner's personal tenant and
   the space it has of its own is one transaction over both, because the project must be in exactly one of them at every
-  moment. Only `moveBetweenOwnTenants` opens it (_Scope API_), and both tenants belong to the same person.
+  moment. Only `moveBetweenOwnTenants` opens it (*Scope API*), and both tenants belong to the same person.
 - A card confirmed into a space, and its reopen, start and end in the personal tenant with the space in between
-  (_Confirming a card into a space_ in `domain-mail-and-inbox.md`). The first confirmation takes the space from the body;
+  (*Confirming a card into a space* in `domain-mail-and-inbox.md`). The first confirmation takes the space from the body;
   the settle job, a repeated confirmation and the reopen take it from the card, a row of the user's own personal tenant,
   and the job takes the user from the tenant it runs in, never from its payload. Every one of them enters the space only as its active owner
   (`runInSpace`, `ownerOnly`), so after a transfer or a departure nothing in the space is read or written. The card
@@ -245,16 +247,16 @@ event_item_id, space_tenant_id, space_event_id)`: an offer to merge a personal E
   from the session, and the data layer decides from the membership or invitation rows it reads itself, under the
   locks below wherever it writes. Changing the profile
   and the time zone runs in the space's scope; the time zone is written to the System settings item through the
-  choke point, and this route is that item's only writer (see _Space provisioning_). A `locale` that differs from the stored one queues the
+  choke point, and this route is that item's only writer (see *Space provisioning*). A `locale` that differs from the stored one queues the
   rebuild of the space's search documents (`enqueueTenantSearchReindex`) in the same transaction, because they hold
   option labels in the tenant's language; `PATCH /api/account/profile` does the same for a personal tenant. The owner's
   own row is changed only by a transfer, which makes the chosen active member the owner
   and the previous owner an `editor` in one transaction (409 `space_member_is_owner` for any other change that
   names the owner). A transfer's transaction runs in the space's scope and also moves what the previous owner held for
   the space's agents to the new owner: runs, pending and unexecuted approval requests, their notifications,
-  instructions and agent problems (`agents-approvals-and-ai.md`, _Agents of a space project_). The same transaction
+  instructions and agent problems (`agents-approvals-and-ai.md`, *Agents of a space project*). The same transaction
   deletes the stored credential and the address of every MCP server of the space, switches the servers off and takes back
-  the grants and person-set classifications of their tools. It also ends the exports of the space (_Data export_): a
+  the grants and person-set classifications of their tools. It also ends the exports of the space (*Data export*): a
   pending or running one fails and a ready one expires.
 - Every write of these actions takes its locks in one order: the space's `tenants` row `FOR NO KEY UPDATE`, then
   the membership rows involved `FOR UPDATE` in `user_id` order, then invitation rows. `FOR NO KEY UPDATE` serializes
@@ -385,7 +387,7 @@ transfer's id; both tenants come from the row, and each is entered in its own sc
   check `projectTransfers` is `alerting`, and the operators are told once (`process_stale`, process `projectTransfer`,
   without an id of the transfer or a tenant).
 
-Inside a project space the project is the root of the tree and is guarded (_The project tree_ in
+Inside a project space the project is the root of the tree and is guarded (*The project tree* in
 [data-model-and-writes.md](data-model-and-writes.md#the-project-tree)).
 
 **The end of a project space.** Its owner ends the sharing with `startProjectShareEnd`
@@ -426,6 +428,32 @@ The move makes the space `deleting`, which answers them as a space that does not
 `POST /api/spaces` and `GET /api/spaces` are mounted with `crossTenant: true`: the handler runs in system scope
 for any signed-in caller, takes the user from the session only and enters one space's scope at a time, so no
 query reads two tenants. A creation is counted per user under the `spaceCreate` throttle (20 a day).
+
+### The sharing of a project
+
+Four `crossTenant` routes of `alldots-api` (`projectSharingHandler.ts`) start, follow and end the sharing of a project.
+They name the project, never its space, and take any project the user can read: in their own tenant, or in a space they
+are an active member of (`projectTransfer/locateProject.ts`). Every other id is 404.
+
+- `GET /api/projects/:id/sharing` answers the state: `none`, `preparing`, `shared`, `ending` or `failed`, read from the
+  last transfer of the project or of its space. A subproject of a shared project answers the state of its root. A member
+  who is not the owner is answered `shared` until the project is gone. The reason and the Events of a `failed` state are
+  read anew for each answer.
+- `GET /api/projects/:id/sharing/preview` answers what a share would move, copy and leave behind, or why the project
+  cannot be shared now, counted from the set the move forms. It is for the owner, and changes nothing.
+- `POST /api/projects/:id/sharing` takes 1 to 20 invitations and `calendarWriteThrough` (default `true`) and starts the
+  share. A share that is running or finished is answered as it is, whatever the body says. A project with an Event that
+  stands in the way is 409 `project_not_shareable` before anything is written.
+- `POST /api/projects/:id/sharing/end` takes `{ trash }` and starts the return, for the owner.
+
+The invitations of a share are written with the transfer and told by its first settle step
+(`projectTransfer/sendInvitations.ts`): each is opened, notified and mailed once, and marked with `sent_at`; a mail that
+keeps failing is given up after five attempts. A share that fails or is cancelled deletes them. A user starts at most
+100 shares a day and writes at most 200 invitations with them (`projectShare`, `projectShareInvite`); a refused request
+counts for nothing. `GET /api/spaces/:spaceId/members` of a project space gives a member who is not the owner the address
+of an active member without a name and no other. `GET` and `PUT /api/calendar/write-through` also answer
+`connectedEvents`, the Events of the space the member edits through a connected calendar. A rename of the project
+renames its space in the same transaction.
 
 ### Membership notifications
 
@@ -720,11 +748,11 @@ A request names a space through the space-scoped path `/api/spaces/<id>/api/<res
   clear, skip), a task series' edit and occurrence materialization, a task's host events, completion in an event and
   day time, an event series' occurrence materialization, end and split, and the duplicate of a calendar item, and the
   calendar's timeline, agenda and cancellation impact (`read`), a project's heartbeats (`GET
-/api/projects/:id/heartbeats` is `read`; `POST` on it and `PATCH /api/heartbeats/:id` and `POST
-/api/heartbeats/:id/trigger` are `write`) and agent instructions (`GET /api/projects/:id/agent-guidance` and its
+  /api/projects/:id/heartbeats` is `read`; `POST` on it and `PATCH /api/heartbeats/:id` and `POST
+  /api/heartbeats/:id/trigger` are `write`) and agent instructions (`GET /api/projects/:id/agent-guidance` and its
   `drift` are `read`; `PUT` and `POST /api/agent-guidance-drift/:id/resolve` are `write`), and the member's own
   calendar feed link (`GET`, `POST` and `DELETE /api/calendar/feed-link`, `read`, answering 404 in the personal form; `GET` is `read` and `PUT
-/api/calendar/write-through` is `write` and sets the member's own `calendar_write_through`, 404 in the personal
+  /api/calendar/write-through` is `write` and sets the member's own `calendar_write_through`, 404 in the personal
   form), the recordings and transcripts
   (`POST /api/transcriptions` and its rerun, `DELETE /api/transcripts/:id`, a speaker's assignment and an action item's
   state and task are `write`; the transcript list, detail, speakers, speaker candidates and summaries are `read`), and
@@ -741,7 +769,7 @@ A request names a space through the space-scoped path `/api/spaces/<id>/api/<res
   database grants (`GET` and `PATCH /api/projects/:id/database-grants`) are `owner`, as are the space's MCP servers
   and their tools (`GET /api/mcp-servers`, `POST /api/mcp-servers/:id/sync`, `GET /api/projects/:id/mcp-grants`,
   `PATCH /api/projects/:id/mcp-grants/:registrationId` and `PATCH /api/mcp-tool-registrations/:id`). `POST
-/api/mcp-servers/:id/copy-to-space` is personal only: it reads the session user's personal tenant and writes the named
+  /api/mcp-servers/:id/copy-to-space` is personal only: it reads the session user's personal tenant and writes the named
   space in one transaction each, the space entered as its owner. So are `PUT` and `DELETE
 /api/mail/threads/:threadId/space-project`, which enter the named space as the member, an owner or editor, and write
   it and the personal tenant in separate transactions. In the space form, the kept mail's list, detail, message content
@@ -1339,7 +1367,7 @@ decides what is pushed is always their own, read in their personal tenant.
 - After provisioning, only `transitionTenantStatus` (`tenancy/tenantsStore.ts`) changes
   `tenants.status`: a conditional `UPDATE … WHERE id = $1 AND status = ANY($from)`. Zero rows mean
   `409 invalid_account_status`, or `NotFoundError` when the tenant is missing. A share that ends without its move deletes
-  the space it had begun (_Project spaces_).
+  the space it had begun (*Project spaces*).
 - A mutation that can change who counts as an active admin (a role change, or a status change of a
   tenant with an admin) starts with `lockAdminMembership`
   (`pg_advisory_xact_lock(hashtext('alldots_admin_membership'))`), locks the target user row
@@ -1416,7 +1444,7 @@ decides what is pushed is always their own, read in their personal tenant.
 - Deleting a space: `DELETE /api/spaces/:spaceId` (`crossTenant`) takes `{ name }`, the space's name, as the
   confirmation. In one transaction in the space's scope it takes the membership-change locks, requires the
   caller to be the owner (404 for a non-member, 403 `space_owner_required` for another member), refuses a project
-  space (409 `project_shared`, _Project spaces_), then checks the
+  space (409 `project_shared`, *Project spaces*), then checks the
   name (400 `validation_failed`, so an editor is refused before the name is looked at) and calls
   `beginTenantDeletion`.
 - Account deletion (`deleteOwnAccount`, `deleteAccountAsAdmin`; the account route is `crossTenant` and the admin
@@ -1524,7 +1552,6 @@ decides what is pushed is always their own, read in their personal tenant.
     recorded with it. Text that a member or an agent wrote, a run's task and result included, is content and stays as
     written. `spaceDeletion.test.ts` lists every key to `tenant_memberships` and every tenant column whose name
     speaks of a user without such a key, and fails when a new one needs a decision.
-
   - Finalisation, in one transaction:
     1. assert that no tenant row remains;
     2. refuse to go on while one of the users has an `active` membership, or any membership in a space that is

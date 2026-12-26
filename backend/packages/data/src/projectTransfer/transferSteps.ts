@@ -14,9 +14,11 @@ import { getSystemTimezone } from "../systemSettings.js";
 import { SPACE_NAME_MAX_LENGTH } from "../tenancy/createSpace.js";
 import { provisionTenant } from "../tenancy/provisionTenant.js";
 import { blobOwnerIds } from "./parts/files.js";
+import { sendShareInvitations, tellRemovedMembers } from "./sendInvitations.js";
 import { copyBlobs, settleBlobs } from "./prepareBlobs.js";
 import { preparePagesOfShare } from "./preparePages.js";
 import { readProjectSet, type ProjectSet } from "./projectSet.js";
+import { readEventsInTheWay } from "./parts/eventKinds.js";
 import { moveBackFromSpace, queueSearchAfterReturn } from "./returnMove.js";
 import { prepareReturnContent } from "./returnContent.js";
 import { shareProjectHealthRecords } from "./sharedHealthRecords/lifecycle.js";
@@ -26,7 +28,7 @@ import { moveIntoSpace, queueSearchAfterShare } from "./shareMove.js";
 import { deletePreparedPages } from "./transferPagesStore.js";
 import { TRANSFER_PARTS } from "./transferParts.js";
 import type { TransferStorages } from "./transferStorage.js";
-import { TransferFailedError, type ProjectTransfer, type TransferDirection } from "./transferStore.js";
+import { blockedCode, TransferFailedError, type ProjectTransfer, type TransferDirection } from "./transferStore.js";
 
 /** One run of the job on one transfer, as its steps see it. A step enters each tenant of `transfer` on its own. */
 export interface TransferRun {
@@ -120,6 +122,16 @@ async function readSharedSet({ pool, transfer }: TransferRun): Promise<ProjectSe
   );
 }
 
+/**
+ * Ends the transfer for an Event that stands in the way, at once for one that waits for a sign-in, which no wait ends.
+ */
+async function refuseEventsInTheWay({ pool, transfer }: TransferRun, set: ProjectSet): Promise<void> {
+  const blocked = await runInTenant(transfer.personalTenantId, () =>
+    withTransaction(pool, (client) => readEventsInTheWay(client, set.schema, set.itemIds)),
+  );
+  if (blocked) throw new TransferFailedError(blockedCode(blocked));
+}
+
 /** Copies the files and prepares the pages of the project, which stays usable meanwhile. */
 export const prepareShareContent: TransferStep = {
   name: "prepareShareContent",
@@ -127,6 +139,7 @@ export const prepareShareContent: TransferStep = {
     let set: ProjectSet;
     try {
       set = await readSharedSet(run);
+      await refuseEventsInTheWay(run, set);
     } catch (error) {
       if (error instanceof ConflictError && error.code === "project_not_shareable") {
         throw new TransferFailedError("project_not_shareable", { cause: error });
@@ -161,11 +174,17 @@ export const TRANSFER_STEPS: TransferSteps = {
   share: {
     prepare: [completeSpace, prepareShareContent],
     move: moveIntoSpace,
-    settle: [queueSearchAfterShare, shareProjectMail, settleTransferFiles, shareProjectHealthRecords],
+    settle: [
+      sendShareInvitations,
+      queueSearchAfterShare,
+      shareProjectMail,
+      settleTransferFiles,
+      shareProjectHealthRecords,
+    ],
   },
   return: {
     prepare: [fetchKeptBodies, prepareReturnContent],
     move: moveBackFromSpace,
-    settle: [queueSearchAfterReturn, removeMemberMailLinks, settleTransferFiles],
+    settle: [tellRemovedMembers, queueSearchAfterReturn, removeMemberMailLinks, settleTransferFiles],
   },
 };
