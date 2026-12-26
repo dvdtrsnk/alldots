@@ -110,6 +110,18 @@ class SearchSpacesTest : MainDispatcherTest() {
             vm.close()
         }
 
+    @Test fun `a shared project that fails is named by its project`() = runTest(dispatcher) {
+        active = listOf(SpaceSearch(TEAM.copy(project = SpaceProject("shed", "Shed")), SearchEverything(team)))
+        val vm = viewModel()
+
+        vm.type("invoice")
+        advanceTimeBy(DEBOUNCE)
+        runCurrent()
+
+        assertEquals(listOf("Shed"), vm.state.value.unavailableSpaces)
+        vm.close()
+    }
+
     @Test fun `opening a result of a space names the space and a personal one names none`() = runTest(dispatcher) {
         val vm = viewModel()
         vm.type("invoice")

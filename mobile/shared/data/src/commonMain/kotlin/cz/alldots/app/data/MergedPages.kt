@@ -35,6 +35,9 @@ private data class Position(val cursor: String? = null, val skip: Int = 0)
 
 private val POSITIONS = MapSerializer(String.serializer(), Position.serializer())
 
+/** Whether [cursor] is one of a merged list: it is JSON, which a server's cursor, being base64url, never is. */
+internal fun isMergedCursor(cursor: String): Boolean = cursor.startsWith("{")
+
 private fun Tenant.key(): String = spaceId ?: PERSONAL_TENANT
 
 /**
@@ -56,7 +59,9 @@ internal class MergedPages(
         val asked = sources.mapNotNull { selections.narrowed(database, it) }
         val positions: Map<String, Position> = query.cursor?.let { ApiJson.decodeFromString(POSITIONS, it) }
             ?: asked.associate { it.tenant.key() to Position() }
-        val originals = if (!copies.isEmpty && query.scope != CollectionScope.Everything) {
+        val originals = if (!copies.isEmpty && query.scope != CollectionScope.Everything &&
+            database.key in COPIED_DATABASES
+        ) {
             personalIds(database, asked) ?: return RepositoryResult.Failure(FailureKind.UNAVAILABLE)
         } else {
             null
@@ -81,7 +86,9 @@ internal class MergedPages(
         private val unavailable = LinkedHashSet<String>()
 
         suspend fun from(asked: List<Source>, start: Map<String, Position>): RepositoryResult<CollectionPage> {
-            var positions = start
+            // A tenant the list no longer reads has nothing to go on with.
+            val read = asked.map { it.tenant.key() }.toSet()
+            var positions = start.filterKeys(read::contains)
             do {
                 val active = asked.filter { it.tenant.key() in positions }
                 val pages = when (val read = readPages(database, active, positions)) {
@@ -161,6 +168,7 @@ internal class MergedPages(
         database: CollectionDatabase,
         sources: List<Source>,
         positions: Map<String, Position>,
+        asRead: Boolean = false,
     ): RepositoryResult<Pages> {
         val readable = sources.filter { it.databaseId.isNotEmpty() }
         val answers = shared.reads.send(
@@ -183,7 +191,7 @@ internal class MergedPages(
                         it.toDomain(database).copy(databaseId = database.id, tenant = source.tenant)
                     }
                     shared.tenants.learn(read.map { it.id }, source.tenant)
-                    items[source.tenant] = seen(database, read, source.project)
+                    items[source.tenant] = if (asRead) read else seen(database, read, source.project)
                     page.value.nextCursor?.let { next[source.tenant] = it }
                 }
             }
@@ -193,10 +201,12 @@ internal class MergedPages(
 
     /**
      * Every item of each of [sources], a page of every tenant that has one in each round; a tenant that fails is told.
+     * With [asRead] the items are as the servers answer them, for a read that is part of making them known.
      */
     suspend fun readAll(
         sources: List<Source>,
         database: CollectionDatabase,
+        asRead: Boolean = false,
     ): Pages {
         val items = sources.associate { it.tenant to mutableListOf<CollectionItem>() }
         val failed = mutableSetOf<Source>()
@@ -206,7 +216,7 @@ internal class MergedPages(
             val paged = active.map {
                 Source(it.tenant, it.project, it.databaseId, it.query.copy(limit = QUERY_ALL_PAGE))
             }
-            val read = when (val page = readPages(database, paged, positions)) {
+            val read = when (val page = readPages(database, paged, positions, asRead)) {
                 is RepositoryResult.Failure -> return Pages(items, emptyMap(), sources.toSet())
                 is RepositoryResult.Content -> page.value
             }

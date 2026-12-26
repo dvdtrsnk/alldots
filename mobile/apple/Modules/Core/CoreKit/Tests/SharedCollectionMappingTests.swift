@@ -67,6 +67,14 @@ final class SharedCollectionMappingTests: XCTestCase {
     }
 
     @MainActor
+    func testCollectionMapsTheProjectsThatWereNotReadAndTheMove() {
+        let state = SharedCollectionScreenModel.state(fullState(unavailableProjects: ["Garden"], working: true))
+
+        XCTAssertEqual(state.unavailableProjects, ["Garden"])
+        XCTAssertTrue(state.move.working)
+    }
+
+    @MainActor
     func testCollectionMapsTheRowsAndTheFlags() {
         let mapped = SharedCollectionScreenModel.state(fullState())
         let row = CollectionRow(
@@ -244,7 +252,7 @@ final class SharedCollectionMappingTests: XCTestCase {
 // MARK: - Helpers
 private extension SharedCollectionMappingTests {
 
-    func fullState() -> SharedSDK.CollectionState {
+    func fullState(unavailableProjects: [String] = [], working: Bool = false) -> SharedSDK.CollectionState {
         let option = SharedSDK.OptionView(key: "inProgress", label: "In progress", color: "#007AFF", icon: nil)
         let row = SharedSDK.CollectionRow(
             id: "p1",
@@ -291,7 +299,8 @@ private extension SharedCollectionMappingTests {
             tree: nil, inSpace: false, readOnly: false,
             table: SharedSDK.CollectionTable(titleKey: "name", titleName: "Name", columns: [], rows: [], sort: nil),
             closeOffer: SharedSDK.CloseOffer(status: "done", count: 2),
-            unavailableProjects: [], move: noMove()
+            unavailableProjects: unavailableProjects,
+            move: SharedSDK.ItemMoveView(offer: nil, working: working, preparing: false, refusal: nil, failure: nil)
         )
     }
 

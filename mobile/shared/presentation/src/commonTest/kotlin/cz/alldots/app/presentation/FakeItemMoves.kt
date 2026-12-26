@@ -11,12 +11,16 @@ import cz.alldots.app.domain.Tenant
 class FakeItemMoves : ItemMoveRepository {
     val calls = mutableListOf<String>()
 
+    /** Run before a preview is answered, to hold it back. */
+    var beforePreview: suspend (String?) -> Unit = {}
+
     override suspend fun preview(
         itemId: String,
         from: Tenant,
         projectId: String?,
     ): RepositoryResult<ItemMoveOutcome<ItemMovePreview>> {
         calls += "preview $itemId $projectId"
+        beforePreview(projectId)
         return RepositoryResult.Content(ItemMoveOutcome.Done(ItemMovePreview(true, null)))
     }
 

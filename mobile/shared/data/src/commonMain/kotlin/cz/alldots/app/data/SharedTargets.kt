@@ -21,7 +21,7 @@ import kotlinx.serialization.json.JsonElement
 internal class SharedTargets(private val reads: TenantReads, private val schema: CollectionSchema) {
     suspend fun of(item: CollectionItem, projects: List<SharedProject>): CollectionItem {
         val roots = projects.associateBy { it.id }
-        val named = item.targets().filter { it.tenant != Tenant.Personal && it.id !in roots }
+        val named = item.targets().filter { it.tenant != Tenant.Personal }
         val titles = titlesOf(named)
         val values = item.values.mapValues { (_, value) ->
             if (value !is FieldValue.Targets) {
@@ -39,11 +39,8 @@ internal class SharedTargets(private val reads: TenantReads, private val schema:
         titles: Map<String, String?>,
     ): RelationTarget? {
         val root = roots[target.id].takeIf { target.databaseKey == PROJECTS_DATABASE_KEY }
-        return when {
-            root != null -> target.copy(tenant = Tenant.Space(root.space.id), shared = true)
-            target.id in titles -> titles[target.id]?.let { target.copy(title = it) }
-            else -> target
-        }
+        val titled = if (target.id in titles) titles[target.id]?.let { target.copy(title = it) } else target
+        return if (root == null) titled else titled?.copy(tenant = Tenant.Space(root.space.id), shared = true)
     }
 
     /** The title of each of [targets] in its own tenant; `null` for one the tenant has no more. */

@@ -79,7 +79,7 @@ class HttpSpaceOverviewRepository internal constructor(private val items: ItemsA
 /**
  * The overview of the person with what their shared projects add to it: the pinned projects of each, read with the same
  * query, and the numbers of its habits, so a habit does not leave the overview when its project is shared. A shared
- * project that cannot be read is named and adds nothing.
+ * project with a read that fails is named, and that read adds nothing.
  */
 class MergedOverviewRepository(
     private val personal: OverviewRepository,
@@ -124,15 +124,14 @@ class MergedOverviewRepository(
             val tenant = Tenant.Space(project.space.id)
             val mine = answers.filter { it.first.tenant == tenant }
             val query = mine.firstOrNull { it.first.method == HttpMethod.Post }?.second?.decode<ItemPageDto>()
-            if (ids[index] is RepositoryResult.Failure || query is RepositoryResult.Failure) {
-                unavailable += project.name
-            }
+            val habits = mine.firstOrNull { it.first.method == HttpMethod.Get }?.second
+                ?.decode<HabitsDto>()?.toHabits()
+            val failed = listOf(ids[index], query, habits).any { it is RepositoryResult.Failure }
+            if (failed) unavailable += project.name
             (query as? RepositoryResult.Content)?.value?.items?.forEach { item ->
                 pinned += item.toProject().copy(tenant = tenant, shared = item.id == project.id)
             }
-            val habits = mine.firstOrNull { it.first.method == HttpMethod.Get }?.second
-                ?.decode<HabitsDto>()?.toHabits() as? RepositoryResult.Content
-            habits?.value?.habits?.counts()?.let {
+            (habits as? RepositoryResult.Content)?.value?.habits?.counts()?.let {
                 total += it.total
                 scheduled += it.scheduledToday
                 done += it.doneToday

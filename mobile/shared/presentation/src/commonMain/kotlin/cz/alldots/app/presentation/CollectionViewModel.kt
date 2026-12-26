@@ -98,9 +98,16 @@ class CollectionViewModel internal constructor(
         ItemMoveFlow(viewModelScope, repository, { view -> update { it.copy(move = view) } }) { _, _ -> query() }
     }
     private val tree =
-        CollectionTreeFlow(host, writes, { loaded }, ::show, ::query, writing, undo) { item, title, outcome ->
-            moveFlow?.takeOver(item, title, outcome)
-        }
+        CollectionTreeFlow(
+            host,
+            writes,
+            { loaded },
+            ::show,
+            ::query,
+            writing,
+            undo,
+            superseded = { moveFlow?.dismiss() },
+        ) { item, title, outcome -> moveFlow?.takeOver(item, title, outcome) }
     private val edits: CollectionSectionEdits = CollectionSectionEdits(
         host,
         { openCollection(config.databaseKey, config.databaseId) },
@@ -142,7 +149,7 @@ class CollectionViewModel internal constructor(
 
     @Suppress("CyclomaticComplexMethod") // One branch per case.
     override fun onAction(action: CollectionAction) {
-        val placed = action.placedItemId?.let { id -> loaded?.items?.firstOrNull { it.id == id } }
+        val placed = action.placedItemId?.let(::shownItem)
         if (action.ignoredBy(this, readOnly, placed)) return
         when (action) {
             CollectionAction.Retry -> load()
@@ -165,13 +172,17 @@ class CollectionViewModel internal constructor(
         }
     }
 
-    /** Opens the database and runs the first query; also what a retry after a failure does. */
+    /** The item [id] as the screen holds it: a row, or a project of the tree the rows do not include. */
+    private fun shownItem(id: String): CollectionItem? =
+        loaded?.items?.firstOrNull { it.id == id } ?: loaded?.projects?.item(id)
+
     private fun open(id: String) {
-        val item = loaded?.items?.firstOrNull { it.id == id } ?: loaded?.projects?.item(id)
+        val item = shownItem(id)
         val tenant = item?.tenant ?: tenants.of(id, own)
         emit(CollectionEffect.OpenItem(id, loaded?.opened?.database?.key, tenant.spaceId))
     }
 
+    /** Opens the database and runs the first query; also what a retry after a failure does. */
     private fun load() {
         loadJob?.cancel()
         moreJob?.cancel()
@@ -182,7 +193,7 @@ class CollectionViewModel internal constructor(
         loaded = null
         facets = emptyList()
         // An item or a file on its way to the server goes on.
-        update { CollectionState(creating = it.creating) }
+        update { CollectionState(creating = it.creating, move = it.move) }
         loadJob = viewModelScope.launch {
             val opening = answerOnceModulesLoaded(modulesLoaded) {
                 answer { openCollection(config.databaseKey, config.databaseId) }

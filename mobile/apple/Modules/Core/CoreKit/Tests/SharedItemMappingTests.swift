@@ -298,7 +298,9 @@ private extension SharedItemMappingTests {
         inSpace: Bool = false,
         ownsSpace: Bool = false,
         readOnly: Bool = false,
-        attribution: SharedSDK.Attribution? = nil
+        attribution: SharedSDK.Attribution? = nil,
+        working: Bool = false,
+        personalLinks: [SharedSDK.PersonalLinkGroup] = []
     ) -> SharedSDK.ItemState {
         SharedSDK.ItemState(
             phase: .content,
@@ -346,7 +348,8 @@ private extension SharedItemMappingTests {
             readOnly: readOnly,
             attribution: attribution,
             picture: SharedSDK.ItemPicture(propertyKey: "cover", blobId: "b1"),
-            move: noMove(), personalLinks: []
+            move: SharedSDK.ItemMoveView(offer: nil, working: working, preparing: false, refusal: nil, failure: nil),
+            personalLinks: personalLinks
         )
     }
 
@@ -376,5 +379,22 @@ private extension SharedItemMappingTests {
             hostEvents: 7,
             subprojects: 2
         )
+    }
+}
+
+// MARK: - Shared projects
+extension SharedItemMappingTests {
+
+    @MainActor
+    func testItemMapsTheMoveAndThePersonalLinks() {
+        let group = SharedSDK.PersonalLinkGroup(
+            databaseId: "d", databaseKey: "events", databaseName: "Events", count: 1,
+            items: [SharedSDK.PersonalLinkItem(id: "e", title: "Dentist")]
+        )
+
+        let state = SharedItemScreenModel.state(fullState(working: true, personalLinks: [group]))
+
+        XCTAssertTrue(state.move.working)
+        XCTAssertEqual(state.personalLinks.map(\.items), [[PersonalLinkItem(id: "e", title: "Dentist")]])
     }
 }

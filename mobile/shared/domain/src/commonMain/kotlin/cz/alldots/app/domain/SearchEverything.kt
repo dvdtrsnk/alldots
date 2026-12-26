@@ -14,6 +14,9 @@ fun searchText(query: String): String = query.trim().take(MAX_SEARCH_LENGTH).tri
 /** How many matches of each kind are listed: a few of each when all kinds are searched, up to fifty of one. */
 fun searchLimit(scope: SearchGroupType?): Int = if (scope == null) ALL_SCOPES_PER_GROUP else ONE_SCOPE_PER_GROUP
 
+/** The groups of an answer that are listed: those with a match. */
+fun listedGroups(groups: List<SearchGroup>): List<SearchGroup> = groups.filter { it.results.isNotEmpty() }
+
 /**
  * Searches for [query]: the text is trimmed and cut to the length the server takes, and a blank one matches nothing
  * without asking. Searching all kinds lists a few of each; searching one kind lists up to fifty of it.
@@ -24,7 +27,7 @@ class SearchEverything(private val repository: SearchRepository) {
         if (text.isEmpty()) return RepositoryResult.Content(emptyList())
         return when (val answer = repository.search(text, scope, searchLimit(scope))) {
             is RepositoryResult.Failure -> answer
-            is RepositoryResult.Content -> RepositoryResult.Content(answer.value.filter { it.results.isNotEmpty() })
+            is RepositoryResult.Content -> RepositoryResult.Content(listedGroups(answer.value))
         }
     }
 }

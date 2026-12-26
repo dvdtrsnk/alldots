@@ -14,6 +14,20 @@ val CLOSED_PROJECT_STATUSES: Set<String> = setOf("done", "archived")
 val CollectionDatabase.nestsProjects: Boolean
     get() = key == PROJECTS_DATABASE_KEY && property(PROJECT_PARENT_KEY)?.kind == PropertyKind.RELATION
 
+/** The values of a shared project that are the person's own, so one who only reads it still writes them. */
+private val PLACE_KEYS = setOf("tags", "pinned")
+
+/**
+ * Whether [this] is a project of a shared one the person only reads that still takes [key] from them: their area,
+ * their pin and, at its root, its parent.
+ */
+fun CollectionItem.takesFromViewer(database: CollectionDatabase, key: String): Boolean =
+    readOnly && database.nestsProjects && (key in PLACE_KEYS || (key == PROJECT_PARENT_KEY && shared))
+
+/** Whether the person may put this project elsewhere: the parent of a shared root is theirs even where they read. */
+val CollectionItem.takesNewParent: Boolean
+    get() = !readOnly || shared
+
 /**
  * The project this item of [database] is, as the tree reads it: its parent is the one target of its `parent` relation
  * (a trashed or missing parent comes back as none), it is closed when its status is done or archived, and it is a

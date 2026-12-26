@@ -20,6 +20,7 @@ import cz.alldots.app.domain.PropertyKind
 import cz.alldots.app.domain.PropertyOption
 import cz.alldots.app.domain.QueryAllItems
 import cz.alldots.app.domain.RepositoryResult
+import cz.alldots.app.domain.SharedProject
 import cz.alldots.app.domain.ShownTarget
 import cz.alldots.app.domain.Tenant
 import cz.alldots.app.domain.map
@@ -44,6 +45,17 @@ class MergedCollectionWrites(
 
     private fun tenantOf(itemId: String): Tenant = shared.tenants.of(itemId, own)
 
+    /**
+     * The shared projects for a write of an item of [tenant]. Where they cannot be listed, a write in a space fails, as
+     * what is the person's own there is not known; a personal one goes on.
+     */
+    private suspend fun projectsFor(tenant: Tenant): RepositoryResult<List<SharedProject>> =
+        when (val read = shared.listed()) {
+            is RepositoryResult.Content -> read
+            is RepositoryResult.Failure ->
+                if (tenant == Tenant.Personal) RepositoryResult.Content(emptyList()) else read
+        }
+
     private fun writesOf(itemId: String): CollectionWrites = writes(tenantOf(itemId))
 
     private fun readsOf(tenant: Tenant): HttpCollectionReads =
@@ -67,6 +79,7 @@ class MergedCollectionWrites(
         relation: Pair<String, String>?,
     ): RepositoryResult<CollectionItem> = writes(own).create(database, title, relation).map { it.copy(tenant = own) }
 
+    @Suppress("ReturnCount") // Each early return is a failure that ends the write.
     override suspend fun update(
         database: CollectionDatabase,
         itemId: String,
@@ -75,12 +88,14 @@ class MergedCollectionWrites(
         over: Map<String, FieldValue?>?,
     ): RepositoryResult<CollectionItem> {
         val tenant = tenantOf(itemId)
-        val projects = shared.projects()
+        val projects = when (val read = projectsFor(tenant)) {
+            is RepositoryResult.Failure -> return read
+            is RepositoryResult.Content -> read.value
+        }
         val project = projects.firstOrNull { Tenant.Space(it.space.id) == tenant }
-        var values = changes
-        val merged = projects.isNotEmpty() && (tenant == Tenant.Personal || project != null)
-        if (database.key == PROJECTS_DATABASE_KEY && merged && pins(changes)) {
-            values = changes + (PINNED_ORDER_KEY to FieldValue.Number(nextPinnedOrder(database)))
+        val values = when (val read = placed(database, tenant, projects, changes)) {
+            is RepositoryResult.Failure -> return read
+            is RepositoryResult.Content -> read.value
         }
         val place = project != null && database.key == PROJECTS_DATABASE_KEY && WorkKeys.TAGS in values
         if (!place) {
@@ -107,18 +122,30 @@ class MergedCollectionWrites(
         }
     }
 
+    /** [changes] with the place of a new pin among those of every tenant, where the list is a merged one. */
+    private suspend fun placed(
+        database: CollectionDatabase,
+        tenant: Tenant,
+        projects: List<SharedProject>,
+        changes: Map<String, FieldValue?>,
+    ): RepositoryResult<Map<String, FieldValue?>> {
+        val merged = projects.isNotEmpty() &&
+            (tenant == Tenant.Personal || projects.any { Tenant.Space(it.space.id) == tenant })
+        if (database.key != PROJECTS_DATABASE_KEY || !merged || !pins(changes)) return RepositoryResult.Content(changes)
+        return nextPinnedOrder(database).map { changes + (PINNED_ORDER_KEY to FieldValue.Number(it)) }
+    }
+
     private fun pins(changes: Map<String, FieldValue?>): Boolean =
         (changes[PINNED_KEY] as? FieldValue.Flag)?.on == true && PINNED_ORDER_KEY !in changes
 
     /** One more than the highest order of the pins of every tenant, as each server counts only its own. */
-    private suspend fun nextPinnedOrder(database: CollectionDatabase): Double {
+    private suspend fun nextPinnedOrder(database: CollectionDatabase): RepositoryResult<Double> {
         val pinned = FilterTree("""{"type":"equals","property":"$PINNED_KEY","value":true}""")
         val query = CollectionQuery(quickFilter = pinned)
-        val read = QueryAllItems(reads)(database, query)
-        val highest = (read as? RepositoryResult.Content)?.value.orEmpty()
-            .mapNotNull { (it.values[PINNED_ORDER_KEY] as? FieldValue.Number)?.number }
-            .maxOrNull() ?: 0.0
-        return highest + 1
+        return QueryAllItems(reads)(database, query).map { items ->
+            val orders = items.mapNotNull { (it.values[PINNED_ORDER_KEY] as? FieldValue.Number)?.number }
+            (orders.maxOrNull() ?: 0.0) + 1
+        }
     }
 
     override suspend fun setRelation(
@@ -135,7 +162,10 @@ class MergedCollectionWrites(
     ): RepositoryResult<ProjectMoveOutcome> {
         val from = tenantOf(projectId)
         val to = parentId?.let(::tenantOf) ?: Tenant.Personal
-        val projects = shared.projects()
+        val projects = when (val read = projectsFor(from)) {
+            is RepositoryResult.Failure -> return read
+            is RepositoryResult.Content -> read.value
+        }
         val root = projects.firstOrNull { it.id == projectId }
         return when {
             root != null && to == Tenant.Personal ->
@@ -162,30 +192,52 @@ class MergedCollectionWrites(
         }
     }
 
-    override suspend fun link(itemId: String, propertyKey: String, targetId: String): RepositoryResult<Unit> {
-        val inverse = inverseOf(itemId, propertyKey, targetId)
-        return if (inverse == null) writesOf(itemId).link(itemId, propertyKey, targetId)
-        else writes(Tenant.Personal).link(targetId, inverse, itemId)
-    }
+    override suspend fun link(itemId: String, propertyKey: String, targetId: String): RepositoryResult<Unit> =
+        inverseOf(itemId, propertyKey, targetId).then { inverse ->
+            if (inverse.key == null) writesOf(itemId).link(itemId, propertyKey, targetId)
+            else writes(Tenant.Personal).link(targetId, inverse.key, itemId)
+        }
 
-    override suspend fun unlinkEdge(itemId: String, propertyKey: String, targetId: String): RepositoryResult<Unit> {
-        val inverse = inverseOf(itemId, propertyKey, targetId)
-        return if (inverse == null) writesOf(itemId).unlinkEdge(itemId, propertyKey, targetId)
-        else writes(Tenant.Personal).unlinkEdge(targetId, inverse, itemId)
-    }
+    override suspend fun unlinkEdge(itemId: String, propertyKey: String, targetId: String): RepositoryResult<Unit> =
+        inverseOf(itemId, propertyKey, targetId).then { inverse ->
+            if (inverse.key == null) writesOf(itemId).unlinkEdge(itemId, propertyKey, targetId)
+            else writes(Tenant.Personal).unlinkEdge(targetId, inverse.key, itemId)
+        }
+
+    /** The relation a link is written by at the personal item, `null` for a link written as it is asked. */
+    private class Inverse(val key: String?)
 
     /**
      * The relation of the personal schema that says the same from the target's side, for a link of an item of a space
-     * with a personal one, which is written at the personal item; `null` for any other link.
+     * with a personal one, which is written at the personal item. A read it needs that fails fails the link, so a
+     * personal item is never written into a space for lack of it.
      */
     @Suppress("ReturnCount") // Each early return is a case with nothing more to do.
-    private suspend fun inverseOf(itemId: String, propertyKey: String, targetId: String): String? {
+    private suspend fun inverseOf(itemId: String, propertyKey: String, targetId: String): RepositoryResult<Inverse> {
         val tenant = tenantOf(itemId)
-        if (tenant == Tenant.Personal || tenantOf(targetId) != Tenant.Personal) return null
-        val theirs = (schemaOf(tenant) as? RepositoryResult.Content)?.value ?: return null
-        val personal = (schemaOf(Tenant.Personal) as? RepositoryResult.Content)?.value ?: return null
-        val item = (readsOf(tenant).item(itemId, emptyList()) as? RepositoryResult.Content)?.value ?: return null
-        val source = theirs.databaseById(item.databaseId) ?: return null
+        val asAsked = RepositoryResult.Content(Inverse(null))
+        if (tenant == Tenant.Personal || tenantOf(targetId) != Tenant.Personal) return asAsked
+        val theirs = when (val read = schemaOf(tenant)) {
+            is RepositoryResult.Failure -> return read
+            is RepositoryResult.Content -> read.value
+        }
+        val personal = when (val read = schemaOf(Tenant.Personal)) {
+            is RepositoryResult.Failure -> return read
+            is RepositoryResult.Content -> read.value
+        }
+        return readsOf(tenant).item(itemId, emptyList()).then { item ->
+            RepositoryResult.Content(Inverse(inverseKey(theirs, personal, item.databaseId, propertyKey)))
+        }
+    }
+
+    @Suppress("ReturnCount") // Each early return is a case with nothing more to do.
+    private fun inverseKey(
+        theirs: CollectionSchema,
+        personal: CollectionSchema,
+        databaseId: String,
+        propertyKey: String,
+    ): String? {
+        val source = theirs.databaseById(databaseId) ?: return null
         val targetKey = source.property(propertyKey)?.takeIf { it.kind == PropertyKind.RELATION }
             ?.targetDatabaseId?.let(theirs::databaseById)?.key ?: return null
         val sourceId = source.key?.let(personal::database)?.id ?: return null
@@ -201,12 +253,14 @@ class MergedCollectionWrites(
         writesOf(itemId).relinkValue(itemId, propertyKey)
 
     override suspend fun delete(itemId: String): RepositoryResult<Unit> =
-        // A shared project ends in its sharing, not by a deletion of the root.
-        if (shared.projects().any { it.id == itemId }) RepositoryResult.Failure(FailureKind.REJECTED)
-        else writesOf(itemId).delete(itemId)
+        projectsFor(tenantOf(itemId)).then { projects ->
+            // A shared project ends in its sharing, not by a deletion of the root.
+            if (projects.any { it.id == itemId }) RepositoryResult.Failure(FailureKind.REJECTED)
+            else writesOf(itemId).delete(itemId)
+        }
 
     override suspend fun addOption(property: CollectionProperty, label: String): RepositoryResult<PropertyOption> =
-        optionWrites(property).addOption(property, label)
+        optionWrites(property).then { it.addOption(property, label) }
 
     override suspend fun updateOption(
         property: CollectionProperty,
@@ -214,17 +268,19 @@ class MergedCollectionWrites(
         label: String?,
         color: String?,
         icon: String?,
-    ): RepositoryResult<PropertyOption> = optionWrites(property).updateOption(property, key, label, color, icon)
+    ): RepositoryResult<PropertyOption> =
+        optionWrites(property).then { it.updateOption(property, key, label, color, icon) }
 
     override suspend fun removeOption(property: CollectionProperty, key: String): RepositoryResult<Unit> =
-        optionWrites(property).removeOption(property, key)
+        optionWrites(property).then { it.removeOption(property, key) }
 
     /** An area of a project is the person's own, on whichever screen its choices are edited. */
-    private suspend fun optionWrites(property: CollectionProperty): CollectionWrites {
-        if (own == Tenant.Personal || property.key != WorkKeys.TAGS) return writes(own)
-        val personal = (schemaOf(Tenant.Personal) as? RepositoryResult.Content)?.value
-        val areas = personal?.database(PROJECTS_DATABASE_KEY)?.property(WorkKeys.TAGS)?.id
-        return writes(if (property.id == areas) Tenant.Personal else own)
+    private suspend fun optionWrites(property: CollectionProperty): RepositoryResult<CollectionWrites> {
+        if (own == Tenant.Personal || property.key != WorkKeys.TAGS) return RepositoryResult.Content(writes(own))
+        return schemaOf(Tenant.Personal).then { personal ->
+            val areas = personal.database(PROJECTS_DATABASE_KEY)?.property(WorkKeys.TAGS)?.id
+            RepositoryResult.Content(writes(if (property.id == areas) Tenant.Personal else own))
+        }
     }
 
     override suspend fun replacePage(itemId: String, markdown: String, etag: String): RepositoryResult<PageContent> =

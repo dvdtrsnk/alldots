@@ -9,6 +9,7 @@ import cz.alldots.app.domain.FieldValue
 import cz.alldots.app.domain.PROJECT_PARENT_KEY
 import cz.alldots.app.domain.PropertyKind
 import cz.alldots.app.domain.ValueKind
+import cz.alldots.app.domain.takesFromViewer
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch

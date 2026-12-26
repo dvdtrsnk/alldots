@@ -1,0 +1,284 @@
+package cz.alldots.app.data
+
+import cz.alldots.app.core.FailureKind
+import cz.alldots.app.domain.CollectionQuery
+import cz.alldots.app.domain.CollectionScope
+import cz.alldots.app.domain.CollectionWrites
+import cz.alldots.app.domain.FieldValue
+import cz.alldots.app.domain.LoadOverview
+import cz.alldots.app.domain.LoadProjectContext
+import cz.alldots.app.domain.PersonalLink
+import cz.alldots.app.domain.PersonalLinks
+import cz.alldots.app.domain.PlaceChange
+import cz.alldots.app.domain.RepositoryResult
+import cz.alldots.app.domain.SortSpec
+import cz.alldots.app.domain.Tenant
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.runTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertIs
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+import kotlin.time.TestTimeSource
+
+private val NAMED = listOf(SortSpec("name", null, false))
+
+private fun <T> RepositoryResult<T>.content(): T = assertIs<RepositoryResult.Content<T>>(this).value
+
+/** The merged lists, writes and reads where a tenant changes, fails or answers more than one page. */
+class SharedMergeEdgeTest {
+    private fun row(id: String, database: String = "projects", parent: String? = null) = Scripted(
+        id,
+        database,
+        mapOf("name" to id),
+        parent?.let { mapOf("parent" to listOf(Ref(it, "projects"))) }.orEmpty(),
+    )
+
+    private fun TestScope.layer() = OfflineLayer(
+        OfflineStore(newTestDirectory(), StandardTestDispatcher(testScheduler)),
+        backgroundScope,
+        TestTimeSource(),
+    )
+
+    private fun writes(server: ScriptedTenants, reads: MergedCollectionReads): CollectionWrites =
+        MergedCollectionWrites(Tenant.Personal, { server.shared.writesOf(it) }, reads, server.shared)
+
+    @Test fun `a list paged as merged goes on where the shared projects are gone`() = runTest {
+        val server = ScriptedTenants().apply {
+            projects = listOf(Shared("s1", "root"))
+            add(MINE, row("a", "events"), row("c", "events"))
+            add("s1", row("b", "events"))
+        }
+        val reads = server.reads()
+        val events = server.database(reads, "events")
+        val first = reads.query(events, CollectionQuery(sort = NAMED, limit = 1)).content()
+        server.projects = emptyList()
+
+        val next = reads.query(events, CollectionQuery(sort = NAMED, limit = 2, cursor = first.nextCursor)).content()
+
+        assertEquals(listOf("a"), first.items.map { it.title() })
+        assertEquals(listOf("c"), next.items.map { it.title() })
+        assertNull(next.nextCursor)
+    }
+
+    @Test fun `a list paged from one tenant goes on there when a project is shared meanwhile`() = runTest {
+        val server = ScriptedTenants().apply { add(MINE, row("a", "events"), row("c", "events")) }
+        val reads = server.reads()
+        val events = server.database(reads, "events")
+        val first = reads.query(events, CollectionQuery(sort = NAMED, limit = 1)).content()
+        server.projects = listOf(Shared("s1", "root"))
+        server.add("s1", row("b", "events"))
+        HttpSpacesRepository(server.api).spaces()
+
+        val next = reads.query(events, CollectionQuery(sort = NAMED, limit = 1, cursor = first.nextCursor)).content()
+
+        assertEquals(listOf("c"), next.items.map { it.title() })
+    }
+
+    @Test fun `parents on a later page and unknown ones are read once and end`() = runTest {
+        val server = ScriptedTenants().apply {
+            projects = listOf(Shared("s1", "root", areas = listOf("work")))
+            add("s1", row("child", parent = "p200"), row("lost", parent = "nowhere"))
+            add("s1", *Array(199) { row("p$it") })
+            add("s1", row("p200", parent = "root"), row("root"))
+        }
+        val reads = server.reads()
+        val projects = server.database(reads, "projects")
+
+        val page = reads.query(projects, CollectionQuery(sort = NAMED, limit = 2)).content()
+
+        assertEquals(2, page.items.size)
+        assertTrue(server.requests.count { it == "s1 POST /api/databases/s1-projects/query" } <= 6)
+    }
+
+    @Test fun `health records with a copy are counted on the device`() = runTest {
+        val server = ScriptedTenants().apply {
+            projects = listOf(Shared("s1", "root"))
+            copies = listOf(Triple("s1", "h", "h-copy"))
+            add(MINE, row("h", "healthRecords"))
+            add("s1", row("h-copy", "healthRecords"))
+            facets[MINE] = """{"facets":[{"property":"name","values":[{"value":null,"count":1}]}]}"""
+        }
+        val reads = server.reads()
+        val records = server.database(reads, "healthRecords")
+
+        val counted = reads.facets(records, CollectionQuery(), listOf("name")).content()
+
+        assertEquals(listOf(1), counted.single().values.map { it.count })
+        assertTrue(server.requests.none { it == "s1 POST /api/databases/s1-healthRecords/facets" })
+    }
+
+    @Test fun `values only the spaces have follow the personal ones in one order of names`() = runTest {
+        fun values(vararg labels: String) = """{"facets":[{"property":"project","values":[""" +
+            labels.joinToString(",") { """{"value":"$it","label":"$it","count":1}""" } + "]}]}"
+        val server = ScriptedTenants().apply {
+            projects = listOf(Shared("s1", "b"), Shared("s2", "c"))
+            facets[MINE] = values("Mine")
+            facets["s1"] = values("Zeta")
+            facets["s2"] = values("Alpha")
+        }
+        val reads = server.reads()
+        val events = server.database(reads, "events")
+
+        val counted = reads.facets(events, CollectionQuery(), listOf("project")).content()
+
+        assertEquals(listOf("Mine", "Alpha", "Zeta"), counted.single().values.map { it.label })
+    }
+
+    @Test fun `a link to a shared root has its title and one to a lost root is left out`() = runTest {
+        val server = ScriptedTenants().apply {
+            projects = listOf(Shared("s1", "root", name = "Garden"), Shared("s2", "gone"))
+            val targets = listOf(Ref("root", "projects", "", "s1"), Ref("gone", "projects", "", "s2"))
+            add(MINE, Scripted("t", "tasks", mapOf("name" to "t"), mapOf("project" to targets)))
+            add("s1", Scripted("root", "projects", mapOf("name" to "Garden")))
+        }
+
+        val task = server.reads().item("t", listOf("project")).content()
+
+        val linked = assertIs<FieldValue.Targets>(task.values.getValue("project")).targets
+        assertEquals(listOf("root" to "Garden"), linked.map { it.id to it.title })
+        assertEquals(listOf(Tenant.Space("s1") to true), linked.map { it.tenant to it.shared })
+    }
+
+    @Test fun `the projects of a person are read where the copies of the person are`() = runTest {
+        val server = ScriptedTenants().apply {
+            projects = listOf(Shared("s1", "root"))
+            copies = listOf(Triple("s1", "ada", "ada-copy"))
+            add(MINE, row("mine"))
+            add("s1", row("root"))
+        }
+        val reads = server.reads()
+        val projects = server.database(reads, "projects")
+        val scope = CollectionScope.Related("people", "ada")
+
+        val listed = reads.query(projects, CollectionQuery(sort = NAMED, scope = scope)).content()
+
+        assertEquals(listOf("mine", "root"), listed.items.map { it.title() })
+        assertTrue("ada-copy" in server.bodies.single { it.first == "s1 POST /api/databases/s1-projects/query" }.second)
+    }
+
+    @Test fun `a shared project with habits that fail is named and its pins stay`() = runTest {
+        val server = ScriptedTenants().apply {
+            projects = listOf(Shared("s1", "root", name = "Garden"))
+            val pinned = mapOf("name" to "root", "pinned" to true)
+            add("s1", Scripted("root", "projects", pinned))
+            failingRequests += "s1 GET /api/habits"
+        }
+        val repository = MergedOverviewRepository(HttpOverviewRepository(server.api), server.shared)
+        server.add(MINE, row("other"))
+
+        val overview = LoadOverview(repository)().content()
+
+        assertEquals(listOf("Garden"), overview.unavailableProjects)
+        assertEquals(listOf("root"), overview.projects.map { it.id })
+    }
+
+    @Test fun `a pin whose order cannot be read is not written`() = runTest {
+        val server = ScriptedTenants().apply {
+            projects = listOf(Shared("s1", "root"))
+            add(MINE, row("mine"))
+        }
+        val reads = server.reads()
+        val projects = server.database(reads, "projects")
+        server.failingRequests += "$MINE POST /api/databases/$MINE-projects/query"
+        server.bodies.clear()
+
+        val result = writes(server, reads).update(projects, "mine", "1", mapOf("pinned" to FieldValue.Flag(true)), null)
+
+        assertIs<RepositoryResult.Failure>(result)
+        assertTrue(server.bodies.none { it.first.startsWith("$MINE PATCH") })
+    }
+
+    @Test fun `a write in a space fails where the shared projects cannot be listed`() = runTest {
+        val server = ScriptedTenants().apply {
+            projects = listOf(Shared("s1", "root"))
+            add("s1", row("root"))
+        }
+        val reads = server.reads()
+        val projects = server.database(reads, "projects")
+        server.shared.tenants.learn(listOf("root"), Tenant.Space("s1"))
+        server.failingRequests += "GET /api/spaces"
+        val writes = writes(server, reads)
+        val areas = mapOf("tags" to FieldValue.Choices(listOf("work")))
+
+        val results = listOf(
+            writes.update(projects, "root", "1", areas, null),
+            writes.moveProject("root", null, null),
+            writes.delete("root"),
+        )
+
+        results.forEach { assertEquals(FailureKind.UNAVAILABLE, assertIs<RepositoryResult.Failure>(it).kind) }
+        assertTrue(server.bodies.none { it.first.startsWith("s1 P") || it.first.startsWith("s1 DELETE") })
+    }
+
+    @Test fun `a link to a personal item is not written into a space when a schema cannot be read`() = runTest {
+        val server = ScriptedTenants().apply {
+            projects = listOf(Shared("s1", "root"))
+            add(MINE, row("ada", "people"))
+            add("s1", row("e", "events"))
+        }
+        val reads = server.reads()
+        server.shared.tenants.learn(listOf("e"), Tenant.Space("s1"))
+        server.failingRequests += "s1 GET /api/schema"
+
+        val result = writes(server, reads).link("e", "project", "ada")
+
+        assertIs<RepositoryResult.Failure>(result)
+        assertTrue(server.requests.none { it.startsWith("s1 P") })
+    }
+
+    @Test fun `a place changed offline is shown in the kept places, also of a project without a row`() = runTest {
+        val server = ScriptedTenants(layer()).apply {
+            projects = listOf(Shared("s1", "root", areas = listOf("work")), Shared("s2", "new"))
+            unplaced += "new"
+        }
+        val shared = server.shared.sharedProjects
+        shared.sharedProjects().content()
+        server.unreachable = true
+
+        val answered = shared.setPlace("root", PlaceChange.Parent("mine")).content()
+        shared.setPlace("new", PlaceChange.Areas(listOf("home"))).content()
+
+        val places = shared.sharedProjects().content().associate { it.id to it.places[it.id] }
+        assertEquals("mine", answered.parentProjectId)
+        assertEquals("mine" to listOf("work"), places.getValue("root")?.let { it.parentProjectId to it.areas })
+        assertEquals(listOf("home"), places.getValue("new")?.areas)
+    }
+
+    @Test fun `the personal links of a project are read from the person's tenant`() = runTest {
+        val server = ScriptedTenants().apply {
+            personalLinks = """{"links":[{"databaseId":"db","databaseKey":"notes","databaseName":"Notes",""" +
+                """"count":1,"items":[{"id":"n1","title":"Plan"}]}]}"""
+        }
+        val repository = HttpPersonalLinksRepository(server.api)
+
+        val links = repository.links("root", includeSubprojects = true).content()
+
+        assertEquals(listOf(PersonalLinks("db", "notes", "Notes", 1, listOf(PersonalLink("n1", "Plan")))), links)
+        assertTrue("$MINE GET /api/projects/root/personal-links" in server.requests)
+        server.personalLinks = "{}"
+        assertIs<RepositoryResult.Failure>(repository.links("root", includeSubprojects = false))
+    }
+
+    @Test fun `a warm-up through the merged reads keeps what the merged lists ask for`() = runTest {
+        val server = ScriptedTenants(layer()).apply {
+            projects = listOf(Shared("s1", "root"))
+            add(MINE, row("mine"))
+            add("s1", row("root"))
+            overview = """{"collections":[{"databaseId":"$MINE-projects","ownerModuleId":"core"}]}"""
+        }
+        val reads = server.reads()
+        val overview = MergedOverviewRepository(HttpOverviewRepository(server.api), server.shared)
+        OfflineWarmup(server.api, merged = WarmupMerge(reads, overview)) { "2026-12-25" }.run { true }
+        server.unreachable = true
+
+        val projects = server.database(reads, "projects")
+        val listed = LoadProjectContext(reads)(projects, projects.openingQuery().sort).content()
+
+        assertEquals(setOf("mine", "root"), listed.items.map { it.title() }.toSet())
+        assertEquals(emptyList(), listed.unavailableProjects)
+        LoadOverview(overview)().content()
+    }
+}

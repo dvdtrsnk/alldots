@@ -12,6 +12,7 @@ import cz.alldots.app.domain.SearchEverywhere
 import cz.alldots.app.domain.SearchGroup
 import cz.alldots.app.domain.Space
 import cz.alldots.app.domain.Tenant
+import cz.alldots.app.domain.shownName
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -40,7 +41,7 @@ class SearchViewModel internal constructor(
         viewModelScope.launch {
             lostSpaces.collect { spaceId ->
                 unavailable = unavailable.filterNot { it.id == spaceId }
-                update { it.withoutSpace(spaceId).copy(unavailableSpaces = unavailable.map(Space::name)) }
+                update { it.withoutSpace(spaceId).copy(unavailableSpaces = unavailable.map { it.shownName }) }
                 if (state.value.phase != SearchPhase.RECENTS) startSearch(wait = false)
             }
         }
@@ -122,7 +123,7 @@ private fun SearchState.after(result: RepositoryResult<SearchAnswer>?): SearchSt
         phase = if (result.value.groups.isEmpty()) SearchPhase.EMPTY else SearchPhase.RESULTS,
         failure = null,
         groups = result.value.groups.map { it.toItem() },
-        unavailableSpaces = result.value.unavailableSpaces.map(Space::name),
+        unavailableSpaces = result.value.unavailableSpaces.map { it.shownName },
     )
     is RepositoryResult.Failure -> failed(result.kind)
     null -> failed(null)

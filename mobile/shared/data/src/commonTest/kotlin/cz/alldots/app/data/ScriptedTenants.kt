@@ -67,12 +67,19 @@ class ScriptedTenants(offline: OfflineLayer? = null) {
     val facets = mutableMapOf<String, String>()
     val failing = mutableSetOf<String>()
 
+    /** Requests that fail, each a part of `tenant METHOD path`. */
+    val failingRequests = mutableSetOf<String>()
+
     /** No request reaches the server while set. */
     var unreachable = false
 
     /** What each habit of a tenant did today: `done`, another day state, or `null` for none planned. */
     val habits = mutableMapOf<String, List<String?>>()
     val search = mutableMapOf<String, String>()
+    /** Shared projects the person has no place row for. */
+    val unplaced = mutableSetOf<String>()
+    var overview = "{}"
+    var personalLinks = """{"links":[]}"""
 
     /** Every request as `tenant METHOD path`, a batch's entries each as their own. */
     val requests = mutableListOf<String>()
@@ -143,7 +150,8 @@ class ScriptedTenants(offline: OfflineLayer? = null) {
     private fun answer(tenant: String, method: String, path: String, body: String): Pair<HttpStatusCode, JsonElement> {
         requests += "$tenant $method $path"
         bodies += "$tenant $method $path" to body
-        if (tenant in failing) return HttpStatusCode.InternalServerError to JsonObject(emptyMap())
+        val refused = tenant in failing || failingRequests.any { it in "$tenant $method $path" }
+        if (refused) return HttpStatusCode.InternalServerError to JsonObject(emptyMap())
         val database = Regex("^/api/databases/$tenant-([^/]+)/(query|facets)$").find(path)
         val item = Regex("^/api/items/([^/]+)$").find(path)
         val placed = Regex("^/api/shared-projects/([^/]+)/place$").find(path)
@@ -154,6 +162,8 @@ class ScriptedTenants(offline: OfflineLayer? = null) {
                 .firstOrNull { it.id == written.groupValues[1] }?.let { json(tenant, it) } ?: JsonObject(emptyMap())
             path == "/api/spaces" -> spaces()
             path == "/api/habits" -> habits(tenant)
+            path == "/api/overview" -> parseJsonObject(overview)
+            path.endsWith("/personal-links") -> parseJsonObject(personalLinks)
             path == "/api/search" -> parseJsonObject(search[tenant] ?: """{"groups":[]}""")
             path == "/api/shared-projects/places" -> places()
             path == "/api/shared-projects/copies" -> copies()
@@ -211,7 +221,7 @@ class ScriptedTenants(offline: OfflineLayer? = null) {
 
     private fun places() = buildJsonObject {
         putJsonArray("places") {
-            projects.forEach { project ->
+            projects.filterNot { it.id in unplaced }.forEach { project ->
                 add(
                     buildJsonObject {
                         put("projectId", project.id)

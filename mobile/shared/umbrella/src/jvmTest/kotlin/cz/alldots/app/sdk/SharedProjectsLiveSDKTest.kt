@@ -1,5 +1,6 @@
 package cz.alldots.app.sdk
 
+import androidx.lifecycle.viewModelScope
 import cz.alldots.app.core.InMemorySessionStorage
 import cz.alldots.app.core.StoredSession
 import cz.alldots.app.presentation.CollectionPhase
@@ -10,6 +11,7 @@ import cz.alldots.app.presentation.ItemAction
 import cz.alldots.app.presentation.ItemPhase
 import cz.alldots.app.presentation.OverviewPhase
 import cz.alldots.app.presentation.OverviewState
+import cz.alldots.app.presentation.ScreenViewModel
 import cz.alldots.app.presentation.SearchAction
 import cz.alldots.app.presentation.SearchPhase
 import cz.alldots.app.presentation.SessionPhase
@@ -28,6 +30,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.job
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
@@ -44,7 +47,6 @@ import kotlin.test.assertTrue
 
 private const val LIVE_WAIT_MILLIS = 20_000L
 private const val RETRY_MILLIS = 200L
-private const val SETTLE_MILLIS = 1_000L
 private const val GARDEN_SPACE = "cccccccc-3333-4333-8333-cccccccccccc"
 private const val GARDEN_PREFIX = "/api/spaces/$GARDEN_SPACE"
 private const val OWN_SPACE = "dddddddd-4444-4444-8444-dddddddddddd"
@@ -194,16 +196,16 @@ class SharedProjectsLiveSDKTest {
     private val storage = InMemorySessionStorage().apply { save(StoredSession(server.url, "tok")) }
     private val dataDirectory = Files.createTempDirectory("alldots-shared-projects-live").toFile()
     private val relaunched = File("${dataDirectory.path}-relaunched")
-    private val closers = mutableListOf<() -> Unit>()
+    private val screens = mutableListOf<ScreenViewModel<*, *, *>>()
 
     // One thread, with the real clock: reads sent in one batch are collected for a real moment.
     @BeforeTest fun installMain() = Dispatchers.setMain(Dispatchers.Default.limitedParallelism(1))
 
     @AfterTest fun tearDown() {
-        closers.forEach { it() }
+        screens.forEach { it.close() }
         server.stop()
-        // What was still on its way resumes on the main dispatcher, so it ends before that is taken away.
-        Thread.sleep(SETTLE_MILLIS)
+        // What a screen started resumes on the main dispatcher, so it ends before that is taken away.
+        runBlocking { screens.forEach { it.viewModelScope.coroutineContext.job.join() } }
         Dispatchers.resetMain()
         dataDirectory.deleteRecursively()
         relaunched.deleteRecursively()
@@ -212,21 +214,24 @@ class SharedProjectsLiveSDKTest {
     private suspend fun signedIn(directory: File = dataDirectory): HomeSDK {
         val sdk = HomeSDK(sessionStorage = storage, dataDirectory = directory.path)
         val session = sdk.sessionViewModel()
-        closers += session::close
+        screens += session
         withTimeout(LIVE_WAIT_MILLIS) { session.state.first { it.phase == SessionPhase.SIGNED_IN } }
         return sdk
     }
 
     /** The app started again over what it kept: nothing of it is fresh, so it is read again from the server. */
     private suspend fun relaunch(): HomeSDK {
-        dataDirectory.copyRecursively(relaunched)
+        // An answer being kept is a temporary file that is renamed, so one may vanish while the copy is made.
+        dataDirectory.copyRecursively(relaunched) { _, error ->
+            if (error is NoSuchFileException) OnErrorAction.SKIP else throw error
+        }
         // The layer is one per directory and process, so a relaunch is another one over a copy of what is kept.
         return signedIn(relaunched)
     }
 
     private suspend fun HomeSDK.projectList(holds: (CollectionState) -> Boolean = { true }): CollectionState {
         val list = collections.collectionViewModel(CollectionTarget.Whole("projects", null))
-        closers += list::close
+        screens += list
         return withTimeout(LIVE_WAIT_MILLIS) {
             list.state.first { it.phase == CollectionPhase.CONTENT && holds(it) }
         }
@@ -237,7 +242,7 @@ class SharedProjectsLiveSDKTest {
 
     private suspend fun HomeSDK.pins(holds: (OverviewState) -> Boolean = { true }): List<String> {
         val overview = overviewViewModel()
-        closers += overview::close
+        screens += overview
         return withTimeout(LIVE_WAIT_MILLIS) {
             overview.state.first { it.phase == OverviewPhase.CONTENT && !it.refreshing && holds(it) }
         }.projects.map { it.name }
@@ -245,7 +250,7 @@ class SharedProjectsLiveSDKTest {
 
     private suspend fun HomeSDK.found(): List<String> {
         val search = searchViewModel()
-        closers += search::close
+        screens += search
         search.onAction(SearchAction.QueryChanged("a"))
         search.onAction(SearchAction.Retry)
         return withTimeout(LIVE_WAIT_MILLIS) { search.state.first { it.phase == SearchPhase.RESULTS } }
@@ -255,14 +260,14 @@ class SharedProjectsLiveSDKTest {
     /** The page of the shared project, opened in its tenant. */
     private suspend fun HomeSDK.sharedPage(): String? {
         val page = space(GARDEN_SPACE).collections.itemViewModel("g1", "projects")
-        closers += page::close
+        screens += page
         return withTimeout(LIVE_WAIT_MILLIS) { page.state.first { it.phase == ItemPhase.CONTENT } }.header?.title
     }
 
     /** The area of the shared project and whether it has a parent, as its page shows them to the person. */
     private suspend fun HomeSDK.placeShown(): Pair<List<String>, Boolean> {
         val page = space(GARDEN_SPACE).collections.itemViewModel("g1", "projects")
-        closers += page::close
+        screens += page
         val shown = withTimeout(LIVE_WAIT_MILLIS) { page.state.first { it.phase == ItemPhase.CONTENT } }
         fun content(key: String) = shown.fields.firstOrNull { it.propertyKey == key }?.content
         val areas = (content("tags") as? FieldContent.Choices)?.options?.map { it.key }.orEmpty()
@@ -304,7 +309,7 @@ class SharedProjectsLiveSDKTest {
             server.stop()
 
             val page = sdk.space(GARDEN_SPACE).collections.itemViewModel("g1", "projects")
-            closers += page::close
+            screens += page
             withTimeout(LIVE_WAIT_MILLIS) { page.state.first { it.phase == ItemPhase.CONTENT } }
             page.onAction(ItemAction.Edit.SetChoices("tags", listOf("home")))
             page.onAction(ItemAction.Edit.AddTarget("parent", "p1"))

@@ -7,6 +7,7 @@ import cz.alldots.app.domain.Space
 import cz.alldots.app.domain.SpaceSearch
 import cz.alldots.app.domain.SpaceSearches
 import cz.alldots.app.domain.Tenant
+import cz.alldots.app.domain.listedGroups
 import cz.alldots.app.domain.searchLimit
 import cz.alldots.app.domain.searchText
 import io.ktor.http.HttpMethod
@@ -36,7 +37,7 @@ class BatchedSpaceSearches(
             val read = when (val decoded = answer.decode<SearchResponseDto>()) {
                 is RepositoryResult.Failure -> decoded
                 is RepositoryResult.Content -> RepositoryResult.Content(
-                    decoded.value.groups.mapNotNull { it.toDomain() }.filter { it.results.isNotEmpty() },
+                    listedGroups(decoded.value.groups.mapNotNull { it.toDomain() }),
                 )
             }
             space.space to read

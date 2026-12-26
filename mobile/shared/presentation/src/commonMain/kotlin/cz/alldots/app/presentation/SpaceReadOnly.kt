@@ -5,10 +5,9 @@ import androidx.lifecycle.viewModelScope
 import cz.alldots.app.domain.CollectionDatabase
 import cz.alldots.app.domain.CollectionItem
 import cz.alldots.app.domain.CollectionProperty
-import cz.alldots.app.domain.PROJECT_PARENT_KEY
 import cz.alldots.app.domain.SpaceAccess
 import cz.alldots.app.domain.canWrite
-import cz.alldots.app.domain.nestsProjects
+import cz.alldots.app.domain.takesFromViewer
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.launch
@@ -54,33 +53,20 @@ internal fun CollectionAction.ignoredBy(
  * Whether this action places [row], a project of a shared one the person only reads: its area, and at its root its
  * parent, are the person's own.
  */
-private fun CollectionAction.placesShared(row: CollectionItem?): Boolean = row?.readOnly == true && when (this) {
-    is CollectionAction.MoveToSection -> true
-    is CollectionAction.Tree.Move,
-    is CollectionAction.Tree.ClearParent,
-    is CollectionAction.Tree.OpenMovePicker,
-    -> row.shared
-    else -> false
+private fun CollectionAction.placesShared(row: CollectionItem?): Boolean {
+    if (row?.readOnly != true) return false
+    val reparents = this is CollectionAction.Tree.Move ||
+        this is CollectionAction.Tree.ClearParent ||
+        this is CollectionAction.Tree.OpenMovePicker
+    return this is CollectionAction.MoveToSection || (row.shared && reparents)
 }
 
 /** The item whose place this action changes, or offers to change. */
 internal val CollectionAction.placedItemId: String?
-    get() = when (this) {
-        is CollectionAction.MoveToSection -> itemId
-        is CollectionAction.Tree.Move -> projectId
-        is CollectionAction.Tree.ClearParent -> projectId
-        is CollectionAction.Tree.OpenMovePicker -> projectId
-        else -> null
-    }
-
-private val PLACE_KEYS = setOf("tags", "pinned")
-
-/**
- * Whether [this] is a project of a shared one the person only reads that still takes [key] from them: their area,
- * their pin and, at its root, its parent.
- */
-internal fun CollectionItem.takesFromViewer(database: CollectionDatabase, key: String): Boolean =
-    readOnly && database.nestsProjects && (key in PLACE_KEYS || (key == PROJECT_PARENT_KEY && shared))
+    get() = (this as? CollectionAction.MoveToSection)?.itemId
+        ?: (this as? CollectionAction.Tree.Move)?.projectId
+        ?: (this as? CollectionAction.Tree.ClearParent)?.projectId
+        ?: (this as? CollectionAction.Tree.OpenMovePicker)?.projectId
 
 /** Whether the person may write [property] of [this] on a screen that is [screenReadOnly]. */
 internal fun CollectionItem.writableOn(

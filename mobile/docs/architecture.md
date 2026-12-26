@@ -1558,6 +1558,18 @@ A shared project lives in a tenant of its own and stays one of the person's proj
   (`shared/presentation`) asks for a confirmation when they do. The move goes out after every waiting change and is never
   queued.
 
+Every project read from a space, in a list and on its own page, goes through `SharedProjectView`, which makes it the
+project the person had:
+
+| What | From where |
+|---|---|
+| property definitions, their names, options and option order | the own tenant's schema; decoding uses only key and kind |
+| an option key the own schema lacks | the label and color of that space's schema, read only then |
+| `tags` of the project and of every project below it | the person's areas (`SharedProject.areasOf`); what the space holds is ignored |
+| `parent` of the root | the person's place, when that project is among the merged ones |
+| `pinned`, `pinnedOrder` | the member's own values, as the space answers them |
+| `tenant`, `shared`, `readOnly` | the space, the root's id, the role |
+
 - A list, its counts and its pages are merged behind `CollectionReads` and its writes behind `CollectionWrites`
   (`MergedCollectionReads`, `MergedCollectionWrites`,
   `docs/adr/2026-12-26-mobile-shared-projects-are-merged-behind-the-collection-ports.md`), so a screen reads and
@@ -1586,10 +1598,11 @@ rest of the list; a failed personal read fails the list.
   that failed, so later pages do not ask it.
 - **Areas** of a shared project are the person's own (`Projects.tags` of the places); a filter by area is judged on the
   device. A relation chosen in the filter is one value per name and is sent to each tenant as the ids it has there.
-  The counts of projects, and of files, people and companies while copies exist, are counted on the device from the
-  items of the shared tenants; the other counts are the sum of each tenant's `facets`.
-- **Copies.** A copy a shared project holds of a person's own person, company, file or health record is left out of the
-  lists, unless its original is not in the list.
+  The counts of projects, and of files, people, companies and health records while copies exist, are counted on the
+  device from the items of the shared tenants; the other counts are the sum of each tenant's `facets`.
+- **Copies.** A shared project holds a copy of a person's own person, company, file or health record it uses. In a
+  list of everything, searched or filtered ones included, a copy is always left out; in a list related to an item or
+  selected by a relation's filter, it is left out only when its original is in the list.
 
 What a write of a screen does where the person shares projects:
 
@@ -1604,12 +1617,14 @@ What a write of a screen does where the person shares projects:
 | a project to a parent in another tenant | a question and a move of the item (`NeedsItemMove`) |
 | the deletion of the root of a shared project | refused |
 
-A viewer of a shared project may change `pinned`, its areas and the parent of its root, which are their own; every
-other write to a row they only read is ignored.
+A viewer of a shared project may change `pinned`, its areas, the parent of its root and every property the schema
+marks `personal`, which are their own; every other write to a row they only read is ignored.
 
-- **Search** asks every shared project in one batched read (`BatchedSpaceSearches`). The server orders by a rank it does
+- **Search** asks every space of the person, shared projects and spaces made by hand, in one batched read
+  (`BatchedSpaceSearches`). The server orders by a rank it does
   not answer, so the lists are interleaved, the personal one first, cut to the limit of the group, with the total of
-  all; an id counts once and a copy whose original matched is left out. A match of a space carries the project's name.
+  all; an id counts once and a copy whose original matched is left out. A match of a space carries the project's name
+  when the space is a shared project, else the space's.
 - **Unreachable project.** A shared tenant that cannot be read is named where the screen can say it, and empties
   nothing else; a lost space is forgotten by `ItemTenants`.
 - **Offline.** The places, the copies and a project's personal links are kept, and a place write waits in the queue,

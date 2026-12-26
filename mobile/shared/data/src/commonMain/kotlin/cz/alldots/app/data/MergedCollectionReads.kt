@@ -48,7 +48,7 @@ private val MERGED_DATABASES = setOf(
 )
 
 /** The databases whose items are copied into a shared project that uses them. */
-private val COPIED_DATABASES = setOf(WorkKeys.PEOPLE, COMPANIES_KEY, FILES_KEY, HEALTH_RECORDS_KEY)
+internal val COPIED_DATABASES = setOf(WorkKeys.PEOPLE, COMPANIES_KEY, FILES_KEY, HEALTH_RECORDS_KEY)
 
 /**
  * The reads of a screen of [own] where the person shares projects: its lists, counts and pages hold what every tenant
@@ -103,10 +103,22 @@ class MergedCollectionReads(
         query: CollectionQuery,
     ): RepositoryResult<CollectionPage> {
         val projects = shared.projects()
+        // The tenants a list reads can change while it is paged, so its next page follows the kind of its cursor.
+        val merged = query.cursor?.let(::isMergedCursor)
+        if (merged == false) return readOwn(database, query, projects)
         val copies = copiesFor(database, query, projects, anew = query.cursor == null)
         val sources = sourcesOf(database, query, projects, copies)
-            ?: return readOwn(database, query, projects)
-        return pages.merge(database, query, sources, copies)
+        return when {
+            sources != null -> pages.merge(database, query, sources, copies)
+            merged == null -> readOwn(database, query, projects)
+            own != Tenant.Personal -> RepositoryResult.Failure(FailureKind.UNAVAILABLE)
+            else -> pages.merge(database, query, listOf(personalSource(database.id, database, query)), copies)
+        }
+    }
+
+    private fun personalSource(databaseId: String, database: CollectionDatabase, query: CollectionQuery): Source {
+        val asked = if (database.key == PROJECTS_DATABASE_KEY) query.withParent() else query
+        return Source(Tenant.Personal, null, databaseId, asked)
     }
 
     /** The copies a list of the personal tenant has to leave out or follow; none where it needs none. */
@@ -117,7 +129,7 @@ class MergedCollectionReads(
         anew: Boolean,
     ): CopyList = when {
         own != Tenant.Personal || projects.isEmpty() -> CopyList()
-        database.key == PROJECTS_DATABASE_KEY -> CopyList()
+        database.key == PROJECTS_DATABASE_KEY && query.scope == CollectionScope.Everything -> CopyList()
         database.key in COPIED_DATABASES || query.scope != CollectionScope.Everything -> shared.copies.copies(anew)
         else -> CopyList()
     }
@@ -184,8 +196,13 @@ class MergedCollectionReads(
             pages.readAll(
                 listOf(Source(tenant, project, id, CollectionQuery(expand = listOf(PROJECT_PARENT_KEY)))),
                 database,
+                asRead = true,
             )
         all.items.getValue(tenant).forEach { known[it.id] = it.parentId() }
+        // A parent the whole list does not hold is no project there, so it is not looked for again.
+        if (all.failed.isEmpty()) {
+            known.values.filterNotNull().filterNot(known::containsKey).forEach { known[it] = null }
+        }
         return known
     }
 
@@ -284,13 +301,8 @@ class MergedCollectionReads(
             else -> scoped(key, query, projects, copies).ifEmpty { return null }
         }
         val expanded = key == PROJECTS_DATABASE_KEY
-        val personalQuery = if (expanded) query.withParent() else query
-        val personal = if (own == Tenant.Personal) {
-            Source(Tenant.Personal, null, database.id, personalQuery)
-        } else {
-            val id = databaseIdIn(Tenant.Personal, database) ?: return null
-            Source(Tenant.Personal, null, id, personalQuery)
-        }
+        val personalId = databaseIdIn(Tenant.Personal, database) ?: return null
+        val personal = personalSource(personalId, database, query)
         val others = queries.mapNotNull { (project, asked) ->
             val tenant = Tenant.Space(project.space.id)
             val id = databaseIdIn(tenant, database).orEmpty()
@@ -383,7 +395,7 @@ class MergedCollectionReads(
         val sources = sourcesOf(database, query, projects, copies)
             ?: return reads.facets(database, query, propertyKeys)
         val counted = database.key == PROJECTS_DATABASE_KEY ||
-            (database.key in setOf(FILES_KEY, WorkKeys.PEOPLE, COMPANIES_KEY) && !copies.isEmpty)
+            (database.key in COPIED_DATABASES && !copies.isEmpty)
         val personal = sources.first()
         val others = sources.drop(1).filter { it.databaseId.isNotEmpty() }
         val routes = if (counted) listOf(personal) else listOf(personal) + others
@@ -568,7 +580,7 @@ private fun referenced(node: JsonElement): List<Pair<String, String>> = when (no
             node.values.flatMap(::referenced)
     }
     is JsonArray -> node.flatMap(::referenced)
-    else -> emptyList()
+    is JsonPrimitive -> emptyList()
 }
 
 /** [node] with every id of [ids] a condition compares with replaced by the other one. */
@@ -581,5 +593,5 @@ private fun replacing(node: JsonElement, ids: Map<String, String>): JsonElement 
         },
     )
     is JsonArray -> JsonArray(node.map { replacing(it, ids) })
-    else -> node
+    is JsonPrimitive -> node
 }

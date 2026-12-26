@@ -82,7 +82,12 @@ internal class MergedFacets(private val selections: TenantSelections, private va
                 }
                 is FieldValue.Targets -> value.targets.map { FacetValue(it.id, it.title, it.color, 1) }
                 is FieldValue.Flag -> listOf(FacetValue(value.on.toString(), null, null, 1))
-                else -> listOf(FacetValue(null, null, null, 1))
+                is FieldValue.Text,
+                is FieldValue.Number,
+                is FieldValue.File,
+                is FieldValue.Members,
+                null,
+                -> listOf(FacetValue(null, null, null, 1))
             }.ifEmpty { listOf(FacetValue(null, null, null, 1)) }
         }
         return values.groupBy { it.value }.map { (_, same) -> same.first().copy(count = same.size) }
@@ -100,19 +105,18 @@ internal class MergedFacets(private val selections: TenantSelections, private va
         val relation = database.property(key)?.kind == PropertyKind.RELATION
         val merged = LinkedHashMap<String?, FacetValue>()
         val ids = LinkedHashMap<String?, MutableMap<Tenant, MutableSet<String>>>()
-        val ordered = results.entries.sortedBy { if (it.key == Tenant.Personal) 0 else 1 }
-        ordered.forEach { (tenant, facets) ->
-            val values = facets.firstOrNull { it.propertyKey == key }?.values.orEmpty()
-            val fresh = if (tenant == Tenant.Personal) values
-            else values.sortedWith { a, b -> compareNames(a.label.orEmpty(), b.label.orEmpty()) }
-            fresh.forEach { value ->
-                val group = if (relation && value.value != null) value.label ?: value.value else value.value
-                val current = merged[group]
-                merged[group] = current?.copy(count = current.count + value.count) ?: value
-                value.value?.let { id ->
-                    ids.getOrPut(group) { mutableMapOf() }.getOrPut(tenant, ::mutableSetOf) += id
-                }
+        val (own, spaces) = results.entries
+            .flatMap { (tenant, facets) ->
+                facets.firstOrNull { it.propertyKey == key }?.values.orEmpty().map { tenant to it }
             }
+            .partition { it.first == Tenant.Personal }
+        // What only the spaces have follows the personal values, all of it in one order of names.
+        val named = spaces.sortedWith { a, b -> compareNames(a.second.label.orEmpty(), b.second.label.orEmpty()) }
+        (own + named).forEach { (tenant, value) ->
+            val group = if (relation && value.value != null) value.label ?: value.value else value.value
+            val current = merged[group]
+            merged[group] = current?.copy(count = current.count + value.count) ?: value
+            value.value?.let { id -> ids.getOrPut(group) { mutableMapOf() }.getOrPut(tenant, ::mutableSetOf) += id }
         }
         if (relation) {
             merged.forEach { (group, value) ->

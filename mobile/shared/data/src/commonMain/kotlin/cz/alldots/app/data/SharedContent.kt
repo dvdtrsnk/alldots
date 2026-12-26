@@ -51,9 +51,13 @@ class SharedContent(
      * The shared projects of the person, none when they cannot be listed. Where the last list of the spaces read holds
      * none, nothing is asked.
      */
-    internal suspend fun projects(): List<SharedProject> {
-        if (personal.spaces.active?.isEmpty() == true) return emptyList()
-        return (sharedProjects.sharedProjects() as? RepositoryResult.Content)?.value.orEmpty()
+    internal suspend fun projects(): List<SharedProject> =
+        (listed() as? RepositoryResult.Content)?.value.orEmpty()
+
+    /** [projects] as a write needs them: a list that fails is not one without shared projects. */
+    internal suspend fun listed(): RepositoryResult<List<SharedProject>> {
+        if (personal.spaces.active?.isEmpty() == true) return RepositoryResult.Content(emptyList())
+        return sharedProjects.sharedProjects()
     }
 
     val catalog: CatalogRepository = MergedCatalogRepository(

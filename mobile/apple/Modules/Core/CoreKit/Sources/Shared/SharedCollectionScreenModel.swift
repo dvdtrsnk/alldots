@@ -82,6 +82,8 @@ extension SharedCollectionScreenModel {
         )
     }
 
+    // One case per action, so a new action does not compile until it is mapped.
+    // swiftlint:disable:next cyclomatic_complexity
     static func action(_ action: CollectionAction) -> any SharedSDK.CollectionAction {
         switch action {
         case .retry: SharedSDK.CollectionActionRetry.shared
@@ -92,7 +94,9 @@ extension SharedCollectionScreenModel {
         case .selectLayout(let layout): SharedSDK.CollectionActionSelectLayout(layout: sharedLayout(layout))
         case .loadMore: SharedSDK.CollectionActionLoadMore.shared
         case .openItem(let id): SharedSDK.CollectionActionOpenItem(id: id)
-        case .confirmMove, .dismissMove, .dismissWriteFailure: answerAction(action)
+        case .confirmMove: SharedSDK.CollectionActionConfirmMove.shared
+        case .dismissMove: SharedSDK.CollectionActionDismissMove.shared
+        case .dismissWriteFailure: SharedSDK.CollectionActionDismissWriteFailure.shared
         case .moveToSection(let itemId, let fromSection, let toSection):
             SharedSDK.CollectionActionMoveToSection(itemId: itemId, from: fromSection, to: toSection)
         case .editSection(let key, let label, let color, let icon):
@@ -101,15 +105,6 @@ extension SharedCollectionScreenModel {
         case .table(let table): tableAction(table)
         case .filter(let filter): filterAction(filter)
         case .write(let write): writeAction(write)
-        }
-    }
-
-    /// The answer to what the screen shows over the list: a question of a move, or a failed write.
-    private static func answerAction(_ action: CollectionAction) -> any SharedSDK.CollectionAction {
-        switch action {
-        case .confirmMove: SharedSDK.CollectionActionConfirmMove.shared
-        case .dismissMove: SharedSDK.CollectionActionDismissMove.shared
-        default: SharedSDK.CollectionActionDismissWriteFailure.shared
         }
     }
 
