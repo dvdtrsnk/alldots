@@ -34,7 +34,7 @@ struct RecordingsPage: View {
             .macCommands(commands)
             .observing(store) { effect in
                 switch effect {
-                case .openTranscript(let id): navigator.follow(.transcript(recordingId: id))
+                case .openTranscript(let id, _): navigator.follow(.transcript(recordingId: id))
                 case .close: navigator.leave()
                 }
             }

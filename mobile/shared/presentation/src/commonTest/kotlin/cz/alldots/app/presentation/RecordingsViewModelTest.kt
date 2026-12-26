@@ -8,6 +8,7 @@ import cz.alldots.app.core.RecordingStatus
 import cz.alldots.app.domain.RecordingEntry
 import cz.alldots.app.domain.RecordingsRepository
 import cz.alldots.app.domain.RepositoryResult
+import cz.alldots.app.domain.Tenant
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -197,6 +198,46 @@ class RecordingsViewModelTest : MainDispatcherTest() {
         vm.close()
     }
 
+    @Test fun `the poll reads only what is in process and a refresh reads everything`() = runTest(dispatcher) {
+        var polls = 0
+        var lists = 0
+        val repository = object : RecordingsRepository by ScriptedRecordings(emptyList()) {
+            override val unavailableProjects = listOf("Chata")
+
+            override suspend fun list(eventId: String?): RepositoryResult<List<RecordingEntry>> {
+                lists += 1
+                return RepositoryResult.Content(listOf(entry("a", RecordingStatus.PROCESSING)))
+            }
+
+            override suspend fun refreshProcessing(
+                shown: List<RecordingEntry>,
+            ): RepositoryResult<List<RecordingEntry>> {
+                polls += 1
+                return RepositoryResult.Content(listOf(entry("a").copy(tenant = Tenant.Space("s1"))))
+            }
+        }
+        val vm = RecordingsViewModel(repository)
+        val received = mutableListOf<RecordingsEffect>()
+        backgroundScope.launch { vm.effects.collect { received += it } }
+        runCurrent()
+        assertEquals(listOf("Chata"), vm.state.value.unavailableProjects)
+
+        advanceTimeBy(RECORDINGS_POLL_MILLIS)
+        runCurrent()
+        vm.onAction(RecordingsAction.Open("a"))
+        runCurrent()
+        assertEquals(1, polls)
+        assertEquals(1, lists)
+        assertEquals("s1", vm.state.value.recordings.single().spaceId)
+        assertEquals(listOf<RecordingsEffect>(RecordingsEffect.OpenTranscript("a", "s1")), received)
+
+        vm.onAction(RecordingsAction.Refresh)
+        runCurrent()
+        assertEquals(2, lists)
+        assertEquals(1, polls)
+        vm.close()
+    }
+
     @Test fun `a closed ViewModel ignores actions and its last state stays readable`() = runTest(dispatcher) {
         val (vm, repository) = viewModel({ RepositoryResult.Content(listOf(entry("a"))) })
         runCurrent()
@@ -233,5 +274,22 @@ class RecordingsViewModelTest : MainDispatcherTest() {
         assertEquals(2, repository.listCalls.calls)
         assertEquals(listOf("a", "b"), vm.state.value.recordings.map { it.id })
         vm.close()
+    }
+
+    @Test fun `each recordings screen has a repository of its own`() = runTest(dispatcher) {
+        val screens = mutableListOf<ScriptedRecordings>()
+        val shared = object : RecordingsRepository by ScriptedRecordings(emptyList()) {
+            override fun forScreen() = ScriptedRecordings(listOf({ RepositoryResult.Content(emptyList()) }))
+                .also { screens += it }
+        }
+        val factory = RecordingsViewModelFactory(
+            shared, ScriptedTranscript(), NoMeetings, NoEvents, LoggedRecorder(), PlayerSeats(LoggedPlayer()),
+        )
+
+        val views = listOf(factory.recordingsViewModel(), factory.recordingsViewModel())
+        runCurrent()
+
+        assertEquals(listOf(1, 1), screens.map { it.listCalls.calls })
+        views.forEach { it.close() }
     }
 }
