@@ -107,6 +107,22 @@ Exact changes (line breaks inside a quote are written as `⏎`) in `issues/items
 
 - ````` and the settle step makes the copies. ````` became ````` and the settle step makes the rows of the space and queues the jobs that make the copies. `````
 
+## What the log of a failed copy never contains (2026-12-26)
+
+Question: the record listed what the log line of a failed job contains and ended the list with "only"; the logger of the queue writes more, such as the name of the job and the code of the error. What does the record ask for? Asked by the controller after the review of PR #2609.
+
+- **What must not be in the line** (chosen): no value of the health record, no other text of the person, and not the message of the error, which could quote one of them. *A complete list of what is in it* is rejected: the logger is shared by all jobs, and a new field of it would make the record untrue without any harm to the person. The sentence on the deletion of an account had the same list and changes too.
+- sp-929bcb78-87d6-4d43-9da6-a271f6aca09d has a criterion on a record that is moved in; it says now, like the one here, that the job of the record has run.
+
+Exact changes in `issues/items/sp-09838d58-02a7-4449-ae5b-3ebc3f79698d.md`:
+
+- ````` is logged at error level (`Queue job failed`) with ids, the number of the attempt and the name of the error only, never a value of the record. ````` became ````` is logged at error level (`Queue job failed`) with the number of the attempt. The line never contains a value of the health record, any other text of the person or the message of the error. `````
+- ````` `tenant_purge_failed` for the purge), with ids and the name of the error only, never a value of the record. ````` became ````` `tenant_purge_failed` for the purge). The line never contains a value of the health record, any other text of the person or the message of the error. `````
+
+`issues/items/sp-929bcb78-87d6-4d43-9da6-a271f6aca09d.md`:
+
+- ````` the dry run counts it, and every member reads the record whole. ````` became ````` the dry run counts it, and once the job of the record has run, every member reads the record whole. `````
+
 ## Actor and model
 
-Actor: claude-delegated-by-david, in thr_i2njp3g943 for the controller thr_47nas5ebvw. Model: claude-opus-5-6. Date: 2026-12-25, *One transaction per tenant, and what a stop leaves*, *Who delivers an attached health record*, *What the settle step serves, and bytes that outlive their rows*, *A consent given while the job of a leave runs* and *The settle step queues the jobs that make the copies* 2026-12-26.
+Actor: claude-delegated-by-david, in thr_i2njp3g943 for the controller thr_47nas5ebvw. Model: claude-opus-5-6. Date: 2026-12-25, *One transaction per tenant, and what a stop leaves*, *Who delivers an attached health record*, *What the settle step serves, and bytes that outlive their rows*, *A consent given while the job of a leave runs*, *The settle step queues the jobs that make the copies* and *What the log of a failed copy never contains* 2026-12-26.
