@@ -92,6 +92,7 @@ import {
   recordBoundEventPushAttemptFailure,
   recordBoundEventPushWait,
   releaseBoundEventPush,
+  listDetailFields,
   restoresDay,
 } from "./boundEventPushStore.js";
 import { enqueueCalendarBoundEventPush } from "./calendarAccountSyncEnqueue.js";
@@ -260,6 +261,7 @@ async function readTarget(
     series: isSeriesItem(item) ? null : await getItemById(client, item.databaseId, masterId),
     userId: binding.userId,
     privateDetails: binding.privateDetails,
+    detailFields: await listDetailFields(client, item.id),
     masterId,
     bindingId: binding.id,
     calendarItemId: binding.calendarItemId,

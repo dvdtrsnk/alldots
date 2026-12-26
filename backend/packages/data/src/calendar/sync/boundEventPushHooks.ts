@@ -21,6 +21,7 @@ import {
   readActiveBinding,
   type ActiveSpaceEventBinding,
 } from "../boundEventWriteGuard.js";
+import { getEventCalendarFacts } from "../eventCalendarFactsStore.js";
 import { isSourceRole, listEventBindings, type SpaceEventBinding } from "../calendarBindingStore.js";
 import { enqueueCalendarBoundEventPush, enqueueCalendarSpaceEventPairing } from "./calendarAccountSyncEnqueue.js";
 import { DAY_FIELDS, keysOf } from "./boundEventDayFields.js";
@@ -43,7 +44,7 @@ async function recordPush(
   event: ItemRow,
   operation: BoundEventPushOperation,
   sourceBindingId: string | null,
-  options: { restoresDay?: boolean } = {},
+  options: { restoresDay?: boolean; detailFields?: readonly string[] } = {},
 ): Promise<void> {
   await recordBoundEventPushIntent(client, event.id, operation, sourceBindingId, options);
   await enqueueCalendarBoundEventPush(client, event.id);
@@ -115,9 +116,11 @@ export const boundEventPushItemUpdateHook: ItemUpdateHook = async ({
   if (changed.length === 0) return;
   const binding = await admittingBinding(client, item, writer.writerKind);
   if (binding === null) return;
-  // A binding with private details sends neither, so a change of only those is stored and goes no further.
-  if (binding.privateDetails && changed.every((key) => PRIVATE_DETAIL_KEYS.includes(key))) return;
-  await recordPush(client, item, "update", binding.id);
+  const details = binding.privateDetails ? changed.filter((key) => PRIVATE_DETAIL_KEYS.includes(key)) : [];
+  const isLocked = details.length > 0 && (await getEventCalendarFacts(client, boundMasterIdOf(item)))?.lock != null;
+  // A binding with private details sends neither of an open Event, so a change of only those goes no further.
+  if (details.length === changed.length && !isLocked) return;
+  await recordPush(client, item, "update", binding.id, isLocked ? { detailFields: details } : {});
 };
 
 export const boundEventPushItemDeleteHook: ItemDeleteHook = async ({

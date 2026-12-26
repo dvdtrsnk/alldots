@@ -802,6 +802,13 @@ export const SPACE_CASES: Record<string, SpaceCase> = {
     slots: ["eventId"],
     build: (ids) => POST(`/api/calendar/events/${ids.eventId}/attendance/respond`, { response: "accepted" }),
   },
+  // A space sends no invitation.
+  "calendar event invitees": {
+    success: 409,
+    slots: ["eventId"],
+    build: (ids) =>
+      POST(`/api/calendar/events/${ids.eventId}/attendance/invitees`, { add: [{ email: "new@example.test" }] }),
+  },
   "calendar cancellation impact": {
     success: 200,
     slots: ["calendarId"],

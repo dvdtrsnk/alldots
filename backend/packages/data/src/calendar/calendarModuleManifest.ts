@@ -232,6 +232,7 @@ export const manifest: ModuleManifest = {
       method: "POST",
       path: "/api/calendar/events/:id/attendance/invitees",
       handlerExport: "createChangeEventInviteesRouteHandler",
+      space: "write",
       // The change's checks and its provider job, or the edges and the iMIP jobs of a local Event, commit together.
       justification: "transactional-semantics",
     },

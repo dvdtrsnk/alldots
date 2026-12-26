@@ -201,7 +201,7 @@ async function readCancelledChanges(
         if (events === null || cancelled.length === 0) return [];
         const spaceZone = await getSystemTimezone(client);
         const changes: CancelledChange[] = [];
-        for (const { eventItemId, calendarItemId, privateDetails, restoresDay } of cancelled) {
+        for (const { eventItemId, calendarItemId, privateDetails, detailFields, restoresDay } of cancelled) {
           const item = await getItemById(client, events.id, eventItemId);
           if (item === null) continue;
           const masterId = boundMasterIdOf(item);
@@ -209,7 +209,7 @@ async function readCancelledChanges(
           const daysElsewhere = await listDaysElsewhere(client, series?.id ?? item.id);
           changes.push({
             calendarItemId,
-            event: { item, series, privateDetails, spaceZone, restoresDay, daysElsewhere },
+            event: { item, series, privateDetails, detailFields, spaceZone, restoresDay, daysElsewhere },
           });
         }
         return changes;

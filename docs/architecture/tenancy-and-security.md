@@ -124,7 +124,8 @@ tenant_memberships (tenant_id, user_id)`, next to the single-column key to `user
 - `event_calendar_facts` is a tenant table of a space (`tenant_id`, `event_id`, `lock`, `organizer`, `attendees`, `sequence`) keyed
   by the series master or single Event and deleted with it: why the calendar decides about the Event, and the organizer
   and attendees as the calendar last gave them. Its writers are the move of a project and the sync of the Event's source
-  (`calendar/eventCalendarFactsStore.ts`). `event_days_elsewhere` is a tenant table of a space (`tenant_id`,
+  (`calendar/eventCalendarFactsStore.ts`); `sequence` also rises with the sync of another copy the Event takes a change
+  from. `event_days_elsewhere` is a tenant table of a space (`tenant_id`,
   `series_id`, `day`), deleted with the series: the days of a series whose items are in another project of the owner,
   which names neither the item nor the project. `shared_companion_events` is a tenant table of the owner's personal
   tenant (`tenant_id`, `companion_key`, `space_tenant_id`, `space_event_id`, `shown`): the companion of a subscribed
@@ -606,8 +607,9 @@ A request names a space through the space-scoped path `/api/spaces/<id>/api/<res
   state and task are `write`; the transcript list, detail, speakers, speaker candidates and summaries are `read`), and
   an event's page (`POST /api/events/pages/:ref`, `read`: a viewer opens the page of a stored Event, and the choke point
   refuses a viewer's materialization of a series occurrence), its tasks and its transcripts' action items (`read`). The
-  habit routes, an event's people and invitations and the change of its invitees stay personal; `GET
-  /api/calendar/events/:id/attendance` and `POST .../attendance/respond` are `read`. A space project's runs are any
+  habit routes and an event's people and invitations stay personal; `GET
+  /api/calendar/events/:id/attendance` and `POST .../attendance/respond` are `read`, and `POST
+  .../attendance/invitees` is `write` and always refuses there. A space project's runs are any
   member's to read (`GET /api/agent-runs?projectItemId=` and `GET /api/agent-runs/:id`, `read`); their steps and retry
   (`GET /api/agent-runs/:id/steps`, `POST /api/agent-runs/:id/retry`), the four approval request routes and a project's
   database grants (`GET` and `PATCH /api/projects/:id/database-grants`) are `owner`, as are the space's MCP servers
