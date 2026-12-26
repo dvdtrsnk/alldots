@@ -243,7 +243,7 @@ export function leftVersionState(
   return { etag: null, baseSnapshot: { ...snapshot, itemWhenLeft, ...(waited === undefined ? {} : { waited }) } };
 }
 
-const waitedSchema = z.object({ groups: z.array(z.string()), source: remoteEventFieldsSchema.nullable() });
+const waitedSchema = z.object({ groups: z.array(z.string()), source: remoteEventFieldsSchema.partial().nullable() });
 
 /** `LeftVersion.waited` of a state, `null` for one that has none. */
 export function waitedOf({ baseSnapshot }: { baseSnapshot: Record<string, unknown> }): Waited | null {

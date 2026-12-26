@@ -1,6 +1,8 @@
 // The version of a copy that follows which the space cannot take now, for a change of the item waits or it is in the
 // trash: what is kept of it beside its merge base, and whether there is anything to keep it for (`boundEventSync.ts`).
+import { isDeepStrictEqual } from "node:util";
 import type { PoolClient } from "pg";
+import { withoutPairedCopy } from "./boundEventCopy.js";
 import { getItemById, lockItemById } from "../../chokePoint/itemsStore.js";
 import { getSystemTimezone } from "../../systemSettings.js";
 import type { ItemRow } from "../../types.js";
@@ -16,12 +18,13 @@ import {
 } from "./boundEventDay.js";
 import { trashedOccurrenceIds } from "./boundEventOccurrences.js";
 import { comparedBaseOf } from "./boundEventPatch.js";
+import { pendingPushTo } from "./boundEventDayItems.js";
 import { seriesRemoteIdOf, type BoundChange } from "./boundEventSync.js";
 import type { SourceVersionRead } from "./boundEventSyncTypes.js";
 import { isBoundEventPushSent, listPersonFields } from "./boundEventPushStore.js";
 import type { BoundRemoteEvent } from "./calendarSyncStore.js";
 import { changedEventFields } from "./eventMerge.js";
-import { itemWhenLeftOf, localEventFields, waitedOf, type LeftVersion } from "./remoteEventPatch.js";
+import { itemWhenLeftOf, snapshotOf, localEventFields, waitedOf, type LeftVersion } from "./remoteEventPatch.js";
 
 /**
  * The item of a day, live or in the trash, as a version of the member's is compared with it: with its series and what a
@@ -78,6 +81,39 @@ export function bringsSomething(version: RemoteEventFields, { base, itemWhenLeft
   // A value the item has already is none to bring, as one of a detail first seen is.
   const toWrite = new Set(changedEventFields(itemWhenLeft, fields));
   return isKept || changedEventFields(base, fields).some((key) => toWrite.has(key));
+}
+
+/**
+ * Whether the version has nothing the member's side has not met: its content is that of the version the state holds, or
+ * of the one a push found an Event rule refuses.
+ */
+export function isAlreadyMet(change: BoundChange): boolean {
+  if (change.kind !== "update") return false;
+  const content = snapshotOf(change.event);
+  const { baseSnapshot } = change.live.row;
+  return (
+    isDeepStrictEqual(content, withoutPairedCopy(baseSnapshot)) || isDeepStrictEqual(content, baseSnapshot.refused)
+  );
+}
+
+/**
+ * The version left once more for a copy that follows and may write no more: it stays left, whatever the binding is by
+ * now, while its item is in the trash or a change of it waits for its push to `source`. `null` when no version was left
+ * or nothing keeps it from the item, so that it is stored as any version of such a copy.
+ */
+export async function stillLeft(
+  client: PoolClient,
+  eventsDatabaseId: string,
+  change: Extract<BoundChange, { kind: "update" }>,
+  source: SpaceEventBinding | null,
+): Promise<LeftVersion | null> {
+  const { row } = change.live;
+  if (itemWhenLeftOf(row) === null) return null;
+  const item = await lockItemById(client, eventsDatabaseId, row.spaceEventId);
+  if (item === null) return null;
+  const pending = item.deletedAt === null ? await pendingPushTo(client, source, item.id) : null;
+  if (item.deletedAt === null && (pending === null || pending.isEnded)) return null;
+  return leftOf(client, change, item, false);
 }
 
 /** What is left of the change of `item`, live or trashed, which the space cannot take now. */
