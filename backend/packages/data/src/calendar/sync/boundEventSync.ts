@@ -852,7 +852,7 @@ async function writeInSpace(
           (await isNewerVersion(client, events.id, binding.masterEventId, change)));
   const mayWrite =
     membership.role !== "viewer" && (isSource || (followsCopy && (await isSameEvent(client, events.id, binding))));
-  if (isSource && options.calendarFacts != null && change.kind !== "cancel" && seriesRemoteIdOf(row) === null) {
+  if (isSource && options.calendarFacts != null && change.kind !== "cancel") {
     await restateEventCalendarFacts(
       client,
       binding.masterEventId,
@@ -1118,7 +1118,7 @@ export interface BoundChangeOptions {
    * by now, under the locks of the change and before any item is locked.
    */
   settleNamedDay?: (client: PoolClient, day: NamedDay) => Promise<BoundSpaceOutcome>;
-  /** For a series master or single Event: what the copy says of the meeting, for an Event it is the source of. */
+  /** What the copy says of the meeting, a series with its days, for an Event it is the source of. */
   calendarFacts?: EventCalendarFacts | null;
   /** For a series: the days the calendar has an exception of, those the same pass brings included. */
   exceptionDays?: ReadonlySet<string>;

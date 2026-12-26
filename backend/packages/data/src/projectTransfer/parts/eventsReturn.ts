@@ -144,16 +144,16 @@ async function restoreDaysElsewhere(
 }
 
 /** A companion that moved into the space is the page of its subscribed event again. */
-async function restoreCompanionKeys(client: PoolClient, spaceId: string): Promise<void> {
+async function restoreCompanionKeys(client: PoolClient, spaceId: string): Promise<number> {
   const companions = await takeSharedCompanions(client, spaceId);
-  const { rowCount } = await client.query(
+  const result = await client.query(
     `UPDATE items SET properties = properties || jsonb_build_object($3::text, c.key)
        FROM unnest($1::uuid[], $2::text[]) AS c(event_id, key)
       WHERE items.tenant_id = app_tenant_default() AND items.id = c.event_id`,
     [companions.map(({ eventId }) => eventId), companions.map(({ key }) => key), SUBSCRIBED_EVENT_KEY_PROPERTY_KEY],
   );
-  // A companion purged in the space meanwhile gets no key back.
-  if ((rowCount ?? 0) > companions.length) throw new Error("A companion's key was given to more than one item");
+  // Fewer than were taken when one was purged in the space meanwhile, which gets no key back.
+  return result.rowCount ?? 0;
 }
 
 async function guardOwnAccounts(

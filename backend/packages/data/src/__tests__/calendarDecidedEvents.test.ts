@@ -3,18 +3,21 @@
 import "../domainWriteHooks.js";
 import type { Pool } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { CORE_TASK_NAMES } from "@alldots/queue";
 import { runAsSystem, runInTenant } from "@alldots/shared";
+import { getEventCalendarFacts, nextLock } from "../calendar/eventCalendarFactsStore.js";
 import { createChokePoint } from "../chokePoint/chokePoint.js";
 import { withCalendarLocks } from "../calendar/calendarLockRead.js";
 import {
   createChangeEventInviteesRouteHandler,
   createEventAttendanceRouteHandler,
+  createRespondToEventAttendanceRouteHandler,
 } from "../calendar/eventAttendanceRouteHandlers.js";
 import { readCalendarTimeline } from "../calendar/timelineRead.js";
 import { withTransaction } from "../db/pool.js";
 import { materializeEventOccurrence } from "../calendar/materializeEventOccurrence.js";
 import { leaveSpace } from "../tenancy/spaceMembers.js";
-import { remoteEvent, runQueuedBoundEventPushes } from "../testSupport/accountCalendarFixture.js";
+import { remoteEvent, runBoundEventReply, runQueuedBoundEventPushes } from "../testSupport/accountCalendarFixture.js";
 import { boundEventWorlds, type BoundWorld, type Person } from "../testSupport/boundEventWorld.js";
 import { queuedJobs } from "../testSupport/projectTransferFixtures.js";
 import { createRuntimeRolePool, getTestPool, resetDatabase } from "../testSupport/testDb.js";
@@ -222,6 +225,61 @@ describe("private details of a locked Event", () => {
   });
 });
 
+describe("how a lock changes", () => {
+  it.each([
+    ["organizedByOthers stays without a guest", "organizedByOthers", null, true, "organizedByOthers"],
+    ["readOnlyCalendar stays without a guest", "readOnlyCalendar", null, true, "readOnlyCalendar"],
+    ["readOnlyCalendar gives way to the organizer", "readOnlyCalendar", "organizedByOthers", true, "organizedByOthers"],
+    ["a mirror lifts no guest lock", "guestsInvited", null, false, "guestsInvited"],
+    ["the source of truth lifts it", "guestsInvited", null, true, null],
+    ["an open Event is locked by the first guest", null, "guestsInvited", false, "guestsInvited"],
+  ] as const)("%s", (_what, stored, next, isSourceOfTruth, expected) => {
+    expect(nextLock(stored, next, isSourceOfTruth)).toBe(expected);
+  });
+
+  const lockOf = (world: BoundWorld, eventId: string) =>
+    kit.as(world, world.a, () =>
+      withTransaction(pool, async (client) => (await getEventCalendarFacts(client, eventId))?.lock ?? null),
+    );
+
+  it("is lifted by the sync of the source that finds the last guest gone", async () => {
+    const { world, eventId } = await guestMeeting();
+    world.a.fake.putEvent("work", meeting({ etag: '"meeting-3"', organizer: ME, attendees: [] }));
+    await kit.settle(world, [world.a]);
+
+    expect(await lockOf(world, eventId)).toBeNull();
+  });
+
+  it("is a series' for a guest of one day alone, until that day has none", async () => {
+    const weekly = { recurrenceRule: "FREQ=WEEKLY;BYDAY=TH" };
+    const world = await kit.newWorld();
+    const seriesId = await kit.attachRemote(world, world.a, meeting({}, weekly));
+    const day = (etag: string, attendees: (typeof GUEST)[]) =>
+      remoteEvent(
+        "meeting-day",
+        {
+          name: "Planning",
+          date: "2027-01-14",
+          timeFrom: "11:00",
+          timeZone: "Europe/Prague",
+          recurrenceId: "2027-01-14T10:00",
+        },
+        { etag, organizer: ME, attendees, seriesRemoteId: "meeting", icalUid: "meeting@provider.example" },
+      );
+    world.a.fake.putEvent("work", day('"day-1"', [GUEST]));
+    await kit.settle(world, [world.a]);
+    expect(await lockOf(world, seriesId)).toBe("guestsInvited");
+
+    world.a.fake.putEvent("work", meeting({ etag: '"meeting-2"' }, { ...weekly, name: "Renamed" }));
+    await kit.settle(world, [world.a]);
+    expect(await lockOf(world, seriesId)).toBe("guestsInvited");
+
+    world.a.fake.putEvent("work", day('"day-2"', []));
+    await kit.settle(world, [world.a]);
+    expect(await lockOf(world, seriesId)).toBeNull();
+  });
+});
+
 describe("a second copy of the meeting", () => {
   it("waits for the push of the former source before its member changes the Event", async () => {
     const { world, eventId } = await guestMeeting();
@@ -357,6 +415,56 @@ describe("a meeting somebody else organizes", () => {
     expect(await kit.isCancelled(eventId)).toBe(true);
     expect((await kit.stored(eventId)).deleted).toBe(false);
     expect(writesOf(world.a)).toEqual([]);
+  });
+
+  it("follows a later SEQUENCE an invited member's copy brings before the source's", async () => {
+    const { world, eventId } = await foreignMeeting();
+    world.b.fake.putEvent("work", meeting({ etag: '"meeting-2"', organizer: boss, attendees: [ME] }));
+    await kit.settle(world, [world.a, world.b]);
+
+    world.b.fake.putEvent(
+      "work",
+      meeting({ etag: '"meeting-3"', sequence: 4, organizer: boss, attendees: [ME] }, { timeFrom: "16:00" }),
+    );
+    await kit.settle(world, [world.b]);
+
+    expect((await kit.stored(eventId)).properties.timeFrom).toBe("16:00");
+  });
+
+  it("sends an invited member's answer to one day for that day alone", async () => {
+    const world = await kit.newWorld();
+    const weekly = { recurrenceRule: "FREQ=WEEKLY;BYDAY=TH" };
+    const seriesId = await kit.attachRemote(world, world.a, meeting({}, weekly));
+    const invited = { ...ME, status: "needsAction" };
+    const asked = meeting({ etag: '"meeting-2"', organizer: boss, attendees: [invited] }, weekly);
+    world.a.fake.putEvent("work", asked);
+    await kit.settle(world, [world.a]);
+    world.b.fake.putEvent("work", asked);
+    await kit.settle(world, [world.a, world.b]);
+
+    const answer = await kit.as(world, world.b, () =>
+      createRespondToEventAttendanceRouteHandler(pool)({
+        params: { id: `${seriesId}@2027-01-14` },
+        body: { response: "accepted", onlyOccurrence: true },
+        identity: { user: { id: world.b.userId } },
+      }),
+    );
+    expect(answer.status).toBe(202);
+    for (const reply of (await queuedJobs(admin)).filter(
+      (job) => job.task === CORE_TASK_NAMES.CALENDAR_BOUND_EVENT_REPLY,
+    )) {
+      await runBoundEventReply(pool, reply.tenantId!, reply.payload, world.b.fake);
+    }
+
+    const { rows } = await admin.query<{ item_id: string }>(
+      "SELECT item_id FROM member_property_values WHERE tenant_id = $1 AND user_id = $2",
+      [world.space, world.b.userId],
+    );
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.item_id).not.toBe(seriesId);
+    expect((await kit.stored(rows[0]!.item_id)).properties.date).toBe("2027-01-14");
+    const writes = world.b.fake.writes.filter(({ kind }) => kind !== "get");
+    expect(writes).toMatchObject([{ kind: "respond" }]);
   });
 
   it("takes no version from a copy a member imported, however late its SEQUENCE", async () => {

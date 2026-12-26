@@ -428,10 +428,6 @@ export async function deleteBoundEventPush(client: Queryable, eventItemId: strin
 
 const personFieldsRow = z.object({ person_fields: z.array(z.enum(DAY_FIELDS)) });
 
-/**
- * The fields of an occurrence item whose value a person wrote last. A write of the item records them while it holds the
- * item's row, so read this with that row locked.
- */
 const detailFieldsRow = z.object({ detail_fields: z.array(z.string()) });
 
 /** The private details the recorded change of the item names. */
@@ -442,6 +438,10 @@ export async function listDetailFields(client: Queryable, eventItemId: string): 
   return new Set(rows.flatMap((row) => detailFieldsRow.parse(row).detail_fields));
 }
 
+/**
+ * The fields of an occurrence item whose value a person wrote last. A write of the item records them while it holds the
+ * item's row, so read this with that row locked.
+ */
 export async function listPersonFields(client: Queryable, eventItemId: string): Promise<Set<DayField>> {
   const { rows } = await client.query<Record<string, unknown>>(
     "SELECT person_fields FROM bound_event_push_state WHERE event_item_id = $1",

@@ -549,7 +549,8 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
     row is open. `lock` is `organizedByOthers` when the source's account is only an attendee, else `readOnlyCalendar`
     for a read-only calendar, else `guestsInvited` with a guest besides the account. The move and the sync of the source
     are its writers, and the sync of any copy a locked Event takes a change from raises `sequence`; a sync that finds the first guest, or the last one gone, changes the lock in the transaction that
-    applies the change. A lock outlives its source: `organizedByOthers` stays, `readOnlyCalendar` gives way only to
+    applies the change. A series has one lock, the strongest its master or any day of its own in that calendar gives, so a
+    guest of one day alone locks it until that day has none. A lock outlives its source: `organizedByOthers` stays, `readOnlyCalendar` gives way only to
     `organizedByOthers`, and `guestsInvited` is lifted when the sync of a `sourceOfTruth` finds the last guest gone.
     The facts go with the sharing.
     A locked Event takes a provider change from its source, from a `writable` `observer` that may change it, and from
