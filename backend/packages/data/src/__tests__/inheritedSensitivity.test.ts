@@ -562,6 +562,30 @@ describe("sensitivity inherited through relation edges (issue #1999)", () => {
   });
 
   describe("lists and queries", () => {
+    it("leaves the pages under a sensitive item out of an agent's list, a nested one too, until it may read", async () => {
+      const project = await newProject();
+      const under = async (parentItemId: string) => {
+        const output = await inTransaction((client) =>
+          createSubpageWithClient(client, { parent: { itemId: parentItemId }, title: "Below a record" }, "user"),
+        );
+        const page = output.pages[0];
+        if (!page) throw new Error("Missing subpage");
+        return page.pageItemId;
+      };
+      const subpage = await under((await newRecord()).id);
+      const nested = await under(subpage);
+      const { rows } = await adminPool.query<{ database_id: string }>("SELECT database_id FROM items WHERE id = $1", [
+        subpage,
+      ]);
+      const listed = async () =>
+        ids(await inTenant(() => cp.listItems(rows[0]!.database_id, { reader: project, limit: 200 })));
+
+      expect(await listed()).not.toContain(subpage);
+      expect(await listed()).not.toContain(nested);
+      await setGrant(project, health.id, "read");
+      expect(await listed()).toEqual(expect.arrayContaining([subpage, nested]));
+    });
+
     it("leaves the linked file out of item lists and database.query for an agent and keeps the unlinked files", async () => {
       const project = await newProject();
       const [linked, free] = [await newFile("Linked"), await newFile("Free")];

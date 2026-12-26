@@ -213,6 +213,13 @@ describe("user references of tenant tables", () => {
       insert: `INSERT INTO semp_problems (tenant_id, user_id, category, kind, severity, source_table, source_id, dedupe_key)
                VALUES ($1, $2, 'mail', 'sync', 'warning', 'mail_account_sync_state', gen_random_uuid(), 'key')`,
     },
+    {
+      table: "shared_health_records",
+      column: "user_id",
+      deleteRule: "c",
+      insert: `INSERT INTO shared_health_records (tenant_id, item_id, user_id, source_item_id)
+               VALUES ($1, gen_random_uuid(), $2, gen_random_uuid())`,
+    },
   ];
   const UNEXERCISED_TABLES = [
     ["agent_guidance_drift_findings", "resolved_by"],

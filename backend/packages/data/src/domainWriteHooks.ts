@@ -15,7 +15,17 @@ import {
   sharedCopyEdgeWriteHook,
   sharedCopyItemRestoreHook,
   sharedCopyItemUpdateHook,
+  sharedCopyItemDeleteHook,
+  sharedCopyItemPurgeHook,
 } from "./projectTransfer/sharedCopyHooks.js";
+import {
+  sharedHealthEdgeChangedHook,
+  sharedHealthItemDeleteHook,
+  sharedHealthItemPurgeHook,
+  sharedHealthItemRestoreHook,
+} from "./projectTransfer/sharedHealthRecords/hooks.js";
+import { eraseRecordsOfMember, queueAccountErasure } from "./projectTransfer/sharedHealthRecords/lifecycle.js";
+import { registerAccountErasureHook, registerMembershipEndHook } from "./tenancy/membershipsStore.js";
 import { inboxTypeLockWriteHook, inboxTypeLockChangedHook } from "./inbox/inboxTypeLockHook.js";
 import { inboxTypeEdgeChangedHook } from "./inbox/inboxTypeEdgeHook.js";
 import { prepareProjectWrite, projectWriteTransform } from "./projects/projectWriteTransform.js";
@@ -602,6 +612,9 @@ const itemDeleteHooks: readonly ItemDeleteHook[] = [
   trashedRegularDayHook,
   nextOccurrenceSeriesItemDeleteHook,
   itemSearchDeleteHook,
+  // Where a copy in a shared project is followed or shown.
+  sharedCopyItemDeleteHook,
+  sharedHealthItemDeleteHook,
   // A user's or agent's trash of a Mailboxes item is refused (only the mailbox removal, as the system writer,
   // trashes it).
   mailboxDeleteHook,
@@ -643,6 +656,7 @@ const itemDeleteHooks: readonly ItemDeleteHook[] = [
 /** Per restored row of the cascade; a restore sends no invitation. */
 const itemRestoreHooks: readonly ItemRestoreHook[] = [
   sharedCopyItemRestoreHook,
+  sharedHealthItemRestoreHook,
   // A space's MCP server is restored by its owner or the system alone.
   mcpServerItemTrashHook,
   // Another member's restore of a bound space Event is refused unless the member allows it.
@@ -692,6 +706,8 @@ const itemPurgeHooks: readonly ItemPurgeHook[] = [
   mailItemPurgeHook,
   // The day of a purged occurrence item stays cancelled on its live series.
   cancelledOccurrencePurgeHook,
+  sharedCopyItemPurgeHook,
+  sharedHealthItemPurgeHook,
 ];
 
 const relationEdgeWriteHooks: readonly RelationEdgeWriteHook[] = [
@@ -731,6 +747,7 @@ const relationEdgeDeleteHooks: readonly RelationEdgeDeleteHook[] = [
 
 const relationEdgeChangedHooks: readonly RelationEdgeChangedHook[] = [
   sharedCopyEdgeChangedHook,
+  sharedHealthEdgeChangedHook,
   itemSearchEdgeChangedHook,
   inboxTypeLockChangedHook,
   // Removing a `Files.events` edge ends the file's company link. Must precede `linkRuleEdgeHook`: it reads the
@@ -793,6 +810,9 @@ for (const hook of itemCreateHooks) registerItemCreateHook(hook);
 for (const hook of itemUpdateHooks) registerItemUpdateHook(hook);
 for (const hook of personalValueWriteHooks) registerPersonalValueWriteHook(hook);
 for (const hook of itemDeleteHooks) registerItemDeleteHook(hook);
+// A member who goes takes the copies of their health records along.
+registerMembershipEndHook(eraseRecordsOfMember);
+registerAccountErasureHook(queueAccountErasure);
 for (const hook of itemRestoreHooks) registerItemRestoreHook(hook);
 for (const hook of itemPurgeHooks) registerItemPurgeHook(hook);
 for (const hook of relationEdgeWriteHooks) registerRelationEdgeWriteHook(hook);
