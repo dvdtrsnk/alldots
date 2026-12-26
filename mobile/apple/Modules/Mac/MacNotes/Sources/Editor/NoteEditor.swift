@@ -162,6 +162,7 @@ extension NoteEditor {
     }
 
     private func show(_ state: NoteEditorState) {
+        textView.isEditable = !state.readOnly
         let face = NoteFace(
             phase: state.phase,
             title: state.path.last?.title ?? state.title,

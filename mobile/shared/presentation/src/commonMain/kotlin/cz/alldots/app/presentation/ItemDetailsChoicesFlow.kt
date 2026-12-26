@@ -60,6 +60,10 @@ internal class ItemDetailsChoicesFlow(
             host.update { it.searching(action.text, callbacks.current()?.projects.orEmpty().writable()) }
             return
         }
+        loadChoices()
+    }
+
+    private fun loadChoices() {
         if (job?.isActive == true || callbacks.current() != null) return
         host.update { it.copy(choices = ChoicesPhase.LOADING) }
         val revision = ownRevision
