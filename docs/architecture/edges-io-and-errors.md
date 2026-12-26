@@ -82,7 +82,8 @@ answer an empty list. An item of a disabled app module is not looked for.
   new item is put under, through the same route, with the role read as for any request there, and answers with
   `X-Alldots-Space`. Databases, properties and relation definitions are translated by key, copied people, companies
   and files to their copies; properties that are personal in a space are written as the member's own, and those a
-  personal tenant lacks are left out. Every non-`GET` route is in that list, in `STAYING_ROUTES` or in
+  personal tenant lacks are left out. A column key a return gave anew is replaced by the new one wherever a followed write names a column: a value, the
+  relation of the path, a new item's relations and a view's configuration. Every non-`GET` route is in that list, in `STAYING_ROUTES` or in
   `FILTERED_READS`; a test fails for one in none. The writes to an inline database, its properties and views follow it
   by its own id, and a restore from the trash and an upload that attaches to an item follow that item.
 - A create or a relation write that links an item that stayed to one that moved leads to the latter's copy, or becomes

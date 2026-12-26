@@ -4,10 +4,11 @@
   finding. The exceptions are the purge of a whole tenant (`tenantPurge`) and the move
   of a project between its owner's personal tenant and the project's space
   (`packages/data/src/projectTransfer/`), which takes whole rows from one tenant to the
-  other, and the pointer a late relation write across a personal tenant and a space is stored as in
-  `personal_space_links` (the SQL is `projectTransfer/personalSpaceLinksStore.ts`; written by
-  `projectTransfer/pointerEdges.ts` and `tasks/completeInMovedEvent.ts`, and a completion pointer removed by
-  `tasks/taskCompletedInEventHook.ts` and `tasks/taskHostEventRouteHandlers.ts`), because no edge crosses tenants
+  other. In `personal_space_links` alone there are further writers, because no edge crosses tenants: of the pointer a
+  late relation write is stored as, `projectTransfer/pointerEdges.ts` and, for a task closed in a moved Event,
+  `tasks/completeInMovedEvent.ts`; of the removal of a task's completion pointer, that file,
+  `tasks/taskCompletedInEventHook.ts` and `tasks/taskHostEventRouteHandlers.ts`; and of the links of mail threads added
+  to a shared project, `mail/`. All go through that table's store
   (`docs/architecture/data-model-and-writes.md`, *One write path*).
  
 - The backend assumes the first version: the schema is `0001_baseline.sql`, edited in

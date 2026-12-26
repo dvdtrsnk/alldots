@@ -1023,6 +1023,7 @@ const EXPECTED_RUNTIME_EXPORTS = [
   "removePointerEdge",
   "removePointers",
   "removeSpaceMember",
+  "renameColumns",
   "renderInboxCardThreadContext",
   "renderSempReplyFailure",
   "repairInterruptedSempMessages",
