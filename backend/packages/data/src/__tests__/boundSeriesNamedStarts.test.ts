@@ -2,7 +2,7 @@ import "../domainWriteHooks.js";
 import { syncAccountCalendars } from "../testSupport/accountCalendarFixture.js";
 import { DateTime } from "luxon";
 import type { Pool } from "pg";
-import { runAsSystem, runInTenant } from "@alldots/shared";
+import { runAsSystem, runInSpace, runInTenant } from "@alldots/shared";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { z } from "zod";
 import type { RemoteEventFields } from "../calendar/sync/adapter.js";
@@ -12,6 +12,21 @@ import { parseCalendarResource, updateResource } from "../calendar/sync/adapters
 import { keptRecurrenceLines } from "../calendar/sync/adapters/google/googleCalendarMapping.js";
 import { handleCalendarBoundEventPushTask } from "../calendar/sync/boundEventPushJob.js";
 import { handleCalendarAccountSyncTask } from "../calendar/sync/calendarAccountSyncJob.js";
+import { createEndEventSeriesRouteHandler } from "../calendar/eventSeriesRouteHandlers.js";
+import { handleCalendarAccountCleanupTask } from "../calendar/sync/calendarAccountCleanupJob.js";
+import { listPersonFields } from "../calendar/sync/boundEventPushStore.js";
+import { getDatabaseByModuleId } from "../chokePoint/databasesStore.js";
+import { getPropertyByKey } from "../chokePoint/propertiesStore.js";
+import { setRelationWithClient } from "../chokePoint/relationOps.js";
+import { requireAffectedRows, withTransaction } from "../db/pool.js";
+import type { BlobStorageWriter } from "../mail/blobStorage.js";
+import { removeMailbox } from "../mail/mailboxRemoval.js";
+import { createActionQueueAffinity } from "../scheduler/actions.js";
+import { CALENDARS_MODULE_ID } from "../seed/calendarsKeys.js";
+import { EVENTS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
+import { purgeExpiredTrash } from "../trash/purgeExpiredTrash.js";
+import { createProjectTreeWorld } from "../testSupport/projectTreeFixtures.js";
+import { prepareShare, runTransferStrictly } from "../testSupport/projectTransferFixtures.js";
 import { exclusionsAt } from "../calendar/syncedEventFields.js";
 import { leaveSpace } from "../tenancy/spaceMembers.js";
 import { boundEventWorlds, exceptionOf, weekly } from "../testSupport/boundEventWorld.js";
@@ -886,16 +901,159 @@ describe("a trashed exception of the provider's, and the series then starts at a
     return itemId;
   };
 
-  it.each(PLACES)("$place: its purge keeps the day off the series", async ({ place }) => {
-    await withSeries(place, VEVENTS, async (s) => {
-      const itemId = await trashedAndMoved(s, place);
-      await runInTenant(tenantOf(s, place), () =>
-        createChokePoint(pool).purgeExpiredTrashSubtree(itemId, new Date("2100-01-01T00:00:00Z")),
-      );
+  const NO_BLOBS: BlobStorageWriter = {
+    delete: async () => {},
+    writeStream: () => Promise.reject(new Error("No blob is written here")),
+    readStream: () => {
+      throw new Error("No blob is read here");
+    },
+  };
+  const PURGES = [
+    {
+      by: "by hand",
+      purge: async (tenantId: string, itemId: string): Promise<void> => {
+        await runInTenant(tenantId, () =>
+          createChokePoint(pool).purgeExpiredTrashSubtree(itemId, new Date("2100-01-01T00:00:00Z")),
+        );
+      },
+    },
+    {
+      by: "by the sweep",
+      purge: async (tenantId: string, itemId: string): Promise<void> => {
+        // Raw SQL: only time brings a trashed item past its retention.
+        const aged = await admin.query("UPDATE items SET deleted_at = $2 WHERE id = $1", [
+          itemId,
+          new Date(Date.now() - 31 * 86_400_000),
+        ]);
+        requireAffectedRows(aged, "the trashed item");
+        expect(await runInTenant(tenantId, () => purgeExpiredTrash(pool, NO_BLOBS))).toBe(1);
+      },
+    },
+  ];
+
+  it.each(PURGES)("personal: its purge $by keeps the day off the series in the app", async ({ purge }) => {
+    await withSeries("personal", VEVENTS, async (s) => {
+      const itemId = await trashedAndMoved(s, "personal");
+      await purge(tenantOf(s, "personal"), itemId);
 
       expect((await s.properties(s.seriesId)).exceptionDates).toEqual([`${DAY}T10:00`]);
-      expect(await shownOn(s, place, DAY)).toEqual([]);
+      expect(await shownOn(s, "personal", DAY)).toEqual([]);
     });
+  });
+
+  it.each(PURGES)(
+    "personal: its purge $by after the trash was sent keeps the day off the series and in the source's calendar",
+    async ({ purge }) => {
+      await withSeries("personal", VEVENTS, async (s) => {
+        const itemId = await exception(tenantOf(s, "personal"));
+        await s.trash(itemId);
+        await send(s, itemId);
+        await s.pass();
+        await s.edit(s.seriesId, { timeFrom: "10:00", timeTo: "10:30" });
+        await purge(tenantOf(s, "personal"), itemId);
+        await send(s, s.seriesId);
+        await s.pass();
+
+        expect((await s.properties(s.seriesId)).exceptionDates).toEqual([`${DAY}T10:00`]);
+        expect(await shownOn(s, "personal", DAY)).toEqual([]);
+        expect(linesOf(s.vevents()[0], "EXDATE")).toEqual([`EXDATE;${at(DAY, "100000")}`]);
+      });
+    },
+  );
+
+  // Personally, a purge before the trash's push ran drops that push, and the next pass brings the day back: a limit.
+  it.each(PURGES)(
+    "space: its purge $by keeps the day off the series and excludes it in the source's calendar",
+    async ({ purge }) => {
+      const place = "space";
+      await withSeries(place, VEVENTS, async (s) => {
+        const itemId = await trashedAndMoved(s, place);
+        await purge(tenantOf(s, place), itemId);
+        expect((await s.properties(s.seriesId)).exceptionDates).toEqual([`${DAY}T10:00`]);
+
+        await send(s, s.seriesId);
+        await s.pass();
+
+        expect((await s.properties(s.seriesId)).exceptionDates).toEqual([`${DAY}T10:00`]);
+        expect(await shownOn(s, place, DAY)).toEqual([]);
+        expect(linesOf(s.vevents()[0], "EXDATE")).toEqual([`EXDATE;${at(DAY, "100000")}`]);
+      });
+    },
+  );
+
+  it("the attach of its series keeps the day off the series and excludes it in the source's calendar", async () => {
+    await withSeries("personal", VEVENTS, async (s) => {
+      const { bound, worlds: attached } = s;
+      const { a, space } = bound;
+      await trashedAndMoved(s, "personal");
+
+      await attached.writeThrough(bound, a, true);
+      const seriesId = await attached.attach(bound, a, s.seriesId);
+      expect((await attached.stored(seriesId)).properties.exceptionDates).toEqual([`${DAY}T10:00`]);
+
+      await attached.edit(bound, bound.b, seriesId, { name: "Standup" });
+      await runInTenant(space, () =>
+        handleCalendarBoundEventPushTask(pool, { eventItemId: seriesId }, { adapters: s.adapters }),
+      );
+      await s.pass();
+
+      expect((await attached.stored(seriesId)).properties.exceptionDates).toEqual([`${DAY}T10:00`]);
+      expect(await attached.timeline(bound, bound.owner, DAY, DAY)).toEqual([]);
+      expect(linesOf(s.vevents()[0], "SUMMARY", "EXDATE")).toEqual(["SUMMARY:Standup", `EXDATE;${at(DAY, "100000")}`]);
+    });
+  });
+
+  it("the move of its project keeps the day off the series and excludes it in the source's calendar", async () => {
+    await withSeries("personal", VEVENTS, async (s) => {
+      const { bound, worlds: moved } = s;
+      const { a } = bound;
+      const owner = { userId: a.userId, tenantId: a.tenantId, world: await createProjectTreeWorld(pool, a.tenantId) };
+      const [projectId] = await owner.world.newChain(1);
+      if (projectId === undefined) throw new Error("No project was made");
+      await owner.world.link("events", "project", s.seriesId, projectId);
+      await trashedAndMoved(s, "personal");
+      // The move waits for the series' unsent time change.
+      await send(s, s.seriesId);
+
+      const share = await prepareShare(admin, pool, owner, projectId);
+      await runTransferStrictly(pool, share.id);
+      const space = share.spaceTenantId;
+      const shared = { ...bound, space };
+      const asOwner = { ...a, role: "owner" as const };
+      expect((await moved.stored(s.seriesId)).properties.exceptionDates).toEqual([`${DAY}T10:00`]);
+
+      await runInSpace(space, { userId: a.userId, role: "owner" }, async () => {
+        const database = await moved.inTenant(space, (client) => getDatabaseByModuleId(client, EVENTS_MODULE_ID));
+        if (database === null) throw new Error("The space has no Events database");
+        await createChokePoint(pool).updateItem(
+          { databaseId: database.id, itemId: s.seriesId, propertiesPatch: { name: "Standup" } },
+          a.userId,
+          a.userId,
+          { writerKind: "user" },
+        );
+      });
+      await runInTenant(space, () =>
+        handleCalendarBoundEventPushTask(pool, { eventItemId: s.seriesId }, { adapters: s.adapters }),
+      );
+      await s.pass();
+
+      expect((await moved.stored(s.seriesId)).properties.exceptionDates).toEqual([`${DAY}T10:00`]);
+      expect(await moved.timeline(shared, asOwner, DAY, DAY)).toEqual([]);
+      expect(linesOf(s.vevents()[0], "SUMMARY", "EXDATE")).toEqual(["SUMMARY:Standup", `EXDATE;${at(DAY, "100000")}`]);
+    });
+  });
+
+  // A series that follows a calendar is not split, so no source calendar has the new series.
+  it("the split of its series keeps the day off the new series", async () => {
+    const { world, seriesId, itemId } = await localSeriesWithException();
+    const { owner } = world;
+    await worlds.trash(world, owner, itemId);
+    await worlds.edit(world, owner, seriesId, { timeFrom: "10:00", timeTo: "10:30" });
+
+    const { item } = await worlds.split(world, owner, seriesId, { from: DAY });
+
+    expect((await worlds.stored(item.id)).properties.exceptionDates).toEqual([`${DAY}T10:00`]);
+    expect(await worlds.timeline(world, owner, DAY, DAY)).toEqual([]);
   });
 
   it.each(PLACES)("$place: its restore puts the day back at the series' new start", async ({ place }) => {
@@ -909,6 +1067,303 @@ describe("a trashed exception of the provider's, and the series then starts at a
   });
 });
 
+/**
+ * A space series of an own rule with a provider's exception of `DAY`, which follows no calendar any more: the member
+ * who attached it has left. Only such a series is split and ended from a day on.
+ */
+async function localSeriesWithException() {
+  const world = await worlds.newWorld();
+  const { a } = world;
+  const { seriesId, remoteId } = await worlds.attachOwnRecurrence(world, a);
+  a.fake.putEvent("work", exceptionOf(remoteId, DAY, { timeFrom: "14:00", timeTo: "14:30" }));
+  await worlds.pass(a);
+  const [exception] = await worlds.occurrencesOf(seriesId);
+  if (exception === undefined) throw new Error("The pass made no item of the exception");
+  expect(exception.properties).toMatchObject({ recurrenceId: `${DAY}T09:00` });
+  expect(exception.properties.occurrenceDate).toBeUndefined();
+  await runAsSystem("test", () => leaveSpace(pool, world.space, a.userId));
+  return { world, seriesId, itemId: exception.id };
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+describe("what the trash writes down", () => {
+  const OVERRIDE = [
+    "SUMMARY:Moved",
+    `RECURRENCE-ID;${at(DAY, "090000")}`,
+    `DTSTART;${at(DAY, "140000")}`,
+    `DTEND;${at(DAY, "143000")}`,
+  ];
+  const VEVENTS = { vevents: [WEEKLY, OVERRIDE] };
+
+  const itemNaming = async (tenantId: string, start: string): Promise<string> => {
+    const { rows } = await admin.query(
+      "SELECT id FROM items WHERE tenant_id = $1 AND properties->>'recurrenceId' = $2",
+      [tenantId, start],
+    );
+    return z.object({ id: z.uuid() }).parse(rows[0]).id;
+  };
+
+  const pushRow = z.object({ event_item_id: z.uuid(), status: z.string(), revision: z.number() });
+  /** The pushes recorded for these Events, personally or in a space. */
+  const pushesOf = async (ids: readonly string[]) => {
+    const { rows } = await admin.query(
+      `SELECT event_item_id, status, desired_revision::int AS revision FROM calendar_event_push_state
+        WHERE event_item_id = ANY($1::uuid[])
+       UNION ALL
+       SELECT event_item_id, status, desired_revision::int FROM bound_event_push_state
+        WHERE event_item_id = ANY($1::uuid[])`,
+      [ids],
+    );
+    return z.array(pushRow).parse(rows);
+  };
+  const personFields = (tenantId: string, itemId: string) =>
+    runInTenant(tenantId, async () => [...(await listPersonFields(pool, itemId))].sort());
+
+  /** The trash by `act` stores the day and leaves the version and what a person wrote as they were. */
+  async function storesTheDay(tenantId: string, itemId: string, act: () => Promise<unknown>): Promise<void> {
+    const before = await worlds.stored(itemId);
+    const chosen = await personFields(tenantId, itemId);
+    expect(before.properties.occurrenceDate).toBeUndefined();
+
+    await act();
+
+    const after = await worlds.stored(itemId);
+    expect(after).toMatchObject({ deleted: true, version: before.version });
+    expect(after.properties.occurrenceDate).toBe(DAY);
+    expect(await personFields(tenantId, itemId)).toEqual(chosen);
+  }
+
+  it.each(PLACES)("$place: a person's trash", async ({ place }) => {
+    await withSeries(place, VEVENTS, async (s) => {
+      const tenantId = place === "space" ? s.bound.space : s.bound.a.tenantId;
+      const itemId = await itemNaming(tenantId, `${DAY}T09:00`);
+      const seriesPushes = await pushesOf([s.seriesId]);
+
+      await storesTheDay(tenantId, itemId, () => s.trash(itemId));
+
+      // The trash's own push, recorded once.
+      expect(await pushesOf([itemId])).toEqual([{ event_item_id: itemId, status: "pending", revision: 1 }]);
+      expect(await pushesOf([s.seriesId])).toEqual(seriesPushes);
+    });
+  });
+
+  it("the trash of the calendar, which takes the series along", async () => {
+    await withSeries("personal", VEVENTS, async (s) => {
+      const { a } = s.bound;
+      const itemId = await itemNaming(a.tenantId, `${DAY}T09:00`);
+      const calendarsId = await s.worlds.inTenant(a.tenantId, async (client) => {
+        const calendars = await getDatabaseByModuleId(client, CALENDARS_MODULE_ID);
+        if (calendars === null) throw new Error("The member has no Calendars database");
+        return calendars.id;
+      });
+      const own = await runInTenant(a.tenantId, () =>
+        createChokePoint(pool).createItem(
+          { databaseId: calendarsId, properties: { name: "Home" } },
+          a.userId,
+          a.userId,
+          { writerKind: "user" },
+        ),
+      );
+      // Only an own calendar is trashed by a person, so the series and its exception move to one first.
+      for (const eventId of [s.seriesId, itemId]) await moveToCalendar(a, eventId, own.id);
+
+      await storesTheDay(a.tenantId, itemId, () =>
+        runInTenant(a.tenantId, () =>
+          createChokePoint(pool).softDeleteItem(calendarsId, own.id, a.userId, { writerKind: "user" }),
+        ),
+      );
+      expect((await s.worlds.stored(s.seriesId)).deleted).toBe(true);
+    });
+  });
+
+  async function moveToCalendar(person: { tenantId: string; userId: string }, eventId: string, calendarId: string) {
+    await runInTenant(person.tenantId, () =>
+      withTransaction(pool, async (client) => {
+        const events = await getDatabaseByModuleId(client, EVENTS_MODULE_ID);
+        const property = events === null ? null : await getPropertyByKey(client, events.id, "calendar");
+        if (property === null) throw new Error("Events has no calendar property");
+        await setRelationWithClient(
+          client,
+          { relationPropertyId: property.id, callerItemId: eventId, targetItemId: calendarId },
+          { writerKind: "user" },
+          person.userId,
+        );
+      }),
+    );
+  }
+
+  it("the delete of this and following", async () => {
+    const { world, seriesId, itemId } = await localSeriesWithException();
+    const { owner } = world;
+
+    await storesTheDay(world.space, itemId, () =>
+      worlds.as(world, owner, () =>
+        createEndEventSeriesRouteHandler(pool)({
+          params: { seriesId },
+          body: { from: DAY },
+          identity: { user: { id: owner.userId } },
+        }),
+      ),
+    );
+    expect(
+      await pushesOf([itemId, seriesId]).then((rows) => rows.filter(({ status }) => status === "pending")),
+    ).toEqual([]);
+  });
+
+  it("a pass that finds the exception gone", async () => {
+    await withSeries("personal", VEVENTS, async (s) => {
+      const { tenantId } = s.bound.a;
+      const itemId = await itemNaming(tenantId, `${DAY}T09:00`);
+      s.put([...WEEKLY, `EXDATE;${at(DAY, "090000")}`]);
+
+      await storesTheDay(tenantId, itemId, () => s.pass());
+
+      expect(await pushesOf([itemId, s.seriesId])).toEqual([]);
+    });
+  });
+
+  it("the cleanup of a disconnected account", async () => {
+    await withSeries("personal", VEVENTS, async (s) => {
+      const { tenantId } = s.bound.a;
+      const itemId = await itemNaming(tenantId, `${DAY}T09:00`);
+
+      await storesTheDay(tenantId, itemId, async () => {
+        await runInTenant(tenantId, () =>
+          removeMailbox(pool, s.accountId, { queueAffinity: createActionQueueAffinity() }),
+        );
+        await runInTenant(tenantId, () => handleCalendarAccountCleanupTask(pool, { accountItemId: s.accountId }));
+      });
+
+      expect(await pushesOf([itemId, s.seriesId])).toEqual([]);
+    });
+  });
+
+  it.each(PLACES)(
+    "$place: CONTROL an extra date, a former start and a day of its own are as they were",
+    async ({ place }) => {
+      const extra = [
+        "SUMMARY:Extra",
+        `RECURRENCE-ID;${at(DAY, "150000")}`,
+        `DTSTART;${at(DAY, "160000")}`,
+        `DTEND;${at(DAY, "163000")}`,
+      ];
+      const vevents = [[...WEEKLY, `RDATE;${at(DAY, "150000")}`], OVERRIDE, extra];
+      await withSeries(place, { vevents }, async (s) => {
+        const tenantId = place === "space" ? s.bound.space : s.bound.a.tenantId;
+        const dayOf = async (id: string) => (await s.properties(id)).occurrenceDate;
+        const extraId = await itemNaming(tenantId, `${DAY}T15:00`);
+        const formerId = await itemNaming(tenantId, `${DAY}T09:00`);
+        const openedId = await s.open("2026-12-16");
+
+        await s.trash(extraId);
+        await s.trash(openedId);
+        await s.edit(s.seriesId, { timeFrom: "10:00", timeTo: "10:30" });
+        await s.trash(formerId);
+
+        expect([await dayOf(extraId), await dayOf(formerId), await dayOf(openedId)]).toEqual([
+          undefined,
+          undefined,
+          "2026-12-16",
+        ]);
+      });
+    },
+  );
+});
+
+// ---------------------------------------------------------------------------------------------------------------------
+describe("a trashed exception of the provider's, restored", () => {
+  const VEVENTS = {
+    vevents: [
+      WEEKLY,
+      [
+        "SUMMARY:Moved",
+        `RECURRENCE-ID;${at(DAY, "090000")}`,
+        `DTSTART;${at(DAY, "140000")}`,
+        `DTEND;${at(DAY, "143000")}`,
+      ],
+    ],
+  };
+  const itemOfDay = async (tenantId: string): Promise<string> => {
+    const { rows } = await admin.query(
+      "SELECT id FROM items WHERE tenant_id = $1 AND properties->>'recurrenceId' = $2",
+      [tenantId, `${DAY}T09:00`],
+    );
+    return z.object({ id: z.uuid() }).parse(rows[0]).id;
+  };
+  const move = (s: Series) => s.edit(s.seriesId, { timeFrom: "10:00", timeTo: "10:30" });
+
+  it.each(
+    [{ restored: "before" }, { restored: "after" }].flatMap((when) => [
+      { ...when, trash: "waiting" },
+      { ...when, trash: "sent" },
+    ]),
+  )("in a space, $restored the series was moved, with its trash $trash", async ({ restored, trash }) => {
+    await withSeries("space", VEVENTS, async (s) => {
+      const itemId = await itemOfDay(s.bound.space);
+      await s.trash(itemId);
+      if (trash === "sent") await send(s, itemId);
+      if (restored === "before") await s.restore(itemId);
+      await move(s);
+      if (restored === "after") await s.restore(itemId);
+
+      await send(s, s.seriesId);
+      await send(s, itemId);
+      for (let run = 0; run < 3; run += 1) {
+        const item = await s.worlds.stored(itemId);
+        expect(item.deleted).toBe(false);
+        expect(item.properties.occurrenceDate ?? null).toBeNull();
+        expect((await s.properties(s.seriesId)).exceptionDates ?? []).toEqual([]);
+        expect(await shownOn(s, "space", DAY)).toEqual([`${DAY} 14:00`]);
+        // With the trash still waiting the override keeps its former RECURRENCE-ID, which is a limit.
+        if (trash === "sent") {
+          expect(s.vevents().flatMap((lines) => linesOf(lines, "RECURRENCE-ID"))).toEqual([
+            `RECURRENCE-ID;${at(DAY, "100000")}`,
+          ]);
+        }
+        await s.pass();
+      }
+    });
+  });
+
+  it.each([{ trash: "waiting" }, { trash: "sent" }])(
+    "personally, moved between its trash ($trash) and its restore, then shared: a later source keeps the day",
+    async ({ trash }) => {
+      await withSeries("personal", VEVENTS, async (s) => {
+        const { bound, worlds: shared } = s;
+        const { a, b, space, owner } = bound;
+        const itemId = await itemOfDay(a.tenantId);
+        await s.trash(itemId);
+        if (trash === "sent") await send(s, itemId);
+        await move(s);
+        await s.restore(itemId);
+        await send(s, s.seriesId);
+        await send(s, itemId);
+        await s.pass();
+
+        await shared.writeThrough(bound, a, true);
+        await shared.writeThrough(bound, b, true);
+        const seriesId = await shared.attach(bound, a, s.seriesId);
+        b.fake.putEvent("work", weekly("copy", { timeFrom: "10:00", timeTo: "10:30" }, { icalUid: CALDAV_SERIES_ID }));
+        await shared.pass(b);
+        await runAsSystem("test", () => leaveSpace(pool, space, a.userId));
+        await shared.pass(b);
+        expect((await shared.active(bound, seriesId)).filter((line) => line.endsWith("sourceOfTruth"))).toEqual([
+          "b work sourceOfTruth",
+        ]);
+
+        await shared.edit(bound, owner, seriesId, { name: "Planning" });
+        expect(await shared.push(bound, b, seriesId)).toMatchObject({ kind: "sent" });
+        for (let run = 0; run < 2; run += 1) {
+          await shared.pass(b);
+          expect(b.fake.event("work", "copy").fields.exceptionDates ?? []).toEqual([]);
+          expect((await shared.stored(seriesId)).properties.exceptionDates ?? []).toEqual([]);
+        }
+      });
+    },
+  );
+});
+
+// ---------------------------------------------------------------------------------------------------------------------
 describe("a provider's exception that a pass had trashed, restored in a personal calendar", () => {
   it("is sent, though it has only what its series gives the day", async () => {
     const same = [

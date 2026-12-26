@@ -65,22 +65,23 @@ export async function withoutReturnedDays(
 }
 
 /**
- * `patch`, a write of a following copy's version of the series, without the entries it adds for occurrences the space
- * shows: an item that is live and not cancelled has its start not given up.
+ * Takes off the series' list the entries that a following copy's version added, to `before`, for occurrences the space
+ * still shows: an item that is live and not cancelled has its start not given up. Runs after the version's cancellations,
+ * in the caller's transaction, which holds the series' row.
  */
-export async function withoutShownDays(
-  client: PoolClient,
-  eventsDatabaseId: string,
-  series: ItemRow,
-  patch: Record<string, unknown>,
-): Promise<Record<string, unknown>> {
-  const written = { ...series.properties, ...patch };
+export async function takeOffShownDays(client: PoolClient, eventsDatabaseId: string, before: ItemRow): Promise<void> {
+  const series = await liveItem(client, eventsDatabaseId, before.id);
+  if (series === null) return;
   const blocked: LocalStart[] = [];
-  for (const start of addedStarts(series, patch)) {
-    const isShown = await hasLiveOccurrenceAt(client, eventsDatabaseId, series.id, written, start, { shownOnly: true });
-    if (isShown) blocked.push(start);
+  for (const start of addedStarts(before, series.properties)) {
+    const shown = { shownOnly: true };
+    if (await hasLiveOccurrenceAt(client, eventsDatabaseId, series.id, series.properties, start, shown)) {
+      blocked.push(start);
+    }
   }
-  return blocked.length === 0 ? patch : withoutAdded(series, patch, blocked);
+  if (blocked.length === 0) return;
+  const kept = withoutAdded(before, series.properties, blocked)[EVENT_EXCEPTION_DATES_PROPERTY_KEY];
+  await writeExceptionDates(client, series, readExceptionDates(kept));
 }
 
 /** The entries of `patch`'s list that the series does not hold. */

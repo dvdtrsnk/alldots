@@ -92,7 +92,7 @@ import {
 import { withoutPairedCopy } from "./boundEventCopy.js";
 import {
   withoutReturnedDays,
-  withoutShownDays,
+  takeOffShownDays,
   giveDayBack,
   liveItem,
   lockLiveItem,
@@ -944,11 +944,9 @@ async function applyChange(
       ? await settledPatch(client, events.id, change, item.properties)
       : spacePatch(live, free === null ? change.event : { ...change.event, fields: free.fields }, item.properties);
   if (isException && isMerged) patch[EVENT_CANCELLED_PROPERTY_KEY] = null;
-  if (!isException) {
+  if (!isException && isSource) {
     const given = { sourceBindingId: current.id, exceptionDays: options.exceptionDays };
-    patch = isSource
-      ? await withoutReturnedDays(client, events.id, item, patch, given)
-      : await withoutShownDays(client, events.id, item, patch);
+    patch = await withoutReturnedDays(client, events.id, item, patch, given);
   }
   // A push tells what it replaced itself.
   const series = isException ? await liveItem(client, events.id, binding.masterEventId) : null;
@@ -964,6 +962,7 @@ async function applyChange(
     const keptDays = isSource ? options.exceptionDays : undefined;
     await cancelGoneDays(client, events.id, live.binding, { source, keptDays });
   }
+  if (!isException && !isSource) await takeOffShownDays(client, events.id, item);
   const written: BoundSpaceOutcome = { ...applied, ...replaced, ...(isSource ? {} : { follows: "brought" }) };
   return free?.isKept === true ? { ...written, keptInSpace: true } : written;
 }

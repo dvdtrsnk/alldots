@@ -3,11 +3,18 @@ import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Pool } from "pg";
 import {
   createTenantZeroUser,
+  getTenantZeroId,
   getTestPool,
   inTenantZero,
   registerRelationEdgeDeleteHook,
   resetDatabase,
 } from "@alldots/data/testSupport";
+import {
+  FakeCalendarProvider,
+  remoteEvent,
+  runAccountSyncPass,
+  syncAccountCalendars,
+} from "@alldots/data/testSupport/accountCalendarFixture";
 import { runOnce } from "@alldots/queue";
 import * as data from "@alldots/data";
 import {
@@ -146,6 +153,62 @@ describe("approved destructive operations write as the requesting agent (issue #
       expect(request?.executionStatus).toBe("succeeded");
       expect(await chokePoint.findItem(item.id)).toBeNull();
     });
+  });
+
+  it("an approved item.delete of a provider's exception stores its day on the trashed item and records one push", async () => {
+    const tenantId = getTenantZeroId();
+    const actor = await inTenantZero(makeAgentActor);
+    const fake = new FakeCalendarProvider();
+    fake.addCalendar({ remoteId: "work", url: "/cal/work/", name: "work", color: null, readOnly: false, ctag: null });
+    const weekly = {
+      name: "Weekly",
+      timeFrom: "09:00",
+      timeTo: "09:30",
+      timeZone: "Europe/Prague",
+    };
+    fake.putEvent(
+      "work",
+      remoteEvent("weekly", { ...weekly, date: "2027-01-06", recurrenceRule: "FREQ=WEEKLY;BYDAY=WE" }),
+    );
+    fake.putEvent(
+      "work",
+      remoteEvent(
+        "weekly-moved",
+        { ...weekly, date: "2027-01-13", timeFrom: "14:00", timeTo: "14:30", recurrenceId: "2027-01-13T09:00" },
+        { seriesRemoteId: "weekly" },
+      ),
+    );
+    const accountId = await syncAccountCalendars(pool, tenantId, actor.userId, fake);
+    await runAccountSyncPass(pool, tenantId, accountId, fake);
+    const readItem = async () => {
+      const { rows } = await pool.query<{ id: string; day: string | null; deleted: boolean; version: string }>(
+        `SELECT id, properties->>'occurrenceDate' AS day, deleted_at IS NOT NULL AS deleted, version
+           FROM items WHERE tenant_id = $1 AND properties->>'recurrenceId' = '2027-01-13T09:00'`,
+        [tenantId],
+      );
+      return rows[0]!;
+    };
+    const before = await readItem();
+    expect(before).toMatchObject({ day: null, deleted: false });
+
+    await inTenantZero(async () => {
+      const requestId = await approve("item.delete", actor, { itemId: before.id });
+      const request = await getApprovalRequest(pool, requestId);
+      if (!request || !isGenericOperationApprovalRequestPayload(request.payload)) {
+        throw new Error("Missing generic approval request");
+      }
+      expect(await replayApprovedGenericOperation(pool, { ...request, payload: request.payload })).toMatchObject({
+        error: false,
+      });
+    });
+
+    expect(await readItem()).toEqual({ ...before, day: "2027-01-13", deleted: true });
+    const { rows: pushes } = await pool.query(
+      `SELECT operation, status, desired_revision::int AS revision FROM calendar_event_push_state
+        WHERE tenant_id = $1`,
+      [tenantId],
+    );
+    expect(pushes).toEqual([{ operation: "delete", status: "pending", revision: 1 }]);
   });
 
   it("rolls back a linked approved relation deletion without publishing an invalidation", async () => {
