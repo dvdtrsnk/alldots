@@ -263,9 +263,8 @@ private extension SharedCollectionMappingTests {
             fileType: "PDF",
             rating: KotlinInt(int: 4),
             subproject: "Child project",
-            subprojectColor: "#AF52DE",
-            color: "#30B0C7", spaceId: nil, isShared: false, readOnly: false,
-            takesNewParent: true, takesNewSection: true
+            subprojectColor: "#AF52DE", color: "#30B0C7",
+            spaceId: nil, isShared: false, readOnly: false, takesNewParent: true, takesNewSection: true
         )
         return SharedSDK.CollectionState(
             phase: .content,
