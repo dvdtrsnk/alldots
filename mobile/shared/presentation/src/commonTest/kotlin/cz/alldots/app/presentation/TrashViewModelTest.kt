@@ -12,7 +12,9 @@ import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.Tenant
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runCurrent
@@ -62,15 +64,8 @@ private class ScriptedTrash(
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class TrashViewModelTest : MainDispatcherTest() {
-    private fun viewModel(trash: ScriptedTrash) =
-        AccountViewModelFactory(
-            AccountUnusedAccount,
-            AccountUnusedNotifications,
-            AccountUnusedUsage,
-            trash,
-            FakeAuthRepository(),
-            AccountUnusedAppModules,
-        ).trashViewModel()
+    private fun viewModel(trash: AccountTrashRepository, changes: Flow<Unit> = emptyFlow()) =
+        accountFactory(AccountUnusedAccount, FakeAuthRepository(), changes, trash = trash).trashViewModel()
 
     private suspend fun kotlinx.coroutines.test.TestScope.effectsOf(vm: TrashViewModel): List<TrashEffect> {
         val received = mutableListOf<TrashEffect>()
@@ -258,6 +253,67 @@ class TrashViewModelTest : MainDispatcherTest() {
         vm.close()
     }
 
+    @Test fun `a failed page is no longer told after a retry`() = runTest(dispatcher) {
+        val trash = ScriptedTrash(
+            items = listOf(
+                { RepositoryResult.Content(AccountTrashPage(listOf(TASK), 2, "c1")) },
+                { RepositoryResult.Failure(FailureKind.UNAVAILABLE) },
+                { RepositoryResult.Content(AccountTrashPage(listOf(TASK), 2, "c1")) },
+            ),
+        )
+        val vm = viewModel(trash)
+        runCurrent()
+        vm.onAction(TrashAction.LoadMore)
+        runCurrent()
+
+        vm.onAction(TrashAction.Retry)
+        runCurrent()
+
+        assertNull(vm.state.value.writeFailure)
+        vm.close()
+    }
+
+    @Test fun `the unread projects of the databases and of a later page are shown`() = runTest(dispatcher) {
+        val later = AccountTrashPage(listOf(MORE), 2, null, unavailableProjects = listOf("Loď"))
+        val trash = ScriptedTrash(
+            items = listOf(
+                { RepositoryResult.Content(AccountTrashPage(listOf(TASK), 2, "c1")) },
+                { RepositoryResult.Content(later) },
+            ),
+        )
+        val vm = viewModel(
+            object : AccountTrashRepository by trash {
+                override fun forScreen() = this
+
+                override val unavailableProjects = listOf("Chata")
+            },
+        )
+        runCurrent()
+
+        vm.onAction(TrashAction.LoadMore)
+        runCurrent()
+        assertEquals(listOf("Loď"), vm.state.value.unavailableProjects)
+
+        vm.onAction(TrashAction.SelectTab(TrashTab.DATABASES))
+        runCurrent()
+        assertEquals(listOf("Chata"), vm.state.value.unavailableProjects)
+        vm.close()
+    }
+
+    @Test fun `each trash screen has a repository of its own`() = runTest(dispatcher) {
+        val screens = mutableListOf<ScriptedTrash>()
+        val shared = object : AccountTrashRepository by AccountUnusedTrash {
+            override fun forScreen() = ScriptedTrash().also { screens += it }
+        }
+        val factory = accountFactory(AccountUnusedAccount, FakeAuthRepository(), trash = shared)
+
+        val views = listOf(factory.trashViewModel(), factory.trashViewModel())
+        runCurrent()
+
+        assertEquals(listOf(1, 1), screens.map { it.itemCalls.calls })
+        views.forEach { it.close() }
+    }
+
     @Test fun `choosing rows toggles them and selecting all takes every row of the open list`() = runTest(dispatcher) {
         val vm = viewModel(ScriptedTrash())
         runCurrent()
@@ -321,7 +377,8 @@ class TrashViewModelTest : MainDispatcherTest() {
                 AccountRestoreResult("i1", AccountRestoreStatus.RESTORED),
                 AccountRestoreResult("i2", AccountRestoreStatus.FAILED, FailureKind.UNAVAILABLE),
             )
-            val vm = viewModel(ScriptedTrash(restore = { RepositoryResult.Content(answer) }))
+            val changes = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+            val vm = viewModel(ScriptedTrash(restore = { RepositoryResult.Content(answer) }), changes)
             runCurrent()
             vm.onAction(TrashAction.ToggleSelecting)
             vm.onAction(TrashAction.SelectAll)
@@ -331,9 +388,14 @@ class TrashViewModelTest : MainDispatcherTest() {
             assertEquals(listOf<TrashEffect>(TrashEffect.Restored(1, 0, "Úkoly")), effectsOf(vm))
             assertEquals(FailureKind.UNAVAILABLE, vm.state.value.writeFailure?.kind)
 
-            vm.onAction(TrashAction.Retry)
+            changes.emit(Unit)
             runCurrent()
             assertEquals(FailureKind.UNAVAILABLE, vm.state.value.writeFailure?.kind)
+
+            vm.onAction(TrashAction.DismissFailure)
+            vm.onAction(TrashAction.Retry)
+            runCurrent()
+            assertNull(vm.state.value.writeFailure)
             vm.close()
         }
 

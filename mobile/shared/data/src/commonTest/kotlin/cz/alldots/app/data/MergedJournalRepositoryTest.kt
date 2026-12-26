@@ -146,4 +146,44 @@ class MergedJournalRepositoryTest {
 
         assertEquals("#34C759", day().events.single().projectColor)
     }
+
+    @Test fun `a space is asked for the day and its neighbours only when its clock differs`() = runTest {
+        for ((zone, range) in listOf("Europe/Prague" to (DAY to DAY), "Asia/Tokyo" to ("2026-12-19" to "2026-12-21"))) {
+            server.projects = mapOf(SPACE_A to "Chata")
+            server.zones = mapOf(SPACE_A to zone)
+
+            day()
+
+            val asked = server.recorder.requests.last { it.url.encodedPath.endsWith(TIMELINE) }.url.parameters
+            assertEquals(range, asked["from"] to asked["to"], zone)
+        }
+    }
+
+    @Test fun `a space whose clock or events cannot be read is named and other timeline items are ignored`() = runTest {
+        val task = """{"kind":"task","id":"t","title":"t","date":"$DAY","allDay":true}"""
+        val cases = listOf(
+            Triple("Nowhere/Nothing", listOf(event("a")), emptyList<String>() to listOf("Chata")),
+            Triple("Europe/Prague", listOf("""{"kind":"event","id":"a"}"""), emptyList<String>() to listOf("Chata")),
+            Triple("Europe/Prague", listOf(task, event("a")), listOf("a") to emptyList()),
+        )
+        for ((zone, items, expected) in cases) {
+            server.projects = mapOf(SPACE_A to "Chata")
+            server.zones = mapOf(SPACE_A to zone)
+            timelines[SPACE_A] = items
+
+            val read = day()
+
+            assertEquals(expected, read.events.map { it.id } to read.unavailableProjects, "$zone $items")
+        }
+    }
+
+    @Test fun `the end of an event of another clock is on the person's clock`() = runTest {
+        server.projects = mapOf(SPACE_A to "Tokio")
+        server.zones = mapOf(SPACE_A to "Asia/Tokyo")
+        timelines[SPACE_A] = listOf(
+            """{"kind":"event","id":"e","title":"e","date":"$DAY","timeFrom":"18:00","timeTo":"19:00"}""",
+        )
+
+        assertEquals(11 * 60, day().events.single().timeTo?.minutes)
+    }
 }

@@ -88,6 +88,7 @@ class HttpSempProjectAgentRepositoryTest {
             Triple(true, """{"proposed":"accept"}""", HttpStatusCode.OK),
             Triple(false, """{"proposed":"discard"}""", HttpStatusCode.OK),
             Triple(true, """{"proposed":"accept"}""", HttpStatusCode.Conflict),
+            Triple(true, """{"proposed":"accept"}""", HttpStatusCode.NotFound),
         ).forEach { (accept, body, status) ->
             requests.clear()
             bodies.clear()
@@ -101,6 +102,14 @@ class HttpSempProjectAgentRepositoryTest {
             assertEquals(listOf(HttpMethod.Put, HttpMethod.Get), requests.map { it.method })
             assertEquals(body, bodies.first())
         }
+    }
+
+    @Test
+    fun `an answer to the proposal that fails is a failure and reads nothing`() = runTest {
+        val repository = repository { json("{}", HttpStatusCode.InternalServerError) }
+
+        assertIs<RepositoryResult.Failure>(repository.answerProposal("p1", accept = true))
+        assertEquals(listOf(HttpMethod.Put), requests.map { it.method })
     }
 
     @Test

@@ -19,12 +19,14 @@ internal class PersonScreensServer(
     var projects: Map<String, String> = emptyMap()
     var zones: Map<String, String> = emptyMap()
     var places = ""
+    var spacesFail = false
 
     val recorder = Recorder { request ->
         val path = request.url.encodedPath
         val space = Regex("^/api/spaces/([^/]+)(/api/.*)$").find(path)
         when {
             path == "/api/shared-projects/places" -> json("""{"places":[$places]}""")
+            path == "/api/spaces" && spacesFail -> failed()
             path == "/api/spaces" -> json("""{"spaces":[${projects.entries.joinToString(",") { spaceJson(it) }}]}""")
             space != null -> answer(space.groupValues[1], space.groupValues[2], request)
             else -> answer(null, path, request)

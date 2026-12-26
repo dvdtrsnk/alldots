@@ -175,6 +175,17 @@ class SempProposedGuidanceTest : MainDispatcherTest() {
         vm.close()
     }
 
+    @Test fun `an own save keeps showing the proposal that still waits`() = runTest(dispatcher) {
+        val vm = page()
+        fake.guidanceAnswer = document(OWN.copy(purpose = "Typed"), "v2")
+
+        vm.leave(SempSection.PURPOSE, "Typed")
+        runCurrent()
+
+        assertEquals(SempProposedText("# Plan", "Eva"), vm.state.value.proposed)
+        vm.close()
+    }
+
     @Test fun `a page in a shared project shows no proposal whatever the role`() = runTest(dispatcher) {
         for (role in listOf(SpaceRole.OWNER, SpaceRole.VIEWER)) {
             val vm = page(SempSpaceFixture(role))

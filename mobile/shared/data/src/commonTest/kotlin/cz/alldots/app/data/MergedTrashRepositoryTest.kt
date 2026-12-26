@@ -289,4 +289,84 @@ class MergedTrashRepositoryTest {
         assertEquals(72, read.totalCount)
         assertEquals(emptyList(), read.items.filter { it.tenant == Tenant.Space(SPACE_A) })
     }
+
+    @Test fun `an id two tenants hold is counted and listed once as the shared one has it`() = runTest {
+        server.projects = mapOf(SPACE_A to "Chata")
+        trash[null] = listOf("same" to "2026-12-02", "p1" to "2026-12-01")
+        trash[SPACE_A] = listOf("same" to "2026-12-02")
+
+        val read = page()
+
+        assertEquals(2, read.totalCount)
+        val expected = listOf("same" to Tenant.Space(SPACE_A), "p1" to Tenant.Personal)
+        assertEquals(expected, read.items.map { it.id to it.tenant })
+    }
+
+    @Test fun `items deleted at the same time are neither lost nor repeated across pages`() = runTest {
+        server.projects = mapOf(SPACE_A to "Chata", SPACE_B to "Loď")
+        val ids = (100 until 250).map { "i$it" }
+        listOf(null, SPACE_A, SPACE_B).forEachIndexed { index, space ->
+            trash[space] = ids.filterIndexed { at, _ -> at % 3 == index }.map { it to "2026-12-01" }
+        }
+        val seen = mutableListOf<String>()
+        var cursor: String? = null
+
+        do {
+            val read = page(cursor)
+            seen += read.items.map { it.id }
+            cursor = read.nextCursor
+        } while (cursor != null)
+
+        assertEquals(ids, seen)
+    }
+
+    @Test fun `without a shared project the pages are the personal requests with the server cursor`() = runTest {
+        trash[null] = deleted("p", 70, offset = 0)
+
+        val first = page()
+        val second = page(first.nextCursor)
+
+        assertEquals("50", first.nextCursor)
+        assertEquals(20, second.items.size)
+        assertEquals(emptyList(), server.paths().filter { it.startsWith("/api/spaces/") })
+    }
+
+    @Test fun `a shared project without a trash is not named`() = runTest {
+        threeTenants()
+        statuses[SPACE_A] = HttpStatusCode.NotFound
+
+        assertEquals(emptyList(), page().unavailableProjects)
+    }
+
+    @Test fun `a shared project that failed on the first page is still named on the next`() = runTest {
+        threeTenants()
+        statuses[SPACE_A] = HttpStatusCode.InternalServerError
+        val first = page()
+        statuses.clear()
+
+        assertEquals(listOf("Chata"), page(first.nextCursor).unavailableProjects)
+    }
+
+    @Test fun `on a later page a failed shared tenant is named and a failed personal one fails`() = runTest {
+        threeTenants()
+        val first = page()
+        statuses[SPACE_A] = HttpStatusCode.InternalServerError
+
+        assertEquals(listOf("Chata"), page(first.nextCursor).unavailableProjects)
+
+        statuses[null] = HttpStatusCode.InternalServerError
+        assertIs<RepositoryResult.Failure>(repository.items(first.nextCursor))
+    }
+
+    @Test fun `a project that stopped being shared between pages is not asked`() = runTest {
+        threeTenants()
+        val first = page()
+        server.projects = mapOf(SPACE_B to "Loď")
+        val before = server.paths().size
+
+        val next = page(first.nextCursor)
+
+        assertEquals(emptyList(), server.paths().drop(before).filter { it.startsWith("/api/spaces/$SPACE_A/") })
+        assertEquals(emptyList(), next.items.filter { it.tenant == Tenant.Space(SPACE_A) })
+    }
 }

@@ -14,6 +14,7 @@ import cz.alldots.app.domain.ItemMoveResult
 import cz.alldots.app.domain.ProjectTree
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.Tenant
+import cz.alldots.app.domain.TranscriptContextValue
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
@@ -240,4 +241,42 @@ class TranscriptProjectTest : MainDispatcherTest() {
             assertEquals(false, marked("below", catalogFails = false))
             assertEquals(false, marked("first", catalogFails = true))
         }
+
+    @Test fun `the project the transcript already has or one not offered moves nothing`() = runTest(dispatcher) {
+        val found = detail()
+        val own = TranscriptContextValue("own", "Own", inherited = false)
+        val withOwn = found.copy(context = found.context.copy(project = own))
+        for ((picked, staysOpen) in listOf("own" to false, "locked" to true)) {
+            val vm = screen(transcript = ScriptedTranscript(listOf({ RepositoryResult.Content(withOwn) })))
+
+            pick(vm, picked)
+
+            assertEquals(emptyList<String>(), moves.calls, picked)
+            assertEquals(staysOpen, vm.state.value.picker != null, picked)
+            vm.close()
+        }
+    }
+
+    @Test fun `closing the picker takes it away`() = runTest(dispatcher) {
+        val vm = screen()
+        vm.onAction(TranscriptAction.Project.OpenPicker)
+        runCurrent()
+
+        vm.onAction(TranscriptAction.Project.ClosePicker)
+
+        assertNull(vm.state.value.picker)
+        vm.close()
+    }
+
+    @Test fun `the transcript is read again once it moved`() = runTest(dispatcher) {
+        val transcript = ScriptedTranscript(
+            listOf({ RepositoryResult.Content(detail()) }, { RepositoryResult.Content(detail()) }),
+        )
+        val vm = screen(transcript = transcript)
+
+        pick(vm, "own")
+
+        assertEquals(2, transcript.detailCalls.calls)
+        vm.close()
+    }
 }

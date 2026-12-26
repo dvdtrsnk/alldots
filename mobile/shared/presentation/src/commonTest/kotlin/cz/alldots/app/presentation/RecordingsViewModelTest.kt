@@ -275,4 +275,21 @@ class RecordingsViewModelTest : MainDispatcherTest() {
         assertEquals(listOf("a", "b"), vm.state.value.recordings.map { it.id })
         vm.close()
     }
+
+    @Test fun `each recordings screen has a repository of its own`() = runTest(dispatcher) {
+        val screens = mutableListOf<ScriptedRecordings>()
+        val shared = object : RecordingsRepository by ScriptedRecordings(emptyList()) {
+            override fun forScreen() = ScriptedRecordings(listOf({ RepositoryResult.Content(emptyList()) }))
+                .also { screens += it }
+        }
+        val factory = RecordingsViewModelFactory(
+            shared, ScriptedTranscript(), NoMeetings, NoEvents, LoggedRecorder(), PlayerSeats(LoggedPlayer()),
+        )
+
+        val views = listOf(factory.recordingsViewModel(), factory.recordingsViewModel())
+        runCurrent()
+
+        assertEquals(listOf(1, 1), screens.map { it.listCalls.calls })
+        views.forEach { it.close() }
+    }
 }

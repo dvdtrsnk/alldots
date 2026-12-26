@@ -607,6 +607,21 @@ class JournalViewModelTest : MainDispatcherTest() {
         vm.close()
     }
 
+    @Test fun `the unread shared projects are those of the period on screen`() = runTest(dispatcher) {
+        for (fails in listOf(false, true)) {
+            repository.onPeriod = { content(periodPage(it).copy(unavailableProjects = listOf("Chata"))) }
+            val vm = loaded()
+            assertEquals(listOf("Chata"), vm.state.value.unavailableProjects)
+            repository.onPeriod = { if (fails) journalFailure() else content(periodPage(it)) }
+
+            vm.onAction(JournalAction.Select(JournalPeriodKind.DAY, "2026-11-20"))
+            runCurrent()
+
+            assertEquals(emptyList(), vm.state.value.unavailableProjects, "failed read: $fails")
+            vm.close()
+        }
+    }
+
     @Test fun `opening an event or the inbox is an effect delivered once`() = runTest(dispatcher) {
         val vm = loaded()
         vm.onAction(JournalAction.OpenEvent("e1"))
