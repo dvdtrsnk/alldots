@@ -4,7 +4,9 @@
   finding. The exceptions are the purge of a whole tenant (`tenantPurge`) and the move
   of a project between its owner's personal tenant and the project's space
   (`packages/data/src/projectTransfer/`), which takes whole rows from one tenant to the
-  other (`docs/architecture/data-model-and-writes.md`, *One write path*).
+  other, and the pointer a late relation write across a personal tenant and a space is stored as in
+  `personal_space_links` (`projectTransfer/pointerEdges.ts`), because no edge crosses tenants
+  (`docs/architecture/data-model-and-writes.md`, *One write path*).
  
 - The backend assumes the first version: the schema is `0001_baseline.sql`, edited in
   place with the seed alongside. A second migration file, a backfill, a data cutover, a
@@ -131,7 +133,8 @@
   it answers a random id: same status, body and headers, and no branch such as an
   ETag/304 check taken before the tenant check. A difference is critical, because it
   tells the caller that the foreign row exists. The one exception is a session user who is a member of the tenant that
-  holds the item: a request for an item that moved between their tenants is answered `410 item_moved` or followed
+  holds the item: a request for an item that the asked tenant does not hold and another of
+  their tenants does, moved or not, is answered `410 item_moved` or followed
   there (`adapter/movedItems.ts`), and a socket using its page is sent `doc:moved`.
 - The SQL-injection finding of `tasks/security.md` item 2 (critical) covers test code, DDL
   and trigger or function bodies. Where a statement cannot take parameters, quote inside
