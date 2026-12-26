@@ -22,6 +22,7 @@ import { endMembership, lockAllSpaceMemberships } from "../tenancy/membershipsSt
 import { deleteBlobIfUnreferenced } from "../blobs/blobsStore.js";
 import { adoptBlobs, restorePreparations, rewriteBlobReferences } from "./blobReferences.js";
 import { deleteCopies, listCopies, listCopyBases } from "./copiesStore.js";
+import { keepMovedIds, type MovedId, type MovedIdKind } from "./movedIdsStore.js";
 import { foldCopies, type CopyToFold, type FoldedCopies } from "./foldCopies.js";
 import { logger } from "./logger.js";
 import { moveBetweenOwnTenants, type TransferHalf } from "./moveBetweenOwnTenants.js";
@@ -130,8 +131,9 @@ async function bringContent(half: TransferHalf, content: SpaceContent, first: bo
   await mapCalendarProjects(client, content.calendarProjectIds, systemIds);
 
   const options = await addReturnedOptions(client, content, target);
-  await insertReturnedSchema(client, content, systemIds);
-  await takeBackTrashedRows(client, await listCopies(client, spaceTenantId, "database"));
+  const renamedColumns = await insertReturnedSchema(client, content, systemIds);
+  const hiddenDatabases = await listCopies(client, spaceTenantId, "database");
+  await takeBackTrashedRows(client, hiddenDatabases);
 
   const preparedBlobs = await readPreparedBlobs(client, transfer.id);
   const blobIds = await adoptBlobs(client, content.blobs, preparedBlobs);
@@ -177,7 +179,7 @@ async function bringContent(half: TransferHalf, content: SpaceContent, first: bo
   // Last, but for what follows from the edges: the cardinality trigger locks each relation of the owner until the commit.
   const { own, touching } = sortEdges(content, target, ids, new Set(arrivingIds), unrestored);
   const others = [...touching, ...parked.edges];
-  await insertReturnedEdges(client, { own, touching: others, pointers }, unrestored);
+  await insertReturnedEdges(client, { own, touching: others, pointers }, transfer.projectItemId, unrestored);
   // A task that is in an event again takes its day from it.
   const hosted = tasksOfHostEdges(target, [...others, ...pointers]);
   await enqueueMovedTaskJobs(client, { itemIds: [...arrivingIds, ...hosted] }, hosted);
@@ -194,7 +196,62 @@ async function bringContent(half: TransferHalf, content: SpaceContent, first: bo
 
   await recordUnrestored(client, transfer.id, unrestored.counts);
   await deleteParkedRows(client, spaceTenantId);
+  // A device that still talks to the space names these.
+  await keepMovedIds(client, spaceTenantId, [
+    ...renamedColumns,
+    ...movedIds(content, target, { systemIds, folded, hiddenDatabases, blobIds, renamedOptions: options }),
+  ]);
   await deleteCopies(client, spaceTenantId);
+}
+
+/** Everything the space named that the owner's tenant names otherwise, but for the keys of columns. */
+function movedIds(
+  content: SpaceContent,
+  target: SystemSchema,
+  moved: {
+    systemIds: ReadonlyMap<string, string>;
+    /** Originals by copy. */
+    folded: ReadonlyMap<string, string>;
+    /** Hidden copies by original database. */
+    hiddenDatabases: ReadonlyMap<string, string>;
+    /** The owner's blob by the space's. */
+    blobIds: ReadonlyMap<string, string>;
+    renamedOptions: OptionKeys;
+  },
+): MovedId[] {
+  const id = (kind: MovedIdKind, oldId: string, newId: string): MovedId => ({ kind, scope: "", oldId, newId });
+  const databases = new Set(content.schema.databases.values());
+  const properties = new Set([...content.schema.properties.values()].map((property) => property.id));
+  const definitions = new Set(
+    [...content.schema.properties.values()].flatMap((property) => property.definition?.id ?? []),
+  );
+  const files = new Set(content.blobReferences.map((reference) => reference.itemId));
+  const system = [...moved.systemIds].map(([oldId, newId]) =>
+    id(
+      databases.has(oldId)
+        ? "database"
+        : properties.has(oldId)
+          ? "property"
+          : definitions.has(oldId)
+            ? "relationDefinition"
+            : "item",
+      oldId,
+      newId,
+    ),
+  );
+  const options = [...moved.renamedOptions].flatMap(([name, keys]) => {
+    const property = content.schema.properties.get(name);
+    if (!property || !target.properties.has(name)) return [];
+    return [...keys].map(([oldId, newId]): MovedId => ({ kind: "optionKey", scope: property.id, oldId, newId }));
+  });
+  return [
+    ...system,
+    ...options,
+    ...[...moved.folded].map(([copy, original]) => id(files.has(copy) ? "file" : "item", copy, original)),
+    ...[...moved.hiddenDatabases].map(([original, hidden]) => id("database", hidden, original)),
+    ...content.pages.map((page) => id("document", page.docId, page.itemId)),
+    ...[...moved.blobIds].map(([oldId, newId]) => id("blob", oldId, newId)),
+  ];
 }
 
 /** The space's system project of the calendar stays behind; what hangs on it goes to the owner's own. */

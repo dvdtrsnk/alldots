@@ -2,6 +2,12 @@
 // where both ends are the owner's own and the relation has room. Edges are inserted last, since the cardinality trigger
 // locks each relation of the owner until the commit.
 import type { PoolClient } from "pg";
+import { loadRelationEdgeContext } from "../chokePoint/relationEdgeContext.js";
+import { getRelationDefinition } from "../chokePoint/relationsStore.js";
+import { SYSTEM_WRITER } from "../chokePoint/writerKind.js";
+import { ValidationError } from "../errors.js";
+import { projectTreeEdgeWriteHook } from "../projects/projectTreeGuard.js";
+import { taskTreeEdgeWriteHook } from "../tasks/taskTreeGuard.js";
 import { insertEdges } from "./parts/edges.js";
 import {
   deletePersonalSpaceLink,
@@ -11,6 +17,7 @@ import {
 import type { Unrestored } from "./restoreParked.js";
 import type { ReturnedEdge } from "./returnTake.js";
 import { DATABASE_KEY_SQL } from "./systemSchema.js";
+import { COMPLETION_POINTER } from "../tasks/taskCompletedInEventHook.js";
 
 /** A pointer between two items of the owner, and the edge it can become. */
 export interface PointerEdge extends ReturnedEdge {
@@ -35,6 +42,13 @@ export async function readPointerEdges(
     const bTenant = row.item_b_tenant_id === spaceTenantId ? personalTenantId : row.item_b_tenant_id;
     const itemA = ids.get(row.item_a) ?? row.item_a;
     const itemB = ids.get(row.item_b) ?? row.item_b;
+    // The task is side B. A completion a task no longer says ends here: a write in the space could not remove it.
+    const completion =
+      row.database_key === COMPLETION_POINTER.databaseKey && row.relation_key === COMPLETION_POINTER.relationKey;
+    if (completion && bTenant === personalTenantId && (await isOpenTask(client, itemB))) {
+      await deletePersonalSpaceLink(client, row.id);
+      continue;
+    }
     if (aTenant !== personalTenantId || bTenant !== personalTenantId) {
       // The other end is in another space: the pointer stays.
       await setPersonalSpaceLinkEnds(client, {
@@ -62,6 +76,17 @@ export async function readPointerEdges(
     pointers.push({ pointerId: row.id, id: row.id, definitionId: definition, itemA, itemB, metadata: row.metadata });
   }
   return pointers;
+}
+
+/** Whether the item is there and its status is neither `done` nor `wontDo`. */
+async function isOpenTask(client: PoolClient, itemId: string): Promise<boolean> {
+  const { rows } = await client.query(
+    `SELECT 1 FROM items
+      WHERE tenant_id = app_tenant_default() AND id = $1
+        AND coalesce(properties ->> 'status', '') NOT IN ('done', 'wontDo')`,
+    [itemId],
+  );
+  return rows.length > 0;
 }
 
 async function findDefinition(client: PoolClient, databaseKey: string, relationKey: string): Promise<string | null> {
@@ -120,14 +145,54 @@ async function insertEdgeWithRoom(client: PoolClient, edge: ReturnedEdge): Promi
 export async function insertReturnedEdges(
   client: PoolClient,
   edges: { own: readonly ReturnedEdge[]; touching: readonly ReturnedEdge[]; pointers: readonly PointerEdge[] },
+  rootId: string,
   unrestored: Unrestored,
 ): Promise<void> {
-  await insertEdges(client, edges.own);
+  // The space puts an item whose place was set elsewhere under its root again, so such a pointer goes first.
+  const placedByRoot = edges.own.filter(
+    (edge) =>
+      edge.itemA === rootId &&
+      edges.pointers.some(
+        (pointer) =>
+          pointer.definitionId === edge.definitionId && pointer.itemB === edge.itemB && pointer.itemA !== rootId,
+      ),
+  );
+  await insertEdges(
+    client,
+    edges.own.filter((edge) => !placedByRoot.includes(edge)),
+  );
   for (const edge of edges.touching) {
     if ((await insertEdgeWithRoom(client, edge)) === "refused") unrestored.add("item_relations");
   }
   for (const pointer of edges.pointers) {
-    if ((await insertEdgeWithRoom(client, pointer)) === "refused") unrestored.add("pointers");
+    const refused = !(await treeAllows(client, pointer)) || (await insertEdgeWithRoom(client, pointer)) === "refused";
+    if (refused) unrestored.add("pointers");
     else await deletePersonalSpaceLink(client, pointer.pointerId);
   }
+  // Back where the pointer did not take its place.
+  for (const edge of placedByRoot) {
+    if ((await insertEdgeWithRoom(client, edge)) === "refused") unrestored.add("item_relations");
+  }
+}
+
+/** Whether the guards of the task and project trees let the edge of a pointer in: they run for every writer of one. */
+async function treeAllows(client: PoolClient, edge: ReturnedEdge): Promise<boolean> {
+  const definition = await getRelationDefinition(client, edge.definitionId);
+  if (!definition) return false;
+  const write = {
+    client,
+    edgeContext: await loadRelationEdgeContext(client, definition.propertyIdA),
+    callerItemId: edge.itemA,
+    targetItemId: edge.itemB,
+    writer: SYSTEM_WRITER,
+    checkOnly: true as const,
+  };
+  try {
+    await taskTreeEdgeWriteHook(write);
+    await projectTreeEdgeWriteHook(write);
+  } catch (error) {
+    if (!(error instanceof ValidationError)) throw error;
+    return false;
+  }
+  return true;
 }

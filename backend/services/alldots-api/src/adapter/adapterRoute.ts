@@ -6,6 +6,8 @@ import {
   ChokePointError,
   describeModuleToolFailure,
   ForbiddenError,
+  isEndedProjectSpace,
+  NotFoundError,
   RateLimitedError,
   resolveSpaceIdentity,
   retryingTransientConflicts,
@@ -15,6 +17,15 @@ import {
 import { authenticateRequest } from "../authHandler.js";
 import { loggablePath } from "../calendarFeedHandler.js";
 import { authenticateSpaceSession } from "./requestScope.js";
+import {
+  answerElsewhere,
+  answerFromEndedSpace,
+  enteringRequest,
+  answerBeforeRoute,
+  type FollowedRequest,
+  type RouteAnswer,
+} from "./movedItems.js";
+import { settlingPointers } from "./movedPointers.js";
 import { databaseErrorResponse, toErrorResponseBody, statusForError } from "./errorContract.js";
 import { toItemEnvelopeWithBlobs } from "./itemEnvelope.js";
 import { logger } from "../logger.js";
@@ -99,6 +110,8 @@ export interface AdapterRequestListenerOptions {
    * (`owner`). Only a request that names a space is affected.
    */
   space?: "read" | "write" | "owner";
+  /** `<METHOD> <path template>`, by which a request whose item moved is followed. */
+  route?: string;
 }
 
 /**
@@ -129,38 +142,80 @@ export function createAdapterRequestListener(
       if (options.admin && sessionIdentity.role !== "admin") {
         throw new ForbiddenError("Admin role required", undefined, "admin_required");
       }
-      // The space id is a claim until the membership is read, before the body.
-      const spaceAccess =
-        spaceId === undefined ? undefined : await resolveSpaceIdentity(pool, sessionIdentity, spaceId, options.space);
-      const identity = spaceAccess?.identity ?? sessionIdentity;
-      const run = async (): Promise<{ status: number; body: unknown }> => {
-        const body = await readJsonBody(req, { maxBytes: options.maxBodyBytes ?? DEFAULT_MAX_BODY_BYTES });
-        const params = options.extractParams?.(req) ?? {};
-        const handled = await retryingTransientConflicts(() => handler({ req, identity, params, body }));
-        // The full item envelope, never an empty 204; built here because the blob lookup needs the
-        // tenant scope.
-        return "item" in handled
-          ? {
-              status: handled.status,
-              body: {
-                ...(await toItemEnvelopeWithBlobs(pool, handled.item)),
-                ...(handled.results === undefined ? {} : { results: handled.results }),
-                ...(handled.warnings === undefined ? {} : { warnings: handled.warnings }),
-                ...(handled.keptItems === undefined ? {} : { keptItems: handled.keptItems }),
-                ...(handled.attachments === undefined ? {} : { attachments: handled.attachments }),
-              },
-            }
-          : handled;
+      const readRequest = async (): Promise<{ body: unknown; params: Record<string, string> }> => ({
+        body: await readJsonBody(req, { maxBytes: options.maxBodyBytes ?? DEFAULT_MAX_BODY_BYTES }),
+        params: options.extractParams?.(req) ?? {},
+      });
+      const execute = (
+        space: Awaited<ReturnType<typeof resolveSpaceIdentity>> | undefined,
+        params: Record<string, string>,
+        body: unknown,
+      ): Promise<RouteAnswer> => {
+        const identity = space?.identity ?? sessionIdentity;
+        const run = async (): Promise<RouteAnswer> => {
+          const handled = await retryingTransientConflicts(() => handler({ req, identity, params, body }));
+          // The full item envelope, never an empty 204; built here because the blob lookup needs the
+          // tenant scope.
+          return "item" in handled
+            ? {
+                status: handled.status,
+                body: {
+                  ...(await toItemEnvelopeWithBlobs(pool, handled.item)),
+                  ...(handled.results === undefined ? {} : { results: handled.results }),
+                  ...(handled.warnings === undefined ? {} : { warnings: handled.warnings }),
+                  ...(handled.keptItems === undefined ? {} : { keptItems: handled.keptItems }),
+                  ...(handled.attachments === undefined ? {} : { attachments: handled.attachments }),
+                },
+              }
+            : handled;
+        };
+        // The tenant comes from the authenticated session, or from the space whose membership was just read. An admin
+        // or cross-tenant route runs in system scope and enters a tenant only itself.
+        if (options.admin) return runAsSystem("adminRoute", run);
+        if (options.crossTenant) return runAsSystem("crossTenantRoute", run);
+        return space !== undefined
+          ? runInSpace(identity.tenantId, space.member, run)
+          : runInTenant(identity.tenantId, run, identity.user.id);
       };
-      // The tenant comes from the authenticated session, or from the space whose membership was just read. An admin or
-      // cross-tenant route runs in system scope and enters a tenant only itself.
-      const result = options.admin
-        ? await runAsSystem("adminRoute", run)
-        : options.crossTenant
-          ? await runAsSystem("crossTenantRoute", run)
-          : spaceAccess !== undefined
-            ? await runInSpace(identity.tenantId, spaceAccess.member, run)
-            : await runInTenant(identity.tenantId, run, identity.user.id);
+      const followed = (request: { body: unknown; params: Record<string, string> }): FollowedRequest | null =>
+        options.route === undefined || options.admin || options.crossTenant
+          ? null
+          : enteringRequest({
+              req,
+              res,
+              route: options.route,
+              session: sessionIdentity,
+              access: options.space,
+              ...request,
+            });
+
+      // The space id is a claim until the membership is read, before the body.
+      let spaceAccess;
+      try {
+        spaceAccess =
+          spaceId === undefined ? undefined : await resolveSpaceIdentity(pool, sessionIdentity, spaceId, options.space);
+      } catch (error) {
+        if (!(error instanceof NotFoundError) || spaceId === undefined) throw error;
+        // Only the former owner's request is read: anybody else's is refused whatever its body holds.
+        if (!(await isEndedProjectSpace(pool, sessionIdentity.user.id, spaceId))) throw error;
+        const request = followed(await readRequest());
+        const answer = request && (await answerFromEndedSpace(pool, request, spaceId, execute));
+        if (!answer) throw error;
+        sendJson(res, answer.status, answer.body);
+        return;
+      }
+      const request = await readRequest();
+      const tenantId = spaceAccess?.identity.tenantId ?? sessionIdentity.tenantId;
+      const moved = followed(request);
+      const settled = moved ? settlingPointers(pool, moved, execute) : execute;
+      let result: RouteAnswer;
+      try {
+        const early = moved && (await answerBeforeRoute(pool, moved, tenantId, execute));
+        result = early ?? (await settled(spaceAccess, moved?.params ?? request.params, moved?.body ?? request.body));
+      } catch (error) {
+        if (!moved) throw error;
+        result = await answerElsewhere(pool, moved, tenantId, error, execute);
+      }
       sendJson(res, result.status, result.body);
     } catch (err) {
       if (err instanceof PayloadTooLargeError) {

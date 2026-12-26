@@ -1,3 +1,4 @@
+import { assertCreateKeyNotMoved } from "../projectTransfer/movedCreateKeysStore.js";
 import { randomUUID } from "node:crypto";
 import type { PoolClient } from "pg";
 import { z } from "zod";
@@ -214,6 +215,9 @@ export async function insertItemWithReplay(
       );
       // Cannot fail after the DELETE in this same transaction; kept as a defensive guard.
       requireAffectedRows(reReserve, `idempotency_keys row for key '${input.idempotencyKey}'`);
+    } else {
+      // The throw rolls the reservation back.
+      await assertCreateKeyNotMoved(client, input.idempotencyKey);
     }
   }
 
