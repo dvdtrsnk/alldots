@@ -53,19 +53,19 @@ export async function insertReturnedValues(
   requireRowCount(result, values.length, "project_returned_values insert");
 }
 
-/** What of each item a copy for `projectId` leaves out: entries by property key. */
+/** What of each item a copy for one project leaves out: entries by property key. */
 export type Withheld = Map<string, Map<string, unknown[]>>;
 
 /** The caller holds the rows of the items locked, so no return and no write of them commits beside this read. */
 export async function readWithheldValues(
   client: PoolClient,
-  projectId: string,
+  projectId: string | null,
   itemIds: readonly string[],
 ): Promise<Withheld> {
   const { rows } = await client.query<{ item_id: string; key: string; value: unknown }>(
     `SELECT v.item_id, p.key, v.value FROM project_returned_values v
        JOIN properties p ON p.tenant_id = v.tenant_id AND p.id = v.property_id AND p.type <> 'relation'
-      WHERE v.tenant_id = app_tenant_default() AND v.item_id = ANY($1::uuid[]) AND v.project_id <> $2`,
+      WHERE v.tenant_id = app_tenant_default() AND v.item_id = ANY($1::uuid[]) AND v.project_id IS DISTINCT FROM $2`,
     [itemIds, projectId],
   );
   const withheld: Withheld = new Map();
@@ -116,9 +116,11 @@ export async function pruneReturnedValues(client: PoolClient, itemId: string): P
       !entriesOf(row.key, field).some((entry) => isDeepStrictEqual(entry, row.value))
     );
   });
+  // Whether the year is known says something of one date only, so it goes with it.
+  const dateGone = gone.some((row) => row.key === "birthday");
   await deleteReturnedValues(
     client,
-    gone.map((row) => row.id),
+    rows.filter((row) => gone.includes(row) || (dateGone && row.key === "birthdayYearKnown")).map((row) => row.id),
   );
 }
 
@@ -163,7 +165,7 @@ export function crossingEdgeSql(edge: string, projectParam: number): string {
   return `NOT EXISTS (
     SELECT 1 FROM project_returned_values v
       JOIN relation_definitions rd ON rd.tenant_id = v.tenant_id AND v.property_id IN (rd.property_id_a, rd.property_id_b)
-     WHERE v.tenant_id = ${edge}.tenant_id AND v.project_id <> $${projectParam} AND rd.id = ${edge}.relation_definition_id
+     WHERE v.tenant_id = ${edge}.tenant_id AND v.project_id IS DISTINCT FROM $${projectParam} AND rd.id = ${edge}.relation_definition_id
        AND ((v.item_id = ${edge}.item_a AND v.value = to_jsonb(${edge}.item_b::text))
          OR (v.item_id = ${edge}.item_b AND v.value = to_jsonb(${edge}.item_a::text))))`;
 }

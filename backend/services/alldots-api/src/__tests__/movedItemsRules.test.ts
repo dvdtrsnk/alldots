@@ -264,11 +264,15 @@ describe("the rules of following a moved item", () => {
       body: { id: file, properties: { name: "Plan B" } },
     });
 
-    const ids = z
-      .array(z.object({ kind: z.string(), old_id: z.string() }))
-      .parse(kept)
-      .filter((row) => row.kind !== "optionKey" && row.kind !== "propertyKey")
-      .map((row) => row.old_id);
+    // One id of each kind: every id of a kind is looked up the same way, and there are hundreds.
+    const oneOfEach = new Map(
+      z
+        .array(z.object({ kind: z.string(), old_id: z.string() }))
+        .parse(kept)
+        .filter((row) => row.kind !== "optionKey" && row.kind !== "propertyKey")
+        .map((row) => [row.kind, row.old_id]),
+    );
+    const ids = [...oneOfEach.values()];
     expect(ids.length).toBeGreaterThan(0);
     const stranger = await newPerson();
     for (const caller of [member, stranger]) {
@@ -396,6 +400,21 @@ describe("the rules of following a moved item", () => {
     });
   });
 
+  it("refuses a link to a target that is no uuid as a request that is not valid", async () => {
+    const owner = await newPerson();
+    const project = await newProject(owner);
+    const item = `/api/items/${project.dig}`;
+    const refused = [
+      await call(owner, "PUT", `${item}/relations/project`, { targetItemId: "nope" }),
+      await call(owner, "PUT", `${item}/relations/people/nope`, {}),
+      await call(owner, "POST", `/api/databases/${project.tasks}/items`, {
+        properties: { name: "Plant" },
+        relations: [{ propertyKey: "project", targetItemIds: ["nope"] }],
+      }),
+    ];
+    expect(refused.map((answer) => answer.status)).toEqual([400, 400, 400]);
+  });
+
   it("keeps a link made offline to a project that was shared since, as an edge after the return", async () => {
     const owner = await newPerson();
     const project = await newProject(owner);
@@ -432,5 +451,56 @@ describe("the rules of following a moved item", () => {
     );
     expect(rows).toHaveLength(1);
     expect(shared.spaceId).not.toBe(second.spaceId);
+  });
+
+  it("links what is made in the space to the copy of a person the member brought there", async () => {
+    const owner = await newPerson();
+    const project = await newProject(owner);
+    const shared = await share(owner, project.id);
+    const { world } = owner;
+    const friend = await world.run(() =>
+      world.cp.createItem({ databaseId: world.databaseId("people"), properties: { name: "Friend" } }),
+    );
+    const brought = await call(owner, "POST", `/api/shared-projects/${project.id}/copies`, { itemId: friend.id });
+    const { copy } = z.object({ copy: z.object({ itemId: z.string() }) }).parse(brought.body);
+
+    const space = `/api/spaces/${shared.spaceId}`;
+    const listed = schemaBody.parse((await call(owner, "GET", `${space}/api/databases`)).body).databases;
+    const tasks = listed.find((database) => database.key === "tasks")?.id;
+    const made = await call(owner, "POST", `${space}/api/databases/${tasks}/items`, {
+      properties: { name: "Ring the friend" },
+      relations: [
+        { propertyKey: "project", targetItemIds: [project.id] },
+        { propertyKey: "people", targetItemIds: [friend.id] },
+      ],
+    });
+    expect(made.status).toBe(201);
+    const task = z.object({ id: z.string() }).parse(made.body).id;
+
+    const { rows } = await harness.adminPool.query(
+      "SELECT 1 FROM item_relations WHERE tenant_id = $1 AND $2 IN (item_a, item_b) AND $3 IN (item_a, item_b)",
+      [shared.spaceId, task, copy.itemId],
+    );
+    expect(rows).toHaveLength(1);
+    const pointers = await harness.adminPool.query("SELECT 1 FROM personal_space_links WHERE tenant_id = $1", [
+      owner.tenantId,
+    ]);
+    expect(pointers.rows).toHaveLength(0);
+
+    // With the copy gone from the space, the link is kept as a pointer to the original.
+    const trashed = await call(owner, "DELETE", `${space}/api/items/${copy.itemId}`);
+    expect(trashed.status).toBe(200);
+    const later = await call(owner, "POST", `${space}/api/databases/${tasks}/items`, {
+      properties: { name: "Write to the friend" },
+      relations: [
+        { propertyKey: "project", targetItemIds: [project.id] },
+        { propertyKey: "people", targetItemIds: [friend.id] },
+      ],
+    });
+    expect(later.status).toBe(201);
+    const kept = await harness.adminPool.query("SELECT 1 FROM personal_space_links WHERE tenant_id = $1", [
+      owner.tenantId,
+    ]);
+    expect(kept.rows).toHaveLength(1);
   });
 });

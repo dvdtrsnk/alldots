@@ -5,13 +5,19 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { runAsSystem } from "@alldots/shared";
 import { withTransaction } from "../../db/pool.js";
 import { loadDoc } from "../../docs/docPersistence.js";
-import { duplicatePageWithClient } from "../../docs/pageOperations.js";
+import { createDocStore } from "../../docs/docStore.js";
 import { searchItems } from "../../mail/search.js";
 import { handleItemSearchPageTextTask } from "../../search/pageTextJob.js";
 import { writePageTextBlocks } from "../../testSupport/pageFixtures.js";
 import { afterEachStatement } from "../../testSupport/lostConnection.js";
 import { countBackendsWaitingForLock } from "../../testSupport/lockWaits.js";
-import { asEditor, returnedPagesOf, spaceWorld, type SharedProject } from "../../testSupport/projectReturnFixtures.js";
+import {
+  asEditor,
+  endShare,
+  returnedPagesOf,
+  spaceWorld,
+  type SharedProject,
+} from "../../testSupport/projectReturnFixtures.js";
 import {
   clearQueue,
   newShareOwner,
@@ -33,7 +39,6 @@ import {
   type TwoProjects,
 } from "../../testSupport/returnedContentFixtures.js";
 import { createRuntimeRolePool, getTestPool, resetDatabase } from "../../testSupport/testDb.js";
-import { endShare } from "../../testSupport/projectReturnFixtures.js";
 import { bringIntoSharedProject } from "../syncSharedCopy.js";
 
 let adminPool: Pool;
@@ -200,9 +205,17 @@ describe("what a returned project left at a person, seen from project B", () => 
 
       await trashAndRestore(world, "people", world.person);
       await trashAndRestore(world, "pages", page);
-      await owner.world.run(() =>
-        withTransaction(pool, (client) => duplicatePageWithClient(client, page, { origin: "user", locale: "en" })),
-      );
+      // A repeat with the same key answers the first copy, which has no block.
+      const duplicate = () =>
+        owner.world.run(() =>
+          createDocStore(pool).duplicatePage(page, { origin: "user", locale: "en" }, undefined, {
+            key: "returned-page",
+            userId: owner.userId,
+          }),
+        );
+      const first = await duplicate();
+      expect(first.blockId).toBeNull();
+      expect(await duplicate()).toEqual(first);
       await drainSyncJobs(adminPool, pool);
 
       expect(await returnedPagesOf(adminPool, owner.tenantId, world.person)).toHaveLength(2);
@@ -263,14 +276,46 @@ describe("what a returned project left at a person, seen from project B", () => 
         await drainSyncJobs(adminPool, pool);
       };
 
-      await set({ birthday: "1980-01-02" });
-      expect(await properties(b.spaceId, copy)).toMatchObject({ birthday: "1980-01-02" });
+      // The owner sends the flag the return had set too; it is theirs with the new date.
+      await set({ birthday: "1980-01-02", birthdayYearKnown: true });
+      expect(await properties(b.spaceId, copy)).toMatchObject({ birthday: "1980-01-02", birthdayYearKnown: true });
       await set({ birthday: PLANTED.birthday });
       expect(await properties(b.spaceId, copy)).toMatchObject({ birthday: PLANTED.birthday });
       await set({ emails: `${OWNED.email}, own.second@green.example` });
       expect(await properties(b.spaceId, copy)).toMatchObject({ emails: `${OWNED.email}, own.second@green.example` });
     },
   );
+
+  it("lets a company the owner unlinks and links again cross", { timeout: 120_000 }, async () => {
+    const { owner, world, b } = await returnedAndSharedWithB("B was shared all the time");
+    const { rows } = await adminPool.query<{ id: string }>(
+      "SELECT id FROM items WHERE tenant_id = $1 AND properties ->> 'name' = $2",
+      [owner.tenantId, PLANTED.newCompany],
+    );
+    const company = rows[0]?.id;
+    if (company === undefined) throw new Error("The company did not come back");
+    const relation = await owner.world.run(() =>
+      owner.world.cp.getPropertyByKey(owner.world.databaseId("people"), "companies"),
+    );
+    if (!relation) throw new Error("There is no companies property");
+
+    await owner.world.run(() =>
+      owner.world.cp.deleteRelation({
+        relationPropertyId: relation.id,
+        callerItemId: world.person,
+        targetItemId: company,
+      }),
+    );
+    await owner.world.link("people", "companies", world.person, company);
+    await drainSyncJobs(adminPool, pool);
+
+    const kept = await adminPool.query(
+      "SELECT 1 FROM project_returned_values WHERE tenant_id = $1 AND value = to_jsonb($2::text)",
+      [owner.tenantId, company],
+    );
+    expect(kept.rows).toEqual([]);
+    expect(await findStrings(adminPool, b.spaceId, [PLANTED.newCompany])).not.toEqual([]);
+  });
 });
 
 /** The documents of the item and of what is under it, the pages a sharing left left out unless the item is one. */
@@ -303,7 +348,12 @@ async function pageAndSubpages(tenantId: string, itemId: string): Promise<string
 
 describe("a sync of a copy for B beside a write that takes a row away", () => {
   /** Runs the sync of the original for B, and `write` right after the sync's read number `read`. */
-  async function syncStoppedAfterRead(world: TwoProjects, read: number, write: () => Promise<unknown>) {
+  async function syncStoppedAfterRead(
+    world: TwoProjects,
+    spaceId: string,
+    read: number,
+    write: () => Promise<unknown>,
+  ) {
     await clearQueue(adminPool);
     await world.owner.world.run(() =>
       world.owner.world.cp.updateItem({
@@ -314,7 +364,8 @@ describe("a sync of a copy for B beside a write that takes a row away", () => {
     );
     const jobs = await queuedJobs(adminPool);
     await clearQueue(adminPool);
-    const job = jobs[0];
+    // An ended sharing queues too until its return has run.
+    const job = jobs.find((queued) => JSON.stringify(queued.payload).includes(spaceId));
     if (!job) throw new Error("No sync was queued");
     // Bound here, so the write runs outside the sync's transaction, as another process would.
     const writeBeside = AsyncResource.bind(write);
@@ -345,7 +396,7 @@ describe("a sync of a copy for B beside a write that takes a row away", () => {
       await memberWorksInA(pool, a);
       await drainSyncJobs(adminPool, pool);
       const end = await endShare(pool, owner, world.projectA);
-      const stopped = await syncStoppedAfterRead(world, read, () => runTransferStrictly(pool, end.id));
+      const stopped = await syncStoppedAfterRead(world, b.spaceId, read, () => runTransferStrictly(pool, end.id));
       if (!stopped) {
         expect(read).toBeGreaterThan(1);
         return;
@@ -384,7 +435,7 @@ describe("a sync of a copy for B beside a write that takes a row away", () => {
           WHERE i.tenant_id = $1 AND i.id = $2`,
         [owner.tenantId, world.person, PLANTED.birthday, world.projectA],
       );
-      const stopped = await syncStoppedAfterRead(world, read, () => set("1980-01-02"));
+      const stopped = await syncStoppedAfterRead(world, b.spaceId, read, () => set("1980-01-02"));
       if (!stopped) {
         expect(read).toBeGreaterThan(1);
         return;

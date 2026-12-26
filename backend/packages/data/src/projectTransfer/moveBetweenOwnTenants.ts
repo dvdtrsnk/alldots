@@ -69,32 +69,6 @@ export async function moveBetweenOwnTenants<Moved, Result>(
   });
 }
 
-/** Runs `work` in the scope of one of the two tenants, as a managed transaction of its own. */
-export type InTenant = <T>(tenantId: string, work: (client: PoolClient) => Promise<T>) => Promise<T>;
-
-/**
- * One transaction that works in the personal tenant of a user and in a space they are a member of, in as many halves as
- * `work` asks for; the tenant ids are the caller's, from its job or its session, never from a request body. A job,
- * search work and a callback registered in a half belong to that half's tenant, as in a move. Only for a caller in a
- * system scope and outside every transaction.
- */
-export async function withinBothTenants<T>(
-  pool: Pool,
-  work: (client: PoolClient, inTenant: InTenant) => Promise<T>,
-): Promise<T> {
-  if (currentTenantScope()?.kind !== "system") throw new Error("Work in two tenants starts in a system scope");
-  if (insideManagedTransaction()) throw new Error("Work in two tenants opens its own transaction");
-  return withTransaction(pool, async (client) => {
-    await client.query("SELECT set_config('lock_timeout', $1, true)", [LOCK_TIMEOUT]);
-    const result = await work(client, async (tenantId, half) => {
-      await enterTenant(client, tenantId);
-      return runTenantHalf(client, tenantId, half);
-    });
-    await client.query("SET CONSTRAINTS ALL IMMEDIATE");
-    return result;
-  });
-}
-
 async function enterTenant(client: PoolClient, tenantId: string): Promise<void> {
   await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantId]);
 }

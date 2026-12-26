@@ -205,7 +205,8 @@ isolation case.
   403 `space_owner_required` and the others that 404. A refused caller leaves A's rows as they were, compared in every
   table with a `tenant_id` by a digest Postgres computes. Every entry that declares `space` needs a case in `SPACE_CASES`; a route whose declared
   `space` differs from the entry fails these cases. For each id such a request names, an id that exists only in space
-  B or in the owner's personal tenant answers like a random id.
+  B or in the owner's personal tenant answers like a random id. The owner's and a member's own ids are the
+  exception: a request for an item that the asked tenant does not hold and another of theirs does, moved or not, is answered `410 item_moved` or followed.
 - A personal route can name a space too, in its path, its query, its body or a stored row: the space routes themselves,
   the attach of an event, the copies of an MCP server and of a mail attachment, a task from a thread, an inbox proposal
   for a space. When it reads or changes the space for its caller, its case in `ROUTE_CASES` answers a user who is no

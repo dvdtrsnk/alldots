@@ -1,6 +1,7 @@
 // SQL for `project_returned_pages`: the subpages that ended sharings left at a person or company of the tenant in
 // scope. No `page` block names them, and no copy of the original takes them along.
 import type { Pool, PoolClient } from "pg";
+import { assertReaderDatabaseAccess, PERSON_READER } from "../agentGrants/agentDatabaseAccess.js";
 import { getItemsByIdsIncludingDeleted } from "../chokePoint/itemsStore.js";
 import { withTransaction, type Queryable } from "../db/pool.js";
 import { NotFoundError } from "../errors.js";
@@ -63,7 +64,10 @@ export function notReturnedPageSql(alias: string): string {
 export async function readReturnedPages(pool: Pool, itemId: string): Promise<ReturnedPageSummary[]> {
   return withTransaction(pool, async (client) => {
     const [item] = await getItemsByIdsIncludingDeleted(client, [itemId]);
-    if (!item) throw new NotFoundError("Item not found", { itemId });
+    const notFound = () => new NotFoundError("Item not found", { itemId });
+    if (!item) throw notFound();
+    // An item of a database the person has closed does not exist for them.
+    await assertReaderDatabaseAccess(client, PERSON_READER, item.databaseId, "read", undefined, item.id, notFound);
     return listLiveReturnedPages(client, itemId);
   });
 }

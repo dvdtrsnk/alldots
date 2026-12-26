@@ -227,6 +227,7 @@ export const ITEMS_CLASSES: PartClasses = {
         original_id: transferCopy,
         copy_id: transferCopy,
         base: { holds: ["option"], never: "names options by key, for comparison alone" },
+        offer: { holds: ["option"], never: "names options by key, for the copy that is being written" },
       },
     },
     project_transfer_parked_rows: {

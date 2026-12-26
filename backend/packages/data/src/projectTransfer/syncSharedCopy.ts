@@ -1,34 +1,131 @@
 // The job `syncSharedCopy` and the step by which a person brings one of their own people or companies into a shared
-// project. Both work in the person's own tenant and in the project's space, under the space's tenant row and the
-// person's membership, so the end of the sharing waits for them and finds them done.
+// project. A run offers in the person's own tenant, writes in the project's space as that person, and confirms in their
+// tenant again: each transaction sees one tenant.
 import type { Pool, PoolClient } from "pg";
 import { z } from "zod";
-import { currentTenantScope, runDetachedAsSystem, runInSpace } from "@alldots/shared";
+import { currentTenantScope, runDetachedAsSystem, runInSpace, runInTenant } from "@alldots/shared";
 import { getTenantUserId } from "../auth/usersStore.js";
 import * as databasesStore from "../chokePoint/databasesStore.js";
 import * as itemsStore from "../chokePoint/itemsStore.js";
-import { spaceReadOnlyError, withTransaction } from "../db/pool.js";
+import { spaceReadOnlyError, transactionMemberRole, withTransaction } from "../db/pool.js";
 import { NotFoundError } from "../errors.js";
 import { PROJECTS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
-import { listActiveSpaceMemberships, lockActiveMembership, type MembershipRole } from "../tenancy/membershipsStore.js";
+import { listActiveSpaceMemberships, type MembershipRole } from "../tenancy/membershipsStore.js";
 import { getSpaceProjectItemId } from "../tenancy/spaceProfilesStore.js";
-import { deleteCopyRow, listFollowedOfSpace, lockCopyRows } from "./copiesStore.js";
-import { followCopy, forgetPurgedParts, hasNotes, makeCopy, readOriginal, type CopyRun } from "./copyRecord.js";
-import { withinBothTenants, type InTenant } from "./moveBetweenOwnTenants.js";
+import { listFollowedOfSpace, lockCopyRows } from "./copiesStore.js";
+import { COMPANY_EDGES_KEY } from "./copyRecordKeys.js";
+import { confirmCopies, hasNotes, offerCopies, readOriginal, writeCopies } from "./copyRecord.js";
 import { enqueueSharedCopySync } from "./sharedCopyQueue.js";
 import { isProjectSpace } from "./transferStore.js";
 
+/** The two tenants of a run and the person whose originals it follows. */
+interface Sharing {
+  pool: Pool;
+  personalTenantId: string;
+  spaceId: string;
+  userId: string;
+  role: MembershipRole;
+  /**
+   * The project of the space, by which what another project wrote into an original is left out; with none, whatever a
+   * return wrote is.
+   */
+  projectId: string | null;
+}
+
 /**
- * The role of the person in a space that is `active`, both held to the end of the transaction; `null` otherwise. The
- * space's tenant row first, as the move back locks it first.
+ * A managed transaction of the person's own tenant. They go one after the other: each locks copy rows in an order of its
+ * own, and two persons of one tenant can share a company.
  */
-async function lockSharing(client: PoolClient, spaceId: string, userId: string): Promise<MembershipRole | null> {
-  const { rows } = await client.query(
-    "SELECT 1 FROM tenants WHERE id = $1 AND kind = 'space' AND status = 'active' FOR SHARE",
-    [spaceId],
+function inPersonal<T>(sharing: Sharing, work: (client: PoolClient) => Promise<T>): Promise<T> {
+  return runDetachedAsSystem("shared-copy", () =>
+    runInTenant(sharing.personalTenantId, () =>
+      withTransaction(sharing.pool, async (client) => {
+        await client.query(
+          "SELECT pg_advisory_xact_lock(hashtextextended('sharedCopyRows:' || app_tenant_default()::text, 0))",
+        );
+        return work(client);
+      }),
+    ),
   );
-  if (rows.length === 0) return null;
-  return (await lockActiveMembership(client, spaceId, userId))?.role ?? null;
+}
+
+/**
+ * A managed transaction of the space as the person, whose membership it holds; `null`, with nothing run, when they no
+ * longer write there.
+ */
+function inSpace<T>(sharing: Sharing, work: (client: PoolClient) => Promise<T>): Promise<{ result: T } | null> {
+  const { pool, spaceId, userId, role } = sharing;
+  return runDetachedAsSystem("shared-copy", () =>
+    runInSpace(spaceId, { userId, role }, () =>
+      withTransaction(pool, async (client) => {
+        const held = transactionMemberRole(client);
+        if (held === null || held === "viewer") return null;
+        // Read again after the wait for the membership: a sharing that ended meanwhile left the space inactive.
+        const { rows } = await client.query(
+          "SELECT 1 FROM tenants WHERE id = $1 AND kind = 'space' AND status = 'active'",
+          [spaceId],
+        );
+        if (rows.length === 0) return null;
+        // Two runs of one space write one after the other.
+        await client.query("SELECT pg_advisory_xact_lock(hashtextextended('sharedCopy:' || $1::text, 0))", [spaceId]);
+        return { result: await work(client) };
+      }),
+    ),
+  );
+}
+
+/**
+ * Which of the originals have a row whose copy is not in the space, or `"refused"` when the person no longer writes
+ * there and so cannot tell.
+ */
+async function findGoneCopies(sharing: Sharing, originalIds: readonly string[]): Promise<Set<string> | "refused"> {
+  if (originalIds.length === 0) return new Set();
+  const rows = await inPersonal(sharing, (client) => lockCopyRows(client, sharing.spaceId, originalIds));
+  // A copy with an offer may still be on its way into the space.
+  const copyIds = [...rows.values()].filter((row) => row.offer === null).map((row) => row.copyId);
+  const found = await inSpace(sharing, async (client) => {
+    const { rows: items } = await client.query<{ id: string }>(
+      "SELECT id FROM items WHERE tenant_id = app_tenant_default() AND id = ANY($1::uuid[])",
+      [copyIds],
+    );
+    return new Set(items.map((item) => item.id));
+  });
+  if (!found) return "refused";
+  return new Set(copyIds.filter((id) => !found.result.has(id)));
+}
+
+/** Rounds of one run: finishing what another run offered in between, then taking the present values. */
+const MAX_ROUNDS = 4;
+
+/**
+ * Finishes what an earlier run left unconfirmed and then takes the present values. Returns the copy's id; `null` when
+ * there is nothing to take it from or into, `"refused"` when the person no longer writes in the space.
+ */
+async function syncCopy(
+  sharing: Sharing,
+  originalId: string,
+  { create, gone }: { create: boolean; gone: ReadonlySet<string> },
+): Promise<{ copyId: string } | "refused" | null> {
+  for (let round = 0; round < MAX_ROUNDS; round++) {
+    const plan = await inPersonal(sharing, async (client) => {
+      const offered = await offerCopies(client, {
+        spaceTenantId: sharing.spaceId,
+        originalId,
+        projectId: sharing.projectId,
+        create,
+        gone,
+      });
+      // A request that stops after this is finished by the job.
+      if (offered && create) await enqueueSharedCopySync(client, sharing.spaceId, originalId);
+      return offered;
+    });
+    if (!plan) return null;
+    const written = await inSpace(sharing, (client) => writeCopies(client, plan));
+    if (!written) return "refused";
+    await inPersonal(sharing, (client) => confirmCopies(client, sharing.spaceId, written.result));
+    if (plan.fresh) return { copyId: plan.main.copyId };
+  }
+  throw new Error("Other runs kept offering the copy of a shared project");
 }
 
 const syncPayloadSchema = z.object({ spaceId: z.uuid(), originalId: z.uuid() }).strict();
@@ -41,31 +138,32 @@ export async function handleSyncSharedCopyTask(pool: Pool, payload: unknown): Pr
   const { spaceId, originalId } = syncPayloadSchema.parse(payload);
   const scope = currentTenantScope();
   if (scope?.kind !== "tenant") throw new Error("A shared copy is followed in the tenant of its original");
-  const personalTenantId = scope.tenantId;
   const userId = await getTenantUserId(pool);
   if (userId === null) throw new Error("The tenant of an original has no user");
-  await runDetachedAsSystem("shared-copy", () =>
-    withinBothTenants(pool, async (client, inTenant) => {
-      const role = await lockSharing(client, spaceId, userId);
-      if (role !== "owner" && role !== "editor") return;
-      const projectId = await readProjectId(inTenant, spaceId);
-      const found = await inTenant(personalTenantId, async () => {
-        // The original's row before the copy's, as `bringIntoSharedProject` takes them.
-        const original = await readOriginal(client, originalId, projectId);
-        return { original, row: (await lockCopyRows(client, spaceId, [originalId])).get(originalId) };
-      });
-      if (!found.row || !found.original) return;
-      const run = { client, inTenant, personalTenantId, spaceTenantId: spaceId, projectId };
-      await followCopy(run, found.original, found.row);
-    }),
+  const memberships = await runDetachedAsSystem("shared-copy", () => listActiveSpaceMemberships(pool, userId));
+  const role = memberships.find((membership) => membership.tenantId === spaceId)?.role;
+  if (role !== "owner" && role !== "editor") return;
+  const projectId = await runDetachedAsSystem("shared-copy", () =>
+    runInSpace(spaceId, { userId, role }, () => withTransaction(pool, (client) => getSpaceProjectItemId(client))),
   );
-}
+  const sharing: Sharing = { pool, personalTenantId: scope.tenantId, spaceId, userId, role, projectId };
 
-/** The project a space of a project is the space of. */
-async function readProjectId(inTenant: InTenant, spaceId: string): Promise<string> {
-  const projectId = await inTenant(spaceId, (space) => getSpaceProjectItemId(space));
-  if (projectId === null) throw new Error("A space with copies has no project");
-  return projectId;
+  const unlinked = await inPersonal(sharing, async (client) => {
+    // The original's row before the copy's, as every writer of a copy takes them.
+    const original = await readOriginal(client, originalId, projectId);
+    const row = (await lockCopyRows(client, spaceId, [originalId])).get(originalId);
+    if (!row || !original) return null;
+    const taken = z.record(z.string(), z.unknown()).parse(row.base?.[COMPANY_EDGES_KEY] ?? {});
+    return original.companies.filter((company) => company.live && !Object.hasOwn(taken, company.id));
+  });
+  if (!unlinked) return;
+  // A company about to be linked whose copy was purged is made anew.
+  const gone = await findGoneCopies(
+    sharing,
+    unlinked.map((company) => company.id),
+  );
+  if (gone === "refused") return;
+  await syncCopy(sharing, originalId, { create: false, gone });
 }
 
 const memberPayloadSchema = z.object({ spaceId: z.uuid() }).strict();
@@ -102,59 +200,63 @@ export async function bringIntoSharedProject(
   personalTenantId: string,
   input: BringIntoProjectInput,
 ): Promise<BringIntoProjectResult> {
-  return runDetachedAsSystem("shared-copy", async () => {
-    const spaceId = await findSpaceOfProject(pool, input.userId, input.projectId);
-    return withinBothTenants(pool, async (client, inTenant): Promise<BringIntoProjectResult> => {
-      const role = await lockSharing(client, spaceId, input.userId);
-      if (role === null) throw new NotFoundError("Not found");
-      if (role === "viewer") throw spaceReadOnlyError();
-      const projectId = await readProjectId(inTenant, spaceId);
-      const run: CopyRun = { client, inTenant, personalTenantId, spaceTenantId: spaceId, projectId };
-      const found = await inTenant(personalTenantId, async () => {
-        // Two requests at once, or one beside the job, go one after the other.
-        await client.query(
-          "SELECT id FROM items WHERE tenant_id = app_tenant_default() AND id = $1 AND deleted_at IS NULL FOR UPDATE",
-          [input.itemId],
-        );
-        const original = await readOriginal(client, input.itemId, projectId);
-        if (!original) throw new NotFoundError("Item not found", { itemId: input.itemId });
-        return { original, row: (await lockCopyRows(client, spaceId, [original.id])).get(original.id) };
-      });
-      const { original, row } = found;
-      if (input.dryRun) {
-        const companies = original.companies.filter((company) => company.live).length;
-        return { preview: { hasNotes: hasNotes(original), companies } };
-      }
-      if (row) {
-        const exists = await inTenant(spaceId, async () => {
-          const { rows } = await client.query(
-            "SELECT 1 FROM items WHERE tenant_id = app_tenant_default() AND id = $1",
-            [row.copyId],
-          );
-          return rows.length > 0;
-        });
-        if (exists) return { copy: { spaceId, itemId: row.copyId } };
-        await inTenant(personalTenantId, () => deleteCopyRow(client, spaceId, original.id));
-        await forgetPurgedParts(run, original);
-      }
-      return { copy: { spaceId, itemId: await makeCopy(run, original) } };
-    });
+  const { spaceId, role, projectId } = await runDetachedAsSystem("shared-copy", () =>
+    findSpaceOfProject(pool, input.userId, input.projectId),
+  );
+  if (role === "viewer") throw spaceReadOnlyError();
+  const sharing: Sharing = { pool, personalTenantId, spaceId, userId: input.userId, role, projectId };
+  const notFound = () => new NotFoundError("Item not found", { itemId: input.itemId });
+
+  // The subpage rows are read with the copy's row, so that they are those of this copy.
+  const { original, row, subpages } = await inPersonal(sharing, async (client) => {
+    const found = await readOriginal(client, input.itemId, projectId);
+    if (!found) throw notFound();
+    const ids = found.pages.slice(1).map((page) => page.itemId);
+    const rows = await lockCopyRows(client, spaceId, [found.id, ...ids]);
+    const own = rows.get(found.id);
+    rows.delete(found.id);
+    return { original: found, row: own, subpages: [...rows.values()] };
   });
+  if (input.dryRun) {
+    const companies = original.companies.filter((company) => company.live).length;
+    return { preview: { hasNotes: hasNotes(original), companies } };
+  }
+
+  let gone: ReadonlySet<string> = new Set();
+  if (row && row.base !== null && row.offer === null) {
+    const own = await findGoneCopies(sharing, [original.id]);
+    if (own === "refused") throw spaceReadOnlyError();
+    if (!own.has(row.copyId)) return { copy: { spaceId, itemId: row.copyId } };
+    // Made anew: the copied subpages were under the old copy, and a company whose copy was purged too comes again.
+    const companies = original.companies.map((company) => company.id);
+    const parts = subpages.map((subpage) => subpage.copyId);
+    const goneCompanies = await findGoneCopies(sharing, companies);
+    if (goneCompanies === "refused") throw spaceReadOnlyError();
+    gone = new Set([row.copyId, ...parts, ...goneCompanies]);
+  }
+  const synced = await syncCopy(sharing, original.id, { create: true, gone });
+  if (synced === "refused") throw spaceReadOnlyError();
+  if (synced === null) throw notFound();
+  return { copy: { spaceId, itemId: synced.copyId } };
 }
 
-/** The space of the user whose Projects hold the live project. */
-async function findSpaceOfProject(pool: Pool, userId: string, projectId: string): Promise<string> {
+/** The space of the user whose Projects hold the live project, and their role there. */
+async function findSpaceOfProject(
+  pool: Pool,
+  userId: string,
+  projectId: string,
+): Promise<{ spaceId: string; role: MembershipRole; projectId: string | null }> {
   for (const { tenantId, role } of await listActiveSpaceMemberships(pool, userId)) {
     const found = await runInSpace(tenantId, { userId, role }, () =>
       withTransaction(pool, async (client) => {
-        if (!(await isProjectSpace(client, tenantId))) return false;
+        if (!(await isProjectSpace(client, tenantId))) return null;
         const projects = await databasesStore.getDatabaseByModuleId(client, PROJECTS_MODULE_ID);
-        if (!projects) return false;
+        if (!projects) return null;
         const project = await itemsStore.getItemById(client, projects.id, projectId);
-        return project !== null && !project.deletedAt;
+        return project !== null && !project.deletedAt ? { projectId: await getSpaceProjectItemId(client) } : null;
       }),
     );
-    if (found) return tenantId;
+    if (found) return { spaceId: tenantId, role, ...found };
   }
   throw new NotFoundError("Project not found", { projectId });
 }

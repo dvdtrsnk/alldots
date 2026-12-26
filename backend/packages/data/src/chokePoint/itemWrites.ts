@@ -414,6 +414,8 @@ async function assertDatabaseWritableForCreate(
 }
 
 export interface CreateItemWithClientOptions extends AssertWritablePropertiesOptions {
+  /** The id the item gets, for a system writer that recorded it beforehand. */
+  itemId?: string;
   /** Routes the onItemEvent heartbeat-fire job, by the matched heartbeat's action id. */
   queueAffinity?: ActionQueueAffinity;
   /** Absent for a system/background caller; see `InvalidationEvent`. */
@@ -455,6 +457,9 @@ export async function createItemReportingReplay(
 ): Promise<{ item: ItemRow; created: boolean }> {
   assertMemberMayWrite();
   const writer = options.writer ?? SYSTEM_WRITER;
+  if (options.itemId !== undefined && writer.writerKind !== "system") {
+    throw new Error("Only the system writer gives the id of a new item");
+  }
   // Both checks also apply to an idempotent replay.
   if (writer.writerKind !== "system") await assertDatabaseAppModuleOpen(client, input.databaseId);
   await assertWriterDatabaseAccess(client, options.writer, input.databaseId, "write");
@@ -480,7 +485,12 @@ export async function createItemReportingReplay(
   const moduleId = database.ownerModuleId;
   const { item: inserted, created } = await itemsStore.insertItemWithReplay(
     client,
-    { databaseId: input.databaseId, properties: itemProperties, idempotencyKey: input.idempotencyKey },
+    {
+      id: options.itemId,
+      databaseId: input.databaseId,
+      properties: itemProperties,
+      idempotencyKey: input.idempotencyKey,
+    },
     async () => {
       if (moduleId !== null && hasItemPreWriteTransform(moduleId)) {
         itemProperties = await applyItemPreWriteTransforms(

@@ -19,9 +19,18 @@ export {
   type RequestTranslation,
   type TranslationSource,
 } from "./translateRequest.js";
-export { canPoint, removePointerEdge, writePointerEdge, type PointerEdgeRequest } from "./pointerEdges.js";
+export {
+  canPoint,
+  readOwnPointers,
+  type OwnPointers,
+  removePointerEdge,
+  writePointerEdge,
+  type PointerEdgeRequest,
+} from "./pointerEdges.js";
 export { readReturnedPages, type ReturnedPageSummary } from "./returnedPagesStore.js";
 export { writeOwnPersonalValues } from "../chokePoint/personalValueOps.js";
 export { projectPersonalValues } from "../personalValues/personalReads.js";
 export { MovedCreateError } from "./movedCreateKeysStore.js";
 export { listStoredResponses, runWithAdoptedResponses } from "../idempotency/idempotentResponsesStore.js";
+export { bringIntoSharedProject } from "./syncSharedCopy.js";
+export { findActionItemTask } from "../transcription/transcriptActionItems.js";

@@ -50,6 +50,7 @@ describe("GET /api/items/:id/returned-pages", () => {
     const person = await make("people", { name: "Petra", phones: "111" });
     const quiet = await make("people", { name: "Quiet" });
     const task = await make("tasks", { name: "Water" });
+    const book = await make("books", { name: "Almanac" });
     await owner.world.link("people", "companies", person, company);
     await owner.world.link("projects", "people", projectA, person);
     await owner.world.link("projects", "people", projectB, person);
@@ -73,5 +74,15 @@ describe("GET /api/items/:id/returned-pages", () => {
     for (const member of [memberA, memberB]) expect((await get(member, path(person))).status).toBe(404);
     expect((await get(owner, `/api/spaces/${b.spaceId}/items/${person}/returned-pages`)).status).toBe(404);
     expect((await get(owner, path("00000000-0000-4000-8000-000000000000"))).status).toBe(404);
+
+    // An item of a disabled app module answers like one that does not exist.
+    const switchBooks = async (enabled: boolean) => {
+      const patched = await harness.call(owner, "PATCH", "/api/app-modules", { modules: { books: enabled } });
+      expect(patched.status).toBe(200);
+    };
+    await switchBooks(true);
+    expect((await get(owner, path(book))).status).toBe(200);
+    await switchBooks(false);
+    expect((await get(owner, path(book))).status).toBe(404);
   });
 });

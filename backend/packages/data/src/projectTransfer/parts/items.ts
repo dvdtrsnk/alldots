@@ -165,7 +165,7 @@ async function assertItemsCross(
   }
 }
 
-export interface UsedOption {
+interface UsedOption {
   /** Of the target. */
   propertyId: string;
   key: string;
@@ -209,7 +209,7 @@ async function readUsedOptions(
   });
 }
 
-export async function addOptions(client: PoolClient, used: readonly UsedOption[]): Promise<void> {
+async function addOptions(client: PoolClient, used: readonly UsedOption[]): Promise<void> {
   for (const { propertyId, key, option } of used) {
     await client.query(
       `UPDATE properties SET config = jsonb_set(config, '{options}', coalesce(config -> 'options', '[]') || $3::jsonb)

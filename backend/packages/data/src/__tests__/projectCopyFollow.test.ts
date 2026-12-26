@@ -1,5 +1,5 @@
 import type { Pool } from "pg";
-import { getBlocksMap, readPageBlocks } from "@alldots/block-model";
+import { deleteBlocks, getBlocksMap, readPageBlocks } from "@alldots/block-model";
 import * as Y from "yjs";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { CORE_TASK_NAMES } from "@alldots/queue";
@@ -10,11 +10,15 @@ import { getDocByItemId } from "../docs/docsStore.js";
 import { createSubpageWithClient } from "../docs/pageOperations.js";
 import { purgeTrashedSubtreeWithClient } from "../chokePoint/itemTrash.js";
 import { recomputePersonLastContact } from "../people/lastContact.js";
+import { updateItemWithClient } from "../chokePoint/itemWrites.js";
+import { PEOPLE_MODULE_ID } from "../seed/tenDatabaseKeys.js";
 import {
   handleSyncSharedCopiesOfMemberTask,
   handleSyncSharedCopyTask,
   bringIntoSharedProject,
 } from "../projectTransfer/syncSharedCopy.js";
+import { personalPlace } from "../projectTransfer/locateMovedItem.js";
+import { readRequestTranslation } from "../projectTransfer/translateRequest.js";
 import { createFullProject, PRIVATE_TEXTS, type FullProject } from "../testSupport/projectMoveFixtures.js";
 import {
   asEditor,
@@ -172,6 +176,56 @@ async function retype(itemId: string, from: string, text: string): Promise<void>
 
 const person = () => project.contacts.person;
 
+type Transaction = "offer" | "write" | "confirm";
+
+/** Runs `work` with the named transaction of a run refused, so the run stops at the commit before it. */
+async function stoppedAt(transaction: Transaction, spaceId: string, work: () => Promise<unknown>): Promise<void> {
+  // `spaceId` is the UUID the database gave the space the test created: DDL takes no parameter.
+  const triggers: Record<Transaction, string> = {
+    offer: "TRIGGER stop_run BEFORE INSERT OR UPDATE ON project_transfer_copies FOR EACH ROW",
+    write: `CONSTRAINT TRIGGER stop_run AFTER INSERT OR UPDATE ON items DEFERRABLE INITIALLY DEFERRED
+              FOR EACH ROW WHEN (NEW.tenant_id = '${spaceId}')`,
+    confirm: `TRIGGER stop_run BEFORE UPDATE ON project_transfer_copies FOR EACH ROW
+                WHEN (OLD.offer IS NOT NULL AND NEW.offer IS NULL)`,
+  };
+  const table = transaction === "write" ? "items" : "project_transfer_copies";
+  await adminPool.query(`CREATE FUNCTION stop_run() RETURNS trigger LANGUAGE plpgsql AS
+    'BEGIN RAISE EXCEPTION ''stopped''; END'`);
+  await adminPool.query(`CREATE ${triggers[transaction]} EXECUTE FUNCTION stop_run()`);
+  try {
+    await expect(work()).rejects.toThrow("stopped");
+  } finally {
+    await adminPool.query(`DROP TRIGGER stop_run ON ${table}`);
+    await adminPool.query("DROP FUNCTION stop_run()");
+  }
+}
+
+async function newPerson(who: ShareOwner, values: Record<string, unknown>): Promise<string> {
+  const databaseId = who.world.databaseId("people");
+  const item = await who.world.run(() => who.world.cp.createItem({ databaseId, properties: values }));
+  return item.id;
+}
+
+async function ownerBrings(projectId: string, itemId: string): Promise<string> {
+  const result = await bringIntoSharedProject(pool, owner.tenantId, {
+    userId: owner.userId,
+    projectId,
+    itemId,
+    dryRun: false,
+  });
+  if (!("copy" in result)) throw new Error("Nothing was copied");
+  return result.copy.itemId;
+}
+
+async function count(sql: string, values: readonly unknown[]): Promise<number> {
+  const { rows } = await adminPool.query<{ n: number }>(`SELECT count(*)::int AS n FROM ${sql}`, [...values]);
+  return rows[0]?.n ?? 0;
+}
+
+function syncJob(tenantId: string, spaceId: string, originalId: string) {
+  return { task: CORE_TASK_NAMES.SYNC_SHARED_COPY, tenantId, payload: { spaceId, originalId } };
+}
+
 async function firmOf(tenantId: string): Promise<{ original: string }> {
   const { rows } = await adminPool.query<{ original_id: string }>(
     "SELECT original_id FROM project_transfer_copies WHERE tenant_id = $1 AND kind = 'company'",
@@ -208,6 +262,72 @@ describe("a copy of a person or company follows its original", () => {
     await update(owner, person(), "people", { phones: "444" });
     await drain();
     expect(await properties(shared.spaceId, copy)).toMatchObject({ phones: "444" });
+
+    // After a run saw the two differ, only what the original has now gives the field back, not an older value.
+    await updateCopy(copy, "people", { phones: "555" });
+    await update(owner, person(), "people", { phones: "666" });
+    await drain();
+    await updateCopy(copy, "people", { phones: "444" });
+    await update(owner, person(), "people", { phones: "777" });
+    await drain();
+    expect(await properties(shared.spaceId, copy)).toMatchObject({ phones: "444" });
+    await updateCopy(copy, "people", { phones: "777" });
+  });
+
+  it("writes nothing into the notes of a copy when a run finds them unchanged", async () => {
+    const updates = async () => {
+      const { rows } = await adminPool.query<{ n: number }>(
+        `SELECT count(*)::int AS n FROM doc_updates u JOIN docs d ON d.id = u.doc_id
+          WHERE d.tenant_id = $1 AND d.item_id = $2`,
+        [shared.spaceId, copy],
+      );
+      return rows[0]?.n;
+    };
+    await update(owner, person(), "people", { contact: "phone" });
+    await drain();
+    const before = await updates();
+    await update(owner, person(), "people", { contact: "signal" });
+    await drain();
+    expect(await updates()).toBe(before);
+  });
+
+  it("removes the link to a company that came with the share once the original unlinks it", async () => {
+    const { rows } = await adminPool.query<{ edge: string; company: string }>(
+      `SELECT base -> 'companyEdges' ->> key AS edge, key AS company
+         FROM project_transfer_copies, jsonb_object_keys(base -> 'companyEdges') key
+        WHERE tenant_id = $1 AND space_tenant_id = $2 AND original_id = $3`,
+      [owner.tenantId, shared.spaceId, person()],
+    );
+    const came = rows[0];
+    if (!came) throw new Error("No company came with the share");
+    const there = async () =>
+      (await adminPool.query("SELECT 1 FROM item_relations WHERE id = $1", [came.edge])).rowCount;
+    expect(await there()).toBe(1);
+    await owner.world.run(async () => {
+      const property = await owner.world.cp.getPropertyByKey(owner.world.databaseId("people"), "companies");
+      if (!property) throw new Error("There is no companies property");
+      await owner.world.cp.deleteRelation({
+        relationPropertyId: property.id,
+        callerItemId: person(),
+        targetItemId: came.company,
+      });
+    });
+    await drain();
+    expect(await there()).toBe(0);
+  });
+
+  it("brings a linked company that was in the trash as the person was linked, once it is restored", async () => {
+    const companies = owner.world.databaseId("companies");
+    const late = await owner.world.run(() =>
+      owner.world.cp.createItem({ databaseId: companies, properties: { name: "Restored later" } }),
+    );
+    await relate(owner, owner.world.databaseId("people"), "companies", person(), late.id);
+    await owner.world.run(() => owner.world.cp.softDeleteItem(companies, late.id));
+    await drain();
+    expect(await spaceHolds("Restored later")).toBe(false);
+    await owner.world.run(() => owner.world.cp.restoreItem(companies, late.id));
+    await drain();
+    expect(await spaceHolds("Restored later")).toBe(true);
   });
 
   it("adds an option the space does not have", async () => {
@@ -321,37 +441,6 @@ describe("a copy of a person or company follows its original", () => {
     expect(await properties(shared.spaceId, copy)).toMatchObject({ phones: "777" });
   });
 
-  it("gives the same copy after a run that stopped, two at once and a repeat", async () => {
-    await update(owner, person(), "people", { phones: "888" });
-    const jobs = (await queuedJobs(adminPool)).filter((job) => job.task === CORE_TASK_NAMES.SYNC_SHARED_COPY);
-    await clearQueue(adminPool);
-    const job = jobs[0];
-    if (!job) throw new Error("No job was queued");
-
-    // The last write of a run is the base: a run that fails there leaves nothing behind.
-    await adminPool.query(`CREATE FUNCTION refuse_base() RETURNS trigger LANGUAGE plpgsql AS
-      'BEGIN RAISE EXCEPTION ''refused''; END'`);
-    await adminPool.query(
-      "CREATE TRIGGER refuse_base BEFORE UPDATE ON project_transfer_copies FOR EACH ROW EXECUTE FUNCTION refuse_base()",
-    );
-    try {
-      await expect(runJob(job)).rejects.toThrow("refused");
-    } finally {
-      await adminPool.query("DROP TRIGGER refuse_base ON project_transfer_copies");
-      await adminPool.query("DROP FUNCTION refuse_base()");
-    }
-    expect(await properties(shared.spaceId, copy)).toMatchObject({ phones: "777" });
-
-    await Promise.all([runJob(job), runJob(job)]);
-    await runJob(job);
-    expect(await properties(shared.spaceId, copy)).toMatchObject({ phones: "888" });
-    const { rows } = await adminPool.query<{ n: number }>(
-      "SELECT count(*)::int AS n FROM items WHERE tenant_id = $1 AND properties ->> 'name' = 'Added later'",
-      [shared.spaceId],
-    );
-    expect(rows[0]?.n).toBeLessThanOrEqual(1);
-  });
-
   it("never takes the last contact back, and writes nothing into the original", async () => {
     const before = (await properties(owner.tenantId, person())).lastContact;
     const taken = (await properties(shared.spaceId, copy)).lastContact;
@@ -359,6 +448,29 @@ describe("a copy of a person or company follows its original", () => {
     await asEditor(shared, () => recomputePersonLastContact(pool, copy));
     expect((await properties(shared.spaceId, copy)).lastContact).toEqual(before);
     expect((await properties(owner.tenantId, person())).lastContact).toEqual(before);
+  });
+
+  it("takes a later last contact of the original and keeps it over an earlier one", async () => {
+    const lastContact = (date: string) =>
+      owner.world.run(() =>
+        withTransaction(pool, (client) =>
+          updateItemWithClient(
+            client,
+            { databaseId: owner.world.databaseId("people"), itemId: person(), propertiesPatch: { lastContact: date } },
+            { allowedSystemKeys: ["lastContact"], systemOwnerProcess: PEOPLE_MODULE_ID },
+          ),
+        ),
+      );
+    await lastContact("2030-05-06");
+    await drain();
+    expect((await properties(shared.spaceId, copy)).lastContact).toBe("2030-05-06");
+    await asEditor(shared, () => recomputePersonLastContact(pool, copy));
+    expect((await properties(shared.spaceId, copy)).lastContact).toBe("2030-05-06");
+
+    await lastContact("2029-01-01");
+    await drain();
+    await asEditor(shared, () => recomputePersonLastContact(pool, copy));
+    expect((await properties(shared.spaceId, copy)).lastContact).toBe("2030-05-06");
   });
 
   it("copies nothing else of the original", async () => {
@@ -418,6 +530,31 @@ describe("a person an editor brings into the project", () => {
     await expect(bring(editor.userId, editor.tenantId, itemId())).rejects.toThrow(error);
   });
 
+  it("refuses, not answers the copy, when the role is lost while the copy is being looked up", async () => {
+    await bring(editor.userId, editor.tenantId, mine);
+    const changeRole = (role: "editor" | "viewer") =>
+      runInTenant(shared.spaceId, () =>
+        withTransaction(pool, (client) => setMembershipRole(client, shared.spaceId, editor.userId, role)),
+      );
+    // Holds the lock of the personal tenant's copy rows, so the request waits past its first role check.
+    const holder = await adminPool.connect();
+    let asked: Promise<unknown>;
+    try {
+      await holder.query("SELECT pg_advisory_lock(hashtextextended('sharedCopyRows:' || $1::text, 0))", [
+        editor.tenantId,
+      ]);
+      asked = expect(bring(editor.userId, editor.tenantId, mine)).rejects.toMatchObject({ code: "space_read_only" });
+      await expect.poll(() => count("pg_locks WHERE locktype = 'advisory' AND NOT granted", [])).toBeGreaterThan(0);
+      await changeRole("viewer");
+    } finally {
+      await holder.query("SELECT pg_advisory_unlock_all()");
+      holder.release();
+    }
+    await asked;
+    await changeRole("editor");
+    await drain();
+  });
+
   it("brings the person anew with their company and subpage after the copies were purged", async () => {
     const { pages } = await editor.world.run(() =>
       withTransaction(pool, (client) =>
@@ -435,6 +572,12 @@ describe("a person an editor brings into the project", () => {
       await asEditor(shared, () => space.cp.softDeleteItem(space.databaseId(databaseKey), itemId));
       await space.transaction((client) => purgeTrashedSubtreeWithClient(client, itemId, new Date(Date.now() + 60_000)));
     }
+
+    // A late request that names the original is not sent to a copy that is no longer there.
+    const user = { userId: editor.userId, personalTenantId: editor.tenantId };
+    const inSpace = { tenantId: shared.spaceId, member: { userId: editor.userId, role: "editor" as const } };
+    const { ids } = await readRequestTranslation(pool, user, { place: personalPlace(user) }, inSpace);
+    expect(ids.has(mine)).toBe(false);
 
     const again = await bring(editor.userId, editor.tenantId, mine);
     if (!("copy" in again)) throw new Error("Nothing was copied");
@@ -506,5 +649,151 @@ describe("a person an editor brings into the project", () => {
     expect(await pageTexts(owner.tenantId, person())).not.toContain("written by a member");
     expect(await properties(owner.tenantId, mineCopy)).toMatchObject({ name: "Eda" });
     expect(await properties(editor.tenantId, mine)).toMatchObject({ name: "Eda", phones: "11" });
+  });
+});
+
+describe("a run of the copy that stops", () => {
+  let projectId: string;
+  let stopped: SharedProject;
+  beforeAll(async () => {
+    projectId = (
+      await owner.world.run(() =>
+        owner.world.cp.createItem({ databaseId: owner.world.projectsDatabaseId, properties: { name: "Stops" } }),
+      )
+    ).id;
+    stopped = await shareWithEditor(adminPool, pool, owner, projectId);
+    await clearQueue(adminPool);
+  });
+  const job = (originalId: string) => syncJob(owner.tenantId, stopped.spaceId, originalId);
+
+  it.each<Transaction>(["offer", "write", "confirm"])(
+    "makes one person, company, subpage and edge when the %s is refused and two runs follow at once",
+    async (transaction) => {
+      const name = `Stopped at ${transaction}`;
+      const original = await newPerson(owner, { name });
+      const firm = await owner.world.run(() =>
+        owner.world.cp.createItem({
+          databaseId: owner.world.databaseId("companies"),
+          properties: { name: `${name} firm` },
+        }),
+      );
+      await relate(owner, owner.world.databaseId("people"), "companies", original, firm.id);
+      await owner.world.run(() =>
+        withTransaction(pool, (client) =>
+          createSubpageWithClient(client, { parent: { itemId: original }, title: `${name} under` }, "user"),
+        ),
+      );
+      await clearQueue(adminPool);
+      const bring = () => ownerBrings(projectId, original);
+
+      await stoppedAt(transaction, stopped.spaceId, bring);
+      const [copy] = await Promise.all([bring(), runJob(job(original))]);
+      await runJob(job(original));
+      await drain();
+
+      const named = "items WHERE tenant_id = $1 AND (properties ->> 'name' = $2 OR properties ->> 'title' = $2)";
+      for (const title of [name, `${name} firm`, `${name} under`]) {
+        expect({ title, n: await count(named, [stopped.spaceId, title]) }).toEqual({ title, n: 1 });
+      }
+      expect(
+        await count("item_relations WHERE tenant_id = $1 AND (item_a = $2 OR item_b = $2)", [stopped.spaceId, copy]),
+      ).toBe(1);
+      expect(await count("project_transfer_copies WHERE tenant_id = $1 AND offer IS NOT NULL", [owner.tenantId])).toBe(
+        0,
+      );
+    },
+  );
+
+  it.each([
+    { name: "brings the next value of the original", members: null, expected: "3" },
+    { name: "keeps what a member changed in between", members: "99", expected: "99" },
+  ])("$name after a run that stopped before its confirmation", async ({ members, expected }) => {
+    const original = await newPerson(owner, { name: `After a stop ${expected}`, phones: "1" });
+    const copy = await ownerBrings(projectId, original);
+    await clearQueue(adminPool);
+    await update(owner, original, "people", { phones: "2" });
+    await clearQueue(adminPool);
+    await stoppedAt("confirm", stopped.spaceId, () => runJob(job(original)));
+    expect(await properties(stopped.spaceId, copy)).toMatchObject({ phones: "2" });
+    if (members !== null) {
+      const world = await spaceWorld(pool, stopped);
+      await asEditor(stopped, () =>
+        world.cp.updateItem({
+          databaseId: world.databaseId("people"),
+          itemId: copy,
+          propertiesPatch: { phones: members },
+        }),
+      );
+    }
+
+    await update(owner, original, "people", { phones: "3" });
+    await drain();
+    expect(await properties(stopped.spaceId, copy)).toMatchObject({ phones: expected });
+  });
+
+  it.each<{ transaction: Transaction; after: string }>([
+    { transaction: "write", after: "offer" },
+    { transaction: "confirm", after: "write" },
+  ])("leaves the owner the person once and no member's change when the sharing ends after the $after", async (stop) => {
+    const project = await owner.world.run(() =>
+      owner.world.cp.createItem({
+        databaseId: owner.world.projectsDatabaseId,
+        properties: { name: `Ends after the ${stop.after}` },
+      }),
+    );
+    const second = await shareWithEditor(adminPool, pool, owner, project.id);
+    const followed = await newPerson(owner, { name: `Followed ${stop.after}`, phones: "1" });
+    await ownerBrings(project.id, followed);
+    await update(owner, followed, "people", { phones: "2" });
+    const brought = await newPerson(owner, { name: `Brought ${stop.after}`, phones: "7" });
+    await clearQueue(adminPool);
+    await stoppedAt(stop.transaction, second.spaceId, () => runJob(syncJob(owner.tenantId, second.spaceId, followed)));
+    await stoppedAt(stop.transaction, second.spaceId, () => ownerBrings(project.id, brought));
+
+    const transfer = await endShare(pool, owner, project.id);
+    await runTransferStrictly(pool, transfer.id);
+    await drain();
+
+    for (const [original, name, phones] of [
+      [followed, `Followed ${stop.after}`, "2"],
+      [brought, `Brought ${stop.after}`, "7"],
+    ] as const) {
+      expect(await count("items WHERE tenant_id = $1 AND properties ->> 'name' = $2", [owner.tenantId, name])).toBe(1);
+      expect(await properties(owner.tenantId, original)).toMatchObject({ phones });
+      // A member's differing value would be noted on the person's page.
+      expect((await pageTexts(owner.tenantId, original)).join("")).toBe("");
+    }
+  });
+
+  it("puts what a member wrote into a block the original deletes into a block of its own, once", async () => {
+    const original = await newPerson(owner, { name: "Blocks" });
+    await owner.world.run(() => writePageTextBlocks(pool, original, ["kept by the owner", "removed by the owner"]));
+    const copy = await ownerBrings(projectId, original);
+    await drain();
+
+    await asEditor(stopped, async () => {
+      const doc = await withTransaction(pool, (client) => getDocByItemId(client, copy));
+      if (!doc) throw new Error("There is no page");
+      await mutateDoc(pool, doc.id, "user", (ydoc) => {
+        const block = readPageBlocks(ydoc)[1];
+        const content = block?.id ? getBlocksMap(ydoc).get(block.id)?.get("text") : undefined;
+        if (!(content instanceof Y.Text)) throw new Error("There is no block");
+        content.insert(content.length, " and a member");
+      });
+    });
+    await owner.world.run(async () => {
+      const doc = await withTransaction(pool, (client) => getDocByItemId(client, original));
+      if (!doc) throw new Error("There is no page");
+      await mutateDoc(pool, doc.id, "user", (ydoc) => {
+        const block = readPageBlocks(ydoc)[1];
+        if (!block?.id) throw new Error("There is no block");
+        deleteBlocks(ydoc, [block.id]);
+      });
+    });
+
+    await drain();
+    expect(await pageTexts(stopped.spaceId, copy)).toEqual(["kept by the owner", " and a member"]);
+    await runJob(job(original));
+    expect(await pageTexts(stopped.spaceId, copy)).toEqual(["kept by the owner", " and a member"]);
   });
 });
