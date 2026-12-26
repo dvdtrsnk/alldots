@@ -281,6 +281,45 @@ describe("the pointer of a late relation write", { timeout: 180_000 }, () => {
     expect(await linksOf(owner, task.id)).toEqual({ edges: [third], pointers: [] });
   });
 
+  it("refuses an edge when a pointer appears between its first read and its write", async () => {
+    const { owner, task, home, first, links } = await world();
+    const unlinked = await call(owner, "DELETE", `/api/items/${task}/relations/project/${home}`);
+    expect(unlinked.status).toBe(200);
+    const other = await harness.adminPool.connect();
+    try {
+      await other.query("BEGIN");
+      const definition = await other.query<{ id: string }>(
+        "SELECT relation_definition_id AS id FROM item_relations WHERE tenant_id = $1 AND item_a = $2 LIMIT 1",
+        [owner.tenantId, home],
+      );
+      const fallback = await other.query<{ id: string }>(
+        `SELECT rd.id FROM relation_definitions rd
+           JOIN properties p ON p.tenant_id = rd.tenant_id AND p.id = rd.property_id_a
+           JOIN databases d ON d.tenant_id = p.tenant_id AND d.id = p.database_id
+          WHERE rd.tenant_id = $1 AND d.owner_module_id = 'projects' AND p.key = 'tasks'`,
+        [owner.tenantId],
+      );
+      // A pointer write of another request: it holds the relation's lock and has not committed.
+      await other.query("SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))", [
+        definition.rows[0]?.id ?? fallback.rows[0]?.id,
+      ]);
+      await other.query(
+        `INSERT INTO personal_space_links
+           (tenant_id, database_key, relation_key, item_a_tenant_id, item_a, item_b_tenant_id, item_b, metadata)
+         SELECT $1, 'projects', 'tasks', tenant_id, id, $1, $3, '{}' FROM items WHERE id = $2`,
+        [owner.tenantId, first, task],
+      );
+      const added = call(owner, "PUT", `/api/items/${task}/relations/project/${home}`, {});
+      await waitForBlocked();
+      await other.query("COMMIT");
+
+      expect(await added).toMatchObject({ status: 409, body: { error: { code: "cardinality_violation" } } });
+    } finally {
+      other.release();
+    }
+    expect(await links()).toEqual({ edges: [], pointers: [first] });
+  });
+
   it("takes its pointer back when an edge of a space's item appeared before it was written", async () => {
     const { owner } = await world();
     const project = await newProject(owner);

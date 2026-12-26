@@ -170,7 +170,9 @@ export async function insertReturnedEdges(
     else await deletePersonalSpaceLink(client, pointer.pointerId);
   }
   // Back where the pointer did not take its place.
-  for (const edge of placedByRoot) await insertEdgeWithRoom(client, edge);
+  for (const edge of placedByRoot) {
+    if ((await insertEdgeWithRoom(client, edge)) === "refused") unrestored.add("item_relations");
+  }
 }
 
 /** Whether the guards of the task and project trees let the edge of a pointer in: they run for every writer of one. */
