@@ -47,7 +47,7 @@ Exact changes in `issues/items/sp-ab4fa429-ca62-4a42-88a2-80eccc08f0f3.md`:
 
 Question: which files does 12/10 need beyond its list? Asked by thr_awpmia5s2n for pull request #2579; the controller accepted. Read at `cef4bd4a7`.
 
-- **They are named in *Touches*** (chosen); the Task and the criteria stay. *Leaving the list as it is* is rejected: an issue that runs beside this one reads it to see which files they share.
+- **They are named in *Touches*** (chosen); the criteria stay, and of the Task only step 8 changes: it asks for the decision record and says what it records. *Leaving the list as it is* is rejected: an issue that runs beside this one reads it to see which files they share.
 - **`QueuedWriteProjection.kt` is also in the list of sp-384c97b9-5b1b-4a67-97d8-55cfd9709af0**, for the places kept offline (its step 9), so the sentence about shared files names it with the part of each. *A dependency between the two* is rejected for one file.
 
 Exact changes in `issues/items/sp-ab4fa429-ca62-4a42-88a2-80eccc08f0f3.md` (line breaks inside a quote are written as `⏎`):
@@ -58,6 +58,7 @@ Exact changes in `issues/items/sp-ab4fa429-ca62-4a42-88a2-80eccc08f0f3.md` (line
 - ````` - docs/architecture.md (one paragraph)⏎ ````` became ````` - docs/architecture.md (one paragraph)⏎- `docs/adr/2026-12-26-mobile-the-calendar-reads-shared-projects-in-batches-as-one.md` of the repository, not under `mobile/` (new)⏎ `````
 - ````` Of these only `HomeSDK.kt`, `OfferedSpacesLiveSDKTest.kt`, `CalendarSpacesTest.kt` and ````` became ````` Of these only `HomeSDK.kt`, `QueuedWriteProjection.kt` and its test, `OfferedSpacesLiveSDKTest.kt`, `CalendarSpacesTest.kt` and `````
 - ````` changes the ids its search answers. `D/SearchCalendar.kt` ````` became ````` changes the ids its search answers; in `QueuedWriteProjection.kt` and its test this issue changes what the calendar shows of a waiting write, sp-384c97b9-5b1b-4a67-97d8-55cfd9709af0 the kept places. `D/SearchCalendar.kt` `````
+- ````` the form's project, and that the undo center follows the tenant. ````` became ````` the form's project, and that the undo center follows the tenant. A new `docs/adr/2026-12-26-mobile-the-calendar-reads-shared-projects-in-batches-as-one.md` (repository root) records why every tenant is read by its own repository inside one batch and merged on the device, and that an item both tenants answer is shown once, as the shared one has it (steps 1 and 2). `````
 
 ## Actor and model
 
