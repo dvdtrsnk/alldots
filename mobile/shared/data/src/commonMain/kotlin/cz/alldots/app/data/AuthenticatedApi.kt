@@ -406,9 +406,18 @@ class AuthenticatedApi(
             request.bodyContentType,
             request.requestTimeoutMillis,
         )
+        heed(session, request, response)
+        return response
+    }
+
+    /**
+     * Acts on what [response] to [request], sent in [session], tells of moved items and refused spaces. An answer whose
+     * session has ended tells the one that followed nothing.
+     */
+    private suspend fun heed(session: StoredSession, request: ApiRequest, response: ApiResponse) {
+        if (session != storage.load()) return
         noteMoves(request, response)
         if (response is ApiResponse.Failure) refusedOrGone(response, request.space)
-        return response
     }
 
     /** Records what [response] to [request] tells of an item that is in another tenant than the one asked. */
@@ -438,8 +447,7 @@ class AuthenticatedApi(
         val request = ApiRequest(HttpMethod.Post, path, extraHeaders = extraHeaders, space = spaceId)
             .let { offline?.outgoing(session, it) ?: it }
         val response = client.upload(session.serverUrl, request.wirePath, session.token, body, request.extraHeaders)
-        noteMoves(request, response)
-        if (response is ApiResponse.Failure) refusedOrGone(response, spaceId)
+        heed(session, request, response)
         if (response is ApiResponse.Failure && response.status == UNAUTHORIZED_STATUS) onSessionRejected()
         if (response is ApiResponse.Success) {
             if (OfflineRoutes.changesKept(HttpMethod.Post, path)) offline?.wrote()
@@ -459,7 +467,9 @@ class AuthenticatedApi(
         val response = client.download(
             session.serverUrl, wirePath(spaceId, path), session.token, maxBytes, requestTimeoutMillis,
         )
-        if (response is ApiBytesResponse.Failure) spaces.refreshAfter(response.status, spaceId)
+        if (response is ApiBytesResponse.Failure && session == storage.load()) {
+            spaces.refreshAfter(response.status, spaceId)
+        }
         if (response is ApiBytesResponse.Failure && response.status == UNAUTHORIZED_STATUS) onSessionRejected()
         return response
     }

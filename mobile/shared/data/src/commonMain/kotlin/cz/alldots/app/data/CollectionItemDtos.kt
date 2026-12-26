@@ -15,6 +15,7 @@ import cz.alldots.app.domain.RelatedCollection
 import cz.alldots.app.domain.RelationTarget
 import cz.alldots.app.domain.ValueKind
 import cz.alldots.app.domain.ValueOrigin
+import cz.alldots.app.domain.tenantOf
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonElement
 
@@ -32,6 +33,7 @@ internal data class CollectionItemDto(
     val derived: DerivedDto? = null,
     val blobs: Map<String, BlobDto> = emptyMap(),
     val createdAt: String = "",
+    val updatedAt: String = "",
     val version: String = "",
     val createdBy: String? = null,
     val lastEditedBy: String? = null,
@@ -48,6 +50,7 @@ internal data class CollectionItemDto(
         }
         derived?.apply(values, database)
         return CollectionItem(id, databaseId, values, originsOf(), createdAt, version, createdBy, lastEditedBy)
+            .copy(updatedAt = updatedAt)
     }
 
     private fun targetsOf(targets: List<CollectionRelationTargetDto>): FieldValue =
@@ -70,8 +73,10 @@ internal data class CollectionRelationTargetDto(
     val title: String = "",
     val color: String? = null,
     val hidden: Boolean = false,
+    /** The space the target is in, for one of a shared project that the answer of the personal tenant names no more. */
+    val spaceId: String? = null,
 ) {
-    fun toDomain(): RelationTarget = RelationTarget(id, databaseKey, title, color)
+    fun toDomain(): RelationTarget = RelationTarget(id, databaseKey, title, color, tenant = tenantOf(spaceId))
 }
 
 @Serializable

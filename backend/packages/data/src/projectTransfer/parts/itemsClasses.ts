@@ -209,6 +209,18 @@ export const ITEMS_CLASSES: PartClasses = {
         metadata: [],
       },
     },
+    project_returned_pages: { class: "stays", columns: { page_id: "item", item_id: transferItem } },
+    project_returned_values: {
+      class: "stays",
+      columns: {
+        id: { holds: ["row"], never: "names no item" },
+        item_id: "item",
+        property_id: "row",
+        value: [],
+        project_id: transferItem,
+      },
+      keys: { project_returned_values_pkey: "rowStays" },
+    },
     project_transfer_copies: {
       class: "stays",
       columns: {

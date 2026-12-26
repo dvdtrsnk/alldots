@@ -1,5 +1,6 @@
 package cz.alldots.app.data
 
+import cz.alldots.app.core.StoredSession
 import cz.alldots.app.domain.Habits
 import cz.alldots.app.domain.HabitsRepository
 import cz.alldots.app.domain.RepositoryResult
@@ -23,10 +24,16 @@ class MergedHabitsRepository(
 ) : HabitsRepository {
     private val seen = AtomicReference<Map<String, Tenant>>(emptyMap())
 
-    override suspend fun load(days: Int): RepositoryResult<Habits> =
-        shared.sharedProjects.sharedProjects().then { projects -> loadOver(days, projects) }
+    override suspend fun load(days: Int): RepositoryResult<Habits> {
+        val asked = shared.tenants.asking()
+        return shared.sharedProjects.sharedProjects().then { projects -> loadOver(days, projects, asked) }
+    }
 
-    private suspend fun loadOver(days: Int, projects: List<SharedProject>): RepositoryResult<Habits> {
+    private suspend fun loadOver(
+        days: Int,
+        projects: List<SharedProject>,
+        asked: StoredSession?,
+    ): RepositoryResult<Habits> {
         val tenants = listOf<Tenant>(Tenant.Personal) + projects.map { Tenant.Space(it.space.id) }.distinct()
         val query = listOf("days" to days.toString())
         val answers = shared.reads.send(tenants.map { TenantRequest(it, HttpMethod.Get, "/api/habits", query) })
@@ -43,7 +50,9 @@ class MergedHabitsRepository(
                 // A series of a space that did not answer stays where it was last seen.
                 val unread = tenants.filter { read[it] is RepositoryResult.Failure }.toSet()
                 seen.store(seen.load().filterValues { it in unread } + habits.associate { it.seriesId to it.tenant })
-                habits.forEach { habit -> shared.tenants.learn(listOfNotNull(habit.currentItemId), habit.tenant) }
+                habits.forEach {
+                    shared.tenants.learn(listOfNotNull(it.currentItemId), it.tenant, asked)
+                }
                 RepositoryResult.Content(Habits(own.value.today, habits))
             }
         }

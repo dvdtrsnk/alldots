@@ -1,6 +1,7 @@
 package cz.alldots.app.data
 
 import cz.alldots.app.core.ItemKind
+import cz.alldots.app.core.StoredSession
 import cz.alldots.app.domain.NewTask
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.SharedProject
@@ -28,28 +29,35 @@ class MergedTaskRepository(
     private val shared: SharedContent,
     private val ofSpace: (String) -> TaskRepository,
 ) : TaskRepository by personal, TaskLists {
-    override suspend fun list(scope: TaskScope): RepositoryResult<TaskList> =
-        shared.sharedProjects.sharedProjects().then { projects -> listOver(scope, projects) }
+    override suspend fun list(scope: TaskScope): RepositoryResult<TaskList> {
+        val asked = shared.tenants.asking()
+        return shared.sharedProjects.sharedProjects().then { projects -> listOver(scope, projects, asked) }
+    }
 
-    private suspend fun listOver(scope: TaskScope, projects: List<SharedProject>): RepositoryResult<TaskList> {
+    private suspend fun listOver(
+        scope: TaskScope,
+        projects: List<SharedProject>,
+        asked: StoredSession?,
+    ): RepositoryResult<TaskList> {
         val spaces = projects.map { Tenant.Space(it.space.id) }.distinct()
         val read = readAll(taskListQuery(scope), listOf<Tenant>(Tenant.Personal) + spaces)
         return read.getValue(Tenant.Personal).map { own ->
             val theirs = spaces.flatMap { tenant -> read.tasksOf(tenant) }.distinctBy { it.id }
             theirs.groupBy { it.tenant }.forEach { (tenant, tasks) ->
-                shared.tenants.learn(tasks.map { it.id }, tenant)
+                shared.tenants.learn(tasks.map { it.id }, tenant, asked)
             }
             val held = theirs.mapTo(mutableSetOf()) { it.id }
             val mine = own.map { it.toWorkItem(ItemKind.TASK) }.filterNot { it.id in held }
-            shared.tenants.learn(mine.map { it.id }, Tenant.Personal)
+            shared.tenants.learn(mine.map { it.id }, Tenant.Personal, asked)
             TaskList(mine + theirs, unavailable(projects, read))
         }
     }
 
     override suspend fun create(task: NewTask): RepositoryResult<WorkItem> {
         val repository = task.tenant.spaceId?.let(ofSpace) ?: personal
+        val asked = shared.tenants.asking()
         return repository.create(task).map { created ->
-            shared.tenants.learn(listOf(created.id), task.tenant)
+            shared.tenants.learn(listOf(created.id), task.tenant, asked)
             created.copy(tenant = task.tenant)
         }
     }

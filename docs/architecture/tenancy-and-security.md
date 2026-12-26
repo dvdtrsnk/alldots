@@ -165,6 +165,8 @@ event_item_id, space_tenant_id, space_event_id)`: an offer to merge a personal E
   `threads` and `relation_key` `project`, for the threads added to a shared project, and the Tasks process writes and
   removes completion pointers, both through that table's store. The `healthRecord` rows of `project_transfer_copies`
   are written through `sharedHealthRecords/store.ts`.
+- `project_returned_pages` and `project_returned_values` are tenant tables of a personal tenant that say what returned
+  projects left at the owner's people and companies.
 - An operation that writes in two tenants, as the attach of an Event, the hand-off of a task and the confirmation of an
   Inbox card into a space do, uses transactions in the person's personal tenant and in the space, each in its own scope,
   never one transaction over both. There is one exception: the move of a project between its owner's personal tenant and
@@ -372,13 +374,18 @@ The move makes the space `deleting`, which answers them as a space that does not
   what the removal of a member takes away. The same commit makes the space `deleting` and writes `settling`. A space that holds content of a part
   the move cannot carry ends the return as `failed` with `project_not_shareable`, with the space unchanged.
 - **What comes back.** A copy of a person or a company folds into its original with what a member changed in it, told
-  by the value the copy last took, or was being given by a run that has not confirmed: an empty field is filled, and a value that differs is written to the original's
-  notes, except a last contact, of which the later date holds. A pointer becomes an edge again, or stays when its other end is in
+  by the value the copy last took, or was being given by a run that has not confirmed: an empty field is filled, and a value that differs is written to a returned page
+  under the original, named after the project, except a last contact, of which the later date holds. That page also gets
+  what was written on the copy's page and subpages; the original's own document is not written. A pointer becomes an edge again, or stays when its other end is in
   another space, its relation has no room or the guard of the task or project tree refuses the edge. Where the pointer
   set another place for an item the space keeps under its root, the pointer's edge takes the place of the root's. A row that was parked returns when what it names still exists (a grant of a tool only when nothing of
   its project waits for the owner), a newer row with the same key wins,
   and what does not return is counted by kind in `project_transfers.unrestored_counts`.
-  The mail the space keeps comes back with them (*Mail of a shared project* in `domain-mail-and-inbox.md`).
+  The mail the space keeps comes back with them (_Mail of a shared project_ in `domain-mail-and-inbox.md`).
+- **What a copy never takes along.** No copy, whatever project it is made for, takes a returned page or anything under
+  it. A copy made for another project also leaves out the values a return filled into a field and the companies it
+  linked (`project_returned_values`); a copy for the project they came from gets those values and companies. A value the
+  owner removes and enters anew is theirs and goes to every project. `lastContact` is never left out.
 - **The space is left empty.** The purge of a space whose project went back first checks for an item or a database that
   the seed did not make. When there is one it logs `project_space_not_empty` and purges nothing in that run: it moves
   what is left the same way for an `active` owner, and waits while the account is not active. It also waits, logging

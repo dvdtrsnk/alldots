@@ -17,6 +17,7 @@ import cz.alldots.app.core.UnavailableAudioPlayer
 import cz.alldots.app.core.UnavailableAudioRecorder
 import cz.alldots.app.core.UnavailableDeviceAlarms
 import cz.alldots.app.data.ApiClient
+import cz.alldots.app.data.BatchedSpaceSearches
 import cz.alldots.app.data.FileInboxAttachmentFiles
 import cz.alldots.app.data.FileMailThreadListCache
 import cz.alldots.app.data.HttpAuthRepository
@@ -34,14 +35,20 @@ import cz.alldots.app.data.HttpPushRepository
 import cz.alldots.app.data.HttpSearchRepository
 import cz.alldots.app.data.HttpSpacesRepository
 import cz.alldots.app.data.InMemoryPlaceholderRepository
+import cz.alldots.app.data.MergedCollectionReads
+import cz.alldots.app.data.MergedCollectionWrites
 import cz.alldots.app.data.MergedHabitsRepository
+import cz.alldots.app.data.MergedOverviewRepository
 import cz.alldots.app.data.MergedTaskRepository
 import cz.alldots.app.data.OfflineLayer
 import cz.alldots.app.data.OfflineWarmup
 import cz.alldots.app.data.SharedContent
 import cz.alldots.app.data.SyncSocket
+import cz.alldots.app.data.WarmupMerge
 import cz.alldots.app.data.WorkData
 import cz.alldots.app.domain.CalendarChanges
+import cz.alldots.app.domain.CollectionReads
+import cz.alldots.app.domain.CollectionWrites
 import cz.alldots.app.domain.EventMergeRepository
 import cz.alldots.app.domain.EventSharing
 import cz.alldots.app.domain.InMemoryRecentSearches
@@ -57,6 +64,7 @@ import cz.alldots.app.domain.MailThreadQuery
 import cz.alldots.app.domain.NamedEventMerges
 import cz.alldots.app.domain.NoMailThreadListCache
 import cz.alldots.app.domain.NoOfflineStatus
+import cz.alldots.app.domain.OverviewRepository
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.RevokePushSubscription
 import cz.alldots.app.domain.SearchEverything
@@ -64,7 +72,6 @@ import cz.alldots.app.domain.SearchEverywhere
 import cz.alldots.app.domain.ServerEnvironments
 import cz.alldots.app.domain.SessionStatus
 import cz.alldots.app.domain.SpaceSearch
-import cz.alldots.app.domain.SpaceSearches
 import cz.alldots.app.domain.SpaceZones
 import cz.alldots.app.domain.SyncChanges
 import cz.alldots.app.domain.SyncMailThreadList
@@ -108,6 +115,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.launch
 import kotlin.concurrent.atomics.AtomicReference
@@ -187,16 +195,6 @@ class HomeSDK(
     private val threadLists: MailThreadListCache =
         cacheDirectory?.let { FileMailThreadListCache(it, auth.api) } ?: NoMailThreadListCache()
 
-    init {
-        val threads = HttpMailRepository(auth.api)
-        val mailLists = SyncMailThreadList(threads, threads, threadLists)
-        offline?.warmUpWith(
-            OfflineWarmup(auth.api, mailList = {
-                val opening = MailThreadQuery()
-                mailLists.refresh(opening, mailLists.cached(opening))
-            }),
-        )
-    }
     private val attachmentFiles: FileInboxAttachmentFiles = FileInboxAttachmentFiles(cacheDirectory, auth.api)
     private val viewModels =
         HomeViewModelFactory(
@@ -219,6 +217,49 @@ class HomeSDK(
             auth.api.lostSpaces.collect(shared.tenants::forget)
         }
     }
+
+    private val collectionViewReads: CollectionReads =
+        if (offersSpaces) MergedCollectionReads(Tenant.Personal, collectionReads, shared) else collectionReads
+
+    private val overviewRepository: OverviewRepository = HttpOverviewRepository(auth.api).let { personal ->
+        if (offersSpaces) MergedOverviewRepository(personal, shared) else personal
+    }
+
+    init {
+        val threads = HttpMailRepository(auth.api)
+        val mailLists = SyncMailThreadList(threads, threads, threadLists)
+        val merged = if (offersSpaces) {
+            WarmupMerge(
+                MergedCollectionReads(Tenant.Personal, HttpCollectionReads(auth.api), shared),
+                MergedOverviewRepository(HttpOverviewRepository(auth.api), shared),
+            )
+        } else {
+            null
+        }
+        offline?.warmUpWith(
+            OfflineWarmup(
+                auth.api,
+                mailList = {
+                    val opening = MailThreadQuery()
+                    mailLists.refresh(opening, mailLists.cached(opening))
+                },
+                merged = merged,
+            ),
+        )
+        CoroutineScope(SupervisorJob() + Dispatchers.Unconfined).launch {
+            auth.api.movedItems.collect { moved ->
+                if (moved.everything) moved.from.spaceId?.let(shared.tenants::forget)
+                shared.tenants.learn(listOf(moved.itemId), moved.to)
+            }
+        }
+    }
+
+    // What a list of several tenants reloads on besides the writes of the window.
+    private val sharedChanges = merge(
+        auth.api.changes.events,
+        syncChanges.changesOfSpaces(SyncTopic.ITEMS),
+        auth.api.lostSpaces.map { },
+    )
 
     // The schema is asked for each time rather than kept for the session, so a changed zone of the person is seen.
     private val spaceZones = SpaceZones(spacesRepository::spaces, collectionReads::refreshSchema)
@@ -304,17 +345,25 @@ class HomeSDK(
     /** What a shake of the phone takes back: the changes of tasks and the other screens of the window. */
     val undo: UndoCenter = UndoCenter()
 
+    private val collectionViewWrites: CollectionWrites = when (val reads = collectionViewReads) {
+        is MergedCollectionReads -> MergedCollectionWrites(Tenant.Personal, shared::writesOf, reads, shared)
+        else -> HttpCollectionWrites(auth.api, collectionReads)
+    }
+
     /** The generic collection screens: any database's items, and one item of it. */
     val collections: CollectionSDK =
         CollectionSDK(
             CollectionViewModelFactory(
-                collectionReads,
-                HttpCollectionWrites(auth.api, collectionReads),
-                auth.api.changes.events,
+                collectionViewReads,
+                collectionViewWrites,
+                sharedChanges,
                 auth.api.switchedOffAppModules,
-                work.details,
+                tenantItems,
                 undo,
                 modulesLoaded = auth.api.appModulesLoaded,
+                moves = shared.moves,
+                tenants = shared.tenants,
+                personalLinks = shared.personalLinks,
             ),
         )
 
@@ -336,7 +385,7 @@ class HomeSDK(
     // The search of the overview and of the calendar.
     private val searchEverywhere = SearchEverywhere(
         SearchEverything(HttpSearchRepository(auth.api)),
-        SpaceSearches {
+        BatchedSpaceSearches(shared) {
             (spacesRepository.spaces() as? RepositoryResult.Content)?.value.orEmpty()
                 .map { SpaceSearch(it, space(it.id).search) }
         },
@@ -344,11 +393,11 @@ class HomeSDK(
 
     // The overview and its search; the recent searches live as long as this SDK, that is, as long as the window.
     private val overviewViewModels = OverviewViewModelFactory(
-        LoadOverview(HttpOverviewRepository(auth.api)),
+        LoadOverview(overviewRepository),
         searchEverywhere,
         InMemoryRecentSearches(),
         auth,
-        auth.api.changes.events,
+        sharedChanges,
         auth.api.enabledAppModules,
         spacesRepository,
         auth.api.lostSpaces,

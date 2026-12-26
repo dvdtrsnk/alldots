@@ -77,50 +77,6 @@ public struct SortChoice: Equatable, Sendable, Identifiable {
     }
 }
 
-/// One item of a list: its title, status, date and the few values that say what it is.
-public struct CollectionRow: Equatable, Sendable, Identifiable {
-
-    public let id: String
-    public let title: String
-    public let group: FieldOption?
-    public let date: String?
-    public let subtitle: [FieldContent]
-    public let fileType: String?
-    /// The person's own stars (1 to 5) of a book, a film or the like; nil without any.
-    public let rating: Int?
-    /// The name of the subproject the item comes from, in a list of a project's subprojects' items when the item is
-    /// tied to a project below it and not to the project itself; nil otherwise.
-    public let subproject: String?
-    /// The `#RRGGBB` colour of `subproject`, when it has one.
-    public let subprojectColor: String?
-    /// The `#RRGGBB` colour the item was given, as a project is; nil for an item without one.
-    public let color: String?
-
-    public init(
-        id: String,
-        title: String,
-        group: FieldOption?,
-        date: String?,
-        subtitle: [FieldContent],
-        fileType: String?,
-        rating: Int? = nil,
-        subproject: String? = nil,
-        subprojectColor: String? = nil,
-        color: String? = nil
-    ) {
-        self.id = id
-        self.title = title
-        self.group = group
-        self.date = date
-        self.subtitle = subtitle
-        self.fileType = fileType
-        self.rating = rating
-        self.subproject = subproject
-        self.subprojectColor = subprojectColor
-        self.color = color
-    }
-}
-
 /// A group of rows under one heading; `label` is empty for a heading the app words itself (a day, a month).
 public struct CollectionSection: Equatable, Sendable, Identifiable {
 
@@ -252,6 +208,10 @@ public struct CollectionState: Equatable, Sendable {
     /// The offer to close the active projects below one that was set to done or archived from the table, until it is
     /// answered with `.table(.subprojects(_))`.
     public var closeOffer: CloseOffer?
+    /// The names of the shared projects that could not be read.
+    public var unavailableProjects: [String]
+    /// The move to a project of another tenant that is being asked about or made.
+    public var move: ItemMoveView
 
     public init(
         phase: CollectionPhase = .loading,
@@ -283,7 +243,9 @@ public struct CollectionState: Equatable, Sendable {
         inSpace: Bool = false,
         readOnly: Bool = false,
         table: CollectionTable? = nil,
-        closeOffer: CloseOffer? = nil
+        closeOffer: CloseOffer? = nil,
+        unavailableProjects: [String] = [],
+        move: ItemMoveView = ItemMoveView()
     ) {
         self.phase = phase
         self.failure = failure
@@ -315,6 +277,8 @@ public struct CollectionState: Equatable, Sendable {
         self.readOnly = readOnly
         self.table = table
         self.closeOffer = closeOffer
+        self.unavailableProjects = unavailableProjects
+        self.move = move
     }
 }
 
@@ -330,6 +294,9 @@ public enum CollectionAction: Equatable, Sendable {
     case selectLayout(CollectionLayout)
     case loadMore
     case openItem(id: String)
+    /// Sends the move offered in `move`.
+    case confirmMove
+    case dismissMove
     /// Clears the last failed write and, in the project tree, the last refused move.
     case dismissWriteFailure
     /// Moves the item from the section keyed `fromSection` to the section keyed `toSection` of the property the list
@@ -381,7 +348,7 @@ public enum CollectionAction: Equatable, Sendable {
 
 public enum CollectionEffect: Equatable, Sendable {
 
-    case openItem(itemId: String, databaseKey: String?)
+    case openItem(itemId: String, databaseKey: String?, spaceId: String? = nil)
     /// The new item last asked for was not stored; the state says why in its write failure.
     case createRefused
     /// The collection's app module was switched off: the screen leaves the stack on its own.

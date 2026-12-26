@@ -146,3 +146,12 @@ export async function rowCounts(adminPool: Pool, tenantId: string): Promise<Reco
   }
   return counts;
 }
+
+/** The returned pages of an item of the tenant, in the order they were made. */
+export async function returnedPagesOf(adminPool: Pool, tenantId: string, itemId: string): Promise<string[]> {
+  const { rows } = await adminPool.query<{ page_id: string }>(
+    "SELECT page_id FROM project_returned_pages WHERE tenant_id = $1 AND item_id = $2 ORDER BY created_at, page_id",
+    [tenantId, itemId],
+  );
+  return rows.map((row) => row.page_id);
+}

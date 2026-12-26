@@ -27,7 +27,7 @@ import {
 } from "./movedItems.js";
 import { settlingPointers } from "./movedPointers.js";
 import { databaseErrorResponse, toErrorResponseBody, statusForError } from "./errorContract.js";
-import { toItemEnvelopeWithBlobs } from "./itemEnvelope.js";
+import { conflictAsShown, toShownItemEnvelope } from "./shownItems.js";
 import { logger } from "../logger.js";
 import { PayloadTooLargeError, readJsonBody, sendJson } from "./http.js";
 
@@ -153,14 +153,19 @@ export function createAdapterRequestListener(
       ): Promise<RouteAnswer> => {
         const identity = space?.identity ?? sessionIdentity;
         const run = async (): Promise<RouteAnswer> => {
-          const handled = await retryingTransientConflicts(() => handler({ req, identity, params, body }));
-          // The full item envelope, never an empty 204; built here because the blob lookup needs the
-          // tenant scope.
+          let handled: AdapterHandlerResult;
+          try {
+            handled = await retryingTransientConflicts(() => handler({ req, identity, params, body }));
+          } catch (error) {
+            throw await conflictAsShown(pool, error);
+          }
+          // The full item envelope, never an empty 204; built here because the projection and the blob lookup need
+          // the tenant scope.
           return "item" in handled
             ? {
                 status: handled.status,
                 body: {
-                  ...(await toItemEnvelopeWithBlobs(pool, handled.item)),
+                  ...(await toShownItemEnvelope(pool, handled.item)),
                   ...(handled.results === undefined ? {} : { results: handled.results }),
                   ...(handled.warnings === undefined ? {} : { warnings: handled.warnings }),
                   ...(handled.keptItems === undefined ? {} : { keptItems: handled.keptItems }),

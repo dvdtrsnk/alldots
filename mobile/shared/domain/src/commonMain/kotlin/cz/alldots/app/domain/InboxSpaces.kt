@@ -3,6 +3,7 @@ package cz.alldots.app.domain
 import cz.alldots.app.core.FailureKind
 import cz.alldots.app.core.InboxSpaceRefusal
 import cz.alldots.app.core.SpaceRole
+import cz.alldots.app.core.StoredSession
 
 /**
  * That a card may go into a space: the labels of its values that would stay behind, `null` where none is known, and the
@@ -91,7 +92,8 @@ class InboxSpaces(
         project: InboxSpaceProject?,
     ): RepositoryResult<InboxSpaceConfirmation> =
         if (card.readiness(answers) == InboxReadiness.READY) {
-            decisions.confirm(card, project).orUnanswered().also(::learnItems)
+            val asked = tenants.asking()
+            decisions.confirm(card, project).orUnanswered().also { learnItems(it, asked) }
         } else {
             RepositoryResult.Failure(FailureKind.REJECTED)
         }
@@ -101,11 +103,11 @@ class InboxSpaces(
 
     suspend fun reopen(cardId: String): RepositoryResult<InboxSpaceReopening> = decisions.reopen(cardId)
 
-    private fun learnItems(result: RepositoryResult<InboxSpaceConfirmation>) {
+    private fun learnItems(result: RepositoryResult<InboxSpaceConfirmation>, asked: StoredSession?) {
         val confirmed = (result as? RepositoryResult.Content)?.value as? InboxSpaceConfirmation.Confirmed
         val outcome = confirmed?.outcome ?: return
         val spaceId = outcome.spaceId ?: return
-        tenants.learn(listOfNotNull(outcome.itemId), Tenant.Space(spaceId))
+        tenants.learn(listOfNotNull(outcome.itemId), Tenant.Space(spaceId), asked)
     }
 }
 

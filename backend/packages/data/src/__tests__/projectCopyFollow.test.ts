@@ -26,6 +26,7 @@ import { createFullProject, PRIVATE_TEXTS, type FullProject } from "../testSuppo
 import {
   asEditor,
   endShare,
+  returnedPagesOf,
   shareWithEditor,
   spaceWorld,
   type SharedProject,
@@ -905,14 +906,14 @@ describe("a person an editor brings into the project", () => {
     await runTransferStrictly(pool, transfer.id);
 
     expect(await properties(owner.tenantId, person())).toMatchObject({ phones: "999" });
-    // What the return filled in reaches the other project's copy.
+    // What the return filled in does not reach the other project's copy.
     await drain();
-    expect(await properties(second.spaceId, shedCopies[0]?.copy_id ?? "")).toMatchObject({
-      emails: "member@example.test",
-    });
-    expect(await pageTexts(owner.tenantId, person())).toEqual(
+    expect((await properties(second.spaceId, shedCopies[0]?.copy_id ?? "")).emails).not.toBe("member@example.test");
+    const [returned] = await returnedPagesOf(adminPool, owner.tenantId, person());
+    expect(await pageTexts(owner.tenantId, returned ?? "")).toEqual(
       expect.arrayContaining(["written by a member", expect.stringContaining("member's number")]),
     );
+    expect(await pageTexts(owner.tenantId, person())).not.toContain("written by a member");
     expect(await properties(owner.tenantId, mineCopy)).toMatchObject({ name: "Eda" });
     expect(await properties(editor.tenantId, mine)).toMatchObject({ name: "Eda", phones: "11" });
   });

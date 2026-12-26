@@ -18,6 +18,7 @@ import type { TransferHalf } from "../moveBetweenOwnTenants.js";
 import { insertParkedRows, parkTakenRows, takePrivateNotes } from "../parkedRowsStore.js";
 import type { ProjectSet } from "../projectSet.js";
 import { readPreparedBlobs } from "../transferBlobsStore.js";
+import { readWithheldValues, withoutWithheld } from "../returnedValuesStore.js";
 import { DATABASE_KEY_SQL, mapSystemIds, requireDatabaseId, type SystemSchema } from "../systemSchema.js";
 import { insertEdges, placeTasks, readEdgesOfCopies, takeEdges } from "./edges.js";
 import { insertInlineSchema, insertViews, readInlineSchema, takeInlineSchema, takeViews } from "./inlineDatabases.js";
@@ -28,6 +29,8 @@ import { insertValueLinks, takeValueLinks } from "./valueLinks.js";
 
 /** The names of a person's areas: never told to a space, and given back with the project. */
 const AREAS_KEY = "tags";
+
+const propertiesSchema = z.record(z.string(), z.unknown());
 
 export const itemsPart: TransferPart = {
   name: "items",
@@ -193,7 +196,7 @@ async function readUsedOptions(
         AND (i.properties -> p.key = option.value -> 'key' OR i.properties -> p.key @> jsonb_build_array(option.value -> 'key'))`,
     [
       set.itemIds,
-      // As they were read for the copies: nothing locks the originals.
+      // As the copies were made, which is less than an original holds.
       [...copies.values()].map((copy) => copy.databaseKey),
       [...copies.values()].map((copy) => copy.properties),
       PROJECTS_MODULE_ID,
@@ -380,6 +383,7 @@ interface CopiedItem {
  * the name.
  */
 async function readCopies({ client, transfer }: TransferHalf, set: ProjectSet): Promise<Map<string, CopiedItem>> {
+  const originalIds = [...set.personIds, ...set.companyIds, ...set.fileCopyIds];
   const copies = new Map<string, CopiedItem>();
   const prepared = await readPreparedBlobs(client, transfer.id);
   const newBlobIds = [...prepared.values()].map((blob) => [blob.oldBlobId, blob.newBlobId] as const);
@@ -394,14 +398,25 @@ async function readCopies({ client, transfer }: TransferHalf, set: ProjectSet): 
         ORDER BY id FOR UPDATE`,
       [originals, set.selfPersonId],
     );
+    // Read once the rows are locked, so it matches them.
+    const withheld = await readWithheldValues(client, set.rootItemId, originalIds);
+    const made = rows.map((row) => {
+      // Else the row's own text, whose numbers no parse rounds.
+      const left = withheld.get(row.id);
+      if (!left) return row;
+      return {
+        id: row.id,
+        properties: JSON.stringify(withoutWithheld(propertiesSchema.parse(JSON.parse(row.properties)), left)),
+      };
+    });
     const ids = await insertCopies(
       client,
       transfer.spaceTenantId,
       kind,
       // The return compares a file copy with what the space was given, which names the space's blobs.
-      rows.map((row) => ({ id: row.id, base: kind === "file" ? withIds(row.properties, newBlobIds) : row.properties })),
+      made.map((row) => ({ id: row.id, base: kind === "file" ? withIds(row.properties, newBlobIds) : row.properties })),
     );
-    for (const row of rows) {
+    for (const row of made) {
       const id = ids.get(row.id);
       if (id !== undefined) copies.set(row.id, { id, databaseKey, properties: row.properties });
     }

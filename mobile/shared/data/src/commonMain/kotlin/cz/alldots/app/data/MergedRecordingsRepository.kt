@@ -1,6 +1,7 @@
 package cz.alldots.app.data
 
 import cz.alldots.app.core.CapturedAudio
+import cz.alldots.app.core.StoredSession
 import cz.alldots.app.domain.RecordingEntry
 import cz.alldots.app.domain.RecordingsRepository
 import cz.alldots.app.domain.RepositoryResult
@@ -37,6 +38,7 @@ class MergedRecordingsRepository(
     override suspend fun list(eventId: String?): RepositoryResult<List<RecordingEntry>> {
         if (eventId != null) return personal.list(eventId)
         // A list of projects that cannot be read now does not end the ones this screen already asked.
+        val asking = shared.tenants.asking()
         val named: Map<Tenant, String> = when (val found = shared.sharedProjects.sharedProjects()) {
             is RepositoryResult.Content -> found.value.associate { Tenant.Space(it.space.id) to it.name }
             is RepositoryResult.Failure -> projects
@@ -54,7 +56,7 @@ class MergedRecordingsRepository(
                     val read = theirs.await()
                     projects = named
                     failed = read.failed
-                    learn(mine + read.entries)
+                    learn(mine + read.entries, asking)
                     merged(mine, read.entries)
                 }
             }
@@ -63,6 +65,7 @@ class MergedRecordingsRepository(
 
     override suspend fun refreshProcessing(shown: List<RecordingEntry>): RepositoryResult<List<RecordingEntry>> {
         if (projects.isEmpty()) return personal.list(null)
+        val asking = shared.tenants.asking()
         val waiting = shown.filter { it.processing }.map { it.tenant }.toSet()
         return coroutineScope {
             val own = if (Tenant.Personal in waiting) async { personal.list(null) } else null
@@ -75,7 +78,7 @@ class MergedRecordingsRepository(
                 failed = failed - asked + read.failed
                 val kept = shown.filter { it.tenant != Tenant.Personal && it.tenant !in asked }
                 // Only what was just read says where a recording is: a shown row may have moved since.
-                learn((if (own == null) emptyList() else entries) + read.entries)
+                learn((if (own == null) emptyList() else entries) + read.entries, asking)
                 merged(entries, kept + read.entries)
             }
         }
@@ -112,9 +115,9 @@ class MergedRecordingsRepository(
     }
 
     /** Where each of [fresh] is; an id in two tenants is in the shared one. */
-    private fun learn(fresh: List<RecordingEntry>) {
+    private fun learn(fresh: List<RecordingEntry>, asking: StoredSession?) {
         fresh.groupBy { it.tenant }.entries.sortedBy { it.key != Tenant.Personal }.forEach { (tenant, entries) ->
-            shared.tenants.learn(entries.map { it.id }, tenant)
+            shared.tenants.learn(entries.map { it.id }, tenant, asking)
         }
     }
 }

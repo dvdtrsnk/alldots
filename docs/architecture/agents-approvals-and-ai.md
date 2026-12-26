@@ -122,7 +122,10 @@ The project set on a mail thread never takes part in a send decision.
 - Generic operation: `ApprovedOperationExecutor` row-locks the request, recomputes the resource projection, compares it
   with the stored snapshot, performs the one mutation and writes the terminal state in the same transaction. Drift or
   an authorization refusal is a terminal `conflict` before mutation; a mutation-stage failure rolls back and leaves the
-  request `queued` for the queue's retry.
+  request `queued` for the queue's retry. Before storing, and so handing to the model, it projects the item of
+  `item.patch` and `item.delete` and the rows of a conflict for the project that asked. A conflict row is left out only
+  when the project may not read its database; inherited sensitivity is not applied to it. The snapshot and its hash come
+  from the stored rows.
 - `mcpInvoke` and `moduleTool` (external work that cannot run in a transaction): claim
   (`claimApprovalRequestExecution` commits `executed_at`), call outside any transaction, then
   `recordApprovalRequestOutcome` guarded on `execution_status = 'queued'`, which returns `false` when the row is

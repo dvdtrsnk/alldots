@@ -3,14 +3,17 @@ package cz.alldots.app.data
 import cz.alldots.app.domain.CalendarChanges
 import cz.alldots.app.domain.CalendarDay
 import cz.alldots.app.domain.CollectionDatabase
+import cz.alldots.app.domain.CollectionReads
 import cz.alldots.app.domain.JournalPeriod
 import cz.alldots.app.domain.JournalPeriodType
 import cz.alldots.app.domain.LoadItemDetail
 import cz.alldots.app.domain.LoadProjectContext
 import cz.alldots.app.domain.Overview
+import cz.alldots.app.domain.OverviewRepository
 import cz.alldots.app.domain.QueryAllItems
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.TaskScope
+import cz.alldots.app.domain.Tenant
 import cz.alldots.app.domain.nestsProjects
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -23,6 +26,9 @@ internal const val WARMUP_DIARY_DAYS = 7
 private val WARMUP_MONTHS = -1..2
 
 private const val PROJECTS_DATABASE_KEY = "projects"
+
+/** The reads that hold what every tenant of the person has, for what is read ahead to have the keys the lists ask with. */
+class WarmupMerge(val collections: CollectionReads, val overview: OverviewRepository)
 
 /**
  * Reads the offline set ahead of the screens of a window, with the requests those screens send, so that the answers
@@ -42,6 +48,7 @@ private const val PROJECTS_DATABASE_KEY = "projects"
 class OfflineWarmup(
     private val api: AuthenticatedApi,
     private val mailList: suspend () -> Unit = {},
+    private val merged: WarmupMerge? = null,
     private val today: () -> String = ::localToday,
 ) {
     /** The account the window is signed in with, or `null` when nobody is. */
@@ -73,7 +80,10 @@ class OfflineWarmup(
         reads.read { HttpInvitationRepository(api, changes).invitations() }
         diary(reads, day)
         var overview: Overview? = null
-        reads.read { overview = (HttpOverviewRepository(api).load() as? RepositoryResult.Content)?.value }
+        reads.read {
+            val repository = merged?.overview ?: HttpOverviewRepository(api)
+            overview = (repository.load() as? RepositoryResult.Content)?.value
+        }
         overview?.let { targets(reads, schemas, it) }
         reads.read { HttpSleepRepository(api).overview(day) }
         val inbox = HttpInboxRepository(api, schemas)
@@ -97,7 +107,8 @@ class OfflineWarmup(
         }
         val detail = LoadItemDetail(collections)
         val notes = HttpNotePageRepository(api, HttpJournalRepository(api))
-        overview.projects.forEach { project ->
+        // A project of a space is read with its space.
+        overview.projects.filter { it.tenant == Tenant.Personal }.forEach { project ->
             reads.read { detail(project.id, PROJECTS_DATABASE_KEY) }
             reads.read { notes.info(project.id) }
             reads.read { collections.page(project.id) }
@@ -107,8 +118,9 @@ class OfflineWarmup(
     private suspend fun opening(reads: Reads, collections: HttpCollectionReads, database: CollectionDatabase) {
         val query = database.openingQuery()
         if (database.nestsProjects) {
-            reads.read { QueryAllItems(collections)(database, query) }
-            reads.read { LoadProjectContext(collections)(database, query.sort) }
+            val all = merged?.collections ?: collections
+            reads.read { QueryAllItems(all)(database, query) }
+            reads.read { LoadProjectContext(all)(database, query.sort) }
         } else {
             reads.read { collections.query(database, query) }
         }

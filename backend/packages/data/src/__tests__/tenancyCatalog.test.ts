@@ -123,6 +123,8 @@ const TENANT_TABLES = [
   "moved_create_keys",
   "moved_ids",
   "personal_space_links",
+  "project_returned_pages",
+  "project_returned_values",
   "project_transfer_copies",
   "shared_health_record_items",
   "shared_health_records",

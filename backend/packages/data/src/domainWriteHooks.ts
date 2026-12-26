@@ -11,6 +11,8 @@ import {
 } from "./tasks/taskRecurrenceOwner.js";
 import {
   sharedCopyEdgeChangedHook,
+  sharedCopyEdgeDeleteHook,
+  sharedCopyEdgeWriteHook,
   sharedCopyItemRestoreHook,
   sharedCopyItemUpdateHook,
   sharedCopyItemDeleteHook,
@@ -720,6 +722,7 @@ const relationEdgeWriteHooks: readonly RelationEdgeWriteHook[] = [
   // A parent edge of the project hierarchy, from either side, for every writer.
   projectTreeEdgeWriteHook,
   taskTreeEdgeWriteHook,
+  sharedCopyEdgeWriteHook,
 ];
 
 const relationEdgeDeleteHooks: readonly RelationEdgeDeleteHook[] = [
@@ -733,6 +736,7 @@ const relationEdgeDeleteHooks: readonly RelationEdgeDeleteHook[] = [
   // Clearing or replacing a parent edge of the project hierarchy takes the tree's locks before the edge row goes.
   projectTreeEdgeDeleteHook,
   taskTreeEdgeDeleteHook,
+  sharedCopyEdgeDeleteHook,
 ];
 
 const relationEdgeChangedHooks: readonly RelationEdgeChangedHook[] = [

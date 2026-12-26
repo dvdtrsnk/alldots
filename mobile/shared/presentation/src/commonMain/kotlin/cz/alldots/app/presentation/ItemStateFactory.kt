@@ -5,6 +5,8 @@ import cz.alldots.app.domain.DeleteImpact
 import cz.alldots.app.domain.FieldValue
 import cz.alldots.app.domain.ItemDetail
 import cz.alldots.app.domain.ProjectContext
+import cz.alldots.app.domain.closableSubprojects
+import cz.alldots.app.domain.spaceId
 
 /**
  * The state of a loaded item; what is open on top of it (page, preview, picker, deletion) carries over, and so do
@@ -32,10 +34,13 @@ internal fun itemState(
             icon = database.icon,
             color = database.color,
             title = title,
+            readOnly = detail.item.readOnly,
+            isShared = detail.item.shared,
         ),
         fields = fields,
         picture = pictureAmong { key -> fields.firstOrNull { it.propertyKey == key }?.content },
         attribution = names?.attribution(detail.item.createdBy, detail.item.lastEditedBy),
+        unavailableProjects = detail.unavailableProjects,
         related = detail.related.map {
             val related = it.database
             RelatedView(related.id, related.key, related.name, related.icon, related.color, it.count)
@@ -51,9 +56,11 @@ private fun projectView(
     includeSubprojects: Boolean,
 ): ProjectView {
     val tree = context.tree
-    fun line(id: String) = tree.node(id)?.let { ProjectLine(it.id, it.title, it.color, it.closed) }
+    fun line(id: String) = tree.node(id)?.let {
+        ProjectLine(it.id, it.title, it.color, it.closed, it.tenant.spaceId, it.shared)
+    }
     val level = tree.levelOf(projectId)
-    val active = tree.descendantsOf(projectId).count { tree.node(it)?.closed == false }
+    val active = context.closableSubprojects(projectId).size
     return ProjectView(
         parent = tree.parentOf(projectId)?.let(::line),
         subprojects = tree.descendantsOf(projectId).mapNotNull { id ->

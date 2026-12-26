@@ -161,7 +161,7 @@ export interface ErrorResponseBody {
  * Checks `current`'s required fields, not just its presence, so a `ConflictError` with unrelated
  * `details` falls through to the generic branch instead of being projected as an item.
  */
-function isVersionConflictDetails(details: unknown): details is { current: ItemRow } {
+export function isVersionConflictDetails(details: unknown): details is { current: ItemRow } {
   if (typeof details !== "object" || details === null || !("current" in details)) return false;
   const current = details.current;
   if (typeof current !== "object" || current === null) return false;

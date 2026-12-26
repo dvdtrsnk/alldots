@@ -292,7 +292,7 @@ private extension MacCollectionPage {
 
     func route(_ effect: CollectionEffect) {
         switch effect {
-        case .openItem(let id, let databaseKey):
+        case .openItem(let id, let databaseKey, _):
             guard work.created(id, through: session)?.opens == true else { return }
             let destination = MacDestination.item(id: id, databaseKey: databaseKey)
             navigator.open(destination, destination.naturalDisposition)

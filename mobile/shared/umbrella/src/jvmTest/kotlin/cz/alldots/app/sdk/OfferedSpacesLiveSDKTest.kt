@@ -131,6 +131,10 @@ private class TwoTenantServer {
     fun stop() = server.stop(gracePeriodMillis = 0, timeoutMillis = 500)
 }
 
+/** Whether [path] is asked only of a person who has the screens of the shared spaces. */
+private fun isOfSharing(path: String) =
+    listOf("/api/spaces", "/api/shared-projects", "/api/batch-read").any(path::startsWith)
+
 /** What an app that offers the shared spaces and one that has no screens for them get for a member of a space. */
 @OptIn(ExperimentalCoroutinesApi::class)
 class OfferedSpacesLiveSDKTest {
@@ -213,7 +217,7 @@ class OfferedSpacesLiveSDKTest {
             assertEquals(listOf("own-task" to null), foundInCalendar(offersSpaces = false))
             assertEquals(listOf("own-calendar" to null), calendars(offersSpaces = false))
             assertEquals(listOf("own-task" to null), reminders(offersSpaces = false))
-            assertTrue(server.asked.none { it.startsWith("/api/spaces") }, "${server.asked}")
+            assertTrue(server.asked.none(::isOfSharing), "${server.asked}")
         }
 
     @Test fun `an app without the screens of the spaces lists its own projects and asks for no space nor place`() =
@@ -226,10 +230,7 @@ class OfferedSpacesLiveSDKTest {
                 listOf("own-project"),
                 assertIs<RepositoryResult.Content<List<ProjectRef>>>(projects).value.map { it.id },
             )
-            assertTrue(
-                server.asked.none { it.startsWith("/api/spaces") || it.startsWith("/api/shared-projects") },
-                "${server.asked}",
-            )
+            assertTrue(server.asked.none(::isOfSharing), "${server.asked}")
         }
 
     @Test fun `the sheet of an event offers sharing and merging only in an app with the screens of the spaces`() =

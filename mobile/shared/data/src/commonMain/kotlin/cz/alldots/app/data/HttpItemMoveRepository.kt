@@ -67,10 +67,11 @@ internal class HttpItemMoveRepository(
         projectId: String?,
         to: Tenant,
     ): RepositoryResult<ItemMoveOutcome<ItemMoveResult>> {
+        val asked = tenants.asking()
         val answer = api(from).send(HttpMethod.Post, path(itemId), body = body(projectId), goesLast = true)
         if (answer is ApiResponse.Success && answer.status != ACCEPTED_STATUS) {
             // The server moved the item whatever its body says, so both tenants' screens read again.
-            tenants.learn(listOf(itemId), to)
+            tenants.learn(listOf(itemId), to, asked)
             // The write was announced before the new tenant was known, so the screens of both read once more.
             api(from).changes.announce()
             api(to).changes.announce()

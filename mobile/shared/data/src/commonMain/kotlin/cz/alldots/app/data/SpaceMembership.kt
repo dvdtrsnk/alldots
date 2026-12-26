@@ -1,6 +1,7 @@
 package cz.alldots.app.data
 
 import cz.alldots.app.core.SpaceRole
+import cz.alldots.app.core.StoredSession
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.SpaceAccess
 import kotlinx.coroutines.NonCancellable
@@ -21,8 +22,8 @@ private const val FORBIDDEN_STATUS = 403
 private const val BINDING_READ_ONLY_CODE = "calendar_binding_read_only"
 
 /**
- * Which spaces the signed-in person is an active member of, as the device last read `GET /api/spaces` from the server.
- * [refresh] reads it again. Every space that is no longer listed and that the device knows of, from the earlier list,
+ * Which spaces the signed-in person is an active member of, as the device last read `GET /api/spaces` from the server
+ * in the current session: nothing learned in one session is answered in another. [refresh] reads it again. Every space that is no longer listed and that the device knows of, from the earlier list,
  * from what it kept, or because a request of it answered the unknown-space `404`, is asked about ([whereIs]): a lost
  * one loses what the device kept of it ([OfflineLayer.forgetSpaces]), one whose shared project came back has it moved
  * ([OfflineLayer.moveSpace]), and both are emitted on [lost], for the screens of that space to end on; without an
@@ -62,21 +63,22 @@ internal class SpaceMembership(private val api: AuthenticatedApi) {
         epochs.store(epochs.load() + (space to epochOf(space) + 1))
         while (true) {
             val current = accesses.load()
-            if (accesses.compareAndSet(current, current - space)) return
+            if (accesses.compareAndSet(current, current.filterKeys { it.second != space })) return
         }
     }
 
-    private val accesses = AtomicReference<Map<String, SpaceAccess>>(emptyMap())
+    private val accesses = AtomicReference<Map<Pair<StoredSession?, String>, SpaceAccess>>(emptyMap())
 
-    /** What the member may do in [space], the one object of the space until it is lost. */
+    /** What the member may do in [space], the one object of the space in a session until it is lost. */
     fun accessOf(space: String): SpaceAccess {
         while (true) {
             val current = accesses.load()
-            current[space]?.let { return it }
+            val key = api.session() to space
+            current[key]?.let { return it }
             val created = SpaceAccess { fromServer ->
                 if (!fromServer) api.listedRole(space) else if (refresh() == null) null else roles[space]
             }
-            if (accesses.compareAndSet(current, current + (space to created))) return created
+            if (accesses.compareAndSet(current, current + (key to created))) return created
         }
     }
 
@@ -89,11 +91,12 @@ internal class SpaceMembership(private val api: AuthenticatedApi) {
      */
     fun refused(response: ApiResponse.Failure, space: String?) {
         if (space == null || response.status != FORBIDDEN_STATUS) return
+        val access = accesses.load()[api.session() to space]
         when (response.errorCode()) {
-            SPACE_READ_ONLY_CODE -> accesses.load()[space]?.writeRefused()
-            SPACE_OWNER_REQUIRED_CODE -> accesses.load()[space]?.ownerRefused()
+            SPACE_READ_ONLY_CODE -> access?.writeRefused()
+            SPACE_OWNER_REQUIRED_CODE -> access?.ownerRefused()
             BINDING_READ_ONLY_CODE ->
-                response.detailsText("eventId")?.let { accesses.load()[space]?.bindingRefused(it) }
+                response.detailsText("eventId")?.let { access?.bindingRefused(it) }
         }
     }
 
@@ -111,14 +114,25 @@ internal class SpaceMembership(private val api: AuthenticatedApi) {
 
     private val lock = Mutex()
     private var known: Set<String> = emptySet()
+
+    /** The account [known] was learned under. */
+    private var knownOf: String? = null
     private var readsStarted = 0
 
     /** The member's role in each active space by the list read last. */
     private var roles: Map<String, SpaceRole> = emptyMap()
 
-    /** The ids of the active spaces by the list read last, or `null` before one was read. */
-    var active: Set<String>? = null
-        private set
+    private class Listing(val session: StoredSession, val active: Set<String>, val projects: Set<String>)
+
+    private var listing: Listing? = null
+
+    private val current: Listing? get() = listing?.takeIf { it.session == api.session() }
+
+    /** The ids of the active spaces by the list read last in this session, or `null` where none was read in it. */
+    val active: Set<String>? get() = current?.active
+
+    /** The spaces of a shared project by the same list. */
+    val sharedProjectSpaces: Set<String>? get() = current?.projects
 
     /**
      * Reads the list and ends each space it no longer names, by what became of it: lost, returned, or left for the next
@@ -155,9 +169,12 @@ internal class SpaceMembership(private val api: AuthenticatedApi) {
                 ?: return@withLock null
             val listed = spaces.map { it.id }.toSet()
             val kept = api.offline?.keptSpaces(account).orEmpty()
-            val unnamed = (known + kept + listOfNotNull(unlisted)) - listed
+            val before = known.takeIf { knownOf == account }.orEmpty()
+            val unnamed = (before + kept + listOfNotNull(unlisted)) - listed
             // Asked before the list is kept: a caller that goes away here leaves everything as it was.
             val fates = unnamed.map { it to api.fateOf(account, it, requestTimeoutMillis) }
+            // An answer that outlived its session tells nothing of the one that followed.
+            if (api.session() != session) return@withLock null
             // No reader asks a space again that the kept list does not name, so nobody would find the loss once more if
             // a caller that goes away stopped the rest.
             withContext(NonCancellable) {
@@ -166,7 +183,8 @@ internal class SpaceMembership(private val api: AuthenticatedApi) {
                 api.offline?.store?.spaces?.noteProjects(account, named.ids, named.names)
                 // A space nothing was decided of is asked about again.
                 known = listed + fates.filter { it.second == Fate.Undecided }.map { it.first }
-                active = listed
+                knownOf = account
+                listing = Listing(session, listed, named.ids.keys.toSet())
                 roles = spaces.mapNotNull { space -> space.role.toRole()?.let { space.id to it } }.toMap()
                 fates.forEach { (space, fate) -> end(account, space, fate) }
             }

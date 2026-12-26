@@ -53,7 +53,8 @@ internal fun ApiRequest.comparedChange(): JsonObject? {
         QueuedRoute.TRANSCRIPT_SPEAKER, QueuedRoute.ACTION_ITEM_STATE, QueuedRoute.ACTION_ITEM_TASK,
         QueuedRoute.ACTION_ITEM_TASK_REMOVE, QueuedRoute.INBOX_ITEM_EDIT, QueuedRoute.INBOX_ITEM_DELETE,
         QueuedRoute.INBOX_ITEM_TYPE, QueuedRoute.PROPOSAL_CONFIRM, QueuedRoute.PROPOSAL_REJECT,
-        QueuedRoute.PROPOSAL_REOPEN, QueuedRoute.PROPOSAL_RECOMPUTE, QueuedRoute.APPROVAL_DECISION, null,
+        QueuedRoute.PROPOSAL_REOPEN, QueuedRoute.PROPOSAL_RECOMPUTE, QueuedRoute.APPROVAL_DECISION,
+        QueuedRoute.SHARED_PLACE, null,
         -> null
     }
 }
@@ -126,7 +127,7 @@ internal fun ApiRequest.storedValues(answer: ApiResponse.Success): Map<String, J
         QueuedRoute.ACTION_ITEM_TASK, QueuedRoute.ACTION_ITEM_TASK_REMOVE, QueuedRoute.INBOX_ITEM_EDIT,
         QueuedRoute.INBOX_ITEM_DELETE, QueuedRoute.INBOX_ITEM_TYPE, QueuedRoute.PROPOSAL_CONFIRM,
         QueuedRoute.PROPOSAL_REJECT, QueuedRoute.PROPOSAL_REOPEN, QueuedRoute.PROPOSAL_RECOMPUTE,
-        QueuedRoute.APPROVAL_DECISION, null,
+        QueuedRoute.APPROVAL_DECISION, QueuedRoute.SHARED_PLACE, null,
         -> emptyMap()
     }
 }

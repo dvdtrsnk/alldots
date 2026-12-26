@@ -134,6 +134,8 @@ describe("row-level security as the runtime roles", () => {
         "moved_create_keys",
         "moved_ids",
         "personal_space_links",
+        "project_returned_pages",
+        "project_returned_values",
         "project_transfer_copies",
         "project_transfer_parked_rows",
         "project_transfer_blobs",
