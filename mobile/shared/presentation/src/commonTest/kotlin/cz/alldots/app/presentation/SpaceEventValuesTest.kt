@@ -54,7 +54,7 @@ class SpaceEventValuesTest : MainDispatcherTest() {
         ItemDetailsAction.SetPrivateNote("Mine"),
     )
 
-    @Test fun `an event of a space shows the member's own values and reads no meeting`() = runTest(dispatcher) {
+    @Test fun `an event of a space shows the member's own values and an empty meeting`() = runTest(dispatcher) {
         val vm = sheet(anEvent(), accessAs(SpaceRole.EDITOR))
 
         val shown = vm.state.value
@@ -63,7 +63,7 @@ class SpaceEventValuesTest : MainDispatcherTest() {
         assertEquals(EventResponse.TENTATIVE, shown.response)
         assertEquals("Bring the model", shown.privateNote)
         assertNull(shown.attendance)
-        assertTrue(work.attendanceReads.isEmpty(), "${work.attendanceReads}")
+        assertEquals(listOf("e1"), work.attendanceReads)
         vm.close()
     }
 

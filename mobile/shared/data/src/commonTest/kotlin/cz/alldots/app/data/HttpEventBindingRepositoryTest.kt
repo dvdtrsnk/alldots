@@ -1,5 +1,6 @@
 package cz.alldots.app.data
 
+import cz.alldots.app.core.EventLock
 import cz.alldots.app.core.FailureKind
 import cz.alldots.app.domain.EventBinding
 import cz.alldots.app.domain.EventBindingRole
@@ -15,8 +16,14 @@ class HttpEventBindingRepositoryTest {
     private fun binding(id: String, role: String, state: String, userId: String?) =
         """{"id":"$id","role":"$role","state":"$state","userId":${userId?.let { "\"$it\"" }}}"""
 
-    private fun answer(bindings: List<String>, privateDetails: Boolean = false, writeThrough: Boolean = false) =
-        """{"bindings":[${bindings.joinToString(",")}],"privateDetails":$privateDetails,"writeThrough":$writeThrough}"""
+    private fun answer(
+        bindings: List<String>,
+        privateDetails: Boolean = false,
+        writeThrough: Boolean = false,
+        canChange: Boolean = true,
+        lock: String? = null,
+    ) = """{"bindings":[${bindings.joinToString(",")}],"privateDetails":$privateDetails,""" +
+        """"writeThrough":$writeThrough,"canChange":$canChange,"lock":${lock?.let { "\"$it\"" }}}"""
 
     @Test fun `the bindings of a space event are read from their route in the form of the space`() = runTest {
         val recorder = Recorder {
@@ -29,6 +36,8 @@ class HttpEventBindingRepositoryTest {
                     ),
                     privateDetails = true,
                     writeThrough = true,
+                    canChange = false,
+                    lock = "guestsInvited",
                 ),
             )
         }
@@ -47,6 +56,8 @@ class HttpEventBindingRepositoryTest {
                     ),
                     privateDetails = true,
                     writeThrough = true,
+                    canChange = false,
+                    lock = EventLock.GUESTS_INVITED,
                 ),
             ),
             result,
@@ -56,7 +67,7 @@ class HttpEventBindingRepositoryTest {
     @Test fun `an event without bindings and one whose member is gone are read as they are`() = runTest {
         val none = Recorder { json(answer(emptyList())) }
         assertEquals(
-            RepositoryResult.Content(EventBindings(emptyList(), privateDetails = false, writeThrough = false)),
+            RepositoryResult.Content(EventBindings(emptyList(), privateDetails = false, writeThrough = false, canChange = true, lock = null)),
             HttpEventBindingRepository(none.api.inSpace("s1")).bindings("e1"),
         )
 
@@ -67,6 +78,8 @@ class HttpEventBindingRepositoryTest {
                     listOf(EventBinding(EventBindingRole.SOURCE_OF_TRUTH, EventBindingState.ENDED, null)),
                     privateDetails = false,
                     writeThrough = false,
+                    canChange = true,
+                    lock = null,
                 ),
             ),
             HttpEventBindingRepository(gone.api.inSpace("s1")).bindings("e1"),
@@ -76,7 +89,7 @@ class HttpEventBindingRepositoryTest {
     @Test fun `an unknown event has no bindings and other failures keep their kind`() = runTest {
         val unknown = Recorder { json("""{"error":{"code":"not_found"}}""", HttpStatusCode.NotFound) }
         assertEquals(
-            RepositoryResult.Content(EventBindings(emptyList(), privateDetails = false, writeThrough = false)),
+            RepositoryResult.Content(EventBindings(emptyList(), privateDetails = false, writeThrough = false, canChange = true, lock = null)),
             HttpEventBindingRepository(unknown.api.inSpace("s1")).bindings("e1"),
         )
 
@@ -93,13 +106,27 @@ class HttpEventBindingRepositoryTest {
         val oneUnknownAmongKnown = Recorder {
             json(answer(listOf(binding("b1", "observer", "active", "u3"), binding("b2", "mirror", "active", "u4"))))
         }
+        val unknownLock = Recorder { json(answer(emptyList(), canChange = false, lock = "frozen")) }
         val broken = Recorder { json("{}") }
 
-        listOf(unknownRole, unknownState, oneUnknownAmongKnown, broken).forEach {
+        listOf(unknownRole, unknownState, oneUnknownAmongKnown, unknownLock, broken).forEach {
             assertEquals(
                 RepositoryResult.Failure(FailureKind.INVALID_DATA),
                 HttpEventBindingRepository(it.api.inSpace("s1")).bindings("e1"),
             )
+        }
+    }
+
+    @Test fun `each lock is read by its name`() = runTest {
+        val locks = mapOf(
+            "organizedByOthers" to EventLock.ORGANIZED_BY_OTHERS,
+            "readOnlyCalendar" to EventLock.READ_ONLY_CALENDAR,
+            "guestsInvited" to EventLock.GUESTS_INVITED,
+        )
+        locks.forEach { (wire, lock) ->
+            val recorder = Recorder { json(answer(emptyList(), canChange = false, lock = wire)) }
+            val result = HttpEventBindingRepository(recorder.api.inSpace("s1")).bindings("e1")
+            assertEquals(lock, (result as RepositoryResult.Content).value.lock)
         }
     }
 }

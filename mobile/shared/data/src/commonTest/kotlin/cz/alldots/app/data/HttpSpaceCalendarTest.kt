@@ -1,5 +1,9 @@
 package cz.alldots.app.data
 
+import cz.alldots.app.domain.SortSpec
+import cz.alldots.app.domain.CollectionDatabase
+import cz.alldots.app.core.ItemKind
+import cz.alldots.app.core.EventLock
 import cz.alldots.app.core.FailureKind
 import cz.alldots.app.domain.CalendarChanges
 import cz.alldots.app.domain.CalendarDay
@@ -47,7 +51,7 @@ private const val TIMELINE =
     """{"timezone":"UTC","today":"2026-12-21","now":{"date":"2026-12-21","time":"09:30"},"from":"2026-12-21",""" +
         """"to":"2026-12-27","items":[{"kind":"event","id":"ev1","title":"Dinner","date":"2026-12-22",""" +
         """"timeFrom":"18:00","timeTo":"19:00","effectiveTo":"19:00","allDay":false,"calendarId":"cal-s",""" +
-        """"readOnly":false,"version":"3"},{"kind":"task","id":"t1","title":"Shop","date":"2026-12-22",""" +
+        """"readOnly":false,"version":"3","calendarLock":"organizedByOthers"},{"kind":"task","id":"t1","title":"Shop","date":"2026-12-22",""" +
         """"allDay":true,"calendarId":null,"status":"notDone","readOnly":false,"version":"4"}]}"""
 
 private const val CALENDARS =
@@ -86,6 +90,21 @@ class HttpSpaceCalendarTest {
 
     private fun CalendarInfo.inSpace() = copy(tenant = Tenant.Space(SPACE_A))
 
+    @Test fun `an event answered as an item or a row says the lock and any other item none`() {
+        val answered = """{"id":"e1","databaseId":"db-ev","calendarLock":"readOnlyCalendar"}"""
+        val open = """{"id":"e2","databaseId":"db-ev","calendarLock":null}"""
+        val events = CollectionDatabase(
+            "db-ev", "events", "Events", null, null, null, emptyList(), emptyList(),
+            SortSpec(null, "createdAt", descending = true), null, null, null,
+        )
+
+        listOf(answered to EventLock.READ_ONLY_CALENDAR, open to null).forEach { (body, lock) ->
+            val item = ApiJson.decodeFromString<ItemDto>(body)
+            assertEquals(lock, item.toWorkItem(ItemKind.EVENT).calendarLock)
+            assertEquals(lock, ApiJson.decodeFromString<CollectionItemDto>(body).toDomain(events).calendarLock)
+        }
+    }
+
     private val home = CalendarInfo("cal-s", "Home", "#34C759", true, false, true, CalendarKind.OWN, null, "7")
 
     @Test fun `a space's window reads its own timeline and calendars asks for no invitations and is the space's`() =
@@ -101,6 +120,7 @@ class HttpSpaceCalendarTest {
             assertTrue(paths.none { it.endsWith("/api/badge-counts") }, "$paths")
             assertEquals(listOf("ev1", "t1"), window.timeline.entries.map { it.id })
             assertTrue(window.timeline.entries.all { it.tenant == Tenant.Space(SPACE_A) })
+            assertEquals(listOf(EventLock.ORGANIZED_BY_OTHERS, null), window.timeline.entries.map { it.calendarLock })
             assertEquals(listOf(Tenant.Space(SPACE_A)), window.calendars.map { it.tenant })
             assertEquals(0, window.pendingInvitations)
         }

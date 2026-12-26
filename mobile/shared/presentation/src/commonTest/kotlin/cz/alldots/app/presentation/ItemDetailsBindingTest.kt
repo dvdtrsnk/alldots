@@ -29,7 +29,7 @@ private val EVA_VIEW = MemberView("u3", "Eva", former = false)
 private val KAREL_VIEW = MemberView("u4", "Karel", former = true)
 
 private class FakeBindings : EventBindingRepository {
-    var answer: RepositoryResult<EventBindings> = RepositoryResult.Content(EventBindings(emptyList(), false, false))
+    var answer: RepositoryResult<EventBindings> = RepositoryResult.Content(EventBindings(emptyList(), false, false, canChange = true, lock = null))
     val reads = mutableListOf<String>()
 
     override suspend fun bindings(eventId: String): RepositoryResult<EventBindings> {
@@ -44,14 +44,21 @@ private fun binding(
     state: EventBindingState = EventBindingState.ACTIVE,
 ) = EventBinding(role, state, userId)
 
-private fun boundTo(vararg bindings: EventBinding, writeThrough: Boolean = false) =
-    RepositoryResult.Content(EventBindings(bindings.toList(), privateDetails = false, writeThrough = writeThrough))
+private fun boundTo(vararg bindings: EventBinding, writeThrough: Boolean = false, canChange: Boolean = true) =
+    RepositoryResult.Content(
+        EventBindings(bindings.toList(), privateDetails = false, writeThrough, canChange = canChange, lock = null),
+    )
 
 private fun bound(
     userId: String?,
     state: EventBindingState = EventBindingState.ACTIVE,
     writeThrough: Boolean = false,
-) = boundTo(binding(userId, state = state), writeThrough = writeThrough)
+) = boundTo(
+    binding(userId, state = state),
+    writeThrough = writeThrough,
+    // As the server answers this person, `u1`: the calendar is theirs, takes their changes, or follows nobody.
+    canChange = userId == "u1" || writeThrough || state == EventBindingState.ENDED,
+)
 
 /** The calendar a space event is synced with, whose content only that member changes unless their switch is on. */
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -257,7 +264,8 @@ class ItemDetailsBindingTest : MainDispatcherTest() {
 
     @Test fun `an event stays read-only for a member who only observes another member's source of truth`() =
         runTest(dispatcher) {
-            bindings.answer = boundTo(binding("u3"), binding("u1", EventBindingRole.OBSERVER))
+            bindings.answer =
+                boundTo(binding("u3"), binding("u1", EventBindingRole.OBSERVER), canChange = false)
             val vm = sheet(me = "u1")
 
             assertTrue(vm.state.value.bindingReadOnly)
