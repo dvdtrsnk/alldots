@@ -96,7 +96,7 @@ private extension ItemViewModel {
 
     func route(_ effect: ItemEffect) {
         switch effect {
-        case .openItem(let id, let databaseKey):
+        case .openItem(let id, let databaseKey, _):
             switch databaseKey {
             case DatabaseKey.events: router.showEvent(itemId: id)
             default: router.showItem(itemId: id, databaseKey: databaseKey)

@@ -13,6 +13,9 @@ data class ItemHeader(
     val icon: String?,
     val color: String?,
     val title: String,
+    val readOnly: Boolean = false,
+    /** The root of a shared project. */
+    val isShared: Boolean = false,
 )
 
 /** A collection connected to the item: [count] items of one database, openable as a collection. */
@@ -51,6 +54,16 @@ data class PickerView(
     val candidates: List<TargetView>,
 )
 
+data class PersonalLinkItem(val id: String, val title: String)
+
+data class PersonalLinkGroup(
+    val databaseId: String,
+    val databaseKey: String?,
+    val databaseName: String?,
+    val count: Int,
+    val items: List<PersonalLinkItem>,
+)
+
 data class ImpactEntry(val databaseKey: String?, val count: Int)
 
 /** What deleting the item reaches, to be stated before it is confirmed. [subprojects] become top-level projects. */
@@ -66,7 +79,14 @@ data class ImpactView(
 )
 
 /** A project as the detail of a project lists it: the one above it, or one below it. */
-data class ProjectLine(val id: String, val title: String, val color: String?, val closed: Boolean)
+data class ProjectLine(
+    val id: String,
+    val title: String,
+    val color: String?,
+    val closed: Boolean,
+    val spaceId: String? = null,
+    val isShared: Boolean = false,
+)
 
 /** A project below the one the detail shows; [depth] is 1 for a direct subproject, 2 for one of its own, and so on. */
 data class SubprojectLine(val project: ProjectLine, val depth: Int)
@@ -131,4 +151,12 @@ data class ItemState(
     /** Who created the item and who last changed it, in a space; `null` outside one or when neither is named. */
     val attribution: Attribution? = null,
     val picture: ItemPicture? = null,
+    val move: ItemMoveView = ItemMoveView(),
+    /** What the person alone has tied to a project of a space, by collection. */
+    val personalLinks: List<PersonalLinkGroup> = emptyList(),
+    /**
+     * The shared projects whose part of [related] could not be read. No app draws them; drawing them is left to a later
+     * change.
+     */
+    val unavailableProjects: List<String> = emptyList(),
 )

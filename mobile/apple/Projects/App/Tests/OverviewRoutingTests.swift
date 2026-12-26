@@ -57,6 +57,18 @@ final class OverviewRoutingTests: XCTestCase {
     }
 
     @MainActor
+    func testAPinnedSharedProjectRowPushesTheProjectInItsSpace() {
+        let context = NavigationContext()
+        let overview = OverviewStackSpy()
+        context.register(overview, for: .overview)
+        AppOverviewRouter(context: context).show(.project(id: "p", spaceId: "s1"))
+        XCTAssertEqual(
+            overview.pushed,
+            [.collectionItem(itemId: "p", databaseKey: "projects", tab: .overview, space: "s1")]
+        )
+    }
+
+    @MainActor
     func testTheAllProjectsRowPushesTheWholeProjectsCollection() {
         let context = NavigationContext()
         let overview = OverviewStackSpy()

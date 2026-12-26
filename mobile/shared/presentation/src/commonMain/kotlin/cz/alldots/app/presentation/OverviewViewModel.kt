@@ -10,6 +10,7 @@ import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.SessionStatus
 import cz.alldots.app.domain.SessionUser
 import cz.alldots.app.domain.SpacesRepository
+import cz.alldots.app.domain.spaceId
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
@@ -69,7 +70,7 @@ class OverviewViewModel internal constructor(
             OverviewAction.Retry -> load(showWait = true)
             // Without content to keep on screen, a refresh is a retry.
             OverviewAction.Refresh -> load(showWait = state.value.phase != OverviewPhase.CONTENT)
-            is OverviewAction.Open -> emit(action.target)
+            is OverviewAction.Open -> emit(inItsTenant(action.target))
         }
     }
 
@@ -104,6 +105,14 @@ class OverviewViewModel internal constructor(
         }
     }
 
+    /** [target] with the tenant of the row it opens, when that is a project's. */
+    private fun inItsTenant(target: OverviewTarget): OverviewTarget =
+        if (target is OverviewTarget.Project) {
+            target.copy(spaceId = state.value.projects.firstOrNull { it.id == target.id }?.spaceId)
+        } else {
+            target
+        }
+
     private suspend fun readSpaces() {
         val listed = try {
             (spaces?.spaces() as? RepositoryResult.Content)?.value
@@ -113,7 +122,8 @@ class OverviewViewModel internal constructor(
             null
         } ?: return
         currentCoroutineContext().ensureActive()
-        spaceRows = listed.map { OverviewSpaceItem(it.id, it.name) }
+        // A space that shares a project is shown by the project, among the projects.
+        spaceRows = listed.filter { it.project == null }.map { OverviewSpaceItem(it.id, it.name) }
         update { it }
     }
 
@@ -159,7 +169,10 @@ private fun Overview.toState(
     habitCount = summary.habitCount,
     habitsScheduledToday = summary.habitsScheduledToday,
     habitsDoneToday = summary.habitsDoneToday,
-    projects = projects.map { OverviewProjectItem(it.id, it.name, it.color, it.status, it.closed) },
+    projects = projects.map {
+        OverviewProjectItem(it.id, it.name, it.color, it.status, it.closed, it.tenant.spaceId, it.shared)
+    },
+    unavailableProjects = unavailableProjects,
     collections = collections.map {
         OverviewCollectionItem(it.databaseId, it.ownerModuleId, it.name, it.icon, it.color)
     },

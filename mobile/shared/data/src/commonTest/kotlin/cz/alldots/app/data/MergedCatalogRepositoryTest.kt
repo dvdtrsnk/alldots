@@ -17,11 +17,12 @@ import cz.alldots.app.domain.Space
 import cz.alldots.app.domain.Tenant
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.MockEngineConfig
+import io.ktor.client.engine.mock.toByteArray
 import io.ktor.http.HttpStatusCode
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.jsonArray
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
@@ -263,6 +264,8 @@ class MergedCatalogRepositoryTest {
         val paged = Recorder { request ->
             val path = request.url.encodedPath
             when {
+                // No batch here: each query goes out alone.
+                path == "/api/batch-read" -> json("{}", HttpStatusCode.NotFound)
                 path.endsWith("/api/databases") -> json("""{"databases":[{"id":"db-projects","key":"projects"}]}""")
                 path.startsWith("/api/spaces") -> json(page(project("a", "A")))
                 else -> json(
@@ -287,25 +290,35 @@ class MergedCatalogRepositoryTest {
         assertEquals(listOf("first", "second", "a"), found.map { it.id })
     }
 
-    @Test fun `the first pages of fifty shared projects are asked for in one go`() = runTest {
+    @Test fun `the first pages of fifty shared projects are asked for in one batch`() = runTest {
         val spaces = List(50) { "space-$it" }
         shared = spaces.map { shared(it, "id-$it") }
         spaces.forEach { inSpace[it] = page(project("id-$it", it)) }
         var databasesRead = 0
-        var queriesAsked = 0
-        val queriesWaiting = CompletableDeferred<Unit>()
+        val batches = mutableListOf<Int>()
+        val alone = mutableListOf<String>()
         // On the test's dispatcher the engine answers on one thread, so the counts need no lock.
         val config = MockEngineConfig().apply {
             dispatcher = StandardTestDispatcher(testScheduler)
             addHandler { request ->
-                if (request.url.encodedPath.endsWith("/api/databases")) {
-                    databasesRead++
-                    json("""{"databases":[{"id":"db-projects","key":"projects"}]}""")
-                } else {
-                    // No query is answered before all of them are out.
-                    if (++queriesAsked == spaces.size + 1) queriesWaiting.complete(Unit)
-                    queriesWaiting.await()
-                    json(page())
+                val path = request.url.encodedPath
+                when {
+                    path.endsWith("/api/databases") -> {
+                        databasesRead++
+                        json("""{"databases":[{"id":"db-projects","key":"projects"}]}""")
+                    }
+                    path == "/api/batch-read" -> {
+                        val body = request.body.toByteArray().decodeToString()
+                        val asked = requireNotNull(parseJsonObject(body)) { "Not a JSON object: $body" }
+                        val entries = asked.getValue("entries").jsonArray
+                        batches += entries.size
+                        val answers = entries.joinToString(",") { """{"status":200,"etag":null,"body":${page()}}""" }
+                        json("""{"entries":[$answers]}""")
+                    }
+                    else -> {
+                        alone += path
+                        json(page())
+                    }
                 }
             }
         }
@@ -325,6 +338,7 @@ class MergedCatalogRepositoryTest {
         assertIs<RepositoryResult.Content<List<ProjectRef>>>(catalog.projects())
 
         assertEquals(51, databasesRead)
-        assertEquals(51, queriesAsked)
+        assertEquals(listOf(51), batches)
+        assertEquals(emptyList(), alone)
     }
 }

@@ -60,9 +60,11 @@ public struct SearchResult: Equatable, Sendable, Identifiable {
     /// The period type (`day`, `week`, ...) and key of a journal match.
     public let journalType: String?
     public let journalPeriod: String?
-    /// The space a match of a shared space is in, with its name; `nil` for a personal match.
+    /// The space a match of a shared project is in, with the name of the project; `nil` for a personal match.
     public let spaceId: String?
     public let spaceName: String?
+    /// The match is the root of a shared project.
+    public let isShared: Bool
 
     public var id: String { key }
 
@@ -77,7 +79,8 @@ public struct SearchResult: Equatable, Sendable, Identifiable {
         journalType: String?,
         journalPeriod: String?,
         spaceId: String? = nil,
-        spaceName: String? = nil
+        spaceName: String? = nil,
+        isShared: Bool = false
     ) {
         self.key = key
         self.itemId = itemId
@@ -90,6 +93,7 @@ public struct SearchResult: Equatable, Sendable, Identifiable {
         self.journalPeriod = journalPeriod
         self.spaceId = spaceId
         self.spaceName = spaceName
+        self.isShared = isShared
     }
 }
 

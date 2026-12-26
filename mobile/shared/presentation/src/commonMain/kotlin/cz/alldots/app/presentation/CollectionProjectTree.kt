@@ -6,6 +6,7 @@ import cz.alldots.app.domain.CollectionProperty
 import cz.alldots.app.domain.ProjectContext
 import cz.alldots.app.domain.moveTargetsOf
 import cz.alldots.app.domain.pathMatches
+import cz.alldots.app.domain.spaceId
 import cz.alldots.app.domain.toProjectNode
 
 /**
@@ -144,6 +145,15 @@ private class SectionNesting(
 internal fun moveCandidates(context: ProjectContext, projectId: String, search: String): List<MoveCandidate> {
     val tree = context.tree
     return tree.moveTargetsOf(projectId)
-        .map { id -> MoveCandidate(id, tree.node(id)?.title.orEmpty(), tree.pathOf(id)) }
+        .map { id ->
+            val node = tree.node(id)
+            MoveCandidate(
+                id,
+                node?.title.orEmpty(),
+                tree.pathOf(id),
+                node?.tenant?.spaceId,
+                node?.shared == true,
+            )
+        }
         .filter { it.path.pathMatches(search) }
 }
