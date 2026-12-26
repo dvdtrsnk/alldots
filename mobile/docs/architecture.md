@@ -1102,8 +1102,8 @@ as a read of its item: it is fresh under the key of `GET /api/items/<id>/page.md
 with the pages and not with the answers. A change of a space reaches that space's keys only, a personal one that names
 what it changed the personal keys only, and a key that cannot be read is taken as affected by any change. A `relation`
 frame, an app module switch and a frame the client does not read make everything stale. On each connect `SyncSocket`
-reads what changed since the cursor of the last connect of the account, with the one request of a connect or from
-`GET /api/sync/changes` (_Live updates_), and hands it to `OfflineLayer.connected`; the first connect, a `reset` and a
+reads what changed since the cursor of the last connect of the account, with the one request of a connect or, as its
+fallback, from `GET /api/sync/changes` (_Live updates_), and hands it to `OfflineLayer.connected`; the first connect, a `reset` and a
 failed read make everything stale. The connect still raises every topic.
 
 A shared space's content is kept apart from the personal tenant's
@@ -1133,7 +1133,8 @@ the unsent and the refused texts of its pages, and `SpaceMembership.gone` emits 
 `SpaceMembership.lost` emits the id of a space that ended either way, once for each read that found it. The deletion is
 one hold of the store's lock. An answer whose request went out before it is not kept, nor is a page whose save it
 overtook, nor a list older than the kept one. The Apple app closes the screens of `SpaceContentSDK` for a project that
-is gone (`goneSpaces`) as *Apple routing* says, the sync socket drops the cursor of the space, and `HomeSDK.space` answers a new `SpaceContentSDK` after
+is gone (`goneSpaces`) as *Apple routing* says (a project that came back closes nothing, and the Android app starts no
+socket), the sync socket drops the cursor of the space, and `HomeSDK.space` answers a new `SpaceContentSDK` after
 a loss. A list that cannot be read, or a `404` for a space the list still has, deletes nothing.
 
 A text of a space's page that the server refuses because the member is a viewer (`403 space_read_only`) leaves the page,
