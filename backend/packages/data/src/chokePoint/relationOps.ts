@@ -63,6 +63,8 @@ export interface CreateRelationInput {
   targetItemId: string;
   metadata?: Record<string, unknown>;
   actingUserId?: string;
+  /** The id of the edge `createRelationIfAbsentWithClient` inserts, for a system writer that recorded it beforehand. */
+  edgeId?: string;
 }
 
 export interface CreateRelationOptions {
@@ -449,6 +451,9 @@ export async function createRelationIfAbsentWithClient(
   actingUserId?: string,
 ): Promise<{ edge: RelationEdge; inserted: boolean }> {
   assertMemberMayWrite();
+  if (input.edgeId !== undefined && writer.writerKind !== "system") {
+    throw new Error("Only the system writer gives the id of a new edge");
+  }
   const edgeContext = await loadCreatableRelationEdgeContext(client, input, context, true, writer);
   const hooks = (lockMode?: "nowait") =>
     runRelationEdgeWriteHooks({
@@ -469,6 +474,7 @@ export async function createRelationIfAbsentWithClient(
   );
   return runRelationMutation(client, edgeContext, context, input, true, hooks, async () => {
     const inserted = await relationsStore.insertItemRelationIfAbsent(client, {
+      id: input.edgeId,
       relationDefinitionId: edgeContext.reldef.id,
       itemA,
       itemB,

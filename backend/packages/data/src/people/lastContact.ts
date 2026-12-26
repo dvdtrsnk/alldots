@@ -1,6 +1,7 @@
 // People's derived `lastContact`: the tenant-zone date of the latest past Event, Email or Transcript a person
 // took part in. A source in a database a disabled app module owns (Transcripts while it is off) counts for nothing.
-// Only `recomputePersonLastContact` writes it (as the `people` owner process); the hooks, the daily sweep and the
+// `recomputePersonLastContact` writes it (as the `people` owner process), and for a shared project's copy of a person so
+// does `projectTransfer/copyRecord.ts`, with the date of the original. The hooks, the daily sweep and the
 // switch of an app module only queue that recompute. The recompute a write queues leaves a trashed person alone; the
 // one the switch of an app module queues writes it too, so the Trash never shows the date of a hidden recording.
 import type { Pool, PoolClient } from "pg";

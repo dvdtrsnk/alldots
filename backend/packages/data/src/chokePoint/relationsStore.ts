@@ -147,6 +147,8 @@ export async function listRelationPropertiesTargetingDatabase(
 }
 
 export interface CreateItemRelationInput {
+  /** The id a new edge of `insertItemRelationIfAbsent` gets; a new one when absent. */
+  id?: string;
   relationDefinitionId: string;
   itemA: string;
   itemB: string;
@@ -200,11 +202,11 @@ export async function insertItemRelationIfAbsent(
   if (!definition) throw new NotFoundError(`Relation definition ${input.relationDefinitionId} not found`);
   try {
     const { rows } = await client.query<ItemRelationDbRow>(
-      `INSERT INTO item_relations (relation_definition_id, item_a, item_b, metadata)
-       VALUES ($1, $2, $3, $4::jsonb)
+      `INSERT INTO item_relations (id, relation_definition_id, item_a, item_b, metadata)
+       VALUES (coalesce($5::uuid, gen_random_uuid()), $1, $2, $3, $4::jsonb)
        ON CONFLICT (relation_definition_id, item_a, item_b) DO NOTHING
        RETURNING id, relation_definition_id, item_a, item_b, metadata`,
-      [input.relationDefinitionId, input.itemA, input.itemB, JSON.stringify(input.metadata ?? {})],
+      [input.relationDefinitionId, input.itemA, input.itemB, JSON.stringify(input.metadata ?? {}), input.id ?? null],
     );
     return rows[0] ? mapItemRelationRow(rows[0]) : null;
   } catch (err) {

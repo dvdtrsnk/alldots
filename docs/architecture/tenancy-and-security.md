@@ -158,10 +158,9 @@ tenant_memberships (tenant_id, user_id)`, next to the single-column key to `user
   key, because it is a row of another tenant. Only `projectTransfer/` writes them, each through its own store.
 - An operation that writes in two tenants, as the attach of an Event, the hand-off of a task and the confirmation of an
   Inbox card into a space do, uses transactions in the person's personal tenant and in the space, each in its own scope,
-  never one transaction over both. There are two exceptions (*Pool paths*). The move of a project between its owner's
-  personal tenant and the space it has of its own is one transaction over both, because the project must be in exactly one
-  of them at every moment; both tenants belong to the same person. A shared project's copy of a person or company is made
-  and followed in one transaction over the original's tenant and the space, so a run that stops leaves nothing half done.
+  never one transaction over both. There is one exception: the move of a project between its owner's personal tenant and
+  the space it has of its own is one transaction over both, because the project must be in exactly one of them at every
+  moment. Only `moveBetweenOwnTenants` opens it (*Scope API*), and both tenants belong to the same person.
 - A card confirmed into a space, and its reopen, start and end in the personal tenant with the space in between
   (*Confirming a card into a space* in `domain-mail-and-inbox.md`). The first confirmation takes the space from the body;
   the settle job, a repeated confirmation and the reopen take it from the card, a row of the user's own personal tenant,
@@ -359,7 +358,7 @@ The move makes the space `deleting`, which answers them as a space that does not
   takes away. The same commit makes the space `deleting` and writes `settling`. A space that holds content of a part
   the move cannot carry ends the return as `failed` with `project_not_shareable`, with the space unchanged.
 - **What comes back.** A copy of a person or a company folds into its original with what a member changed in it, told
-  by the values the copy was made with: an empty field is filled, and a value that differs is written to the original's
+  by the value the copy last took, or was being given by a run that has not confirmed: an empty field is filled, and a value that differs is written to the original's
   notes, except a last contact, of which the later date holds. A pointer becomes an edge again, or stays when its other end is in
   another space. A row that was parked returns when what it names still exists, a newer row with the same key wins,
   and what does not return is counted by kind in `project_transfers.unrestored_counts`.
@@ -527,21 +526,23 @@ system):
 - `pool.connect()` sets the GUC for the session, and `release` resets it. A failed reset destroys the
   connection.
 
-Two kinds of transaction change the setting, both begun in a system scope by `projectTransfer/moveBetweenOwnTenants.ts`:
-the setting is set to the tenant of each part right before the part. That of `moveBetweenOwnTenants` changes it from one
-tenant to the other once; that of `withinBothTenants`, which keeps a shared project's copy of a person or company in step,
-goes back and forth between the personal tenant of the original and the space. No other code outside `pool.ts` sets
-`app.tenant_id`, which `moveBetweenOwnTenants.test.ts` checks in the sources.
-
-Two paths cross from a personal tenant into a space this way, each for one user. The job `syncSharedCopy` runs in the
-tenant of an original, queued in the transaction that writes the original (its page: at most one run per 10 seconds of
-writes), and `POST /api/shared-projects/:projectId/copies` brings a person or company of the session user's own into a
-project (`bringIntoSharedProject`). Both first lock, `FOR SHARE`, the space's tenant row while `active` and the user's
-`active` membership, and go on only as owner or editor (the route answers a viewer `403 space_read_only`, and `404` for a
-project or item that is not the user's), so the end of the sharing and the removal of the member wait for them. A member
-who can write again has their copies of that space queued from their own tenant (`syncSharedCopiesOfMember`).
+The transaction of `moveBetweenOwnTenants` begins in a system scope and is the only one in which the setting changes: it is
+set to the tenant of each half right before the half, so it changes from one tenant to the other once. No other code
+outside `pool.ts` sets `app.tenant_id`, which `moveBetweenOwnTenants.test.ts` checks in the sources.
 
 In a scope with a member each of these also re-reads the membership (see [Requests in a space](#requests-in-a-space)).
+
+Two paths write from a personal tenant into a space, each for one user and each as three transactions that see one
+tenant apiece (`projectTransfer/syncSharedCopy.ts`): in the personal tenant of an original, the run records what it is
+about to write and the ids of what is new (`project_transfer_copies.offer`); in the space, as the user, who must be an
+active owner or editor there, it writes that; in the personal tenant again it confirms. A run that stops is finished from
+the record, under the same ids. The space transaction holds the user's membership and reads the space's status again, so
+the end of the sharing and the removal of the member wait for it and nothing is written afterwards. The job
+`syncSharedCopy` runs in the tenant of an original, queued in the transaction that writes the original (its page: at most
+one run per 10 seconds of writes), and `POST /api/shared-projects/:projectId/copies` brings a person or company of the
+session user's own into a project (`bringIntoSharedProject`; a viewer is answered `403 space_read_only`, and `404` a
+project or item that is not the user's). A member who can write again has their copies of that space queued from their
+own tenant (`syncSharedCopiesOfMember`).
 
 Physical connections open inside `runDetachedAsSystem`. A socket's callbacks run in the async context
 that opened it, so a connection first opened inside a request would otherwise deliver its `LISTEN`
@@ -571,7 +572,10 @@ Only these sources may supply a tenant identity:
   (`POST /api/proposals/:id/confirm` with `space`), the job that settles it (`inboxSpaceConfirmSettle`) and its undo
   (`POST /api/proposals/:id/reopen`), which read the space off the card, require the `owner` (`ownerOnly`), the attach of
   an Event (`POST /api/events/:id/attach-to-space`) an `owner` or `editor`, and the sync of a calendar binding and the
-  merge proposals act with the role the member has;
+  merge proposals act with the role the member has; the route that brings a person or company into a shared project
+  (`POST /api/shared-projects/:projectId/copies`), which finds the space among the session user's memberships by the
+  project, and the job `syncSharedCopy`, which takes it from the row of `project_transfer_copies` its payload points to,
+  both an `owner` or `editor`;
 - the queue job envelope, stamped from the producer's scope by `enqueueJob`;
 - a NOTIFY payload whose tenant Postgres computed in the publishing statement;
 - a caller authenticated with an internal token, cross-checked against a row visible in that tenant;

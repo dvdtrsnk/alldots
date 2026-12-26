@@ -21,7 +21,7 @@ import { beginTenantDeletion } from "../tenancy/deleteAccount.js";
 import { endMembership, lockAllSpaceMemberships } from "../tenancy/membershipsStore.js";
 import { deleteBlobIfUnreferenced } from "../blobs/blobsStore.js";
 import { adoptBlobs, restorePreparations, rewriteBlobReferences } from "./blobReferences.js";
-import { deleteCopies, listCopies, listCopyBases } from "./copiesStore.js";
+import { deleteCopies, listCopies, listCopyValues, type CopyValues } from "./copiesStore.js";
 import { keepMovedIds, type MovedId, type MovedIdKind } from "./movedIdsStore.js";
 import { foldCopies, type CopyToFold, type FoldedCopies } from "./foldCopies.js";
 import { logger } from "./logger.js";
@@ -387,18 +387,22 @@ async function foldReturnedCopies(
   for (const kind of ["person", "company"] as const) {
     for (const [original, copy] of await listCopies(client, spaceTenantId, kind)) originals.set(copy, original);
   }
-  const bases = await listCopyBases(client, spaceTenantId);
+  const made = await listCopyValues(client, spaceTenantId);
   const copies: CopyToFold[] = items.flatMap((item) => {
     const originalId = originals.get(item.id);
     if (originalId === undefined) return [];
-    const base = bases.get(item.id);
-    if (!base) throw new Error("A copy of a person or company has no values it was made with");
+    const taken = made.get(item.id);
+    if (!taken) throw new Error("A copy of a person or company has no values it was made with");
     const values = { ...item.properties, ...item.set };
     for (const key of item.removed) delete values[key];
-    // Only what a member changed: what the copy still has as it was made says nothing about the original.
+    // Only what a member changed: what the copy still has as it was taken, or got from an offer whose confirmation is
+    // still to come, says nothing about the original.
     for (const key of Object.keys(values)) {
       // Read before the way back renames an option; the owner's personal values are not in `properties`.
-      if (key in item.properties && isDeepStrictEqual(item.properties[key], base[key])) delete values[key];
+      // The offer is in the owner's words, `values` after the way back renamed an option.
+      const asTaken = key in item.properties && isDeepStrictEqual(item.properties[key], taken.base?.[key]);
+      const asOffered = taken.offer !== null && key in taken.offer && isDeepStrictEqual(values[key], taken.offer[key]);
+      if (asTaken || asOffered) delete values[key];
     }
     return [{ copyId: item.id, originalId, values }];
   });
@@ -414,7 +418,7 @@ async function foldReturnedCopies(
     const file = files.get(item.id);
     if (file === undefined) continue;
     const properties = written.get(item.id) ?? item.properties;
-    if (isAsCopied(properties, item.removed, bases.get(item.id))) folded.originals.set(item.id, file);
+    if (isAsCopied(properties, item.removed, made.get(item.id))) folded.originals.set(item.id, file);
   }
   for (const [copy, original] of originalsOfPages) folded.originals.set(copy, original);
   return { ...folded, originalsOfPages };
@@ -441,14 +445,15 @@ async function originalsStillThere(
 function isAsCopied(
   written: Readonly<Record<string, unknown>>,
   removed: readonly string[],
-  base: Readonly<Record<string, unknown>> | undefined,
+  copy: CopyValues | undefined,
 ): boolean {
+  const base = copy?.base;
   if (!base) throw new Error("A copy of a file has no values it was made with");
   const values: Record<string, unknown> = { ...written };
   for (const key of removed) delete values[key];
-  const made = { ...base };
-  for (const key of [...SPACE_ONLY_KEYS, PRIVATE_NOTE_KEY]) delete made[key];
-  return isDeepStrictEqual(values, made);
+  const copied = { ...base };
+  for (const key of [...SPACE_ONLY_KEYS, PRIVATE_NOTE_KEY]) delete copied[key];
+  return isDeepStrictEqual(values, copied);
 }
 
 async function insertItems(

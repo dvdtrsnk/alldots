@@ -37,7 +37,7 @@ function readCopies(pool: Pool, user: MovedItemUser, spaceId: string): Promise<M
     withTransaction(pool, async (client) => {
       const copies = new Map<string, string>();
       for (const kind of COPY_KINDS) {
-        for (const [original, copy] of await listCopies(client, spaceId, kind)) copies.set(original, copy);
+        for (const [original, copy] of await listCopies(client, spaceId, kind, { confirmed: true })) copies.set(original, copy);
       }
       return copies;
     }),
