@@ -234,14 +234,8 @@ extension SceneWindow {
     }
 #endif
 
-/// Whether the shown view appeared.
-@MainActor
-private final class Appearance {
-
-    // MARK: - Properties
-    var appeared = false
-
-    #if !os(macOS)
+#if !os(macOS)
+    extension SceneWindow {
         /// The text field of the window whose text is `text`, however deep it lies.
         func textField(reading text: String) -> UITextField? {
             var views: [UIView] = window.map { [$0] } ?? []
@@ -251,5 +245,13 @@ private final class Appearance {
             }
             return nil
         }
-    #endif
+    }
+#endif
+
+/// Whether the shown view appeared.
+@MainActor
+private final class Appearance {
+
+    // MARK: - Properties
+    var appeared = false
 }

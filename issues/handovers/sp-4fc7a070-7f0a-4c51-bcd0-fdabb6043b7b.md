@@ -33,8 +33,6 @@ Repository-Issue: sp-4fc7a070-7f0a-4c51-bcd0-fdabb6043b7b
 - An exchanged page opens at its top, and can stay blank while its first read is slow.
 - A deletion that ran for more than ten minutes after its sheet closed no longer leaves the page itself; the loss of
   the project then closes it with the notice.
-- A cancelled drag of a row that takes no new parent leaves the parent targets refusing a drag from another window
-  until the next drag or drop in this one.
 - No production code creates `AppDestination.space` any more; it goes with the interface of spaces
   (sp-095075f8-d646-4718-a275-e72b19a0fec9).
 - The rows of the trial not tried by hand are left to the final check of the epic.
