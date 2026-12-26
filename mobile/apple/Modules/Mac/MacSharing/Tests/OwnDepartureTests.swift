@@ -34,6 +34,23 @@ final class OwnDepartureTests: XCTestCase {
         XCTAssertFalse(MacOwnDepartures.shared.take("p"))
     }
 
+    func testALeavingRefusedAfterTheSheetClosedIsCancelled() async throws {
+        let model = ScriptedProjectSharingScreenModel(
+            state: ProjectSharingState(phase: .shared, role: .editor, working: true)
+        )
+        let session = SharingSession(projectId: "p", model: model) { _, _ in true }
+        await session.ask(.leave).value
+
+        // Nothing follows the session any more: only the write kept for the closed sheet hears of the refusal.
+        model.publish(
+            ProjectSharingState(phase: .shared, writeFailure: ProjectSharingFailure(kind: .rejected))
+        )
+        for _ in 0..<300 where MacPageWork.shared.isWriting { try await Task.sleep(for: .milliseconds(10)) }
+
+        XCTAssertFalse(MacPageWork.shared.isWriting)
+        XCTAssertFalse(MacOwnDepartures.shared.take("p"))
+    }
+
     func testADeclinedQuestionBeginsNothing() async {
         let model = ScriptedProjectSharingScreenModel(state: ProjectSharingState(phase: .shared, role: .editor))
         let session = SharingSession(projectId: "p", model: model) { _, _ in false }

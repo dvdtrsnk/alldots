@@ -106,6 +106,7 @@ final class MacMovesTests: MacFollowTestCase {
 
     func testAWriteOnItsWayIsWaitedForTwoSecondsAtMost() async throws {
         let window = makeWindow(project)
+        _ = stubbed(window)
         let page = window.current
         var isWriting = true
         MacPageWork.shared.keep(while: { isWriting })

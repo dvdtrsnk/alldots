@@ -54,7 +54,9 @@ extension MacDestination {
         case .projectMailSignals(let projectId)
             where item.from == nil && item.to != nil && projectId == item.itemId:
             return .becomes(.project(id: projectId, spaceId: item.to))
-        default:
+        case .item, .meeting, .collectionItem, .note, .transcript, .projectAgent, .collection, .semp,
+             .projectMailSignals, .start, .inbox, .journal, .calendar, .invitations, .tasks, .mail, .mailThread,
+             .mailCompose, .habits, .habit, .sleep, .recordings, .trash, .settings, .pending:
             return .stays
         }
     }
@@ -66,7 +68,10 @@ extension MacDestination {
         case .tasks(let start): start.projectId
         case .mail(let start, _): start.projectId
         case .projectMailSignals(let projectId): projectId
-        default: nil
+        case .item, .meeting, .collectionItem, .note, .transcript, .projectAgent, .collection, .semp, .start, .inbox,
+             .journal, .calendar, .invitations, .mailThread, .mailCompose, .habits, .habit, .sleep, .recordings, .trash,
+             .settings, .pending:
+            nil
         }
         return projectId.map(projects.contains) ?? false
     }

@@ -111,4 +111,58 @@ final class MacLostProjectTests: MacFollowTestCase {
         XCTAssertEqual(window.current.destination, .start)
         withExtendedLifetime(token) {}
     }
+    func testAProjectSeenOnlyInTheSidebarTakesItsListsWithIt() async throws {
+        let row = CollectionRow(
+            id: "tree", title: "Garden", group: nil, date: nil, subtitle: [], fileType: nil, spaceId: "s"
+        )
+        let tree = ProjectTreeRow(row: row, depth: 0, childCount: 0, expanded: true, dimmed: false, hasParent: false)
+        let section = CollectionSection(
+            kind: .option, key: "home", label: "Home", color: nil, rows: [row], tree: [tree]
+        )
+        models.collection = { _ in
+            ScriptedCollectionScreenModel(state: CollectionState(phase: .content, sections: [section]))
+        }
+        models.overview = {
+            ScriptedOverviewScreenModel(state: .content(OverviewContent(habitCount: 0, projects: [
+                OverviewProject(id: "pinned", name: "Cottage", color: nil, status: nil, spaceId: "s", isShared: true)
+            ])))
+        }
+        let window = makeWindow(.inbox)
+        window.open(.tasks(TasksStart(projectId: "tree")))
+        window.open(.mail(MailListStart(projectId: "pinned")))
+        try await wait { shell.sharedProjects["s"] == ["tree", "pinned"] }
+
+        lost.send("s")
+
+        try await wait { window.current.destination == .inbox }
+        XCTAssertEqual(shell.recents.pages.map(\.destination), [.inbox])
+    }
+
+}
+
+@MainActor
+final class MacLostNoticeTests: MacShellViewTestCase {
+
+    func testOneNamedOneUnnamedAndSeveralProjectsHaveTheirOwnWords() {
+        let named = MacLostNotice(names: ["Cottage"])
+        let unnamed = MacLostNotice(names: [nil])
+        let several = MacLostNotice(names: ["Cottage", nil])
+
+        XCTAssertEqual(named.title, unnamed.title)
+        XCTAssertNotEqual(named.title, several.title)
+        XCTAssertTrue(named.message.contains("Cottage"), named.message)
+        XCTAssertFalse(unnamed.message.contains("Cottage"), unnamed.message)
+        XCTAssertNotEqual(unnamed.message, several.message)
+    }
+
+    func testOkClearsTheNotice() async throws {
+        let model = try await show()
+        model.lostNotice = MacLostNotice(names: ["Cottage"])
+        try await wait { window.attachedSheet != nil }
+
+        let buttons = views(in: window.attachedSheet).compactMap { $0 as? NSButton }.filter { $0.action != nil }
+        try XCTUnwrap(buttons.first).performClick(nil)
+
+        try await wait { model.lostNotice == nil }
+    }
 }

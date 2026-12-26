@@ -270,7 +270,7 @@ private extension MacShellView {
                         if case .move(_, let parentId) = action { preferences.expand(parentId) }
                         switch action {
                         case .move, .clearParent: shell.asksMove(in: window)
-                        default: break
+                        case .toggleExpanded, .openMovePicker, .searchMovePicker, .closeMovePicker: break
                         }
                         projects.send(.tree(action))
                     },

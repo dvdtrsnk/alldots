@@ -97,7 +97,7 @@ private extension MacMoves {
                 } else if front.contains(where: { $0 === page.context }), shown?.attachedSheet != nil,
                           window.sharing == nil {
                     // A question or a file panel of the page; the sharing sheet is one the page moves under.
-                } else if MacPageWork.shared.isWriting {
+                } else if shown != nil, MacPageWork.shared.isWriting {
                     let since = writingSince[page.id] ?? now
                     guard since.duration(to: now) < Self.patience else { return change }
                     writing[page.id] = since
