@@ -35,6 +35,8 @@ data class Habit(
     val currentItemId: String?,
     val stats: HabitStats,
     val days: List<HabitDay>,
+    /** The tenant the series lives in. */
+    val tenant: Tenant = Tenant.Personal,
 ) {
     /** The scheduled day that can still be completed: the latest day whose occurrence is open. */
     val openDay: String? get() = if (ended) null else days.lastOrNull { it.state == HabitDayState.PENDING }?.date

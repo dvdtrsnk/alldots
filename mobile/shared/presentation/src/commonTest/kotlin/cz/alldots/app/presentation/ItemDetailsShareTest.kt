@@ -14,6 +14,7 @@ import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.SeriesPlace
 import cz.alldots.app.domain.SharedEvent
 import cz.alldots.app.domain.Space
+import cz.alldots.app.domain.SpaceProject
 import cz.alldots.app.domain.WorkItem
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -102,6 +103,14 @@ class ItemDetailsShareTest : MainDispatcherTest() {
 
         assertTrue(vm.state.value.canShare)
         assertEquals(listOf(ShareSpace("s3", "Klub"), ShareSpace("s1", "Rodina")), vm.state.value.shareSpaces)
+        vm.close()
+    }
+
+    @Test fun `a space that holds a project is not offered`() = runTest(dispatcher) {
+        spaces.spaces = listOf(FAMILY.copy(project = SpaceProject("p1", "Chata")))
+        val vm = open()
+
+        assertTrue(vm.state.value.shareSpaces.isEmpty())
         vm.close()
     }
 
