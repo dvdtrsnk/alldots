@@ -37,6 +37,7 @@ for (const line of log.split(/\r?\n/)) {
   );
   if (match) {
     if (measured.has(match[1])) refuse(`File passed twice: ${match[1]}`);
+    if (Number(match[2]) <= 0) refuse(`Invalid measured duration for ${match[1]}`);
     measured.set(match[1], Number(match[2]));
   }
 }

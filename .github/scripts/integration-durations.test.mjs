@@ -85,6 +85,10 @@ test("accepts a stopped shard with unfinished files", (t) => {
 test("refuses invalid logs and old durations without writing", (t) => {
   const cases = [
     { logs: "no results", message: /No passed files/ },
+    {
+      logs: shard(1, 1) + line("a", 0) + shard(2, 0),
+      message: /Invalid measured duration for packages\/data\/src\/a.test.ts/,
+    },
     { logs: shard(1, 2) + line("a", 10) + line("a", 20), message: /passed twice/ },
     { logs: shard(1, 1) + line("a", 10), message: /Missing shard/ },
     {
