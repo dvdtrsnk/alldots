@@ -30,7 +30,7 @@ class SharedContent(
     val sharedProjects: SharedProjectsRepository =
         if (offersSpaces) HttpSharedProjectsRepository(personal, spaces) else NoSharedProjects
 
-    val tenants: ItemTenants = ItemTenants()
+    val tenants: ItemTenants = ItemTenants(personal::session)
 
     internal val reads: TenantReads = TenantReads(api)
 

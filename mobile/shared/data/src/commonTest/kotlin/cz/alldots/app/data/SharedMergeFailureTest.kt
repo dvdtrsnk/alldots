@@ -9,10 +9,16 @@ import cz.alldots.app.domain.RelatedAnswer
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.SortSpec
 import cz.alldots.app.domain.Tenant
+import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
+import kotlin.test.assertNotSame
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /** The merged reads where a read they need beside the asked one fails. */
@@ -65,6 +71,41 @@ class SharedMergeFailureTest {
 
         assertIs<RepositoryResult.Failure>(reads.query(database, CollectionQuery()))
         assertIs<RepositoryResult.Failure>(reads.item("root", listOf("parent")))
+    }
+
+    @Test fun `the next account is asked for its spaces and keeps nothing of the one before`() = runTest {
+        val server = ScriptedTenants().apply {
+            byHand = listOf("hand")
+            add(MINE, row("a"))
+        }
+        val reads = server.reads()
+        val database = server.database(reads, "projects")
+        server.api.spaces.refresh()
+        server.shared.tenants.learn(listOf("first"), Tenant.Space("hand"))
+        val access = server.api.spaces.accessOf("hand")
+        val lost = mutableListOf<String>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { server.api.spaces.lost.toList(lost) }
+        server.requests.clear()
+        reads.query(database, CollectionQuery())
+        assertFalse("$MINE GET /api/spaces" in server.requests)
+
+        server.signIn("other")
+        server.byHand = emptyList()
+        server.projects = listOf(Shared("s1", "root", name = "Garden"))
+        server.add("s1", row("root"))
+
+        assertNull(server.api.spaces.active)
+        assertNull(server.api.spaces.sharedProjectSpaces)
+        assertEquals(Tenant.Personal, server.shared.tenants.of("first"))
+        assertNotSame(access, server.api.spaces.accessOf("hand"))
+
+        server.requests.clear()
+        val page = assertIs<RepositoryResult.Content<CollectionPage>>(reads.query(database, CollectionQuery())).value
+
+        assertTrue("$MINE GET /api/spaces" in server.requests)
+        assertTrue("root" in page.items.map { it.id })
+        server.api.spaces.refresh()
+        assertEquals(emptyList(), lost)
     }
 
     @Test fun `counting the facets of projects reads the list of a shared project once`() = runTest {

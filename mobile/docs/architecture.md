@@ -1137,7 +1137,7 @@ the lists keep the item.
 
 The space list (`SpaceMembership`) is read on each socket connect and whenever a request of a space answers `404`. The
 list read becomes the kept answer of `GET /api/spaces` first, so the calendars and the reminder plan stop asking a space
-it does not have. For each space that the list does not have, and the device knew or kept something of, the space is
+it does not have. What the list told is answered in the session it was read in only. For each space that the list does not have, and the device knew or kept something of, the space is
 asked for its root project, or for an item the device shows in it; one for which the device knows neither is lost. `410 item_moved` says the project came back:
 `OfflineLayer.moveSpace` moves what waits and every page with an unsent text to the tenant it names, forgets the rest of
 what is kept of the space but its schema, and refuses nothing. `404` says the space is lost: `OfflineLayer.forgetSpaces`
@@ -1598,7 +1598,7 @@ A shared project lives in a tenant of its own and stays one of the person's proj
   the shared one stands below. A project without areas of its own has those of the nearest project above it in the same
   shared project. When the places cannot be read the projects come without them.
 - `ItemTenants` holds which tenant an item is in, one per `HomeSDK`: the merged catalog and a finished move tell it,
-  the latest word wins, and a lost space is forgotten. `TenantItemRepository` sends each call to the tenant of the item.
+  the latest word wins, a lost space is forgotten, and nothing told in one session is answered in another. `TenantItemRepository` sends each call to the tenant of the item.
 - `TenantReads` sends the requests of the merged catalog and reads the database ids they need, and it is the only place
   that knows how many requests go to the server for those. Each goes through the api of its tenant, so its answer is kept
   under that tenant, and the answer of a space lost meanwhile is a failure.
