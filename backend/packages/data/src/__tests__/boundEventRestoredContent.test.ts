@@ -135,24 +135,23 @@ describe("a restored day keeps what the other server held", () => {
     "ATTACH:https://files.example/plan.pdf",
     "ORGANIZER:mailto:me@example.test",
     "ATTENDEE;CN=Guest;PARTSTAT=ACCEPTED:mailto:guest@example.test",
+    "STATUS:TENTATIVE",
   ];
-  const NAMES = ["X-ALT-DESC", "ATTACH", "ATTENDEE"];
+  const NAMES = ["X-ALT-DESC", "ATTACH", "ATTENDEE", "STATUS"];
 
   it.each([
     { place: "space", act: "edited" },
     { place: "space", act: "trashed and restored" },
   ] as const)(
-    "a CalDAV day of its own guest, HTML and attachment keeps them, $act ($place)",
+    "a CalDAV day of its own guest, HTML, attachment and status keeps them, $act ($place)",
     async ({ place, act }) => {
       const s = await syncedCalDavSeries(admin, pool, place, { vevents: [WEEKLY, movedDay(DAY, ...EXTRA)] });
       try {
         const id = await s.open(DAY);
         const before = linesOf(s.day(DAY), ...NAMES).sort();
-        const kinds: string[] = [];
         const send = async () => {
           for (let run = 0; run < 4; run += 1) {
             const { kind: sent } = await s.push(id);
-            kinds.push(sent);
             if (sent !== "waiting" && sent !== "superseded") return;
             await s.pass();
           }

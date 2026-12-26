@@ -2,6 +2,7 @@ import "../domainWriteHooks.js";
 import type { Pool } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { z } from "zod";
+import { takenOver } from "../calendar/sync/boundEventCopy.js";
 import { remoteEvent } from "../testSupport/accountCalendarFixture.js";
 import { boundEventWorlds, exceptionOf, weekly } from "../testSupport/boundEventWorld.js";
 import { pinServerDay } from "../testSupport/pinServerDay.js";
@@ -215,4 +216,21 @@ it("keeps a version of the source that the space never had out of an editor's st
   ]);
   expect(JSON.stringify(rows)).toContain("Clinic");
   expect(JSON.stringify(rows)).not.toContain("Never in the space");
+});
+
+it("keeps what waited on a left version that another event takes over", () => {
+  const waited = { groups: ["name"], source: null };
+  const state = {
+    calendarItemId: "calendar",
+    remoteId: "former",
+    href: null,
+    etag: null,
+    baseSnapshot: { fields: {}, itemWhenLeft: {}, waited },
+    spaceTenantId: "space",
+    spaceEventId: "event",
+    nonce: "",
+  };
+  const event = lunch("taken");
+
+  expect(takenOver(state, event).baseSnapshot).toMatchObject({ itemWhenLeft: {}, waited });
 });
