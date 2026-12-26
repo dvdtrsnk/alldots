@@ -12,8 +12,8 @@ import { loadHostEventsRelation, readLiveHostEvents } from "./taskHostEventState
 
 const COMPLETED_IN_EVENT_KEY = "completedInEvent";
 
-/** What a pointer of the relation is named by: its property on the Events side. */
-export const COMPLETION_POINTER_KEY = "completedTasks";
+/** What a pointer of the relation is named by: the Events database and its property there. */
+export const COMPLETION_POINTER = { databaseKey: "events", relationKey: "completedTasks" } as const;
 
 /** The only writer of the relation; a generic edge write refuses it. */
 const TASKS_CONTEXT = { ownerProcess: TASKS_MODULE_ID };
@@ -64,7 +64,7 @@ export async function clearCompletedInEvent(
   tasksDatabaseId: string,
   taskId: string,
 ): Promise<void> {
-  await deletePointersOfItem(client, taskId, COMPLETION_POINTER_KEY);
+  await deletePointersOfItem(client, taskId, COMPLETION_POINTER);
   const relation = await loadCompletedInEventRelation(client, tasksDatabaseId);
   if (!relation) return;
   for (const edge of await relationsStore.listRelationsForItem(client, relation.definitionId, taskId)) {
@@ -103,7 +103,7 @@ export const taskCompletedInEventHook: ItemUpdateHook = async ({ client, databas
   const relation = await loadCompletedInEventRelation(client, database.id);
   if (!relation) return;
   const edges = await relationsStore.listRelationsForItem(client, relation.definitionId, item.id);
-  if (edges.length > 0 || (await listPointedItems(client, item.id, COMPLETION_POINTER_KEY)).length > 0) return;
+  if (edges.length > 0 || (await listPointedItems(client, item.id, COMPLETION_POINTER)).length > 0) return;
   const eventId = await eventOfCompletion(client, item.id);
   if (eventId === null) return;
   await createRelationWithClient(

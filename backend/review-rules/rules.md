@@ -5,7 +5,9 @@
   of a project between its owner's personal tenant and the project's space
   (`packages/data/src/projectTransfer/`), which takes whole rows from one tenant to the
   other, and the pointer a late relation write across a personal tenant and a space is stored as in
-  `personal_space_links` (`projectTransfer/pointerEdges.ts`), because no edge crosses tenants
+  `personal_space_links` (the SQL is `projectTransfer/personalSpaceLinksStore.ts`; written by
+  `projectTransfer/pointerEdges.ts` and `tasks/completeInMovedEvent.ts`, and a completion pointer removed by
+  `tasks/taskCompletedInEventHook.ts` and `tasks/taskHostEventRouteHandlers.ts`), because no edge crosses tenants
   (`docs/architecture/data-model-and-writes.md`, *One write path*).
  
 - The backend assumes the first version: the schema is `0001_baseline.sql`, edited in

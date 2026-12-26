@@ -93,10 +93,15 @@ answer an empty list. An item of a disabled app module is not looked for.
   pointer is written before the pointer is removed. `expectedTargetItemId` is met by the pointer or by the edge, and a
   pointer another request wrote since it was checked refuses the write with `409 version_conflict`. Between two shared
   projects it is `409 item_link_elsewhere`. A task put into an Event elsewhere, or closed in one, is a pointer too,
-  and only while the task is live: closing writes the `completedInEvent` pointer and the status in one transaction of
-  the task's tenant. That is the task's own tenant only when it is the personal one; a space's task takes no pointer
-  to its completion. The host-event `DELETE` routes remove a host pointer and, as for an edge, leave the completion.
-  Reopening the task, or closing it in an Event of its own tenant, removes the completion pointer.
+  and only while the task is live. A personal task's completion writes the `completedInEvent` pointer and the status in
+  one transaction. A space's task, which the owner alone can close in an Event of their own, has its pointer in the
+  personal tenant: the pointer is committed first and the status after it, and a repeat finishes a stop between them.
+  The host-event `DELETE` routes remove a host pointer and, as for an edge, leave the completion. Reopening a personal
+  task, or closing it in an Event of its own tenant, removes its completion pointer; a space's task leaves it, since a
+  write in a space touches no personal tenant.
+  A pointer of a single-valued relation is refused when the item has an edge. A personal item's edge is read in the
+  pointer's transaction. A space's item and the pointer are in two tenants, so its edge is read before the pointer is
+  written and again after, and the pointer that write made is taken back.
 - A repeated create whose item left answers that item, and a repeated action whose answer was stored in the tenant the
   item left answers from that stored response. A repeated task of an action item answers the task made where the
   request knows its transcript.

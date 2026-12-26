@@ -8,7 +8,6 @@ import {
   adaptItemValues,
   canPoint,
   CardinalityViolationError,
-  isHeldByEdge,
   removePointers,
   ConflictError,
   createChokePoint,
@@ -799,10 +798,16 @@ async function linkElsewhere(
       field: propertyKey,
       code: "cardinalityViolation",
     });
-  if (await isHeldByEdge(pool, user, subjectPlace, databaseId, subjectId, propertyKey)) throw full();
-  const edge = await writePointerEdge(pool, user, pointer, {}, (held, single) => {
-    if (single && held.some((other) => other.itemId !== targetId)) throw full();
-  });
+  const edge = await writePointerEdge(
+    pool,
+    user,
+    pointer,
+    {},
+    (held, single) => {
+      if (single && held.some((other) => other.itemId !== targetId)) throw full();
+    },
+    full,
+  );
   return edge ? { status: 200, body: toRelationEnvelope(edge) } : null;
 }
 

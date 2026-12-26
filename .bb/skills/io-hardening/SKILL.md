@@ -40,7 +40,7 @@ add one soon add the other.
   operation requires (`owner` for the copy of an MCP server, the link of a mail thread,
   what is made in the space from a linked one and the confirmation of an Inbox card into a
   space with its settle job and undo, `owner` or `editor` for the attach of an Event), read
-  again in the space's transaction. That list also names the sources that come from no claim.
+  again in the space's transaction.
 - **A foreign resource id answers exactly like a random id.** Same status, body
   and headers. Resolve the resource inside the tenant before any conditional
   branch (ETag/304, cache headers, early returns), so no branch distinguishes

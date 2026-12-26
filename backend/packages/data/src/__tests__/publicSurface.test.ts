@@ -756,7 +756,6 @@ const EXPECTED_RUNTIME_EXPORTS = [
   "isFloatingRuleKind",
   "isGenericOperationApprovalRequestPayload",
   "isHeartbeatFireable",
-  "isHeldByEdge",
   "isImapConnectionLimitError",
   "isKnownViewType",
   "isLockedOut",

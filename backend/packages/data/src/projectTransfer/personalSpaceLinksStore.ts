@@ -110,22 +110,35 @@ export async function setPersonalSpaceLinkEnds(
   requireAffectedRows(result, "personal_space_links ends");
 }
 
-/** The items the pointers named `relationKey` lead to from `itemId`, whichever side of the relation it is on. */
-export async function listPointedItems(client: PoolClient, itemId: string, relationKey: string): Promise<string[]> {
+/** The two keys that name a relation: the database of its side A and the property there. */
+export type PointerRelation = Pick<PersonalSpaceLinkInput, "databaseKey" | "relationKey">;
+
+/** The items the pointers of the relation lead to from `itemId`, whichever side of it the item is on. */
+export async function listPointedItems(
+  client: PoolClient,
+  itemId: string,
+  relation: PointerRelation,
+): Promise<string[]> {
   const { rows } = await client.query<{ other_id: string }>(
     `SELECT CASE WHEN item_a = $1 THEN item_b ELSE item_a END AS other_id FROM personal_space_links
-      WHERE tenant_id = app_tenant_default() AND (item_a = $1 OR item_b = $1) AND relation_key = $2`,
-    [itemId, relationKey],
+      WHERE tenant_id = app_tenant_default() AND (item_a = $1 OR item_b = $1) AND database_key = $2
+        AND relation_key = $3`,
+    [itemId, relation.databaseKey, relation.relationKey],
   );
   return rows.map((row) => row.other_id);
 }
 
-/** Deletes the pointers named `relationKey` of `itemId` and returns how many there were. */
-export async function deletePointersOfItem(client: PoolClient, itemId: string, relationKey: string): Promise<number> {
+/** Deletes the pointers of the relation that `itemId` is an end of and returns how many there were. */
+export async function deletePointersOfItem(
+  client: PoolClient,
+  itemId: string,
+  relation: PointerRelation,
+): Promise<number> {
   const { rowCount } = await client.query(
     `DELETE FROM personal_space_links
-      WHERE tenant_id = app_tenant_default() AND (item_a = $1 OR item_b = $1) AND relation_key = $2`,
-    [itemId, relationKey],
+      WHERE tenant_id = app_tenant_default() AND (item_a = $1 OR item_b = $1) AND database_key = $2
+        AND relation_key = $3`,
+    [itemId, relation.databaseKey, relation.relationKey],
   );
   return rowCount ?? 0;
 }

@@ -155,19 +155,9 @@ export async function canPoint(
   return (await isTargetOf(pool, user, target, targetId, relation.targetDatabaseKey)) ? relation : null;
 }
 
-/** Whether the item's own tenant has an edge of the relation that leaves no room for another target. */
-export async function isHeldByEdge(
-  pool: Pool,
-  user: MovedItemUser,
-  subject: TenantPlace,
-  databaseId: string,
-  subjectId: string,
-  propertyKey: string,
-): Promise<boolean> {
-  const relation = await pointableRelation(pool, user, subject, databaseId, propertyKey);
-  if (!relation?.single) return false;
-  const held = () => withTransaction(pool, (client) => edgeTargetOf(client, relation, subjectId));
-  return (await inPlace(user, subject, held)) !== null;
+/** The lock every insert of an edge of the relation takes, so none appears until the transaction ends. */
+async function lockEdgeInserts(client: PoolClient, definitionId: string): Promise<void> {
+  await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))", [definitionId]);
 }
 
 /** Deletes pointers a write made or took the place of. */
@@ -229,6 +219,9 @@ export interface HeldPointer {
 /**
  * `null` when the relation is no system relation of the subject or the target is not one of its items. `admit` is told
  * the pointers the relation has and whether it holds one item, under the lock of the write, and refuses it by throwing.
+ * With `full`, an edge of a relation that holds one item refuses the write too. A personal subject's edge is read in the
+ * pointer's transaction. A space's is in another tenant: read before the pointer and again after it, and a pointer this
+ * write made is taken back when an edge is there.
  */
 export async function writePointerEdge(
   pool: Pool,
@@ -236,21 +229,43 @@ export async function writePointerEdge(
   request: PointerEdgeRequest,
   metadata: Record<string, unknown>,
   admit?: (held: readonly HeldPointer[], single: boolean) => void,
+  full?: () => Error,
 ): Promise<RelationEdge | null> {
-  if (request.subject.member !== null && request.target.member !== null) {
+  const { subject, subjectId, target, targetId } = request;
+  if (subject.member !== null && target.member !== null) {
     throw new ConflictError("Shared projects cannot be linked", undefined, "item_link_elsewhere");
   }
   const ends = await pointerEnds(pool, user, request);
   if (!ends) return null;
-  return inPlace(user, personalPlace(user), () =>
+  const refusal = ends.single ? full : undefined;
+  const refuseSpaceEdge = async (undo?: () => Promise<void>): Promise<void> => {
+    if (!refusal || !subject.member) return;
+    const read = () => withTransaction(pool, (client) => edgeTargetOf(client, ends, subjectId));
+    if ((await inPlace(user, subject, read)) === null) return;
+    await undo?.();
+    throw refusal();
+  };
+  await refuseSpaceEdge();
+  let made = false;
+  const edge = await inPlace(user, personalPlace(user), () =>
     withTransaction(pool, async (client) => {
-      const end = { ...ends, itemId: request.subjectId };
+      const end = { ...ends, itemId: subjectId };
       await lockPointerEnd(client, end);
-      admit?.(await lockPointerTargets(client, end), ends.single);
+      const held = await lockPointerTargets(client, end);
+      admit?.(held, ends.single);
+      made = !held.some((other) => other.itemId === targetId.toLowerCase());
+      if (refusal && !subject.member) {
+        await lockEdgeInserts(client, ends.definitionId);
+        if ((await edgeTargetOf(client, ends, subjectId)) !== null) throw refusal();
+      }
       const written = await upsertPersonalSpaceLink(client, { ...ends, metadata: JSON.stringify(metadata) });
       return toEdge(ends, written.id, written.metadata);
     }),
   );
+  await refuseSpaceEdge(async () => {
+    if (made) await removePointers(pool, user, [edge.id]);
+  });
+  return edge;
 }
 
 /** `null` when there is no such pointer. */

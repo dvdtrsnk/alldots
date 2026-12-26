@@ -213,6 +213,64 @@ describe("the pointer of a late relation write", { timeout: 180_000 }, () => {
     expect(await links()).toEqual({ edges: [home], pointers: [] });
   });
 
+  /** Waits until a statement of another connection waits for a lock. */
+  const waitForBlocked = () =>
+    vi.waitFor(async () => {
+      const { rowCount } = await harness.adminPool.query("SELECT 1 FROM pg_locks WHERE NOT granted");
+      expect(rowCount).toBeGreaterThan(0);
+    });
+
+  it("waits for an edge being added beside its pointer, and refuses the pointer", async () => {
+    const { owner, home, third, first } = await world();
+    const task = await owner.world.run(() =>
+      owner.world.cp.createItem({ databaseId: owner.world.databaseId("tasks"), properties: { name: "Loose" } }),
+    );
+    const other = await harness.adminPool.connect();
+    try {
+      await other.query("BEGIN");
+      // The edge of another write, not committed yet: the relation is the one the home task has its project by.
+      await other.query(
+        `INSERT INTO item_relations (tenant_id, relation_definition_id, item_a, item_b)
+         SELECT tenant_id, relation_definition_id, $3, $4 FROM item_relations
+          WHERE tenant_id = $1 AND item_a = $2 LIMIT 1`,
+        [owner.tenantId, home, third, task.id],
+      );
+      const added = call(owner, "PUT", `/api/items/${task.id}/relations/project/${first}`, {});
+      await waitForBlocked();
+      await other.query("COMMIT");
+
+      expect(await added).toMatchObject({ status: 409, body: { error: { code: "cardinality_violation" } } });
+    } finally {
+      other.release();
+    }
+    expect(await linksOf(owner, task.id)).toEqual({ edges: [third], pointers: [] });
+  });
+
+  it("takes its pointer back when an edge of a space's item appeared before it was written", async () => {
+    const { owner } = await world();
+    const project = await newProject(owner);
+    const own = await owner.world.run(() =>
+      owner.world.cp.createItem({ databaseId: owner.world.databaseId("tasks"), properties: { name: "At home" } }),
+    );
+    const { spaceId } = await share(owner, project.id);
+    const parent = `/api/spaces/${spaceId}/api/items/${project.dig}/relations/parent`;
+    const other = await harness.adminPool.connect();
+    try {
+      await other.query("BEGIN");
+      // Holds the pointer's transaction between the read of the space's edge and the write.
+      await other.query("LOCK TABLE personal_space_links IN EXCLUSIVE MODE");
+      const added = call(owner, "PUT", `${parent}/${own.id}`, {});
+      await waitForBlocked();
+      expect((await call(owner, "PUT", `${parent}/${project.water}`, {})).status).toBe(200);
+      await other.query("COMMIT");
+
+      expect(await added).toMatchObject({ status: 409, body: { error: { code: "cardinality_violation" } } });
+    } finally {
+      other.release();
+    }
+    expect((await linksOf(owner, own.id)).pointers).toEqual([]);
+  });
+
   it("takes an id in capitals for the same id, at every entry", async () => {
     const { owner, task, links, home, first, second } = await world();
     const upper = (id: string) => id.toUpperCase();

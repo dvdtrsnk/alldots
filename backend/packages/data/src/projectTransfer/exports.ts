@@ -25,7 +25,6 @@ export {
   type OwnPointers,
   removePointerEdge,
   writePointerEdge,
-  isHeldByEdge,
   removePointers,
   type PointerEdgeRequest,
 } from "./pointerEdges.js";
