@@ -580,7 +580,8 @@ nobody edits. Everything of it is in `projectTransfer/sharedHealthRecords/`, the
 - **Erasure** is in the space's transaction that ends the showing, past the trash (items, pages, search rows, edges,
   unreferenced blobs; the bytes by `deleteSharedHealthBytes`): the link removed by either side, the last live project of
   the space gone, the membership ended, the end of the sharing (before the content moves back). An original in the trash
-  erases the copy and keeps the record's row suspended until it is restored.
+  erases the copy and keeps the record's row suspended until it is restored. A record shown nowhere keeps the space's
+  row and the person's, until its original is purged, the membership ends or the sharing ends.
 - **A deleted account** ends its memberships from the personal tenant, which queues `eraseSharedHealthOfAccount` for
   each space. The purge of the account erases what is left in every space the person was in, bytes included, before it
   drops the memberships, and does not finish while that fails. The purge of a space deletes its copies with its other
@@ -1282,7 +1283,8 @@ decides what is pushed is always their own, read in their personal tenant.
   `repeatable_read` transaction, so every file describes one instant.
 - Of a space it exports the tables `SPACE_EXPORT_TABLES` (`tenancy/spaceExportTables.ts`) names as exported. Every tenant
   table is in exactly one class there, and `tenantExport.test.ts` fails for one without a class. The shared content of
-  the space is exported whole. Of `member_property_values` the archive holds the rows of the member who requested it.
+  the space is exported whole, but for the health record copies of everybody except the requester, which are left out
+  with their documents, blobs, edges and the options only they use. Of `member_property_values` the archive holds the rows of the member who requested it.
   Left out are what is addressed to one member (notifications, preferences, problems), the owner's agent work (run
   steps, Semp threads, approval requests, grants, AI calls), secrets, technical state and the tables only a personal
   tenant writes. The properties a module withholds from the other members (`registerSpaceOwnerOnlyProperties`) are

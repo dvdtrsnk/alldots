@@ -92,7 +92,7 @@ export async function followHealthRecord(
       continue;
     }
     if (seen.kind === "live") await saveLinkedTasks(pool, ref, seen.linkedTaskIds);
-    else if (seen.kind !== "trashed") await forgetShown(pool, ref, record.revision, seen.kind === "drop");
+    else if (seen.kind === "drop") await forgetShown(pool, ref, record.revision);
     return record.itemId;
   }
   throw new Error("A health record kept changing while its copy was made");
@@ -218,17 +218,18 @@ async function readShown(
 }
 
 /**
- * Deletes the person's row once the space shows nothing by it: after the original is gone or with no project left, and
- * only what the run has seen, so that a later say of the person stays.
+ * Deletes the person's row after the space's row went: with a purged original or with the membership, and only what the
+ * run has seen, so that a later say of the person stays. A record that is shown nowhere keeps both rows, by which a
+ * purge of its original finds them.
  */
-async function forgetShown(pool: Pool, ref: RecordRef, revision: string, dropped: boolean): Promise<void> {
+async function forgetShown(pool: Pool, ref: RecordRef, revision: string): Promise<void> {
   const { spaceId, personalTenantId, originalId } = ref;
   await inOwnTransaction(pool, personalTenantId, async (client) => {
     const [row] = await store.lockShownRows(client, { spaceTenantId: spaceId, originalId });
     if (!row || BigInt(row.revision) > BigInt(revision)) return;
-    const gone = dropped && (await readRecordOriginal(client, originalId)).state === "gone";
+    const gone = (await readRecordOriginal(client, originalId)).state === "gone";
     if (gone) await deleteRecordProjectLinks(client, spaceId, originalId);
-    if (gone || row.shownProjectIds.length === 0) await store.deleteShownRow(client, spaceId, originalId);
+    await store.deleteShownRow(client, spaceId, originalId);
   });
 }
 
@@ -245,6 +246,10 @@ async function writeSeen(
   input: { ref: RecordRef; record: store.SharedRecord; seen: Seen; storages: TransferStorages },
 ): Promise<Missing[] | "superseded"> {
   const { ref, record, seen, storages } = input;
+  // Two records of one person may share a document; one run at a time writes their copies, so it is copied once.
+  await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))", [
+    `shared-health-records:${ref.spaceId}:${ref.userId}`,
+  ]);
   const role = await lockSharing(client, ref.spaceId, ref.userId);
   // Before the record's row, as a trash of a project takes the project first and the records after it.
   await lockProjects(client);
@@ -298,7 +303,7 @@ async function lockProjects(client: PoolClient): Promise<void> {
 }
 
 /** Whether the record's copy is there. */
-async function hasCopy(client: PoolClient, copyId: string): Promise<boolean> {
+export async function hasCopy(client: PoolClient, copyId: string): Promise<boolean> {
   const { rows } = await client.query("SELECT 1 FROM items WHERE tenant_id = app_tenant_default() AND id = $1", [
     copyId,
   ]);
@@ -440,6 +445,11 @@ async function copyBytes(pool: Pool, ref: RecordRef, file: Missing, storages: Tr
           [file.itemId, file.recordItemId, file.storageKey],
         );
         if (reserved.rows.length === 0) return;
+        // Two runs may hold the same key, of one record or of two that share the file: one writes it at a time.
+        await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))", [
+          `shared-health-key:${file.storageKey}`,
+        ]);
+        if ((await storages.files.size(file.storageKey)) === file.blob.byteSize) return;
         const written = await storages.files.writeDurably(file.storageKey, bytes);
         if (written.byteSize !== file.blob.byteSize) throw new Error("The copy of a blob does not match its row");
       }),

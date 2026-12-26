@@ -4,10 +4,11 @@ import { mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable } from "node:stream";
-import { deleteBlocks, readPageBlocks } from "@alldots/block-model";
+import { deleteBlocks, getBlocksMap, readPageBlocks } from "@alldots/block-model";
 import { CORE_TASK_NAMES } from "@alldots/queue";
 import { runAsSystem, runInSpace, runInTenant, runMemberlessContentWork } from "@alldots/shared";
 import { escapeIdentifier, type Pool } from "pg";
+import * as Y from "yjs";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { assertAgentDatabaseAccess } from "../agentGrants/agentDatabaseAccess.js";
 import { setAgentDatabaseGrant } from "../agentGrants/agentDatabaseGrantsAdminStore.js";
@@ -15,6 +16,7 @@ import { sensitiveSourceDatabaseIds } from "../agentGrants/inheritedSensitivity.
 import { createBlob, tenantBlobStorageKey } from "../blobs/blobsStore.js";
 import { LocalFsBlobStorageWriter } from "../mail/blobStorage.js";
 import { withTransaction } from "../db/pool.js";
+import { NotFoundError } from "../errors.js";
 import { mutateDoc } from "../docs/docPersistence.js";
 import { getOrCreateDoc } from "../docs/docsStore.js";
 import { getItemById } from "../chokePoint/itemsStore.js";
@@ -99,6 +101,8 @@ interface Scene {
   task: string;
   copy: string;
   other: string;
+  /** A record the notes link to and the sharing does not take. */
+  linked: string;
 }
 
 const HEALTH_JOBS = new Map<string, (pool: Pool, payload: unknown) => Promise<void>>([
@@ -150,6 +154,20 @@ async function eraseSentence(owner: ShareOwner, itemId: string, sentence: string
   });
 }
 
+/** A block whose words link to the item. */
+async function writeItemLink(pageItemId: string, words: string, targetId: string): Promise<void> {
+  await writePageTextBlocks(pool, pageItemId, [words]);
+  const doc = await withTransaction(pool, (client) => getOrCreateDoc(client, pageItemId, "page"));
+  await mutateDoc(pool, doc.id, "user", (ydoc) => {
+    for (const block of getBlocksMap(ydoc).values()) {
+      const text = block instanceof Y.Map ? block.get("text") : null;
+      if (text instanceof Y.Text && text.toJSON() === words) {
+        text.format(0, words.length, { link: { href: `alldots://items/${targetId}` } });
+      }
+    }
+  });
+}
+
 async function newScene(beforeSharing?: (owner: ShareOwner, root: string) => Promise<void>): Promise<Scene> {
   const owner = await newShareOwner(adminPool, pool);
   const root = await owner.world.newProject({ name: "Recovery" });
@@ -168,12 +186,13 @@ async function newScene(beforeSharing?: (owner: ShareOwner, root: string) => Pro
   const outside = await item(owner, "tasks", { name: PLANTED.outsideTask });
   await owner.world.link("tasks", "healthRecords", outside, record);
 
-  await item(owner, "healthRecords", { name: PLANTED.otherRecord });
+  const linked = await item(owner, "healthRecords", { name: PLANTED.otherRecord });
   const taskOnly = await item(owner, "healthRecords", { name: PLANTED.taskOnlyRecord });
   await owner.world.link("tasks", "healthRecords", task, taskOnly);
 
   const subpage = await owner.world.run(async () => {
     await writePageTextBlocks(pool, record, ["Keep the leg up", PLANTED.erasedBefore]);
+    await writeItemLink(record, "See the other", linked);
     const { pages } = await withTransaction(pool, (client) =>
       createSubpageWithClient(client, { parent: { itemId: record }, title: "Doctor" }, "user"),
     );
@@ -193,7 +212,8 @@ async function newScene(beforeSharing?: (owner: ShareOwner, root: string) => Pro
   );
   const copy = rows[0]?.copy_id;
   if (copy === undefined) throw new Error("The record has no copy");
-  return { owner, shared, space: await spaceWorld(pool, shared), root, sub, record, file, subpage, task, copy, other };
+  const space = await spaceWorld(pool, shared);
+  return { owner, shared, space, root, sub, record, file, subpage, task, copy, other, linked };
 }
 
 /** Every row of every table of the tenant, binary columns read as text. */
@@ -283,6 +303,9 @@ describe("a health record of a project that is shared", () => {
       expect(held).toContain(text);
     }
     for (const text of Object.values(PLANTED)) expect(held).not.toContain(text);
+    // The words of the link stay, and where it led does not.
+    expect(held).toContain("See the other");
+    expect(held).not.toContain(scene.linked);
     expect(await spaceBytes(scene)).toHaveLength(1);
     const seen = await asEditor(scene.shared, () =>
       scene.space.cp.getItem(scene.space.databaseId("healthRecords"), scene.copy),
@@ -338,6 +361,16 @@ describe("a health record of a project that is shared", () => {
   });
 });
 
+/** How many links of the person's own lead from the record to the project of the space. */
+async function projectLinks(owner: ShareOwner, recordId: string, projectId: string): Promise<number> {
+  const { rows } = await adminPool.query<{ n: number }>(
+    `SELECT count(*)::int AS n FROM personal_space_links
+      WHERE tenant_id = $1 AND relation_key = 'projects' AND item_a = $2 AND item_b = $3`,
+    [owner.tenantId, recordId, projectId],
+  );
+  return rows[0]!.n;
+}
+
 describe("no copy stays", () => {
   const user = (scene: Scene) => ({ userId: scene.owner.userId, personalTenantId: scene.owner.tenantId });
 
@@ -384,13 +417,17 @@ describe("no copy stays", () => {
         );
       },
     ],
-  ])("when %s", async (_what, end) => {
+  ] as [string, (s: Scene) => Promise<void>][])("when %s", async (what, end) => {
     const scene = await newScene();
     const made = await copyItems(scene);
     expect(made).toHaveLength(3);
     await end(scene);
     await drain();
     await expectNoCopy(scene, made);
+    // The person's link to the project goes with it, but for a record in the trash, which comes back shown.
+    expect(await projectLinks(scene.owner, scene.record, scene.root)).toBe(
+      what === "the original goes to the trash" ? 1 : 0,
+    );
   });
 
   it("when the sharing ends, and the owner has the record once with the task a member linked", async () => {
@@ -408,10 +445,30 @@ describe("no copy stays", () => {
       });
       return { task: task.id };
     });
+    const { editor } = scene.shared;
+    const own = await item(editor, "healthRecords", { name: "Editor allergy" });
+    await bringIntoSharedProject(pool, editor.tenantId, {
+      userId: editor.userId,
+      projectId: scene.root,
+      itemId: own,
+      dryRun: false,
+    });
+    await drain();
     const transfer = await endShare(pool, scene.owner, scene.root);
     await runTransferStrictly(pool, transfer.id);
+    // The job of another member's rows waits until the space that was returned is purged.
+    await handleTenantPurgeTask(pool, {
+      files: process.env.FILES_STORAGE_DIR!,
+      mailAttachments: process.env.MAIL_ATTACHMENTS_DIR!,
+    });
     await drain();
     expect(await idsIn(scene.owner.tenantId, made)).toBe(0);
+    const left = await adminPool.query(
+      "SELECT 1 FROM project_transfer_copies WHERE tenant_id = $1 AND kind = 'healthRecord'",
+      [editor.tenantId],
+    );
+    expect(left.rows).toEqual([]);
+    expect(await projectLinks(editor, own, scene.root)).toBe(0);
     const { rows } = await adminPool.query<{ n: number }>(
       `SELECT count(*)::int AS n FROM item_relations
         WHERE tenant_id = $1 AND (item_a, item_b) IN (($2, $3), ($3, $2))`,
@@ -587,13 +644,13 @@ describe("a member brings a record of their own", () => {
     expect(await everythingOf(scene.shared.spaceId)).not.toContain("Editor allergy");
   });
 
-  it("is refused to a viewer", async () => {
+  it.each([false, true])("is refused to a viewer, dry run %s", async (dryRun) => {
     const viewer = await newShareOwner(adminPool, pool);
     await runInTenant(scene.shared.spaceId, () =>
       withTransaction(pool, (client) => activateMembership(client, scene.shared.spaceId, viewer.userId, "viewer")),
     );
     const record = await item(viewer, "healthRecords", { name: "Viewer record" });
-    await expect(bring(viewer.userId, viewer.tenantId, record, false)).rejects.toMatchObject({
+    await expect(bring(viewer.userId, viewer.tenantId, record, dryRun)).rejects.toMatchObject({
       code: "space_read_only",
     });
   });
@@ -655,6 +712,11 @@ describe("who else gets a copy", () => {
     expect(held).toContain("Exercise");
     for (const text of ["Knee surgery", "report.txt", "MRI", "Doctor", "PLANTED diagnosis"]) {
       expect([text, held.includes(text)]).toEqual([text, included]);
+    }
+    // The notes and edges are binary or ids alone, so their rows are looked for by the copy.
+    for (const table of ["docs", "item_relations"]) {
+      const rows = entries.get(`tables/${table}.jsonl`)?.toString("utf8") ?? "";
+      expect([table, rows.includes(scene.copy)]).toEqual([table, included]);
     }
   });
 
@@ -802,8 +864,8 @@ async function bytesIn(owner: ShareOwner, recordId: string, name: string, mimeTy
   return fileId;
 }
 
-const trash = (owner: ShareOwner, itemId: string) =>
-  owner.world.run(() => owner.world.cp.softDeleteItem(owner.world.databaseId("healthRecords"), itemId));
+const trash = (owner: ShareOwner, itemId: string, moduleId = "healthRecords") =>
+  owner.world.run(() => owner.world.cp.softDeleteItem(owner.world.databaseId(moduleId), itemId));
 
 const takeOffProject = (scene: Scene, projectId: string) =>
   asEditor(scene.shared, async () => {
@@ -938,6 +1000,49 @@ describe("the files of a record", () => {
     });
     await drain();
     await expectNoCopy(scene, made);
+  });
+});
+
+/** How many rows each side holds of the scene's record. */
+async function rowsOf(scene: Scene): Promise<{ space: number; person: number }> {
+  const { rows } = await adminPool.query<{ space: number; person: number }>(
+    `SELECT (SELECT count(*)::int FROM shared_health_records WHERE tenant_id = $1 AND source_item_id = $3) AS space,
+            (SELECT count(*)::int FROM project_transfer_copies
+              WHERE tenant_id = $2 AND original_id = $3 AND kind = 'healthRecord') AS person`,
+    [scene.shared.spaceId, scene.owner.tenantId, scene.record],
+  );
+  return rows[0]!;
+}
+
+describe("a record that is shown nowhere", () => {
+  it("keeps its rows until its original is purged", async () => {
+    const scene = await newScene();
+    await takeOffProject(scene, scene.root);
+    await drain();
+    expect(await rowsOf(scene)).toEqual({ space: 1, person: 1 });
+    const records = scene.owner.world.databaseId("healthRecords");
+    await scene.owner.world.run(async () => {
+      await scene.owner.world.cp.softDeleteItem(records, scene.record);
+      await scene.owner.world.cp.purgeExpiredTrashSubtree(scene.record, new Date(Date.now() + 60_000));
+    });
+    await drain();
+    expect(await rowsOf(scene)).toEqual({ space: 0, person: 0 });
+  });
+
+  it("has its job queued by the trash of the subproject that showed it", async () => {
+    const scene = await newScene();
+    await bringIntoSharedProject(pool, scene.owner.tenantId, {
+      userId: scene.owner.userId,
+      projectId: scene.sub,
+      itemId: scene.record,
+      dryRun: false,
+    });
+    await takeOffProject(scene, scene.root);
+    await drain();
+    await asEditor(scene.shared, () => scene.space.cp.softDeleteItem(scene.space.databaseId("projects"), scene.sub));
+    expect(await queuedJobs(adminPool)).toContainEqual(
+      expect.objectContaining({ task: CORE_TASK_NAMES.SYNC_SHARED_COPY, tenantId: scene.owner.tenantId }),
+    );
   });
 });
 
@@ -1164,6 +1269,113 @@ describe("what changes around a copy", () => {
   });
 });
 
+describe("what a later run must not bring back or miss", () => {
+  it("keeps away a task link an editor removed", async () => {
+    const scene = await newScene();
+    await asEditor(scene.shared, async () => {
+      const property = await scene.space.cp.getPropertyByKey(scene.space.databaseId("tasks"), "healthRecords");
+      await scene.space.cp.deleteRelation({
+        relationPropertyId: property!.id,
+        callerItemId: scene.task,
+        targetItemId: scene.copy,
+      });
+    });
+    await drain();
+    await update(scene.owner, "healthRecords", scene.record, { name: "Changed after the unlink" });
+    await drain();
+    expect(await tasksOfCopy(scene)).toBe(0);
+  });
+
+  it("shares no record that was in the trash, also after its restore", async () => {
+    let trashed = "";
+    const scene = await newScene(async (owner, root) => {
+      trashed = await item(owner, "healthRecords", { name: "PLANTED trashed record" });
+      await owner.world.link("healthRecords", "projects", trashed, root);
+      await trash(owner, trashed);
+    });
+    const database = scene.owner.world.databaseId("healthRecords");
+    await scene.owner.world.run(() => scene.owner.world.cp.restoreItem(database, trashed));
+    await drain();
+    expect(await everythingOf(scene.shared.spaceId)).not.toContain("PLANTED trashed record");
+  });
+
+  it("copies the new bytes of a replaced file", async () => {
+    const scene = await newScene();
+    await update(scene.owner, "files", scene.file, { file: { blobId: await newBlob(scene.owner, "CT scan") } });
+    await drain();
+    const names = await spaceBytes(scene);
+    expect(names).toHaveLength(1);
+    const root = join(storageRoot, "files", scene.shared.spaceId);
+    const entries = await readdir(root, { recursive: true, withFileTypes: true });
+    const held = entries.find((entry) => entry.isFile())!;
+    expect(readFileSync(join(held.parentPath, held.name), "utf8")).toBe("CT scan");
+  });
+
+  it.each([
+    [
+      "a subpage in the trash",
+      async (s: Scene) => {
+        const { rows } = await adminPool.query<{ database_id: string }>("SELECT database_id FROM items WHERE id = $1", [
+          s.subpage,
+        ]);
+        await s.owner.world.run(() => s.owner.world.cp.softDeleteItem(rows[0]!.database_id, s.subpage));
+      },
+      "Call on Monday",
+      false,
+    ],
+    ["a file in the trash", (s: Scene) => trash(s.owner, s.file, "files"), "report.txt", false],
+  ] as [string, (s: Scene) => Promise<unknown>, string, boolean][])("follows %s", async (_what, change, text, held) => {
+    const scene = await newScene();
+    await change(scene);
+    await drain();
+    expect((await everythingOf(scene.shared.spaceId)).includes(text)).toBe(held);
+  });
+
+  it("answers a request whose project was trashed meanwhile as not found", async () => {
+    const scene = await newScene();
+    const record = await item(scene.shared.editor, "healthRecords", { name: "Too late" });
+    const { userId, tenantId } = scene.shared.editor;
+    const trashSub = () =>
+      asEditor(scene.shared, () => scene.space.cp.softDeleteItem(scene.space.databaseId("projects"), scene.sub));
+    await expect(
+      // The fourth commit is that of the person's transaction, before the space writes the copy.
+      bringIntoSharedProject(runningAfterCommit(pool, 4, trashSub), tenantId, {
+        userId,
+        projectId: scene.sub,
+        itemId: record,
+        dryRun: false,
+      }),
+    ).rejects.toBeInstanceOf(NotFoundError);
+  });
+
+  it("copies a file of two records once when both are brought at once", async () => {
+    const scene = await newScene();
+    const { editor } = scene.shared;
+    const records = await Promise.all(
+      ["One of two", "Two of two"].map((name) => item(editor, "healthRecords", { name })),
+    );
+    const file = await bytesIn(editor, records[0]!, "shared.txt", "text/plain");
+    await editor.world.link("healthRecords", "files", records[1]!, file);
+    await Promise.all(
+      records.map((itemId) =>
+        bringIntoSharedProject(pool, editor.tenantId, {
+          userId: editor.userId,
+          projectId: scene.root,
+          itemId,
+          dryRun: false,
+        }),
+      ),
+    );
+    await drain();
+    const { rows } = await adminPool.query<{ n: number }>(
+      `SELECT count(DISTINCT item_id)::int AS n FROM shared_health_record_items
+        WHERE tenant_id = $1 AND source_item_id = $2`,
+      [scene.shared.spaceId, file],
+    );
+    expect(rows[0]!.n).toBe(1);
+  });
+});
+
 describe("two connections, each stopped between its transactions", () => {
   let scene: Scene;
   beforeAll(async () => {
@@ -1287,8 +1499,27 @@ async function movedWithoutHealthStep() {
         ),
       ),
     );
-  return { spaceId: transfer.spaceTenantId, remove, settle };
+  const bring = () =>
+    bringIntoSharedProject(pool, owner.tenantId, {
+      userId: owner.userId,
+      projectId: root,
+      itemId: record,
+      dryRun: false,
+    });
+  return { spaceId: transfer.spaceTenantId, personalTenantId: owner.tenantId, remove, settle, bring };
 }
+
+describe("the settle step", () => {
+  it("queues the job of a record that already has its row, so that the copy gets the projects added since", async () => {
+    const { settle, bring, personalTenantId } = await movedWithoutHealthStep();
+    await bring();
+    await clearQueue(adminPool);
+    await settle();
+    expect(await queuedJobs(adminPool)).toContainEqual(
+      expect.objectContaining({ task: CORE_TASK_NAMES.SYNC_SHARED_COPY, tenantId: personalTenantId }),
+    );
+  });
+});
 
 describe("a removal while the step has yet to make the copy", () => {
   it.each(["before the step", "between the transactions of the step"])("leaves none: %s", async (when) => {

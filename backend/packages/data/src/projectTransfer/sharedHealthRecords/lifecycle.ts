@@ -17,7 +17,7 @@ import { transferStorages, type TransferStorages } from "../transferStorage.js";
 import { deleteRecordBytes } from "./bytesJob.js";
 import type { TransferRun, TransferStep } from "../transferSteps.js";
 import { enqueueByteDeletion, eraseCopies, takeCopies, type ErasedBytes } from "./erase.js";
-import { followHealthRecord, lockSharing, requireEditor } from "./follow.js";
+import { followHealthRecord, hasCopy, lockSharing, requireEditor } from "./follow.js";
 import { readRecordOriginal } from "./readOriginal.js";
 import { asHealthCopyWriter, inOwnTransaction } from "./scope.js";
 import * as store from "./store.js";
@@ -47,31 +47,31 @@ export async function planSharedHealthRecords(
 
 const SETTLE_BATCH = 50;
 
-/** Gives each record the move named its row in the space and queues the job that makes the copy, 50 at a time. */
+/**
+ * Gives each record the person shows in the space its row there, where it has none, and queues the job that makes or
+ * extends the copy, 50 at a time.
+ */
 export const shareProjectHealthRecords: TransferStep = {
   name: "shareProjectHealthRecords",
   async run(run: TransferRun) {
     const { pool, transfer, hold, progress } = run;
     const { personalTenantId, spaceTenantId, ownerUserId } = transfer;
-    for (;;) {
-      const rows = await inOwnTransaction(pool, personalTenantId, (client) =>
-        store.lockShownRows(client, { spaceTenantId }),
-      );
-      // Most projects have no record, and the space is not entered for them.
-      if (rows.length === 0) return;
-      const made = await inOwnTransaction(pool, spaceTenantId, async (client) => {
-        if ((await lockSharing(client, spaceTenantId, ownerUserId)) === null) return 0;
+    const rows = await inOwnTransaction(pool, personalTenantId, (client) =>
+      store.lockShownRows(client, { spaceTenantId }),
+    );
+    // Most projects have no record, and the space is not entered for them.
+    for (let from = 0; from < rows.length; from += SETTLE_BATCH) {
+      const shared = await inOwnTransaction(pool, spaceTenantId, async (client) => {
+        if ((await lockSharing(client, spaceTenantId, ownerUserId)) === null) return false;
         await hold(client);
-        const known = new Set((await store.lockRecords(client, { userId: ownerUserId })).map((r) => r.sourceItemId));
-        const missing = rows.filter((row) => !known.has(row.originalId)).slice(0, SETTLE_BATCH);
-        for (const row of missing) {
+        for (const row of rows.slice(from, from + SETTLE_BATCH)) {
           const record = { userId: ownerUserId, sourceItemId: row.originalId };
           await store.insertRecord(client, { itemId: row.copyId, ...record });
           await queueInOwnerTenant(client, spaceTenantId, record);
         }
-        return missing.length;
+        return true;
       });
-      if (made === 0) return;
+      if (!shared) return;
       await progress();
     }
   },
@@ -113,7 +113,10 @@ export async function bringHealthRecord(pool: Pool, input: BringRecordInput): Pr
   }
   const ref = { spaceId, personalTenantId, userId, originalId: itemId };
   const copyId = await followHealthRecord(pool, ref, transferStorages(), projectId);
-  if (copyId === null) throw new NotFoundError("Item not found", { itemId });
+  // The project or the original may have gone while the copy was made.
+  if (copyId === null || !(await inOwnTransaction(pool, spaceId, (client) => hasCopy(client, copyId)))) {
+    throw new NotFoundError("Item not found", { itemId });
+  }
   return { copy: { spaceId, itemId: copyId } };
 }
 
@@ -221,15 +224,23 @@ export async function removeRecordFromProject(client: PoolClient, copyId: string
 
 /**
  * Erases every copy of the space in scope that no live project shows any more, after a subproject was trashed, purged or
- * moved out. The rows stay, so a restored project shows the record again.
+ * moved out, and queues each one's job. The rows stay, so a restored project shows the record again.
  */
 export async function settleSharedHealthRecords(client: PoolClient): Promise<void> {
-  const unshown: string[] = [];
+  const unshown: store.SharedRecord[] = [];
   for (const record of await store.lockRecords(client)) {
-    if ((await listShownAt(client, record.itemId)).length === 0) unshown.push(record.itemId);
+    if ((await listShownAt(client, record.itemId)).length === 0) unshown.push(record);
   }
-  await eraseCopies(client, unshown);
-  for (const itemId of unshown) await store.setRecordState(client, itemId, {});
+  if (unshown.length === 0) return;
+  await eraseCopies(
+    client,
+    unshown.map((record) => record.itemId),
+  );
+  const spaceId = await currentSpaceId(client);
+  for (const record of unshown) {
+    await store.setRecordState(client, record.itemId, {});
+    await queueInOwnerTenant(client, spaceId, record);
+  }
 }
 
 /** A project of the space in scope is back: each record's job looks again at where it is shown. */

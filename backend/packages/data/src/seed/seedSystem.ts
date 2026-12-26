@@ -364,7 +364,7 @@ async function seedSystemInTransaction(
 }
 
 /**
- * What a space contains: the core databases without Health records and Journal, System settings with the given time
+ * What a space contains: the core databases without Journal, System settings with the given time
  * zone, the one calendar, the heartbeats of the task, transcription and drift-check modules on the Calendars project,
  * the `mcpServers` database without an owning project, and the app module rows with only `transcripts` on. Everything
  * else of a personal tenant is absent.
