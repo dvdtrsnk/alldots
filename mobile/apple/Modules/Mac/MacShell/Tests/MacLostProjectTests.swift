@@ -127,6 +127,8 @@ final class MacLostProjectTests: MacFollowTestCase {
                 OverviewProject(id: "pinned", name: "Cottage", color: nil, status: nil, spaceId: "s", isShared: true)
             ])))
         }
+        // The shell hears of the projects of its sidebar only once it has started.
+        shell.start()
         let window = makeWindow(.inbox)
         window.open(.tasks(TasksStart(projectId: "tree")))
         window.open(.mail(MailListStart(projectId: "pinned")))

@@ -212,8 +212,9 @@ iPhone and iPad app; the Mac app differs in this:
   invitation and a notification, opens the page of the project. CoreKit's `SpacesOffer`
   passes `offersSpaces = false` to `HomeSDK` and `DevicePushSDK` on macOS, and the shared
   layer then merges no space into the search, the calendar, the lists, the Inbox and the
-  reminders of the personal tenant (`offeredSpaces`). An effect or a notification that names
-  a task or an event of a space opens nothing. What the person's own Inbox and Semp tell of a
+  reminders of the personal tenant (`offeredSpaces`). A notification that names a task or an
+  event of a space opens nothing, and neither does the Inbox effect that names an item of one;
+  the other effects that carry a tenant drop it and open what they name as the person's own. What the person's own Inbox and Semp tell of a
   space is still said in words: that a card was saved into one, what an undo left there, and
   how work handed off to one ended, whose links open web pages only. The number on the Dock
   icon is the server's count over all of the person's tenants, as on every device, so it
