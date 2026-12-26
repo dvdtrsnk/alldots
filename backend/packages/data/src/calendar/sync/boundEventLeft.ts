@@ -18,7 +18,8 @@ import {
 } from "./boundEventDay.js";
 import { trashedOccurrenceIds } from "./boundEventOccurrences.js";
 import { comparedBaseOf } from "./boundEventPatch.js";
-import { pendingPushTo, seriesRemoteIdOf, type BoundChange } from "./boundEventSync.js";
+import { pendingPushTo } from "./boundEventDayItems.js";
+import { seriesRemoteIdOf, type BoundChange } from "./boundEventSync.js";
 import type { SourceVersionRead } from "./boundEventSyncTypes.js";
 import { isBoundEventPushSent, listPersonFields } from "./boundEventPushStore.js";
 import type { BoundRemoteEvent } from "./calendarSyncStore.js";

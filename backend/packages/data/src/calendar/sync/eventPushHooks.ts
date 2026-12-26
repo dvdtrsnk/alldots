@@ -24,6 +24,7 @@ import {
   SUBSCRIBED_EVENT_KEY_PROPERTY_KEY,
 } from "../eventOccurrenceId.js";
 import { EVENT_RECURRENCE_PROPERTY_KEY } from "../eventRecurrenceRule.js";
+import { EVENT_RECURRENCE_ID_PROPERTY_KEY } from "../syncedEventFields.js";
 import { enqueueCalendarEventPush } from "./calendarAccountSyncEnqueue.js";
 import { readEventPushContext, recordEventPushIntent, type CalendarEventPushOperation } from "./eventPushStore.js";
 
@@ -96,7 +97,9 @@ async function recordEventPush(
     if (context.remoteCalendarItemId === null && !context.hasPushState && !occurrence) return;
     operation = "delete";
   } else if (context.remoteCalendarItemId === null) {
-    if (!context.hasPushState && (await isUnchangedOccurrence(client, database.id, event))) return;
+    // A restored item that names a provider's start may be the provider's own exception, which a pass had trashed.
+    const isRestoredNamed = restored && typeof event.properties[EVENT_RECURRENCE_ID_PROPERTY_KEY] === "string";
+    if (!context.hasPushState && !isRestoredNamed && (await isUnchangedOccurrence(client, database.id, event))) return;
     operation = "create";
   } else {
     operation = context.remoteCalendarItemId === target.calendarItemId ? "update" : "move";
