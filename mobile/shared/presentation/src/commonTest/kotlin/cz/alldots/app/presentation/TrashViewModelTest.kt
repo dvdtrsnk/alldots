@@ -196,6 +196,22 @@ class TrashViewModelTest : MainDispatcherTest() {
             vm.close()
         }
 
+    @Test fun `a listing that starts over adds no row the page already has`() = runTest(dispatcher) {
+        val trash = ScriptedTrash(
+            items = listOf(
+                { RepositoryResult.Content(AccountTrashPage(listOf(TASK, FILE), 3, "c1")) },
+                { RepositoryResult.Content(AccountTrashPage(listOf(TASK, MORE), 3, "c2")) },
+            ),
+        )
+        val vm = viewModel(trash)
+        runCurrent()
+        vm.onAction(TrashAction.LoadMore)
+        runCurrent()
+
+        assertEquals(listOf(row(TASK), row(FILE), row(MORE)), vm.state.value.items)
+        vm.close()
+    }
+
     @Test fun `paging does nothing on the databases tab or while a page is coming`() = runTest(dispatcher) {
         val gate = CompletableDeferred<Unit>()
         val trash = ScriptedTrash(

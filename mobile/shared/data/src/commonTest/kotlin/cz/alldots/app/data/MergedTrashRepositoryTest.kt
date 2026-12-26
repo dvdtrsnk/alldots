@@ -156,6 +156,25 @@ class MergedTrashRepositoryTest {
         assertEquals(emptySet(), firstNext.items.map { it.id }.toSet().intersect(first.items.map { it.id }.toSet()))
     }
 
+    @Test fun `one screen paging far does not end the listing of another`() = runTest {
+        threeTenants()
+        trash[null] = deleted("p", 500, offset = 0)
+        val kept = page()
+
+        var cursor = page().nextCursor
+        while (cursor != null) cursor = page(cursor).nextCursor
+
+        val next = page(kept.nextCursor)
+        assertEquals(emptySet(), next.items.map { it.id }.toSet().intersect(kept.items.map { it.id }.toSet()))
+    }
+
+    @Test fun `an unknown cursor without shared projects starts anew on the personal server`() = runTest {
+        threeTenants()
+        server.projects = emptyMap()
+
+        assertEquals(page().items.map { it.id }, page("merged-99").items.map { it.id })
+    }
+
     @Test fun `a restore that reaches no tenant fails`() = runTest {
         threeTenants()
         page()

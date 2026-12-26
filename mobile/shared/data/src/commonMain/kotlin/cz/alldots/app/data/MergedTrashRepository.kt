@@ -67,10 +67,9 @@ class MergedTrashRepository(
         return when {
             kept != null -> page(kept)
             projects.isEmpty() -> {
-                listings.clear()
                 owners = emptyMap()
                 unnamed = emptyList()
-                personal.items(cursor)
+                personal.items(cursor?.takeUnless { it.startsWith(CURSOR_PREFIX) })
             }
             else -> firstPage(projects)
         }
@@ -303,6 +302,7 @@ class MergedTrashRepository(
         val more = rests.values.any { it.held.isNotEmpty() || it.next != null }
         val next = if (more) "$CURSOR_PREFIX${++pages}" else null
         owners = owners + items.associate { it.id to it.tenant }
+        listings.remove(from.cursor)
         if (next != null) {
             listings[next] = from.copy(cursor = next, rests = rests, listed = listed, unavailable = unavailable)
             while (listings.size > KEPT_LISTINGS) listings.remove(listings.keys.first())

@@ -111,7 +111,10 @@ class TrashViewModel internal constructor(
                         cursor = result.value.nextCursor
                         it.copy(
                             loadingMore = false,
-                            items = it.items + result.value.items.map { row -> row.toRow() },
+                            // A listing the repository no longer knows starts over, with rows the page already has.
+                            items = (it.items + result.value.items.map { row -> row.toRow() }).distinctBy { row ->
+                                row.id
+                            },
                             hasMore = result.value.nextCursor != null,
                             unavailableProjects = result.value.unavailableProjects,
                         )

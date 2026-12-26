@@ -157,7 +157,8 @@ internal class SempAgentGuidanceFlow(
         currentCoroutineContext().ensureActive()
         val found = (result as? RepositoryResult.Content)?.value ?: return
         document = document?.copy(proposed = found.proposed)
-        host.update { it.showing(written) }
+        // The read says nothing of the last write: a failed one must not turn into a saved one.
+        host.update { it.showing(if (unsaved != null || conflicted) written else it.saveState) }
     }
 
     private suspend fun send(answered: SempDriftFinding, choice: SempDriftChoice) {

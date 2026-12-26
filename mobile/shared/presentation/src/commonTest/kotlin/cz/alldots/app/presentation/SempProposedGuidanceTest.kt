@@ -3,6 +3,9 @@ package cz.alldots.app.presentation
 import cz.alldots.app.core.FailureKind
 import cz.alldots.app.core.SpaceRole
 import cz.alldots.app.domain.RepositoryResult
+import cz.alldots.app.domain.SempDrift
+import cz.alldots.app.domain.SempDriftFinding
+import cz.alldots.app.domain.SempDriftKind
 import cz.alldots.app.domain.SempGuidance
 import cz.alldots.app.domain.SempGuidanceDocument
 import cz.alldots.app.domain.SempGuidanceSave
@@ -139,6 +142,21 @@ class SempProposedGuidanceTest : MainDispatcherTest() {
         assertNotNull(vm.state.value.proposed)
         assertTrue(vm.state.value.changeFailed)
         assertEquals("Help", vm.purpose())
+        vm.close()
+    }
+
+    @Test fun `a failed answer to the finding does not say saved while a proposal is shown`() = runTest(dispatcher) {
+        val finding = SempDriftFinding("f1", SempDriftKind.BEHAVIOR, "Creates tasks", false, "Create tasks", null)
+        fake.driftAnswer = RepositoryResult.Content(SempDrift("v1", listOf(finding)))
+        fake.resolveAnswer = RepositoryResult.Failure(FailureKind.UNAVAILABLE)
+        val vm = page()
+
+        vm.onAction(SempProjectAgentAction.ResolveDrift(SempDriftAnswer.ALLOW))
+        runCurrent()
+
+        assertEquals(SempSaveState.IDLE, vm.state.value.saveState)
+        assertTrue(vm.state.value.changeFailed)
+        assertNotNull(vm.state.value.proposed)
         vm.close()
     }
 
