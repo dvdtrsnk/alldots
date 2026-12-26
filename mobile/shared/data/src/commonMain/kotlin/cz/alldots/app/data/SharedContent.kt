@@ -53,7 +53,8 @@ class SharedContent(
 
     /** [projects] as a write needs them: a list that fails is not one without shared projects. */
     internal suspend fun listed(): RepositoryResult<List<SharedProject>> {
-        if (personal.spaces.active?.isEmpty() == true) return RepositoryResult.Content(emptyList())
+        val none = personal.spaces.active?.isEmpty() == true || personal.spaces.holdsNoProject
+        if (none) return RepositoryResult.Content(emptyList())
         return sharedProjects.sharedProjects()
     }
 

@@ -9,6 +9,7 @@ import cz.alldots.app.domain.PROJECTS_DATABASE_KEY
 import cz.alldots.app.domain.PropertyKind
 import cz.alldots.app.domain.SharedProject
 import cz.alldots.app.domain.Tenant
+import kotlin.concurrent.atomics.ExperimentalAtomicApi
 
 /** Which items of the tenants a merged list shows. */
 internal class Shown(
@@ -26,12 +27,16 @@ internal class Shown(
 }
 
 /** What the person narrowed a merged list by, as each tenant is asked it. */
+@OptIn(ExperimentalAtomicApi::class)
 internal class TenantSelections(private val states: TenantStates) {
     /** The choice [shownId] of [propertyKey] stands for [ids] too, besides what it was known to stand for. */
     fun remember(database: CollectionDatabase, propertyKey: String, shownId: String, ids: Map<Tenant, Set<String>>) {
         ids.forEach { (tenant, found) ->
-            states.of(tenant).relationIds.getOrPut(choiceKey(database, propertyKey), ::mutableMapOf)
-                .getOrPut(shownId, ::mutableSetOf) += found
+            val choice = choiceKey(database, propertyKey)
+            states.of(tenant).relationIds.change { known ->
+                val shown = known[choice].orEmpty()
+                known + (choice to shown + (shownId to shown[shownId].orEmpty() + found))
+            }
         }
     }
 
@@ -77,8 +82,8 @@ internal class TenantSelections(private val states: TenantStates) {
         val choice = choiceKey(database, selection.propertyKey)
         val ids = selection.values.flatMap { id ->
             when {
-                states.all().any { it.relationIds[choice]?.containsKey(id) == true } ->
-                    states.of(tenant).relationIds[choice]?.get(id).orEmpty()
+                states.all().any { it.relationIds.load()[choice]?.containsKey(id) == true } ->
+                    states.of(tenant).relationIds.load()[choice]?.get(id).orEmpty()
                 tenant == Tenant.Personal -> listOf(id)
                 else -> emptyList()
             }

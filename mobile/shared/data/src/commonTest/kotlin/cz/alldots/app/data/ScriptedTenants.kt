@@ -61,6 +61,9 @@ private val DATABASES = listOf("projects", "events", "people", "companies", "fil
  */
 class ScriptedTenants(offline: OfflineLayer? = null) {
     var projects = emptyList<Shared>()
+
+    /** The ids of the spaces made by hand. */
+    var byHand = emptyList<String>()
     var copies = emptyList<Triple<String, String, String>>()
     val items = mutableMapOf<String, MutableList<Scripted>>()
     val related = mutableMapOf<String, Map<String, Int>>()
@@ -223,6 +226,17 @@ class ScriptedTenants(offline: OfflineLayer? = null) {
                                 put("name", project.name)
                             }
                         )
+                    },
+                )
+            }
+            byHand.forEach { id ->
+                add(
+                    buildJsonObject {
+                        put("id", id)
+                        put("role", "owner")
+                        put("timezone", "UTC")
+                        put("name", id)
+                        put("locale", "en")
                     },
                 )
             }

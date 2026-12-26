@@ -1,6 +1,7 @@
 package cz.alldots.app.data
 
 import cz.alldots.app.core.SpaceRole
+import cz.alldots.app.core.StoredSession
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.SpaceAccess
 import kotlinx.coroutines.NonCancellable
@@ -120,6 +121,12 @@ internal class SpaceMembership(private val api: AuthenticatedApi) {
     var active: Set<String>? = null
         private set
 
+    private var projects: Pair<StoredSession, Set<String>>? = null
+
+    /** Whether the last list read in this session holds no space of a shared project. */
+    val holdsNoProject: Boolean
+        get() = projects?.let { (session, spaces) -> spaces.isEmpty() && session == api.session() } == true
+
     /**
      * Reads the list and ends each space it no longer names, by what became of it: lost, returned, or left for the next
      * read. [unlisted] is a space a request of which answered `404`, which is ended too when the list does not hold
@@ -167,6 +174,7 @@ internal class SpaceMembership(private val api: AuthenticatedApi) {
                 // A space nothing was decided of is asked about again.
                 known = listed + fates.filter { it.second == Fate.Undecided }.map { it.first }
                 active = listed
+                projects = session to named.ids.keys.toSet()
                 roles = spaces.mapNotNull { space -> space.role.toRole()?.let { space.id to it } }.toMap()
                 fates.forEach { (space, fate) -> end(account, space, fate) }
             }

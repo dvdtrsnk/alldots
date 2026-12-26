@@ -84,13 +84,15 @@ internal class MergedPages(
     ) {
         private val found = mutableListOf<CollectionItem>()
         private val unavailable = LinkedHashSet<String>()
+        private val failed = mutableSetOf<String>()
 
         suspend fun from(asked: List<Source>, start: Map<String, Position>): RepositoryResult<CollectionPage> {
             // A tenant the list no longer reads has nothing to go on with.
             val read = asked.map { it.tenant.key() }.toSet()
             var positions = start.filterKeys(read::contains)
             do {
-                val active = asked.filter { it.tenant.key() in positions }
+                // A tenant that failed keeps its place for the next page, which asks it again.
+                val active = asked.filter { it.tenant.key() in positions && it.tenant.key() !in failed }
                 val pages = when (val read = readPages(database, active, positions)) {
                     is RepositoryResult.Failure -> return read
                     is RepositoryResult.Content -> read.value
@@ -98,8 +100,10 @@ internal class MergedPages(
                 val cut = take(active, pages, positions)
                 val moved = cut != positions
                 positions = cut
-            } while (found.isEmpty() && positions.isNotEmpty() && moved)
-            val next = positions.takeIf { it.isNotEmpty() }?.let { ApiJson.encodeToString(POSITIONS, it) }
+            } while (found.isEmpty() && positions.keys.any { it !in failed } && moved)
+            // An empty page with nobody left but the failed ends the list, which would else be asked for ever.
+            val next = positions.takeIf { left -> found.isNotEmpty() || left.keys.any { it !in failed } }
+                ?.takeIf { it.isNotEmpty() }?.let { ApiJson.encodeToString(POSITIONS, it) }
             return RepositoryResult.Content(CollectionPage(found, next, unavailable.toList()))
         }
 
@@ -109,7 +113,10 @@ internal class MergedPages(
             pages: Pages,
             positions: Map<String, Position>,
         ): Map<String, Position> {
-            pages.failed.forEach { source -> source.project?.let { unavailable += it.name } }
+            pages.failed.forEach { source ->
+                failed += source.tenant.key()
+                source.project?.let { unavailable += it.name }
+            }
             val read = active.filter { it !in pages.failed }
             val queues = read.associate { source ->
                 val skip = positions.getValue(source.tenant.key()).skip
@@ -125,7 +132,6 @@ internal class MergedPages(
                 next = nextOf(queues, pages)
             }
             val cut = positions.toMutableMap()
-            pages.failed.forEach { cut.remove(it.tenant.key()) }
             queues.forEach { (tenant, left) ->
                 val key = tenant.key()
                 val following = pages.next[tenant]

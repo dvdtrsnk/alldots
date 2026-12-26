@@ -4,6 +4,7 @@ import cz.alldots.app.domain.CollectionItem
 import cz.alldots.app.domain.CollectionSchema
 import cz.alldots.app.domain.FieldValue
 import cz.alldots.app.domain.PROJECTS_DATABASE_KEY
+import cz.alldots.app.domain.PROJECT_PARENT_KEY
 import cz.alldots.app.domain.PropertyKind
 import cz.alldots.app.domain.RelationTarget
 import cz.alldots.app.domain.RepositoryResult
@@ -23,11 +24,19 @@ internal class SharedTargets(private val reads: TenantReads, private val schema:
         val roots = projects.associateBy { it.id }
         val named = item.targets().filter { it.tenant != Tenant.Personal }
         val titles = titlesOf(named)
-        val values = item.values.mapValues { (_, value) ->
+        val values = item.values.mapValues { (key, value) ->
             if (value !is FieldValue.Targets) {
                 value
             } else {
-                FieldValue.Targets(value.targets.mapNotNull { describe(it, roots, titles) })
+                // A shared root's parent is a project of the person; every other target of a space is of that space.
+                val above = key == PROJECT_PARENT_KEY && item.id in roots
+                FieldValue.Targets(
+                    value.targets.mapNotNull { describe(it, roots, titles) }.map { target ->
+                        val here = !above && target.databaseKey == PROJECTS_DATABASE_KEY &&
+                            target.tenant == Tenant.Personal
+                        if (here && item.tenant != Tenant.Personal) target.copy(tenant = item.tenant) else target
+                    },
+                )
             }
         }
         return item.copy(values = values)

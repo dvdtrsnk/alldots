@@ -1607,7 +1607,7 @@ What a list of the person reads besides their own items, without a shared projec
 |---|---|
 | all projects, and a project's subprojects | every shared project |
 | all events, files, people, companies, health records | every shared project |
-| related to a person, company or file that has a copy in a shared project | the projects with a copy, for the copy |
+| related to a person, company, file or health record that has a copy in a shared project | the projects with a copy, for the copy |
 | related to a personal project, subprojects included | the shared projects standing below it |
 | everything else | none |
 
@@ -1615,14 +1615,17 @@ A screen of a shared project merges its list of projects with the personal tenan
 so that the areas and the parent of the person are on it. A read of a shared tenant that fails names its project in `unavailableProjects` and leaves the
 rest of the list; a failed personal read fails the list. What the merge remembers of a tenant (its reads and writes,
 copies, parents, options and relation ids) has one owner, `TenantStates`, which drops it when the session is another one
-or the space was lost since.
+or the space was lost since. The screens and the offline warm-up reach it from several threads, so each of these values
+is immutable and replaced atomically. A closing of subprojects while a shared project cannot be read closes the ones that
+can and answers a failure.
 
 - **Order and paging.** Each tenant is asked the same sort and keeps its own order; `itemOrder` only decides which
   tenant's next item comes first, as the server compares: an item without a value last in both directions, a select by
   its option's position, then the title, then the id. Text is compared by the device's locale (`compareNames`). The page
   cursor is a JSON object by tenant (`personal` or the space id), each `{cursor, skip}`: the server's cursor of the page
-  being taken from and how many of its items are taken. A tenant with no more items leaves the cursor, and so does one
-  that failed, so later pages do not ask it.
+  being taken from and how many of its items are taken. A tenant with no more items leaves the cursor. One that failed
+  stays in it at its position and is asked again with the next page; the list ends when only failing tenants are left
+  and a page finds nothing.
 - **Areas** of a shared project are the person's own (`Projects.tags` of the places); a filter by area is judged on the
   device. A relation chosen in the filter is one value per name and is sent to each tenant as the ids it has there.
   The counts of projects, and of files, people, companies and health records while copies exist, are counted on the

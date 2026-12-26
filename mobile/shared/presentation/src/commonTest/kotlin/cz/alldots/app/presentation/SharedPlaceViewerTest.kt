@@ -5,6 +5,7 @@ import cz.alldots.app.core.ProjectRef
 import cz.alldots.app.core.SpaceRole
 import cz.alldots.app.domain.CloseSubprojects
 import cz.alldots.app.domain.CollectionItem
+import cz.alldots.app.domain.CollectionPage
 import cz.alldots.app.domain.FieldValue
 import cz.alldots.app.domain.ItemTenants
 import cz.alldots.app.domain.PersonalLink
@@ -359,6 +360,56 @@ class SharedPlaceViewerTest : ProjectSectionsTestBase() {
 
         assertTrue(fake.projectMoves.isEmpty())
         assertNotNull(vm.state.value.writeFailure)
+        vm.close()
+    }
+
+    @Test fun `an item opens in the space of its row, else of what the reads saw`() = runTest(dispatcher) {
+        sharedList()
+        tenants.learn(listOf("unlisted"), SPACE)
+        val vm = openShared()
+        val opened = mutableListOf<String?>()
+        val collecting = launch {
+            vm.effects.collect { if (it is CollectionEffect.OpenItem) opened += it.spaceId }
+        }
+
+        listOf("p4", "unlisted", "p1").forEach { vm.onAction(CollectionAction.OpenItem(it)) }
+        runCurrent()
+
+        assertEquals(listOf("space-a", "space-a", null), opened)
+        collecting.cancel()
+        vm.close()
+    }
+
+    @Test fun `the projects not read are named across pages and both reads of the tree`() = runTest(dispatcher) {
+        val vm = openShared()
+        var asked = 0
+        fake.queryAnswer = { _, _ ->
+            asked += 1
+            RepositoryResult.Content(CollectionPage(everyone, null, listOf("Project $asked")))
+        }
+
+        vm.onAction(CollectionAction.Refresh)
+        runCurrent()
+
+        assertEquals((1..asked).map { "Project $it" }, vm.state.value.unavailableProjects)
+        assertTrue(asked > 1)
+        fake.queryAnswer = { _, _ -> page(*everyone.toTypedArray()) }
+        vm.onAction(CollectionAction.Refresh)
+        runCurrent()
+        assertTrue(vm.state.value.unavailableProjects.isEmpty())
+        vm.close()
+    }
+
+    @Test fun `a drop and a table edit of a subproject that is only read write nothing`() = runTest(dispatcher) {
+        sharedList()
+        val vm = openShared()
+
+        vm.moveToSection("p2", "a", "b")
+        vm.onAction(CollectionAction.Table.SetChoices(listOf("p2"), "status", listOf("done")))
+        runCurrent()
+
+        assertTrue(fake.updates.isEmpty())
+        assertTrue(fake.projectMoves.isEmpty())
         vm.close()
     }
 }

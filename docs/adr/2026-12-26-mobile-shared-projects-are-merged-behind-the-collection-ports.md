@@ -34,7 +34,8 @@ only the choice of which tenant's next item comes first is made on the device.
 
 ## Consequences
 
-- A screen needs no code for a shared project beyond what it draws of it.
+- Lists and writes need no per-tenant code in a screen. A screen still passes the `spaceId` of a row or effect when it
+  opens an item, so that tenant's factory builds it, and respects `readOnly` and the move question.
 - Where two names compare differently on the server and on the device, the order between tenants can differ from the
   order within one.
 - A list costs one request per tenant, sent together in a batched read.
