@@ -68,7 +68,7 @@ sequences for flows).
 Every target names its `AlldotsProject.Platform`: `.iOS` (iPhone and iPad, iOS
 27.0; the helpers' default) for the `Alldots` app, the features and NoteEditor,
 `.mac` (macOS 26.0) for the `AlldotsMac` app and `Modules/Mac/*`, and `.all` for
-CoreKit, DesignSystem and Dependencies. All are arm64 only
+CoreKit, DesignSystem, Dependencies and ItemMoves. All are arm64 only
 (`ARCHS` from `ProjectConfiguration.architectures`, which the Swift packages in
 `apple/Tuist/Package.swift` use too), Swift 6 with complete strict concurrency, and
 the configurations Debug and Release
@@ -79,25 +79,36 @@ CoreKit           -> SharedSDK (search path and -framework; built by its "Build 
 DesignSystem      -> (nothing)
 Dependencies      -> CoreKit, FactoryKit
 NoteEditor        -> CoreKit, DesignSystem
-<X>Feature        -> CoreKit, DesignSystem   (Account, Auth, Calendar, Collections, Mail, Overview,
-                                              Recordings, Semp, Sharing, Sleep, Spaces)
-InboxFeature, JournalFeature, TasksFeature -> CoreKit, DesignSystem, NoteEditor
+ItemMoves         -> CoreKit, DesignSystem
+<X>Feature        -> CoreKit, DesignSystem   (Account, Auth, Calendar, Habits, Mail, Overview, Semp,
+                                              Sharing, Sleep, Spaces)
+RecordingsFeature -> CoreKit, DesignSystem, ItemMoves
+CollectionsFeature, TasksFeature -> CoreKit, DesignSystem, ItemMoves, NoteEditor
+InboxFeature, JournalFeature -> CoreKit, DesignSystem, NoteEditor
 NotesFeature      -> CoreKit, NoteEditor
 MacKit            -> CoreKit, DesignSystem
-MacShell, MacNotes, MacSettings, MacSharing, MacMail, MacCalendar, MacSemp, MacHabits, MacSleep -> CoreKit, DesignSystem, MacKit
-MacInbox, MacJournal, MacTasks, MacCollections, MacRecordings -> CoreKit, DesignSystem, MacKit, MacNotes
+MacShell, MacNotes, MacSettings, MacSharing, MacMail, MacSemp, MacHabits, MacSleep -> CoreKit, DesignSystem, MacKit
+MacCalendar       -> CoreKit, DesignSystem, ItemMoves, MacKit
+MacInbox, MacJournal -> CoreKit, DesignSystem, MacKit, MacNotes
+MacTasks, MacCollections, MacRecordings -> CoreKit, DesignSystem, ItemMoves, MacKit, MacNotes
 AlldotsMac (the Mac app) -> CoreKit, Dependencies, DesignSystem, every Mac module
 Alldots (the app) -> CoreKit, Dependencies, DesignSystem, the sixteen feature modules, NavigatorUI
 
 CoreKitTests          -> CoreKit (its import of SharedSDK links the framework through autolinking)
 DesignSystemTests     -> DesignSystem
 NoteEditorTests       -> NoteEditor, CoreKit
+ItemMovesTests        -> ItemMoves, CoreKit
 <X>FeatureTests       -> <X>Feature, CoreKit   (one per feature module)
 AlldotsTests          -> Alldots, CoreKit, DesignSystem, OverviewFeature, SempFeature, NavigatorUI
 Mac<X>Tests           -> Mac<X>, CoreKit, MacKit   (MacInboxTests also MacNotes)
 AlldotsMacTests       -> AlldotsMac, CoreKit, MacKit, MacRecordings, MacShell
 AlldotsUITests        -> Alldots (the app under test; it imports none of its modules)
 ```
+
+`ItemMoves` words the question before a move from the shared `ItemMoveView` and offers it as `itemMoveQuestion`, an
+alert of which only the buttons confirm or dismiss. DesignSystem's `holdsScreen(_:)` is how a view with unsent text marks
+the `ScreenHold` of its environment; without one it does nothing, and a later screen that covers the view does not
+release the mark.
 
 `AlldotsUITests` finds elements by the identifiers the app and the features
 declare, so its sources are `Projects/App/UITests/**` plus ten files it
@@ -563,8 +574,8 @@ Each window follows what the server changes through one `WS /api/sync` connectio
 bearer token, and a close with 4401 signs the window out as a `401` does. It reconnects
 after a drop with the web client's backoff (1 s floor, ceiling doubling to 30 s,
 jittered) and raises every topic once after each successful connect. `item` and
-`relation` frames raise the `SyncTopic` of their database's canonical key (from
-`GET /api/schema`, read on each connect): `calendars`, `events` and `tasks` raise
+`relation` frames raise the `SyncTopic` of their database's canonical key (read on each connect, below):
+`calendars`, `events` and `tasks` raise
 `CALENDAR`, `invitations` raises `INVITATIONS`, `mailboxes`, `folders` and `emails`
 raise `MAIL_ACCOUNTS`; `mailThread` invalidation frames raise `MAIL_THREADS` and
 `approvalRequest` ones `APPROVALS`, which the Semp badge of the Mac app's sidebar follows (`SempSDK.forWindow`). An `item` or `relation` frame of any
@@ -574,9 +585,28 @@ flow: every screen that reloads after a write of its window reloads after such a
 page again in place, and an open note reads its page again in place, keeping the ids of the blocks the new version
 leaves unchanged or changes in place (`docs/adr/2026-12-05-mobile-screens-that-follow-their-window-follow-item-changes-elsewhere.md`). `notification` frames raise by kind: `calendar_invitation`
 raises `INVITATIONS`, `mail_sync_error` and `mail_sync_stalled` raise `MAIL_ACCOUNTS`.
-The socket follows every tenant of the person: on each connect it reads the spaces list, catches up the personal tenant
-and each listed space with a cursor of its own (`GET /api/spaces/<id>/api/sync/changes`; the cursor of a space that is
-lost is dropped), and reads each tenant's schema for the database keys of its frames. A frame with a `spaceId` makes
+The socket follows every tenant of the person, each with a cursor of its own (the cursor of a space that is lost is
+dropped, and those of another account are never sent). A connect reads them all with one request after the app modules,
+`GET /api/sync/connect?since=…` (`SyncConnect`): the list of the spaces, which is applied as one read from
+`GET /api/spaces` is (`SpaceMembership.refreshBy`), what each tenant changed since its cursor, and the database keys of
+its schema. A tenant the answer could not read is caught up and asked for its schema on its own, and stays listed. The
+short schema of the answer never replaces the kept `GET /api/schema`: the socket holds the schema version of each tenant
+in memory and reads the full schema of one that is new to it in the background, after the topics are raised. Without a
+readable answer, as from a server that has no such route, the connect reads the spaces list, then
+`GET /api/sync/changes` (`/api/spaces/<id>/api/sync/changes` for a space) and `GET /api/schema` of each tenant.
+A `spaces` frame (the list, a role in it or the invitations changed) reads the list of the spaces first, so what came
+back or is lost is settled, then makes every kept answer stale, replays the queue, makes the warm-up due and raises every
+topic of the personal tenant and of each listed space; a list that cannot be read is read again with the backoff of a
+reconnect. A `doc:moved` frame records the move (`AuthenticatedApi.moved`), makes the answers of the tenant it left that
+name the item stale, raises the open note and `ITEMS` in both tenants. `SyncSDK` offers two flows: `movedItems` (each
+item learned to be in another tenant, with `everything` for a whole shared project that came back) and `goneSpaces` (the
+projects the person lost, not one that came back). `LostSpacesModel` of CoreKit relays both on Apple; the Android app,
+which starts no socket, follows neither.
+Reads made inside `AuthenticatedApi.batched` (the warm-up's task lists, calendar windows and agenda page, and a shared
+project's projects) go out together as `POST /api/batch-read` (`BatchedReads`), which takes a database query or facet
+count, the timeline, agenda, reminders, search, habits, recordings and open approvals: they wait 20 ms or for 60 of them, and each answer comes back to its read, is kept under that read's own key and is handled as the
+answer of a request of its own. An entry the server had no room for is asked once more; after a batch that cannot be
+read, every read goes out alone. A frame with a `spaceId` makes
 stale the kept answers and pages of that space only (`KeptChange.InSpace`; a `Naming` change without a space concerns the
 personal answers only) and raises the topics of that space (`SyncChanges` keeps a revision per `Tenant` and topic, which
 `SpaceContentSDK` follows for its space, and `changesOfSpaces(topic)` merges for the calendar screens, which reload on the
@@ -879,7 +909,7 @@ find the elements by these values.
 | Kotlin common tests | `shared/*/src/commonTest` (`shared/core` has none) | `sharedJvmTest` on the JVM; `sharedAppleTest` natively on macOS, and with `-Pmobile.iosSimulatorId=<UDID>` also on that iOS simulator | the use cases, the in-memory repository, every ViewModel branch (content, empty, expected and unexpected failure, retry, not found, effects, `close()` cancelling work, a superseded or closed load that answers late never publishing, clearing the owning `ViewModelStore` without `close()`), `ScreenViewModel` effect buffering, `HomeSDK` |
 | Android unit tests | `android/app/src/test`, `android/core/ui/src/test`, `android/feature/*/src/test` | `androidUnitTest` | the `SceneNavigation` queue and its saved state, including the values it drops; command encoding; `CollectEffects` delivery on a simulated main looper; router effect mapping; failure messages |
 | Android instrumented tests | `android/app/src/androidTest/kotlin/cz/alldots/app/` (`SmokeFlowTest`, `HomeStackTest`, `LaunchIntentTest`) | `connectedDebugAndroidTest` on a device | the app on the real SDK: list, detail and back; a detail over another item's detail; ids such as `"null"`; Settings, About with the version, and Done; a Home command right after recreation with Settings selected; every item id reaching its detail entry unchanged; a launch with extras named like the saved keys, with Navigation's deep-link extras to the detail (without arguments, with a `String` or an `Int` `itemId`, without the `itemId`, as `deepLinkExtras`, in a `FLAG_ACTIVITY_NEW_TASK` launch) or with a data URI, and a new intent with deep-link extras and a data URI delivered to the running activity with `FLAG_ACTIVITY_SINGLE_TOP`, each showing the Home list without a detail or a crash, with the activity handing none of it on (`LaunchIntentTest`, which reads the graph and destination ids from the real Home graph) |
-| Swift unit tests | `apple/Modules/Core/*/Tests`, `apple/Modules/Features/*/Tests`, `apple/Projects/App/Tests` | the `Alldots` scheme's test action, on an iOS simulator; `CoreKitTests` and `DesignSystemTests` also in the `AlldotsMac` scheme on macOS | `CoreKitTests`: every mapping branch of the bridges over Kotlin values (`SharedMappingTests`), the bridges over the real Kotlin ViewModels (`SharedScreenModelTests`), and `EffectQueue`; `DesignSystemTests` and `NoteEditorTests`: the shared components and the note editor; one `<Feature>FeatureTests` bundle per module under `Modules/Features` (`AccountFeatureTests` to `TasksFeatureTests`): the feature ViewModels over `ScriptedScreenModel`, failure messages and the screens' own logic; `AlldotsTests`: the routers and `NavigationContext` over a `StackSpy` and over a real root `Navigator` (`NavigationTests` and the per-area navigation tests), the real `AppScene` in a window, where each tab's router pushes onto its own stack and presents its sheets (`AppSceneNavigationTests`), and a closed scene releasing its composition (`SceneLifetimeTests`) |
+| Swift unit tests | `apple/Modules/Core/*/Tests`, `apple/Modules/Features/*/Tests`, `apple/Projects/App/Tests` | the `Alldots` scheme's test action, on an iOS simulator; `CoreKitTests`, `DesignSystemTests` and `ItemMovesTests` also in the `AlldotsMac` scheme on macOS | `CoreKitTests`: every mapping branch of the bridges over Kotlin values (`SharedMappingTests`), the bridges over the real Kotlin ViewModels (`SharedScreenModelTests`), and `EffectQueue`; `DesignSystemTests` and `NoteEditorTests`: the shared components and the note editor; one `<Feature>FeatureTests` bundle per module under `Modules/Features` (`AccountFeatureTests` to `TasksFeatureTests`): the feature ViewModels over `ScriptedScreenModel`, failure messages and the screens' own logic; `AlldotsTests`: the routers and `NavigationContext` over a `StackSpy` and over a real root `Navigator` (`NavigationTests` and the per-area navigation tests), the real `AppScene` in a window, where each tab's router pushes onto its own stack and presents its sheets (`AppSceneNavigationTests`), and a closed scene releasing its composition (`SceneLifetimeTests`) |
 | Swift unit tests of the Mac app | `apple/Modules/Mac/*/Tests`, `apple/Projects/MacApp/Tests` | the `AlldotsMac` scheme's test action, on macOS through `scripts/mac-tests` | one `<Name>Tests` bundle per module (`MacKitTests`, `MacShellTests`, `MacNotesTests`, `MacSettingsTests`, …): the pages over `ScriptedScreenModelFactory`, the shell, the note editor and their own logic; `AlldotsMacTests`: the windows, the menu, the navigation and the entitlements of the app |
 | Apple UI tests | `apple/Projects/App/UITests` (`SmokeFlowTests`) | the `AlldotsUITests` scheme's test action, on an iOS simulator only, against the test server `check-changed.mjs` and `verify` start | the installed app driven by XCUITest through the test identifiers above, as Android's `SmokeFlowTest` does: list to detail (the title of the tapped row) and Back, then another detail that shows its content; Settings, the About sheet with the version and build, and Done; each tab keeping its own stack across a tab switch |
 
@@ -925,7 +955,7 @@ is the one `Project.swift` declares.
 
 The iPhone and iPad app (`Projects/App`, `Modules/Features/*`, `NoteEditor`) and the
 [Mac app](#the-mac-app) (`Projects/MacApp`, `Modules/Mac/*`) are two apps with the same
-name and bundle id. CoreKit, DesignSystem and Dependencies build for both. The
+name and bundle id. CoreKit, DesignSystem, Dependencies and ItemMoves build for both. The
 targets of the iPhone app build for iOS only: an `#if os(macOS)` branch still in one of
 them is compiled by no target. These are the larger places where the core modules
 differ between the two platforms or where an app does something only its platform has:
@@ -1083,9 +1113,9 @@ as a read of its item: it is fresh under the key of `GET /api/items/<id>/page.md
 with the pages and not with the answers. A change of a space reaches that space's keys only, a personal one that names
 what it changed the personal keys only, and a key that cannot be read is taken as affected by any change. A `relation`
 frame, an app module switch and a frame the client does not read make everything stale. On each connect `SyncSocket`
-reads `GET /api/sync/changes` since the cursor of the last connect of the account and hands what changed to
-`OfflineLayer.connected`; the first connect, a `reset` and a failed read make everything stale. The connect still
-raises every topic.
+reads what changed since the cursor of the last connect of the account, with the one request of a connect or, as its
+fallback, from `GET /api/sync/changes` (_Live updates_), and hands it to `OfflineLayer.connected`; the first connect, a `reset` and a
+failed read make everything stale. The connect still raises every topic.
 
 A shared space's content is kept apart from the personal tenant's
 (`docs/adr/2026-12-19-mobile-a-spaces-content-is-kept-apart-and-deleted-when-the-space-is-lost.md`). An `ApiRequest`
@@ -1113,8 +1143,9 @@ deletes its answers, its members list, its pages and its acknowledged writes, dr
 the unsent and the refused texts of its pages, and `SpaceMembership.gone` emits its id. Any other answer decides nothing.
 `SpaceMembership.lost` emits the id of a space that ended either way, once for each read that found it. The deletion is
 one hold of the store's lock. An answer whose request went out before it is not kept, nor is a page whose save it
-overtook, nor a list older than the kept one. The app closes the screens of `SpaceContentSDK` on `lost` as *Apple
-routing* says, the sync socket drops the cursor of the space, and `HomeSDK.space` answers a new `SpaceContentSDK` after
+overtook, nor a list older than the kept one. The Apple app closes the screens of `SpaceContentSDK` for a project that
+is gone (`goneSpaces`) as *Apple routing* says (a project that came back closes nothing, and the Android app starts no
+socket), the sync socket drops the cursor of the space, and `HomeSDK.space` answers a new `SpaceContentSDK` after
 a loss. A list that cannot be read, or a `404` for a space the list still has, deletes nothing.
 
 A text of a space's page that the server refuses because the member is a viewer (`403 space_read_only`) leaves the page,
@@ -1408,6 +1439,13 @@ open. The file name is the attachment's own without any path or reserved charact
 with an extension of its media type (`attachmentFileName` in `shared/domain`); `FileInboxAttachmentFiles` refuses a
 name that sanitizer would change as `INVALID_DATA`, so no path reaches the file system. Every end of the session
 deletes them.
+
+The warm-up (`OfflineWarmup`, run by `OfflineWarmupSchedule` after a replay of the queue) reads ahead of the screens,
+with the requests they send, the person's own offline set and then that of each shared project the device lists
+(`OfflineWarmup.runProject`): its schema, the project's item, page info and page, and, many in one request, its task
+lists, projects, calendar windows and first agenda page. Nothing of the person's own diary, sleep, Inbox, recordings or
+mail is asked of a space. Each tenant is read at most once every 30 minutes, so a project shared a minute ago is read at
+once, and one that is lost on the way ends its own reads only.
 
 ## The project tree
 

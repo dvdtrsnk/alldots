@@ -162,4 +162,31 @@ class SyncFrameTest {
         val numeric = item.replace("{\"type\"", "{\"spaceId\":7,\"type\"")
         assertEquals(SpaceFrame(null, SyncFrame.DatabaseChanged(DB, ITEM)), parseSpaceFrame(numeric))
     }
+
+    @Test fun `a spaces frame and a moved page are kept and raise what they may have changed`() {
+        val spaces = """{"type":"spaces"}"""
+        assertEquals(SyncFrame.SpacesChanged, parseSyncFrame(spaces))
+        assertEquals(SyncTopic.entries.toSet(), SyncFrame.SpacesChanged.topics(emptyMap()))
+        fun moved(target: String) = """{"spaceId":"$SPACE","type":"doc:moved","docId":"d","itemId":"$ITEM",""" +
+            """"movedTo":$target}"""
+        assertEquals(
+            SpaceFrame(SPACE, SyncFrame.DocMoved(ITEM, MovedTo(SPACE))),
+            parseSpaceFrame(moved("\"$SPACE\"")),
+        )
+        assertEquals(SyncFrame.DocMoved(ITEM, MovedTo(null)), parseSyncFrame(moved("null")))
+        assertEquals(setOf(SyncTopic.ITEMS), SyncFrame.DocMoved(ITEM, MovedTo(null)).topics(null))
+    }
+
+    @Test fun `a moved page with a missing or broken field is dropped`() {
+        listOf(
+            """{"type":"doc:moved","docId":"d","itemId":"$ITEM"}""",
+            """{"type":"doc:moved","itemId":"$ITEM","movedTo":null}""",
+            """{"type":"doc:moved","docId":"d","movedTo":null}""",
+            """{"type":"doc:moved","docId":7,"itemId":"$ITEM","movedTo":null}""",
+            """{"type":"doc:moved","docId":"d","itemId":7,"movedTo":null}""",
+            """{"type":"doc:moved","docId":"d","itemId":"$ITEM","movedTo":7}""",
+            """{"type":"doc:moved","docId":"d","itemId":"$ITEM","movedTo":"personal"}""",
+            """{"type":"doc:moved","docId":"d","itemId":"$ITEM","movedTo":{}}""",
+        ).forEach { assertNull(parseSyncFrame(it), it) }
+    }
 }
