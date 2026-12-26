@@ -363,13 +363,16 @@ and a handover are refused with 409 `project_transfer_running`; a handover is re
 The move makes the space `deleting`, which answers them as a space that does not exist. Members keep working until the move.
 
 - **The move of a return** (`projectTransfer/returnMove.ts`) is one transaction (`moveBetweenOwnTenants`). Everything
-  the seed did not make goes back, trashed rows included, and every membership ends with what the removal of a member
-  takes away. The same commit makes the space `deleting` and writes `settling`. A space that holds content of a part
+  the seed did not make goes back, trashed rows included. The space's MCP servers and the history of its agent (runs,
+  approvals, threads, drift findings) do not, and are purged with the space
+  ([agents-approvals-and-ai.md](agents-approvals-and-ai.md#the-agent-of-a-shared-project)). Every membership ends with
+  what the removal of a member takes away. The same commit makes the space `deleting` and writes `settling`. A space that holds content of a part
   the move cannot carry ends the return as `failed` with `project_not_shareable`, with the space unchanged.
 - **What comes back.** A copy of a person or a company folds into its original with what a member changed in it, told
   by the values the copy was made with: an empty field is filled, and a value that differs is written to the original's
   notes, except a last contact, of which the later date holds. A pointer becomes an edge again, or stays when its other end is in
-  another space. A row that was parked returns when what it names still exists, a newer row with the same key wins,
+  another space. A row that was parked returns when what it names still exists (a grant of a tool only when nothing of
+  its project waits for the owner), a newer row with the same key wins,
   and what does not return is counted by kind in `project_transfers.unrestored_counts`.
 - **The space is left empty.** The purge of a space whose project went back first checks for an item or a database that
   the seed did not make. When there is one it logs `project_space_not_empty` and purges nothing in that run: it moves

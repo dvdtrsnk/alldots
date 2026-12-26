@@ -831,7 +831,7 @@ describe("agent sessions in alldots-agents (issue #647)", () => {
         toolSchema: tool.inputSchema,
         description: null,
       });
-      const projectItemId = randomUUID();
+      const projectItemId = await seededAlldotsProjectItemId();
       await withTransaction(pool, (client) =>
         setProjectMcpGrantForAgentPage(client, {
           projectItemId,
