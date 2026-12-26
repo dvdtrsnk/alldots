@@ -221,13 +221,14 @@ export async function lockPointerEnd(client: PoolClient, end: PointerEnd): Promi
 export async function lockPointerTargets(
   client: PoolClient,
   end: PointerEnd,
+  { lock = true }: { lock?: boolean } = {},
 ): Promise<{ id: string; itemId: string }[]> {
   const [own, other] = endColumns(end.side);
   // Both column names are literals of `EndColumn`.
   const { rows } = await client.query<{ id: string; item_id: string }>(
     `SELECT id, ${other} AS item_id FROM personal_space_links
       WHERE tenant_id = app_tenant_default() AND ${own} = $1 AND database_key = $2 AND relation_key = $3
-      ORDER BY id FOR UPDATE`,
+      ORDER BY id ${lock ? "FOR UPDATE" : ""}`,
     [end.itemId, end.databaseKey, end.relationKey],
   );
   return rows.map((row) => ({ id: row.id, itemId: row.item_id }));

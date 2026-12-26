@@ -2778,7 +2778,7 @@ CREATE TABLE public.moved_ids (
     scope text NOT NULL,
     old_id text NOT NULL,
     new_id text NOT NULL,
-    CONSTRAINT moved_ids_kind_check CHECK ((kind = ANY (ARRAY['database'::text, 'property'::text, 'relationDefinition'::text, 'item'::text, 'file'::text, 'document'::text, 'optionKey'::text, 'propertyKey'::text])))
+    CONSTRAINT moved_ids_kind_check CHECK ((kind = ANY (ARRAY['database'::text, 'property'::text, 'relationDefinition'::text, 'item'::text, 'file'::text, 'document'::text, 'blob'::text, 'optionKey'::text, 'propertyKey'::text])))
 );
 
 COMMENT ON TABLE public.moved_ids IS 'alldots:tenancy=tenant';

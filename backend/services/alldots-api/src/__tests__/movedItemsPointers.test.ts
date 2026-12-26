@@ -60,7 +60,10 @@ describe("the pointer of a late relation write", { timeout: 180_000 }, () => {
     const link = (projectId: string) => call(owner, "PUT", `${relation}/${projectId}`, {});
     const unlink = (projectId: string) => call(owner, "DELETE", `${relation}/${projectId}`);
     const links = () => linksOf(owner, task);
+    /** An edge another write of the personal tenant makes, which a route would refuse beside a pointer. */
+    const stored = (projectId: string) => owner.world.link("tasks", "project", task, projectId);
     return {
+      stored,
       secondPlace,
       owner,
       task,
@@ -88,13 +91,13 @@ describe("the pointer of a late relation write", { timeout: 180_000 }, () => {
   });
 
   it("takes back its own pointer alone when the clear is refused", async () => {
-    const { set, link, unlink, links, secondPlace, home, third, first, second } = await world();
+    const { set, stored, unlink, links, secondPlace, home, third, first, second } = await world();
     vi.mocked(writePointerEdge).mockImplementationOnce(async (pool, user, request, metadata, admit) => {
       const written = await write(pool, user, request, metadata, admit);
       // Meanwhile the relation was set anew, and another request wrote a pointer of its own.
       await write(pool, user, { ...request, targetId: second, target: secondPlace }, {});
       await unlink(home);
-      await link(third);
+      await stored(third);
       return written;
     });
 
@@ -113,9 +116,9 @@ describe("the pointer of a late relation write", { timeout: 180_000 }, () => {
   });
 
   it("shows the old edge alone when stopped between the writes, and the repeat finishes", async () => {
-    const { owner, task, set, link, links, home, first } = await world();
+    const { owner, task, set, stored, links, home, first } = await world();
     expect((await set(first, home)).status).toBe(200);
-    await link(home);
+    await stored(home);
     expect(await links()).toEqual({ edges: [home], pointers: [first] });
     const read = await call(owner, "GET", `/api/items/${task}`);
     expect(JSON.stringify(read.body)).not.toContain(first);
@@ -140,9 +143,9 @@ describe("the pointer of a late relation write", { timeout: 180_000 }, () => {
   });
 
   it("replaces an edge and a pointer when the pointer meets the precondition, the edge first", async () => {
-    const { set, link, links, home, third, first } = await world();
+    const { set, stored, links, home, third, first } = await world();
     expect((await set(first, home)).status).toBe(200);
-    await link(third);
+    await stored(third);
 
     expect((await set(home, first)).status).toBe(200);
     expect(await links()).toEqual({ edges: [home], pointers: [] });
@@ -177,6 +180,38 @@ describe("the pointer of a late relation write", { timeout: 180_000 }, () => {
 
     expect(await link(second)).toMatchObject({ status: 409, body: { error: { code: "cardinality_violation" } } });
     expect((await link(first)).status).toBe(200);
+    expect(await links()).toEqual({ edges: [], pointers: [first] });
+  });
+
+  it("adds no edge beside the pointer of a relation that holds one item, from either side", async () => {
+    const { set, link, links, owner, task, home, third, first } = await world();
+    expect((await set(first, home)).status).toBe(200);
+
+    const refused = { status: 409, body: { error: { code: "cardinality_violation" } } };
+    expect(await link(third)).toMatchObject(refused);
+    expect(await call(owner, "PUT", `/api/items/${third}/relations/tasks/${task}`, {})).toMatchObject(refused);
+    expect(await links()).toEqual({ edges: [], pointers: [first] });
+  });
+
+  it("gives a target that is held by one item no second holder by a pointer", async () => {
+    const { owner, task, home, first, second, links } = await world();
+    const hold = (projectId: string, itemId: string) =>
+      call(owner, "PUT", `/api/items/${projectId}/relations/tasks/${itemId}`, {});
+    const refused = { status: 409, body: { error: { code: "cardinality_violation" } } };
+
+    // The task has its project at home, and the space's task has one in its space.
+    expect(await hold(first, task)).toMatchObject(refused);
+    const { rows } = await harness.adminPool.query<{ id: string }>(
+      `SELECT i.id FROM items i JOIN item_relations r ON r.tenant_id = i.tenant_id AND i.id IN (r.item_a, r.item_b)
+        WHERE $1 IN (r.item_a, r.item_b) AND i.id <> $1 LIMIT 1`,
+      [second],
+    );
+    expect(await hold(home, rows[0]?.id ?? "")).toMatchObject(refused);
+    expect(await links()).toEqual({ edges: [home], pointers: [] });
+
+    expect((await call(owner, "DELETE", `/api/items/${task}/relations/project/${home}`)).status).toBe(200);
+    expect((await hold(first, task)).status).toBe(200);
+    expect(await hold(second, task)).toMatchObject(refused);
     expect(await links()).toEqual({ edges: [], pointers: [first] });
   });
 
@@ -344,7 +379,7 @@ describe("the pointer of a late relation write", { timeout: 180_000 }, () => {
     expect((await links()).pointers).toEqual([]);
   });
 
-  it("keeps one item of a keyed create whose pointer write failed, and answers it to the repeat", async () => {
+  it("keeps one item of a keyed create whose pointer write failed, and finishes its pointers with the repeat", async () => {
     const { owner, task, first, second } = await world();
     const tasks = (await call(owner, "GET", `/api/items/${task}`)).body as { databaseId: string };
     const taskOf = async (projectId: string) => {
@@ -368,13 +403,48 @@ describe("the pointer of a late relation write", { timeout: 180_000 }, () => {
 
     expect(repeated.status).toBe(201);
     const made = (repeated.body as { id: string }).id;
-    // The pointer written before the failure stays; the replayed answer writes no other.
-    expect((await linksOf(owner, made)).pointers).toHaveLength(1);
+    expect((await linksOf(owner, made)).pointers).toHaveLength(2);
     const { rows } = await harness.adminPool.query<{ n: string }>(
       "SELECT count(*) AS n FROM items WHERE tenant_id = $1 AND properties->>'name' = 'Plan' AND deleted_at IS NULL",
       [owner.tenantId],
     );
     expect(rows[0]?.n).toBe("1");
+  });
+
+  it("finishes the pointers with a repeat of a create put under a moved project, and leaves a trashed item", async () => {
+    const { owner, task, first, home } = await world();
+    const tasks = (await call(owner, "GET", `/api/items/${task}`)).body as { databaseId: string };
+    const create = (key: string) =>
+      call(
+        owner,
+        "POST",
+        `/api/databases/${tasks.databaseId}/items`,
+        {
+          properties: { name: "Plan" },
+          relations: [
+            { propertyKey: "project", targetItemIds: [first] },
+            { propertyKey: "subtasks", targetItemIds: [task] },
+          ],
+        },
+        { "Idempotency-Key": key },
+      );
+    expect(home).toBeDefined();
+    const lost = () => vi.mocked(writePointerEdge).mockRejectedValueOnce(new Error("connection lost"));
+
+    lost();
+    expect((await create(`under-${task}`)).status).toBe(500);
+    const repeated = await create(`under-${task}`);
+    expect(repeated.status).toBe(201);
+    const made = (repeated.body as { id: string }).id;
+    const written = async () =>
+      (await harness.adminPool.query("SELECT 1 FROM personal_space_links WHERE $1 IN (item_a, item_b)", [made]))
+        .rowCount;
+    expect(await written()).toBe(1);
+
+    await harness.adminPool.query("DELETE FROM personal_space_links WHERE $1 IN (item_a, item_b)", [made]);
+    await harness.adminPool.query("UPDATE items SET deleted_at = now() WHERE id = $1", [made]);
+    expect((await create(`under-${task}`)).status).toBe(201);
+    expect(await written()).toBe(0);
   });
 
   it("answers an id inside a longer string as it answers one of nothing", async () => {

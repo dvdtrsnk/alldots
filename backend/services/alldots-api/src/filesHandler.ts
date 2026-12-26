@@ -14,7 +14,7 @@ import {
   resolveUploadAttachTarget,
   type BlobStorageWriter,
 } from "@alldots/data";
-import { uploadFromEndedSpace, writeMovedPage } from "./adapter/movedPages.js";
+import { runFromEndedSpace, writeMovedPage } from "./adapter/movedPages.js";
 import { openRequestScope } from "./adapter/requestScope.js";
 import { optionalHeader, requireHeader } from "./adapter/requestValidation.js";
 import { toItemEnvelopeWithBlobs } from "./adapter/itemEnvelope.js";
@@ -138,7 +138,7 @@ export function createFilesRequestListener(pool: Pool, options: FilesRequestList
         const attachId = z.uuid().safeParse(req.headers["x-attach-to-item"]);
         if (req.readableDidRead) throw error;
         if (req.headers["x-attach-to-item"] === undefined) {
-          await uploadFromEndedSpace(pool, { req, res, spaceId }, error, upload);
+          await runFromEndedSpace(pool, { req, res, spaceId }, error, (session) => upload(session.user.id));
           return;
         }
         if (!attachId.success) throw error;

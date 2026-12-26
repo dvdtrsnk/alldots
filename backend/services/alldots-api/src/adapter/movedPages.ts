@@ -26,20 +26,29 @@ function uuidsIn(value: unknown): string[] {
 }
 
 /**
- * Runs an upload that names no item, refused with `error` for the space of a project that has come back to the user,
- * in their personal tenant.
+ * Runs a request that names no item, refused with `error` for the space of a project that has come back to the user,
+ * in their personal tenant. `translate` says an id the space had as that tenant has it.
  */
-export async function uploadFromEndedSpace(
+export async function runFromEndedSpace(
   pool: Pool,
   page: Omit<PageRequest, "itemId">,
   error: unknown,
-  upload: (userId: string) => Promise<void>,
+  run: (
+    session: Awaited<ReturnType<typeof authenticateSpaceSession>>,
+    translate: (id: string) => Promise<string>,
+  ) => Promise<void>,
 ): Promise<void> {
-  if (!isRefusal(error) || page.spaceId === undefined) throw error;
-  const user = userOf(await authenticateSpaceSession(pool, page.req));
-  if (!(await isEndedProjectSpace(pool, user.userId, page.spaceId))) throw error;
+  const { spaceId } = page;
+  if (!isRefusal(error) || spaceId === undefined) throw error;
+  const session = await authenticateSpaceSession(pool, page.req);
+  const user = userOf(session);
+  if (!(await isEndedProjectSpace(pool, user.userId, spaceId))) throw error;
   page.res.setHeader(SPACE_HEADER, "personal");
-  await inPlace(user, personalPlace(user), () => upload(user.userId));
+  const translate = async (id: string) => {
+    const { ids } = await readRequestTranslation(pool, user, { endedSpaceId: spaceId }, personalPlace(user));
+    return ids.get(id.toLowerCase()) ?? id;
+  };
+  await inPlace(user, personalPlace(user), () => run(session, translate));
 }
 
 /** A request for the page of one item, by a session user. */

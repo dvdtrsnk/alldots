@@ -3,7 +3,7 @@
 import type { Pool, PoolClient } from "pg";
 import { z } from "zod";
 import { withTransaction } from "../db/pool.js";
-import { ConflictError } from "../errors.js";
+import { CardinalityViolationError, ConflictError } from "../errors.js";
 import { getItemById } from "../chokePoint/itemsStore.js";
 import { loadRelationEdgeContext } from "../chokePoint/relationEdgeContext.js";
 import type { RelationEdge } from "../chokePoint/relationOps.js";
@@ -76,7 +76,11 @@ async function databaseOf(client: PoolClient, itemId: string): Promise<string | 
   return rows[0]?.database_id;
 }
 
-async function edgeTargetOf(client: PoolClient, relation: RelationName, subjectId: string): Promise<string | null> {
+async function edgeTargetOf(
+  client: PoolClient,
+  relation: Pick<RelationName, "definitionId" | "side">,
+  subjectId: string,
+): Promise<string | null> {
   const [own, other] = endColumns(relation.side);
   // Both column names are literals, chosen by `endColumns`.
   const { rows } = await client.query<{ target_id: string }>(
@@ -94,6 +98,10 @@ interface PointableRelation extends RelationName {
   targetDatabaseKey: string;
   /** Whether an item holds at most one target by the property. */
   single: boolean;
+  /** Whether a target is held by at most one item. */
+  targetSingle: boolean;
+  /** Whether only the process that owns the property writes it. */
+  system: boolean;
 }
 
 function pointableRelation(
@@ -111,10 +119,14 @@ function pointableRelation(
       const databaseKey = [...schema.databases].find(([, id]) => id === databaseId)?.[0];
       const property = schema.properties.get(`${databaseKey}.${propertyKey}`);
       if (!property) return null;
-      const { targetDatabaseId, reldef } = await loadRelationEdgeContext(client, property.id);
+      const context = await loadRelationEdgeContext(client, property.id);
+      const { targetDatabaseId, reldef } = context;
       const targetDatabaseKey = [...schema.databases].find(([, id]) => id === targetDatabaseId)?.[0];
       const single = reldef.cardinality === "one_to_one" || (reldef.cardinality === "one_to_many" && name.side === "b");
-      return targetDatabaseKey === undefined ? null : { ...name, targetDatabaseKey, single };
+      const targetSingle =
+        reldef.cardinality === "one_to_one" || (reldef.cardinality === "one_to_many" && name.side === "a");
+      const system = context.property.owner === "system";
+      return targetDatabaseKey === undefined ? null : { ...name, targetDatabaseKey, single, targetSingle, system };
     }),
   );
 }
@@ -149,7 +161,7 @@ export async function canPoint(
   propertyKey: string,
   target: TenantPlace,
   targetId: string,
-): Promise<{ single: boolean } | null> {
+): Promise<{ single: boolean; system: boolean } | null> {
   const relation = await pointableRelation(pool, user, subject, databaseId, propertyKey);
   if (relation === null) return null;
   return (await isTargetOf(pool, user, target, targetId, relation.targetDatabaseKey)) ? relation : null;
@@ -175,14 +187,14 @@ export async function pointerEnds(
   user: MovedItemUser,
   request: PointerEdgeRequest,
   removing = false,
-): Promise<(PointerEnds & { single: boolean; side: "a" | "b" }) | null> {
+): Promise<(PointerEnds & { single: boolean; targetSingle: boolean; side: "a" | "b" }) | null> {
   const databaseId = await inPlace(user, request.subject, () =>
     withTransaction(pool, (client) => databaseOf(client, request.subjectId)),
   );
   if (databaseId === undefined) return null;
   const relation = await pointableRelation(pool, user, request.subject, databaseId, request.propertyKey);
   if (!relation) return null;
-  const { targetDatabaseKey, side, definitionId, single } = relation;
+  const { targetDatabaseKey, side, definitionId, single, targetSingle } = relation;
   if (!(await isTargetOf(pool, user, request.target, request.targetId, targetDatabaseKey, removing))) return null;
   const subject = { tenantId: request.subject.tenantId, id: request.subjectId };
   const target = { tenantId: request.target.tenantId, id: request.targetId };
@@ -196,6 +208,7 @@ export async function pointerEnds(
     itemB: b.id,
     definitionId,
     single,
+    targetSingle,
     side,
   };
 }
@@ -216,12 +229,40 @@ export interface HeldPointer {
   itemId: string;
 }
 
+/** One end of a relation that holds one item, and the refusal of a second. */
+interface SingleEnd {
+  place: TenantPlace;
+  side: "a" | "b";
+  itemId: string;
+  refusal: () => Error;
+}
+
+const otherSide = (side: "a" | "b"): "a" | "b" => (side === "a" ? "b" : "a");
+
+/** The refusal of a second item for an end of a relation that holds one. */
+function heldAlready(field: string): CardinalityViolationError {
+  return new CardinalityViolationError("The relation holds its only target already", {
+    field,
+    code: "cardinalityViolation",
+  });
+}
+
+/** Whether the end has an edge in the tenant in scope; with `lock` none appears until the transaction ends. */
+async function hasEdge(client: PoolClient, ends: PointerEnds, end: SingleEnd, lock: boolean): Promise<boolean> {
+  const name = `${ends.databaseKey}.${ends.relationKey}`;
+  const definition = (await readSystemSchema(client)).properties.get(name)?.definition;
+  if (!definition) return false;
+  if (lock) await lockEdgeInserts(client, definition.id);
+  return (await edgeTargetOf(client, { definitionId: definition.id, side: end.side }, end.itemId)) !== null;
+}
+
 /**
  * `null` when the relation is no system relation of the subject or the target is not one of its items. `admit` is told
  * the pointers the relation has and whether it holds one item, under the lock of the write, and refuses it by throwing.
- * With `full`, an edge of a relation that holds one item refuses the write too. A personal subject's edge is read in the
- * pointer's transaction. A space's is in another tenant: read before the pointer and again after it, and a pointer this
- * write made is taken back when an edge is there.
+ * With `full`, an edge of a relation that holds one item refuses the write too. A target held by at most one item
+ * refuses a second one, by an edge or by a pointer. An edge of the personal tenant is read in the pointer's transaction.
+ * A space's is read before the pointer and again after it, and a pointer this write made is taken back when an edge is
+ * there.
  */
 export async function writePointerEdge(
   pool: Pool,
@@ -231,41 +272,85 @@ export async function writePointerEdge(
   admit?: (held: readonly HeldPointer[], single: boolean) => void,
   full?: () => Error,
 ): Promise<RelationEdge | null> {
-  const { subject, subjectId, target, targetId } = request;
+  const { subject, subjectId, target, targetId, propertyKey } = request;
   if (subject.member !== null && target.member !== null) {
     throw new ConflictError("Shared projects cannot be linked", undefined, "item_link_elsewhere");
   }
   const ends = await pointerEnds(pool, user, request);
   if (!ends) return null;
-  const refusal = ends.single ? full : undefined;
-  const refuseSpaceEdge = async (undo?: () => Promise<void>): Promise<void> => {
-    if (!refusal || !subject.member) return;
-    const read = () => withTransaction(pool, (client) => edgeTargetOf(client, ends, subjectId));
-    if ((await inPlace(user, subject, read)) === null) return;
-    await undo?.();
-    throw refusal();
+  const single: SingleEnd[] = [];
+  if (ends.single && full) single.push({ place: subject, side: ends.side, itemId: subjectId, refusal: full });
+  if (ends.targetSingle) {
+    const refusal = () => heldAlready(propertyKey);
+    single.push({ place: target, side: otherSide(ends.side), itemId: targetId, refusal });
+  }
+  const refuseSpaceEdges = async (undo?: () => Promise<void>): Promise<void> => {
+    for (const end of single.filter((candidate) => candidate.place.member !== null)) {
+      const read = () => withTransaction(pool, (client) => hasEdge(client, ends, end, false));
+      if (!(await inPlace(user, end.place, read))) continue;
+      await undo?.();
+      throw end.refusal();
+    }
   };
-  await refuseSpaceEdge();
+  await refuseSpaceEdges();
   let made = false;
   const edge = await inPlace(user, personalPlace(user), () =>
     withTransaction(pool, async (client) => {
       const end = { ...ends, itemId: subjectId };
-      await lockPointerEnd(client, end);
+      const targetEnd = { ...ends, side: otherSide(ends.side), itemId: targetId };
+      // Both ends in the order of their ids, so two writes of one pair from either side cannot block each other.
+      const locked = ends.targetSingle ? [end, targetEnd].sort((a, b) => a.itemId.localeCompare(b.itemId)) : [end];
+      for (const one of locked) await lockPointerEnd(client, one);
       const held = await lockPointerTargets(client, end);
       admit?.(held, ends.single);
       made = !held.some((other) => other.itemId === targetId.toLowerCase());
-      if (refusal && !subject.member) {
-        await lockEdgeInserts(client, ends.definitionId);
-        if ((await edgeTargetOf(client, ends, subjectId)) !== null) throw refusal();
+      if (ends.targetSingle) {
+        const holders = await lockPointerTargets(client, targetEnd);
+        if (holders.some((other) => other.itemId !== subjectId.toLowerCase())) throw heldAlready(propertyKey);
+      }
+      for (const one of single.filter((candidate) => candidate.place.member === null)) {
+        if (await hasEdge(client, ends, one, true)) throw one.refusal();
       }
       const written = await upsertPersonalSpaceLink(client, { ...ends, metadata: JSON.stringify(metadata) });
       return toEdge(ends, written.id, written.metadata);
     }),
   );
-  await refuseSpaceEdge(async () => {
+  await refuseSpaceEdges(async () => {
     if (made) await removePointers(pool, user, [edge.id]);
   });
   return edge;
+}
+
+/**
+ * The items the pointers lead to that would be a second one for an end of the relation that holds one, when an edge
+ * between the subject and `targetId` is added: those of the subject, and the holders of the target.
+ */
+export async function listPointerRivals(
+  pool: Pool,
+  user: MovedItemUser,
+  subject: TenantPlace,
+  subjectId: string,
+  propertyKey: string,
+  targetId: string,
+): Promise<string[]> {
+  const databaseId = await inPlace(user, subject, () =>
+    withTransaction(pool, (client) => databaseOf(client, subjectId)),
+  );
+  if (databaseId === undefined) return [];
+  const relation = await pointableRelation(pool, user, subject, databaseId, propertyKey);
+  if (!relation) return [];
+  return inPlace(user, personalPlace(user), () =>
+    withTransaction(pool, async (client) => {
+      const rivals: string[] = [];
+      const collect = async (side: "a" | "b", itemId: string, own: string) => {
+        const pointers = await lockPointerTargets(client, { ...relation, side, itemId }, { lock: false });
+        rivals.push(...pointers.map((pointer) => pointer.itemId).filter((other) => other !== own.toLowerCase()));
+      };
+      if (relation.single) await collect(relation.side, subjectId, targetId);
+      if (relation.targetSingle) await collect(otherSide(relation.side), targetId, subjectId);
+      return rivals;
+    }),
+  );
 }
 
 /** `null` when there is no such pointer. */

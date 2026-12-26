@@ -17,7 +17,7 @@ import {
   type BlobStorageWriter,
 } from "@alldots/data";
 import { openRequestScope } from "./adapter/requestScope.js";
-import { uploadFromEndedSpace, writeMovedPage } from "./adapter/movedPages.js";
+import { runFromEndedSpace, writeMovedPage } from "./adapter/movedPages.js";
 import { optionalHeader, requireHeader } from "./adapter/requestValidation.js";
 import { statusForError, toErrorResponseBody } from "./adapter/errorContract.js";
 import { sendJson } from "./adapter/http.js";
@@ -111,7 +111,7 @@ export function createRecordingsRequestListener(
         const eventId = z.uuid().safeParse(req.headers["x-event-id"]);
         if (req.readableDidRead) throw error;
         if (req.headers["x-event-id"] === undefined) {
-          await uploadFromEndedSpace(pool, { req, res, spaceId }, error, upload);
+          await runFromEndedSpace(pool, { req, res, spaceId }, error, upload);
           return;
         }
         if (!eventId.success) throw error;

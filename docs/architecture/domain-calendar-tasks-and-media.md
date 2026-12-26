@@ -2210,7 +2210,8 @@ comes back from a shared project, which are `returnedRemoteStateStore.ts`'s), of
   `PUT /api/tasks/:id/completed-in-event/:eventId`, which completes it in one of its host Events, ended or not,
   replacing any edge to another Event, in the status write's
   transaction. A completion in an Event of another tenant is a pointer instead of an edge; the hook writes no edge
-  beside it, and reopening removes it. A task completed without the edge, from its own row on whatever day, reads `doneElsewhere` with that
+  beside it. Reopening a personal task removes it; a space's task keeps it until its project returns, which drops it.
+  A task completed without the edge, from its own row on whatever day, reads `doneElsewhere` with that
   day in every Event it sits in; a `done` task with neither the edge nor a completion day reads `done` in each
   (`tasks/taskStateInEvent.ts`).
 

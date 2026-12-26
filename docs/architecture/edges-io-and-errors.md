@@ -97,18 +97,24 @@ answer an empty list. An item of a disabled app module is not looked for.
   one transaction. A space's task, which the owner alone can close in an Event of their own, has its pointer in the
   personal tenant: the pointer is committed first and the status after it, and a repeat finishes a stop between them.
   The host-event `DELETE` routes remove a host pointer and, as for an edge, leave the completion. Reopening a personal
-  task, or closing it in an Event of its own tenant, removes its completion pointer; a space's task leaves it, since a
-  write in a space touches no personal tenant.
-  A pointer of a single-valued relation is refused when the item has an edge. A personal item's edge is read in the
-  pointer's transaction. A space's item and the pointer are in two tenants, so its edge is read before the pointer is
-  written and again after, and the pointer that write made is taken back.
+  task, or closing it in an Event of its own tenant, removes its completion pointer. A write in a space touches no
+  personal tenant, so a space's task keeps its pointer until its project returns, which drops every completion pointer
+  of a task that is not done.
+  A pointer of a single-valued relation is refused when the item has an edge, and one whose target is held by at most
+  one item when the target has an edge or another pointer. An edge of the personal tenant is read in the pointer's
+  transaction. A space's edge and the pointer are in two tenants, so it is read before the pointer is written and again
+  after, and the pointer that write made is taken back. The other way round, the route that adds an edge refuses one
+  beside such a pointer, which it reads before its own write. A space's item set to a personal project is still shown
+  under the space's root; its pointer takes effect when the project returns.
 - A repeated create whose item left answers that item, and a repeated action whose answer was stored in the tenant the
   item left answers from that stored response. A repeated task of an action item answers the task made where the
   request knows its transcript.
 - The former owner's request to a space whose project came back to them is followed into the personal tenant, from
   the commit of the return's move. The return keeps in `moved_ids` which id or key became which, so this works after
   the space is purged; after a second sharing the request goes through the personal tenant to the new space. Anybody
-  else gets the 404 of an unknown space.
+  else gets the 404 of an unknown space. An upload that names no item, the schema and a download of a blob by the id the
+  space had are answered from the personal tenant the same way, with `X-Alldots-Space: personal`. A blob that moved is
+  otherwise read at its new id alone, which the read of its item answers.
 
 The MCP endpoint (`/mcp`, `src/mcp/mcpHandler.ts`) authenticates by bearer token and dispatches the
 same generic catalog.

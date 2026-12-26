@@ -22,10 +22,10 @@ import {
   answerFromEndedSpace,
   enteringRequest,
   answerBeforeRoute,
-  settlingPointers,
   type FollowedRequest,
   type RouteAnswer,
 } from "./movedItems.js";
+import { settlingPointers } from "./movedPointers.js";
 import { databaseErrorResponse, toErrorResponseBody, statusForError } from "./errorContract.js";
 import { toItemEnvelopeWithBlobs } from "./itemEnvelope.js";
 import { logger } from "../logger.js";

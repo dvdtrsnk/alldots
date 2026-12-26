@@ -154,7 +154,8 @@ tenant_memberships (tenant_id, user_id)`, next to the single-column key to `user
   values the copy was made with (`base`), a copied file or subpage, or the inline database that moved and the hidden database its trashed rows
   stay in. A parked row is a row, or a part of one, that the space has no place for (`table_name`, `parked_row`), kept
   for the way back. A create key names the item it made and the space the item is in now. An id of the space has no
-  key, because it is a row of another tenant. Only `projectTransfer/` writes them, each through its own store.
+  key, because it is a row of another tenant. `projectTransfer/` writes them, each through its own store; the Tasks
+  process also writes and removes the completion pointers of `personal_space_links`, through that table's store.
 - An operation that writes in two tenants, as the attach of an Event, the hand-off of a task and the confirmation of an
   Inbox card into a space do, uses transactions in the person's personal tenant and in the space, each in its own scope,
   never one transaction over both. There is one exception: the move of a project between its owner's personal tenant and
@@ -361,7 +362,8 @@ The move makes the space `deleting`, which answers them as a space that does not
 - **What comes back.** A copy of a person or a company folds into its original with what a member changed in it, told
   by the values the copy was made with: an empty field is filled, and a value that differs is written to the original's
   notes, except a last contact, of which the later date holds. A pointer becomes an edge again, or stays when its other end is in
-  another space. A row that was parked returns when what it names still exists (a grant of a tool only when nothing of
+  another space, its relation has no room or the guard of the task or project tree refuses the edge. Where the pointer
+  set another place for an item the space keeps under its root, the pointer's edge takes the place of the root's. A row that was parked returns when what it names still exists (a grant of a tool only when nothing of
   its project waits for the owner), a newer row with the same key wins,
   and what does not return is counted by kind in `project_transfers.unrestored_counts`.
 - **The space is left empty.** The purge of a space whose project went back first checks for an item or a database that

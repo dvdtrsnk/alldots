@@ -806,6 +806,7 @@ const EXPECTED_RUNTIME_EXPORTS = [
   "listPendingApprovalRequests",
   "listPendingSpaceInvitations",
   "listPlaces",
+  "listPointerRivals",
   "listProjectAgentRuns",
   "listProjectMcpGrants",
   "listPropertiesByDatabase",

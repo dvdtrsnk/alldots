@@ -27,8 +27,9 @@ const HOST_POINTER = { databaseKey: "tasks", relationKey: "hostEvents" } as cons
  *
  * A personal task's pointer and status are written in one transaction, the pointer first, so the completion hook adds no
  * edge. A space's task and its pointer are in two tenants: the pointer is committed first and the status after it, and
- * a repeat finishes a stop between them. The Event is in another tenant than a write, which cannot hold it: one trashed
- * meanwhile leaves the completion written, as when it is trashed right after.
+ * a repeat finishes a stop between them. The write of a pointer in the Event's own tenant holds the Event. A personal
+ * task's write is in another tenant than its Event and cannot: a completion may land after the Event is trashed, and
+ * is answered as one trashed right after.
  */
 export async function completeTaskInMovedEvent(
   pool: Pool,
@@ -55,6 +56,12 @@ export async function completeTaskInMovedEvent(
   };
   const isHosted = async (client: PoolClient) =>
     (await listPointedItems(client, subjectId, HOST_POINTER)).includes(targetId);
+  /** For an Event of the tenant in scope, held until the commit. */
+  const lockLiveEvent = async (client: PoolClient) => {
+    const event = (await itemsStore.getItemsByIdsIncludingDeleted(client, [targetId]))[0];
+    const locked = event && (await itemsStore.lockItemById(client, event.databaseId, targetId));
+    return Boolean(locked && !locked.deletedAt);
+  };
   const writeStatus = (client: PoolClient, tasksDatabaseId: string) =>
     updateItemWithClient(
       client,
@@ -83,7 +90,7 @@ export async function completeTaskInMovedEvent(
       (await inSubject(lockTask)) !== null &&
       (await inPlace(user, personalPlace(user), () =>
         withTransaction(pool, async (client) => {
-          if (!(await isHosted(client))) return false;
+          if (!(await isHosted(client)) || !(await lockLiveEvent(client))) return false;
           await point(client);
           return true;
         }),

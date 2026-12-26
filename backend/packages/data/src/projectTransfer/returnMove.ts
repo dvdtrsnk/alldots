@@ -185,7 +185,7 @@ async function bringContent(half: TransferHalf, content: SpaceContent, first: bo
   // Last, but for what follows from the edges: the cardinality trigger locks each relation of the owner until the commit.
   const { own, touching } = sortEdges(content, target, ids, new Set(arrivingIds), unrestored);
   const others = [...touching, ...parked.edges];
-  await insertReturnedEdges(client, { own, touching: others, pointers }, unrestored);
+  await insertReturnedEdges(client, { own, touching: others, pointers }, transfer.projectItemId, unrestored);
   // A task that is in an event again takes its day from it.
   const hosted = tasksOfHostEdges(target, [...others, ...pointers]);
   await enqueueMovedTaskJobs(client, { itemIds: [...arrivingIds, ...hosted] }, hosted);
@@ -206,7 +206,7 @@ async function bringContent(half: TransferHalf, content: SpaceContent, first: bo
   // A device that still talks to the space names these.
   await keepMovedIds(client, spaceTenantId, [
     ...renamedColumns,
-    ...movedIds(content, target, { systemIds, folded, hiddenDatabases, renamedOptions: options }),
+    ...movedIds(content, target, { systemIds, folded, hiddenDatabases, blobIds, renamedOptions: options }),
   ]);
   await deleteCopies(client, spaceTenantId);
 }
@@ -221,6 +221,8 @@ function movedIds(
     folded: ReadonlyMap<string, string>;
     /** Hidden copies by original database. */
     hiddenDatabases: ReadonlyMap<string, string>;
+    /** The owner's blob by the space's. */
+    blobIds: ReadonlyMap<string, string>;
     renamedOptions: OptionKeys;
   },
 ): MovedId[] {
@@ -255,6 +257,7 @@ function movedIds(
     ...[...moved.folded].map(([copy, original]) => id(files.has(copy) ? "file" : "item", copy, original)),
     ...[...moved.hiddenDatabases].map(([original, hidden]) => id("database", hidden, original)),
     ...content.pages.map((page) => id("document", page.docId, page.itemId)),
+    ...[...moved.blobIds].map(([oldId, newId]) => id("blob", oldId, newId)),
   ];
 }
 

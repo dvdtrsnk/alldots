@@ -56,7 +56,10 @@ RLS in [tenancy-and-security.md](tenancy-and-security.md). Paths are relative to
     row it did not move.
 - A request that reaches an item after it moved can ask for an edge between a personal tenant and a space. It is written
   as the owner's pointer (`projectTransfer/pointerEdges.ts`), outside the choke point, after the relation and the target
-  database are checked as for an edge. A session user's REST set or clear of a
+  database are checked as for an edge; a system process's property is written by its own routes alone. A relation that
+  holds one item takes no second one from a pointer, at either end, and a session user's add of an edge beside a pointer
+  to another item is refused too. The rules of the task and project trees are not checked when a pointer is written;
+  they are when it becomes an edge. A session user's REST set or clear of a
   single-valued relation (`PUT /api/items/:id/relations/:propertyKey`) replaces or removes its pointer, a `DELETE`
   that names the pointer's target removes it, and the host-event `DELETE` routes remove host pointers. A task's
   completion pointer of a personal task is also removed by the Tasks process when the task is reopened and by
