@@ -549,24 +549,42 @@ describe("what another person changed in the space", () => {
     expect(await asOwner(pool, owner, (client) => getFireableHeartbeat(client, project.setup.dailyId))).not.toBeNull();
   });
 
-  it("still waits when the owner only switched off and on what an editor rewrote", async () => {
+  type OwnerChange = (client: PoolClient, heartbeatId: string) => Promise<unknown>;
+  const rename: OwnerChange = (client, heartbeatId) => updateHeartbeatName(client, heartbeatId, "Mine");
+  const newRule: OwnerChange = (client, heartbeatId) =>
+    updateHeartbeatRule(client, heartbeatId, { kind: "dailyTime", at: "09:00" });
+  const newTask: OwnerChange = (client, heartbeatId) => updateHeartbeatTask(client, heartbeatId, "Mine");
+  const switchOff: OwnerChange = (client, heartbeatId) => setHeartbeatEnabled(client, heartbeatId, false);
+  const offAndOn: OwnerChange = async (client, heartbeatId) => {
+    await switchOff(client, heartbeatId);
+    await setHeartbeatEnabled(client, heartbeatId, true);
+  };
+  const WAITS = { enabled: false, review_required: true };
+  const RUNS = { enabled: true, review_required: false };
+
+  it.each([
+    { does: "renames", after: "an editor rewrote", editorFirst: true, change: rename, back: WAITS },
+    { does: "gives a new rule to", after: "an editor rewrote", editorFirst: true, change: newRule, back: WAITS },
+    { does: "switches off and on", after: "an editor rewrote", editorFirst: true, change: offAndOn, back: WAITS },
+    { does: "writes the task of", after: "an editor rewrote", editorFirst: true, change: newTask, back: RUNS },
+    { does: "gives a new rule to", after: "nobody else touched", editorFirst: false, change: newRule, back: RUNS },
+    { does: "writes the task of", after: "nobody else touched", editorFirst: false, change: newTask, back: RUNS },
+    {
+      does: "switches off",
+      after: "nobody else touched",
+      editorFirst: false,
+      change: switchOff,
+      back: { enabled: false, review_required: false },
+    },
+  ])("returns as confirmed or not when the owner $does what $after", async ({ editorFirst, change, back }) => {
     const { id: projectId, setup: agent } = await newAgentProject();
     const shared = await share(projectId);
-    const daily = (await heartbeatsOf(shared.spaceId, projectId)).find((row) => row.name === "Daily");
-    await inSpace(shared, (client) => updateHeartbeatTask(client, daily?.id ?? "", THEIRS));
-    await runInTenant(
-      shared.spaceId,
-      () => withTransaction(pool, (client) => setHeartbeatEnabled(client, daily?.id ?? "", false)),
-      owner.userId,
-    );
-    await runInTenant(
-      shared.spaceId,
-      () => withTransaction(pool, (client) => setHeartbeatEnabled(client, daily?.id ?? "", true)),
-      owner.userId,
-    );
+    const daily = (await heartbeatsOf(shared.spaceId, projectId)).find((row) => row.name === "Daily")?.id ?? "";
+    if (editorFirst) await inSpace(shared, (client) => updateHeartbeatTask(client, daily, THEIRS));
+    await runInTenant(shared.spaceId, () => withTransaction(pool, (client) => change(client, daily)), owner.userId);
     await comeBack(projectId);
-    const back = (await heartbeatsOf(owner.tenantId, projectId)).find((row) => row.id === agent.dailyId);
-    expect(back).toMatchObject({ enabled: false, review_required: true });
+    const returned = (await heartbeatsOf(owner.tenantId, projectId)).find((row) => row.id === agent.dailyId);
+    expect(returned).toMatchObject(back);
   });
 
   it("can be discarded, and leaves the owner's instructions", async () => {

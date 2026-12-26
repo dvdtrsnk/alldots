@@ -771,8 +771,8 @@ it**, since an agent of a personal tenant writes to every database of its person
   Instructions the owner emptied last stay empty (`project_agent_guidance_versions.cleared_by`).
   A line the owner adds by resolving a drift finding leaves the text's writer and a proposed text as they were.
 - **Back, heartbeats.** A heartbeat updates its original. One whose name, task, rule and state are as the move made them
-  runs as before the sharing. A changed one takes the space's values when the owner changed it last
-  (`project_heartbeats.updated_by`); otherwise, like one a member made, and like an original whose copy is gone, it is
+  runs as before the sharing. A changed one takes the space's values when no change of another
+  person is unconfirmed (`project_heartbeats.updated_by` is then the tenant's owner); otherwise, like one a member made, and like an original whose copy is gone, it is
   switched off with `review_required`. Such a heartbeat is in no agent's manifest or listing and fires in no way until
   the owner switches it on or rewrites its task; switching it off, renaming or rescheduling it confirms nothing, and
   none of these by the owner takes over `updated_by` from another person. The drift heartbeat follows the active instructions. Each heartbeat keeps
