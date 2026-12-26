@@ -1,8 +1,10 @@
 import "../domainWriteHooks.js";
 import type { Pool } from "pg";
-import { runAsSystem } from "@alldots/shared";
+import { runAsSystem, runInTenant } from "@alldots/shared";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { z } from "zod";
+import { setFollowerRole } from "../calendar/calendarBindingStore.js";
+import { withTransaction } from "../db/pool.js";
 import { CalendarSyncWriteUnsupportedError } from "../calendar/sync/adapter.js";
 import { changeSpaceMemberRole, leaveSpace } from "../tenancy/spaceMembers.js";
 import { remoteEvent } from "../testSupport/accountCalendarFixture.js";
@@ -336,5 +338,91 @@ describe("a version of a copy that follows of a day whose item is in the space's
     const versions = await worlds.exceptionVersions(b);
     expect(versions).toHaveLength(1);
     expect(versions[0]).not.toHaveProperty("awaitsMerge");
+  });
+
+  type Followed = Awaited<ReturnType<typeof followed>>;
+  interface Switch {
+    what: string;
+    off: (t: Followed) => Promise<unknown>;
+    on: (t: Followed) => Promise<unknown>;
+    /** The copy is the source by the end, so that its own calendar gets the restore. */
+    takesOver?: true;
+  }
+  const memberRole = ({ world: { space, owner, b } }: Followed, role: "viewer" | "editor") =>
+    runAsSystem("test", () =>
+      changeSpaceMemberRole(pool, { spaceId: space, actorUserId: owner.userId, memberUserId: b.userId, role }),
+    );
+  const bindingRole = async ({ world: { space, b } }: Followed, role: "attendee" | "observer") => {
+    const { rows } = await admin.query(
+      "SELECT id FROM space_event_bindings WHERE tenant_id = $1 AND user_id = $2 AND state = 'active'",
+      [space, b.userId],
+    );
+    const { id } = z.object({ id: z.string() }).parse(rows[0]);
+    await runInTenant(space, () => withTransaction(pool, (client) => setFollowerRole(client, space, id, role)));
+  };
+  const readOnly = async ({ world: { b } }: Followed, value: boolean) => {
+    b.fake.updateCalendar("work", { readOnly: value });
+    await worlds.pass(b);
+  };
+
+  it.each<Switch>([
+    {
+      what: "the source's write-through goes off",
+      off: ({ world }) => worlds.writeThrough(world, world.a, false),
+      on: ({ world }) => worlds.writeThrough(world, world.a, true),
+    },
+    {
+      what: "its calendar becomes read-only",
+      off: (t) => readOnly(t, true),
+      on: (t) => readOnly(t, false),
+    },
+    {
+      what: "its member becomes a viewer",
+      off: (t) => memberRole(t, "viewer"),
+      on: (t) => memberRole(t, "editor"),
+    },
+    {
+      what: "its binding becomes an attendee's",
+      off: (t) => bindingRole(t, "attendee"),
+      on: (t) => bindingRole(t, "observer"),
+    },
+    {
+      what: "its copy becomes the source",
+      off: async ({ world }) => {
+        await runAsSystem("test", () => leaveSpace(pool, world.space, world.a.userId));
+        await worlds.writeThrough(world, world.b, true);
+      },
+      on: () => Promise.resolve(),
+      takesOver: true,
+    },
+  ])("stays left while the item is in the trash when $what", async ({ off, on, takesOver }) => {
+    const t = await followed();
+    const { world, id, move } = t;
+    const { b, owner } = world;
+    await worlds.trash(world, owner, id);
+    await move({ place: "Clinic" });
+    await off(t);
+    await worlds.pass(b);
+    expect(await worlds.exceptionVersions(b)).toMatchObject([{ provided: { fields: { place: "Clinic" } } }]);
+
+    await on(t);
+    await worlds.restore(world, owner, id);
+    for (let round = 0; round < 3; round += 1) {
+      const sender = takesOver ? b : world.a;
+      await worlds.push(world, sender, id);
+      await worlds.pass(sender);
+      await worlds.pass(b);
+    }
+    expect((await worlds.stored(id)).properties.place).toBe("Clinic");
+  });
+
+  it("stays left while a change of the space waits, when its calendar becomes read-only", async () => {
+    const t = await followed();
+    const { world, id, move } = t;
+    await worlds.edit(world, world.owner, id, { name: "Retro" });
+    await move({ place: "Clinic" });
+    await readOnly(t, true);
+    await worlds.pass(world.b);
+    expect(await worlds.exceptionVersions(world.b)).toMatchObject([{ provided: { fields: { place: "Clinic" } } }]);
   });
 });

@@ -59,10 +59,8 @@ it.each([{ moves: false }, { moves: true }])(
       expect(await active(world, seriesId)).toEqual(["a other sourceOfTruth"]);
     }
     await worlds.restore(world, b, dayId);
-    const kinds: string[] = [];
     for (let run = 0; run < 4; run += 1) {
       const { kind } = await worlds.push(world, a, dayId);
-      kinds.push(kind);
       if (kind !== "superseded" && kind !== "waiting") break;
       await worlds.pass(a);
     }

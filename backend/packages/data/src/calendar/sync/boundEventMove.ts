@@ -1,4 +1,3 @@
-import { EVENT_SERIES_ID_PROPERTY_KEY } from "../eventOccurrenceId.js";
 // What a move of a bound event between the source member's own calendars brings along. The deletion of the source's copy
 // makes the member's other copy the Event's source of truth (`applyMasterDeletion`), and in the same transaction of the
 // space this module does what a push that meets a provider's change does: what the member changed on the way is written to
@@ -10,6 +9,7 @@ import { EVENT_SERIES_ID_PROPERTY_KEY } from "../eventOccurrenceId.js";
 // A day the member changed in the copy while it followed is not lost with that, nor when the copy becomes the source in
 // any other way than a move: its state holds what the member started from (`boundEventDay.ts`), and the first pass that
 // finds the copy to be the source settles it (`settleNamedDay`).
+import { EVENT_SERIES_ID_PROPERTY_KEY } from "../eventOccurrenceId.js";
 import { cancelGoneDays } from "./boundEventCancellation.js";
 import { isDeepStrictEqual } from "node:util";
 import type { Pool, PoolClient } from "pg";

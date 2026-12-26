@@ -77,7 +77,7 @@ import {
   fieldsOfDayBase,
 } from "./boundEventDay.js";
 import { replacedIn } from "./boundEventOverwritten.js";
-import { bringsSomething, dayWithChoices, leftOf, leftOfTrashedDay, whileWaiting } from "./boundEventLeft.js";
+import { bringsSomething, dayWithChoices, leftOf, leftOfTrashedDay, stillLeft, whileWaiting } from "./boundEventLeft.js";
 import type { BoundChangeOptions, BoundSpaceOutcome, SourceVersionRead } from "./boundEventSyncTypes.js";
 import { enqueueCalendarBoundEventPush } from "./calendarAccountSyncEnqueue.js";
 import { applyMasterDeletion, cancelGoneDays } from "./boundEventCancellation.js";
@@ -900,6 +900,10 @@ async function applyChange(
     if (waits !== null) return waits;
     await cancelItem(client, events.id, row.spaceEventId, binding.userId);
     return applied;
+  }
+  if (!mayWrite && !isSource && change.kind === "update") {
+    const left = await stillLeft(client, events.id, change, source);
+    if (left !== null) return { ...applied, left };
   }
   if (change.kind === "create") {
     // The record of the pairing stays in the state after this copy became the source or another member's did.
