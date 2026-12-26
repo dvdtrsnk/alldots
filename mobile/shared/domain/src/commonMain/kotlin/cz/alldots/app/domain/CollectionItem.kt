@@ -75,6 +75,9 @@ data class RelatedCollection(
     val filter: FilterTree?,
 )
 
+/** What is connected to an item, and the names of the shared projects that did not answer for it. */
+data class RelatedAnswer(val collections: List<RelatedCollection>, val unavailableProjects: List<String> = emptyList())
+
 /** A page of the item's own document as Markdown with the token a replace passes back. */
 data class PageContent(val markdown: String, val etag: String)
 

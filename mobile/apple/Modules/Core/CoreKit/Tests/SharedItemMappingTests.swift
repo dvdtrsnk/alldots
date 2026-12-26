@@ -192,7 +192,7 @@ final class SharedItemMappingTests: XCTestCase {
             ownsSpace: false,
             readOnly: false,
             attribution: nil,
-            picture: nil, move: noMove(), personalLinks: []
+            picture: nil, move: noMove(), personalLinks: [], unavailableProjects: []
         )
         XCTAssertEqual(
             SharedItemScreenModel.state(state).project,
@@ -235,7 +235,7 @@ final class SharedItemMappingTests: XCTestCase {
             ownsSpace: false,
             readOnly: false,
             attribution: nil,
-            picture: nil, move: noMove(), personalLinks: []
+            picture: nil, move: noMove(), personalLinks: [], unavailableProjects: []
         )
         let mapped = SharedItemScreenModel.state(state)
         XCTAssertEqual(mapped.phase, .error)
@@ -349,7 +349,8 @@ private extension SharedItemMappingTests {
             attribution: attribution,
             picture: SharedSDK.ItemPicture(propertyKey: "cover", blobId: "b1"),
             move: SharedSDK.ItemMoveView(offer: nil, working: working, preparing: false, refusal: nil, failure: nil),
-            personalLinks: personalLinks
+            personalLinks: personalLinks,
+            unavailableProjects: []
         )
     }
 

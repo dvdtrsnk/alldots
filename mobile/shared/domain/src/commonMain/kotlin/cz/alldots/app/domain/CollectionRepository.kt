@@ -32,6 +32,10 @@ interface CollectionReads {
      */
     suspend fun related(itemId: String, includeSubprojects: Boolean): RepositoryResult<List<RelatedCollection>>
 
+    /** [related], with the shared projects whose part of it is missing. */
+    suspend fun relatedAnswer(itemId: String, includeSubprojects: Boolean): RepositoryResult<RelatedAnswer> =
+        related(itemId, includeSubprojects).map { RelatedAnswer(it) }
+
     /** What deleting the item would reach; it changes nothing. */
     suspend fun deleteImpact(itemId: String): RepositoryResult<DeleteImpact>
 

@@ -7,6 +7,7 @@ import cz.alldots.app.domain.CollectionPage
 import cz.alldots.app.domain.CollectionQuery
 import cz.alldots.app.domain.CollectionScope
 import cz.alldots.app.domain.QUERY_ALL_LIMIT
+import cz.alldots.app.domain.RelationTarget
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.SharedProject
 import cz.alldots.app.domain.Tenant
@@ -41,12 +42,23 @@ private fun Tenant.key(): String = spaceId ?: PERSONAL_TENANT
 
 /**
  * The pages of a list of several tenants: each is asked the same, and their items are put in one order, a page of the
- * list at a time. [seen] makes the items of a shared project the ones the person knows.
+ * list at a time. [seen] makes the items of a shared project the ones the person knows, with what [around] read for
+ * all of them at once.
  */
 internal class MergedPages(
     private val shared: SharedContent,
     private val selections: TenantSelections,
-    private val seen: suspend (CollectionDatabase, List<CollectionItem>, SharedProject?) -> List<CollectionItem>,
+    private val around: suspend (
+        CollectionDatabase,
+        Map<SharedProject, List<CollectionItem>>,
+        List<CollectionItem>,
+    ) -> Map<String, RelationTarget>,
+    private val seen: suspend (
+        CollectionDatabase,
+        List<CollectionItem>,
+        SharedProject?,
+        Map<String, RelationTarget>,
+    ) -> List<CollectionItem>,
 ) {
     /** One page out of several tenants, each asked the same from where it is. */
     suspend fun merge(
@@ -196,12 +208,28 @@ internal class MergedPages(
                         it.toDomain(database).copy(databaseId = database.id, tenant = source.tenant)
                     }
                     shared.tenants.learn(read.map { it.id }, source.tenant)
-                    items[source.tenant] = if (asRead) read else seen(database, read, source.project)
+                    items[source.tenant] = read
                     page.value.nextCursor?.let { next[source.tenant] = it }
                 }
             }
         }
+        if (!asRead) makeKnown(database, readable, items)
         return RepositoryResult.Content(Pages(items, next, failed))
+    }
+
+    private suspend fun makeKnown(
+        database: CollectionDatabase,
+        sources: List<Source>,
+        items: MutableMap<Tenant, List<CollectionItem>>,
+    ) {
+        val answered = sources.mapNotNull { source ->
+            val project = source.project ?: return@mapNotNull null
+            items[source.tenant]?.let { project to it }
+        }.toMap()
+        val parents = around(database, answered, items.values.flatten())
+        sources.forEach { source ->
+            items[source.tenant]?.let { items[source.tenant] = seen(database, it, source.project, parents) }
+        }
     }
 
     /**

@@ -1600,7 +1600,7 @@ A shared project lives in a tenant of its own and stays one of the person's proj
   (`shared/presentation`) asks for a confirmation when they do. The move goes out after every waiting change and is never
   queued.
 
-Every project read from a space, in a list and on its own page, goes through `SharedProjectView`, which makes it the
+Every project read from the space of a shared project, in a list and on its own page, goes through `SharedProjectView`, which makes it the
 project the person had:
 
 | What | From where |
@@ -1629,7 +1629,9 @@ What a list of the person reads besides their own items, without a shared projec
 | everything else | none |
 
 A screen of a shared project merges its list of projects with the personal tenant's and every other shared project's,
-so that the areas and the parent of the person are on it. A read of a shared tenant that fails names its project in `unavailableProjects` and leaves the
+so that the areas and the parent of the person are on it. The parent of a shared root is taken from the items the list
+already holds; the others are looked for once for all roots, in the whole list of projects of each tenant that holds
+one. A read of a shared tenant that fails names its project in `unavailableProjects` and leaves the
 rest of the list; a failed personal read fails the list. What the merge remembers of a tenant (its reads and writes,
 copies, parents, options and relation ids) has one owner, `TenantStates`, which drops it when the session is another one
 or the space was lost since. The screens and the offline warm-up reach it from several threads, so each of these values
@@ -1651,7 +1653,9 @@ can and answers a failure.
   list of everything, searched or filtered ones included, a copy is always left out; in a list related to an item or
   selected by a relation's filter, it is left out only when its original is in the list.
   A shared project that does not answer adds nothing to the counts of facets, and the list names it in
-  `unavailableProjects`; it adds nothing to the related counts of an item either. A personal read that the counting on the device needs and that fails leaves the server's counts
+  `unavailableProjects`; in the related counts of an item it adds nothing and is
+  named in `ItemState.unavailableProjects`. The order of a new pin is not made up while a shared project does not answer:
+  the pin is refused. A personal read that the counting on the device needs and that fails leaves the server's counts
   as they are, for every facet of the request.
 
 What a write of a screen does where the person shares projects:

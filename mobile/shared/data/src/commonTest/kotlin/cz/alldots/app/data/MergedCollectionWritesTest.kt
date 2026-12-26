@@ -148,6 +148,17 @@ class MergedCollectionWritesTest {
         }
     }
 
+    @Test fun `a pin is refused while a shared project cannot say its order`() = runTest {
+        val world = world()
+        world.server.failing += "s1"
+
+        val pinned = mapOf("pinned" to FieldValue.Flag(true))
+        val result = world.writes.update(world.projects, "other", "1", pinned, null)
+
+        assertEquals(RepositoryResult.Failure(FailureKind.UNAVAILABLE), result)
+        assertEquals(emptyList(), world.sent())
+    }
+
     @Test fun `a deletion of a shared root sends nothing and its subproject is deleted in the space`() = runTest {
         val world = world()
 

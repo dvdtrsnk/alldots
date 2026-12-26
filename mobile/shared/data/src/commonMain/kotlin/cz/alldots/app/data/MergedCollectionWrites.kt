@@ -49,7 +49,7 @@ class MergedCollectionWrites(
      * what is the person's own there is not known; a personal one goes on.
      */
     private suspend fun projectsFor(tenant: Tenant): RepositoryResult<List<SharedProject>> =
-        when (val read = shared.listed()) {
+        when (val read = shared.listed(tenant)) {
             is RepositoryResult.Content -> read
             is RepositoryResult.Failure ->
                 if (tenant == Tenant.Personal) RepositoryResult.Content(emptyList()) else read
@@ -138,9 +138,14 @@ class MergedCollectionWrites(
     private suspend fun nextPinnedOrder(database: CollectionDatabase): RepositoryResult<Double> {
         val pinned = FilterTree("""{"type":"equals","property":"$PINNED_KEY","value":true}""")
         val query = CollectionQuery(quickFilter = pinned)
-        return QueryAllItems(reads)(database, query).map { items ->
-            val orders = items.mapNotNull { (it.values[PINNED_ORDER_KEY] as? FieldValue.Number)?.number }
-            (orders.maxOrNull() ?: 0.0) + 1
+        return QueryAllItems(reads).whole(database, query).then { pinnedNow ->
+            // A project that does not answer may hold the highest order, so none is made up without it.
+            if (pinnedNow.unavailableProjects.isNotEmpty()) {
+                RepositoryResult.Failure(FailureKind.UNAVAILABLE)
+            } else {
+                val orders = pinnedNow.items.mapNotNull { (it.values[PINNED_ORDER_KEY] as? FieldValue.Number)?.number }
+                RepositoryResult.Content((orders.maxOrNull() ?: 0.0) + 1)
+            }
         }
     }
 
@@ -271,8 +276,15 @@ class MergedCollectionWrites(
         optionWrites(property).then { it.removeOption(property, key) }
 
     /** An area of a project is the person's own, on whichever screen its choices are edited. */
+    @Suppress("ReturnCount") // Each early return is a case with nothing more to do.
     private suspend fun optionWrites(property: CollectionProperty): RepositoryResult<CollectionWrites> {
         if (own == Tenant.Personal || property.key != WorkKeys.TAGS) return RepositoryResult.Content(writes(own))
+        val projects = when (val read = projectsFor(own)) {
+            is RepositoryResult.Failure -> return read
+            is RepositoryResult.Content -> read.value
+        }
+        // The areas of a space made by hand are its own.
+        if (projects.none { Tenant.Space(it.space.id) == own }) return RepositoryResult.Content(writes(own))
         return schemaOf(Tenant.Personal).then { personal ->
             val areas = personal.database(PROJECTS_DATABASE_KEY)?.property(WorkKeys.TAGS)?.id
             RepositoryResult.Content(writes(if (property.id == areas) Tenant.Personal else own))

@@ -308,6 +308,55 @@ class MergedCollectionReadsTest {
         assertEquals(1, server.batches.size)
     }
 
+    @Test fun `the parents of fifty shared projects are read from the page or in one batch`() = runTest {
+        listOf(true, false).forEach { onThePage ->
+            val server = ScriptedTenants().apply {
+                projects = List(50) { Shared("s$it", "p$it", parent = "above$it") }
+                projects.forEach { add(it.space, project(it.id)) }
+                if (onThePage) repeat(50) { add(MINE, project("above$it")) }
+            }
+            val reads = server.reads()
+            val database = server.database(reads, "projects")
+            // A page of one item of each tenant does not bring the parents.
+            val query = CollectionQuery(sort = BY_NAME, limit = if (onThePage) 100 else 1)
+            if (!onThePage) repeat(50) { server.add(MINE, project("above$it")) }
+            reads.query(database, query).value()
+            server.batches.clear()
+            server.requests.clear()
+
+            val page = reads.query(database, query).value()
+
+            assertEquals(listOf(51), server.batches, "$onThePage")
+            assertEquals(emptyList(), server.requests.filter { "/api/items/" in it }, "$onThePage")
+            val extra = server.requests.count { it == "$MINE POST /api/databases/$MINE-projects/query" } - 1
+            assertEquals(if (onThePage) 0 else 1, extra, server.requests.toString())
+            if (onThePage) {
+                val root = page.items.single { it.id == "p7" }
+                assertEquals(listOf("above7"), root.targetIds("parent"))
+            }
+        }
+    }
+
+    @Test fun `parents inside spaces are read once for all the roots below them`() = runTest {
+        val server = ScriptedTenants().apply {
+            projects = List(50) { Shared("s$it", "p$it", parent = "inner$it") }
+            projects.forEach { add(it.space, project(it.id)) }
+        }
+        val reads = server.reads()
+        val database = server.database(reads, "projects")
+        val query = CollectionQuery(sort = BY_NAME, limit = 100)
+        reads.query(database, query).value()
+        server.batches.clear()
+        server.requests.clear()
+
+        reads.query(database, query).value()
+
+        // No space is known to hold them, so the person's projects are read once more, and nothing one by one.
+        assertEquals(listOf(51), server.batches)
+        assertEquals(emptyList(), server.requests.filter { "/api/items/" in it })
+        assertEquals(2, server.requests.count { it == "$MINE POST /api/databases/$MINE-projects/query" })
+    }
+
     @Test fun `a tenant that fails is named and the rest is shown, a failed personal read fails`() = runTest {
         val server = ScriptedTenants().apply {
             projects = listOf(Shared("s1", "b", name = "Garden"), Shared("s2", "c", name = "Roof"))

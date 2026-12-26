@@ -123,9 +123,9 @@ internal class SpaceMembership(private val api: AuthenticatedApi) {
 
     private var projects: Pair<StoredSession, Set<String>>? = null
 
-    /** Whether the last list read in this session holds no space of a shared project. */
-    val holdsNoProject: Boolean
-        get() = projects?.let { (session, spaces) -> spaces.isEmpty() && session == api.session() } == true
+    /** The spaces of a shared project by the last list read in this session, or `null` where none was read in it. */
+    val sharedProjectSpaces: Set<String>?
+        get() = projects?.let { (session, spaces) -> spaces.takeIf { session == api.session() } }
 
     /**
      * Reads the list and ends each space it no longer names, by what became of it: lost, returned, or left for the next
