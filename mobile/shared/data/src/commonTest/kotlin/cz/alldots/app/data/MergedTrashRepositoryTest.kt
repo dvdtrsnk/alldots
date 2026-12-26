@@ -197,10 +197,10 @@ class MergedTrashRepositoryTest {
         Triple(Answer.OK, Answer.REFUSED, AccountRestoreStatus.RESTORED to AccountRestoreStatus.NOT_FOUND),
         Triple(Answer.OK, Answer.FAILED, AccountRestoreStatus.RESTORED to AccountRestoreStatus.FAILED),
         Triple(Answer.REFUSED, Answer.OK, AccountRestoreStatus.FAILED to AccountRestoreStatus.RESTORED),
-        Triple(Answer.REFUSED, Answer.REFUSED, null),
+        Triple(Answer.REFUSED, Answer.REFUSED, AccountRestoreStatus.FAILED to AccountRestoreStatus.NOT_FOUND),
         Triple(Answer.REFUSED, Answer.FAILED, null),
         Triple(Answer.FAILED, Answer.OK, AccountRestoreStatus.FAILED to AccountRestoreStatus.RESTORED),
-        Triple(Answer.FAILED, Answer.REFUSED, null),
+        Triple(Answer.FAILED, Answer.REFUSED, AccountRestoreStatus.FAILED to AccountRestoreStatus.NOT_FOUND),
         Triple(Answer.FAILED, Answer.FAILED, null),
     )
 

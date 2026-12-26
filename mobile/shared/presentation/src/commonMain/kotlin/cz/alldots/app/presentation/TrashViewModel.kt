@@ -57,7 +57,8 @@ class TrashViewModel internal constructor(
     private fun load(tab: TrashTab) {
         loadJob?.cancel()
         cursor = null
-        update { TrashState(tab = tab) }
+        // A failed restore stays told until the person dismisses it or restores again.
+        update { TrashState(tab = tab, writeFailure = it.writeFailure) }
         loadJob = viewModelScope.launch {
             when (tab) {
                 TrashTab.ITEMS -> {
@@ -141,10 +142,9 @@ class TrashViewModel internal constructor(
                 is Answer.Rejected -> update { it.copy(working = false, writeFailure = Failed(result.kind)) }
                 is Answer.Done -> {
                     emit(result.value.toEffect(before))
-                    load(before.tab)
-                    // Set after the reload began, which clears the state: the rest of the restore is still to be told.
                     result.value.firstNotNullOfOrNull { it.failure }
                         ?.let { kind -> update { it.copy(writeFailure = Failed(kind)) } }
+                    load(before.tab)
                 }
             }
         }

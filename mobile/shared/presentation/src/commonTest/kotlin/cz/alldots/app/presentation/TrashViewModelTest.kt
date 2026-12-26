@@ -330,6 +330,10 @@ class TrashViewModelTest : MainDispatcherTest() {
 
             assertEquals(listOf<TrashEffect>(TrashEffect.Restored(1, 0, "Úkoly")), effectsOf(vm))
             assertEquals(FailureKind.UNAVAILABLE, vm.state.value.writeFailure?.kind)
+
+            vm.onAction(TrashAction.Retry)
+            runCurrent()
+            assertEquals(FailureKind.UNAVAILABLE, vm.state.value.writeFailure?.kind)
             vm.close()
         }
 

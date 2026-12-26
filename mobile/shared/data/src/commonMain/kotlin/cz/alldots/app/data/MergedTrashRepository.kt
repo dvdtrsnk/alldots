@@ -180,6 +180,7 @@ class MergedTrashRepository(
                     results += read.value.results.map { AccountRestoreResult(it.id, it.status.toRestoreStatus()) }
                 }
                 is RepositoryResult.Failure -> if (answer.isRefusal()) {
+                    answered = true
                     results += idsOf(tenant).map { AccountRestoreResult(it, AccountRestoreStatus.NOT_FOUND) }
                 } else {
                     broken = read
