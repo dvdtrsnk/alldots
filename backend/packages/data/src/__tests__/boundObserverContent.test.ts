@@ -2,7 +2,7 @@ import "../domainWriteHooks.js";
 import { randomUUID } from "node:crypto";
 import ICAL from "ical.js";
 import type { Pool } from "pg";
-import { runAsSystem } from "@alldots/shared";
+import { runAsSystem, runInTenant } from "@alldots/shared";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { z } from "zod";
 import { getSourceOfTruthBinding, lockSourceRows, moveSourceToOwnCopy } from "../calendar/calendarBindingStore.js";
@@ -636,7 +636,7 @@ describe("the member's own copy that takes over from the event they shared", () 
 
   it("goes on with the private details it stored when the source moves to a merged copy", async () => {
     const { world, seriesId } = await mergedCopy();
-    await runAsSystem("test", () =>
+    await runInTenant(world.space, () =>
       withTransaction(pool, async (client) => {
         await lockSourceRows(client, world.space, [seriesId]);
         const source = await getSourceOfTruthBinding(client, world.space, seriesId);
