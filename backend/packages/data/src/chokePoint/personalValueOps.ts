@@ -34,6 +34,8 @@ export interface SetPersonalValuesOptions {
   actingUserId?: string;
   humanWriterUserId?: string;
   writer?: WriterIdentity;
+  /** By key, the personal Event a pairing took the member's value from. */
+  copiedFrom?: Readonly<Record<string, string>>;
 }
 
 function personalPropertiesNamed(properties: PropertyRow[], keys: readonly string[]): Map<string, PropertyRow> {
@@ -124,7 +126,10 @@ export async function setPersonalValuesWithClient(
   for (const [key, property] of named) {
     const value = input.values[key];
     if (value === null) await deleteMemberValue(client, { userId, itemId: item.id, propertyId: property.id });
-    else await upsertMemberValue(client, { userId, itemId: item.id, propertyId: property.id, value });
+    else {
+      const copiedFrom = options.copiedFrom?.[key];
+      await upsertMemberValue(client, { userId, itemId: item.id, propertyId: property.id, value, copiedFrom });
+    }
   }
   await runPersonalValueWriteHooks({ client, database, item, userId, writer, values: input.values, previous });
   runAfterCommit(client, () =>

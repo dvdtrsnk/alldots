@@ -52,6 +52,18 @@ Exact changes in `issues/items/sp-384c97b9-5b1b-4a67-97d8-55cfd9709af0.md` (line
 - ````` `MoveProject.kt`, `FindRelationTargets.kt`, ````` became ````` `MoveProject.kt`, `CloseSubprojects.kt`, `FindRelationTargets.kt`, `````
 - ````` the search order and what an unreachable project does; ````` became ````` the search order and what an unreachable project does, to a list and to the facet counts; `````
 
+## How a read learns that there is no shared project (2026-12-26)
+
+Question: the record says that a space made by hand and an empty list of shared projects are answered "with the same requests". How does a read know that it is in one of these cases? Asked by the controller. Read in the branch of 12/08 at `6f41b56d4` (`SharedContent.listed`, `HttpSharedProjectsRepository.sharedProjects`, `SpaceMembership`).
+
+- **The list of spaces may be read first, until the device knows it** (chosen). Nothing else says whether there is a shared project. *The same requests word by word* is rejected: a read before the list is known would have to answer without the shared projects, and they would be missing from the first list a person opens. *Wait for the sync socket* is rejected: without a connection to it no list would open.
+- **The places only when the list names a shared project** (chosen, as the branch does). They are of shared projects alone, so a person without one never asks for them. *Both at the same moment* is rejected: it would be a second request for nothing.
+- The answers stay those of today, and no space is asked anything for them. The first section of this file quotes the earlier wording as it was then.
+
+Exact changes in `issues/items/sp-384c97b9-5b1b-4a67-97d8-55cfd9709af0.md`:
+
+- ````` A space made by hand (no `Space.project`) and an empty list of shared projects answer exactly as today, with the same requests. ````` became ````` A space made by hand (no `Space.project`) and an empty list of shared projects answer exactly as today, and nothing is asked of a shared tenant for them. Only the list of spaces says that it is one of these two cases, so one request may be new: a read that runs before the device knows that list in this session (it learns it when the sync socket connects, and from every later read of the membership) asks for `GET /api/spaces` first, and for `GET /api/shared-projects/places` after it only when the list names a shared project. Until the list is known, each such read may ask again; from then on the requests are those of today. `````
+
 ## Actor and model
 
-Actor: claude-delegated-by-david, in thr_i2njp3g943 for the controller thr_47nas5ebvw. Model: claude-opus-5-6. Date: 2026-12-25, *Files that the limits on size made, and the database ids of a space offline* and *Facet counts without an answer, and one rule for a close* 2026-12-26.
+Actor: claude-delegated-by-david, in thr_i2njp3g943 for the controller thr_47nas5ebvw. Model: claude-opus-5-6. Date: 2026-12-25, *Files that the limits on size made, and the database ids of a space offline*, *Facet counts without an answer, and one rule for a close* and *How a read learns that there is no shared project* 2026-12-26.

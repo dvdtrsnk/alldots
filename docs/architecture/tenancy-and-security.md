@@ -74,7 +74,7 @@ status_changed_at)` is global. `users.tenant_id` is `NOT NULL UNIQUE` and names 
 - A reference from a tenant table to a user is `(tenant_id, <user column>) REFERENCES
 tenant_memberships (tenant_id, user_id)`, next to the single-column key to `users (id)`. It accepts a member
   of the row's tenant in any state and refuses everyone else.
-- `member_property_values(tenant_id, user_id, item_id, property_id, value, updated_at)` holds one member's value of a
+- `member_property_values(tenant_id, user_id, item_id, property_id, value, updated_at, copied_from)` holds one member's value of a
   personal property of a space item. It is a tenant table with both row-level policies; `alldots_data` writes it and
   `alldots_side` only reads. Its keys are `(tenant_id, user_id)` to `tenant_memberships`, `(tenant_id, item_id)` to
   `items` and `(tenant_id, property_id)` to `properties`, the last two deleting the row with the item or property.
@@ -1265,7 +1265,8 @@ decides what is pushed is always their own, read in their personal tenant.
   `repeatable_read` transaction, so every file describes one instant.
 - Of a space it exports the tables `SPACE_EXPORT_TABLES` (`tenancy/spaceExportTables.ts`) names as exported. Every tenant
   table is in exactly one class there, and `tenantExport.test.ts` fails for one without a class. The shared content of
-  the space is exported whole. Of `member_property_values` the archive holds the rows of the member who requested it.
+  the space is exported whole. Of `member_property_values` the archive holds the rows of the member who requested it,
+  without `copied_from`.
   Left out are what is addressed to one member (notifications, preferences, problems), the owner's agent work (run
   steps, Semp threads, approval requests, grants, AI calls), secrets, technical state and the tables only a personal
   tenant writes. The properties a module withholds from the other members (`registerSpaceOwnerOnlyProperties`) are

@@ -27,7 +27,7 @@ import {
   dayOfStart,
   EVENT_CANCELLED_PROPERTY_KEY,
   EVENT_RECURRENCE_ID_PROPERTY_KEY,
-  startsAt,
+  exclusionsAt,
 } from "../syncedEventFields.js";
 import type { RemoteEvent, RemoteEventFields } from "./adapter.js";
 import {
@@ -86,8 +86,6 @@ import { dayWithChoices } from "./boundEventLeft.js";
 import {
   applyBoundChangeInSpace,
   cancelItem,
-  lockLiveItem,
-  pendingPushTo,
   setBackToSeries,
   spacePatch,
   writeBoundItem,
@@ -98,6 +96,7 @@ import {
   type CopyMove,
   type NamedDay,
 } from "./boundEventSync.js";
+import { lockLiveItem, pendingPushTo, withoutReturnedDays } from "./boundEventDayItems.js";
 import {
   fingerprintOf,
   resumedState,
@@ -610,12 +609,13 @@ async function carryMaster(
   fields: RemoteEventFields,
 ): Promise<void> {
   const { client, events, binding, spaceZone } = move;
-  await carryFields(move, master, next.master, { fields, unseen: unseenOf(former.master) });
+  const keptDays = new Set(exceptionsByDay(next.exceptions).keys());
+  const paired = { fields, unseen: unseenOf(former.master) };
+  await carryFields(move, master, next.master, paired, { exceptionDays: keptDays });
   const written = await getItemById(client, events.id, master.id);
   const before = localEventFields(master.properties, spaceZone, false);
   const after = written === null ? null : localEventFields(written.properties, spaceZone, false);
   if (before === null || after === null || !changesDays(after, { ...before })) return;
-  const keptDays = new Set(exceptionsByDay(next.exceptions).keys());
   await cancelGoneDays(client, events.id, binding, { source: move.successor, keptDays });
 }
 
@@ -747,7 +747,9 @@ async function carryFields(
     stored = state,
     series = null,
     former,
+    exceptionDays,
   }: {
+    exceptionDays?: ReadonlySet<string>;
     marks?: Record<string, unknown>;
     stored?: BoundRemoteEvent;
     series?: ItemRow | null;
@@ -781,6 +783,10 @@ async function carryFields(
     // A series or a single Event: no pass settles it, so the next push writes over what the member changed there.
     isTold ||= merge === null && keepsOtherValue(provided, { taken: carried, local, privateDetails });
     patch = spacePatch({ row, binding: move.binding }, { ...version, fields: carried }, item.properties);
+    if (item.id === move.binding.masterEventId) {
+      const given = { sourceBindingId: move.successor.id, exceptionDays };
+      patch = await withoutReturnedDays(move.client, move.events.id, item, patch, given);
+    }
   }
   Object.assign(patch, marks);
   const taken = await writeUnlessRefused(move, item, patch, stored, base);
@@ -820,7 +826,7 @@ function withoutChangedHere(
     const { date, endDate, timeFrom, timeTo, timeZone } = base;
     Object.assign(carried, { date, endDate, timeFrom, timeTo, timeZone });
     if (provided.timeFrom !== timeFrom && carried.exceptionDates !== null) {
-      carried.exceptionDates = startsAt(carried.exceptionDates, timeFrom);
+      carried.exceptionDates = exclusionsAt(carried.exceptionDates, provided.timeFrom, timeFrom, provided.timeZone);
     }
   }
   if (changedHere.has("recurrenceRule") && provided.recurrenceRule !== base.recurrenceRule) {
