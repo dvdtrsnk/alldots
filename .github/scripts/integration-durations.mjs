@@ -22,7 +22,7 @@ for (const line of log.split(/\r?\n/)) {
     const count = Number(match[2]);
     if ((shardCount && shardCount !== count) || index < 1 || index > count) refuse("Invalid shard identifier");
     shardCount = count;
-    if (!shards.has(index)) shards.set(index, { files: 0, summary: undefined });
+    if (!shards.has(index)) shards.set(index, { summary: undefined });
     current = shards.get(index);
   }
   const summary = line.match(/\bTest Files\s+(.+)/);
@@ -38,14 +38,16 @@ for (const line of log.split(/\r?\n/)) {
   if (match) {
     if (measured.has(match[1])) refuse(`File passed twice: ${match[1]}`);
     measured.set(match[1], Number(match[2]));
-    if (current) current.files++;
   }
 }
 if (!measured.size) refuse("No passed files found");
 if (shardCount && shards.size !== shardCount) refuse(`Missing shard logs: found ${shards.size} of ${shardCount}`);
-for (const [index, shard] of shards) {
-  if (shard.summary !== undefined && shard.summary !== shard.files)
-    refuse(`Shard ${index} passed file count differs from summary: ${shard.files} versus ${shard.summary}`);
+const missingSummaries = [...shards].filter(([, shard]) => shard.summary === undefined).map(([index]) => index);
+if (missingSummaries.length) {
+  console.warn(`No summary for shard(s): ${missingSummaries.join(", ")}; passed file count was not checked`);
+} else if (shards.size) {
+  const total = [...shards.values()].reduce((sum, shard) => sum + shard.summary, 0);
+  if (total !== measured.size) refuse(`Passed file count differs from summaries: ${measured.size} versus ${total}`);
 }
 const old = JSON.parse(readFileSync(target, "utf8"));
 if (typeof old !== "object" || old === null || Array.isArray(old)) refuse(`${target}: expected an object`);

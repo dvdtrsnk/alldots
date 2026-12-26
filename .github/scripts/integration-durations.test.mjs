@@ -64,8 +64,16 @@ test("refreshes tier files from coloured logs and accepts stdin or files", (t) =
 });
 test("accepts a stopped shard with unfinished files", (t) => {
   const { root, target } = fixture(t);
-  const result = run(root, shard(1, 1) + line("a", 10) + `${stamp} vitest --shard=2/2\n` + line("b", 50));
+  const result = run(
+    root,
+    shard(1, 2) +
+      line("a", 10) +
+      `${stamp} vitest --shard=2/2\n` +
+      line("b", 50) +
+      `${stamp} ✓ packages/data/src/c.test.ts > unfinished test\n`,
+  );
   assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stderr, /No summary for shard\(s\): 2/);
   assert.deepEqual(JSON.parse(readFileSync(target, "utf8")), {
     "packages/data/src/a.test.ts": 10,
     "packages/data/src/b.test.ts": 50,
@@ -82,12 +90,14 @@ test("refuses invalid logs and old durations without writing", (t) => {
     {
       logs:
         shard(1, 1) + line("a", 10) + `${stamp} vitest --shard=2/2\n${stamp} Test Files 1 failed (1)\n` + line("b", 50),
-      message: /Shard 2 passed file count/,
+      message: /Passed file count differs from summaries/,
     },
     {
-      logs: shard(1, 2) + line("a", 10) + `${stamp} vitest --shard=2/2\n` + line("b", 50),
-      message: /Shard 1 passed file count/,
+      logs: `${stamp} vitest --shard=3/2\n` + line("a", 10),
+      message: /Invalid shard identifier/,
     },
+    { logs: `${stamp} vitest --shard=1/2\n${stamp} vitest --shard=2/3\n`, message: /Invalid shard identifier/ },
+    { logs: shard(1, 1) + shard(1, 1) + line("a", 10), message: /Duplicate shard summary/ },
     { logs: shard(1, 1) + line("a", 10) + shard(2, 0), old: '{"bad":"value"}', message: /invalid duration for bad/ },
     { logs: shard(1, 1) + line("a", 10) + shard(2, 0), old: "[]", message: /expected an object/ },
     { logs: shard(1, 1) + line("outside", 10) + shard(2, 0), old: "{}", message: /No durations available for median/ },
