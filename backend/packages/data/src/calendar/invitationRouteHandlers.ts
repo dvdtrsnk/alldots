@@ -23,6 +23,12 @@ import { CALENDAR_MODULE_ID } from "./calendarModuleId.js";
 import { createEventInCalendar } from "./defaultCalendarCreateHook.js";
 import { invitationEventFields } from "./invitationEventFields.js";
 import { enqueueInvitationReply } from "./invitationReplyJob.js";
+import { enqueueSharedResponse } from "./sharedEventMailJob.js";
+import {
+  findProjectMeeting,
+  takeProjectEventOfInvitation,
+  type ProjectEvent,
+} from "../projectTransfer/projectEventLinks.js";
 import { getEventAccountCalendar, getEventRemoteState, resolveCalendarSyncIds } from "./sync/calendarSyncStore.js";
 import { enqueueCalendarInvitationRespond } from "./sync/invitationRespondJob.js";
 import type { RouteParams, RouteBody, RouteUser } from "../customRoute.js";
@@ -65,6 +71,8 @@ export interface RespondInput {
    * elsewhere since); without it such an answer changes nothing.
    */
   resend?: boolean;
+  /** The Event of a project the user is a member of that the invitation stands for (`findProjectMeeting`). */
+  projectEvent?: ProjectEvent | null;
 }
 
 /**
@@ -111,7 +119,12 @@ export async function respondToInvitation(client: PoolClient, input: RespondInpu
   const [linkedId] =
     input.response === "acknowledged" ? [] : await relatedIds(client, invitations.id, invitation.id, "event");
   const channel = input.response === "acknowledged" ? null : await answerChannel(client, linkedId);
-  if (channel === "mail") {
+  // A meeting of a shared project has its Event there: the answer makes, restores and trashes none.
+  const project =
+    channel === "mail" && linkedId === undefined
+      ? await takeProjectEventOfInvitation(client, invitation.id, input.projectEvent ?? null)
+      : null;
+  if (channel === "mail" && project === null) {
     const events = await databasesStore.getDatabaseByModuleId(client, EVENTS_MODULE_ID);
     if (!events) throw new Error("The tenant has no Events database");
     const linked = linkedId === undefined ? null : await itemsStore.lockItemById(client, events.id, linkedId);
@@ -177,6 +190,7 @@ export async function respondToInvitation(client: PoolClient, input: RespondInpu
     const answer = { invitationId: invitation.id, response: input.response, respondedAt };
     if (channel === "provider") await enqueueCalendarInvitationRespond(client, answer);
     else await enqueueInvitationReply(client, answer);
+    if (project !== null) await enqueueSharedResponse(client, project, answer.response);
   }
   await resolveNotificationsBySource(client, { sourceTable: "items", sourceId: invitation.id });
   const stored = await itemsStore.getItemById(client, invitations.id, invitation.id);
@@ -202,6 +216,8 @@ export function createRespondToInvitationRouteHandler(pool: Pool) {
         field: typeof field === "string" ? field : "body",
       });
     }
+    const projectEvent =
+      body.data.response === "acknowledged" ? null : await findProjectMeeting(pool, ctx.identity.user.id, id);
     const item = await withTransaction(pool, (client) =>
       respondToInvitation(
         client,
@@ -211,6 +227,7 @@ export function createRespondToInvitationRouteHandler(pool: Pool) {
           calendarId: body.data.calendarId,
           userId: ctx.identity.user.id,
           writer,
+          projectEvent,
         },
         new Date(),
       ),
