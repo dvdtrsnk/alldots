@@ -69,7 +69,8 @@ extension SharedMeetingScreenModel {
             refusedTask: state.refusedTask,
             inSpace: state.inSpace,
             readOnly: state.readOnly,
-            pageRefused: state.pageRefused
+            pageRefused: state.pageRefused,
+            attendance: state.attendance.map(ItemAttendance.init)
         )
     }
 

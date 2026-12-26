@@ -135,13 +135,18 @@ public struct ItemDetailsState: Equatable, Sendable {
     public var responseGoesToCalendar = false
     /// The provider of the calendar deleted or cancelled the event.
     public var cancelled = false
-    /// The event's content is the synced calendar's member's to change; the member's own values stay editable.
+    /// The fields the event's calendar holds cannot be edited: a calendar keeps them from the person, or the event of a
+    /// space has not said yet whether one does.
     public var bindingReadOnly = false
+    /// Why the event's calendar decides; `nil` for a person whose calendar lets them change the event.
+    public var calendarLock: EventLock?
     /// The member's own values cover the whole series but the occurrences changed on their own.
     public var ownValuesOfSeries = false
     /// The server refused a change of the event because it is synced with another member's calendar: the last one, or
     /// one made before that waited for the server.
     public var bindingRefused = false
+    /// The server refused a change of the event because its calendar decides about it, also one made before.
+    public var refusal: LockRefusal?
     /// The IANA name of the space's time zone, which the sheet's days and times are in; `nil` in the personal tenant
     /// and when the person's zone is known to be the same.
     public var timezone: String?

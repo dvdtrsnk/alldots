@@ -202,6 +202,13 @@ final class SharedCollectionMappingTests: XCTestCase {
     }
 
     @MainActor
+    func testCollectionMapsWhyChosenItemsWereNotDeleted() {
+        XCTAssertNil(SharedCollectionScreenModel.state(treeState(picker: nil, refusal: nil)).refusal)
+        let refused = SharedCollectionScreenModel.state(treeState(picker: nil, refusal: nil, lockRefusal: .eventLocked))
+        XCTAssertEqual(refused.refusal, .eventLocked)
+    }
+
+    @MainActor
     func testCollectionMapsAFailureAndTheInitialState() {
         let failed = SharedSDK.CollectionState(
             phase: .error,
@@ -234,7 +241,7 @@ final class SharedCollectionMappingTests: XCTestCase {
             readOnly: false,
             table: nil,
             closeOffer: nil,
-            unavailableProjects: [], move: noMove()
+            unavailableProjects: [], move: noMove(), refusal: nil
         )
         let mapped = SharedCollectionScreenModel.state(failed)
         XCTAssertEqual(mapped, CollectionState(phase: .error, failure: .unauthorized))
@@ -291,7 +298,7 @@ private extension SharedCollectionMappingTests {
             tree: nil, inSpace: false, readOnly: false,
             table: SharedSDK.CollectionTable(titleKey: "name", titleName: "Name", columns: [], rows: [], sort: nil),
             closeOffer: SharedSDK.CloseOffer(status: "done", count: 2),
-            unavailableProjects: [], move: noMove()
+            unavailableProjects: [], move: noMove(), refusal: nil
         )
     }
 
@@ -340,7 +347,8 @@ private extension SharedCollectionMappingTests {
         picker: SharedSDK.MovePicker?,
         refusal: SharedSDK.ProjectTreeRefusal?,
         inSpace: Bool = false,
-        readOnly: Bool = false
+        readOnly: Bool = false,
+        lockRefusal: SharedSDK.LockRefusal? = nil
     ) -> SharedSDK.CollectionState {
         let section = treeSection()
         let tree = SharedSDK.ProjectTreeView(picker: picker, refusal: refusal)
@@ -370,7 +378,7 @@ private extension SharedCollectionMappingTests {
             readOnly: readOnly,
             table: nil,
             closeOffer: nil,
-            unavailableProjects: [], move: noMove()
+            unavailableProjects: [], move: noMove(), refusal: lockRefusal
         )
     }
 

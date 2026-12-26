@@ -192,7 +192,7 @@ final class SharedItemMappingTests: XCTestCase {
             ownsSpace: false,
             readOnly: false,
             attribution: nil,
-            picture: nil, move: noMove(), personalLinks: []
+            picture: nil, move: noMove(), calendarLock: nil, personalLinks: []
         )
         XCTAssertEqual(
             SharedItemScreenModel.state(state).project,
@@ -211,6 +211,13 @@ final class SharedItemMappingTests: XCTestCase {
             XCTAssertEqual(state.ownsSpace, ownsSpace)
             XCTAssertEqual(state.readOnly, readOnly)
         }
+    }
+
+    @MainActor
+    func testItemMapsTheCalendarLockOfAnEvent() {
+        XCTAssertNil(SharedItemScreenModel.state(fullState()).calendarLock)
+        let locked = SharedItemScreenModel.state(fullState(calendarLock: .organizedByOthers))
+        XCTAssertEqual(locked.calendarLock, .organizedByOthers)
     }
 
     @MainActor
@@ -235,7 +242,7 @@ final class SharedItemMappingTests: XCTestCase {
             ownsSpace: false,
             readOnly: false,
             attribution: nil,
-            picture: nil, move: noMove(), personalLinks: []
+            picture: nil, move: noMove(), calendarLock: nil, personalLinks: []
         )
         let mapped = SharedItemScreenModel.state(state)
         XCTAssertEqual(mapped.phase, .error)
@@ -298,7 +305,8 @@ private extension SharedItemMappingTests {
         inSpace: Bool = false,
         ownsSpace: Bool = false,
         readOnly: Bool = false,
-        attribution: SharedSDK.Attribution? = nil
+        attribution: SharedSDK.Attribution? = nil,
+        calendarLock: SharedSDK.EventLock? = nil
     ) -> SharedSDK.ItemState {
         SharedSDK.ItemState(
             phase: .content,
@@ -347,7 +355,7 @@ private extension SharedItemMappingTests {
             readOnly: readOnly,
             attribution: attribution,
             picture: SharedSDK.ItemPicture(propertyKey: "cover", blobId: "b1"),
-            move: noMove(), personalLinks: []
+            move: noMove(), calendarLock: calendarLock, personalLinks: []
         )
     }
 

@@ -162,6 +162,18 @@ final class TranscriptMeetingMappingTests: XCTestCase {
     }
 
     @MainActor
+    func testMeetingMapsTheAttendanceOfAnEventOfASpace() {
+        XCTAssertNil(SharedMeetingScreenModel.state(meetingState()).attendance)
+        let attendance = SharedSDK.ItemAttendance(
+            organizer: nil, attendees: [], canRespond: true, recurring: false, answer: nil,
+            canInvite: false, canRemove: false, invitesByMail: false, changeAsksOccurrence: false
+        )
+        let state = SharedMeetingScreenModel.state(meetingState(inSpace: true, attendance: attendance))
+        XCTAssertEqual(state.attendance, CoreKit.ItemAttendance(organizer: nil, attendees: [], canRespond: true))
+        XCTAssertTrue(state.showsPeople)
+    }
+
+    @MainActor
     func testMeetingMapsEveryPhaseEveryActionAndEveryEffect() {
         typealias Model = SharedMeetingScreenModel
         let phases: [(SharedSDK.MeetingPhase, CoreKit.MeetingPhase)] = [
@@ -274,7 +286,8 @@ private func meetingState(
     transcriptsEnabled: Bool = false,
     inSpace: Bool = false,
     readOnly: Bool = false,
-    pageRefused: Bool = false
+    pageRefused: Bool = false,
+    attendance: SharedSDK.ItemAttendance? = nil
 ) -> SharedSDK.MeetingState {
     let statuses: [SharedSDK.MeetingTaskStatus] = [.open, .missed, .done, .doneElsewhere, .moved]
     return SharedSDK.MeetingState(
@@ -312,6 +325,7 @@ private func meetingState(
         refusedTask: "Call Eva",
         inSpace: inSpace,
         readOnly: readOnly,
-        pageRefused: pageRefused
+        pageRefused: pageRefused,
+        attendance: attendance
     )
 }

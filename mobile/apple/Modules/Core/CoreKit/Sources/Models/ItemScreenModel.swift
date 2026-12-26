@@ -320,6 +320,8 @@ public struct ItemState: Equatable, Sendable {
     public var move: ItemMoveView
     /// What only the person has tied to a shared project.
     public var personalLinks: [PersonalLinkGroup]
+    /// Why the event's calendar keeps the person from changing what it holds and from deleting it.
+    public var calendarLock: EventLock?
 
     public init(
         phase: ItemPhase = .loading,
@@ -343,7 +345,8 @@ public struct ItemState: Equatable, Sendable {
         attribution: Attribution? = nil,
         picture: ItemPicture? = nil,
         move: ItemMoveView = ItemMoveView(),
-        personalLinks: [PersonalLinkGroup] = []
+        personalLinks: [PersonalLinkGroup] = [],
+        calendarLock: EventLock? = nil
     ) {
         self.phase = phase
         self.failure = failure
@@ -367,6 +370,7 @@ public struct ItemState: Equatable, Sendable {
         self.picture = picture
         self.move = move
         self.personalLinks = personalLinks
+        self.calendarLock = calendarLock
     }
 }
 
