@@ -17,7 +17,7 @@ A provider's own exception has no `occurrenceDate` and names its start. What a t
 
 The trash stores the day in the item's `occurrenceDate`, when the item names a regular start of its series. It is written after the row went to the trash and without hooks, so no calendar and no list of a person's changes sees it.
 
-- The key also says "no provider holds this item". For an item in the trash nobody asks that. After a restore it is right as well: the exception was deleted, or the restore's push finds it and takes the day off, which the code does for every restored day.
+- The key also says "no provider holds this item". For an item in the trash nobody asks that. After a restore in a space it is right as well: the exception was deleted, or the restore's push finds it and takes the day off, which the code does for every restored day there. In a personal calendar the day stays, and whether a provider holds the item is read from its remote state.
 - Taking the day off at the restore was considered and rejected: an opened day of a synced series has a start and a day too, and the two could not be told apart.
 - One limit goes with it: an exception that is trashed, whose series then moves, and that is restored and shared after that. One stays in a narrower form: an exception that was live when its series moved names the former start already when it is trashed.
 
