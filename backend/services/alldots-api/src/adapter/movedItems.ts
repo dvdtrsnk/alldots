@@ -40,6 +40,7 @@ import { authenticateRequest } from "../authHandler.js";
 import { authenticateSpaceSession } from "./requestScope.js";
 import { toItemEnvelopeWithBlobs } from "./itemEnvelope.js";
 import { toRelationEnvelope } from "./relationEnvelope.js";
+import { logger } from "../logger.js";
 
 /** The header of an answer another tenant than the asked one gave: the space's id, or `personal`. */
 export const SPACE_HEADER = "X-Alldots-Space";
@@ -465,13 +466,21 @@ async function follow(
   const adapted = await adaptBody(pool, request, source, target, translation, params, body);
   body = adapted.body;
 
-  const run = async (): Promise<RouteAnswer> => {
-    if (adapted.personalOnly === undefined) {
-      const answer = await execute(space, params, body);
-      if (Object.keys(adapted.personal).length === 0 || answer.status >= 300) return answer;
-      const itemId = z.object({ id: z.uuid() }).parse(answer.body).id;
+  // The shared half of a write is committed before the personal one: a refused personal value leaves it done, and the
+  // answer is the item as it was stored.
+  const withPersonal = async (answer: RouteAnswer): Promise<RouteAnswer> => {
+    if (Object.keys(adapted.personal).length === 0 || answer.status >= 300) return answer;
+    const itemId = z.object({ id: z.uuid() }).parse(answer.body).id;
+    try {
       return { status: answer.status, body: await writePersonal(pool, user, target, itemId, adapted.personal) };
+    } catch (error) {
+      if (!isRefusal(error)) throw error;
+      logger.warn({ itemId, errorName: error instanceof Error ? error.name : undefined }, "Personal values refused");
+      return answer;
     }
+  };
+  const run = async (): Promise<RouteAnswer> => {
+    if (adapted.personalOnly === undefined) return withPersonal(await execute(space, params, body));
     return { status: 200, body: await writePersonal(pool, user, target, adapted.personalOnly, adapted.personal) };
   };
   const made = await actionItemTaskMadeThere(pool, request, user, source);
@@ -484,9 +493,7 @@ async function follow(
     const rewritten = { ...request, params, body };
     const linked = await linkElsewhere(pool, rewritten, target, execute);
     if (!linked) throw error;
-    if (Object.keys(adapted.personal).length === 0 || linked.status >= 300) return linked;
-    const itemId = z.object({ id: z.uuid() }).parse(linked.body).id;
-    return { status: linked.status, body: await writePersonal(pool, user, target, itemId, adapted.personal) };
+    return withPersonal(linked);
   }
 }
 

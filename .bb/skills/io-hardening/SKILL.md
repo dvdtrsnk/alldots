@@ -48,8 +48,8 @@ add one soon add the other.
   and headers. Resolve the resource inside the tenant before any conditional
   branch (ETag/304, cache headers, early returns), so no branch distinguishes
   "exists in another tenant" from "does not exist". The one exception is a session user
-  who is a member of the tenant that holds the item: a request for an item that moved between
-  their tenants is answered `410 item_moved` or followed there
+  who is a member of the tenant that holds the item: a request for an item that the asked tenant does not hold and
+  another of their tenants does, moved or not, is answered `410 item_moved` or followed there
   (`docs/architecture/edges-io-and-errors.md`, "Request handling").
 - **A log line or error message, anywhere in the handler, carries ids and counts, never user content.**
   Item properties, mail subjects or addresses, file names, prompts and model

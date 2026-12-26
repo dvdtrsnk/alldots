@@ -85,8 +85,9 @@ answer an empty list. An item of a disabled app module is not looked for.
   personal tenant lacks are left out. Every non-`GET` route is in that list, in `STAYING_ROUTES` or in
   `FILTERED_READS`; a test fails for one in none. The writes to an inline database, its properties and views follow it
   by its own id, and a restore from the trash and an upload that attaches to an item follow that item.
-- A link between an item that stayed and one that moved leads to the latter's copy, or becomes a pointer edge; between
-  two shared projects it is `409 item_link_elsewhere`.
+- A create or a relation write that links an item that stayed to one that moved leads to the latter's copy, or becomes
+  a pointer edge, which takes no metadata; between two shared projects it is `409 item_link_elsewhere`. Other link
+  routes, as a task's host events, are refused.
 - A repeated create whose item left answers that item, and a repeated action whose answer was stored in the tenant the
   item left answers from that stored response. A repeated task of an action item answers the task made where the
   request knows its transcript.

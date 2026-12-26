@@ -71,8 +71,6 @@ export interface FilesRequestListenerOptions {
 export function createFilesRequestListener(pool: Pool, options: FilesRequestListenerOptions) {
   async function handleRequest(req: IncomingMessage, res: ServerResponse, spaceId: string | undefined): Promise<void> {
     try {
-      const { identity, run } = await openRequestScope(pool, req, spaceId, "write");
-
       const upload = async (actingUserId: string) => {
         const contentLengthHeader = req.headers["content-length"];
         if (typeof contentLengthHeader === "string") {
@@ -132,6 +130,7 @@ export function createFilesRequestListener(pool: Pool, options: FilesRequestList
         sendJson(res, result.created ? 201 : 200, await toItemEnvelopeWithBlobs(pool, result.item));
       };
       try {
+        const { identity, run } = await openRequestScope(pool, req, spaceId, "write");
         await run(() => upload(identity.user.id));
       } catch (error) {
         // The target is resolved before the body is read, so a refusal for it left the bytes to send again.
