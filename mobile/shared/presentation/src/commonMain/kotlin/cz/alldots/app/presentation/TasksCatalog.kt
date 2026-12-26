@@ -74,7 +74,7 @@ internal fun TasksState.shaped(
     val mineOnly = assignedToMeOnly && offersMine
     val inView = loaded.inViewOf(tab, me).filter { !mineOnly || me in it.assignees }
     val matching = inView.filter(filter::matches).filter { needle.isEmpty() || it.holds(needle) }
-    val shown = if (hideDone) matching.filter { !it.isClosed || it.id in lingering } else matching
+    val shown = matching.visible(hideDone, lingering)
     val ownColors = catalog.projects.associate { it.id to it.color }
     val byId = loaded.associateBy { it.id }
     val parentIds = loaded.mapNotNullTo(mutableSetOf()) { it.parent?.id }
@@ -103,23 +103,33 @@ internal fun TasksState.shaped(
     return copy(
         groups = groups,
         openCount = matching.count { !it.isClosed },
-        projectOptions = (catalog.projects + chosenOutsideCatalog(catalog, loaded)).map { project ->
-            val narrowed = filter.copy(projectId = project.id)
-            TaskFilterOption(
-                project.id,
-                project.title,
-                project.color,
-                count(narrowed),
-                project.ancestors,
-                project.spaceId,
-                project.isShared,
-            )
-        },
+        projectOptions = projectOptions(catalog, loaded, inView, filter),
         projectAllCount = count(filter.copy(projectId = null)),
         matchesNothing = (filter.isActive || mineOnly || needle.isNotEmpty()) && matching.isEmpty(),
         offersAssignedToMe = offersMine,
         assignedToMeOnly = mineOnly,
         newTaskDate = tab.newTaskDate(today),
+    )
+}
+
+private fun List<WorkItem>.visible(hideDone: Boolean, lingering: Set<String>): List<WorkItem> =
+    if (hideDone) filter { !it.isClosed || it.id in lingering } else this
+
+private fun TasksState.projectOptions(
+    catalog: TasksCatalog,
+    loaded: List<WorkItem>,
+    inView: List<WorkItem>,
+    filter: TaskFilter,
+): List<TaskFilterOption> = (catalog.projects + chosenOutsideCatalog(catalog, loaded)).map { project ->
+    val narrowed = filter.copy(projectId = project.id)
+    TaskFilterOption(
+        project.id,
+        project.title,
+        project.color,
+        inView.count(narrowed::matches),
+        project.ancestors,
+        project.spaceId,
+        project.isShared,
     )
 }
 
