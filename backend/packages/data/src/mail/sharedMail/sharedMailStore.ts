@@ -200,7 +200,7 @@ export async function setSharedMailContentError(
   return result.rowCount !== 0;
 }
 
-/** The kept messages of the member's source messages that have their snippet only. */
+/** The kept messages of the member's source messages that have their snippet only and may still be asked for. */
 export async function listUnfilledContributions(
   client: PoolClient,
   userId: string,
@@ -210,7 +210,7 @@ export async function listUnfilledContributions(
     `SELECT DISTINCT ON (s.email_id) s.email_id, s.source_email_id FROM shared_mail_messages s
        JOIN mail_message_meta m ON m.tenant_id = s.tenant_id AND m.item_id = s.email_id
       WHERE s.tenant_id = app_tenant_default() AND s.user_id = $1 AND s.source_email_id = ANY($2::uuid[])
-        AND m.content_state = 'index'
+        AND m.content_state = 'index' AND s.content_error IS DISTINCT FROM 'messageNotFound'
       ORDER BY s.email_id, s.source_email_id`,
     [userId, [...sourceEmailIds]],
   );

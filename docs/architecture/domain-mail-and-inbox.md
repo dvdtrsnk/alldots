@@ -986,14 +986,15 @@ changed since (`mail/mailThreadChanges.ts`, hooks in `mail/mailThreadChangeHooks
   deleted otherwise, or when the thread or the project cannot be shared. A live source whose link is gone is taken out,
   unless its user is no member of the space any more. A pointer a project move left behind is never pending.
 - The job runs in the adder's personal tenant and writes in the space as that member, the membership and role read `FOR
-  SHARE` in each transaction. It copies 50 messages per transaction and copies bytes to a blob of the space. A message
+  SHARE` in each transaction. It copies 50 messages per transaction and copies bytes to a blob of the space, checked against the source's size and hash, flushed and renamed, after a check of the free space. A message
   is the same one as a kept one by Message-ID, sender address and date: it is not copied again, the thread gets a
   further source, and two kept threads joined by a new message merge; the first copy stands. An `index` message is
   copied with its snippet, then its body and attachments are read from the adder's provider, outside any transaction,
   at most three at a time, logged as the adder's access. What cannot be read is recorded in `content_error`
   (`mailboxUnavailable`, `reauthorizationRequired`, `messageNotFound`, `providerUnreachable`, `attachmentTooLarge`);
   the job is retried with the queue's delays and queued again after a successful sync of the mailbox while something is
-  missing.
+  missing. `messageNotFound` and `attachmentTooLarge` are final: the message keeps its snippet and is not asked for
+  again.
 - A commit that puts a message into a linked thread, or merges threads, queues the job for every linked space. The job
   makes a source only for a pending link: with the source removed or missing, the user no owner or editor any more, or
   the space not active, nothing is added. A message the provider deleted stays. A personal merge moves the links and the sources to the

@@ -1,5 +1,6 @@
-// Copies of attachment bytes into a space's file storage. A byte job is queued before a file is written and deletes
-// what no blob row names by then, so a run that dies in between leaves nothing behind.
+// Copies of attachment bytes into a space's file storage: checked against the size and hash of the source, flushed and
+// renamed into place. A byte job is queued before a file is written and deletes what no blob row names by then, so a
+// run that dies in between leaves nothing behind.
 import { randomUUID } from "node:crypto";
 import { buffer as readBuffer } from "node:stream/consumers";
 import type { Pool } from "pg";
@@ -8,7 +9,7 @@ import { openBlobFromRoots } from "../../blobs/openBlobFromRoots.js";
 import { withTransaction } from "../../db/pool.js";
 import { extractAttachmentText, isTextExtractableContentType } from "../attachmentTextExtraction.js";
 import { safeStorageFilename } from "../attachments.js";
-import type { BlobStorageWriter } from "../blobStorage.js";
+import { LocalFsBlobStorageWriter, type BlobStorageWriter } from "../blobStorage.js";
 import { logger } from "../logger.js";
 import { enqueueSharedMailBytes } from "./sharedMailQueue.js";
 
@@ -52,16 +53,26 @@ export async function extractKeptText(
   }
 }
 
-/** The bytes of a stored blob of a personal tenant, copied to `storageKey`. */
+/** The bytes of a stored file, copied to `storageKey`; `contentHash` is `null` for a source that records none. */
 export async function copyStoredBytes(
   roots: { primary: BlobStorageWriter; alternate: BlobStorageWriter },
   target: BlobStorageWriter,
-  source: { storageKey: string; contentType: string },
+  source: { storageKey: string; contentType: string; byteSize: number; contentHash: string | null },
   storageKey: string,
 ): Promise<KeptBytes> {
+  if (!(target instanceof LocalFsBlobStorageWriter)) throw new Error("Kept mail bytes need the files disk");
+  // The queue tries again; a full disk may be freed meanwhile.
+  if (source.byteSize > (await target.freeBytes())) throw new Error("No room to copy a mail attachment");
   const stream = await openBlobFromRoots({ ...roots, storageKey: source.storageKey });
   if (stream === null) throw new Error("A stored mail attachment has no file");
-  const written = await target.writeStream(storageKey, stream);
+  const written = await target.writeDurably(storageKey, stream);
+  if (
+    written.byteSize !== source.byteSize ||
+    (source.contentHash !== null && written.contentHash !== source.contentHash)
+  ) {
+    await target.delete(storageKey);
+    throw new Error("The copy of a mail attachment does not match its source");
+  }
   return { storageKey, ...written, text: await extractKeptText(target, storageKey, source.contentType) };
 }
 

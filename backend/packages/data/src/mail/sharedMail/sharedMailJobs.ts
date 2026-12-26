@@ -79,6 +79,9 @@ export async function handleSharedMailBytesTask(
     const { rowCount } = await withTransaction(pool, (client) =>
       client.query("SELECT 1 FROM blobs WHERE tenant_id = app_tenant_default() AND storage_key = $1", [storageKey]),
     );
-    if (rowCount === 0) await storage.delete(storageKey);
+    if (rowCount !== 0) continue;
+    await storage.delete(storageKey);
+    // What a copy that stopped before its rename left.
+    await storage.delete(`${storageKey}.part`);
   }
 }

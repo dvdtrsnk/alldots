@@ -1,12 +1,12 @@
 import "../../domainWriteHooks.js";
 import { randomUUID } from "node:crypto";
-import { mkdtemp, readdir, rm } from "node:fs/promises";
+import { mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable } from "node:stream";
 import type { Pool } from "pg";
 import { runAsSystem, runInSpace, runInTenant, type AiGatewayClientPort } from "@alldots/shared";
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { createUser } from "../../auth/usersStore.js";
 import { setInvalidationHook, type InvalidationEvent } from "../../realtimeHook.js";
 import { createChokePoint } from "../../chokePoint/chokePoint.js";
@@ -24,7 +24,7 @@ import {
 } from "../../testSupport/mailThreadMoveFixtures.js";
 import { createRuntimeRolePool, createTestTenant, getTestPool, resetDatabase } from "../../testSupport/testDb.js";
 import { LocalFsBlobStorageWriter } from "../blobStorage.js";
-import type { MailContentProviders } from "../mailMessageContent.js";
+import { MailContentUnavailableError, type MailContentProviders } from "../mailMessageContent.js";
 import { getMailThreadDetail } from "../mailThreadDetail.js";
 import {
   createMailDraftCreateRouteHandler,
@@ -368,6 +368,55 @@ describe("the mail of a shared project", () => {
     await receive(editor, { id: "<4@x.test>", day: 4, refs: ["<1@x.test>"], body: "fourth" });
     await runShare(editor, threadId);
     expect((await threadDetail(owner)).messages).toHaveLength(4);
+  });
+
+  it("stops asking for a text the provider no longer holds", async () => {
+    const threadId = await conversation();
+    let asked = 0;
+    providerBody = () => {
+      asked += 1;
+      return Promise.reject(new MailContentUnavailableError("messageNotFound"));
+    };
+    await share(editor, threadId);
+
+    await runShare(editor, threadId);
+    await runShare(editor, threadId);
+
+    expect(asked).toBe(1);
+    const missing = (await threadDetail(owner)).messages[1];
+    expect(await inSpaceAs(owner, () => readSpaceMailContent(pool, missing?.emailId ?? "", false))).toMatchObject({
+      reason: "messageNotFound",
+    });
+  });
+
+  it.each([
+    [
+      "the stored file does not match its row",
+      async () => {
+        const entries = await readdir(mailRoot, { recursive: true, withFileTypes: true });
+        for (const file of entries.filter((entry) => entry.isFile())) {
+          await writeFile(join(file.parentPath, file.name), "other bytes");
+        }
+      },
+      "does not match its source",
+    ],
+    [
+      "the disk has no room",
+      async () => {
+        vi.spyOn(LocalFsBlobStorageWriter.prototype, "freeBytes").mockResolvedValue(0);
+      },
+      "No room",
+    ],
+  ])("keeps no file of an attachment when %s", async (_case, happen, message) => {
+    const { threadId } = await receive(editor, { id: "<1@x.test>", day: 1, body: "about the hedge", file: true });
+    await share(editor, threadId);
+    await happen();
+
+    await expect(runShare(editor, threadId)).rejects.toThrow(message);
+
+    vi.restoreAllMocks();
+    expect((await mailRows()).filter((row) => row.startsWith("blobs"))).toEqual([]);
+    expect(await filesUnder(filesRoot)).toEqual([]);
   });
 
   it("says why a text is missing and fills it on a later run", async () => {

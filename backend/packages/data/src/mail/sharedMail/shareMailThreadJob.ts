@@ -23,7 +23,7 @@ import {
   type MailContentUnavailableReason,
 } from "../mailMessageContent.js";
 import { storableMailText } from "../storableMailText.js";
-import { copyStoredBytes, discardKeptBytes, extractKeptText, reserveKeptKey, type KeptBytes } from "./keptBytes.js";
+import { copyStoredBytes, discardKeptBytes, reserveKeptKey, type KeptBytes } from "./keptBytes.js";
 import { fillKeptMessage, insertKeptMessage, keptAttachment, type KeptAttachment } from "./keptMessages.js";
 import {
   identityOf,
@@ -134,12 +134,7 @@ async function copyStoredAttachments(
     const key = await run.space(() => reserveKeptKey(run.pool, attachment.filename));
     copies.set(
       attachment.attachmentId,
-      await copyStoredBytes(
-        rootsOf(run.providers),
-        target,
-        { storageKey: attachment.storageKey, contentType: attachment.contentType },
-        key,
-      ),
+      await copyStoredBytes(rootsOf(run.providers), target, { ...attachment, storageKey: attachment.storageKey }, key),
     );
   }
 }
@@ -226,7 +221,7 @@ async function fetchRecordedAttachment(
     const storageKey = staged?.fetched.storageKey ?? part.storageKey;
     if (storageKey === null) throw new Error("A stored mail attachment has no file");
     const key = await run.space(() => reserveKeptKey(run.pool, part.filename));
-    const bytes = await copyStoredBytes(roots, roots.alternate, { storageKey, contentType: part.contentType }, key);
+    const bytes = await copyStoredBytes(roots, roots.alternate, { ...part, ...staged?.fetched, storageKey }, key);
     copies.push(bytes);
     return keptAttachment(part, bytes);
   } finally {
@@ -285,10 +280,17 @@ async function readContent(run: Run, source: SourceMessage, copies: KeptBytes[])
     const key = await run.space(() => reserveKeptKey(run.pool, metadata.filename));
     try {
       const stream = await providerPhase(locator, async () => part.openStream());
-      const written = await storeProviderBytes(target, key, stream);
-      const bytes = { ...written, text: await extractKeptText(target, key, metadata.contentType) };
-      copies.push(bytes);
-      attachments.push({ ...metadata, byteSize: written.byteSize, bytes });
+      // Read into a file of its own first, so that the kept one is copied from a source with a size and a hash.
+      const fetchedKey = await run.space(() => reserveKeptKey(run.pool, metadata.filename));
+      const staged = await storeProviderBytes(target, fetchedKey, stream);
+      try {
+        const source = { ...staged, contentType: metadata.contentType };
+        const bytes = await copyStoredBytes(rootsOf(run.providers), target, source, key);
+        copies.push(bytes);
+        attachments.push({ ...metadata, byteSize: staged.byteSize, bytes });
+      } finally {
+        await deleteStoredBytes(target, fetchedKey);
+      }
     } catch (error) {
       if (!isTooLarge(error)) throw error;
       tooLarge = true;
@@ -321,7 +323,8 @@ async function fillOne(run: Run, emailId: string, source: SourceMessage): Promis
       if (!(error instanceof MailContentUnavailableError)) throw error;
       const reason: MailContentUnavailableReason = error.reason;
       await writeKept(run, (client) => setSharedMailContentError(client, { emailId, userId: run.userId }, reason));
-      return reason === "attachmentTooLarge";
+      // Neither changes by asking again.
+      return reason === "attachmentTooLarge" || reason === "messageNotFound";
     }
     await writeKept(run, async (client) => {
       const result = await fillKeptMessage(client, { emailId, message: source, ...content });
