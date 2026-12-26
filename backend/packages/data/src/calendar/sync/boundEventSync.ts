@@ -769,7 +769,7 @@ async function writeInSpace(
   const current = await getSpaceEventBindingById(client, binding.spaceId, binding.bindingId, { lock: "share" });
   if (current?.state !== "active" || current.userId !== binding.userId) return { kind: "ended" };
   const isSource = isSourceRole(current.role);
-  if (isSource && options.calendarFacts != null && change.kind !== "cancel") {
+  if (isSource && options.calendarFacts != null) {
     await restateEventCalendarFacts(
       client,
       binding.spaceId,

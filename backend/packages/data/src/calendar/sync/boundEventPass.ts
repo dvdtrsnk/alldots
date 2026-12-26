@@ -752,11 +752,14 @@ async function applyUnlessRefused(
     const kept = states.filter((state) => !isDeletedIn(pass, state));
     for (const day of exceptionDaysOf(row, kept)) exceptionDays.add(day);
   }
+  // The end of the whole copy says nothing anew of the meeting; the end of one day leaves the rest of the series to.
   const calendarFacts =
-    change.kind === "cancel"
+    change.kind === "cancel" && seriesRemoteIdOf(row) === null
       ? null
       : await inPersonalTenantOf(pool, binding.userId, (client) =>
-          readSeriesCopyFacts(client, ids, row, change.event, (state) => isDeletedIn(pass, state)),
+          readSeriesCopyFacts(client, ids, row, change.kind === "cancel" ? null : change.event, (state) =>
+            isDeletedIn(pass, state),
+          ),
         );
   try {
     return await applyBoundChangeWithMove(pool, change, {

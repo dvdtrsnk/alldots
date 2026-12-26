@@ -583,6 +583,28 @@ describe("how a lock changes", () => {
     expect(await lockOf(world, seriesId)).toBeNull();
   });
 
+  it.each([
+    ["reset", false, [], null],
+    ["cancelled", true, [], null],
+    ["reset, the series itself having a guest", false, [GUEST], "guestsInvited"],
+  ] as const)("is restated when the only day with a guest of its own is %s", async (_how, cancelled, own, expected) => {
+    const world = await kit.newWorld();
+    const master = meeting({ organizer: ME, attendees: [...own] }, weekly);
+    const seriesId = await kit.attachRemote(world, world.a, master);
+    world.a.fake.putEvent("work", day('"day-1"', [GUEST]));
+    await kit.settle(world, [world.a]);
+    expect(await lockOf(world, seriesId)).toBe("guestsInvited");
+
+    if (cancelled) {
+      const fields = { ...master.fields, exceptionDates: ["2027-01-14T10:00"] };
+      world.a.fake.putEvent("work", { ...master, etag: '"meeting-2"', fields });
+    }
+    world.a.fake.deleteEvent("work", "meeting-day");
+    await kit.settle(world, [world.a]);
+
+    expect(await lockOf(world, seriesId)).toBe(expected);
+  });
+
   it("stays a series' when the source brings a day of its own without guests", async () => {
     const world = await kit.newWorld();
     const seriesId = await kit.attachRemote(world, world.a, meeting({}, weekly));
