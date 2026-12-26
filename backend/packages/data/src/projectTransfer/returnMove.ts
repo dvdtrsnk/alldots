@@ -58,6 +58,11 @@ import {
   withoutKeptMailEdges,
 } from "./returnMail.js";
 import { addReturnedOptions, insertReturnedSchema, takeBackTrashedRows, type OptionKeys } from "./returnSchema.js";
+import {
+  endSharedHealthRecords,
+  handBackHealthRecords,
+  type EndedHealthRecords,
+} from "./sharedHealthRecords/lifecycle.js";
 import { takeSpaceContent, type ReturnedEdge, type ReturnedItem, type SpaceContent } from "./returnTake.js";
 import {
   mapSystemIds,
@@ -111,17 +116,21 @@ export async function moveSpaceBack({ pool, transfer, hold }: Pick<TransferRun, 
   );
   if (unknown.length > 0) throw new Error(`The move of a project does not know: ${unknown.join(", ")}`);
   const first = transfer.state === "preparing";
+  let health: EndedHealthRecords | null = null;
   return moveBetweenOwnTenants(pool, transfer.id, {
     readHalf: async (half) => {
       await hold(half.client);
       await lockTrashPurge(half.client);
+      // Before the content leaves: no copy of a health record comes to the owner.
+      health = await endSharedHealthRecords(half.client, half.transfer.ownerUserId);
       const content = await takeSpaceContent(half);
       await publishSyncReset(half.client);
       if (first) await endSpace(half);
       return content;
     },
     writeHalf: async (half, content) => {
-      await bringContent(half, content, first);
+      if (!health) throw new Error("The read half of a move did not run");
+      await bringContent(half, content, health, first);
       const { client, transfer: moving } = half;
       await publishSyncReset(client);
       await enqueueRemindersResync(client, moving.personalTenantId);
@@ -142,7 +151,12 @@ async function endSpace({ client, transfer }: TransferHalf): Promise<void> {
   await beginTenantDeletion(client, transfer.spaceTenantId);
 }
 
-async function bringContent(half: TransferHalf, content: SpaceContent, first: boolean): Promise<void> {
+async function bringContent(
+  half: TransferHalf,
+  content: SpaceContent,
+  health: EndedHealthRecords,
+  first: boolean,
+): Promise<void> {
   const { client, transfer } = half;
   const { ownerUserId, spaceTenantId } = transfer;
   // A member's subpage needs the owner's Pages database, which a tenant gets with its first subpage.
@@ -206,6 +220,8 @@ async function bringContent(half: TransferHalf, content: SpaceContent, first: bo
   const parked = await restoreParked(client, { spaceTenantId, ids, arrivingIds }, unrestored);
   await settleProposalsOfReturnedProject(client, spaceTenantId);
 
+  // Before the pointers become edges: a task linked to a copy is linked to its original again.
+  await handBackHealthRecords(client, spaceTenantId, transfer.personalTenantId, health);
   const droppedLinks = await settleOwnThreadLinks(client, spaceTenantId, content, mail, target, transfer);
   for (let i = 0; i < droppedLinks; i += 1) unrestored.add("pointers");
   const pointers = await readPointerEdges(client, spaceTenantId, transfer.personalTenantId, folded, unrestored);
@@ -249,6 +265,12 @@ async function bringContent(half: TransferHalf, content: SpaceContent, first: bo
   await keepMovedIds(client, spaceTenantId, [
     ...renamedColumns,
     ...movedIds(content, target, { systemIds, folded, documents, hiddenDatabases, blobIds, renamedOptions: options }),
+    ...health.owners.map((owner): MovedId => ({
+      kind: owner.file ? "file" : "item",
+      scope: "",
+      oldId: owner.copyId,
+      newId: owner.originalId,
+    })),
     ...foldedThreadIds(mail).map(([oldId, newId]): MovedId => ({ kind: "item", scope: "", oldId, newId })),
   ]);
   await deleteCopies(client, spaceTenantId);

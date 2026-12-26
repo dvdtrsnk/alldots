@@ -19,6 +19,7 @@ import { preparePagesOfShare } from "./preparePages.js";
 import { readProjectSet, type ProjectSet } from "./projectSet.js";
 import { moveBackFromSpace, queueSearchAfterReturn } from "./returnMove.js";
 import { prepareReturnContent } from "./returnContent.js";
+import { shareProjectHealthRecords } from "./sharedHealthRecords/lifecycle.js";
 import { fetchKeptBodies, removeMemberMailLinks } from "./returnMail.js";
 import { shareProjectMail } from "./shareMail.js";
 import { moveIntoSpace, queueSearchAfterShare } from "./shareMove.js";
@@ -160,7 +161,7 @@ export const TRANSFER_STEPS: TransferSteps = {
   share: {
     prepare: [completeSpace, prepareShareContent],
     move: moveIntoSpace,
-    settle: [queueSearchAfterShare, shareProjectMail, settleTransferFiles],
+    settle: [queueSearchAfterShare, shareProjectMail, settleTransferFiles, shareProjectHealthRecords],
   },
   return: {
     prepare: [fetchKeptBodies, prepareReturnContent],

@@ -1,3 +1,4 @@
+import type { SharedRecordMark } from "@alldots/shared";
 export type PropertyOwner = "user" | "system";
 export type MigrationStatus = "stable" | "pending" | "running" | "done" | "partial";
 
@@ -111,6 +112,8 @@ export interface ItemRow {
   lastEditedBy: string | null;
   /** Set by reads only: true when the item was created from an Inbox proposal. Absent on write results. */
   fromInbox?: boolean;
+  /** Set by reads of a member of a space only. */
+  sharedRecord?: SharedRecordMark | null;
 }
 
 export interface ItemRelationRow {

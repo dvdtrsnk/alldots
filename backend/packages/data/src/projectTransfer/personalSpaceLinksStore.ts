@@ -176,6 +176,36 @@ export interface PointerEnd {
   itemId: string;
 }
 
+/** Adds the pointer unless the two items have one by this relation, whose metadata then stays. */
+export async function insertPersonalSpaceLinkIfAbsent(
+  client: PoolClient,
+  link: Omit<PersonalSpaceLinkInput, "id" | "metadata">,
+): Promise<void> {
+  await client.query(
+    `INSERT INTO personal_space_links
+       (database_key, relation_key, item_a_tenant_id, item_a, item_b_tenant_id, item_b)
+     VALUES ($1, $2, $3, $4, $5, $6)
+     ON CONFLICT (tenant_id, item_a, item_b, database_key, relation_key) DO NOTHING`,
+    [link.databaseKey, link.relationKey, link.itemATenantId, link.itemA, link.itemBTenantId, link.itemB],
+  );
+}
+
+/** Deletes the person's pointers from a health record to projects of the space, to all of them without `projectIds`. */
+export async function deleteRecordProjectLinks(
+  client: PoolClient,
+  spaceTenantId: string,
+  originalId: string,
+  projectIds?: readonly string[],
+): Promise<number> {
+  const deleted = await client.query(
+    `DELETE FROM personal_space_links
+      WHERE tenant_id = app_tenant_default() AND database_key = 'healthRecords' AND relation_key = 'projects'
+        AND item_a = $1 AND item_b_tenant_id = $2 AND ($3::uuid[] IS NULL OR item_b = ANY($3::uuid[]))`,
+    [originalId, spaceTenantId, projectIds ?? null],
+  );
+  return deleted.rowCount ?? 0;
+}
+
 /** The pointer of two items by one relation, written again with the metadata given. */
 export async function upsertPersonalSpaceLink(
   client: PoolClient,

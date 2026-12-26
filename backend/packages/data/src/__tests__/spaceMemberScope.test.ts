@@ -425,6 +425,9 @@ describe("the writes beside the choke point that a viewer's scope refuses", () =
     "tenantBlobStorageKey",
   ] as const;
 
+  /** Erases what a member takes back or takes along when they go, so a viewer's scope does not refuse it. */
+  const BLOB_MEMBER_OWN = ["deleteErasedBlob"];
+
   const actionItem = { taskItemId: null, ownerPersonId: null, state: "noted" } as const;
 
   /** Writes of other stores, with arguments that change a row. */
@@ -518,7 +521,7 @@ describe("the writes beside the choke point that a viewer's scope refuses", () =
   }
 
   it("lists every export of the blob store as a write or a read, so a new entry has to be classified", async () => {
-    expect([...BLOB_NAMES, ...BLOB_READS].sort()).toEqual(Object.keys(blobsStore).sort());
+    expect([...BLOB_NAMES, ...BLOB_READS, ...BLOB_MEMBER_OWN].sort()).toEqual(Object.keys(blobsStore).sort());
   });
 
   type Write = (client: PoolClient, rows: Rows) => Promise<unknown>;
