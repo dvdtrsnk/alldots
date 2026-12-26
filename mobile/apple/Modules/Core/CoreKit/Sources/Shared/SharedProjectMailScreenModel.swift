@@ -48,7 +48,7 @@ extension SharedProjectMailScreenModel {
     static func state(_ state: SharedSDK.ProjectMailState) -> ProjectMailState {
         ProjectMailState(
             phase: phase(state.phase),
-            failure: state.failure.map(FailureKind.init),
+            failure: state.failure.map(Failed.init),
             refreshing: state.refreshing,
             loadingMore: state.loadingMore,
             hasMore: state.hasMore,

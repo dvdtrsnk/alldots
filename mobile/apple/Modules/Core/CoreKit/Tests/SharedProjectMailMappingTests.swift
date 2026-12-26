@@ -13,14 +13,15 @@ final class SharedProjectMailMappingTests: XCTestCase {
         )
         let state = SharedProjectMailScreenModel.state(
             SharedSDK.ProjectMailState(
-                phase: .content, failure: nil, refreshing: true, loadingMore: true, hasMore: true, threads: [item]
+                phase: .content, failure: SharedSDK.Failed(kind: nil), refreshing: true, loadingMore: true,
+                hasMore: true, threads: [item]
             )
         )
 
         XCTAssertEqual(
             state,
             ProjectMailState(
-                phase: .content, refreshing: true, loadingMore: true, hasMore: true,
+                phase: .content, failure: Failed(kind: nil), refreshing: true, loadingMore: true, hasMore: true,
                 threads: [
                     ProjectMailThreadItem(
                         threadId: "th1", subject: "Offer", senderName: "Jan", senderAddress: "jan@example.com",

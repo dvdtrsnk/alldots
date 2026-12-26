@@ -55,7 +55,7 @@ public struct ProjectMailThreadItem: Equatable, Sendable, Identifiable {
 public struct ProjectMailState: Equatable, Sendable {
 
     public var phase: ProjectMailPhase
-    public var failure: FailureKind?
+    public var failure: Failed?
     public var refreshing: Bool
     public var loadingMore: Bool
     public var hasMore: Bool
@@ -63,7 +63,7 @@ public struct ProjectMailState: Equatable, Sendable {
 
     public init(
         phase: ProjectMailPhase = .loading,
-        failure: FailureKind? = nil,
+        failure: Failed? = nil,
         refreshing: Bool = false,
         loadingMore: Bool = false,
         hasMore: Bool = false,

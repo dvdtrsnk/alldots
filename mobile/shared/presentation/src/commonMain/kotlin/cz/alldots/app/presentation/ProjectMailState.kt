@@ -1,7 +1,5 @@
 package cz.alldots.app.presentation
 
-import cz.alldots.app.core.FailureKind
-
 enum class ProjectMailPhase { LOADING, CONTENT, EMPTY, ERROR }
 
 /**
@@ -27,7 +25,7 @@ data class ProjectMailThreadItem(
  */
 data class ProjectMailState(
     val phase: ProjectMailPhase = ProjectMailPhase.LOADING,
-    val failure: FailureKind? = null,
+    val failure: Failed? = null,
     val refreshing: Boolean = false,
     val loadingMore: Boolean = false,
     val hasMore: Boolean = false,

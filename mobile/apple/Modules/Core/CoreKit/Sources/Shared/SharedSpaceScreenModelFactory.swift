@@ -74,7 +74,9 @@ extension SharedSpaceScreenModelFactory: SpaceScreenModelFactory {
     }
 
     public func makeProjectMailThread(threadId: String) -> any ProjectMailThreadScreenModel {
-        SharedProjectMailThreadScreenModel(space.projectMailThreadViewModel(threadId: threadId, showsHtml: false))
+        SharedProjectMailThreadScreenModel(space.projectMailThreadViewModel(
+            threadId: threadId, showsHtml: SharedScreenModelFactory.isMac
+        ))
     }
 
     public func makeNoteEditor(source: NoteEditorSource) -> any NoteEditorScreenModel {

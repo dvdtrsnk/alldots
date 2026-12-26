@@ -1,21 +1,27 @@
 package cz.alldots.app.presentation
 
+import androidx.lifecycle.ViewModelStore
 import cz.alldots.app.core.FailureKind
 import cz.alldots.app.core.ProjectMailMissing
 import cz.alldots.app.core.SharedMailRef
 import cz.alldots.app.domain.MailAdder
 import cz.alldots.app.domain.RepositoryResult
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class ProjectMailThreadViewModelTest : MainDispatcherTest() {
@@ -192,5 +198,69 @@ class ProjectMailThreadViewModelTest : MainDispatcherTest() {
 
         val start = MailComposeStart.ProjectReply(SharedMailRef("space-1", "m1"), MailReplyMode.REPLY, null)
         assertEquals(listOf<ProjectMailThreadEffect>(ProjectMailThreadEffect.Compose(start)), effects)
+    }
+
+    @Test fun `a failed or unexpected read shows an error that a retry reads again`() = runTest(dispatcher) {
+        mail.beforeAnswer = { error("boom") }
+        val vm = opened()
+        assertEquals(ProjectMailThreadPhase.ERROR, vm.state.value.phase)
+        assertNull(vm.state.value.failure)
+
+        mail.beforeAnswer = {}
+        conversation(vm, ProjectMailThreadAction.Retry, this)
+        assertEquals("Offer", vm.state.value.subject)
+
+        mail.beforeAnswer = { error("boom") }
+        conversation(vm, ProjectMailThreadAction.AddTask, this)
+        assertEquals(true, vm.state.value.actionFailed)
+    }
+
+    @Test fun `a read that a newer one replaced does not answer over it`() = runTest(dispatcher) {
+        val gate = CompletableDeferred<Unit>()
+        var reads = 0
+        mail.beforeAnswer = {
+            reads += 1
+            if (reads == 1) withContext(NonCancellable) { gate.await() }
+        }
+        val vm = opened()
+        conversation(vm, ProjectMailThreadAction.Retry, this)
+        assertEquals("Offer", vm.state.value.subject)
+
+        mail.conversation = RepositoryResult.Failure(FailureKind.UNAVAILABLE)
+        gate.complete(Unit)
+        advanceUntilIdle()
+
+        assertEquals(2, reads)
+        assertEquals(ProjectMailThreadPhase.CONTENT, vm.state.value.phase)
+    }
+
+    @Test fun `closing drops a late answer and every later action`() = runTest(dispatcher) {
+        val gate = CompletableDeferred<Unit>()
+        var answered = false
+        mail.beforeAnswer = {
+            withContext(NonCancellable) { gate.await() }
+            answered = true
+        }
+        val vm = opened()
+
+        vm.close()
+        vm.onAction(ProjectMailThreadAction.Retry)
+        gate.complete(Unit)
+        advanceUntilIdle()
+
+        assertTrue(answered)
+        vm.assertNoText()
+        assertEquals(listOf("thread th1"), mail.calls)
+    }
+
+    @Test fun `clearing the owning store ends it like close`() = runTest(dispatcher) {
+        mail.beforeAnswer = { awaitCancellation() }
+        val store = ViewModelStore()
+        val vm = store.provide { opened() }
+
+        store.clear()
+        advanceUntilIdle()
+
+        assertTrue(vm.isClosed)
     }
 }

@@ -78,16 +78,24 @@ internal class FakeProjectMail : ProjectMailRepository {
     var conversation: RepositoryResult<ProjectMailThread> = RepositoryResult.Content(projectMailThread())
     var written: FailureKind? = null
 
+    /** What a request waits for before it is answered. */
+    var beforeAnswer: suspend () -> Unit = {}
+
+    private suspend fun asked(call: String) {
+        calls += call
+        beforeAnswer()
+    }
+
     private fun <T> write(value: T): RepositoryResult<T> =
         written?.let { RepositoryResult.Failure(it) } ?: RepositoryResult.Content(value)
 
     override suspend fun threads(projectId: String, cursor: String?): RepositoryResult<ProjectMailPage> {
-        calls += "threads $projectId $cursor"
+        asked("threads $projectId $cursor")
         return pages(cursor)
     }
 
     override suspend fun thread(threadId: String): RepositoryResult<ProjectMailThread> {
-        calls += "thread $threadId"
+        asked("thread $threadId")
         return conversation
     }
 
@@ -107,7 +115,7 @@ internal class FakeProjectMail : ProjectMailRepository {
     }
 
     override suspend fun createTask(threadId: String): RepositoryResult<String> {
-        calls += "task $threadId"
+        asked("task $threadId")
         return write("task-1")
     }
 

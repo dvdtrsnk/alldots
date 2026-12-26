@@ -1,17 +1,23 @@
 package cz.alldots.app.presentation
 
+import androidx.lifecycle.ViewModelStore
 import cz.alldots.app.core.FailureKind
 import cz.alldots.app.domain.MailAdder
 import cz.alldots.app.domain.ProjectMailPage
 import cz.alldots.app.domain.RepositoryResult
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class ProjectMailViewModelTest : MainDispatcherTest() {
@@ -60,7 +66,7 @@ class ProjectMailViewModelTest : MainDispatcherTest() {
         vm.onAction(ProjectMailAction.LoadMore)
         advanceUntilIdle()
         assertEquals(listOf("a", "b"), vm.state.value.threads.map { it.threadId })
-        assertEquals(FailureKind.UNAVAILABLE, vm.state.value.failure)
+        assertEquals(Failed(FailureKind.UNAVAILABLE), vm.state.value.failure)
     }
 
     @Test fun `a failed first read is an error that a retry reads again and a change reads the list again`() =
@@ -102,6 +108,77 @@ class ProjectMailViewModelTest : MainDispatcherTest() {
         advanceUntilIdle()
 
         assertEquals(emptyList(), vm.state.value.threads)
-        assertEquals(FailureKind.NOT_FOUND, vm.state.value.failure)
+        assertEquals(Failed(FailureKind.NOT_FOUND), vm.state.value.failure)
+    }
+
+    @Test fun `an unexpected failure of a refresh or of more keeps the list and is told`() = runTest(dispatcher) {
+        listOf(ProjectMailAction.Refresh, ProjectMailAction.LoadMore).forEach { action ->
+            mail.pages = { page("a", next = "n") }
+            val vm = viewModel()
+            advanceUntilIdle()
+
+            mail.pages = { error("boom") }
+            vm.onAction(action)
+            advanceUntilIdle()
+
+            assertEquals(listOf("a"), vm.state.value.threads.map { it.threadId }, "$action")
+            assertEquals(Failed(null), vm.state.value.failure, "$action")
+            vm.close()
+        }
+    }
+
+    @Test fun `a read that a newer one replaced does not answer over it`() = runTest(dispatcher) {
+        val gate = CompletableDeferred<Unit>()
+        var reads = 0
+        mail.beforeAnswer = {
+            reads += 1
+            if (reads == 1) withContext(NonCancellable) { gate.await() }
+        }
+        mail.pages = { page("old") }
+        val vm = viewModel()
+        runCurrent()
+        mail.pages = { page("new") }
+        vm.onAction(ProjectMailAction.Retry)
+        runCurrent()
+
+        mail.pages = { page("old") }
+        gate.complete(Unit)
+        runCurrent()
+
+        assertEquals(2, reads)
+        assertEquals(listOf("new"), vm.state.value.threads.map { it.threadId })
+        vm.close()
+    }
+
+    @Test fun `closing drops a late answer and every later action`() = runTest(dispatcher) {
+        val gate = CompletableDeferred<Unit>()
+        var answered = false
+        mail.beforeAnswer = {
+            withContext(NonCancellable) { gate.await() }
+            answered = true
+        }
+        val vm = viewModel()
+        runCurrent()
+
+        vm.close()
+        vm.onAction(ProjectMailAction.Retry)
+        gate.complete(Unit)
+        runCurrent()
+
+        assertTrue(answered)
+        assertEquals(ProjectMailPhase.LOADING, vm.state.value.phase)
+        assertEquals(listOf("threads p1 null"), mail.calls)
+    }
+
+    @Test fun `clearing the owning store ends it like close`() = runTest(dispatcher) {
+        mail.beforeAnswer = { awaitCancellation() }
+        val store = ViewModelStore()
+        val vm = store.provide { viewModel() }
+        runCurrent()
+
+        store.clear()
+        runCurrent()
+
+        assertTrue(vm.isClosed)
     }
 }

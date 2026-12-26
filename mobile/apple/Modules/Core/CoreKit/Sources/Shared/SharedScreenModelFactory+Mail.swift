@@ -27,7 +27,7 @@ extension SharedScreenModelFactory {
 
     /// The iPhone shows the text of a message only, so nothing reads the HTML there, and it reads a thread when its
     /// screen opens; on the Mac a thread stays open beside other pages.
-    private static var isMac: Bool {
+    static var isMac: Bool {
         #if os(macOS)
         true
         #else

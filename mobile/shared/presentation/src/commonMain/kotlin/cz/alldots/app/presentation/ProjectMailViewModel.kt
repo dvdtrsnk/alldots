@@ -33,7 +33,7 @@ class ProjectMailViewModel internal constructor(
             lost.collect {
                 loadJob?.cancel()
                 nextCursor = null
-                update { ProjectMailState(phase = ProjectMailPhase.ERROR, failure = FailureKind.NOT_FOUND) }
+                update { ProjectMailState(phase = ProjectMailPhase.ERROR, failure = Failed(FailureKind.NOT_FOUND)) }
                 close()
             }
         }
@@ -99,10 +99,10 @@ class ProjectMailViewModel internal constructor(
     private fun failed(kind: FailureKind?) {
         val shown = state.value.phase == ProjectMailPhase.CONTENT || state.value.phase == ProjectMailPhase.EMPTY
         if (shown && kind != FailureKind.NOT_FOUND) {
-            update { it.copy(refreshing = false, loadingMore = false, failure = kind) }
+            update { it.copy(refreshing = false, loadingMore = false, failure = Failed(kind)) }
         } else {
             nextCursor = null
-            update { ProjectMailState(phase = ProjectMailPhase.ERROR, failure = kind) }
+            update { ProjectMailState(phase = ProjectMailPhase.ERROR, failure = Failed(kind)) }
         }
     }
 
