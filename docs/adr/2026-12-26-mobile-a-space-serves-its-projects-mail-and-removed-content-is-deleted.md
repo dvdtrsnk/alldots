@@ -1,9 +1,9 @@
 ---
-status: accepted
+status: superseded
 date: 2026-12-26
 area: [mobile]
 supersedes: [2026-12-19-mobile-a-spaces-content-is-kept-apart-and-deleted-when-the-space-is-lost]
-superseded-by: null
+superseded-by: 2026-12-26-mobile-space-content-follows-a-returned-project
 ---
 
 # A shared space's content is kept apart on the device, and what leaves the space is deleted from it
