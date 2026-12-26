@@ -19,7 +19,8 @@ enum JournalKotlin {
         before: SharedSDK.JournalPeriodContent? = nil,
         after: SharedSDK.JournalPeriodContent? = nil,
         attachment: SharedSDK.AttachmentPreviewState? = nil,
-        transcriptsEnabled: Bool = false
+        transcriptsEnabled: Bool = false,
+        unavailableProjects: [String] = []
     ) -> SharedSDK.JournalState {
         SharedSDK.JournalState(
             phase: phase,
@@ -37,19 +38,21 @@ enum JournalKotlin {
             before: before,
             after: after,
             attachment: attachment,
-            transcriptsEnabled: transcriptsEnabled
+            transcriptsEnabled: transcriptsEnabled,
+            unavailableProjects: unavailableProjects
         )
     }
 
     static func event(
         start: Int32? = nil,
         end: Int32? = nil,
-        allDay: Bool = false
+        allDay: Bool = false,
+        spaceId: String? = nil
     ) -> SharedSDK.JournalEventState {
         SharedSDK.JournalEventState(
             id: "e1", title: "Standup", startMinutes: start.map { KotlinInt(int: $0) },
             endMinutes: end.map { KotlinInt(int: $0) }, allDay: allDay, place: "Office",
-            projectName: "Alldots", projectColor: "#007AFF", hasTranscript: true
+            projectName: "Alldots", projectColor: "#007AFF", hasTranscript: true, spaceId: spaceId
         )
     }
 
