@@ -6,7 +6,6 @@ import cz.alldots.app.core.EntityRef
 import cz.alldots.app.core.FailureKind
 import cz.alldots.app.core.ItemKind
 import cz.alldots.app.core.ItemMoveRefusal
-import cz.alldots.app.core.LockRefusal
 import cz.alldots.app.core.ProjectRef
 import cz.alldots.app.core.TaskRepeat
 import cz.alldots.app.core.TaskStatus
@@ -36,7 +35,6 @@ import cz.alldots.app.domain.Tenant
 import cz.alldots.app.domain.WorkItem
 import cz.alldots.app.domain.holding
 import cz.alldots.app.domain.isInDayOf
-import cz.alldots.app.domain.pathMatches
 import cz.alldots.app.domain.spaceId
 import cz.alldots.app.domain.tenant
 import kotlinx.coroutines.CancellationException
@@ -153,9 +151,22 @@ class ItemDetailsViewModel internal constructor(
     private var ownChoices: List<EntityRef> = emptyList()
     private var names: MemberNames? = null
     private var loadJob: Job? = null
-    private var timezone: String? = null
-    private var zoneJob: Job? = null
-    private var choicesJob: Job? = null
+    private val host = FlowHost<ItemDetailsState, ItemDetailsEffect>(
+        viewModelScope, { state.value }, { update(it) }, { emit(it) },
+    )
+    private val zone = ItemDetailsZone(host, dependencies.foreignZone)
+    private val choiceFlow = ItemDetailsChoicesFlow(
+        host, dependencies,
+        ItemDetailsChoiceCallbacks(
+            current = { choices },
+            ownPeople = ::ownPeople,
+            setOwn = { ownChoices = it },
+            finished = { found ->
+                if (found != null) choices = found
+                publish(choicesFailed = found == null)
+            },
+        ),
+    )
     private val writes = ItemDetailsWrites(viewModelScope)
     private var pendingWrites = 0
 
@@ -309,9 +320,11 @@ class ItemDetailsViewModel internal constructor(
             update { it }
         }
         dependencies.access?.let { access ->
-            viewModelScope.launch { access.bindingRefusals.collect { showBindingRefusal() } }
+            viewModelScope.launch { access.bindingRefusals.collect { refusals.showBinding(host) } }
             // The refused change is gone from what the device keeps, and the lock may be new, so both are read again.
-            viewModelScope.launch { access.lockRefusals.collect { if (showLockRefusal() && item != null) reread() } }
+            viewModelScope.launch {
+                access.lockRefusals.collect { if (refusals.showLock(host) && item != null) reread() }
+            }
         }
         followAppModule(dependencies.enabledAppModules, AppModuleKey.HABITS) { enabled ->
             habitsEnabled = enabled
@@ -330,7 +343,7 @@ class ItemDetailsViewModel internal constructor(
                 inSpace = dependencies.access != null,
                 readOnly = readOnly,
                 ownValuesOfSeries = readOnly && item?.isUnstoredOccurrence == true,
-                timezone = timezone,
+                timezone = zone.value,
             )
         }
 
@@ -341,7 +354,7 @@ class ItemDetailsViewModel internal constructor(
             ItemDetailsAction.Retry -> load(silent = false)
             ItemDetailsAction.DismissNotice ->
                 update { it.copy(notice = null, bindingRefused = false, refusal = null) }
-            ItemDetailsAction.LoadChoices, is ItemDetailsAction.SearchProjects -> chooseProjects(action)
+            ItemDetailsAction.LoadChoices, is ItemDetailsAction.SearchProjects -> choiceFlow.choose(action)
             ItemDetailsAction.Delete ->
                 if (staying()) delete(undoable = true) { dependencies.items.delete(it.kind, it.id) }
             ItemDetailsAction.DeleteFollowing ->
@@ -535,29 +548,9 @@ class ItemDetailsViewModel internal constructor(
         }
     }
 
-    /** Reads the zone beside the item, which shows without waiting for it; a failed read keeps what is shown. */
-    private fun readZone() {
-        val read = dependencies.foreignZone ?: return
-        zoneJob?.cancel()
-        zoneJob = viewModelScope.launch {
-            val zone = try {
-                read()
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (_: Exception) {
-                RepositoryResult.Failure(FailureKind.UNAVAILABLE)
-            }
-            ensureActive()
-            if (zone is RepositoryResult.Content) {
-                timezone = zone.value
-                update { it }
-            }
-        }
-    }
-
     private fun load(silent: Boolean) {
         if (left) return
-        readZone()
+        zone.read()
         loadJob?.cancel()
         if (!silent) update { it.copy(phase = ItemDetailsPhase.LOADING, failure = null) }
         val asOf = revision
@@ -597,8 +590,8 @@ class ItemDetailsViewModel internal constructor(
         answered.clear()
         hold(found)
         publish()
-        showBindingRefusal()
-        showLockRefusal()
+        refusals.showBinding(host)
+        refusals.showLock(host)
         readBeside()
         habit?.refresh()
         subtasks?.refresh()
@@ -618,7 +611,7 @@ class ItemDetailsViewModel internal constructor(
      */
     private fun reread() {
         if (pendingWrites > 0 || left) return
-        readZone()
+        zone.read()
         loadJob?.cancel()
         val asOf = revision
         loadJob = viewModelScope.launch {
@@ -700,7 +693,7 @@ class ItemDetailsViewModel internal constructor(
                             made.shown?.let { notMade[change] = notMade[it] ?: it }
                             habit?.repeatFailed()
                             update { it.copy(saving = saving) }
-                            failed(result.kind, before)
+                            refusals.showFailure(host, result.kind, before)
                             load(silent = true)
                         }
                     }
@@ -813,7 +806,7 @@ class ItemDetailsViewModel internal constructor(
                     emit(ItemDetailsEffect.Deleted)
                 }
                 is RepositoryResult.Failure -> {
-                    failed(result.kind, before)
+                    refusals.showFailure(host, result.kind, before)
                     // A write refused while the deletion was on its way left the reading to it.
                     if (pendingWrites == 0) load(silent = true) else calendarBinding?.load()
                 }
@@ -823,61 +816,6 @@ class ItemDetailsViewModel internal constructor(
 
     /** The event a calendar binding and a merge proposal name: the series of an occurrence, else the event itself. */
     private fun masterId(): String = item?.let { it.series?.seriesId ?: it.id } ?: itemId
-
-    /** Shows that a write was refused because the event is synced with another member's calendar. */
-    private fun showBindingRefusal() {
-        if (refusals.takeBinding()) update { it.copy(bindingRefused = true) }
-    }
-
-    /**
-     * Shows why a write failed: the message of [showBindingRefusal] when the server refused it for the binding (a
-     * refusal counted since [before]), else the notice of its failure.
-     */
-    private fun failed(kind: FailureKind, before: Int) {
-        if (refusals.count() == before) return update { it.copy(notice = Failed(kind)) }
-        showBindingRefusal()
-        showLockRefusal()
-    }
-
-    /** [showBindingRefusal] of a write refused because the event's calendar decides; whether there was a new one. */
-    private fun showLockRefusal(): Boolean {
-        val refused = refusals.takeLock()
-        if (refused) update { it.copy(refusal = LockRefusal.EVENT_LOCKED) }
-        return refused
-    }
-
-    /**
-     * The picker of the sheet: its first request reads the projects and the people it offers, once, and a search
-     * narrows the projects it shows to the ones whose path holds the text.
-     */
-    private fun chooseProjects(action: ItemDetailsAction) {
-        if (action is ItemDetailsAction.SearchProjects) {
-            update { it.searching(action.text, choices?.projects.orEmpty().writable()) }
-            return
-        }
-        if (choicesJob?.isActive == true || choices != null) return
-        update { it.copy(choices = ChoicesPhase.LOADING) }
-        choicesJob = viewModelScope.launch {
-            val found = try {
-                // The people are those of the item's own tenant: in a space they have other ids than in the personal one.
-                val projects = (dependencies.choices?.catalog ?: dependencies.catalog).projects()
-                val people = dependencies.catalog.people()
-                if (projects is RepositoryResult.Content && people is RepositoryResult.Content) {
-                    ownChoices = ownPeople()
-                    Choices(projects.value, people.value)
-                } else {
-                    null
-                }
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (_: Exception) {
-                null
-            }
-            ensureActive()
-            if (found != null) choices = found
-            publish(choicesFailed = found == null)
-        }
-    }
 
     /** Shows the item; [asking] is whether the question of [ItemDetailsState.askingScope] is shown with it. */
     private fun publish(choicesFailed: Boolean = false, asking: Boolean = state.value.askingScope) {
@@ -928,15 +866,6 @@ class ItemDetailsViewModel internal constructor(
         }
     }
 }
-
-/** The projects whose path holds [search], ignoring case; every project for a blank search. */
-private fun List<ProjectRef>.writable(): List<ProjectRef> = filterNot { it.readOnly }
-
-private fun List<ProjectRef>.matching(search: String): List<ProjectRef> = filter { it.path.pathMatches(search) }
-
-/** The sheet with the project picker narrowed to [search] over [projects]. */
-private fun ItemDetailsState.searching(search: String, projects: List<ProjectRef>): ItemDetailsState =
-    copy(projectSearch = search, projectChoices = projects.matching(search))
 
 /**
  * A [change] made in the sheet and the one that sets what the sheet [shown] where it writes, `null` when unknown. For a

@@ -1,5 +1,7 @@
 package cz.alldots.app.presentation
 
+import cz.alldots.app.core.FailureKind
+import cz.alldots.app.core.LockRefusal
 import cz.alldots.app.domain.SpaceAccess
 
 /**
@@ -33,4 +35,22 @@ internal class SheetRefusals(private val access: SpaceAccess?, private val event
         if (fresh) seenLocks = refusals
         return fresh
     }
+}
+
+internal fun SheetRefusals.showBinding(host: FlowHost<ItemDetailsState, ItemDetailsEffect>) {
+    if (takeBinding()) host.update { it.copy(bindingRefused = true) }
+}
+
+internal fun SheetRefusals.showLock(host: FlowHost<ItemDetailsState, ItemDetailsEffect>): Boolean {
+    val refused = takeLock()
+    if (refused) host.update { it.copy(refusal = LockRefusal.EVENT_LOCKED) }
+    return refused
+}
+
+internal fun SheetRefusals.showFailure(
+    host: FlowHost<ItemDetailsState, ItemDetailsEffect>, kind: FailureKind, before: Int,
+) {
+    if (count() == before) return host.update { it.copy(notice = Failed(kind)) }
+    showBinding(host)
+    showLock(host)
 }
