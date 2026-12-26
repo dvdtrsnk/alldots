@@ -66,7 +66,7 @@ describe("the rules of following a moved item", () => {
       `/api/spaces/${first.spaceId}`,
       project.dig,
       "Once",
-      project.versions.dig,
+      await versionOf(owner, `/api/spaces/${second.spaceId}`, project.dig),
     );
     expect(fromFirstSpace).toMatchObject({ status: 200, space: second.spaceId });
     const version = itemBody.parse(fromFirstSpace.body).version;

@@ -95,6 +95,9 @@ describe("a request whose item moved", () => {
     return opened;
   }
 
+  /** The address of the tenant an answer names. */
+  const addressOf = (space: string | null) => (space === "personal" ? "" : `/api/spaces/${space}`);
+
   /** What a device that knows the old address sends after the move, in order. */
   async function replayDay(
     owner: Person,
@@ -121,38 +124,41 @@ describe("a request whose item moved", () => {
       },
       { "Idempotency-Key": `seeds-${project.id}` },
     );
-    answers.rename = await call(owner, "PATCH", `${items}/${project.dig}`, {
-      properties: { name: "Dig deeper", notifications: true, alarm: true },
-      ifVersion: project.versions.dig,
-    });
+    // A move can give an item a new version, a task's by assigning or unassigning it. A device refused for that reads
+    // the item where the refusal says it is and sends its change again against that version.
+    const change = async (id: string, properties: Record<string, unknown>, ifVersion: string | undefined) => {
+      const sent = await call(owner, "PATCH", `${items}/${id}`, { properties, ifVersion });
+      if (sent.status !== 409) return sent;
+      const read = itemBody.parse((await call(owner, "GET", `${addressOf(sent.space)}/api/items/${id}`)).body);
+      return call(owner, "PATCH", `${items}/${id}`, { properties, ifVersion: read.version });
+    };
+    answers.rename = await change(
+      project.dig,
+      { name: "Dig deeper", notifications: true, alarm: true },
+      project.versions.dig,
+    );
     answers.pin = await call(owner, "PATCH", `${items}/${project.id}`, {
       properties: { name: "Garden beds", pinned: true },
       ifVersion: project.versions.project,
     });
-    answers.done = await call(owner, "PATCH", `${items}/${project.water}`, {
-      properties: { status: "done" },
-      ifVersion: project.versions.water,
-    });
+    answers.done = await change(project.water, { status: "done" }, project.versions.water);
     answers.assign = await call(owner, "PUT", `${items}/${project.dig}/relations/people/${project.ada}`, {});
     answers.unassign = await call(owner, "DELETE", `${items}/${project.water}/relations/people/${project.bob}`);
     answers.option = await call(owner, "POST", `${base}/api/properties/${project.status}/options`, {
       label: "Soaking",
     });
-    answers.use = await call(owner, "PATCH", `${items}/${project.dig}`, {
-      properties: { status: "soaking" },
-      ifVersion: itemBody.safeParse(answers.rename.body).data?.version,
-    });
+    answers.use = await change(
+      project.dig,
+      { status: "soaking" },
+      itemBody.safeParse(answers.rename.body).data?.version,
+    );
     const markdown = `${base}/api/items/${project.dig}/page.md`;
     answers.page = await call(owner, "PUT", markdown, "Offline text\n", { "If-Match": project.etag });
-    // A move gives the page a new version. The device then reads it where the refusal says it is and sends its merge,
-    // which is its own text while the server's is still the one it wrote against.
+    // A move gives the page a new version too. The server's text is still the one the device wrote against, so what
+    // the device merges is its own.
     if (answers.page.status === 409) {
-      const space = answers.page.space === "personal" ? "" : `/api/spaces/${answers.page.space}`;
-      const moved = `${space}/api/items/${project.dig}/page.md`;
-      const { etag } = await call(owner, "GET", moved);
-      const merged = await call(owner, "PUT", moved, "Offline text\n", { "If-Match": etag ?? "" });
-      // Sent where the item is, the answer names no other place; the refusal did.
-      answers.page = merged.status === 200 ? { ...merged, space: answers.page.space } : merged;
+      const { etag } = await call(owner, "GET", `${addressOf(answers.page.space)}/api/items/${project.dig}/page.md`);
+      answers.page = await call(owner, "PUT", markdown, "Offline text\n", { "If-Match": etag ?? "" });
     }
     answers.delete = await call(owner, "DELETE", `${items}/${project.water}`);
     return answers;
