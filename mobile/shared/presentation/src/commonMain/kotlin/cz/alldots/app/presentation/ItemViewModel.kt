@@ -4,6 +4,7 @@ import androidx.lifecycle.viewModelScope
 import cz.alldots.app.core.AppModuleKey
 import cz.alldots.app.core.FailureKind
 import cz.alldots.app.core.ProjectRef
+import cz.alldots.app.domain.CALENDAR_DECIDED_KEYS
 import cz.alldots.app.domain.CollectionItem
 import cz.alldots.app.domain.CollectionReads
 import cz.alldots.app.domain.CollectionWrites
@@ -535,9 +536,13 @@ class ItemViewModel internal constructor(
     private fun fieldsOf(fields: List<FieldView>): List<FieldView> =
         detail?.let { it.item.fieldViews(it.database, readOnly, names) } ?: fields
 
-    /** Whether the person cannot write the property here: it is system-owned, derived, or not in the item's database. */
+    /**
+     * Whether the person cannot write the property here: it is system-owned, derived, not in the item's database, or
+     * the calendar of the event keeps it. The title is not among the fields, so the last is told by the item itself.
+     */
     private fun isBlocked(current: ItemDetail, propertyKey: String): Boolean =
         current.database.property(propertyKey)?.system != false ||
+            (current.item.calendarLock != null && propertyKey in CALENDAR_DECIDED_KEYS) ||
             state.value.fields.firstOrNull { it.propertyKey == propertyKey }?.editable == false
 
     /**
