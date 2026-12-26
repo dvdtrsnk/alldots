@@ -76,7 +76,9 @@ extension SharedCollectionScreenModel {
             inSpace: state.inSpace,
             readOnly: state.readOnly,
             table: state.table.map(table),
-            closeOffer: state.closeOffer.map(SharedItemScreenModel.closeOffer)
+            closeOffer: state.closeOffer.map(SharedItemScreenModel.closeOffer),
+            unavailableProjects: state.unavailableProjects,
+            move: ItemMoveView(state.move)
         )
     }
 
@@ -90,7 +92,7 @@ extension SharedCollectionScreenModel {
         case .selectLayout(let layout): SharedSDK.CollectionActionSelectLayout(layout: sharedLayout(layout))
         case .loadMore: SharedSDK.CollectionActionLoadMore.shared
         case .openItem(let id): SharedSDK.CollectionActionOpenItem(id: id)
-        case .dismissWriteFailure: SharedSDK.CollectionActionDismissWriteFailure.shared
+        case .confirmMove, .dismissMove, .dismissWriteFailure: answerAction(action)
         case .moveToSection(let itemId, let fromSection, let toSection):
             SharedSDK.CollectionActionMoveToSection(itemId: itemId, from: fromSection, to: toSection)
         case .editSection(let key, let label, let color, let icon):
@@ -99,6 +101,15 @@ extension SharedCollectionScreenModel {
         case .table(let table): tableAction(table)
         case .filter(let filter): filterAction(filter)
         case .write(let write): writeAction(write)
+        }
+    }
+
+    /// The answer to what the screen shows over the list: a question of a move, or a failed write.
+    private static func answerAction(_ action: CollectionAction) -> any SharedSDK.CollectionAction {
+        switch action {
+        case .confirmMove: SharedSDK.CollectionActionConfirmMove.shared
+        case .dismissMove: SharedSDK.CollectionActionDismissMove.shared
+        default: SharedSDK.CollectionActionDismissWriteFailure.shared
         }
     }
 
@@ -136,7 +147,8 @@ extension SharedCollectionScreenModel {
 
     static func effect(_ effect: any SharedSDK.CollectionEffect) -> CollectionEffect {
         switch onEnum(of: effect) {
-        case .openItem(let open): .openItem(itemId: open.itemId, databaseKey: open.databaseKey)
+        case .openItem(let open):
+            .openItem(itemId: open.itemId, databaseKey: open.databaseKey, spaceId: open.spaceId)
         case .createRefused: .createRefused
         case .close: .close
         }
@@ -256,7 +268,10 @@ extension SharedCollectionScreenModel {
             rating: row.rating.map { Int(truncating: $0) },
             subproject: row.subproject,
             subprojectColor: row.subprojectColor,
-            color: row.color
+            color: row.color,
+            spaceId: row.spaceId,
+            isShared: row.isShared,
+            readOnly: row.readOnly
         )
     }
 
@@ -314,7 +329,9 @@ extension SharedCollectionScreenModel {
             title: picker.title,
             canClearParent: picker.canClearParent,
             search: picker.search,
-            candidates: picker.candidates.map { MoveCandidate(id: $0.id, title: $0.title, path: $0.path) }
+            candidates: picker.candidates.map {
+                MoveCandidate(id: $0.id, title: $0.title, path: $0.path, spaceId: $0.spaceId, isShared: $0.isShared)
+            }
         )
     }
 

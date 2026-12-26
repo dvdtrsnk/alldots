@@ -9,13 +9,27 @@ public struct OverviewProject: Equatable, Sendable, Identifiable {
     public let color: String?
     public let status: String?
     public let closed: Bool
+    /// The shared project it is in; nil for a personal one.
+    public let spaceId: String?
+    /// It is the root of a shared project.
+    public let isShared: Bool
 
-    public init(id: String, name: String, color: String?, status: String?, closed: Bool = false) {
+    public init(
+        id: String,
+        name: String,
+        color: String?,
+        status: String?,
+        closed: Bool = false,
+        spaceId: String? = nil,
+        isShared: Bool = false
+    ) {
         self.id = id
         self.name = name
         self.color = color
         self.status = status
         self.closed = closed
+        self.spaceId = spaceId
+        self.isShared = isShared
     }
 }
 
@@ -78,6 +92,8 @@ public struct OverviewContent: Equatable, Sendable {
     public var appBlockingEnabled: Bool
     public var spaces: [OverviewSpace]
     public var inSpace: Bool
+    /// The names of the shared projects that could not be read.
+    public var unavailableProjects: [String]
 
     public init(
         refreshing: Bool = false,
@@ -96,7 +112,8 @@ public struct OverviewContent: Equatable, Sendable {
         habitsEnabled: Bool = false,
         appBlockingEnabled: Bool = false,
         spaces: [OverviewSpace] = [],
-        inSpace: Bool = false
+        inSpace: Bool = false,
+        unavailableProjects: [String] = []
     ) {
         self.refreshing = refreshing
         self.accountEmail = accountEmail
@@ -115,6 +132,7 @@ public struct OverviewContent: Equatable, Sendable {
         self.appBlockingEnabled = appBlockingEnabled
         self.spaces = spaces
         self.inSpace = inSpace
+        self.unavailableProjects = unavailableProjects
     }
 }
 
@@ -138,7 +156,7 @@ public enum OverviewTarget: Equatable, Sendable {
     case appBlocking
     case profile
     case allProjects
-    case project(id: String)
+    case project(id: String, spaceId: String? = nil)
     case collection(ownerModuleId: String, databaseId: String)
     /// The overview of the shared space `id`.
     case space(id: String)

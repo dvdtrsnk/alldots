@@ -32,13 +32,27 @@ public struct FieldTarget: Equatable, Sendable, Hashable {
     public let title: String
     public let color: String?
     public let path: [String]
+    /// The shared project it is in; nil for a personal one.
+    public let spaceId: String?
+    /// It is the root of a shared project.
+    public let isShared: Bool
 
-    public init(id: String, databaseKey: String?, title: String, color: String?, path: [String] = []) {
+    public init(
+        id: String,
+        databaseKey: String?,
+        title: String,
+        color: String?,
+        path: [String] = [],
+        spaceId: String? = nil,
+        isShared: Bool = false
+    ) {
         self.id = id
         self.databaseKey = databaseKey
         self.title = title
         self.color = color
         self.path = path
+        self.spaceId = spaceId
+        self.isShared = isShared
     }
 }
 

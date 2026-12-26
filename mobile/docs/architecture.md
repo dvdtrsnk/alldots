@@ -1440,7 +1440,7 @@ once, and one that is lost on the way ends its own reads only.
 
 Projects form a tree through the `parent` relation of the Projects database, and the shared layer is the one place that
 knows it (`docs/adr/2026-12-14-projects-form-a-tree-through-a-self-relation-and-a-parent-reads-its-subtree.md`, the
-_Mobile_ section).
+_Mobile_ section). The tree is one over the projects of every tenant of the person (_Projects of several tenants_).
 
 - `ProjectTree` (`shared/domain`) is built from the `parent` of each project and answers roots, children, descendants,
   ancestors, level and path without recursion; a missing parent, a self reference or a cycle reads as a top-level
@@ -1557,6 +1557,64 @@ A shared project lives in a tenant of its own and stays one of the person's proj
   sent to the tenant that holds the item. Its dry run, which is sent as a read, says whether the people who see the item change; `ItemMoveFlow`
   (`shared/presentation`) asks for a confirmation when they do. The move goes out after every waiting change and is never
   queued.
+
+- A list, its counts and its pages are merged behind `CollectionReads` and its writes behind `CollectionWrites`
+  (`MergedCollectionReads`, `MergedCollectionWrites`,
+  `docs/adr/2026-12-26-mobile-shared-projects-are-merged-behind-the-collection-ports.md`), so a screen reads and
+  writes a shared project as any other. A window without the screens of shared spaces (`offersSpaces = false`) is not
+  merged; without a shared project, and on a screen of a space made by hand, everything is read and written as before.
+
+What a list of the person reads besides their own items, without a shared project nothing:
+
+| List | Shared tenants asked |
+|---|---|
+| all projects, and a project's subprojects | every shared project |
+| all events, files, people, companies, health records | every shared project |
+| related to a person, company or file that has a copy in a shared project | the projects with a copy, for the copy |
+| related to a personal project, subprojects included | the shared projects standing below it |
+| everything else | none |
+
+A screen of a shared project merges its list of projects with the personal tenant's, so that the areas and the parent
+of the person are on it. A read of a shared tenant that fails names its project in `unavailableProjects` and leaves the
+rest of the list; a failed personal read fails the list.
+
+- **Order and paging.** Each tenant is asked the same sort and keeps its own order; `itemOrder` only decides which
+  tenant's next item comes first, as the server compares: an item without a value last in both directions, a select by
+  its option's position, then the title, then the id. Text is compared by the device's locale (`compareNames`). The page
+  cursor is a JSON object by tenant (`personal` or the space id), each `{cursor, skip}`: the server's cursor of the page
+  being taken from and how many of its items are taken. A tenant with no more items leaves the cursor, and so does one
+  that failed, so later pages do not ask it.
+- **Areas** of a shared project are the person's own (`Projects.tags` of the places); a filter by area is judged on the
+  device. A relation chosen in the filter is one value per name and is sent to each tenant as the ids it has there.
+  The counts of projects, and of files, people and companies while copies exist, are counted on the device from the
+  items of the shared tenants; the other counts are the sum of each tenant's `facets`.
+- **Copies.** A copy a shared project holds of a person's own person, company, file or health record is left out of the
+  lists, unless its original is not in the list.
+
+What a write of a screen does where the person shares projects:
+
+| Write | Where it goes |
+|---|---|
+| create, upload | the screen's own tenant |
+| an item's values, relations, page, deletion | the tenant that holds the item when the write is made |
+| the areas of a shared project, the personal parent of its root | the person's place (`PUT /api/shared-projects/:id/place`) |
+| a pin | the item's tenant, one more than the highest pinned order of all tenants |
+| a link of an item of a shared project with a personal one | the inverse relation at the personal item |
+| the root of a shared project under another shared one | refused (`PROJECT_SHARED`) |
+| a project to a parent in another tenant | a question and a move of the item (`NeedsItemMove`) |
+| the deletion of the root of a shared project | refused |
+
+A viewer of a shared project may change `pinned`, its areas and the parent of its root, which are their own; every
+other write to a row they only read is ignored.
+
+- **Search** asks every shared project in one batched read (`BatchedSpaceSearches`). The server orders by a rank it does
+  not answer, so the lists are interleaved, the personal one first, cut to the limit of the group, with the total of
+  all; an id counts once and a copy whose original matched is left out. A match of a space carries the project's name.
+- **Unreachable project.** A shared tenant that cannot be read is named where the screen can say it, and empties
+  nothing else; a lost space is forgotten by `ItemTenants`.
+- **Offline.** The places, the copies and a project's personal links are kept, and a place write waits in the queue,
+  shown in the kept places. The warm-up reads the list of all projects and the pins through the merged classes, so what
+  is kept has the keys the lists ask with.
 
 ## Decisions
 

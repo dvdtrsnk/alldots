@@ -3,6 +3,10 @@ import XCTest
 
 @testable import CoreKit
 
+private func noMove() -> SharedSDK.ItemMoveView {
+    SharedSDK.ItemMoveView(offer: nil, working: false, preparing: false, refusal: nil, failure: nil)
+}
+
 /// Checks every branch of the item bridge's state mapping with Kotlin values built here.
 final class SharedItemMappingTests: XCTestCase {
 
@@ -116,9 +120,12 @@ final class SharedItemMappingTests: XCTestCase {
 
     @MainActor
     func testItemMapsTheProjectItsParentItsSubprojectsAndItsCloseOffer() {
-        let parent = SharedSDK.ProjectLine(id: "a", title: "Parent project", color: "#34C759", closed: false)
-        let child = SharedSDK.ProjectLine(id: "b", title: "Child project", color: nil, closed: true)
-        let grandchild = SharedSDK.ProjectLine(id: "c", title: "Grandchild project", color: nil, closed: false)
+        let parent = SharedSDK.ProjectLine(id: "a", title: "Parent project", color: "#34C759", closed: false,
+            spaceId: nil, isShared: false)
+        let child = SharedSDK.ProjectLine(id: "b", title: "Child project", color: nil, closed: true,
+            spaceId: nil, isShared: false)
+        let grandchild = SharedSDK.ProjectLine(id: "c", title: "Grandchild project", color: nil, closed: false,
+            spaceId: nil, isShared: false)
         let view = SharedSDK.ProjectView(
             parent: parent,
             subprojects: [
@@ -185,7 +192,7 @@ final class SharedItemMappingTests: XCTestCase {
             ownsSpace: false,
             readOnly: false,
             attribution: nil,
-            picture: nil
+            picture: nil, move: noMove(), personalLinks: []
         )
         XCTAssertEqual(
             SharedItemScreenModel.state(state).project,
@@ -228,7 +235,7 @@ final class SharedItemMappingTests: XCTestCase {
             ownsSpace: false,
             readOnly: false,
             attribution: nil,
-            picture: nil
+            picture: nil, move: noMove(), personalLinks: []
         )
         let mapped = SharedItemScreenModel.state(state)
         XCTAssertEqual(mapped.phase, .error)
@@ -244,7 +251,7 @@ final class SharedItemMappingTests: XCTestCase {
     func testItemMapsEachEffect() {
         let effect = SharedItemScreenModel.effect
         XCTAssertEqual(
-            effect(SharedSDK.ItemEffectOpenItem(itemId: "a", databaseKey: nil)),
+            effect(SharedSDK.ItemEffectOpenItem(itemId: "a", databaseKey: nil, spaceId: nil)),
             .openItem(itemId: "a", databaseKey: nil)
         )
         let filtered = SharedSDK.ItemEffectOpenCollection(
@@ -303,7 +310,7 @@ private extension SharedItemMappingTests {
                 databaseName: "Projects",
                 icon: "folder",
                 color: "#AF52DE",
-                title: "Alldots"
+                title: "Alldots", readOnly: false, isShared: false
             ),
             fields: [statusField()],
             related: [
@@ -338,20 +345,22 @@ private extension SharedItemMappingTests {
             ownsSpace: ownsSpace,
             readOnly: readOnly,
             attribution: attribution,
-            picture: SharedSDK.ItemPicture(propertyKey: "cover", blobId: "b1")
+            picture: SharedSDK.ItemPicture(propertyKey: "cover", blobId: "b1"),
+            move: noMove(), personalLinks: []
         )
     }
 
     /// A company, and a project that lies under another with the names above it.
     func pickerCandidates() -> [SharedSDK.TargetView] {
         [
-            SharedSDK.TargetView(id: "a1", databaseKey: "companies", title: "Work", color: nil, path: []),
+            SharedSDK.TargetView(id: "a1", databaseKey: "companies", title: "Work", color: nil, path: [],
+                spaceId: nil, isShared: false),
             SharedSDK.TargetView(
                 id: "p2",
                 databaseKey: "projects",
                 title: "Child project",
                 color: "#007AFF",
-                path: ["Parent project", "Child project"]
+                path: ["Parent project", "Child project"], spaceId: nil, isShared: false
             )
         ]
     }

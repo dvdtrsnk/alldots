@@ -26,6 +26,9 @@ fun CollectionItem.toProjectNode(database: CollectionDatabase): ProjectNode = Pr
     color = (values[PROJECT_COLOR_KEY] as? FieldValue.Text)?.text,
     closed = (values[PROJECT_STATUS_KEY] as? FieldValue.Choices)?.keys?.any { it in CLOSED_PROJECT_STATUSES } == true,
     system = PROJECT_SYSTEM_KEY in values,
+    tenant = tenant,
+    shared = shared,
+    readOnly = readOnly,
 )
 
 /**
@@ -44,14 +47,18 @@ fun CollectionItem.nestedUnder(parent: ProjectNode?): CollectionItem = copy(
 )
 
 /** Every live project of the Projects database, as items (with their versions) and as the tree they form. */
-class ProjectContext(val database: CollectionDatabase, val items: List<CollectionItem>) {
+class ProjectContext(
+    val database: CollectionDatabase,
+    val items: List<CollectionItem>,
+    val unavailableProjects: List<String> = emptyList(),
+) {
     val tree: ProjectTree = ProjectTree.of(items.map { it.toProjectNode(database) })
 
     fun item(id: String): CollectionItem? = items.firstOrNull { it.id == id }
 
     /** The same projects with [item] in place of the one of its id. */
     fun replacing(item: CollectionItem): ProjectContext =
-        ProjectContext(database, items.map { if (it.id == item.id) item else it })
+        ProjectContext(database, items.map { if (it.id == item.id) item else it }, unavailableProjects)
 }
 
 /** Reads every project of [database] with its `parent`, in [sort] order, for the tree. */
@@ -62,7 +69,7 @@ class LoadProjectContext(private val reads: CollectionReads) {
         database: CollectionDatabase,
         sort: List<SortSpec> = emptyList(),
     ): RepositoryResult<ProjectContext> =
-        all(database, CollectionQuery(sort = sort, expand = listOf(PROJECT_PARENT_KEY))).map { items ->
-            ProjectContext(database, items)
+        all.whole(database, CollectionQuery(sort = sort, expand = listOf(PROJECT_PARENT_KEY))).map { read ->
+            ProjectContext(database, read.items, read.unavailableProjects)
         }
 }

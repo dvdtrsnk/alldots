@@ -12,6 +12,17 @@ class SpaceSearch(val space: Space, val search: SearchEverything)
 fun interface SpaceSearches {
     suspend fun active(): List<SpaceSearch>
 
+    /** What each of [active] finds, side by side. */
+    suspend fun search(
+        query: String,
+        scope: SearchGroupType?,
+    ): List<Pair<Space, RepositoryResult<List<SearchGroup>>>> = coroutineScope {
+        active().map { space -> async { space.space to space.search(query, scope) } }.awaitAll()
+    }
+
+    /** The original of each item of a space that is a copy of one of the person's own. */
+    suspend fun originals(): Map<String, String> = emptyMap()
+
     companion object {
         val None = SpaceSearches { emptyList() }
     }
@@ -21,9 +32,11 @@ fun interface SpaceSearches {
 data class SearchAnswer(val groups: List<SearchGroup>, val unavailableSpaces: List<Space> = emptyList())
 
 /**
- * Searches [personal] and each of the [spaces] for the same text and merges what they find: a kind's matches are the
- * personal ones followed by those of each space in the order the spaces list gives, each tagged with its space, and its
- * total is their sum. A failed personal search fails the answer; a space that fails is left out and listed in
+ * Searches [personal] and each of the [spaces] for the same text and merges what they find. The server orders by a rank
+ * it does not answer, so the matches of a kind are interleaved: the first of each tenant, the personal one first, then
+ * the second of each, cut to the kind's limit again; its total is the sum. A match found twice counts once, and a copy
+ * whose original matched too is left out. A match of a space says it is of a shared project when it is one, and names
+ * the project, else the space. A failed personal search fails the answer; a space that fails is left out and listed in
  * [SearchAnswer.unavailableSpaces].
  */
 class SearchEverywhere(
@@ -33,33 +46,59 @@ class SearchEverywhere(
     suspend operator fun invoke(query: String, scope: SearchGroupType?): RepositoryResult<SearchAnswer> =
         coroutineScope {
             val own = async { personal(query, scope) }
-            val reads = spaces.active().map { space -> async { space.space to space.search(query, scope) } }.awaitAll()
+            val reads = spaces.search(query, scope)
             when (val found = own.await()) {
                 is RepositoryResult.Failure -> found
-                is RepositoryResult.Content -> RepositoryResult.Content(merged(found.value, reads))
+                is RepositoryResult.Content -> {
+                    val matched = reads.any { (_, read) ->
+                        (read as? RepositoryResult.Content)?.value.orEmpty().isNotEmpty()
+                    }
+                    val originals = if (matched) spaces.originals() else emptyMap()
+                    RepositoryResult.Content(merged(found.value, reads, originals, scope))
+                }
             }
         }
 
+    @Suppress("CyclomaticComplexMethod") // One branch per case.
     private fun merged(
         own: List<SearchGroup>,
         reads: List<Pair<Space, RepositoryResult<List<SearchGroup>>>>,
+        originals: Map<String, String>,
+        scope: SearchGroupType?,
     ): SearchAnswer {
         val unavailable = reads.filter { it.second is RepositoryResult.Failure }.map { it.first }
         val found = reads.mapNotNull { (space, read) -> (read as? RepositoryResult.Content)?.let { space to it.value } }
         val types = (own.map { it.type } + found.flatMap { (_, groups) -> groups.map { it.type } }).distinct()
+        val ownIds = own.flatMap { it.results }.mapNotNull { it.itemId }.toSet()
         val groups = types.map { type ->
             val ownGroup = own.firstOrNull { it.type == type }
             val ofSpaces = found.mapNotNull { (space, groups) ->
-                groups.firstOrNull { it.type == type }?.let { space to it }
+                groups.firstOrNull { it.type == type }?.let { group ->
+                    space to group.results.map { it.of(space) }
+                }
             }
-            SearchGroup(
-                type,
-                (ownGroup?.total ?: 0) + ofSpaces.sumOf { (_, group) -> group.total },
-                ownGroup?.results.orEmpty() + ofSpaces.flatMap { (space, group) ->
-                    group.results.map { it.copy(tenant = Tenant.Space(space.id), spaceName = space.name) }
-                },
-            )
+            val lists = listOf(ownGroup?.results.orEmpty()) + ofSpaces.map { it.second }
+            val results = mutableListOf<SearchResult>()
+            val seen = mutableSetOf<String>()
+            var dropped = 0
+            for (place in 0 until (lists.maxOfOrNull { it.size } ?: 0)) {
+                for (list in lists) {
+                    val result = list.getOrNull(place) ?: continue
+                    val id = result.itemId ?: result.threadId
+                    val copy = result.itemId?.let(originals::get)?.let { it in ownIds } == true
+                    if (copy || (id != null && !seen.add(id))) dropped++ else results += result
+                }
+            }
+            val total = (ownGroup?.total ?: 0) +
+                found.sumOf { (_, groups) -> groups.firstOrNull { it.type == type }?.total ?: 0 }
+            SearchGroup(type, total - dropped, results.take(searchLimit(scope)))
         }
-        return SearchAnswer(groups, unavailable)
+        return SearchAnswer(groups.filter { it.results.isNotEmpty() }, unavailable)
     }
+
+    private fun SearchResult.of(space: Space): SearchResult = copy(
+        tenant = Tenant.Space(space.id),
+        spaceName = space.project?.name ?: space.name,
+        shared = space.project != null,
+    )
 }

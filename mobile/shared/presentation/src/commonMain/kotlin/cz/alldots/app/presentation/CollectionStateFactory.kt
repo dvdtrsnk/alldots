@@ -20,12 +20,16 @@ internal class CollectionLoaded(
     val items: List<CollectionItem>,
     val nextCursor: String?,
     val projects: ProjectContext? = null,
+    val unavailableProjects: List<String> = emptyList(),
 ) {
     /** The same answer with [items] in place of its own: an item changed or moved. */
-    fun withItems(items: List<CollectionItem>) = CollectionLoaded(opened, items, nextCursor, projects)
+    fun withItems(
+        items: List<CollectionItem>
+    ) = CollectionLoaded(opened, items, nextCursor, projects, unavailableProjects)
 
     /** The same answer with [projects] in place of its own: a project moved. */
-    fun withProjects(projects: ProjectContext) = CollectionLoaded(opened, items, nextCursor, projects)
+    fun withProjects(projects: ProjectContext) =
+        CollectionLoaded(opened, items, nextCursor, projects, unavailableProjects)
 }
 
 /**
@@ -86,6 +90,8 @@ internal fun collectionState(
         tree = tree?.view(loaded),
         table = tableOf(loaded, inputs, previous.readOnly),
         closeOffer = previous.closeOffer,
+        unavailableProjects = loaded.unavailableProjects,
+        move = previous.move,
     )
 }
 

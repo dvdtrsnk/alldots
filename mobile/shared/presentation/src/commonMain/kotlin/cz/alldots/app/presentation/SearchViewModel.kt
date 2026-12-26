@@ -158,6 +158,7 @@ private fun SearchGroup.toItem() = SearchGroupItem(
             journalPeriod = result.journalPeriod,
             spaceId = spaceId,
             spaceName = result.spaceName,
+            isShared = result.shared,
         )
     },
 )

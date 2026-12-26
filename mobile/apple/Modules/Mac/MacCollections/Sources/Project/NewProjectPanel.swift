@@ -69,7 +69,7 @@ struct NewProjectPanel: View {
         .onChange(of: store.state.canCreate) { if isAsked { save() } }
         .observing(store) { effect in
             switch effect {
-            case .openItem(let id, _):
+            case .openItem(let id, _, _):
                 navigator.endCreate()
                 navigator.open(.project(id: id))
             case .close: navigator.endCreate()

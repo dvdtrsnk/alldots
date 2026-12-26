@@ -26,7 +26,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
 import kotlinx.coroutines.withTimeout
@@ -42,7 +41,6 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 private const val OFFERED_WAIT_MILLIS = 10_000L
-private const val TYPING_WAIT_MILLIS = 1_000L
 private const val FAMILY_SPACE = "aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa"
 private const val FAMILY_PREFIX = "/api/spaces/$FAMILY_SPACE"
 private const val FAMILY_LIST =
@@ -130,14 +128,18 @@ private class TwoTenantServer {
     fun stop() = server.stop(gracePeriodMillis = 0, timeoutMillis = 500)
 }
 
+/** Whether [path] is asked only of a person who has the screens of the shared spaces. */
+private fun isOfSharing(path: String) =
+    listOf("/api/spaces", "/api/shared-projects", "/api/batch-read").any(path::startsWith)
+
 /** What an app that offers the shared spaces and one that has no screens for them get for a member of a space. */
 @OptIn(ExperimentalCoroutinesApi::class)
 class OfferedSpacesLiveSDKTest {
-    private val main = UnconfinedTestDispatcher()
     private val server = TwoTenantServer()
     private val storage = InMemorySessionStorage().apply { save(StoredSession(server.url, "tok")) }
 
-    @BeforeTest fun installMain() = Dispatchers.setMain(main)
+    // One thread, with the real clock: reads sent in one batch are collected for a real moment.
+    @BeforeTest fun installMain() = Dispatchers.setMain(Dispatchers.Default.limitedParallelism(1))
 
     @AfterTest fun tearDown() {
         Dispatchers.resetMain()
@@ -147,7 +149,7 @@ class OfferedSpacesLiveSDKTest {
     private suspend fun foundTasks(offersSpaces: Boolean): List<Pair<String?, String?>> {
         val search = HomeSDK(sessionStorage = storage, offersSpaces = offersSpaces).searchViewModel()
         search.onAction(SearchAction.QueryChanged("roof"))
-        // The wait for more typing is in the virtual time of the test's main dispatcher; a retry searches at once.
+        // A retry searches at once, without the wait for more typing.
         search.onAction(SearchAction.Retry)
         val found = withTimeout(OFFERED_WAIT_MILLIS) { search.state.first { it.phase == SearchPhase.RESULTS } }
         search.close()
@@ -158,8 +160,6 @@ class OfferedSpacesLiveSDKTest {
         val agenda = HomeSDK(sessionStorage = storage, offersSpaces = offersSpaces)
             .calendar.calendarAgendaViewModel("2026-12-10")
         agenda.onAction(CalendarAgendaAction.Search("roof"))
-        // The wait for more typing is in the virtual time of the test's main dispatcher.
-        main.scheduler.advanceTimeBy(TYPING_WAIT_MILLIS)
         val found = withTimeout(OFFERED_WAIT_MILLIS) {
             agenda.state.first { it.searchPhase == CalendarAgendaSearchPhase.RESULTS }
         }
@@ -212,7 +212,7 @@ class OfferedSpacesLiveSDKTest {
             assertEquals(listOf("own-task" to null), foundInCalendar(offersSpaces = false))
             assertEquals(listOf("own-calendar" to null), calendars(offersSpaces = false))
             assertEquals(listOf("own-task" to null), reminders(offersSpaces = false))
-            assertTrue(server.asked.none { it.startsWith("/api/spaces") }, "${server.asked}")
+            assertTrue(server.asked.none(::isOfSharing), "${server.asked}")
         }
 
     @Test fun `an app without the screens of the spaces lists its own projects and asks for no space nor place`() =
@@ -225,10 +225,7 @@ class OfferedSpacesLiveSDKTest {
                 listOf("own-project"),
                 assertIs<RepositoryResult.Content<List<ProjectRef>>>(projects).value.map { it.id },
             )
-            assertTrue(
-                server.asked.none { it.startsWith("/api/spaces") || it.startsWith("/api/shared-projects") },
-                "${server.asked}",
-            )
+            assertTrue(server.asked.none(::isOfSharing), "${server.asked}")
         }
 
     @Test fun `the sheet of an event offers sharing and merging only in an app with the screens of the spaces`() =

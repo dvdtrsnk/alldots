@@ -3,9 +3,12 @@ package cz.alldots.app.presentation
 import cz.alldots.app.core.FailureKind
 import cz.alldots.app.core.SearchGroupType
 import cz.alldots.app.domain.RepositoryResult
+import cz.alldots.app.domain.SearchAnswer
 import cz.alldots.app.domain.SearchEverything
+import cz.alldots.app.domain.SearchEverywhere
 import cz.alldots.app.domain.SearchGroup
 import cz.alldots.app.domain.SearchResult
+import cz.alldots.app.domain.SpaceProject
 import cz.alldots.app.domain.SpaceSearch
 import cz.alldots.app.domain.SpaceSearches
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -17,6 +20,7 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertIs
 import kotlin.test.assertTrue
 
 private const val DEBOUNCE = 250L
@@ -47,6 +51,43 @@ class SearchSpacesTest : MainDispatcherTest() {
 
     private fun SearchViewModel.type(text: String) {
         onAction(SearchAction.QueryChanged(text))
+    }
+
+    @Test fun `matches are interleaved, cut to the limit and each listed once`() = runTest(dispatcher) {
+        val shared = FAMILY.copy(project = SpaceProject("garden", "Garden"))
+        fun found(total: Int, vararg ids: String) = SearchEverything(
+            ScriptedSearchRepository({ tasks(total, *ids.map { task(it, it) }.toTypedArray()) }),
+        )
+        val spaces = object : SpaceSearches {
+            override suspend fun active() = listOf(
+                SpaceSearch(shared, found(5, "a-copy", "s1", "p2", "s3", "s4")),
+                SpaceSearch(TEAM, found(2, "lone-copy", "t2")),
+            )
+
+            override suspend fun originals() = mapOf("a-copy" to "p1", "lone-copy" to "not-found")
+        }
+        val answer = SearchEverywhere(found(3, "p1", "p2", "p3"), spaces)("x", SearchGroupType.TASK)
+
+        val group = assertIs<RepositoryResult.Content<SearchAnswer>>(answer).value.groups.single()
+        assertEquals(listOf("p1", "lone-copy", "p2", "s1", "t2", "p3", "s3", "s4"), group.results.map { it.itemId })
+        assertEquals(8, group.total, "a duplicate and a copy of a match are counted once")
+        assertEquals(
+            listOf("Garden" to true, "Tým" to false),
+            group.results.filter { it.itemId == "s1" || it.itemId == "t2" }.map { it.spaceName to it.shared },
+        )
+    }
+
+    @Test fun `a list of all kinds is cut to four after it is interleaved`() = runTest(dispatcher) {
+        fun found(vararg ids: String) = SearchEverything(
+            ScriptedSearchRepository({ tasks(ids.size, *ids.map { task(it, it) }.toTypedArray()) }),
+        )
+        val spaces = SpaceSearches { listOf(SpaceSearch(FAMILY, found("f1", "f2", "f3"))) }
+
+        val answer = SearchEverywhere(found("p1", "p2", "p3"), spaces)("x", null)
+
+        val group = assertIs<RepositoryResult.Content<SearchAnswer>>(answer).value.groups.single()
+        assertEquals(listOf("p1", "f1", "p2", "f2"), group.results.map { it.itemId })
+        assertEquals(6, group.total)
     }
 
     @Test fun `a result of a space names its space and a space that fails is left out and named`() =
