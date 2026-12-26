@@ -1,6 +1,6 @@
 @preconcurrency internal import SharedSDK
 
-/// The Kotlin `SyncSDK.goneSpaces` and `SyncSDK.movedItems` flows as a `LostSpacesModel`.
+/// The Kotlin `SyncSDK.goneSpaces` and `SyncSDK.movedItems` flows and `SyncSDK.goneProjectName` as a `LostSpacesModel`.
 @MainActor
 final class SharedLostSpaces: LostSpacesModel {
 
@@ -16,6 +16,10 @@ final class SharedLostSpaces: LostSpacesModel {
     func ids() -> AsyncStream<String> {
         // Every lost space matters, so nothing is dropped while the observer is busy.
         relay(sdk.sync.goneSpaces, buffering: .unbounded) { $0 }
+    }
+
+    func projectName(of spaceId: String) -> String? {
+        sdk.sync.goneProjectName(spaceId: spaceId)
     }
 
     func moved() -> AsyncStream<MovedItem> {
