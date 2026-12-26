@@ -33,7 +33,8 @@ import {
 } from "../mailDraftRouteHandlers.js";
 import { sendMailDraft } from "../mailDraftSend.js";
 import { createMailThreadGetUserTool } from "../mailAgentTools.js";
-import { addThreadToSpaceProject } from "../sharedMail/threadSharing.js";
+import { addThreadToSpaceProject, reconcileThreadAdds } from "../sharedMail/threadSharing.js";
+import { readThreadWithAliases } from "../sharedMail/personalConversation.js";
 import { createMailThreadTaskCreateRouteHandler } from "../mailThreadTaskRouteHandlers.js";
 import { mailGlobalSearchGroup } from "../mailGlobalSearchGroup.js";
 import { reassignThread } from "../mailMessageMetaStore.js";
@@ -266,7 +267,7 @@ async function spaceRows(): Promise<string[]> {
     "item_origins",
     "shared_mail_sources",
     "shared_mail_messages",
-  ];
+  ] as const;
   const found: string[] = [];
   // `table` is one of the literals above.
   for (const table of tables) {
@@ -1129,7 +1130,13 @@ describe("the mail of a shared project", () => {
   });
 
   /** Runs `work` while `body` of a trigger runs `when` a row of `table` is written. */
-  async function withTrigger(table: string, when: string, body: string, work: () => Promise<unknown>): Promise<void> {
+  async function withTrigger(
+    table: "shared_mail_sources" | "personal_space_links",
+    when: "BEFORE INSERT" | "AFTER INSERT" | "BEFORE UPDATE",
+    // Interpolated as SQL, which DDL cannot bind: only literals written in this file.
+    body: string,
+    work: () => Promise<unknown>,
+  ): Promise<void> {
     await admin.query(
       `CREATE FUNCTION in_the_gap() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER AS $$ BEGIN
          ${body}
@@ -1156,7 +1163,7 @@ describe("the mail of a shared project", () => {
   it.each([
     ["the source cannot be written", "shared_mail_sources", "BEFORE INSERT"],
     ["the request dies before the link is confirmed", "personal_space_links", "BEFORE UPDATE"],
-  ])("has the job finish an add when %s, also when it runs twice", async (_case, table, when) => {
+  ] as const)("has the job finish an add when %s, also when it runs twice", async (_case, table, when) => {
     const threadId = await conversation();
     await withTrigger(table, when, "RAISE EXCEPTION 'cut';", () =>
       expect(share(editor, threadId)).rejects.toThrow("cut"),
@@ -1178,7 +1185,7 @@ describe("the mail of a shared project", () => {
       "personal_space_links",
       "AFTER INSERT",
       `UPDATE tenant_memberships SET role = 'viewer'
-        WHERE tenant_id = NEW.item_b_tenant_id AND user_id = '${editor.userId}';`,
+        WHERE tenant_id = NEW.item_b_tenant_id AND role = 'editor';`,
       () => expect(share(editor, threadId)).rejects.toMatchObject({ code: "space_read_only" }),
     );
 
@@ -1259,6 +1266,73 @@ describe("the mail of a shared project", () => {
 
     expect(await links(editor)).toHaveLength(1);
     expect((await threadDetail(owner)).messages).toHaveLength(3);
+  });
+
+  const demote = (member: Member) =>
+    admin.query("UPDATE tenant_memberships SET role = 'viewer' WHERE tenant_id = $1 AND user_id = $2", [
+      spaceId,
+      member.userId,
+    ]);
+
+  it.each([
+    ["the adder is a viewer now", () => demote(editor)],
+    [
+      "the thread has nothing to copy any more",
+      () => admin.query("UPDATE items SET deleted_at = now() WHERE tenant_id = $1", [editor.tenantId]),
+    ],
+  ])("keeps an open source and only ends the pending mark when %s", async (_case, happen) => {
+    const threadId = await conversation();
+    await withTrigger("personal_space_links", "BEFORE UPDATE", "RAISE EXCEPTION 'cut';", () =>
+      expect(share(editor, threadId)).rejects.toThrow("cut"),
+    );
+    await happen();
+
+    await runShare(editor, threadId);
+
+    expect(await links(editor)).toEqual([{ pending: false }]);
+    expect(await sourceRows()).toHaveLength(1);
+  });
+
+  it("leaves the pointer of a moved project when the add on it is withdrawn", async () => {
+    const threadId = await conversation();
+    // As a moved project leaves it.
+    await admin.query(
+      `INSERT INTO personal_space_links
+         (tenant_id, database_key, relation_key, item_a_tenant_id, item_a, item_b_tenant_id, item_b, metadata)
+       SELECT tenant_id, 'threads', 'project', tenant_id, item_id, $2, $3, '{"kept": true}'::jsonb
+         FROM mail_threads WHERE tenant_id = $1 AND id = $4`,
+      [editor.tenantId, spaceId, project, threadId],
+    );
+    await withTrigger("shared_mail_sources", "BEFORE INSERT", "RAISE EXCEPTION 'cut';", () =>
+      expect(share(editor, threadId)).rejects.toThrow("cut"),
+    );
+    await demote(editor);
+
+    await runShare(editor, threadId);
+
+    const { rows } = await admin.query("SELECT metadata FROM personal_space_links WHERE tenant_id = $1", [
+      editor.tenantId,
+    ]);
+    expect(rows).toEqual([{ metadata: { kept: true } }]);
+    expect(await sourceRows()).toEqual([]);
+  });
+
+  it("withdraws an add when the member loses the role while the job runs", async () => {
+    const threadId = await conversation();
+    await withTrigger("shared_mail_sources", "BEFORE INSERT", "RAISE EXCEPTION 'cut';", () =>
+      expect(share(editor, threadId)).rejects.toThrow("cut"),
+    );
+    await demote(editor);
+
+    // The job read the role before it was taken away.
+    await inMember(editor, async () => {
+      const thread = await withTransaction(pool, (client) => readThreadWithAliases(client, threadId));
+      if (thread === null) throw new Error("No thread");
+      await reconcileThreadAdds(pool, { userId: editor.userId, spaceId, role: "editor", thread });
+    });
+
+    expect(await links(editor)).toEqual([]);
+    expect(await sourceRows()).toEqual([]);
   });
 
   it("queues a second look at the thread when the adder takes it out", async () => {

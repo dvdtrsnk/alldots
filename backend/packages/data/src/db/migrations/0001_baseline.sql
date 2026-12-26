@@ -4744,7 +4744,7 @@ ALTER TABLE ONLY public.shared_mail_messages
     ADD CONSTRAINT shared_mail_messages_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id);
 
 ALTER TABLE ONLY public.shared_mail_messages
-    ADD CONSTRAINT shared_mail_messages_email_id_fkey FOREIGN KEY (tenant_id, email_id) REFERENCES public.items(tenant_id, id) ON DELETE CASCADE;
+    ADD CONSTRAINT shared_mail_messages_email_id_tenant_fkey FOREIGN KEY (tenant_id, email_id) REFERENCES public.items(tenant_id, id) ON DELETE CASCADE DEFERRABLE INITIALLY DEFERRED;
 
 ALTER TABLE ONLY public.shared_mail_sources
     ADD CONSTRAINT shared_mail_sources_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id);

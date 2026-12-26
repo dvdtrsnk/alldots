@@ -9,10 +9,10 @@ import { findProjectVisibleToPerson } from "../../scheduler/heartbeatRunScope.js
 import { eraseSharedMailSources } from "./eraseSharedMail.js";
 import {
   confirmMailThreadLink,
-  deleteMailThreadLinks,
   listMailThreadLinks,
   listPendingMailThreadLinks,
   upsertMailThreadLink,
+  withdrawMailThreadLink,
 } from "../../projectTransfer/personalSpaceLinksStore.js";
 import { getActiveSpaceMembership, type MembershipRole } from "../../tenancy/membershipsStore.js";
 import { announceMailThreadChanged, resolveMailThreadForAction } from "../mailThreadActions.js";
@@ -199,14 +199,13 @@ function conversationOf(add: AskedAdd, read: Awaited<ReturnType<typeof readAdded
   };
 }
 
-/** Deletes the link of an add that gets no source; a later ask for the same stays. */
+/** Ends an add that gets no source. */
 async function withdrawAsk(pool: Pool, add: AskedAdd, askedAt: string): Promise<void> {
   await withTransaction(pool, async (client) => {
     await lockMailThreadMutation(client);
     const thread = await requireThread(client, add.requestedThreadId);
     const link = { threadItemId: thread.itemId, spaceId: add.spaceId, projectId: add.projectId };
-    if (await deleteMailThreadLinks(client, { ...link, askedNotAfter: askedAt }))
-      announceMailThreadChanged(client, thread.threadId);
+    if (await withdrawMailThreadLink(client, link, askedAt)) announceMailThreadChanged(client, thread.threadId);
   });
 }
 
@@ -220,12 +219,7 @@ async function completeAdd(pool: Pool, add: AskedAdd, askedAt: string): Promise<
     await withdrawAsk(pool, add, askedAt);
     return null;
   }
-  const { thread, linked } = await withTransaction(pool, async (client) => {
-    await lockMailThreadMutation(client);
-    const thread = await requireThread(client, add.requestedThreadId);
-    const link = { threadItemId: thread.itemId, spaceId: add.spaceId, projectId: add.projectId };
-    return { thread, linked: await confirmMailThreadLink(client, link, askedAt) };
-  });
+  const { thread, linked } = await confirmAsk(pool, add, askedAt);
   if (!linked) {
     const filter = { userId: add.userId, sourceThreadIds: thread.ids, projectId: add.projectId };
     await asSpaceSystem(pool, add.spaceId, (client) => eraseMatchingSources(client, filter));
@@ -263,10 +257,47 @@ function isRefusedForGood(error: unknown): boolean {
   return error instanceof ValidationError;
 }
 
+/** Ends the pending state of the add `askedAt` names; `false` when its link is gone. */
+async function confirmAsk(pool: Pool, add: AskedAdd, askedAt: string) {
+  return withTransaction(pool, async (client) => {
+    await lockMailThreadMutation(client);
+    const thread = await requireThread(client, add.requestedThreadId);
+    const link = { threadItemId: thread.itemId, spaceId: add.spaceId, projectId: add.projectId };
+    return { thread, linked: await confirmMailThreadLink(client, link, askedAt) };
+  });
+}
+
 /**
- * Makes the two sides of a thread's adds to a space agree, as its job does first. A pending link gets its source while
- * the member may keep mail there, and is withdrawn otherwise. A live source whose link is gone is taken out, unless
- * its user left the space: what a leaver added stays, also without their link.
+ * Finishes an add whose request did not. An open source is never withdrawn, only confirmed; without one the source is
+ * opened while the member may keep mail there and the thread and project can be shared, and the add is withdrawn
+ * otherwise.
+ */
+async function finishPendingAdd(
+  pool: Pool,
+  add: AskedAdd,
+  { askedAt, sourceThreadIds, role }: { askedAt: string; sourceThreadIds: string[]; role: MembershipRole | null },
+): Promise<void> {
+  const filter = { userId: add.userId, sourceThreadIds, projectId: add.projectId };
+  const isOpen = async () =>
+    (await asSpaceSystem(pool, add.spaceId, (client) => listSharedMailSources(client, filter))).length > 0;
+  if (!(await isOpen()) && mayKeepMail(role)) {
+    try {
+      await completeAdd(pool, add, askedAt);
+      return;
+    } catch (error) {
+      // The member may have left, or become a viewer, while the job ran.
+      const stillKeeper = mayKeepMail(await readKeeperRole(pool, add.spaceId, add.userId));
+      if (stillKeeper && !isRefusedForGood(error)) throw error;
+    }
+  }
+  if (await isOpen()) await confirmAsk(pool, add, askedAt);
+  else await withdrawAsk(pool, add, askedAt);
+}
+
+/**
+ * Makes the two sides of a thread's adds to a space agree, as its job does first: pending adds are finished, and a live
+ * source whose link is gone is taken out, unless its user left the space: what a leaver added stays, also without
+ * their link.
  */
 export async function reconcileThreadAdds(
   pool: Pool,
@@ -290,18 +321,7 @@ export async function reconcileThreadAdds(
       requestedThreadId: thread.threadId,
       ...(intoThreadId === undefined ? {} : { intoThreadId }),
     };
-    if (mayKeepMail(role)) {
-      try {
-        await completeAdd(pool, add, askedAt);
-      } catch (error) {
-        if (!isRefusedForGood(error)) throw error;
-        await withdrawAsk(pool, add, askedAt);
-      }
-      continue;
-    }
-    const filter = { userId, sourceThreadIds: thread.ids, projectId };
-    const sources = await asSpaceSystem(pool, spaceId, (client) => listSharedMailSources(client, filter));
-    if (sources.length === 0) await withdrawAsk(pool, add, askedAt);
+    await finishPendingAdd(pool, add, { askedAt, sourceThreadIds: thread.ids, role });
   }
   if (role === null) return;
   // The sources are read before the links, and a link is written before its source.

@@ -27,7 +27,7 @@ export async function insertPersonalSpaceLinks(
     `INSERT INTO personal_space_links
        (id, database_key, relation_key, item_a_tenant_id, item_a, item_b_tenant_id, item_b, metadata)
      SELECT id, database_key, relation_key, item_a_tenant_id, item_a, item_b_tenant_id, item_b,
-            metadata::jsonb - 'pending' - 'intoThreadId'
+            metadata::jsonb - 'askedAt' - 'pending' - 'intoThreadId' - 'pointer'
        FROM unnest($1::uuid[], $2::text[], $3::text[], $4::uuid[], $5::uuid[], $6::uuid[], $7::uuid[], $8::text[])
          AS link (id, database_key, relation_key, item_a_tenant_id, item_a, item_b_tenant_id, item_b, metadata)`,
     [
@@ -130,7 +130,8 @@ export interface MailThreadLink {
 
 /**
  * Writes the link of an add that is asked for now (`metadata.askedAt`), so an older removal leaves it, while its place
- * among the thread's links stays. It is `pending` until the space has the source; `intoThreadId` is the kept thread an
+ * among the thread's links stays. A row no add had written is the `pointer` a project's move left, and stays marked so.
+ * It is `pending` until the space has the source; `intoThreadId` is the kept thread an
  * answer joins. `inserted` is `false` when the link was there already.
  */
 export async function upsertMailThreadLink(
@@ -143,7 +144,10 @@ export async function upsertMailThreadLink(
        (database_key, relation_key, item_a_tenant_id, item_a, item_b_tenant_id, item_b, metadata)
      VALUES ('threads', 'project', app_tenant_default(), $1, $2, $3,
              jsonb_strip_nulls(jsonb_build_object('askedAt', now(), 'pending', true, 'intoThreadId', $4::uuid)))
-     ON CONFLICT (tenant_id, item_a, item_b, database_key, relation_key) DO UPDATE SET metadata = EXCLUDED.metadata
+     ON CONFLICT (tenant_id, item_a, item_b, database_key, relation_key) DO UPDATE
+       SET metadata = (personal_space_links.metadata - 'intoThreadId') || EXCLUDED.metadata || CASE
+         WHEN personal_space_links.metadata ? 'pointer' OR NOT personal_space_links.metadata ? 'askedAt'
+         THEN '{"pointer": true}'::jsonb ELSE '{}'::jsonb END
      RETURNING (xmax = 0) AS inserted, metadata->>'askedAt' AS asked_at`,
     [link.threadItemId, link.spaceId, link.projectId, intoThreadId ?? null],
   );
@@ -210,6 +214,32 @@ export async function listMailThreadLinks(
   return rows.map((row) => ({ threadItemId: row.item_a, spaceId: row.item_b_tenant_id, projectId: row.item_b }));
 }
 
+/**
+ * Ends the add `askedAt` names without a source: its link goes, but the pointer of a move goes back to what it was. A later
+ * ask stays. `false` when no link was deleted.
+ */
+export async function withdrawMailThreadLink(
+  client: PoolClient,
+  link: MailThreadLink,
+  askedAt: string,
+): Promise<boolean> {
+  await client.query(
+    `UPDATE personal_space_links SET metadata = metadata - 'askedAt' - 'pending' - 'intoThreadId' - 'pointer'
+      WHERE tenant_id = app_tenant_default() AND database_key = 'threads' AND relation_key = 'project'
+        AND item_a_tenant_id = tenant_id AND item_a = $1 AND item_b_tenant_id = $2 AND item_b = $3
+        AND metadata ? 'pointer' AND metadata->>'askedAt' = $4`,
+    [link.threadItemId, link.spaceId, link.projectId, askedAt],
+  );
+  const { rowCount } = await client.query(
+    `DELETE FROM personal_space_links
+      WHERE tenant_id = app_tenant_default() AND database_key = 'threads' AND relation_key = 'project'
+        AND item_a_tenant_id = tenant_id AND item_a = $1 AND item_b_tenant_id = $2 AND item_b = $3
+        AND NOT metadata ? 'pointer' AND (metadata->>'askedAt')::timestamptz <= $4`,
+    [link.threadItemId, link.spaceId, link.projectId, askedAt],
+  );
+  return (rowCount ?? 0) > 0;
+}
+
 /** `false` when none was deleted. */
 export async function deleteMailThreadLinks(
   client: PoolClient,
@@ -238,8 +268,13 @@ export async function moveMailThreadLinks(client: PoolClient, fromItemId: string
         AND item_a_tenant_id = tenant_id AND item_a = $1 AND item_b_tenant_id <> tenant_id
      ON CONFLICT (tenant_id, item_a, item_b, database_key, relation_key) DO UPDATE
        SET metadata = CASE
-         WHEN (EXCLUDED.metadata->>'askedAt')::timestamptz > (personal_space_links.metadata->>'askedAt')::timestamptz
-         THEN EXCLUDED.metadata ELSE personal_space_links.metadata END`,
+           WHEN COALESCE((EXCLUDED.metadata->>'askedAt')::timestamptz, '-infinity')
+              > COALESCE((personal_space_links.metadata->>'askedAt')::timestamptz, '-infinity')
+           THEN EXCLUDED.metadata ELSE personal_space_links.metadata END
+         || CASE
+           WHEN EXCLUDED.metadata ? 'pointer' OR personal_space_links.metadata ? 'pointer'
+             OR NOT (EXCLUDED.metadata ? 'askedAt' AND personal_space_links.metadata ? 'askedAt')
+           THEN '{"pointer": true}'::jsonb ELSE '{}'::jsonb END`,
     [fromItemId, toItemId],
   );
   await deleteMailThreadLinks(client, { threadItemId: fromItemId });

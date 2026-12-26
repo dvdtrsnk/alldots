@@ -3,9 +3,11 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { afterAll, afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { Pool } from "pg";
 import { CORE_TASK_NAMES, enqueueJob } from "@alldots/queue";
+import { runInTenant } from "@alldots/shared";
 import {
   createTenantZeroUser,
   ensureMailAccountSyncState,
+  getTenantZeroId,
   getTestPool,
   resetDatabase,
   storeCredential,
@@ -89,6 +91,19 @@ describe("createApiQueueRuntime mail module ids (issue #648)", () => {
       return jobs.length === 0 || jobs.some((job) => job.last_error !== null);
     });
     expect(await jobsFor(pool, CORE_TASK_NAMES.MAIL_SEARCH_REINDEX_SWEEP)).toEqual([]);
+  });
+
+  it("runs shareMailThread with its runtime bound", async () => {
+    runtime = await createApiQueueRuntime(pool, await loadFullModuleRegistry());
+    await runInTenant(getTenantZeroId(), () =>
+      enqueueJob(pool, CORE_TASK_NAMES.SHARE_MAIL_THREAD, { spaceId: randomUUID(), threadId: randomUUID() }),
+    );
+
+    await waitFor(async () => {
+      const jobs = await jobsFor(pool, CORE_TASK_NAMES.SHARE_MAIL_THREAD);
+      return jobs.length === 0 || jobs.some((job) => job.last_error !== null);
+    });
+    expect(await jobsFor(pool, CORE_TASK_NAMES.SHARE_MAIL_THREAD)).toEqual([]);
   });
 
   it("sweeps a due account into a mailAccountSync job that fails at the adapter step, not the module-ids guard", async () => {
