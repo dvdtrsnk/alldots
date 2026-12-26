@@ -164,6 +164,8 @@ interface TakenSeries {
   cancels: boolean;
 }
 
+const isGivenUp = (push: TakenEventPush): boolean => push.status === "conflict" || push.status === "failed";
+
 const text = (value: unknown): string | null => (typeof value === "string" && value !== "" ? value : null);
 
 /**
@@ -238,6 +240,10 @@ async function takeEvents(
     // A locked series records no change for its source at the move, so what waits has to reach the provider first.
     if (kind.kind === "bound" && kind.facts !== null && pushes.some((push) => push.status === "pending")) {
       throw new NotPreparedError("an event waits to reach its provider");
+    }
+    // A mirror has no push state, so a change that was given up could be shown nowhere in the space.
+    if (kind.kind === "bound" && kind.facts !== null && kind.role === "mirror" && pushes.some(isGivenUp)) {
+      throw projectNotShareable("calendarEvents");
     }
     taken.push({ series: moved, pushes, cancels, daysElsewhere });
   }
@@ -395,7 +401,7 @@ async function bindInSpace({ client, transfer }: TransferHalf, taken: readonly T
       calendarAddresses: kind.calendarAddresses,
     });
     // A locked series sends nothing at the move: not to a mirror, and nothing its guests would be told of. A push that
-    // was given up stays shown on the source, and a mirror has no push state.
+    // was given up stays shown on the source.
     const locked = kind.facts !== null;
     if (locked && kind.role === "mirror") {
       await enqueueCalendarSpaceEventPairing(client, spaceId, { eventId: masterId });

@@ -375,6 +375,34 @@ describe("a meeting with guests whose last push was given up", () => {
   });
 });
 
+describe("a meeting somebody else organizes whose last push was given up", () => {
+  it("is not moved, for its mirror in the space could not show the failure", async () => {
+    const fake = provider();
+    const owner = await newShareOwner(admin, pool);
+    fake.putEvent(
+      "work",
+      remoteEvent(
+        "stuck",
+        { name: "Stuck", date: "2027-01-07", timeFrom: "10:00" },
+        { organizer: GUEST, attendees: [ME] },
+      ),
+    );
+    await syncAccountCalendars(pool, owner.tenantId, owner.userId, fake);
+    const projectId = (await owner.world.newChain(1))[0]!;
+    const meeting = await syncedEventId(admin, owner.tenantId, "stuck");
+    await owner.world.link("events", "project", meeting, projectId);
+    await admin.query(
+      "INSERT INTO calendar_event_push_state (tenant_id, event_item_id, operation, status) VALUES ($1, $2, 'update', 'failed')",
+      [owner.tenantId, meeting],
+    );
+
+    const share = await prepareShare(admin, pool, owner, projectId);
+    await clearQueue(admin);
+
+    await expect(runTransferStrictly(pool, share.id)).rejects.toThrow("project_not_shareable");
+  });
+});
+
 describe("a day of another project that the provider's series lost", () => {
   it("names as overwritten only what the waiting change held beside the series' content", async () => {
     const fake = provider();
