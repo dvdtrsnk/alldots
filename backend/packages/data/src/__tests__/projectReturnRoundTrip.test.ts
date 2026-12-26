@@ -4,6 +4,7 @@ import { writeComputed } from "../chokePoint/itemsStore.js";
 import { confirmProposalWithClient } from "../inbox/proposalConfirm.js";
 import { withTransaction } from "../db/pool.js";
 import { PARKED_TABLES } from "../projectTransfer/parkedRowsStore.js";
+import { addAgentSetup } from "../testSupport/projectMoveAgentFixtures.js";
 import { createFullProject, createTaskCard, type FullProject } from "../testSupport/projectMoveFixtures.js";
 import { addParkedEdgeAndViewItem, addTaskFollowingAnEvent, endShare } from "../testSupport/projectReturnFixtures.js";
 import {
@@ -70,6 +71,8 @@ async function addParkedTranscriptionRows(): Promise<void> {
 function withoutTimes(table: string, row: Record<string, unknown>): string {
   const { created_at: _created, updated_at: _updated, version: _version, computed: _computed, ...rest } = row;
   const properties = rest.properties;
+  // The instructions move under a new version each way, which the record of versions follows.
+  if (table === "project_agent_guidance_versions") delete rest.last_version;
   // The day of a task whose event is linked again is computed by a job of the move.
   if (table === "items" && rest.id === project.tasks.subtask && typeof properties === "object" && properties !== null) {
     const { effectiveDate: _effective, hiddenUntil: _hidden, ...kept } = properties as Record<string, unknown>;
@@ -90,6 +93,7 @@ beforeAll(async () => {
   owner = await newShareOwner(adminPool, pool);
   project = await createFullProject(pool, owner.world);
   await addParkedEdgeAndViewItem(pool, owner, project);
+  await addAgentSetup(pool, owner, project.projects.root);
   followingTask = await addTaskFollowingAnEvent(pool, owner, project);
   openCard = await createTaskCard(pool, owner.world, project.projects.root);
   confirmedCard = await createTaskCard(pool, owner.world, project.projects.root);
