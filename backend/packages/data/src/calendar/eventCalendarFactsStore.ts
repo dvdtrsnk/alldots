@@ -151,8 +151,6 @@ export async function restateEventCalendarFacts(
   await putEventCalendarFacts(client, eventId, { ...copy, lock });
 }
 
-/** Returns how many Events had facts. */
-export async function deleteEventCalendarFacts(client: PoolClient, eventIds: readonly string[]): Promise<number> {
-  const result = await client.query("DELETE FROM event_calendar_facts WHERE event_id = ANY($1::uuid[])", [eventIds]);
-  return result.rowCount ?? 0;
+export async function deleteEventCalendarFacts(client: PoolClient, eventIds: readonly string[]): Promise<void> {
+  await client.query("DELETE FROM event_calendar_facts WHERE event_id = ANY($1::uuid[])", [eventIds]);
 }

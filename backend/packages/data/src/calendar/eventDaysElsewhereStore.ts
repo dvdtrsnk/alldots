@@ -33,8 +33,8 @@ export async function moveDaysElsewhere(
   newSeriesId: string,
   fromDay: string,
   delta: number,
-): Promise<number> {
-  const result = await client.query(
+): Promise<void> {
+  await client.query(
     `WITH moved AS (
        DELETE FROM event_days_elsewhere WHERE series_id = $1 AND day >= $3 RETURNING day, item_series_id, item_day
      )
@@ -42,7 +42,6 @@ export async function moveDaysElsewhere(
      SELECT $2, to_char(moved.day::date + $4::integer, 'YYYY-MM-DD'), item_series_id, item_day FROM moved`,
     [seriesId, newSeriesId, fromDay, delta],
   );
-  return result.rowCount ?? 0;
 }
 
 /** A day of another project: the series and day that leave it out, and those its item names. */

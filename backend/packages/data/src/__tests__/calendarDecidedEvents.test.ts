@@ -21,6 +21,7 @@ import {
   deleteCalendarAddressesOfFormerMember,
   getActiveAnsweringBinding,
   getEventSource,
+  endEventSource,
   liesInOrganizersCalendar,
   listEventsWithSuccessor,
   moveSourceToOwnCopy,
@@ -76,6 +77,8 @@ const meeting = (
     { name: "Planning", date: "2027-01-07", timeFrom: "10:00", timeZone: "Europe/Prague", ...fields },
     extra,
   );
+
+const boss = { email: "boss@example.test", name: "Boss", role: null, status: "accepted" };
 
 /** An Event `a` attached, whose meeting then got a guest at the provider. */
 async function guestMeeting(): Promise<{ world: BoundWorld; eventId: string }> {
@@ -310,8 +313,15 @@ describe("which copy that is no source writes a locked Event", () => {
     ["a writable copy of a read-only calendar's event", "observer", true, false, "readOnlyCalendar", true],
     ["a read-only copy of a read-only calendar's event", "observer", false, false, "readOnlyCalendar", false],
   ] as const)("%s", (_what, role, writable, organizerCalendar, lock, expected) => {
-    expect(followsLockedEvent({ role, writable }, lock, organizerCalendar)).toBe(expected);
+    expect(followsLockedEvent({ role, writable, merged: false }, lock, organizerCalendar)).toBe(expected);
   });
+
+  it.each(["readOnlyCalendar", "guestsInvited", "organizedByOthers"] as const)(
+    "takes nothing of a merged copy of an Event locked as %s",
+    (lock) => {
+      expect(followsLockedEvent({ role: "observer", writable: true, merged: true }, lock, true)).toBe(false);
+    },
+  );
 
   it("leaves a meeting with guests as it is when a read-only copy raises its SEQUENCE", async () => {
     const { world, eventId } = await guestMeeting();
@@ -488,33 +498,64 @@ describe("reading what a calendar decides outside the space's scope", () => {
   });
 });
 
-// What a copy may do to a locked Event, by a sync and by its member's change in the project alike.
+// What a copy may do to a locked Event: the guard, the sync and the choice of a successor give one answer, and whether
+// its member may answer the meeting is the copy's own.
 describe("a copy of a locked Event that is no source", () => {
   const cells = (["organizedByOthers", "readOnlyCalendar", "guestsInvited"] as const).flatMap((lock) =>
     (["attendee", "observer"] as const).flatMap((role) =>
-      [true, false].flatMap((writable) => [true, false].map((organizers) => ({ lock, role, writable, organizers }))),
+      [true, false].flatMap((writable) =>
+        [true, false].flatMap((merged) =>
+          [true, false].map((organizers) => ({ lock, role, writable, merged, organizers })),
+        ),
+      ),
     ),
   );
 
+  /** The role the copy takes over with when the source ends; nothing is kept of the ending. */
+  async function successorRole(world: BoundWorld, eventId: string): Promise<string> {
+    const rollback = new Error("rollback");
+    let role = "";
+    await runInTenant(world.space, () =>
+      withTransaction(pool, async (client) => {
+        const source = await getEventSource(client, world.space, eventId);
+        await endEventSource(client, world.space, eventId, source!.id);
+        const { rows } = await client.query<{ role: string }>(
+          "SELECT role FROM space_event_bindings WHERE tenant_id = $1 AND event_id = $2 AND user_id = $3",
+          [world.space, eventId, world.b.userId],
+        );
+        role = rows[0]!.role;
+        throw rollback;
+      }),
+    ).catch((error: unknown) => {
+      if (error !== rollback) throw error;
+    });
+    return role;
+  }
+
   it.each(cells)(
-    "$lock, $role, writable $writable, in the organizer's calendar $organizers",
-    async ({ lock, role, writable, organizers }) => {
+    "$lock, $role, writable $writable, merged $merged, in the organizer's calendar $organizers",
+    async ({ lock, role, writable, merged, organizers }) => {
       const { world, eventId } = await guestMeeting();
       const calendar = writable ? "work" : "feed";
-      world.b.fake.putEvent(calendar, meeting({ etag: '"meeting-2"', organizer: ME, attendees: [GUEST] }));
+      const invited = [ME, GUEST];
+      world.b.fake.putEvent(calendar, meeting({ etag: '"meeting-2"', organizer: boss, attendees: invited }));
       await kit.settle(world, [world.a, world.b]);
       await admin.query("UPDATE event_calendar_facts SET lock = $2 WHERE event_id = $1", [eventId, lock]);
       await admin.query(
-        `UPDATE space_event_bindings SET role = $3
+        `UPDATE space_event_bindings SET role = $3, merged = $4
           WHERE tenant_id = $1 AND user_id = $2 AND state = 'active'`,
-        [world.space, world.b.userId, role],
+        [world.space, world.b.userId, role, merged],
       );
       await setCalendarAddresses(world, world.b, organizers ? ["me@example.test"] : ["other@example.test"]);
-      const may = role === "observer" && writable && (lock === "readOnlyCalendar" || organizers);
+      const may = role === "observer" && writable && !merged && (lock === "readOnlyCalendar" || organizers);
+
+      // Answering asks nothing of the lock, the merge or the organizer's calendar.
+      expect(await attendanceOf(world, world.b, eventId)).toMatchObject({ canRespond: writable });
+      expect(await successorRole(world, eventId)).toBe(may ? "sourceOfTruth" : "mirror");
 
       world.b.fake.putEvent(
         calendar,
-        meeting({ etag: '"meeting-3"', sequence: 9, organizer: ME, attendees: [GUEST] }, { timeFrom: "16:00" }),
+        meeting({ etag: '"meeting-3"', sequence: 9, organizer: boss, attendees: invited }, { timeFrom: "16:00" }),
       );
       await kit.settle(world, [world.b]);
 
@@ -852,8 +893,6 @@ describe("an Event nobody is left to change", () => {
 });
 
 describe("a meeting somebody else organizes", () => {
-  const boss = { email: "boss@example.test", name: "Boss", role: null, status: "accepted" };
-
   async function foreignMeeting() {
     const world = await kit.newWorld();
     const eventId = await kit.attachRemote(world, world.a, meeting());
@@ -909,6 +948,14 @@ describe("a meeting somebody else organizes", () => {
     ]);
 
     expect(await attendanceOf(world, world.b, eventId)).toMatchObject({ canRespond: true });
+  });
+
+  it("is answered by the source's member through a second copy that names them", async () => {
+    const { world, eventId } = await guestMeeting();
+    world.a.fake.putEvent("other", meeting({ etag: '"copy"', organizer: boss, attendees: [ME] }));
+    await kit.settle(world, [world.a]);
+
+    expect(await attendanceOf(world, world.a, eventId)).toMatchObject({ canRespond: true });
   });
 
   it("takes no version from another invited member's copy, however late its SEQUENCE", async () => {

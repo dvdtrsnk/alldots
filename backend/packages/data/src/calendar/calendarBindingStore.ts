@@ -2,7 +2,7 @@
 // roles, flags and states; this module is its only writer. The provider identity of the bound Event is in the member's
 // `bound_event_remote_state` (`sync/calendarSyncStore.ts`).
 import { enqueuePairingOfSpace } from "./sync/calendarAccountSyncEnqueue.js";
-import { organizersCalendarSql } from "./calendarLockRule.js";
+import { lockedCopySql } from "./calendarLockRule.js";
 import { assertSpaceScope } from "./calendarSpaceScope.js";
 import type { Pool, PoolClient } from "pg";
 import { z } from "zod";
@@ -554,8 +554,7 @@ const FACTS_JOIN = `LEFT JOIN event_calendar_facts f ON f.tenant_id = o.tenant_i
  * `boundEventWriteGuard.ts` reads it: any open Event; a locked one only with a copy of the Event itself, which
  * unless the lock is a read-only calendar lies in the organizer's own calendar.
  */
-const MAY_CHANGE_THROUGH = `(f.lock IS NULL OR NOT o.merged AND (f.lock = 'readOnlyCalendar'
-          OR ${organizersCalendarSql("o")}))`;
+const MAY_CHANGE_THROUGH = `(f.lock IS NULL OR ${lockedCopySql("o")})`;
 
 /** A space Event's source-less or mirrored state, as `listEventsWithSuccessor` judges it. */
 const NEEDS_SUCCESSOR = (event: string): string => `NOT EXISTS (SELECT 1 FROM space_event_bindings a

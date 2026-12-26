@@ -1,5 +1,5 @@
 // Who may change the calendar fields of a locked Event of a space, and what a reader is told of it.
-import { organizersCalendarSql } from "./calendarLockRule.js";
+import { lockedChangeSql } from "./calendarLockRule.js";
 import type { Pool, PoolClient } from "pg";
 import { z } from "zod";
 import { currentTenantScope } from "@alldots/shared";
@@ -10,14 +10,8 @@ import { EVENT_SERIES_ID_PROPERTY_KEY } from "./eventOccurrenceId.js";
 import { assertSpaceScope } from "./calendarSpaceScope.js";
 import { CALENDAR_LOCKS, type CalendarLock } from "./eventCalendarFactsStore.js";
 
-/**
- * The rule as SQL over the facts `f` of an Event and a binding `b` of the acting member: their own active binding that
- * is the `sourceOfTruth` (of a meeting organized by others only in the organizer's own calendar), or a writable
- * `observer` of the Event itself that, unless the lock is a read-only calendar, lies in that calendar.
- */
-export const ALLOWS_CHANGE_SQL = `b.state = 'active' AND (b.role = 'sourceOfTruth' AND (f.lock <> 'organizedByOthers' OR ${organizersCalendarSql("b")})
-  OR b.role = 'observer' AND b.writable AND NOT b.merged
-     AND (f.lock = 'readOnlyCalendar' OR ${organizersCalendarSql("b")}))`;
+/** `lockedChangeSql` of an active binding `b` of the acting member. */
+export const ALLOWS_CHANGE_SQL = `b.state = 'active' AND ${lockedChangeSql("b")}`;
 
 const lockRow = z.object({ id: z.uuid(), lock: z.enum(CALENDAR_LOCKS) });
 
