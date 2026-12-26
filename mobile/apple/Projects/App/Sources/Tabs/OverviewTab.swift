@@ -15,7 +15,7 @@ enum OverviewTab {
             content: { invitations in
                 OverviewScreenFactory.overview(
                     top: invitations,
-                    makeModel: { composition.makePersonalOverview() },
+                    makeModel: { composition.models.makeOverview() },
                     makeSearch: { composition.models.makeSearch() },
                     router: composition.overviewRouter
                 )

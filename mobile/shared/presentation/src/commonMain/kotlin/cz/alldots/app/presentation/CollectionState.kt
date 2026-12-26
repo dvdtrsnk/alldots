@@ -58,6 +58,10 @@ data class CollectionRow(
     /** The root of a shared project. */
     val isShared: Boolean = false,
     val readOnly: Boolean = false,
+    /** Whether the person may put it under another parent. */
+    val takesNewParent: Boolean = true,
+    /** Whether a move of it to another section of this list writes something. */
+    val takesNewSection: Boolean = true,
 )
 
 /**

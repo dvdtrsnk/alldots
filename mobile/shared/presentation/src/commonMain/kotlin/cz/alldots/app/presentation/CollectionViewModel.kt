@@ -132,7 +132,13 @@ class CollectionViewModel internal constructor(
         followReadOnly(access) { only ->
             readOnly = only
             update { it }
-            if (state.value.table != null) loaded?.let(::show)
+            val current = loaded ?: return@followReadOnly
+            // A table is built by the role; a list only marks its rows, so a failed or running read stays shown.
+            if (state.value.table != null) {
+                show(current)
+            } else {
+                update { it.copy(sections = it.sections.marked(current, it.sectionsMovable, it.readOnly)) }
+            }
         }
         reloadOnChanges(changes) { onAction(CollectionAction.Refresh) }
         finishWhenSwitchedOff(

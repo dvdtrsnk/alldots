@@ -30,6 +30,8 @@ final class SharingViewModel: ObservableObject {
 
     /// Set while the person's own leave or deletion may end the sheet, which then closes the project too.
     private var endsByOwnAction = false
+    /// Set while the deletion the person asked for runs, which the sheet may be closed before.
+    private var isDeleting = false
 
     // MARK: - Published Properties
     @Published private(set) var state: ProjectSharingState
@@ -63,6 +65,11 @@ final class SharingViewModel: ObservableObject {
             onState: { [weak self] in self?.apply($0) },
             onEffect: { [weak self] in self?.route($0) }
         )
+        if isDeleting {
+            isDeleting = false
+            let deletion = AbandonedDeletion(model: model, router: router)
+            router.awaitAbandonedDeletion { await deletion.wait() }
+        }
     }
 
     var isOwner: Bool {
@@ -150,6 +157,7 @@ final class SharingViewModel: ObservableObject {
             send(.end(trash: false), from: .end)
         case .trash:
             endsByOwnAction = true
+            isDeleting = true
             send(.end(trash: true), from: .trash)
         case .leave:
             endsByOwnAction = true
@@ -192,7 +200,12 @@ private extension SharingViewModel {
         let sentNow = new.invitationSent && new.writeFailure == nil
             && (!old.invitationSent || (old.working && !new.working && pressed == .invite))
         if sharedNow || sentNow { clearDrafts() }
-        if sharedNow || new.writeFailure != nil { endsByOwnAction = false }
+        // A request that ends with the project still shared did not end its sharing.
+        let stayedShared = old.working && !new.working && new.phase == .shared
+        if sharedNow || stayedShared || new.writeFailure != nil {
+            endsByOwnAction = false
+            isDeleting = false
+        }
     }
 
     func clearDrafts() {
@@ -206,6 +219,7 @@ private extension SharingViewModel {
         case .sharingEnded:
             isFinished = true
         case .projectGone:
+            isDeleting = false
             if endsByOwnAction { router.closeProject() }
             isFinished = true
         }

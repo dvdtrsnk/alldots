@@ -217,8 +217,65 @@ final class SharingViewModelTests: XCTestCase {
             XCTAssertEqual(model.actions, [action], "\(confirmation)")
         }
     }
+}
 
-    // MARK: - Endings
+// MARK: - Endings
+extension SharingViewModelTests {
+
+    @MainActor
+    func testADeletionThatOutlivesItsSheetLeavesThePageOnlyWhenTheProjectIsGone() async throws {
+        let refusal = ProjectSharingFailure(kind: .unavailable)
+        let cases: [(name: String, states: [ProjectSharingState], left: Int)] = [
+            ("gone", [ProjectSharingState(phase: .ending)], 1),
+            ("refused", [ProjectSharingState(phase: .shared, writeFailure: refusal)], 0),
+            ("shared again, the ending never seen", [shared()], 0)
+        ]
+        for row in cases {
+            let model = ScriptedProjectSharingScreenModel(state: shared())
+            let router = SharingRouterSpy()
+            let viewModel = SharingViewModel(model: model, router: router)
+            let observer = Task { await viewModel.observe() }
+            try await eventually { model.observations == 1 }
+            viewModel.perform(.trash)
+            model.publish(ProjectSharingState(phase: .shared, working: true))
+            try await eventually { viewModel.state.working }
+
+            observer.cancel()
+            await observer.value
+            try await eventually { model.observations == 2 }
+            for state in row.states {
+                model.publish(state)
+                try await Task.sleep(for: .milliseconds(100))
+            }
+            model.emit(.projectGone)
+            try await eventually { router.ended == 1 }
+
+            XCTAssertEqual(router.abandoned, row.left, row.name)
+            XCTAssertEqual(router.closed, 0, row.name)
+        }
+    }
+
+    @MainActor
+    func testTheWaitForADeletionEndsAtItsLimitAndWithItsTask() async throws {
+        for (limit, isCancelled) in [(Duration.milliseconds(50), false), (AbandonedDeletion.limit, true)] {
+            let model = ScriptedProjectSharingScreenModel(state: ProjectSharingState(phase: .ending))
+            let router = SharingRouterSpy()
+            let deletion = AbandonedDeletion(model: model, router: router)
+            var ended = false
+            let waiting = Task {
+                await deletion.wait(limit: limit)
+                ended = true
+            }
+            try await eventually { model.observations == 1 }
+
+            if isCancelled { waiting.cancel() }
+            try await eventually { ended }
+
+            XCTAssertTrue(ended, "cancelled: \(isCancelled)")
+            XCTAssertEqual(router.abandoned, 0)
+        }
+    }
+
     @MainActor
     func testTheLossOfTheProjectClosesItOnlyWhenThePersonsOwnLeaveOrDeletionCausedIt() async throws {
         let endings: [(SharingConfirmation?, ProjectSharingEffect, Int)] = [

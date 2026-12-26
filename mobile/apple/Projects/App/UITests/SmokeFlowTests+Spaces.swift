@@ -103,43 +103,6 @@ extension SmokeFlowTests {
         tap(trailingEdgeOf: writeThrough)
         XCTAssertTrue(Self.waitUntil { (writeThrough.value as? String) == "0" }, "...and turn off again")
     }
-
-    /// The overview's row of the space the person is a member of opens that space's overview, its Tasks row the Today
-    /// tab of the space, and the task the test server seeded for today opens its details. It reads and changes
-    /// nothing. It needs the test server of the runner, so it is skipped without one.
-    @MainActor
-    func testTheOverviewRowOfASpaceOpensItsTasksAndTheDetailsOfATask() throws {
-        try XCTSkipUnless(UITestServer.isAvailable, "The runner has no test server to sign in to")
-        let app = XCUIApplication()
-        app.launchSignedIn()
-        let profile = app.descendants(matching: .any)[OverviewIdentifiers.profile].firstMatch
-        XCTAssertTrue(profile.waitForExistence(timeout: 30), "The app must sign in to the test server")
-        let spaceRow = app.descendants(matching: .any)
-            .matching(NSPredicate(
-                format: "identifier BEGINSWITH %@ AND label CONTAINS %@",
-                OverviewIdentifiers.spacePrefix,
-                UITestServer.spaceName
-            ))
-            .firstMatch
-        app.scrollUntilHittable(spaceRow)
-        XCTAssertTrue(spaceRow.isHittable, "The overview must list the space \(UITestServer.spaceName)")
-        spaceRow.tap()
-
-        let tasksRow = app.descendants(matching: .any)[OverviewIdentifiers.rowPrefix + "tasks"].firstMatch
-        XCTAssertTrue(tasksRow.waitForExistence(timeout: 10), "The overview of a space must offer its tasks")
-        tasksRow.tap()
-        let screen = app.descendants(matching: .any)[TasksIdentifiers.screen].firstMatch
-        XCTAssertTrue(screen.waitForExistence(timeout: 15), "The Tasks row must open the tasks of the space")
-        let task = app.staticTexts[UITestServer.taskTitle].firstMatch
-        XCTAssertTrue(task.waitForExistence(timeout: 15), "The seeded task must be on the space's Today tab")
-        task.tap()
-
-        let details = app.descendants(matching: .any)[TasksIdentifiers.editorDetails].firstMatch
-        XCTAssertTrue(details.waitForExistence(timeout: 10), "A tapped task must offer its details")
-        details.tap()
-        let sheet = app.descendants(matching: .any)[TasksIdentifiers.detailsScreen].firstMatch
-        XCTAssertTrue(sheet.waitForExistence(timeout: 10), "The details button must open the task's details")
-    }
 }
 
 // MARK: - Helpers

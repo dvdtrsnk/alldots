@@ -50,11 +50,11 @@ private extension CollectionViewModel {
 
     func route(_ effect: CollectionEffect) {
         switch effect {
-        case .openItem(let itemId, let databaseKey, _):
+        case .openItem(let itemId, let databaseKey, let spaceId):
             if databaseKey == DatabaseKey.events {
-                router.showEvent(itemId: itemId)
+                router.showEvent(itemId: itemId, spaceId: spaceId)
             } else {
-                router.showItem(itemId: itemId, databaseKey: databaseKey)
+                router.showItem(itemId: itemId, databaseKey: databaseKey, spaceId: spaceId)
             }
         // The collection says it with its write failure.
         case .createRefused: break

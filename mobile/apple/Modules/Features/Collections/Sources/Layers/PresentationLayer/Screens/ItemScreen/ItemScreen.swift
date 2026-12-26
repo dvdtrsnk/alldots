@@ -1,5 +1,6 @@
 import CoreKit
 import DesignSystem
+import ItemMoves
 import NoteEditor
 import SwiftUI
 
@@ -19,6 +20,9 @@ struct ItemScreen: View {
     @State private var hasAppeared = false
     /// Whether a project's settings are open. The screen owns it because the settings button is in its bar.
     @State private var isShowingSettings = false
+    /// Whether the editor of the item's page is open.
+    @State private var isEditingPage = false
+    @State private var isShowingRowSheet = false
     /// Set while a project's notes are edited or their blocks are selected: the bar then offers the check that ends it.
     @StateObject private var noteFocus = NoteEditorFocus()
 
@@ -117,13 +121,21 @@ private extension ItemScreen {
                     isShowingSettings: $isShowingSettings
                 )
             } else if DatabaseKey.isMedia(header.databaseKey) {
-                MediaItemContent(state: state, header: header, send: viewModel.send)
+                MediaItemContent(state: state, header: header, isEditingPage: $isEditingPage, send: viewModel.send)
             } else {
-                ItemContent(state: state, header: header, send: viewModel.send)
+                ItemContent(state: state, header: header, isEditingPage: $isEditingPage, send: viewModel.send)
             }
         }
         .readOnlyNotice(SpaceControls(state))
         .refreshesInBackground { viewModel.send(.refresh) }
+        .onPreferenceChange(RowSheetShownKey.self) { isShowingRowSheet = $0 }
+        .holdsScreen(isShowingSheet)
+        .itemMoveQuestion(
+            state.move,
+            isReady: !isShowingSheet,
+            confirm: { viewModel.send(.confirmMove) },
+            dismiss: { viewModel.send(.dismissMove) }
+        )
         .sheet(isPresented: pickerBinding) {
             if let picker = state.picker { RelationPickerSheet(picker: picker, send: viewModel.send) }
         }
@@ -145,6 +157,12 @@ private extension ItemScreen {
         } message: { failure in
             Text(FailureKind.message(for: failure.kind))
         }
+    }
+
+    /// Whether a sheet of the screen is shown.
+    var isShowingSheet: Bool {
+        isShowingSettings || viewModel.state.picker != nil || viewModel.state.preview != nil || isEditingPage
+            || isShowingRowSheet
     }
 
     var pickerBinding: Binding<Bool> {
@@ -169,10 +187,12 @@ struct ItemContent: View {
     // MARK: - Dependencies
     let state: ItemState
     let header: ItemHeader
+    @Binding var isEditingPage: Bool
     let send: (ItemAction) -> Void
 
     // MARK: - State
     @State private var titleDraft = ""
+    @FocusState private var isEditingTitle: Bool
     @Environment(\.spaceControls)
     private var controls
 
@@ -187,7 +207,12 @@ struct ItemContent: View {
             }
             AttributionSection(state: state)
             Section(header: Text("item.page", bundle: .module)) {
-                PagePanel(page: state.page, placeholder: "item.page.placeholder", send: send)
+                PagePanel(
+                    page: state.page,
+                    placeholder: "item.page.placeholder",
+                    isEditing: $isEditingPage,
+                    send: send
+                )
             }
             RelatedSection(related: controls.related(state.related), send: send)
             if controls.canEdit {
@@ -220,8 +245,12 @@ private extension ItemContent {
             VStack(alignment: .leading, spacing: 2) {
                 TextField(text: $titleDraft) { Text("item.title.placeholder", bundle: .module) }
                     .font(.title2.weight(.semibold))
+                    .focused($isEditingTitle)
                     .disabled(!controls.canEdit)
-                    .onSubmit { send(.edit(.rename(titleDraft))) }
+                    .onSubmit { isEditingTitle = false }
+                    .sendsTitle($titleDraft, saved: header.title, isEditing: isEditingTitle) {
+                        send(.edit(.rename($0)))
+                    }
                     .accessibilityIdentifier(CollectionsIdentifiers.itemTitle)
                 Text(header.databaseName).font(.footnote).foregroundStyle(Theme.Colors.secondaryText)
             }
@@ -258,6 +287,45 @@ struct RelatedSection: View {
                     .accessibilityIdentifier(CollectionsIdentifiers.relatedPrefix + collection.databaseId)
                 }
             }
+        }
+    }
+}
+
+// MARK: - Title
+extension View {
+
+    /// Holds the screen while the title is typed, and sends it once the field is left: a title that differs from the
+    /// saved one is sent, a blank one goes back to the saved one.
+    func sendsTitle(
+        _ draft: Binding<String>,
+        saved: String,
+        isEditing: Bool,
+        rename: @escaping (String) -> Void
+    ) -> some View {
+        holdsScreen(isEditing)
+            .onChange(of: isEditing) { _, isEditing in
+                guard !isEditing else { return }
+                switch LeftTitle(draft: draft.wrappedValue, saved: saved) {
+                case .rename: rename(draft.wrappedValue)
+                case .restore: draft.wrappedValue = saved
+                case .keep: break
+                }
+            }
+    }
+}
+
+/// What leaving a title field does with its draft.
+enum LeftTitle: Equatable {
+
+    case rename
+    case restore
+    case keep
+
+    init(draft: String, saved: String) {
+        if draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            self = .restore
+        } else {
+            self = draft == saved ? .keep : .rename
         }
     }
 }

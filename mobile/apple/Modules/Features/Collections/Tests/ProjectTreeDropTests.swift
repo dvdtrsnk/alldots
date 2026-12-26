@@ -182,6 +182,23 @@ final class ProjectTreeDropTests: XCTestCase {
         )
     }
 
+    func testARowWithOneOfTheTwoRightsIsLiftedAndADropOfTheOtherKindSendsNothing() {
+        let client = Self.section("client", [])
+        for (parent, section) in [(true, false), (false, true), (false, false)] {
+            let row = CollectionRow(
+                id: "a", title: "Project a", group: nil, date: nil, subtitle: [], fileType: nil, rating: nil,
+                takesNewParent: parent, takesNewSection: section
+            )
+            let home = CollectionSection(kind: .option, key: "home", label: "Home", color: nil, rows: [row])
+            let dropped = [CollectionItemTransfer(row, in: home)]
+
+            XCTAssertEqual(row.isLiftable, parent || section)
+            XCTAssertEqual(CollectionItemTransfer.moves(dropped, under: "e").count, parent ? 1 : 0)
+            XCTAssertEqual(CollectionItemTransfer.movesToTopLevel(dropped).count, parent ? 1 : 0)
+            XCTAssertEqual(CollectionItemTransfer.moves(dropped, to: client).count, section ? 1 : 0)
+        }
+    }
+
     // MARK: - Answering a drag
     func testAViewTheDraggedProjectMayLandOnProposesAMoveAndLightsUp() {
         XCTAssertEqual(ProjectDropAnswer.proposal(accepts: true).operation, .move)

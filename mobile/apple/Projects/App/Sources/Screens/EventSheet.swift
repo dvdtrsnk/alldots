@@ -48,7 +48,10 @@ struct EventSheet: View {
     // MARK: - Body
     var body: some View {
         ZStack {
-            if made.contains(.details) { layer(.details) { details.environment(\.isCovered, areDetailsCovered) } }
+            if made.contains(.details) {
+                // Made anew when the event moves to another tenant; the sheet keeps the page it shows.
+                layer(.details) { details.id(target.space).environment(\.isCovered, areDetailsCovered) }
+            }
             if made.contains(.page) && !pageRefused { layer(.page) { eventPage } }
         }
         // Not on the page's root, because the stack still shows sheets once the server refused the page.
@@ -56,6 +59,7 @@ struct EventSheet: View {
             depth = pageNavigator.map(StackDepth.init)
             composition.navigation.closeLostSpaces()
         }
+        .onChange(of: target.space) { pageRefused = false }
         .onChange(of: page) {
             if let pageNavigator { composition.navigation.showPages(page == .page, of: pageNavigator, in: tab) }
         }
@@ -121,6 +125,8 @@ private extension EventSheet {
                 page = .details
                 pageRefused = true
             }
+                // On the root and not on the stack, whose pushed screens would go.
+                .id(target.space)
                 .toolbar {
                     PlainToolbarItem(placement: .cancellationAction) {
                         Button { dismiss() } label: { Image(systemName: "xmark") }
@@ -130,6 +136,10 @@ private extension EventSheet {
                     ToolbarItem(placement: .principal) { switcher }
                 }
                 .onAppear {
+                    // A page made anew after a refusal has a stack of its own; the refused one's still covers the tab.
+                    if let pageNavigator, pageNavigator.id != navigator.id {
+                        composition.navigation.uncover(tab, from: pageNavigator)
+                    }
                     pageNavigator = navigator
                     composition.navigation.cover(tab, with: navigator)
                     composition.navigation.showPages(page == .page, of: navigator, in: tab)

@@ -29,6 +29,50 @@ final class SpaceControlsTests: XCTestCase {
         }
     }
 
+    func testARowOfTheMergedListSaysWhatThePersonMayDoWithIt() {
+        let cases = [
+            RowCase(name: "personal", spaceId: nil, shared: false, readOnly: false, edits: true),
+            RowCase(name: "root for a viewer", spaceId: "s1", shared: true, readOnly: true, edits: false),
+            RowCase(name: "subproject for a viewer", spaceId: "s1", shared: false, readOnly: true, edits: false),
+            RowCase(name: "root for an editor", spaceId: "s1", shared: true, readOnly: false, edits: true),
+            RowCase(name: "subproject for an editor", spaceId: "s1", shared: false, readOnly: false, edits: true)
+        ]
+        for row in cases {
+            let item = collectionRow(spaceId: row.spaceId, shared: row.shared, readOnly: row.readOnly)
+            let controls = SpaceControls().controls(of: item)
+            XCTAssertEqual(controls.canEdit, row.edits, row.name)
+            XCTAssertEqual(controls.showsPersonalFeatures, row.spaceId == nil, row.name)
+        }
+    }
+
+    func testTheSempTargetOfARowNamesItsTenant() {
+        let appearance = CollectionAppearance(databaseKey: "projects", color: nil)
+        XCTAssertNil(appearance.sempTarget(of: collectionRow()).spaceId)
+        XCTAssertEqual(appearance.sempTarget(of: collectionRow(spaceId: "s1")).spaceId, "s1")
+    }
+
+    private struct RowCase {
+        let name: String
+        let spaceId: String?
+        let shared: Bool
+        let readOnly: Bool
+        let edits: Bool
+    }
+
+    private func collectionRow(spaceId: String? = nil, shared: Bool = false, readOnly: Bool = false) -> CollectionRow {
+        CollectionRow(
+            id: "p1",
+            title: "Cottage",
+            group: nil,
+            date: nil,
+            subtitle: [],
+            fileType: nil,
+            spaceId: spaceId,
+            isShared: shared,
+            readOnly: readOnly
+        )
+    }
+
     func testTheControlsFollowTheFlagsOfTheCollectionAndOfTheItem() {
         XCTAssertEqual(SpaceControls(CollectionState()), SpaceControls())
         XCTAssertEqual(SpaceControls(ItemState()), SpaceControls())

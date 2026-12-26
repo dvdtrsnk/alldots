@@ -48,12 +48,26 @@ struct FieldRowView: View {
             if isFocused { original = draft } else { commitText() }
         }
         .onDisappear(perform: commitText)
+        .holdsScreen(focused || isPickingMembers)
+        .preference(key: RowSheetShownKey.self, value: isPickingMembers)
         .sheet(isPresented: $isPickingMembers) {
             let opened = FieldRowView.memberIds(of: field.content)
             memberPicker(opened) { picked in
                 send(.edit(.setMembers(propertyKey: field.propertyKey, userIds: picked, shown: opened)))
             }
         }
+    }
+}
+
+// MARK: - Sheets of the rows
+/// Whether a row of the item shows a sheet of its own, such as the member picker or the popover of an origin, which
+/// the screen counts among its sheets.
+struct RowSheetShownKey: PreferenceKey {
+
+    static let defaultValue = false
+
+    static func reduce(value: inout Bool, nextValue: () -> Bool) {
+        value = value || nextValue()
     }
 }
 

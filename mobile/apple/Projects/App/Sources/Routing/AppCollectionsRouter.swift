@@ -3,9 +3,10 @@ import CoreKit
 
 /// Routes of the Collections feature, on the stack of the tab it was created for. An item opens the way
 /// `NavigationContext.showItem` says for its database. The router of an item shown in a sheet (`closesSheet`) first
-/// dismisses that sheet, so that what the item opens appears on the stack under it. A router made for a shared space
-/// opens everything in that space and has no route to what a space does not have: mail and mail signals of its own. The
-/// person's own mail linked to a project of the space opens in the personal thread list.
+/// dismisses that sheet, so that what the item opens appears on the stack under it. A router made for a shared
+/// space opens everything in that space, except an item or an event, which opens in the tenant the caller names,
+/// and has no route to what a space does not have: mail and mail signals of its own. The person's own mail linked
+/// to a project of the space opens in the personal thread list.
 @MainActor
 final class AppCollectionsRouter {
 
@@ -27,9 +28,9 @@ final class AppCollectionsRouter {
 // MARK: - Protocol conformance
 extension AppCollectionsRouter: CollectionsRouting {
 
-    func showItem(itemId: String, databaseKey: String?) {
+    func showItem(itemId: String, databaseKey: String?, spaceId: String?) {
         leaveSheet()
-        context.showItem(itemId: itemId, databaseKey: databaseKey, from: tab, space: space)
+        context.showItem(itemId: itemId, databaseKey: databaseKey, from: tab, space: spaceId)
     }
 
     func showCollection(_ target: CollectionTarget) {
@@ -42,9 +43,9 @@ extension AppCollectionsRouter: CollectionsRouting {
         context.push(.notes(itemId: itemId, tab: tab, trail: trail, focusTitle: focusTitle, space: space), in: tab)
     }
 
-    func showEvent(itemId: String) {
+    func showEvent(itemId: String, spaceId: String?) {
         leaveSheet()
-        context.showItem(itemId: itemId, databaseKey: "events", from: tab, space: space)
+        context.showItem(itemId: itemId, databaseKey: "events", from: tab, space: spaceId)
     }
 
     func showProjectMail(projectId: String, includeSubprojects: Bool) {
@@ -63,7 +64,7 @@ extension AppCollectionsRouter: CollectionsRouting {
     func showProjectMailSignals(projectId: String) {
         guard space == nil else { return }
         leaveSheet()
-        context.push(.projectMailSignals(projectId: projectId), in: tab)
+        context.push(.projectMailSignals(projectId: projectId, tab: tab), in: tab)
     }
 
     func showProjectTasks(projectId: String, includeSubprojects: Bool) {

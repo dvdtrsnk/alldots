@@ -18,6 +18,7 @@ struct CollectionSectionedListView: View {
     let sections: [CollectionSection]
     let appearance: CollectionAppearance
     let hasMore: Bool
+    let unavailableProjects: [String]
     @Binding var collapsed: Set<String>
     let open: (CollectionRow) -> Void
     /// Opens the sheet of the area a section stands for; a section that is no area is not offered.
@@ -41,6 +42,10 @@ struct CollectionSectionedListView: View {
                         .frame(maxWidth: .infinity)
                         .onAppear { send(.loadMore) }
                         .accessibilityIdentifier(CollectionsIdentifiers.loadMore)
+                }
+                if !unavailableProjects.isEmpty {
+                    UnavailableProjectsRow(names: unavailableProjects)
+                        .padding(.horizontal, Theme.Spacing.medium)
                 }
             }
             .padding(.horizontal, Theme.Spacing.medium)
@@ -85,7 +90,7 @@ private extension CollectionSectionedListView {
             }
         }
         .contentShape(Rectangle())
-        .sectionDropDestination(section, isEnabled: controls.canEdit, send: dropped)
+        .sectionDropDestination(section, send: dropped)
     }
 
     @ViewBuilder
@@ -108,7 +113,7 @@ private extension CollectionSectionedListView {
                     .padding(.horizontal, Theme.Spacing.medium)
                     .frame(minHeight: Theme.Layout.rowHeight)
                     .background(Theme.Colors.card)
-                    .sectionDraggable(row, in: section, isEnabled: controls.canEdit)
+                    .sectionDraggable(row, in: section, isEnabled: row.takesNewSection)
             }
         }
         .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous))
@@ -175,6 +180,7 @@ private extension CollectionSectionedListView {
             ],
             appearance: CollectionAppearance(databaseKey: "projects", color: "#AF52DE"),
             hasMore: false,
+            unavailableProjects: [],
             collapsed: .constant([]),
             open: { _ in },
             edit: { _ in },

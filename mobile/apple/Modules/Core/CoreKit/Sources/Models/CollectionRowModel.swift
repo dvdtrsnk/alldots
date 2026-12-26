@@ -24,6 +24,9 @@ public struct CollectionRow: Equatable, Sendable, Identifiable {
     public let isShared: Bool
     /// The person can only read it.
     public let readOnly: Bool
+    /// The person may put it under another parent.
+    public let takesNewParent: Bool
+    public let takesNewSection: Bool
 
     public init(
         id: String,
@@ -38,7 +41,9 @@ public struct CollectionRow: Equatable, Sendable, Identifiable {
         color: String? = nil,
         spaceId: String? = nil,
         isShared: Bool = false,
-        readOnly: Bool = false
+        readOnly: Bool = false,
+        takesNewParent: Bool = true,
+        takesNewSection: Bool = true
     ) {
         self.id = id
         self.title = title
@@ -53,5 +58,7 @@ public struct CollectionRow: Equatable, Sendable, Identifiable {
         self.spaceId = spaceId
         self.isShared = isShared
         self.readOnly = readOnly
+        self.takesNewParent = takesNewParent
+        self.takesNewSection = takesNewSection
     }
 }

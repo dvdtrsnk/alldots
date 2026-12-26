@@ -9,8 +9,6 @@ enum UITestServer {
     static let password = value("ALLDOTS_UI_TEST_PASSWORD")
     /// The name of the one space the server holds; flows that open a space look for it by this name.
     static let spaceName = value("ALLDOTS_UI_TEST_SPACE_NAME") ?? "UI test space"
-    /// The title of the task the server seeded in that space, dated today and assigned to the owner.
-    static let taskTitle = "UI test task"
     /// The name of the open project the server seeded in that space, which the owner owns.
     static let projectName = "UI test project"
     /// The name of the owner's own project the server seeded with a subpage in its notes, and that subpage's title.

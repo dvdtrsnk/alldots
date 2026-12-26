@@ -75,6 +75,19 @@ final class CollectionViewModelTests: XCTestCase {
     }
 
     @MainActor
+    func testADropOnASectionSendsNothingForARowThatTakesNoOtherSection() {
+        let row = CollectionRow(
+            id: "p1", title: "Alpha", group: nil, date: nil, subtitle: [], fileType: nil, rating: nil,
+            takesNewParent: true, takesNewSection: false
+        )
+        let client = CollectionSection(kind: .option, key: "client", label: "Client", color: nil, rows: [])
+        let unsorted = CollectionSection(kind: .unsorted, key: "", label: "", color: nil, rows: [row])
+
+        XCTAssertTrue(row.isLiftable)
+        XCTAssertEqual(CollectionItemTransfer.moves([CollectionItemTransfer(row, in: unsorted)], to: client), [])
+    }
+
+    @MainActor
     func testADraggedRowCarriesItsIdTitleAndTheSectionItLeaves() {
         let row = CollectionRow(
             id: "p1", title: "Alpha", group: nil, date: nil, subtitle: [], fileType: nil, rating: nil
@@ -97,9 +110,10 @@ final class CollectionViewModelTests: XCTestCase {
         let observer = Task { await viewModel.observe() }
         try await eventually { router.items.count == 2 }
         XCTAssertEqual(router.items, ["p1:projects", "x:-"])
-        model.emit(.openItem(itemId: "p2", databaseKey: "people"))
+        model.emit(.openItem(itemId: "p2", databaseKey: "people", spaceId: "s1"))
         try await eventually { router.items.count == 3 }
         XCTAssertEqual(router.items.last, "p2:people")
+        XCTAssertEqual(router.itemSpaces, [nil, nil, "s1"])
         observer.cancel()
     }
 
@@ -169,5 +183,14 @@ final class CollectionViewModelTests: XCTestCase {
         XCTAssertNotNil(viewModel)
         viewModel = nil
         XCTAssertNil(weakModel)
+    }
+
+    @MainActor
+    func testBothAnswersOfTheMoveQuestionAreSentOnce() {
+        let model = ScriptedCollectionScreenModel(state: loaded)
+        let viewModel = CollectionViewModel(model: model, router: RouterSpy())
+        viewModel.send(.confirmMove)
+        viewModel.send(.dismissMove)
+        XCTAssertEqual(model.actions, [.confirmMove, .dismissMove])
     }
 }

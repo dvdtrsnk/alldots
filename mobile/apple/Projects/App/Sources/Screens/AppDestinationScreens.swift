@@ -63,6 +63,7 @@ struct NewItemSheet: View {
 }
 
 /// The Tasks screen, started as `start` says, on the stack of `tab`; `space` is the shared space whose tasks it shows.
+/// The tasks of one project are read from the merged list of every tenant, whichever tenant the project is in.
 struct TasksDestination: View {
 
     let start: TasksStart
@@ -71,9 +72,10 @@ struct TasksDestination: View {
     let composition: AppComposition
 
     var body: some View {
+        let tenant = start.projectId == nil ? space : nil
         TasksScreenFactory.tasks(
-            makeModel: { composition.models(in: space).makeTasks(start: start) },
-            router: composition.tasksRouter(in: tab, space: space)
+            makeModel: { composition.models(in: tenant).makeTasks(start: start) },
+            router: composition.tasksRouter(in: tab, space: tenant)
         )
     }
 }
@@ -226,7 +228,7 @@ struct ShellDestination: View {
         case .projectSharing(let projectId, let tab):
             SharingScreenFactory.sharing(
                 makeModel: { composition.models.makeProjectSharing(projectId: projectId) },
-                router: AppSharingRouter(context: composition.navigation, tab: tab)
+                router: AppSharingRouter(context: composition.navigation, tab: tab, projectId: projectId)
             )
         case .space, .tasks, .details, .collection, .collectionItem, .itemSheet, .sleepPlan, .sleepNight, .calendars,
              .invitations, .newItem, .notes, .inbox, .mailList, .mailThread, .mailFolders, .mailCompose,

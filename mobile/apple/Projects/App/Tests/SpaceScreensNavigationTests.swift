@@ -11,22 +11,6 @@ final class SpaceScreensNavigationTests: XCTestCase {
 
     // MARK: - Routes
     @MainActor
-    func testTheSpaceRowOfThePersonalOverviewPushesTheSpaceOverviewNamedAsTheRowIs() {
-        let context = NavigationContext()
-        let overview = SpaceStackSpy()
-        context.register(overview, for: .overview)
-        let router = AppOverviewRouter(context: context)
-        let personal = ScriptedOverviewScreenModel(state: .content(listedSpaces))
-        router.follow(personal)
-
-        router.show(.space(id: "s2"))
-        router.show(.space(id: "unlisted"))
-
-        XCTAssertEqual(overview.pushed, [.space(spaceId: "s2", name: "Work", tab: .overview)])
-        withExtendedLifetime(personal) {}
-    }
-
-    @MainActor
     func testTheRowsOfASpaceOverviewOpenTheirScreensInTheSpace() {
         let context = NavigationContext()
         let overview = SpaceStackSpy()
@@ -85,9 +69,9 @@ final class SpaceScreensNavigationTests: XCTestCase {
         context.register(overview, for: .overview)
         let collections = AppCollectionsRouter(context: context, tab: .overview, space: "s1")
 
-        collections.showItem(itemId: "p1", databaseKey: "projects")
-        collections.showItem(itemId: "t1", databaseKey: "tasks")
-        collections.showItem(itemId: "b1", databaseKey: "books")
+        collections.showItem(itemId: "p1", databaseKey: "projects", spaceId: "s1")
+        collections.showItem(itemId: "t1", databaseKey: "tasks", spaceId: "s1")
+        collections.showItem(itemId: "b1", databaseKey: "books", spaceId: "s1")
         collections.showCollection(.whole(databaseKey: "projects", databaseId: nil))
         collections.showProjectTasks(projectId: "p1", includeSubprojects: true)
         collections.showPage(itemId: "n2", trail: ["Garden"], focusTitle: false)
@@ -155,15 +139,13 @@ final class SpaceScreensNavigationTests: XCTestCase {
         let space = RecordingSpaceModels()
         let models = SignedInModels()
         models.spaceModels["s1"] = space
-        models.scriptedOverview = ScriptedOverviewScreenModel(
-            state: .content(listedSpaces),
-            effects: [.space(id: "s1")]
-        )
+        models.scriptedOverview = ScriptedOverviewScreenModel(state: .content(listedSpaces))
         let window = try SceneWindow(closedAfter: self)
         let scene = AppComposition(models: models)
         try await window.show(AppScene(composition: scene))
         let overview = try await registeredStack(.overview, of: scene)
 
+        scene.navigation.push(.space(spaceId: "s1", name: "Family", tab: .overview), in: .overview)
         try await eventually { overview.top == .space(spaceId: "s1", name: "Family", tab: .overview) }
 
         XCTAssertEqual(overview.top, .space(spaceId: "s1", name: "Family", tab: .overview))
@@ -237,12 +219,12 @@ final class SpaceScreensNavigationTests: XCTestCase {
         let overview = try await registeredStack(.overview, of: scene)
         let project = AppDestination.collectionItem(itemId: "p1", databaseKey: "projects", tab: .overview, space: "s1")
 
-        scene.overviewRouter.show(.space(id: "s1"))
+        scene.navigation.push(.space(spaceId: "s1", name: "Family", tab: .overview), in: .overview)
         try await eventually { overview.top == project }
         XCTAssertEqual(overview.top, project, "The space overview's project row must open the project in the space")
         try await eventually { space.items == ["p1"] }
 
-        scene.collectionsRouter(in: .overview, space: "s1").showItem(itemId: "t1", databaseKey: "tasks")
+        scene.collectionsRouter(in: .overview, space: "s1").showItem(itemId: "t1", databaseKey: "tasks", spaceId: "s1")
         try await eventually { space.itemDetails == ["t1"] }
 
         XCTAssertEqual(
