@@ -619,7 +619,7 @@ Only these sources may supply a tenant identity:
   merge proposals act with the role the member has; the route that brings a person or company into a shared project
   (`POST /api/shared-projects/:projectId/copies`), which finds the space among the session user's memberships by the
   project, and the job `syncSharedCopy`, which takes it from the row of `project_transfer_copies` its payload points to,
-  both an `owner` or `editor`;
+  both an `owner` or `editor`, except that the job follows a health record for any active member, a viewer too;
 - the queue job envelope, stamped from the producer's scope by `enqueueJob`;
 - a NOTIFY payload whose tenant Postgres computed in the publishing statement;
 - a caller authenticated with an internal token, cross-checked against a row visible in that tenant;
