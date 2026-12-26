@@ -2,7 +2,14 @@ import { randomUUID } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import { ensureJournalPeriodDoc, withTransaction } from "@alldots/data";
-import { endShare, shareWithEditor } from "@alldots/data/testSupport/projectReturnFixtures";
+import {
+  asEditor,
+  endShare,
+  shareWithEditor,
+  spaceWorld,
+  type SharedProject,
+} from "@alldots/data/testSupport/projectReturnFixtures";
+import { createFullProject } from "@alldots/data/testSupport/projectMoveFixtures";
 import { runTransferStrictly } from "@alldots/data/testSupport/projectTransferFixtures";
 import { movedItemsHarness, type Person } from "./movedItemsHarness.js";
 
@@ -194,5 +201,68 @@ describe("a shared project in a person's own list", () => {
       [owner.tenantId, entry, project.id],
     );
     expect(rows).toHaveLength(1);
+  });
+
+  it("gives a whole project its places, links and copies, and its areas back at the return", async () => {
+    const [owner, editor] = [await harness.newPerson(), await harness.newPerson()];
+    const full = await createFullProject(harness.runtimePool, owner.world);
+    const { root, sub, deep, parent } = full.projects;
+    const { cp, projectsDatabaseId: projects } = owner.world;
+    const areas = [await areaOf(owner, "Home"), await areaOf(owner, "Hobby"), await areaOf(owner, "Work")];
+    const setAreas = (itemId: string, tags: string[]) =>
+      owner.world.run(() => cp.updateItem({ databaseId: projects, itemId, propertiesPatch: { tags } }));
+    await setAreas(root, areas.slice(0, 2));
+    await setAreas(sub, areas.slice(2));
+    await owner.world.link("journal", "project", await diaryDay(owner, "2027-02-01"), sub);
+    const file = await make(owner, "files", { name: "Plan" });
+    await owner.world.link("tasks", "files", full.tasks.task, file);
+    await owner.world.link("tasks", "files", full.tasks.foreignTask, file);
+
+    const shared: SharedProject = {
+      ...(await shareWithEditor(harness.adminPool, harness.runtimePool, owner, root, editor)),
+      editor,
+    };
+    const own = places.parse((await harness.call(owner, "GET", "/api/shared-projects/places")).body).places;
+    expect(own).toEqual(
+      expect.arrayContaining([
+        { projectId: root, spaceId: shared.spaceId, areas: areas.slice(0, 2), parentProjectId: parent },
+        { projectId: sub, spaceId: shared.spaceId, areas: areas.slice(2), parentProjectId: null },
+        { projectId: deep, spaceId: shared.spaceId, areas: [], parentProjectId: null },
+      ]),
+    );
+
+    const answer = await harness.call(owner, "GET", "/api/shared-projects/copies");
+    expect(new Set(copies.parse(answer.body).copies.map((copy) => copy.kind))).toEqual(
+      new Set(["person", "company", "file"]),
+    );
+
+    const counts = await groupCounts(owner, root, "?subprojects=true");
+    expect(counts).toMatchObject({ journal: 2, healthRecords: 1 });
+    expect(Object.keys(counts)).not.toContain("threads");
+    expect(Object.keys(counts)).not.toContain("emails");
+    expect(await groupCounts(owner, root)).toMatchObject({ journal: 1 });
+    expect(await groupCounts(editor, root, "?subprojects=true")).toEqual({});
+    const entry = await diaryDay(editor, "2027-02-02");
+    expect((await harness.call(editor, "PUT", `/api/items/${entry}/relations/project/${root}`, {})).status).toBe(200);
+    expect(await groupCounts(editor, root, "?subprojects=true")).toEqual({ journal: 1 });
+
+    const space = await spaceWorld(harness.runtimePool, shared);
+    const made = await asEditor(shared, async () => {
+      const databaseId = space.databaseId("projects");
+      const project = await space.cp.createItem({ databaseId, properties: { name: "Made meanwhile" } });
+      const relation = await space.cp.getPropertyByKey(databaseId, "subprojects");
+      if (!relation) throw new Error("Projects has no subprojects");
+      await space.cp.createRelation({ relationPropertyId: relation.id, callerItemId: sub, targetItemId: project.id });
+      return project.id;
+    });
+    const transfer = await endShare(harness.runtimePool, owner, root);
+    await runTransferStrictly(harness.runtimePool, transfer.id);
+
+    const tagsOf = async (itemId: string) =>
+      (await owner.world.run(() => cp.getItem(projects, itemId)))?.properties.tags ?? [];
+    expect(await tagsOf(root)).toEqual(areas.slice(0, 2));
+    expect(await tagsOf(sub)).toEqual(areas.slice(2));
+    expect(await tagsOf(deep)).toEqual([]);
+    expect(await tagsOf(made)).toEqual(areas.slice(2));
   });
 });
