@@ -79,6 +79,15 @@ async function disconnect(person: Person): Promise<void> {
   await runInTenant(person.tenantId, () => handleCalendarAccountCleanupTask(pool, { accountItemId: person.accountId }));
 }
 
+/** What a binding knows of its copy's calendar, which the fake accounts, all of one address, cannot differ in. */
+const setCalendarAddresses = (world: BoundWorld, person: Person, addresses: string[]) =>
+  admin.query(
+    `UPDATE event_binding_calendar_addresses SET addresses = $3
+      WHERE tenant_id = $1 AND binding_id IN
+        (SELECT id FROM space_event_bindings WHERE tenant_id = $1 AND user_id = $2 AND state = 'active')`,
+    [world.space, person.userId, addresses],
+  );
+
 const attendanceOf = async (world: BoundWorld, person: Person, eventId: string) =>
   (
     await kit.as(world, person, () =>
@@ -255,12 +264,20 @@ describe("which copy that is no source writes a locked Event", () => {
     ["a writable copy outside the organizer's calendar", "observer", true, false, "organizedByOthers", false],
     ["a writable copy in the organizer's calendar", "observer", true, true, "organizedByOthers", true],
     ["a read-only copy in the organizer's calendar", "observer", false, true, "organizedByOthers", false],
-    ["a writable copy of a meeting with guests", "observer", true, false, "guestsInvited", true],
+    ["an imported or own invitation to a meeting with guests", "observer", true, false, "guestsInvited", false],
+    [
+      "a writable copy of a meeting with guests in the organizer's calendar",
+      "observer",
+      true,
+      true,
+      "guestsInvited",
+      true,
+    ],
     ["a read-only copy of a meeting with guests", "observer", false, false, "guestsInvited", false],
     ["a writable copy of a read-only calendar's event", "observer", true, false, "readOnlyCalendar", true],
     ["a read-only copy of a read-only calendar's event", "observer", false, false, "readOnlyCalendar", false],
   ] as const)("%s", (_what, role, writable, organizerCalendar, lock, expected) => {
-    expect(followsLockedEvent({ role, writable, organizerCalendar }, lock)).toBe(expected);
+    expect(followsLockedEvent({ role, writable }, lock, organizerCalendar)).toBe(expected);
   });
 
   it("leaves a meeting with guests as it is when a read-only copy raises its SEQUENCE", async () => {
@@ -276,6 +293,61 @@ describe("which copy that is no source writes a locked Event", () => {
     await kit.settle(world, [world.b]);
 
     expect((await kit.stored(eventId)).properties.timeFrom).toBe(before);
+  });
+});
+
+describe("whose calendar is the organizer's", () => {
+  it.each([
+    ["the source's sync first", ["a", "b"]],
+    ["the other member's sync first", ["b", "a"]],
+  ] as const)("is decided for a member bound before the first guest, with %s", async (_what, order) => {
+    const world = await kit.newWorld();
+    const eventId = await kit.attachRemote(world, world.a, meeting());
+    world.b.fake.putEvent("work", meeting({ etag: '"meeting-1"' }));
+    await kit.settle(world, [world.a, world.b]);
+
+    for (const who of order) {
+      world[who].fake.putEvent("work", meeting({ etag: '"meeting-2"', organizer: ME, attendees: [GUEST] }));
+      await kit.settle(world, [world[who]]);
+    }
+
+    await kit.edit(world, world.b, eventId, { timeFrom: "08:00" });
+    expect(await kit.active(world, eventId)).toEqual(["a work observer", "b work sourceOfTruth"]);
+  });
+
+  it("is not what a file says that names its importer as the organizer", async () => {
+    const { world, eventId } = await guestMeeting();
+    const importer = { ...ME, email: "importer@example.test" };
+    world.b.fake.putEvent("work", meeting({ etag: '"meeting-2"', organizer: ME, attendees: [GUEST] }));
+    await kit.settle(world, [world.a, world.b]);
+    await setCalendarAddresses(world, world.b, [importer.email]);
+    const before = (await kit.stored(eventId)).properties.timeFrom;
+
+    world.b.fake.putEvent(
+      "work",
+      meeting({ etag: '"meeting-3"', sequence: 9, organizer: importer, attendees: [GUEST] }, { timeFrom: "16:00" }),
+    );
+    await kit.settle(world, [world.b]);
+
+    expect((await kit.stored(eventId)).properties.timeFrom).toBe(before);
+    await expect(kit.edit(world, world.b, eventId, { timeFrom: "08:00" })).rejects.toMatchObject({
+      code: "calendar_event_locked",
+    });
+  });
+
+  it.each([
+    ["writes a meeting with guests on as its source", ["me@example.test"], "b work sourceOfTruth"],
+    ["is a mirror of it", ["importer@example.test"], "b work mirror"],
+  ])("decides whether the successor %s", async (_what, addresses, expected) => {
+    const { world, eventId } = await guestMeeting();
+    world.b.fake.putEvent("work", meeting({ etag: '"meeting-2"', organizer: ME, attendees: [GUEST] }));
+    await kit.settle(world, [world.a, world.b]);
+    await setCalendarAddresses(world, world.b, addresses);
+
+    await runAsSystem("test", () => leaveSpace(pool, world.space, world.a.userId));
+    await kit.settle(world, [world.b]);
+
+    expect(await kit.active(world, eventId)).toEqual([expected]);
   });
 });
 
@@ -621,10 +693,7 @@ describe("a meeting somebody else organizes", () => {
     world.b.fake.putEvent("work", meeting({ etag: '"meeting-2"', organizer: boss, attendees: [] }));
     await kit.settle(world, [world.a, world.b]);
     // The member's calendar is the organizer's own: the fake accounts all have one address.
-    await admin.query(
-      "UPDATE space_event_bindings SET organizer_calendar = true WHERE tenant_id = $1 AND user_id = $2 AND state = 'active'",
-      [world.space, world.b.userId],
-    );
+    await setCalendarAddresses(world, world.b, [boss.email]);
 
     await kit.edit(world, world.b, eventId, { timeFrom: "08:00" });
 
@@ -634,14 +703,13 @@ describe("a meeting somebody else organizes", () => {
     );
     expect(read.body).toMatchObject({ canRespond: true });
 
-    // The meeting gets another organizer: no calendar counts as the organizer's own any more.
+    // The meeting gets another organizer: the calendar is no longer the organizer's.
+    await kit.settle(world, [world.b]);
     world.b.fake.putEvent("work", meeting({ etag: '"meeting-9"', sequence: 6, organizer: GUEST, attendees: [ME] }));
     await kit.settle(world, [world.b]);
-    const flags = await admin.query(
-      "SELECT organizer_calendar FROM space_event_bindings WHERE tenant_id = $1 AND user_id = $2",
-      [world.space, world.b.userId],
-    );
-    expect(flags.rows).toEqual([{ organizer_calendar: false }]);
+    await expect(kit.edit(world, world.b, eventId, { name: "Mine" })).rejects.toMatchObject({
+      code: "calendar_event_locked",
+    });
   });
 
   it("is changed by nobody who holds no calendar of the organizer's", async () => {

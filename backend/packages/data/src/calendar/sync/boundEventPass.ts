@@ -118,7 +118,7 @@ import {
   withSeriesDetails,
   withStoredDetails,
 } from "./remoteEventPatch.js";
-import { invitationOf, isOrganizerCalendar } from "./syncedInvitations.js";
+import { invitationOf, calendarAddressesOf } from "./syncedInvitations.js";
 import {
   boundStateKey,
   deleteReplacedCopy,
@@ -453,7 +453,7 @@ async function pairOne(
       writable: !target.calendar.readOnly,
       privateDetails: true,
       merged: match.merged,
-      organizerCalendar: await isOrganizerCalendar(client, input.ids, target.calendarItemId, event.organizer),
+      calendarAddresses: await calendarAddressesOf(client, input.ids, target.calendarItemId),
     });
     const states = await listBoundEventRemoteStates(client, [target.calendarItemId]);
     const others = states.filter(

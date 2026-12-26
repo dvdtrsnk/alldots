@@ -392,7 +392,7 @@ async function bindInSpace({ client, transfer }: TransferHalf, taken: readonly T
       writable: kind.writable,
       privateDetails: false,
       merged: false,
-      organizerCalendar: kind.organizerCalendar,
+      calendarAddresses: kind.calendarAddresses,
     });
     // A locked series sends nothing at the move: not to a mirror, and nothing its guests would be told of. A push that
     // was given up stays shown on the source, and a mirror has no push state.

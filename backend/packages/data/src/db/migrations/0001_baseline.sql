@@ -3724,8 +3724,7 @@ GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.space_calendar_feeds TO alldot
 -- calendar of the member's personal tenant) that follows the space Event (the series master of a series). `user_id`
 -- is null once that user's account is purged. An Event has at most one active binding of the roles `sourceOfTruth`, the
 -- one whose provider receives its changes, and `mirror`, whose copy the Event takes its values from and to which
--- nothing is written, and one active binding per member and calendar. `organizer_calendar` says that the copy's calendar was the
--- organizer's own when the binding was made; it is cleared when the meeting gets another organizer. The provider identity is in the
+-- nothing is written, and one active binding per member and calendar. The provider identity is in the
 -- member's `bound_event_remote_state`. `merged` is true for a binding made by an accepted merge proposal, whose copy
 -- was another event than the space Event, and for one the sync made for a new copy, with the same UID, of a source of
 -- truth that was one, also after another event took the place of that copy. Such a binding never takes over the
@@ -3743,7 +3742,6 @@ CREATE TABLE public.space_event_bindings (
     writable boolean NOT NULL,
     private_details boolean NOT NULL,
     merged boolean NOT NULL,
-    organizer_calendar boolean NOT NULL,
     state text NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     ended_at timestamp with time zone,
@@ -3801,6 +3799,44 @@ END
 $$;
 
 CREATE TRIGGER space_event_bindings_mirror_trigger AFTER UPDATE OF role ON public.space_event_bindings FOR EACH ROW WHEN ((new.role = 'mirror'::text)) EXECUTE FUNCTION public.drop_bound_event_pushes_of_mirror();
+
+-- The addresses of the account and calendar a binding's copy lies in, in the space's tenant: what says whether that
+-- calendar is the organizer's own. No route answers them, and they go when the binding ends.
+CREATE TABLE public.event_binding_calendar_addresses (
+    tenant_id uuid DEFAULT public.app_tenant_default() NOT NULL,
+    binding_id uuid NOT NULL,
+    addresses text[] NOT NULL
+);
+
+COMMENT ON TABLE public.event_binding_calendar_addresses IS 'alldots:tenancy=tenant';
+
+ALTER TABLE ONLY public.event_binding_calendar_addresses
+    ADD CONSTRAINT event_binding_calendar_addresses_pkey PRIMARY KEY (tenant_id, binding_id);
+
+ALTER TABLE public.event_binding_calendar_addresses ENABLE ROW LEVEL SECURITY;
+
+CREATE POLICY tenant_isolation ON public.event_binding_calendar_addresses AS RESTRICTIVE USING ((tenant_id = ( SELECT public.app_tenant_default() AS app_tenant_default))) WITH CHECK ((tenant_id = ( SELECT public.app_tenant_default() AS app_tenant_default)));
+
+CREATE POLICY tenant_rows ON public.event_binding_calendar_addresses USING (true) WITH CHECK (true);
+
+GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.event_binding_calendar_addresses TO alldots_side;
+
+CREATE FUNCTION public.drop_calendar_addresses_of_ended_binding() RETURNS trigger
+    LANGUAGE plpgsql
+    SET search_path TO 'public', 'pg_temp'
+    AS $$
+DECLARE
+  scope text := coalesce(current_setting('app.tenant_id', true), '');
+BEGIN
+  -- A binding also ends in a transaction of the member's personal tenant, which does not see the space's rows.
+  PERFORM set_config('app.tenant_id', NEW.tenant_id::text, true);
+  DELETE FROM event_binding_calendar_addresses WHERE tenant_id = NEW.tenant_id AND binding_id = NEW.id;
+  PERFORM set_config('app.tenant_id', scope, true);
+  RETURN NULL;
+END
+$$;
+
+CREATE TRIGGER space_event_bindings_ended_trigger AFTER UPDATE OF state ON public.space_event_bindings FOR EACH ROW WHEN ((new.state = 'ended'::text)) EXECUTE FUNCTION public.drop_calendar_addresses_of_ended_binding();
 
 -- ----------------------------------------------------------------------------------------------------
 -- event_calendar_facts
@@ -4519,6 +4555,12 @@ ALTER TABLE ONLY public.blobs
 
 ALTER TABLE ONLY public.calendar_account_sync_state
     ADD CONSTRAINT calendar_account_sync_state_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id);
+
+ALTER TABLE ONLY public.event_binding_calendar_addresses
+    ADD CONSTRAINT event_binding_calendar_addresses_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id);
+
+ALTER TABLE ONLY public.event_binding_calendar_addresses
+    ADD CONSTRAINT event_binding_calendar_addresses_binding_id_fkey FOREIGN KEY (tenant_id, binding_id) REFERENCES public.space_event_bindings(tenant_id, id) ON DELETE CASCADE;
 
 ALTER TABLE ONLY public.event_calendar_facts
     ADD CONSTRAINT event_calendar_facts_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id);

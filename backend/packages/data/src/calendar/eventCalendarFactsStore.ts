@@ -1,6 +1,5 @@
 // `event_calendar_facts`: what an Event of a space says about its calendar, keyed by the series master or single Event.
 // This module is its only writer; its callers are the move of a project and the sync of the Event's source.
-import { forgetOrganizerCalendars } from "./calendarBindingStore.js";
 import type { PoolClient } from "pg";
 import { z } from "zod";
 import { normalizeEmailAddress } from "../mail/personEmailIndexStore.js";
@@ -140,10 +139,6 @@ export async function restateEventCalendarFacts(
   const stored = await getEventCalendarFacts(client, eventId);
   if (stored === null && copy.lock === null) return;
   const lock = nextLock(stored?.lock ?? null, copy.lock, isSourceOfTruth);
-  const former = stored?.organizer?.email?.toLowerCase();
-  if (former !== undefined && former !== copy.organizer?.email?.toLowerCase()) {
-    await forgetOrganizerCalendars(client, eventId);
-  }
   await putEventCalendarFacts(client, eventId, { ...copy, lock });
 }
 

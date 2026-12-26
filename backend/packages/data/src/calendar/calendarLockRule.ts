@@ -1,14 +1,25 @@
-// What a calendar copy that is not the Event's source may write into a locked Event.
+// Which calendar copy that is not the Event's source writes a locked Event.
 import type { SpaceEventBinding } from "./calendarBindingStore.js";
 import type { CalendarLock } from "./eventCalendarFactsStore.js";
 
 /**
- * Whether what such a copy says is taken into the Event: only a writable `observer`, of a meeting others organize only
- * one in the organizer's own calendar. The `SEQUENCE` a copy brings decides nothing: whoever can edit it can raise it.
+ * As SQL over the facts `f` of an Event and a binding `b`: the copy's calendar is the own calendar of the organizer the
+ * Event's source names. False while the facts name none.
+ */
+export const organizersCalendarSql = (binding: string): string =>
+  `EXISTS (SELECT 1 FROM event_binding_calendar_addresses c
+            WHERE c.tenant_id = ${binding}.tenant_id AND c.binding_id = ${binding}.id
+              AND lower(f.organizer->>'email') = ANY(c.addresses))`;
+
+/**
+ * Whether what such a copy says is taken into the Event: only a writable `observer`, of a meeting with an organizer only
+ * one in the organizer's own calendar. An invitation, or a file somebody imported, can name anybody as its organizer and
+ * bring any `SEQUENCE`.
  */
 export function followsLockedEvent(
-  copy: Pick<SpaceEventBinding, "role" | "writable" | "organizerCalendar">,
+  copy: Pick<SpaceEventBinding, "role" | "writable">,
   lock: CalendarLock,
+  inOrganizersCalendar: boolean,
 ): boolean {
-  return copy.role === "observer" && copy.writable && (lock !== "organizedByOthers" || copy.organizerCalendar);
+  return copy.role === "observer" && copy.writable && (lock === "readOnlyCalendar" || inOrganizersCalendar);
 }

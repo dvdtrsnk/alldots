@@ -97,7 +97,7 @@ import { baseSnapshotSchema } from "./calendarSyncSchemas.js";
 import { hasUnsentSeriesPush } from "./eventPushStore.js";
 import { hasWaitingInvitationRespond } from "./invitationRespondJob.js";
 import { heldBackSnapshot } from "./remoteEventPatch.js";
-import { copyRoleOf, lockInvitationOfEvent, isOrganizerCalendar } from "./syncedInvitations.js";
+import { copyRoleOf, lockInvitationOfEvent, calendarAddressesOf } from "./syncedInvitations.js";
 
 const payloadSchema = z.union([z.strictObject({ eventId: z.uuid() }), z.strictObject({ userId: z.uuid() })]);
 
@@ -169,7 +169,7 @@ interface PairedException {
 export interface PersonalCopy {
   calendarItemId: string;
   role: Exclude<BindingRole, "sourceOfTruth" | "mirror">;
-  organizerCalendar: boolean;
+  calendarAddresses: string[];
   writable: boolean;
   /**
    * The master or single Event first, then its exceptions in id order, each with the space Event it pairs with. An
@@ -319,7 +319,7 @@ async function judgeCopy(
   if (await hasWaitingAttendeesChange(client, master.id)) return "jobOnItsWay";
   return {
     calendarItemId: state.calendarItemId,
-    organizerCalendar: await isOrganizerCalendar(client, ids, state.calendarItemId, snapshot.data.organizer),
+    calendarAddresses: await calendarAddressesOf(client, ids, state.calendarItemId),
     role: await copyRoleOf(client, ids, state.calendarItemId, {
       ...snapshot.data,
       remoteId: state.remoteId,
@@ -516,7 +516,7 @@ async function pairCopies(
       eventId: target.eventId,
       userId,
       role: copy.role,
-      organizerCalendar: copy.organizerCalendar,
+      calendarAddresses: copy.calendarAddresses,
       calendarItemId: copy.calendarItemId,
       writable: copy.writable,
       // Only an attach asks the member whether the space gets their description and link. A copy that becomes the source

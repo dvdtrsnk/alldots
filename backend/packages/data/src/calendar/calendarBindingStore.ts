@@ -1,6 +1,7 @@
 // `space_event_bindings`: which member's calendar copy follows which space Event, and as what. A global table of ids,
 // roles, flags and states; this module is its only writer. The provider identity of the bound Event is in the member's
 // `bound_event_remote_state` (`sync/calendarSyncStore.ts`).
+import { organizersCalendarSql } from "./calendarLockRule.js";
 import type { Pool, PoolClient } from "pg";
 import { z } from "zod";
 import { requireAffectedRows } from "../db/pool.js";
@@ -32,8 +33,6 @@ export interface SpaceEventBinding {
    * copy of a source of truth that was one. It never changes.
    */
   merged: boolean;
-  /** The copy's calendar is the meeting organizer's own. */
-  organizerCalendar: boolean;
 }
 
 const bindingRow = z.object({
@@ -45,11 +44,9 @@ const bindingRow = z.object({
   writable: z.boolean(),
   private_details: z.boolean(),
   merged: z.boolean(),
-  organizer_calendar: z.boolean(),
 });
 
-const BINDING_COLUMNS =
-  "id, role, state, user_id, calendar_item_id, writable, private_details, merged, organizer_calendar";
+const BINDING_COLUMNS = "id, role, state, user_id, calendar_item_id, writable, private_details, merged";
 
 function bindingOf(row: z.infer<typeof bindingRow>): SpaceEventBinding {
   return {
@@ -61,7 +58,6 @@ function bindingOf(row: z.infer<typeof bindingRow>): SpaceEventBinding {
     writable: row.writable,
     privateDetails: row.private_details,
     merged: row.merged,
-    organizerCalendar: row.organizer_calendar,
   };
 }
 
@@ -120,17 +116,40 @@ export async function getActiveAnsweringBinding(
   return rows[0] === undefined ? null : bindingOf(bindingRow.parse(rows[0]));
 }
 
-/**
- * For a meeting that got another organizer: no calendar counts as the organizer's own until its copy is paired anew.
- * Returns how many bindings of the Event, in the space in scope, counted as one.
- */
-export async function forgetOrganizerCalendars(client: PoolClient, eventId: string): Promise<number> {
-  const result = await client.query(
-    `UPDATE space_event_bindings SET organizer_calendar = false
-      WHERE tenant_id = app_current_tenant() AND event_id = $1 AND organizer_calendar`,
-    [eventId],
+async function insertCalendarAddresses(
+  client: PoolClient,
+  spaceId: string,
+  bindingId: string,
+  addresses: readonly string[],
+): Promise<void> {
+  if (addresses.length === 0) return;
+  // The space's row, also of a binding a pass inserts from the member's personal transaction.
+  const { rows } = await client.query<{ tenant: string | null }>(
+    "SELECT current_setting('app.tenant_id', true) AS tenant",
   );
-  return result.rowCount ?? 0;
+  await client.query("SELECT set_config('app.tenant_id', $1, true)", [spaceId]);
+  const result = await client.query(
+    "INSERT INTO event_binding_calendar_addresses (tenant_id, binding_id, addresses) VALUES ($1, $2, $3)",
+    [spaceId, bindingId, addresses],
+  );
+  requireAffectedRows(result, "the addresses of the copy's calendar");
+  await client.query("SELECT set_config('app.tenant_id', $1, true)", [rows[0]?.tenant ?? ""]);
+}
+
+/** Whether the calendar of the binding's copy is the own calendar of `organizer`, an address; never of none. */
+export async function liesInOrganizersCalendar(
+  client: PoolClient,
+  spaceId: string,
+  bindingId: string,
+  organizer: string | null,
+): Promise<boolean> {
+  if (organizer === null) return false;
+  const { rows } = await client.query(
+    `SELECT 1 FROM event_binding_calendar_addresses
+      WHERE tenant_id = $1 AND binding_id = $2 AND $3 = ANY(addresses)`,
+    [spaceId, bindingId, organizer.toLowerCase()],
+  );
+  return rows.length > 0;
 }
 
 /** A binding by its id; `null` when there is none. With `lock`, the row stays as it is until the transaction ends. */
@@ -253,7 +272,7 @@ export async function listActiveMemberBindings(
   if (keys.length === 0) return new Map();
   const { rows } = await client.query<Record<string, unknown>>(
     `SELECT b.tenant_id, b.event_id, b.id, b.role, b.state, b.user_id, b.calendar_item_id, b.writable, b.private_details,
-            b.merged, b.organizer_calendar
+            b.merged
        FROM space_event_bindings b
        JOIN unnest($2::uuid[], $3::uuid[], $4::uuid[]) AS k(tenant_id, event_id, calendar_item_id)
          ON b.tenant_id = k.tenant_id AND b.event_id = k.event_id AND b.calendar_item_id = k.calendar_item_id
@@ -374,7 +393,8 @@ export interface NewSpaceEventBinding {
   writable: boolean;
   privateDetails: boolean;
   merged: boolean;
-  organizerCalendar?: boolean;
+  /** `calendarAddressesOf` the copy's calendar. */
+  calendarAddresses?: readonly string[];
 }
 
 /**
@@ -394,17 +414,20 @@ export async function insertActiveSpaceEventBinding(
     input.writable,
     input.privateDetails,
     input.merged,
-    input.organizerCalendar ?? false,
   ];
   const inserted = await client.query<Record<string, unknown>>(
     `INSERT INTO space_event_bindings (tenant_id, event_id, user_id, role, calendar_item_id, writable, private_details, merged,
-                                       organizer_calendar, state)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'active')
+                                       state)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'active')
      ON CONFLICT (tenant_id, event_id, user_id, calendar_item_id) WHERE state = 'active' DO NOTHING
      RETURNING ${BINDING_COLUMNS}`,
     values,
   );
-  if (inserted.rows[0] !== undefined) return { ...bindingOf(bindingRow.parse(inserted.rows[0])), inserted: true };
+  if (inserted.rows[0] !== undefined) {
+    const binding = bindingOf(bindingRow.parse(inserted.rows[0]));
+    await insertCalendarAddresses(client, input.spaceId, binding.id, input.calendarAddresses ?? []);
+    return { ...binding, inserted: true };
+  }
   const { rows } = await client.query<Record<string, unknown>>(
     `SELECT ${BINDING_COLUMNS} FROM space_event_bindings
       WHERE tenant_id = $1 AND event_id = $2 AND user_id = $3 AND calendar_item_id = $4 AND state = 'active'`,
@@ -508,11 +531,11 @@ const FACTS_JOIN = `LEFT JOIN event_calendar_facts f ON f.tenant_id = o.tenant_i
 
 /**
  * Whether the member of `o` may change the calendar fields of the Event whose facts are `f` through their copy, as
- * `boundEventWriteGuard.ts` reads it: any open Event; a locked one only with a copy of the Event itself, and one
- * organized by others only with a copy in the organizer's own calendar.
+ * `boundEventWriteGuard.ts` reads it: any open Event; a locked one only with a copy of the Event itself, which
+ * unless the lock is a read-only calendar lies in the organizer's own calendar.
  */
-const MAY_CHANGE_THROUGH = `(f.lock IS NULL OR NOT o.merged AND (f.lock <> 'organizedByOthers'
-          OR o.organizer_calendar))`;
+const MAY_CHANGE_THROUGH = `(f.lock IS NULL OR NOT o.merged AND (f.lock = 'readOnlyCalendar'
+          OR ${organizersCalendarSql("o")}))`;
 
 /** A space Event's source-less or mirrored state, as `listEventsWithSuccessor` judges it. */
 const NEEDS_SUCCESSOR = (event: string): string => `NOT EXISTS (SELECT 1 FROM space_event_bindings a

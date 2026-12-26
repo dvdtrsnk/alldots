@@ -70,6 +70,7 @@ export const SPACE_EXPORT_TABLES = {
     "calendar_event_push_state",
     "calendar_feed_state",
     "calendar_remote_state",
+    "event_binding_calendar_addresses",
     "event_remote_state",
     "idempotency_keys",
     "idempotent_responses",

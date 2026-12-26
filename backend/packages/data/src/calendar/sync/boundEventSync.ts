@@ -7,6 +7,7 @@
 // its state and writes nothing. A provider's change never writes over a member's change that waits for its push to the
 // Event's source of truth: the push brings both sides together. The space side runs in the space's scope, one
 // transaction per change; the member's tenant side (the stored snapshot) is the apply's own transaction.
+import { liesInOrganizersCalendar } from "../calendarBindingStore.js";
 import { followsLockedEvent } from "../calendarLockRule.js";
 import { isDayElsewhere } from "./boundEventVersion.js";
 import type { Pool, PoolClient } from "pg";
@@ -844,7 +845,11 @@ async function writeInSpace(
   const followsCopy =
     facts?.lock == null
       ? admitsMember && current.role === "observer" && current.writable
-      : followsLockedEvent(current, facts.lock);
+      : followsLockedEvent(
+          current,
+          facts.lock,
+          await liesInOrganizersCalendar(client, binding.spaceId, current.id, facts.organizer?.email ?? null),
+        );
   const mayWrite =
     membership.role !== "viewer" && (isSource || (followsCopy && (await isSameEvent(client, events.id, binding))));
   if (isSource && options.calendarFacts != null && change.kind !== "cancel") {
