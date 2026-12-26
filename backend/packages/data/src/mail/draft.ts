@@ -21,6 +21,7 @@ import {
   type MailDraftActor,
   type MailDraftMode,
   type MailDraftRecipient,
+  type MailDraftReplyTo,
 } from "./mailDraftsStore.js";
 import { resolveMailModuleIds } from "./mailModuleIds.js";
 import { listDraftAttachments, type DraftAttachment } from "./mailDraftAttachmentFiles.js";
@@ -170,6 +171,7 @@ export interface CreateEmailDraftInMailboxInput extends EmailDraftFields {
   sourceEmailItemId: string | null;
   inReplyTo?: string | null;
   references?: string[];
+  replyTo?: MailDraftReplyTo;
 }
 
 export interface UpdateEmailDraftInput extends Partial<EmailDraftFields> {
@@ -303,6 +305,7 @@ export async function createEmailDraftInMailbox(
       to: input.to,
       cc: input.cc,
       bcc: input.bcc,
+      replyTo: input.replyTo,
       createdBy: context.writer.writerKind,
       agentRunId: context.writer.writerKind === "agent" ? (context.writer.agentRunId ?? null) : null,
       conversationId: context.conversationId ?? null,

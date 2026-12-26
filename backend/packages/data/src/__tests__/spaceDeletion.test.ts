@@ -1645,6 +1645,8 @@ describe("deleting spaces and the accounts of their members", () => {
       "project_agent_guidance.updated_by", // Cleared.
       "project_agent_guidance_versions.cleared_by", // Cleared.
       "project_heartbeats.updated_by", // Cleared.
+      "shared_mail_messages.user_id", // Erased with what an erased account added.
+      "shared_mail_sources.user_id", // Erased with what an erased account added.
       "sync_changes.user_id", // Deleted.
     ];
     /** A writer kind, a module, a process, an item, a time, a flag, or a name as text, never a user's id. */

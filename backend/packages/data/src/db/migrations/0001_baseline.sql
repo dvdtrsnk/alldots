@@ -184,6 +184,21 @@ BEGIN
 END;
 $$;
 
+CREATE FUNCTION public.enforce_mail_attachment_located() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+  IF NEW.blob_id IS NULL AND NEW.provider_part IS NULL AND EXISTS (
+    SELECT 1 FROM public.mail_message_meta m
+     WHERE m.tenant_id = NEW.tenant_id AND m.item_id = NEW.message_item_id AND m.mailbox_item_id IS NOT NULL
+  ) THEN
+    RAISE EXCEPTION 'an attachment of a mailbox message records its bytes or where the provider holds them'
+      USING ERRCODE = 'check_violation', CONSTRAINT = 'mail_attachments_stored_or_located_check';
+  END IF;
+  RETURN NEW;
+END;
+$$;
+
 CREATE FUNCTION public.enforce_relation_cardinality() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
@@ -2214,8 +2229,7 @@ CREATE TABLE public.mail_attachments (
     byte_size bigint NOT NULL,
     tenant_id uuid DEFAULT public.app_tenant_default() NOT NULL,
     provider_part text,
-    CONSTRAINT mail_attachments_disposition_check CHECK ((disposition = ANY (ARRAY['attachment'::text, 'inline'::text]))),
-    CONSTRAINT mail_attachments_stored_or_located_check CHECK (((blob_id IS NOT NULL) OR (provider_part IS NOT NULL)))
+    CONSTRAINT mail_attachments_disposition_check CHECK ((disposition = ANY (ARRAY['attachment'::text, 'inline'::text])))
 );
 
 COMMENT ON TABLE public.mail_attachments IS 'alldots:tenancy=tenant';
@@ -2230,6 +2244,8 @@ ALTER TABLE ONLY public.mail_attachments
     ADD CONSTRAINT mail_attachments_pkey PRIMARY KEY (id);
 
 CREATE INDEX mail_attachments_message_item_id_idx ON public.mail_attachments USING btree (message_item_id);
+
+CREATE TRIGGER mail_attachments_located_trigger BEFORE INSERT OR UPDATE OF blob_id, provider_part ON public.mail_attachments FOR EACH ROW EXECUTE FUNCTION public.enforce_mail_attachment_located();
 
 GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.mail_attachments TO alldots_side;
 
@@ -2257,6 +2273,9 @@ CREATE TABLE public.mail_drafts (
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
     sent_at timestamp with time zone,
+    reply_to_space_id uuid,
+    reply_to_email_id uuid,
+    CONSTRAINT mail_drafts_reply_to_check CHECK (((reply_to_space_id IS NULL) = (reply_to_email_id IS NULL))),
     CONSTRAINT mail_drafts_bcc_recipients_check CHECK ((jsonb_typeof(bcc_recipients) = 'array'::text)),
     CONSTRAINT mail_drafts_cc_recipients_check CHECK ((jsonb_typeof(cc_recipients) = 'array'::text)),
     CONSTRAINT mail_drafts_created_by_check CHECK ((created_by = ANY (ARRAY['user'::text, 'agent'::text]))),
@@ -2625,29 +2644,6 @@ ALTER TABLE ONLY public.mail_thread_changes
 CREATE INDEX mail_thread_changes_tenant_seq_idx ON public.mail_thread_changes USING btree (tenant_id, seq);
 
 GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.mail_thread_changes TO alldots_side;
-
--- ----------------------------------------------------------------------------------------------------
--- mail_thread_space_links
--- ----------------------------------------------------------------------------------------------------
-
--- The project of a space a mail thread belongs to, set by the owner of the space. `space_tenant_id` and
--- `project_item_id` name rows of the space and have no key: the space is another tenant.
-CREATE TABLE public.mail_thread_space_links (
-    tenant_id uuid DEFAULT public.app_tenant_default() NOT NULL,
-    thread_id uuid NOT NULL,
-    space_tenant_id uuid NOT NULL,
-    project_item_id uuid NOT NULL,
-    created_at timestamp with time zone DEFAULT now() NOT NULL
-);
-
-COMMENT ON TABLE public.mail_thread_space_links IS 'alldots:tenancy=tenant';
-
-ALTER TABLE ONLY public.mail_thread_space_links
-    ADD CONSTRAINT mail_thread_space_links_pkey PRIMARY KEY (tenant_id, thread_id);
-
-CREATE INDEX mail_thread_space_links_project_idx ON public.mail_thread_space_links USING btree (tenant_id, space_tenant_id, project_item_id);
-
-GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.mail_thread_space_links TO alldots_side;
 
 -- ----------------------------------------------------------------------------------------------------
 -- mail_threads
@@ -3734,6 +3730,56 @@ CREATE INDEX sessions_user_id_idx ON public.sessions USING btree (user_id);
 GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.sessions TO alldots_data;
 
 -- ----------------------------------------------------------------------------------------------------
+-- shared_mail_messages
+-- ----------------------------------------------------------------------------------------------------
+
+-- Which members' conversations a message of a space's kept mail came from: one row per contributing source message.
+CREATE TABLE public.shared_mail_messages (
+    tenant_id uuid DEFAULT public.app_tenant_default() NOT NULL,
+    email_id uuid NOT NULL,
+    user_id uuid NOT NULL,
+    source_email_id uuid NOT NULL,
+    content_error text,
+    CONSTRAINT shared_mail_messages_content_error_check CHECK ((content_error = ANY (ARRAY['mailboxUnavailable'::text, 'reauthorizationRequired'::text, 'messageNotFound'::text, 'providerUnreachable'::text, 'attachmentTooLarge'::text])))
+);
+
+COMMENT ON TABLE public.shared_mail_messages IS 'alldots:tenancy=tenant';
+
+ALTER TABLE ONLY public.shared_mail_messages
+    ADD CONSTRAINT shared_mail_messages_pkey PRIMARY KEY (tenant_id, email_id, user_id, source_email_id);
+
+CREATE INDEX shared_mail_messages_user_idx ON public.shared_mail_messages USING btree (tenant_id, user_id);
+
+GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.shared_mail_messages TO alldots_side;
+
+-- ----------------------------------------------------------------------------------------------------
+-- shared_mail_sources
+-- ----------------------------------------------------------------------------------------------------
+
+-- A conversation a member added to a project of the space. `source_thread_id` names a row of that member's personal
+-- tenant; a removed source stays until the member's link is deleted.
+CREATE TABLE public.shared_mail_sources (
+    tenant_id uuid DEFAULT public.app_tenant_default() NOT NULL,
+    thread_id uuid NOT NULL,
+    user_id uuid NOT NULL,
+    source_thread_id uuid NOT NULL,
+    project_item_id uuid NOT NULL,
+    added_at timestamp with time zone DEFAULT now() NOT NULL,
+    removed_at timestamp with time zone
+);
+
+COMMENT ON TABLE public.shared_mail_sources IS 'alldots:tenancy=tenant';
+
+ALTER TABLE ONLY public.shared_mail_sources
+    ADD CONSTRAINT shared_mail_sources_pkey PRIMARY KEY (tenant_id, thread_id, user_id, source_thread_id, project_item_id);
+
+CREATE INDEX shared_mail_sources_user_idx ON public.shared_mail_sources USING btree (tenant_id, user_id, source_thread_id);
+
+CREATE INDEX shared_mail_sources_project_idx ON public.shared_mail_sources USING btree (tenant_id, project_item_id);
+
+GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.shared_mail_sources TO alldots_side;
+
+-- ----------------------------------------------------------------------------------------------------
 -- space_calendar_feeds
 -- ----------------------------------------------------------------------------------------------------
 
@@ -4692,12 +4738,6 @@ ALTER TABLE ONLY public.mail_thread_change_counters
 ALTER TABLE ONLY public.mail_thread_changes
     ADD CONSTRAINT mail_thread_changes_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id);
 
-ALTER TABLE ONLY public.mail_thread_space_links
-    ADD CONSTRAINT mail_thread_space_links_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id);
-
-ALTER TABLE ONLY public.mail_thread_space_links
-    ADD CONSTRAINT mail_thread_space_links_thread_id_fkey FOREIGN KEY (tenant_id, thread_id) REFERENCES public.mail_threads(tenant_id, id) ON DELETE CASCADE;
-
 ALTER TABLE ONLY public.mail_threads
     ADD CONSTRAINT mail_threads_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id);
 
@@ -4751,6 +4791,15 @@ ALTER TABLE ONLY public.project_agent_guidance
 
 ALTER TABLE ONLY public.project_agent_guidance
     ADD CONSTRAINT project_agent_guidance_owner_user_id_tenant_fkey FOREIGN KEY (tenant_id, owner_user_id) REFERENCES public.tenant_memberships(tenant_id, user_id);
+
+ALTER TABLE ONLY public.shared_mail_messages
+    ADD CONSTRAINT shared_mail_messages_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id);
+
+ALTER TABLE ONLY public.shared_mail_messages
+    ADD CONSTRAINT shared_mail_messages_email_id_tenant_fkey FOREIGN KEY (tenant_id, email_id) REFERENCES public.items(tenant_id, id) ON DELETE CASCADE DEFERRABLE INITIALLY DEFERRED;
+
+ALTER TABLE ONLY public.shared_mail_sources
+    ADD CONSTRAINT shared_mail_sources_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id);
 
 ALTER TABLE ONLY public.personal_space_links
     ADD CONSTRAINT personal_space_links_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id);
@@ -5550,12 +5599,6 @@ CREATE POLICY tenant_isolation ON public.mail_thread_changes AS RESTRICTIVE USIN
 
 CREATE POLICY tenant_rows ON public.mail_thread_changes USING (true) WITH CHECK (true);
 
-ALTER TABLE public.mail_thread_space_links ENABLE ROW LEVEL SECURITY;
-
-CREATE POLICY tenant_isolation ON public.mail_thread_space_links AS RESTRICTIVE USING ((tenant_id = ( SELECT public.app_tenant_default() AS app_tenant_default))) WITH CHECK ((tenant_id = ( SELECT public.app_tenant_default() AS app_tenant_default)));
-
-CREATE POLICY tenant_rows ON public.mail_thread_space_links USING (true) WITH CHECK (true);
-
 ALTER TABLE public.mail_threads ENABLE ROW LEVEL SECURITY;
 
 CREATE POLICY tenant_isolation ON public.mail_threads AS RESTRICTIVE USING ((tenant_id = ( SELECT public.app_tenant_default() AS app_tenant_default))) WITH CHECK ((tenant_id = ( SELECT public.app_tenant_default() AS app_tenant_default)));
@@ -5609,6 +5652,18 @@ ALTER TABLE public.person_email_index ENABLE ROW LEVEL SECURITY;
 CREATE POLICY tenant_isolation ON public.person_email_index AS RESTRICTIVE USING ((tenant_id = ( SELECT public.app_tenant_default() AS app_tenant_default))) WITH CHECK ((tenant_id = ( SELECT public.app_tenant_default() AS app_tenant_default)));
 
 CREATE POLICY tenant_rows ON public.person_email_index USING (true) WITH CHECK (true);
+
+ALTER TABLE public.shared_mail_messages ENABLE ROW LEVEL SECURITY;
+
+CREATE POLICY tenant_isolation ON public.shared_mail_messages AS RESTRICTIVE USING ((tenant_id = ( SELECT public.app_tenant_default() AS app_tenant_default))) WITH CHECK ((tenant_id = ( SELECT public.app_tenant_default() AS app_tenant_default)));
+
+CREATE POLICY tenant_rows ON public.shared_mail_messages USING (true) WITH CHECK (true);
+
+ALTER TABLE public.shared_mail_sources ENABLE ROW LEVEL SECURITY;
+
+CREATE POLICY tenant_isolation ON public.shared_mail_sources AS RESTRICTIVE USING ((tenant_id = ( SELECT public.app_tenant_default() AS app_tenant_default))) WITH CHECK ((tenant_id = ( SELECT public.app_tenant_default() AS app_tenant_default)));
+
+CREATE POLICY tenant_rows ON public.shared_mail_sources USING (true) WITH CHECK (true);
 
 ALTER TABLE public.personal_space_links ENABLE ROW LEVEL SECURITY;
 

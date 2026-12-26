@@ -1,3 +1,4 @@
+import { queueMailThreadSharing } from "./sharedMail/mailThreadSharing.js";
 import type { Pool, PoolClient } from "pg";
 import { withTransaction } from "../db/pool.js";
 import { ChokePointError, ConflictError, ForbiddenError, NotFoundError } from "../errors.js";
@@ -14,6 +15,7 @@ import { linkEmailEnvelopeToPeople } from "./personLinkingActions.js";
 import { retireSupersededSempDrafts } from "./draftRetirement.js";
 import { requestMailSendApproval } from "./mailSendApproval.js";
 import { getMailDraft, markMailDraftSent } from "./mailDraftsStore.js";
+import { enqueueShareMailReply } from "./sharedMail/sharedMailQueue.js";
 import { announceMailThreadChanged } from "./mailThreadActions.js";
 import {
   adoptProviderSentIdentity,
@@ -309,6 +311,8 @@ export async function sendDraftEmail(
   // Any failure here, including building the transport, undoes the claim.
   let sentCopy: Buffer | null = null;
   let providerIdentity: MailTransportResult = {};
+  // A `Date` header carries whole seconds.
+  const composedAt = new Date(Math.floor(Date.now() / 1000) * 1000);
   try {
     const transport = await transports.forMailbox(input.mailboxItemId, syncMode);
     const mime = await buildOutgoingMime(
@@ -321,6 +325,7 @@ export async function sendDraftEmail(
         text: input.bodyText ?? "",
         html: input.bodyHtml,
         messageId,
+        date: composedAt,
         inReplyTo: input.inReplyTo,
         references: input.references,
         attachments: input.attachments,
@@ -344,7 +349,8 @@ export async function sendDraftEmail(
   // The Message-ID the message travels under: the provider's when it replaced the submitted one.
   const sentMessageId = providerIdentity.messageId ?? messageId;
   const finalized = withTransaction(pool, async (client) => {
-    const sentAt = new Date();
+    // The `Date` header, so the message is one with the copy its recipient stores.
+    const sentAt = composedAt;
     if (providerIdentity.providerMessageId !== undefined || providerIdentity.messageId !== undefined) {
       await adoptProviderSentIdentity(client, {
         itemId: input.draftItemId,
@@ -402,13 +408,18 @@ export async function sendDraftEmail(
 
     // Only Alldots-written drafts have a `mail_drafts` row. The item is already locked, so the row follows
     // the lock order.
-    if ((await getMailDraft(client, input.draftItemId)) !== null) {
-      await markMailDraftSent(client, input.draftItemId, sentAt);
-    }
+    const draft = await getMailDraft(client, input.draftItemId);
+    if (draft !== null) await markMailDraftSent(client, input.draftItemId, sentAt);
     // The claim row is the message's own: a thread merge since the claim moved it onto the live thread.
     const threadId = (await getMailMessageMetaByItemId(client, input.draftItemId))?.threadId;
     if (!threadId) throw new Error(`The claim of draft ${input.draftItemId} has no thread`);
     announceMailThreadChanged(client, threadId);
+    // The copy queued with the claim may have run while this was still a draft.
+    await queueMailThreadSharing(client, threadId);
+    // An answer to the mail of a shared project joins it; a forward begins a conversation of its own.
+    if (draft?.replyTo && draft.mode !== "forward") {
+      await enqueueShareMailReply(client, { ...draft.replyTo, draftItemId: input.draftItemId });
+    }
     // The provider files no Sent copy: it is recorded with the send, and its job appends it after the commit.
     if (sentCopy !== null) {
       await recordPendingSentCopy(client, { mailboxItemId: input.mailboxItemId, messageId, raw: sentCopy });

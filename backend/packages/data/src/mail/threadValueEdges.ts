@@ -10,6 +10,7 @@ import { listRelationsForItem, otherSide } from "../chokePoint/relationsStore.js
 import { runValueLinkAdmissionLock } from "../chokePoint/valueLinkRelationAdmission.js";
 import { NotFoundError, ValidationError } from "../errors.js";
 import { THREADS_MODULE_ID } from "../seed/emailModuleKeys.js";
+import { isSharedMailWriter } from "./sharedMail/sharedMailWriter.js";
 
 const PROPOSED_CALLER = "00000000-0000-0000-0000-000000000000";
 type EndpointContext = Pick<
@@ -53,6 +54,8 @@ export const threadValueEdgeWriteHook: RelationEdgeWriteHook = async (context) =
         ? opposite
         : null;
   if (!property || (property.key !== "project" && property.key !== "company")) return;
+  // A kept thread of a space is in every project a member added it to.
+  if (property.key === "project" && isSharedMailWriter()) return;
   for (const id of endpoints) {
     const other = id === callerItemId ? targetItemId : callerItemId;
     const edges = await listRelationsForItem(client, edgeContext.reldef.id, id);

@@ -1405,7 +1405,7 @@ disappear with the ownership of a space. `MailThreadsState.fromCache` is `true` 
 refresh keeps the kept rows and raises `actionFailed`. Searches are not kept, and writes stay server calls.
 
 A person who owns or edits a shared project can add a conversation of their own mail to it and to its subprojects
-(`docs/architecture/domain-mail-and-inbox.md`, *Links to a space project*). The server answers a link as ids only, so
+(`docs/architecture/domain-mail-and-inbox.md`, *Mail of a shared project*). The server answers a link as ids only, so
 `MailSpaceSharing` (`shared/domain`) reads the shared projects the person may edit, the open projects that can be linked
 from the merged catalog, and the names of a linked project from the shared project and the merged project tree, which
 answers nothing for a tenant it could not read; the open thread reads them again when the device learns something new. A
