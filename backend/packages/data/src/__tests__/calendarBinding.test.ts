@@ -1322,7 +1322,7 @@ describe("the shape of space_event_bindings", () => {
       "event_id:NO",
       "id:NO",
       "merged:NO",
-      "own_organizer:YES",
+      "organizer_calendar:NO",
       "private_details:NO",
       "role:NO",
       "state:NO",

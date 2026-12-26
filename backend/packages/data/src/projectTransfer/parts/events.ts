@@ -392,7 +392,7 @@ async function bindInSpace({ client, transfer }: TransferHalf, taken: readonly T
       writable: kind.writable,
       privateDetails: false,
       merged: false,
-      ownOrganizer: kind.ownOrganizer,
+      organizerCalendar: kind.organizerCalendar,
     });
     // A locked series sends nothing at the move: not to a mirror, and nothing its guests would be told of.
     if (kind.facts !== null) {

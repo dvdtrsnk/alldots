@@ -518,13 +518,26 @@ describe("a meeting somebody else organizes", () => {
     await kit.settle(world, [world.a, world.b]);
     // The member's calendar is the organizer's own: the fake accounts all have one address.
     await admin.query(
-      "UPDATE space_event_bindings SET own_organizer = $3 WHERE tenant_id = $1 AND user_id = $2 AND state = 'active'",
-      [world.space, world.b.userId, boss.email],
+      "UPDATE space_event_bindings SET organizer_calendar = true WHERE tenant_id = $1 AND user_id = $2 AND state = 'active'",
+      [world.space, world.b.userId],
     );
 
     await kit.edit(world, world.b, eventId, { timeFrom: "08:00" });
 
-    expect(await kit.active(world, eventId)).toEqual(["a work attendee", "b work sourceOfTruth"]);
+    expect(await kit.active(world, eventId)).toEqual(["a work observer", "b work sourceOfTruth"]);
+    const read = await kit.as(world, world.a, () =>
+      createEventAttendanceRouteHandler(pool)({ params: { id: eventId }, identity: { user: { id: world.a.userId } } }),
+    );
+    expect(read.body).toMatchObject({ canRespond: true });
+
+    // The meeting gets another organizer: no calendar counts as the organizer's own any more.
+    world.b.fake.putEvent("work", meeting({ etag: '"meeting-9"', sequence: 6, organizer: GUEST, attendees: [ME] }));
+    await kit.settle(world, [world.b]);
+    const flags = await admin.query(
+      "SELECT organizer_calendar FROM space_event_bindings WHERE tenant_id = $1 AND user_id = $2",
+      [world.space, world.b.userId],
+    );
+    expect(flags.rows).toEqual([{ organizer_calendar: false }]);
   });
 
   it("is changed by nobody who holds no calendar of the organizer's", async () => {

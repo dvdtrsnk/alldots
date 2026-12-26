@@ -3714,8 +3714,8 @@ GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.space_calendar_feeds TO alldot
 -- calendar of the member's personal tenant) that follows the space Event (the series master of a series). `user_id`
 -- is null once that user's account is purged. An Event has at most one active binding of the roles `sourceOfTruth`, the
 -- one whose provider receives its changes, and `mirror`, whose copy the Event takes its values from and to which
--- nothing is written, and one active binding per member and calendar. `own_organizer` is the organizer's address when
--- the copy's calendar is that organizer's own, else null. The provider identity is in the
+-- nothing is written, and one active binding per member and calendar. `organizer_calendar` says that the copy's calendar was the
+-- organizer's own when the binding was made; it is cleared when the meeting gets another organizer. The provider identity is in the
 -- member's `bound_event_remote_state`. `merged` is true for a binding made by an accepted merge proposal, whose copy
 -- was another event than the space Event, and for one the sync made for a new copy, with the same UID, of a source of
 -- truth that was one, also after another event took the place of that copy. Such a binding never takes over the
@@ -3733,7 +3733,7 @@ CREATE TABLE public.space_event_bindings (
     writable boolean NOT NULL,
     private_details boolean NOT NULL,
     merged boolean NOT NULL,
-    own_organizer text,
+    organizer_calendar boolean NOT NULL,
     state text NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     ended_at timestamp with time zone,

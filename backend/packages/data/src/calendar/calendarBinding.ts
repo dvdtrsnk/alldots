@@ -84,7 +84,7 @@ import {
 import { getEventPushState } from "./sync/eventPushStore.js";
 import { baseSnapshotSchema } from "./sync/calendarSyncSchemas.js";
 import { snapshotFields } from "./sync/remoteEventPatch.js";
-import { copyRoleOf, ownOrganizerOf } from "./sync/syncedInvitations.js";
+import { copyRoleOf, isOrganizerCalendar } from "./sync/syncedInvitations.js";
 import {
   EVENT_CANCELLED_PROPERTY_KEY,
   EVENT_EXCEPTION_DATES_PROPERTY_KEY,
@@ -162,7 +162,7 @@ interface AttachPlan {
   /** The account calendar all the Events are in. */
   calendarItemId: string;
   /** The meeting's organizer address when that calendar is the organizer's own, else `null`. */
-  ownOrganizer: string | null;
+  organizerCalendar: boolean;
   master: PlannedEvent;
   /** The series' live exceptions, by id. */
   exceptions: PlannedEvent[];
@@ -287,7 +287,7 @@ async function readAttachPlan(client: PoolClient, ids: CalendarSyncIds, masterId
   const { organizer } = baseSnapshotSchema.parse(remote.baseSnapshot);
   return {
     calendarItemId: remote.calendarItemId,
-    ownOrganizer: await ownOrganizerOf(client, ids, remote.calendarItemId, organizer),
+    organizerCalendar: await isOrganizerCalendar(client, ids, remote.calendarItemId, organizer),
     master,
     exceptions,
     plainDays: days.plainDays,
@@ -765,7 +765,7 @@ async function writeSpaceEvents(
     userId,
     role: "sourceOfTruth",
     calendarItemId: plan.calendarItemId,
-    ownOrganizer: plan.ownOrganizer,
+    organizerCalendar: plan.organizerCalendar,
     writable: true,
     privateDetails,
     merged: false,

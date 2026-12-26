@@ -10,7 +10,7 @@ import {
   type CalendarSyncIds,
 } from "../../calendar/sync/calendarSyncStore.js";
 import { getEventPushState } from "../../calendar/sync/eventPushStore.js";
-import { ownOrganizerOf, readCopyFacts } from "../../calendar/sync/syncedInvitations.js";
+import { isOrganizerCalendar, readCopyFacts } from "../../calendar/sync/syncedInvitations.js";
 import { CALENDAR_LOCKS, type EventCalendarFacts } from "../../calendar/eventCalendarFactsStore.js";
 import { getItemById } from "../../chokePoint/itemsStore.js";
 import type { ItemRow } from "../../types.js";
@@ -30,7 +30,7 @@ export type EventKind =
       accountItemId: string;
       role: "sourceOfTruth" | "mirror";
       facts: EventCalendarFacts | null;
-      ownOrganizer: string | null;
+      organizerCalendar: boolean;
       writable: boolean;
     }
   /** The companion of a subscribed event: moves as an ordinary Event that nobody changes. */
@@ -108,7 +108,7 @@ export async function readEventKind(
     accountItemId: account.id,
     role: lock === "organizedByOthers" || calendar.properties.readOnly === true ? "mirror" : "sourceOfTruth",
     facts: lock === null ? null : { ...own, lock },
-    ownOrganizer: await ownOrganizerOf(client, ids, calendar.id, first.organizer),
+    organizerCalendar: await isOrganizerCalendar(client, ids, calendar.id, first.organizer),
     writable: calendar.properties.readOnly !== true,
   };
 }

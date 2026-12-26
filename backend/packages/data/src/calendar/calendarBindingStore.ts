@@ -17,15 +17,6 @@ const SOURCE_ROLES_SQL = "('sourceOfTruth', 'mirror')";
 /** Whether the Event takes its values from a binding of this role. */
 export const isSourceRole = (role: BindingRole): boolean => role === "sourceOfTruth" || role === "mirror";
 
-/**
- * The role of a binding `b` that stops being the source. A copy of a meeting others organize that is not in the
- * organizer's calendar stays one its member answers through.
- */
-const DEMOTED_ROLE_SQL = `CASE WHEN EXISTS (
-  SELECT 1 FROM event_calendar_facts f
-   WHERE f.event_id = b.event_id AND f.lock = 'organizedByOthers'
-     AND b.own_organizer IS DISTINCT FROM lower(f.organizer->>'email')) THEN 'attendee' ELSE 'observer' END`;
-
 export interface SpaceEventBinding {
   id: string;
   role: BindingRole;
@@ -41,8 +32,8 @@ export interface SpaceEventBinding {
    * copy of a source of truth that was one. It never changes.
    */
   merged: boolean;
-  /** The organizer's address when the copy's calendar is that organizer's own, else `null`. */
-  ownOrganizer: string | null;
+  /** The copy's calendar is the meeting organizer's own. */
+  organizerCalendar: boolean;
 }
 
 const bindingRow = z.object({
@@ -54,10 +45,11 @@ const bindingRow = z.object({
   writable: z.boolean(),
   private_details: z.boolean(),
   merged: z.boolean(),
-  own_organizer: z.string().nullable(),
+  organizer_calendar: z.boolean(),
 });
 
-const BINDING_COLUMNS = "id, role, state, user_id, calendar_item_id, writable, private_details, merged, own_organizer";
+const BINDING_COLUMNS =
+  "id, role, state, user_id, calendar_item_id, writable, private_details, merged, organizer_calendar";
 
 function bindingOf(row: z.infer<typeof bindingRow>): SpaceEventBinding {
   return {
@@ -69,7 +61,7 @@ function bindingOf(row: z.infer<typeof bindingRow>): SpaceEventBinding {
     writable: row.writable,
     privateDetails: row.private_details,
     merged: row.merged,
-    ownOrganizer: row.own_organizer,
+    organizerCalendar: row.organizer_calendar,
   };
 }
 
@@ -106,8 +98,8 @@ export async function getEventSource(
 }
 
 /**
- * The binding a member answers a space Event through: their oldest active `attendee` one, else their `mirror`; `null`
- * when they hold neither. Whether its account may answer is the provider copy's to say.
+ * The binding a member answers a space Event through: their oldest active `attendee` one, else their `mirror`, else,
+ * of a meeting others organize, their `observer` (a former source); `null` when they hold none. Whether its account may answer is the provider copy's to say.
  */
 export async function getActiveAnsweringBinding(
   client: Pool | PoolClient,
@@ -116,13 +108,29 @@ export async function getActiveAnsweringBinding(
   userId: string,
 ): Promise<SpaceEventBinding | null> {
   const { rows } = await client.query<Record<string, unknown>>(
-    `SELECT ${BINDING_COLUMNS} FROM space_event_bindings
-      WHERE tenant_id = $1 AND event_id = $2 AND user_id = $3 AND state = 'active' AND role IN ('attendee', 'mirror')
-      ORDER BY (role <> 'attendee'), created_at, id
+    `SELECT ${BINDING_COLUMNS} FROM space_event_bindings b
+      WHERE tenant_id = $1 AND event_id = $2 AND user_id = $3 AND state = 'active'
+        AND (role IN ('attendee', 'mirror') OR role = 'observer' AND EXISTS (
+          SELECT 1 FROM event_calendar_facts f
+           WHERE f.tenant_id = b.tenant_id AND f.event_id = b.event_id AND f.lock = 'organizedByOthers'))
+      ORDER BY (role <> 'attendee'), (role <> 'mirror'), created_at, id
       LIMIT 1`,
     [spaceId, eventId, userId],
   );
   return rows[0] === undefined ? null : bindingOf(bindingRow.parse(rows[0]));
+}
+
+/**
+ * For a meeting that got another organizer: no calendar counts as the organizer's own until its copy is paired anew.
+ * Returns how many bindings of the Event, in the space in scope, counted as one.
+ */
+export async function forgetOrganizerCalendars(client: PoolClient, eventId: string): Promise<number> {
+  const result = await client.query(
+    `UPDATE space_event_bindings SET organizer_calendar = false
+      WHERE tenant_id = app_current_tenant() AND event_id = $1 AND organizer_calendar`,
+    [eventId],
+  );
+  return result.rowCount ?? 0;
 }
 
 /** A binding by its id; `null` when there is none. With `lock`, the row stays as it is until the transaction ends. */
@@ -245,7 +253,7 @@ export async function listActiveMemberBindings(
   if (keys.length === 0) return new Map();
   const { rows } = await client.query<Record<string, unknown>>(
     `SELECT b.tenant_id, b.event_id, b.id, b.role, b.state, b.user_id, b.calendar_item_id, b.writable, b.private_details,
-            b.merged, b.own_organizer
+            b.merged, b.organizer_calendar
        FROM space_event_bindings b
        JOIN unnest($2::uuid[], $3::uuid[], $4::uuid[]) AS k(tenant_id, event_id, calendar_item_id)
          ON b.tenant_id = k.tenant_id AND b.event_id = k.event_id AND b.calendar_item_id = k.calendar_item_id
@@ -366,7 +374,7 @@ export interface NewSpaceEventBinding {
   writable: boolean;
   privateDetails: boolean;
   merged: boolean;
-  ownOrganizer?: string | null;
+  organizerCalendar?: boolean;
 }
 
 /**
@@ -386,11 +394,11 @@ export async function insertActiveSpaceEventBinding(
     input.writable,
     input.privateDetails,
     input.merged,
-    input.ownOrganizer ?? null,
+    input.organizerCalendar ?? false,
   ];
   const inserted = await client.query<Record<string, unknown>>(
     `INSERT INTO space_event_bindings (tenant_id, event_id, user_id, role, calendar_item_id, writable, private_details, merged,
-                                       own_organizer, state)
+                                       organizer_calendar, state)
      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'active')
      ON CONFLICT (tenant_id, event_id, user_id, calendar_item_id) WHERE state = 'active' DO NOTHING
      RETURNING ${BINDING_COLUMNS}`,
@@ -504,7 +512,7 @@ const FACTS_JOIN = `LEFT JOIN event_calendar_facts f ON f.tenant_id = o.tenant_i
  * organized by others only with a copy in the organizer's own calendar.
  */
 const MAY_CHANGE_THROUGH = `(f.lock IS NULL OR NOT o.merged AND (f.lock <> 'organizedByOthers'
-          OR o.own_organizer = lower(f.organizer->>'email')))`;
+          OR o.organizer_calendar))`;
 
 /** A space Event's source-less or mirrored state, as `listEventsWithSuccessor` judges it. */
 const NEEDS_SUCCESSOR = (event: string): string => `NOT EXISTS (SELECT 1 FROM space_event_bindings a
@@ -570,7 +578,7 @@ async function promoteSuccessor(client: PoolClient, spaceId: string, eventId: st
     [spaceId, eventId],
   );
   await client.query(
-    `UPDATE space_event_bindings b SET role = ${DEMOTED_ROLE_SQL}
+    `UPDATE space_event_bindings b SET role = 'observer'
       WHERE b.tenant_id = $1 AND b.event_id = $2 AND b.state = 'active' AND b.role = 'mirror'`,
     [spaceId, eventId],
   );
@@ -766,7 +774,7 @@ export async function handOverToWriter(
 ): Promise<void> {
   // An Event has at most one active source, so the old one gives way first.
   await client.query(
-    `UPDATE space_event_bindings b SET role = ${DEMOTED_ROLE_SQL}
+    `UPDATE space_event_bindings b SET role = 'observer'
       WHERE b.tenant_id = $1 AND b.event_id = $2 AND b.state = 'active' AND b.role IN ${SOURCE_ROLES_SQL}
         AND b.id <> $3`,
     [spaceId, eventId, bindingId],

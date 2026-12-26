@@ -538,7 +538,8 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
   and invitations*).
 - `space_event_bindings` (global) holds a row per member's calendar copy that follows a space Event (the series master
   for a series): `id`, the member (`user_id`), their calendar (`calendar_item_id`, an item of their personal tenant,
-  with no key), `role`, `writable` (the calendar is not read-only), `private_details`, `merged` (the binding was
+  with no key), `role`, `writable` (the calendar is not read-only), `organizer_calendar` (the copy's calendar was the meeting organizer's own
+  when the binding was made; cleared when the meeting gets another organizer), `private_details`, `merged` (the binding was
   made for a copy with another UID, by an accepted merge proposal or by the sync for the new copy of a `sourceOfTruth`
   that has one; it does not change while the binding lives, also when an
   event with the Event's UID takes the place of that copy, *Pairing at the sync*), `state` `active` or `ended`. An Event may have several bindings; at most one active binding exists per
@@ -547,11 +548,13 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
   only attends or the calendar is read-only. Only a `sourceOfTruth` is written to the provider (*Writing a bound Event
   through*).
   A `mirror` is a member's copy the Event takes values from and nothing writes to; an Event has at most one active
-  binding of the two roles together. The guard, the push and the binding's switch ask for the `sourceOfTruth`
-  (`getSourceOfTruthBinding`), so they never find a `mirror`, and the database refuses a `bound_event_push_state` row of
-  one. What reads the Event's source (the sync that applies changes, the pairing, the takeover and `GET
-  .../bindings`) asks `getEventSource`, which finds either. The **answering binding** of a member is their oldest
-  active `attendee` binding of the Event, else their `mirror` (`getActiveAnsweringBinding`).
+  binding of the two roles together. The guard of an open Event, the push and the binding's switch ask for the
+  `sourceOfTruth` (`getSourceOfTruthBinding`), so they never find a `mirror`, and the database refuses a
+  `bound_event_push_state` row of one. What reads the Event's source (the sync that applies changes, the pairing, the
+  takeover, `GET .../bindings` and the guard of a locked Event, for whether there is one to hand over or to leave the
+  trash to the space's owner) asks `getEventSource`, which finds either. The **answering binding** of a member is their
+  oldest active `attendee` binding of the Event, else their `mirror`, else, of a meeting others organize,
+  their `observer` (`getActiveAnsweringBinding`).
   - **What the calendar decides** (`event_calendar_facts`, `calendar/eventCalendarFactsStore.ts`). An Event without a
     row is open. `lock` is `organizedByOthers` when the source's account is only an attendee, else `readOnlyCalendar`
     for a read-only calendar, else `guestsInvited` with a guest besides the account. The move and the sync of the source
@@ -568,8 +571,8 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
     `sourceOfTruth`, or a `writable` `observer` with the Event's UID (for `organizedByOthers`, either one only when its copy lies in
     the organizer's own calendar); everybody else gets `403 calendar_event_locked` with `details.reason` the lock. The
     switch opens a locked Event to nobody. A qualifying observer's change makes its binding the `sourceOfTruth` in the
-    same transaction, and the former source becomes an `observer` (an `attendee` where others organize the meeting
-    and its copy is not in the organizer's calendar, so its member still answers); while a push waits the write is `409 conflict`. A
+    same transaction, and the former source becomes an `observer`, a `mirror` too, through which its member still
+    answers; while a push waits the write is `409 conflict`. A
     description or link change goes to that member's calendar also while the binding has `private_details`, which
     stays: the push state names what the space wrote (`bound_event_push_state.detail_fields`, per item, so also for a
     day), and only the named one is sent, the other keeps the member's value. A further change through the same binding
@@ -1289,8 +1292,7 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
   their own account. The personal-write hook queues the tenant task `calendarBoundEventReply` (affinity `api`, 5
   attempts, key `calendar-bound-event-reply:<item id>:<user id>`, a newer write replacing a queued one) in the
   transaction of a write of `response` by a user or an agent; a write by a system writer (the pairing's carry-over of
-  an invitation's answer, for one), by a member with an `observer` binding only, and by a member with no binding queues
-  nothing. The job runs in the space: it reads the member's current `response` and their answering binding again (an
+  an invitation's answer, for one) and by a member without an answering binding queues nothing. The job runs in the space: it reads the member's current `response` and their answering binding again (an
   empty value, an ended binding or a trashed Event sends nothing), then, in the member's personal tenant, plans from
   the binding's `bound_event_remote_state` of the series master and calls `respondToInvitation` with `accepted`,
   `tentative` or `declined` with no transaction open. An occurrence item is answered as `SeriesOccurrence` with its
@@ -2023,7 +2025,10 @@ comes back from a shared project, which are `returnedRemoteStateStore.ts`'s), of
   server's scheduling to reply; no iTIP e-mail is sent. Success queues a pass. An Event the provider no longer has,
   one without the account as an attendee, or the last failed attempt makes the invitation pending again, while it
   still holds that answer; a refused credential or grant also records the account's status and Semp problem.
-- **Attendance** (`eventAttendanceRouteHandlers.ts`). The provider is the only writer of a synced meeting's
+- **Attendance** (`eventAttendanceRouteHandlers.ts`). This and *Invitees* describe an Event of a person. In a space,
+  attendance is read from the member's own copy when their account attends the meeting, else from
+  `event_calendar_facts`, always with `canInvite` and `canRemove` false; `respond` stores the member's `response`
+  (*An attendee's reply*) and every change of invitees is refused. The provider is the only writer of a synced meeting's
   attendance: it is read from `base_snapshot` at request time, never written as `people` edges (every attendee would
   need a People item, and the sync and the user would both write the user's edges) nor copied into a table of its own
   (a second copy of the snapshot to keep current on every pass), and an occurrence's answer is held only by the

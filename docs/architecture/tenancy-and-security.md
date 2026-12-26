@@ -111,11 +111,12 @@ tenant_memberships (tenant_id, user_id)`, next to the single-column key to `user
   removal of a deleted account's memberships) in the transaction that ends the membership, and the purge of a space
   deletes the rest before it deletes the space's memberships.
 - `space_event_bindings` is a global table (`id`, `tenant_id`, `event_id`, `user_id`, `role`, `calendar_item_id`,
-  `writable`, `private_details`, `merged`, `state`, `created_at`, `ended_at`, `cancellation`) with the primary key `id`:
+  `writable`, `private_details`, `merged`, `organizer_calendar`, `state`, `created_at`, `ended_at`, `cancellation`) with the primary key `id`:
   which member's calendar copies follow a space Event, as `sourceOfTruth`, `mirror`, `observer` or `attendee` (see *Calendar
   bindings* in `domain-calendar-tasks-and-media.md`). `calendar_item_id` is the member's calendar in their personal
   tenant and has no key; `user_id` is null once the member's account is erased, and has a key to the member's row of
-  `tenant_memberships`. It holds no content; `cancellation` holds the UID of the copy whose deletion cancelled the Event
+  `tenant_memberships`. It holds no content and no address: `organizer_calendar` only says whether the copy's calendar
+  is the meeting organizer's own; `cancellation` holds the UID of the copy whose deletion cancelled the Event
   and the ids of its items that were cancelled before, is answered by no route and is cleared with `user_id`. Only
   `alldots_data` holds a privilege on it. `endMembership` ends the member's active rows in the transaction that ends the
   membership, a change of role to `viewer` ends their `sourceOfTruth` rows only, the erasure of a deleted account's

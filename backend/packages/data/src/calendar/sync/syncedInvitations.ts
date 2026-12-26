@@ -155,16 +155,16 @@ async function copyAddresses(
   return remoteId?.includes("@") ? [...own, normalizeEmailAddress(remoteId)] : own;
 }
 
-/** The meeting's organizer address when the copy's calendar is that organizer's own, else `null`. */
-export async function ownOrganizerOf(
+/** Whether the copy's calendar is the meeting organizer's own. */
+export async function isOrganizerCalendar(
   client: PoolClient,
   ids: CalendarSyncIds,
   calendarItemId: string,
   organizer: RemoteParticipant | null,
-): Promise<string | null> {
-  if (organizer?.email == null) return null;
+): Promise<boolean> {
+  if (organizer?.email == null) return false;
   const email = normalizeEmailAddress(organizer.email);
-  return (await copyAddresses(client, ids, calendarItemId))?.includes(email) ? email : null;
+  return (await copyAddresses(client, ids, calendarItemId))?.includes(email) ?? false;
 }
 
 /** What the copy in the calendar says of the meeting; `null` when the calendar is of no account. */

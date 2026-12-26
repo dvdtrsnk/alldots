@@ -845,8 +845,7 @@ async function writeInSpace(
   const followsCopy =
     facts?.lock == null
       ? admitsMember && isObserverAdmitted
-      : (isObserverAdmitted &&
-          (facts.lock !== "organizedByOthers" || current.ownOrganizer === facts.organizer?.email?.toLowerCase())) ||
+      : (isObserverAdmitted && (facts.lock !== "organizedByOthers" || current.organizerCalendar)) ||
         // An observer of a meeting others organize, outside their calendar, holds an import: its versions are its own.
         ((facts.lock !== "organizedByOthers" || current.role !== "observer") &&
           (await isNewerVersion(client, events.id, binding.masterEventId, change)));
