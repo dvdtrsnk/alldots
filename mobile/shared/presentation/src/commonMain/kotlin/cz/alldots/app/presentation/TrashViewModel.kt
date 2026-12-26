@@ -24,6 +24,9 @@ class TrashViewModel internal constructor(
     private var loadJob: Job? = null
     private var cursor: String? = null
 
+    /** The part of the last restore that failed; it stays told while the list is read again. */
+    private var unrestored: Failed? = null
+
     init {
         reloadOnChanges(changes) { load(state.value.tab) }
         load(TrashTab.ITEMS)
@@ -40,7 +43,10 @@ class TrashViewModel internal constructor(
             TrashAction.SelectAll -> update { it.copy(selected = it.ids()) }
             is TrashAction.Restore -> restore(listOf(action.id))
             TrashAction.RestoreSelected -> restore(state.value.selected)
-            TrashAction.DismissFailure -> update { it.copy(writeFailure = null) }
+            TrashAction.DismissFailure -> {
+                unrestored = null
+                update { it.copy(writeFailure = null) }
+            }
         }
     }
 
@@ -57,8 +63,7 @@ class TrashViewModel internal constructor(
     private fun load(tab: TrashTab) {
         loadJob?.cancel()
         cursor = null
-        // A failed restore stays told until the person dismisses it or restores again.
-        update { TrashState(tab = tab, writeFailure = it.writeFailure) }
+        update { TrashState(tab = tab, writeFailure = unrestored) }
         loadJob = viewModelScope.launch {
             when (tab) {
                 TrashTab.ITEMS -> {
@@ -129,6 +134,7 @@ class TrashViewModel internal constructor(
         val before = state.value
         val known = ids.filter { it in before.ids() }
         if (known.isEmpty() || before.working) return
+        unrestored = null
         update { it.copy(working = true, writeFailure = null) }
         viewModelScope.launch {
             val result = answer {
@@ -142,8 +148,7 @@ class TrashViewModel internal constructor(
                 is Answer.Rejected -> update { it.copy(working = false, writeFailure = Failed(result.kind)) }
                 is Answer.Done -> {
                     emit(result.value.toEffect(before))
-                    result.value.firstNotNullOfOrNull { it.failure }
-                        ?.let { kind -> update { it.copy(writeFailure = Failed(kind)) } }
+                    unrestored = result.value.firstNotNullOfOrNull { it.failure }?.let { Failed(it) }
                     load(before.tab)
                 }
             }

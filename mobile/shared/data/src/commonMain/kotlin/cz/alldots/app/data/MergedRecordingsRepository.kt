@@ -36,8 +36,11 @@ class MergedRecordingsRepository(
 
     override suspend fun list(eventId: String?): RepositoryResult<List<RecordingEntry>> {
         if (eventId != null) return personal.list(eventId)
-        val found = (shared.sharedProjects.sharedProjects() as? RepositoryResult.Content)?.value.orEmpty()
-        val named: Map<Tenant, String> = found.associate { Tenant.Space(it.space.id) to it.name }
+        // A list of projects that cannot be read now does not end the ones this screen already asked.
+        val named: Map<Tenant, String> = when (val found = shared.sharedProjects.sharedProjects()) {
+            is RepositoryResult.Content -> found.value.associate { Tenant.Space(it.space.id) to it.name }
+            is RepositoryResult.Failure -> projects
+        }
         return if (named.isEmpty()) {
             personal.list(null).also {
                 projects = named
@@ -51,6 +54,7 @@ class MergedRecordingsRepository(
                     val read = theirs.await()
                     projects = named
                     failed = read.failed
+                    learn(mine + read.entries)
                     merged(mine, read.entries)
                 }
             }
@@ -70,6 +74,8 @@ class MergedRecordingsRepository(
                 val read = theirs.await()
                 failed = failed - asked + read.failed
                 val kept = shown.filter { it.tenant != Tenant.Personal && it.tenant !in asked }
+                // Only what was just read says where a recording is: a shown row may have moved since.
+                learn((if (own == null) emptyList() else entries) + read.entries)
                 merged(entries, kept + read.entries)
             }
         }
@@ -102,8 +108,13 @@ class MergedRecordingsRepository(
 
     /** One list of both; an id in two tenants counts once, as the shared one has it. */
     private fun merged(own: List<RecordingEntry>, others: List<RecordingEntry>): List<RecordingEntry> {
-        val all = (others + own).distinctBy { it.id }
-        all.groupBy { it.tenant }.forEach { (tenant, entries) -> shared.tenants.learn(entries.map { it.id }, tenant) }
-        return all.sortedWith(newestFirst).take(LIMIT)
+        return (others + own).distinctBy { it.id }.sortedWith(newestFirst).take(LIMIT)
+    }
+
+    /** Where each of [fresh] is; an id in two tenants is in the shared one. */
+    private fun learn(fresh: List<RecordingEntry>) {
+        fresh.groupBy { it.tenant }.entries.sortedBy { it.key != Tenant.Personal }.forEach { (tenant, entries) ->
+            shared.tenants.learn(entries.map { it.id }, tenant)
+        }
     }
 }
