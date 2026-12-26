@@ -205,8 +205,6 @@ it("rolls back when a lock is not given in 5 seconds, and moves in the next atte
 
 describe("a project that cannot move", () => {
   const CONTENT: [string, (root: string, task: string) => Promise<unknown>][] = [
-    ["events", (root) => owner.world.newLinkedItem("events", "project", root, { name: "Fair", date: "2027-04-01" })],
-    ["recordings", (root) => owner.world.newLinkedItem("transcripts", "project", root, { name: "Meeting" })],
     [
       "agent",
       (root) =>

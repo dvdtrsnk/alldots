@@ -130,6 +130,7 @@ async function lockProject({ client, transfer }: TransferHalf): Promise<{ set: P
   await lockTrashPurge(client);
   const seen = await readProjectSet(client, transfer.projectItemId, TRANSFER_PARTS);
   if (!seen) throw new TransferFailedError("project_unavailable");
+  for (const part of TRANSFER_PARTS) await part.guard?.(client, seen);
   const cardIds = await lockProposalsNamingItems(client, seen.itemIds);
   // Before the items, as a write of a select value locks its column.
   await client.query(
