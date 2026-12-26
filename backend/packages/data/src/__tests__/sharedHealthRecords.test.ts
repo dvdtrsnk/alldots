@@ -5,11 +5,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable } from "node:stream";
 import { deleteBlocks, getBlocksMap, readPageBlocks } from "@alldots/block-model";
-import { CORE_TASK_NAMES } from "@alldots/queue";
+import { CORE_TASK_NAMES, registerTask, runOnce } from "@alldots/queue";
 import { runAsSystem, runInSpace, runInTenant, runMemberlessContentWork } from "@alldots/shared";
 import { escapeIdentifier, type Pool, type PoolClient } from "pg";
 import * as Y from "yjs";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { logger as queueLogger } from "../../../queue/src/logger.js";
 import { assertAgentDatabaseAccess } from "../agentGrants/agentDatabaseAccess.js";
 import { setAgentDatabaseGrant } from "../agentGrants/agentDatabaseGrantsAdminStore.js";
 import { sensitiveSourceDatabaseIds } from "../agentGrants/inheritedSensitivity.js";
@@ -24,6 +25,7 @@ import { getOrCreateDoc } from "../docs/docsStore.js";
 import { getItemById } from "../chokePoint/itemsStore.js";
 import { expandItemRelations } from "../chokePoint/relationExpansion.js";
 import type { CollectionMetadataResolver } from "../manifest/collectionMetadata.js";
+import { readSyncChangesSince } from "../sync/syncChangeLog.js";
 import { createSubpageWithClient } from "../docs/pageOperations.js";
 import { removePointerEdge, writePointerEdge } from "../projectTransfer/pointerEdges.js";
 import {
@@ -56,7 +58,7 @@ import {
 import { createCreateTranscriptionRouteHandler } from "../transcription/transcriptionRouteHandlers.js";
 import { setTestTenantStatus } from "../testSupport/tenantFixtures.js";
 import { logger } from "../tenancy/logger.js";
-import { handleTenantPurgeTask } from "../tenancy/tenantPurgeJob.js";
+import { handleTenantPurgeTask, replayTenantDeletions } from "../tenancy/tenantPurgeJob.js";
 import { failingStatement, runningAfterCommit, stoppingAfterCommit } from "../testSupport/lostConnection.js";
 import { shareProjectHealthRecords, removeOwnRecordLink } from "../projectTransfer/sharedHealthRecords/lifecycle.js";
 import {
@@ -884,6 +886,51 @@ describe("who else gets a copy", () => {
     expect((await users()).rows).toHaveLength(0);
     await expectGone(spaces);
   });
+
+  it("erases the copies again when the deletion ledger is replayed", async () => {
+    const { scene, spaces, editorBytes } = await inTwoSpaces();
+
+    const replayed = await runAsSystem("test ledger replay", () =>
+      replayTenantDeletions(pool, [scene.shared.editor.tenantId]),
+    );
+    expect(replayed.marked).toEqual([scene.shared.editor.tenantId]);
+    await drain();
+
+    await expectGone(spaces);
+    expect(await editorBytes()).toEqual([[], []]);
+  });
+
+  it("logs the job that gave up and the purge that failed, and erases with the next purge", async () => {
+    const { spaces, remove, editorBytes } = await inTwoSpaces();
+    await remove();
+    const jobFailures = vi.spyOn(queueLogger, "error");
+    const purgeFailures = vi.spyOn(logger, "error");
+    const failing = failingStatement(pool, "DELETE FROM shared_health_records");
+    const task = CORE_TASK_NAMES.ERASE_SHARED_HEALTH_OF_ACCOUNT;
+
+    await runOnce({
+      pgPool: adminPool,
+      taskList: { [task]: registerTask(task, (payload) => handleEraseSharedHealthOfAccountTask(failing, payload)) },
+    });
+    // The jobs are gone, as after their last attempt.
+    await clearQueue(adminPool);
+    await expect(
+      handleTenantPurgeTask(failing, {
+        files: process.env.FILES_STORAGE_DIR!,
+        mailAttachments: process.env.MAIL_ATTACHMENTS_DIR!,
+      }),
+    ).rejects.toThrow("tenantPurge");
+
+    expect(jobFailures).toHaveBeenCalledWith(expect.objectContaining({ jobName: task }), "Queue job failed");
+    expect(purgeFailures).toHaveBeenCalledWith(expect.anything(), "tenant_purge_failed");
+    expect(JSON.stringify([jobFailures.mock.calls, purgeFailures.mock.calls])).not.toContain("Editor allergy");
+    jobFailures.mockRestore();
+    purgeFailures.mockRestore();
+
+    await purge();
+    await expectGone(spaces);
+    expect(await editorBytes()).toEqual([[], []]);
+  });
 });
 
 async function bytesIn(owner: ShareOwner, recordId: string, name: string, mimeType: string): Promise<string> {
@@ -1353,6 +1400,82 @@ describe("properties that are no object", () => {
   });
 });
 
+describe("what reaches nobody outside the reading of a copy", () => {
+  it("sends no planted string or id of the person's over /api/sync", async () => {
+    const scene = await newScene();
+    const { spaceId, editor } = scene.shared;
+    const since = async (cursor: string | null) =>
+      asEditor(scene.shared, () =>
+        withTransaction(pool, (client) => readSyncChangesSince(client, editor.userId, cursor)),
+      );
+    await adminPool.query("DELETE FROM sync_changes WHERE tenant_id = $1", [spaceId]);
+    const { cursor } = await since(null);
+
+    await update(scene.owner, "healthRecords", scene.linked, { name: `${PLANTED.otherRecord}, changed` });
+    await drain();
+    expect(await since(cursor)).toMatchObject({ reset: false, changes: [] });
+
+    await update(scene.owner, "healthRecords", scene.record, { name: "Knee surgery, changed" });
+    await drain();
+    const answer = await since(cursor);
+    expect(answer).toMatchObject({ reset: true, changes: [] });
+    const sent = JSON.stringify(answer);
+    for (const value of [...Object.values(PLANTED), scene.record, scene.linked, scene.file]) {
+      expect(sent).not.toContain(value);
+    }
+  });
+
+  it("follows an offline edit of the original and refuses one of the copy", async () => {
+    const scene = await newScene();
+    /** What a device that edited the page offline sends when it is back. */
+    const offlineEdit = async (itemId: string, words: string) => {
+      const doc = await withTransaction(pool, (client) => getOrCreateDoc(client, itemId, "page"));
+      const device = new Y.Doc();
+      await mutateDoc(pool, doc.id, "user", (ydoc) => Y.applyUpdate(device, Y.encodeStateAsUpdate(ydoc)));
+      for (const block of getBlocksMap(device).values()) {
+        const text = block instanceof Y.Map ? block.get("text") : null;
+        if (text instanceof Y.Text && text.toJSON() !== "") text.insert(0, `${words} `);
+      }
+      const update = Y.encodeStateAsUpdate(device);
+      return () => mutateDoc(pool, doc.id, "user", (ydoc) => Y.applyUpdate(ydoc, update));
+    };
+
+    const owners = await scene.owner.world.run(() => offlineEdit(scene.record, "Written offline"));
+    await scene.owner.world.run(owners);
+    await drain();
+    expect(await everythingOf(scene.shared.spaceId)).toContain("Written offline");
+
+    const members = await asEditor(scene.shared, () => offlineEdit(scene.copy, "Slipped in"));
+    await expect(asEditor(scene.shared, members)).rejects.toMatchObject({ code: "health_record_locked" });
+    expect(await everythingOf(scene.shared.spaceId)).not.toContain("Slipped in");
+  });
+
+  // An external client is not judged by what a file is linked to, and no path of a space takes its credential.
+  it.each([
+    ["the project's agent, as which its heartbeats and rules run", (scene: Scene) => scene.root, true],
+    ["a run of any other project, as a Semp", () => randomUUID(), true],
+    ["an external client on /mcp", () => ({ externalClient: true }) as const, false],
+  ])("refuses the copy to %s", async (_who, reader, filesToo) => {
+    const scene = await newScene();
+    const copies: [string, string][] = [["healthRecords", scene.copy]];
+    if (filesToo) copies.push(["files", await copiedFile(scene)]);
+    for (const [databaseKey, itemId] of copies) {
+      await expect(
+        asEditor(scene.shared, () =>
+          withTransaction(pool, (client) =>
+            assertAgentDatabaseAccess(client, {
+              agentProjectItemId: reader(scene),
+              databaseId: scene.space.databaseId(databaseKey),
+              access: "read",
+              itemId,
+            }),
+          ),
+        ),
+      ).rejects.toMatchObject({ status: 403 });
+    }
+  });
+});
+
 describe("the grant of the project's agent", () => {
   it("is parked while the project is shared and comes back with the return", async () => {
     const scene = await newScene(async (owner, root) => {
@@ -1575,6 +1698,15 @@ describe("what a later run must not bring back or miss", () => {
     const entries = await readdir(root, { recursive: true, withFileTypes: true });
     const held = entries.find((entry) => entry.isFile())!;
     expect(readFileSync(join(held.parentPath, held.name), "utf8")).toBe("CT scan");
+  });
+
+  it("leaves no bytes of a file whose value the original clears", async () => {
+    const scene = await newScene();
+    await update(scene.owner, "files", scene.file, { file: null });
+    await drain();
+    const { rows } = await adminPool.query("SELECT 1 FROM blobs WHERE tenant_id = $1", [scene.shared.spaceId]);
+    expect(rows).toEqual([]);
+    expect(await spaceBytes(scene)).toEqual([]);
   });
 
   it.each([

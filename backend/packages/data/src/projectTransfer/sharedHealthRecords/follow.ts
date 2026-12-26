@@ -544,12 +544,12 @@ async function writeFiles(run: Run, schema: SystemSchema, changed: { any: boolea
     if (plan.own) continue;
     const source = plan.file.blobs[0];
     const properties = knownValues(schema, FILES_MODULE_ID, plan.file.properties);
-    let replaced: string | null = null;
+    const { rows } = await client.query<{ properties: Record<string, unknown> }>(
+      "SELECT properties FROM items WHERE tenant_id = app_tenant_default() AND id = $1",
+      [plan.itemId],
+    );
+    const held = Object.values(rows[0]?.properties ?? {}).flatMap((value) => blobIdOf(value) ?? []);
     if (source) {
-      const { rows } = await client.query<{ properties: Record<string, unknown> }>(
-        "SELECT properties FROM items WHERE tenant_id = app_tenant_default() AND id = $1",
-        [plan.itemId],
-      );
       const current = blobIdOf(rows[0]?.properties[source.key]);
       const storageKey = plan.mine?.storageKey ?? null;
       let blobId = current;
@@ -573,7 +573,6 @@ async function writeFiles(run: Run, schema: SystemSchema, changed: { any: boolea
           ]),
         );
         blobId = adopted.get(source.blob.id) ?? null;
-        replaced = current;
         // The space has these bytes already, so the copy of them is of no use.
         if (blobId !== newBlobId) {
           await enqueueByteDeletion(client, { recordItemIds: [copyId], storageKeys: [storageKey] });
@@ -583,8 +582,10 @@ async function writeFiles(run: Run, schema: SystemSchema, changed: { any: boolea
       if (typeof value === "object" && value !== null) properties[source.key] = { ...value, blobId };
     }
     await upsertItem(run, changed, { id: plan.itemId, databaseId, properties });
-    if (replaced !== null) {
-      const key = await deleteErasedBlob(client, replaced);
+    // A file replaced or cleared: its bytes go unless something of the space still names them.
+    const named = new Set(Object.values(properties).map(blobIdOf));
+    for (const blobId of held.filter((id) => !named.has(id))) {
+      const key = await deleteErasedBlob(client, blobId);
       if (key !== null) await enqueueByteDeletion(client, { recordItemIds: [copyId], storageKeys: [key] });
     }
   }
