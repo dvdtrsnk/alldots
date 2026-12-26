@@ -66,8 +66,8 @@ provides these, so no route reimplements them:
   a rollup over a closed database hidden. It happens in the scope in which the handler ran, so a route only returns the
   stored row. `version` is the row's, and an answer stored under an `Idempotency-Key` stays raw and is projected when it
   is sent. An error of the projection is an error of the request. A route that answers a row inside a `body` projects it
-  itself, and only the adapter and the generic item routes, which project in their own transaction, serialize a row
-  without this (a test fails for another importer);
+  itself. The envelope functions of `adapter/itemEnvelope.ts` serialize a row as it is given: a test fails when a file
+  outside `adapter/`, other than `itemsHandler.ts` whose routes project in their own transaction, imports one of them;
 - authorization covers ownership of the resource being mutated, not just the existence of a session.
   An identifier in the body (a user id, a "decided by") is a claim to check against the
   authenticated identity;
