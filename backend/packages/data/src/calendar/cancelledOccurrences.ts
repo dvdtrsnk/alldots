@@ -7,7 +7,8 @@ import {
   runItemUpdatePreLockHooks,
   type ItemPurgeHook,
   type ItemPurgePreLockHook,
-  type ItemRestoreHook, type ItemDeleteHook,
+  type ItemRestoreHook,
+  type ItemDeleteHook,
   type ItemRestorePreLockHook,
   type ItemTrashPreLockHookContext,
 } from "../chokePoint/hooks.js";
