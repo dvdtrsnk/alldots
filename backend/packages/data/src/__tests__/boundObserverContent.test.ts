@@ -245,6 +245,7 @@ describe("a merged copy with another UID", () => {
   it("writes once it is the source of truth", async () => {
     const { world, seriesId, exceptionId } = await mergedWorld();
     await runAsSystem("test", () => leaveSpace(pool, world.space, world.a.userId));
+    await runQueuedPairingJobs(admin, pool, world.space);
     expect(await worlds.bindings(world, seriesId)).toMatchObject([
       { who: "a", role: "sourceOfTruth", state: "ended" },
       { who: "b", role: "sourceOfTruth", state: "active" },
@@ -365,6 +366,7 @@ describe("an observer's copy while the source of truth's member lets nobody else
     world.b.fake.putEvent("work", call("copy", {}, icalUid));
     await worlds.pass(world.b);
     await runAsSystem("test", () => leaveSpace(pool, world.space, world.a.userId));
+    await runQueuedPairingJobs(admin, pool, world.space);
     await runAsSystem("test", () =>
       withTransaction(pool, (client) => setMembershipRole(client, world.space, world.b.userId, "editor")),
     );
@@ -450,6 +452,7 @@ describe("the description and link of a member's separate copy", () => {
     for (const exception of exceptions) expect(await shared(exception.id)).toEqual(SHARED);
 
     await runAsSystem("test", () => leaveSpace(pool, world.space, a.userId));
+    await runQueuedPairingJobs(admin, pool, world.space);
     expect((await worlds.bindings(world, seriesId))[1]).toMatchObject({
       who: "b",
       role: "sourceOfTruth",
@@ -478,8 +481,8 @@ describe("the member's own copy that takes over from the event they shared", () 
   const OWN = { description: "Access code 4711", url: "https://own.example/b" };
   const LATER = { description: "Access code 0815", url: "https://own.example/c" };
 
-  const setRole = (world: BoundWorld, role: "editor" | "viewer") =>
-    runAsSystem("test", () =>
+  const setRole = async (world: BoundWorld, role: "editor" | "viewer") => {
+    await runAsSystem("test", () =>
       changeSpaceMemberRole(pool, {
         spaceId: world.space,
         actorUserId: world.owner.userId,
@@ -487,10 +490,13 @@ describe("the member's own copy that takes over from the event they shared", () 
         role,
       }),
     );
+    await runQueuedPairingJobs(admin, pool, world.space);
+  };
 
-  const loseCalendar = async ({ a }: BoundWorld, calendar: string) => {
+  const loseCalendar = async ({ a, space }: BoundWorld, calendar: string) => {
     a.fake.removeCalendar(calendar);
     await worlds.pass(a);
+    await runQueuedPairingJobs(admin, pool, space);
   };
 
   const WAYS = [

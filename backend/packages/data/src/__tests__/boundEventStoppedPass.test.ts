@@ -1,4 +1,5 @@
 import "../domainWriteHooks.js";
+import { runQueuedPairingJobs } from "../testSupport/accountCalendarFixture.js";
 import type { Pool } from "pg";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import type { BoundChange } from "../calendar/sync/boundEventSync.js";
@@ -228,6 +229,7 @@ const SOURCE_CASES: Case[] = [
       await t.follow();
       a.fake.removeCalendar("work");
       await worlds.pass(a);
+      await runQueuedPairingJobs(admin, pool, t.world.space);
       return { ...t.situation(second), ...t.editedBetween(second), calendars: [[second, "second"]] };
     },
     shown: ["15:00 Weekly"],

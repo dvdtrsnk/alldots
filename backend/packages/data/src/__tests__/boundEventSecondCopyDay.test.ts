@@ -1,6 +1,7 @@
 import "../domainWriteHooks.js";
+import { runQueuedPairingJobs } from "../testSupport/accountCalendarFixture.js";
 import type { Pool } from "pg";
-import { runAsSystem, runInTenant } from "@alldots/shared";
+import { runDetachedAsSystem, runAsSystem, runInTenant } from "@alldots/shared";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import type { BoundChange } from "../calendar/sync/boundEventSync.js";
@@ -112,13 +113,16 @@ async function secondCopy({
   await worlds.pass(second);
   const pass = () => worlds.pass(second);
   const push = (id: string = itemId) => worlds.push(world, second, id);
-  const setRole = (role: "viewer" | "editor") =>
-    runAsSystem("test", () =>
+  const setRole = async (role: "viewer" | "editor") => {
+    await runAsSystem("test", () =>
       changeSpaceMemberRole(pool, { spaceId: space, actorUserId: owner.userId, memberUserId: a.userId, role }),
     );
+    await runQueuedPairingJobs(admin, pool, space);
+  };
   const loseCalendar = async (person: Person) => {
     person.fake.removeCalendar("work");
     await worlds.pass(person);
+    await runQueuedPairingJobs(admin, pool, space);
   };
   return {
     world,
@@ -257,6 +261,7 @@ describe("a day changed in a second copy that becomes the source without a compa
         expect(await t.shown()).toEqual(["09:00 Weekly"]);
 
         await lose(t);
+        await runQueuedPairingJobs(admin, pool, t.world.space);
         expect(await t.shown()).toEqual(["09:00 Weekly"]);
         expect((await t.state())?.marked).toBe(true);
         await t.pass();
@@ -326,7 +331,7 @@ describe("a day changed in a second copy that becomes the source without a compa
     const t = await secondCopy();
     await t.move();
     t.second.fake.putEvent("second", weekly("copy", { recurrenceRule: "FREQ=WEEKLY;UNTIL=20261202T080000Z" }, OWN));
-    HOOKS.beforeSeries = () => t.takeOver();
+    HOOKS.beforeSeries = () => runDetachedAsSystem("test", () => t.takeOver());
     await t.pass();
     expect(HOOKS.beforeSeries).toBeNull();
     await t.pass();
@@ -362,6 +367,7 @@ describe("a day changed in a second copy that becomes the source without a compa
     await worlds.pass(third);
     t.second.fake.removeCalendar("second");
     await t.pass();
+    await runQueuedPairingJobs(admin, pool, t.world.space);
     expect(await t.shown()).toEqual(["09:00 Weekly"]);
 
     await worlds.pass(third);
