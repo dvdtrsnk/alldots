@@ -1,6 +1,7 @@
 package cz.alldots.app.data
 
 import cz.alldots.app.core.StoredSession
+import cz.alldots.app.domain.CollectionDatabase
 import cz.alldots.app.domain.CollectionWrites
 import cz.alldots.app.domain.PropertyOption
 import cz.alldots.app.domain.Tenant
@@ -61,3 +62,19 @@ internal class TenantStates(private val api: (Tenant) -> AuthenticatedApi) {
     /** What is still valid of every tenant remembered. */
     fun all(): List<TenantState> = held.load().keys.map(::of)
 }
+
+/** The options the spaces have, by database key and property key, as known from what was read of them. */
+@OptIn(ExperimentalAtomicApi::class)
+internal fun TenantStates.options(): Map<Pair<String, String>, List<List<PropertyOption>>> =
+    all().flatMap { it.options.load().entries }.groupBy({ it.key }, { it.value })
+
+/** [this] with the options of [options] its properties lack, after its own. */
+internal fun CollectionDatabase.withSpaceOptions(
+    options: Map<Pair<String, String>, List<List<PropertyOption>>>,
+): CollectionDatabase = copy(
+    properties = properties.map { property ->
+        val more = options[key.orEmpty() to property.key].orEmpty().flatten().distinctBy { it.key }
+            .filter { option -> property.options.none { it.key == option.key } }
+        if (more.isEmpty()) property else property.copy(options = property.options + more)
+    },
+)

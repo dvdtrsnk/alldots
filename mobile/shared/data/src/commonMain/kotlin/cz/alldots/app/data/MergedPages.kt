@@ -30,6 +30,8 @@ internal class Parents(
     val targets: Map<String, RelationTarget> = emptyMap(),
     /** The shared projects that did not answer for a parent. */
     val unavailable: List<String> = emptyList(),
+    /** The failed personal read of a parent, which fails the read it is part of. */
+    val failure: RepositoryResult.Failure? = null,
 )
 
 /** One tenant a list reads: the request it asks, in its own database. */
@@ -90,8 +92,7 @@ internal class MergedPages(
         }
         val merging = Merging(
             database,
-            query.limit,
-            itemOrder(database, query),
+            query,
             Shown(copies, originals, selections.tagSelection(database, query)),
         )
         return merging.from(asked, positions)
@@ -100,8 +101,7 @@ internal class MergedPages(
     /** The page being put together, round after round of the tenants' pages. */
     private inner class Merging(
         private val database: CollectionDatabase,
-        private val limit: Int,
-        private val order: Comparator<CollectionItem>,
+        private val query: CollectionQuery,
         private val shown: Shown,
     ) {
         private val found = mutableListOf<CollectionItem>()
@@ -147,12 +147,14 @@ internal class MergedPages(
             }
             val sharedIds = queues.filterKeys { it != Tenant.Personal }.values.flatten().map { it.id }.toSet()
             val taken = read.associate { it.tenant to positions.getValue(it.tenant.key()).skip }.toMutableMap()
-            var next = nextOf(queues, pages)
-            while (found.size < limit && next != null) {
+            // With the options this page brought, so that a value only a space has orders as one of them.
+            val order = itemOrder(database.withSpaceOptions(shared.states.options()), query)
+            var next = nextOf(queues, pages, order)
+            while (found.size < query.limit && next != null) {
                 val item = queues.getValue(next).removeFirst()
                 taken[next] = taken.getValue(next) + 1
                 if (shown.holds(item, next, sharedIds)) found += item
-                next = nextOf(queues, pages)
+                next = nextOf(queues, pages, order)
             }
             val cut = positions.toMutableMap()
             queues.forEach { (tenant, left) ->
@@ -168,7 +170,11 @@ internal class MergedPages(
         }
 
         /** The tenant whose first item comes next; `null` when one with a further page has nothing left in hand. */
-        private fun nextOf(queues: Map<Tenant, ArrayDeque<CollectionItem>>, pages: Pages): Tenant? {
+        private fun nextOf(
+            queues: Map<Tenant, ArrayDeque<CollectionItem>>,
+            pages: Pages,
+            order: Comparator<CollectionItem>,
+        ): Tenant? {
             if (queues.any { (tenant, left) -> left.isEmpty() && pages.next[tenant] != null }) return null
             return queues.filterValues { it.isNotEmpty() }
                 .minWithOrNull { a, b -> order.compare(a.value.first(), b.value.first()) }
@@ -192,6 +198,8 @@ internal class MergedPages(
         val failed: Set<Source>,
         /** The shared projects that answered their page and not a read for the parents of its items. */
         val unnamed: List<String> = emptyList(),
+        /** Why [readAll] could not read on, where the personal page failed. */
+        val failure: RepositoryResult.Failure? = null,
     )
 
     /** A page of each of [sources] from its position; a failed personal page fails the whole. */
@@ -227,15 +235,15 @@ internal class MergedPages(
                 }
             }
         }
-        val unnamed = if (asRead) emptyList() else makeKnown(database, readable, items)
-        return RepositoryResult.Content(Pages(items, next, failed, unnamed))
+        val parents = if (asRead) null else makeKnown(database, readable, items)
+        return parents?.failure ?: RepositoryResult.Content(Pages(items, next, failed, parents?.unavailable.orEmpty()))
     }
 
     private suspend fun makeKnown(
         database: CollectionDatabase,
         sources: List<Source>,
         items: MutableMap<Tenant, List<CollectionItem>>,
-    ): List<String> {
+    ): Parents {
         val answered = sources.mapNotNull { source ->
             val project = source.project ?: return@mapNotNull null
             items[source.tenant]?.let { project to it }
@@ -244,7 +252,7 @@ internal class MergedPages(
         sources.forEach { source ->
             items[source.tenant]?.let { items[source.tenant] = seen(database, it, source.project, parents) }
         }
-        return parents.unavailable
+        return parents
     }
 
     /**
@@ -265,7 +273,7 @@ internal class MergedPages(
                 Source(it.tenant, it.project, it.databaseId, it.query.copy(limit = QUERY_ALL_PAGE))
             }
             val read = when (val page = readPages(database, paged, positions, asRead)) {
-                is RepositoryResult.Failure -> return Pages(items, emptyMap(), sources.toSet())
+                is RepositoryResult.Failure -> return Pages(items, emptyMap(), sources.toSet(), failure = page)
                 is RepositoryResult.Content -> page.value
             }
             failed += active.filter { source -> read.failed.any { it.tenant == source.tenant } }

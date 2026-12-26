@@ -7,6 +7,7 @@ import cz.alldots.app.domain.CollectionScope
 import cz.alldots.app.domain.FacetResult
 import cz.alldots.app.domain.FacetValue
 import cz.alldots.app.domain.FieldValue
+import cz.alldots.app.domain.PROJECT_PARENT_KEY
 import cz.alldots.app.domain.PropertyKind
 import cz.alldots.app.domain.Tenant
 
@@ -66,8 +67,10 @@ internal class MergedFacets(private val selections: TenantSelections, private va
                 null
             }
             val shown = Shown(copies, originals, selections.tagSelection(database, query.copy(selections = kept)))
-            val expand = database.contextRelations().map { it.key }
+            // The parent stays expanded where the list asked for it, so that no tree is read again for it.
+            val contexts = database.contextRelations().map { it.key }
             val paged = variant.map {
+                val expand = it.query.expand.filter { key -> key == PROJECT_PARENT_KEY } + contexts
                 Source(it.tenant, it.project, it.databaseId, it.query.copy(cursor = null, expand = expand))
             }
             val read = pages.readAll(paged, database)

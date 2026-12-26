@@ -183,6 +183,14 @@ class MergedCollectionReadsTest {
                 listOf("c", "b", "a"),
                 "updatedAt",
             ),
+            SortCase(
+                "an option only a space has is a value",
+                "priority",
+                false,
+                listOf(project("a")),
+                listOf(project("b", null, "priority" to "urgent")),
+                listOf("b", "a"),
+            ),
         )
         cases.forEach { case ->
             val database = case.personal.first().database
