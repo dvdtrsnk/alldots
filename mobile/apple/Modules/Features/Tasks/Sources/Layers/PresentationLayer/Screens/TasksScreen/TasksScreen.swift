@@ -194,7 +194,6 @@ extension TasksScreen {
                 commit()
                 viewModel.send(action)
             }
-            .environment(\.spaceControls, controls(of: row))
         }
     }
 
@@ -344,11 +343,6 @@ extension TasksScreen {
     }
 
     var controls: SpaceControls { SpaceControls(viewModel.state) }
-
-    /// A task of a project the person only reads takes the controls of a read-only list.
-    func controls(of row: TaskRow) -> SpaceControls {
-        row.readOnly ? SpaceControls(inSpace: true, readOnly: true) : controls
-    }
 
     var searching: Bool { !viewModel.state.search.isEmpty }
 
