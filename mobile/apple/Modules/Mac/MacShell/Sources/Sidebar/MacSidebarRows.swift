@@ -94,8 +94,9 @@ extension MacDestination {
         case (.journal, .journal), (.calendar, .calendar), (.calendar, .invitations), (.semp, .semp): true
         case (.mail, .mail(let start, _)): start.projectId == nil
         case (.tasks, .tasks(let start)): start.projectId == nil
-        case (.collection(.whole(let key, let id, _)), .collection(.whole(let pageKey, let pageId, _))):
-            (id != nil && id == pageId) || (key != nil && key == pageKey)
+        case (.collection(.whole(let key, let id, _), let space),
+              .collection(.whole(let pageKey, let pageId, _), let pageSpace)):
+            space == pageSpace && ((id != nil && id == pageId) || (key != nil && key == pageKey))
         default: self == page
         }
     }

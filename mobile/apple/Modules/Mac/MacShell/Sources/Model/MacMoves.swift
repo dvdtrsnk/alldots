@@ -1,0 +1,153 @@
+import AppKit
+import CoreKit
+import MacKit
+
+/// Keeps every window and the pages visited lately on what moved to another tenant, and takes a lost project out of
+/// them. A moved page is replaced once nobody types in it; a lost one goes at once.
+@MainActor
+final class MacMoves {
+
+    // MARK: - Dependencies
+    private let lostSpaces: any LostSpacesModel
+    private weak var shell: MacShellModel?
+
+    // MARK: - Properties
+    /// How long a write of a page on its way holds the replacing back.
+    private static let patience = Duration.seconds(2)
+    private static let interval = Duration.milliseconds(250)
+    /// The moves not yet followed by every page, in the order they came.
+    private var waiting: [MovedItem] = []
+    /// Since when a page only waits for the writes on their way.
+    private var writingSince: [UUID: ContinuousClock.Instant] = [:]
+    private var passes: Task<Void, Never>?
+    private var observations: [Task<Void, Never>] = []
+
+    // MARK: - Init
+    init(lostSpaces: any LostSpacesModel) {
+        self.lostSpaces = lostSpaces
+    }
+
+    // MARK: - Methods
+    /// Asks for both streams before it returns, so that nothing that happens from here on is missed.
+    func follow(_ shell: MacShellModel) {
+        self.shell = shell
+        let moved = lostSpaces.moved()
+        let lost = lostSpaces.ids()
+        observations = [
+            Task { [weak self] in
+                for await item in moved { self?.add(item) }
+            },
+            Task { [weak self] in
+                for await spaceId in lost { self?.lose(spaceId) }
+            }
+        ]
+    }
+
+    func end() {
+        observations.forEach { $0.cancel() }
+        passes?.cancel()
+    }
+}
+
+// MARK: - Moved
+private extension MacMoves {
+
+    func add(_ item: MovedItem) {
+        waiting.append(item)
+        guard passes == nil else { return }
+        passes = Task { [weak self] in
+            while self?.pass() == true {
+                guard (try? await Task.sleep(for: Self.interval)) != nil else { return }
+            }
+            self?.passes = nil
+        }
+    }
+
+    /// Where `destination` is after every waiting move: there and back again is where it was.
+    func change(of destination: MacDestination) -> MacPageChange {
+        var current = destination
+        for item in waiting {
+            switch current.change(by: item) {
+            case .stays: break
+            case .becomes(let next): current = next
+            case .goes: return .goes
+            }
+        }
+        return current == destination ? .stays : .becomes(current)
+    }
+
+    /// One pass over the recents and every window; true while a page still waits, else the moves are forgotten.
+    func pass() -> Bool {
+        guard let shell else { return false }
+        // Before the windows, which record the visit of the page that replaces one.
+        shell.recents.change { change(of: $0) }
+        let now = ContinuousClock.now
+        var writing: [UUID: ContinuousClock.Instant] = [:]
+        var held: [NSWindow] = []
+        var isWaiting = false
+        for window in shell.openWindows {
+            let shown = window.nativeWindow()
+            let front = window.frontContexts
+            window.change { page in
+                let change = change(of: page.destination)
+                guard change != .stays, window.keeps(page) else { return change }
+                if page.hold.isHeld {
+                    // Where the person does not type, the field saves as when they leave it.
+                    if let shown, !shown.isMainWindow || window.sharing != nil { held.append(shown) }
+                } else if front.contains(where: { $0 === page.context }), shown?.attachedSheet != nil,
+                          window.sharing == nil {
+                    // A question or a file panel of the page; the sharing sheet is one the page moves under.
+                } else if shown != nil, MacPageWork.shared.isWriting {
+                    let since = writingSince[page.id] ?? now
+                    guard since.duration(to: now) < Self.patience else { return change }
+                    writing[page.id] = since
+                } else {
+                    return change
+                }
+                isWaiting = true
+                return .stays
+            }
+        }
+        writingSince = writing
+        held.forEach { $0.makeFirstResponder(nil) }
+        if !isWaiting { waiting = [] }
+        return isWaiting
+    }
+}
+
+// MARK: - Lost
+private extension MacMoves {
+
+    func lose(_ spaceId: String) {
+        guard let shell else { return }
+        let name = lostSpaces.projectName(of: spaceId)
+        let windows = shell.openWindows
+        // Where a page is going counts, not where it waits: it may move into the space or out of it.
+        func resolved(_ destination: MacDestination) -> MacDestination {
+            if case .becomes(let next) = change(of: destination) { next } else { destination }
+        }
+        let destinations = windows.flatMap(\.allEntries).map(\.destination) + shell.recents.pages.map(\.destination)
+        var projects = shell.forget(space: spaceId)
+        for destination in destinations.map(resolved) {
+            if case .collectionItem(let id, "projects", let space) = destination, space == spaceId {
+                projects.insert(id)
+            }
+        }
+        func lost(_ destination: MacDestination) -> MacPageChange {
+            change(of: destination) == .goes || resolved(destination).isLost(with: spaceId, projects: projects)
+                ? .goes : .stays
+        }
+        let showing = windows.filter { window in
+            window.frontContexts.contains { lost($0.destination) == .goes }
+        }
+        shell.recents.change(lost)
+        windows.forEach { window in window.change { lost($0.destination) } }
+        waiting.removeAll { $0.to == spaceId }
+        // Every departure is taken, also of a project the person shows nowhere.
+        let departed = projects.map { MacOwnDepartures.shared.take($0) }
+        guard !departed.contains(true) else { return }
+        for window in showing where !(window.sharing.map { projects.contains($0.id) } ?? false) {
+            window.lostNotice = MacLostNotice(names: (window.lostNotice?.names ?? []) + [name])
+        }
+    }
+}

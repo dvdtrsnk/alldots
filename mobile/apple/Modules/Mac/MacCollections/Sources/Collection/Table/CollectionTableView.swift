@@ -20,7 +20,7 @@ struct CollectionTableView: View {
     @Binding var preferences: TableColumnPreferences
     @Binding var panels: CollectionPanels
     let page: CollectionPageActions
-    @Environment(\.screenModels)
+    @Environment(\.contentModels)
     var models
 
     // MARK: - State

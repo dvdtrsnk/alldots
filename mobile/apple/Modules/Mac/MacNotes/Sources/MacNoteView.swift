@@ -20,7 +20,7 @@ public struct MacNoteView: View {
 
     // MARK: - Dependencies
     private let source: NoteEditorSource
-    private let models: any ScreenModelFactory
+    private let models: any ContentScreenModelFactory
     private let text: String?
     private let focus: MacNoteFocus?
     private let configuration: NoteConfiguration
@@ -40,7 +40,7 @@ public struct MacNoteView: View {
     ///     owner has another one by now.
     public init(
         source: NoteEditorSource,
-        models: any ScreenModelFactory,
+        models: any ContentScreenModelFactory,
         title: String? = nil,
         trail: [String] = [],
         placeholder: String? = nil,
