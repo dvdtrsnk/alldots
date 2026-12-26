@@ -592,7 +592,11 @@ export function boundEventWorlds(admin: Pool, pool: Pool) {
 
     /** What `GET /api/events/:id/bindings` answers the person. */
     readBindings: async (world: BoundWorld, person: Person, eventId: string) =>
-      (await as(world, person, () => createEventBindingsRouteHandler(pool)({ params: { id: eventId } }))).body,
+      (
+        await as(world, person, () =>
+          createEventBindingsRouteHandler(pool)({ params: { id: eventId }, identity: { user: { id: person.userId } } }),
+        )
+      ).body,
 
     /** The person's bound remote states, by calendar and remote id. */
     async boundStates(person: Person) {

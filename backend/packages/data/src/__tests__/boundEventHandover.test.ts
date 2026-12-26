@@ -239,6 +239,9 @@ async function disconnectAccount(person: Person): Promise<void> {
   await runInTenant(person.tenantId, () => handleCalendarAccountCleanupTask(pool, { accountItemId: person.accountId }));
 }
 
+/** Runs the jobs that an ending queued for the space, which choose the successors. */
+const chooseSuccessors = (world: World) => runQueuedPairingJobs(admin, pool, world.space);
+
 /** The ways member `a`'s source-of-truth binding ends without a cancellation. */
 const ENDINGS: ReadonlyArray<{ what: string; end: (world: World) => Promise<void> }> = [
   { what: "a leaves the space", end: (world) => asSystem(() => leaveSpace(pool, world.space, world.a.userId)) },
@@ -284,6 +287,7 @@ describe("handing the source of truth over", () => {
       const eventId = await attachedLunch(world, [{ person: world.b, remoteId: "lunch-b" }]);
 
       await end(world);
+      await chooseSuccessors(world);
 
       const after = await bindings(world, eventId);
       expect(after.map(({ role, state }) => ({ role, state }))).toEqual([
@@ -304,6 +308,7 @@ describe("handing the source of truth over", () => {
       const before = await bindings(world, eventId);
 
       await end(world);
+      await chooseSuccessors(world);
 
       const after = await bindings(world, eventId);
       expect(after.map(({ role, state }) => ({ role, state }))).toEqual([
@@ -335,7 +340,7 @@ describe("handing the source of truth over", () => {
     const before = await bindings(world, eventId);
     expect(before[1]).toMatchObject({ who: "b", role: attendee ? "attendee" : "observer", state: "active" });
 
-    await asSystem(() => leaveSpace(pool, world.space, world.a.userId));
+    await leave(world, world.a);
 
     expect(await bindings(world, eventId)).toEqual([{ ...before[0], state: "ended" }, before[1]]);
     expect((await spaceItem(world, eventId)).properties.cancelled).toBeUndefined();
@@ -348,7 +353,7 @@ describe("handing the source of truth over", () => {
       { person: world.b, remoteId: "lunch-b" },
     ]);
 
-    await asSystem(() => leaveSpace(pool, world.space, world.a.userId));
+    await leave(world, world.a);
 
     expect((await bindings(world, eventId)).map(({ who, role, state }) => ({ who, role, state }))).toEqual([
       { who: "a", role: "sourceOfTruth", state: "ended" },
@@ -364,7 +369,7 @@ describe("handing the source of truth over", () => {
       { person: world.b, remoteId: "lunch-b" },
     ]);
 
-    await asSystem(() => leaveSpace(pool, world.space, world.a.userId));
+    await leave(world, world.a);
 
     expect((await bindings(world, eventId)).map(({ who, role, state }) => ({ who, role, state }))).toEqual([
       { who: "a", role: "sourceOfTruth", state: "ended" },
@@ -383,7 +388,7 @@ describe("handing the source of truth over", () => {
     await pass(world.b);
     expect((await bindings(world, eventId))[1]).toMatchObject({ writable: false });
 
-    await asSystem(() => leaveSpace(pool, world.space, world.a.userId));
+    await leave(world, world.a);
     expect(await bindings(world, eventId)).toMatchObject([
       { who: "a", state: "ended" },
       { who: "b", role: "observer", state: "active", writable: false },
@@ -399,7 +404,7 @@ describe("after a handover", () => {
   async function handedOver() {
     const world = await newWorld();
     const eventId = await attachedLunch(world, [{ person: world.b, remoteId: "lunch-b" }]);
-    await asSystem(() => leaveSpace(pool, world.space, world.a.userId));
+    await leave(world, world.a);
     return { world, eventId };
   }
 
@@ -483,7 +488,10 @@ const A_ENDED = { who: "a", role: "sourceOfTruth", state: "ended" };
 const B_SOURCE = { who: "b", role: "sourceOfTruth", state: "active" };
 const B_OBSERVER = { who: "b", role: "observer", state: "active" };
 
-const leave = (world: World, person: Person) => asSystem(() => leaveSpace(pool, world.space, person.userId));
+async function leave(world: World, person: Person): Promise<void> {
+  await asSystem(() => leaveSpace(pool, world.space, person.userId));
+  await chooseSuccessors(world);
+}
 
 /** `b`'s provider gets its copy of the lunch, which its pass pairs. */
 async function pairB(world: World): Promise<void> {
@@ -767,6 +775,7 @@ describe("an ending and a pairing that overlap", () => {
     }
     await ending.done;
     await pairing;
+    await chooseSuccessors(world);
 
     expect(pairedWhileEnding).toEqual(B_OBSERVER);
     expect(await rolesOf(world, eventId)).toEqual([A_ENDED, B_SOURCE]);
@@ -883,6 +892,7 @@ describe("a change still waiting for its push when the source of truth is handed
       expect(await pushStatus(eventId)).toBe("pending");
 
       await end(world);
+      await chooseSuccessors(world);
       expect((await rolesOf(world, eventId))[1]).toEqual(B_SOURCE);
 
       expect(await push(world, eventId, world.b.fake.registry())).toEqual({ kind: "nothing" });
@@ -1081,7 +1091,7 @@ describe("trashing a bound event", () => {
     await expectBackAtB(world);
   });
 
-  it("ends the source a handover makes while the push settles", async () => {
+  it("gives every copy back when the source's member leaves while the push settles", async () => {
     const { world, eventId } = await pairedLunch("editor", "observer");
     await trash(world, eventId, world.a.userId);
     const leaving = await holdTransaction(
@@ -1101,9 +1111,10 @@ describe("trashing a bound event", () => {
       leaving.release();
     }
     await leaving.done;
+    await chooseSuccessors(world);
 
     expect(await pushing).toEqual({ kind: "sent", operation: "delete" });
-    expect(await rolesOf(world, eventId)).toEqual([A_ENDED, { ...B_SOURCE, state: "ended" }]);
+    expect(await rolesOf(world, eventId)).toEqual([A_ENDED, { ...B_OBSERVER, state: "ended" }]);
     await expectBackAtB(world);
   });
 
@@ -1450,7 +1461,7 @@ describe("an event that ends while b's copy is being paired", () => {
   it("keeps no binding that b's own pass makes while a trash that found none is not committed", async () => {
     const world = await newWorld();
     const eventId = await attachedLunch(world, []);
-    await asSystem(() => leaveSpace(pool, world.space, world.a.userId));
+    await leave(world, world.a);
     world.b.fake.updateCalendar("work", { readOnly: true });
     world.b.fake.putEvent("work", lunch("lunch-b"));
     const trashing = await holdTransaction(

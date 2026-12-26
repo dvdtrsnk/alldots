@@ -3,7 +3,7 @@ import type { Pool } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { z } from "zod";
 import { CalendarSyncWriteUnsupportedError } from "../calendar/sync/adapter.js";
-import { remoteEvent } from "../testSupport/accountCalendarFixture.js";
+import { remoteEvent, runQueuedPairingJobs } from "../testSupport/accountCalendarFixture.js";
 import { boundEventWorlds, exceptionOf, weekly } from "../testSupport/boundEventWorld.js";
 import { pinServerDay } from "../testSupport/pinServerDay.js";
 import { createRuntimeRolePool, getTestPool, resetDatabase } from "../testSupport/testDb.js";
@@ -86,6 +86,7 @@ async function sharedWithCopy(shape: Shape, paired: Fields = {}) {
     takeOver: async () => {
       a.fake.removeCalendar("work");
       await worlds.pass(a);
+      await runQueuedPairingJobs(admin, pool, world.space);
       await worlds.pass(b);
       const [source] = (await worlds.bindings(world, masterId)).filter(
         ({ role, state }) => role === "sourceOfTruth" && state === "active",

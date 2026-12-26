@@ -8,6 +8,7 @@ import {
   PERSON_READER,
   ValidationError,
   withTransaction,
+  withCalendarLocks,
 } from "@alldots/data";
 import type { GenericApplicationPort, Property } from "@alldots/shared";
 import type { RouteDefinition } from "./adapter/routeTable.js";
@@ -161,11 +162,16 @@ export function createItemRoutes(
             : undefined;
           const derived = projection !== undefined ? (projection.get(id) ?? {}) : undefined;
           const automation = includeAutomation ? (await chokePoint.readAutomationForItems([id])).get(id) : undefined;
+          const envelope = { ...toItemDetailEnvelope(last, path), ...(await toItemEnvelopeWithBlobs(pool, last)) };
+          const [detail, ...entries] = await withCalendarLocks(pool, ctx.identity.user.id, [
+            envelope,
+            ...(envelope.path ?? []),
+          ]);
           return {
             status: 200,
             body: {
-              ...toItemDetailEnvelope(last, path),
-              ...(await toItemEnvelopeWithBlobs(pool, last)),
+              ...detail,
+              path: entries,
               ...(links === undefined ? {} : { links }),
               ...(derived === undefined ? {} : { derived }),
               ...(automation === undefined ? {} : { automation }),
@@ -181,7 +187,9 @@ export function createItemRoutes(
             ...(relations === undefined ? {} : { relations }),
           },
         });
-        const envelope = await toItemEnvelopeWithBlobs(pool, item);
+        const [envelope] = await withCalendarLocks(pool, ctx.identity.user.id, [
+          await toItemEnvelopeWithBlobs(pool, item),
+        ]);
         return { status: 200, body: envelope };
       },
     },
@@ -266,7 +274,9 @@ export function createItemRoutes(
           includeCount: body.includeCount,
           q: body.q,
         });
-        return { status: 200, body: await toItemQueryEnvelope(pool, result) };
+        const envelope = await toItemQueryEnvelope(pool, result);
+        const items = await withCalendarLocks(pool, ctx.identity.user.id, envelope.items);
+        return { status: 200, body: { ...envelope, items } };
       },
     },
     {

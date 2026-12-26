@@ -10,6 +10,7 @@
 // values on its stored occurrences.
 import { isDeepStrictEqual } from "node:util";
 import type { PoolClient } from "pg";
+import { currentTenantScope } from "@alldots/shared";
 import type {
   ItemDeletePreLockHook,
   ItemUpdateHook,
@@ -24,7 +25,7 @@ import { listMemberValues } from "../personalValues/memberPropertyValuesStore.js
 import { isSpaceTenant, personalDefault } from "../personalValues/personalContext.js";
 import { EVENTS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
 import type { DatabaseRow, ItemRow } from "../types.js";
-import { readActiveBinding } from "./boundEventWriteGuard.js";
+import { getEventSource } from "./calendarBindingStore.js";
 import { copiedEndDate, EVENT_PROPERTY_KEYS } from "./duplicateCalendarItem.js";
 import { EVENT_OCCURRENCE_DATE_PROPERTY_KEY, EVENT_SERIES_ID_PROPERTY_KEY } from "./eventOccurrenceId.js";
 import { readEventSeries, readSyncedEventSeries } from "./eventSeries.js";
@@ -119,7 +120,8 @@ export const seriesOccurrenceFollowItemUpdateHook: ItemUpdateHook = async ({
   }
   const triggers = [...FOLLOWED_KEYS, EVENT_TIME_ZONE_PROPERTY_KEY, "endDate"];
   if (!triggers.some((key) => Object.hasOwn(propertiesPatch, key))) return;
-  const bound = (await readActiveBinding(client, item.id)) !== null;
+  const scope = currentTenantScope();
+  const bound = scope?.kind === "tenant" && (await getEventSource(client, scope.tenantId, item.id)) !== null;
   for (const occurrenceId of await lockFollowingOccurrences(client, database.id, item.id)) {
     const occurrence = await itemsStore.getItemById(client, database.id, occurrenceId);
     if (occurrence === null || (bound && isProviderException(occurrence.properties))) continue;

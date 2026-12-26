@@ -23,8 +23,9 @@ import type { ItemRow } from "../../types.js";
 import { CALENDAR_MODULE_ID } from "../calendarModuleId.js";
 import { lockInvitationOfUid, notifyInvitation } from "../invitationRows.js";
 import { logger } from "../logger.js";
+import { factsOfCopy, type EventCalendarFacts } from "../eventCalendarFactsStore.js";
 import type { RemoteEvent } from "./adapter.js";
-import { getAccountOfCalendar, type CalendarSyncIds } from "./calendarSyncStore.js";
+import { getAccountOfCalendar, getCalendarRemoteState, type CalendarSyncIds } from "./calendarSyncStore.js";
 
 const CALENDAR_RELATION_CONTEXT: SystemRelationWriteContext = { ownerProcess: CALENDAR_MODULE_ID };
 
@@ -127,6 +128,55 @@ export async function copyRoleOf(
   if (account === null) return "observer";
   const ownAddresses = new Set(await accountOwnAddresses(client, account.id, account.properties));
   return invitationOf(event, ownAddresses) === null ? "observer" : "attendee";
+}
+
+async function readAccountAddresses(
+  client: PoolClient,
+  ids: CalendarSyncIds,
+  calendarItemId: string,
+): Promise<string[] | null> {
+  const accountItemId = await getAccountOfCalendar(client, ids, calendarItemId);
+  const account = accountItemId === null ? null : await getItemById(client, ids.mailboxesDatabaseId, accountItemId);
+  return account === null ? null : accountOwnAddresses(client, account.id, account.properties);
+}
+
+/**
+ * The addresses a copy in the calendar stands for: its account's and the calendar's own id at the provider, which is
+ * the organizer of the events of a calendar of its own.
+ */
+async function copyAddresses(
+  client: PoolClient,
+  ids: CalendarSyncIds,
+  calendarItemId: string,
+): Promise<string[] | null> {
+  const own = await readAccountAddresses(client, ids, calendarItemId);
+  if (own === null) return null;
+  const remoteId = (await getCalendarRemoteState(client, calendarItemId))?.remoteId;
+  return remoteId?.includes("@") ? [...own, normalizeEmailAddress(remoteId)] : own;
+}
+
+/** The addresses that make the copy's calendar somebody's own; none when the calendar is of no account. */
+export async function calendarAddressesOf(
+  client: PoolClient,
+  ids: CalendarSyncIds,
+  calendarItemId: string,
+): Promise<string[]> {
+  return (await copyAddresses(client, ids, calendarItemId)) ?? [];
+}
+
+/** What the copy in the calendar says of the meeting; `null` when the calendar is of no account. */
+export async function readCopyFacts(
+  client: PoolClient,
+  ids: CalendarSyncIds,
+  calendarItemId: string,
+  event: Pick<RemoteEvent, "organizer" | "attendees">,
+): Promise<EventCalendarFacts | null> {
+  // The account's own addresses: in a colleague's calendar, the meeting the colleague organizes is one it only attends.
+  const ownAddresses = await readAccountAddresses(client, ids, calendarItemId);
+  const calendar = await getItemById(client, ids.calendarsDatabaseId, calendarItemId);
+  if (ownAddresses === null || calendar === null) return null;
+  const { organizer, attendees } = event;
+  return factsOfCopy({ organizer, attendees, ownAddresses, readOnly: calendar.properties.readOnly === true });
 }
 
 /**

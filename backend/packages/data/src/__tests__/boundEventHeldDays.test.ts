@@ -10,7 +10,12 @@ import { handleCalendarEventPushTask } from "../calendar/sync/eventPushJob.js";
 import { handleCalendarSpaceEventPairingTask } from "../calendar/sync/spaceEventPairingJob.js";
 import { createChokePoint } from "../chokePoint/chokePoint.js";
 import { changeSpaceMemberRole, leaveSpace } from "../tenancy/spaceMembers.js";
-import { FakeCalendarProvider, hiddenEvent, syncAccountCalendars } from "../testSupport/accountCalendarFixture.js";
+import {
+  FakeCalendarProvider,
+  hiddenEvent,
+  runQueuedPairingJobs,
+  syncAccountCalendars,
+} from "../testSupport/accountCalendarFixture.js";
 import {
   boundEventWorlds,
   exceptionOf,
@@ -182,9 +187,11 @@ async function following(way: Way) {
         if (way === "merged") a.fake.deleteEvent("work", "weekly");
         else a.fake.removeCalendar("work");
         await worlds.pass(a);
+        await runQueuedPairingJobs(admin, pool, world.space);
         return;
       }
       await runAsSystem("test", () => leaveSpace(pool, world.space, a.userId));
+      await runQueuedPairingJobs(admin, pool, world.space);
       if (way !== "viewer") return;
       await makeEditor(world);
       await worlds.writeThrough(world, b, true);
@@ -336,6 +343,7 @@ describe("a day changed in a copy on a CalDAV server", () => {
     expect(await own()).toEqual([]);
 
     await runAsSystem("test", () => leaveSpace(pool, s.bound.space, s.bound.a.userId));
+    await runQueuedPairingJobs(admin, pool, s.bound.space);
     await s.pass();
 
     // Both of the member's series come back: the one they had shared, and the merged one with the day they moved.
@@ -358,12 +366,14 @@ describe("a day changed in a copy on a CalDAV server", () => {
     await pass();
     const { item } = await worlds.openOccurrence(world, owner, seriesId, DAY);
     await runAsSystem("test", () => leaveSpace(pool, space, a.userId));
+    await runQueuedPairingJobs(admin, pool, space);
     await makeEditor(world);
     await worlds.writeThrough(world, b, true);
     await worlds.edit(world, owner, item.id, { name: "Retro" });
     await pass();
     expect(await worlds.exceptionVersions(b)).toMatchObject([{ awaitsMerge: true }]);
     await runAsSystem("test", () => leaveSpace(pool, space, b.userId));
+    await runQueuedPairingJobs(admin, pool, space);
     await pass();
 
     const { rows } = await admin.query(
@@ -535,6 +545,7 @@ describe("a day changed in the space between the takeover and the pass", () => {
     expect(await f.states()).toMatchObject([{ spaceEventId: id, own: false, held: false }]);
 
     await runAsSystem("test", () => leaveSpace(pool, f.world.space, f.holder.userId));
+    await runQueuedPairingJobs(admin, pool, f.world.space);
     await f.pass();
 
     expect(await worlds.personalDays(f.holder, "2026-12-08", "2026-12-10")).toEqual([`${DAY} 10:00`]);
@@ -573,6 +584,7 @@ describe("a day changed in the space between the takeover and the pass", () => {
     a.fake.deleteEvent("work", "weekly");
     await worlds.pass(a);
     await runAsSystem("test", () => leaveSpace(pool, space, a.userId));
+    await runQueuedPairingJobs(admin, pool, space);
     await worlds.pass(a);
 
     expect(await worlds.personalDays(a, "2026-12-08", "2026-12-10")).toEqual([`${DAY} 11:00`]);
@@ -974,6 +986,7 @@ describe("a day changed in a copy before the copy followed the space", () => {
       },
       takeOver: async () => {
         await runAsSystem("test", () => leaveSpace(pool, world.space, a.userId));
+        await runQueuedPairingJobs(admin, pool, world.space);
         await worlds.writeThrough(world, b, true);
       },
       isUntouched: async () => expect(await worlds.stored(day.id)).toEqual(inSpace),

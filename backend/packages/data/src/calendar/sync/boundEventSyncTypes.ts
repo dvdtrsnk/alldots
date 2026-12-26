@@ -1,4 +1,5 @@
 // What a change of a bound event that a sync or a push brings is given and answers (`boundEventSync.ts`).
+import type { EventCalendarFacts } from "../eventCalendarFactsStore.js";
 import type { PoolClient } from "pg";
 import type { DatabaseRow, ItemRow } from "../../types.js";
 import type { SpaceEventBinding } from "../calendarBindingStore.js";
@@ -128,6 +129,8 @@ export interface BoundChangeOptions {
    * by now, under the locks of the change and before any item is locked.
    */
   settleNamedDay?: (client: PoolClient, day: NamedDay) => Promise<BoundSpaceOutcome>;
+  /** What the copy says of the meeting, a series with its days, for an Event it is the source of. */
+  calendarFacts?: EventCalendarFacts | null;
   /** For a series: the days the calendar has an exception of, those the same pass brings included. */
   exceptionDays?: ReadonlySet<string>;
   /** For an exception: what the member's own series gives its day by now, `null` when that is not known. */

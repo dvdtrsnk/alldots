@@ -200,6 +200,13 @@ describe("user references of tenant tables", () => {
                VALUES ($1, $2, 'gmail', 'hash', '\\x00', '\\x00', ARRAY['mail'])`,
     },
     {
+      table: "member_calendar_addresses",
+      column: "user_id",
+      deleteRule: "c",
+      insert: `INSERT INTO member_calendar_addresses (tenant_id, user_id, calendar_item_id, addresses)
+               VALUES ($1, $2, gen_random_uuid(), ARRAY['member@example.test'])`,
+    },
+    {
       table: "semp_problems",
       column: "user_id",
       deleteRule: "a",

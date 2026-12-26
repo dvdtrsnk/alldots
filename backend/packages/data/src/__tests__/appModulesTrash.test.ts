@@ -87,7 +87,7 @@ async function list(query = "", tenant = tenantId): Promise<ListBody> {
     () =>
       createTrashItemsRouteHandler(dataPool)({
         req: { url: `/api/trash/items${query}` },
-        identity: { user: { locale: "en" } },
+        identity: { user: { id: "reader", locale: "en" } },
       }),
     tenant,
   );

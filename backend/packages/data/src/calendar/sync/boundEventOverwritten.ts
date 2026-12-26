@@ -1,5 +1,6 @@
 // A change of a bound space Event that the member's calendar overwrote or deleted before its push reached it: what of it
 // is lost, and the notification that tells the member of the calendar. The push job and the sync pass tell it alike.
+import { asCalendarHasDaysElsewhere } from "../eventDaysElsewhere.js";
 import { randomUUID } from "node:crypto";
 import type { PoolClient } from "pg";
 import { getTenantUserId } from "../../auth/usersStore.js";
@@ -44,10 +45,14 @@ export interface PushedSpaceEvent {
   /** The space series of an occurrence item, `null` for a series or single Event or when the series is gone. */
   series: ItemRow | null;
   privateDetails: boolean;
+  /** The private details the change names, which go to the calendar although the binding keeps them private. */
+  detailFields: ReadonlySet<string>;
   /** The space's zone: where a timed Event without one of its own is wall clock. */
   spaceZone: string;
   /** Whether the change is the restore of a day of its series. */
   restoresDay: boolean;
+  /** Of a series: its days that are in another project, which no calendar is told (`event_days_elsewhere`). */
+  daysElsewhere: ReadonlySet<string>;
 }
 
 /**
@@ -129,7 +134,7 @@ export interface OverwritingCalendar {
 
 /**
  * The Event as the member's calendar should have it: its content from the space, its personal values and, for a
- * private binding, its description and link as the last snapshot has them. A timed Event without a zone is sent in the
+ * private binding, its description and link as the last snapshot has them, unless the change names them. A timed Event without a zone is sent in the
  * space's, an all-day one with the zone the snapshot has. An end that only the Event rules gave an event the provider
  * has without one is not sent.
  */
@@ -140,9 +145,12 @@ export function boundEventFields(target: PushedSpaceEvent, state: BoundRemoteEve
   const local = localEventFields(item.properties, target.spaceZone, isOverride);
   if (local === null) return null;
   const base = baseFieldsOf(snapshotFields(state.baseSnapshot));
-  const fields: RemoteEventFields = { ...local, alertMinutes: base.alertMinutes };
+  const exceptionDates = asCalendarHasDaysElsewhere(local.exceptionDates, base.exceptionDates, target.daysElsewhere);
+  const fields: RemoteEventFields = { ...local, exceptionDates, alertMinutes: base.alertMinutes };
   if (target.privateDetails) {
-    for (const key of PRIVATE_DETAIL_KEYS) assignBaseField(fields, base, key);
+    for (const key of PRIVATE_DETAIL_KEYS) {
+      if (!target.detailFields.has(key)) assignBaseField(fields, base, key);
+    }
   }
   // An exception is written under the start it has, whatever the item names.
   if (isOverride && base.recurrenceId !== null) fields.recurrenceId = base.recurrenceId;

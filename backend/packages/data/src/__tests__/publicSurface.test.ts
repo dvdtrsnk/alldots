@@ -1228,6 +1228,7 @@ const EXPECTED_RUNTIME_EXPORTS = [
   "wallClockToInstant",
   "weekBounds",
   "weeksOfMonth",
+  "withCalendarLocks",
   "withClient",
   "withMessageSpeechGuard",
   "withTransaction",

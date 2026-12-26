@@ -1,6 +1,7 @@
 // "This and all future events" of a local Event series with a `recurrence` rule: ending the series before a day, or
 // splitting it there into a new series that the client then edits. Both run in the caller's transaction and lock the
 // series row before any of its occurrence items, the order an occurrence's own writes take.
+import { moveDaysElsewhere } from "./eventDaysElsewhereStore.js";
 import { DateTime } from "luxon";
 import type { PoolClient } from "pg";
 import { z } from "zod";
@@ -295,7 +296,7 @@ function newSeriesProperties(
 }
 
 /** The occurrence stands for the new series' day `delta` days later and moves with it. */
-function repointPatch(occurrence: OccurrenceRow, newSeriesId: string, delta: number): Record<string, unknown> {
+export function repointPatch(occurrence: OccurrenceRow, newSeriesId: string, delta: number): Record<string, unknown> {
   const patch: Record<string, unknown> = { [EVENT_SERIES_ID_PROPERTY_KEY]: newSeriesId };
   if (delta === 0) return patch;
   for (const key of [EVENT_OCCURRENCE_DATE_PROPERTY_KEY, "date", "endDate"] as const) {
@@ -309,7 +310,7 @@ function repointPatch(occurrence: OccurrenceRow, newSeriesId: string, delta: num
  * The original start an occurrence names, moved to the day it now stands for; `null` when there is nothing to move. Only
  * an occurrence stored while its series followed a member's calendar names one.
  */
-function movedOriginalStart(occurrence: OccurrenceRow, delta: number): string | null {
+export function movedOriginalStart(occurrence: OccurrenceRow, delta: number): string | null {
   const start = occurrence.properties[EVENT_RECURRENCE_ID_PROPERTY_KEY];
   return delta === 0 || typeof start !== "string" ? null : shiftStart(start, delta);
 }
@@ -365,6 +366,7 @@ export async function splitEventSeries(
     userId,
   });
   await copyItemMemberValues(client, { fromItemId: series.id, toItemId: created.id });
+  await moveDaysElsewhere(client, series.id, created.id, from, delta);
 
   for (const occurrence of await lockOccurrencesFrom(client, events.id, seriesId, from)) {
     const propertiesPatch = repointPatch(occurrence, created.id, delta);

@@ -148,6 +148,23 @@ const KEYS: ItemKey[] = [
       ]),
   },
   {
+    table: "event_calendar_facts",
+    column: "event_id",
+    behaviour: "cascade",
+    insert: (c, id) => c.query("INSERT INTO event_calendar_facts (event_id) VALUES ($1)", [id]),
+  },
+  {
+    table: "event_days_elsewhere",
+    column: "series_id",
+    behaviour: "cascade",
+    insert: (c, id) =>
+      c.query(
+        `INSERT INTO event_days_elsewhere (series_id, day, item_series_id, item_day)
+         VALUES ($1, '2027-01-04', $1, '2027-01-04')`,
+        [id],
+      ),
+  },
+  {
     table: "event_merge_proposals",
     column: "event_item_id",
     behaviour: "cascade",
