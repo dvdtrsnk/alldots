@@ -166,9 +166,10 @@ class MailThreadStaleDraftTest : MainDispatcherTest() {
         vm.onAction(MailThreadAction.SendDraft("Dobrý den"))
         runCurrent()
 
-        assertEquals(0, drafts.send.count)
         gate.complete(Unit)
         runCurrent()
+
+        assertEquals(0, drafts.send.count)
         vm.close()
     }
 }
