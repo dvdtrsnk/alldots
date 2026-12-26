@@ -145,7 +145,8 @@ tenant_memberships (tenant_id, user_id)`, next to the single-column key to `user
   that member, in separate transactions. What crosses is the conversation the member added: the messages with their
   headers but Bcc, bodies and attachments, as copies with blobs of the space. No Bcc, draft, message only in Junk or
   Trash, flag, folder, label, mailbox, credential, signal, summary or personal link crosses. No other member causes a
-  read of the adder's mailbox. Taking a conversation out, or erasing the adder's account, erases every copy no other
+  read of the adder's mailbox, with one exception: when the owner ends the sharing of a project, each member's bodies
+  never read are asked for once more before the space is gone (`fetchKeptBodies`). Taking a conversation out, or erasing the adder's account, erases every copy no other
   member's source holds, past the trash, files included.
 - `project_transfer_blobs` and `project_transfer_pages` are tenant tables of a personal tenant that hold what a
   transfer prepared. The page rows of a share stay until its return, which finds by them the originals of items purged

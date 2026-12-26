@@ -5,7 +5,8 @@ Repository-Issue: sp-cfcf11ff-9a98-4a28-a40d-3ff5eea00bce
 ## Delivered behavior
 
 - The settle step `shareProjectMail` adds the threads of a shared project as their owner, through the add of
-  sp-20cf1b6b; the preview counts them as `shared.mailThreads` (`projectTransfer/shareMail.ts`).
+  sp-20cf1b6b (`projectTransfer/shareMail.ts`). `listProjectMailThreadIds` is the query a preview counts them with;
+  the preview itself is sp-5ba81059's (`shared.mailThreads`).
 - The move back returns the kept mail (`projectTransfer/returnMail.ts`): into the owner's own thread, or as mail
   without a mailbox. The refusal of a return for a space that holds kept mail is gone. Other members' links are
   deleted by the settle step `removeMemberMailLinks`.
@@ -20,6 +21,8 @@ Repository-Issue: sp-cfcf11ff-9a98-4a28-a40d-3ff5eea00bce
 
 ## Known limits
 
+- A body still missing at the return comes with its snippet; a personal mailbox-less message stores no reason, so a
+  content read answers `mailboxUnavailable`. A repeated prepare of a return asks for missing bodies again.
 - A thread gets one `Threads.project` edge. Further projects of the set are not linked back and are counted as
   unrestored pointers.
 - A message of the owner's own thread that was erased for good while the thread survives comes back from the copy.

@@ -22,7 +22,7 @@ import { listSpaceMembers } from "../tenancy/membershipsStore.js";
 import { getUserTenantBinding } from "../tenancy/tenantsStore.js";
 import { logger } from "./logger.js";
 import { insertRows, takeRows } from "./movedRows.js";
-import { deleteMailThreadLinks, listMailThreadLinks } from "./personalSpaceLinksStore.js";
+import { clearMailThreadLinkAddState, deleteMailThreadLinks, listMailThreadLinks } from "./personalSpaceLinksStore.js";
 import { insertEdgeWithRoom } from "./returnEdges.js";
 import type { ReturnedEdge, ReturnedItem, SpaceContent } from "./returnTake.js";
 import { requireDefinition, type SystemSchema } from "./systemSchema.js";
@@ -35,6 +35,8 @@ export interface TakenMail {
   attachments: readonly { messageItemId: string; blobId: string | null; row: string }[];
   aliases: readonly { toThreadId: string; row: string }[];
   sources: readonly SharedMailSource[];
+  /** The search documents of the messages: mail is not indexed again from its item, as other items are. */
+  searchRows: readonly { itemId: string; row: string }[];
 }
 
 interface TakenMessage {
@@ -54,6 +56,7 @@ const messageRow = z.object({
 });
 const attachmentRow = z.object({ message_item_id: z.uuid(), blob_id: z.uuid().nullable() });
 const aliasRow = z.object({ to_thread_id: z.uuid() });
+const searchRow = z.object({ item_id: z.uuid() });
 
 const normalized = (address: string | null | undefined): string | null => address?.trim().toLowerCase() ?? null;
 
@@ -64,10 +67,17 @@ export async function takeMail(client: PoolClient): Promise<TakenMail> {
   logger.debug({ sources: sources.length, contributions }, "Taking the kept mail out of the space");
   const aliases = await takeRows(client, "mail_thread_aliases", "true", []);
   const attachments = await takeRows(client, "mail_attachments", "true", []);
+  const searchRows = await takeRows(
+    client,
+    "item_search_index",
+    "x.item_id IN (SELECT m.item_id FROM mail_message_meta m WHERE m.tenant_id = x.tenant_id)",
+    [],
+  );
   const messages = await takeRows(client, "mail_message_meta", "true", []);
   const threads = await takeRows(client, "mail_threads", "true", []);
   return {
     sources,
+    searchRows: searchRows.map((row) => ({ itemId: searchRow.parse(JSON.parse(row)).item_id, row })),
     aliases: aliases.map((row) => ({ toThreadId: aliasRow.parse(JSON.parse(row)).to_thread_id, row })),
     attachments: attachments.map((row) => {
       const parsed = attachmentRow.parse(JSON.parse(row));
@@ -221,6 +231,7 @@ export async function insertKeptMail(
   mail: TakenMail,
   plan: KeptMailPlan,
   blobIds: ReadonlyMap<string, string>,
+  emailsDatabaseId: string,
 ): Promise<void> {
   const threadIds = new Map(foldedThreadIds(plan));
   const moved = mail.threads.filter((thread) => !plan.into.has(thread.id));
@@ -236,6 +247,13 @@ export async function insertKeptMail(
     mail.messages.filter((message) => !plan.folded.has(message.itemId)).map((message) => message.row),
     { thread_id: "coalesce(($2::jsonb ->> x.thread_id::text)::uuid, x.thread_id)" },
     [map],
+  );
+  await insertRows(
+    client,
+    "item_search_index",
+    mail.searchRows.filter((row) => !plan.folded.has(row.itemId)).map((row) => row.row),
+    { database_id: "$2::uuid" },
+    [emailsDatabaseId],
   );
   await insertRows(
     client,
@@ -319,14 +337,8 @@ export async function settleOwnThreadLinks(
       dropped += 1;
     }
   }
-  // What an add noted on the link means nothing on an edge.
-  const { rowCount } = await client.query(
-    `UPDATE personal_space_links SET metadata = metadata - 'askedAt' - 'pending' - 'intoThreadId' - 'pointer'
-      WHERE tenant_id = app_tenant_default() AND database_key = 'threads' AND relation_key = 'project'
-        AND item_b_tenant_id = $1`,
-    [spaceTenantId],
-  );
-  logger.debug({ links: rowCount ?? 0, dropped }, "Settled the owner's mail links of the returned space");
+  const settled = await clearMailThreadLinkAddState(client, spaceTenantId);
+  logger.debug({ links: settled, dropped }, "Settled the owner's mail links of the returned space");
   return dropped;
 }
 
@@ -399,7 +411,9 @@ export const fetchKeptBodies: TransferStep = {
           handleShareMailThreadTask(pool, runtime, { spaceId, threadId: sourceThreadId }),
         ),
       ).catch((error: unknown) => {
-        logger.info({ transferId: transfer.id, err: error }, "A kept body could not be read before the return");
+        // The class only: the error of a copy can carry the text of mail or the name of a file.
+        const errorName = error instanceof Error ? error.name : typeof error;
+        logger.info({ transferId: transfer.id, spaceId, errorName }, "A kept body could not be read before the return");
       });
       let timer: NodeJS.Timeout | undefined;
       await Promise.race([read, new Promise<void>((resolve) => (timer = setTimeout(resolve, left)))]);

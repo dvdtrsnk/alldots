@@ -5,7 +5,16 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { runInTenant } from "@alldots/shared";
 import { createRelationWithClient, deleteRelationWithClient } from "../chokePoint/relationOps.js";
 import { withTransaction } from "../db/pool.js";
+import { ConflictError } from "../errors.js";
 import { listMailThreads } from "../mail/mailThreadListQuery.js";
+import {
+  createMailThreadArchiveRouteHandler,
+  createMailThreadFlagRouteHandler,
+  createMailThreadReadRouteHandler,
+  createMailThreadRestoreRouteHandler,
+  createMailThreadTrashRouteHandler,
+} from "../mail/mailThreadRoutes.js";
+import { searchItemGroups } from "../search/searchItemsQuery.js";
 import { getMailSummary } from "../mail/mailSummary.js";
 import {
   createMailThreadSpaceProjectClearRouteHandler,
@@ -306,6 +315,45 @@ describe("returning a project with conversations", () => {
     expect(inbox.sort()).toEqual([linked.threadId, filed.threadId, unrelated.threadId].sort());
     expect(unread.unreadInbox).toBe(3);
     expect(third).toMatchObject({ unread: false, hasAttachment: true, mailboxes: [] });
+    expect((await list(owner, { box: "all", unread: true })).map((thread) => thread.threadId)).not.toContain(
+      third!.threadId,
+    );
+    const found = await runInTenant(owner.tenantId, () =>
+      searchItemGroups(pool, { q: "Garden", scope: ["mail"], perGroupLimit: 20, humanActor: true }),
+    );
+    expect(JSON.stringify(found)).toContain(third!.threadId);
+  });
+
+  it.each([
+    ["only mail without a mailbox", "third"],
+    ["mail with and without a mailbox", "linked"],
+  ] as const)("archives, trashes and reads a thread of %s, writing nothing for that mail", async (_, which) => {
+    const third = (await list(owner, { box: "all" })).find(
+      (thread) => ![linked.threadId, filed.threadId, unrelated.threadId].includes(thread.threadId),
+    )!;
+    const threadId = which === "third" ? third.threadId : linked.threadId;
+    const context = { params: { threadId }, identity: { user: { id: owner.userId } } };
+
+    await runInTenant(owner.tenantId, async () => {
+      await createMailThreadReadRouteHandler(pool)({ ...context, body: { read: true } });
+      await createMailThreadFlagRouteHandler(pool)({ ...context, body: { flagged: false } });
+      for (const handler of [createMailThreadArchiveRouteHandler, createMailThreadTrashRouteHandler]) {
+        expect((await handler(pool)(context)).status).toBe(200);
+      }
+      await createMailThreadRestoreRouteHandler(pool)(context).catch((error: unknown) => {
+        expect(error).toBeInstanceOf(ConflictError);
+      });
+    });
+
+    for (const table of ["mail_message_flag_sync_state", "mail_message_move_sync_state"]) {
+      expect(
+        await count(
+          owner.tenantId,
+          `${table} s JOIN mail_message_meta m ON m.tenant_id = s.tenant_id AND m.item_id = s.message_item_id
+            WHERE s.tenant_id = $1 AND m.mailbox_item_id IS NULL`,
+        ),
+      ).toBe(0);
+    }
   });
 
   it("leaves no mail row in the space and the member's mail as it was", async () => {

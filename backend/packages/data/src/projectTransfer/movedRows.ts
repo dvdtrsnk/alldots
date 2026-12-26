@@ -17,6 +17,7 @@ export type MovedTable =
   | "value_links"
   | "value_link_sources"
   | "agent_database_grants"
+  | "item_search_index"
   | "view_items"
   | "item_origins"
   | "project_mail_signals"

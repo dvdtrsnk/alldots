@@ -13,6 +13,7 @@ import { ConflictError } from "../errors.js";
 import { parseAddressListProperty } from "../mail/addressListParsing.js";
 import { reindexPersonEmailsWithClaims } from "../mail/personEmailIndexStore.js";
 import { settleProposalsOfReturnedProject } from "../inbox/proposalReferenceInvalidation.js";
+import { EMAILS_MODULE_ID } from "../seed/emailModuleKeys.js";
 import { enqueueTenantSearchReindex } from "../search/itemSearchFanout.js";
 import { CALENDARS_MODULE_ID } from "../seed/calendarsKeys.js";
 import { PEOPLE_MODULE_ID, PROJECTS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
@@ -160,7 +161,7 @@ async function bringContent(half: TransferHalf, content: SpaceContent, first: bo
   await insertItems(client, arriving, systemIds, ownerUserId);
   await repointSubpages(client, arrivingIds, folded);
   const arrives = new Set(arrivingIds);
-  await insertKeptMail(client, content.mail, mail, blobIds);
+  await insertKeptMail(client, content.mail, mail, blobIds, requireDatabaseId(target, EMAILS_MODULE_ID));
   await restorePreparations(client, new Map([...content.preparations].filter(([itemId]) => arrives.has(itemId))));
   await rewriteBlobReferences(
     client,

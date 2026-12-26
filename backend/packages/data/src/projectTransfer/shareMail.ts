@@ -4,20 +4,22 @@ import type { PoolClient } from "pg";
 import { runInTenant } from "@alldots/shared";
 import { getDatabaseByModuleId } from "../chokePoint/databasesStore.js";
 import { getPropertyByKey } from "../chokePoint/propertiesStore.js";
-import { createRelationIfAbsentWithClient } from "../chokePoint/relationOps.js";
 import { getRelationDefinitionByPropertyId, listRelationsForItem, otherSide } from "../chokePoint/relationsStore.js";
 import { withTransaction } from "../db/pool.js";
 import { ConflictError, NotFoundError, ValidationError } from "../errors.js";
+import { linkKeptContentEdges } from "../mail/sharedMail/keptContentEdges.js";
 import { listThreadsWithKeptMessages, readThreadWithAliases } from "../mail/sharedMail/personalConversation.js";
 import { listSharedMailSources } from "../mail/sharedMail/sharedMailStore.js";
 import { inKeptSpace } from "../mail/sharedMail/sharedMailSpace.js";
-import { asSharedMailWriter } from "../mail/sharedMail/sharedMailWriter.js";
-import { lockKeptMail, requireSpaceDatabaseId } from "../mail/sharedMail/spaceThreads.js";
 import { addThreadToSpaceProject, reconcileThreadAdds } from "../mail/sharedMail/threadSharing.js";
-import { EMAILS_MODULE_ID, THREADS_MODULE_ID } from "../seed/emailModuleKeys.js";
+import { THREADS_MODULE_ID } from "../seed/emailModuleKeys.js";
 import { listCopies } from "./copiesStore.js";
 import { logger } from "./logger.js";
-import { listUnaddedMailThreadPointers, type MailThreadLink } from "./personalSpaceLinksStore.js";
+import {
+  listThreadContentPointers,
+  listUnaddedMailThreadPointers,
+  type MailThreadLink,
+} from "./personalSpaceLinksStore.js";
 import type { TransferRun, TransferStep } from "./transferSteps.js";
 
 const THREADS_PER_BATCH = 50;
@@ -104,7 +106,6 @@ async function addLinkedThread(
 }
 
 interface ThreadEdge {
-  /** `Threads.tasks` or `Threads.attachments`. */
   key: "tasks" | "attachments";
   threadItemId: string;
   targetId: string;
@@ -115,18 +116,7 @@ interface ThreadEdge {
  * made, a copied file by the copy of the original the thread still has.
  */
 async function listThreadContentEdges(client: PoolClient, spaceId: string): Promise<ThreadEdge[]> {
-  const { rows } = await client.query<{ relation_key: "tasks" | "attachments"; item_a: string; item_b: string }>(
-    `SELECT relation_key, item_a, item_b FROM personal_space_links
-      WHERE tenant_id = app_tenant_default() AND database_key = 'threads' AND relation_key IN ('tasks', 'attachments')
-        AND item_a_tenant_id = tenant_id AND item_b_tenant_id = $1
-      ORDER BY id`,
-    [spaceId],
-  );
-  const edges: ThreadEdge[] = rows.map((row) => ({
-    key: row.relation_key,
-    threadItemId: row.item_a,
-    targetId: row.item_b,
-  }));
+  const edges: ThreadEdge[] = await listThreadContentPointers(client, spaceId);
   const copies = await listCopies(client, spaceId, "file");
   const threads = await getDatabaseByModuleId(client, THREADS_MODULE_ID);
   if (!threads || copies.size === 0) return edges;
@@ -143,62 +133,21 @@ async function listThreadContentEdges(client: PoolClient, spaceId: string): Prom
 
 /** Gives the kept thread of each of the owner's threads the edges to the tasks and files that are in the space. */
 async function linkKeptThreadContent({ pool, transfer }: TransferRun): Promise<void> {
-  const sources = await runInTenant(transfer.personalTenantId, () =>
+  const edges = await runInTenant(transfer.personalTenantId, () =>
     withTransaction(pool, async (client) => {
-      const edges = await listThreadContentEdges(client, transfer.spaceTenantId);
+      const reached = await listThreadContentEdges(client, transfer.spaceTenantId);
       const { rows } = await client.query<{ id: string; item_id: string }>(
         "SELECT id, item_id FROM mail_threads WHERE tenant_id = app_tenant_default() AND item_id = ANY($1::uuid[])",
-        [edges.map((edge) => edge.threadItemId)],
+        [reached.map((edge) => edge.threadItemId)],
       );
       const threadIds = new Map(rows.map((row) => [row.item_id, row.id]));
-      return edges.flatMap((edge) => {
-        const sourceThreadId = threadIds.get(edge.threadItemId);
-        return sourceThreadId === undefined ? [] : [{ ...edge, sourceThreadId }];
+      return reached.flatMap(({ key, threadItemId, targetId }) => {
+        const sourceThreadId = threadIds.get(threadItemId);
+        return sourceThreadId === undefined ? [] : [{ key, sourceThreadId, targetId }];
       });
     }),
   );
-  if (sources.length === 0) return;
-  await inKeptSpace(transfer.spaceTenantId, transfer.ownerUserId, "owner", () =>
-    withTransaction(pool, (client) =>
-      asSharedMailWriter(async () => {
-        await lockKeptMail(client);
-        const threadsDatabaseId = await requireSpaceDatabaseId(client, THREADS_MODULE_ID);
-        const kept = await listSharedMailSources(client, {
-          userId: transfer.ownerUserId,
-          sourceThreadIds: sources.map((source) => source.sourceThreadId),
-        });
-        for (const source of sources) {
-          const threadId = kept.find((row) => row.sourceThreadId === source.sourceThreadId)?.threadId;
-          if (threadId === undefined) continue;
-          await linkKeptEdge(client, threadsDatabaseId, threadId, source);
-        }
-      }),
-    ),
-  );
-}
-
-async function linkKeptEdge(
-  client: PoolClient,
-  threadsDatabaseId: string,
-  threadId: string,
-  edge: ThreadEdge,
-): Promise<void> {
-  const property = await getPropertyByKey(client, threadsDatabaseId, edge.key);
-  if (!property) throw new Error(`Threads.${edge.key} is not seeded`);
-  const { rows } = await client.query<{ item_id: string; target: boolean }>(
-    `SELECT t.item_id, EXISTS (SELECT 1 FROM items i WHERE i.tenant_id = t.tenant_id AND i.id = $2
-              AND i.deleted_at IS NULL) AS target
-       FROM mail_threads t WHERE t.tenant_id = app_tenant_default() AND t.id = $1`,
-    [threadId, edge.targetId],
-  );
-  const row = rows[0];
-  if (row === undefined || !row.target) return;
-  await createRelationIfAbsentWithClient(
-    client,
-    { relationPropertyId: property.id, callerItemId: row.item_id, targetItemId: edge.targetId },
-    // `Threads.attachments` is the mail's own.
-    { ownerProcess: EMAILS_MODULE_ID },
-  );
+  await linkKeptContentEdges(pool, { spaceId: transfer.spaceTenantId, userId: transfer.ownerUserId, edges });
 }
 
 /**

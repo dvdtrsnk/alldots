@@ -314,6 +314,32 @@ export async function confirmMailThreadLink(
   return (rowCount ?? 0) > 0;
 }
 
+/** The threads' pointers to the space that stand for an edge to a task or a file of it. */
+export async function listThreadContentPointers(
+  client: PoolClient,
+  spaceTenantId: string,
+): Promise<{ key: "tasks" | "attachments"; threadItemId: string; targetId: string }[]> {
+  const { rows } = await client.query<{ relation_key: "tasks" | "attachments"; item_a: string; item_b: string }>(
+    `SELECT relation_key, item_a, item_b FROM personal_space_links
+      WHERE tenant_id = app_tenant_default() AND database_key = 'threads' AND relation_key IN ('tasks', 'attachments')
+        AND item_a_tenant_id = tenant_id AND item_b_tenant_id = $1
+      ORDER BY id`,
+    [spaceTenantId],
+  );
+  return rows.map((row) => ({ key: row.relation_key, threadItemId: row.item_a, targetId: row.item_b }));
+}
+
+/** Drops what an add noted on the project links to the space; it means nothing once the link becomes an edge. */
+export async function clearMailThreadLinkAddState(client: PoolClient, spaceTenantId: string): Promise<number> {
+  const { rowCount } = await client.query(
+    `UPDATE personal_space_links SET metadata = metadata - 'askedAt' - 'pending' - 'intoThreadId' - 'pointer'
+      WHERE tenant_id = app_tenant_default() AND database_key = 'threads' AND relation_key = 'project'
+        AND item_b_tenant_id = $1`,
+    [spaceTenantId],
+  );
+  return rowCount ?? 0;
+}
+
 export async function listMailThreadLinks(
   client: PoolClient,
   filter: { threadItemIds?: readonly string[]; spaceId?: string; projectId?: string },
