@@ -223,13 +223,14 @@ export async function withdrawMailThreadLink(
   link: MailThreadLink,
   askedAt: string,
 ): Promise<boolean> {
-  await client.query(
+  const pointer = await client.query(
     `UPDATE personal_space_links SET metadata = metadata - 'askedAt' - 'pending' - 'intoThreadId' - 'pointer'
       WHERE tenant_id = app_tenant_default() AND database_key = 'threads' AND relation_key = 'project'
         AND item_a_tenant_id = tenant_id AND item_a = $1 AND item_b_tenant_id = $2 AND item_b = $3
         AND metadata ? 'pointer' AND metadata->>'askedAt' = $4`,
     [link.threadItemId, link.spaceId, link.projectId, askedAt],
   );
+  if (pointer.rowCount !== 0) return false;
   const { rowCount } = await client.query(
     `DELETE FROM personal_space_links
       WHERE tenant_id = app_tenant_default() AND database_key = 'threads' AND relation_key = 'project'
