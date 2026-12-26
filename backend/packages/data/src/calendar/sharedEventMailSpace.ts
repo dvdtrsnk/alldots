@@ -37,23 +37,24 @@ export function readSharedSpaceRole(pool: Pool, spaceId: string, userId: string)
 }
 
 /**
- * `work` in one transaction of the space, as the user; `null`, with nothing done, when the space is not `active` or the
- * user is no active member of it. Called from any scope with no transaction open.
+ * `work` in one transaction of the space, as the user, with the role that transaction holds; `null`, with nothing done,
+ * when the space is not `active` or the user is no active member of it. Called from any scope with no transaction open.
  */
 export async function inSharedSpace<T>(
   pool: Pool,
   spaceId: string,
   userId: string,
-  work: (client: PoolClient) => Promise<T>,
+  work: (client: PoolClient, role: MembershipRole) => Promise<T>,
 ): Promise<T | null> {
   const role = await readSharedSpaceRole(pool, spaceId, userId);
   if (role === null) return null;
   return runDetachedAsSystem("shared-event-mail", () =>
     runInSpace(spaceId, { userId, role }, () =>
-      // The transaction holds the membership; the space may have left `active` since the role was read.
-      withTransaction(pool, async (client) =>
-        (await getActiveSpaceMembership(client, spaceId, userId)) === null ? null : work(client),
-      ),
+      // Read again under the transaction's lock: the role or the space's state may have changed since.
+      withTransaction(pool, async (client) => {
+        const held = await getActiveSpaceMembership(client, spaceId, userId, { lock: "share" });
+        return held === null ? null : work(client, held.role);
+      }),
     ),
   );
 }

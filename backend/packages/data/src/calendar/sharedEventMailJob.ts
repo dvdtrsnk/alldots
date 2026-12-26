@@ -168,8 +168,8 @@ async function adoptMeeting(pool: Pool, { spaceId, eventId }: Meeting): Promise<
   });
   if (read === null) return;
   const { invitation, userId } = read;
-  if ((await readSharedSpaceRole(pool, spaceId, userId)) === "viewer") return;
-  const zone = await inSharedSpace(pool, spaceId, userId, async (client) => {
+  const zone = await inSharedSpace(pool, spaceId, userId, async (client, role) => {
+    if (role === "viewer") return null;
     const target = await lockLiveEvent(client, eventId);
     if (target === null) return null;
     const { events, event } = target;
@@ -190,7 +190,8 @@ async function adoptMeeting(pool: Pool, { spaceId, eventId }: Meeting): Promise<
   // Stored beside the earlier fields before the Event is written, so whichever of them the Event holds after a failure
   // between the commits is still taken for the invitation's.
   const given = await withTransaction(pool, (client) => addSharedAdoptedFields(client, spaceId, eventId, next));
-  const written = await inSharedSpace(pool, spaceId, userId, async (client) => {
+  const written = await inSharedSpace(pool, spaceId, userId, async (client, role) => {
+    if (role === "viewer") return false;
     const target = await lockLiveEvent(client, eventId);
     if (target === null) return false;
     const patch = adoptedEventPatch(given, next, target.event.properties);

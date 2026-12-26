@@ -1,4 +1,5 @@
 import type { Pool, PoolClient } from "pg";
+import { currentTenantScope } from "@alldots/shared";
 import { z } from "zod";
 import { getDatabaseByModuleId } from "../chokePoint/databasesStore.js";
 import { getItemById } from "../chokePoint/itemsStore.js";
@@ -137,6 +138,19 @@ async function participantsAfterWrite(
   return orderParticipants(participants, toManifestLocale(locale));
 }
 
+/**
+ * In a space these routes serve only a meeting whose guests were invited by mail, any other Event answering as an
+ * unknown one. Answers whether this is such a meeting.
+ */
+async function readServedGuestsByMail(client: PoolClient, eventId: string): Promise<boolean> {
+  const { guestsByMail } = await getMailFacts(client, eventId);
+  const scope = currentTenantScope();
+  if (!guestsByMail && scope?.kind === "tenant" && scope.member !== undefined) {
+    throw new NotFoundError("Event not found");
+  }
+  return guestsByMail;
+}
+
 /** For somebody else than the inviter of a shared meeting: a list that withdraws or invites a guest is refused. */
 async function assertGuestsKept(
   client: PoolClient,
@@ -182,7 +196,7 @@ export function createReplaceEventPeopleRouteHandler(pool: Pool) {
       return { status: 200, body: { people, invited: counts.invited, linkedOnly: counts.linkedOnly } };
     }
     return withTransaction(pool, async (client) => {
-      if ((await getMailFacts(client, input.eventId)).guestsByMail) await assertGuestsKept(client, input);
+      if (await readServedGuestsByMail(client, input.eventId)) await assertGuestsKept(client, input);
       const counts = await replaceEventPeople(client, input);
       const people = await participantsAfterWrite(client, eventId.toLowerCase(), ctx.identity.user.locale);
       return { status: 200, body: { people, invited: counts.invited, linkedOnly: counts.linkedOnly } };
@@ -217,7 +231,7 @@ export function createInviteEventPersonRouteHandler(pool: Pool) {
       return { status: 200, body: { people } };
     }
     return withTransaction(pool, async (client) => {
-      if ((await getMailFacts(client, input.eventId)).guestsByMail) {
+      if (await readServedGuestsByMail(client, input.eventId)) {
         await assertBoundEventWritable(client, input.eventId, "user");
       }
       await inviteEventPerson(client, input);

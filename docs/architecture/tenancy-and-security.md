@@ -587,6 +587,12 @@ Only these sources may supply a tenant identity:
 - the space id in the job that refreshes a shown companion event (`calendar/sharedCompanionJob.ts`), stored in a
   `shared_companion_events` row of the user's own tenant, once that user's `owner` membership in the space has been
   read, in the space's transaction too;
+- the space id in a job of a meeting reached by mail (`calendar/sharedEventMailJob.ts`) and in its invitation job,
+  queued by the server with the write that caused it, once the active membership of the tenant's user in it has been
+  read, before the space is entered and, for what is written there, in the space's transaction too. The facts, adoption
+  and invitation jobs also need the `shared_event_mail` row of that tenant; the answer job needs the membership alone;
+- `event_calendar_facts.invited_by`, which the job of a changed meeting reads from the space in scope, once that user's
+  active membership in it has been read;
 - a router function that resolves an external identifier.
 
 A tenant id from a request body, query string, caller-settable header, job payload
@@ -620,9 +626,12 @@ A request names a space through the space-scoped path `/api/spaces/<id>/api/<res
   state and task are `write`; the transcript list, detail, speakers, speaker candidates and summaries are `read`), and
   an event's page (`POST /api/events/pages/:ref`, `read`: a viewer opens the page of a stored Event, and the choke point
   refuses a viewer's materialization of a series occurrence), its tasks and its transcripts' action items (`read`). The
-  habit routes and an event's people and invitations stay personal; `GET
+  habit routes, an event's list of people and its invitations stay personal. `PUT /api/events/:id/people` and `POST
+  /api/events/:id/people/:personId/invite` are `write` and serve a meeting whose guests were invited by mail alone, any
+  other Event answering 404; `GET
   /api/calendar/events/:id/attendance` and `POST .../attendance/respond` are `read`, and `POST
-  .../attendance/invitees` is `write` and always refuses there. A space project's runs are any
+  .../attendance/invitees` is `write` and refuses there everybody but the user whose mailbox invited the guests of
+  such a meeting. A space project's runs are any
   member's to read (`GET /api/agent-runs?projectItemId=` and `GET /api/agent-runs/:id`, `read`); their steps and retry
   (`GET /api/agent-runs/:id/steps`, `POST /api/agent-runs/:id/retry`), the four approval request routes and a project's
   database grants (`GET` and `PATCH /api/projects/:id/database-grants`) are `owner`, as are the space's MCP servers

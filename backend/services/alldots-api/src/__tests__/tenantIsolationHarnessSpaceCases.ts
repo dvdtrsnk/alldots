@@ -803,6 +803,17 @@ export const SPACE_CASES: Record<string, SpaceCase> = {
     build: (ids) => POST(`/api/calendar/events/${ids.eventId}/attendance/respond`, { response: "accepted" }),
   },
   // A space sends no invitation.
+  // Both answer a meeting whose guests were invited by mail alone, which this Event is not.
+  "event people replace": {
+    success: 404,
+    slots: ["eventId"],
+    build: (ids) => PUT(`/api/events/${ids.eventId}/people`, { people: [], sendInvites: false }),
+  },
+  "event person invite": {
+    success: 404,
+    slots: ["eventId"],
+    build: (ids) => POST(`/api/events/${ids.eventId}/people/${ids.personId}/invite`, { mailboxId: randomUUID() }),
+  },
   "calendar event invitees": {
     success: 409,
     slots: ["eventId"],

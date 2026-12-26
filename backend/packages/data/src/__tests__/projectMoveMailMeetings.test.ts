@@ -8,7 +8,10 @@ import {
   createInviteEventPersonRouteHandler,
   createReplaceEventPeopleRouteHandler,
 } from "../calendar/eventParticipantsRouteHandlers.js";
-import { createChangeEventInviteesRouteHandler } from "../calendar/eventAttendanceRouteHandlers.js";
+import {
+  createChangeEventInviteesRouteHandler,
+  createEventAttendanceRouteHandler,
+} from "../calendar/eventAttendanceRouteHandlers.js";
 import { listCalendarLocks } from "../calendar/calendarLockRead.js";
 import { setEventInvitationDelivery } from "../calendar/eventInvitationJob.js";
 import { handleSharedMailPayload } from "../calendar/sharedEventMailJob.js";
@@ -479,6 +482,16 @@ describe("changes of the guests in the space", () => {
       inSpace(spaceId, actor, () => listCalendarLocks(pool, actor.userId, [sent.eventId]));
     expect(await lockOf(asOwner())).toEqual(new Map());
     expect(await lockOf(asMember())).toEqual(new Map([[sent.eventId, "guestsInvited"]]));
+
+    for (const [actor, may] of [
+      [asOwner(), true],
+      [asMember(), false],
+    ] as const) {
+      const read = await inSpace(spaceId, actor, () =>
+        createEventAttendanceRouteHandler(pool)({ params: { id: sent.eventId }, identity: identity(actor) }),
+      );
+      expect(read.body).toMatchObject({ canInvite: may, canRemove: may });
+    }
   });
 
   it("refuses to unlink a guest whose address a member has changed", async () => {

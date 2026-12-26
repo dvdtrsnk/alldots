@@ -663,6 +663,7 @@ export const manifest: ModuleManifest = {
       method: "PUT",
       path: "/api/events/:id/people",
       handlerExport: "createReplaceEventPeopleRouteHandler",
+      space: "write",
       // The participant-edge diff and the invitation jobs commit together under the Event's row lock; the
       // invitations use the system writer kind.
       justification: "transactional-semantics",
@@ -672,6 +673,7 @@ export const manifest: ModuleManifest = {
       method: "POST",
       path: "/api/events/:id/people/:personId/invite",
       handlerExport: "createInviteEventPersonRouteHandler",
+      space: "write",
       // The pending invitation, the missing organizer edge and the `REQUEST` job commit together under the
       // Event's row lock.
       justification: "transactional-semantics",
