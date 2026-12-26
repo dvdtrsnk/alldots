@@ -72,8 +72,11 @@ function inSpace<T>(sharing: Sharing, work: (client: PoolClient) => Promise<T>):
   );
 }
 
-/** Which of the originals have a row whose copy is not in the space. */
-async function findGoneCopies(sharing: Sharing, originalIds: readonly string[]): Promise<Set<string>> {
+/**
+ * Which of the originals have a row whose copy is not in the space, or `"refused"` when the person no longer writes
+ * there and so cannot tell.
+ */
+async function findGoneCopies(sharing: Sharing, originalIds: readonly string[]): Promise<Set<string> | "refused"> {
   if (originalIds.length === 0) return new Set();
   const rows = await inPersonal(sharing, (client) => lockCopyRows(client, sharing.spaceId, originalIds));
   // A copy with an offer may still be on its way into the space.
@@ -85,7 +88,7 @@ async function findGoneCopies(sharing: Sharing, originalIds: readonly string[]):
     );
     return new Set(items.map((item) => item.id));
   });
-  if (!found) return new Set();
+  if (!found) return "refused";
   return new Set(copyIds.filter((id) => !found.result.has(id)));
 }
 
@@ -155,6 +158,7 @@ export async function handleSyncSharedCopyTask(pool: Pool, payload: unknown): Pr
     sharing,
     unlinked.map((company) => company.id),
   );
+  if (gone === "refused") return;
   await syncCopy(sharing, originalId, { create: false, gone });
 }
 
@@ -222,13 +226,15 @@ export async function bringIntoSharedProject(
 
   let gone: ReadonlySet<string> = new Set();
   if (row && row.base !== null && row.offer === null) {
-    if (!(await findGoneCopies(sharing, [original.id])).has(row.copyId)) {
-      return { copy: { spaceId, itemId: row.copyId } };
-    }
+    const own = await findGoneCopies(sharing, [original.id]);
+    if (own === "refused") throw spaceReadOnlyError();
+    if (!own.has(row.copyId)) return { copy: { spaceId, itemId: row.copyId } };
     // Made anew: the copied subpages were under the old copy, and a company whose copy was purged too comes again.
     const companies = original.companies.map((company) => company.id);
     const parts = subpages.map((subpage) => subpage.copyId);
-    gone = new Set([row.copyId, ...parts, ...(await findGoneCopies(sharing, companies))]);
+    const goneCompanies = await findGoneCopies(sharing, companies);
+    if (goneCompanies === "refused") throw spaceReadOnlyError();
+    gone = new Set([row.copyId, ...parts, ...goneCompanies]);
   }
   const synced = await syncCopy(sharing, original.id, { create: true, gone });
   if (synced === "refused") throw spaceReadOnlyError();

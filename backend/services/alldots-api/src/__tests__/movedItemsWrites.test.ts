@@ -214,6 +214,33 @@ describe("a late write to what moved", () => {
     expect(uploaded).toMatchObject({ status: 201, space: shared.spaceId });
   });
 
+  it("follows an upload that attaches to an item of a project that came back", async () => {
+    const owner = await newPerson();
+    const project = await newProject(owner);
+    const shared = await share(owner, project.id);
+    await runTransferStrictly(harness.runtimePool, (await endShare(harness.runtimePool, owner, project.id)).id);
+    const uploaded = await call(owner, "POST", `/api/spaces/${shared.spaceId}/api/files`, "Seeds to sow", {
+      "Content-Type": "text/plain",
+      "X-Filename": "sow.txt",
+      "X-Attach-To-Item": project.dig,
+      "X-Attach-Relation": "tasks",
+    });
+    expect(uploaded).toMatchObject({ status: 201, space: "personal" });
+  });
+
+  it("answers with the item as stored when a personal value of a followed write is refused", async () => {
+    const owner = await newPerson();
+    const project = await newProject(owner);
+    const shared = await share(owner, project.id);
+
+    const late = await call(owner, "PATCH", `/api/items/${project.dig}`, {
+      properties: { name: "Late", manualOrder: "first" },
+      ifVersion: project.versions.dig,
+    });
+
+    expect(late).toMatchObject({ status: 200, space: shared.spaceId, body: { properties: { name: "Late" } } });
+  });
+
   it("follows a restore of a moved item that was trashed since", async () => {
     const owner = await newPerson();
     const project = await newProject(owner);

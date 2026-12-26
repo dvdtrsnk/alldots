@@ -124,7 +124,10 @@ internal class SpaceMembership(private val api: AuthenticatedApi) {
         }
 
     /** [refresh] with another way to [read] the list: a body of the shape of `GET /api/spaces`, `null` for none. */
-    internal suspend fun refreshBy(read: suspend () -> ApiResponse.Success?): Set<String>? = refresh(null, null, read)
+    internal suspend fun refreshBy(
+        requestTimeoutMillis: Long,
+        read: suspend () -> ApiResponse.Success?,
+    ): Set<String>? = refresh(null, requestTimeoutMillis, read)
 
     private suspend fun refresh(
         unlisted: String?,

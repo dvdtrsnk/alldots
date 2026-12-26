@@ -46,6 +46,27 @@ function readCopies(pool: Pool, user: MovedItemUser, spaceId: string): Promise<M
   );
 }
 
+/** Those whose copy is in the space and not in the trash: a row outlives a copy a member removed there. */
+async function liveCopies(
+  pool: Pool,
+  user: MovedItemUser,
+  space: TenantPlace,
+  copies: ReadonlyMap<string, string>,
+): Promise<[string, string][]> {
+  if (copies.size === 0) return [];
+  const live = await inPlace(user, space, () =>
+    withTransaction(pool, async (client) => {
+      const { rows } = await client.query<{ id: string }>(
+        `SELECT id FROM items
+          WHERE tenant_id = app_tenant_default() AND id = ANY($1::uuid[]) AND deleted_at IS NULL`,
+        [[...copies.values()]],
+      );
+      return new Set(rows.map((row) => row.id));
+    }),
+  );
+  return [...copies].filter(([, copy]) => live.has(copy));
+}
+
 interface Words {
   ids: Map<string, string>;
   optionKeys: Map<string, Map<string, string>>;
@@ -83,7 +104,8 @@ async function toPersonal(pool: Pool, user: MovedItemUser, source: TranslationSo
 async function fromPersonal(pool: Pool, user: MovedItemUser, target: TenantPlace): Promise<Map<string, string>> {
   if (target.member === null) return new Map();
   const ids = mapSystemIds(await readSchema(pool, user, personalPlace(user)), await readSchema(pool, user, target));
-  for (const [original, copy] of await readCopies(pool, user, target.tenantId)) ids.set(original, copy);
+  const copies = await liveCopies(pool, user, target, await readCopies(pool, user, target.tenantId));
+  for (const [original, copy] of copies) ids.set(original, copy);
   return ids;
 }
 
