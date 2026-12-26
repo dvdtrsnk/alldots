@@ -147,6 +147,10 @@ public struct ItemDetailsState: Equatable, Sendable {
     public var bindingRefused = false
     /// The server refused a change of the event because its calendar decides about it, also one made before.
     public var refusal: LockRefusal?
+    /// In a shared project, the person's own people who have no copy there; they are listed after `personChoices`.
+    public var ownPersonChoices: [EntityRef] = []
+    /// The question before a person of the person's own is brought into the shared project.
+    public var bring: BringQuestion?
     /// The IANA name of the space's time zone, which the sheet's days and times are in; `nil` in the personal tenant
     /// and when the person's zone is known to be the same.
     public var timezone: String?

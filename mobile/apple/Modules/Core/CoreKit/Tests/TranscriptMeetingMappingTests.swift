@@ -64,7 +64,7 @@ final class TranscriptMeetingMappingTests: XCTestCase {
                 phase: shared, failure: .notFound, refreshing: false, title: "", date: nil, durationSeconds: nil,
                 language: nil, status: nil, eventId: nil, eventName: nil, project: nil, company: nil, people: [],
                 summary: nil, decisions: [], actionItems: [], tab: .summary, query: "", segments: [], matchCount: 0,
-                speakerMenu: nil, candidates: [], candidatesLoading: false, player: SharedSDK.TranscriptPlayer(
+                speakerMenu: nil, candidates: [], ownCandidates: [], bring: nil, candidatesLoading: false, player: SharedSDK.TranscriptPlayer(
                     available: false, failed: false, playing: false, position: 0, duration: 0, rate: 1
                 ), working: false, writeFailure: nil, readable: false, inSpace: false, readOnly: false,
                 picker: nil, move: emptyMove(), canSetProject: false
@@ -244,6 +244,7 @@ private func transcriptState() -> SharedSDK.TranscriptState {
         matchCount: 2,
         speakerMenu: "S3",
         candidates: [SharedSDK.TranscriptCandidateRow(personId: "p3", name: "Jana", current: true)],
+        ownCandidates: [], bring: nil,
         candidatesLoading: true,
         player: SharedSDK.TranscriptPlayer(
             available: true, failed: false, playing: true, position: 12.5, duration: 100, rate: 1.5

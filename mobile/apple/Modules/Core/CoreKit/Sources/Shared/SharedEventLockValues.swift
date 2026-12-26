@@ -17,6 +17,7 @@ extension CoreKit.LockRefusal {
     init(_ refusal: SharedSDK.LockRefusal) {
         switch refusal {
         case .eventLocked: self = .eventLocked
+        case .recordLocked: self = .recordLocked
         }
     }
 }

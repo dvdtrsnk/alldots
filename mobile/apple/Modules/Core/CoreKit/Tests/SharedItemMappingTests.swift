@@ -192,7 +192,7 @@ final class SharedItemMappingTests: XCTestCase {
             ownsSpace: false,
             readOnly: false,
             attribution: nil,
-            picture: nil, move: noMove(), calendarLock: nil, personalLinks: []
+            picture: nil, move: noMove(), calendarLock: nil, personalLinks: [], sharedRecord: nil, bring: nil, question: nil, refusal: nil
         )
         XCTAssertEqual(
             SharedItemScreenModel.state(state).project,
@@ -242,7 +242,7 @@ final class SharedItemMappingTests: XCTestCase {
             ownsSpace: false,
             readOnly: false,
             attribution: nil,
-            picture: nil, move: noMove(), calendarLock: nil, personalLinks: []
+            picture: nil, move: noMove(), calendarLock: nil, personalLinks: [], sharedRecord: nil, bring: nil, question: nil, refusal: nil
         )
         let mapped = SharedItemScreenModel.state(state)
         XCTAssertEqual(mapped.phase, .error)
@@ -341,7 +341,7 @@ private extension SharedItemMappingTests {
                 name: "Company",
                 loading: false,
                 failure: SharedSDK.Failed(kind: nil),
-                candidates: pickerCandidates()
+                candidates: pickerCandidates(), own: []
             ),
             deletion: SharedSDK.DeletionView(loading: false, failure: nil, impact: impact(), deleting: true),
             project: nil,
@@ -355,7 +355,7 @@ private extension SharedItemMappingTests {
             readOnly: readOnly,
             attribution: attribution,
             picture: SharedSDK.ItemPicture(propertyKey: "cover", blobId: "b1"),
-            move: noMove(), calendarLock: calendarLock, personalLinks: []
+            move: noMove(), calendarLock: calendarLock, personalLinks: [], sharedRecord: nil, bring: nil, question: nil, refusal: nil
         )
     }
 

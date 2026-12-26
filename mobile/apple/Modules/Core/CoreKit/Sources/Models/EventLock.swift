@@ -11,4 +11,6 @@ public enum EventLock: CaseIterable, Equatable, Sendable {
 public enum LockRefusal: CaseIterable, Equatable, Sendable {
 
     case eventLocked
+    /// The item is a copy of a health record, or a file or subpage of one.
+    case recordLocked
 }

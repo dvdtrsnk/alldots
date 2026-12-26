@@ -241,7 +241,7 @@ final class SharedCollectionMappingTests: XCTestCase {
             readOnly: false,
             table: nil,
             closeOffer: nil,
-            unavailableProjects: [], move: noMove(), refusal: nil
+            unavailableProjects: [], move: noMove(), refusal: nil, bring: nil
         )
         let mapped = SharedCollectionScreenModel.state(failed)
         XCTAssertEqual(mapped, CollectionState(phase: .error, failure: .unauthorized))
@@ -298,7 +298,7 @@ private extension SharedCollectionMappingTests {
             tree: nil, inSpace: false, readOnly: false,
             table: SharedSDK.CollectionTable(titleKey: "name", titleName: "Name", columns: [], rows: [], sort: nil),
             closeOffer: SharedSDK.CloseOffer(status: "done", count: 2),
-            unavailableProjects: [], move: noMove(), refusal: nil
+            unavailableProjects: [], move: noMove(), refusal: nil, bring: nil
         )
     }
 
@@ -378,7 +378,7 @@ private extension SharedCollectionMappingTests {
             readOnly: readOnly,
             table: nil,
             closeOffer: nil,
-            unavailableProjects: [], move: noMove(), refusal: lockRefusal
+            unavailableProjects: [], move: noMove(), refusal: lockRefusal, bring: nil
         )
     }
 

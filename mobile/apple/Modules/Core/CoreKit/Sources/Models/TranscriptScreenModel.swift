@@ -203,6 +203,10 @@ public struct TranscriptState: Equatable, Sendable {
     public var move: ItemMoveView
     /// Whether the person can change the project.
     public var canSetProject: Bool
+    /// In a shared project, the person's own people who have no copy there; they are listed after `candidates`.
+    public var ownCandidates: [TranscriptCandidateRow]
+    /// The question before a person of the person's own is brought into the shared project to speak there.
+    public var bring: BringQuestion?
 
     public init(
         phase: TranscriptPhase = .loading,
@@ -236,7 +240,9 @@ public struct TranscriptState: Equatable, Sendable {
         readOnly: Bool = false,
         picker: TranscriptProjectPicker? = nil,
         move: ItemMoveView = ItemMoveView(),
-        canSetProject: Bool = false
+        canSetProject: Bool = false,
+        ownCandidates: [TranscriptCandidateRow] = [],
+        bring: BringQuestion? = nil
     ) {
         self.phase = phase
         self.failure = failure
@@ -270,6 +276,8 @@ public struct TranscriptState: Equatable, Sendable {
         self.picker = picker
         self.move = move
         self.canSetProject = canSetProject
+        self.ownCandidates = ownCandidates
+        self.bring = bring
     }
 }
 
@@ -298,6 +306,9 @@ public enum TranscriptAction: Equatable, Sendable {
     case openSpeakerMenu(speaker: String)
     case closeSpeakerMenu
     case assignSpeaker(personId: String?)
+    /// Brings the person of `bring` into the shared project and names the voice with the copy.
+    case confirmBring
+    case dismissBring
     case addTask(itemId: Int)
     case follow(itemId: Int)
     case undo(itemId: Int)

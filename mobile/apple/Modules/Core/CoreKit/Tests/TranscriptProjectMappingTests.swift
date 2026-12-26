@@ -56,7 +56,7 @@ final class TranscriptProjectMappingTests: XCTestCase {
             language: nil, status: nil, eventId: nil, eventName: nil,
             project: SharedSDK.TranscriptContextItem(id: "p1", name: "Chata", inherited: false, isShared: true),
             company: nil, people: [], summary: nil, decisions: [], actionItems: [], tab: .summary, query: "",
-            segments: [], matchCount: 0, speakerMenu: nil, candidates: [], candidatesLoading: false,
+            segments: [], matchCount: 0, speakerMenu: nil, candidates: [], ownCandidates: [], bring: nil, candidatesLoading: false,
             player: SharedSDK.TranscriptPlayer(
                 available: false, failed: false, playing: false, position: 0, duration: 0, rate: 1
             ),

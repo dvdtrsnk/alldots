@@ -81,7 +81,11 @@ extension SharedTranscriptScreenModel {
             readOnly: state.readOnly,
             picker: state.picker.map(projectPicker),
             move: CoreKit.ItemMoveView(state.move),
-            canSetProject: state.canSetProject
+            canSetProject: state.canSetProject,
+            ownCandidates: state.ownCandidates.map {
+                TranscriptCandidateRow(personId: $0.personId, name: $0.name, current: $0.current)
+            },
+            bring: state.bring.map(CoreKit.BringQuestion.init)
         )
     }
 
@@ -194,6 +198,8 @@ extension SharedTranscriptScreenModel {
         case .project(let action): projectAction(action)
         case .openEvent: SharedSDK.TranscriptActionOpenEvent.shared
         case .dismissFailure: SharedSDK.TranscriptActionDismissFailure.shared
+        case .confirmBring: SharedSDK.TranscriptActionConfirmBring.shared
+        case .dismissBring: SharedSDK.TranscriptActionDismissBring.shared
         }
     }
 

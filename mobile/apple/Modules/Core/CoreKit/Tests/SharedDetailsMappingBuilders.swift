@@ -208,7 +208,7 @@ extension SharedDetailsMappingTests {
             choices: choices,
             projectChoices: projectChoices,
             projectSearch: projectSearch,
-            personChoices: personChoices,
+            personChoices: personChoices, ownPersonChoices: [], bring: nil,
             notice: notice,
             attendance: attendance,
             repeating: repeating, askingScope: askingScope,

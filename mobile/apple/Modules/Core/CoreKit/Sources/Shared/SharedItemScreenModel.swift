@@ -69,7 +69,11 @@ extension SharedItemScreenModel {
             picture: state.picture.map(ItemPicture.init),
             move: ItemMoveView(state.move),
             personalLinks: state.personalLinks.map(personalLinks),
-            calendarLock: state.calendarLock.map(EventLock.init)
+            calendarLock: state.calendarLock.map(EventLock.init),
+            sharedRecord: state.sharedRecord.map(CoreKit.SharedRecord.init),
+            bring: state.bring.map(CoreKit.BringQuestion.init),
+            question: state.question.map(CoreKit.RecordTakeOut.init),
+            refusal: state.refusal.map(LockRefusal.init)
         )
     }
 
@@ -84,6 +88,11 @@ extension SharedItemScreenModel {
         case .dismissWriteFailure: SharedSDK.ItemActionDismissWriteFailure.shared
         case .confirmMove: SharedSDK.ItemActionConfirmMove.shared
         case .dismissMove: SharedSDK.ItemActionDismissMove.shared
+        case .confirmBring: SharedSDK.ItemActionConfirmBring.shared
+        case .linkOnlyForMe: SharedSDK.ItemActionLinkOnlyForMe.shared
+        case .dismissBring: SharedSDK.ItemActionDismissBring.shared
+        case .confirmTakeOut: SharedSDK.ItemActionConfirmTakeOut.shared
+        case .dismissTakeOut: SharedSDK.ItemActionDismissTakeOut.shared
         case .edit(let edit): editAction(edit)
         case .picker(let picker): pickerAction(picker)
         case .page(let page): pageAction(page)
@@ -280,7 +289,8 @@ extension SharedItemScreenModel {
             name: picker.name,
             loading: picker.loading,
             failure: picker.failure.map(Failed.init),
-            candidates: picker.candidates.map(FieldTarget.init)
+            candidates: picker.candidates.map(FieldTarget.init),
+            own: picker.own.map(FieldTarget.init)
         )
     }
 
