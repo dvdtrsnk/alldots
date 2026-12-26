@@ -21,6 +21,7 @@ export type MovedTable =
   | "item_origins"
   | "project_mail_signals"
   | "idempotent_responses"
+  | "project_heartbeats"
   | "docs"
   | "doc_snapshots"
   | "doc_updates"
