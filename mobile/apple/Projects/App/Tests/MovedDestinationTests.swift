@@ -14,7 +14,8 @@ final class MovedDestinationTests: XCTestCase {
     // MARK: - Tests
     @MainActor
     func testAPageAsksTheNewTenantOnceForAMoveToldTwiceAlsoUnderALaterScreenAndASheet() async throws {
-        let (scene, stack, space, window) = try await scene()
+        let (scene, space, window) = try await scene()
+        let stack = try XCTUnwrap(scene.navigation.stack(for: .overview) as? NavigatorStackAdapter)
         scene.navigation.push(project, in: .overview)
         scene.navigation.push(.inbox(tab: .overview), in: .overview)
         scene.navigation.presentSheet(.calendars, from: .overview)
@@ -30,7 +31,7 @@ final class MovedDestinationTests: XCTestCase {
 
     @MainActor
     func testTheTasksOfAProjectStayTheSameScreen() async throws {
-        let (scene, _, space, window) = try await scene()
+        let (scene, space, window) = try await scene()
         let tasks = AppDestination.tasks(TasksStart(tab: .all, projectId: "p1"), tab: .overview)
         scene.navigation.push(tasks, in: .overview)
 
@@ -45,7 +46,7 @@ final class MovedDestinationTests: XCTestCase {
     /// An open picker holds the item page, as a typed field does.
     @MainActor
     func testAHeldPageStaysAndIsExchangedOnceReleased() async throws {
-        let (scene, _, first, window) = try await scene()
+        let (scene, first, window) = try await scene()
         let second = RecordingSpaceModels()
         models.spaceModels["s2"] = second
         scene.navigation.push(
@@ -70,7 +71,7 @@ final class MovedDestinationTests: XCTestCase {
 
     @MainActor
     func testAnEventsSheetKeepsThePageItShowsAndWhatThatPagePushed() async throws {
-        let (scene, _, first, window) = try await scene()
+        let (scene, first, window) = try await scene()
         let second = RecordingSpaceModels()
         models.spaceModels["s2"] = second
         let event = ItemDetailsTarget(kind: .event, id: "e1", tab: .overview, opening: .page, space: "s1")
@@ -93,14 +94,13 @@ final class MovedDestinationTests: XCTestCase {
     // MARK: - Helpers
     @MainActor
     private func scene() async throws
-        -> (AppComposition, NavigatorStackAdapter, RecordingSpaceModels, SceneWindow) {
+        -> (AppComposition, RecordingSpaceModels, SceneWindow) {
         let space = RecordingSpaceModels()
         models.spaceModels["s1"] = space
         let window = try SceneWindow(closedAfter: self)
         let scene = AppComposition(models: models)
         try await window.show(AppScene(composition: scene))
         try await eventually { scene.navigation.stack(for: .overview) != nil }
-        let stack = try XCTUnwrap(scene.navigation.stack(for: .overview) as? NavigatorStackAdapter)
-        return (scene, stack, space, window)
+        return (scene, space, window)
     }
 }

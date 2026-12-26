@@ -80,26 +80,26 @@ final class MovedScreensTests: XCTestCase {
         .calendarAgenda(day: "2026-12-25")
     ]
 
-    private func move(_ id: String, _ from: String?, _ to: String?, everything: Bool = false) -> MovedItem {
-        MovedItem(itemId: id, from: from, to: to, everything: everything)
+    private func move(_ id: String, _ from: String?, _ target: String?, everything: Bool = false) -> MovedItem {
+        MovedItem(itemId: id, from: from, to: target, everything: everything)
     }
 
     // MARK: - Destinations
     @MainActor
     func testEachDestinationFollowsAsTheTableSaysInBothDirections() {
-        let directions: [(from: String?, to: String?)] = [(nil, "s1"), ("s1", nil), ("s1", "s2")]
-        for (from, to) in directions {
+        let directions: [(from: String?, target: String?)] = [(nil, "s1"), ("s1", nil), ("s1", "s2")]
+        for (from, target) in directions {
             for item in following {
                 let start = item.destination(from)
-                XCTAssertEqual(start.moved(by: move("p1", from, to)), item.one?(to) ?? start, "\(item.name)")
-                XCTAssertEqual(
-                    start.moved(by: move("p1", from, to, everything: true)), item.all?(to) ?? start, "\(item.name)"
-                )
-                XCTAssertEqual(start.moved(by: move("other", from, to)), start, "\(item.name)")
-                XCTAssertEqual(start.moved(by: move("p1", "elsewhere", to, everything: true)), start, "\(item.name)")
+                XCTAssertEqual(start.moved(by: move("p1", from, target)), item.one?(target) ?? start, "\(item.name)")
+                let whole = move("p1", from, target, everything: true)
+                XCTAssertEqual(start.moved(by: whole), item.all?(target) ?? start, "\(item.name)")
+                XCTAssertEqual(start.moved(by: move("other", from, target)), start, "\(item.name)")
+                let elsewhere = move("p1", "elsewhere", target, everything: true)
+                XCTAssertEqual(start.moved(by: elsewhere), start, "\(item.name)")
             }
             for destination in staying {
-                XCTAssertEqual(destination.moved(by: move("p1", from, to, everything: true)), destination)
+                XCTAssertEqual(destination.moved(by: move("p1", from, target, everything: true)), destination)
             }
         }
     }

@@ -363,8 +363,7 @@ private extension CollectionScreen {
 
     /// The quick filter the collection is narrowed by, shown under the title.
     var selectedQuickFilterLabel: String {
-        let state = viewModel.state
-        return state.quickFilters.first { $0.key == state.selectedQuickFilter }?.label ?? ""
+        viewModel.state.quickFilters.first { $0.key == viewModel.state.selectedQuickFilter }?.label ?? ""
     }
 
     /// The name of the collection, or the one it had when it was last seen while its first read is still out.
@@ -398,5 +397,4 @@ private extension CollectionScreen {
             set: { if !$0 { viewModel.send(.dismissWriteFailure) } }
         )
     }
-
 }

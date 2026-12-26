@@ -163,9 +163,10 @@ extension NavigationContext {
 
     /// Closes the stacks that hold something of a lost space in each tab that has something of that space in front:
     /// their sheets close and they show their roots. The Overview tab is then shown and the notice raised that the
-    /// project is gone, unless one is shown already. A space no stack holds anything of any more is forgotten, without a notice when its screens left
-    /// otherwise. Whoever shows a stack calls this each time the stack's depth or its sheet changed, or a
-    /// sheet showed or hid the stack. Nothing happens while something covers the whole window.
+    /// project is gone, unless one is shown already. A space no stack holds anything of any more is forgotten,
+    /// without a notice when its screens left otherwise. Whoever shows a stack calls this each time the stack's
+    /// depth or its sheet changed, or a sheet showed or hid the stack. Nothing happens while something covers the
+    /// whole window.
     func closeLostSpaces() {
         leaveAbandonedProjects()
         guard !isBlocked, !lostSpaces.isEmpty else { return }

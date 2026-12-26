@@ -179,6 +179,10 @@ final class CollectionsNavigationTests: XCTestCase {
         XCTAssertEqual(overview.pushed, [.notes(itemId: "n1", tab: .overview, trail: ["Garden"])])
         XCTAssertEqual(overview.pushedAtLastDismissal, 0, "The sheet must close before the page is pushed")
     }
+}
+
+// MARK: - Routes of a project
+extension CollectionsNavigationTests {
 
     @MainActor
     func testTheTasksOfAProjectOpenAllItsTasksOnTheStackOfTheCollection() {

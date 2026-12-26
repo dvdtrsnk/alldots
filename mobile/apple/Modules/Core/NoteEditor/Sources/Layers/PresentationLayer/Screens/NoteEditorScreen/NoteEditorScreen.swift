@@ -388,9 +388,8 @@ private extension NoteEditorScreen {
 
     func saveLink(_ address: String?) {
         guard let selection else { return }
-        viewModel.typing(
-            .setLink(blockId: selection.blockId, start: selection.start, end: selection.end, address: address)
-        )
+        let (blockId, start, end) = (selection.blockId, selection.start, selection.end)
+        viewModel.typing(.setLink(blockId: blockId, start: start, end: end, address: address))
     }
 
     /// Editing ends when the edited block loses focus, unless the style list or the link dialog took it.

@@ -217,8 +217,11 @@ final class SharingViewModelTests: XCTestCase {
             XCTAssertEqual(model.actions, [action], "\(confirmation)")
         }
     }
+}
 
-    // MARK: - Endings
+// MARK: - Endings
+extension SharingViewModelTests {
+
     @MainActor
     func testADeletionThatEndsAfterTheSheetWasClosedStillLeavesThePageAndARefusedOneDoesNot() async throws {
         for (refused, expected) in [(false, 1), (true, 0)] {

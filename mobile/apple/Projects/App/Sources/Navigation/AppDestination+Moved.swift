@@ -3,57 +3,60 @@ import CoreKit
 // MARK: - Moves
 extension AppDestination {
 
+    // swiftlint:disable cyclomatic_complexity
     /// Where the screen is once `item` is in another tenant; itself when the move does not concern it. The ids of the
     /// databases differ in each tenant, so a collection that moves forgets its database's id.
     func moved(by item: MovedItem) -> AppDestination {
         guard space == item.from else { return self }
-        let to = item.to
+        let tenant = item.to
         func concerns(_ id: String?) -> Bool { item.everything || id == item.itemId }
         switch self {
         case .collectionItem(let id, let databaseKey, let tab, _):
-            return concerns(id) ? .collectionItem(itemId: id, databaseKey: databaseKey, tab: tab, space: to) : self
+            return concerns(id) ? .collectionItem(itemId: id, databaseKey: databaseKey, tab: tab, space: tenant) : self
         case .itemSheet(let id, let databaseKey, let tab, _):
-            return concerns(id) ? .itemSheet(itemId: id, databaseKey: databaseKey, tab: tab, space: to) : self
+            return concerns(id) ? .itemSheet(itemId: id, databaseKey: databaseKey, tab: tab, space: tenant) : self
         case .notes(let id, let tab, let trail, let focusTitle, _):
             return concerns(id)
-                ? .notes(itemId: id, tab: tab, trail: trail, focusTitle: focusTitle, space: to)
+                ? .notes(itemId: id, tab: tab, trail: trail, focusTitle: focusTitle, space: tenant)
                 : self
         case .transcript(let id, let tab, _):
-            return concerns(id) ? .transcript(recordingId: id, tab: tab, space: to) : self
+            return concerns(id) ? .transcript(recordingId: id, tab: tab, space: tenant) : self
         case .sempProjectAgent(let id, let tab, _):
-            return concerns(id) ? .sempProjectAgent(projectId: id, tab: tab, space: to) : self
+            return concerns(id) ? .sempProjectAgent(projectId: id, tab: tab, space: tenant) : self
         case .details(var target):
             // An occurrence of a series is named by the series and its day.
             guard concerns(target.id) || concerns(target.id.split(separator: "@").first.map(String.init)) else {
                 return self
             }
-            target.space = to
+            target.space = tenant
             return .details(target)
         case .tasks(let start, let tab, _):
-            return concerns(start.projectId) ? .tasks(start, tab: tab, space: to) : self
+            return concerns(start.projectId) ? .tasks(start, tab: tab, space: tenant) : self
         case .collection(let target, let tab, _):
             return movedCollection(target, tab: tab, by: item)
         case .recordings(let tab, _):
-            return item.everything ? .recordings(tab: tab, space: to) : self
+            return item.everything ? .recordings(tab: tab, space: tenant) : self
         case .space(_, _, let tab):
             return item.everything
-                ? .collectionItem(itemId: item.itemId, databaseKey: "projects", tab: tab, space: to)
+                ? .collectionItem(itemId: item.itemId, databaseKey: "projects", tab: tab, space: tenant)
                 : self
         case .sempSpaceRun(let runId, let messageId, let tab, _):
             guard item.everything else { return self }
-            guard let to else { return .sempProjectAgent(projectId: item.itemId, tab: tab, space: nil) }
-            return .sempSpaceRun(runId: runId, messageId: messageId, tab: tab, space: to)
+            guard let tenant else { return .sempProjectAgent(projectId: item.itemId, tab: tab, space: nil) }
+            return .sempSpaceRun(runId: runId, messageId: messageId, tab: tab, space: tenant)
         case .mailList(let start, let title, let tab):
             return movedMail(start, title: title, tab: tab, by: item)
         case .projectMailSignals(let id, let tab):
-            guard item.from == nil, id == item.itemId, let to else { return self }
-            return .mailList(Self.mail(ofProject: id, in: to), title: nil, tab: tab)
+            guard item.from == nil, id == item.itemId, let tenant else { return self }
+            return .mailList(Self.mail(ofProject: id, in: tenant), title: nil, tab: tab)
         case .pending, .profile, .sleepPlan, .sleepNight, .calendars, .invitations, .projectSharing, .newItem,
              .inbox, .mailThread, .mailFolders, .mailCompose, .sempStatus, .appBlockingSettings, .habits,
              .calendarAgenda:
             return self
         }
     }
+
+    // swiftlint:enable cyclomatic_complexity
 
     /// The destination without the space for the screens that stay the same ones in the other tenant: the tasks of a
     /// project, which are read from every tenant, and the sheet of an event, whose pages are exchanged inside it.
@@ -105,17 +108,18 @@ extension AppDestination {
         var moved = start
         if let project = start.spaceProject {
             guard item.everything || project.projectId == item.itemId else { return self }
-            if let to = item.to {
-                moved.spaceProject = MailSpaceProjectRef(spaceId: to, projectId: project.projectId)
+            if let tenant = item.to {
+                moved.spaceProject = MailSpaceProjectRef(spaceId: tenant, projectId: project.projectId)
             } else {
                 moved.spaceProject = nil
                 moved.projectId = project.projectId
             }
         } else {
-            guard item.from == nil, let projectId = start.projectId, projectId == item.itemId, let to = item.to else {
+            guard item.from == nil, let projectId = start.projectId, projectId == item.itemId,
+                  let tenant = item.to else {
                 return self
             }
-            moved = Self.mail(ofProject: projectId, in: to)
+            moved = Self.mail(ofProject: projectId, in: tenant)
         }
         return .mailList(moved, title: title, tab: tab)
     }

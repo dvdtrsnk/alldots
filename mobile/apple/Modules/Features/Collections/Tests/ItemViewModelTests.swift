@@ -204,6 +204,10 @@ final class ItemViewModelTests: XCTestCase {
         XCTAssertEqual(router.tasksIncludeSubprojects, [true])
         XCTAssertEqual(router.mailIncludeSubprojects, [true])
     }
+}
+
+// MARK: - Projects
+extension ItemViewModelTests {
 
     @MainActor
     func testTheRowsOfAProjectOnlyCountItsOwnItemsWhenOnlyThisProjectIsOn() {

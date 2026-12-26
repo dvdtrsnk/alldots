@@ -30,12 +30,18 @@ final class SpaceControlsTests: XCTestCase {
     }
 
     func testARowOfTheMergedListSaysWhatThePersonMayDoWithIt() {
-        let cases: [(name: String, spaceId: String?, shared: Bool, readOnly: Bool, edits: Bool, moves: Bool)] = [
-            ("personal", nil, false, false, true, true),
-            ("root for a viewer", "s1", true, true, false, true),
-            ("subproject for a viewer", "s1", false, true, false, false),
-            ("root for an editor", "s1", true, false, true, true),
-            ("subproject for an editor", "s1", false, false, true, true)
+        let cases = [
+            RowCase(name: "personal", spaceId: nil, shared: false, readOnly: false, edits: true, moves: true),
+            RowCase(name: "root for a viewer", spaceId: "s1", shared: true, readOnly: true, edits: false, moves: true),
+            RowCase(
+                name: "subproject for a viewer", spaceId: "s1", shared: false, readOnly: true, edits: false,
+                moves: false
+            ),
+            RowCase(name: "root for an editor", spaceId: "s1", shared: true, readOnly: false, edits: true, moves: true),
+            RowCase(
+                name: "subproject for an editor", spaceId: "s1", shared: false, readOnly: false, edits: true,
+                moves: true
+            )
         ]
         for row in cases {
             let item = collectionRow(spaceId: row.spaceId, shared: row.shared, readOnly: row.readOnly)
@@ -50,6 +56,15 @@ final class SpaceControlsTests: XCTestCase {
         let appearance = CollectionAppearance(databaseKey: "projects", color: nil)
         XCTAssertNil(appearance.sempTarget(of: collectionRow()).spaceId)
         XCTAssertEqual(appearance.sempTarget(of: collectionRow(spaceId: "s1")).spaceId, "s1")
+    }
+
+    private struct RowCase {
+        let name: String
+        let spaceId: String?
+        let shared: Bool
+        let readOnly: Bool
+        let edits: Bool
+        let moves: Bool
     }
 
     private func collectionRow(spaceId: String? = nil, shared: Bool = false, readOnly: Bool = false) -> CollectionRow {

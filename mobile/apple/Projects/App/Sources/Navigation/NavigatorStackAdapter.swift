@@ -1,10 +1,11 @@
 import NavigatorUI
 
-/// A NavigatorUI stack as a `StackNavigating`. NavigatorUI tells how many entries the stack's path holds, not which,
-/// so the adapter remembers what it pushed, with the number of moves known then, and answers where each screen is now. The system removes entries only from the path's end (Back, a back swipe,
-/// a pop), so while the adapter is the only code that appends to the path, as it is in the app, the path holds the
-/// first `navigator.count` destinations the adapter remembers. An entry other code appended leaves the top unknown
-/// until it is popped.
+/// A NavigatorUI stack as a `StackNavigating`. NavigatorUI tells how many entries the stack's path holds, not
+/// which, so the adapter remembers what it pushed, with the number of moves known then, and answers where each
+/// screen is now. The system removes entries only from the path's end (Back, a back swipe, a pop), so while the
+/// adapter is the only code that appends to the path, as it is in the app, the path holds the first
+/// `navigator.count` destinations the adapter remembers. An entry other code appended leaves the top unknown until
+/// it is popped.
 @MainActor
 final class NavigatorStackAdapter {
 
