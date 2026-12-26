@@ -1,5 +1,6 @@
 // An edge a late request asks for between an item of the user's personal tenant and one of a space: kept as a row of
 // `personal_space_links` in the personal tenant, since no edge crosses tenants.
+import { AsyncLocalStorage } from "node:async_hooks";
 import type { Pool, PoolClient } from "pg";
 import { z } from "zod";
 import { withTransaction } from "../db/pool.js";
@@ -7,6 +8,7 @@ import { CardinalityViolationError, ConflictError } from "../errors.js";
 import { getItemById } from "../chokePoint/itemsStore.js";
 import { loadRelationEdgeContext } from "../chokePoint/relationEdgeContext.js";
 import type { RelationEdge } from "../chokePoint/relationOps.js";
+import type { RelationEdgeWriteHook } from "../chokePoint/hooks.js";
 import { inPlace, personalPlace, type MovedItemUser, type TenantPlace } from "./locateMovedItem.js";
 import {
   deletePersonalSpaceLink,
@@ -105,6 +107,12 @@ interface PointableRelation extends RelationName {
   system: boolean;
 }
 
+/** Which ends of a relation hold one item, seen from the side `side`. */
+function heldOnce(cardinality: string, side: "a" | "b"): { single: boolean; targetSingle: boolean } {
+  const manyTo = (own: "a" | "b") => cardinality === "one_to_one" || (cardinality === "one_to_many" && side === own);
+  return { single: manyTo("b"), targetSingle: manyTo("a") };
+}
+
 function pointableRelation(
   pool: Pool,
   user: MovedItemUser,
@@ -124,9 +132,7 @@ function pointableRelation(
       const context = await loadRelationEdgeContext(client, property.id);
       const { targetDatabaseId, reldef } = context;
       const targetDatabaseKey = [...schema.databases].find(([, id]) => id === targetDatabaseId)?.[0];
-      const single = reldef.cardinality === "one_to_one" || (reldef.cardinality === "one_to_many" && name.side === "b");
-      const targetSingle =
-        reldef.cardinality === "one_to_one" || (reldef.cardinality === "one_to_many" && name.side === "a");
+      const { single, targetSingle } = heldOnce(reldef.cardinality, name.side);
       const system = context.property.owner === "system";
       return targetDatabaseKey === undefined ? null : { ...name, targetDatabaseKey, single, targetSingle, system };
     }),
@@ -306,6 +312,8 @@ export async function writePointerEdge(
       const held = await lockPointerTargets(client, end);
       admit?.(held, ends.single);
       made = !held.some((other) => other.itemId === targetId.toLowerCase());
+      // The add of an edge of a personal item reads the pointers under this lock, so it sees this one or is seen.
+      if (!subject.member) await lockEdgeInserts(client, ends.definitionId);
       if (ends.targetSingle) {
         const holders = await lockPointerTargets(client, targetEnd);
         if (holders.some((other) => other.itemId !== subjectId.toLowerCase())) throw heldAlready(propertyKey);
@@ -323,10 +331,24 @@ export async function writePointerEdge(
   return edge;
 }
 
-/**
- * The items the pointers lead to that would be a second one for an end of the relation that holds one, when an edge
- * between the subject and `targetId` is added: those of the subject, and the holders of the target.
- */
+/** The items the pointers lead to that would be a second one for an end that holds one, beside an edge of the two. */
+async function rivalsIn(
+  client: PoolClient,
+  relation: RelationName & { single: boolean; targetSingle: boolean },
+  subjectId: string,
+  targetId: string,
+): Promise<string[]> {
+  const rivals: string[] = [];
+  const collect = async (side: "a" | "b", itemId: string, own: string) => {
+    const pointers = await lockPointerTargets(client, { ...relation, side, itemId }, { lock: false });
+    rivals.push(...pointers.map((pointer) => pointer.itemId).filter((other) => other !== own.toLowerCase()));
+  };
+  if (relation.single) await collect(relation.side, subjectId, targetId);
+  if (relation.targetSingle) await collect(otherSide(relation.side), targetId, subjectId);
+  return rivals;
+}
+
+/** The pointers in the way of an edge between the subject and `targetId`, read from the personal tenant. */
 export async function listPointerRivals(
   pool: Pool,
   user: MovedItemUser,
@@ -342,18 +364,45 @@ export async function listPointerRivals(
   const relation = await pointableRelation(pool, user, subject, databaseId, propertyKey);
   if (!relation) return [];
   return inPlace(user, personalPlace(user), () =>
-    withTransaction(pool, async (client) => {
-      const rivals: string[] = [];
-      const collect = async (side: "a" | "b", itemId: string, own: string) => {
-        const pointers = await lockPointerTargets(client, { ...relation, side, itemId }, { lock: false });
-        rivals.push(...pointers.map((pointer) => pointer.itemId).filter((other) => other !== own.toLowerCase()));
-      };
-      if (relation.single) await collect(relation.side, subjectId, targetId);
-      if (relation.targetSingle) await collect(otherSide(relation.side), targetId, subjectId);
-      return rivals;
-    }),
+    withTransaction(pool, (client) => rivalsIn(client, relation, subjectId, targetId)),
   );
 }
+
+/** The edge a request adds, and the items whose pointers were found to be gone before it. */
+interface AddedEdge {
+  subjectId: string;
+  targetId: string;
+  gone: ReadonlySet<string>;
+}
+
+const addedEdge = new AsyncLocalStorage<AddedEdge>();
+
+/** Runs `work`, which adds the edge `added`, refusing it beside a pointer written since `added.gone` was read. */
+export function runRefusingPointerRivals<T>(added: AddedEdge, work: () => T): T {
+  return addedEdge.run(added, work);
+}
+
+/**
+ * The check of `runRefusingPointerRivals` in the edge's own transaction, under the lock a personal item's pointer is
+ * written with. The pointers are rows of the personal tenant: an edge of a space is written in another tenant, whose
+ * transaction reads none, so there the read before the write is the only one.
+ */
+export const pointerRivalEdgeWriteHook: RelationEdgeWriteHook = async (write) => {
+  const added = addedEdge.getStore();
+  const { client, edgeContext, callerItemId, targetItemId } = write;
+  if (callerItemId !== added?.subjectId || targetItemId !== added.targetId) return;
+  const { property, reldef } = edgeContext;
+  const name = relationName(await readSystemSchema(client), property.databaseId, property.key);
+  if (!name) return;
+  await lockEdgeInserts(client, reldef.id);
+  const rivals = await rivalsIn(
+    client,
+    { ...name, ...heldOnce(reldef.cardinality, name.side) },
+    callerItemId,
+    targetItemId,
+  );
+  if (rivals.some((rival) => !added.gone.has(rival))) throw heldAlready(property.key);
+};
 
 /** `null` when there is no such pointer. */
 export async function removePointerEdge(

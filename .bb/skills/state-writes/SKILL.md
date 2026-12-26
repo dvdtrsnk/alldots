@@ -180,10 +180,8 @@ Related checks worth doing in the same pass:
 Each user's data lives in that user's own tenant; a write must never reach
 another's.
 
-- The tenant comes only from a trusted source (the list is in
-  `tenancy-and-security.md`, "Trusted tenant sources", which this text does not restate: the session, the job
-  envelope stamped by `enqueueJob`, a Postgres-computed NOTIFY tenant, a
-  verified internal caller, an MCP run credential, a router function). Never
+- The tenant comes only from a source listed in `tenancy-and-security.md`, "Trusted tenant sources"; read that list,
+  it is not restated here. Never
   from a request body, query string, path segment, caller-settable header, job
   payload field or model output, and never derived from a row you happened to read.
   That list says what a request may claim, what has to be read before the claim counts, and which sources come from

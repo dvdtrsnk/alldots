@@ -26,6 +26,7 @@ export {
   removePointerEdge,
   writePointerEdge,
   listPointerRivals,
+  runRefusingPointerRivals,
   removePointers,
   type PointerEdgeRequest,
 } from "./pointerEdges.js";

@@ -6,6 +6,7 @@ import {
   type OwnPointers,
   CardinalityViolationError,
   listPointerRivals,
+  runRefusingPointerRivals,
   locateMovedItems,
   removePointers,
   ConflictError,
@@ -164,7 +165,8 @@ function refusingSecondTargets(pool: Pool, request: FollowedRequest, execute: Ex
         code: "cardinalityViolation",
       });
     }
-    return execute(space, params, body);
+    const added = { subjectId: id, targetId: targetItemId, gone: new Set(rivals) };
+    return runRefusingPointerRivals(added, () => execute(space, params, body));
   };
 }
 

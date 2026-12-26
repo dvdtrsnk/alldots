@@ -1092,6 +1092,7 @@ const EXPECTED_RUNTIME_EXPORTS = [
   "runDocHistoryRetentionSweep",
   "runMigrations",
   "runPropertyTypeMigrationJob",
+  "runRefusingPointerRivals",
   "runWithAdoptedResponses",
   "saveGuidanceSections",
   "schemaCoreModuleManifest",

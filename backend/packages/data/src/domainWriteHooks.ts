@@ -13,6 +13,7 @@ import { inboxTypeLockWriteHook, inboxTypeLockChangedHook } from "./inbox/inboxT
 import { inboxTypeEdgeChangedHook } from "./inbox/inboxTypeEdgeHook.js";
 import { prepareProjectWrite, projectWriteTransform } from "./projects/projectWriteTransform.js";
 import { projectPersonalPinHook } from "./projects/projectPersonalPinHook.js";
+import { pointerRivalEdgeWriteHook } from "./projectTransfer/pointerEdges.js";
 import { projectTreeEdgeDeleteHook, projectTreeEdgeWriteHook } from "./projects/projectTreeGuard.js";
 import {
   projectSpaceEdgeChangedHook,
@@ -666,6 +667,7 @@ const itemPurgeHooks: readonly ItemPurgeHook[] = [
 ];
 
 const relationEdgeWriteHooks: readonly RelationEdgeWriteHook[] = [
+  pointerRivalEdgeWriteHook,
   transcriptSpeakerEdgeWriteHook,
   threadValueEdgeWriteHook,
   libraryWatchedWithEdgeWriteHook,

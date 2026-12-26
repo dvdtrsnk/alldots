@@ -104,7 +104,9 @@ answer an empty list. An item of a disabled app module is not looked for.
   one item when the target has an edge or another pointer. An edge of the personal tenant is read in the pointer's
   transaction. A space's edge and the pointer are in two tenants, so it is read before the pointer is written and again
   after, and the pointer that write made is taken back. The other way round, the route that adds an edge refuses one
-  beside such a pointer, which it reads before its own write. A space's item set to a personal project is still shown
+  beside such a pointer. It reads the pointers before its write, and for a personal item again in the edge's own
+  transaction, under the lock the pointer is written with (`pointerRivalEdgeWriteHook`). A space's edge and the
+  pointers are in two tenants, so there the first read is the only one. A space's item set to a personal project is still shown
   under the space's root; its pointer takes effect when the project returns.
 - A repeated create whose item left answers that item, and a repeated action whose answer was stored in the tenant the
   item left answers from that stored response. A repeated task of an action item answers the task made where the
@@ -279,6 +281,10 @@ same generic catalog.
 - `OutboundFrame` carries an optional `spaceId` on every text frame, set by the sync server when the frame is about a
   space (`labelled` in `syncServer.ts`) and never read from a message. `doc:ack` of an update to a space's document
   carries it too. `doc:open` of a space is `{ "type": "doc:open", "docId", "spaceId" }`.
+- There are two exceptions. The `notification` frame carries the resolved row, and doc-sync frames
+  (`docSync.ts`) carry Yjs bytes. When a referenced `doc_updates` row is gone, doc sync falls back to
+  a full SyncStep2 from `doc_snapshots`. Doc-sync writes are rate-limited per socket
+  (`MAX_UPDATES_PER_WINDOW`), and inbound frames are capped (`MAX_INBOUND_FRAME_BYTES`).
 - `spaces` tells a user's sockets that their list of shared projects changed, and with it that everything is to be
   read again. It follows every membership signal (a sharing, an acceptance, a removal, a change of role, an end; and, to
   the invited account alone, an invitation that is made, renewed, revoked, declined or whose space stops being
@@ -286,10 +292,6 @@ same generic catalog.
   stands for the live message `{ "type": "reset" }` of `publishSyncReset`, which no client sees.
 - `doc:moved` (`docId`, `itemId`, `movedTo`) answers a socket that uses a page whose item is now in another tenant of
   its user; the page there has a document of its own, which the client asks for by the item.
-- There are two exceptions. The `notification` frame carries the resolved row, and doc-sync frames
-  (`docSync.ts`) carry Yjs bytes. When a referenced `doc_updates` row is gone, doc sync falls back to
-  a full SyncStep2 from `doc_snapshots`. Doc-sync writes are rate-limited per socket
-  (`MAX_UPDATES_PER_WINDOW`), and inbound frames are capped (`MAX_INBOUND_FRAME_BYTES`).
 - Document invalidations are coalesced per `tenant/docId` (`docInvalidationThrottle.ts`): one leading
   lookup, one dirty flag, and one fresh tenant-scoped read at the trailing boundary of a 1 s window.
   At most one lookup runs per key. The trailing read sends the current persisted state, even when

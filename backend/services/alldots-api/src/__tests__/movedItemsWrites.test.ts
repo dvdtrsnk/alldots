@@ -472,6 +472,12 @@ describe("a late write to what moved", () => {
     expect(await edgesBetween(owner.tenantId, home.id, project.dig)).toHaveLength(1);
     expect(await edgesBetween(owner.tenantId, project.id, project.dig)).toEqual([]);
     expect(await pointersOf(owner.tenantId, project.dig)).toEqual([]);
+    // The edge to the space's root that the pointer's took the room of is counted.
+    const { rows } = await harness.adminPool.query<{ counts: Record<string, number> }>(
+      "SELECT unrestored_counts AS counts FROM project_transfers WHERE personal_tenant_id = $1 AND direction = 'return'",
+      [owner.tenantId],
+    );
+    expect(rows[0]?.counts).toMatchObject({ item_relations: 1 });
   });
 
   it("closes a task in a moved event it was put into", async () => {
