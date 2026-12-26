@@ -80,7 +80,8 @@ async function findKeptThreadOf(client: PoolClient, added: AddedConversation): P
 
 /**
  * Checks the target and, with `askedAt`, opens the source in the space; the messages follow with the job. Without it
- * nothing changes. `false` answers an `intoThreadId` that is in the project no more; nothing is written then.
+ * nothing changes. `false`, with nothing written, answers an add that a take-out since `askedAt` undid, or an
+ * `intoThreadId` that is in the project no more.
  */
 export async function openConversationInSpace(
   pool: Pool,
@@ -100,6 +101,15 @@ export async function openConversationInSpace(
           return true;
         }
         await lockKeptMail(client);
+        // A removed source outlives its erased thread until its link is deleted, so this sees every such take-out.
+        const takenOut = await listSharedMailSources(client, {
+          userId: added.userId,
+          sourceThreadIds: added.sourceThreadIds,
+          projectId: added.projectId,
+          includeRemoved: true,
+          removedSince: askedAt,
+        });
+        if (takenOut.length > 0) return false;
         await requireSpaceProject(client, added.projectId);
         let threadId: string;
         if (added.intoThreadId === undefined) {
@@ -211,7 +221,7 @@ async function withdrawAsk(pool: Pool, add: AskedAdd, askedAt: string): Promise<
 
 /**
  * The second half of an add: opens the source in the space and ends the pending state of the link. A link deleted
- * meanwhile takes the source out again. `null` when the answered thread is in the project no more.
+ * meanwhile takes the source out again. `null`, with the add withdrawn, when the space opened no source for it.
  */
 async function completeAdd(pool: Pool, add: AskedAdd, askedAt: string): Promise<string | null> {
   const read = await readAddedThread(pool, add.requestedThreadId);
@@ -228,7 +238,8 @@ async function completeAdd(pool: Pool, add: AskedAdd, askedAt: string): Promise<
 }
 
 /**
- * Adds the thread to the project of the space (`null` when `intoThreadId` is in it no more). One transaction of the
+ * Adds the thread to the project of the space (`null` when a take-out meanwhile, or an `intoThreadId` that is in the
+ * project no more, left nothing to add). One transaction of the
  * personal tenant writes the link and queues the job, then the source is opened in the space. A failure in between
  * leaves a pending link, which the job completes or withdraws.
  */

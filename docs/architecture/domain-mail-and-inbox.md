@@ -980,7 +980,8 @@ changed since (`mail/mailThreadChanges.ts`, hooks in `mail/mailThreadChangeHooks
   attachmentBytes, attachmentsKnown } }` and writes nothing. One transaction of the personal tenant writes the link (a
   row of `personal_space_links`, database `threads`, relation `project`; a thread may have several), marked pending, and
   queues `shareMailThread`, keyed by space and thread. Then the source is opened in the space and the mark is cleared.
-  It answers `{ threadId, spaceProject, spaceProjects }`.
+  It answers `{ threadId, spaceProject, spaceProjects }`, and 409 `mail_thread_link_changed` when a take-out since the
+  add was asked for undid it: a removed source is the memory of that until its link is deleted.
 - The job first makes the two sides agree. A pending link gets its source while the user may keep mail there, and is
   deleted otherwise, or when the thread or the project cannot be shared. A live source whose link is gone is taken out,
   unless its user is no member of the space any more. A pointer a project move left behind is never pending.

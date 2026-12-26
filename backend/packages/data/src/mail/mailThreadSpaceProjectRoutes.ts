@@ -12,7 +12,7 @@ import {
   type RouteUser,
 } from "../customRoute.js";
 import { withTransaction } from "../db/pool.js";
-import { ValidationError } from "../errors.js";
+import { ConflictError, ValidationError } from "../errors.js";
 import { deleteMailThreadLinks, listMailThreadLinks } from "../projectTransfer/personalSpaceLinksStore.js";
 import { getActiveSpaceMembership } from "../tenancy/membershipsStore.js";
 import { announceMailThreadChanged } from "./mailThreadActions.js";
@@ -94,7 +94,14 @@ export function createMailThreadSpaceProjectSetRouteHandler(pool: Pool) {
       return { status: 200, body: previewOf(messages) };
     }
     const added = await addThreadToSpaceProject(pool, { userId, requestedThreadId, spaceId, projectId });
-    const body = await withTransaction(pool, (client) => readLinkedBody(client, added ?? requestedThreadId));
+    if (added === null) {
+      throw new ConflictError(
+        "The thread was taken out of the project while it was added",
+        undefined,
+        "mail_thread_link_changed",
+      );
+    }
+    const body = await withTransaction(pool, (client) => readLinkedBody(client, added));
     return { status: 200, body };
   };
 }

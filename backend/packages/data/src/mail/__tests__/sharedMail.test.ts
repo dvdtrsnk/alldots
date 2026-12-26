@@ -33,7 +33,7 @@ import {
 } from "../mailDraftRouteHandlers.js";
 import { sendMailDraft } from "../mailDraftSend.js";
 import { createMailThreadGetUserTool } from "../mailAgentTools.js";
-import { addThreadToSpaceProject, reconcileThreadAdds } from "../sharedMail/threadSharing.js";
+import { addThreadToSpaceProject, reconcileThreadAdds, removeKeptThread } from "../sharedMail/threadSharing.js";
 import { readThreadWithAliases } from "../sharedMail/personalConversation.js";
 import { createMailThreadTaskCreateRouteHandler } from "../mailThreadTaskRouteHandlers.js";
 import { mailGlobalSearchGroup } from "../mailGlobalSearchGroup.js";
@@ -1333,6 +1333,46 @@ describe("the mail of a shared project", () => {
 
     expect(await links(editor)).toEqual([]);
     expect(await sourceRows()).toEqual([]);
+  });
+
+  const takeOutByOwner = (threadId: string) =>
+    inSpaceAs(owner, () => removeKeptThread(pool, { threadId, projectId: project }));
+
+  it.each([
+    ["the take-out comes before the job", true],
+    ["the job comes before the take-out", false],
+  ])("brings nothing back to a pending add whose thread was erased when %s", async (_case, takeOutFirst) => {
+    const threadId = await conversation();
+    await withTrigger("personal_space_links", "BEFORE UPDATE", "RAISE EXCEPTION 'cut';", () =>
+      expect(share(editor, threadId)).rejects.toThrow("cut"),
+    );
+    // The source is open, though no message is copied yet.
+    const { rows } = await admin.query<{ id: string }>("SELECT id FROM mail_threads WHERE tenant_id = $1", [spaceId]);
+
+    if (!takeOutFirst) await runShare(editor, threadId);
+    await takeOutByOwner(rows[0]?.id ?? "");
+    // Before the settle job has deleted the link.
+    await runShare(editor, threadId);
+
+    expect((await listThreads(owner)).threads).toEqual([]);
+    await runSpaceJobs();
+    await runShare(editor, threadId);
+    expect(await links(editor)).toEqual([]);
+    expect(await mailRows()).toEqual([]);
+  });
+
+  it("says that an add did not happen when a take-out since it was asked for undid it", async () => {
+    const threadId = await shared();
+    await unshare(editor, threadId);
+    // Raw SQL: the removal as if it came after the next ask.
+    await admin.query("UPDATE shared_mail_sources SET removed_at = now() + interval '1 hour' WHERE tenant_id = $1", [
+      spaceId,
+    ]);
+
+    await expect(share(editor, threadId)).rejects.toMatchObject({ code: "mail_thread_link_changed" });
+
+    expect(await links(editor)).toEqual([]);
+    expect((await listThreads(owner)).threads).toEqual([]);
   });
 
   it("queues a second look at the thread when the adder takes it out", async () => {
