@@ -1,7 +1,7 @@
 package cz.alldots.app.presentation
 
-import cz.alldots.app.core.LockRefusal
 import cz.alldots.app.core.FailureKind
+import cz.alldots.app.core.LockRefusal
 import cz.alldots.app.core.ProjectTreeRefusal
 
 enum class CollectionPhase { LOADING, CONTENT, EMPTY, ERROR }

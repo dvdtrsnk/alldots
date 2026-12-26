@@ -1,7 +1,7 @@
 package cz.alldots.app.presentation
 
-import cz.alldots.app.core.LockRefusal
 import cz.alldots.app.core.FailureKind
+import cz.alldots.app.core.LockRefusal
 import cz.alldots.app.domain.CollectionDatabase
 import cz.alldots.app.domain.CollectionItem
 import cz.alldots.app.domain.CollectionWrites
@@ -218,11 +218,9 @@ internal class CollectionTableFlow(
         // What the person only reads is not theirs to delete.
         val own = ids.mapNotNull(current::item).filterNot { it.readOnly }
         // One event its calendar keeps stops the whole choice, so that nobody has to find out what is left of it.
-        if (own.any { it.calendarLock != null }) {
-            host.update { it.copy(refusal = LockRefusal.EVENT_LOCKED) }
-            return
-        }
-        val (busy, items) = own.partition { writing.isWriting(it.id) }
+        val locked = own.any { it.calendarLock != null }
+        if (locked) host.update { it.copy(refusal = LockRefusal.EVENT_LOCKED) }
+        val (busy, items) = own.filterNot { locked }.partition { writing.isWriting(it.id) }
         afterWrites(busy, ::delete)
         if (items.isEmpty()) return
         val gone = items.map { it.id }.toSet()

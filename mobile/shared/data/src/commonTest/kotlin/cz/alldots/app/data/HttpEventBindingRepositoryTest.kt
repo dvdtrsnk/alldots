@@ -67,7 +67,9 @@ class HttpEventBindingRepositoryTest {
     @Test fun `an event without bindings and one whose member is gone are read as they are`() = runTest {
         val none = Recorder { json(answer(emptyList())) }
         assertEquals(
-            RepositoryResult.Content(EventBindings(emptyList(), privateDetails = false, writeThrough = false, canChange = true, lock = null)),
+            RepositoryResult.Content(
+                EventBindings(emptyList(), privateDetails = false, writeThrough = false, canChange = true, lock = null),
+            ),
             HttpEventBindingRepository(none.api.inSpace("s1")).bindings("e1"),
         )
 
@@ -89,7 +91,9 @@ class HttpEventBindingRepositoryTest {
     @Test fun `an unknown event has no bindings and other failures keep their kind`() = runTest {
         val unknown = Recorder { json("""{"error":{"code":"not_found"}}""", HttpStatusCode.NotFound) }
         assertEquals(
-            RepositoryResult.Content(EventBindings(emptyList(), privateDetails = false, writeThrough = false, canChange = true, lock = null)),
+            RepositoryResult.Content(
+                EventBindings(emptyList(), privateDetails = false, writeThrough = false, canChange = true, lock = null),
+            ),
             HttpEventBindingRepository(unknown.api.inSpace("s1")).bindings("e1"),
         )
 

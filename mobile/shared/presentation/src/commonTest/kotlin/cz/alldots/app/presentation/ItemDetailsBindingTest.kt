@@ -29,7 +29,8 @@ private val EVA_VIEW = MemberView("u3", "Eva", former = false)
 private val KAREL_VIEW = MemberView("u4", "Karel", former = true)
 
 private class FakeBindings : EventBindingRepository {
-    var answer: RepositoryResult<EventBindings> = RepositoryResult.Content(EventBindings(emptyList(), false, false, canChange = true, lock = null))
+    var answer: RepositoryResult<EventBindings> =
+        RepositoryResult.Content(EventBindings(emptyList(), false, false, canChange = true, lock = null))
     val reads = mutableListOf<String>()
 
     override suspend fun bindings(eventId: String): RepositoryResult<EventBindings> {
