@@ -8,7 +8,7 @@ public enum MacSempPages: MacAreaPages {
     public static func view(for destination: MacDestination, models: any ScreenModelFactory) -> AnyView? {
         switch destination {
         case .semp(let place): AnyView(SempPlacePage(place: place, models: models))
-        case .projectAgent(let projectId): AnyView(SempAgentPage(projectId: projectId, models: models))
+        case .projectAgent(let projectId, nil): AnyView(SempAgentPage(projectId: projectId, models: models))
         default: nil
         }
     }
@@ -49,8 +49,9 @@ private struct SempPlacePage: View {
         case .chats: SempChatsPage(models: models)
         case .approvals: SempApprovalsPage(models: models)
         case .status: SempStatusPage(models: models)
-        case .run(let id, let messageId):
+        case .run(let id, let messageId, nil):
             SempRunPage(runId: id, messageId: messageId, models: models)
+        case .run: MacPlaceholderPage(.semp(place))
         }
     }
 

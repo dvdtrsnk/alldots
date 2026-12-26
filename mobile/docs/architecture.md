@@ -87,8 +87,8 @@ CollectionsFeature, TasksFeature -> CoreKit, DesignSystem, ItemMoves, NoteEditor
 InboxFeature, JournalFeature -> CoreKit, DesignSystem, NoteEditor
 NotesFeature      -> CoreKit, NoteEditor
 MacKit            -> CoreKit, DesignSystem
-MacShell, MacNotes, MacSettings, MacSharing, MacMail, MacSemp, MacHabits, MacSleep -> CoreKit, DesignSystem, MacKit
-MacCalendar       -> CoreKit, DesignSystem, ItemMoves, MacKit
+MacNotes, MacSettings, MacSharing, MacMail, MacSemp, MacHabits, MacSleep -> CoreKit, DesignSystem, MacKit
+MacShell, MacCalendar -> CoreKit, DesignSystem, ItemMoves, MacKit
 MacInbox, MacJournal -> CoreKit, DesignSystem, MacKit, MacNotes
 MacTasks, MacCollections, MacRecordings -> CoreKit, DesignSystem, ItemMoves, MacKit, MacNotes
 AlldotsMac (the Mac app) -> CoreKit, Dependencies, DesignSystem, every Mac module
@@ -100,7 +100,8 @@ NoteEditorTests       -> NoteEditor, CoreKit
 ItemMovesTests        -> ItemMoves, CoreKit
 <X>FeatureTests       -> <X>Feature, CoreKit   (one per feature module)
 AlldotsTests          -> Alldots, CoreKit, DesignSystem, OverviewFeature, SempFeature, NavigatorUI
-Mac<X>Tests           -> Mac<X>, CoreKit, MacKit   (MacInboxTests also MacNotes)
+Mac<X>Tests           -> Mac<X>, CoreKit, MacKit   (MacInboxTests also MacNotes; MacKitTests, MacShellTests,
+                         MacNotesTests and MacCollectionsTests also DesignSystem)
 AlldotsMacTests       -> AlldotsMac, CoreKit, MacKit, MacRecordings, MacShell
 AlldotsUITests        -> Alldots (the app under test; it imports none of its modules)
 ```
@@ -171,7 +172,10 @@ iPhone and iPad app; the Mac app differs in this:
   was opened from: it goes behind with that page and comes back with it. The three places
   of a window (page, peek, Semp panel) are always in the view and only hide, so no draft
   goes when the window gets narrow. `MacWindows` stores the windows
-  (`MacWindowSnapshot`) and opens them again after a relaunch.
+  (`MacWindowSnapshot`) and opens them again after a relaunch. The shell follows what moved
+  to another tenant and what was lost in all windows and in the pages visited lately
+  (`MacMoves`): a moved page is made anew, in the new tenant, once nothing holds it, and a
+  lost one goes at once. A new field that takes text is therefore marked with `holdsScreen`.
 - A command of the page in front wins over an item of the menu bar with the same
   keys. The commands of a page go with its view (`MacPageContext.removeCommands`), and they
   rest while a panel of the shell, a sheet or another window is in front; ⌘⌫ and ⌘ with an
@@ -190,26 +194,30 @@ iPhone and iPad app; the Mac app differs in this:
   out, and stays when one answers that the person decided to; it tells them when the
   session ended, also when nobody was asked. A sign-out therefore always goes through
   `MacOpenWork.signOut(then:)`, never straight to the session.
-- Tests script single models in `ScriptedScreenModelFactory` and record navigation
-  with `RecordingMacNavigator`.
+- Tests script single models in `ScriptedScreenModelFactory` (those of a shared project
+  through its `space`, what moved and what was lost through its `lostSpaces`) and record
+  navigation with `RecordingMacNavigator`.
 - `MacNotifications` schedules the reminders and sets the Dock badge; the Mac has no
   silent pushes, system alarms, background tasks or App Intents.
-- Of shared projects it has the sharing sheet (`MacSharing`, "Share…" of a project) and
-  the waiting invitations, on top of the sidebar and in the Settings window. The sheet
-  takes a project id alone, and the shared layer finds the tenant; the invitations take
-  none and are answered by their own id. No `MacDestination` names a
-  tenant, so `openSharedProject` of `MacWindowModel` is the one door to a project of
-  another one, for an accepted invitation and a notification, and it shows the sharing
-  sheet. It has no other screen of a shared space, so nothing else of a space may be
-  offered there. CoreKit's `SpacesOffer` passes `offersSpaces = false` to `HomeSDK` and `DevicePushSDK`
-  on macOS, and the shared layer then lists no space to the search, the calendar, the
-  lists, the Inbox and the reminders of the personal tenant (`offeredSpaces`). An
-  effect or a notification that names an item of a space opens nothing: it must never
-  open, or be written, as one of the person's own. What the person's own Inbox and Semp
-  tell of a space is still said in words: that a card was saved into one, what an undo
-  left there, and how work handed off to one ended, whose links open web pages only.
-  The number on the Dock icon is the server's count over all of the person's tenants,
-  as on every device, so it includes requests of a space.
+- Of shared projects it has the sharing sheet (`MacSharing`, "Share…" of a project), the
+  waiting invitations, on top of the sidebar and in the Settings window, the mark and the rights
+  of a shared project in the sidebar, which lists none while no space is offered, and their
+  pages of items, collections and notes. The sheet takes a project id
+  alone, and the shared layer finds the tenant; the invitations take none and are answered
+  by their own id. A `MacDestination` names its tenant (`spaceId`, `nil` for the person's
+  own), and `contentModels` are the models of it. An area without a page for a tenant
+  answers `nil`, and the shell shows a placeholder. A link on a page of a tenant, to a related
+  item, a subproject, a new subproject or the project's agent, names no tenant.
+  `openSharedProject` of `MacWindowModel`, for an accepted
+  invitation and a notification, opens the page of the project. CoreKit's `SpacesOffer`
+  passes `offersSpaces = false` to `HomeSDK` and `DevicePushSDK` on macOS, and the shared
+  layer then merges no space into the search, the calendar, the lists, the Inbox and the
+  reminders of the personal tenant (`offeredSpaces`). A notification that names a task or an
+  event of a space opens nothing. What the person's own Inbox and Semp tell of a
+  space is still said in words: that a card was saved into one, what an undo left there, and
+  how work handed off to one ended, whose links open web pages only. The number on the Dock
+  icon is the server's count over all of the person's tenants, as on every device, so it
+  includes requests of a space.
 - Its sandbox may write a file the person names in a save panel
   (`com.apple.security.files.user-selected.read-write`), because a file of an item is
   saved where the person chooses (`FilePanel` in `MacCollections`). The recording ADR
@@ -560,7 +568,7 @@ process over `HttpPushRepository` (`shared/data`: `POST /api/push-subscriptions`
   `?page=project&id=<project>&space=<space>` (`.Project`, only with both values) or of `?page=projects` (`.Projects`)
   opens on the iPhone and iPad the profile sheet with the waiting invitations, the page of that shared project, or the
   list of all projects, each on the Overview tab over whatever sheet was open; on the Mac `project-invitations` opens
-  the settings page of the invitations, `project` opens the sharing sheet of that project and `projects` the list of
+  the settings page of the invitations, `project` opens the page of that shared project and `projects` the list of
   projects.
   A `link_href` with an `approvalRequestId` is a request of Semp that waits for approval
   (`NotificationTarget.Approval`, with the `space_id` when it belongs to a space): it opens in the Semp chat instead, on
@@ -1137,7 +1145,7 @@ the lists keep the item.
 
 The space list (`SpaceMembership`) is read on each socket connect and whenever a request of a space answers `404`. The
 list read becomes the kept answer of `GET /api/spaces` first, so the calendars and the reminder plan stop asking a space
-it does not have. For each space that the list does not have, and the device knew or kept something of, the space is
+it does not have. What the list told is answered in the session it was read in only. For each space that the list does not have, and the device knew or kept something of, the space is
 asked for its root project, or for an item the device shows in it; one for which the device knows neither is lost. `410 item_moved` says the project came back:
 `OfflineLayer.moveSpace` moves what waits and every page with an unsent text to the tenant it names, forgets the rest of
 what is kept of the space but its schema, and refuses nothing. `404` says the space is lost: `OfflineLayer.forgetSpaces`
@@ -1492,7 +1500,7 @@ once, and one that is lost on the way ends its own reads only.
 
 Projects form a tree through the `parent` relation of the Projects database, and the shared layer is the one place that
 knows it (`docs/adr/2026-12-14-projects-form-a-tree-through-a-self-relation-and-a-parent-reads-its-subtree.md`, the
-_Mobile_ section).
+_Mobile_ section). The tree is one over the projects of every tenant of the person (_Projects of several tenants_).
 
 - `ProjectTree` (`shared/domain`) is built from the `parent` of each project and answers roots, children, descendants,
   ancestors, level and path without recursion; a missing parent, a self reference or a cycle reads as a top-level
@@ -1598,7 +1606,7 @@ A shared project lives in a tenant of its own and stays one of the person's proj
   the shared one stands below. A project without areas of its own has those of the nearest project above it in the same
   shared project. When the places cannot be read the projects come without them.
 - `ItemTenants` holds which tenant an item is in, one per `HomeSDK`: the merged catalog and a finished move tell it,
-  the latest word wins, and a lost space is forgotten. `TenantItemRepository` sends each call to the tenant of the item.
+  the latest word wins, a lost space is forgotten, and nothing told in one session is answered in another. `TenantItemRepository` sends each call to the tenant of the item.
 - `TenantReads` sends the requests of the merged catalog and reads the database ids they need, and it is the only place
   that knows how many requests go to the server for those. Each goes through the api of its tenant, so its answer is kept
   under that tenant, and the answer of a space lost meanwhile is a failure.
@@ -1609,6 +1617,95 @@ A shared project lives in a tenant of its own and stays one of the person's proj
   sent to the tenant that holds the item. Its dry run, which is sent as a read, says whether the people who see the item change; `ItemMoveFlow`
   (`shared/presentation`) asks for a confirmation when they do. The move goes out after every waiting change and is never
   queued.
+
+Every project the collection reads read from the space of a shared project, in a list and on its own page, goes through
+`SharedProjectView`, which makes it the project the person had; the catalog and the overview build their own rows:
+
+| What | From where |
+|---|---|
+| property definitions, their names, options and option order | the own tenant's schema; decoding uses only key and kind |
+| an option key the own schema lacks | the label and color of that space's schema, read only then |
+| `tags` of the project and of every project below it | the person's areas (`SharedProject.areasOf`); what the space holds is ignored |
+| `parent` of the root | the person's place, when that project is among the merged ones |
+| `pinned`, `pinnedOrder` | the member's own values, as the space answers them |
+| `tenant`, `shared`, `readOnly` | the space, the root's id, the role |
+
+- A list, its counts and its pages are merged behind `CollectionReads` and its writes behind `CollectionWrites`
+  (`MergedCollectionReads`, `MergedCollectionWrites`,
+  `docs/adr/2026-12-26-mobile-shared-projects-are-merged-behind-the-collection-ports.md`), so a screen reads and
+  writes a shared project as any other. A window without the screens of shared spaces (`offersSpaces = false`) is not
+  merged; without a shared project, and on a screen of a space made by hand, everything is read and written as before.
+
+What a list of the person reads besides their own items, without a shared project nothing:
+
+| List | Shared tenants asked |
+|---|---|
+| all projects, and a project's subprojects | every shared project |
+| all events, files, people, companies, health records | every shared project |
+| related to a person, company, file or health record that has a copy in a shared project | the projects with a copy, for the copy |
+| related to a personal project, subprojects included | the shared projects standing below it |
+| everything else | none |
+
+A screen of a shared project merges its list of projects with the personal tenant's and every other shared project's,
+so that the areas and the parent of the person are on it. The parent of a shared root is taken from the items the list
+already holds; the others are looked for once for all roots, in the whole list of projects of each tenant that holds
+one. A read of a shared tenant that fails names its project in `unavailableProjects` and leaves the
+rest of the list, also where it was a read for parents (an item read alone has no such list and comes without what the
+parent would give it); a failed personal read fails the list. What the merge remembers of a tenant (its reads and writes,
+copies, options and relation ids) has one owner, `TenantStates`, which drops it when the session is another one
+or the space was lost since. The screens and the offline warm-up reach it from several threads, so each of these values
+is immutable and replaced atomically. A closing of subprojects while a shared project cannot be read closes the ones that
+can and answers a failure.
+
+- **Order and paging.** Each tenant is asked the same sort and keeps its own order; `itemOrder` only decides which
+  tenant's next item comes first, as the server compares: an item without a value last in both directions, a select by
+  its option's position, then the title, then the id. Text is compared by the device's locale (`compareNames`). The page
+  cursor is a JSON object by tenant (`personal` or the space id), each `{cursor, skip}`: the server's cursor of the page
+  being taken from and how many of its items are taken. A tenant with no more items leaves the cursor. One that failed
+  stays in it at its position and is asked again with the next page; the list ends when only failing tenants are left
+  and a page finds nothing.
+- **Areas** of a shared project are the person's own (`Projects.tags` of the places); a filter by area is judged on the
+  device. A relation chosen in the filter is one value per name and is sent to each tenant as the ids it has there.
+  The counts of projects, and of files, people, companies and health records while copies exist, are counted on the
+  device from the items of the shared tenants; the other counts are the sum of each tenant's `facets`.
+- **Copies.** A shared project holds a copy of a person's own person, company, file or health record it uses. In a
+  list of everything, searched or filtered ones included, a copy is always left out; in a list related to an item or
+  selected by a relation's filter, it is left out only when its original is in the list.
+  A shared project that does not answer adds nothing to the counts of facets, and the list names it in
+  `unavailableProjects`; in the related counts of an item it adds nothing and is
+  named in `ItemState.unavailableProjects`. The order of a new pin is not made up while a shared project does not answer:
+  the pin is refused. A personal read that the counting on the device needs and that fails leaves the server's counts
+  as they are, for every facet of the request.
+
+What a write of a screen does where the person shares projects:
+
+| Write | Where it goes |
+|---|---|
+| create, upload | the screen's own tenant |
+| an item's values, relations, page, deletion | the tenant that holds the item when the write is made |
+| the areas of a shared project, the personal parent of its root | the person's place (`PUT /api/shared-projects/:id/place`) |
+| a pin | the item's tenant, one more than the highest pinned order of all tenants |
+| a link of an item of a shared project with a personal one | the inverse relation at the personal item |
+| the root of a shared project under any parent outside the personal tenant | refused (`PROJECT_SHARED`) |
+| a project to a parent in another tenant | a question and a move of the item (`NeedsItemMove`) |
+| the deletion of the root of a shared project | refused |
+
+A health record of a shared project is read-only for every member, editors included. A write of a project's areas
+together with other values writes the areas last.
+
+A viewer of a shared project may change `pinned`, its areas, the parent of its root and every property the schema
+marks `personal`, which are their own; every other write to a row they only read is ignored.
+
+- **Search** asks every space of the person, shared projects and spaces made by hand, in one batched read
+  (`BatchedSpaceSearches`). The server orders by a rank it does
+  not answer, so the lists are interleaved, the personal one first, cut to the limit of the group, with the total of
+  all; an id counts once and a copy whose original matched is left out. A match of a space carries the project's name
+  when the space is a shared project, else the space's.
+- **Unreachable project.** A shared tenant that cannot be read is named where the screen can say it, and empties
+  nothing else; a lost space is forgotten by `ItemTenants`.
+- **Offline.** The places, the copies and a project's personal links are kept, and a place write waits in the queue,
+  shown in the kept places. The warm-up reads the list of all projects and the pins through the merged classes, so what
+  is kept has the keys the lists ask with.
 
 ## Decisions
 

@@ -50,14 +50,30 @@ final class MacWindowSharingTests: XCTestCase {
         XCTAssertFalse(context.isCovered)
     }
 
-    func testASharedProjectOfAnotherTenantChangesNoTabHistoryOrStoredWindow() {
+    func testASharedProjectOpensInItsTenantAndClosesTheSharing() {
         window.open(.habits)
-        let before = window.snapshot
+        window.showSharing(projectId: "p")
         window.navigation(of: window.current).openSharedProject(id: "p", spaceId: "s", name: "Cottage")
-        XCTAssertEqual(window.sharing?.id, "p")
-        XCTAssertEqual(window.snapshot, before)
-        XCTAssertEqual(shown, [.habits])
+        XCTAssertNil(window.sharing)
+        XCTAssertEqual(history(window), [.inbox, .habits, .project(id: "p", spaceId: "s")])
+        XCTAssertEqual(window.snapshot.tabs.first?.pages.last?.destination, .project(id: "p", spaceId: "s"))
     }
 
-    private var shown: [MacDestination] { window.tabs.map(\.pages.current.destination) }
+    func testASharedProjectIsAskedForAfterTheDraftAndRememberedInRecents() throws {
+        let defaults = UserDefaults(suiteName: "MacWindowSharingTests") ?? .standard
+        defaults.removePersistentDomain(forName: "MacWindowSharingTests")
+        let shell = MacShellModel(
+            pages: MacPageFactory(models: ScriptedScreenModelFactory(), areas: []),
+            preferences: MacShellPreferences(defaults: defaults), defaults: defaults, signOut: {}
+        )
+        let window = MacWindowModel(shell: shell, destination: .inbox)
+        window.create(.task())
+        try XCTUnwrap(window.creating).hasDraft = { true }
+        window.openSharedProject(id: "p", spaceId: "s", name: "Cottage")
+        XCTAssertEqual(window.current.destination, .inbox)
+        window.discardDraft()
+        XCTAssertEqual(window.current.destination, .project(id: "p", spaceId: "s"))
+        XCTAssertEqual(shell.recents.pages.first?.destination, .project(id: "p", spaceId: "s"))
+        XCTAssertEqual(shell.sharedProjects["s"], ["p"])
+    }
 }

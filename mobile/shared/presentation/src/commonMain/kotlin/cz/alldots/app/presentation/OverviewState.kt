@@ -14,6 +14,8 @@ data class OverviewProjectItem(
     val color: String?,
     val status: String?,
     val closed: Boolean,
+    val spaceId: String? = null,
+    val isShared: Boolean = false,
 )
 
 /** A shared space of the person, listed below the rows of the personal overview. */
@@ -61,4 +63,6 @@ data class OverviewState(
     val spaces: List<OverviewSpaceItem> = emptyList(),
     /** The overview is the one of a shared space: it has no Inbox, mail, search, habits, recordings or profile. */
     val inSpace: Boolean = false,
+    /** The names of the shared projects that could not be read. */
+    val unavailableProjects: List<String> = emptyList(),
 )

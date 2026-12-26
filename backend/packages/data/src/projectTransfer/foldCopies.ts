@@ -1,17 +1,22 @@
 // What becomes of the copies of people and companies when their project comes back: each folds into the original it was
-// made from. Nothing of an original is overwritten: an empty field is filled from the copy, and a value that differs is
-// written to the original's notes. A copy whose original is gone replaces it, and one that was never a copy stays as it
-// is.
+// made from. Nothing of an original's own document is written and no value is overwritten: an empty field is filled from
+// the copy and remembered in `project_returned_values`, and what differs, or what somebody wrote on the copy's page,
+// stays on a returned page under the original. A copy whose original is gone replaces it, and one that was never a copy
+// stays as it is.
 import { randomUUID } from "node:crypto";
-import { isDeepStrictEqual } from "node:util";
 import type { PoolClient } from "pg";
-import { insertPlannedBlocks } from "../docs/pageMarkdown.js";
+import * as Y from "yjs";
 import { readPageBlocks } from "@alldots/block-model";
 import { loadModuleCatalogs, type ModuleCatalogs } from "@alldots/module-registry";
 import { z } from "zod";
 import { getTenantUserLocale } from "../auth/usersStore.js";
 import { toManifestLocale } from "../manifest/catalogResolution.js";
+import { insertPlannedBlocks } from "../docs/pageMarkdown.js";
+import { requireAffectedRows } from "../db/pool.js";
+import { ensurePagesDatabase } from "../docs/pagesDatabase.js";
 import { requireRowCount } from "./movedRows.js";
+import { insertReturnedPage } from "./returnedPagesStore.js";
+import { entriesOf, holds, insertReturnedValues, type ReturnedValue } from "./returnedValuesStore.js";
 import { queueCopiesOfWrittenItems } from "./sharedCopyQueue.js";
 
 /** When somebody was last in touch: the later of two dates holds, so neither is a difference to note. */
@@ -29,15 +34,18 @@ export interface FoldedCopies {
   originals: Map<string, string>;
   /** The originals that got addresses from their copy. */
   addressed: string[];
+  /** By original, one text for each value of its copy that differs. */
+  differences: Map<string, string[]>;
 }
 
 export async function foldCopies(
   client: PoolClient,
   copies: readonly CopyToFold[],
-  projectName: string,
+  projectId: string,
 ): Promise<FoldedCopies> {
   const addressed: string[] = [];
-  if (copies.length === 0) return { originals: new Map(), addressed };
+  const differences = new Map<string, string[]>();
+  if (copies.length === 0) return { originals: new Map(), addressed, differences };
   const { rows } = await client.query<{ id: string; database_id: string; properties: Record<string, unknown> }>(
     `SELECT id, database_id, properties FROM items
       WHERE tenant_id = app_tenant_default() AND id = ANY($1::uuid[]) ORDER BY id FOR NO KEY UPDATE`,
@@ -57,58 +65,35 @@ export async function foldCopies(
       if (isEmpty(own)) filled[key] = value;
       else if (key === LAST_CONTACT_KEY) {
         if (typeof own === "string" && typeof value === "string" && value > own) filled[key] = value;
-      } else if (!holds(own, value)) differing.push([key, value]);
+      } else if (!holds(key, own, value)) differing.push([key, value]);
     }
+    const columns = await readColumns(client, original.database_id);
     if (Object.keys(filled).length > 0) {
       const result = await client.query(
         `UPDATE items SET properties = properties || $2::jsonb, version = version + 1, updated_at = now()
           WHERE tenant_id = app_tenant_default() AND id = $1`,
         [original.id, JSON.stringify(filled)],
       );
-      requireRowCount(result, 1, "the fill of an original");
+      requireAffectedRows(result, "the fill of an original");
+      await insertReturnedValues(client, projectId, returnedValuesOf(original.id, filled, columns));
       // Another project's copy of this original follows it.
       await queueCopiesOfWrittenItems(client, [original.id]);
       if ("emails" in filled) addressed.push(original.id);
     }
-    if (differing.length > 0) await noteDifference(client, original, projectName, differing);
+    if (differing.length > 0) differences.set(original.id, await describeDifferences(client, columns, differing));
   }
-  return { originals: folded, addressed };
+  return { originals: folded, addressed, differences };
 }
 
-function isEmpty(value: unknown): boolean {
-  return value === undefined || value === null || value === "" || (Array.isArray(value) && value.length === 0);
-}
-
-/** Whether the original has the value already; a list has it when it has every entry. */
-function holds(own: unknown, value: unknown): boolean {
-  if (Array.isArray(own) && Array.isArray(value)) {
-    return value.every((entry) => own.some((mine) => isDeepStrictEqual(mine, entry)));
-  }
-  return isDeepStrictEqual(own, value);
-}
-
-/** One text block at the end of the notes page of the original. */
-async function noteDifference(
+/** One line for each differing value, with the labels of the owner's language. */
+async function describeDifferences(
   client: PoolClient,
-  original: { id: string; database_id: string },
-  projectName: string,
+  columns: ReadonlyMap<string, Column>,
   differing: readonly [string, unknown][],
-): Promise<void> {
-  const { rows } = await client.query<{
-    database_key: string | null;
-    key: string;
-    name: string | null;
-    config: unknown;
-  }>(
-    `SELECT d.key AS database_key, p.key, p.name, p.config
-       FROM properties p JOIN databases d ON d.tenant_id = p.tenant_id AND d.id = p.database_id
-      WHERE p.tenant_id = app_tenant_default() AND p.database_id = $1`,
-    [original.database_id],
-  );
-  const columns = new Map(rows.map((row) => [row.key, row]));
+): Promise<string[]> {
   const catalogs = await loadCatalogs();
   const catalog = catalogs[toManifestLocale((await getTenantUserLocale(client)) ?? "en")];
-  const entries = differing.map(([key, value]) => {
+  return differing.map(([key, value]) => {
     const column = columns.get(key);
     const scope = `property.${column?.database_key}.${key}`;
     const name = column?.name ?? catalog?.[`${scope}.name`] ?? catalogs.en[`${scope}.name`] ?? key;
@@ -120,15 +105,166 @@ async function noteDifference(
       option;
     return `${name}: ${asText(value, label)}`;
   });
-  const block = { id: randomUUID(), type: "text" as const, text: `${projectName} — ${entries.join("; ")}` };
-  // The write takes nothing but the host's id, and the original's row is locked, trashed or not.
-  await insertPlannedBlocks(client, { id: original.id }, "system", (doc) => ({
-    afterId:
-      readPageBlocks(doc)
-        .filter((b) => !b.synthetic && b.id !== null)
-        .at(-1)?.id ?? null,
-    blocks: [block],
-  }));
+}
+
+interface Column {
+  database_key: string | null;
+  id: string;
+  key: string;
+  name: string | null;
+  config: unknown;
+}
+
+async function readColumns(client: PoolClient, databaseId: string): Promise<Map<string, Column>> {
+  const { rows } = await client.query<Column>(
+    `SELECT d.key AS database_key, p.id, p.key, p.name, p.config
+       FROM properties p JOIN databases d ON d.tenant_id = p.tenant_id AND d.id = p.database_id
+      WHERE p.tenant_id = app_tenant_default() AND p.database_id = $1`,
+    [databaseId],
+  );
+  return new Map(rows.map((row) => [row.key, row]));
+}
+
+function returnedValuesOf(
+  itemId: string,
+  filled: Readonly<Record<string, unknown>>,
+  columns: ReadonlyMap<string, Column>,
+): ReturnedValue[] {
+  return Object.entries(filled).flatMap(([key, value]) => {
+    const column = columns.get(key);
+    // A date alone says nothing of where it comes from.
+    if (key === LAST_CONTACT_KEY || !column) return [];
+    return entriesOf(key, value).map((entry) => ({ itemId, propertyId: column.id, value: entry }));
+  });
+}
+
+function isEmpty(value: unknown): boolean {
+  return value === undefined || value === null || value === "" || (Array.isArray(value) && value.length === 0);
+}
+
+/** An item of the space, by what a returned page needs of it. */
+export interface SpaceItem {
+  id: string;
+  properties: Readonly<Record<string, unknown>>;
+}
+
+export interface ReturnedPagePlan {
+  pageId: string;
+  originalId: string;
+  copyId: string;
+  /** Whether somebody wrote, so the copy's document and what is under it come back with the page. */
+  written: boolean;
+  /** The items under the copy. */
+  below: readonly string[];
+}
+
+export interface ReturnedPagePlans {
+  pages: ReturnedPagePlan[];
+  /** The subpages under folded copies that leave with the space. */
+  dropped: Set<string>;
+}
+
+/**
+ * Which folded copies of people and companies leave a returned page: those with a differing value, and those somebody
+ * wrote on the page of, or of a subpage of, or made a subpage of. Only then do the pages under the copy come back.
+ */
+export function planReturnedPages(input: {
+  items: readonly SpaceItem[];
+  /** Originals by copy, of people and companies. */
+  folded: ReadonlyMap<string, string>;
+  differences: ReadonlyMap<string, readonly string[]>;
+  /** The items whose document somebody wrote to in the space. */
+  written: ReadonlySet<string>;
+  /** The ids of the subpages the move or a sync made as copies. */
+  pageCopies: ReadonlySet<string>;
+}): ReturnedPagePlans {
+  const children = new Map<string, string[]>();
+  for (const item of input.items) {
+    const parent = item.properties.parentItemId;
+    if (typeof parent !== "string") continue;
+    const key = parent.toLowerCase();
+    children.set(key, [...(children.get(key) ?? []), item.id]);
+  }
+  const pages: ReturnedPagePlan[] = [];
+  const dropped = new Set<string>();
+  for (const [copyId, originalId] of input.folded) {
+    const below = new Set<string>();
+    for (let level = children.get(copyId) ?? []; level.length > 0;) {
+      for (const id of level) below.add(id);
+      level = level.flatMap((id) => children.get(id) ?? []).filter((id) => !below.has(id));
+    }
+    const written =
+      [copyId, ...below].some((id) => input.written.has(id)) || [...below].some((id) => !input.pageCopies.has(id));
+    if (written || input.differences.has(originalId)) {
+      pages.push({ pageId: randomUUID(), originalId, copyId, written, below: [...below] });
+    }
+    if (!written) for (const id of below) dropped.add(id);
+  }
+  return { pages, dropped };
+}
+
+/**
+ * Makes the Pages item of each returned page under its original, in the original's trash epoch when it is in one, and
+ * moves the pages coming back with a trashed original into that epoch too.
+ */
+export async function createReturnedPages(
+  client: PoolClient,
+  plans: readonly ReturnedPagePlan[],
+  page: { title: string; ownerUserId: string },
+): Promise<void> {
+  if (plans.length === 0) return;
+  const databaseId = (await ensurePagesDatabase(client)).id;
+  for (const plan of plans) {
+    const { rows } = await client.query<{ deleted_at: string | null }>(
+      "SELECT deleted_at::text FROM items WHERE tenant_id = app_tenant_default() AND id = $1",
+      [plan.originalId],
+    );
+    const deletedAt = rows[0]?.deleted_at ?? null;
+    requireRowCount(
+      await client.query(
+        `INSERT INTO items (id, database_id, properties, deleted_at, created_by, last_edited_by)
+         VALUES ($1, $2, jsonb_build_object('title', $3::text, 'parentItemId', $4::text), $5::timestamptz, $6, $6)`,
+        [plan.pageId, databaseId, page.title, plan.originalId, deletedAt, page.ownerUserId],
+      ),
+      1,
+      "items returned page",
+    );
+    await insertReturnedPage(client, plan.pageId, plan.originalId);
+    if (deletedAt === null) continue;
+    const { rows: live } = await client.query<{ id: string }>(
+      `SELECT id FROM items WHERE tenant_id = app_tenant_default() AND id = ANY($1::uuid[]) AND deleted_at IS NULL
+        FOR NO KEY UPDATE`,
+      [plan.below],
+    );
+    if (live.length === 0) continue;
+    requireAffectedRows(
+      await client.query(
+        "UPDATE items SET deleted_at = $2::timestamptz WHERE tenant_id = app_tenant_default() AND id = ANY($1::uuid[])",
+        [live.map((row) => row.id), deletedAt],
+      ),
+      "items returned with a trashed original",
+    );
+  }
+}
+
+/** One text block for each differing value, after what the returned page holds. */
+export async function noteDifferences(
+  client: PoolClient,
+  plans: readonly ReturnedPagePlan[],
+  differences: ReadonlyMap<string, readonly string[]>,
+): Promise<void> {
+  for (const plan of plans) {
+    const texts = differences.get(plan.originalId);
+    if (!texts) continue;
+    const blocks = texts.map((text) => ({ id: randomUUID(), type: "text" as const, text }));
+    await insertPlannedBlocks(client, { id: plan.pageId }, "system", (doc: Y.Doc) => ({
+      afterId:
+        readPageBlocks(doc)
+          .filter((b) => !b.synthetic && b.id !== null)
+          .at(-1)?.id ?? null,
+      blocks,
+    }));
+  }
 }
 
 let catalogsPromise: Promise<ModuleCatalogs> | undefined;

@@ -52,8 +52,8 @@ extension AppOverviewRouter: OverviewRouting {
         case .space(let id): showSpace(id)
         case .allProjects:
             context.push(.collection(.whole(databaseKey: "projects", databaseId: nil), tab: tab), in: tab)
-        case .project(let id):
-            context.push(.collectionItem(itemId: id, databaseKey: "projects", tab: tab), in: tab)
+        case .project(let id, let spaceId):
+            context.push(.collectionItem(itemId: id, databaseKey: "projects", tab: tab, space: spaceId), in: tab)
         case .collection(let ownerModuleId, let databaseId):
             context.push(
                 .collection(.whole(databaseKey: nil, databaseId: databaseId, ownerModuleId: ownerModuleId), tab: tab),
@@ -109,7 +109,7 @@ private extension AppOverviewRouter {
                 .collection(.whole(databaseKey: "projects", databaseId: nil), tab: tab, space: space),
                 in: tab
             )
-        case .project(let id):
+        case .project(let id, _):
             context.push(.collectionItem(itemId: id, databaseKey: "projects", tab: tab, space: space), in: tab)
         case .collection(let ownerModuleId, let databaseId):
             context.push(

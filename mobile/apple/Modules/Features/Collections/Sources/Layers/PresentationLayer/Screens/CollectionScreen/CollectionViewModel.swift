@@ -50,7 +50,7 @@ private extension CollectionViewModel {
 
     func route(_ effect: CollectionEffect) {
         switch effect {
-        case .openItem(let itemId, let databaseKey):
+        case .openItem(let itemId, let databaseKey, _):
             if databaseKey == DatabaseKey.events {
                 router.showEvent(itemId: itemId)
             } else {

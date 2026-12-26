@@ -117,7 +117,8 @@ export interface PageCreateSubpageOutput {
 export interface PageDuplicateOutput {
   pageItemId: string;
   docId: string;
-  blockId: string;
+  /** `null` for the duplicate of a page a sharing left, which no block names. */
+  blockId: string | null;
 }
 
 /** The stored title is the requested one after normalization. */

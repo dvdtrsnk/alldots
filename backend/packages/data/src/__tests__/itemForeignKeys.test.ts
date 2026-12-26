@@ -400,6 +400,23 @@ const KEYS: ItemKey[] = [
     insert: (c, id) => c.query("INSERT INTO project_kept_dates (item_id, kept_date) VALUES ($1, '{}')", [id]),
   },
   {
+    table: "project_returned_pages",
+    column: "page_id",
+    behaviour: "cascade",
+    insert: async (c, id, _s, other) =>
+      c.query("INSERT INTO project_returned_pages (page_id, item_id) VALUES ($1, $2)", [id, await other()]),
+  },
+  {
+    table: "project_returned_values",
+    column: "item_id",
+    behaviour: "cascade",
+    insert: (c, id, s) =>
+      c.query(
+        "INSERT INTO project_returned_values (item_id, property_id, value, project_id) VALUES ($1, $2, 'null', $3)",
+        [id, s.personalPropertyId, randomUUID()],
+      ),
+  },
+  {
     table: "project_mail_signals",
     column: "project_item_id",
     behaviour: "cascade",

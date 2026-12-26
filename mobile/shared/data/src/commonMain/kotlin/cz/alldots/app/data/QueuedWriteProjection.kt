@@ -48,6 +48,7 @@ private fun JsonObject.entryFields(): Map<String, JsonElement> =
 /** The reads whose answers list the entries of the member's day. */
 private val ENTRY_READS = setOf("/api/calendar/timeline", "/api/calendar/agenda")
 private const val TRACE_KIND = "trace"
+private const val PLACES_PATH = "/api/shared-projects/places"
 
 /** A queued write as a projection reads it: its route, its request with the server ids known so far, its new id. */
 internal class PendingWrite(val route: QueuedRoute, val request: ApiRequest, val newId: String?, val queuedAt: String)
@@ -63,6 +64,8 @@ internal class ProjectionContext(
     val titles: Map<String, String>,
     val created: Map<String, JsonObject>,
     val timezone: String? = null,
+    /** The space of each shared project, by the id of its project, for a place that has no row yet. */
+    val spaces: Map<String, String> = emptyMap(),
     /** The user id of the person the queue belongs to, `null` while the device keeps none. */
     val me: String? = null,
 )
@@ -72,6 +75,7 @@ internal class ProjectionContext(
  * before the server has it (docs/adr/2026-11-23-mobile-writes-wait-in-an-ordered-queue-without-a-connection.md).
  * [apply] is pure; [QueuedViews] gathers what it needs.
  */
+@Suppress("TooManyFunctions") // One function per write or read.
 internal object QueuedWriteProjection {
     /**
      * [answer] to [read] with [writes] applied in queue order. With no write or an answer that is not JSON it is
@@ -113,6 +117,7 @@ internal object QueuedWriteProjection {
             QueuedRoute.ADD_RELATION, QueuedRoute.REMOVE_RELATION, QueuedRoute.SET_RELATION ->
                 related(element, write, context)
             QueuedRoute.OCCURRENCE -> occurrence(element, write)
+            QueuedRoute.SHARED_PLACE -> placed(read, element, write, context)
             QueuedRoute.INVITATION_ANSWER -> answered(element, write)
             QueuedRoute.SLEEP_NIGHT -> QueuedSettingsViews.sleepNight(element, write)
             QueuedRoute.NOTIFICATION_PREFERENCES -> QueuedSettingsViews.preferences(read, element, write)
@@ -186,6 +191,35 @@ internal object QueuedWriteProjection {
                 }
             },
         )
+    }
+
+    /** A waiting place in the kept places, field by field; a project without a row gets one. */
+    @Suppress("ReturnCount") // Each early return is a case with nothing more to do.
+    private fun placed(
+        read: ApiRequest,
+        element: JsonElement,
+        write: PendingWrite,
+        context: ProjectionContext,
+    ): JsonElement {
+        val root = element as? JsonObject
+        val places = root?.get("places") as? JsonArray
+        val id = segment(write.request.path, ITEM_SEGMENT)
+        val change = parseJsonObject(write.request.body)
+        if (read.path != PLACES_PATH || places == null) return element
+        if (id == null || change == null) return element
+        val found = places.filterIsInstance<JsonObject>().firstOrNull { it.text("projectId") == id }
+        val space = found?.text("spaceId") ?: context.spaces[id] ?: return element
+        val before = found ?: JsonObject(
+            mapOf(
+                "projectId" to JsonPrimitive(id),
+                "spaceId" to JsonPrimitive(space),
+                "areas" to JsonNull,
+                "parentProjectId" to JsonNull,
+            ),
+        )
+        val after = JsonObject(before + change)
+        val rows = if (found == null) places + after else places.map { if (it == found) after else it }
+        return JsonObject(root + ("places" to JsonArray(rows)))
     }
 
     private fun deleted(element: JsonElement, id: String): JsonElement = element.rewritten(
@@ -370,16 +404,30 @@ internal class QueuedViews(private val store: OfflineStore, private val today: (
             item?.let { made to if (isTask) it.withTaskDefaults() else it }
         }.toMap()
         val titles = related.mapNotNull { (id, kept) -> kept.titleOf()?.let { id to it } }.toMap()
+        val placing = read.path == PLACES_PATH && writes.any { it.route == QueuedRoute.SHARED_PLACE }
         val context = ProjectionContext(
             databases,
             day,
             titles,
             created,
             schema?.objectAt("tenant")?.text("timezone"),
+            if (placing) sharedSpaces(account) else emptyMap(),
             // Only a new item can be for others, and reading the person takes a turn of the store.
             if (created.isEmpty()) null else store.people.person(account)?.id,
         )
         return QueuedWriteProjection.apply(read, answer, writes, context)
+    }
+
+    /** The space of each shared project of the kept list of the spaces, by the id of the project. */
+    @Suppress("ReturnCount") // Each early return is a case with nothing more to do.
+    private suspend fun sharedSpaces(account: String): Map<String, String> {
+        val kept = store.answers.answer(account, ApiRequest(HttpMethod.Get, "/api/spaces").key()) ?: return emptyMap()
+        val spaces = parseJsonObject(kept.body)?.get("spaces") as? JsonArray ?: return emptyMap()
+        return spaces.filterIsInstance<JsonObject>().mapNotNull { space ->
+            val project = space.objectAt("project")?.text("id")
+            val id = space.text("id")
+            if (project != null && id != null) project to id else null
+        }.toMap()
     }
 
     /**

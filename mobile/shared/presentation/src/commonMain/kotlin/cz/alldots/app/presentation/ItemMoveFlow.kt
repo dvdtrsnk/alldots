@@ -5,10 +5,12 @@ import cz.alldots.app.core.ItemMoveAudience
 import cz.alldots.app.core.ItemMoveRefusal
 import cz.alldots.app.core.ProjectRef
 import cz.alldots.app.core.ProjectSharingContents
+import cz.alldots.app.domain.CollectionItem
 import cz.alldots.app.domain.ItemMoveOutcome
 import cz.alldots.app.domain.ItemMovePreview
 import cz.alldots.app.domain.ItemMoveRepository
 import cz.alldots.app.domain.ItemMoveResult
+import cz.alldots.app.domain.ProjectMoveOutcome
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.Tenant
 import cz.alldots.app.domain.tenant
@@ -157,5 +159,14 @@ internal class ItemMoveFlow(
     private fun update(next: ItemMoveView) {
         view = next
         show(next)
+    }
+}
+
+/** Goes on with a move of the project [item] that the write of its parent did not make. */
+internal fun ItemMoveFlow.takeOver(item: CollectionItem, title: String, outcome: ProjectMoveOutcome) {
+    when (outcome) {
+        is ProjectMoveOutcome.NeedsItemMove -> request(item.id, title, item.tenant, outcome.to)
+        is ProjectMoveOutcome.RefusedBySharing -> refuse(outcome.refusal)
+        ProjectMoveOutcome.Moved, is ProjectMoveOutcome.Refused -> Unit
     }
 }

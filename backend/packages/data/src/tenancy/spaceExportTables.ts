@@ -109,6 +109,8 @@ export const SPACE_EXPORT_TABLES = {
     "moved_ids",
     "personal_space_links",
     "project_mail_signals",
+    "project_returned_pages",
+    "project_returned_values",
     "project_transfer_blobs",
     "project_transfer_copies",
     "project_transfer_pages",

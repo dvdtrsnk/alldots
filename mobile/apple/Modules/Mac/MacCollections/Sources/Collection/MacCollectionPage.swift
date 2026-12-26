@@ -19,7 +19,7 @@ struct MacCollectionPage: View {
     @StateObject private var dragState = CollectionDragState()
     @Environment(\.macNavigator)
     private var navigator
-    @Environment(\.screenModels)
+    @Environment(\.contentModels)
     private var models
     @Environment(\.macPageIsActive)
     private var isActive
@@ -39,9 +39,12 @@ struct MacCollectionPage: View {
     @State private var deletion: PendingDeletion?
 
     // MARK: - Init
-    init(target: CollectionTarget, models: any ScreenModelFactory) {
+    /// - Parameters:
+    ///   - models: The models of the tenant of the page.
+    ///   - sharing: The models that tell how a project is shared.
+    init(target: CollectionTarget, models: any ContentScreenModelFactory, sharing: any ScreenModelFactory) {
         self.target = target
-        sharedDeletion = MacSharedProjectDeletion(models: models)
+        sharedDeletion = MacSharedProjectDeletion(models: sharing)
         _store = StateObject(wrappedValue: {
             let store = CollectionStore(models.makeCollection(target: target))
             store.send(.table(.show))
@@ -102,6 +105,7 @@ private extension MacCollectionPage {
             .modifier(FileDrop(isEnabled: state.canUpload, isTargeted: $isDropping) { urls in
                 uploads.add(urls, to: store)
             })
+            .holdsScreen(isImporting)
             .fileImporter(isPresented: $isImporting, allowedContentTypes: [.item], allowsMultipleSelection: true) {
                 if case .success(let urls) = $0 { uploads.add(urls, to: store) }
             }
@@ -292,7 +296,7 @@ private extension MacCollectionPage {
 
     func route(_ effect: CollectionEffect) {
         switch effect {
-        case .openItem(let id, let databaseKey):
+        case .openItem(let id, let databaseKey, _):
             guard work.created(id, through: session)?.opens == true else { return }
             let destination = MacDestination.item(id: id, databaseKey: databaseKey)
             navigator.open(destination, destination.naturalDisposition)
@@ -333,23 +337,5 @@ extension MacCollectionPage {
         } else if !ids.isEmpty {
             deletion = PendingDeletion(ids: ids)
         }
-    }
-}
-
-// MARK: - Targets
-extension CollectionTarget {
-
-    /// The project the collection hangs on.
-    var ownerItemId: String? {
-        switch self {
-        case .whole: nil
-        case .ofItem(_, _, let itemId, _): itemId
-        case .matching(_, _, _, let subtreeOf, _): subtreeOf
-        }
-    }
-
-    /// The item whose related collection it is, which may be of any database.
-    var filteredItemId: String? {
-        if case .matching(_, _, _, _, let relatedTo) = self { relatedTo } else { nil }
     }
 }

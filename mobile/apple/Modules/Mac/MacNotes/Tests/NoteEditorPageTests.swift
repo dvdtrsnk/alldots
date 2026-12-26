@@ -10,9 +10,9 @@ import XCTest
 final class NoteEditorPageTests: XCTestCase {
 
     // MARK: - Helpers
-    private let line = NoteEditorBlock(id: "a", type: .text)
+    let line = NoteEditorBlock(id: "a", type: .text)
 
-    private func model(
+    func model(
         _ blocks: [NoteEditorBlock], change: (inout NoteEditorState) -> Void = { _ in }
     ) -> ScriptedNoteEditorScreenModel {
         var state = NoteEditorState(phase: .content, title: "Plan", blocks: blocks, maxIndent: 5)

@@ -3,6 +3,10 @@ import XCTest
 
 @testable import CoreKit
 
+private func noMove() -> SharedSDK.ItemMoveView {
+    SharedSDK.ItemMoveView(offer: nil, working: false, preparing: false, refusal: nil, failure: nil)
+}
+
 /// Checks every branch of the collection bridge's state mapping with Kotlin values built here: the real ViewModel
 /// needs a server, which a test does not have. Both modules declare most of these type names, so each is qualified
 /// with its module.
@@ -60,6 +64,14 @@ final class SharedCollectionMappingTests: XCTestCase {
         XCTAssertEqual(mapped.layouts, [.list, .board])
         XCTAssertEqual(mapped.layout, .board)
         XCTAssertEqual(mapped.table, CollectionTable(titleKey: "name", titleName: "Name", columns: [], cells: [:]))
+    }
+
+    @MainActor
+    func testCollectionMapsTheProjectsThatWereNotReadAndTheMove() {
+        let state = SharedCollectionScreenModel.state(fullState(unavailableProjects: ["Garden"], working: true))
+
+        XCTAssertEqual(state.unavailableProjects, ["Garden"])
+        XCTAssertTrue(state.move.working)
     }
 
     @MainActor
@@ -156,7 +168,8 @@ final class SharedCollectionMappingTests: XCTestCase {
             title: "Child project",
             canClearParent: true,
             search: "par",
-            candidates: [SharedSDK.MoveCandidate(id: "a", title: "Parent project", path: ["Parent project"])]
+            candidates: [SharedSDK.MoveCandidate(id: "a", title: "Parent project", path: ["Parent project"],
+                spaceId: nil, isShared: false)]
         )
         let tree = try XCTUnwrap(SharedCollectionScreenModel.state(treeState(picker: picker, refusal: nil)).tree)
         XCTAssertEqual(
@@ -228,7 +241,8 @@ final class SharedCollectionMappingTests: XCTestCase {
             inSpace: false,
             readOnly: false,
             table: nil,
-            closeOffer: nil
+            closeOffer: nil,
+            unavailableProjects: [], move: noMove()
         )
         let mapped = SharedCollectionScreenModel.state(failed)
         XCTAssertEqual(mapped, CollectionState(phase: .error, failure: .unauthorized))
@@ -238,7 +252,7 @@ final class SharedCollectionMappingTests: XCTestCase {
 // MARK: - Helpers
 private extension SharedCollectionMappingTests {
 
-    func fullState() -> SharedSDK.CollectionState {
+    func fullState(unavailableProjects: [String] = [], working: Bool = false) -> SharedSDK.CollectionState {
         let option = SharedSDK.OptionView(key: "inProgress", label: "In progress", color: "#007AFF", icon: nil)
         let row = SharedSDK.CollectionRow(
             id: "p1",
@@ -250,7 +264,7 @@ private extension SharedCollectionMappingTests {
             rating: KotlinInt(int: 4),
             subproject: "Child project",
             subprojectColor: "#AF52DE",
-            color: "#30B0C7"
+            color: "#30B0C7", spaceId: nil, isShared: false, readOnly: false
         )
         return SharedSDK.CollectionState(
             phase: .content,
@@ -284,7 +298,9 @@ private extension SharedCollectionMappingTests {
             writeFailure: SharedSDK.Failed(kind: nil), uploadFailure: SharedSDK.Failed(kind: .invalidData),
             tree: nil, inSpace: false, readOnly: false,
             table: SharedSDK.CollectionTable(titleKey: "name", titleName: "Name", columns: [], rows: [], sort: nil),
-            closeOffer: SharedSDK.CloseOffer(status: "done", count: 2)
+            closeOffer: SharedSDK.CloseOffer(status: "done", count: 2),
+            unavailableProjects: unavailableProjects,
+            move: SharedSDK.ItemMoveView(offer: nil, working: working, preparing: false, refusal: nil, failure: nil)
         )
     }
 
@@ -292,7 +308,7 @@ private extension SharedCollectionMappingTests {
     func treeRow(_ id: String, _ title: String) -> SharedSDK.CollectionRow {
         SharedSDK.CollectionRow(
             id: id, title: title, group: nil, date: nil, subtitle: [], fileType: nil, rating: nil,
-            subproject: nil, subprojectColor: nil, color: nil
+            subproject: nil, subprojectColor: nil, color: nil, spaceId: nil, isShared: false, readOnly: false
         )
     }
 
@@ -362,7 +378,8 @@ private extension SharedCollectionMappingTests {
             inSpace: inSpace,
             readOnly: readOnly,
             table: nil,
-            closeOffer: nil
+            closeOffer: nil,
+            unavailableProjects: [], move: noMove()
         )
     }
 

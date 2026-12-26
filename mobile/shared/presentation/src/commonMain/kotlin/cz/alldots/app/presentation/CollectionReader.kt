@@ -43,10 +43,13 @@ internal class CollectionReader(private val reads: CollectionReads, private val 
         query: CollectionQuery,
         sort: List<SortSpec>,
     ): RepositoryResult<CollectionRead> = coroutineScope {
-        val matching = async { queryAll(database, query) }
+        val matching = async { queryAll.whole(database, query) }
         val projects = async { loadProjects(database, sort) }
-        matching.await().then { items ->
-            projects.await().map { context -> CollectionRead(CollectionPage(items, null), context) }
+        matching.await().then { read ->
+            projects.await().map { context ->
+                val unavailable = (read.unavailableProjects + context.unavailableProjects).distinct()
+                CollectionRead(CollectionPage(read.items, null, unavailable), context)
+            }
         }
     }
 }

@@ -1,3 +1,4 @@
+import DesignSystem
 import Foundation
 import MacKit
 
@@ -15,6 +16,9 @@ public final class MacPageEntry: Identifiable {
     /// The shell of the page, kept here because the page itself holds it weakly.
     var navigation: MacPlaceNavigation?
 
+    /// Which fields of the page are being typed in; a page that is held is not replaced.
+    let hold = ScreenHold()
+
     // MARK: - Init
     init(context: MacPageContext) {
         self.context = context
@@ -25,6 +29,20 @@ public final class MacPageEntry: Identifiable {
         self.init(context: MacPageContext(
             destination: destination, placement: placement, title: hint?.title, icon: hint?.icon
         ))
+    }
+}
+
+// MARK: - Moving
+extension MacPageEntry {
+
+    /// A new page on `destination` in the place of this one, called as this one is, with its peek.
+    fileprivate func moved(to destination: MacDestination) -> MacPageEntry {
+        let page = MacPageEntry(
+            destination, placement: context.placement,
+            hint: MacPageHint(title: context.title, icon: context.icon)
+        )
+        page.peek = peek
+        return page
     }
 }
 
@@ -80,6 +98,31 @@ struct MacPageStack {
     }
 
     func contains(_ entry: MacPageEntry) -> Bool { entries.contains { $0 === entry } }
+
+    /// Asks `change` about every page of the history and of their peeks, and replaces or takes out what it says. The
+    /// current page that goes leaves the one before it, the first one the next. False when no page is left, and the
+    /// place is then as it was.
+    mutating func change(_ change: (MacPageEntry) -> MacPageChange) -> Bool {
+        var kept: [MacPageEntry] = []
+        var before = 0
+        var keepsCurrent = false
+        for (place, entry) in entries.enumerated() {
+            let page: MacPageEntry
+            switch change(entry) {
+            case .stays: page = entry
+            case .becomes(let destination): page = entry.moved(to: destination)
+            case .goes: continue
+            }
+            if var peek = page.peek { page.peek = peek.change(change) ? peek : nil }
+            if place < index { before += 1 }
+            if place == index { keepsCurrent = true }
+            kept.append(page)
+        }
+        guard !kept.isEmpty else { return false }
+        entries = kept
+        index = keepsCurrent ? before : max(before - 1, 0)
+        return true
+    }
 
     /// Takes `entry`, which has nothing to show any more, out of the history, going back when it is the current page.
     /// False when there is nothing before it to go back to.

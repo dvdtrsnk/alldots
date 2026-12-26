@@ -113,4 +113,6 @@ extension EnvironmentValues {
     /// The screen models of the app, for a popover or a part of a page that makes a model of its own; nil in a preview
     /// that provides none. A page gets the factory in `MacAreaPages.view(for:models:)`.
     @Entry public var screenModels: (any ScreenModelFactory)?
+    /// The models of the tenant of the page a view is in, for what reads or writes the content of that page.
+    @Entry public var contentModels: (any ContentScreenModelFactory)?
 }

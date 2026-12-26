@@ -33,6 +33,8 @@ export interface SpacePage {
   /** The greatest id of an update the document has had; `0` for one nobody wrote to. */
   lastUpdateId: string;
   updates: readonly { id: string; update: Buffer; createdBy: CreatedBy; createdAt: string }[];
+  /** Whether somebody, not the system, wrote to it in the space. */
+  written: boolean;
   /** The whole document, set when its history was cut, so `updates` does not say everything. */
   foldedState: Buffer | null;
 }
@@ -59,7 +61,12 @@ export async function readSpacePages(client: PoolClient, itemIds: readonly strin
       foldedState = encodeDoc(full).state;
       full.destroy();
     }
+    const written = await client.query(
+      "SELECT 1 FROM docs WHERE tenant_id = app_tenant_default() AND id = $1 AND written_at IS NOT NULL",
+      [source.docId],
+    );
     pages.push({
+      written: written.rows.length > 0,
       docId: source.docId,
       itemId: source.itemId,
       kind: source.kind,
@@ -252,8 +259,12 @@ export async function listDetachedDocs(client: PoolClient, itemIds: readonly str
 export interface ReturnedPages {
   pages: readonly SpacePage[];
   taken: TakenDocs;
-  /** By the item of the space, the original it folds into. */
+  /** By the item of the space, the file it folds into. */
   folded: ReadonlyMap<string, string>;
+  /** By the item of a copy, the returned page its document becomes the document of. */
+  returnedPages: ReadonlyMap<string, string>;
+  /** The items whose documents leave with the space. */
+  leftBehind: ReadonlySet<string>;
   /** By the copy's id, the subpage it was copied from. */
   originalsOfPages: ReadonlyMap<string, string>;
   /** The items that came back under their own ids. */
@@ -264,10 +275,12 @@ export interface ReturnedPages {
 
 /**
  * Gives every returned item its page in the tenant in scope: the original with what was written appended, or the
- * document of the space when there is no original. Throws `NotPreparedError` when too much is left to append.
+ * document of the space when there is no original, or as the document of a returned page. Throws `NotPreparedError`
+ * when too much is left to append.
  */
 export async function bringPages(client: PoolClient, returned: ReturnedPages): Promise<void> {
-  const { pages, folded, originalsOfPages, arrivingIds, prepared, taken } = returned;
+  const { folded, originalsOfPages, arrivingIds, prepared, taken, returnedPages, leftBehind } = returned;
+  const pages = returned.pages.filter((page) => !leftBehind.has(page.itemId));
   const detached = await listDetachedDocs(client, arrivingIds);
   const hosts = [...new Set(folded.values())];
   const attached = await client.query<{ id: string; item_id: string }>(
@@ -279,6 +292,11 @@ export async function bringPages(client: PoolClient, returned: ReturnedPages): P
   const moved = new Map<string, string>();
   let changed = 0;
   for (const page of pages) {
+    const returnedPage = returnedPages.get(page.itemId);
+    if (returnedPage !== undefined) {
+      moved.set(page.docId, returnedPage);
+      continue;
+    }
     const itemId = folded.get(page.itemId) ?? page.itemId;
     const original = originals.get(itemId);
     if (original === undefined) {
@@ -308,7 +326,9 @@ export async function bringPages(client: PoolClient, returned: ReturnedPages): P
     }
   }
   const titled = new Set(
-    pages.filter((page) => page.kind === "page").map((page) => folded.get(page.itemId) ?? page.itemId),
+    pages
+      .filter((page) => page.kind === "page")
+      .map((page) => returnedPages.get(page.itemId) ?? folded.get(page.itemId) ?? page.itemId),
   );
   for (const itemId of titled) {
     enqueuePageText(client, itemId);
