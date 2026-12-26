@@ -2,6 +2,7 @@ import { runDetachedAsSystem, runInTenant } from "@alldots/shared";
 import type { PoolClient } from "pg";
 import { CORE_TASK_NAMES, enqueueJob } from "@alldots/queue";
 import { getTenantUserId } from "../../auth/usersStore.js";
+import { getUserTenantBinding } from "../../tenancy/tenantsStore.js";
 import type { Queryable } from "../../db/pool.js";
 import { listActiveSpaceMemberships } from "../../tenancy/membershipsStore.js";
 
@@ -161,6 +162,25 @@ export async function enqueuePairingOfSpace(
 ): Promise<void> {
   await runDetachedAsSystem("calendar-space-event-pairing", () =>
     runInTenant(spaceId, () => enqueueCalendarSpaceEventPairing(client, spaceId, target)),
+  );
+}
+
+/**
+ * Queues, in the user's personal tenant, the clearing of the subscribed companions they keep there for Events of a space
+ * whose feed they refresh no more: they own it no longer, or left it. Nothing for a user without a tenant.
+ */
+export async function enqueueSharedCompanionsLeft(client: PoolClient, spaceId: string, userId: string): Promise<void> {
+  const binding = await getUserTenantBinding(client, userId);
+  if (binding === null) return;
+  await runDetachedAsSystem("shared-companion", () =>
+    runInTenant(binding.tenantId, () =>
+      enqueueJob(
+        client,
+        CORE_TASK_NAMES.CALENDAR_SPACE_EVENT_PAIRING,
+        { companionsLeft: { spaceId } },
+        { jobKey: `shared-companions-left:${binding.tenantId}:${spaceId}`, maxAttempts: 5 },
+      ),
+    ),
   );
 }
 

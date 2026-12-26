@@ -103,8 +103,8 @@ export function createEventBindingsRouteHandler(pool: Pool) {
     const writer = source?.role === "sourceOfTruth" ? source : null;
     const writeThrough = writer?.userId != null && (await getCalendarWriteThrough(pool, scope.tenantId, writer.userId));
     const { lock, locked } = await withTransaction(pool, async (client) => ({
-      lock: (await getEventCalendarFacts(client, masterId))?.lock ?? null,
-      locked: (await listCalendarLocks(client, ctx.identity.user.id, [masterId])).has(masterId),
+      lock: (await getEventCalendarFacts(client, scope.tenantId, masterId))?.lock ?? null,
+      locked: (await listCalendarLocks(client, scope.tenantId, ctx.identity.user.id, [masterId])).has(masterId),
     }));
     // An open Event: its own member, or anybody while there is no source or its member's switch is on.
     const open = writer === null || writer.userId === ctx.identity.user.id || writeThrough;

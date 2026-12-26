@@ -113,7 +113,7 @@ export async function applyMasterDeletion(
   // of the meeting.
   if (
     successor === null &&
-    (current.role === "mirror" || (await getEventCalendarFacts(client, masterEventId))?.lock != null) &&
+    (current.role === "mirror" || (await getEventCalendarFacts(client, spaceId, masterEventId))?.lock != null) &&
     (await listEventBindings(client, spaceId, masterEventId)).some(
       (other) => other.state === "active" && other.id !== current.id,
     )

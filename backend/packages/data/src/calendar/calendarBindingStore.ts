@@ -1,9 +1,9 @@
 // `space_event_bindings`: which member's calendar copy follows which space Event, and as what. A global table of ids,
 // roles, flags and states; this module is its only writer. The provider identity of the bound Event is in the member's
 // `bound_event_remote_state` (`sync/calendarSyncStore.ts`).
-import { currentTenantScope } from "@alldots/shared";
 import { enqueuePairingOfSpace } from "./sync/calendarAccountSyncEnqueue.js";
 import { organizersCalendarSql } from "./calendarLockRule.js";
+import { assertSpaceScope } from "./calendarSpaceScope.js";
 import type { Pool, PoolClient } from "pg";
 import { z } from "zod";
 import { requireAffectedRows } from "../db/pool.js";
@@ -105,6 +105,7 @@ export async function getActiveAnsweringBinding(
   eventId: string,
   userId: string,
 ): Promise<SpaceEventBinding | null> {
+  assertSpaceScope(spaceId);
   const { rows } = await client.query<Record<string, unknown>>(
     `SELECT ${BINDING_COLUMNS} FROM space_event_bindings b
       WHERE tenant_id = $1 AND event_id = $2 AND user_id = $3 AND state = 'active'
@@ -145,6 +146,7 @@ export async function deleteCalendarAddressesOfFormerMember(
   spaceId: string,
   userId: string,
 ): Promise<number> {
+  assertSpaceScope(spaceId);
   const result = await client.query(
     `DELETE FROM member_calendar_addresses c
       WHERE c.tenant_id = $1 AND c.user_id = $2
@@ -162,6 +164,7 @@ export async function liesInOrganizersCalendar(
   bindingId: string,
   organizer: string | null,
 ): Promise<boolean> {
+  assertSpaceScope(spaceId);
   if (organizer === null) return false;
   const { rows } = await client.query(
     `SELECT 1 FROM space_event_bindings b
@@ -587,6 +590,7 @@ export async function listEventsWithSuccessor(
   spaceId: string,
   eventIds: readonly string[],
 ): Promise<Set<string>> {
+  assertSpaceScope(spaceId);
   const { rows } = await client.query<Record<string, unknown>>(`SELECT DISTINCT c.event_id FROM (${CANDIDATES}) c`, [
     spaceId,
     eventIds,
@@ -599,13 +603,10 @@ export async function listEventsWithSuccessor(
  * candidate. A `mirror` it has becomes an observer first. A successor of the same member as the latest ended source
  * that is not `merged` takes over its `private_details`. Any other gets them true: only the member who shared an Event
  * chose to share their details, and they chose it for that event, not for one merged into it. The caller holds
- * `lockSourceRows`, in the space's scope: from any other the tenant tables that the choice reads show nothing.
+ * `lockSourceRows`.
  */
 async function promoteSuccessor(client: PoolClient, spaceId: string, eventId: string): Promise<void> {
-  const scope = currentTenantScope();
-  if (scope?.kind !== "tenant" || scope.tenantId !== spaceId) {
-    throw new Error("The successor of a source is chosen in the space's scope");
-  }
+  assertSpaceScope(spaceId);
   const { rows } = await client.query<Record<string, unknown>>(
     `SELECT c.id, c.is_source_of_truth FROM (${CANDIDATES}) c
       ORDER BY NOT c.is_source_of_truth, c.role <> 'observer', c.created_at, c.id
@@ -664,6 +665,7 @@ export async function moveSourceToOwnCopy(
   eventId: string,
   source: SpaceEventBinding,
 ): Promise<SpaceEventBinding | null> {
+  assertSpaceScope(spaceId);
   const { rows } = await client.query<Record<string, unknown>>(
     `SELECT ${BINDING_COLUMNS} FROM space_event_bindings
       WHERE tenant_id = $1 AND event_id = $2 AND user_id = $3 AND state = 'active' AND role = 'observer' AND writable

@@ -1638,7 +1638,9 @@ The move of a project into its space and back (`data/projectTransfer/`, *Project
 ### Subscribed events
 
 - A companion that moved into a space is refreshed there by the feed's import (`sharedCompanionJob.ts`), from the
-  owner's `shared_companion_events`.
+  owner's `shared_companion_events`. When that owner hands the space over or leaves it, a job of their personal
+  tenant deletes their rows of the space: the feed's own entry shows again, and the Event in the space is refreshed no
+  more.
 - A master row stores `recurrenceRule` (RRULE text), `exceptionDates`; an override row stores `recurrenceId`. Rows are
   identified by `(calendar, uid, recurrenceId)`.
 - Series are expanded on read in the subscribed source by the shared `calendar/recurrenceExpansion.ts`; nothing of

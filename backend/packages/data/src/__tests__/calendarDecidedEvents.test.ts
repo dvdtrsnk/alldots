@@ -1,15 +1,32 @@
 // An Event a calendar decides about: who may change its calendar fields, who takes over its source, and what a mirror
 // refuses, with three members of one space who each have an account at a fake provider.
 import "../domainWriteHooks.js";
-import type { Pool } from "pg";
+import { randomUUID } from "node:crypto";
+import type { Pool, PoolClient } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { CORE_TASK_NAMES } from "@alldots/queue";
 import { runAsSystem, runInTenant } from "@alldots/shared";
-import { getEventCalendarFacts, nextLock } from "../calendar/eventCalendarFactsStore.js";
+import {
+  getEventCalendarFacts,
+  listEventCalendarFacts,
+  nextLock,
+  restateEventCalendarFacts,
+} from "../calendar/eventCalendarFactsStore.js";
+import { listCalendarLocks } from "../calendar/calendarLockRead.js";
+import { assertBoundEventWritable } from "../calendar/boundEventWriteGuard.js";
 import { createChokePoint } from "../chokePoint/chokePoint.js";
 import { withCalendarLocks } from "../calendar/calendarLockRead.js";
 import { followsLockedEvent } from "../calendar/calendarLockRule.js";
-import { takeOverEndedSource } from "../calendar/calendarBindingStore.js";
+import {
+  deleteCalendarAddressesOfFormerMember,
+  getActiveAnsweringBinding,
+  getEventSource,
+  liesInOrganizersCalendar,
+  listEventsWithSuccessor,
+  moveSourceToOwnCopy,
+  takeOverEndedSource,
+  type SpaceEventBinding,
+} from "../calendar/calendarBindingStore.js";
 import {
   createChangeEventInviteesRouteHandler,
   createEventAttendanceRouteHandler,
@@ -384,14 +401,6 @@ describe("whose calendar is the organizer's", () => {
     expect(active.filter((binding) => binding.startsWith("b "))).toEqual([expected]);
   });
 
-  it("chooses no successor from outside the space's scope", async () => {
-    const { world, eventId } = await guestMeeting();
-
-    await expect(
-      runAsSystem("test", () => withTransaction(pool, (client) => takeOverEndedSource(client, world.space, eventId))),
-    ).rejects.toThrow("the space's scope");
-  });
-
   it("forgets the calendar addresses of a member who left", async () => {
     const { world } = await guestMeeting();
     await runAsSystem("test", () => leaveSpace(pool, world.space, world.a.userId));
@@ -402,6 +411,65 @@ describe("whose calendar is the organizer's", () => {
       world.a.userId,
     ]);
     expect(kept.rows).toEqual([]);
+  });
+});
+
+// Row-level security shows the facts and the addresses to their space alone; any other reader would see an open Event.
+describe("reading what a calendar decides outside the space's scope", () => {
+  const readers: [
+    string,
+    (client: PoolClient, spaceId: string, eventId: string, userId: string) => Promise<unknown>,
+  ][] = [
+    ["the facts of an Event", (client, space, event) => getEventCalendarFacts(client, space, event)],
+    ["the facts of no Event at all", (client, space) => listEventCalendarFacts(client, space, [])],
+    [
+      "a restated copy",
+      (client, space, event) =>
+        restateEventCalendarFacts(client, space, event, { lock: null, organizer: null, attendees: [] }, true),
+    ],
+    ["the organizer's calendar", (client, space) => liesInOrganizersCalendar(client, space, randomUUID(), ME.email)],
+    ["the locks of a page", (client, space, event, user) => listCalendarLocks(client, space, user, [event])],
+    ["the answering binding", (client, space, event, user) => getActiveAnsweringBinding(client, space, event, user)],
+    ["who has a successor", (client, space, event) => listEventsWithSuccessor(client, space, [event])],
+    ["a late takeover", (client, space, event) => takeOverEndedSource(client, space, event)],
+    [
+      "the member's other copy",
+      async (client, space, event) => {
+        const source = await getEventSource(client, space, event);
+        return moveSourceToOwnCopy(client, space, event, source as SpaceEventBinding);
+      },
+    ],
+    ["the addresses of a former member", (client, space, _event, user) => forget(client, space, user)],
+  ];
+  const forget = deleteCalendarAddressesOfFormerMember;
+
+  let world: BoundWorld;
+  let other: BoundWorld;
+  let eventId: string;
+  beforeAll(async () => {
+    ({ world, eventId } = await guestMeeting());
+    other = await kit.newWorld();
+  });
+
+  const scopes: [string, <T>(work: () => Promise<T>) => Promise<T>][] = [
+    ["the system scope", (work) => runAsSystem("test", work)],
+    ["a personal tenant", (work) => runInTenant(world.a.tenantId, work)],
+    ["another space", (work) => runInTenant(other.space, work)],
+  ];
+
+  it.each(readers.flatMap(([reader, read]) => scopes.map(([scope, within]) => ({ reader, read, scope, within }))))(
+    "refuses $reader from $scope",
+    async ({ read, within }) => {
+      await expect(
+        within(() => withTransaction(pool, (client) => read(client, world.space, eventId, world.a.userId))),
+      ).rejects.toThrow("read in its own scope");
+    },
+  );
+
+  it("refuses to judge a write of an Event from no tenant's scope", async () => {
+    await expect(
+      runAsSystem("test", () => withTransaction(pool, (client) => assertBoundEventWritable(client, eventId, "user"))),
+    ).rejects.toThrow("read in its own scope");
   });
 });
 
@@ -457,7 +525,10 @@ describe("how a lock changes", () => {
 
   const lockOf = (world: BoundWorld, eventId: string) =>
     kit.as(world, world.a, () =>
-      withTransaction(pool, async (client) => (await getEventCalendarFacts(client, eventId))?.lock ?? null),
+      withTransaction(
+        pool,
+        async (client) => (await getEventCalendarFacts(client, world.space, eventId))?.lock ?? null,
+      ),
     );
   const weekly = { recurrenceRule: "FREQ=WEEKLY;BYDAY=TH" };
   const day = (etag: string, attendees: (typeof GUEST)[]) =>

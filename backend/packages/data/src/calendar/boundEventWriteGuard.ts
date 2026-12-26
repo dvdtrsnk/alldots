@@ -53,6 +53,7 @@ import {
 } from "./calendarBindingStore.js";
 import { ALLOWS_CHANGE_SQL } from "./calendarLockRead.js";
 import { getEventCalendarFacts, type CalendarLock } from "./eventCalendarFactsStore.js";
+import { assertSpaceScope, outsideSpaceScope } from "./calendarSpaceScope.js";
 import { EVENT_SERIES_ID_PROPERTY_KEY } from "./eventOccurrenceId.js";
 import { EVENT_RECURRENCE_END_PROPERTY_KEY, EVENT_RECURRENCE_PROPERTY_KEY } from "./eventRecurrenceRule.js";
 import { hasPendingBoundEventPush } from "./sync/boundEventPushStore.js";
@@ -112,8 +113,10 @@ async function lockBoundSwitch(client: PoolClient, masterId: string): Promise<bo
 }
 
 async function readCalendarLock(client: PoolClient, masterId: string): Promise<CalendarLock | null> {
-  if (currentTenantScope()?.kind !== "tenant") return null;
-  return (await getEventCalendarFacts(client, masterId))?.lock ?? null;
+  const scope = currentTenantScope();
+  // A personal tenant holds no facts, so its Events read as open; a scope of no tenant sees nothing to decide on.
+  if (scope?.kind !== "tenant") throw outsideSpaceScope();
+  return (await getEventCalendarFacts(client, scope.tenantId, masterId))?.lock ?? null;
 }
 
 /**
@@ -121,6 +124,7 @@ async function readCalendarLock(client: PoolClient, masterId: string): Promise<C
  * `null` when they have none. Their membership is held `FOR SHARE`, then the Event's source rows.
  */
 async function lockWritersBinding(client: PoolClient, spaceId: string, masterId: string): Promise<string | null> {
+  assertSpaceScope(spaceId);
   const userId = currentActingUserId();
   if (userId == null) return null;
   const membership = await getActiveSpaceMembership(client, spaceId, userId, { lock: "share" });

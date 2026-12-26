@@ -3,6 +3,7 @@
 import type { PoolClient } from "pg";
 import { z } from "zod";
 import { normalizeEmailAddress } from "../mail/personEmailIndexStore.js";
+import { assertSpaceScope } from "./calendarSpaceScope.js";
 import type { RemoteParticipant } from "./sync/adapter.js";
 
 export const CALENDAR_LOCKS = ["organizedByOthers", "readOnlyCalendar", "guestsInvited"] as const;
@@ -85,11 +86,13 @@ const factsOf = (row: z.infer<typeof factsRow>): EventCalendarFacts => ({
   attendees: row.attendees,
 });
 
-/** The facts of the Events among `eventIds` that have them, by Event, in the space in scope. */
+/** The facts of the Events among `eventIds` of the space that have them, by Event. */
 export async function listEventCalendarFacts(
   client: PoolClient,
+  spaceId: string,
   eventIds: readonly string[],
 ): Promise<Map<string, EventCalendarFacts>> {
+  assertSpaceScope(spaceId);
   if (eventIds.length === 0) return new Map();
   const { rows } = await client.query<Record<string, unknown>>(
     "SELECT event_id, lock, organizer, attendees FROM event_calendar_facts WHERE event_id = ANY($1::uuid[])",
@@ -103,12 +106,13 @@ export async function listEventCalendarFacts(
   );
 }
 
-/**
- * `null` is an open Event, for which no row is stored. From outside the space's scope every row is hidden and reads the
- * same, so whoever decides on the answer has to run in that scope.
- */
-export async function getEventCalendarFacts(client: PoolClient, eventId: string): Promise<EventCalendarFacts | null> {
-  return (await listEventCalendarFacts(client, [eventId])).get(eventId) ?? null;
+/** `null` is an open Event, for which no row is stored. */
+export async function getEventCalendarFacts(
+  client: PoolClient,
+  spaceId: string,
+  eventId: string,
+): Promise<EventCalendarFacts | null> {
+  return (await listEventCalendarFacts(client, spaceId, [eventId])).get(eventId) ?? null;
 }
 
 export async function putEventCalendarFacts(
@@ -136,11 +140,12 @@ export async function putEventCalendarFacts(
  */
 export async function restateEventCalendarFacts(
   client: PoolClient,
+  spaceId: string,
   eventId: string,
   copy: EventCalendarFacts,
   isSourceOfTruth: boolean,
 ): Promise<void> {
-  const stored = await getEventCalendarFacts(client, eventId);
+  const stored = await getEventCalendarFacts(client, spaceId, eventId);
   if (stored === null && copy.lock === null) return;
   const lock = nextLock(stored?.lock ?? null, copy.lock, isSourceOfTruth);
   await putEventCalendarFacts(client, eventId, { ...copy, lock });

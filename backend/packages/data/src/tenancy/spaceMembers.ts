@@ -2,6 +2,7 @@ import type { Pool, PoolClient } from "pg";
 import { runInTenant } from "@alldots/shared";
 import { endMemberSourceBindings } from "../calendar/calendarBindingStore.js";
 import { takeOverAfterCommittedChange } from "../calendar/calendarSourceTakeover.js";
+import { enqueueSharedCompanionsLeft } from "../calendar/sync/calendarAccountSyncEnqueue.js";
 import { retryingTransientConflicts, withTransaction } from "../db/pool.js";
 import { disconnectSpaceMcpServers } from "../mcp/mcpServerSpaceDisconnect.js";
 import { ConflictError, NotFoundError, ValidationError } from "../errors.js";
@@ -125,6 +126,7 @@ export async function transferSpaceOwnership(
       // The one-active-owner index admits no second owner, so the previous owner steps down first.
       await setMembershipRole(client, action.spaceId, action.actorUserId, "editor");
       await setMembershipRole(client, action.spaceId, action.newOwnerUserId, "owner");
+      await enqueueSharedCompanionsLeft(client, action.spaceId, action.actorUserId);
       await handOverSpaceAgents(client, { fromUserId: action.actorUserId, toUserId: action.newOwnerUserId });
       await disconnectSpaceMcpServers(client);
       // A request for an export holds its owner's membership, so it committed before the locks above or is refused.

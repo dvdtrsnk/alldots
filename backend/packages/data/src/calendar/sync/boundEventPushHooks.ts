@@ -59,12 +59,13 @@ async function admittingBinding(
   client: PoolClient,
   event: ItemRow,
   writerKind: WriterKind,
-): Promise<ActiveSpaceEventBinding | null> {
+): Promise<(ActiveSpaceEventBinding & { spaceId: string }) | null> {
   const scope = currentTenantScope();
   const binding = await readActiveBinding(client, boundMasterIdOf(event));
   if (binding === null || scope?.kind !== "tenant") return null;
-  if (writerKind === "system" || currentActingUserId() === binding.userId) return binding;
-  return (await getCalendarWriteThrough(client, scope.tenantId, binding.userId)) ? binding : null;
+  const admitted = { ...binding, spaceId: scope.tenantId };
+  if (writerKind === "system" || currentActingUserId() === binding.userId) return admitted;
+  return (await getCalendarWriteThrough(client, scope.tenantId, binding.userId)) ? admitted : null;
 }
 
 /** The Event's bindings, active and ended; bindings are of a series master or a single Event only. */
@@ -117,7 +118,8 @@ export const boundEventPushItemUpdateHook: ItemUpdateHook = async ({
   const binding = await admittingBinding(client, item, writer.writerKind);
   if (binding === null) return;
   const details = binding.privateDetails ? changed.filter((key) => PRIVATE_DETAIL_KEYS.includes(key)) : [];
-  const isLocked = details.length > 0 && (await getEventCalendarFacts(client, boundMasterIdOf(item)))?.lock != null;
+  const isLocked =
+    details.length > 0 && (await getEventCalendarFacts(client, binding.spaceId, boundMasterIdOf(item)))?.lock != null;
   // A binding with private details sends neither of an open Event, so a change of only those goes no further.
   if (details.length === changed.length && !isLocked) return;
   await recordPush(client, item, "update", binding.id, isLocked ? { detailFields: details } : {});

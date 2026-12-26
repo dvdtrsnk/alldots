@@ -387,7 +387,7 @@ async function readSpaceAttendance(pool: Pool, rawId: string, userId: string): P
     const target = await resolveTarget(client, await eventsOf(client), rawId);
     return {
       target,
-      facts: await getEventCalendarFacts(client, target.seriesItemId),
+      facts: await getEventCalendarFacts(client, spaceId, target.seriesItemId),
       binding: await getActiveAnsweringBinding(client, spaceId, target.seriesItemId, userId),
     };
   });

@@ -1,6 +1,7 @@
 // Keeps a companion of a subscribed event that moved into a space in step with its owner's side: the fields the feed
 // gives it, and whether the owner's timeline leaves the feed's own entry out, which holds while the Event is live in the
-// space. Both run as jobs of the pairing task, for they cross between the two tenants.
+// space. Its owner no longer owning the space, or leaving it, ends both. All run as jobs of the pairing task, for they
+// cross between the two tenants.
 import type { Pool, PoolClient } from "pg";
 import { z } from "zod";
 import { currentTenantScope, runDetachedAsSystem, runInSpace, runInTenant } from "@alldots/shared";
@@ -14,7 +15,7 @@ import { withTransaction } from "../db/pool.js";
 import { EVENTS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
 import { getActiveSpaceMembership, listSpaceMembers } from "../tenancy/membershipsStore.js";
 import { getEventCalendarFacts } from "./eventCalendarFactsStore.js";
-import { setSharedCompanionShown, type SharedCompanion } from "./sharedCompanionEvents.js";
+import { setSharedCompanionShown, takeSharedCompanions, type SharedCompanion } from "./sharedCompanionEvents.js";
 
 const payloadSchema = z.union([
   z.strictObject({
@@ -25,6 +26,7 @@ const payloadSchema = z.union([
     }),
   }),
   z.strictObject({ companionShown: z.strictObject({ eventId: z.uuid() }) }),
+  z.strictObject({ companionsLeft: z.strictObject({ spaceId: z.uuid() }) }),
 ]);
 
 /** In the transaction of the feed's import, in the owner's tenant. */
@@ -45,7 +47,7 @@ export async function enqueueSharedCompanionRefresh(
 const queueShown = async (client: PoolClient, eventId: string): Promise<void> => {
   const scope = currentTenantScope();
   if (scope?.kind !== "tenant") return;
-  if ((await getEventCalendarFacts(client, eventId))?.lock !== "readOnlyCalendar") return;
+  if ((await getEventCalendarFacts(client, scope.tenantId, eventId))?.lock !== "readOnlyCalendar") return;
   await enqueueJob(
     client,
     CORE_TASK_NAMES.CALENDAR_SPACE_EVENT_PAIRING,
@@ -112,6 +114,12 @@ export async function handleSharedCompanionPayload(pool: Pool, payload: unknown)
       if (isLive) await updateItemWithClient(client, { databaseId, itemId: eventId, propertiesPatch: fields });
       return isLive;
     });
+    return true;
+  }
+  if ("companionsLeft" in parsed.data) {
+    const { spaceId } = parsed.data.companionsLeft;
+    // Without its row a feed's own entry is shown again.
+    await withTransaction(pool, (client) => takeSharedCompanions(client, spaceId));
     return true;
   }
   const spaceId = scope.tenantId;

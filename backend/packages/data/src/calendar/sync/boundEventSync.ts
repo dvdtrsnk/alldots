@@ -772,6 +772,7 @@ async function writeInSpace(
   if (isSource && options.calendarFacts != null && change.kind !== "cancel") {
     await restateEventCalendarFacts(
       client,
+      binding.spaceId,
       binding.masterEventId,
       options.calendarFacts,
       current.role === "sourceOfTruth",
@@ -779,7 +780,7 @@ async function writeInSpace(
   }
   // The day is in another project of its owner: no calendar's exception of it is offered to the space.
   if (await isDayElsewhere(client, binding.masterEventId, change)) return HELD_BACK;
-  const facts = await getEventCalendarFacts(client, binding.masterEventId);
+  const facts = await getEventCalendarFacts(client, binding.spaceId, binding.masterEventId);
   // A locked Event takes only its source and a believed calendar; the switch opens it to nobody.
   const followsCopy =
     facts?.lock == null

@@ -1,7 +1,7 @@
 // A project with every kind of event a calendar decides about moves into its space and back: nothing reaches the
 // provider or mail, a day that is in another project stays out of every calendar, and each event is the owner's again.
 import type { Pool } from "pg";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { CORE_TASK_NAMES } from "@alldots/queue";
 import { runAsSystem, runInSpace, runInTenant } from "@alldots/shared";
 import { handleCalendarEventPushTask } from "../calendar/sync/eventPushJob.js";
@@ -15,6 +15,8 @@ import { importSubscribedEvents } from "../calendar/subscribedEventsImport.js";
 import { splitEventSeries } from "../calendar/eventSeriesFuture.js";
 import { readCalendarTimeline } from "../calendar/timelineRead.js";
 import { withTransaction } from "../db/pool.js";
+import { activateMembership } from "../tenancy/membershipsStore.js";
+import { leaveSpace, transferSpaceOwnership } from "../tenancy/spaceMembers.js";
 import { CALENDARS_MODULE_ID, SUBSCRIBED_EVENTS_MODULE_ID } from "../seed/calendarsKeys.js";
 import { startProjectShareEnd } from "../projectTransfer/startProjectShareEnd.js";
 import {
@@ -630,7 +632,8 @@ describe("the companion of a subscribed event", () => {
     return timeline.items.flatMap((item) => ("title" in item && item.title.startsWith("Townhall") ? [item.title] : []));
   };
 
-  beforeAll(async () => {
+  /** A new owner's feed, with the companion of its meeting moved into the space of a project. */
+  async function moveCompanion(): Promise<void> {
     owner = await newShareOwner(admin, pool);
     const calendars = await databaseOf(owner.tenantId, CALENDARS_MODULE_ID);
     projectId = (await owner.world.newChain(1))[0]!;
@@ -665,7 +668,9 @@ describe("the companion of a subscribed event", () => {
     ).eventId;
     await owner.world.link("events", "project", companion, projectId);
     spaceId = (await moveAfterTwoFailures(owner, projectId)).spaceTenantId;
-  });
+  }
+
+  beforeAll(moveCompanion);
 
   // The owner's timeline is their own tenant's entries together with the space's.
   it("is once in its owner's timeline and once in the others'", async () => {
@@ -701,5 +706,55 @@ describe("the companion of a subscribed event", () => {
     expect((await propertiesOf(owner.tenantId, companion))?.subscribedEventKey).toEqual(expect.any(String));
     expect(await rows("SELECT 1 FROM shared_companion_events WHERE tenant_id = $1", [owner.tenantId])).toEqual([]);
     expect(await namesIn("owner")).toEqual(["Townhall moved"]);
+  });
+
+  describe("once its owner owns the space no more", () => {
+    let next: ShareOwner;
+
+    const handOver = () =>
+      runAsSystem("test", () =>
+        transferSpaceOwnership(pool, { spaceId, actorUserId: owner.userId, newOwnerUserId: next.userId }),
+      );
+    const kept = () => rows("SELECT 1 FROM shared_companion_events WHERE tenant_id = $1", [owner.tenantId]);
+
+    beforeEach(async () => {
+      await moveCompanion();
+      next = await newShareOwner(admin, pool);
+      await runInTenant(spaceId, () =>
+        withTransaction(pool, (client) => activateMembership(client, spaceId, next.userId, "editor")),
+      );
+      await clearQueue(admin);
+    });
+
+    it.each([
+      ["handed the space over", handOver],
+      [
+        "left it after the handover",
+        async () => {
+          await handOver();
+          await clearQueue(admin);
+          await runAsSystem("test", () => leaveSpace(pool, spaceId, owner.userId));
+        },
+      ],
+    ])("gives them their feed entry back when they %s", async (_how, end) => {
+      expect(await namesIn("owner")).toEqual([]);
+
+      await end();
+      await runQueuedPairingJobs(admin, pool, owner.tenantId);
+
+      expect(await namesIn("owner")).toEqual(["Townhall"]);
+      expect(await kept()).toEqual([]);
+    });
+
+    it("leaves the new owner an Event of their own after the return", async () => {
+      await handOver();
+      await runQueuedPairingJobs(admin, pool, owner.tenantId);
+
+      await bringBack(next, projectId);
+
+      expect((await propertiesOf(next.tenantId, companion))?.name).toBe("Townhall");
+      expect((await propertiesOf(next.tenantId, companion))?.subscribedEventKey ?? null).toBeNull();
+      expect(await namesIn("owner")).toEqual(["Townhall"]);
+    });
   });
 });
