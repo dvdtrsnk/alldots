@@ -17,9 +17,10 @@ import kotlin.uuid.ExperimentalUuidApi
 import kotlin.uuid.Uuid
 
 /**
- * The links of a thread to shared projects, and the task the person makes there. [thread] reads the shown thread; [wrote] runs once the server wrote a link or took one away, and the thread is read again.
- * [reread] reads the thread again, with `true` after the write of a link failed, which the server may have
- * carried out all the same. A failure is state of the sheet it was asked from, or of the thread when that is closed.
+ * The links of a thread to shared projects, and the task the person makes there. [thread] reads the shown thread;
+ * [wrote] runs once the server wrote a link or took one away, and the thread is read again. [reread] reads the thread
+ * again, with `true` after the write of a link failed, which the server may have carried out all the same. A failure
+ * is state of the sheet it was asked from, or of the thread when that is closed.
  */
 @Suppress("TooManyFunctions") // The one owner of the thread's links: each way they change is a function.
 internal class MailThreadSpaceFlow(

@@ -68,6 +68,10 @@ class MailThreadSpaceTest : MailThreadSpaceFixture() {
         runCurrent()
 
         assertEquals(ChoicesPhase.READY, vm.space.picker?.projectsPhase)
+        val asked = catalog.asked.size
+        vm.space(MailThreadSpaceAction.RetryProjects)
+        runCurrent()
+        assertEquals(asked, catalog.asked.size, "Only a failed list is read again on request")
         vm.close()
     }
 
@@ -82,15 +86,20 @@ class MailThreadSpaceTest : MailThreadSpaceFixture() {
         vm.space(MailThreadSpaceAction.Link("s1", "unknown"))
         assertNull(vm.space.question)
         vm.space(MailThreadSpaceAction.Link("s1", "p1"))
+        val expected = MailSpaceProjectView(GARDEN_REF, MailSpaceProjectPhase.READY, "Zahrada", "Rodina")
+        assertEquals(expected, vm.space.question?.project)
         vm.space(MailThreadSpaceAction.ConfirmLink)
         vm.space(MailThreadSpaceAction.ConfirmLink)
         assertTrue(vm.space.writingLink)
         runCurrent()
 
         assertEquals(listOf("t1" to GARDEN_LINK), writes.links.asked)
-        val expected = MailSpaceProjectView(GARDEN_REF, MailSpaceProjectPhase.READY, "Zahrada", "Rodina")
         assertEquals(MailThreadSpaceState(true, listOf(expected)), vm.space)
         assertEquals(2, mail.thread.count)
+        vm.space(MailThreadSpaceAction.OpenPicker)
+        runCurrent()
+        vm.space(MailThreadSpaceAction.Link("s1", "p1"))
+        assertNull(vm.space.question, "A project already linked is not asked about")
         vm.close()
     }
 
@@ -334,6 +343,38 @@ class MailThreadSpaceTest : MailThreadSpaceFixture() {
             assertEquals(listOf<MailThreadEffect>(MailThreadEffect.OpenInSpace(item)), effects)
             vm.close()
         }
+
+    @Test fun `a task made after the person became a viewer names the space as its link does`() =
+        runTest(dispatcher) {
+            val gate = CompletableDeferred<Unit>()
+            val made = RepositoryResult.Content(MailSpaceOutcome.Done(MailSpaceItemRef("s1", "k1")))
+            val writes = ScriptedMailSpaceRepository(tasks = MailCall(answersLate(gate, made)))
+            val vm = open(linked, writes = writes)
+            vm.space(MailThreadSpaceAction.OpenTaskForm(GARDEN_REF))
+            vm.space(MailThreadSpaceAction.CreateTask("Zavolat", null))
+            projects.listed = listOf(sharedProject(FAMILY.copy(role = SpaceRole.VIEWER), "p0"))
+            changes.emit(Unit)
+            runCurrent()
+
+            gate.complete(Unit)
+            runCurrent()
+
+            assertEquals("Rodina", vm.space.madeTask?.spaceName)
+            vm.close()
+        }
+
+    @Test fun `the open form of a task follows a renamed project`() = runTest(dispatcher) {
+        val vm = open(linked)
+        vm.space(MailThreadSpaceAction.OpenTaskForm(GARDEN_REF))
+        val renamed = ProjectNode("p1", "Sad", null, tenant = Tenant.Space("s1"))
+        catalog.tree = RepositoryResult.Content(ProjectTree.of(listOf(renamed)))
+
+        changes.emit(Unit)
+        runCurrent()
+
+        assertEquals("Sad", vm.space.taskForm?.project?.projectName)
+        vm.close()
+    }
 
     @Test fun `a task repeated after a lost answer carries the same key and another task a new one`() =
         runTest(dispatcher) {

@@ -169,6 +169,18 @@ class AuthenticatedApiOfflineTest {
         assertEquals(2, count("PUT /api/mail/threads/t1/space-project"))
     }
 
+    @Test fun `the preview of a mail link goes out after the changes that wait`() = runTest {
+        val api = api()
+        reachable = false
+        rename(api)
+        runCurrent()
+        reachable = true
+
+        HttpMailSpaceRepository(api).preview("th1", spaceProject)
+
+        assertEquals(listOf(RENAME, "PUT $MAIL_LINK"), requests)
+    }
+
     @Test fun `a write sent directly and refused for a stale version makes the kept reads stale`() = runTest {
         val api = api()
         api.send(HttpMethod.Get, "/api/items/i1")

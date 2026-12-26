@@ -8,6 +8,7 @@ import cz.alldots.app.domain.InboxControl
 import cz.alldots.app.domain.InboxField
 import cz.alldots.app.domain.InboxGroup
 import cz.alldots.app.domain.InboxSchema
+import cz.alldots.app.domain.InboxSpaceConfirmation
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.applying
 import kotlinx.coroutines.CompletableDeferred
@@ -101,9 +102,11 @@ class InboxSharedProjectTest : InboxSpaceFixture() {
 
             chooseGarden(vm)
             runCurrent()
+            vm.onAction(InboxAction.Pick("a", "project", "v0"))
+            runCurrent()
             assertEquals(HOME, vm.target())
             assertEquals(listOf("g1"), vm.projectField()?.selected?.map { it.id })
-            assertEquals(emptyList(), edits(inbox))
+            assertEquals(emptyList(), edits(inbox), "A project that is listed but not offered is not written")
 
             choosePersonal(vm)
             runCurrent()
@@ -143,11 +146,70 @@ class InboxSharedProjectTest : InboxSpaceFixture() {
 
             vm.onAction(InboxAction.Pick("a", "project", null))
             runCurrent()
+            assertEquals(emptyList(), vm.projectField()?.selected)
             vm.onAction(InboxAction.Refresh)
             runCurrent()
             assertNull(vm.target())
             vm.close()
         }
+    }
+
+    @Test fun `a shared project reads as shared where it is chosen`() = runTest(dispatcher) {
+        for ((subject, picked) in listOf(card() to "g0", proposing(card(fit = null), "g0") to null)) {
+            val vm = viewModel(ScriptedInbox(stackOf(subject)))
+            picked?.let { vm.onAction(InboxAction.Pick("a", "project", it)) }
+            runCurrent()
+            assertEquals(listOf("g0" to true), vm.projectField()?.selected?.map { it.id to it.isShared })
+            assertEquals(picked?.let { true }, vm.target()?.project?.isShared)
+            vm.close()
+        }
+    }
+
+    @Test fun `a project of a space the person does not own is not taken as proposed`() = runTest(dispatcher) {
+        val vm = viewModel(ScriptedInbox(stackOf(proposing(card(), "v0"))))
+        assertNull(vm.target())
+        approve(vm)
+        assertEquals(emptyList(), decisions.calls)
+        vm.close()
+    }
+
+    @Test fun `a proposal is taken once the owned projects arrive after the options`() = runTest(dispatcher) {
+        val gate = CompletableDeferred<Unit>()
+        projects.step = answersLate(gate, RepositoryResult.Content(projects.listed))
+        val vm = viewModel(ScriptedInbox(stackOf(proposing(card(), "g1"))))
+
+        gate.complete(Unit)
+        runCurrent()
+
+        assertEquals(HOME, vm.target())
+        vm.close()
+    }
+
+    @Test fun `a proposal is taken once the card may go into a space`() = runTest(dispatcher) {
+        val gate = CompletableDeferred<Unit>()
+        val may = RepositoryResult.Content(inboxStack(proposing(card(), "g1")))
+        val vm = viewModel(ScriptedInbox(stackOf(proposing(card(fit = null), "g1")), answersLate(gate, may)))
+        vm.onAction(InboxAction.Refresh)
+        runCurrent()
+
+        gate.complete(Unit)
+        runCurrent()
+
+        assertEquals(HOME, vm.target())
+        vm.close()
+    }
+
+    @Test fun `a new proposal does not move a card whose confirmation is under way`() = runTest(dispatcher) {
+        decisions.onConfirm = { neverAnswers<InboxSpaceConfirmation>()() }
+        val later = proposing(card(), "p1").copy(version = "v1")
+        val vm = viewModel(ScriptedInbox(stackOf(proposing(card(), "g1")), stackOf(later)))
+        approve(vm)
+
+        changes.emit(Unit)
+        runCurrent()
+
+        assertEquals(HOME, vm.target())
+        vm.close()
     }
 
     @Test fun `a card computed again with another shared project starts at that and goes there`() =
@@ -319,6 +381,21 @@ class InboxSharedProjectTest : InboxSpaceFixture() {
         assertNull(vm.target())
         assertEquals(listOf("p1" to false, null to false), vm.options())
         assertTrue(vm.state.value.cards[1].groups.flatMap { it.fields }.none { it.key == "project" })
+        vm.close()
+    }
+
+    @Test fun `a picker whose field is gone does not come back with it`() = runTest(dispatcher) {
+        val vm = viewModel(ScriptedInbox(stackOf(cardOf(InboxCardKind.EVENT))))
+        vm.onAction(InboxAction.OpenPicker("a", "project"))
+        val owned = projects.listed
+
+        for (shared in listOf(emptyList(), owned)) {
+            projects.listed = shared
+            vm.onAction(InboxAction.Refresh)
+            runCurrent()
+        }
+
+        assertNull(vm.state.value.picker)
         vm.close()
     }
 }

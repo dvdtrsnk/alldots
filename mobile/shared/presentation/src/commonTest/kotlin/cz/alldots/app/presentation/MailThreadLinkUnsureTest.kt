@@ -1,6 +1,7 @@
 package cz.alldots.app.presentation
 
 import cz.alldots.app.core.FailureKind
+import cz.alldots.app.core.MailSpaceRefusal
 import cz.alldots.app.domain.MailSpaceOutcome
 import cz.alldots.app.domain.MailSpaceProject
 import cz.alldots.app.domain.MailThreadDetail
@@ -50,10 +51,13 @@ class MailThreadLinkUnsureTest : MailThreadSpaceFixture() {
             vm.onAction(MailThreadAction.CopyAttachment("e3", "a1", GARDEN_REF))
             runCurrent()
             assertTrue(vm.state.value.actionFailed)
+            vm.onAction(MailThreadAction.DismissFailure)
             vm.onAction(MailThreadAction.CopyAttachment("e3", "a1", GARDEN_REF))
             runCurrent()
             assertEquals("s3", vm.link?.project?.spaceId)
             assertEquals(0, writes.copies.count, "the thread turned out to lead elsewhere")
+            assertTrue(vm.state.value.actionFailed)
+            assertEquals(MailSpaceRefusal.LINK_CHANGED, vm.space.failure?.refusal)
 
             vm.onAction(MailThreadAction.CopyAttachment("e3", "a1", club.toRef()))
             runCurrent()
@@ -128,6 +132,32 @@ class MailThreadLinkUnsureTest : MailThreadSpaceFixture() {
             assertEquals(copies, writes.copies.count, "$takenBack")
             vm.close()
         }
+    }
+
+    @Test fun `taking one link away keeps what waits for another`() = runTest(dispatcher) {
+        projects.listed = listOf(sharedProject(FAMILY, "p0"), sharedProject(CLUB, "c0"))
+        val hall = MailSpaceProject("s3", "c1")
+        val both = mailDetail(messages, spaceProjects = listOf(GARDEN_LINK, hall))
+        val mail = ScriptedMailRepository(
+            thread = MailCall(
+                mailContent(both),
+                mailFailure(FailureKind.UNAVAILABLE),
+                neverAnswers(),
+                mailContent(mailDetail(messages, spaceProjects = listOf(hall))),
+            ),
+        )
+        val writes = failedRemoval(spaceDone(Unit))
+        val vm = open(writes = writes, mail = mail)
+        vm.space(MailThreadSpaceAction.Unlink(GARDEN_REF))
+        runCurrent()
+        vm.onAction(MailThreadAction.CopyAttachment("e3", "a1", hall.toRef()))
+        runCurrent()
+
+        vm.space(MailThreadSpaceAction.Unlink(GARDEN_REF))
+        runCurrent()
+
+        assertEquals(listOf(Triple("e3", "a1", hall)), writes.copies.asked)
+        vm.close()
     }
 
     @Test fun `the last of the tasks asked for while the link is confirmed is made`() = runTest(dispatcher) {

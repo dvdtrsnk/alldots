@@ -20,6 +20,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 private val HALL_LINK = MailSpaceProject("s3", "c1")
 
@@ -68,6 +69,56 @@ class MailThreadLinksTest : MailThreadSpaceFixture() {
 
         assertEquals(listOf("t1" to GARDEN_LINK), writes.unlinks.asked)
         assertEquals(listOf(HALL_LINK.toRef()), vm.linkedRefs())
+        vm.close()
+    }
+
+    @Test fun `a written link shows though the thread cannot be read again`() = runTest(dispatcher) {
+        val mail = ScriptedMailRepository(
+            thread = MailCall(mailContent(unlinked), mailFailure(FailureKind.UNAVAILABLE)),
+        )
+        val vm = open(mail = mail)
+
+        link(vm)
+        assertEquals(listOf(GARDEN_REF), vm.linkedRefs())
+        vm.space(MailThreadSpaceAction.Unlink(GARDEN_REF))
+        runCurrent()
+
+        assertEquals(emptyList(), vm.linkedRefs())
+        vm.close()
+    }
+
+    @Test fun `a question stays while another link is being written`() = runTest(dispatcher) {
+        shareBoth()
+        val vm = open(linked, writes = ScriptedMailSpaceRepository(unlinks = MailCall(neverAnswers())))
+        vm.space(MailThreadSpaceAction.Unlink(GARDEN_REF))
+        vm.space(MailThreadSpaceAction.OpenPicker)
+        runCurrent()
+        vm.space(MailThreadSpaceAction.Link("s3", "c1"))
+
+        vm.space(MailThreadSpaceAction.ConfirmLink)
+
+        assertEquals(HALL_LINK.toRef(), vm.space.question?.project?.project)
+        vm.close()
+    }
+
+    @Test fun `a late preview of an earlier question does not reach the next one`() = runTest(dispatcher) {
+        shareBoth()
+        val gate = CompletableDeferred<Unit>()
+        val earlier = answersLate(gate, RepositoryResult.Content(MailSharePreview(9, 9, 9, false)))
+        val preview = MailSharePreview(1, 0, 0, true)
+        val writes = ScriptedMailSpaceRepository(previews = MailCall(earlier, mailContent(preview)))
+        val vm = open(suggesting, writes = writes)
+        vm.space(MailThreadSpaceAction.OpenPicker)
+        runCurrent()
+        vm.space(MailThreadSpaceAction.Link("s3", "c1"))
+        runCurrent()
+
+        vm.space(MailThreadSpaceAction.Link("s1", "p1"))
+        runCurrent()
+        gate.complete(Unit)
+        runCurrent()
+
+        assertEquals(preview, vm.space.question?.preview)
         vm.close()
     }
 
@@ -134,6 +185,17 @@ class MailThreadLinksTest : MailThreadSpaceFixture() {
         assertNull(vm.space.suggested)
         assertEquals(listOf(view), vm.space.links)
         vm.close()
+    }
+
+    @Test fun `a suggestion that is linked already or cannot be named is left out`() = runTest(dispatcher) {
+        val both = mailDetail(messages, spaceProjects = listOf(GARDEN_LINK), suggestedProject = GARDEN_LINK)
+        val unreadable = RepositoryResult.Failure(FailureKind.UNAVAILABLE)
+        for ((thread, tree) in listOf(both to catalog.tree, suggesting to unreadable)) {
+            catalog.tree = tree
+            val vm = open(thread)
+            assertNull(vm.space.suggested)
+            vm.close()
+        }
     }
 
     @Test fun `a person who can only read sees no suggestion and an editor can link`() = runTest(dispatcher) {
@@ -211,6 +273,15 @@ class MailThreadLinksTest : MailThreadSpaceFixture() {
         vm.close()
     }
 
+    @Test fun `a link of a space that is shared with the person no more is gone`() = runTest(dispatcher) {
+        catalog.tree = RepositoryResult.Content(ProjectTree.of(emptyList()))
+        projects.listed = emptyList()
+        val vm = open(linked)
+
+        assertEquals(MailSpaceProjectPhase.UNAVAILABLE, vm.link?.phase)
+        vm.close()
+    }
+
     @Test fun `a link is not shown as gone while the shared projects cannot be read`() = runTest(dispatcher) {
         catalog.tree = RepositoryResult.Content(ProjectTree.of(emptyList()))
         projects.step = { RepositoryResult.Failure(FailureKind.UNAVAILABLE) }
@@ -236,6 +307,26 @@ class MailThreadLinksTest : MailThreadSpaceFixture() {
             assertNull(vm.space.suggested)
             vm.close()
         }
+
+    @Test fun `losing the only space ends the offer and a suggestion still being named`() = runTest(dispatcher) {
+        projects.listed = listOf(sharedProject(FAMILY, "p0"))
+        val gate = CompletableDeferred<Unit>()
+        catalog.openStep = {
+            gate.await()
+            RepositoryResult.Content(listOf(GARDEN))
+        }
+        val vm = open(suggesting)
+        assertTrue(vm.space.canLink)
+
+        lostSpaces.emit("s1")
+        runCurrent()
+        assertFalse(vm.space.canLink)
+        gate.complete(Unit)
+        runCurrent()
+
+        assertNull(vm.space.suggested)
+        vm.close()
+    }
 
     @Test fun `a read of the projects on its way when a space is lost does not bring its projects back`() =
         runTest(dispatcher) {

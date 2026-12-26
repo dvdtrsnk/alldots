@@ -111,6 +111,19 @@ class InboxSpaceConfirmationTest : InboxSpaceFixture() {
         vm.close()
     }
 
+    @Test fun `a confirmation into a space closes the picker of its card alone`() = runTest(dispatcher) {
+        decisions.onConfirm = { neverAnswers<InboxSpaceConfirmation>()() }
+        for ((opened, left) in listOf("a" to null, "b" to "b")) {
+            val vm = headedForGarden(ScriptedInbox(stackOf(card(), card("b"))))
+            vm.onAction(InboxAction.OpenPicker(opened, "project"))
+
+            approve(vm)
+
+            assertEquals(left, vm.state.value.picker?.cardId)
+            vm.close()
+        }
+    }
+
     @Test fun `a named card goes to its own destination and leaves the card above it`() = runTest(dispatcher) {
         val inbox = ScriptedInbox(stackOf(card(), card("b")))
         val vm = viewModel(inbox)

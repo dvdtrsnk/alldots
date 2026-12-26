@@ -46,6 +46,7 @@ class HttpMailSpaceRepositoryTest {
     private val unlink: SpaceWrite = { it.unlink("t1", project) }
     private val createTask: SpaceWrite = { it.createTask("t1", project, task) }
     private val copy: SpaceWrite = { it.copyAttachment("e1", "a1", project) }
+    private val preview: suspend (HttpMailSpaceRepository) -> RepositoryResult<*> = { it.preview("t1", project) }
 
     private fun Recorder.sent() = requests.map { "${it.method.value} ${it.url.encodedPath}" }
 
@@ -201,7 +202,7 @@ class HttpMailSpaceRepositoryTest {
                 HttpStatusCode.NotFound to refused("not_found"),
             )
             for ((status, body) in refusals) {
-                for ((write, reads) in listOf(link to 1, createTask to 1, copy to 1, unlink to 1)) {
+                for ((write, reads) in listOf(link to 1, createTask to 1, copy to 1, unlink to 1, preview to 1)) {
                     val recorder = server(body, status)
 
                     write(HttpMailSpaceRepository(recorder.api))
