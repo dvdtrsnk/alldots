@@ -4,6 +4,7 @@ import cz.alldots.app.core.FailureKind
 import cz.alldots.app.core.ItemMoveRefusal
 import cz.alldots.app.core.ProjectRef
 import cz.alldots.app.domain.CollectionDatabase
+import cz.alldots.app.domain.CollectionItem
 import cz.alldots.app.domain.CollectionQuery
 import cz.alldots.app.domain.CollectionWrites
 import cz.alldots.app.domain.FieldValue
@@ -127,6 +128,23 @@ class MergedCollectionWritesTest {
         world.writes.update(world.projects, "root", "1", mapOf("tags" to null), null)
 
         assertEquals(listOf("$MINE $PLACE" to """{"areas":[]}"""), world.sent())
+    }
+
+    @Test fun `a change of areas only answers the item read before it, and writes nothing without one`() = runTest {
+        val areas = mapOf("tags" to FieldValue.Choices(listOf("work")))
+        val read = world()
+
+        val answer = read.writes.update(read.projects, "root", "1", areas, null)
+
+        val item = assertIs<RepositoryResult.Content<CollectionItem>>(answer).value
+        assertEquals(FieldValue.Text("root"), item.values["name"])
+        assertEquals(areas.getValue("tags"), item.values["tags"])
+
+        val unread = world()
+        unread.server.failingRequests += "s1 GET /api/items/root"
+
+        assertIs<RepositoryResult.Failure>(unread.writes.update(unread.projects, "root", "1", areas, null))
+        assertEquals(emptyList(), unread.sent())
     }
 
     @Test fun `a viewer of a shared project still places it and pins it`() = runTest {

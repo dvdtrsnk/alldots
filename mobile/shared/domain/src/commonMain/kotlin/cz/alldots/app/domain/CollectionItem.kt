@@ -60,12 +60,12 @@ data class CollectionItem(
     /** The user id of the member who created the item and of the one who last changed it; `null` for neither known. */
     val createdBy: String? = null,
     val lastEditedBy: String? = null,
+    val updatedAt: String = "",
     val tenant: Tenant = Tenant.Personal,
     /** The root of a shared project. */
     val shared: Boolean = false,
     /** The person can only read it. */
     val readOnly: Boolean = false,
-    val updatedAt: String = "",
 )
 
 /** One collection connected to an item, with the filter that selects exactly the connected items. */

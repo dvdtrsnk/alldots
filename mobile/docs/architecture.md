@@ -1610,8 +1610,8 @@ A shared project lives in a tenant of its own and stays one of the person's proj
   (`shared/presentation`) asks for a confirmation when they do. The move goes out after every waiting change and is never
   queued.
 
-Every project read from the space of a shared project, in a list and on its own page, goes through `SharedProjectView`, which makes it the
-project the person had:
+Every project the collection reads read from the space of a shared project, in a list and on its own page, goes through
+`SharedProjectView`, which makes it the project the person had; the catalog and the overview build their own rows:
 
 | What | From where |
 |---|---|
@@ -1678,7 +1678,7 @@ What a write of a screen does where the person shares projects:
 | the areas of a shared project, the personal parent of its root | the person's place (`PUT /api/shared-projects/:id/place`) |
 | a pin | the item's tenant, one more than the highest pinned order of all tenants |
 | a link of an item of a shared project with a personal one | the inverse relation at the personal item |
-| the root of a shared project under another shared one | refused (`PROJECT_SHARED`) |
+| the root of a shared project under any parent outside the personal tenant | refused (`PROJECT_SHARED`) |
 | a project to a parent in another tenant | a question and a move of the item (`NeedsItemMove`) |
 | the deletion of the root of a shared project | refused |
 

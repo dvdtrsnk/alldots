@@ -3,7 +3,6 @@ package cz.alldots.app.data
 import cz.alldots.app.core.FailureKind
 import cz.alldots.app.core.ItemMoveRefusal
 import cz.alldots.app.core.ProjectRef
-import cz.alldots.app.core.SpaceRole
 import cz.alldots.app.domain.CONTEXT_RELATIONS
 import cz.alldots.app.domain.CollectionDatabase
 import cz.alldots.app.domain.CollectionItem
@@ -121,30 +120,21 @@ class MergedCollectionWrites(
         val areas = (values[WorkKeys.TAGS] as? FieldValue.Choices)?.keys.orEmpty()
         val rest = values - WorkKeys.TAGS
         // The place goes last: a refused write of the rest, such as of a stale version, leaves the areas as they were.
+        // With no rest the item is read before it: the answer is that item, and one that cannot be read writes nothing.
         val written = if (rest.isEmpty()) {
-            null
+            reads.itemIn(tenant, itemId)
         } else {
             databaseOf(tenant, database).then { theirs ->
                 writes(tenant).update(theirs, itemId, version, rest, over?.minus(WorkKeys.TAGS))
+                    .then { RepositoryResult.Content(reads.seenAs(database, it, tenant)) }
             }
         }
-        if (written is RepositoryResult.Failure) return written
+        val answer = when (written) {
+            is RepositoryResult.Failure -> return written
+            is RepositoryResult.Content -> written.value
+        }
         val placed = shared.sharedProjects.setPlace(itemId, PlaceChange.Areas(areas))
         if (placed is RepositoryResult.Failure) return placed
-        // Everything is stored by now, so a read that fails does not fail the write.
-        val answer = (written as? RepositoryResult.Content)?.value?.let { reads.seenAs(database, it, tenant) }
-            ?: (reads.itemIn(tenant, itemId) as? RepositoryResult.Content)?.value
-            ?: CollectionItem(
-                itemId,
-                database.id,
-                emptyMap(),
-                emptyMap(),
-                createdAt = "",
-                version = version,
-                tenant = tenant,
-                shared = itemId == project.id,
-                readOnly = project.space.role == SpaceRole.VIEWER,
-            )
         val choices = areas.takeIf { it.isNotEmpty() }?.let { mapOf(WorkKeys.TAGS to FieldValue.Choices(it)) }
         return RepositoryResult.Content(answer.copy(values = answer.values - WorkKeys.TAGS + choices.orEmpty()))
     }
