@@ -864,7 +864,9 @@ internals proven against the real library by its unit test; an upgrade must re-p
   membership, so a link its user is not shown moves too.
 - The Threads domain hook (`mail/threadValueEdges.ts`) reserves every Threads endpoint of any relation mutation
   (UUID order, `FOR UPDATE` or the value-link NOWAIT wrapper), rechecks liveness, and enforces at most one
-  project/company per thread (but a kept thread of a space, see _Mail of a shared project_). All production writes incident on Threads go through these owners.
+  project/company per thread. The one exception is a kept thread of a space, which has one `Threads.project` edge per
+  project of its live sources, written by `mail/sharedMail/` alone (_Mail of a shared project_). All production writes
+  incident on Threads go through these owners.
 - Edges of `Threads.company`/`project` stamp the thread's list row, which publishes its `mailThread` invalidation
   after commit (Thread list changes).
 - Failed-SMTP-claim cleanup removes an emptied thread by soft-deleting its Threads item, then the row.

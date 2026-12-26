@@ -93,7 +93,7 @@ export function createMailThreadSpaceProjectSetRouteHandler(pool: Pool) {
       return { status: 200, body: previewOf(messages) };
     }
     const added = await addThreadToSpaceProject(pool, { userId, requestedThreadId, spaceId, projectId });
-    const body = await withTransaction(pool, (client) => readLinkedBody(client, added));
+    const body = await withTransaction(pool, (client) => readLinkedBody(client, added ?? requestedThreadId));
     return { status: 200, body };
   };
 }

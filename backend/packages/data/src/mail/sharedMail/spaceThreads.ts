@@ -149,7 +149,8 @@ export async function mergeKeptThreads(
     "UPDATE mail_message_meta SET thread_id = $2 WHERE tenant_id = app_tenant_default() AND thread_id = $1",
     [loserThreadId, winnerThreadId],
   );
-  requireAffectedRows(rehomed, "kept mail messages of a merged thread");
+  // A thread whose copy has not run yet holds no message.
+  if (rehomed.rowCount === null) throw new Error("Moving the messages of a merged thread answered no row count");
   for (const source of await listSharedMailSources(client, {
     threadId: loserThreadId,
     includeRemoved: true,

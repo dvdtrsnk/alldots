@@ -41,14 +41,15 @@ export async function extractKeptText(
   contentType: string,
 ): Promise<string | null> {
   if (!isTextExtractableContentType(contentType)) return null;
-  const bytes = await readBuffer(storage.readStream(storageKey));
-  return extractAttachmentText(contentType, bytes).catch((error: unknown) => {
+  try {
+    return await extractAttachmentText(contentType, await readBuffer(storage.readStream(storageKey)));
+  } catch (error) {
     logger.warn(
       { errorName: error instanceof Error ? error.name : typeof error },
       "Attachment text extraction failed; the attachment is kept without searchable text",
     );
     return null;
-  });
+  }
 }
 
 /** The bytes of a stored blob of a personal tenant, copied to `storageKey`. */

@@ -69,8 +69,7 @@ export async function listSharedMailSources(
   return rows.map(toSource);
 }
 
-/** Inserts the source, or opens a removed one again. */
-/** Whether it made the source or reopened a removed one; a live one stays as it is. */
+/** Inserts the source, or opens a removed one again, and answers whether it did; a live one stays as it is. */
 export async function openSharedMailSource(
   client: PoolClient,
   source: Omit<SharedMailSource, "removedAt">,
