@@ -155,7 +155,7 @@ async function newMeeting(owner: ShareOwner, projectId: string, name: string) {
   return { eventId, guest };
 }
 
-type Actor = { userId: string; role: "owner" | "editor" };
+type Actor = { userId: string; role: "owner" | "editor" | "viewer" };
 
 /** A write of a member on the space's Event, as a route makes it. */
 const inSpace = <T>(spaceId: string, actor: Actor, work: () => Promise<T>): Promise<T> =>
@@ -492,6 +492,53 @@ describe("changes of the guests in the space", () => {
       );
       expect(read.body).toMatchObject({ canInvite: may, canRemove: may });
     }
+  });
+
+  it("refuses another member the unlinking of a guest through the relation write", async () => {
+    const [guest] = await linkedPeople(sent.eventId);
+    const unlink = () =>
+      inSpace(spaceId, asMember(), async () => {
+        const cp = createChokePoint(pool);
+        const events = (await cp.listDatabases()).find((database) => database.ownerModuleId === "events")!;
+        const property = (await cp.getPropertyByKey(events.id, "people"))!;
+        await cp.deleteRelation(
+          { relationPropertyId: property.id, callerItemId: sent.eventId, targetItemId: guest! },
+          { writerKind: "user" },
+          member.userId,
+        );
+      });
+    await expect(unlink()).rejects.toMatchObject({ code: "calendar_event_locked" });
+    expect(await linkedPeople(sent.eventId)).toEqual([guest]);
+  });
+
+  it("removes nobody when the request cannot invite whom it adds", async () => {
+    const email = "no-mailbox@example.test";
+    const personId = await newPerson(email);
+    const before = await linkedPeople(sent.eventId);
+    await expect(
+      invitees(asOwner(), sent.eventId, {
+        remove: [sent.guest.email],
+        add: [{ personId, email }],
+        mailboxId: randomUUID(),
+      }),
+    ).rejects.toMatchObject({ details: { field: "mailboxId" } });
+    expect(await linkedPeople(sent.eventId)).toEqual(before);
+  });
+
+  it("offers a viewer who invited nothing to change", async () => {
+    const heir = await addMember(spaceId);
+    const hand = (actorUserId: string, newOwnerUserId: string) =>
+      runAsSystem("test", () => transferSpaceOwnership(pool, { spaceId, actorUserId, newOwnerUserId }));
+    await hand(owner.userId, heir.userId);
+    await runAsSystem("test", () =>
+      changeSpaceMemberRole(pool, { spaceId, actorUserId: heir.userId, memberUserId: owner.userId, role: "viewer" }),
+    );
+    const viewer: Actor = { userId: owner.userId, role: "viewer" };
+    const read = await inSpace(spaceId, viewer, () =>
+      createEventAttendanceRouteHandler(pool)({ params: { id: sent.eventId }, identity: identity(viewer) }),
+    );
+    expect(read.body).toMatchObject({ canInvite: false, canRemove: false });
+    await hand(heir.userId, owner.userId);
   });
 
   it("refuses to unlink a guest whose address a member has changed", async () => {

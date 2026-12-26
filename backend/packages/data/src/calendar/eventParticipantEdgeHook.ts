@@ -95,7 +95,7 @@ function storedTextOfItemId(itemId: string, field: "callerItemId" | "targetItemI
 }
 
 /** `null` for a write on another relation. */
-async function resolveParticipantEdgeEnds(
+export async function resolveParticipantEdgeEnds(
   client: PoolClient,
   edgeContext: RelationEdgeContext,
   callerItemId: string,

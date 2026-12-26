@@ -360,8 +360,16 @@ export async function changeSharedEventInvitees(
   // The people of the guests withdrawn here; somebody linked without an invitation stays linked.
   const withdrawn = await inPersonalTenantOf(pool, input.actingUserId, async (client) => {
     const row = await getSharedEventMail(client, meeting.spaceId, meeting.eventId);
+    if (row === null) return [];
     const copies = await listCopies(client, meeting.spaceId, "person");
-    return (row?.guests ?? [])
+    const kept = row.guests.filter((guest) => !removed.has(guest.invitation.email));
+    const adds = invite.some(
+      ({ personId, email }) =>
+        !kept.some((guest) => guest.invitation.email === email || guest.personId === originalOf(copies, personId)),
+    );
+    // A request that names no mailbox to invite from is refused before it unlinks anybody.
+    if (adds) await requireOwnMailbox(client, input.mailboxId ?? row.mailboxItemId ?? undefined);
+    return row.guests
       .filter((guest) => removed.has(guest.invitation.email))
       .map((guest) => copies.get(guest.personId) ?? guest.personId);
   });

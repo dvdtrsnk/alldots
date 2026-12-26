@@ -55,7 +55,13 @@ import {
   type SpaceEventBinding,
 } from "./calendarBindingStore.js";
 import { ALLOWS_CHANGE_SQL } from "./calendarLockRead.js";
-import { getEventCalendarFacts, getMailFacts, type CalendarLock } from "./eventCalendarFactsStore.js";
+import {
+  getEventCalendarFacts,
+  getMailFacts,
+  listMailGuestPersonIds,
+  type CalendarLock,
+} from "./eventCalendarFactsStore.js";
+import { resolveParticipantEdgeEnds } from "./eventParticipantEdgeHook.js";
 import { EVENT_SERIES_ID_PROPERTY_KEY } from "./eventOccurrenceId.js";
 import { EVENT_RECURRENCE_END_PROPERTY_KEY, EVENT_RECURRENCE_PROPERTY_KEY } from "./eventRecurrenceRule.js";
 import { hasPendingBoundEventPush } from "./sync/boundEventPushStore.js";
@@ -387,13 +393,33 @@ export const boundEventEdgeWriteHook: RelationEdgeWriteHook = async ({
   writer,
 }) => assertCalendarEdgeWritable(client, edgeContext, callerItemId, targetItemId, writer.writerKind);
 
+/** A guest of a meeting invited by mail is unlinked only by somebody who may change the meeting. */
+async function assertGuestEdgeRemovable(
+  client: PoolClient,
+  edgeContext: Parameters<typeof edgeCalendarId>[1],
+  callerItemId: string,
+  targetItemId: string,
+  writerKind: WriterKind,
+): Promise<void> {
+  if (writerKind === "system" || currentTenantScope()?.kind !== "tenant") return;
+  const ends = await resolveParticipantEdgeEnds(client, edgeContext, callerItemId, targetItemId);
+  if (ends === null) return;
+  const masterId = await boundMasterIdOfStored(client, ends.eventId);
+  if ((await listMailGuestPersonIds(client, masterId)).has(ends.personId)) {
+    await assertBoundEventWritable(client, masterId, writerKind);
+  }
+}
+
 export const boundEventEdgeDeleteHook: RelationEdgeDeleteHook = async ({
   client,
   edgeContext,
   callerItemId,
   targetItemId,
   writer,
-}) => assertCalendarEdgeWritable(client, edgeContext, callerItemId, targetItemId, writer.writerKind);
+}) => {
+  await assertCalendarEdgeWritable(client, edgeContext, callerItemId, targetItemId, writer.writerKind);
+  await assertGuestEdgeRemovable(client, edgeContext, callerItemId, targetItemId, writer.writerKind);
+};
 
 export const boundEventEdgeDeleteApprovalGuard: RelationEdgeDeleteApprovalGuard = async ({
   client,

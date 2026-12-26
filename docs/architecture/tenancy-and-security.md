@@ -596,9 +596,10 @@ Only these sources may supply a tenant identity:
 - a router function that resolves an external identifier.
 
 A tenant id from a request body, query string, caller-settable header, job payload
-field or model output is a claim by the caller and is never trusted, and so is a path segment. Three claims become a
-source once the membership listed above has been read: the space id of a space-scoped path, the space of a hand-off and
-the space that a personal route's body or a row of the user's own personal tenant names.
+field or model output is a claim by the caller and is never trusted, and so is a path segment. Four claims become a
+source once the membership listed above has been read: the space id of a space-scoped path, the space of a hand-off,
+the space that a personal route's body or a row of the user's own personal tenant names, and the space id in the payload
+of a job of a meeting reached by mail.
 Code never picks "the" user or
 tenant by earliest, first or `LIMIT 1`.
 

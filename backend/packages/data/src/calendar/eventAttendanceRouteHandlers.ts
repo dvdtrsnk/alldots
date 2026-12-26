@@ -409,12 +409,14 @@ async function readSpaceAttendance(pool: Pool, rawId: string, userId: string): P
   const meeting = own?.meeting ?? facts ?? { organizer: null, attendees: [] };
   const listed = await withTransaction(pool, (client) => listedAttendance(client, meeting, own?.ownAddresses ?? []));
   const canRespond = own !== null && listed.organizer !== null && !listed.organizer.isSelf && !own.readOnly;
+  // Only the inviter changes the guests, while they may write in the space.
+  const invites = inviter === userId && scope.member.role !== "viewer";
   return {
     attendance: {
       ...listed,
       canRespond,
-      canInvite: inviter === userId,
-      canRemove: inviter === userId,
+      canInvite: invites,
+      canRemove: invites,
       recurring: target.recurring,
     },
     answering: canRespond ? own : null,
