@@ -446,7 +446,10 @@ describe("a shared project in a person's own list", () => {
     const share = { spaceId, editor };
     const space = await spaceWorld(harness.runtimePool, share);
     const event = await asEditor(share, () =>
-      space.cp.createItem({ databaseId: space.databaseId("events"), properties: { name: "Standup", date: "2027-02-01" } }),
+      space.cp.createItem({
+        databaseId: space.databaseId("events"),
+        properties: { name: "Standup", date: "2027-02-01" },
+      }),
     );
     const pointersOf = async (who: Person, entry: string) => {
       const { rows } = await harness.adminPool.query<{ target: string }>(

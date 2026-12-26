@@ -3,10 +3,7 @@
 import type { Pool, PoolClient } from "pg";
 import { z } from "zod";
 import { runDetachedAsSystem, runInTenant } from "@alldots/shared";
-import {
-  appModuleSatelliteHiddenSql,
-  listClosedAppModuleDatabaseIds,
-} from "../appModules/closedAppModuleDatabases.js";
+import { appModuleSatelliteHiddenSql, listClosedAppModuleDatabaseIds } from "../appModules/closedAppModuleDatabases.js";
 import { inSharedSpace } from "../calendar/sharedEventMailSpace.js";
 import { getDatabaseByModuleId } from "../chokePoint/databasesStore.js";
 import { getPropertyByKey } from "../chokePoint/propertiesStore.js";
