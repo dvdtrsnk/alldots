@@ -10,10 +10,10 @@ parent: "sp-076b81db-7ecc-48fe-a6e5-04c085cd023e"
 assignees: []
 milestone: null
 createdAt: "2026-12-25T10:40:35.168Z"
-updatedAt: "2026-12-25T23:53:34.260Z"
+updatedAt: "2026-12-26T15:12:28.391Z"
 closedAt: null
 source: null
-approval: {"specSha256":"edddb741e647bec09bd60da3de7ce014f9cdd06dbcc5b1af5555acd33696818e","source":"repository","actor":"claude-delegated-by-david","at":"2026-12-25T23:53:34.260Z"}
+approval: {"specSha256":"527fdc1c8b80c65d7377db0672856d9ef7cdacd6a53a352daadb6fb48f6cd981","source":"repository","actor":"claude-delegated-by-david","at":"2026-12-26T15:12:28.391Z"}
 resolution: null
 ---
 **Blocked by:** sp-31848f25-7f5b-47cb-a13b-abd86b416e1f, sp-384c97b9-5b1b-4a67-97d8-55cfd9709af0, sp-1870f753-d8e7-4272-a5c0-0581564535a7, sp-bd7ccdad-6a8a-406d-8421-d018e4ee8f99, sp-ee0b9151-87b8-4953-a412-f1c069d51c35
@@ -90,7 +90,7 @@ NavigatorUI can neither tell nor replace the entries of a path, so an entry stay
 ### 5. The lists of projects
 
 - `SharedProjectMark()` behind the title, 4 pt apart, when `row.isShared`: `CollectionRowView` (which the tree uses), `CollectionGalleryView.badgeTile` (title and mark in one centered `HStack`, first baseline), `CollectionBoardView.card`, `MoveUnderSheet` (`MoveCandidate`), `RelationPickerSheet` and `TargetChips` (`FieldTarget`, only `databaseKey == "projects"`), `SubprojectsSection` and `ProjectParentButton` (`ProjectLine`). Subprojects have `isShared == false`; nothing in the views decides that.
-- **What a row allows.** `CollectionState.readOnly` is `false` in the merged list, so the rows decide. `CollectionRow` gets in `Co/Extensions/SpaceControls.swift` `func controls(of row: CollectionRow) -> SpaceControls`, with `readOnly: readOnly || row.readOnly` and `inSpace: inSpace || row.spaceId != nil`, and `var CollectionRow.canMove: Bool { !readOnly || isShared }`. `ProjectTreeRowView`: menu, custom actions and dragging of the row by `canMove`; dropping onto it by `!row.readOnly`. Moving to another section, which is an area, by `canMove` as well.
+- **What a row allows.** `CollectionState.readOnly` is `false` in the merged list, so the rows decide. `SpaceControls` gets in `Co/Extensions/SpaceControls.swift` `func controls(of row: CollectionRow) -> SpaceControls`, with `readOnly: readOnly || row.readOnly` and `inSpace: inSpace || row.spaceId != nil`. The shared `CollectionRow` gets, last, `takesNewParent: Boolean = true`, filled from the domain's `CollectionItem.takesNewParent`; the CoreKit value has the same field and default, and the bridge maps it. `ProjectTreeRowView`: menu, custom actions and dragging of the row by `row.takesNewParent`; dropping onto it by `controls(of:)`, so not onto a `readOnly` row. The drag to another section, which is an area, is the same drag: the root of a shared project moves between areas also for a person who can only read, a subproject they only read does not, because the drop would take it out of its parent and the shared ViewModel refuses that. A row of a list without the tree is dragged to another section by `controls(of:)`.
 - The Semp bubble takes a row of a shared project like any other. `sempDropTarget(of:_:)` in `Co/Extensions/SpaceControls.swift` applies `dropTarget` always, without the condition on `showsPersonalFeatures`, and `CollectionAppearance.sempTarget(of:)` passes `spaceId: row.spaceId`; sp-bd7ccdad-6a8a-406d-8421-d018e4ee8f99 finds the item in its tenant.
 - `CollectionScreen`: `.itemMoveQuestion(state.move, isReady: <no sheet of the screen is shown>)` with `.confirmMove` and `.dismissMove`; a last section with `collection.unavailableProjects %@`, the texts and look of step 4, below the list, the gallery and the board.
 
@@ -126,6 +126,8 @@ A small proxy under `mobile/build/moved-screens-trial/` (ignored by Git, not com
 - apple/Projects/App/UITests: `SmokeFlowTests+{Spaces,SpaceMail,SpaceRecordings}.swift`: the three tests that enter through the row of a space go
 - apple/Modules/Features/Overview, apple/Modules/Features/Collections: `Sources`, `Resources/Localizable.xcstrings`, `Tests`
 - apple/Modules/Features/Sharing: `SharingViewModel.swift`, `AbandonedDeletion.swift` (new) beside it, `Sources/Routing/SharingRouting.swift`, `Tests`
+- shared/presentation: `CollectionState.kt`, `CollectionRows.kt` (`takesNewParent`, step 5); test `SharedPlaceViewerTest.kt`
+- apple/Modules/Core/CoreKit: `Models/CollectionRowModel.swift`, `Shared/SharedCollectionScreenModel.swift` (the same field); tests `SharedCollectionMappingTests.swift`, `SharedProjectsMappingTests.swift`
 - scripts/architecture-policy.json, docs/architecture.md (the entries of step 8)
 
 ## Scope
@@ -149,6 +151,7 @@ A small proxy under `mobile/build/moved-screens-trial/` (ignored by Git, not com
 - `SempChatMoveTests`: a run of a project whose sharing ended leaves the chat once it is on top; a move of one item, or one with a `to`, changes nothing.
 - `CollectionsNavigationTests`, `OverviewRoutingTests`: a shared project opens in its tenant from the list, the tree, the overview, a parent and a subproject; a personal link of a shared project opens personally.
 - `ItemViewModelTests`, `CollectionViewModelTests`: the `spaceId` reaches the router as the effect has it; both answers of the question are sent once. `SpaceControlsTests`: what a viewer may do with the root and with a subproject of a shared project, and an editor with both; the Semp target of a row names its tenant, `nil` for a personal one.
+- `SharedPlaceViewerTest`: in the list of projects `takesNewParent` is true for a personal project and for the root of a shared one the person can only read, and false for a subproject they can only read. `SharedProjectsMappingTests`: the CoreKit row has what the shared row says.
 - `OverviewRowsTests`: no section of spaces, the mark of a pinned project, the row of projects that did not load.
 - Every new key has a text in English and in Czech. The table of step 9 is in the pull request; VoiceOver reads the name, then "shared project", for a row, a tile and a card.
 - The checks of *how Apple work is checked in epic 12* in `issues/decisions/sp-8f57fc03-6223-440a-a6b1-525a9f722da6.md` are green. The Swift tests named here are written and compile; they are listed as "NOT RUN (owner decision: Apple build-only)".
