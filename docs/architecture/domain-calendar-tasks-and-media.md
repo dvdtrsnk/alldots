@@ -538,8 +538,7 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
   and invitations*).
 - `space_event_bindings` (global) holds a row per member's calendar copy that follows a space Event (the series master
   for a series): `id`, the member (`user_id`), their calendar (`calendar_item_id`, an item of their personal tenant,
-  with no key), `role`, `writable` (the calendar is not read-only), `organizer_calendar` (the copy's calendar was the meeting organizer's own
-  when the binding was made; cleared when the meeting gets another organizer), `private_details`, `merged` (the binding was
+  with no key), `role`, `writable` (the calendar is not read-only), `private_details`, `merged` (the binding was
   made for a copy with another UID, by an accepted merge proposal or by the sync for the new copy of a `sourceOfTruth`
   that has one; it does not change while the binding lives, also when an
   event with the Event's UID takes the place of that copy, *Pairing at the sync*), `state` `active` or `ended`. An Event may have several bindings; at most one active binding exists per
@@ -550,7 +549,11 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
   A `mirror` is a member's copy the Event takes values from and nothing writes to; an Event has at most one active
   binding of the two roles together. The guard of an open Event, the push and the binding's switch ask for the
   `sourceOfTruth` (`getSourceOfTruthBinding`), so they never find a `mirror`, and the database refuses a
-  `bound_event_push_state` row of one. What reads the Event's source (the sync that applies changes, the pairing, the
+  `bound_event_push_state` row of one. **The source binding** is the
+  `sourceOfTruth` or the `mirror`: where a rule here or below reads whose copy is or was the Event's source (which
+  Events are paired, the takeover, the successor, the locks of the source rows, the cancellation and its return) it
+  means either, and a rule about writing to a provider means the `sourceOfTruth` alone. What reads the Event's source
+  (the sync that applies changes, the pairing, the
   takeover, `GET .../bindings` and the guard of a locked Event, for whether there is one to hand over or to leave the
   trash to the space's owner) asks `getEventSource`, which finds either. The **answering binding** of a member is their
   oldest active `attendee` binding of the Event, else their `mirror`, else, of a meeting others organize,
@@ -563,14 +566,20 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
     guest of one day alone locks it until that day has none. A lock outlives its source: `organizedByOthers` stays, `readOnlyCalendar` gives way only to
     `organizedByOthers`, and `guestsInvited` is lifted when the sync of a `sourceOfTruth` finds the last guest gone.
     The facts go with the sharing.
+    **The organizer's own calendar.** The addresses of a binding's calendar (the account's, and the calendar's own id
+    at the provider) are in `event_binding_calendar_addresses`, a tenant table of the space written with the binding and
+    deleted when it ends. A copy lies in the organizer's calendar when the organizer the facts name is one of them,
+    asked whenever it matters: never the organizer a copy names itself, and never of none.
     A locked Event takes a provider change from its source and from a `writable` `observer` with the Event's UID, for
-    `organizedByOthers` only one in the organizer's own calendar (`calendar/calendarLockRule.ts`). No other copy writes
+    `organizedByOthers` and
+    `guestsInvited` only one in the organizer's own calendar (`calendar/calendarLockRule.ts`). No other copy writes
     it, whatever `SEQUENCE` it brings: an attendee's copy, or a file of the invitation that somebody imported, can say
     anything. So a change of a meeting others organize reaches the space when the source's calendar has it.
   - **A locked Event** (`boundEventWriteGuard.ts`). Name, date, times, zone, place, description, link, repetition,
     calendar, trash, restore and guests may be changed only by a member with an active binding of their own that is the
-    `sourceOfTruth`, or a `writable` `observer` with the Event's UID (for `organizedByOthers`, either one only when its copy lies in
-    the organizer's own calendar); everybody else gets `403 calendar_event_locked` with `details.reason` the lock. The
+    `sourceOfTruth`, or a `writable` `observer` with the Event's UID. For `organizedByOthers` (either one) and for
+    `guestsInvited` (the `observer`) only when the copy lies in
+    the organizer's own calendar; everybody else gets `403 calendar_event_locked` with `details.reason` the lock. The
     switch opens a locked Event to nobody. A qualifying observer's change makes its binding the `sourceOfTruth` in the
     same transaction, and the former source becomes an `observer`, a `mirror` too, through which its member still
     answers; while a push waits the write is `409 conflict`. A
@@ -597,9 +606,13 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
     project brought the Event, has `false`, and keeps it when another takes the source; so the description and link of another member's
     copy and of a merged one stay out of the space.
   - **A successor of a locked Event** is, in order: a `writable` `observer` that may change it, as `sourceOfTruth`; any
-    other `observer`; an `attendee`, the last two as `mirror`. A later takeover chooses the same way, and a qualifying
-    observer paired later replaces a `mirror`. The Event keeps its description and link. With nobody left it stays,
-    locked. A copy its calendar deleted while nobody else has one marks the Event cancelled with everything in it.
+    other `observer`; an `attendee`, the last two as `mirror`. So an invitation or an imported file never becomes a
+    `sourceOfTruth`. A later takeover chooses the same way, and a qualifying
+    observer paired later replaces a `mirror`.
+    The Event keeps its description and link. With nobody left it stays, locked. A copy its
+    calendar deleted while nobody else has one marks the Event cancelled with everything in it. Known limits: a `mirror`
+    is believed like any source; a calendar whose provider names no address as its id is the organizer's own only for an
+    account that has the organizer's address; an account is believed about its address.
   - Endings: leaving, removal or an account's deletion end all of the member's active bindings in the space in the
     transaction that ends the membership; a change of role to `viewer` ends only their source bindings (`sourceOfTruth` and `mirror`), so
     their `observer` and `attendee` bindings stay and write no content; an ownership transfer leaves all of them. The
@@ -624,9 +637,12 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
     Event, once its push is settled.
   - **A move between the source member's own calendars** (`moveSourceToOwnCopy`, `calendarBindingStore.ts`). A member
     who moves the event to another calendar of theirs deletes one copy and adds another, which the pass pairs before it
-    applies the deletion. When the deletion of a series master or single Event is seen through the `sourceOfTruth`
-    binding and the same member holds another active, `writable` `observer` binding of the Event, a merged copy
-    included, only the deleted copy's binding ends, and the oldest such binding becomes the `sourceOfTruth`, with
+    applies the deletion. When the deletion of a series master or single Event is seen through the source
+    binding and the same member holds another active, `writable` `observer` binding of the Event (of a locked Event one
+    they may
+    change it through: not `merged`, and unless the lock is `readOnlyCalendar` in the organizer's own calendar; of an
+    open one a merged copy included), only the deleted copy's binding ends, and the oldest such binding becomes the
+    `sourceOfTruth`, with
     `private_details` true when it is `merged` and the ended one's otherwise. The other members' bindings stay. Another
     member's `observer` is never chosen, as that would hide a cancellation. With no such binding the deletion is held
     until the member's other calendars were read (*A deletion that is held*). A member can be the source of several
@@ -677,7 +693,7 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
       is not carried over, also when the oldest is deleted next, but for a changed day, which a pass settles once that
       copy is the source.
   - **A deletion that is held** (`calendar/sync/heldDeletions.ts`, `heldDeletionStore.ts`, `boundEventCancellation.ts`).
-    The deletion of a series master or single Event seen through the `sourceOfTruth` binding cancels the Event for
+    The deletion of a series master or single Event seen through the source binding cancels the Event for
     everybody, so it is not taken for a cancellation while the member may have moved the event: when the pass can
     neither replace the copy (`replaceMaster`) nor make another copy of the member's the source, or that copy has a
     change its own pass did not finish, it writes nothing in the space, and the binding stays the source. The member's
@@ -721,10 +737,10 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
     before. No route answers it, and the detachment of an erased user clears it. When a pass pairs a copy of the
     same member that has the Event's UID or the stored one, is in a calendar they can write to and is no invitation, the
     member being an `owner` or `editor`, the Event comes back, whether that copy is the deleted one or another. It must
-    be live, cancelled or without an active source, its latest `sourceOfTruth` binding the one with the record, and no
+    be live, cancelled or without an active source, its latest source binding the one with the record, and no
     other live, not cancelled Event of the space may have one of the UIDs.
     - One transaction of the space takes the cancellation back. It holds the membership `FOR SHARE`, the advisory lock
-      of each UID that an attach takes, the Event's `sourceOfTruth` rows `FOR UPDATE`, then the series before its items.
+      of each UID that an attach takes, the Event's source rows `FOR UPDATE`, then the series before its items.
       It clears `cancelled` on the Event and on each item, also one of a day somebody opened since, but for those that
       were `cancelled` before and those of a day that the copy leaves out or that neither its rule nor the space's has.
       It queues the pairing job for the copies of the other members.
@@ -735,7 +751,7 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
       meanwhile does not come back. A copy of another member that was merged with another UID is proposed again instead
       of paired.
   - **Late takeover** (`calendar/calendarSourceTakeover.ts`). A binding that qualifies only after the source ended
-    takes over too: when a live, not `cancelled` Event has an ended `sourceOfTruth` binding and no active one, the
+    takes over too: when a live, not `cancelled` Event has an ended source binding and no active one, or a `mirror`, the
     oldest `observer` binding that qualifies as above becomes `sourceOfTruth`, with the `private_details` of the latest
     ended one when that is the same member's and the successor is not `merged`, and true otherwise. An Event that was
     never attached gets none. It runs in a transaction of the space after the pairing job
@@ -754,7 +770,7 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
     through*). The members' next passes give their copies back, but for one that brings a cancelled Event back (*The
     return of a cancelled Event*). A pass that finds the Event ended after it bound the copy itself leaves the copy to
     the next pass, which looks it up again. An accept the ending overtook has succeeded all the same.
-  - **One Event at a time.** An ending with its handover and a takeover each hold the Event's `sourceOfTruth` rows,
+  - **One Event at a time.** An ending with its handover and a takeover each hold the Event's source rows,
     ended ones included, `FOR UPDATE` until they commit, so the second of two sees what the first committed. Before it
     changes a row, an ending holds them for every Event with an active binding of the member (or of the lost calendar),
     whatever its role: a change of role to `viewer` ends no `observer` binding, but a takeover may be making one the
@@ -763,7 +779,7 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
     then holds the Event's item `FOR SHARE`: the bindings come before the item, as in the sync, the write guard and a
     repeated attach. For an Event that ended it holds the active bindings `FOR UPDATE` in id order before the item, as
     the push that settles a trash does, and a cancelled Event's item not at all: the return of a cancelled Event holds
-    the `sourceOfTruth` rows too. When the Event ended or was restored between those locks, the transaction changes
+    the source rows too. When the Event ended or was restored between those locks, the transaction changes
     nothing and runs again.
   - `GET /api/events/:id/bindings` (space form, `read`; `:id` is an Event, an occurrence item or a virtual occurrence
     id) answers every binding of the Event (the series master for an occurrence), active and ended, as
@@ -778,7 +794,7 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
   an `event_remote_state` nor a bound state (an ended state's restored event included) among the live, not cancelled,
   series masters and single Events of each space of `listActiveSpaceMemberships`, one read per space in the member's own
   scope, through the index on `items.properties->>'icalUid'`. Of the Events of several spaces the one whose active
-  `sourceOfTruth` binding is the member's wins, then a cancelled one that comes back with a copy of theirs (*The return
+  source binding is the member's wins, then a cancelled one that comes back with a copy of theirs (*The return
   of a cancelled Event*), then one of which the member has another active binding, `observer` or `attendee`, through any
   calendar, then any other; the memberships' order decides within each group (`findSpaceEventsByUid`). Of several
   cancelled ones that come back the first is one that got no other copy of the pass, then one whose ended binding was in
@@ -838,14 +854,14 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
   changed, so a member's personal Event of the same provider event, which existed before the Event was attached or
   before the member joined, is paired by the tenant task `calendarSpaceEventPairing` (affinity `api`), a job of the
   space. `attachEventToSpace` queues `{ eventId }` in its space transaction, and so do the restore of an Event that has
-  or had a `sourceOfTruth` binding, the return of a cancelled Event and a deletion that ends the source's binding only,
+  or had a source binding, the return of a cancelled Event and a deletion that ends the source's binding only,
   each in its own transaction; `acceptSpaceInvitation` queues `{ userId }` in the transaction that makes the membership
   `active`. The job keys name the space and the Event or user (`calendar-space-event-pairing:<space id>:event:<id>` and
   `...:user:<id>`). `{ eventId }` pairs the Event, which must be live, not cancelled, a series master or single Event
-  and have or have had a `sourceOfTruth` binding, for every `active` member, a viewer included, but the one whose
+  and have or have had a source binding, for every `active` member, a viewer included, but the one whose
   binding is the active source; when the source ended with none taking its place, the former source member is paired as
-  well. `{ userId }` pairs for that member every such Event of the space whose active `sourceOfTruth` binding is another
-  member's, and every one whose `sourceOfTruth` binding ended with none taking its place. `{ eventId }` first finishes
+  well. `{ userId }` pairs for that member every such Event of the space whose active source binding is another
+  member's, and every one whose source binding ended with none taking its place. `{ eventId }` first finishes
   or undoes an attach that a request left between its transactions (above).
   - Each member is handled in sequence, in three transactions: the member's personal tenant plans the pairing; the
     space, entered as the member, records the invitation's answer and the copy's alert and travel time; the personal
@@ -1520,7 +1536,8 @@ The move of a project into its space and back (`data/projectTransfer/`, *Project
 
 - **The set** is the series masters and single Events of the projects in the set, and the live stored days of those
   series that have no project outside it. A day with another project stays with the owner and its day is a skipped date
-  of the series in the space, as a cancelled day is. For a bound series `event_days_elsewhere` marks that date as one no
+  of the series in the space, as a cancelled day is. `event_days_elsewhere` marks that date, which the return takes off
+  the series again, its item naming the series and day that hold it after a split. For a bound series it is a date no
   calendar is told: what is sent to a provider or compared with its version keeps the provider's entry for it, no
   exception of it is offered to the space, a split gives the marks from its day on to the new series, and the day's item
   keeps its own state and push, written as that one day of the series through the bound state. Trashed items stay with
@@ -1530,7 +1547,8 @@ The move of a project into its space and back (`data/projectTransfer/`, *Project
     calendar that has no remote event and no push that is not `sent`. It moves without a binding. One
     whose move out of an account calendar waits to be sent makes the move wait; when that push is given up, the project
     is refused with `calendarEvents`.
-  - *bound*: in an account calendar. It moves and stays bound to that calendar: as `mirror` when the account only
+  - *bound*: in an account calendar. It moves and stays bound to that calendar (a series that would be a `mirror` and
+    has a push in conflict or failed is refused with `calendarEvents`): as `mirror` when the account only
     attends or the calendar is read-only, else as `sourceOfTruth`, with the facts when the meeting is locked.
   - *companion*: the page of a subscribed event. It moves as an Event with the lock `readOnlyCalendar`, and
     `shared_companion_events` lets the feed's import go on refreshing it and keeps the feed's own entry out of the

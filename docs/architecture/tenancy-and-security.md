@@ -111,12 +111,12 @@ tenant_memberships (tenant_id, user_id)`, next to the single-column key to `user
   removal of a deleted account's memberships) in the transaction that ends the membership, and the purge of a space
   deletes the rest before it deletes the space's memberships.
 - `space_event_bindings` is a global table (`id`, `tenant_id`, `event_id`, `user_id`, `role`, `calendar_item_id`,
-  `writable`, `private_details`, `merged`, `organizer_calendar`, `state`, `created_at`, `ended_at`, `cancellation`) with the primary key `id`:
+  `writable`, `private_details`, `merged`, `state`, `created_at`, `ended_at`, `cancellation`) with the primary key `id`:
   which member's calendar copies follow a space Event, as `sourceOfTruth`, `mirror`, `observer` or `attendee` (see *Calendar
   bindings* in `domain-calendar-tasks-and-media.md`). `calendar_item_id` is the member's calendar in their personal
   tenant and has no key; `user_id` is null once the member's account is erased, and has a key to the member's row of
-  `tenant_memberships`. It holds no content and no address: `organizer_calendar` only says whether the copy's calendar
-  is the meeting organizer's own; `cancellation` holds the UID of the copy whose deletion cancelled the Event
+  `tenant_memberships`. It holds no content and no address; `cancellation` holds the UID of the copy whose deletion
+  cancelled the Event
   and the ids of its items that were cancelled before, is answered by no route and is cleared with `user_id`. Only
   `alldots_data` holds a privilege on it. `endMembership` ends the member's active rows in the transaction that ends the
   membership, a change of role to `viewer` ends their `sourceOfTruth` and `mirror` rows only, the erasure of a deleted account's
@@ -126,8 +126,12 @@ tenant_memberships (tenant_id, user_id)`, next to the single-column key to `user
   by the series master or single Event and deleted with it: why the calendar decides about the Event, and the organizer
   and attendees as the calendar last gave them. Its writers are the move of a project and the sync of the Event's source
   (`calendar/eventCalendarFactsStore.ts`). `event_days_elsewhere` is a tenant table of a space (`tenant_id`,
-  `series_id`, `day`), deleted with the series: the days of a series whose items are in another project of the owner,
-  which names neither the item nor the project. `shared_companion_events` is a tenant table of the owner's personal
+  `series_id`, `day`, `item_series_id`, `item_day`), deleted with the series: the days of a series whose items are in
+  another project of the owner, and the series and day each item names,
+  which a split of the series leaves; it names neither the item nor the project. `event_binding_calendar_addresses` is a
+  tenant table of a space (`tenant_id`,
+  `binding_id`, `addresses`): the addresses that make the calendar of a binding's copy somebody's own, deleted when the
+  binding ends. `shared_companion_events` is a tenant table of the owner's personal
   tenant (`tenant_id`, `companion_key`, `space_tenant_id`, `space_event_id`, `shown`): the companion of a subscribed
   event that moved into a space. `space_tenant_id` and `space_event_id` have no key.
 - `event_merge_proposals` is a tenant table of the member's personal tenant (`id`, `tenant_id`, `event_item_id`,
