@@ -43,7 +43,7 @@ import {
   type TenantPlace,
   type TranslationSource,
 } from "@alldots/data";
-import { toItemEnvelopeWithBlobs } from "./itemEnvelope.js";
+import { toShownItemEnvelope } from "./shownItems.js";
 import { toRelationEnvelope } from "./relationEnvelope.js";
 import { logger } from "../logger.js";
 import { setPointer, spaceAccessOf, settlingPointers } from "./movedPointers.js";
@@ -737,7 +737,7 @@ async function writePersonal(
   ifVersion?: string,
 ): Promise<unknown> {
   return inPlace(user, place, async () =>
-    toItemEnvelopeWithBlobs(pool, await writeOwnPersonalValues(pool, itemId, values, user.userId, ifVersion)),
+    toShownItemEnvelope(pool, await writeOwnPersonalValues(pool, itemId, values, user.userId, ifVersion)),
   );
 }
 
@@ -751,7 +751,7 @@ async function answerMovedCreate(pool: Pool, request: FollowedRequest, moved: Mo
       const items = await getItemsByIdsIncludingDeleted(client, [moved.itemId]);
       return (await projectPersonalValues(client, items))[0];
     });
-    return item ? toItemEnvelopeWithBlobs(pool, item) : null;
+    return item ? toShownItemEnvelope(pool, item) : null;
   });
   if (body === null) throw moved;
   request.res.setHeader(SPACE_HEADER, place.member ? place.tenantId : "personal");

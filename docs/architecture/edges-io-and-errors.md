@@ -61,6 +61,13 @@ provides these, so no route reimplements them:
   `23505` → 409 `unique_violation`, `23503` → 409 `foreign_key_violation`, `23514` → 400
   `check_violation`, and `40001`/`40P01` that outlived the transaction retry → 503
   `transaction_conflict` with `Retry-After: 1`. Any other error is logged and answered `500 internal_error`;
+- the item of an answer and the item of a `version_conflict` are shown as the signed-in person reads them
+  (`adapter/shownItems.ts`): with their own values of personal properties, without what only the owner is told, and with
+  a rollup over a closed database hidden. It happens in the scope in which the handler ran, so a route only returns the
+  stored row. `version` is the row's, and an answer stored under an `Idempotency-Key` stays raw and is projected when it
+  is sent. An error of the projection is an error of the request. A route that answers a row inside a `body` projects it
+  itself. The envelope functions of `adapter/itemEnvelope.ts` serialize a row as it is given: a test fails when a file
+  outside `adapter/`, other than `itemsHandler.ts` whose routes project in their own transaction, imports one of them;
 - authorization covers ownership of the resource being mutated, not just the existence of a session.
   An identifier in the body (a user id, a "decided by") is a claim to check against the
   authenticated identity;

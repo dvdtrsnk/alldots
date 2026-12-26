@@ -650,7 +650,8 @@ decision and its rejected alternatives are in
   subtree in one statement (_The project tree_).
 - Every item read of a space returns, for a personal property, the reading member's value, then the property default,
   then nothing (`projectItemsForRead`, which every item, list, view, query and write result goes through, and related
-  targets). Filters and sorts on a personal property compile to the member's own row instead of `items.properties`, so
+  targets; a write result of a custom route goes through it at the edge, `adapter/shownItems.ts`, and the result of an
+  approved operation when it is stored). Filters and sorts on a personal property compile to the member's own row instead of `items.properties`, so
   a query filtered or sorted by `pinned` or `pinnedOrder` sees the member's pins; a keyset cursor of such a sort
   encodes the projected value. A facet request for a personal property omits it, and a count grouped by one is refused.
 - **What only the owner reads.** A module registers the properties of its databases whose value a space tells its active

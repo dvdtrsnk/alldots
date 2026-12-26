@@ -17,7 +17,7 @@ import {
 import { runFromEndedSpace, writeMovedPage } from "./adapter/movedPages.js";
 import { openRequestScope } from "./adapter/requestScope.js";
 import { optionalHeader, requireHeader } from "./adapter/requestValidation.js";
-import { toItemEnvelopeWithBlobs } from "./adapter/itemEnvelope.js";
+import { toShownItemEnvelope } from "./adapter/shownItems.js";
 import { statusForError, toErrorResponseBody } from "./adapter/errorContract.js";
 import { sendJson } from "./adapter/http.js";
 import { logger } from "./logger.js";
@@ -127,7 +127,7 @@ export function createFilesRequestListener(pool: Pool, options: FilesRequestList
           },
         );
 
-        sendJson(res, result.created ? 201 : 200, await toItemEnvelopeWithBlobs(pool, result.item));
+        sendJson(res, result.created ? 201 : 200, await toShownItemEnvelope(pool, result.item));
       };
       try {
         const { identity, run } = await openRequestScope(pool, req, spaceId, "write");

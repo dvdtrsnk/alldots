@@ -15,6 +15,7 @@ import { assertDatabaseAppModuleOpen, assertDatabaseNotArchived, assertItemAppMo
 import * as itemsStore from "./itemsStore.js";
 import * as propertiesStore from "./propertiesStore.js";
 import { projectItemsForRead } from "./itemReadProjection.js";
+import { hideClosedRollupValuesForWriter } from "../agentGrants/closedSensitiveAggregationAccess.js";
 import { runPersonalValueWriteHooks } from "./hooks.js";
 import { updateItemWithClient } from "./itemWrites.js";
 import { SYSTEM_WRITER, type WriterIdentity } from "./writerKind.js";
@@ -106,14 +107,13 @@ export async function setPersonalValuesWithClient(
         writer,
       },
     );
-    return (await projectItemsForRead(client, [updated]))[0]!;
+    return (await hideClosedRollupValuesForWriter(client, writer, await projectItemsForRead(client, [updated])))[0]!;
   }
 
   const item = await readLiveItem(client, input.itemId);
   if (input.ifVersion !== undefined && input.ifVersion !== item.version) {
-    throw new ConflictError("Item was modified since ifVersion was read", {
-      current: (await projectItemsForRead(client, [item]))[0],
-    });
+    const [current] = await hideClosedRollupValuesForWriter(client, writer, await projectItemsForRead(client, [item]));
+    throw new ConflictError("Item was modified since ifVersion was read", { current });
   }
   const propertyIds = [...named.values()].map((property) => property.id);
   const stored = new Map(
@@ -143,7 +143,7 @@ export async function setPersonalValuesWithClient(
       memberOnly: true,
     }),
   );
-  return (await projectItemsForRead(client, [item]))[0]!;
+  return (await hideClosedRollupValuesForWriter(client, writer, await projectItemsForRead(client, [item])))[0]!;
 }
 
 /** A person's own values of an item of the tenant in scope, for a late request that names them beside shared ones. */
