@@ -1033,8 +1033,9 @@ changed since (`mail/mailThreadChanges.ts`, hooks in `mail/mailThreadChangeHooks
   - Every other one, also one only other members added, moves to the owner with its ids, text and attachments. What is
     left of the owner's own thread gets no edge to the project.
   - A thread gets one project: the one it has already, else the returned project, else another of the set.
-  - Other members' links to the space are deleted in their tenants by the settle step `removeMemberMailLinks`; their
-    own mail is not touched. The space keeps no mail row.
+  - Other members' links to the space are deleted in their tenants by the settle step `removeMemberMailLinks`; a
+    thread of theirs without a mailbox that has no project left then goes to the trash, and no other mail of theirs is
+    touched. The space keeps no mail row.
 - **Mail without a mailbox** in a personal tenant is what a return brought (`mail/mailboxlessThreads.ts`). It is in no
   folder, no unread count and no sync, and no action writes it to a provider. A project's and a person's Inbox list, search
   and related lists show it. Nobody can answer as its account; an answer is a mail of the user's own mailbox. A thread taken out of
