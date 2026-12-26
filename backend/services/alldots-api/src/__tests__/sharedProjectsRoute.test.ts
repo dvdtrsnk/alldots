@@ -40,4 +40,24 @@ describe("POST /api/shared-projects/:projectId/copies", () => {
     expect(refused.status).toBe(403);
     expect(refused.body).toMatchObject({ error: { code: "space_read_only" } });
   });
+
+  it("answers a copy of a health record with whose it is, and another item of the space with null", async () => {
+    const [owner, editor] = [await harness.newPerson(), await harness.newPerson()];
+    const project = await harness.newProject(owner);
+    const shared = await shareWithEditor(harness.adminPool, harness.runtimePool, owner, project.id, editor);
+    const databaseId = editor.world.databaseId("healthRecords");
+    const record = await editor.world.run(() => editor.world.cp.createItem({ databaseId, properties: { name: "X" } }));
+    const made = await harness.call(editor, "POST", `/api/shared-projects/${project.id}/copies`, {
+      itemId: record.id,
+    });
+    const { copy } = copyAnswer.parse(made.body);
+    const read = (who: Person, path: string) => harness.call(who, "GET", path);
+    const space = `/api/spaces/${shared.spaceId}/api/items`;
+
+    expect((await read(owner, `${space}/${copy.itemId}`)).body).toMatchObject({
+      sharedRecord: { userId: editor.userId, mine: false, canRemove: true },
+    });
+    expect((await read(owner, `${space}/${project.id}`)).body).toMatchObject({ sharedRecord: null });
+    expect((await read(editor, `/api/items/${record.id}`)).body).not.toHaveProperty("sharedRecord");
+  });
 });

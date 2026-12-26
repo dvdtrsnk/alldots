@@ -84,6 +84,8 @@ export const SPACE_EXPORT_TABLES = {
     "mcp_server_connection_state",
     "person_email_index",
     "recording_requests",
+    "shared_health_record_items",
+    "shared_health_records",
     "sync_changes",
     "tenant_exports",
     "tenant_observability_checks",

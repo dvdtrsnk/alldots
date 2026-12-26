@@ -227,20 +227,28 @@ export async function listFollowedOriginals(
          FROM above JOIN items i ON i.tenant_id = app_tenant_default() AND i.id = above.id
         WHERE lower(i.properties ->> 'parentItemId')
                 ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+     ), linked (id) AS (
+       SELECT id FROM above
+       UNION
+       SELECT CASE WHEN e.item_a = above.id THEN e.item_b ELSE e.item_a END
+         FROM above JOIN item_relations e
+           ON e.tenant_id = app_tenant_default() AND (e.item_a = above.id OR e.item_b = above.id)
      )
-     SELECT c.space_tenant_id, c.original_id FROM project_transfer_copies c JOIN above ON above.id = c.original_id
-      WHERE c.tenant_id = app_tenant_default() AND c.kind IN ('person', 'company')
+     SELECT c.space_tenant_id, c.original_id FROM project_transfer_copies c
+      WHERE c.tenant_id = app_tenant_default()
+        AND ((c.kind IN ('person', 'company') AND c.original_id IN (SELECT id FROM above))
+          OR (c.kind = 'healthRecord' AND c.original_id IN (SELECT id FROM linked)))
       ORDER BY 1, 2`,
     [itemIds],
   );
   return rows.map((row) => ({ spaceTenantId: row.space_tenant_id, originalId: row.original_id }));
 }
 
-/** Whether the tenant in scope has copied any person or company anywhere. */
+/** Whether the tenant in scope has a person, company or health record followed anywhere. */
 export async function hasFollowedOriginals(client: PoolClient): Promise<boolean> {
   const { rows } = await client.query(
     `SELECT 1 FROM project_transfer_copies
-      WHERE tenant_id = app_tenant_default() AND kind IN ('person', 'company') LIMIT 1`,
+      WHERE tenant_id = app_tenant_default() AND kind IN ('person', 'company', 'healthRecord') LIMIT 1`,
   );
   return rows.length > 0;
 }

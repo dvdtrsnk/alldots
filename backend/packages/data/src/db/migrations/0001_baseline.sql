@@ -3183,11 +3183,14 @@ CREATE TABLE public.project_transfer_copies (
     original_id uuid NOT NULL,
     copy_id uuid NOT NULL,
     base jsonb,
+    shown_project_ids uuid[],
+    revision bigint DEFAULT 0 NOT NULL,
     offer jsonb,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     CONSTRAINT project_transfer_copies_base_check CHECK ((CASE WHEN (kind = ANY (ARRAY['database'::text, 'page'::text])) THEN (base IS NULL) ELSE ((base IS NOT NULL) OR ((kind = ANY (ARRAY['person'::text, 'company'::text])) AND (offer IS NOT NULL))) END) AND ((base IS NULL) OR (jsonb_typeof(base) = 'object'::text))),
     CONSTRAINT project_transfer_copies_offer_check CHECK ((offer IS NULL) OR ((kind = ANY (ARRAY['person'::text, 'company'::text, 'page'::text])) AND (jsonb_typeof(offer) = 'object'::text))),
-    CONSTRAINT project_transfer_copies_kind_check CHECK ((kind = ANY (ARRAY['person'::text, 'company'::text, 'database'::text, 'file'::text, 'page'::text])))
+    CONSTRAINT project_transfer_copies_kind_check CHECK ((kind = ANY (ARRAY['person'::text, 'company'::text, 'database'::text, 'file'::text, 'page'::text, 'healthRecord'::text]))),
+    CONSTRAINT project_transfer_copies_shown_check CHECK (((shown_project_ids IS NOT NULL) = (kind = 'healthRecord'::text)))
 );
 
 COMMENT ON TABLE public.project_transfer_copies IS 'alldots:tenancy=tenant';
@@ -3198,6 +3201,60 @@ ALTER TABLE ONLY public.project_transfer_copies
 CREATE UNIQUE INDEX project_transfer_copies_copy_uq ON public.project_transfer_copies USING btree (tenant_id, copy_id);
 
 GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.project_transfer_copies TO alldots_side;
+
+-- ----------------------------------------------------------------------------------------------------
+-- shared_health_records
+-- ----------------------------------------------------------------------------------------------------
+
+-- The health records a space of a shared project shows as read-only copies. `item_id` is the copy, `user_id` whose
+-- record it is and `source_item_id` the record in that person's own tenant. A row stays while the copy is erased
+-- because the original is in the trash (`suspended_at`) or because it was taken out (`removed_at`, and
+-- `removed_project_ids` of the projects a removal has not reached the person's own tenant yet).
+CREATE SEQUENCE public.shared_health_records_revision_seq;
+
+GRANT SELECT,USAGE ON SEQUENCE public.shared_health_records_revision_seq TO alldots_side;
+
+CREATE TABLE public.shared_health_records (
+    tenant_id uuid DEFAULT public.app_tenant_default() NOT NULL,
+    item_id uuid NOT NULL,
+    user_id uuid NOT NULL,
+    source_item_id uuid NOT NULL,
+    suspended_at timestamp with time zone,
+    removed_at timestamp with time zone,
+    removed_project_ids uuid[] DEFAULT '{}'::uuid[] NOT NULL,
+    revision bigint DEFAULT nextval('public.shared_health_records_revision_seq'::regclass) NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL
+);
+
+COMMENT ON TABLE public.shared_health_records IS 'alldots:tenancy=tenant';
+
+ALTER TABLE ONLY public.shared_health_records
+    ADD CONSTRAINT shared_health_records_pkey PRIMARY KEY (tenant_id, item_id);
+
+CREATE UNIQUE INDEX shared_health_records_source_uq ON public.shared_health_records USING btree (tenant_id, user_id, source_item_id);
+
+GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.shared_health_records TO alldots_side;
+
+-- Every further item a shared health record is made of: its files and subpages. A file of two records has a row for
+-- each. A file's row is written before its bytes are copied, so `storage_key` names whatever a stopped run left.
+CREATE TABLE public.shared_health_record_items (
+    tenant_id uuid DEFAULT public.app_tenant_default() NOT NULL,
+    item_id uuid NOT NULL,
+    record_item_id uuid NOT NULL,
+    source_item_id uuid NOT NULL,
+    source_blob_id uuid,
+    storage_key text,
+    CONSTRAINT shared_health_record_items_blob_check CHECK (((source_blob_id IS NULL) = (storage_key IS NULL)))
+);
+
+COMMENT ON TABLE public.shared_health_record_items IS 'alldots:tenancy=tenant';
+
+ALTER TABLE ONLY public.shared_health_record_items
+    ADD CONSTRAINT shared_health_record_items_pkey PRIMARY KEY (tenant_id, item_id, record_item_id);
+
+CREATE INDEX shared_health_record_items_record_idx ON public.shared_health_record_items USING btree (tenant_id, record_item_id);
+
+GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.shared_health_record_items TO alldots_side;
 
 -- ----------------------------------------------------------------------------------------------------
 -- project_returned_pages
@@ -4839,6 +4896,12 @@ ALTER TABLE ONLY public.member_property_values
 ALTER TABLE ONLY public.member_property_values
     ADD CONSTRAINT member_property_values_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.users(id);
 
+ALTER TABLE ONLY public.shared_health_records
+    ADD CONSTRAINT shared_health_records_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.users(id) ON DELETE CASCADE;
+
+ALTER TABLE ONLY public.shared_health_records
+    ADD CONSTRAINT shared_health_records_user_id_tenant_fkey FOREIGN KEY (tenant_id, user_id) REFERENCES public.tenant_memberships(tenant_id, user_id) ON DELETE CASCADE;
+
 ALTER TABLE ONLY public.member_property_values
     ADD CONSTRAINT member_property_values_property_id_fkey FOREIGN KEY (property_id) REFERENCES public.properties(id) ON DELETE CASCADE;
 
@@ -4922,6 +4985,15 @@ ALTER TABLE ONLY public.project_returned_values
 
 ALTER TABLE ONLY public.project_transfer_copies
     ADD CONSTRAINT project_transfer_copies_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id);
+
+ALTER TABLE ONLY public.shared_health_records
+    ADD CONSTRAINT shared_health_records_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id);
+
+ALTER TABLE ONLY public.shared_health_record_items
+    ADD CONSTRAINT shared_health_record_items_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id);
+
+ALTER TABLE ONLY public.shared_health_record_items
+    ADD CONSTRAINT shared_health_record_items_record_fkey FOREIGN KEY (tenant_id, record_item_id) REFERENCES public.shared_health_records(tenant_id, item_id) ON DELETE CASCADE;
 
 ALTER TABLE ONLY public.project_transfer_blobs
     ADD CONSTRAINT project_transfer_blobs_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id);
@@ -5940,6 +6012,18 @@ CREATE POLICY tenant_isolation ON public.task_recurrence AS RESTRICTIVE USING ((
 
 CREATE POLICY tenant_rows ON public.task_recurrence USING (true) WITH CHECK (true);
 
+ALTER TABLE public.shared_health_record_items ENABLE ROW LEVEL SECURITY;
+
+CREATE POLICY tenant_isolation ON public.shared_health_record_items AS RESTRICTIVE USING ((tenant_id = ( SELECT public.app_tenant_default() AS app_tenant_default))) WITH CHECK ((tenant_id = ( SELECT public.app_tenant_default() AS app_tenant_default)));
+
+CREATE POLICY tenant_rows ON public.shared_health_record_items USING (true) WITH CHECK (true);
+
+ALTER TABLE public.shared_health_records ENABLE ROW LEVEL SECURITY;
+
+CREATE POLICY tenant_isolation ON public.shared_health_records AS RESTRICTIVE USING ((tenant_id = ( SELECT public.app_tenant_default() AS app_tenant_default))) WITH CHECK ((tenant_id = ( SELECT public.app_tenant_default() AS app_tenant_default)));
+
+CREATE POLICY tenant_rows ON public.shared_health_records USING (true) WITH CHECK (true);
+
 ALTER TABLE public.tenant_app_modules ENABLE ROW LEVEL SECURITY;
 
 CREATE POLICY tenant_isolation ON public.tenant_app_modules AS RESTRICTIVE USING ((tenant_id = ( SELECT public.app_tenant_default() AS app_tenant_default))) WITH CHECK ((tenant_id = ( SELECT public.app_tenant_default() AS app_tenant_default)));
@@ -6019,3 +6103,148 @@ COMMENT ON TABLE schema_migrations IS 'alldots:tenancy=global';
 INSERT INTO tenants (status) VALUES ('active');
 INSERT INTO tenant_ai_budgets (tenant_id, daily_cap_usd, monthly_cap_usd) SELECT id, 50, NULL FROM tenants;
 SELECT activate_czech_hunspell_search();
+
+-- ====================================================================================================
+-- Shared health records
+-- ====================================================================================================
+
+-- Nobody writes a copy of a health record but the module that follows its original, which says so for its own
+-- statements with `alldots.health_copy_writer`. Every other write is SQLSTATE SH001.
+CREATE FUNCTION public.health_copy_writer() RETURNS boolean
+    LANGUAGE sql STABLE
+    RETURN coalesce(current_setting('alldots.health_copy_writer', true), '') = 'on';
+
+CREATE FUNCTION public.is_health_copy(candidate uuid) RETURNS boolean
+    LANGUAGE sql STABLE
+    RETURN EXISTS (SELECT 1 FROM public.shared_health_records r
+                    WHERE r.tenant_id = public.app_tenant_default() AND r.item_id = candidate)
+        OR EXISTS (SELECT 1 FROM public.shared_health_record_items i
+                    WHERE i.tenant_id = public.app_tenant_default() AND i.item_id = candidate);
+
+-- The item a page or a database hangs under, when the text names one.
+CREATE FUNCTION public.is_health_copy(candidate text) RETURNS boolean
+    LANGUAGE sql STABLE
+    RETURN CASE WHEN candidate ~ '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'
+                THEN public.is_health_copy(candidate::uuid) ELSE false END;
+
+-- Whether a file of a copy names the blob. Nothing else may take the blob up: it would outlive the copy.
+CREATE FUNCTION public.is_health_copy_blob(candidate text) RETURNS boolean
+    LANGUAGE sql STABLE
+    RETURN EXISTS (SELECT 1 FROM public.shared_health_record_items p
+                     JOIN public.items i ON i.tenant_id = p.tenant_id AND i.id = p.item_id
+                    CROSS JOIN LATERAL jsonb_each(i.properties) v
+                    WHERE p.tenant_id = public.app_tenant_default() AND lower(v.value ->> 'blobId') = lower(candidate));
+
+CREATE FUNCTION public.refuse_health_copy_write() RETURNS void
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+  RAISE EXCEPTION 'health_record_locked' USING ERRCODE = 'SH001';
+END;
+$$;
+
+CREATE FUNCTION public.guard_health_copy_items() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+  IF public.health_copy_writer() THEN
+    RETURN CASE WHEN TG_OP = 'DELETE' THEN OLD ELSE NEW END;
+  END IF;
+  IF TG_OP = 'INSERT' THEN
+    IF EXISTS (SELECT 1 FROM public.databases d JOIN public.tenants t ON t.id = d.tenant_id
+                WHERE d.id = NEW.database_id AND d.system AND d.owner_module_id = 'healthRecords' AND t.kind = 'space')
+       OR public.is_health_copy(NEW.properties ->> 'parentItemId')
+       OR EXISTS (SELECT 1 FROM jsonb_each(CASE WHEN jsonb_typeof(NEW.properties) = 'object' THEN NEW.properties ELSE '{}' END) v
+                   WHERE v.value ->> 'blobId' IS NOT NULL AND public.is_health_copy_blob(v.value ->> 'blobId')) THEN
+      PERFORM public.refuse_health_copy_write();
+    END IF;
+    RETURN NEW;
+  END IF;
+  IF TG_OP = 'DELETE' THEN
+    IF public.is_health_copy(OLD.id) THEN PERFORM public.refuse_health_copy_write(); END IF;
+    RETURN OLD;
+  END IF;
+  -- A rollup recompute changes `computed` alone, which holds nothing of the original.
+  IF (NEW.properties, NEW.database_id, NEW.deleted_at, NEW.version)
+     IS DISTINCT FROM (OLD.properties, OLD.database_id, OLD.deleted_at, OLD.version) THEN
+    IF public.is_health_copy(OLD.id) OR public.is_health_copy(NEW.properties ->> 'parentItemId')
+       OR EXISTS (SELECT 1 FROM jsonb_each(CASE WHEN jsonb_typeof(NEW.properties) = 'object' THEN NEW.properties ELSE '{}' END) v
+                   WHERE v.value ->> 'blobId' IS DISTINCT FROM OLD.properties -> v.key ->> 'blobId'
+                     AND public.is_health_copy_blob(v.value ->> 'blobId')) THEN
+      PERFORM public.refuse_health_copy_write();
+    END IF;
+  END IF;
+  RETURN NEW;
+END;
+$$;
+
+CREATE TRIGGER items_health_copy_guard BEFORE INSERT OR UPDATE OR DELETE ON public.items FOR EACH ROW EXECUTE FUNCTION public.guard_health_copy_items();
+
+-- A member may link a task of the project to a copy and take that link or the link to a project away again. A cascade
+-- of a deleted item takes its edges along.
+CREATE FUNCTION public.guard_health_copy_edges() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+DECLARE
+  edge public.item_relations := CASE WHEN TG_OP = 'DELETE' THEN OLD ELSE NEW END;
+  other uuid;
+  allowed text[];
+BEGIN
+  IF public.health_copy_writer() OR (TG_OP = 'DELETE' AND pg_trigger_depth() > 1) THEN RETURN edge; END IF;
+  IF NOT public.is_health_copy(edge.item_a) AND NOT public.is_health_copy(edge.item_b) THEN RETURN edge; END IF;
+  SELECT CASE WHEN r.item_id = edge.item_a THEN edge.item_b ELSE edge.item_a END INTO other
+    FROM public.shared_health_records r
+   WHERE r.tenant_id = public.app_tenant_default() AND r.item_id IN (edge.item_a, edge.item_b)
+   LIMIT 1;
+  allowed := CASE WHEN TG_OP = 'DELETE' THEN ARRAY['tasks', 'projects'] ELSE ARRAY['tasks'] END;
+  IF TG_OP = 'UPDATE' OR other IS NULL OR public.is_health_copy(other) OR NOT EXISTS (
+    SELECT 1 FROM public.items i JOIN public.databases d ON d.id = i.database_id
+     WHERE i.id = other AND d.system AND d.owner_module_id = ANY (allowed)
+  ) THEN
+    PERFORM public.refuse_health_copy_write();
+  END IF;
+  RETURN edge;
+END;
+$$;
+
+CREATE TRIGGER item_relations_health_copy_guard BEFORE INSERT OR UPDATE OR DELETE ON public.item_relations FOR EACH ROW EXECUTE FUNCTION public.guard_health_copy_edges();
+
+CREATE FUNCTION public.guard_health_copy_page() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+  IF NOT public.health_copy_writer()
+     AND public.is_health_copy((SELECT d.item_id FROM public.docs d WHERE d.id = NEW.doc_id)) THEN
+    PERFORM public.refuse_health_copy_write();
+  END IF;
+  RETURN NEW;
+END;
+$$;
+
+CREATE TRIGGER doc_updates_health_copy_guard BEFORE INSERT ON public.doc_updates FOR EACH ROW EXECUTE FUNCTION public.guard_health_copy_page();
+
+CREATE FUNCTION public.guard_health_copy_value_link() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+  IF NOT public.health_copy_writer() AND public.is_health_copy(NEW.item_id) THEN
+    PERFORM public.refuse_health_copy_write();
+  END IF;
+  RETURN NEW;
+END;
+$$;
+
+CREATE TRIGGER value_links_health_copy_guard BEFORE INSERT OR UPDATE ON public.value_links FOR EACH ROW EXECUTE FUNCTION public.guard_health_copy_value_link();
+
+CREATE FUNCTION public.guard_health_copy_database() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+  IF NOT public.health_copy_writer() AND public.is_health_copy(NEW.parent_item_id) THEN
+    PERFORM public.refuse_health_copy_write();
+  END IF;
+  RETURN NEW;
+END;
+$$;
+
+CREATE TRIGGER databases_health_copy_guard BEFORE INSERT OR UPDATE OF parent_item_id ON public.databases FOR EACH ROW EXECUTE FUNCTION public.guard_health_copy_database();

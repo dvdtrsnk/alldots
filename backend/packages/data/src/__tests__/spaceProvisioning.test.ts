@@ -26,6 +26,7 @@ const SPACE_DATABASES = [
   "emails",
   "events",
   "files",
+  "healthRecords",
   "mcpServers",
   "people",
   "projects",
@@ -358,7 +359,7 @@ describe("space provisioning", () => {
       ]);
     });
 
-    it("has no relation or property that reaches Journal, Health records or Mailboxes", async () => {
+    it("has no relation or property that reaches Journal or Mailboxes", async () => {
       const owner = await newOwner("en");
       const spaceId = await createSpace(dataPool, { ownerUserId: owner.userId, name: "Family" });
 
@@ -371,7 +372,7 @@ describe("space provisioning", () => {
       expect(dangling).toEqual([]);
       expect(
         await column(
-          "SELECT key AS value FROM properties WHERE tenant_id = $1 AND key IN ('healthRecords', 'journal', 'account', 'selfPerson')",
+          "SELECT key AS value FROM properties WHERE tenant_id = $1 AND key IN ('journal', 'account', 'selfPerson')",
           spaceId,
         ),
       ).toEqual([]);
