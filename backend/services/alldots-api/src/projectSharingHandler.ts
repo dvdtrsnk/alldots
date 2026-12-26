@@ -60,7 +60,9 @@ export function createProjectSharingRoutes(pool: Pool, throttle: ClientIpThrottl
           return share;
         };
         try {
-          return answer(202, await requestProjectShare(pool, { userId, projectId: projectId(ctx.params), newShare }));
+          const request = { userId, projectId: projectId(ctx.params), newShare };
+          const onStarted = (): void => void acquired.splice(0);
+          return answer(202, await requestProjectShare(pool, { ...request, onStarted }));
         } catch (error) {
           // A refused share writes nothing and counts for nothing.
           for (const reservation of acquired) reservation.release();

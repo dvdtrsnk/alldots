@@ -1660,7 +1660,7 @@ The move of a project into its space and back (`data/projectTransfer/`, *Project
   that are cancelled or another project's, not a day that was trashed and restored. The other members' copies are
   paired after the commit (`calendarSpaceEventPairing`). Merge proposals of a moved Event are deleted.
 - **The move waits** for a sync pass of an account it takes an Event from (it holds the account's guard, waiting 2 s), a
-  change of guests on its way and a leased push. A pending push or a held deletion whose account needs a new sign-in
+  change of guests on its way and a leased push. A held deletion, or the unsent push of an Event that is not bound, whose account needs a new sign-in
   does not wait: the transfer ends `failed` with `calendar_sign_in_required`.
 - **Back to the owner** every binding of the space ends, and the records of the space's versions are deleted. Where the
   owner had an active binding, the source one first, the bound state of that calendar becomes `event_remote_state` again

@@ -71,8 +71,9 @@ async function transferId(projectId: string): Promise<string> {
   return rows[0]!.id;
 }
 
-const counted = async (table: string): Promise<number> => {
-  const { rows } = await adminPool.query<{ n: number }>(`SELECT count(*)::int AS n FROM ${table}`);
+/** `table` is a table and clause written by the test; every value goes in `params`. */
+const counted = async (table: string, params: unknown[] = []): Promise<number> => {
+  const { rows } = await adminPool.query<{ n: number }>(`SELECT count(*)::int AS n FROM ${table}`, params);
   return rows[0]!.n;
 };
 
@@ -185,12 +186,17 @@ describe("the preview of a share", () => {
     const id = await transferId(root);
     await runTransferStrictly(pool, id);
     await copyConversations(adminPool, pool);
-    const inSpace = async (table: "mail_threads" | "project_heartbeats" | "shared_health_records", where = "true") =>
+    // `table` and `where` are written by the test; every value goes in `params`.
+    const inSpace = async (
+      table: "mail_threads" | "project_heartbeats" | "shared_health_records",
+      where = "true",
+      params: unknown[] = [],
+    ) =>
       (
         await adminPool.query<{ n: number }>(
           `SELECT count(*)::int AS n FROM ${table} row
              JOIN project_transfers t ON t.space_tenant_id = row.tenant_id WHERE t.id = $1 AND ${where}`,
-          [id],
+          [id, ...params],
         )
       ).rows[0]!.n;
     const { rows } = await adminPool.query<{ key: string; n: number }>(
@@ -211,7 +217,7 @@ describe("the preview of a share", () => {
       transcripts: moved("transcripts"),
       recordings: 0,
       mailThreads: await inSpace("mail_threads"),
-      heartbeats: await inSpace("project_heartbeats", `row.project_item_id IN ('${root}', '${sub}')`),
+      heartbeats: await inSpace("project_heartbeats", "row.project_item_id = ANY($2::uuid[])", [[root, sub]]),
     });
     expect(contents!.shared).toMatchObject({ mailThreads: 1, heartbeats: 3, hasAgentInstructions: true });
     expect(contents!.shared).toMatchObject({ subprojects: 1, tasks: 2, pages: 1, files: 1, events: 1 });
@@ -553,7 +559,7 @@ describe("events that stand in the way of sharing", () => {
 
     expect(await transfersOf(adminPool, projectId)).toMatchObject([{ state: "failed", error_code: "no_progress" }]);
     expect(await sharing(owner, projectId)).toMatchObject({ state: "failed", failure: { reason: null, events: [] } });
-    expect(await counted(`items WHERE tenant_id = '${owner.tenantId}' AND id = '${eventId}'`)).toBe(1);
+    expect(await counted("items WHERE tenant_id = $1 AND id = $2", [owner.tenantId, eventId])).toBe(1);
   });
 
   it.each([
@@ -570,7 +576,7 @@ describe("events that stand in the way of sharing", () => {
     await runTransfer(pool, id);
 
     expect(await transfersOf(adminPool, projectId)).toMatchObject([{ state: "failed", error_code: errorCode }]);
-    expect(await counted(`items WHERE tenant_id = '${owner.tenantId}' AND id = '${events.late}'`)).toBe(1);
+    expect(await counted("items WHERE tenant_id = $1 AND id = $2", [owner.tenantId, events.late])).toBe(1);
     expect(await sharing(owner, projectId)).toMatchObject({
       state: "failed",
       spaceId: null,
@@ -582,8 +588,9 @@ describe("events that stand in the way of sharing", () => {
       },
     });
     expect(
-      await counted(`space_invitations i JOIN project_transfers t ON t.space_tenant_id = i.tenant_id
-                      WHERE t.id = '${id}'`),
+      await counted("space_invitations i JOIN project_transfers t ON t.space_tenant_id = i.tenant_id WHERE t.id = $1", [
+        id,
+      ]),
     ).toBe(0);
 
     await project.signIn("late");
@@ -637,7 +644,7 @@ describe("events that stand in the way of sharing", () => {
         events: [{ id: eventId, name: "Review", date: "2027-02-01", account: "me@example.test" }],
       },
     });
-    expect(await counted(`items WHERE tenant_id = '${spaceId}' AND id = '${eventId}'`)).toBe(1);
+    expect(await counted("items WHERE tenant_id = $1 AND id = $2", [spaceId, eventId])).toBe(1);
 
     const editor = await newShareOwner(adminPool, pool);
     await runInTenant(spaceId, () =>

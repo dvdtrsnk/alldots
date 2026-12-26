@@ -488,13 +488,13 @@ resolves the invitee's earlier notification of that invitation and writes a new 
 revoking resolves it. The write locks the invitation row `FOR SHARE` in its own transaction and is skipped when that
 term is no longer the pending one, so an answer or a renewal that commits first leaves nothing to resolve and one
 that comes later waits for the write. For an invitation made through the routes, writing and resolving it are not awaited, like the invitation mail, so the inviting and revoking
-answers keep the status, body and timing class they have for an address without an account. The other kinds have
-source `tenants` with the space id and a fresh transition each, since no later write of the same change exists to
-deduplicate with.
+answers keep the status, body and timing class they have for an address without an account.
 
-`project_invitation_accepted` has source `space_invitations` with the invitation id. The `space_deleted` of an ended
-sharing is written by the return's settle step with the transfer id as its transition, so a repeated run writes nothing
-more.
+`space_member_removed`, `space_role_changed` and the `space_deleted` of a deleted space have source `tenants` with the
+space id and a fresh transition each, since no later write of the same change exists to deduplicate with.
+`project_invitation_accepted` has source `space_invitations` with the invitation id and one transition per accepting
+member. The `space_deleted` of an ended sharing has the transfer id as its transition, so a repeated run of the return's
+settle step writes nothing more.
 
 ### Deploy-time verification
 

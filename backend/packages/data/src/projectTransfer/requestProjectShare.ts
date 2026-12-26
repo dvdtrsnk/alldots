@@ -45,6 +45,8 @@ export interface RequestProjectShareInput {
   projectId: string;
   /** Called only when a share is to be started, so a repeated request is answered whatever it carries. */
   newShare: () => NewProjectShare;
+  /** Called once the share is written. */
+  onStarted?: () => void;
 }
 
 /**
@@ -66,6 +68,7 @@ export async function requestProjectShare(pool: Pool, input: RequestProjectShare
   const underWay = current.state === "preparing" || current.state === "shared";
   if (underWay && current.rootProjectId === place.projectId) return current;
   await startProjectShare(pool, { userId, projectId: place.projectId, ...input.newShare() });
+  input.onStarted?.();
   return readProjectSharing(pool, userId, projectId);
 }
 

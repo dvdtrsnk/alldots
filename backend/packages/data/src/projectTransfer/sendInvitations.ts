@@ -1,12 +1,9 @@
 // What people are told once a transfer has moved its project: the invitations of a share, and the members a return
 // removed. Both run as the first settle step, so nothing else holds them up.
-import type { Pool, PoolClient } from "pg";
+import type { PoolClient } from "pg";
 import { errorName, runInTenant } from "@alldots/shared";
-import * as databasesStore from "../chokePoint/databasesStore.js";
-import * as itemsStore from "../chokePoint/itemsStore.js";
 import { withTransaction } from "../db/pool.js";
 import { describeMailFailure } from "../mail/describeMailFailure.js";
-import { PROJECTS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
 import { lockSpaceForMembershipChange, setCalendarWriteThrough } from "../tenancy/membershipsStore.js";
 import { buildSpaceInvitationsUrl, type SpaceInvitationMailer } from "../tenancy/spaceInvitationMail.js";
 import {
@@ -17,6 +14,7 @@ import {
   type HeldInvitation,
 } from "../tenancy/spaceInvitations.js";
 import { notifySharingEnded, writeSpaceInvitationNotification } from "../tenancy/spaceNotifications.js";
+import { getSpaceProfile } from "../tenancy/spaceProfilesStore.js";
 import { getTenantStatus, getUserTenantBinding } from "../tenancy/tenantsStore.js";
 import { logger } from "./logger.js";
 import type { TransferRun, TransferStep } from "./transferSteps.js";
@@ -152,9 +150,9 @@ export const tellRemovedMembers: TransferStep = {
   name: "tellRemovedMembers",
   async run({ pool, transfer }) {
     if (transfer.removedMemberIds.length === 0) return;
-    const projectName = await runInTenant(transfer.personalTenantId, () =>
-      readProjectName(pool, transfer.projectItemId),
-    );
+    // The space keeps the name the project was shared under; the project is its owner's alone by now.
+    const profile = await runInTenant(transfer.spaceTenantId, () => getSpaceProfile(pool));
+    const projectName = profile?.name ?? "";
     const userIds: string[] = [];
     for (const userId of transfer.removedMemberIds) {
       if ((await getUserTenantBinding(pool, userId))?.status === "active") userIds.push(userId);
@@ -167,13 +165,3 @@ export const tellRemovedMembers: TransferStep = {
     });
   },
 };
-
-/** The name of the project that came back, also from the trash; the empty string when it has none or is gone. */
-async function readProjectName(pool: Pool, projectId: string): Promise<string> {
-  return withTransaction(pool, async (client) => {
-    const projects = await databasesStore.getDatabaseByModuleId(client, PROJECTS_MODULE_ID);
-    const project = projects ? await itemsStore.getItemById(client, projects.id, projectId) : null;
-    const name = project?.properties.name;
-    return typeof name === "string" ? name : "";
-  });
-}
