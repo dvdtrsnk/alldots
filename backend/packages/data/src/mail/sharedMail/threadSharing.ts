@@ -1,10 +1,10 @@
-// Adding a conversation to a project of a space and taking it out again, as a member asks for it. An add writes the
-// personal link first and then the source in the space; the request does both, and the thread's job finishes one that
-// stopped in between. Nothing else makes a source or opens a removed one.
+// Adding a conversation to a project of a space and taking it out again. An add, asked by the member's request or by
+// the job of their sent answer, writes the personal link first and then the source in the space; the thread's job
+// finishes one that stopped in between. Nothing else makes a source or opens a removed one.
 import type { Pool, PoolClient } from "pg";
 import { runDetachedAsSystem, runInTenant } from "@alldots/shared";
 import { withTransaction, assertMemberMayWrite, spaceReadOnlyError } from "../../db/pool.js";
-import { ConflictError, NotFoundError, ValidationError } from "../../errors.js";
+import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from "../../errors.js";
 import { findProjectVisibleToPerson } from "../../scheduler/heartbeatRunScope.js";
 import { eraseSharedMailSources } from "./eraseSharedMail.js";
 import {
@@ -15,6 +15,7 @@ import {
   withdrawMailThreadLink,
 } from "../../projectTransfer/personalSpaceLinksStore.js";
 import { getActiveSpaceMembership, type MembershipRole } from "../../tenancy/membershipsStore.js";
+import { logger } from "../logger.js";
 import { announceMailThreadChanged, resolveMailThreadForAction } from "../mailThreadActions.js";
 import { lockMailThreadMutation } from "../mailThreadMutationGuard.js";
 import {
@@ -268,6 +269,11 @@ function isRefusedForGood(error: unknown): boolean {
   return error instanceof ValidationError;
 }
 
+/** What the space answers a user who may keep no mail there: no active member, or a viewer. */
+function isMembershipRefusal(error: unknown): boolean {
+  return error instanceof NotFoundError || (error instanceof ForbiddenError && error.code === "space_read_only");
+}
+
 /** Ends the pending state of the add `askedAt` names; `false` when its link is gone. */
 async function confirmAsk(pool: Pool, add: AskedAdd, askedAt: string) {
   return withTransaction(pool, async (client) => {
@@ -298,7 +304,10 @@ async function finishPendingAdd(
     } catch (error) {
       // The member may have left, or become a viewer, while the job ran.
       const stillKeeper = mayKeepMail(await readKeeperRole(pool, add.spaceId, add.userId));
-      if (stillKeeper && !isRefusedForGood(error)) throw error;
+      if (!isRefusedForGood(error) && (stillKeeper || !isMembershipRefusal(error))) throw error;
+      const errorName = error instanceof Error ? error.name : typeof error;
+      const { spaceId, userId } = add;
+      logger.warn({ spaceId, userId, errorName }, "A pending shared mail add was refused");
     }
   }
   if (await isOpen()) await confirmAsk(pool, add, askedAt);

@@ -973,8 +973,9 @@ changed since (`mail/mailThreadChanges.ts`, hooks in `mail/mailThreadChangeHooks
 - `shared_mail_sources` (space tenant) records who added what: kept thread, user, their source thread, project, when
   removed. `shared_mail_messages` records which member's source message each kept message stands for, and
   `content_error`. No route shows one member another member's source ids.
-- `PUT /api/mail/threads/:threadId/space-project` with `{ spaceId, projectId, dryRun? }` (personal only) is the only
-  request that makes or reopens a source. An owner or editor of the space may call it; a viewer is 403
+- A source is made or reopened only by an add: `PUT /api/mail/threads/:threadId/space-project` with
+  `{ spaceId, projectId, dryRun? }` (personal only), the `shareMailReply` job, which adds a sent answer's thread the same
+  way, and `shareMailThread` when it finishes such an add. An owner or editor of the space may call it; a viewer is 403
   `space_read_only`, a user who is no member 404, anything but a live project of the space 400 on `projectId`, a thread
   with no message to share 409 `mail_thread_not_shareable`. `dryRun` answers `{ preview: { messages, attachments,
   attachmentBytes, attachmentsKnown } }` and writes nothing. One transaction of the personal tenant writes the link (a

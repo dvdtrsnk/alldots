@@ -31,6 +31,7 @@ import {
   createMailDraftReadRouteHandler,
   createMailDraftUpdateRouteHandler,
 } from "../mailDraftRouteHandlers.js";
+import { logger } from "../logger.js";
 import { sendMailDraft } from "../mailDraftSend.js";
 import { createMailThreadGetUserTool } from "../mailAgentTools.js";
 import { queueMailboxThreadSharing } from "../sharedMail/mailThreadSharing.js";
@@ -650,6 +651,44 @@ describe("the mail of a shared project", () => {
     params: {},
   });
 
+  it.each([
+    ["a user who is no member of the space", "stranger"],
+    ["a space the member is not in", "foreignSpace"],
+    ["an email id that is not of the space", "foreignEmail"],
+  ] as const)("writes no reply draft for %s", async (_case, kind) => {
+    await shared();
+    const [first] = (await threadDetail(owner)).messages;
+    if (!first) throw new Error("No message");
+    const member = kind === "stranger" ? await newAccount("editor") : owner;
+    const own = await receive(owner, { id: "<own@x.test>", day: 5, body: "my own mail" });
+    const { rows } = await admin.query<{ item_id: string }>(
+      "SELECT item_id FROM mail_message_meta WHERE tenant_id = $1 AND thread_id = $2",
+      [owner.tenantId, own.threadId],
+    );
+    const replyTo = {
+      spaceId:
+        kind === "foreignSpace"
+          ? await createSpace(pool, { ownerUserId: (await newAccount("owner")).userId, name: "Other" })
+          : spaceId,
+      emailId: kind === "foreignEmail" ? (rows[0]?.item_id ?? "") : first.emailId,
+    };
+
+    const itemCount = async () =>
+      (await admin.query("SELECT 1 FROM items WHERE tenant_id = $1", [member.tenantId])).rowCount;
+    const before = await itemCount();
+
+    await expect(
+      inMember(member, () =>
+        createMailDraftCreateRouteHandler(pool)({
+          ...replyContext(member),
+          body: { mailboxId: member.mailbox.id, mode: "reply", replyTo },
+        }),
+      ),
+    ).rejects.toMatchObject({ code: "not_found" });
+
+    expect(await itemCount()).toBe(before);
+  });
+
   it("answers from the member's own account, and the sent answer joins the project for an editor only", async () => {
     const threadId = await conversation();
     await share(editor, threadId);
@@ -1190,21 +1229,21 @@ describe("the mail of a shared project", () => {
   /** Runs `work` while `body` of a trigger runs `when` a row of `table` is written. */
   async function withTrigger(
     table: "shared_mail_sources" | "personal_space_links",
-    when: "BEFORE INSERT" | "AFTER INSERT" | "BEFORE UPDATE",
-    // Interpolated as SQL, which DDL cannot bind: only literals written in this file.
+    when: "BEFORE INSERT" | "AFTER INSERT" | "BEFORE UPDATE" | "BEFORE DELETE",
+    // Interpolated as SQL, which DDL cannot bind: only literals written in this file and ids a fixture made.
     body: string,
     work: () => Promise<unknown>,
   ): Promise<void> {
     await admin.query(
-      `CREATE FUNCTION in_the_gap() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER AS $$ BEGIN
+      `CREATE FUNCTION in_the_gap_${table}() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER AS $$ BEGIN
          ${body}
-         RETURN NEW; END $$;
-       CREATE TRIGGER in_the_gap ${when} ON ${table} FOR EACH ROW EXECUTE FUNCTION in_the_gap()`,
+         RETURN COALESCE(NEW, OLD); END $$;
+       CREATE TRIGGER in_the_gap ${when} ON ${table} FOR EACH ROW EXECUTE FUNCTION in_the_gap_${table}()`,
     );
     try {
       await work();
     } finally {
-      await admin.query(`DROP TRIGGER in_the_gap ON ${table}; DROP FUNCTION in_the_gap()`);
+      await admin.query(`DROP TRIGGER in_the_gap ON ${table}; DROP FUNCTION in_the_gap_${table}()`);
     }
   }
 
@@ -1382,15 +1421,83 @@ describe("the mail of a shared project", () => {
     );
     await demote(editor);
 
-    // The job read the role before it was taken away.
-    await inMember(editor, async () => {
+    const warn = vi.spyOn(logger, "warn");
+
+    await reconcileAsEditor(threadId);
+
+    expect(warn).toHaveBeenCalledWith(
+      { spaceId, userId: editor.userId, errorName: "ForbiddenError" },
+      "A pending shared mail add was refused",
+    );
+    warn.mockRestore();
+    expect(await links(editor)).toEqual([]);
+    expect(await sourceRows()).toEqual([]);
+  });
+
+  it("keeps an add pending when the job fails otherwise, though the member lost the role meanwhile", async () => {
+    const threadId = await conversation();
+    await withTrigger("shared_mail_sources", "BEFORE INSERT", "RAISE EXCEPTION 'cut';", () =>
+      expect(share(editor, threadId)).rejects.toThrow("cut"),
+    );
+
+    // The role goes with the source, and ending the pending mark then fails.
+    await withTrigger(
+      "shared_mail_sources",
+      "AFTER INSERT",
+      `UPDATE tenant_memberships SET role = 'viewer' WHERE tenant_id = NEW.tenant_id AND user_id = NEW.user_id;`,
+      () =>
+        withTrigger("personal_space_links", "BEFORE UPDATE", "RAISE EXCEPTION 'cut';", () =>
+          expect(reconcileAsEditor(threadId)).rejects.toThrow("cut"),
+        ),
+    );
+
+    expect(await links(editor)).toEqual([{ pending: true }]);
+    expect(await sourceRows()).toHaveLength(1);
+  });
+
+  /** The thread's job as one that read the role `editor` before it could be taken away. */
+  const reconcileAsEditor = (threadId: string) =>
+    inMember(editor, async () => {
       const thread = await withTransaction(pool, (client) => readThreadWithAliases(client, threadId));
       if (thread === null) throw new Error("No thread");
       await reconcileThreadAdds(pool, { userId: editor.userId, spaceId, role: "editor", thread });
     });
 
+  it("removes the pointer of a moved project, which no add asked for", async () => {
+    const threadId = await conversation();
+    // As a moved project leaves it.
+    await admin.query(
+      `INSERT INTO personal_space_links
+         (tenant_id, database_key, relation_key, item_a_tenant_id, item_a, item_b_tenant_id, item_b, metadata)
+       SELECT tenant_id, 'threads', 'project', tenant_id, item_id, $2, $3, '{}'::jsonb
+         FROM mail_threads WHERE tenant_id = $1 AND id = $4`,
+      [editor.tenantId, spaceId, project, threadId],
+    );
+
+    await unshare(editor, threadId);
+
     expect(await links(editor)).toEqual([]);
-    expect(await sourceRows()).toEqual([]);
+  });
+
+  it("settles the other members' sources when one member's link cannot be deleted", async () => {
+    await shared();
+    const own = await receive(owner, { id: "<1@x.test>", day: 1, body: "first about the hedge" });
+    await share(owner, own.threadId);
+    const [row] = (await admin.query<{ id: string }>("SELECT id FROM mail_threads WHERE tenant_id = $1", [spaceId]))
+      .rows;
+    await takeOutByOwner(row?.id ?? "");
+
+    await withTrigger(
+      "personal_space_links",
+      "BEFORE DELETE",
+      `IF OLD.tenant_id = '${editor.tenantId}' THEN RAISE EXCEPTION 'cut'; END IF;`,
+      () => expect(runInTenant(spaceId, () => handleSharedMailSettleTask(pool))).rejects.toThrow("cut"),
+    );
+
+    const { rows } = await admin.query<{ user_id: string }>("SELECT user_id FROM shared_mail_sources");
+    expect(rows).toEqual([{ user_id: editor.userId }]);
+    expect(await links(owner)).toEqual([]);
+    expect(await links(editor)).toHaveLength(1);
   });
 
   const takeOutByOwner = (threadId: string) =>

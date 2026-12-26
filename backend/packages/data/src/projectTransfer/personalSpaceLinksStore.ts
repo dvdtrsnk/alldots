@@ -241,7 +241,7 @@ export async function withdrawMailThreadLink(
   return (rowCount ?? 0) > 0;
 }
 
-/** `false` when none was deleted. */
+/** `false` when none was deleted. A link no add asked for is older than any `askedNotAfter`. */
 export async function deleteMailThreadLinks(
   client: PoolClient,
   filter: { threadItemId: string; spaceId?: string; projectId?: string; askedNotAfter?: string },
@@ -251,7 +251,7 @@ export async function deleteMailThreadLinks(
       WHERE tenant_id = app_tenant_default() AND database_key = 'threads' AND relation_key = 'project'
         AND item_a_tenant_id = tenant_id AND item_b_tenant_id <> tenant_id AND item_a = $1
         AND ($2::uuid IS NULL OR item_b_tenant_id = $2) AND ($3::uuid IS NULL OR item_b = $3)
-        AND ($4::timestamptz IS NULL OR (metadata->>'askedAt')::timestamptz <= $4)`,
+        AND ($4::timestamptz IS NULL OR COALESCE((metadata->>'askedAt')::timestamptz, '-infinity') <= $4)`,
     [filter.threadItemId, filter.spaceId ?? null, filter.projectId ?? null, filter.askedNotAfter ?? null],
   );
   return (rowCount ?? 0) > 0;
