@@ -1380,8 +1380,9 @@ the person owns a shared project. A card whose chosen project is shared shows it
 read and the editor does not show at that moment (`InboxDestinationState.shared`, `InboxSharedMapping.kt`): values of the
 card's own item by label and text, every other item by its name and database with its other values, a value the app
 cannot write as text by its label alone, and values without a label once under one general name. The choice lives in the
-open Inbox and is stored nowhere. A card that Semp computes again keeps it until the new proposal is there, and it goes
-back to personal when the card may not go any more or the person does not own the shared project any more.
+open Inbox and is stored nowhere. While Semp computes a card again it keeps a project the person picked; one that an
+earlier proposal gave is dropped once the card's own project has another value. The card goes back to personal when it
+may not go any more or the person does not own the shared project any more.
 
 The confirmation into a space (`InboxSpaceDecisions`, `HttpInboxSpaceRepository` in `shared/data`) is not queued: it and
 the undo of it go out last (above), so offline both fail, and the card keeps its place in the stack, busy, until the server
@@ -1397,7 +1398,7 @@ without its answer the card stays. A card that Semp computed again into one of a
 decided like any other. A decision that was handed to `shared/data` goes on when the Inbox is closed, and one that still
 waits for an earlier change of the card is dropped
 (`docs/adr/2026-12-23-mobile-an-inbox-decision-about-a-space-outlives-its-screen.md`). The notice after a confirmation
-names the space and opens the created item there (`InboxEffect.OpenItem` with the space). The undo names the items that
+names the shared project and opens the created item in its space (`InboxEffect.OpenItem` with the space). The undo names the items that
 stay in a space the person does not own any more, and the item whose change by a member refuses it. The server refuses
 an edit of a captured item whose card is confirmed into a space (`409 inbox_card_in_space`): the Journal shows it as
 `InboxItemRefusal`, and so does the list of the refused changes when the edit was queued. Only the Apple app offers the

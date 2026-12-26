@@ -1,6 +1,7 @@
 package cz.alldots.app.presentation
 
 import cz.alldots.app.core.FailureKind
+import cz.alldots.app.core.InboxSpaceRefusal
 import cz.alldots.app.domain.InboxCard
 import cz.alldots.app.domain.InboxCardKind
 import cz.alldots.app.domain.InboxControl
@@ -9,6 +10,7 @@ import cz.alldots.app.domain.InboxGroup
 import cz.alldots.app.domain.InboxSchema
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.applying
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.test.runCurrent
@@ -188,6 +190,66 @@ class InboxSharedProjectTest : InboxSpaceFixture() {
             assertEquals(HOME, vm.target())
             vm.close()
         }
+    }
+
+    @Test fun `a reset starts at what Semp proposed whatever the person picked`() = runTest(dispatcher) {
+        val proposals = listOf(proposing(card(), "g1") to "g1", proposing(card(), "p1") to null, card() to null)
+        for ((proposed, expected) in proposals) {
+            for (pick in listOf("p1", null, "g0")) {
+                decisions.calls.clear()
+                val inbox = ScriptedInbox(stackOf(proposed))
+                inbox.onReset = { RepositoryResult.Content(proposed) }
+                val vm = viewModel(inbox)
+                vm.onAction(InboxAction.OpenPicker("a", "project"))
+                vm.onAction(InboxAction.Pick("a", "project", pick))
+                runCurrent()
+
+                vm.onAction(InboxAction.Reset("a"))
+                runCurrent()
+                assertEquals(expected, vm.target()?.project?.id, "$expected after $pick")
+                approve(vm)
+
+                val confirmed = listOfNotNull(expected?.let { "confirm a v0 s1/$it" })
+                assertEquals(confirmed, decisions.calls, "$expected after $pick")
+                vm.close()
+            }
+        }
+    }
+
+    @Test fun `a reset takes the refusal back and a failed one changes nothing`() = runTest(dispatcher) {
+        for (works in listOf(true, false)) {
+            val proposed = proposing(card(), "g1")
+            val inbox = ScriptedInbox(stackOf(proposed))
+            inbox.onReset = { if (works) RepositoryResult.Content(card()) else OFFLINE_EDIT }
+            decisions.onConfirm = { refused(InboxSpaceRefusal.MODULE_OFF) }
+            val vm = viewModel(inbox)
+            approve(vm)
+
+            vm.onAction(InboxAction.Reset("a"))
+            runCurrent()
+
+            assertEquals(if (works) null else HOME, vm.target())
+            assertEquals(if (works) null else InboxSpaceRefusal.MODULE_OFF, vm.top().refusal)
+            vm.close()
+        }
+    }
+
+    @Test fun `a destination picked while a write is refused stays`() = runTest(dispatcher) {
+        val gate = CompletableDeferred<Unit>()
+        val inbox = ScriptedInbox(stackOf(proposing(card(), "g1")))
+        inbox.onEdit = { _, _ ->
+            gate.await()
+            OFFLINE_EDIT
+        }
+        val vm = viewModel(inbox)
+        choosePersonal(vm)
+        vm.onAction(InboxAction.Pick("a", "project", "g0"))
+
+        gate.complete(Unit)
+        runCurrent()
+
+        assertEquals("g0", vm.target()?.project?.id)
+        vm.close()
     }
 
     @Test fun `a shared project the person picked stays through a new computation`() = runTest(dispatcher) {

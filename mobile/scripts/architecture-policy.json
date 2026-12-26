@@ -507,6 +507,7 @@
         "inbox.attachment.failed",
         "inbox.attachment.opening",
         "inbox.captured",
+        "inbox.card.confirming",
         "inbox.choice.none",
         "inbox.clarify.hint",
         "inbox.computeFailed",

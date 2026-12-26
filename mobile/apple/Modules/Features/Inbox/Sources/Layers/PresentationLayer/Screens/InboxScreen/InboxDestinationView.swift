@@ -14,11 +14,23 @@ struct InboxDestinationView: View {
     var body: some View {
         if let destination = card.destination { notice(destination) }
         if let refusal = card.refusal { refused(refusal) }
+        if card.confirming { waiting }
     }
 }
 
 // MARK: - Subviews
 private extension InboxDestinationView {
+
+    var waiting: some View {
+        HStack(spacing: Theme.Spacing.small) {
+            ProgressView()
+            Text("inbox.card.confirming", bundle: .module)
+        }
+        .font(.footnote)
+        .foregroundStyle(Theme.Colors.secondaryText)
+        .padding(.horizontal, 2)
+        .accessibilityElement(children: .combine)
+    }
 
     func notice(_ destination: InboxDestination) -> some View {
         VStack(alignment: .leading, spacing: Theme.Spacing.small) {

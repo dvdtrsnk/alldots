@@ -155,6 +155,20 @@ class AuthenticatedApiOfflineTest {
         assertEquals(2, count("GET /api/overview"))
     }
 
+    @Test fun `the preview of a mail link leaves the kept reads as they are, answered or refused`() = runTest {
+        val api = api()
+        api.send(HttpMethod.Get, "/api/overview")
+        for (status in listOf(HttpStatusCode.OK, HttpStatusCode.BadRequest)) {
+            writeStatus = status
+
+            HttpMailSpaceRepository(api).preview("t1", MailSpaceProject("s1", "p1"))
+            api.send(HttpMethod.Get, "/api/overview")
+
+            assertEquals(1, count("GET /api/overview"), "$status")
+        }
+        assertEquals(2, count("PUT /api/mail/threads/t1/space-project"))
+    }
+
     @Test fun `a write sent directly and refused for a stale version makes the kept reads stale`() = runTest {
         val api = api()
         api.send(HttpMethod.Get, "/api/items/i1")

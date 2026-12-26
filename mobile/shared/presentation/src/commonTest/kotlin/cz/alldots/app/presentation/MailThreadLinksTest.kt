@@ -263,6 +263,20 @@ class MailThreadLinksTest : MailThreadSpaceFixture() {
             vm.close()
         }
 
+    @Test fun `a lost space takes its projects out of the read choice`() = runTest(dispatcher) {
+        shareBoth()
+        val vm = open(unlinked)
+        vm.space(MailThreadSpaceAction.OpenPicker)
+        runCurrent()
+        assertEquals(listOf(GARDEN, HALL), vm.space.picker?.projects)
+
+        lostSpaces.emit("s1")
+        runCurrent()
+
+        assertEquals(listOf(HALL), vm.space.picker?.projects)
+        vm.close()
+    }
+
     @Test fun `neither a personal project nor one that can only be read is offered`() = runTest(dispatcher) {
         val personal = ProjectRef("x1", "Own")
         val readOnly = ProjectRef("p1", "Zahrada", spaceId = "s1", readOnly = true)

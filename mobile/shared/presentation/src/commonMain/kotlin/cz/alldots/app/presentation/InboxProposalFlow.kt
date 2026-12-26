@@ -40,6 +40,9 @@ internal class InboxProposalFlow(private val context: InboxFlowContext) {
                     is Answer.Rejected -> context.changeFailed(cardId, InboxProblem.EDIT, answer.kind)
                     is Answer.Done -> {
                         model.replace(answer.value)
+                        // The card returns to Semp's proposal, whatever the person picked since.
+                        model.destinations.remove(cardId)
+                        model.refusals.remove(cardId)
                         model.lookAgain(cardId)
                         model.adoptProposals()
                         context.render()
