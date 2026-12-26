@@ -555,7 +555,8 @@ Only these sources may supply a tenant identity:
 - the authenticated session;
 - a space named by the request path, once the session user's active membership in it has been read (see
   [Requests in a space](#requests-in-a-space));
-- the tenant that holds an item a session user's request names and the asked tenant does not: one of the user's own
+- the tenant that holds an item, database, property or view that a session user's request names and the asked tenant does
+  not: one of the user's own
   tenant and the spaces their active memberships name, each read in its own scope
   (`projectTransfer/locateMovedItem.ts`);
 - a return in `project_transfers` whose move has committed (`settling` or `done`), by which the former owner's

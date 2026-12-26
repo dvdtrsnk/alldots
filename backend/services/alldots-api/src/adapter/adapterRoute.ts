@@ -188,8 +188,7 @@ export function createAdapterRequestListener(
       } catch (error) {
         if (!(error instanceof NotFoundError) || spaceId === undefined) throw error;
         const request = followed(await readRequest());
-        const answer =
-          request && (await answerFromEndedSpace(pool, request, spaceId, settlingPointers(pool, request, execute)));
+        const answer = request && (await answerFromEndedSpace(pool, request, spaceId, execute));
         if (!answer) throw error;
         sendJson(res, answer.status, answer.body);
         return;
@@ -200,11 +199,11 @@ export function createAdapterRequestListener(
       const settled = moved ? settlingPointers(pool, moved, execute) : execute;
       let result: RouteAnswer;
       try {
-        const early = moved && (await answerBeforeRoute(pool, moved, tenantId, settled));
+        const early = moved && (await answerBeforeRoute(pool, moved, tenantId, execute));
         result = early ?? (await settled(spaceAccess, request.params, request.body));
       } catch (error) {
         if (!moved) throw error;
-        result = await answerElsewhere(pool, moved, tenantId, error, settled);
+        result = await answerElsewhere(pool, moved, tenantId, error, execute);
       }
       sendJson(res, result.status, result.body);
     } catch (err) {
