@@ -17,6 +17,7 @@ export const EVENTS_ROUTES: RouteMatrixEntry[] = [
     surface: "api",
     public: false,
     tenancy: "tenant",
+    space: "write",
   },
   {
     name: "event person invite",
@@ -25,6 +26,7 @@ export const EVENTS_ROUTES: RouteMatrixEntry[] = [
     surface: "api",
     public: false,
     tenancy: "tenant",
+    space: "write",
   },
   {
     name: "event transcript action items",

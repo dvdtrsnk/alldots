@@ -1,5 +1,6 @@
 // `event_calendar_facts`: what an Event of a space says about its calendar, keyed by the series master or single Event.
-// This module is its only writer; its callers are the move of a project and the sync of the Event's source.
+// This module is its only writer; its callers are the move of a project, the sync of the Event's source, the jobs of a
+// meeting reached by mail and the erasure of an account.
 import type { PoolClient } from "pg";
 import { z } from "zod";
 import { normalizeEmailAddress } from "../mail/personEmailIndexStore.js";
@@ -16,6 +17,9 @@ const participantSchema = z.object({
 });
 
 export type CalendarParticipant = z.infer<typeof participantSchema>;
+
+/** A guest invited by mail with the person of the space they are, which no answer carries. */
+export type MailAttendee = CalendarParticipant & { personId: string };
 
 export interface EventCalendarFacts {
   lock: CalendarLock | null;
@@ -160,8 +164,109 @@ export async function restateEventCalendarFacts(
   await putEventCalendarFacts(client, eventId, { ...copy, lock });
 }
 
+const mailFactsRow = z.object({
+  invited_by: z.uuid().nullable(),
+  meeting_uid: z.string().nullable(),
+  guests_by_mail: z.boolean(),
+});
+
+/**
+ * Who the mail of a meeting reached by mail belongs to and the UID that mail names, both `null` for any other Event.
+ * `guestsByMail` holds for a meeting whose guests were invited by mail, also once the account of `invitedBy` is erased.
+ */
+export async function getMailFacts(
+  client: PoolClient,
+  eventId: string,
+): Promise<{ invitedBy: string | null; meetingUid: string | null; guestsByMail: boolean }> {
+  const { rows } = await client.query<Record<string, unknown>>(
+    "SELECT invited_by, meeting_uid, mail_revision IS NOT NULL AS guests_by_mail FROM event_calendar_facts WHERE event_id = $1",
+    [eventId],
+  );
+  if (rows[0] === undefined) return { invitedBy: null, meetingUid: null, guestsByMail: false };
+  const row = mailFactsRow.parse(rows[0]);
+  return { invitedBy: row.invited_by, meetingUid: row.meeting_uid, guestsByMail: row.guests_by_mail };
+}
+
+/** The facts of a meeting reached by mail, as the move of its project writes them. */
+export async function insertMailCalendarFacts(
+  client: PoolClient,
+  eventId: string,
+  facts: EventCalendarFacts,
+  mail: { invitedBy: string | null; meetingUid: string | null; revision: number | null },
+): Promise<void> {
+  await client.query(
+    `INSERT INTO event_calendar_facts (event_id, lock, organizer, attendees, invited_by, meeting_uid, mail_revision)
+     VALUES ($1, $2, $3::jsonb, $4::jsonb, $5, $6, $7)`,
+    [
+      eventId,
+      facts.lock,
+      facts.organizer === null ? null : JSON.stringify(facts.organizer),
+      JSON.stringify(facts.attendees),
+      mail.invitedBy,
+      mail.meetingUid,
+      mail.revision,
+    ],
+  );
+}
+
+/**
+ * Writes the attendees of a meeting whose guests were invited by mail, unless a later revision of the owner's row has
+ * been written already, so writes that arrive out of order end with the latest. Answers whether it wrote.
+ */
+export async function writeMailAttendees(
+  client: PoolClient,
+  eventId: string,
+  attendees: readonly MailAttendee[],
+  revision: number,
+): Promise<boolean> {
+  const result = await client.query(
+    `UPDATE event_calendar_facts SET attendees = $2::jsonb, mail_revision = $3
+      WHERE event_id = $1 AND invited_by IS NOT NULL AND (mail_revision IS NULL OR mail_revision <= $3)`,
+    [eventId, JSON.stringify(attendees), revision],
+  );
+  return result.rowCount === 1;
+}
+
+/** The people of the space who are guests of a meeting invited by mail, whatever their addresses are now. */
+export async function listMailGuestPersonIds(client: PoolClient, eventId: string): Promise<Set<string>> {
+  const { rows } = await client.query<Record<string, unknown>>(
+    `SELECT guest->>'personId' AS person_id
+       FROM event_calendar_facts f, jsonb_array_elements(f.attendees) AS guest
+      WHERE f.event_id = $1 AND guest->>'personId' IS NOT NULL`,
+    [eventId],
+  );
+  return new Set(rows.map((raw) => z.object({ person_id: z.uuid() }).parse(raw).person_id));
+}
+
+/** The live series masters and single Events of the space in scope that a received meeting's UID names. */
+export async function findMailMeetings(
+  client: PoolClient,
+  meetingUid: string,
+): Promise<{ eventId: string; organizerEmail: string | null }[]> {
+  const { rows } = await client.query<Record<string, unknown>>(
+    `SELECT f.event_id, f.organizer->>'email' AS organizer_email FROM event_calendar_facts f
+       JOIN items i ON i.tenant_id = f.tenant_id AND i.id = f.event_id AND i.deleted_at IS NULL
+      WHERE f.meeting_uid = $1
+      ORDER BY f.event_id`,
+    [meetingUid],
+  );
+  const row = z.object({ event_id: z.uuid(), organizer_email: z.string().nullable() });
+  return rows.map((raw) => {
+    const found = row.parse(raw);
+    return { eventId: found.event_id, organizerEmail: found.organizer_email };
+  });
+}
+
 /** Returns how many Events had facts. */
 export async function deleteEventCalendarFacts(client: PoolClient, eventIds: readonly string[]): Promise<number> {
   const result = await client.query("DELETE FROM event_calendar_facts WHERE event_id = ANY($1::uuid[])", [eventIds]);
+  return result.rowCount ?? 0;
+}
+
+/** The account of the person who invited is erased: the meeting stays locked, with nobody who may change its guests. */
+export async function clearMailInviter(client: PoolClient, userId: string): Promise<number> {
+  const result = await client.query("UPDATE event_calendar_facts SET invited_by = NULL WHERE invited_by = $1", [
+    userId,
+  ]);
   return result.rowCount ?? 0;
 }

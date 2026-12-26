@@ -3798,7 +3798,9 @@ CREATE TRIGGER space_event_bindings_mirror_trigger AFTER UPDATE OF role ON publi
 
 -- What an Event of a space says about its calendar, by the series master or single Event: why its calendar fields are
 -- locked, the organizer and attendees as the calendar last gave them, and the latest SEQUENCE a copy brought. An
--- Event without a row is open.
+-- Event without a row is open. A meeting reached by mail alone names the user whose mailbox invited its guests
+-- (`invited_by`, who alone changes its calendar fields), or the UID the meeting's mail names (`meeting_uid`), and the
+-- revision of the owner's `shared_event_mail` its attendees were written from.
 CREATE TABLE public.event_calendar_facts (
     tenant_id uuid DEFAULT public.app_tenant_default() NOT NULL,
     event_id uuid NOT NULL,
@@ -3806,6 +3808,9 @@ CREATE TABLE public.event_calendar_facts (
     organizer jsonb,
     attendees jsonb DEFAULT '[]'::jsonb NOT NULL,
     sequence integer,
+    invited_by uuid,
+    meeting_uid text,
+    mail_revision integer,
     CONSTRAINT event_calendar_facts_lock_check CHECK ((lock = ANY (ARRAY['organizedByOthers'::text, 'readOnlyCalendar'::text, 'guestsInvited'::text]))),
     CONSTRAINT event_calendar_facts_organizer_check CHECK ((jsonb_typeof(organizer) = 'object'::text)),
     CONSTRAINT event_calendar_facts_attendees_check CHECK ((jsonb_typeof(attendees) = 'array'::text))
@@ -3815,6 +3820,8 @@ COMMENT ON TABLE public.event_calendar_facts IS 'alldots:tenancy=tenant';
 
 ALTER TABLE ONLY public.event_calendar_facts
     ADD CONSTRAINT event_calendar_facts_pkey PRIMARY KEY (tenant_id, event_id);
+
+CREATE INDEX event_calendar_facts_meeting_uid_idx ON public.event_calendar_facts USING btree (tenant_id, meeting_uid) WHERE (meeting_uid IS NOT NULL);
 
 GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.event_calendar_facts TO alldots_side;
 
@@ -3837,6 +3844,40 @@ ALTER TABLE ONLY public.event_days_elsewhere
     ADD CONSTRAINT event_days_elsewhere_pkey PRIMARY KEY (tenant_id, series_id, day);
 
 GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.event_days_elsewhere TO alldots_side;
+
+-- ----------------------------------------------------------------------------------------------------
+-- shared_event_mail
+-- ----------------------------------------------------------------------------------------------------
+
+-- What stays with the owner of a meeting reached by mail that moved into a space: the UID its mail names, the mailbox,
+-- and for one whose guests the owner invited (`organizer`) each guest with the invitation of their edge, or for a
+-- received one (`guest`) the Invitations item and the invitation's fields last given to the space's Event (`adopted`).
+CREATE TABLE public.shared_event_mail (
+    tenant_id uuid DEFAULT public.app_tenant_default() NOT NULL,
+    space_tenant_id uuid NOT NULL,
+    event_id uuid NOT NULL,
+    ical_uid text NOT NULL,
+    kind text NOT NULL,
+    mailbox_item_id uuid,
+    invitation_item_id uuid,
+    guests jsonb DEFAULT '[]'::jsonb NOT NULL,
+    adopted jsonb,
+    revision integer DEFAULT 0 NOT NULL,
+    CONSTRAINT shared_event_mail_kind_check CHECK ((kind = ANY (ARRAY['organizer'::text, 'guest'::text]))),
+    CONSTRAINT shared_event_mail_guests_check CHECK ((jsonb_typeof(guests) = 'array'::text)),
+    CONSTRAINT shared_event_mail_adopted_check CHECK ((jsonb_typeof(adopted) = 'array'::text))
+);
+
+COMMENT ON TABLE public.shared_event_mail IS 'alldots:tenancy=tenant';
+
+ALTER TABLE ONLY public.shared_event_mail
+    ADD CONSTRAINT shared_event_mail_pkey PRIMARY KEY (tenant_id, space_tenant_id, event_id);
+
+CREATE UNIQUE INDEX shared_event_mail_uid_key ON public.shared_event_mail USING btree (tenant_id, space_tenant_id, ical_uid);
+
+CREATE INDEX shared_event_mail_ical_uid_idx ON public.shared_event_mail USING btree (tenant_id, ical_uid);
+
+GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.shared_event_mail TO alldots_side;
 
 -- ----------------------------------------------------------------------------------------------------
 -- shared_companion_events
@@ -4520,6 +4561,9 @@ ALTER TABLE ONLY public.event_days_elsewhere
 
 ALTER TABLE ONLY public.shared_companion_events
     ADD CONSTRAINT shared_companion_events_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id);
+
+ALTER TABLE ONLY public.shared_event_mail
+    ADD CONSTRAINT shared_event_mail_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id);
 
 ALTER TABLE ONLY public.bound_event_push_state
     ADD CONSTRAINT bound_event_push_state_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id);
@@ -5372,6 +5416,12 @@ ALTER TABLE public.event_days_elsewhere ENABLE ROW LEVEL SECURITY;
 CREATE POLICY tenant_isolation ON public.event_days_elsewhere AS RESTRICTIVE USING ((tenant_id = ( SELECT public.app_tenant_default() AS app_tenant_default))) WITH CHECK ((tenant_id = ( SELECT public.app_tenant_default() AS app_tenant_default)));
 
 CREATE POLICY tenant_rows ON public.event_days_elsewhere USING (true) WITH CHECK (true);
+
+ALTER TABLE public.shared_event_mail ENABLE ROW LEVEL SECURITY;
+
+CREATE POLICY tenant_isolation ON public.shared_event_mail AS RESTRICTIVE USING ((tenant_id = ( SELECT public.app_tenant_default() AS app_tenant_default))) WITH CHECK ((tenant_id = ( SELECT public.app_tenant_default() AS app_tenant_default)));
+
+CREATE POLICY tenant_rows ON public.shared_event_mail USING (true) WITH CHECK (true);
 
 ALTER TABLE public.shared_companion_events ENABLE ROW LEVEL SECURITY;
 

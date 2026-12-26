@@ -1,7 +1,7 @@
 // The part `events` of a shared project. An Event moves when it lives in the database, when it is in an account
-// calendar, which it stays bound to (as `mirror` when the calendar decides about it), or when it is the companion of a
-// subscribed event. One that came as a mail or has guests invited by mail refuses the project. An Event that only a
-// task names stays behind a pointer. No write, mail or invitation goes to a provider because of the move.
+// calendar, which it stays bound to (as `mirror` when the calendar decides about it), when it is the companion of a
+// subscribed event, or when it is reached by mail alone, whose mail stays with the owner (`eventMail.ts`). An Event
+// that only a task names stays behind a pointer. No write, mail or invitation goes to a provider because of the move.
 import { insertDaysElsewhere } from "../../calendar/eventDaysElsewhereStore.js";
 import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
@@ -54,6 +54,7 @@ import { insertEdges } from "./edges.js";
 import { lockAccountOrWait } from "./eventAccounts.js";
 import { takeEventsBack } from "./eventsReturn.js";
 import { readEventKind, type EventKind } from "./eventKinds.js";
+import { insertMailMeetings, mailUidOf, takeMailMeetings, tryLockMeetingUid } from "./eventMail.js";
 import { holdsItemsOf, projectNotShareable, type PartInsert, type TransferPart } from "./part.js";
 
 const ACCOUNT_ROWS_STAY = { class: "stays" } as const;
@@ -137,9 +138,14 @@ async function relatedEvents(client: PoolClient, schema: SystemSchema, itemIds: 
   );
   const found = [...masters, ...days].map((row) => row.id);
   const { series } = await classify(client, schema, found);
-  for (const { kind } of series) {
+  const uids: string[] = [];
+  for (const { master, kind } of series) {
     if (kind.kind === "refused") throw projectNotShareable(kind.part);
+    const uid = kind.kind === "mailOrganizer" || kind.kind === "mailGuest" ? mailUidOf({ master, kind }) : null;
+    if (uid !== null) uids.push(uid);
   }
+  // The answers that mail brings name one Event of the space by the UID.
+  if (new Set(uids).size < uids.length) throw projectNotShareable("mailEvents");
   return found;
 }
 
@@ -147,8 +153,12 @@ async function relatedEvents(client: PoolClient, schema: SystemSchema, itemIds: 
 async function guardAccounts(client: PoolClient, set: ProjectSet): Promise<void> {
   const { series } = await classify(client, set.schema, set.itemIds);
   const accounts = new Set<string>();
-  for (const { kind } of series) {
+  for (const { master, kind } of series) {
     if (kind.kind === "bound" || kind.kind === "unsent") accounts.add(kind.accountItemId);
+    if (kind.kind === "mailOrganizer" || kind.kind === "mailGuest") {
+      const uid = mailUidOf({ master, kind });
+      if (uid !== null) await tryLockMeetingUid(client, uid);
+    }
   }
   for (const accountItemId of [...accounts].sort()) {
     await lockAccountOrWait(client, accountItemId);
@@ -189,11 +199,8 @@ async function readLeftOutDays(client: PoolClient, { master, days, kind }: Moved
   return { exceptionDates, cancels, daysElsewhere: kind.kind === "bound" ? elsewhere : [] };
 }
 
-async function takeEvents(
-  { client, transfer }: TransferHalf,
-  set: ProjectSet,
-  target: SystemSchema,
-): Promise<PartInsert> {
+async function takeEvents(half: TransferHalf, set: ProjectSet, target: SystemSchema): Promise<PartInsert> {
+  const { client, transfer } = half;
   const { ids, series } = await classify(client, set.schema, set.itemIds);
   if (series.length === 0) return () => Promise.resolve();
   const zone = await getSystemTimezone(client);
@@ -254,12 +261,17 @@ async function takeEvents(
   );
   await deleteProposalsOfEvents(client, eventIds);
   await insertSharedCompanions(client, transfer.spaceTenantId, companions);
+  const meetings = series.flatMap(({ master, kind }) =>
+    kind.kind === "mailOrganizer" || kind.kind === "mailGuest" ? [{ master, kind }] : [],
+  );
+  const mail = await takeMailMeetings(half, set.schema, meetings, zone, responses);
 
   return async (half) => {
     await placeInCalendar(half.client, target, eventIds);
     await applyPatches(half.client, patches, zone);
     await removeCompanionKeys(half.client, companions);
     await insertFacts(half.client, taken);
+    await insertMailMeetings(half.client, target, mail);
     for (const { series: moved, daysElsewhere } of taken) {
       if (daysElsewhere.length > 0) await insertDaysElsewhere(half.client, moved.master.id, daysElsewhere);
     }
@@ -465,7 +477,23 @@ export const eventsPart: TransferPart = {
       event_days_elsewhere: { class: "rebuilt", columns: { series_id: "item" } },
       event_calendar_facts: {
         class: "rebuilt",
-        columns: { event_id: "item", organizer: [], attendees: [] },
+        columns: {
+          event_id: "item",
+          organizer: [],
+          attendees: [],
+          invited_by: { holds: ["user"], never: "names the owner, who stays a user" },
+        },
+      },
+      shared_event_mail: {
+        class: "rebuilt",
+        columns: {
+          space_tenant_id: { holds: ["tenant"], never: "names the space the event is in" },
+          event_id: { holds: ["item"], never: "names an event of a space" },
+          mailbox_item_id: { holds: ["item"], never: "names the owner's mailbox, which stays" },
+          invitation_item_id: { holds: ["item"], never: "names the owner's Invitations item, which stays" },
+          guests: { holds: ["item"], never: "names the owner's people, which stay" },
+          adopted: [],
+        },
       },
       shared_companion_events: {
         class: "rebuilt",

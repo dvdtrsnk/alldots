@@ -121,15 +121,27 @@ tenant_memberships (tenant_id, user_id)`, next to the single-column key to `user
   membership, a change of role to `viewer` ends their `sourceOfTruth` rows only, the erasure of a deleted account's
   membership of a space keeps them, ended, with `user_id` null, and the purge of a space deletes them before it deletes
   the space's memberships.
-- `event_calendar_facts` is a tenant table of a space (`tenant_id`, `event_id`, `lock`, `organizer`, `attendees`, `sequence`) keyed
-  by the series master or single Event and deleted with it: why the calendar decides about the Event, and the organizer
-  and attendees as the calendar last gave them. Its writers are the move of a project and the sync of the Event's source
-  (`calendar/eventCalendarFactsStore.ts`); `sequence` also rises with the sync of another copy the Event takes a change
+- `event_calendar_facts` is a tenant table of a space (`tenant_id`, `event_id`, `lock`, `organizer`, `attendees`,
+  `sequence`, `invited_by`, `meeting_uid`, `mail_revision`) keyed by the series master or single Event and deleted with
+  it: why the calendar or the mail decides about the Event, and the organizer and attendees as it last gave them.
+  `invited_by` is the user whose mailbox invited the guests, `meeting_uid` the UID of a meeting that came by mail, and
+  each attendee of a guest invited by mail names the person of the space they are, which no answer carries. Its writers
+  are the move of a project, the sync of the Event's source, the job that writes the guests invited by mail and their
+  answers, and the erasure of an account, which clears `invited_by` (`calendar/eventCalendarFactsStore.ts`); `sequence` also rises with the sync of another copy the Event takes a change
   from. `event_days_elsewhere` is a tenant table of a space (`tenant_id`,
   `series_id`, `day`), deleted with the series: the days of a series whose items are in another project of the owner,
   which names neither the item nor the project. `shared_companion_events` is a tenant table of the owner's personal
   tenant (`tenant_id`, `companion_key`, `space_tenant_id`, `space_event_id`, `shown`): the companion of a subscribed
   event that moved into a space. `space_tenant_id` and `space_event_id` have no key.
+- `shared_event_mail` is a tenant table of the personal tenant of the person whose mailbox a moved meeting is reached by
+  (`tenant_id`, `space_tenant_id`, `event_id`, `ical_uid`, `kind`, `mailbox_item_id`, `invitation_item_id`, `guests`,
+  `adopted`, `revision`), written by the move, the mail actions, that person's guest routes, the invitation delivery
+  job (when a message was sent) and the job that adopts an organizer's update, and deleted by the return. `space_tenant_id` and `event_id` name rows of another tenant and have no key. The space never holds the
+  mailbox or a delivery state.
+- Meetings reached by mail cross from the personal tenant into the space in one direction and back in the other, one
+  tenant at a time, as jobs of `calendarSpaceEventPairing` (`calendar/sharedEventMailJob.ts`): a change of the guests or
+  an answer is written into the space, an organizer's update or cancellation is adopted there, and a change of the
+  owner's meeting becomes messages in their tenant. Each enters the space only as an active member of it.
 - `event_merge_proposals` is a tenant table of the member's personal tenant (`id`, `tenant_id`, `event_item_id`,
   `space_tenant_id`, `space_event_id`, `state`, `created_at`, `decided_at`) with the primary key `(tenant_id, id)`, a
   composite key from `event_item_id` to `items` that deletes with the Event, and a unique index over `(tenant_id,
@@ -161,7 +173,8 @@ tenant_memberships (tenant_id, user_id)`, next to the single-column key to `user
   (`database_key`, `relation_key`), both ends as tenant and item, and the edge's id and metadata. The other three name
   the space (`space_tenant_id`). A copy row names the person or company that stayed and its copy in the space with the
   values the copy was made with (`base`), a copied file or subpage, or the inline database that moved and the hidden database its trashed rows
-  stay in. A parked row is a row, or a part of one, that the space has no place for (`table_name`, `parked_row`), kept
+  stay in. A member's answer to an invitation whose meeting is already an Event of a project writes a pointer too
+  (`projectTransfer/projectEventLinks.ts`). A parked row is a row, or a part of one, that the space has no place for (`table_name`, `parked_row`), kept
   for the way back. A create key names the item it made and the space the item is in now. An id of the space has no
   key, because it is a row of another tenant. Only `projectTransfer/` writes them, each through its own store.
 - An operation that writes in two tenants, as the attach of an Event, the hand-off of a task and the confirmation of an
@@ -575,12 +588,19 @@ Only these sources may supply a tenant identity:
 - the space id in the job that refreshes a shown companion event (`calendar/sharedCompanionJob.ts`), stored in a
   `shared_companion_events` row of the user's own tenant, once that user's `owner` membership in the space has been
   read, in the space's transaction too;
+- the space id in a job of a meeting reached by mail (`calendar/sharedEventMailJob.ts`) and in its invitation job,
+  queued by the server with the write that caused it, once the active membership of the tenant's user in it has been
+  read, before the space is entered and, for what is written there, in the space's transaction too. The facts, adoption
+  and invitation jobs also need the `shared_event_mail` row of that tenant; the answer job needs the membership alone;
+- `event_calendar_facts.invited_by`, which the job of a changed meeting reads from the space in scope, once that user's
+  active membership in it has been read;
 - a router function that resolves an external identifier.
 
 A tenant id from a request body, query string, caller-settable header, job payload
-field or model output is a claim by the caller and is never trusted, and so is a path segment. Three claims become a
-source once the membership listed above has been read: the space id of a space-scoped path, the space of a hand-off and
-the space that a personal route's body or a row of the user's own personal tenant names.
+field or model output is a claim by the caller and is never trusted, and so is a path segment. Four claims become a
+source once the membership listed above has been read: the space id of a space-scoped path, the space of a hand-off,
+the space that a personal route's body or a row of the user's own personal tenant names, and the space id in the payload
+of a job of a meeting reached by mail.
 Code never picks "the" user or
 tenant by earliest, first or `LIMIT 1`.
 
@@ -608,9 +628,12 @@ A request names a space through the space-scoped path `/api/spaces/<id>/api/<res
   state and task are `write`; the transcript list, detail, speakers, speaker candidates and summaries are `read`), and
   an event's page (`POST /api/events/pages/:ref`, `read`: a viewer opens the page of a stored Event, and the choke point
   refuses a viewer's materialization of a series occurrence), its tasks and its transcripts' action items (`read`). The
-  habit routes and an event's people and invitations stay personal; `GET
+  habit routes, an event's list of people and its invitations stay personal. `PUT /api/events/:id/people` and `POST
+  /api/events/:id/people/:personId/invite` are `write` and serve a meeting whose guests were invited by mail alone, any
+  other Event answering 404; `GET
   /api/calendar/events/:id/attendance` and `POST .../attendance/respond` are `read`, and `POST
-  .../attendance/invitees` is `write` and always refuses there. A space project's runs are any
+  .../attendance/invitees` is `write` and refuses there everybody but the user whose mailbox invited the guests of
+  such a meeting. A space project's runs are any
   member's to read (`GET /api/agent-runs?projectItemId=` and `GET /api/agent-runs/:id`, `read`); their steps and retry
   (`GET /api/agent-runs/:id/steps`, `POST /api/agent-runs/:id/retry`), the four approval request routes and a project's
   database grants (`GET` and `PATCH /api/projects/:id/database-grants`) are `owner`, as are the space's MCP servers

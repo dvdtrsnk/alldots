@@ -103,6 +103,32 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
 - The invitation delivery job reads its pool and transports from a binding the API queue runtime sets
   (`setEventInvitationDelivery`, `calendar/eventInvitationJob.ts`); see [Adjacent rules](#adjacent-rules).
 
+**In a space** no `people` edge holds an `invitation`: the hook refuses one there (`invitationReadOnly`). The mail of a
+meeting that moved into a space stays in the personal tenant of the person whose mailbox it is, in `shared_event_mail`,
+one row per Event: the guests of their own meeting with the original person and the invitation object of the edge, or
+the Invitations item of a meeting somebody else organizes, with the fields it last gave the Event. The space has the
+Event's `event_calendar_facts` row instead: `guestsInvited` with `invited_by`, or `organizedByOthers` with the UID the
+mail names.
+
+- **Their own meeting.** Only `invited_by`, while an active owner or editor of the space, changes or trashes it
+  (`calendar_event_locked`, `guestsInvited`), and only their participant routes change its guests
+  (`calendar/sharedEventGuests.ts`). A change of what the guests were told, and the trash, queue the messages from the
+  space to their tenant; the invitation job takes the guests and the mailbox from the row and the fields from the space,
+  read as this person, and sends nothing once they are no member or the row is gone. An answer by mail updates the row,
+  and a job writes it into the facts.
+- **A meeting by mail.** An update or cancellation from the stored organizer updates the owner's Invitations item and
+  queues a job that adopts the fields that still hold what the invitation gave, by `invitationEventFields`, or marks the
+  Event `cancelled`. The job reads the current invitation and the earlier values from the row, and stores the new ones
+  beside them before it writes the Event, so a job that stops between the two commits, runs again or runs after a later
+  one ends with the same state. It writes nothing while that person is a viewer of the space. The owner's answer goes
+  out from their mailbox and becomes their `response`; once they have left the space, it goes into their own calendar,
+  and the Event made there follows the organizer too.
+- **Another member with the same UID** in their own mailbox gets a pointer from their Invitations item to the space
+  Event instead of an Event of their own (`projectTransfer/projectEventLinks.ts`), and answers from their mailbox.
+  A project with two Events reached by mail under one UID does not move (`project_not_shareable`, `mailEvents`).
+- **A leave, a removal, a disconnected mailbox or an account's deletion** mails nobody. The row stays with the person
+  until their account is erased; the Event stays in the project, locked. A handover of the project changes nothing here.
+
 ### Event times and zones
 
 - An Event's `date`, `timeFrom`, `endDate` and `timeTo` are wall-clock values in its `timeZone` (an IANA name);
@@ -555,7 +581,7 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
   - **What the calendar decides** (`event_calendar_facts`, `calendar/eventCalendarFactsStore.ts`). An Event without a
     row is open. `lock` is `organizedByOthers` when the source's account is only an attendee, else `readOnlyCalendar`
     for a read-only calendar, else `guestsInvited` with a guest besides the account. The move and the sync of the source
-    are its writers, and the sync of any copy a locked Event takes a change from raises `sequence`; a sync that finds the first guest, or the last one gone, changes the lock in the transaction that
+    are its writers, the sync of any copy a locked Event takes a change from raises `sequence`, and for a meeting reached by mail the job of its guests and the erasure of an account write too; a sync that finds the first guest, or the last one gone, changes the lock in the transaction that
     applies the change. A series has one lock, the strongest its master or any day of its own in that calendar gives, so a
     guest of one day alone locks it until that day has none. A lock outlives its source: `organizedByOthers` stays, `readOnlyCalendar` gives way only to
     `organizedByOthers`, and `guestsInvited` is lifted when the sync of a `sourceOfTruth` finds the last guest gone.
@@ -575,7 +601,9 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
     day), and only the named one is sent, the other keeps the member's value. A further change through the same binding
     adds its field while the push is not `sent`; after that, or through another binding, the names start anew. Neither
     field comes from that calendar into the space. A trash without an active source is the
-    space owner's. Everything else of the Event is as any other Event's. `GET /api/events/:id/bindings` answers
+    space owner's. An Event whose guests were invited by mail (`invited_by`) is instead changed and trashed by that user
+    alone, while an active owner or editor, whatever bindings others have; once their account is erased and `invited_by`
+    is empty, the rule above holds again. Everything else of the Event is as any other Event's. `GET /api/events/:id/bindings` answers
     `canChange` and `lock`; space timeline entries and item reads carry `calendarLock`, `null` when the reader may change
     it (*`GET /api/events/:id/bindings`* below). A member with only an answering binding reads the meeting's attendance from their own state and answers it
     through `response`; others read organizer and attendees from the facts and change nothing.
@@ -1534,8 +1562,12 @@ The move of a project into its space and back (`data/projectTransfer/`, *Project
     owner's timeline.
   - *not yet at the provider*, or on its way to another calendar, with a pending push: the move waits, as does a locked
     meeting with a change that waits for its push.
-  - anything else refuses the project with `project_not_shareable`: the part `mailEvents` for a mail invitation or a
-    guest invited by mail, the part `calendarEvents` for a push that is `conflict` or `failed` before the provider has
+  - *reached by mail*: of no account calendar (or the companion of none), a series master or single Event with either
+    one mail invitation or guests invited by mail on the master. It moves with its mail left to the owner (*Event
+    participants and invitations*); the move waits for an invitation or an answer on its way.
+  - anything else refuses the project with `project_not_shareable`: the part `mailEvents` for any other mail (a guest or
+    invitation on a single day, both on one Event, a meeting without a UID, mail on a bound Event or a companion), the
+    part `calendarEvents` for a push that is `conflict` or `failed` before the provider has
     the Event where it is, or a calendar that cannot be read.
 - **Into the space** every Event gets the space's default calendar, and the edge to its own calendar is parked. A timed
   Event without a `timeZone` gets one when the zones of the two tenants differ: its snapshot's, else the owner's. A bound
@@ -1554,9 +1586,11 @@ The move of a project into its space and back (`data/projectTransfer/`, *Project
   excludes it too. Every
   other Event is in the calendar of the owner's own it was in before, else in their default one, so none is created at a
   provider. Every other state of the space, one of another calendar
-  copy of a returned Event included, is dropped and its calendar read in full by the next pass. The return
-  waits while a bound push is leased, a sync pass of the owner's account runs or a followed state is held for a deletion
-  at the provider. No move deletes an event at a provider or sends a mail.
+  copy of a returned Event included, is dropped and its calendar read in full by the next pass. A meeting
+  reached by mail gets its invitations back onto the `people` edges and its `shared_event_mail` row goes. The return
+  waits while a bound push is leased, a sync pass of the owner's account runs, a followed state is held for a deletion
+  at the provider or a job of a meeting reached by mail or a message to its guests is queued. No move deletes an event
+  at a provider or sends a mail.
 
 ### Subscribed events
 
@@ -1603,7 +1637,8 @@ The move of a project into its space and back (`data/projectTransfer/`, *Project
   viewer's write. The page holds the Event's blocks, the tasks hosted in it (`GET /api/events/:id/tasks`, `read`) and its
   transcripts, whose open action items `GET /api/events/:id/transcript-action-items` lists (`read`). In a space no
   action item is a member's own, so only an item without an owner speaker is listed. An Event's people, invitations and the
-  change of its invitees stay personal; its attendance is read and answered in a space too.
+  change of its invitees stay personal, except for a meeting whose guests were invited by mail, which its inviter
+  changes in the space (*Event participants and invitations*); its attendance is read and answered in a space too.
 
 ### Internet account calendar sync
 

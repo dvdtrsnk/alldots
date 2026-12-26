@@ -22,6 +22,9 @@
 // 403 `calendar_event_locked` with the lock as `reason`. Their change goes out through their own calendar, so the
 // pre-lock hook makes their binding the `sourceOfTruth` first. A locked Event without a source can still be trashed
 // and restored by the space's owner.
+//
+// A meeting whose guests were invited by mail (`event_calendar_facts.invited_by`) lies in no calendar: only the member
+// whose mailbox invited them changes its calendar fields, trashes and restores it, and no binding opens it.
 import { isDeepStrictEqual } from "node:util";
 import type { PoolClient } from "pg";
 import { currentActingUserId, currentTenantScope } from "@alldots/shared";
@@ -52,7 +55,13 @@ import {
   type SpaceEventBinding,
 } from "./calendarBindingStore.js";
 import { ALLOWS_CHANGE_SQL } from "./calendarLockRead.js";
-import { getEventCalendarFacts, type CalendarLock } from "./eventCalendarFactsStore.js";
+import {
+  getEventCalendarFacts,
+  getMailFacts,
+  listMailGuestPersonIds,
+  type CalendarLock,
+} from "./eventCalendarFactsStore.js";
+import { resolveParticipantEdgeEnds } from "./eventParticipantEdgeHook.js";
 import { EVENT_SERIES_ID_PROPERTY_KEY } from "./eventOccurrenceId.js";
 import { EVENT_RECURRENCE_END_PROPERTY_KEY, EVENT_RECURRENCE_PROPERTY_KEY } from "./eventRecurrenceRule.js";
 import { hasPendingBoundEventPush } from "./sync/boundEventPushStore.js";
@@ -111,9 +120,16 @@ async function lockBoundSwitch(client: PoolClient, masterId: string): Promise<bo
   return locked?.id === binding.id ? writeThrough : null;
 }
 
-async function readCalendarLock(client: PoolClient, masterId: string): Promise<CalendarLock | null> {
+interface EventLock {
+  lock: CalendarLock;
+  /** The user whose mailbox invited the guests, `null` for a meeting a calendar decides about. */
+  invitedBy: string | null;
+}
+
+async function readCalendarLock(client: PoolClient, masterId: string): Promise<EventLock | null> {
   if (currentTenantScope()?.kind !== "tenant") return null;
-  return (await getEventCalendarFacts(client, masterId))?.lock ?? null;
+  const lock = (await getEventCalendarFacts(client, masterId))?.lock ?? null;
+  return lock === null ? null : { lock, invitedBy: (await getMailFacts(client, masterId)).invitedBy };
 }
 
 /**
@@ -137,18 +153,33 @@ async function lockWritersBinding(client: PoolClient, spaceId: string, masterId:
   return rows[0]?.id ?? null;
 }
 
+/** Whether the acting user is the one who invited the guests and may still write; their membership is held. */
+async function isActingInviter(client: PoolClient, spaceId: string, invitedBy: string): Promise<boolean> {
+  if (currentActingUserId() !== invitedBy) return false;
+  const membership = await getActiveSpaceMembership(client, spaceId, invitedBy, { lock: "share" });
+  return membership !== null && membership.role !== "viewer";
+}
+
 /** Why the acting member may not change the locked Event, or `null`; `trashes` for a trash or restore of the Event. */
 async function readLockRefusal(
   client: PoolClient,
   masterId: string,
-  lock: CalendarLock,
+  { lock, invitedBy }: EventLock,
   trashes: boolean,
 ): Promise<ItemDeleteApprovalRefusal | null> {
   const scope = currentTenantScope();
   if (scope?.kind !== "tenant") return null;
-  if ((await lockWritersBinding(client, scope.tenantId, masterId)) !== null) return null;
-  if (trashes && scope.member?.role === "owner" && (await getEventSource(client, scope.tenantId, masterId)) === null) {
-    return null;
+  if (invitedBy !== null) {
+    if (await isActingInviter(client, scope.tenantId, invitedBy)) return null;
+  } else {
+    if ((await lockWritersBinding(client, scope.tenantId, masterId)) !== null) return null;
+    if (
+      trashes &&
+      scope.member?.role === "owner" &&
+      (await getEventSource(client, scope.tenantId, masterId)) === null
+    ) {
+      return null;
+    }
   }
   return {
     message: "The event's calendar decides about this; only someone who may change it there can",
@@ -209,13 +240,16 @@ async function prepareBoundWrite(
   const masterId = await boundMasterIdOfStored(client, itemId);
   const scope = currentTenantScope();
   // A caller with no write of its own, the sync among them, takes over no source.
-  if (
-    scope?.kind !== "tenant" ||
-    writerKind === undefined ||
-    writerKind === "system" ||
-    (await readCalendarLock(client, masterId)) === null
-  ) {
+  const locked =
+    scope?.kind !== "tenant" || writerKind === undefined || writerKind === "system"
+      ? null
+      : await readCalendarLock(client, masterId);
+  if (scope?.kind !== "tenant" || locked === null) {
     await lockBoundSwitch(client, masterId);
+    return;
+  }
+  if (locked.invitedBy !== null) {
+    await isActingInviter(client, scope.tenantId, locked.invitedBy);
     return;
   }
   const bindingId = await lockWritersBinding(client, scope.tenantId, masterId);
@@ -359,13 +393,33 @@ export const boundEventEdgeWriteHook: RelationEdgeWriteHook = async ({
   writer,
 }) => assertCalendarEdgeWritable(client, edgeContext, callerItemId, targetItemId, writer.writerKind);
 
+/** A guest of a meeting invited by mail is unlinked only by somebody who may change the meeting. */
+async function assertGuestEdgeRemovable(
+  client: PoolClient,
+  edgeContext: Parameters<typeof edgeCalendarId>[1],
+  callerItemId: string,
+  targetItemId: string,
+  writerKind: WriterKind,
+): Promise<void> {
+  if (writerKind === "system" || currentTenantScope()?.kind !== "tenant") return;
+  const ends = await resolveParticipantEdgeEnds(client, edgeContext, callerItemId, targetItemId);
+  if (ends === null) return;
+  const masterId = await boundMasterIdOfStored(client, ends.eventId);
+  if ((await listMailGuestPersonIds(client, masterId)).has(ends.personId)) {
+    await assertBoundEventWritable(client, masterId, writerKind);
+  }
+}
+
 export const boundEventEdgeDeleteHook: RelationEdgeDeleteHook = async ({
   client,
   edgeContext,
   callerItemId,
   targetItemId,
   writer,
-}) => assertCalendarEdgeWritable(client, edgeContext, callerItemId, targetItemId, writer.writerKind);
+}) => {
+  await assertCalendarEdgeWritable(client, edgeContext, callerItemId, targetItemId, writer.writerKind);
+  await assertGuestEdgeRemovable(client, edgeContext, callerItemId, targetItemId, writer.writerKind);
+};
 
 export const boundEventEdgeDeleteApprovalGuard: RelationEdgeDeleteApprovalGuard = async ({
   client,

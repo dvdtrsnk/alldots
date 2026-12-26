@@ -15,7 +15,7 @@ import { CALENDAR_LOCKS, type EventCalendarFacts } from "../../calendar/eventCal
 import { getItemById } from "../../chokePoint/itemsStore.js";
 import type { ItemRow } from "../../types.js";
 import { requireDefinition, type SystemSchema } from "../systemSchema.js";
-import { finds, type RefusedKind } from "./part.js";
+import type { RefusedKind } from "./part.js";
 
 export type EventKind =
   /** Lives in the database alone: moves without a binding. */
@@ -33,6 +33,10 @@ export type EventKind =
       ownOrganizer: string | null;
       writable: boolean;
     }
+  /** Guests invited by mail from the owner's mailbox, which stays: moves with the guests told to the space. */
+  | { kind: "mailOrganizer" }
+  /** A meeting that came as a mail invitation: moves, while the Invitations item stays with the owner. */
+  | { kind: "mailGuest"; invitationItemId: string; mailboxItemId: string | null; meetingUid: string }
   /** The companion of a subscribed event: moves as an ordinary Event that nobody changes. */
   | { kind: "companion"; key: string }
   /** Waits to reach the provider, or to move there, and is told apart only after that. */
@@ -60,11 +64,11 @@ export async function readEventKind(
   const events = [master, ...days];
   const companionKey = master.properties[SUBSCRIBED_EVENT_KEY_PROPERTY_KEY];
   if (typeof companionKey === "string") {
-    const mail = await mailKind(context, events, null);
-    return mail.kind === "refused" ? mail : { kind: "companion", key: companionKey };
+    const mail = await mailKind(context, master, events, null);
+    return mail.kind === "local" ? { kind: "companion", key: companionKey } : refused("mailEvents");
   }
   const calendar = await readCalendarOf(context, master.id);
-  if (calendar === null || isOwnCalendar(calendar.properties.kind)) return ownKind(context, events);
+  if (calendar === null || isOwnCalendar(calendar.properties.kind)) return ownKind(context, master, events);
   if (!isAccountCalendar(calendar.properties.kind)) return refused("calendarEvents");
   const accountItemId = await getAccountOfCalendar(client, ids, calendar.id);
   const account = accountItemId === null ? null : await getItemById(client, ids.mailboxesDatabaseId, accountItemId);
@@ -73,7 +77,7 @@ export async function readEventKind(
   const remote = await getEventRemoteState(client, master.id);
   if (remote === null) {
     const push = await getEventPushState(client, master.id);
-    if (push === null || push.status === "sent") return mailKind(context, events, account.id);
+    if (push === null || push.status === "sent") return localOnly(await mailKind(context, master, events, account.id));
     return push.status === "pending" ? { kind: "unsent", accountItemId: account.id } : refused("calendarEvents");
   }
   if (remote.calendarItemId !== calendar.id) {
@@ -87,7 +91,7 @@ export async function readEventKind(
     if (state.calendarItemId !== calendar.id) return refused("calendarEvents");
     states.push(state);
   }
-  const mail = await mailKind(context, events, account.id);
+  const mail = localOnly(await mailKind(context, master, events, account.id));
   if (mail.kind === "refused") return mail;
 
   const snapshots = states.map((state) => baseSnapshotSchema.parse(state.baseSnapshot));
@@ -117,7 +121,7 @@ export async function readEventKind(
  * An Event of no account calendar is local once the provider has let go of it: until a move out of an account calendar
  * is sent, it still has its remote event.
  */
-async function ownKind(context: EventKindContext, events: readonly ItemRow[]): Promise<EventKind> {
+async function ownKind(context: EventKindContext, master: ItemRow, events: readonly ItemRow[]): Promise<EventKind> {
   const { client, ids } = context;
   for (const event of events) {
     const remote = await getEventRemoteState(client, event.id);
@@ -128,44 +132,94 @@ async function ownKind(context: EventKindContext, events: readonly ItemRow[]): P
       ? { kind: "unsent", accountItemId }
       : refused("calendarEvents");
   }
-  return mailKind(context, events, null);
+  return mailKind(context, master, events, null);
+}
+
+/** An Event in an account calendar that mail reaches too is not one of the kinds that move. */
+function localOnly(kind: EventKind): EventKind {
+  return kind.kind === "local" ? kind : refused("mailEvents");
 }
 
 /**
  * `local`, unless one of the Events came from a mail invitation or has a guest who was invited by mail. An invitation
- * that the calendar sync of `accountItemId` made is that account's meeting, not mail.
+ * that the calendar sync of `accountItemId` made is that account's meeting, not mail. A meeting reached by mail is one
+ * series master or single Event with either an invitation or guests; anything else reached by mail is refused.
  */
 async function mailKind(
   { client, schema }: EventKindContext,
+  master: ItemRow,
   events: readonly ItemRow[],
   accountItemId: string | null,
 ): Promise<EventKind> {
   const eventIds = events.map((event) => event.id);
-  const invitations = schema.properties.get("invitations.event")?.definition;
-  const mailboxes = schema.properties.get("invitations.mailbox")?.definition;
-  if (
-    invitations &&
-    (await finds(
-      client,
-      `SELECT 1 FROM item_relations edge
-        WHERE edge.tenant_id = app_tenant_default() AND edge.relation_definition_id = $2
-          AND (edge.item_a = ANY($1::uuid[]) OR edge.item_b = ANY($1::uuid[]))
-          AND NOT EXISTS (SELECT 1 FROM item_relations box
-                           WHERE box.tenant_id = edge.tenant_id AND box.relation_definition_id = $3
-                             AND (box.item_a = $4 AND box.item_b IN (edge.item_a, edge.item_b)
-                               OR box.item_b = $4 AND box.item_a IN (edge.item_a, edge.item_b)))`,
-      [eventIds, invitations.id, mailboxes?.id ?? null, accountItemId],
-    ))
-  ) {
-    return refused("mailEvents");
-  }
-  const { rows } = await client.query<{ metadata: Record<string, unknown> }>(
-    `SELECT metadata FROM item_relations WHERE tenant_id = app_tenant_default() AND relation_definition_id = $2
-        AND (item_a = ANY($1::uuid[]) OR item_b = ANY($1::uuid[]))`,
+  const invitations = await readMailInvitations(client, schema, eventIds, accountItemId);
+  const { rows } = await client.query<{ item_a: string; item_b: string; metadata: Record<string, unknown> }>(
+    `SELECT item_a, item_b, metadata FROM item_relations WHERE tenant_id = app_tenant_default()
+        AND relation_definition_id = $2 AND (item_a = ANY($1::uuid[]) OR item_b = ANY($1::uuid[]))`,
     [eventIds, requireDefinition(schema, "events.people").id],
   );
-  if (rows.some((row) => readEventParticipantMetadata(row.metadata).invitation !== null)) return refused("mailEvents");
-  return { kind: "local" };
+  const invited = rows.filter((row) => readEventParticipantMetadata(row.metadata).invitation !== null);
+  if (invitations.length === 0 && invited.length === 0) return { kind: "local" };
+  if (invitations.length === 0) {
+    const onMaster = invited.every((row) => row.item_a === master.id || row.item_b === master.id);
+    const uid = master.properties.icalUid;
+    return onMaster && typeof uid === "string" && uid !== "" ? { kind: "mailOrganizer" } : refused("mailEvents");
+  }
+  const [invitation, ...others] = invitations;
+  if (invitation === undefined || others.length > 0 || invited.length > 0 || invitation.eventId !== master.id) {
+    return refused("mailEvents");
+  }
+  const { uid } = invitation;
+  if (uid === null || uid === "") return refused("mailEvents");
+  return {
+    kind: "mailGuest",
+    invitationItemId: invitation.invitationItemId,
+    mailboxItemId: invitation.mailboxItemId,
+    meetingUid: uid,
+  };
+}
+
+/** The mail invitations of the Events: not those of the calendar sync of `accountItemId`. */
+async function readMailInvitations(
+  client: PoolClient,
+  schema: SystemSchema,
+  eventIds: readonly string[],
+  accountItemId: string | null,
+): Promise<{ eventId: string; invitationItemId: string; mailboxItemId: string | null; uid: string | null }[]> {
+  const invitations = schema.properties.get("invitations.event")?.definition;
+  if (!invitations) return [];
+  const mailboxes = schema.properties.get("invitations.mailbox")?.definition;
+  const { rows } = await client.query<{
+    event_id: string;
+    invitation_id: string;
+    mailbox_id: string | null;
+    uid: string | null;
+  }>(
+    `SELECT e.event_id, e.invitation_id, box.mailbox_id, item.properties->>'uid' AS uid
+       FROM (SELECT CASE WHEN edge.item_a = ANY($1::uuid[]) THEN edge.item_a ELSE edge.item_b END AS event_id,
+                    CASE WHEN edge.item_a = ANY($1::uuid[]) THEN edge.item_b ELSE edge.item_a END AS invitation_id,
+                    edge.tenant_id
+               FROM item_relations edge
+              WHERE edge.tenant_id = app_tenant_default() AND edge.relation_definition_id = $2
+                AND (edge.item_a = ANY($1::uuid[]) OR edge.item_b = ANY($1::uuid[]))) e
+       JOIN items item ON item.tenant_id = e.tenant_id AND item.id = e.invitation_id
+       LEFT JOIN LATERAL (
+         SELECT CASE WHEN b.item_a = e.invitation_id THEN b.item_b ELSE b.item_a END AS mailbox_id
+           FROM item_relations b
+          WHERE b.tenant_id = e.tenant_id AND b.relation_definition_id = $3
+            AND (b.item_a = e.invitation_id OR b.item_b = e.invitation_id)
+          LIMIT 1
+       ) box ON true
+      WHERE box.mailbox_id IS DISTINCT FROM $4::uuid OR $4::uuid IS NULL
+      ORDER BY e.event_id, e.invitation_id`,
+    [eventIds, invitations.id, mailboxes?.id ?? null, accountItemId],
+  );
+  return rows.map((row) => ({
+    eventId: row.event_id,
+    invitationItemId: row.invitation_id,
+    mailboxItemId: row.mailbox_id,
+    uid: row.uid,
+  }));
 }
 
 /** The live calendar of the Event, `null` without one. */

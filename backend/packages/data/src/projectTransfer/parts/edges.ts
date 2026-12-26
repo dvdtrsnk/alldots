@@ -164,7 +164,7 @@ function toRow(edge: Edge): string {
 }
 
 /** The name of each relation: the property and the database of its side A. */
-async function readSidesA(
+export async function readSidesA(
   client: PoolClient,
   definitionIds: readonly string[],
 ): Promise<Map<string, { databaseKey: string; relationKey: string }>> {

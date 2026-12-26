@@ -1,4 +1,5 @@
 import "../domainWriteHooks.js";
+import { insertMailCalendarFacts } from "../calendar/eventCalendarFactsStore.js";
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -1251,6 +1252,17 @@ describe("tenant data export (issue #1043)", () => {
       );
       expect(stored[0]?.connection).toContain("ADDRESS-PROBE");
 
+      await runInTenant(space.id, () =>
+        withTransaction(pool, (client) =>
+          insertMailCalendarFacts(
+            client,
+            shared.eventId,
+            { lock: "organizedByOthers", organizer: null, attendees: [] },
+            { invitedBy: owner.userId, meetingUid: "MEETING-UID-PROBE", revision: 0 },
+          ),
+        ),
+      );
+
       const exportId = await requestAs(space, owner);
       await runExport(space.id, exportId);
 
@@ -1268,6 +1280,9 @@ describe("tenant data export (issue #1043)", () => {
           .map((line) => z.record(z.string(), z.unknown()).parse(JSON.parse(line)));
       };
       const idsOf = (table: string): unknown[] => linesOf(table).map((row) => row.id);
+      expect(linesOf("event_calendar_facts").map((facts) => Object.keys(facts).sort())).toEqual([
+        ["attendees", "event_id", "lock", "organizer", "sequence", "tenant_id"],
+      ]);
 
       const tables = [...SPACE_EXPORT_TABLES.sharedContent, ...SPACE_EXPORT_TABLES.requesterValues].sort();
       expect([...entries.keys()].sort()).toEqual(
