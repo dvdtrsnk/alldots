@@ -198,16 +198,14 @@ class TasksViewModel internal constructor(
         }
 
     override fun onAction(action: TasksAction) {
-        if (isClosed) return
-        if (readOnly && action.writes()) return
+        if (blocks(action)) return
         when (action) {
             is TasksAction.SelectTab -> selectTab(action.tab)
             TasksAction.ToggleHideDone, is TasksAction.SetProject, is TasksAction.SetFlaggedOnly,
             is TasksAction.SetHabitsOnly, is TasksAction.SetIncludeSubprojects, TasksAction.ClearFilters,
             is TasksAction.Search, is TasksAction.SetAssignedToMeOnly,
             -> update { shaped(it.after(action)) }
-            TasksAction.Retry -> load(Load.SCREEN)
-            TasksAction.Refresh -> load(Load.QUIET)
+            TasksAction.Retry, TasksAction.Refresh -> reload(action)
             is TasksAction.ToggleDone, is TasksAction.SkipTask, is TasksAction.Rename, is TasksAction.SetNotes,
             is TasksAction.FlagTask, is TasksAction.Reschedule, is TasksAction.MoveToProject,
             is TasksAction.IndentTask, is TasksAction.OutdentTask, is TasksAction.MoveTask,
@@ -230,6 +228,12 @@ class TasksViewModel internal constructor(
             }
             TasksAction.DismissNotice -> update { it.copy(notice = null) }
         }
+    }
+
+    private fun blocks(action: TasksAction): Boolean = isClosed || (readOnly && action.writes())
+
+    private fun reload(action: TasksAction) {
+        load(if (action == TasksAction.Retry) Load.SCREEN else Load.QUIET)
     }
 
     /** Shows [tab]; the list of the tasks assigned to the person belongs to a space only. */
@@ -341,17 +345,22 @@ class TasksViewModel internal constructor(
      * the screen; a waiting one starts only once nothing is shown.
      */
     private fun nextMove(asked: Boolean) {
-        val flow = moveFlow ?: return
-        val view = state.value.move
-        if (view.working || view.offer != null || (!asked && view != ItemMoveView())) return
+        val flow = moveFlow?.takeUnless { moveIsBusy(asked) } ?: return
         val next = moveQueue.removeFirstOrNull() ?: return
-        val task = loaded.named(next.taskId) ?: return nextMove(asked)
-        if (next.project?.readOnly == true) {
+        val task = loaded.named(next.taskId)
+        if (task == null) {
+            nextMove(asked)
+        } else if (next.project?.readOnly == true) {
             flow.refuse(ItemMoveRefusal.READ_ONLY)
         } else {
             moving = next
             flow.request(task.id, task.title, task.tenant, next.project)
         }
+    }
+
+    private fun moveIsBusy(asked: Boolean): Boolean {
+        val view = state.value.move
+        return view.working || view.offer != null || (!asked && view != ItemMoveView())
     }
 
     private fun moved(itemId: String, to: Tenant) {
@@ -382,18 +391,20 @@ class TasksViewModel internal constructor(
                     } ?: break
                 val spaceId = checkNotNull(next.key)
                 asked += spaceId
-                val directory = dependencies.directoryOf(spaceId) ?: continue
-                val read = try {
-                    directory.namesFor(next.value.flatten(), names[spaceId])
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (_: Exception) {
-                    null
-                }
-                ensureActive()
-                if (read != null) {
-                    names[spaceId] = read
-                    update { shaped(it) }
+                val directory = dependencies.directoryOf(spaceId)
+                if (directory != null) {
+                    val read = try {
+                        directory.namesFor(next.value.flatten(), names[spaceId])
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        null
+                    }
+                    ensureActive()
+                    if (read != null) {
+                        names[spaceId] = read
+                        update { shaped(it) }
+                    }
                 }
             }
         }
