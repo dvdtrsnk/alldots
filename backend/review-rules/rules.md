@@ -4,22 +4,22 @@
   finding. The exceptions are the purge of a whole tenant (`tenantPurge`) and the move
   of a project between its owner's personal tenant and the project's space
   (`packages/data/src/projectTransfer/`), which takes whole rows from one tenant to the
-  other (`docs/architecture/data-model-and-writes.md`, _One write path_).
-
+  other (`docs/architecture/data-model-and-writes.md`, *One write path*).
+ 
 - The backend assumes the first version: the schema is `0001_baseline.sql`, edited in
   place with the seed alongside. A second migration file, a backfill, a data cutover, a
   reconcile of already seeded tenants, or a compatibility shim or reader branch for data
   an older version wrote is medium (`docs/architecture/migrations-and-seeding.md`).
-
+ 
 - No new abstraction, helper, or config flag beyond what the current issue's Task
   section asks for — speculative generality is a smell, not a virtue.
-
+ 
 - Every LLM/AI-provider call goes through `alldots-ai-gateway` (which logs to
   `ai_gateway_calls` and enforces the daily/monthly budget caps). A direct provider
   SDK import or HTTP call to a model API from any other package or service is a
   critical finding — it bypasses both cost control and observability — unless the
   diff is inside the gateway itself.
-
+ 
 - Only `alldots-transcribe` runs `ffmpeg`/`ffprobe`, and its production code spawns them
   only from `src/mediaNormalization.ts`. Spawning either binary anywhere else, or adding
   an npm package that bundles them, is a high-severity finding — it spreads a native host
@@ -29,7 +29,7 @@
   proposals that go through the approval queue / `confirm` flow, where a human (or an
   explicit grant) authorizes the write. Agent code calling a write endpoint or the
   data layer directly is a high-severity finding.
-
+ 
 - Canonical stored keys (`databases.key`, property keys, select-option values,
   settings keys) are English camelCase; view-type keys are English kebab-case
   (e.g. `mailbox-client`, `journal-inbox`). A Czech key introduced in code or a
@@ -44,7 +44,7 @@
 - A process that owns a piece of state (per the module contract / ownership model)
   is the only writer to it — a second writer appearing anywhere is a high-severity
   ownership violation, independent of whether the write itself looks correct.
-
+ 
 - A change that contradicts a rule stated in `docs/architecture/` without updating that
   document in the same pull request is medium. A local pattern (one module, one
   operation, one lock order) needs no document; asking for an ADR or architecture
@@ -96,18 +96,18 @@
   a Semp chat's `space.*` tool names, after the run actor's active `owner` membership; and a
   space named in the body of a personal route or stored in a row of the user's own personal
   tenant, after that user's active membership with the role the operation requires (`owner`
-  for the copy of an MCP server, what is made in the space from a linked mail thread and the
-  confirmation of an Inbox card into a space with its settle job and undo, `owner` or `editor` for
-  the attach of an Event and for adding a mail thread or taking it out, any member for a `replyTo`
-  draft), read again in the space's transaction
-  (`docs/architecture/tenancy-and-security.md`, _Trusted tenant sources_).
+  for the copy of an MCP server, the link of a mail thread, what is made in the space
+  from a linked one and the confirmation of an Inbox card into a space with its settle job
+  and undo, `owner` or `editor` for the attach of an Event), read again in the space's
+  transaction
+  (`docs/architecture/tenancy-and-security.md`, *Trusted tenant sources*).
 - New code that reads or writes a tenant table must run in a scope established from one
   of those sources, or as explicit system work under the next rule. New code that relies
   on the transitional sole-tenant fallback as its tenant, or that picks "the" user or
   tenant by earliest, first or `LIMIT 1`, is high, because it silently breaks the day a
   second tenant exists; it is critical when it lets one tenant reach another's rows.
   Pre-existing scope-less code the pull request neither adds nor changes is not reported.
-
+ 
 - Cross-tenant system work enumerates tenants and does each tenant's work inside that
   tenant, and one tenant's failure must not skip the others. The alternative is a
   `SECURITY DEFINER` function owned by a dedicated `NOLOGIN BYPASSRLS` router role:
@@ -151,8 +151,8 @@
   app module owns or an inline database under an item it hides; `appModuleClosedSql` is the owner test
   alone, for a place that means the owner, so a new reader that uses only it leaks the inline databases). A path
   that reads items, relations, counts, facets, pages or schema without one of them leaks a
-  closed database and is high (`docs/architecture/agents-approvals-and-ai.md`, _Per-database
-  grants_). A new listing, count or lookup of items of Projects, Files, Inbox or Pages, and a new path that
+  closed database and is high (`docs/architecture/agents-approvals-and-ai.md`, *Per-database
+  grants*). A new listing, count or lookup of items of Projects, Files, Inbox or Pages, and a new path that
   resolves one as a relation target, a link source, a derived project or the operand of a relation filter,
   must also leave out the satellites of a disabled app module (`appModuleSatelliteHiddenSql`). A satellite exists
   only for its app module, so a system project or a linked-only Files or Inbox item that shows through discloses a
@@ -173,7 +173,7 @@
   A new reader of approval requests (the pending list, the queue, a count, the badge, a description, a notification, a
   ref on a Semp message or a lookup by id) must also leave out a request that names something a disabled app module
   hides (`approvalRequestClosedSql`), and answer a lookup or a decision by id as for an unknown request, or it tells the
-  person the name of an item of a closed database: high (`docs/architecture/agents-approvals-and-ai.md`, _Requests
-  that name a disabled app module's data_). The counts that do not ask are those that only feed a run's display status
+  person the name of an item of a closed database: high (`docs/architecture/agents-approvals-and-ai.md`, *Requests
+  that name a disabled app module's data*). The counts that do not ask are those that only feed a run's display status
   and name no request: `readPendingApprovalCounts` (the run list and the project agent summary) and
   `readPendingApprovalCountsOfAnswers` (the run list, per reply).
