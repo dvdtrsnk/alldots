@@ -1,5 +1,6 @@
 package cz.alldots.app.presentation
 
+import cz.alldots.app.domain.EventAttendanceRepository
 import cz.alldots.app.core.AudioRecorder
 import cz.alldots.app.domain.CatalogRepository
 import cz.alldots.app.domain.ItemMoveRepository
@@ -36,6 +37,7 @@ class SpaceRecordingsViewModelFactory(
     private val catalog: CatalogRepository? = null,
     private val moves: ItemMoveRepository? = null,
     private val tenant: Tenant = Tenant.Personal,
+    private val attendance: EventAttendanceRepository? = null,
 ) {
     /** One new ViewModel per call; the caller owns it (see [ScreenViewModel]). */
     fun recordingsViewModel(): RecordingsViewModel = RecordingsViewModel(recordings, changes, access = access)
@@ -55,5 +57,14 @@ class SpaceRecordingsViewModelFactory(
 
     /** The page of the event [eventId] of the space: its tasks, the action items of its transcripts and its recordings. */
     fun meetingViewModel(eventId: String): MeetingViewModel =
-        MeetingViewModel(eventId, details, meetings, recordings, transcripts, changes, access = access)
+        MeetingViewModel(
+            eventId,
+            details,
+            meetings,
+            recordings,
+            transcripts,
+            changes,
+            access = access,
+            attendance = attendance,
+        )
 }

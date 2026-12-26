@@ -1,5 +1,6 @@
 package cz.alldots.app.domain
 
+import cz.alldots.app.core.EventLock
 import cz.alldots.app.core.EntityRef
 import cz.alldots.app.core.EventResponse
 import cz.alldots.app.core.ItemKind
@@ -86,6 +87,8 @@ data class WorkItem(
     val cancelled: Boolean = false,
     /** The tenant the item was read from; the personal tenant for an item read outside a space. */
     val tenant: Tenant = Tenant.Personal,
+    /** Why the calendar of an event of a space keeps this person from changing what it holds; `null` when it does not. */
+    val calendarLock: EventLock? = null,
 ) {
     /** An occurrence the calendar projects but the server has not stored, named `series@YYYY-MM-DD`. */
     val isUnstoredOccurrence: Boolean get() = '@' in id

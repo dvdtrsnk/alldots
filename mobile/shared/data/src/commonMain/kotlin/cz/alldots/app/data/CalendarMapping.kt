@@ -89,6 +89,7 @@ private fun TimelineEntryDto.toStored(entryKind: CalendarEntryKind): CalendarEnt
         alarm = (alarm ?: false) && entryKind == CalendarEntryKind.TASK,
         projectColor = project?.color,
         projectId = project?.id,
+        calendarLock = eventLockOf(calendarLock),
     )
 }
 

@@ -1,5 +1,6 @@
 package cz.alldots.app.presentation
 
+import cz.alldots.app.core.LockRefusal
 import cz.alldots.app.core.FailureKind
 import cz.alldots.app.core.ProjectTreeRefusal
 
@@ -198,4 +199,6 @@ data class CollectionState(
     /** The names of the shared projects that could not be read. */
     val unavailableProjects: List<String> = emptyList(),
     val move: ItemMoveView = ItemMoveView(),
+    /** Why chosen items were not deleted, until [CollectionAction.DismissWriteFailure]. */
+    val refusal: LockRefusal? = null,
 )

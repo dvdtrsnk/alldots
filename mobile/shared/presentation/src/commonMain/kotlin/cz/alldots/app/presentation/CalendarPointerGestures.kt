@@ -6,7 +6,7 @@ import cz.alldots.app.domain.CalendarSchedule
 import cz.alldots.app.domain.PointerScheduling
 import cz.alldots.app.domain.ScheduleEdge
 import cz.alldots.app.domain.ScheduleEditing
-import cz.alldots.app.domain.isEditable
+import cz.alldots.app.domain.isMovable
 import cz.alldots.app.domain.map
 
 internal fun CalendarGestureViewModel.edgeOrPointerDrag(action: CalendarAction.Gesture.EdgeOrPointerDrag) {
@@ -21,7 +21,7 @@ internal fun CalendarGestureViewModel.edgeOrPointerDrag(action: CalendarAction.G
 private fun CalendarGestureViewModel.dragToDay(action: CalendarAction.Gesture.DragToDay) {
     val entry = entryOf(action.itemId)
     val day = CalendarDay.parse(action.day)
-    if (entry == null || day == null || !entry.isEditable) return
+    if (entry == null || day == null || !entry.isMovable) return
     preview(entry, entry.carriedTo(day, action.rawStart), null)
 }
 
@@ -47,7 +47,7 @@ internal fun CalendarGestureViewModel.copyTo(action: CalendarAction.Edit.CopyTo)
 private fun CalendarGestureViewModel.dragEdge(action: CalendarAction.Gesture.DragEdge) {
     val entry = entryOf(action.itemId)
     val day = CalendarDay.parse(action.day)
-    if (entry == null || day == null || !entry.isEditable) return
+    if (entry == null || day == null || !entry.isMovable) return
     val edge = when (action.edge) {
         CalendarEdge.START -> ScheduleEdge.START
         CalendarEdge.END -> ScheduleEdge.END

@@ -45,8 +45,7 @@ internal class EventAttendanceFlow(
     val shown: ItemAttendance?
         get() = attendance
             ?.let { read -> pending.fold(read) { shown, change -> shown.changed(change.add, change.remove) } }
-            ?.takeIf { it.attendees.isNotEmpty() || it.canInvite }
-            ?.toItemAttendance(sent)
+            ?.shownAttendance(sent)
 
     /** The answer sent that no read has returned yet. */
     val sentReply: AttendanceReply? get() = sent?.toReply()
@@ -144,3 +143,7 @@ internal class EventAttendanceFlow(
         var accepted = false
     }
 }
+
+/** The attendance as a screen shows it; `null` for an event without attendees that the person cannot invite to. */
+internal fun EventAttendance.shownAttendance(sent: AttendanceAnswer? = null): ItemAttendance? =
+    takeIf { it.attendees.isNotEmpty() || it.canInvite }?.toItemAttendance(sent)

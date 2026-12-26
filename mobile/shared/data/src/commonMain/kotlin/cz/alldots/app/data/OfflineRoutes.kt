@@ -36,6 +36,7 @@ internal object OfflineRoutes {
         "/api/mail/threads/facets",
         "/api/trash/items",
         "/api/trash/databases",
+        "/api/events/[^/]+/bindings",
         "/api/events/[^/]+/tasks",
         "/api/events/[^/]+/transcript-action-items",
         "/api/approval-requests",

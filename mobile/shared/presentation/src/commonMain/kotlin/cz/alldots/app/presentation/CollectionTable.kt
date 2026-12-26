@@ -1,5 +1,6 @@
 package cz.alldots.app.presentation
 
+import cz.alldots.app.core.EventLock
 import cz.alldots.app.domain.CONTEXT_RELATIONS
 import cz.alldots.app.domain.CollectionDatabase
 import cz.alldots.app.domain.CollectionItem
@@ -30,8 +31,16 @@ data class CollectionCell(
     val origin: OriginView?,
 )
 
-/** The cells of the item [itemId], one per column and in the order of the columns, and the [picture] among them. */
-data class CollectionTableRow(val itemId: String, val cells: List<CollectionCell>, val picture: ItemPicture?)
+/**
+ * The cells of the item [itemId], one per column and in the order of the columns, and the [picture] among them. With a
+ * [calendarLock] the item is not deleted and the cells its calendar holds are not editable.
+ */
+data class CollectionTableRow(
+    val itemId: String,
+    val cells: List<CollectionCell>,
+    val picture: ItemPicture?,
+    val calendarLock: EventLock? = null,
+)
 
 /** The column the person ordered the table by. */
 data class ColumnSort(val propertyKey: String, val descending: Boolean)
@@ -108,7 +117,8 @@ private fun CollectionItem.rowOf(
     readOnly: Boolean,
 ): CollectionTableRow {
     val cells = properties.map { cellOf(database, it, readOnly) }
-    return CollectionTableRow(id, cells, pictureAmong { key -> cells.firstOrNull { it.propertyKey == key }?.content })
+    val picture = pictureAmong { key -> cells.firstOrNull { it.propertyKey == key }?.content }
+    return CollectionTableRow(id, cells, picture, calendarLock)
 }
 
 private fun CollectionItem.cellOf(

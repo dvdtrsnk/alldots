@@ -1,5 +1,7 @@
 package cz.alldots.app.domain
 
+import cz.alldots.app.core.EventLock
+
 /** What a calendar entry is: a stored event or task, or an entry the server derives and does not store. */
 enum class CalendarEntryKind { EVENT, TASK, BIRTHDAY, HOLIDAY, SLEEP, TRACE }
 
@@ -89,6 +91,8 @@ data class CalendarEntry(
     val spaceSchedule: CalendarSchedule? = null,
     /** The id of the project an event or a task belongs to. */
     val projectId: String? = null,
+    /** Why the calendar of an event of a space keeps this person from moving or removing it; `null` when it does not. */
+    val calendarLock: EventLock? = null,
 ) {
 
     /** Whether a task is done. */

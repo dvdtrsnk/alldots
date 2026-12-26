@@ -11,7 +11,7 @@ import cz.alldots.app.domain.SleepRules
 import cz.alldots.app.domain.Tenant
 import cz.alldots.app.domain.TimelineLane
 import cz.alldots.app.domain.TraceOutcome
-import cz.alldots.app.domain.isEditable
+import cz.alldots.app.domain.isMovable
 
 internal fun CalendarEntry.toItem(
     day: CalendarDay,
@@ -38,7 +38,7 @@ internal fun CalendarEntry.toItem(
         skipped = isSkipped,
         place = place,
         tentative = tentative,
-        editable = isEditable,
+        editable = isMovable,
         column = lane?.column ?: 0,
         columns = lane?.columns ?: 1,
         depth = lane?.depth ?: 0,
@@ -51,6 +51,7 @@ internal fun CalendarEntry.toItem(
         timeTo = (timeTo ?: if (kind == CalendarEntryKind.EVENT) effectiveTo else null)?.minutes,
         repeating = isRepeatingEvent,
         spaceId = (tenant as? Tenant.Space)?.id,
+        calendarLock = calendarLock,
     )
 }
 

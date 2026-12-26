@@ -221,6 +221,7 @@ class SpaceContentSDK internal constructor(
         shared.catalog,
         shared.moves,
         Tenant.Space(spaceId),
+        work.attendance,
     )
 
     private val agents = SempProjectAgentViewModelFactory(

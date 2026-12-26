@@ -1,5 +1,6 @@
 package cz.alldots.app.data
 
+import cz.alldots.app.core.EventLock
 import cz.alldots.app.core.FailureKind
 import cz.alldots.app.domain.EventBinding
 import cz.alldots.app.domain.EventBindingRepository
@@ -20,6 +21,8 @@ internal data class EventBindingsDto(
     val bindings: List<EventBindingDto>,
     val privateDetails: Boolean,
     val writeThrough: Boolean,
+    val canChange: Boolean,
+    val lock: String? = null,
 )
 
 private const val NOT_FOUND_STATUS = 404
@@ -30,15 +33,38 @@ class HttpEventBindingRepository(private val api: AuthenticatedApi) : EventBindi
     override suspend fun bindings(eventId: String): RepositoryResult<EventBindings> {
         val answer = api.send(HttpMethod.Get, "/api/events/$eventId/bindings")
         if ((answer as? ApiResponse.Failure)?.status == NOT_FOUND_STATUS) {
-            return RepositoryResult.Content(EventBindings(emptyList(), privateDetails = false, writeThrough = false))
+            return RepositoryResult.Content(UNBOUND)
         }
         return answer.decode<EventBindingsDto>().then { dto ->
             val bindings = dto.bindings.map { it.toBinding() }
-            if (null in bindings) return@then RepositoryResult.Failure(FailureKind.INVALID_DATA)
-            RepositoryResult.Content(EventBindings(bindings.filterNotNull(), dto.privateDetails, dto.writeThrough))
+            val lock = eventLockOf(dto.lock)
+            if (null in bindings || (dto.lock != null && lock == null)) {
+                return@then RepositoryResult.Failure(FailureKind.INVALID_DATA)
+            }
+            RepositoryResult.Content(
+                EventBindings(bindings.filterNotNull(), dto.privateDetails, dto.writeThrough, dto.canChange, lock),
+            )
         }
     }
 }
+
+/** What an event without a binding answers: nobody's calendar holds it. */
+private val UNBOUND = EventBindings(
+    emptyList(),
+    privateDetails = false,
+    writeThrough = false,
+    canChange = true,
+    lock = null,
+)
+
+private val eventLocks = mapOf(
+    "organizedByOthers" to EventLock.ORGANIZED_BY_OTHERS,
+    "readOnlyCalendar" to EventLock.READ_ONLY_CALENDAR,
+    "guestsInvited" to EventLock.GUESTS_INVITED,
+)
+
+/** The lock the server names [wire], `null` for none and for a name the app does not know. */
+internal fun eventLockOf(wire: String?): EventLock? = wire?.let(eventLocks::get)
 
 private val bindingRoles = mapOf(
     "sourceOfTruth" to EventBindingRole.SOURCE_OF_TRUTH,

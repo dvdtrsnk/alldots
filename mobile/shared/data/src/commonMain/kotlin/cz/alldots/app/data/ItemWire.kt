@@ -27,6 +27,7 @@ internal data class ItemDto(
     val version: String = "",
     val createdBy: String? = null,
     val lastEditedBy: String? = null,
+    val calendarLock: String? = null,
 )
 
 /** The item at the other end of a relation. A [hidden] target is one the reader may not see: its id only. */
