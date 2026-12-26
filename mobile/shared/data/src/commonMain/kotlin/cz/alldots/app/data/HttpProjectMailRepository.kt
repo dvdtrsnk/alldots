@@ -8,6 +8,7 @@ import cz.alldots.app.domain.ProjectMailRepository
 import cz.alldots.app.domain.ProjectMailThread
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.map
+import cz.alldots.app.domain.then
 import io.ktor.http.HttpMethod
 import io.ktor.http.encodeURLPathPart
 import kotlinx.coroutines.async
@@ -65,18 +66,15 @@ class HttpProjectMailRepository(private val api: AuthenticatedApi) : ProjectMail
     override suspend fun content(emailId: String, remoteImages: Boolean): RepositoryResult<MailMessageContent> =
         readContent(emailId, remoteImages).map { MailMessageContent(it.emailId, it.bodyText, it.bodyHtml) }
 
-    override suspend fun attachment(emailId: String, attachmentId: String): RepositoryResult<ByteArray> {
-        val content = when (val read = readContent(emailId, remoteImages = false)) {
-            is RepositoryResult.Failure -> return read
-            is RepositoryResult.Content -> read.value
+    override suspend fun attachment(emailId: String, attachmentId: String): RepositoryResult<ByteArray> =
+        readContent(emailId, remoteImages = false).then { content ->
+            val blobId = content.attachments.firstOrNull { it.attachmentId == attachmentId }?.blobId
+                ?: return@then RepositoryResult.Failure(FailureKind.NOT_FOUND)
+            when (val response = api.download("/api/blobs/${blobId.encodeURLPathPart()}")) {
+                is ApiBytesResponse.Failure -> RepositoryResult.Failure(response.kind)
+                is ApiBytesResponse.Success -> RepositoryResult.Content(response.bytes)
+            }
         }
-        val blobId = content.attachments.firstOrNull { it.attachmentId == attachmentId }?.blobId
-            ?: return RepositoryResult.Failure(FailureKind.NOT_FOUND)
-        return when (val response = api.download("/api/blobs/${blobId.encodeURLPathPart()}")) {
-            is ApiBytesResponse.Failure -> RepositoryResult.Failure(response.kind)
-            is ApiBytesResponse.Success -> RepositoryResult.Content(response.bytes)
-        }
-    }
 
     override suspend fun saveAttachment(emailId: String, attachmentId: String): RepositoryResult<String> =
         api.send(
