@@ -12,9 +12,9 @@ export const organizersCalendarSql = (binding: string): string =>
               AND c.calendar_item_id = ${binding}.calendar_item_id AND lower(f.organizer->>'email') = ANY(c.addresses))`;
 
 /**
- * Whether what such a copy says is taken into the Event: only a writable `observer`, of a meeting with an organizer only
- * one in the organizer's own calendar. An invitation, or a file somebody imported, can name anybody as its organizer and
- * bring any `SEQUENCE`.
+ * Whether what such a copy says is taken into the Event: only a writable `observer`, and, unless the lock is a
+ * read-only calendar, only one in the organizer's own calendar. An invitation, or a file somebody imported, can name
+ * anybody as its organizer and bring any `SEQUENCE`.
  */
 export function followsLockedEvent(
   copy: Pick<SpaceEventBinding, "role" | "writable">,

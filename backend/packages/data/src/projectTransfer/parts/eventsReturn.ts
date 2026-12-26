@@ -12,6 +12,7 @@ import { occurrenceDayOf } from "../../calendar/cancelledOccurrences.js";
 import { takeDaysElsewhere, type DayElsewhere } from "../../calendar/eventDaysElsewhereStore.js";
 import { movedOriginalStart, repointPatch } from "../../calendar/eventSeriesFuture.js";
 import { randomUUID } from "node:crypto";
+import { logger } from "../../calendar/logger.js";
 import type { PoolClient } from "pg";
 import { endBindingsOfSpace } from "../../calendar/calendarBindingStore.js";
 import { EVENT_RECURRENCE_ID_PROPERTY_KEY } from "../../calendar/syncedEventKeys.js";
@@ -183,7 +184,7 @@ async function restoreDaysElsewhere(
 }
 
 /** A companion that moved into the space is the page of its subscribed event again. */
-async function restoreCompanionKeys(client: PoolClient, spaceId: string): Promise<number> {
+async function restoreCompanionKeys(client: PoolClient, spaceId: string): Promise<void> {
   const companions = await takeSharedCompanions(client, spaceId);
   const result = await client.query(
     `UPDATE items SET properties = properties || jsonb_build_object($3::text, c.key)
@@ -191,8 +192,9 @@ async function restoreCompanionKeys(client: PoolClient, spaceId: string): Promis
       WHERE items.tenant_id = app_tenant_default() AND items.id = c.event_id`,
     [companions.map(({ eventId }) => eventId), companions.map(({ key }) => key), SUBSCRIBED_EVENT_KEY_PROPERTY_KEY],
   );
-  // Fewer than were taken when one was purged in the space meanwhile, which gets no key back.
-  return result.rowCount ?? 0;
+  // One purged in the space meanwhile gets no key back.
+  const purged = companions.length - (result.rowCount ?? 0);
+  if (purged > 0) logger.info({ spaceId, purged }, "A companion event was purged before its key was restored");
 }
 
 async function guardOwnAccounts(

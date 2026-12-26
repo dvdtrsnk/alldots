@@ -163,7 +163,7 @@ interface PlannedEvent {
 interface AttachPlan {
   /** The account calendar all the Events are in. */
   calendarItemId: string;
-  /** The meeting's organizer address when that calendar is the organizer's own, else `null`. */
+  /** The addresses the space holds of that calendar, which say whether it is an organizer's own. */
   calendarAddresses: string[];
   master: PlannedEvent;
   /** The series' live exceptions, by id. */

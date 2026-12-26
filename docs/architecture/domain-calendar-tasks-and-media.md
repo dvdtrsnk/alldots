@@ -619,8 +619,9 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
     project brought the Event, has `false`, and keeps it when another takes the source; so the description and link of another member's
     copy and of a merged one stay out of the space.
   - **A successor of a locked Event** is, in order: a `writable` `observer` that may change it, as `sourceOfTruth`; any
-    other `observer`; an `attendee`, the last two as `mirror`. So an invitation or an imported file never becomes a
-    `sourceOfTruth`. A later takeover chooses the same way, and a qualifying
+    other `observer`; an `attendee`, the last two as `mirror`. So an invitation never becomes a
+    `sourceOfTruth`, nor does an imported file outside the organizer's calendar under `organizedByOthers` or
+    `guestsInvited`; under `readOnlyCalendar` a writable imported copy that is not `merged` may. A later takeover chooses the same way, and a qualifying
     observer paired later replaces a `mirror`.
     The Event keeps its description and link. With nobody left it stays, locked. A copy its
     calendar deleted while nobody else has one marks the Event cancelled with everything in it. Known limits: a `mirror`

@@ -99,7 +99,7 @@ export function createEventBindingsRouteHandler(pool: Pool) {
     const masterId = await boundMasterIdOfEventParam(pool, ctx.params);
     const bindings = await listEventBindings(pool, scope.tenantId, masterId);
     const source = await getEventSource(pool, scope.tenantId, masterId);
-    // A `mirror` is written to by nobody, so it closes the Event to nobody and has no switch.
+    // Nothing of the Event is written to a `mirror`, so it closes the Event to nobody and has no switch.
     const writer = source?.role === "sourceOfTruth" ? source : null;
     const writeThrough = writer?.userId != null && (await getCalendarWriteThrough(pool, scope.tenantId, writer.userId));
     const { lock, locked } = await withTransaction(pool, async (client) => ({
