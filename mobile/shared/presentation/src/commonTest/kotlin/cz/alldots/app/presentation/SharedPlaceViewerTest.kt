@@ -123,6 +123,40 @@ class SharedPlaceViewerTest : ProjectSectionsTestBase() {
         }
     }
 
+    @Test fun `rows shown before the person can only read stop taking another section`() = runTest(dispatcher) {
+        for (target in listOf(WHOLE, FLAT)) {
+            all = listOf(otherProject)
+            matching = all
+            val access = SpaceAccess { SpaceRole.EDITOR }
+            val vm = openShared(access, target)
+            val before = vm.state.value.sections.flatMap { it.rows }.single().takesNewSection
+
+            access.writeRefused()
+            runCurrent()
+
+            val rows = vm.state.value.sections.flatMap { it.rows + it.tree.map { row -> row.row } }
+            assertTrue(before)
+            assertTrue(rows.none { it.takesNewSection }, target.toString())
+            vm.close()
+        }
+    }
+
+    @Test fun `a role that changes after a failed read leaves the failure shown`() = runTest(dispatcher) {
+        sharedList()
+        val access = SpaceAccess { SpaceRole.EDITOR }
+        val vm = openShared(access)
+        fake.queryAnswer = { _, _ -> failure(FailureKind.UNAVAILABLE) }
+        vm.onAction(CollectionAction.Refresh)
+        runCurrent()
+
+        access.writeRefused()
+        runCurrent()
+
+        assertEquals(CollectionPhase.ERROR, vm.state.value.phase)
+        assertTrue(vm.state.value.readOnly)
+        vm.close()
+    }
+
     @Test fun `a viewer moves a shared root and only that of what they read`() = runTest(dispatcher) {
         sharedList()
         val vm = openShared()

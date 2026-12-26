@@ -4,8 +4,8 @@ import SwiftUI
 
 /// What the screens of a collection or an item offer in a shared space. A member who can only read keeps every control
 /// that reads and the ones that set their own reminder, alarm, pin and private note (those fields say so themselves
-/// through `FieldView.editable`); a space has no mail threads or mail signals of its own and nothing for the person's
-/// own Semp chat. The owner's mail linked to a project of the space is their own, which `ItemState.ownsSpace` offers.
+/// through `FieldView.editable`); a space has no mail threads or mail signals of its own. The owner's mail linked to a project
+/// of the space is their own, which `ItemState.ownsSpace` offers.
 struct SpaceControls: Equatable {
 
     // MARK: - Properties
@@ -30,7 +30,7 @@ struct SpaceControls: Equatable {
     /// Whether the person may create, rename, move, upload, delete or write a page.
     var canEdit: Bool { !readOnly }
 
-    /// Whether the mail of a project, the signals that mark it and dropping a row on the Semp bubble are offered.
+    /// Whether the mail of a project and the signals that mark it are offered.
     var showsPersonalFeatures: Bool { !inSpace }
 
     /// What the person may do with `row`: the merged list of projects says it row by row.
