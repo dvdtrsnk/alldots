@@ -266,6 +266,19 @@ class MergedTrashRepositoryTest {
         assertIs<RepositoryResult.Failure>(repository.databases())
     }
 
+    @Test fun `what one screen could not read stays told whatever another screen reads`() = runTest {
+        threeTenants()
+        statuses[SPACE_A] = HttpStatusCode.InternalServerError
+        repository.databases()
+        val other = repository.forScreen()
+        statuses.clear()
+
+        other.databases()
+
+        assertEquals(listOf("Chata"), repository.unavailableProjects)
+        assertEquals(emptyList(), other.unavailableProjects)
+    }
+
     @Test fun `a shared tenant whose schema cannot be read is named and lists nothing`() = runTest {
         threeTenants()
         withoutSchema += SPACE_A

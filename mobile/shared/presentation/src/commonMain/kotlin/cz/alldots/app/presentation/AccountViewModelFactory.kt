@@ -58,5 +58,5 @@ class AccountViewModelFactory(
     /** [today] is `yyyy-MM-dd`, asked whenever the screen reads a period. */
     fun aiUsageViewModel(today: () -> String): AiUsageViewModel = AiUsageViewModel(usage, today)
 
-    fun trashViewModel(): TrashViewModel = TrashViewModel(trash, merge(changes, sharedChanges))
+    fun trashViewModel(): TrashViewModel = TrashViewModel(trash.forScreen(), merge(changes, sharedChanges))
 }

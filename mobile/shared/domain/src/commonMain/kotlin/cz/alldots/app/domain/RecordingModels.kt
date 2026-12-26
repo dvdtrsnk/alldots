@@ -38,6 +38,9 @@ interface RecordingsRepository {
     /** The list again after [shown] held a recording in process, asking only for what can have changed. */
     suspend fun refreshProcessing(shown: List<RecordingEntry>): RepositoryResult<List<RecordingEntry>> = list(null)
 
+    /** This repository for one screen: what it remembers of a list is that screen's alone. */
+    fun forScreen(): RecordingsRepository = this
+
     /** The names of the shared projects whose last read of the list failed. */
     val unavailableProjects: List<String> get() = emptyList()
 

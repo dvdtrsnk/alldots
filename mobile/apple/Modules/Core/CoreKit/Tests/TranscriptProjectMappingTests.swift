@@ -31,6 +31,9 @@ final class TranscriptProjectMappingTests: XCTestCase {
         XCTAssertNil(closed.picker)
         XCTAssertFalse(closed.canSetProject)
         XCTAssertEqual(closed.move, CoreKit.ItemMoveView())
+        let asking = SharedSDK.ItemMoveView(offer: nil, working: false, preparing: true, refusal: nil, failure: nil)
+        let moving = SharedTranscriptScreenModel.state(state(picker: nil, canSetProject: true, move: asking))
+        XCTAssertEqual(moving.move, CoreKit.ItemMoveView(preparing: true))
     }
 
     @MainActor
@@ -50,7 +53,11 @@ final class TranscriptProjectMappingTests: XCTestCase {
         }
     }
 
-    private func state(picker: SharedSDK.TranscriptProjectPicker?, canSetProject: Bool) -> SharedSDK.TranscriptState {
+    private func state(
+        picker: SharedSDK.TranscriptProjectPicker?,
+        canSetProject: Bool,
+        move: SharedSDK.ItemMoveView? = nil
+    ) -> SharedSDK.TranscriptState {
         SharedSDK.TranscriptState(
             phase: .content, failure: nil, refreshing: false, title: "", date: nil, durationSeconds: nil,
             language: nil, status: nil, eventId: nil, eventName: nil,
@@ -61,7 +68,8 @@ final class TranscriptProjectMappingTests: XCTestCase {
                 available: false, failed: false, playing: false, position: 0, duration: 0, rate: 1
             ),
             working: false, writeFailure: nil, readable: false, inSpace: false, readOnly: false, picker: picker,
-            move: SharedSDK.ItemMoveView(offer: nil, working: false, preparing: false, refusal: nil, failure: nil),
+            move: move
+                ?? SharedSDK.ItemMoveView(offer: nil, working: false, preparing: false, refusal: nil, failure: nil),
             canSetProject: canSetProject
         )
     }

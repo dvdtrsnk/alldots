@@ -35,7 +35,8 @@ class RecordingsViewModelFactory(
     private val moves: ItemMoveRepository? = null,
 ) {
     /** One new ViewModel per call; the caller owns it (see [ScreenViewModel]). */
-    fun recordingsViewModel(): RecordingsViewModel = RecordingsViewModel(recordings, changes, switchedOffAppModules)
+    fun recordingsViewModel(): RecordingsViewModel =
+        RecordingsViewModel(recordings.forScreen(), changes, switchedOffAppModules)
 
     /** The recorder; its recording belongs to the page of the calendar event [eventId] when one is named. */
     fun recorderViewModel(eventId: String?): RecorderViewModel =

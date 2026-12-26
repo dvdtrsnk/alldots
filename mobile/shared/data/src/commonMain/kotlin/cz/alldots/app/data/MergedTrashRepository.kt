@@ -47,6 +47,8 @@ class MergedTrashRepository(
 
     private var unnamed: List<String> = emptyList()
 
+    override fun forScreen(): AccountTrashRepository = MergedTrashRepository(personal, shared)
+
     override val unavailableProjects: List<String>
         get() = unnamed
 

@@ -29,6 +29,8 @@ class MergedRecordingsRepository(
     private var projects: Map<Tenant, String> = emptyMap()
     private var failed: Set<Tenant> = emptySet()
 
+    override fun forScreen(): RecordingsRepository = MergedRecordingsRepository(personal, shared)
+
     override val unavailableProjects: List<String>
         get() = projects.filterKeys { it in failed }.values.toList()
 

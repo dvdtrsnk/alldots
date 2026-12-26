@@ -44,6 +44,9 @@ data class AccountTrashPage(
 data class AccountRestoreResult(val id: String, val status: AccountRestoreStatus, val failure: FailureKind? = null)
 
 interface AccountTrashRepository {
+    /** This repository for one screen: what it remembers of its reads is that screen's alone. */
+    fun forScreen(): AccountTrashRepository = this
+
     /** The names of the shared projects whose last read failed. */
     val unavailableProjects: List<String> get() = emptyList()
 

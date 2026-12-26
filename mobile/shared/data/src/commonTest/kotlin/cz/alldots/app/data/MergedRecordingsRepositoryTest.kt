@@ -64,6 +64,19 @@ class MergedRecordingsRepositoryTest {
         assertEquals(80, found.count { it.tenant != Tenant.Personal })
     }
 
+    @Test fun `what one screen could not read stays told whatever another screen reads`() = runTest {
+        server.projects = mapOf(SPACE_A to "Chata")
+        statuses[SPACE_A] = HttpStatusCode.InternalServerError
+        list()
+        val other = repository.forScreen()
+        statuses.clear()
+
+        other.list(null)
+
+        assertEquals(listOf("Chata"), repository.unavailableProjects)
+        assertEquals(emptyList(), other.unavailableProjects)
+    }
+
     @Test fun `fifty shared projects are asked at once`() = runTest {
         server.projects = (1..50).associate { "space-$it" to "P$it" }
         val all = CompletableDeferred<Unit>()
