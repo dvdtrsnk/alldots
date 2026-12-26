@@ -26,6 +26,7 @@ import { deleteInvitationsToAddress, deleteSpaceInvitations } from "./spaceInvit
 import { mayPurgeProjectSpace } from "../projectTransfer/projectSpaceRemnants.js";
 import { deleteOwnerTransfers } from "../projectTransfer/transferStore.js";
 import { orderTablesForPurge, type TableForeignKey } from "./tenantPurgeOrder.js";
+import { enqueueFormerMemberUnassign } from "../tasks/unassignFormerMember.js";
 
 /** Erases `deleting` tenants outside the choke point: bytes before rows, under per-tenant try-locks. */
 
@@ -521,7 +522,9 @@ async function replayInTransaction(pool: Pool, tenantId: string): Promise<Exclud
       [tenantId],
     );
     for (const user of users) {
-      const stillOwned = await removeUserFromSpaces(client, user.id);
+      const stillOwned = await removeUserFromSpaces(client, user.id, (spaceId) =>
+        enqueueFormerMemberUnassign(client, spaceId, user.id),
+      );
       if (stillOwned.length > 0) throw new SpaceOwnershipPendingError(stillOwned);
     }
     await beginTenantDeletion(client, tenantId);

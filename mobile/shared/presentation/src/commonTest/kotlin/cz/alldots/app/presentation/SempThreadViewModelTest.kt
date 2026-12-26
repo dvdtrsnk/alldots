@@ -2,6 +2,7 @@ package cz.alldots.app.presentation
 
 import androidx.lifecycle.ViewModelStore
 import cz.alldots.app.core.FailureKind
+import cz.alldots.app.domain.ItemTenants
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.SempApprovalExecution
 import cz.alldots.app.domain.SempApprovalStatus
@@ -13,6 +14,7 @@ import cz.alldots.app.domain.SempTaskTrigger
 import cz.alldots.app.domain.SempThreadKind
 import cz.alldots.app.domain.SempThreadsPage
 import cz.alldots.app.domain.SempTickHeader
+import cz.alldots.app.domain.Tenant
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.toList
@@ -583,6 +585,28 @@ class SempThreadViewModelTest : MainDispatcherTest() {
         runCurrent()
         assertNull(vm.state.value.notice)
         vm.close()
+    }
+
+    @Test fun `an opened item names the space of its change else the one the window knows`() = runTest(dispatcher) {
+        listOf(
+            Triple(Tenant.Space("s1"), Tenant.Space("s2"), "s1"),
+            Triple(null, Tenant.Space("s2"), "s2"),
+            Triple(null, null, null),
+        ).forEach { (named, known, expected) ->
+            val tenants = ItemTenants()
+            known?.let { tenants.learn(listOf("i1"), it) }
+            val reply = sempReply("a1", "u1", T2, runId = "r1", changes = listOf(sempChange(tenant = named)))
+            val vm = sempFactory(chatWith(reply), tenants = tenants)
+                .threadViewModel(SempThreadStart.EXISTING, "t1", null, null, null)
+            val effects = effectsOf(vm)
+            runCurrent()
+
+            vm.onAction(SempThreadAction.Open.Change("i1", "tasks"))
+            runCurrent()
+
+            assertEquals(listOf<SempThreadEffect>(SempThreadEffect.OpenItem("i1", "tasks", expected)), effects)
+            vm.close()
+        }
     }
 
     @Test fun `what the person opens is reported as an effect for the app to carry out`() = runTest(dispatcher) {

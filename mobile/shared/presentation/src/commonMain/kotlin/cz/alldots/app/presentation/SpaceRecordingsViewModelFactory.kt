@@ -1,10 +1,13 @@
 package cz.alldots.app.presentation
 
 import cz.alldots.app.core.AudioRecorder
+import cz.alldots.app.domain.CatalogRepository
+import cz.alldots.app.domain.ItemMoveRepository
 import cz.alldots.app.domain.ItemRepository
 import cz.alldots.app.domain.MeetingRepository
 import cz.alldots.app.domain.RecordingsRepository
 import cz.alldots.app.domain.SpaceAccess
+import cz.alldots.app.domain.Tenant
 import cz.alldots.app.domain.TranscriptRepository
 import kotlinx.coroutines.flow.Flow
 import kotlin.experimental.ExperimentalObjCRefinement
@@ -30,6 +33,9 @@ class SpaceRecordingsViewModelFactory(
     private val seats: PlayerSeats,
     private val changes: Flow<Unit>,
     private val access: SpaceAccess,
+    private val catalog: CatalogRepository? = null,
+    private val moves: ItemMoveRepository? = null,
+    private val tenant: Tenant = Tenant.Personal,
 ) {
     /** One new ViewModel per call; the caller owns it (see [ScreenViewModel]). */
     fun recordingsViewModel(): RecordingsViewModel = RecordingsViewModel(recordings, changes, access = access)
@@ -39,7 +45,13 @@ class SpaceRecordingsViewModelFactory(
         RecorderViewModel(eventId, recorder, recordings, meetings::page, access)
 
     fun transcriptViewModel(transcriptId: String): TranscriptViewModel =
-        TranscriptViewModel(transcriptId, transcripts, seats.seat(), access = access)
+        TranscriptViewModel(
+            transcriptId,
+            transcripts,
+            seats.seat(),
+            access = access,
+            projects = moveChoices(catalog, moves, tenant),
+        )
 
     /** The page of the event [eventId] of the space: its tasks, the action items of its transcripts and its recordings. */
     fun meetingViewModel(eventId: String): MeetingViewModel =

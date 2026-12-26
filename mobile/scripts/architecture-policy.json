@@ -1622,6 +1622,7 @@
         "trash.deleted",
         "trash.daysLeft",
         "trash.database.items",
+        "trash.unavailableProjects %@",
         "trash.notice.partial",
         "trash.notice.into",
         "trash.notice.restored",

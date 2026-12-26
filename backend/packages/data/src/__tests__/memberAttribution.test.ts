@@ -295,9 +295,16 @@ describe("the member property", () => {
     });
   });
 
-  it("keeps a member assigned after they leave and refuses to assign them again", async () => {
+  it("keeps a member assigned to a finished task after they leave and refuses to assign them again", async () => {
     const space = await newSpace();
     const task = await newTask(space, [space.otherEditor.userId]);
+    await asEditor(space, space.editor, () =>
+      chokePoint.updateItem({
+        databaseId: space.tasksDatabaseId,
+        itemId: task.id,
+        propertiesPatch: { status: "done" },
+      }),
+    );
     await runAsSystem("test", () => leaveSpace(pool, space.id, space.otherEditor.userId));
 
     const read = await runInTenant(space.id, () => chokePoint.getItem(space.tasksDatabaseId, task.id));

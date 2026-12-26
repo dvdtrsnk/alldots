@@ -1,12 +1,14 @@
 package cz.alldots.app.sdk
 
 import cz.alldots.app.data.AuthenticatedApi
+import cz.alldots.app.data.BatchedSempApprovalReads
 import cz.alldots.app.data.HttpSempApprovalRepository
 import cz.alldots.app.data.HttpSempProjectAgentRepository
 import cz.alldots.app.data.HttpSempProjectTaskRepository
 import cz.alldots.app.data.HttpSempRepository
 import cz.alldots.app.data.HttpSempRunRepository
 import cz.alldots.app.data.HttpSempStatusRepository
+import cz.alldots.app.data.SharedContent
 import cz.alldots.app.domain.SempApprovalRepository
 import cz.alldots.app.domain.SempApprovalTenants
 import cz.alldots.app.domain.SpacesRepository
@@ -32,19 +34,22 @@ import kotlinx.coroutines.flow.merge
  * as long as the SDK, that is, as long as the window. Every call creates a new ViewModel that the caller owns.
  *
  * The approval requests are the person's own and those of every space of [spaces] they own, read and decided through
- * [approvalsOf] that space; everything else here is of the personal tenant.
+ * [approvalsOf] that space, and an item attached to a message is looked up in the tenant it is in, through [inSpace]
+ * for a space; everything else here is of the personal tenant.
  */
 class SempSDK internal constructor(
     private val api: AuthenticatedApi,
     private val sync: SyncChanges,
     private val spaces: SpacesRepository,
     private val approvalsOf: (spaceId: String) -> SempApprovalRepository,
+    private val shared: SharedContent,
+    private val inSpace: (String) -> AuthenticatedApi,
     followsApprovals: Boolean = false,
 ) {
     private val runs = HttpSempRunRepository(api)
     private val tasks = HttpSempProjectTaskRepository(api)
     private val viewModels = SempViewModelFactory(
-        HttpSempRepository(api),
+        HttpSempRepository(api, inSpace, shared.tenants),
         HttpSempStatusRepository(api),
         runs,
         SempApprovalTenants(
@@ -52,6 +57,7 @@ class SempSDK internal constructor(
             spaces::spaces,
             { spaceId -> api.spaceAccess(spaceId).refreshFromServer() },
             approvalsOf,
+            BatchedSempApprovalReads(api),
         ),
         tasks,
         SempSession(),
@@ -70,6 +76,7 @@ class SempSDK internal constructor(
         } else {
             emptyFlow()
         },
+        tenants = shared.tenants,
     )
     private val agents = SempProjectAgentViewModelFactory(HttpSempProjectAgentRepository(api), tasks, runs)
 
@@ -78,7 +85,8 @@ class SempSDK internal constructor(
      * requests and their count again when the server reports a change of one, as such a window shows the count all the
      * time and keeps its pages open.
      */
-    fun forWindow(): SempSDK = SempSDK(api, sync, spaces, approvalsOf, followsApprovals = true)
+    fun forWindow(): SempSDK =
+        SempSDK(api, sync, spaces, approvalsOf, shared, inSpace, followsApprovals = true)
 
     /**
      * A conversation. [threadId] names the thread of [SempThreadStart.EXISTING]; [inboxItemId] the Inbox item of

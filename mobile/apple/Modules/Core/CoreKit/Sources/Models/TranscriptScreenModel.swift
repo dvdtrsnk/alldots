@@ -22,17 +22,39 @@ public enum TranscriptActionState: Equatable, Sendable {
     case dismissed
 }
 
-/// A project, company or person of the transcript; `inherited` is true while it follows the event.
+/// A project, company or person of the transcript; `inherited` is true while it follows the event and `isShared`
+/// marks the root of a shared project.
 public struct TranscriptContextItem: Equatable, Sendable, Identifiable {
 
     public let id: String
     public let name: String
     public let inherited: Bool
+    public let isShared: Bool
 
-    public init(id: String, name: String, inherited: Bool) {
+    public init(id: String, name: String, inherited: Bool, isShared: Bool = false) {
         self.id = id
         self.name = name
         self.inherited = inherited
+        self.isShared = isShared
+    }
+}
+
+public enum TranscriptProjectsPhase: Equatable, Sendable {
+
+    case loading
+    case ready
+    case error
+}
+
+/// The choice of the project of a transcript: the projects the person may write to.
+public struct TranscriptProjectPicker: Equatable, Sendable {
+
+    public let projects: [ProjectRef]
+    public let phase: TranscriptProjectsPhase
+
+    public init(projects: [ProjectRef] = [], phase: TranscriptProjectsPhase = .loading) {
+        self.projects = projects
+        self.phase = phase
     }
 }
 
@@ -176,6 +198,11 @@ public struct TranscriptState: Equatable, Sendable {
     public var inSpace: Bool
     /// A member of a space who can only read: no speaker is named and no action item is taken up.
     public var readOnly: Bool
+    /// The open choice of a project, and the move it led to.
+    public var picker: TranscriptProjectPicker?
+    public var move: ItemMoveView
+    /// Whether the person can change the project.
+    public var canSetProject: Bool
 
     public init(
         phase: TranscriptPhase = .loading,
@@ -206,7 +233,10 @@ public struct TranscriptState: Equatable, Sendable {
         writeFailure: Failed? = nil,
         readable: Bool = false,
         inSpace: Bool = false,
-        readOnly: Bool = false
+        readOnly: Bool = false,
+        picker: TranscriptProjectPicker? = nil,
+        move: ItemMoveView = ItemMoveView(),
+        canSetProject: Bool = false
     ) {
         self.phase = phase
         self.failure = failure
@@ -237,7 +267,23 @@ public struct TranscriptState: Equatable, Sendable {
         self.readable = readable
         self.inSpace = inSpace
         self.readOnly = readOnly
+        self.picker = picker
+        self.move = move
+        self.canSetProject = canSetProject
     }
+}
+
+/// What the person does with the project of the transcript.
+public enum TranscriptProjectAction: Equatable, Sendable {
+
+    case openPicker
+    /// Reads the projects of the open picker again.
+    case retry
+    /// Gives the transcript a project of the picker, or takes it out of any with nil.
+    case pick(projectId: String?)
+    case closePicker
+    case confirmMove
+    case dismissMove
 }
 
 public enum TranscriptAction: Equatable, Sendable {
@@ -255,6 +301,7 @@ public enum TranscriptAction: Equatable, Sendable {
     case addTask(itemId: Int)
     case follow(itemId: Int)
     case undo(itemId: Int)
+    case project(TranscriptProjectAction)
     case openEvent
     case dismissFailure
 }

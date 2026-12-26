@@ -13,6 +13,7 @@ import cz.alldots.app.domain.OpenInboxAttachment
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.journalAxis
 import cz.alldots.app.domain.journalAxisWindowContains
+import cz.alldots.app.domain.spaceId
 import cz.alldots.app.domain.startOf
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -106,11 +107,13 @@ class JournalViewModel internal constructor(
             JournalAction.Retry -> load(keepsContent = state.value.phase == JournalPhase.CONTENT)
             is JournalAction.Move -> state.value.target(action)?.let { (kind, start) -> select(kind, start) }
             is JournalAction.ShowAxisAround -> showAxisAround(action.day)
-            is JournalAction.OpenEvent -> emit(JournalEffect.OpenEvent(action.id))
+            is JournalAction.OpenEvent -> emit(
+                JournalEffect.OpenEvent(action.id, state.value.events.firstOrNull { it.id == action.id }?.spaceId),
+            )
             JournalAction.OpenInbox -> emit(JournalEffect.OpenInbox)
             is JournalAction.OpenInboxTarget ->
                 shownInbox.firstOrNull { it.id == action.entryId }?.target
-                    ?.let { emit(JournalEffect.OpenItem(it.itemId, it.databaseKey)) }
+                    ?.let { emit(JournalEffect.OpenItem(it.itemId, it.databaseKey, it.tenant.spaceId)) }
             is JournalAction.OpenAttachment -> previews.open(action.attachmentId, attachment(action))
             JournalAction.CloseAttachment -> previews.close()
         }
@@ -254,6 +257,7 @@ class JournalViewModel internal constructor(
                 events = content.events,
                 birthdays = content.birthdays,
                 inbox = content.inbox,
+                unavailableProjects = content.unavailableProjects,
             ).withNeighbours()
         }
     }
@@ -280,6 +284,7 @@ private fun JournalPeriodPage.toContent(selection: JournalSelection): JournalPer
         events = events.map { event -> event.toState() },
         birthdays = birthdays.map { birthday -> JournalBirthdayState(birthday.id, birthday.personName) },
         inbox = inbox.map { entry -> entry.toState() },
+        unavailableProjects = unavailableProjects,
     )
 }
 
@@ -315,6 +320,7 @@ private fun loading(state: JournalState, around: CalendarDay) = state.copy(
     events = emptyList(),
     birthdays = emptyList(),
     inbox = emptyList(),
+    unavailableProjects = emptyList(),
 )
 
 private fun failed(state: JournalState, around: CalendarDay, failure: FailureKind?) =
@@ -327,4 +333,5 @@ private fun JournalState.around(page: JournalPeriodPage) = copy(
     events = page.events.map { event -> event.toState() },
     birthdays = page.birthdays.map { birthday -> JournalBirthdayState(birthday.id, birthday.personName) },
     inbox = page.inbox.map { entry -> entry.toState() },
+    unavailableProjects = page.unavailableProjects,
 )

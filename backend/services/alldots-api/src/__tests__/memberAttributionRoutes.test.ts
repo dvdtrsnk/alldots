@@ -250,7 +250,7 @@ describe("attribution and assignees over HTTP", () => {
         await createTask(space.editor, { name: "Filtered", assignees: [space.otherEditor.userId] }),
         201,
       );
-      const open = await parsed(await createTask(space.editor, { name: "Filtered open" }), 201);
+      const open = await parsed(await createTask(space.editor, { name: "Filtered open", assignees: [] }), 201);
       const idsFor = async (filter: unknown): Promise<string[]> =>
         queryBody
           .parse(
