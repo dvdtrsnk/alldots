@@ -1,7 +1,7 @@
 import "../domainWriteHooks.js";
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import type { Pool, PoolClient } from "pg";
+import { DatabaseError, type Pool, type PoolClient } from "pg";
 import { z } from "zod";
 import { CORE_TASK_NAMES, runOnce } from "@alldots/queue";
 import { deleteSpace } from "../tenancy/spaceDeletion.js";
@@ -480,29 +480,47 @@ describe.each([
 });
 
 it("ends the membership of a member who leaves while a write that names them holds their task", async () => {
-  const space = await newSpace();
-  const id = await create(space, { name: "Held" });
-  const write = (client: PoolClient, propertiesPatch: Record<string, unknown>) =>
-    updateItemWithClient(client, { databaseId: space.tasks, itemId: id, propertiesPatch });
+  // Postgres aborts whichever side runs its deadlock check after the cycle has closed. The end does so only when the
+  // write closes it within the deadlock timeout, which a loaded machine can miss.
+  const writeAgainstAnEnd = async () => {
+    const space = await newSpace();
+    const id = await create(space, { name: "Held" });
+    const write = (client: PoolClient, propertiesPatch: Record<string, unknown>) =>
+      updateItemWithClient(client, { databaseId: space.tasks, itemId: id, propertiesPatch });
 
-  let ending: Promise<unknown> = Promise.resolve();
-  await runInTenant(space.id, () =>
-    withTransaction(pool, async (client) => {
-      await write(client, { name: "Still held" });
-      ending = runDetachedAsSystem("test", () => leaveSpace(pool, space.id, space.editor));
-      await vi.waitFor(async () => {
-        const { rows } = await adminPool.query(
-          "SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'",
+    let ending: Promise<unknown> = Promise.resolve();
+    const written = await runInTenant(space.id, () =>
+      withTransaction(pool, async (client) => {
+        await write(client, { name: "Still held" });
+        ending = runDetachedAsSystem("test", () => leaveSpace(pool, space.id, space.editor));
+        await vi.waitFor(
+          async () => {
+            const { rows } = await adminPool.query(
+              "SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'",
+            );
+            expect(rows).not.toHaveLength(0);
+          },
+          { interval: 5 },
         );
-        expect(rows).not.toHaveLength(0);
-      });
-      // Waits for the membership row the end holds, while the end waits for the task: a deadlock.
-      await write(client, { assignees: [space.editor, space.owner] });
-    }),
-  );
-  await ending;
+        // Waits for the membership row the end holds, while the end waits for the task: a deadlock.
+        await write(client, { assignees: [space.editor, space.owner] });
+      }),
+    ).then(
+      () => true,
+      (error: unknown) => {
+        if (error instanceof DatabaseError && error.code === "40P01") return false;
+        throw error;
+      },
+    );
+    await ending;
+    return written ? { space, id } : null;
+  };
 
-  expect((await stored(id)).assignees).toEqual([space.owner]);
+  let endAborted = await writeAgainstAnEnd();
+  for (let attempt = 1; endAborted === null && attempt < 5; attempt += 1) endAborted = await writeAgainstAnEnd();
+
+  if (endAborted === null) throw new Error("The write was the deadlock's victim in every attempt");
+  expect((await stored(endAborted.id)).assignees).toEqual([endAborted.space.owner]);
 });
 
 describe("the job that unassigns a deleted account", () => {
@@ -545,6 +563,16 @@ describe("the job that unassigns a deleted account", () => {
       [CORE_TASK_NAMES.FORMER_MEMBER_UNASSIGN],
     );
     expect(queued.map((job) => job.tenant).sort()).toEqual([first.id, second.id].sort());
+    const { rows: memberships } = await adminPool.query(
+      "SELECT state FROM tenant_memberships WHERE user_id = $1 AND tenant_id = ANY($2::uuid[]) AND state = 'active'",
+      [first.editor, [first.id, second.id]],
+    );
+    expect(memberships).toEqual([]);
+    const { rows: own } = await adminPool.query(
+      "SELECT t.status FROM users u JOIN tenants t ON t.id = u.tenant_id WHERE u.id = $1",
+      [first.editor],
+    );
+    expect(own).toEqual([{ status: "deleting" }]);
     for (const { space, alone } of made) {
       expect((await stored(alone)).assignees).toEqual([first.editor]);
       expect(await titlesOfDay(space, space.other)).not.toContain("Alone");
