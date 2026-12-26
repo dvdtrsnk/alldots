@@ -145,6 +145,15 @@ function announceUserHeartbeatChange(client: PoolClient, heartbeat: HeartbeatRow
   return heartbeat;
 }
 
+/**
+ * Who a write of a user heartbeat is by. One without an acting user is an agent tool's, which runs only once the owner
+ * approved it, so it is the owner's.
+ */
+async function heartbeatWriter(client: Pool | PoolClient): Promise<{ writer: string | null; owner: string | null }> {
+  const owner = await getTenantOwnerUserId(client);
+  return { writer: currentActingUserId() ?? owner, owner };
+}
+
 export async function createHeartbeat(
   client: PoolClient,
   input: CreateHeartbeatInput,
@@ -171,7 +180,7 @@ export async function createHeartbeat(
       enabled,
       nextFireAt,
       input.origin ?? "system",
-      currentActingUserId(),
+      input.origin === "user" ? (await heartbeatWriter(client)).writer : currentActingUserId(),
     ],
   );
   return announceUserHeartbeatChange(client, mapRow(requireSingleRow(rows, "project_heartbeats row"), moduleRuleKinds));
@@ -461,12 +470,13 @@ export async function updateHeartbeatRule(
       ? await computeNextFireAtNow(client, rule, moduleRuleKinds)
       : null;
 
+  const { writer, owner } = await heartbeatWriter(client);
   const updated = await client.query<HeartbeatDbRow>(
     `UPDATE project_heartbeats
         SET rule = $2::jsonb, next_fire_at = $3,
             updated_by = CASE WHEN $4::uuid = $5::uuid AND updated_by IS DISTINCT FROM $5::uuid THEN updated_by ELSE $4::uuid END
       WHERE id = $1 RETURNING ${COLUMNS}`,
-    [id, JSON.stringify(rule), nextFireAt, currentActingUserId(), await getTenantOwnerUserId(client)],
+    [id, JSON.stringify(rule), nextFireAt, writer, owner],
   );
   requireAffectedRows(updated, "heartbeat rule");
   return announceUserHeartbeatChange(
@@ -491,11 +501,12 @@ export async function updateHeartbeatName(
       field: "name",
     });
   }
+  const { writer, owner } = await heartbeatWriter(client);
   const { rows, rowCount } = await client.query<HeartbeatDbRow>(
     `UPDATE project_heartbeats
         SET name = $2, updated_by = CASE WHEN $3::uuid IS NOT DISTINCT FROM $4::uuid THEN updated_by ELSE $3::uuid END
       WHERE id = $1 RETURNING ${COLUMNS}`,
-    [id, trimmed, currentActingUserId(), await getTenantOwnerUserId(client)],
+    [id, trimmed, writer, owner],
   );
   return rowCount && rows[0] ? mapRow(rows[0], moduleRuleKinds, { tolerateUnknownRuleKind: true }) : null;
 }
@@ -519,7 +530,7 @@ export async function updateHeartbeatTask(
          review_required = false
      WHERE id = $1 AND action_id = $3
      RETURNING ${COLUMNS}`,
-    [id, task, CORE_AGENT_RUN_ACTION_ID, currentActingUserId()],
+    [id, task, CORE_AGENT_RUN_ACTION_ID, (await heartbeatWriter(client)).writer],
   );
   if (rowCount && rows[0]) return mapRow(rows[0], moduleRuleKinds, { tolerateUnknownRuleKind: true });
   const { rows: existing } = await client.query<{ action_id: string }>(
@@ -539,6 +550,7 @@ export async function setHeartbeatEnabled(
   enabled: boolean,
   moduleRuleKinds: HeartbeatRuleKindRegistry = new Map(),
 ): Promise<HeartbeatRow> {
+  const { writer, owner } = await heartbeatWriter(client);
   if (!enabled) {
     // Disabling must not depend on the rule parsing: a heartbeat of a deactivated module must be disable-able.
     const { rows, rowCount } = await client.query<HeartbeatDbRow>(
@@ -546,7 +558,7 @@ export async function setHeartbeatEnabled(
           SET enabled = false, next_fire_at = NULL,
               updated_by = CASE WHEN $2::uuid = $3::uuid AND updated_by IS DISTINCT FROM $3::uuid THEN updated_by ELSE $2::uuid END
         WHERE id = $1 RETURNING ${COLUMNS}`,
-      [id, currentActingUserId(), await getTenantOwnerUserId(client)],
+      [id, writer, owner],
     );
     if (!rowCount || !rows[0]) throw new NotFoundError(`Heartbeat ${id} not found`);
     return announceUserHeartbeatChange(client, mapRow(rows[0], moduleRuleKinds, { tolerateUnknownRuleKind: true }));
@@ -564,7 +576,7 @@ export async function setHeartbeatEnabled(
             updated_by = CASE WHEN $3::uuid = $4::uuid AND updated_by IS DISTINCT FROM $4::uuid AND NOT review_required
                               THEN updated_by ELSE $3::uuid END
       WHERE id = $1 RETURNING ${COLUMNS}`,
-    [id, nextFireAt, currentActingUserId(), await getTenantOwnerUserId(client)],
+    [id, nextFireAt, writer, owner],
   );
   requireAffectedRows(updated, "heartbeat enabled");
   return announceUserHeartbeatChange(

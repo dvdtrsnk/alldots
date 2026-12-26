@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { Pool, PoolClient } from "pg";
+import { z } from "zod";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createAgentRun, finishAgentRun } from "../agentRuns/agentRunsStore.js";
 import { runInTenant } from "@alldots/shared";
@@ -9,6 +10,7 @@ import { NotFoundError } from "../errors.js";
 import { generatePermissionManifest } from "../manifest/permissionManifest.js";
 import { agentGuidanceDriftFindingsStore } from "../guidanceDrift/agentGuidanceDriftFindingsStore.js";
 import { resolveGuidanceDriftFinding } from "../guidanceDrift/resolveGuidanceDriftFinding.js";
+import { createHeartbeatCreateTool } from "../scheduler/heartbeatWriteAgentTools.js";
 import { createCreateHeartbeatRouteHandler } from "../scheduler/createHeartbeatRoute.js";
 import { setProjectMcpGrantForAgentPage } from "../mcp/mcpAgentPageGrants.js";
 import { resolveGrantedMcpTool } from "../mcp/mcpToolInvocation.js";
@@ -559,6 +561,23 @@ describe("what another person changed in the space", () => {
     await switchOff(client, heartbeatId);
     await setHeartbeatEnabled(client, heartbeatId, true);
   };
+  /** As the approval executor runs it: in the tenant, without an acting user. */
+  async function createdByApprovedTool(projectId: string): Promise<string> {
+    const run = await asOwner(pool, owner, (client) =>
+      createAgentRun(client, { projectItemId: projectId, triggeredBy: "user", task: "Plan" }),
+    );
+    const answer = await runInTenant(owner.tenantId, () =>
+      createHeartbeatCreateTool(pool)(run.id, {
+        projectItemId: projectId,
+        name: "Planned",
+        rule: { kind: "dailyTime", at: "07:00" },
+        task: "report",
+      }),
+    );
+    await asOwner(pool, owner, (client) => finishAgentRun(client, run.id, "done", "Done"));
+    return z.object({ heartbeatId: z.string() }).parse(JSON.parse(answer.result)).heartbeatId;
+  }
+
   const WAITS = { enabled: false, review_required: true };
   const RUNS = { enabled: true, review_required: false };
 
@@ -576,14 +595,32 @@ describe("what another person changed in the space", () => {
       change: switchOff,
       back: { enabled: false, review_required: false },
     },
-  ])("returns as confirmed or not when the owner $does what $after", async ({ editorFirst, change, back }) => {
+    {
+      does: "gives a new rule to",
+      after: "nobody touched since an approved tool made it",
+      byTool: true,
+      editorFirst: false,
+      change: newRule,
+      back: RUNS,
+    },
+    {
+      does: "gives a new rule to",
+      after: "an editor rewrote and an approved tool had made",
+      byTool: true,
+      editorFirst: true,
+      change: newRule,
+      back: WAITS,
+    },
+  ])("returns as confirmed or not when the owner $does what $after", async ({ byTool, editorFirst, change, back }) => {
     const { id: projectId, setup: agent } = await newAgentProject();
+    const originalId = byTool ? await createdByApprovedTool(projectId) : agent.dailyId;
     const shared = await share(projectId);
-    const daily = (await heartbeatsOf(shared.spaceId, projectId)).find((row) => row.name === "Daily")?.id ?? "";
+    const name = byTool ? "Planned" : "Daily";
+    const daily = (await heartbeatsOf(shared.spaceId, projectId)).find((row) => row.name === name)?.id ?? "";
     if (editorFirst) await inSpace(shared, (client) => updateHeartbeatTask(client, daily, THEIRS));
     await runInTenant(shared.spaceId, () => withTransaction(pool, (client) => change(client, daily)), owner.userId);
     await comeBack(projectId);
-    const returned = (await heartbeatsOf(owner.tenantId, projectId)).find((row) => row.id === agent.dailyId);
+    const returned = (await heartbeatsOf(owner.tenantId, projectId)).find((row) => row.id === originalId);
     expect(returned).toMatchObject(back);
   });
 
