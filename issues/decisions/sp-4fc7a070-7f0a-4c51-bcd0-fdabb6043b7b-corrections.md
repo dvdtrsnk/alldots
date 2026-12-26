@@ -61,6 +61,30 @@ Exact changes:
 - ````` `Shared/SharedCollectionScreenModel.swift` (the same field); ````` became ````` `Shared/SharedCollectionScreenModel.swift` (the same fields); `````
 - ````` and false for a subproject they can only read. `SharedProjectsMappingTests`: the CoreKit row has what the shared row says. ````` became ````` and false for a subproject they can only read. A table in the same test proves that `takesNewSection` and the move agree: for each row the field is read, `MoveToSection` to another section is sent, and something was written exactly when the field was true. Its rows, in the tree and in a list without it: a personal project, an editor's subproject, the root and a subproject of a shared project the person only reads, such a subproject whose parent is not among the loaded projects, a dimmed project, a derived value of the section property, a board, an item of another database in a list that is `readOnly`; and the field follows a role that changes while the list is open, in the list and in the gallery. `SharedProjectsMappingTests`: the CoreKit row has what the shared row says, for both fields. `ProjectTreeDropTests`, `CollectionViewModelTests`: a row with only one of the two fields is lifted, and a drop of the other kind sends nothing. `````
 
+## The trial is made as far as it goes, the rest at the end of the epic (2026-12-26)
+
+Question: step 9 and its criterion ask for the whole table of the trial, on a signed build on an iPhone and an iPad. The owner decided that Apple work is build-only for the rest of the program (`issues/decisions/sp-8f57fc03-6223-440a-a6b1-525a9f722da6.md`): missing evidence of that kind never blocks a pull request or the close of an issue. What does the issue owe, and who tries the rest? Asked by the controller.
+
+- **The table with what was tried, NOT TRIED for the rest, and the rest in sp-3e23e46f-de27-4f4e-936f-069c4a51487a** (chosen). That issue is open, waits for this one already, checks each screen by hand in the simulator and makes an issue of what is not met. It names three rows itself, so that they are tried whatever the table says: the gallery in dark appearance with the largest text, a mail and a book under "Only for you", and the page of a deleted project under the sheet of an event.
+- *The criterion as it was.* Rejected: it holds the issue up for evidence the owner's decision does not ask for.
+- *No trial at all.* Rejected: what has been tried is worth showing, and the rows not tried would be known to nobody.
+- *The rows in sp-3ed15c8d-afb6-43fa-805a-61586c0aa2e3* (13/09). Rejected: it ends the program and looks at no screen.
+
+What VoiceOver reads is a label in the code and stays a criterion of its own. What the app does and shows is unchanged.
+
+Exact changes in `issues/items/sp-4fc7a070-7f0a-4c51-bcd0-fdabb6043b7b.md`:
+
+- ````` **Host:** needs a trial by hand in a simulator: Mac mini (step 9). ````` became ````` **Host:** Mac mini, for the trial by hand in a simulator as far as it goes (step 9). `````
+- ````` ### 9. The trial⏎⏎A small proxy ````` became ````` ### 9. The trial⏎⏎What can be tried by hand in a simulator is tried; no row below has to be, and a row not tried holds up neither the pull request nor this issue. A small proxy `````
+- ````` like that of sp-31848f25-7f5b-47cb-a13b-abd86b416e1f section 8: before ````` became ````` like that of sp-31848f25-7f5b-47cb-a13b-abd86b416e1f section 8, serves for it: before `````
+- ````` A signed build runs against it on a standard iPhone and an iPad reserved through `bb device-lab`. The pull request has a table with one row for each: ````` became ````` The build runs against it on a standard iPhone and, where it can, an iPad, both reserved through `bb device-lab`. The body of the pull request has a table that says for each row what was tried, on which device and what was seen, or NOT TRIED; sp-3e23e46f-de27-4f4e-936f-069c4a51487a tries those rows at the end of the epic. The rows: `````
+- ````` The table of step 9 is in the pull request; VoiceOver reads the name, then "shared project", for a row, a tile and a card. ````` became ````` The label of a row, a tile and a card for VoiceOver is the name, then "shared project".⏎- The table of step 9 is in the body of the pull request with every row, each with what was tried and seen or with NOT TRIED. `````
+
+Exact changes in `issues/items/sp-3e23e46f-de27-4f4e-936f-069c4a51487a.md`:
+
+- ````` Any difference but the mark, the initials, "Only for you" and "Share" is a finding.⏎ ````` became ````` Any difference but the mark, the initials, "Only for you" and "Share" is a finding.⏎   Try also every row that the table in the pull request of sp-4fc7a070-7f0a-4c51-bcd0-fdabb6043b7b marks NOT TRIED, in the simulator (iPhone and iPad), and in any case these: the gallery of projects in dark appearance with the largest text size, with a shared project in it; under "Only for you" of a shared project a mail and a book, each of which opens as the person's own; the page of a shared project whose deletion ends after its sheet was closed, while the sheet of an event is over that page: the page stays until the event's sheet is closed, typed text in it is kept, then the page is left and no alert is shown.⏎ `````
+- ````` - The table of step 2 is in the handover, one line per route.⏎ ````` became ````` - The table of step 2 is in the handover, one line per route.⏎- The handover names every row of the trial of sp-4fc7a070-7f0a-4c51-bcd0-fdabb6043b7b that step 3 takes over, with its device, result and evidence.⏎ `````
+
 ## Actor and model
 
 Actor: claude-delegated-by-david, in thr_i2njp3g943 for the controller thr_47nas5ebvw. Model: claude-opus-5-6. Date: 2026-12-26.
