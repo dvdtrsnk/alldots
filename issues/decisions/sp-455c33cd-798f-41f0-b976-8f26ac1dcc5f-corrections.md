@@ -46,6 +46,19 @@ Exact changes in `issues/items/sp-455c33cd-798f-41f0-b976-8f26ac1dcc5f.md`:
 - ````` New `docs/adr/2026-12-25-mobile-a-connect-reads-every-tenant-with-one-request.md`: the one connect request ````` became ````` New `docs/adr/2026-12-25-mobile-a-connect-reads-every-tenant-with-one-request.md` (at the repository root): the one connect request `````
 - ````` - `docs/adr/2026-12-25-mobile-a-connect-reads-every-tenant-with-one-request.md` (new) ````` became ````` - `docs/adr/2026-12-25-mobile-a-connect-reads-every-tenant-with-one-request.md` (new, at the repository root) `````
 
+## Who bounds the reads that settle an unlisted space
+
+Question: `SpaceMembership.refreshBy` of sp-d12a5b12-3d71-4865-86da-c070fb91a9c8 has no way to be told a timeout, and this record keeps away from every file that issue touches. Read at `96cc5630c` and in pull request 2537.
+
+- **`refreshBy` takes the request timeout of the connect** (chosen) and passes it to the reads that ask an unlisted space whether it moved or is lost. Without it those reads wait as long as any request, and the connect waits for them. *Bound the whole refresh from outside* is rejected: a cancelled refresh would settle nothing and the space would stay in doubt. *A new issue* is rejected: the parameter has one caller, which is this issue's.
+- The file joins Touches, and Out of scope gives way to what Touches names, since sp-d12a5b12-3d71-4865-86da-c070fb91a9c8 is closed and nobody else changes it.
+
+Exact changes in `issues/items/sp-455c33cd-798f-41f0-b976-8f26ac1dcc5f.md`:
+
+- ````` 3. `api.spaces.refreshBy { … }` runs the read ````` became ````` 3. `api.spaces.refreshBy(timeoutMillis) { … }` runs the read `````
+- ````` `OfflineWarmup.kt`, `OfflineWarmupSchedule.kt`⏎- shared/data commonTest ````` became ````` `OfflineWarmup.kt`, `OfflineWarmupSchedule.kt`, `SpaceMembership.kt` (`refreshBy` takes the request timeout of the connect and passes it to the reads that settle an unlisted space)⏎- shared/data commonTest `````
+- ````` and every file sp-d12a5b12-3d71-4865-86da-c070fb91a9c8 touches. ````` became ````` and every file sp-d12a5b12-3d71-4865-86da-c070fb91a9c8 touches that Touches above does not name. `````
+
 ## Actor and model
 
-Actor: claude-delegated-by-david, in thr_i2njp3g943 for the controller thr_47nas5ebvw. Model: claude-opus-5-6. Date: 2026-12-25.
+Actor: claude-delegated-by-david, in thr_i2njp3g943 for the controller thr_47nas5ebvw. Model: claude-opus-5-6. Date: 2026-12-25, the last section 2026-12-26.

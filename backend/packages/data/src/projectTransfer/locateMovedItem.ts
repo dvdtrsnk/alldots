@@ -3,9 +3,12 @@
 // tenant answers like a random one.
 import type { Pool } from "pg";
 import { runAsSystem, runInSpace, runInTenant, type SpaceMember } from "@alldots/shared";
+import { appModuleSatelliteHiddenSql, databaseClosedSql } from "../appModules/closedAppModuleDatabases.js";
 import { withTransaction } from "../db/pool.js";
 import { listActiveSpaceMemberships } from "../tenancy/membershipsStore.js";
 import { readMovedIds } from "./movedIdsStore.js";
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** The user whose tenants are searched. */
 export interface MovedItemUser {
@@ -47,7 +50,10 @@ export async function listPlaces(pool: Pool, user: MovedItemUser): Promise<Tenan
   return [...known, personalPlace(user), ...others];
 }
 
-/** Of `ids`, the items and task series the tenant holds, trashed ones included, and with `schema` its databases and properties. */
+/**
+ * Of `ids`, the items and task series the tenant holds, trashed ones included, and with `schema` its databases,
+ * properties and views. What a disabled app module hides there is left out, as no read finds it.
+ */
 export async function itemsHeldIn(
   pool: Pool,
   user: MovedItemUser,
@@ -55,16 +61,30 @@ export async function itemsHeldIn(
   ids: readonly string[],
   schema = false,
 ): Promise<Set<string>> {
-  if (ids.length === 0) return new Set();
+  // A request body names whatever it was sent with, and only a uuid can name a row.
+  const named = ids.filter((id) => UUID.test(id));
+  if (named.length === 0) return new Set();
   return inPlace(user, place, () =>
     withTransaction(pool, async (client) => {
       const { rows } = await client.query<{ id: string }>(
-        `SELECT id FROM items WHERE tenant_id = app_tenant_default() AND id = ANY($1::uuid[])
+        `SELECT i.id FROM items i
+           JOIN databases d ON d.tenant_id = i.tenant_id AND d.id = i.database_id
+          WHERE i.tenant_id = app_tenant_default() AND i.id = ANY($1::uuid[]) AND NOT ${databaseClosedSql("d", "")}
+            AND NOT ${appModuleSatelliteHiddenSql({ itemId: "i.id", databaseId: "i.database_id" })}
           UNION SELECT series_id FROM task_recurrence
                  WHERE tenant_id = app_tenant_default() AND series_id = ANY($1::uuid[])
-          UNION SELECT id FROM databases WHERE $2 AND tenant_id = app_tenant_default() AND id = ANY($1::uuid[])
-          UNION SELECT id FROM properties WHERE $2 AND tenant_id = app_tenant_default() AND id = ANY($1::uuid[])`,
-        [ids, schema],
+          UNION SELECT d.id FROM databases d
+                 WHERE $2 AND d.tenant_id = app_tenant_default() AND d.id = ANY($1::uuid[])
+                   AND NOT ${databaseClosedSql("d", "")}
+          UNION SELECT p.id FROM properties p
+                  JOIN databases d ON d.tenant_id = p.tenant_id AND d.id = p.database_id
+                 WHERE $2 AND p.tenant_id = app_tenant_default() AND p.id = ANY($1::uuid[])
+                   AND NOT ${databaseClosedSql("d", "")}
+          UNION SELECT v.id FROM views v
+                  JOIN databases d ON d.tenant_id = v.tenant_id AND d.id = v.database_id
+                 WHERE $2 AND v.tenant_id = app_tenant_default() AND v.id = ANY($1::uuid[])
+                   AND NOT ${databaseClosedSql("d", "")}`,
+        [named, schema],
       );
       return new Set(rows.map((row) => row.id));
     }),

@@ -113,7 +113,9 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
 - `timeZone`, `recurrenceRule`, `exceptionDates` and `recurrenceId` are the provider fields of a synced Event:
   system-owned with no owner process (the sync writes them together with `seriesId`, and an Events pre-write
   transform clears the raw rule), written only by `CALENDAR_SYNC_WRITER` and, for the space Events of an attach, by
-  `CALENDAR_BINDING_WRITER`. `calendar/syncedEventFields.ts` refuses
+  `CALENDAR_BINDING_WRITER`; the move of a shared project (`projectTransfer/parts/events.ts`) also writes the
+  `timeZone` of a moved Event that had none and, on a moved series' `exceptionDates`, the dates of the days it takes
+  no item for. `calendar/syncedEventFields.ts` refuses
   any other writer naming them (`403 owner_violation`), except the calendar module's own writes: the cleared raw
   rule, the new start time of a series on its `exceptionDates`, the zone and original start of an occurrence item, the
   zone and `exceptionDates` of a split's new series and, both written as `CALENDAR_BINDING_WRITER`, the original start of

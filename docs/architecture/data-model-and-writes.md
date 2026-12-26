@@ -55,6 +55,10 @@ RLS in [tenancy-and-security.md](tenancy-and-security.md). Paths are relative to
     trashed rows of a moved inline database, which go to its hidden one.
   - Before a parent row is deleted the move looks for rows that still refer to it, so no `CASCADE` or `SET NULL` takes a
     row it did not move.
+- A request that reaches an item after it moved can ask for an edge between a personal tenant and a space. It is written
+  as the owner's pointer (`projectTransfer/pointerEdges.ts`), outside the choke point, after the relation and the target
+  database are checked as for an edge. Setting, clearing or deleting the relation replaces or removes the pointer.
+  `personalSpaceLinksStore.ts` holds the SQL of `personal_space_links` for these writes.
 - The files and pages of a project are prepared before the move and only tied to their items in it
   (`prepareBlobs.ts`, `preparePages.ts`). A move that finds a file without a copy, or more than 50 pages changed since
   they were prepared, rolls back and is repeated after a new preparation.

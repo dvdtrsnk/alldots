@@ -8,8 +8,7 @@ import {
   canPoint,
   ConflictError,
   ChokePointError,
-  findIdempotentReplay,
-  getDatabaseByModuleId,
+  findActionItemTask,
   getItemsByIdsIncludingDeleted,
   inPlace,
   isEndedProjectSpace,
@@ -20,6 +19,7 @@ import {
   MovedCreateError,
   personalPlace,
   projectPersonalValues,
+  readOwnPointers,
   readRequestTranslation,
   removePointerEdge,
   resolveSpaceIdentity,
@@ -105,6 +105,16 @@ export const FOLLOWING_ROUTES: ReadonlySet<string> = new Set([
   "PUT /api/views/:id/items/:itemId",
   "PATCH /api/views/:id/items/:itemId",
   "DELETE /api/views/:id/items/:itemId",
+  "PATCH /api/databases/:id",
+  "DELETE /api/databases/:id",
+  "POST /api/databases/:id/restore",
+  "POST /api/databases/:id/properties",
+  "PATCH /api/properties/:id",
+  "DELETE /api/properties/:id",
+  "POST /api/databases/:id/views",
+  "PATCH /api/views/:id",
+  "DELETE /api/views/:id",
+  "POST /api/trash/restore",
 ]);
 export const STAYING_ROUTES: ReadonlySet<string> = new Set([
   "PATCH /api/heartbeats/:id",
@@ -115,7 +125,6 @@ export const STAYING_ROUTES: ReadonlySet<string> = new Set([
   "PATCH /api/notification-preferences",
   "PATCH /api/app-preferences",
   "PATCH /api/app-modules",
-  "POST /api/trash/restore",
   "PUT /api/journal/periods/:type/:period/doc",
   "POST /api/events/:id/attach-to-space",
   "POST /api/calendar/merge-proposals/:id/accept",
@@ -197,15 +206,6 @@ export const STAYING_ROUTES: ReadonlySet<string> = new Set([
   "POST /api/admin/invites",
   "POST /api/admin/invites/:id/revoke",
   "POST /api/databases",
-  "PATCH /api/databases/:id",
-  "DELETE /api/databases/:id",
-  "POST /api/databases/:id/restore",
-  "POST /api/databases/:id/properties",
-  "PATCH /api/properties/:id",
-  "DELETE /api/properties/:id",
-  "POST /api/databases/:id/views",
-  "PATCH /api/views/:id",
-  "DELETE /api/views/:id",
   "POST /api/items/count",
 ]);
 
@@ -287,14 +287,38 @@ function queryIds(req: IncomingMessage): string[] {
   return uuidsIn(new URL(req.url ?? "/", "http://localhost").search);
 }
 
-/** Refuses a read whose filter names an item that another tenant of the user holds. */
-export async function assertFilterNotMoved(pool: Pool, request: FollowedRequest, tenantId: string): Promise<void> {
-  if (!FILTERED_READS.has(request.route)) return;
+/** Refuses a read whose query or filter names an item that another tenant of the user holds. */
+async function assertFilterNotMoved(pool: Pool, request: FollowedRequest, tenantId: string): Promise<void> {
+  if (request.req.method !== "GET" && !FILTERED_READS.has(request.route)) return;
+  // A query that names a space itself, as a mail view of a shared project, asks about that space.
+  if (new URL(request.req.url ?? "/", "http://localhost").searchParams.has("spaceId")) return;
   const named = [...uuidsIn(request.body), ...queryIds(request.req)];
   if (named.length === 0) return;
   const moved = await locateMovedItems(pool, userOf(request.session), tenantId, named);
   const [first] = moved;
   if (first) throw new ItemMovedError(first[0], first[1]);
+}
+
+/**
+ * The answer of a restore that names only what has moved, which its route would answer as not found without refusing;
+ * `null` for any other request, after a filtered read that names a moved item was refused.
+ */
+export async function answerBeforeRoute(
+  pool: Pool,
+  request: FollowedRequest,
+  tenantId: string,
+  execute: ExecuteRoute,
+): Promise<RouteAnswer | null> {
+  await assertFilterNotMoved(pool, request, tenantId);
+  if (request.route !== "POST /api/trash/restore") return null;
+  const user = userOf(request.session);
+  const named = uuidsIn(request.body);
+  const moved = await locateMovedItems(pool, user, tenantId, named, true);
+  const [first] = moved.values();
+  const places = await listPlaces(pool, user);
+  const requested = places.find((place) => place.tenantId === tenantId);
+  if (!first || !requested || (await itemsHeldIn(pool, user, requested, named, true)).size > 0) return null;
+  return follow(pool, request, { place: requested }, first, execute);
 }
 
 /**
@@ -315,7 +339,7 @@ export async function answerElsewhere(
   const method = request.req.method ?? "";
   if (method === "GET" || FILTERED_READS.has(request.route)) {
     const named = [...pathIds(request.params), ...queryIds(request.req)];
-    const [first] = await locateMovedItems(pool, user, tenantId, named);
+    const [first] = await locateMovedItems(pool, user, tenantId, named, true);
     if (first) throw new ItemMovedError(first[0], first[1]);
     throw error;
   }
@@ -349,7 +373,15 @@ function translateOptionKey(
 ): void {
   const { id, key } = request.params;
   if (!id || !key || !request.route.includes("/api/properties/")) return;
-  const renamed = translation.optionKeys.get(id.toLowerCase())?.get(decodeURIComponent(key));
+  let decoded: string;
+  try {
+    decoded = decodeURIComponent(key);
+  } catch (error) {
+    // Left as sent: the route refuses a key that is badly encoded.
+    if (error instanceof URIError) return;
+    throw error;
+  }
+  const renamed = translation.optionKeys.get(id.toLowerCase())?.get(decoded);
   if (renamed !== undefined) params.key = encodeURIComponent(renamed);
 }
 
@@ -396,7 +428,7 @@ function subjectIds(route: string, params: Record<string, string>, body: unknown
     );
   }
   // A view stays where it is; the item of its item route is the one that moves.
-  const [first] = route.includes("/api/views/") ? uuidsIn(params.itemId) : pathIds(params);
+  const [first] = params.itemId === undefined ? pathIds(params) : uuidsIn(params.itemId);
   return first === undefined ? uuidsIn(body) : [first];
 }
 
@@ -469,16 +501,11 @@ async function actionItemTaskMadeThere(
   user: MovedItemUser,
   source: TranslationSource,
 ): Promise<string | null> {
+  const { id, actionItemId } = request.params;
   if (request.route !== "POST /api/transcripts/:id/action-items/:actionItemId/task") return null;
-  const key = `transcript-action-item:${request.params.id}:${request.params.actionItemId}`;
+  if (id === undefined || actionItemId === undefined) return null;
   const place = "place" in source ? source.place : personalPlace(user);
-  return inPlace(user, place, () =>
-    withTransaction(pool, async (client) => {
-      const tasks = await getDatabaseByModuleId(client, "tasks");
-      const task = tasks && (await findIdempotentReplay(client, tasks.id, key, { requireLive: true }));
-      return task?.id ?? null;
-    }),
-  );
+  return inPlace(user, place, () => withTransaction(pool, (client) => findActionItemTask(client, id, actionItemId)));
 }
 
 async function withStoredResponses(
@@ -557,7 +584,7 @@ async function writePersonal(
 async function answerMovedCreate(pool: Pool, request: FollowedRequest, moved: MovedCreateError): Promise<RouteAnswer> {
   const user = userOf(request.session);
   const place = (await listPlaces(pool, user)).find((candidate) => candidate.tenantId === moved.spaceTenantId);
-  if (!place) throw moved;
+  if (!place || !(await itemsHeldIn(pool, user, place, [moved.itemId])).has(moved.itemId)) throw moved;
   const body = await inPlace(user, place, async () => {
     const item = await withTransaction(pool, async (client) => {
       const items = await getItemsByIdsIncludingDeleted(client, [moved.itemId]);
@@ -570,9 +597,36 @@ async function answerMovedCreate(pool: Pool, request: FollowedRequest, moved: Mo
   return { status: 201, body };
 }
 
+const SET_ROUTE = "PUT /api/items/:id/relations/:propertyKey";
+const PUT_ROUTE = "PUT /api/items/:id/relations/:propertyKey/:targetItemId";
+const DELETE_ROUTE = "DELETE /api/items/:id/relations/:propertyKey/:targetItemId";
+
+const uuid = z.uuid();
+/** The bodies the two relation writes take, as their routes check them. */
+const setBodySchema = z.strictObject({ targetItemId: uuid, expectedTargetItemId: uuid.nullish() });
+// A pointer takes no metadata: the rules an edge's metadata is checked by need both of its ends in one tenant.
+const putBodySchema = z.strictObject({ metadata: z.strictObject({}).optional() });
+
+/** The link a relation write asks for, or `null` when the request is none a pointer can stand for. */
+function linkAsked(request: FollowedRequest) {
+  const { id: subjectId, propertyKey, targetItemId } = request.params;
+  if (!uuid.safeParse(subjectId).success || !subjectId || !propertyKey) return null;
+  if (request.route === SET_ROUTE) {
+    const body = setBodySchema.safeParse(request.body);
+    if (!body.success) return null;
+    const { targetItemId: targetId, expectedTargetItemId: expected } = body.data;
+    return { subjectId, propertyKey, targetId, expected };
+  }
+  if (request.route !== PUT_ROUTE && request.route !== DELETE_ROUTE) return null;
+  if (!targetItemId || !uuid.safeParse(targetItemId).success) return null;
+  const body = putBodySchema.safeParse(request.body ?? {});
+  if (!body.success) return null;
+  return { subjectId, propertyKey, targetId: targetItemId, expected: undefined };
+}
+
 /**
  * A write whose subject stays while something it names is elsewhere: it leads to that item's copy in the subject's
- * tenant, or it becomes a pointer. `null` when it names nothing elsewhere.
+ * tenant, or it becomes a pointer. `null` when it names nothing elsewhere or no pointer can hold what it asks.
  */
 async function linkElsewhere(
   pool: Pool,
@@ -582,11 +636,9 @@ async function linkElsewhere(
 ): Promise<RouteAnswer | null> {
   const user = userOf(request.session);
   if (request.route === CREATE_ROUTE) return createWithPointers(pool, request, subjectPlace, execute);
-  const { id: subjectId, propertyKey } = request.params;
-  if (!subjectId || !propertyKey) return null;
-  const inBody = isRecord(request.body) ? request.body.targetItemId : undefined;
-  const targetId = request.params.targetItemId ?? (typeof inBody === "string" ? inBody : undefined);
-  if (targetId === undefined) return null;
+  const asked = linkAsked(request);
+  if (!asked) return null;
+  const { subjectId, propertyKey, targetId, expected } = asked;
   const targetPlace = (await locateMovedItems(pool, user, subjectPlace.tenantId, [targetId])).get(targetId);
   if (!targetPlace) return null;
 
@@ -604,20 +656,56 @@ async function linkElsewhere(
     target: targetPlace,
     propertyKey,
   };
-  if (request.req.method === "DELETE") {
+  if (request.route === DELETE_ROUTE) {
     const removed = await removePointerEdge(pool, user, pointer);
     return removed ? { status: 200, body: toRelationEnvelope(removed) } : null;
   }
-  const body = isRecord(request.body) ? request.body : {};
-  const metadata = isRecord(body.metadata) ? body.metadata : {};
-  const edge = await writePointerEdge(pool, user, pointer, metadata);
-  if (!edge) return null;
-  if (request.params.targetItemId === undefined) {
-    // A single-valued relation set elsewhere loses its edge here.
+  const databaseId = await databaseOfItem(pool, user, subjectPlace, subjectId);
+  if (databaseId === undefined) return null;
+  if (!(await canPoint(pool, user, subjectPlace, databaseId, propertyKey, targetPlace, targetId))) return null;
+  if (request.route === SET_ROUTE) {
+    // Refused whole, before the edge the item has is cleared.
+    if (subjectPlace.member && targetPlace.member) {
+      throw new ConflictError("Shared projects cannot be linked", undefined, "item_link_elsewhere");
+    }
+    // A single-valued relation set elsewhere loses its edge here, under the precondition the request carries.
     const space = await spaceAccessOf(pool, request, subjectPlace);
-    await execute(space, request.params, { targetItemId: null });
+    const cleared = await execute(space, request.params, {
+      targetItemId: null,
+      ...(expected === undefined ? {} : { expectedTargetItemId: expected }),
+    });
+    if (cleared.status >= 300) return cleared;
   }
-  return { status: 200, body: toRelationEnvelope(edge) };
+  const edge = await writePointerEdge(pool, user, pointer, {});
+  return edge ? { status: 200, body: toRelationEnvelope(edge) } : null;
+}
+
+/**
+ * The route of a single-valued relation set, which also takes the place of the relation's pointer: clearing or setting
+ * the relation removes it, and a precondition that names where it led holds. Any other route runs as it is.
+ */
+export function settlingPointers(pool: Pool, request: FollowedRequest, execute: ExecuteRoute): ExecuteRoute {
+  if (request.route !== SET_ROUTE) return execute;
+  return async (space, params, body) => {
+    const subjectId = params.id;
+    const { propertyKey } = params;
+    if (!subjectId || !uuid.safeParse(subjectId).success || !propertyKey || !isRecord(body)) {
+      return execute(space, params, body);
+    }
+    const { targetItemId, expectedTargetItemId, ...rest } = body;
+    if (targetItemId === undefined) return execute(space, params, body);
+    const user = userOf(request.session);
+    const subject: TenantPlace = space
+      ? { tenantId: space.identity.tenantId, member: space.member }
+      : personalPlace(user);
+    const pointers = await readOwnPointers(pool, user, subject, subjectId, propertyKey);
+    // Where the request saw the relation lead is nowhere in this tenant once it is a pointer.
+    const metByPointer =
+      typeof expectedTargetItemId === "string" && pointers.targetIds.includes(expectedTargetItemId.toLowerCase());
+    const answer = await execute(space, params, metByPointer ? { ...rest, targetItemId } : body);
+    if (answer.status < 300) await pointers.remove(typeof targetItemId === "string" ? targetItemId : null);
+    return answer;
+  };
 }
 
 async function spaceAccessOf(pool: Pool, request: FollowedRequest, place: TenantPlace) {
@@ -663,7 +751,8 @@ async function createWithPointers(
       if (place.member && target.member) {
         throw new ConflictError("Shared projects cannot be linked", undefined, "item_link_elsewhere");
       }
-      if (!(await canPoint(pool, user, place, request.params.id ?? "", relation.propertyKey))) return null;
+      const databaseId = request.params.id ?? "";
+      if (!(await canPoint(pool, user, place, databaseId, relation.propertyKey, target, targetId))) return null;
     }
   }
   const kept = relations

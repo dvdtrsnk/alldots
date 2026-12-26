@@ -14,6 +14,7 @@ import {
   resolveUploadAttachTarget,
   type BlobStorageWriter,
 } from "@alldots/data";
+import { writeMovedPage } from "./adapter/movedItems.js";
 import { openRequestScope } from "./adapter/requestScope.js";
 import { optionalHeader, requireHeader } from "./adapter/requestValidation.js";
 import { toItemEnvelopeWithBlobs } from "./adapter/itemEnvelope.js";
@@ -72,7 +73,7 @@ export function createFilesRequestListener(pool: Pool, options: FilesRequestList
     try {
       const { identity, run } = await openRequestScope(pool, req, spaceId, "write");
 
-      await run(async () => {
+      const upload = async (actingUserId: string) => {
         const contentLengthHeader = req.headers["content-length"];
         if (typeof contentLengthHeader === "string") {
           const contentLength = Number(contentLengthHeader);
@@ -122,14 +123,28 @@ export function createFilesRequestListener(pool: Pool, options: FilesRequestList
             if (target) {
               await attachUploadedFileWithClient(client, target, file.item.id, file.blob.id, {
                 writer: { writerKind: "user" },
-                actingUserId: identity.user.id,
+                actingUserId,
               });
             }
           },
         );
 
         sendJson(res, result.created ? 201 : 200, await toItemEnvelopeWithBlobs(pool, result.item));
-      });
+      };
+      try {
+        await run(() => upload(identity.user.id));
+      } catch (error) {
+        // The target is resolved before the body is read, so a refusal for it left the bytes to send again.
+        const attach = req.readableDidRead ? null : readAttachHeaders(req);
+        if (!attach) throw error;
+        await writeMovedPage(
+          pool,
+          { req, res, spaceId, itemId: attach.targetItemId.toLowerCase() },
+          error,
+          async () => "",
+          (userId, work) => work(() => upload(userId)),
+        );
+      }
     } catch (err) {
       if (err instanceof MaxBytesExceededError) {
         req.resume();
