@@ -576,6 +576,19 @@ describe("the job that unassigns a deleted account", () => {
     await runUnassignJobs();
   });
 
+  it("takes both of two deleted accounts off a task they shared", async () => {
+    const space = await newSpace();
+    const id = await create(space, { name: "Shared by three", assignees: [space.editor, space.other, space.owner] });
+    await deleteEditor(space);
+    await runAsSystem("test", () =>
+      deleteAccountAsAdmin(pool, { actorUserId: space.owner, targetUserId: space.other }),
+    );
+
+    await runUnassignJobs();
+
+    expect((await stored(id)).assignees).toEqual([space.owner]);
+  });
+
   it("leaves a task that was given to somebody else before it ran", async () => {
     const space = await newSpace();
     const id = await create(space, { name: "Passed on" });

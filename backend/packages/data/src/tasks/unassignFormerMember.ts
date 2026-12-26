@@ -11,7 +11,8 @@ import { carriedAssignees } from "./carriedAssignees.js";
 
 /**
  * Takes a former member out of `assignees` of the open tasks of the space in scope, whatever their membership is by
- * now. A finished task keeps the name. A task that was theirs alone is then nobody's.
+ * now. A finished task keeps the name. A task that was theirs alone is then nobody's. Any other former member still
+ * named on such a task goes too, for the choke point refuses a write that names one.
  */
 export async function unassignFormerMember(client: PoolClient, userId: string): Promise<void> {
   const tasks = await getDatabaseByModuleId(client, TASKS_MODULE_ID);

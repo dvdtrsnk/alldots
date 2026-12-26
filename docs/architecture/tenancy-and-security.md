@@ -693,12 +693,13 @@ decides what is pushed is always their own, read in their personal tenant.
   notification's `payload` holds the assigner's id as `assignerUserId`, by which the purge of that account deletes it.
   A new task created without the key `assignees` has the person who makes it as its assignee, with the exceptions of
   [domain-calendar-tasks-and-media.md](domain-calendar-tasks-and-media.md), and they are told nothing. The move of a
-  shared project assigns every live task it moves to the project's owner alone and notifies nobody
-  (`projectTransfer/assignMovedTasks.ts`), finished ones too, since a task of nobody is in every member's day, also on
-  the day it was done.
+  share assigns every live task it moves to the project's owner alone and notifies nobody
+  (`projectTransfer/assignMovedTasks.ts`), finished ones too: the owner's day, past days included, keeps them, and an
+  invited member's holds none of them.
 - **The end of a membership** in a space that goes on (leaving, removal, the deletion of the account) takes the person
-  out of `assignees` of the open (`notDone`) tasks of the space, so that none is left in nobody's day, through the choke
-  point (`tasks/unassignFormerMember.ts`): a task that was theirs alone is then assigned to nobody. A finished task
+  out of `assignees` of the open (`notDone`) tasks of the space through the choke point
+  (`tasks/unassignFormerMember.ts`): a task that was theirs alone is then assigned to nobody. The write also drops any
+  other former member still named on such a task, since the choke point refuses a write that names one. A finished task
   keeps the name, as the record of whose it was, and so does a task in the trash. The end of a sharing is not this: the
   return clears `assignees` whole.
   - Leaving and removal do it in the transaction of the end, in the space's scope. The tasks are locked after the
