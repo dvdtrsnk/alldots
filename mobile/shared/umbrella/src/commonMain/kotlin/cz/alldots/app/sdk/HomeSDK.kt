@@ -324,7 +324,7 @@ class HomeSDK(
                 inboxRepository,
                 inboxRepository,
                 attachmentFiles,
-                InboxSpaces(spacesRepository, HttpInboxSpaceRepository(auth.api)) { spaceId -> space(spaceId).catalog },
+                InboxSpaces(shared.sharedProjects, HttpInboxSpaceRepository(auth.api), shared.tenants),
                 auth.api.changes.events,
                 auth.api.lostSpaces,
             ),
@@ -403,7 +403,7 @@ class HomeSDK(
         syncChanges,
         threadLists,
         undo,
-        MailSpaceSharing(spacesRepository, HttpMailSpaceRepository(auth.api)) { spaceId -> space(spaceId).catalog },
+        MailSpaceSharing(shared.sharedProjects, HttpMailSpaceRepository(auth.api), shared.catalog),
     )
 
     /** The mail signals of a project: which people, domains and keywords mark its threads. */
@@ -457,14 +457,15 @@ class HomeSDK(
         auth.api,
         syncChanges,
         calendarChanges,
-        work.details,
+        tenantItems,
         undo,
         spacesRepository,
         spaceZones,
         searchEverywhere,
         { spaceId -> space(spaceId).calendars },
         auth.api.lostSpaces,
-    )
+        shared,
+    ) { (auth.status.value as? SessionStatus.SignedIn)?.session?.user?.id }
 
     /** The assistant: the chat and its history, the status of Semp, runs, approvals, a project's agent and the bubble. */
     val semp: SempSDK = SempSDK(

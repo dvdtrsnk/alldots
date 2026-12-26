@@ -24,9 +24,9 @@ import io.ktor.server.routing.route
 import io.ktor.server.routing.routing
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
 import kotlinx.coroutines.withTimeout
@@ -41,8 +41,9 @@ import kotlin.test.assertIs
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
+private const val MAIN_SETTLE_MILLIS = 500L
+
 private const val OFFERED_WAIT_MILLIS = 10_000L
-private const val TYPING_WAIT_MILLIS = 1_000L
 private const val FAMILY_SPACE = "aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa"
 private const val FAMILY_PREFIX = "/api/spaces/$FAMILY_SPACE"
 private const val FAMILY_LIST =
@@ -133,13 +134,15 @@ private class TwoTenantServer {
 /** What an app that offers the shared spaces and one that has no screens for them get for a member of a space. */
 @OptIn(ExperimentalCoroutinesApi::class)
 class OfferedSpacesLiveSDKTest {
-    private val main = UnconfinedTestDispatcher()
     private val server = TwoTenantServer()
     private val storage = InMemorySessionStorage().apply { save(StoredSession(server.url, "tok")) }
 
-    @BeforeTest fun installMain() = Dispatchers.setMain(main)
+    // One thread, with the real clock: reads sent in one batch are collected for a real moment.
+    @BeforeTest fun installMain() = Dispatchers.setMain(Dispatchers.Default.limitedParallelism(1))
 
     @AfterTest fun tearDown() {
+        // A cancelled coroutine still ends on Main, so it gets the time to do so while Main is there.
+        runBlocking { delay(MAIN_SETTLE_MILLIS) }
         Dispatchers.resetMain()
         server.stop()
     }
@@ -147,7 +150,7 @@ class OfferedSpacesLiveSDKTest {
     private suspend fun foundTasks(offersSpaces: Boolean): List<Pair<String?, String?>> {
         val search = HomeSDK(sessionStorage = storage, offersSpaces = offersSpaces).searchViewModel()
         search.onAction(SearchAction.QueryChanged("roof"))
-        // The wait for more typing is in the virtual time of the test's main dispatcher; a retry searches at once.
+        // A retry searches at once, without waiting for more typing.
         search.onAction(SearchAction.Retry)
         val found = withTimeout(OFFERED_WAIT_MILLIS) { search.state.first { it.phase == SearchPhase.RESULTS } }
         search.close()
@@ -158,8 +161,6 @@ class OfferedSpacesLiveSDKTest {
         val agenda = HomeSDK(sessionStorage = storage, offersSpaces = offersSpaces)
             .calendar.calendarAgendaViewModel("2026-12-10")
         agenda.onAction(CalendarAgendaAction.Search("roof"))
-        // The wait for more typing is in the virtual time of the test's main dispatcher.
-        main.scheduler.advanceTimeBy(TYPING_WAIT_MILLIS)
         val found = withTimeout(OFFERED_WAIT_MILLIS) {
             agenda.state.first { it.searchPhase == CalendarAgendaSearchPhase.RESULTS }
         }

@@ -13,8 +13,7 @@ enum InboxKotlinBuilders {
         problem: SharedSDK.InboxProblem? = nil,
         problemFailure: SharedSDK.FailureKind? = nil,
         picker: SharedSDK.InboxPickerState? = nil,
-        attachment: SharedSDK.AttachmentPreviewState? = nil,
-        destinations: SharedSDK.InboxDestinationPicker? = nil
+        attachment: SharedSDK.AttachmentPreviewState? = nil
     ) -> SharedSDK.InboxState {
         SharedSDK.InboxState(
             phase: phase,
@@ -30,7 +29,6 @@ enum InboxKotlinBuilders {
             problemFailure: problemFailure,
             picker: picker,
             attachment: attachment,
-            destinations: destinations,
             kept: ["Plan"],
             changedItem: "Call"
         )
@@ -50,7 +48,9 @@ enum InboxKotlinBuilders {
             disabled: true,
             suggested: true,
             none: none,
-            isNew: true
+            isNew: true,
+            spaceId: "s1",
+            isShared: true
         )
     }
 

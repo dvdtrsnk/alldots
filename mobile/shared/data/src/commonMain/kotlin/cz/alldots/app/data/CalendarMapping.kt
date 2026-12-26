@@ -87,7 +87,8 @@ private fun TimelineEntryDto.toStored(entryKind: CalendarEntryKind): CalendarEnt
         travelMinutes = travelMinutes,
         notifications = notifications ?: false,
         alarm = (alarm ?: false) && entryKind == CalendarEntryKind.TASK,
-        projectColor = if (entryKind == CalendarEntryKind.TASK) project?.color else null,
+        projectColor = project?.color,
+        projectId = project?.id,
     )
 }
 
