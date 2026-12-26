@@ -5275,7 +5275,6 @@ export const ROUTE_CASES: Record<string, RouteCase> = {
         POST(`/api/spaces/${id}/invitations/${invitationId}/revoke`),
       );
     }),
-  // B names a project of a space of A's and an item of A's own: the answer of unknown ids, and neither gets a row.
   "list the places of shared projects": async () => {
     const { projectId } = await projectSharedWithA();
     await sendOk(a.member, PUT(`/api/shared-projects/${projectId}/place`, { areas: [] }));
@@ -5302,6 +5301,7 @@ export const ROUTE_CASES: Record<string, RouteCase> = {
     await sendOk(a.member, GET(`/api/projects/${projectId}/personal-links`));
     await expectForeign404(b.member, [projectId], ([id]) => GET(`/api/projects/${id}/personal-links`));
   },
+  // B names a project of a space of A's and an item of A's own: the answer of unknown ids, and neither gets a row.
   "bring a person or company into a shared project": () =>
     leavesAUnchanged(async () => {
       const { spaceId, projectId } = await spaceWithProject(a.member);

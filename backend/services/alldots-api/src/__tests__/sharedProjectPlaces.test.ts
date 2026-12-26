@@ -14,6 +14,7 @@ import {
 import {
   asEditor,
   endShare,
+  purgeSpace,
   purgeSpaceTrash,
   runQueuedSharedProjectJobs,
   shareWithEditor,
@@ -497,5 +498,51 @@ describe("a shared project in a person's own list", () => {
 
     expect(answer.status).toBeGreaterThanOrEqual(400);
     expect(await count()).toBe(before);
+  });
+
+  it("takes the places of a purged space away", async () => {
+    const { editor, project, spaceId } = await shared();
+    const put = await harness.call(editor, "PUT", `/api/shared-projects/${project.id}/place`, { areas: [] });
+    expect(put.status).toBe(200);
+
+    await purgeSpace(harness.runtimePool, spaceId);
+    await runJobs(editor);
+
+    expect(await rowsOf(editor)).toEqual([]);
+  });
+
+  it("refuses a trashed parent, one below the shared project and a thread's project", async () => {
+    const { owner, project } = await shared();
+    const gone = await make(owner, "projects", { name: "Gone" });
+    const below = await make(owner, "projects", { name: "Below" });
+    await owner.world.run(() => owner.world.cp.softDeleteItem(owner.world.projectsDatabaseId, gone));
+    const linkedBelow = await harness.call(owner, "PUT", `/api/items/${project.id}/relations/subprojects/${below}`, {});
+    expect(linkedBelow.status).toBe(200);
+
+    for (const parentProjectId of [gone, below]) {
+      const put = await harness.call(owner, "PUT", `/api/shared-projects/${project.id}/place`, { parentProjectId });
+      expect(put.status).toBe(400);
+    }
+
+    const thread = await make(owner, "threads", {});
+    const linked = await harness.call(owner, "PUT", `/api/items/${thread}/relations/project/${project.id}`, {});
+    expect(linked).toMatchObject({ status: 409, body: { error: { code: "item_link_elsewhere" } } });
+  });
+
+  it("leaves a health record that is shown to everybody at the project out of the own links", async () => {
+    const { owner, project, spaceId } = await shared();
+    const record = await make(owner, "healthRecords", { name: "Checkup" });
+    const put = await harness.call(owner, "PUT", `/api/items/${record}/relations/tasks/${project.dig}`, {});
+    expect(put.status).toBe(200);
+    expect(await groupCounts(owner, project.id)).toMatchObject({ healthRecords: 1 });
+
+    // Raw SQL: only the sharing of a record writes its copy row, and needs the record's files.
+    await harness.adminPool.query(
+      `INSERT INTO project_transfer_copies (tenant_id, space_tenant_id, kind, original_id, copy_id, base, shown_project_ids)
+       VALUES ($1, $2, 'healthRecord', $3, gen_random_uuid(), '{}', $4::uuid[])`,
+      [owner.tenantId, spaceId, record, [project.id]],
+    );
+
+    expect(await groupCounts(owner, project.id)).not.toHaveProperty("healthRecords");
   });
 });
