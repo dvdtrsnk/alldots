@@ -43,6 +43,8 @@ export interface RelationExpansionOptions {
    * database in `unreadableDatabaseIds`. Set for an agent's project only.
    */
   hideInheritedSensitiveTargets?: boolean;
+  /** Leaves out the targets in shared projects. Set for every reader but the person. */
+  hidePointerTargets?: boolean;
 }
 /**
  * Hides relation targets in databases the reader may not read, and for an agent's project the targets
@@ -61,6 +63,7 @@ export async function expansionForReader(
     closedDatabaseIds: await listClosedAppModuleDatabaseIds(client, { lock: "" }),
     hideAppModuleSatellites: true,
     ...(typeof reader === "string" ? { hideInheritedSensitiveTargets: true } : {}),
+    ...(typeof reader === "object" && "person" in reader ? {} : { hidePointerTargets: true }),
   };
 }
 
@@ -336,8 +339,8 @@ export async function expandItemRelations(
     metadata[entry.key] = { blobId: row.id, byteSize: row.byte_size, mimeType: row.mime_type, filename: row.filename };
     blobs.set(entry.itemId, metadata);
   }
-  // An agent reads none: it acts in one tenant.
-  const spaceTargets = options.hideInheritedSensitiveTargets
+  // An agent and an external client read none: they act in one tenant.
+  const spaceTargets = options.hidePointerTargets
     ? []
     : await listSpaceTargets(
         client,

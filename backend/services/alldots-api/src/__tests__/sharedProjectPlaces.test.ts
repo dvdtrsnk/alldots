@@ -1,7 +1,16 @@
 import { randomUUID } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
-import { ensureJournalPeriodDoc, withTransaction } from "@alldots/data";
+import {
+  CardinalityViolationError,
+  createCollectionMetadataResolver,
+  type DatabaseReader,
+  ensureJournalPeriodDoc,
+  loadFullModuleRegistry,
+  PERSON_READER,
+  setRelationWithClient,
+  withTransaction,
+} from "@alldots/data";
 import {
   asEditor,
   endShare,
@@ -264,5 +273,46 @@ describe("a shared project in a person's own list", () => {
     expect(await tagsOf(sub)).toEqual(areas.slice(2));
     expect(await tagsOf(deep)).toEqual([]);
     expect(await tagsOf(made)).toEqual(areas.slice(2));
+  });
+
+  it("holds one value over pointers, and keeps them from agents and external clients", async () => {
+    const { owner, project, child } = await shared();
+    const { world } = owner;
+    const task = await make(owner, "tasks", { name: "Mine" });
+    const tasks = world.databaseId("tasks");
+
+    const statuses = await Promise.all(
+      [project.id, child].map(
+        async (target) =>
+          (await harness.call(owner, "PUT", `/api/items/${task}/relations/project/${target}`, {})).status,
+      ),
+    );
+    expect(statuses.filter((status) => status === 200)).toHaveLength(1);
+    const { rows } = await harness.adminPool.query<{ target: string }>(
+      "SELECT item_a AS target FROM personal_space_links WHERE tenant_id = $1 AND item_b = $2",
+      [owner.tenantId, task],
+    );
+    expect(rows).toHaveLength(1);
+
+    const relation = await world.run(() => world.cp.getPropertyByKey(tasks, "project"));
+    if (!relation) throw new Error("Tasks has no project");
+    const cleared = world.run(() =>
+      withTransaction(harness.runtimePool, (client) =>
+        setRelationWithClient(
+          client,
+          { relationPropertyId: relation.id, callerItemId: task, targetItemId: null },
+          world.agentWriter(child),
+        ),
+      ),
+    );
+    await expect(cleared).rejects.toThrow(CardinalityViolationError);
+
+    const resolver = await createCollectionMetadataResolver(await loadFullModuleRegistry());
+    const seenBy = (reader: DatabaseReader) =>
+      world.run(() => world.cp.getItem(tasks, task, { relations: { project: [] }, resolver }, reader));
+    expect(await seenBy(PERSON_READER)).toMatchObject({
+      relations: { project: [{ id: rows[0]?.target, spaceId: expect.any(String) }] },
+    });
+    expect(await seenBy({ externalClient: true })).toMatchObject({ relations: { project: [] } });
   });
 });

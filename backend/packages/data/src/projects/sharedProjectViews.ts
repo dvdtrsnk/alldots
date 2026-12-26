@@ -145,7 +145,7 @@ async function findSharedProject<T>(
 }
 
 /** The area options of the person's own projects, their column held so an option cannot be removed meanwhile. */
-async function assertOwnAreas(client: PoolClient, areas: readonly string[]): Promise<void> {
+async function lockOwnAreaOptions(client: PoolClient): Promise<Set<string>> {
   const projects = await getDatabaseByModuleId(client, PROJECTS_MODULE_ID);
   const property = projects && (await getPropertyByKey(client, projects.id, "tags"));
   if (!property) throw new Error("The tenant has no areas of projects");
@@ -155,10 +155,7 @@ async function assertOwnAreas(client: PoolClient, areas: readonly string[]): Pro
       CROSS JOIN LATERAL jsonb_array_elements(coalesce(locked.config -> 'options', '[]')) option`,
     [property.id],
   );
-  const options = new Set(rows.map((row) => row.key));
-  if (areas.some((area) => !options.has(area))) {
-    throw new ValidationError("'areas' must be options of your projects' areas", { field: "areas" });
-  }
+  return new Set(rows.map((row) => row.key));
 }
 
 /** Refuses a parent that is no live project of the person's own, or one they put below the shared project. */
@@ -201,7 +198,11 @@ export async function setSharedProjectPlace(
       throw new NotFoundError("Project not found");
     }
     const areas = change.areas === undefined ? undefined : [...new Set(change.areas)];
-    if (areas !== undefined && areas.length > 0) await assertOwnAreas(client, areas);
+    // Held before the rows are read, so what a new row takes from one above it is still an option.
+    const options = await lockOwnAreaOptions(client);
+    if (areas?.some((area) => !options.has(area))) {
+      throw new ValidationError("'areas' must be options of your projects' areas", { field: "areas" });
+    }
     if (parent !== undefined && parent !== null) await assertOwnParent(client, found.spaceId, parent);
     const rows = await listSharedProjectPlaces(client, found.spaceId);
     const own = new Map(rows.map((row) => [row.projectId, row]));
