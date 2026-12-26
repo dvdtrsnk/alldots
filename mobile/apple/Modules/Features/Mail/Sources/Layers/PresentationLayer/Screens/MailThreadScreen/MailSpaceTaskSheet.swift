@@ -89,14 +89,14 @@ private extension MailSpaceTaskSheet {
 
     /// Who will see the task: the members of the space, by its name once that is read.
     var notice: String {
-        guard let space = state.link?.spaceName else {
+        guard let space = state.taskForm?.project.spaceName else {
             return String(localized: "mail.space.task.notice", bundle: .module)
         }
         return String(format: String(localized: "mail.space.task.noticeIn", bundle: .module), locale: .current, space)
     }
 
     var canCreate: Bool {
-        !state.creatingTask && state.link != nil && !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        !state.creatingTask && state.taskForm != nil && !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     func create() {
