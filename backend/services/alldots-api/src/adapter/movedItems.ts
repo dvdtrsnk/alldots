@@ -10,6 +10,7 @@ import {
   removePointers,
   ConflictError,
   createChokePoint,
+  PERSON_READER,
   ValidationError,
   ChokePointError,
   findActionItemTask,
@@ -352,8 +353,14 @@ async function storedFilterIds(pool: Pool, request: FollowedRequest, tenantId: s
   const user = userOf(request.session);
   const place = (await listPlaces(pool, user)).find((candidate) => candidate.tenantId === tenantId);
   if (!place) return [];
-  const view = await inPlace(user, place, () => createChokePoint(pool).getView(viewId));
-  return wholeIds(view?.config.filter);
+  try {
+    const view = await inPlace(user, place, () => createChokePoint(pool).getView(viewId, PERSON_READER));
+    return wholeIds(view?.config.filter);
+  } catch (error) {
+    // A view the person cannot read is left to the route, which answers it as a view that does not exist.
+    if (error instanceof ChokePointError && error.code === "not_found") return [];
+    throw error;
+  }
 }
 
 /** Refuses a read whose query or filter names an item that another tenant of the user holds. */

@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { runAsSystem, runInSpace } from "@alldots/shared";
@@ -478,6 +479,28 @@ describe("a late write to what moved", () => {
     // A filter the request sends takes the stored one's place.
     const other = { type: "is_not_empty", property: "name" };
     expect((await call(owner, "POST", view, { filter: other })).status).toBe(200);
+  });
+
+  it("answers a view of a switched off app module as unknown, whatever its stored filter names", async () => {
+    const owner = await newPerson();
+    const project = await newProject(owner);
+    const { world } = owner;
+    await world.run(() => enableAppModulesForTest(harness.runtimePool, "transcripts"));
+    const made = await call(owner, "POST", `/api/databases/${world.databaseId("transcripts")}/views`, {
+      name: "Of the garden",
+      type: "table",
+      config: { filter: { type: "relation_contains", property: "project", value: project.id } },
+    });
+    const viewId = itemBody.pick({ id: true }).parse(made.body).id;
+    await share(owner, project.id);
+    expect((await call(owner, "POST", `/api/views/${viewId}/query`, {})).status).toBe(410);
+    await world.run(() => setAppModulesForTest(harness.runtimePool, { transcripts: false }));
+
+    const unknown = randomUUID();
+    const closed = await call(owner, "POST", `/api/views/${viewId}/query`, {});
+    const missing = await call(owner, "POST", `/api/views/${unknown}/query`, {});
+    expect(closed.status).toBe(404);
+    expect(JSON.stringify(closed.body).replaceAll(viewId, unknown)).toBe(JSON.stringify(missing.body));
   });
 
   it("says a column the return renamed by its new key, wherever a late write names one", async () => {
