@@ -12,7 +12,7 @@ import { getItemById } from "../chokePoint/itemsStore.js";
 import { updateItemWithClient } from "../chokePoint/itemWrites.js";
 import { withTransaction } from "../db/pool.js";
 import { EVENTS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
-import { listSpaceMembers } from "../tenancy/membershipsStore.js";
+import { getActiveSpaceMembership, listSpaceMembers } from "../tenancy/membershipsStore.js";
 import { getEventCalendarFacts } from "./eventCalendarFactsStore.js";
 import { setSharedCompanionShown, type SharedCompanion } from "./sharedCompanionEvents.js";
 
@@ -76,7 +76,7 @@ async function readOwner(pool: Pool, spaceId: string): Promise<{ userId: string;
   );
 }
 
-/** `work` in the space's scope as its owner, with the live Event or `null`. */
+/** `work` in the space's scope as its owner, told whether the Event is live; `false` once they own it no more. */
 function inSpaceWithEvent(
   pool: Pool,
   spaceId: string,
@@ -87,6 +87,8 @@ function inSpaceWithEvent(
   return runDetachedAsSystem("shared-companion", () =>
     runInSpace(spaceId, { userId, role: "owner" }, () =>
       withTransaction(pool, async (client) => {
+        const membership = await getActiveSpaceMembership(client, spaceId, userId, { lock: "share" });
+        if (membership?.role !== "owner") return false;
         const events = await getDatabaseByModuleId(client, EVENTS_MODULE_ID);
         if (events === null) return false;
         const item = await getItemById(client, events.id, eventId);

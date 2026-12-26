@@ -214,6 +214,7 @@ export const manifest: ModuleManifest = {
       method: "GET",
       path: "/api/calendar/events/:id/attendance",
       handlerExport: "createEventAttendanceRouteHandler",
+      space: "read",
       // A synced Event's organizer and attendees live in its provider snapshot, which no item endpoint exposes.
       justification: "single-consumer-read",
     },
@@ -222,6 +223,7 @@ export const manifest: ModuleManifest = {
       method: "POST",
       path: "/api/calendar/events/:id/attendance/respond",
       handlerExport: "createRespondToEventAttendanceRouteHandler",
+      space: "read",
       // The invitation found or created for the meeting, its answer and the provider job commit together.
       justification: "transactional-semantics",
     },

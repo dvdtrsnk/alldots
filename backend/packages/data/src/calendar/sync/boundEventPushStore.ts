@@ -226,11 +226,6 @@ const waitingPushRow = eventItemIdRow.extend({
   last_error_code: z.string().nullable(),
 });
 
-/**
- * The changes of the series master or single Event `masterEventId` and of its occurrence items, live and trashed, made
- * under the binding, that wait for their push, in id order. Read them with the master's row locked, which a write of an
- * occurrence item takes too.
- */
 export async function hasPendingBoundEventPush(client: Queryable, masterEventId: string): Promise<boolean> {
   const { rows } = await client.query(
     `SELECT 1 FROM bound_event_push_state p
@@ -242,6 +237,11 @@ export async function hasPendingBoundEventPush(client: Queryable, masterEventId:
   return rows.length > 0;
 }
 
+/**
+ * The changes of the series master or single Event `masterEventId` and of its occurrence items, live and trashed, made
+ * under the binding, that wait for their push, in id order. Read them with the master's row locked, which a write of an
+ * occurrence item takes too.
+ */
 export async function listWaitingBoundEventPushes(
   client: Queryable,
   masterEventId: string,

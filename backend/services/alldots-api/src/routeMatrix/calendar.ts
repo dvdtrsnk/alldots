@@ -98,6 +98,7 @@ export const CALENDAR_ROUTES: RouteMatrixEntry[] = [
     surface: "api",
     public: false,
     tenancy: "tenant",
+    space: "read",
   },
   {
     name: "calendar event attendance respond",
@@ -106,6 +107,7 @@ export const CALENDAR_ROUTES: RouteMatrixEntry[] = [
     surface: "api",
     public: false,
     tenancy: "tenant",
+    space: "read",
   },
   {
     name: "calendar event invitees",
