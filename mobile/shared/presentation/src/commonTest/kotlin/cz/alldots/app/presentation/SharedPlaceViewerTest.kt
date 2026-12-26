@@ -133,6 +133,7 @@ class SharedPlaceViewerTest : ProjectSectionsTestBase() {
             ),
             SectionCase("a derived area", derived, takes = false),
             SectionCase("an own project of a space only read", otherProject, takes = false, access = viewer),
+            SectionCase("an own subproject of a space only read", childProject, takes = false, access = viewer),
             SectionCase("a shared root of a space only read", readOnlyRoot(), takes = true, access = viewer),
         )
     }

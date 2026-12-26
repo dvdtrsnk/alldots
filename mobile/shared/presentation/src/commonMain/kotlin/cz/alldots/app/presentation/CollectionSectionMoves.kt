@@ -83,26 +83,30 @@ private fun isDerived(item: CollectionItem, property: CollectionProperty) =
 private fun CollectionLoaded.leaves(item: CollectionItem): Boolean = projects?.tree?.parentOf(item.id) != null
 
 /**
- * Whether the role of the person lets [item] be moved to another section of [property]: one they only read is moved by
- * its own values alone, and one that lies under a parent only when its parent is theirs too.
+ * Whether the role of the person lets [item] be moved to another section of [property], on a screen that is
+ * [screenReadOnly]: there only a project they only read is placed. Such a project is moved by its own values alone,
+ * and one that lies under a parent only when its parent is theirs too.
  */
-private fun CollectionLoaded.mayPlace(item: CollectionItem, property: CollectionProperty): Boolean {
+private fun CollectionLoaded.mayPlace(
+    item: CollectionItem,
+    property: CollectionProperty,
+    screenReadOnly: Boolean,
+): Boolean {
     val database = opened.database
-    return !item.readOnly || (
-        item.takesFromViewer(database, property.key) &&
-            (!leaves(item) || item.takesFromViewer(database, PROJECT_PARENT_KEY))
-        )
+    if (!item.readOnly) return !screenReadOnly
+    return item.takesFromViewer(database, property.key) &&
+        (!leaves(item) || item.takesFromViewer(database, PROJECT_PARENT_KEY))
 }
 
 /**
  * Whether a move of the row [id] to another section writes something, in a list whose sections can be moved between and
- * on a screen that is [screenReadOnly], where only a project the person only reads is placed.
+ * on a screen that is [screenReadOnly].
  */
 internal fun CollectionLoaded.takesSection(id: String, screenReadOnly: Boolean): Boolean {
     val property = opened.database.sectionProperty()
     val item = items.firstOrNull { it.id == id }
     if (property == null || item == null) return false
-    return (!screenReadOnly || item.readOnly) && mayPlace(item, property) && !isDerived(item, property)
+    return mayPlace(item, property, screenReadOnly) && !isDerived(item, property)
 }
 
 /**
@@ -140,7 +144,7 @@ internal class CollectionSectionMoves(
         if (property == null || item == null) return
         val leaves = current.leaves(item)
         when {
-            !current.mayPlace(item, property) -> Unit
+            !current.mayPlace(item, property, host.state.readOnly) -> Unit
             writing.isWriting(item.id) -> Unit
             action.from == action.to && !leaves -> Unit
             !host.state.sectionsMovable || isDerived(item, property) ->

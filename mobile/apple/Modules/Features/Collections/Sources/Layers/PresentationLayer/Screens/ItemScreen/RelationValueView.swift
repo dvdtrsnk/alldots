@@ -143,10 +143,3 @@ private extension WrappingChips {
         return (CGSize(width: widest, height: top + rowHeight), origins)
     }
 }
-
-// MARK: - Shared projects
-extension FieldTarget {
-
-    /// Whether the target is the root of a shared project, which carries the mark.
-    var isSharedProject: Bool { isShared && databaseKey == DatabaseKey.projects }
-}
