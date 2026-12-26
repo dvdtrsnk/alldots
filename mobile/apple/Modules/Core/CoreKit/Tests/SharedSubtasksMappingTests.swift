@@ -46,7 +46,7 @@ final class SharedSubtasksMappingTests: XCTestCase {
             timeFrom: nil, timeTo: nil, allDay: false, lengthMinutes: nil, repeat: .none, repeatRule: nil,
             repeatRevision: 0, seriesEnd: nil, canSkipOccurrence: false, project: nil, people: [], files: [],
             hostEvents: [], company: nil, projectLink: nil, peopleLink: nil, choices: .idle, projectChoices: [],
-            projectSearch: "", personChoices: [], notice: nil, attendance: nil, repeating: false, askingScope: false,
+            projectSearch: "", personChoices: [], ownPersonChoices: [], bring: nil, notice: nil, attendance: nil, repeating: false, askingScope: false,
             sentAnswer: nil, canTrackHabit: false, habit: false, habitSaving: false,
             parent: parent, canHaveSubtasks: true, subtasks: subtasks, calendar: nil,
             alertMinutes: nil, travelMinutes: nil, url: "", saving: false,

@@ -161,13 +161,23 @@ public struct PickerView: Equatable, Sendable {
     public let loading: Bool
     public let failure: Failed?
     public let candidates: [FieldTarget]
+    /// In a shared project, the person's own items that have no copy there; they are listed after `candidates`.
+    public let own: [FieldTarget]
 
-    public init(propertyKey: String, name: String, loading: Bool, failure: Failed?, candidates: [FieldTarget]) {
+    public init(
+        propertyKey: String,
+        name: String,
+        loading: Bool,
+        failure: Failed?,
+        candidates: [FieldTarget],
+        own: [FieldTarget] = []
+    ) {
         self.propertyKey = propertyKey
         self.name = name
         self.loading = loading
         self.failure = failure
         self.candidates = candidates
+        self.own = own
     }
 }
 
@@ -225,6 +235,14 @@ public struct ItemState: Equatable, Sendable {
     public var unavailableProjects: [String]
     /// Why the event's calendar keeps the person from changing what it holds and from deleting it.
     public var calendarLock: EventLock?
+    /// The item is a copy of a health record, or a file or subpage of one: it is read-only.
+    public var sharedRecord: SharedRecord?
+    /// The question before something of the person's own is brought into a shared project.
+    public var bring: BringQuestion?
+    /// The question before a health record is taken out of a project.
+    public var question: RecordTakeOut?
+    /// The last write the server refused because it changed a copy of a health record.
+    public var refusal: LockRefusal?
 
     public init(
         phase: ItemPhase = .loading,
@@ -250,7 +268,11 @@ public struct ItemState: Equatable, Sendable {
         move: ItemMoveView = ItemMoveView(),
         personalLinks: [PersonalLinkGroup] = [],
         unavailableProjects: [String] = [],
-        calendarLock: EventLock? = nil
+        calendarLock: EventLock? = nil,
+        sharedRecord: SharedRecord? = nil,
+        bring: BringQuestion? = nil,
+        question: RecordTakeOut? = nil,
+        refusal: LockRefusal? = nil
     ) {
         self.phase = phase
         self.failure = failure
@@ -276,6 +298,10 @@ public struct ItemState: Equatable, Sendable {
         self.personalLinks = personalLinks
         self.unavailableProjects = unavailableProjects
         self.calendarLock = calendarLock
+        self.sharedRecord = sharedRecord
+        self.bring = bring
+        self.question = question
+        self.refusal = refusal
     }
 }
 
@@ -288,6 +314,14 @@ public enum ItemAction: Equatable, Sendable {
     /// Sends the move offered in `move`.
     case confirmMove
     case dismissMove
+    /// Brings what `bring` asks about into the shared project and links the copy.
+    case confirmBring
+    /// Writes the person's own link instead, which only they see.
+    case linkOnlyForMe
+    case dismissBring
+    /// Takes the health record of `question` out of its project for everybody.
+    case confirmTakeOut
+    case dismissTakeOut
     case edit(Edit)
     case picker(Picker)
     case page(Page)

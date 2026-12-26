@@ -20,5 +20,7 @@ final class SharedEventLockMappingTests: XCTestCase {
 
     func testTheRefusalIsMapped() {
         XCTAssertEqual(CoreKit.LockRefusal(SharedSDK.LockRefusal.eventLocked), .eventLocked)
+        XCTAssertEqual(CoreKit.LockRefusal(SharedSDK.LockRefusal.recordLocked), .recordLocked)
+        XCTAssertEqual(CoreKit.LockRefusal.allCases.count, 2)
     }
 }

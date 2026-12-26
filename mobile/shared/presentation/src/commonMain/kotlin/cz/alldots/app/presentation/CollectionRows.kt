@@ -40,7 +40,7 @@ internal fun CollectionItem.toRow(database: CollectionDatabase, subtreeOf: Strin
         color = (values[COLOR_KEY] as? FieldValue.Text)?.text?.takeIf(HEX_COLOR::matches),
         spaceId = tenant.spaceId,
         isShared = shared,
-        readOnly = readOnly,
+        readOnly = readOnly || sharedRecord != null,
     )
 }
 

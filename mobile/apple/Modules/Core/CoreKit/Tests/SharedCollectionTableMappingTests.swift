@@ -134,8 +134,10 @@ private extension SharedCollectionTableMappingTests {
             titleName: "Name",
             columns: [status, file],
             rows: [
-                SharedSDK.CollectionTableRow(itemId: "p1", cells: [held, derived], picture: picture, calendarLock: nil),
-                SharedSDK.CollectionTableRow(itemId: "e1", cells: [], picture: nil, calendarLock: .guestsInvited)
+                SharedSDK.CollectionTableRow(itemId: "p1", cells: [held, derived], picture: picture, calendarLock: nil,
+                    sharedRecord: nil),
+                SharedSDK.CollectionTableRow(itemId: "e1", cells: [], picture: nil, calendarLock: .guestsInvited,
+                    sharedRecord: nil)
             ],
             sort: SharedSDK.ColumnSort(propertyKey: "status", descending: true)
         )
