@@ -33,6 +33,7 @@ import {
 } from "../mailDraftRouteHandlers.js";
 import { sendMailDraft } from "../mailDraftSend.js";
 import { createMailThreadGetUserTool } from "../mailAgentTools.js";
+import { queueMailboxThreadSharing } from "../sharedMail/mailThreadSharing.js";
 import { addThreadToSpaceProject, reconcileThreadAdds, removeKeptThread } from "../sharedMail/threadSharing.js";
 import { readThreadWithAliases } from "../sharedMail/personalConversation.js";
 import { createMailThreadTaskCreateRouteHandler } from "../mailThreadTaskRouteHandlers.js";
@@ -370,7 +371,7 @@ describe("the mail of a shared project", () => {
     expect((await threadDetail(owner)).messages).toHaveLength(4);
   });
 
-  it("stops asking for a text the provider no longer holds", async () => {
+  it("ends the job without a retry for a gone message and asks once more after a sync", async () => {
     const threadId = await conversation();
     let asked = 0;
     providerBody = () => {
@@ -379,14 +380,22 @@ describe("the mail of a shared project", () => {
     };
     await share(editor, threadId);
 
+    // Ends normally, so the queue does not run it again.
     await runShare(editor, threadId);
-    await runShare(editor, threadId);
-
     expect(asked).toBe(1);
     const missing = (await threadDetail(owner)).messages[1];
-    expect(await inSpaceAs(owner, () => readSpaceMailContent(pool, missing?.emailId ?? "", false))).toMatchObject({
-      reason: "messageNotFound",
-    });
+    const content = () => inSpaceAs(owner, () => readSpaceMailContent(pool, missing?.emailId ?? "", false));
+    expect(await content()).toMatchObject({ reason: "messageNotFound" });
+
+    await takeShareJobs();
+    await inMember(editor, () =>
+      withTransaction(pool, (client) => queueMailboxThreadSharing(client, editor.mailbox.id)),
+    );
+    expect(await takeShareJobs()).toEqual([{ spaceId, threadId }]);
+    providerBody = () => Promise.resolve("back from the trash");
+    await runShare(editor, threadId);
+
+    expect(await content()).toMatchObject({ contentState: "full", reason: null });
   });
 
   it.each([

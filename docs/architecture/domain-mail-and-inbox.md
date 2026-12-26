@@ -993,8 +993,8 @@ changed since (`mail/mailThreadChanges.ts`, hooks in `mail/mailThreadChangeHooks
   at most three at a time, logged as the adder's access. What cannot be read is recorded in `content_error`
   (`mailboxUnavailable`, `reauthorizationRequired`, `messageNotFound`, `providerUnreachable`, `attachmentTooLarge`);
   the job is retried with the queue's delays and queued again after a successful sync of the mailbox while something is
-  missing. `messageNotFound` and `attachmentTooLarge` are final: the message keeps its snippet and is not asked for
-  again.
+  missing. `messageNotFound` and `attachmentTooLarge` are not retried by the job that met them; a message that is
+  gone is asked for once more by the job a later sync queues, so one restored from Trash gets its text.
 - A commit that puts a message into a linked thread, or merges threads, queues the job for every linked space. The job
   makes a source only for a pending link: with the source removed or missing, the user no owner or editor any more, or
   the space not active, nothing is added. A message the provider deleted stays. A personal merge moves the links and the sources to the
