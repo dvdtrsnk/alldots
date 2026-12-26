@@ -66,7 +66,8 @@ internal fun collectionState(
         ?: sectionsOf(rows, database, layout, axis, opened.today)
     val movable = sectioned != null && !sectioned.system
     val nested = tree != null && movable && layout == CollectionLayout.LIST
-    val shown = if (nested) tree.nest(loaded, sections, statusOrder) else sections
+    val nestedSections = if (nested) tree.nest(loaded, sections, statusOrder) else sections
+    val shown = nestedSections.map { it.marked { row -> movable && loaded.takesSection(row.id, previous.readOnly) } }
     return CollectionState(
         phase = if (rows.isEmpty()) CollectionPhase.EMPTY else CollectionPhase.CONTENT,
         header = database.header(),
@@ -98,6 +99,12 @@ internal fun collectionState(
         move = previous.move,
     )
 }
+
+/** [this] with each of its rows, flat and nested, saying whether it takes another section. */
+private fun CollectionSection.marked(takes: (CollectionRow) -> Boolean) = copy(
+    rows = rows.map { it.copy(takesNewSection = takes(it)) },
+    tree = tree.map { it.copy(row = it.row.copy(takesNewSection = takes(it.row))) },
+)
 
 /**
  * The property a move to another section of [layout] writes: the one the list is [sectioned] by, else the one its

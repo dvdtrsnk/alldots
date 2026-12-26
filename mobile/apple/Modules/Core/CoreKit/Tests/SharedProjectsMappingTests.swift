@@ -24,13 +24,13 @@ final class SharedProjectsMappingTests: XCTestCase {
         let row = SharedSDK.CollectionRow(
             id: "g", title: "Garden", group: nil, date: nil, subtitle: [], fileType: nil, rating: nil,
             subproject: nil, subprojectColor: nil, color: nil, spaceId: "s1", isShared: true, readOnly: true,
-            takesNewParent: false
+            takesNewParent: false, takesNewSection: false
         )
         XCTAssertEqual(
             SharedCollectionScreenModel.row(row),
             CollectionRow(
                 id: "g", title: "Garden", group: nil, date: nil, subtitle: [], fileType: nil,
-                spaceId: "s1", isShared: true, readOnly: true, takesNewParent: false
+                spaceId: "s1", isShared: true, readOnly: true, takesNewParent: false, takesNewSection: false
             )
         )
         let candidate = SharedSDK.MoveCandidate(

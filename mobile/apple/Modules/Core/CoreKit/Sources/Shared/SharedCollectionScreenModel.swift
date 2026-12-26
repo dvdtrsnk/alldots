@@ -267,7 +267,8 @@ extension SharedCollectionScreenModel {
             spaceId: row.spaceId,
             isShared: row.isShared,
             readOnly: row.readOnly,
-            takesNewParent: row.takesNewParent
+            takesNewParent: row.takesNewParent,
+            takesNewSection: row.takesNewSection
         )
     }
 

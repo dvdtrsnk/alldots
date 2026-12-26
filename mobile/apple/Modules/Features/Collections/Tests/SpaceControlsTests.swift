@@ -42,7 +42,6 @@ final class SpaceControlsTests: XCTestCase {
             let controls = SpaceControls().controls(of: item)
             XCTAssertEqual(controls.canEdit, row.edits, row.name)
             XCTAssertEqual(controls.showsPersonalFeatures, row.spaceId == nil, row.name)
-            XCTAssertEqual(SpaceControls().movesToSection(item), row.edits || row.shared, row.name)
         }
     }
 

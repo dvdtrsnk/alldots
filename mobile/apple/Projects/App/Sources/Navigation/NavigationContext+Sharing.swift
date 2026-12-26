@@ -29,7 +29,7 @@ extension NavigationContext {
     /// sheet other than the project's sharing is over the page, so that nothing typed there is lost, the leaving waits
     /// until that sheet closes.
     func closeProject(_ projectId: String, ifInFrontOf tab: AppTab) {
-        abandonedProjects[tab] = projectId
+        abandonedProjects[tab, default: []].insert(projectId)
         leaveAbandonedProjects()
     }
 
@@ -45,8 +45,9 @@ extension NavigationContext {
     /// Leaves each project whose leaving waits and can happen now. A page that is no longer on top is let be.
     func leaveAbandonedProjects() {
         guard !isBlocked else { return }
-        for (tab, projectId) in abandonedProjects {
-            guard let stack = layers(of: tab).first, case .collectionItem(projectId, _, _, _) = stack.top else {
+        for (tab, projectIds) in abandonedProjects {
+            guard let stack = layers(of: tab).first, case .collectionItem(let projectId, _, _, _) = stack.top,
+                  projectIds.contains(projectId) else {
                 abandonedProjects[tab] = nil
                 continue
             }

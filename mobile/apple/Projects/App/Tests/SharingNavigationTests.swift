@@ -95,6 +95,21 @@ final class SharingNavigationTests: XCTestCase {
     }
 
     @MainActor
+    func testASecondDeletionDoesNotForgetTheOneWaitingForItsSheet() {
+        let context = NavigationContext()
+        let stacks = registerAll(context)
+        context.push(project("p1", space: "s1"), in: .overview)
+        context.presentSheet(.profile(), from: .overview)
+        AppSharingRouter(context: context, tab: .overview, projectId: "p1").closeAbandonedProject()
+
+        AppSharingRouter(context: context, tab: .overview, projectId: "p2").closeAbandonedProject()
+        stacks[.overview]?.dismissPresented()
+        context.closeLostSpaces()
+
+        XCTAssertEqual(stacks[.overview]?.pushed, [])
+    }
+
+    @MainActor
     func testTheWaitForAnAbandonedDeletionEndsWithTheSessionAndWithTheWindow() async throws {
         for endsSession in [true, false] {
             var context: NavigationContext? = NavigationContext()

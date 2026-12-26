@@ -132,7 +132,7 @@ class CollectionViewModel internal constructor(
         followReadOnly(access) { only ->
             readOnly = only
             update { it }
-            if (state.value.table != null) loaded?.let(::show)
+            loaded?.let(::show)
         }
         reloadOnChanges(changes) { onAction(CollectionAction.Refresh) }
         finishWhenSwitchedOff(

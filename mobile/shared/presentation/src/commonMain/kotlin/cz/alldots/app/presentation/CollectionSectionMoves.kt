@@ -75,6 +75,36 @@ internal fun movedChoices(property: CollectionProperty, held: List<String>, from
         else -> FieldValue.Choices((held - from).let { if (to in it) it else it + to })
     }
 
+/** Whether the value of [property] of [item] is worked out, so a move does not write it. */
+private fun isDerived(item: CollectionItem, property: CollectionProperty) =
+    item.origins[property.key]?.kind == ValueKind.DERIVED
+
+/** Whether [item] lies under another project in what is loaded. */
+private fun CollectionLoaded.leaves(item: CollectionItem): Boolean = projects?.tree?.parentOf(item.id) != null
+
+/**
+ * Whether the role of the person lets [item] be moved to another section of [property]: one they only read is moved by
+ * its own values alone, and one that lies under a parent only when its parent is theirs too.
+ */
+private fun CollectionLoaded.mayPlace(item: CollectionItem, property: CollectionProperty): Boolean {
+    val database = opened.database
+    return !item.readOnly || (
+        item.takesFromViewer(database, property.key) &&
+            (!leaves(item) || item.takesFromViewer(database, PROJECT_PARENT_KEY))
+        )
+}
+
+/**
+ * Whether a move of the row [id] to another section writes something, in a list whose sections can be moved between and
+ * on a screen that is [screenReadOnly], where only a project the person only reads is placed.
+ */
+internal fun CollectionLoaded.takesSection(id: String, screenReadOnly: Boolean): Boolean {
+    val property = opened.database.sectionProperty()
+    val item = items.firstOrNull { it.id == id }
+    if (property == null || item == null) return false
+    return (!screenReadOnly || item.readOnly) && mayPlace(item, property) && !isDerived(item, property)
+}
+
 /**
  * Moving items between the sections of the section property: a move is shown at once and its new value written. A
  * move of an item whose earlier write is still running is ignored, because it would write over that write's version.
@@ -108,17 +138,12 @@ internal class CollectionSectionMoves(
         val property = current.opened.database.sectionProperty()
         val item = current.items.firstOrNull { it.id == action.itemId }
         if (property == null || item == null) return
-        val leaves = current.leaves(item.id)
-        val database = current.opened.database
-        val refused = item.readOnly && (
-            !item.takesFromViewer(database, property.key) ||
-                (leaves && !item.takesFromViewer(database, PROJECT_PARENT_KEY))
-            )
+        val leaves = current.leaves(item)
         when {
-            refused -> Unit
+            !current.mayPlace(item, property) -> Unit
             writing.isWriting(item.id) -> Unit
             action.from == action.to && !leaves -> Unit
-            !host.state.sectionsMovable || item.origins[property.key]?.kind == ValueKind.DERIVED ->
+            !host.state.sectionsMovable || isDerived(item, property) ->
                 host.update { it.copy(writeFailure = Failed(FailureKind.REJECTED)) }
             else -> write(current.opened.database, property, item, action, leaves)
         }
@@ -127,9 +152,6 @@ internal class CollectionSectionMoves(
     fun cancel() {
         writing.cancel()
     }
-
-    /** Whether the project [id] lies under another one in what is loaded. */
-    private fun CollectionLoaded.leaves(id: String): Boolean = projects?.tree?.parentOf(id) != null
 
     private fun write(
         database: CollectionDatabase,

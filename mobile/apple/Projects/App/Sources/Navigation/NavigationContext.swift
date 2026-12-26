@@ -33,7 +33,7 @@ final class NavigationContext {
     /// project of each.
     private var lostSpaces: [String: String?] = [:]
     /// The deleted project each tab is still to leave.
-    var abandonedProjects: [AppTab: String] = [:]
+    var abandonedProjects: [AppTab: Set<String>] = [:]
     /// The waits for deletions whose sheets were closed, which end with the session and with the window.
     var abandonedDeletions: [Task<Void, Never>] = []
 

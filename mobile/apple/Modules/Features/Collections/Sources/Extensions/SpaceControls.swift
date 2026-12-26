@@ -38,12 +38,6 @@ struct SpaceControls: Equatable {
         SpaceControls(inSpace: inSpace || row.spaceId != nil, readOnly: readOnly || row.readOnly)
     }
 
-    /// Whether `row` of a list without the tree can be dragged to another section: the area of a shared project is the
-    /// person's own, also where they only read it.
-    func movesToSection(_ row: CollectionRow) -> Bool {
-        row.isShared ? row.takesNewParent : controls(of: row).canEdit
-    }
-
     /// The collections connected to an item that a space has: its mail threads are not among them.
     func related(_ related: [RelatedView]) -> [RelatedView] {
         showsPersonalFeatures ? related : related.filter { $0.databaseKey != DatabaseKey.threads }
