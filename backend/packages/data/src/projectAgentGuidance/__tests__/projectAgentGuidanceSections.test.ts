@@ -65,6 +65,7 @@ describe("project agent guidance sections", () => {
         sections: { purpose: "", allowed: "", notAllowed: "", generalInstructions: "" },
         updatedAt: null,
         ownerUserId: null,
+        proposed: null,
       });
       const noOp = await save(
         context(project, user, {

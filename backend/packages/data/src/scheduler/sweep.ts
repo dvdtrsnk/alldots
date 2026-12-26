@@ -9,7 +9,7 @@ import { writeNotification } from "../notifications/notify.js";
 import { raiseAgentHeartbeatProblem, resolveAgentHeartbeatProblem } from "../semp/agentProblems.js";
 import {
   failHeartbeatOccurrence,
-  getHeartbeat,
+  getFireableHeartbeat,
   prepareHeartbeatOccurrenceFire,
   recordHeartbeatFailure,
   recordHeartbeatFireSetupFailure,
@@ -231,7 +231,7 @@ function createHeartbeatFireTaskForAffinity(
     let heartbeat;
     try {
       try {
-        heartbeat = await getHeartbeat(readClient, payload.heartbeatId, moduleRuleKinds);
+        heartbeat = await getFireableHeartbeat(readClient, payload.heartbeatId, moduleRuleKinds);
       } finally {
         readClient.release();
       }
@@ -243,7 +243,7 @@ function createHeartbeatFireTaskForAffinity(
       await recordHeartbeatFailure(pool, payload.heartbeatId, err.message);
       return;
     }
-    if (!heartbeat) return; // deleted after enqueue
+    if (!heartbeat) return; // deleted, moved on or waiting for a review since the enqueue
 
     const isFinalAttempt = helpers.job.attempts >= helpers.job.max_attempts;
     try {

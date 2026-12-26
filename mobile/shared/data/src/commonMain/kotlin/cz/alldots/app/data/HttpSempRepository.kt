@@ -1,6 +1,7 @@
 package cz.alldots.app.data
 
 import cz.alldots.app.core.FailureKind
+import cz.alldots.app.domain.ItemTenants
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.SempMessagesPage
 import cz.alldots.app.domain.SempRefInput
@@ -12,6 +13,7 @@ import cz.alldots.app.domain.SempThread
 import cz.alldots.app.domain.SempThreadsPage
 import cz.alldots.app.domain.SempThreadsQuery
 import cz.alldots.app.domain.map
+import cz.alldots.app.domain.spaceId
 import cz.alldots.app.domain.then
 import io.ktor.http.HttpMethod
 import kotlinx.serialization.encodeToString
@@ -23,9 +25,14 @@ private const val MESSAGES_PAGE_SIZE = 50
  * The Semp chats over the backend: `GET /api/semp/threads` for the history, the thread and its messages under
  * `/api/semp/threads/:id`, and `POST` to queue a message, retry a failed reply or write an answer again. A sent
  * message is answered with ids only; the reply is read later from the messages (the chat polls, the server does
- * not stream).
+ * not stream). An item a message is about is looked up through the api of the tenant [tenants] says it is in, which
+ * [inSpace] gives for a space.
  */
-class HttpSempRepository(private val api: AuthenticatedApi) : SempRepository {
+class HttpSempRepository(
+    private val api: AuthenticatedApi,
+    private val inSpace: (String) -> AuthenticatedApi,
+    private val tenants: ItemTenants,
+) : SempRepository {
 
     override suspend fun threads(query: SempThreadsQuery): RepositoryResult<SempThreadsPage> {
         val parameters = buildList {
@@ -77,13 +84,20 @@ class HttpSempRepository(private val api: AuthenticatedApi) : SempRepository {
     private fun SempRefInput.stored(): SempRefInput =
         SeriesOccurrence.parse(id)?.takeIf { kind == SempRefKind.ITEM }?.let { copy(id = it.seriesId) } ?: this
 
-    /** An item named without its database (a row that only knows its id) is given the database it is in. */
-    private suspend fun SempRefInput.withDatabase(): RepositoryResult<SempRefInput> =
-        if (kind != SempRefKind.ITEM || databaseId != null) {
+    /**
+     * An item is given the database it is in: one named without it (a row that only knows its id), and one that moved
+     * to another tenant since it was given to the chat, as its database there is another one.
+     */
+    private suspend fun SempRefInput.withDatabase(): RepositoryResult<SempRefInput> {
+        if (kind != SempRefKind.ITEM) return RepositoryResult.Content(this)
+        val now = tenants.of(id, own = tenant)
+        return if (databaseId != null && now == tenant) {
             RepositoryResult.Content(this)
         } else {
-            api.send(HttpMethod.Get, "/api/items/$id").decode<ItemDto>().map { copy(databaseId = it.databaseId) }
+            val there = now.spaceId?.let(inSpace) ?: api
+            there.send(HttpMethod.Get, "/api/items/$id").decode<ItemDto>().map { copy(databaseId = it.databaseId) }
         }
+    }
 
     override suspend fun retry(threadId: String, messageId: String): RepositoryResult<Unit> =
         api.send(HttpMethod.Post, "$THREADS_PATH/$threadId/messages/$messageId/retry").ignoreBody()

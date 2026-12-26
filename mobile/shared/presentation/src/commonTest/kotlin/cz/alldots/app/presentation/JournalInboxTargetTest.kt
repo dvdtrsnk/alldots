@@ -2,6 +2,7 @@ package cz.alldots.app.presentation
 
 import cz.alldots.app.domain.JournalInboxTarget
 import cz.alldots.app.domain.JournalPeriodType
+import cz.alldots.app.domain.Tenant
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.launch
@@ -45,6 +46,22 @@ class JournalInboxTargetTest : MainDispatcherTest() {
         runCurrent()
         collector.cancel()
         assertEquals(listOf<JournalEffect>(JournalEffect.OpenItem("task1", "tasks")), received)
+        vm.close()
+    }
+
+    @Test fun `a target in a shared project names its space`() = runTest(dispatcher) {
+        repository.onPeriod = { period ->
+            val made = inboxEntry().copy(id = "made", target = JournalInboxTarget("t1", "tasks", Tenant.Space("s1")))
+            content(periodPage(period).copy(inbox = listOf(made)))
+        }
+        val vm = loaded()
+        val received = mutableListOf<JournalEffect>()
+        backgroundScope.launch { vm.effects.collect { received += it } }
+
+        vm.onAction(JournalAction.OpenInboxTarget("made"))
+        runCurrent()
+
+        assertEquals(listOf<JournalEffect>(JournalEffect.OpenItem("t1", "tasks", "s1")), received)
         vm.close()
     }
 }

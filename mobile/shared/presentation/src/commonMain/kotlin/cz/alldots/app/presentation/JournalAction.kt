@@ -43,9 +43,9 @@ sealed interface JournalAction {
 }
 
 sealed interface JournalEffect {
-    data class OpenEvent(val id: String) : JournalEffect
+    data class OpenEvent(val id: String, val spaceId: String? = null) : JournalEffect
     data object OpenInbox : JournalEffect
 
     /** Opens the item [itemId] of the database [databaseKey]. */
-    data class OpenItem(val itemId: String, val databaseKey: String?) : JournalEffect
+    data class OpenItem(val itemId: String, val databaseKey: String?, val spaceId: String? = null) : JournalEffect
 }

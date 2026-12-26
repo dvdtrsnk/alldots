@@ -59,8 +59,7 @@ RLS in [tenancy-and-security.md](tenancy-and-security.md). Paths are relative to
   they were prepared, rolls back and is repeated after a new preparation.
 - A writer that stores an item's id where no foreign key ties it (a view's configuration, the trail of a task, a new day
   of a series, an Inbox card) holds that item `FOR KEY SHARE` (`itemsStore.holdItems`), so that it waits for a move or a
-  purge of the item and then does not find it. The classes of the move name that writer for each such column. Those of
-  a part that is still refused (`parts/agent.ts` and others) name where the hold has to be added when the part is built.
+  purge of the item and then does not find it. The classes of the move name that writer for each such column.
 
 ### Composed from domain modules
 
@@ -271,6 +270,9 @@ empties the write registries.
   and the purge sweep.
   Creating a database runs no DDL; deleting one (`deleteDatabaseWithItems`) deletes its remaining items
   and then the row, in the caller's transaction.
+- The keys under which both tenants of a project's move keep rows lead with `tenant_id`, so a row another tenant keeps under
+  the same ids and row-level security hides never blocks the move: the primary keys of `project_agent_guidance` and
+  `project_mcp_grants`, and the unique keys of a project's drift heartbeat and of `agent_guidance_drift_findings`.
 - A `file` or `image` value and the preparation of a transcription in `computed` name blobs of the item's own tenant.
   A transfer of a project copies the bytes under a key of the other tenant, gives the copy a row there with a new id and
   rewrites these names; a tenant that holds the same bytes already keeps its blob.

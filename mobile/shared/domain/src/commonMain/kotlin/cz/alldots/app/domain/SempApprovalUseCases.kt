@@ -6,6 +6,11 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 
+/** How the reads of one page of requests are sent. */
+interface SempApprovalReads {
+    suspend fun <T> together(reads: suspend () -> T): T = reads()
+}
+
 /**
  * The tenants whose approval requests the person decides: their own ([personal]) and every active space they own, which
  * [listSpaces] names and [inSpace] reads. [refreshSpace] makes [listSpaces] answer what the server has of one space.
@@ -17,6 +22,7 @@ class SempApprovalTenants(
     private val listSpaces: suspend () -> RepositoryResult<List<Space>>,
     private val refreshSpace: suspend (String) -> Unit,
     private val inSpace: (String) -> SempApprovalRepository,
+    internal val reads: SempApprovalReads = object : SempApprovalReads {},
 ) {
     internal suspend fun ownedSpaces(): RepositoryResult<List<Space>> =
         listSpaces().map { spaces -> spaces.filter { it.role == SpaceRole.OWNER } }
@@ -82,19 +88,18 @@ class ListSempApprovals(private val tenants: SempApprovalTenants) {
 
     suspend operator fun invoke(pending: Boolean, after: SempApprovalsCursor?): RepositoryResult<SempApprovalList> =
         coroutineScope {
-            val personal = async {
-                if (after == null || null in after.tenants) read(null, pending, after) else done
-            }
             val asked = after == null || after.tenants.keys.any { it != null }
             val listed = if (asked) tenants.ownedSpaces() else RepositoryResult.Content(emptyList())
-            if (after != null && listed is RepositoryResult.Failure) {
-                personal.cancel()
-                return@coroutineScope listed
-            }
+            if (after != null && listed is RepositoryResult.Failure) return@coroutineScope listed
             val owned = (listed as? RepositoryResult.Content)?.value.orEmpty()
                 .filter { after == null || it.id in after.tenants }
-            val spaces = owned.map { space -> async { space to read(space, pending, after) } }.awaitAll()
-            personal.await().map { own ->
+            // Only the first page of several tenants goes out as one request.
+            val (personal, spaces) = if (after == null && owned.isNotEmpty()) {
+                tenants.reads.together { readAll(owned, pending, after) }
+            } else {
+                readAll(owned, pending, after)
+            }
+            personal.map { own ->
                 val rests = buildMap {
                     put(null, own)
                     spaces.forEach { (space, read) ->
@@ -105,6 +110,20 @@ class ListSempApprovals(private val tenants: SempApprovalTenants) {
                 val spacesRead = if (listed is RepositoryResult.Content) rests.keys.filterNotNull().toSet() else null
                 merged(rests).copy(unavailableSpaces = unavailable, readSpaces = spacesRead)
             }
+        }
+
+    /** What is known of the personal tenant and of each of [owned], read side by side. */
+    private suspend fun readAll(
+        owned: List<Space>,
+        pending: Boolean,
+        after: SempApprovalsCursor?,
+    ): Pair<RepositoryResult<SempApprovalsRest>, List<Pair<Space, RepositoryResult<SempApprovalsRest>>>> =
+        coroutineScope {
+            val personal = async {
+                if (after == null || null in after.tenants) read(null, pending, after) else done
+            }
+            val spaces = owned.map { space -> async { space to read(space, pending, after) } }
+            personal.await() to spaces.awaitAll()
         }
 
     /** What is known of the tenant [space]: what [after] holds of it, or its next page that has a request. */
@@ -148,7 +167,7 @@ val SempApproval.listedAt: String get() = decidedAt ?: requestedAt
 private fun SempApproval.of(space: Space?): SempApproval =
     if (space == null) this else copy(space = space.named())
 
-private fun Space.named() = SempApprovalSpace(id, name)
+private fun Space.named() = SempApprovalSpace(id, project?.name ?: name)
 
 /**
  * How many requests of all the [tenants] wait for the person's decision. A space whose count cannot be read adds
