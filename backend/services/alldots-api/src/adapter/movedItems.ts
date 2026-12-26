@@ -611,9 +611,11 @@ async function linkElsewhere(
   }
   const body = isRecord(request.body) ? request.body : {};
   const metadata = isRecord(body.metadata) ? body.metadata : {};
-  const edge = await writePointerEdge(pool, user, pointer, metadata);
+  // A set of a single-valued relation replaces what it holds; in the person's own tenant the pointer's write does it.
+  const replace = request.params.targetItemId === undefined;
+  const edge = await writePointerEdge(pool, user, pointer, metadata, { replace });
   if (!edge) return null;
-  if (request.params.targetItemId === undefined) {
+  if (replace && subjectPlace.member !== null) {
     // A single-valued relation set elsewhere loses its edge here.
     const space = await spaceAccessOf(pool, request, subjectPlace);
     await execute(space, request.params, { targetItemId: null });

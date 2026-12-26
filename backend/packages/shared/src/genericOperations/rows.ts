@@ -117,8 +117,13 @@ export interface HiddenRelationTarget {
   id: string;
   hidden: true;
 }
+/** A target of a person's own item in a shared project: the client reads its title in that tenant. */
+export interface SpaceRelationTarget {
+  id: string;
+  spaceId: string;
+}
 /** One target of an expanded relation property. */
-export type ItemRelationTarget = ExpandedRelationTarget | HiddenRelationTarget;
+export type ItemRelationTarget = ExpandedRelationTarget | HiddenRelationTarget | SpaceRelationTarget;
 
 export interface SharedRecordMark {
   /** The member the record belongs to, who changes the original. */

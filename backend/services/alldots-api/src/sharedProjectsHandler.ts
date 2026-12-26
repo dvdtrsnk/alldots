@@ -89,7 +89,10 @@ export function createSharedProjectRoutes(pool: Pool): RouteDefinition[] {
       method: "GET",
       path: "/api/shared-projects/copies",
       crossTenant: true,
-      handler: async (ctx) => ({ status: 200, body: { copies: await listOwnSharedCopies(pool, person(ctx.identity)) } }),
+      handler: async (ctx) => ({
+        status: 200,
+        body: { copies: await listOwnSharedCopies(pool, person(ctx.identity)) },
+      }),
     },
     {
       method: "GET",

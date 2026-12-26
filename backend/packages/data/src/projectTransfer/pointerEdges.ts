@@ -1,14 +1,18 @@
 // An edge a late request asks for between an item of the user's personal tenant and one of a space: kept as a row of
 // `personal_space_links` in the personal tenant, since no edge crosses tenants.
-import type { Pool } from "pg";
+import type { Pool, PoolClient } from "pg";
 import { z } from "zod";
 import { withTransaction } from "../db/pool.js";
-import { ConflictError } from "../errors.js";
+import { CardinalityViolationError, ConflictError, ValidationError } from "../errors.js";
+import { deleteRelationWithClient } from "../chokePoint/relationOps.js";
+import { isSingleValuedSide } from "../chokePoint/relationPointerValues.js";
+import * as relationsStore from "../chokePoint/relationsStore.js";
+import { deletePointersOfEnd, listPointerTargets } from "./personalSpaceLinksStore.js";
 import type { RelationEdge } from "../chokePoint/relationOps.js";
 import { inPlace, personalPlace, type MovedItemUser, type TenantPlace } from "./locateMovedItem.js";
 import { removeOwnRecordLink } from "./sharedHealthRecords/lifecycle.js";
 import { queueCopiesOfWrittenItems } from "./sharedCopyQueue.js";
-import { readSystemSchema } from "./systemSchema.js";
+import { DATABASE_KEY_SQL, readSystemSchema } from "./systemSchema.js";
 
 export interface PointerEdgeRequest {
   /** The item of the request's path, and the tenant that holds it. */
@@ -89,20 +93,116 @@ export async function canPoint(
   return schema.properties.get(`${databaseKey}.${propertyKey}`)?.definition !== undefined;
 }
 
+/** A thread's projects are written by the thread's own route. */
+function assertNotThreadProject(ends: PointerEnds): void {
+  if (ends.databaseKey === "threads" && ends.relationKey === "project") {
+    throw new ConflictError("A thread is added to a shared project by its own route", undefined, "item_link_elsewhere");
+  }
+}
+
+/** Refuses a target in a shared project that is no live item of the database the relation targets. */
+async function assertPointerTarget(pool: Pool, user: MovedItemUser, request: PointerEdgeRequest): Promise<void> {
+  const expected = await inPlace(user, request.subject, () =>
+    withTransaction(pool, async (client) => {
+      const { rows } = await client.query<{ key: string | null }>(
+        `SELECT coalesce(${DATABASE_KEY_SQL}, d.id::text) AS key
+           FROM items i
+           JOIN properties p ON p.tenant_id = i.tenant_id AND p.database_id = i.database_id AND p.key = $2
+           JOIN databases d ON d.tenant_id = p.tenant_id AND d.id::text = p.config ->> 'targetDatabaseId'
+          WHERE i.tenant_id = app_tenant_default() AND i.id = $1`,
+        [request.subjectId, request.propertyKey],
+      );
+      return rows[0]?.key ?? null;
+    }),
+  );
+  const found = await inPlace(user, request.target, () =>
+    withTransaction(pool, async (client) => {
+      const { rows } = await client.query(
+        `SELECT 1 FROM items i JOIN databases d ON d.tenant_id = i.tenant_id AND d.id = i.database_id
+          WHERE i.tenant_id = app_tenant_default() AND i.id = $1 AND i.deleted_at IS NULL
+            AND coalesce(${DATABASE_KEY_SQL}, d.id::text) = $2`,
+        [request.targetId, expected],
+      );
+      return rows.length > 0;
+    }),
+  );
+  if (!found) throw new ValidationError("The target is not one of the relation", { field: "targetItemId" });
+}
+
+/**
+ * The person's own values that a new pointer leaves no room for: those of each side of the relation that has one value,
+ * as edges and as other pointers. A `set` replaces them; any other write is refused.
+ */
+async function makeRoom(
+  client: PoolClient,
+  user: MovedItemUser,
+  ends: PointerEnds,
+  options: { replace: boolean },
+): Promise<void> {
+  const { rows } = await client.query<{ id: string; cardinality: string }>(
+    `SELECT rd.id, rd.cardinality
+       FROM relation_definitions rd
+       JOIN properties a ON a.tenant_id = rd.tenant_id AND a.id = rd.property_id_a
+       JOIN databases d ON d.tenant_id = a.tenant_id AND d.id = a.database_id
+      WHERE rd.tenant_id = app_tenant_default() AND coalesce(${DATABASE_KEY_SQL}, d.id::text) = $1 AND a.key = $2`,
+    [ends.databaseKey, ends.relationKey],
+  );
+  const definition = rows[0];
+  if (!definition) return;
+  for (const sideA of [true, false]) {
+    if (!isSingleValuedSide(definition.cardinality, sideA)) continue;
+    const [itemId, tenantId, other] = sideA
+      ? [ends.itemA, ends.itemATenantId, ends.itemB]
+      : [ends.itemB, ends.itemBTenantId, ends.itemA];
+    const end = { definitionId: definition.id, sideA, itemId };
+    const pointed = (await listPointerTargets(client, end)).filter((target) => target !== other);
+    const edges =
+      tenantId === user.personalTenantId
+        ? (await relationsStore.listRelationsForItem(client, definition.id, itemId)).filter(
+            (edge) => (sideA ? edge.itemA : edge.itemB) === itemId,
+          )
+        : [];
+    if (pointed.length === 0 && edges.length === 0) continue;
+    if (!options.replace) {
+      throw new CardinalityViolationError("The relation already has a value", { field: ends.relationKey });
+    }
+    await deletePointersOfEnd(client, end, [other]);
+    for (const edge of edges) {
+      const property = await relationProperty(client, definition.id, sideA);
+      await deleteRelationWithClient(client, {
+        relationPropertyId: property,
+        callerItemId: itemId,
+        targetItemId: sideA ? edge.itemB : edge.itemA,
+      });
+    }
+  }
+}
+
+async function relationProperty(client: PoolClient, definitionId: string, sideA: boolean): Promise<string> {
+  const definition = await relationsStore.getRelationDefinition(client, definitionId);
+  const id = sideA ? definition?.propertyIdA : definition?.propertyIdB;
+  if (!id) throw new Error("A relation has no property on a side an edge names");
+  return id;
+}
+
 /** `null` when the subject's database has no such system relation. */
 export async function writePointerEdge(
   pool: Pool,
   user: MovedItemUser,
   request: PointerEdgeRequest,
   metadata: Record<string, unknown>,
+  options: { replace: boolean } = { replace: false },
 ): Promise<RelationEdge | null> {
   if (request.subject.member !== null && request.target.member !== null) {
     throw new ConflictError("Shared projects cannot be linked", undefined, "item_link_elsewhere");
   }
   const ends = await pointerEnds(pool, user, request);
   if (!ends) return null;
+  assertNotThreadProject(ends);
+  if (request.target.member !== null) await assertPointerTarget(pool, user, request);
   return inPlace(user, personalPlace(user), () =>
     withTransaction(pool, async (client) => {
+      await makeRoom(client, user, ends, options);
       const { rows } = await client.query<{ id: string; metadata: unknown }>(
         `INSERT INTO personal_space_links
            (database_key, relation_key, item_a_tenant_id, item_a, item_b_tenant_id, item_b, metadata)
@@ -139,6 +239,7 @@ export async function removePointerEdge(
 ): Promise<RelationEdge | null> {
   const ends = await pointerEnds(pool, user, request);
   if (!ends) return null;
+  assertNotThreadProject(ends);
   // A record taken off a project of a shared project is taken out of its space in the same transaction.
   if (ends.databaseKey === "healthRecords" && ends.relationKey === "projects") {
     const found = await inPlace(user, personalPlace(user), () =>

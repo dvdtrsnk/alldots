@@ -38,7 +38,7 @@ async function link(item: ItemRow, key: string, target: ItemRow, metadata?: Reco
   });
 }
 function expandedTarget(target: ItemRelationTarget | undefined): ExpandedRelationTarget | undefined {
-  return target !== undefined && !("hidden" in target) ? target : undefined;
+  return target !== undefined && "databaseId" in target ? target : undefined;
 }
 async function expand(items: ItemRow[], relations: Record<string, string[]> | true) {
   return withTransaction(pool, (client) => expandItemRelations(client, items, { relations, resolver }));
