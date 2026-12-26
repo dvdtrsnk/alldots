@@ -138,7 +138,9 @@ class MailThreadStaleDraftTest : MainDispatcherTest() {
         val selected = mailDraft(body = "Selected").copy(id = "d2")
         val drafts = ScriptedMailDraftRepository(read = MailCall(mailContent(selected), mailContent(mailDraft())))
         val mail = ScriptedMailRepository(
-            thread = MailCall(mailContent(mailDetail(spaceProjects = linked)), mailContent(withDraft.copy(spaceProjects = linked))),
+            thread = MailCall(
+                mailContent(mailDetail(spaceProjects = linked)), mailContent(withDraft.copy(spaceProjects = linked)),
+            ),
         )
         val projects = FakeSharedProjects()
         val vm = held(mail, drafts, projects)
@@ -155,7 +157,7 @@ class MailThreadStaleDraftTest : MainDispatcherTest() {
         vm.close()
     }
 
-    @Test fun `a load begun before a choice cannot replace that choice when its thread answers`() = runTest(dispatcher) {
+    @Test fun `a load begun before a choice cannot replace it when its thread answers`() = runTest(dispatcher) {
         val gate = CompletableDeferred<Unit>()
         val selected = mailDraft(body = "Selected").copy(id = "d2")
         val drafts = ScriptedMailDraftRepository(read = MailCall(mailContent(mailDraft()), mailContent(selected)))

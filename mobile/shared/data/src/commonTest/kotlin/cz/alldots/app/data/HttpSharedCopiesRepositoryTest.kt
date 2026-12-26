@@ -41,6 +41,17 @@ class HttpSharedCopiesRepositoryTest {
         assertEquals(listOf("bob"), own())
     }
 
+    @Test fun `all pages are searched before already copied people are removed`() = runTest {
+        val people = (1..35).map { Scripted("p$it", "people", mapOf("name" to "Person $it")) }
+        server.add(MINE, *people.toTypedArray())
+        server.copies = people.take(25).map { Triple("s1", it.id, "copy-${it.id}") }
+
+        val result = repository.own("s1", "people", "").value()
+
+        assertTrue(result.any { it.id == "p35" })
+        assertTrue(result.none { it.id == "p1" })
+    }
+
     @Test fun `a preview asks with a dry run and a copy that was brought is remembered in its space`() = runTest {
         assertEquals(CopyPreview(true, 2, 1), repository.preview("root", "bob").value())
         assertTrue("dryRun" in server.bodies.last().second)
@@ -98,7 +109,8 @@ class HttpSharedCopiesRepositoryTest {
                 val account = accountKey(StoredSession("https://s.example", "tok"))
                 val key = ApiRequest(HttpMethod.Get, "/api/items/copy", space = "s1").key()
                 store.answers.keep(account, key, KeptAnswer(200, """{"id":"copy","sharedRecord":{}}""", null))
-                val item = if (personal) ItemAddress("original", Tenant.Personal) else ItemAddress("copy", Tenant.Space("s1"))
+                val item = if (personal) ItemAddress("original", Tenant.Personal)
+                else ItemAddress("copy", Tenant.Space("s1"))
 
                 val result = repository.takeOut(item, "s1", "projects", "root", item.itemId)
 
@@ -119,5 +131,4 @@ class HttpSharedCopiesRepositoryTest {
         assertTrue(result is RepositoryResult.Failure)
         assertTrue(server.requests.none { " DELETE " in it })
     }
-
 }

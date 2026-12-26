@@ -88,10 +88,10 @@ class FakeSharedCopies : SharedCopiesRepository {
     var shownIn: Set<String>? = emptySet()
     val calls = mutableListOf<String>()
 
-    /** The requests of [calls] that came back, which one cancelled on the way never does. */
+    /** Requests recorded by [asked] that returned; preview and creation do not use [asked]. */
     val answered = mutableListOf<String>()
 
-    /** What a request waits for before it is answered. */
+    /** What calls that use [asked] wait for before being answered. */
     var beforeAnswer: suspend (String) -> Unit = {}
     private var records = 0
 

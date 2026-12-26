@@ -60,12 +60,21 @@ internal class HttpSharedCopiesRepository(
             limit = OWN_LIMIT,
         )
         val shown = copies.copies(anew = true)
-        reads(Tenant.Personal).query(database, query).map { page ->
-            page.items.filter { spaceId !in shown.of(it.id) }.map { item ->
+        val targets = mutableListOf<RelationTarget>()
+        var cursor: String? = null
+        do {
+            val page = when (val result = reads(Tenant.Personal).query(database, query.copy(cursor = cursor))) {
+                is RepositoryResult.Failure -> return@then result
+                is RepositoryResult.Content -> result.value
+            }
+            targets += page.items.filter { spaceId !in shown.of(it.id) }.map { item ->
                 val title = (database.title?.let { item.values[it.key] } as? FieldValue.Text)?.text.orEmpty()
                 RelationTarget(item.id, databaseKey, title, null)
-            }.also { targets -> tenants.learn(targets.map { it.id }, Tenant.Personal) }
-        }
+            }
+            cursor = page.nextCursor
+        } while (cursor != null)
+        tenants.learn(targets.map { it.id }, Tenant.Personal)
+        RepositoryResult.Content(targets)
     }
 
     override suspend fun preview(projectId: String, itemId: String): RepositoryResult<CopyPreview> {

@@ -85,8 +85,8 @@ internal class MailSempDraftFlow(
      * one that is not current any more ([isCurrent]) is kept.
      */
     fun show(loaded: MailDraft?, asOf: Int): MailDraft? {
-        if (!isCurrent(asOf) || loaded == draft) return draft
-        if (loaded != null && loaded.id == draft?.id && loaded.version == draft?.version) return draft
+        val sameVersion = loaded != null && loaded.id == draft?.id && loaded.version == draft?.version
+        if (!isCurrent(asOf) || loaded == draft || sameVersion) return draft
         if (!isGiven || loaded?.id == draft?.id) {
             changes += 1
             draft = loaded

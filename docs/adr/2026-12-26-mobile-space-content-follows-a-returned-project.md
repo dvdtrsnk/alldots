@@ -23,5 +23,9 @@ A `410 item_moved` means the project returned: kept content and waiting changes 
 lost. Any other answer leaves the space until a later check. Only a genuinely lost space is forgotten; an unsent page
 text is listed among refused changes before its page is removed. A failed membership-list read changes nothing.
 
+A connect uses `GET /api/sync/connect` for the spaces, tenant changes, schema versions and database keys. It reads a
+full tenant schema only when its version is new, and falls back to individual catch-up when needed, as specified by
+[[2026-12-25-mobile-a-connect-reads-every-tenant-with-one-request]].
+
 Waiting writes keep their original address and are sent unchanged, as specified by
 [[2026-12-26-mobile-a-waiting-change-keeps-its-address-and-its-text-is-listed]].
