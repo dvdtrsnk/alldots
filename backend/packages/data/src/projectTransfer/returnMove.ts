@@ -13,6 +13,7 @@ import { ConflictError } from "../errors.js";
 import { parseAddressListProperty } from "../mail/addressListParsing.js";
 import { reindexPersonEmailsWithClaims } from "../mail/personEmailIndexStore.js";
 import { settleProposalsOfReturnedProject } from "../inbox/proposalReferenceInvalidation.js";
+import { EMAILS_MODULE_ID } from "../seed/emailModuleKeys.js";
 import { enqueueTenantSearchReindex } from "../search/itemSearchFanout.js";
 import { CALENDARS_MODULE_ID } from "../seed/calendarsKeys.js";
 import { PEOPLE_MODULE_ID, PROJECTS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
@@ -37,6 +38,15 @@ import { restoreParked, Unrestored } from "./restoreParked.js";
 import { bringPages } from "./returnPages.js";
 import { settleReturnedValueLinks } from "./returnValueLinks.js";
 import { insertReturnedEdges, readPointerEdges } from "./returnEdges.js";
+import {
+  foldedThreadIds,
+  insertKeptMail,
+  linkKeptThreads,
+  planKeptMail,
+  type KeptMailPlan,
+  settleOwnThreadLinks,
+  withoutKeptMailEdges,
+} from "./returnMail.js";
 import { addReturnedOptions, insertReturnedSchema, takeBackTrashedRows, type OptionKeys } from "./returnSchema.js";
 import { takeSpaceContent, type ReturnedEdge, type ReturnedItem, type SpaceContent } from "./returnTake.js";
 import {
@@ -136,19 +146,22 @@ async function bringContent(half: TransferHalf, content: SpaceContent, first: bo
   await takeBackTrashedRows(client, hiddenDatabases);
 
   const preparedBlobs = await readPreparedBlobs(client, transfer.id);
-  const blobIds = await adoptBlobs(client, content.blobs, preparedBlobs);
+  const mail = await planKeptMail(client, content, ownerUserId);
+  const blobIds = await adoptBlobs(client, blobsThatArrive(content, mail), preparedBlobs);
   const items = prepareItems(withBlobs(content, blobIds), target, options, ownerUserId);
   const {
     originals: folded,
     addressed,
     originalsOfPages,
   } = await foldReturnedCopies(client, spaceTenantId, items, content, transfer.projectItemId);
+  for (const [copy, original] of mail.folded) folded.set(copy, original);
   const ids = new Map([...systemIds, ...folded]);
   const arriving = items.filter((item) => !folded.has(item.id));
   const arrivingIds = arriving.map((item) => item.id);
   await insertItems(client, arriving, systemIds, ownerUserId);
   await repointSubpages(client, arrivingIds, folded);
   const arrives = new Set(arrivingIds);
+  await insertKeptMail(client, content.mail, mail, blobIds, requireDatabaseId(target, EMAILS_MODULE_ID));
   await restorePreparations(client, new Map([...content.preparations].filter(([itemId]) => arrives.has(itemId))));
   await rewriteBlobReferences(
     client,
@@ -172,18 +185,27 @@ async function bringContent(half: TransferHalf, content: SpaceContent, first: bo
   const parked = await restoreParked(client, { spaceTenantId, ids, arrivingIds }, unrestored);
   await settleProposalsOfReturnedProject(client, spaceTenantId);
 
+  const droppedLinks = await settleOwnThreadLinks(client, spaceTenantId, content, mail, target, transfer);
+  for (let i = 0; i < droppedLinks; i += 1) unrestored.add("pointers");
   const pointers = await readPointerEdges(client, spaceTenantId, transfer.personalTenantId, folded, unrestored);
   await deleteMovedCreateKeys(client, spaceTenantId);
   await enqueueRollups(client);
 
   // Last, but for what follows from the edges: the cardinality trigger locks each relation of the owner until the commit.
-  const { own, touching } = sortEdges(content, target, ids, new Set(arrivingIds), unrestored);
+  const { own, touching } = sortEdges(
+    { ...content, edges: withoutKeptMailEdges(content.edges, mail, content.schema) },
+    target,
+    ids,
+    new Set(arrivingIds),
+    unrestored,
+  );
   const others = [...touching, ...parked.edges];
   await insertReturnedEdges(client, { own, touching: others, pointers }, transfer.projectItemId, unrestored);
   // A task that is in an event again takes its day from it.
   const hosted = tasksOfHostEdges(target, [...others, ...pointers]);
   await enqueueMovedTaskJobs(client, { itemIds: [...arrivingIds, ...hosted] }, hosted);
   for (const bring of content.partReturns) await bring(half, ids);
+  await linkKeptThreads(client, content, mail, target, transfer.projectItemId);
   await settleReturnedValueLinks(client, parked.links);
   const trashAfter = transfer.trashAfter === true;
   await bringAgent(
@@ -200,6 +222,7 @@ async function bringContent(half: TransferHalf, content: SpaceContent, first: bo
   await keepMovedIds(client, spaceTenantId, [
     ...renamedColumns,
     ...movedIds(content, target, { systemIds, folded, hiddenDatabases, blobIds, renamedOptions: options }),
+    ...foldedThreadIds(mail).map(([oldId, newId]): MovedId => ({ kind: "item", scope: "", oldId, newId })),
   ]);
   await deleteCopies(client, spaceTenantId);
 }
@@ -267,6 +290,16 @@ async function mapCalendarProjects(
   );
   const own = rows[0];
   if (own) for (const id of spaceProjects) ids.set(id, own.id);
+}
+
+/** The blobs of the space but those only a message names that the owner has already. */
+function blobsThatArrive(content: SpaceContent, mail: KeptMailPlan): SpaceContent["blobs"] {
+  const named = new Set(content.blobReferences.map((reference) => reference.blobId));
+  const folded = new Set<string>();
+  for (const { messageItemId, blobId } of content.mail.attachments) {
+    if (blobId !== null) (mail.folded.has(messageItemId) ? folded : named).add(blobId);
+  }
+  return content.blobs.filter((blob) => named.has(blob.id) || !folded.has(blob.id));
 }
 
 /** The content with each item naming the owner's blobs. */

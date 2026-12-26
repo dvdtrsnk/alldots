@@ -52,7 +52,8 @@ import {
   createMailThreadSpaceProjectClearRouteHandler,
   createMailThreadSpaceProjectSetRouteHandler,
 } from "../mailThreadSpaceProjectRoutes.js";
-import { handleShareMailThreadTask } from "../sharedMail/shareMailThreadJob.js";
+import { handleShareMailThreadTask, setSharedMailRuntime } from "../sharedMail/shareMailThreadJob.js";
+import { fetchKeptBodies } from "../../projectTransfer/returnMail.js";
 import { handleSharedMailBytesTask, handleSharedMailSettleTask } from "../sharedMail/sharedMailJobs.js";
 import { getSpaceMailThreadDetail, listSpaceMailThreads, readSpaceMailContent } from "../sharedMail/spaceReads.js";
 import { toGraphMessageEnvelope } from "../graphRestClient.js";
@@ -338,6 +339,25 @@ describe("the mail of a shared project", () => {
     await receive(editor, { id: "<3@x.test>", day: 3, refs: ["<1@x.test>"], body: "third about the pond" });
     return first.threadId;
   }
+
+  it("asks the adder's provider once more for a body never read when the project is about to come back", async () => {
+    const threadId = await conversation();
+    await share(editor, threadId);
+    providerBody = () => Promise.reject(new Error("The provider is down"));
+    await expect(runShare(editor, threadId)).rejects.toThrow();
+    providerBody = () => Promise.resolve("read at the last moment");
+    setSharedMailRuntime({ providers: providers(editor) });
+
+    try {
+      const run = { pool, transfer: { id: randomUUID(), spaceTenantId: spaceId }, progress: async () => {} };
+      await runAsSystem("test", () => fetchKeptBodies.run(run as never));
+    } finally {
+      setSharedMailRuntime(null);
+    }
+
+    const detail = await threadDetail(owner);
+    expect(detail.messages.map((message) => message.bodyText.trim())).toContain("read at the last moment");
+  });
 
   it("shows every member the whole conversation, read from the adder's provider only, and later messages too", async () => {
     const threadId = await conversation();

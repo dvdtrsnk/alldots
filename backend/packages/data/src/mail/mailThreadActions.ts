@@ -170,6 +170,8 @@ CROSS JOIN LATERAL (
   SELECT COALESCE(jsonb_agg(COALESCE(f.properties->>'specialPurpose', 'none')), '[]'::jsonb) AS purposes
   FROM items f WHERE f.tenant_id = app_tenant_default() AND f.id = ANY(c.folder_ids)
 ) p
+-- A message without a mailbox is in no folder and no provider holds it: there is nothing to move.
+WHERE c.mailbox_item_id IS NOT NULL
 ORDER BY c.item_id
 `,
     [threadId],
