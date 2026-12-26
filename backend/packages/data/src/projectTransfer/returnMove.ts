@@ -44,7 +44,6 @@ import { enqueueMovedTaskJobs } from "./parts/series.js";
 import { replaceIds } from "./parts/viewConfigTransfer.js";
 import { restoreParked, Unrestored } from "./restoreParked.js";
 import { restorePlaces } from "./restorePlaces.js";
-import { inTenantOf } from "./sharedHealthRecords/scope.js";
 import {
   deleteSharedProjectPlacesOfSpace,
   listSharedProjectPlaces,
@@ -123,7 +122,6 @@ export async function moveSpaceBack({ pool, transfer, hold }: Pick<TransferRun, 
   if (unknown.length > 0) throw new Error(`The move of a project does not know: ${unknown.join(", ")}`);
   const first = transfer.state === "preparing";
   let health: EndedHealthRecords | null = null;
-  let places: SharedProjectPlace[] = [];
   return moveBetweenOwnTenants(pool, transfer.id, {
     readHalf: async (half) => {
       await hold(half.client);
@@ -132,11 +130,12 @@ export async function moveSpaceBack({ pool, transfer, hold }: Pick<TransferRun, 
       health = await endSharedHealthRecords(half.client, half.transfer.ownerUserId);
       const content = await takeSpaceContent(half);
       await publishSyncReset(half.client);
-      if (first) places = await endSpace(half);
+      if (first) await endSpace(half);
       return content;
     },
     writeHalf: async (half, content) => {
       if (!health) throw new Error("The read half of a move did not run");
+      const places = first ? await takePlaces(half) : [];
       await bringContent(half, content, health, { first, places });
       const { client, transfer: moving } = half;
       await publishSyncReset(client);
@@ -150,17 +149,21 @@ export async function moveSpaceBack({ pool, transfer, hold }: Pick<TransferRun, 
 }
 
 /** Ends every membership, then the space: a writer that waited finds no membership. */
-/** Returns the owner's places of the project, read before the end of their membership takes them away. */
-async function endSpace({ client, transfer }: TransferHalf): Promise<SharedProjectPlace[]> {
+async function endSpace({ client, transfer }: TransferHalf): Promise<void> {
   const memberships = await lockAllSpaceMemberships(client, transfer.spaceTenantId);
-  // Read under the membership locks, so no write of a place is left behind.
-  const places = await inTenantOf(client, transfer.personalTenantId, () =>
-    listSharedProjectPlaces(client, transfer.spaceTenantId),
-  );
   for (const [userId, membership] of memberships) {
     if (membership.state === "active") await endMembership(client, transfer.spaceTenantId, userId, "removed");
   }
   await beginTenantDeletion(client, transfer.spaceTenantId);
+}
+
+/**
+ * The owner's places of the project, deleted as they are read. The memberships are locked and ended by then, so no
+ * write of a place is left behind.
+ */
+async function takePlaces({ client, transfer }: TransferHalf): Promise<SharedProjectPlace[]> {
+  const places = await listSharedProjectPlaces(client, transfer.spaceTenantId);
+  await deleteSharedProjectPlacesOfSpace(client, transfer.spaceTenantId);
   return places;
 }
 

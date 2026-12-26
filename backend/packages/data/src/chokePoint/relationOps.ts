@@ -765,7 +765,7 @@ export async function setRelationWithClient(
     return existing;
   }
   const end = { definitionId: edgeContext.reldef.id, sideA, itemId: input.callerItemId };
-  if (!(await releasePointerValues(client, end, input.expectedTargetItemId, writer))) {
+  if (!(await releasePointerValues(client, end, input, caller, writer))) {
     await assertExpectedRelationTarget(client, edgeContext, caller, oldTarget, input, writer);
   }
   if (existing && oldTarget !== null && input.targetItemId !== null) {

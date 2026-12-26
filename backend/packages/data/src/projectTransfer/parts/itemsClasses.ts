@@ -323,6 +323,9 @@ export const ITEMS_CLASSES: PartClasses = {
     [CORE_TASK_NAMES.SYNC_SHARED_COPY]: "stays",
     [CORE_TASK_NAMES.SYNC_SHARED_COPIES_OF_MEMBER]: "none",
     [CORE_TASK_NAMES.DELETE_SHARED_HEALTH_BYTES]: "none",
+    [CORE_TASK_NAMES.FORGET_SHARED_PROJECT_PLACES]: "none",
+    // Run in the personal tenant for a diary entry, which stays.
+    [CORE_TASK_NAMES.LINK_JOURNAL_SHARED_EVENTS]: "stays",
     [CORE_TASK_NAMES.PROJECT_TRANSFER]: "none",
     [CORE_TASK_NAMES.PROJECT_TRANSFER_SWEEP]: "none",
   },

@@ -19,7 +19,12 @@ export {
   type RequestTranslation,
   type TranslationSource,
 } from "./translateRequest.js";
-export { canPoint, removePointerEdge, writePointerEdge, type PointerEdgeRequest } from "./pointerEdges.js";
+export {
+  assertCanPointFromNewItem,
+  removePointerEdge,
+  writePointerEdge,
+  type PointerEdgeRequest,
+} from "./pointerEdges.js";
 export { readReturnedPages, type ReturnedPageSummary } from "./returnedPagesStore.js";
 export { writeOwnPersonalValues } from "../chokePoint/personalValueOps.js";
 export { projectPersonalValues } from "../personalValues/personalReads.js";

@@ -281,7 +281,7 @@ const POINTERS_OF_END_SQL = `link.tenant_id = app_tenant_default() AND rd.tenant
     AND CASE WHEN $2::boolean THEN link.item_a ELSE link.item_b END = $3
     AND NOT (link.database_key = 'threads' AND link.relation_key = 'project')`;
 
-/** The other ends of those pointers. */
+/** The other ends of those pointers, as far as a read shows them: in spaces the person is an active member of. */
 export async function listPointerTargets(
   client: PoolClient,
   end: { definitionId: string; sideA: boolean; itemId: string },
@@ -289,7 +289,12 @@ export async function listPointerTargets(
   const { rows } = await client.query<{ id: string }>(
     `SELECT CASE WHEN $2::boolean THEN link.item_b ELSE link.item_a END AS id
        FROM personal_space_links link, relation_definitions rd, properties a, databases d
-      WHERE ${POINTERS_OF_END_SQL}`,
+      WHERE ${POINTERS_OF_END_SQL}
+        AND EXISTS (SELECT 1 FROM users person
+              JOIN tenant_memberships m ON m.user_id = person.id AND m.state = 'active'
+              JOIN tenants space ON space.id = m.tenant_id AND space.kind = 'space' AND space.status = 'active'
+             WHERE person.tenant_id = app_tenant_default()
+               AND m.tenant_id IN (link.item_a_tenant_id, link.item_b_tenant_id))`,
     [end.definitionId, end.sideA, end.itemId],
   );
   return rows.map((row) => row.id);

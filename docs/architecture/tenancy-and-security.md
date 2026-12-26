@@ -178,14 +178,20 @@ tenant_memberships (tenant_id, user_id)`, next to the single-column key to `user
   that came from the original (`base`), a copied file or subpage, or the inline database that moved and the hidden database its trashed rows
   stay in. A parked row is a row, or a part of one, that the space has no place for (`table_name`, `parked_row`), kept
   for the way back. A create key names the item it made and the space the item is in now. An id of the space has no
-  key, because it is a row of another tenant. Only `projectTransfer/` writes them, each through its own store, which the
-  relation writes, the diary's event links and the reads of relations of a personal item use too.
+  key, because it is a row of another tenant. Their stores are in `projectTransfer/`. Pointers are also written through
+  theirs by relation writes that name a target in a space, by the diary's event links and by the linking of a mail
+  thread, and relation reads of a personal item use it; `projectTransfer/` alone writes the other three.
 - `shared_project_places` is a tenant table of a personal tenant: the person's own place of a project of a shared
   project (`space_tenant_id`, `project_item_id`), with its `areas` (options of their own `Projects.tags`) and, for the
   shared project itself, `parent_project_id` (a live project of their own). `GET /api/shared-projects/places` and
   `PUT /api/shared-projects/:projectId/place` read and write it for active memberships only. The move writes the
   owner's rows and the return gives them back, where a project without a row gets the areas of the nearest one above it
-  that has one. A row goes with the membership and with its project, and a removed area option leaves it.
+  that has one. A removed area option leaves it. A row goes with the membership and with its project: the transaction
+  that ends the membership or purges the project queues `forgetSharedProjectPlaces` in the member's personal tenant,
+  which deletes it there.
+- `journal/journalEventLinks.ts` deletes the pointer of a link that left a diary page with the page's other links. A
+  new link to an item the tenant does not hold is looked up by `linkJournalSharedEvents`, which runs in the personal
+  tenant, reads each space of the person in a transaction of its own and then writes the pointers.
 - A personal item names a target in a shared project by a pointer. A read of its relations lists it with `spaceId`, and
   `PUT` and `DELETE` of the relation write and delete the pointer under the rules of the relation, over edges and
   pointers together; `Threads.project` refuses a target in a space with `409 item_link_elsewhere`.

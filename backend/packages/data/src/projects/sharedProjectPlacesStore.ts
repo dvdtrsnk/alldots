@@ -88,3 +88,37 @@ export async function removeSharedProjectArea(client: PoolClient, optionKey: str
   );
   return result.rowCount ?? 0;
 }
+
+export interface PlaceUpsert {
+  spaceId: string;
+  projectId: string;
+  /** Absent keeps what the row has; a new row takes `inheritedAreas`. */
+  areas?: readonly string[];
+  inheritedAreas: readonly string[];
+  /** Absent keeps what the row has, `null` clears it. */
+  parentProjectId?: string | null;
+}
+
+/** Writes the row of one project and returns it. */
+export async function upsertSharedProjectPlace(client: PoolClient, place: PlaceUpsert): Promise<SharedProjectPlace> {
+  const { rows } = await client.query(
+    `INSERT INTO shared_project_places (space_tenant_id, project_item_id, areas, parent_project_id)
+     VALUES ($1, $2, coalesce($3::text[], $4::text[]), $5)
+     ON CONFLICT (tenant_id, project_item_id) DO UPDATE
+        SET space_tenant_id = EXCLUDED.space_tenant_id,
+            areas = coalesce($3::text[], shared_project_places.areas),
+            parent_project_id = CASE WHEN $6 THEN EXCLUDED.parent_project_id
+                                     ELSE shared_project_places.parent_project_id END,
+            updated_at = now()
+     RETURNING ${COLUMNS}`,
+    [
+      place.spaceId,
+      place.projectId,
+      place.areas ?? null,
+      place.inheritedAreas,
+      place.parentProjectId ?? null,
+      place.parentProjectId !== undefined,
+    ],
+  );
+  return toPlace(rows[0]);
+}
