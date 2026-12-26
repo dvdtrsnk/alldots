@@ -1212,11 +1212,13 @@ export const SPACE_ROUTE_PARTS = 3;
 /** The space form of the entries of part `part` (1-based), on a space world of the file's own. */
 export function registerSpaceRoutePart(part: number): void {
   describe(`the space form of every route, part ${part} of ${SPACE_ROUTE_PARTS}`, () => {
-    let foreignRows: SpaceRowIds[];
+    let otherSpaceRows: SpaceRowIds;
+    let ownerRows: SpaceRowIds;
 
     beforeAll(async () => {
       spaceWorld = await seedSpaceWorld();
-      foreignRows = [await spaceRowsOf(spaceWorld.spaceBId), await spaceRowsOf(spaceWorld.ownerTenantId)];
+      otherSpaceRows = await spaceRowsOf(spaceWorld.spaceBId);
+      ownerRows = await spaceRowsOf(spaceWorld.ownerTenantId);
     }, 120_000);
 
     /** An unknown space answers a member of another space and a user without one; so must a space that exists. */
@@ -1234,9 +1236,15 @@ export function registerSpaceRoutePart(part: number): void {
       const request = inSpaceForm(spaceAId, GET(`/api/items/${ids.itemId}`));
       for (const member of [owner, editor, viewer]) expect((await send(member, request)).status).toBe(200);
       for (const stranger of [onlyB, nobody]) expect((await send(stranger, request)).status).toBe(404);
-      // A's rows are not reachable from B's space or from the personal form either.
+      // A's rows are not reachable from B's space. In the personal form a member is told where the item is and anybody
+      // else learns nothing.
       expect((await send(onlyB, inSpaceForm(spaceWorld.spaceBId, GET(`/api/items/${ids.itemId}`)))).status).toBe(404);
-      expect((await send(owner, GET(`/api/items/${ids.itemId}`))).status).toBe(404);
+      for (const member of [owner, editor, viewer]) {
+        expect((await send(member, GET(`/api/items/${ids.itemId}`))).status).toBe(410);
+      }
+      for (const stranger of [onlyB, nobody]) {
+        expect((await send(stranger, GET(`/api/items/${ids.itemId}`))).status).toBe(404);
+      }
     });
 
     API_ENTRIES.forEach((entry, index) => {
@@ -1303,11 +1311,19 @@ export function registerSpaceRoutePart(part: number): void {
       it(`${label}: an id of space B or of the owner's personal tenant answers like an unknown id`, async () => {
         const run = SPACE_CASES[entry.name];
         if (!run) throw new Error(`no space case for '${entry.name}'`);
+        const { owner, editor, onlyB, spaceAId, spaceBId } = spaceWorld;
+        // The owner's own personal ids are no foreign ids to the owner, whose request follows them there, so they are
+        // sent by a caller who is no part of that tenant: the editor, and where only an owner may call, B's owner in B.
+        const stranger =
+          level === "owner" ? { caller: onlyB, spaceId: spaceBId } : { caller: editor, spaceId: spaceAId };
         for (const slot of run.slots) {
-          for (const foreign of foreignRows) {
-            const own = await spaceRowsOf(spaceWorld.spaceAId);
-            const answer = await expectForeignLikeRandom(spaceWorld.owner, [foreign[slot]], ([value]) =>
-              inSpaceForm(spaceWorld.spaceAId, run.build({ ...own, [slot]: value! })),
+          for (const { caller, spaceId, foreign } of [
+            { caller: owner, spaceId: spaceAId, foreign: otherSpaceRows },
+            { ...stranger, foreign: ownerRows },
+          ]) {
+            const own = await spaceRowsOf(spaceId);
+            const answer = await expectForeignLikeRandom(caller, [foreign[slot]], ([value]) =>
+              inSpaceForm(spaceId, run.build({ ...own, [slot]: value! })),
             );
             if (run.foreignStatus !== undefined) {
               expect(answer.status, `${slot}: ${answer.text}`).toBe(run.foreignStatus);

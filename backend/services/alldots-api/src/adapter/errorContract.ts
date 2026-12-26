@@ -51,6 +51,8 @@ export const ITEM_ERROR_CODES = [
   "foreign_key_violation",
   "check_violation",
   "transaction_conflict",
+  "item_link_elsewhere",
+  "item_moved",
 ] as const;
 
 export type ItemErrorCode = (typeof ITEM_ERROR_CODES)[number];
@@ -105,6 +107,8 @@ export const ITEM_ERROR_STATUS_BY_CODE: Readonly<Record<ItemErrorCode, number>> 
   foreign_key_violation: 409,
   check_violation: 400,
   transaction_conflict: 503,
+  item_link_elsewhere: 409,
+  item_moved: 410,
 };
 
 /** The SQLSTATEs answered by their own code; any other database error is a 500. */

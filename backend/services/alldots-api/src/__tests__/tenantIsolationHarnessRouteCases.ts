@@ -1580,7 +1580,9 @@ export const ROUTE_CASES: Record<string, RouteCase> = {
     const taskId = readString(answer.text, "taskId");
     const seen = await sendOk(editor, inSpaceForm(spaceOfB.spaceId, GET(`/api/items/${taskId}`)));
     expect(seen).toContain("Space task");
-    expect((await send(b.member, GET(`/api/items/${taskId}`))).status).toBe(404);
+    // A member of the space is told where the task is; anybody else learns nothing.
+    expect((await send(b.member, GET(`/api/items/${taskId}`))).status).toBe(410);
+    expect((await send(a.member, GET(`/api/items/${taskId}`))).status).toBe(404);
     expect(await contentCounts(a.tenantId, spaceOfA.spaceId, b.tenantId)).toEqual(before);
   },
   "mail attachment copy to space": async () => {

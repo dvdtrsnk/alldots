@@ -121,6 +121,7 @@ const TENANT_TABLES = [
   "member_property_values",
   "sync_changes",
   "moved_create_keys",
+  "moved_ids",
   "personal_space_links",
   "project_transfer_copies",
   "project_transfer_parked_rows",

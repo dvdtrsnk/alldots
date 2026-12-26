@@ -17,8 +17,10 @@ import { createTranscriptRecord } from "../testSupport/transcriptFixtures.js";
 import { differenceOf, snapshotTenant, type TenantSnapshot } from "../testSupport/tenantSnapshot.js";
 import { createRuntimeRolePool, getTestPool, resetDatabase } from "../testSupport/testDb.js";
 
-/** The log, the search rows and the record of the transfers themselves; jobs are in no tenant table. */
-const NOT_COMPARED = ["sync_changes", "item_search_index", "project_transfers"];
+/**
+ * The log, the search rows and what the return records of the transfers themselves; jobs are in no tenant table.
+ */
+const NOT_COMPARED = ["sync_changes", "item_search_index", "project_transfers", "moved_ids"];
 
 let adminPool: Pool;
 let pool: Pool;

@@ -28,7 +28,8 @@ import {
   type PairableEvent,
   type SpaceEventMatch,
 } from "./boundEventPairing.js";
-import { inSpaceAsMember, lockLiveItem } from "./boundEventSync.js";
+import { inSpaceAsMember } from "./boundEventSync.js";
+import { lockLiveItem } from "./boundEventDayItems.js";
 import { enqueueCalendarSpaceEventPairing } from "./calendarAccountSyncEnqueue.js";
 import { filledText } from "./remoteEventPatch.js";
 

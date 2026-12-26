@@ -88,6 +88,9 @@ export async function recordBoundEventPushIntent(
        last_error_code = CASE
          WHEN $5 THEN $6
          WHEN bound_event_push_state.restore_ended AND bound_event_push_state.status <> 'pending'
+              AND EXCLUDED.operation = 'update' AND bound_event_push_state.last_error_code = $10
+              AND bound_event_push_state.source_binding_id IS NOT DISTINCT FROM EXCLUDED.source_binding_id THEN $10
+         WHEN bound_event_push_state.restore_ended AND bound_event_push_state.status <> 'pending'
               AND EXCLUDED.operation = 'update' THEN $6
          WHEN bound_event_push_state.status = 'pending' AND bound_event_push_state.last_error_code = ANY($8::text[])
               AND bound_event_push_state.source_binding_id IS DISTINCT FROM EXCLUDED.source_binding_id THEN $9
@@ -110,6 +113,7 @@ export async function recordBoundEventPushIntent(
       SERIES_WAITING_PUSH_CODES,
       [SERIES_READ_PUSH_CODE, SERIES_HIDDEN_PUSH_CODE],
       SERIES_CHANGED_PUSH_CODE,
+      RESTORED_DAY_REFUSED_PUSH_CODE,
     ],
   );
   const revision = rows[0]?.desired_revision;
@@ -177,6 +181,25 @@ export interface PendingBoundEventPush {
 }
 
 const eventItemIdRow = z.object({ event_item_id: z.uuid() });
+
+/**
+ * The events of `eventItemIds` whose restore made under `sourceBindingId` waits for its push, or ended `failed` or
+ * `conflict` on it.
+ */
+export async function listUnsettledRestores(
+  client: Queryable,
+  eventItemIds: readonly string[],
+  sourceBindingId: string,
+): Promise<string[]> {
+  const { rows } = await client.query<Record<string, unknown>>(
+    `SELECT event_item_id FROM bound_event_push_state
+      WHERE event_item_id = ANY($1::uuid[]) AND source_binding_id = $2
+        AND ((status = 'pending' AND last_error_code = ANY($3::text[]))
+             OR (status IN ('failed', 'conflict') AND last_error_code = $4))`,
+    [eventItemIds, sourceBindingId, RESTORED_DAY_PUSH_CODES, RESTORED_DAY_REFUSED_PUSH_CODE],
+  );
+  return rows.map((row) => eventItemIdRow.parse(row).event_item_id);
+}
 
 const cancelledPushRow = eventItemIdRow.extend({
   last_error_code: z.string(),
@@ -560,7 +583,11 @@ export interface BoundEventPushOutcome {
   errorCode: string | null;
 }
 
-/** Ends the push of `desiredRevision`; `false` (nothing written) when a newer change was recorded meanwhile. */
+/**
+ * Ends the push of `desiredRevision`; `false` (nothing written) when a newer change was recorded meanwhile. A restore that
+ * ends `failed` or `conflict` keeps the code `restoredDayRefused` instead of the failure's, so that a pass of its source
+ * does not put the day back on the series' list.
+ */
 export async function recordBoundEventPushOutcome(
   client: Queryable,
   eventItemId: string,
@@ -569,10 +596,18 @@ export async function recordBoundEventPushOutcome(
 ): Promise<boolean> {
   const result = await client.query(
     `UPDATE bound_event_push_state
-        SET status = $3, last_error_code = $4, updated_at = now(),
+        SET status = $3, updated_at = now(),
+            last_error_code = CASE WHEN $3 <> 'sent' AND last_error_code = ANY($5::text[]) THEN $6 ELSE $4 END,
             restore_ended = $3 <> 'sent' AND (restore_ended OR COALESCE(last_error_code = ANY($5::text[]), false))
       WHERE event_item_id = $1 AND desired_revision = $2`,
-    [eventItemId, desiredRevision, outcome.status, outcome.errorCode, RESTORED_DAY_PUSH_CODES],
+    [
+      eventItemId,
+      desiredRevision,
+      outcome.status,
+      outcome.errorCode,
+      RESTORED_DAY_PUSH_CODES,
+      RESTORED_DAY_REFUSED_PUSH_CODE,
+    ],
   );
   return (result.rowCount ?? 0) > 0;
 }

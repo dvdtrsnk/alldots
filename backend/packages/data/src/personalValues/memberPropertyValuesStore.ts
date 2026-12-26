@@ -66,17 +66,33 @@ export async function listMemberValues(
   return rows.map((row) => ({ itemId: row.item_id, propertyId: row.property_id, value: row.value }));
 }
 
+/** `copiedFrom` is the personal Event a pairing took the value from; any other write leaves the row without one. */
 export async function upsertMemberValue(
   client: PoolClient,
-  input: { userId: string; itemId: string; propertyId: string; value: unknown },
+  input: { userId: string; itemId: string; propertyId: string; value: unknown; copiedFrom?: string | undefined },
 ): Promise<void> {
   await client.query(
-    `INSERT INTO member_property_values (user_id, item_id, property_id, value)
-     VALUES ($1, $2, $3, $4::jsonb)
+    `INSERT INTO member_property_values (user_id, item_id, property_id, value, copied_from)
+     VALUES ($1, $2, $3, $4::jsonb, $5)
      ON CONFLICT (tenant_id, user_id, item_id, property_id)
-     DO UPDATE SET value = EXCLUDED.value, updated_at = now()`,
-    [input.userId, input.itemId, input.propertyId, JSON.stringify(input.value)],
+     DO UPDATE SET value = EXCLUDED.value, copied_from = EXCLUDED.copied_from, updated_at = now()`,
+    [input.userId, input.itemId, input.propertyId, JSON.stringify(input.value), input.copiedFrom ?? null],
   );
+}
+
+/** Which of the member's values of the items a pairing wrote, and from which personal Event. */
+export async function listCopiedMemberValues(
+  client: PoolClient,
+  userId: string,
+  itemIds: readonly string[],
+): Promise<{ itemId: string; propertyId: string; copiedFrom: string }[]> {
+  const { rows } = await client.query<{ item_id: string; property_id: string; copied_from: string }>(
+    `SELECT item_id, property_id, copied_from
+       FROM member_property_values
+      WHERE user_id = $1 AND item_id = ANY($2::uuid[]) AND copied_from IS NOT NULL`,
+    [userId, [...itemIds]],
+  );
+  return rows.map((row) => ({ itemId: row.item_id, propertyId: row.property_id, copiedFrom: row.copied_from }));
 }
 
 /** Whether the member had a row to delete. */
@@ -145,7 +161,8 @@ export async function copyItemMemberValues(
  * member's value still reads as the one of `fromItemId` takes the one of `toItemId`. A member without a row reads the
  * property's default. Call holding the items, so no member is writing a value of theirs, and after
  * `copyItemMemberValues` between the two, which leaves the member a row on `toItemId` wherever the values differ.
- * Returns each member and item where a value changed, once.
+ * Returns each member and item where a value changed, once. Only tasks' values are carried, whose rows have no
+ * `copied_from`.
  */
 export async function carryChangedMemberValues(
   client: PoolClient,

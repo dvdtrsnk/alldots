@@ -12,11 +12,13 @@ import {
   isPageOpenToPerson,
   loadYDoc,
   loadYDocWithClient,
+  locateMovedDocument,
   mutateYDocWithClient,
   ForbiddenError,
   NotFoundError,
   withTransaction,
   type CreatedBy,
+  type MovedItemUser,
 } from "@alldots/data";
 import { buildBinaryFrame, readClientUpdateId, type OutboundFrame } from "./protocolV1.js";
 import { sendWithBackpressure } from "./backpressure.js";
@@ -49,11 +51,20 @@ export interface DocSyncRegistry {
    * Without `member`, `tenantId` is the socket's personal tenant. With one, it is a space the member holds an active
    * membership in. `null` is a space the user is no member of: the open is dropped like an unknown document.
    */
-  handleOpen(ws: WebSocket, tenantId: string, docId: string, member?: SpaceMember | null): Promise<void>;
+  handleOpen(
+    ws: WebSocket,
+    tenantId: string,
+    docId: string,
+    member?: SpaceMember | null,
+    user?: MovedItemUser,
+  ): Promise<void>;
   handleClose(ws: WebSocket, docId: string): void;
   handleSocketClosed(ws: WebSocket): void;
-  /** Closes the socket's documents of one space, as when its user's membership ends. */
-  closeSpaceDocs(ws: WebSocket, spaceId: string): void;
+  /**
+   * Closes the socket's documents of one space, as when its user's membership ends, and tells `user` where a page whose
+   * item left the space is now.
+   */
+  closeSpaceDocs(ws: WebSocket, spaceId: string, user: MovedItemUser | undefined): Promise<void>;
   /**
    * `tenantId` is the socket's personal tenant and `actingUserId` its verified user; the document writes of the frame
    * are attributed to it. A document the socket opened in a space is used as the member `memberOf` names, or not at
@@ -227,8 +238,23 @@ export function createDocSyncRegistry(pool: Pool): DocSyncRegistry {
     }
   }
 
+  /** Tells a socket that asks for a page whose item left the tenant where it is now. */
+  async function tellMoved(
+    ws: WebSocket,
+    user: MovedItemUser | undefined,
+    tenantId: string,
+    docId: string,
+  ): Promise<void> {
+    if (user === undefined) return;
+    const spaceId = tenantId === user.personalTenantId ? null : tenantId;
+    const moved = await locateMovedDocument(pool, user, spaceId, docId);
+    if (!moved) return;
+    const frame: OutboundFrame = { type: "doc:moved", docId, ...moved, ...(spaceId === null ? {} : { spaceId }) };
+    sendWithBackpressure(ws, JSON.stringify(frame));
+  }
+
   return {
-    async handleOpen(ws, tenantId, docId, member) {
+    async handleOpen(ws, tenantId, docId, member, user) {
       // Enforced before any `await`; see `reserveOpenSlot`.
       if (!reserveOpenSlot(ws, docId)) {
         logger.warn("Sync server rejected doc:open: socket exceeded the per-connection subscription limit");
@@ -240,6 +266,7 @@ export function createDocSyncRegistry(pool: Pool): DocSyncRegistry {
       // it open: a re-sent `doc:open` of a document that has closed since ends that subscription.
       if (member === null) {
         unsubscribe(ws, docId);
+        await tellMoved(ws, user, tenantId, docId);
         return;
       }
       const scope: DocScope =
@@ -263,6 +290,7 @@ export function createDocSyncRegistry(pool: Pool): DocSyncRegistry {
       }
       if (!accessible) {
         unsubscribe(ws, docId);
+        await tellMoved(ws, user, tenantId, docId);
         return;
       }
 
@@ -312,13 +340,13 @@ export function createDocSyncRegistry(pool: Pool): DocSyncRegistry {
       openDocsByClient.delete(ws);
     },
 
-    closeSpaceDocs(ws, spaceId) {
+    async closeSpaceDocs(ws, spaceId, user) {
       for (const [docId, tenantId] of [...(openingSpaceDocsByClient.get(ws) ?? [])]) {
         if (tenantId === spaceId) openingSpaceDocsByClient.get(ws)?.delete(docId);
       }
-      for (const [docId, tenantId] of [...(openDocsByClient.get(ws) ?? [])]) {
-        if (tenantId === spaceId) unsubscribe(ws, docId);
-      }
+      const closed = [...(openDocsByClient.get(ws) ?? [])].filter(([, tenantId]) => tenantId === spaceId);
+      for (const [docId] of closed) unsubscribe(ws, docId);
+      for (const [docId] of closed) await tellMoved(ws, user, spaceId, docId);
     },
 
     async handleBinaryFrame(ws, tenantId, docId, payload, actingUserId, memberOf) {
@@ -336,6 +364,8 @@ export function createDocSyncRegistry(pool: Pool): DocSyncRegistry {
         if (member === undefined) return;
         if (member === null) {
           unsubscribe(ws, docId);
+          const user = actingUserId === undefined ? undefined : { userId: actingUserId, personalTenantId: tenantId };
+          await tellMoved(ws, user, subscribed, docId);
           return;
         }
         scope = { kind: "space", tenantId: subscribed, member };
@@ -370,6 +400,8 @@ export function createDocSyncRegistry(pool: Pool): DocSyncRegistry {
           });
           if (!answer) {
             unsubscribe(ws, docId);
+            const user = actingUserId === undefined ? undefined : { userId: actingUserId, personalTenantId: tenantId };
+            await tellMoved(ws, user, subscribed, docId);
             return;
           }
           sendFrame(ws, docId, answer.value);
@@ -407,6 +439,8 @@ export function createDocSyncRegistry(pool: Pool): DocSyncRegistry {
           }
           if (!written) {
             unsubscribe(ws, docId);
+            const user = actingUserId === undefined ? undefined : { userId: actingUserId, personalTenantId: tenantId };
+            await tellMoved(ws, user, subscribed, docId);
             return;
           }
           // Reached only after the transaction committed; a replay that added nothing is durable too, so it is

@@ -22,6 +22,7 @@
 // space. An occurrence item the provider
 // holds no override for has no remote state: `boundEventDayPush.ts` compares it with its series and writes the day.
 import { randomUUID } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import type { Pool, PoolClient } from "pg";
 import { z } from "zod";
 import { currentTenantScope, errorName } from "@alldots/shared";
@@ -37,7 +38,7 @@ import type { ItemRow } from "../../types.js";
 import { getSourceOfTruthBinding, getSpaceEventBindingById } from "../calendarBindingStore.js";
 import { boundMasterIdOf } from "../boundEventWriteGuard.js";
 import { EVENT_OCCURRENCE_DATE_PROPERTY_KEY, EVENT_SERIES_ID_PROPERTY_KEY } from "../eventOccurrenceId.js";
-import { EVENT_CANCELLED_PROPERTY_KEY } from "../syncedEventFields.js";
+import { EVENT_CANCELLED_PROPERTY_KEY, EVENT_EXCEPTION_DATES_PROPERTY_KEY } from "../syncedEventFields.js";
 import { logger } from "../logger.js";
 import {
   CalendarSyncEventConflictError,
@@ -248,12 +249,20 @@ export async function handleCalendarBoundEventPushTask(
     revision: prologue.desiredRevision,
     lastErrorCode: prologue.lastErrorCode,
     trashedInDatabaseId: item !== null && item.deletedAt !== null && isSeriesItem(item) ? item.databaseId : null,
+    restored: item !== null && isRestoredDayCode(prologue.lastErrorCode) ? restoredDayOf(item) : null,
   };
   try {
     return await runPush(claimed, target, timeoutMs, options);
   } finally {
     await releasePush(pool, eventItemId, leaseId, prologue.desiredRevision);
   }
+}
+
+/** The occurrence item a push restores; `null` for one that is in the trash again. */
+function restoredDayOf(item: ItemRow): ClaimedPush["restored"] {
+  const seriesId = item.properties[EVENT_SERIES_ID_PROPERTY_KEY];
+  if (typeof seriesId !== "string" || item.deletedAt !== null) return null;
+  return { databaseId: item.databaseId, seriesId, itemId: item.id, start: null };
 }
 
 async function readEvent(client: PoolClient, eventItemId: string): Promise<ItemRow | null> {
@@ -467,19 +476,18 @@ async function executeInMemberTenant(
 }
 
 /**
- * Whether the series was read before the push of one of its days excluded that day: the calendar's version has a day
- * excluded that the read Event does not, and the Event was written since. That push writes the space first, so a day the
- * space gives back is no longer changing.
+ * Whether the series was written since it was read and its `exceptionDates` are another list by now, as a push of one of
+ * its days leaves it: that push writes the space first, so a day the space excludes or gives back is no longer changing.
  */
 async function lacksExcludedDay(
   { pool, target: { item } }: PushContext,
-  { state, fields }: Extract<Plan, { kind: "update" }>,
+  { state }: Extract<Plan, { kind: "update" }>,
 ): Promise<boolean> {
-  const held = new Set(fields.exceptionDates ?? []);
-  const { exceptionDates } = baseFieldsOf(snapshotFields(state.baseSnapshot));
-  if ((exceptionDates ?? []).every((start) => held.has(start))) return false;
+  if (seriesRemoteIdOf(state) !== null) return false;
   const current = await withTransaction(pool, (client) => getItemById(client, item.databaseId, item.id));
-  return current?.version !== item.version;
+  if (current === null || current.version === item.version) return false;
+  const list = (properties: Record<string, unknown>) => properties[EVENT_EXCEPTION_DATES_PROPERTY_KEY] ?? null;
+  return !isDeepStrictEqual(list(current.properties), list(item.properties));
 }
 
 /** For `settle`: the space series when it is what this push stored a version of. */
@@ -488,14 +496,12 @@ function storedSeriesOf({ target }: PushContext): { storedSeriesId: string | nul
 }
 
 /**
- * The provider holds the exception of this push. An item that still has a day of its own, or a restored one that is still
- * cancelled, was sent by a run that ended before it marked it (`markSentDay`).
+ * The provider holds the exception of this push. An item that still has a day of its own was sent by a run that ended
+ * before it marked it (`markSentDay`); every restore is marked, which takes its day off the series' list too.
  */
 async function markHeldDay(context: PushContext, recurrenceId: string | null): Promise<void> {
   const { properties } = context.target.item;
-  const isUnmarked =
-    properties[EVENT_OCCURRENCE_DATE_PROPERTY_KEY] != null ||
-    (isRestoredDayCode(context.lastErrorCode) && properties[EVENT_CANCELLED_PROPERTY_KEY] === true);
+  const isUnmarked = properties[EVENT_OCCURRENCE_DATE_PROPERTY_KEY] != null || isRestoredDayCode(context.lastErrorCode);
   if (recurrenceId === null || !isUnmarked) return;
   await markSentDay(context, recurrenceId);
 }
@@ -535,6 +541,9 @@ async function planPush(client: PoolClient, context: PushContext): Promise<Plan>
     return target.item.id === target.masterId ? { kind: "nothing" } : planDayPush(client, context, ids);
   const endpoint = await endpointOf(client, ids, state.calendarItemId);
   if (endpoint === null) return { kind: "nothing" };
+  if (context.restored !== null && seriesRemoteIdOf(state) !== null) {
+    context.restored.start = fieldsOf(state).recurrenceId;
+  }
   if (target.item.deletedAt === null && seriesRemoteIdOf(state) !== null) {
     if (isCancelledPushCode(context.lastErrorCode)) return { kind: "loseDay", endpoint, ids };
     // The day is cancelled in the space, so no change of it but its restore goes over what the member has of it. An
