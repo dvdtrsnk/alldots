@@ -28,6 +28,8 @@ private const val PERSONAL_TENANT = "personal"
 internal class Parents(
     val inside: Map<String, String?> = emptyMap(),
     val targets: Map<String, RelationTarget> = emptyMap(),
+    /** The shared projects that did not answer for a parent. */
+    val unavailable: List<String> = emptyList(),
 )
 
 /** One tenant a list reads: the request it asks, in its own database. */
@@ -133,6 +135,7 @@ internal class MergedPages(
             pages: Pages,
             positions: Map<String, Position>,
         ): Map<String, Position> {
+            unavailable += pages.unnamed
             pages.failed.forEach { source ->
                 failed += source.tenant.key()
                 source.project?.let { unavailable += it.name }
@@ -187,6 +190,8 @@ internal class MergedPages(
         val items: Map<Tenant, List<CollectionItem>>,
         val next: Map<Tenant, String>,
         val failed: Set<Source>,
+        /** The shared projects that answered their page and not a read for the parents of its items. */
+        val unnamed: List<String> = emptyList(),
     )
 
     /** A page of each of [sources] from its position; a failed personal page fails the whole. */
@@ -222,15 +227,15 @@ internal class MergedPages(
                 }
             }
         }
-        if (!asRead) makeKnown(database, readable, items)
-        return RepositoryResult.Content(Pages(items, next, failed))
+        val unnamed = if (asRead) emptyList() else makeKnown(database, readable, items)
+        return RepositoryResult.Content(Pages(items, next, failed, unnamed))
     }
 
     private suspend fun makeKnown(
         database: CollectionDatabase,
         sources: List<Source>,
         items: MutableMap<Tenant, List<CollectionItem>>,
-    ) {
+    ): List<String> {
         val answered = sources.mapNotNull { source ->
             val project = source.project ?: return@mapNotNull null
             items[source.tenant]?.let { project to it }
@@ -239,6 +244,7 @@ internal class MergedPages(
         sources.forEach { source ->
             items[source.tenant]?.let { items[source.tenant] = seen(database, it, source.project, parents) }
         }
+        return parents.unavailable
     }
 
     /**

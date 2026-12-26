@@ -41,6 +41,7 @@ data class Scripted(
     val values: Map<String, Any?> = emptyMap(),
     val relations: Map<String, List<Ref>> = emptyMap(),
     val createdAt: String = "2026-12-01T00:00:00Z",
+    val updatedAt: String = "",
 )
 
 /** A project shared with the person: its space, their role, their areas and the personal parent of its root. */
@@ -323,6 +324,7 @@ class ScriptedTenants(offline: OfflineLayer? = null) {
         put("databaseId", databaseId(tenant, item.database))
         put("version", "1")
         put("createdAt", item.createdAt)
+        put("updatedAt", item.updatedAt)
         put(
             "properties",
             buildJsonObject {

@@ -65,6 +65,7 @@ data class CollectionItem(
     val shared: Boolean = false,
     /** The person can only read it. */
     val readOnly: Boolean = false,
+    val updatedAt: String = "",
 )
 
 /** One collection connected to an item, with the filter that selects exactly the connected items. */

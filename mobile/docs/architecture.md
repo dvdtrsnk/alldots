@@ -1632,7 +1632,8 @@ A screen of a shared project merges its list of projects with the personal tenan
 so that the areas and the parent of the person are on it. The parent of a shared root is taken from the items the list
 already holds; the others are looked for once for all roots, in the whole list of projects of each tenant that holds
 one. A read of a shared tenant that fails names its project in `unavailableProjects` and leaves the
-rest of the list; a failed personal read fails the list. What the merge remembers of a tenant (its reads and writes,
+rest of the list, also where it was a read for parents (an item read alone has no such list and comes without what the
+parent would give it); a failed personal read fails the list. What the merge remembers of a tenant (its reads and writes,
 copies, options and relation ids) has one owner, `TenantStates`, which drops it when the session is another one
 or the space was lost since. The screens and the offline warm-up reach it from several threads, so each of these values
 is immutable and replaced atomically. A closing of subprojects while a shared project cannot be read closes the ones that

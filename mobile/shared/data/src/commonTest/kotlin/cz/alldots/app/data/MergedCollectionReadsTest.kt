@@ -98,6 +98,7 @@ class MergedCollectionReadsTest {
         val personal: List<Scripted>,
         val theirs: List<Scripted>,
         val expected: List<String>,
+        val systemKey: String? = null,
     )
 
     @Suppress("LongMethod") // One row of the table per kind of sort.
@@ -105,6 +106,8 @@ class MergedCollectionReadsTest {
         fun dated(id: String, date: String?) = item(id, "events", "date" to date)
         fun numbered(id: String, value: Int?) = project(id, null, "budget" to value)
         fun status(id: String, value: String?) = project(id, null, "status" to value)
+        fun stamped(id: String, created: String, updated: String) =
+            item(id, "events").copy(createdAt = created, updatedAt = updated)
         val cases = listOf(
             SortCase(
                 "names",
@@ -162,6 +165,24 @@ class MergedCollectionReadsTest {
                 listOf(status("b", "inProgress")),
                 listOf("a", "b", "c"),
             ),
+            SortCase(
+                "creation times",
+                null,
+                false,
+                listOf(stamped("c", "2026-01-01", "2026-05-01"), stamped("a", "2026-03-01", "2026-05-01")),
+                listOf(stamped("b", "2026-02-01", "2026-05-01")),
+                listOf("c", "b", "a"),
+                "createdAt",
+            ),
+            SortCase(
+                "change times, newest first",
+                null,
+                true,
+                listOf(stamped("c", "2026-01-01", "2026-04-03"), stamped("a", "2026-03-01", "2026-04-01")),
+                listOf(stamped("b", "2026-02-01", "2026-04-02")),
+                listOf("c", "b", "a"),
+                "updatedAt",
+            ),
         )
         cases.forEach { case ->
             val database = case.personal.first().database
@@ -170,7 +191,7 @@ class MergedCollectionReadsTest {
                 add(MINE, *case.personal.toTypedArray())
                 add("s1", *case.theirs.toTypedArray())
             }
-            val query = CollectionQuery(sort = listOf(SortSpec(case.key, null, case.descending)))
+            val query = CollectionQuery(sort = listOf(SortSpec(case.key, case.systemKey, case.descending)))
 
             val listed = server.reads().all(server, database, query)
 

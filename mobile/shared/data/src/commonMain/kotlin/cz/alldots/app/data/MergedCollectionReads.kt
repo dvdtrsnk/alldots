@@ -159,8 +159,13 @@ class MergedCollectionReads(
         val project = projects.firstOrNull { Tenant.Space(it.space.id) == own }
         val asked = if (project != null && database.key == PROJECTS_DATABASE_KEY) query.withParent() else query
         return reads.query(database, asked).then { page ->
+            val items = page.items.map { it.copy(tenant = own) }
+            val parents = parentsOf(database, project, items)
             RepositoryResult.Content(
-                page.copy(items = seenAlone(database, page.items.map { it.copy(tenant = own) }, project)),
+                page.copy(
+                    items = seen(database, items, project, parents),
+                    unavailableProjects = (page.unavailableProjects + parents.unavailable).distinct(),
+                ),
             )
         }
     }
@@ -199,9 +204,14 @@ class MergedCollectionReads(
         items: List<CollectionItem>,
         project: SharedProject?,
     ): List<CollectionItem> {
-        val answered = if (project == null) emptyMap() else mapOf(project to items)
-        return seen(database, items, project, parentsAround(database, answered, items))
+        return seen(database, items, project, parentsOf(database, project, items))
     }
+
+    private suspend fun parentsOf(
+        database: CollectionDatabase,
+        project: SharedProject?,
+        items: List<CollectionItem>,
+    ): Parents = parentsAround(database, if (project == null) emptyMap() else mapOf(project to items), items)
 
     /**
      * What the projects [answered] by the shared projects need that they do not hold: the parents inside a space that an
@@ -215,29 +225,33 @@ class MergedCollectionReads(
         loaded: List<CollectionItem>,
     ): Parents {
         if (database.key != PROJECTS_DATABASE_KEY) return Parents()
-        val inside = readParents(database, answered)
+        val (inside, unreadInside) = readParents(database, answered)
         val wanted = answered.keys.mapNotNull { it.parentId }.toSet()
         val inHand = loaded.filter { it.id in wanted }.associateBy { it.id }
         val missing = wanted - inHand.keys
-        val found = inHand + readProjects(database, missing).filterKeys { it in missing }
-        if (found.isEmpty()) return Parents(inside)
+        val (read, unreadAbove) = readProjects(database, missing)
+        val found = inHand + read.filterKeys { it in missing }
+        val unavailable = (unreadInside + unreadAbove).distinct()
+        if (found.isEmpty()) return Parents(inside, unavailable = unavailable)
         // Only a parent in a space can be a shared project itself.
         val roots = if (found.values.all { it.tenant == Tenant.Personal }) {
             emptySet()
         } else {
             shared.projects().mapTo(mutableSetOf()) { it.id }
         }
-        return Parents(inside, found.mapValues { (_, item) -> parentTarget(database, item, roots) })
+        val targets = found.mapValues { (_, item) -> parentTarget(database, item, roots) }
+        return Parents(inside, targets, unavailable)
     }
 
     /**
      * The parent of each project of the items [answered], by id, after reading whole the projects of each space where an
-     * area of an item depends on a project the items do not hold.
+     * area of an item depends on a project the items do not hold, and the names of the shared projects that did not
+     * answer that read.
      */
     private suspend fun readParents(
         database: CollectionDatabase,
         answered: Map<SharedProject, List<CollectionItem>>,
-    ): Map<String, String?> {
+    ): Pair<Map<String, String?>, List<String>> {
         val held = answered.values.flatten().parentIds()
         val sources = answered.mapNotNull { (project, items) ->
             if (items.all { resolves(it.id, project, held) }) return@mapNotNull null
@@ -246,26 +260,33 @@ class MergedCollectionReads(
                 Source(tenant, project, id, CollectionQuery(expand = listOf(PROJECT_PARENT_KEY)))
             }
         }
-        if (sources.isEmpty()) return held
+        if (sources.isEmpty()) return held to emptyList()
         val all = pages.readAll(sources, database, asRead = true)
-        return held + all.items.values.flatten().associate { it.id to it.parentId() }
+        val read = all.items.values.flatten().associate { it.id to it.parentId() }
+        return (held + read) to all.failed.mapNotNull { it.project?.name }
     }
 
     /**
      * Every project of each tenant that holds one of [ids], by id: a parent of a shared root is one of the person's own,
      * or one of a space, as a project of theirs is after it was shared. Each tenant's list is read once and all of them
-     * side by side, as a query is what a batch carries. A tenant that does not answer is left out.
+     * side by side, as a query is what a batch carries. A tenant that does not answer is left out, and the shared
+     * projects among those are named beside them.
      */
-    private suspend fun readProjects(database: CollectionDatabase, ids: Set<String>): Map<String, CollectionItem> {
-        if (ids.isEmpty()) return emptyMap()
-        val roots = shared.projects().associate { it.id to Tenant.Space(it.space.id) }
+    private suspend fun readProjects(
+        database: CollectionDatabase,
+        ids: Set<String>,
+    ): Pair<Map<String, CollectionItem>, List<String>> {
+        if (ids.isEmpty()) return emptyMap<String, CollectionItem>() to emptyList()
+        val projects = shared.projects()
+        val roots = projects.associate { it.id to Tenant.Space(it.space.id) }
         val sources = ids.map { roots[it] ?: shared.tenants.of(it) }.distinct().mapNotNull { tenant ->
             databaseIdIn(tenant, database)?.let { id ->
-                Source(tenant, null, id, CollectionQuery(expand = listOf(PROJECT_PARENT_KEY)))
+                val project = projects.firstOrNull { Tenant.Space(it.space.id) == tenant }
+                Source(tenant, project, id, CollectionQuery(expand = listOf(PROJECT_PARENT_KEY)))
             }
         }
         val all = pages.readAll(sources, database, asRead = true)
-        return all.items.values.flatten().associateBy { it.id }
+        return all.items.values.flatten().associateBy { it.id } to all.failed.mapNotNull { it.project?.name }
     }
 
     @Suppress("ReturnCount") // Each early return is a case with nothing more to do.
@@ -466,7 +487,7 @@ class MergedCollectionReads(
             // A parent in a space is read with all the others there, not one by one.
             val elsewhere = projects.mapNotNull { it.parentId }
                 .filterTo(mutableSetOf()) { it !in parentOf && it !in roots }
-            val theirs = readProjects(database, elsewhere).mapValues { it.value.parentId() }
+            val theirs = readProjects(database, elsewhere).first.mapValues { it.value.parentId() }
             RepositoryResult.Content(projects.filter { leadsTo(it, projectId, parentOf, roots, theirs) })
         }
     }
@@ -707,9 +728,13 @@ class MergedCollectionReads(
                 val filter = row.filter ?: return@forEach
                 val scope = CollectionScope.Matching(filter)
                 val listed = QueryAllItems(this).whole(database, CollectionQuery(scope = scope))
-                if (listed is RepositoryResult.Content) {
-                    unavailable += listed.value.unavailableProjects
-                    merged[key] = row.copy(count = listed.value.items.size)
+                when (listed) {
+                    // The sum counts an item twice where a project has a copy of it, so it is never answered.
+                    is RepositoryResult.Failure -> return listed
+                    is RepositoryResult.Content -> {
+                        unavailable += listed.value.unavailableProjects
+                        merged[key] = row.copy(count = listed.value.items.size)
+                    }
                 }
             }
         }
