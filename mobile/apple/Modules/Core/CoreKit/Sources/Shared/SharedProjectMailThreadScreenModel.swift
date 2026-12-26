@@ -83,7 +83,7 @@ extension SharedProjectMailThreadScreenModel {
             .preview(
                 filename: preview.filename,
                 contentType: preview.contentType,
-                data: Data(base64Encoded: preview.base64) ?? Data()
+                data: Data(base64Encoded: preview.base64) ?? { preconditionFailure("Kotlin encodes the bytes") }()
             )
         case .openFile(let file): .openFile(fileItemId: file.fileItemId, spaceId: file.spaceId)
         case .openTask(let task): .openTask(taskId: task.taskId, spaceId: task.spaceId)

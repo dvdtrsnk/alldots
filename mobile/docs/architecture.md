@@ -1128,7 +1128,7 @@ fallback, from `GET /api/sync/changes` (_Live updates_), and hands it to `Offlin
 failed read make everything stale. The connect still raises every topic.
 
 A shared space's content is kept apart from the personal tenant's
-(`docs/adr/2026-12-19-mobile-a-spaces-content-is-kept-apart-and-deleted-when-the-space-is-lost.md`). An `ApiRequest`
+(`docs/adr/2026-12-26-mobile-a-space-serves-its-projects-mail-and-removed-content-is-deleted.md`). An `ApiRequest`
 (`shared/data`) carries its tenant, `space`, `null` for the personal one; its `path` is always the personal form, so the
 offline set, the queue and the app module tables decide on the inner `/api/...` path, and only the request that goes out
 is `/api/spaces/<spaceId>` + path (`AuthenticatedApi.inSpace`). A request of a family that stays personal (`SpaceRoutes`)
@@ -1198,9 +1198,10 @@ space's models. `SpaceRoutes` serves the three routes of the page (`POST /api/ev
 the action items of its transcripts), and `SpaceContentSDK.meetingViewModel` builds the page over the space's api with
 Transcripts on. A change reported while a write of the page is under way does not cancel the write; the page is read
 once more when it ended. The page lists the event's tasks, its transcripts' action items and its recordings, with the
-recorder sending to the event's page in the space. It reads who the event invites and how each answered
-(`MeetingState.attendance`) and lists people only when there is such an attendance or a linked person
-(`MeetingState.showsPeople`); invitations and notes are not written from it and the invitee picker is empty. For a
+recorder sending to the event's page in the space. `MeetingState.attendance` carries who the event invites and how each
+answered, and `MeetingState.showsPeople` says whether a page has people to list; the Apple screens use neither yet (the
+iPhone and iPad hide the people of a space's event, the Mac lists the linked people only). Invitations and notes are not
+written from the page and the invitee picker is empty. For a
 viewer (`MeetingState.readOnly`) the page adds and finishes nothing and shows no recorder or import. When the server
 refuses a viewer the page of an occurrence
 (`MeetingState.pageRefused`) the sheet drops its switch and keeps its Podrobnosti alone. The task and event routes of a
