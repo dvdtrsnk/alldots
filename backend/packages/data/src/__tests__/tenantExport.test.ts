@@ -1263,7 +1263,7 @@ describe("tenant data export (issue #1043)", () => {
       };
       const idsOf = (table: string): unknown[] => linesOf(table).map((row) => row.id);
       expect(linesOf("event_calendar_facts").map((facts) => Object.keys(facts).sort())).toEqual([
-        ["attendees", "event_id", "lock", "organizer", "sequence", "tenant_id"],
+        ["attendees", "event_id", "lock", "organizer", "tenant_id"],
       ]);
 
       const tables = [...SPACE_EXPORT_TABLES.sharedContent, ...SPACE_EXPORT_TABLES.requesterValues].sort();

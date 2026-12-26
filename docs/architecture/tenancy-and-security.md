@@ -693,6 +693,9 @@ Only these sources may supply a tenant identity:
   and invitation jobs also need the `shared_event_mail` row of that tenant; the answer job needs the membership alone;
 - `event_calendar_facts.invited_by`, which the job of a changed meeting reads from the space in scope, once that user's
   active membership in it has been read;
+- the space of a meeting that the user's own invitation names, found by its UID and organizer in the spaces of their
+  active memberships (`findProjectMeeting`, `projectTransfer/projectEventLinks.ts`); the transaction that writes the
+  pointer and queues the answer holds the space and the membership (`lockSharing`) and checks both again;
 - a router function that resolves an external identifier.
 
 A tenant id from a request body, query string, caller-settable header, job payload

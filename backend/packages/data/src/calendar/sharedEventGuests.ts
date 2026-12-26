@@ -41,7 +41,6 @@ interface SpaceMeeting {
   eventId: string;
   peopleDatabaseId: string;
   relationPropertyId: string;
-  relationDefinitionId: string;
   sequence: number;
   snapshot: EventInvitationSnapshot;
   /** The linked people, the organizer left out. */
@@ -76,7 +75,6 @@ async function readMeeting(client: PoolClient, eventId: string): Promise<SpaceMe
     eventId: event.id,
     peopleDatabaseId: people.id,
     relationPropertyId: property.id,
-    relationDefinitionId: reldef.id,
     sequence: snapshot.sequence,
     snapshot,
     linked,

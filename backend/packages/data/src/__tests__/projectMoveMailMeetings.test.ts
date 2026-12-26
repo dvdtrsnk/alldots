@@ -18,6 +18,7 @@ import { handleSharedMailPayload } from "../calendar/sharedEventMailJob.js";
 import { createInvitationReplyAction } from "../calendar/invitationReplyAction.js";
 import { createChokePoint } from "../chokePoint/chokePoint.js";
 import { withTransaction } from "../db/pool.js";
+import { findProjectMeeting, takeProjectEventOfInvitation } from "../projectTransfer/projectEventLinks.js";
 import { startProjectShareEnd } from "../projectTransfer/startProjectShareEnd.js";
 import { activateMembership } from "../tenancy/membershipsStore.js";
 import { createSession, markSessionReauthenticated } from "../auth/sessionsStore.js";
@@ -948,6 +949,39 @@ describe("a meeting somebody else organizes", () => {
     await invitationMail.deliver(otherMail.world, "other-invite", ics({ organizer }), "mallory@example.test");
     await invitationMail.respond(otherMail, (await invitationOf(other.tenantId)).id as string, "accepted");
     expect(await eventsOf(other.tenantId)).toHaveLength(1);
+  });
+
+  it.each([
+    [
+      "the member is removed",
+      async (memberId: string) => {
+        await runAsSystem("test", () =>
+          removeSpaceMember(pool, { spaceId, actorUserId: owner.userId, memberUserId: memberId }),
+        );
+      },
+    ],
+    [
+      "the space takes nothing any more",
+      async () => {
+        await rows("UPDATE tenants SET status = 'suspended' WHERE id = $1", [spaceId]);
+      },
+    ],
+  ])("writes no pointer when %s between the lookup and the answer", async (_, change) => {
+    const late = await addMember(spaceId);
+    const lateMail = { userId: late.userId, world: await setupMailAttachmentWorld(pool, late.tenantId) };
+    await invitationMail.deliver(lateMail.world, "late-invite", ics({ sequence: 1 }));
+    const invitationId = (await invitationOf(late.tenantId)).id as string;
+    const found = await runInTenant(late.tenantId, () => findProjectMeeting(pool, late.userId, invitationId));
+    expect(found).toEqual({ spaceId, eventId });
+
+    await change(late.userId);
+    const taken = await runInTenant(late.tenantId, () =>
+      withTransaction(pool, (client) => takeProjectEventOfInvitation(client, invitationId, found)),
+    );
+
+    expect(taken).toBeNull();
+    expect(await rows("SELECT 1 FROM personal_space_links WHERE tenant_id = $1", [late.tenantId])).toEqual([]);
+    await rows("UPDATE tenants SET status = 'active' WHERE id = $1", [spaceId]);
   });
 
   it("lets the member who left answer into their own calendar again", async () => {

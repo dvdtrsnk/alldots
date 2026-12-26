@@ -12,13 +12,13 @@ import { withTransaction } from "../db/pool.js";
 import { normalizeEmailAddress } from "../mail/personEmailIndexStore.js";
 import { INVITATIONS_MODULE_ID } from "../seed/invitationsKeys.js";
 import { getTenantUserId } from "../auth/usersStore.js";
-import { getActiveSpaceMembership, listActiveSpaceMemberships } from "../tenancy/membershipsStore.js";
-import { getTenantStatus } from "../tenancy/tenantsStore.js";
+import { listActiveSpaceMemberships } from "../tenancy/membershipsStore.js";
 import { findMailMeetings } from "../calendar/eventCalendarFactsStore.js";
 import { inSharedSpace } from "../calendar/sharedEventMailSpace.js";
 import { findSharedEventMailByInvitation } from "../calendar/sharedEventMailStore.js";
 import { readSidesA } from "./parts/edges.js";
 import { insertPersonalSpaceLinks } from "./personalSpaceLinksStore.js";
+import { lockSharing } from "./sharedHealthRecords/follow.js";
 
 export interface ProjectEvent {
   spaceId: string;
@@ -60,14 +60,15 @@ export async function takeProjectEventOfInvitation(
   const row = await findSharedEventMailByInvitation(client, invitationItemId);
   const stored =
     row === null ? await readPointer(client, invitationItemId) : { spaceId: row.spaceId, eventId: row.eventId };
-  if (stored !== null) {
-    // Somebody who left answers in their own calendar again, the owner of the mail too: the space takes nothing of theirs.
-    const userId = await getTenantUserId(client);
-    if (userId !== null && (await getActiveSpaceMembership(client, stored.spaceId, userId)) === null) return null;
-    return (await getTenantStatus(client, stored.spaceId)) === "active" ? stored : null;
-  }
-  const relation = found === null ? null : await readEventRelation(client);
-  if (found === null || relation === null) return null;
+  const target = stored ?? found;
+  if (target === null) return null;
+  // Both are held to the commit, so the pointer and the queued answer reach only a space that takes them. Somebody who
+  // left answers in their own calendar again, the owner of the mail too.
+  const userId = await getTenantUserId(client);
+  if (userId === null || (await lockSharing(client, target.spaceId, userId)) === null) return null;
+  if (stored !== null) return stored;
+  const relation = await readEventRelation(client);
+  if (relation === null) return null;
   const tenant = await client.query<{ id: string }>("SELECT app_tenant_default() AS id");
   const personalId = tenant.rows[0]?.id;
   if (personalId === undefined) throw new Error("The invitation is read in no tenant");
@@ -77,12 +78,12 @@ export async function takeProjectEventOfInvitation(
       ...relation,
       itemATenantId: personalId,
       itemA: invitationItemId,
-      itemBTenantId: found.spaceId,
-      itemB: found.eventId,
+      itemBTenantId: target.spaceId,
+      itemB: target.eventId,
       metadata: "{}",
     },
   ]);
-  return found;
+  return target;
 }
 
 /**

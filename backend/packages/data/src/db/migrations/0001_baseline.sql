@@ -4053,8 +4053,7 @@ GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.member_calendar_addresses TO a
 -- ----------------------------------------------------------------------------------------------------
 
 -- What an Event of a space says about its calendar, by the series master or single Event: why its calendar fields are
--- locked, the organizer and attendees as the calendar last gave them, and the latest SEQUENCE a copy brought. An
--- Event without a row is open. A meeting reached by mail alone names the user whose mailbox invited its guests
+-- locked, and the organizer and attendees as the calendar last gave them. An Event without a row is open. A meeting reached by mail alone names the user whose mailbox invited its guests
 -- (`invited_by`, who alone changes its calendar fields), or the UID the meeting's mail names (`meeting_uid`), and the
 -- revision of the owner's `shared_event_mail` its attendees were written from.
 CREATE TABLE public.event_calendar_facts (
@@ -4063,7 +4062,6 @@ CREATE TABLE public.event_calendar_facts (
     lock text,
     organizer jsonb,
     attendees jsonb DEFAULT '[]'::jsonb NOT NULL,
-    sequence integer,
     invited_by uuid,
     meeting_uid text,
     mail_revision integer,
