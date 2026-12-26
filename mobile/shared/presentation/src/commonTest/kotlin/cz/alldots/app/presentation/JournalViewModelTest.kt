@@ -40,7 +40,6 @@ abstract class JournalViewModelFixture : MainDispatcherTest() {
     protected fun withDiary() {
         repository.onPeriod = { content(periodPage(it, markdown = DIARY, itemId = "item-day")) }
     }
-
 }
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -655,7 +654,6 @@ class JournalViewModelTest : JournalViewModelFixture() {
         runCurrent()
         assertEquals(1, reads())
     }
-
 }
 
 @OptIn(ExperimentalCoroutinesApi::class)

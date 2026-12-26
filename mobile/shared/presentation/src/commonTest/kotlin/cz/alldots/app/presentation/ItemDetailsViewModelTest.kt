@@ -60,8 +60,8 @@ abstract class ItemDetailsViewModelFixture : MainDispatcherTest() {
         fake.onLoad = { _, _ -> RepositoryResult.Content(item) }
     }
 
-    protected fun sheet(kind: ItemKind = ItemKind.TASK, id: String = "t1") = fake.factory().itemDetailsViewModel(kind, id)
-
+    protected fun sheet(kind: ItemKind = ItemKind.TASK, id: String = "t1") =
+        fake.factory().itemDetailsViewModel(kind, id)
 }
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -591,7 +591,6 @@ class ItemDetailsViewModelTest : ItemDetailsViewModelFixture() {
         listener.cancel()
         vm.close()
     }
-
 }
 
 @OptIn(ExperimentalCoroutinesApi::class)
