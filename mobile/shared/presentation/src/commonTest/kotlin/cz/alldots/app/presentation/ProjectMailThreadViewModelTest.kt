@@ -263,4 +263,59 @@ class ProjectMailThreadViewModelTest : MainDispatcherTest() {
 
         assertTrue(vm.isClosed)
     }
+
+    @Test fun `a task and the person's own conversation are opened by their ids`() = runTest(dispatcher) {
+        val without = opened()
+        val none = collectEffects(without)
+        conversation(without, ProjectMailThreadAction.OpenTask("t1"), this)
+        conversation(without, ProjectMailThreadAction.OpenOwn, this)
+        assertEquals(listOf<ProjectMailThreadEffect>(ProjectMailThreadEffect.OpenTask("t1", "space-1")), none)
+
+        mail.conversation = RepositoryResult.Content(projectMailThread().copy(ownThreadId = "own-1"))
+        val with = opened()
+        val effects = collectEffects(with)
+        conversation(with, ProjectMailThreadAction.OpenOwn, this)
+        assertEquals(listOf<ProjectMailThreadEffect>(ProjectMailThreadEffect.OpenOwnThread("own-1")), effects)
+    }
+
+    @Test fun `what fails on an attachment or the pictures of a message is told where it failed`() =
+        runTest(dispatcher) {
+            val vm = opened(showsHtml = true)
+            val effects = collectEffects(vm)
+            mail.written = FailureKind.UNAVAILABLE
+
+            conversation(vm, ProjectMailThreadAction.ShowImages("m1"), this)
+            conversation(vm, ProjectMailThreadAction.SaveAttachment("m1", "a-m1"), this)
+            conversation(vm, ProjectMailThreadAction.Preview("m1", "a-m1"), this)
+
+            val message = vm.state.value.messages.single()
+            assertEquals(MailRemoteImages.FAILED, message.remoteImages)
+            val attachment = message.attachments.single()
+            assertEquals(
+                MailAttachmentSavePhase.FAILED to FailureKind.UNAVAILABLE,
+                attachment.savePhase to attachment.saveFailure,
+            )
+            assertEquals(true, vm.state.value.actionFailed)
+            assertEquals(emptyList(), effects)
+            conversation(vm, ProjectMailThreadAction.DismissFailure, this)
+            assertEquals(false, vm.state.value.actionFailed)
+        }
+
+    @Test fun `a message opens and closes and a dismissed question takes nothing out`() = runTest(dispatcher) {
+        val both = listOf(projectMailMessage("m0"), projectMailMessage("m1"))
+        mail.conversation = RepositoryResult.Content(projectMailThread(both))
+        val vm = opened()
+        fun expanded() = vm.state.value.messages.map { it.expanded }
+        assertEquals(listOf(false, true), expanded())
+
+        conversation(vm, ProjectMailThreadAction.ToggleMessage("m0"), this)
+        assertEquals(listOf(true, true), expanded())
+        conversation(vm, ProjectMailThreadAction.ToggleMessage("m1"), this)
+        assertEquals(listOf(true, false), expanded())
+
+        conversation(vm, ProjectMailThreadAction.TakeOut(), this)
+        conversation(vm, ProjectMailThreadAction.DismissTakeOut, this)
+        assertNull(vm.state.value.question)
+        assertEquals(listOf("thread th1"), mail.calls)
+    }
 }

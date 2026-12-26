@@ -17,8 +17,11 @@ import kotlinx.coroutines.launch
 
 /**
  * The reply Semp prepared in the thread [threadId]: the text the person sees, sending it and opening it in the editor.
- * [reload] reads the thread again once the reply is in it.
+ * The draft held here is the one the state shows, and both change at once: what waits for an answer is read before
+ * the draft is taken over, and a read of the thread changes nothing while a write of the draft runs. [reload] reads the
+ * thread again once the reply is in it.
  */
+@Suppress("TooManyFunctions") // The one owner of the draft: each way it changes is a function.
 internal class MailSempDraftFlow(
     private val host: FlowHost<MailThreadState, MailThreadEffect>,
     private val threadId: String,
@@ -72,11 +75,17 @@ internal class MailSempDraftFlow(
     fun upcoming(loaded: MailDraft?): MailDraft? = if (loaded == null && isGiven) draft else loaded
 
     /**
+     * Whether what was read after [asOf] changes still says what the draft is: it was neither replaced nor written
+     * since, and no write of it runs.
+     */
+    fun isCurrent(asOf: Int) = asOf == changes && host.state.sendPhase != MailSendPhase.SENDING
+
+    /**
      * Takes the draft a load of the thread found and answers the one to show. It read the draft after [asOf] changes;
-     * one that was replaced or written since is kept.
+     * one that is not current any more ([isCurrent]) is kept.
      */
     fun show(loaded: MailDraft?, asOf: Int): MailDraft? {
-        if (asOf != changes || loaded == draft) return draft
+        if (!isCurrent(asOf) || loaded == draft) return draft
         changes += 1
         if (loaded != null || !isGiven) {
             draft = loaded
@@ -97,13 +106,14 @@ internal class MailSempDraftFlow(
             changes += 1
             val given = (answer as? RepositoryResult.Content)?.value
             if (given != null && given.isOfferable() && given.threadId == threadId) {
-                draft = given
-                isGiven = true
-                val shownAt = changes
+                // The names are read first: until they are here, Send and Edit act on the draft that is shown.
+                val readAt = changes
                 val names = seenIn(given, linked())
                 ensureActive()
-                // A load of the thread or a write brought another version of it while the readers were read.
-                if (shownAt != changes) return@launch
+                // A load of the thread brought another version of it while the readers were read.
+                if (readAt != changes && draft != null) return@launch
+                draft = given
+                isGiven = true
                 host.update { it.copy(draft = given.toSempDraft(), seenIn = names) }
             } else if ((answer.isGone() || given?.isSent == true) && draft?.id == draftId) {
                 draft = null
@@ -128,7 +138,7 @@ internal class MailSempDraftFlow(
         }
         val sent: MailWrite<MailSentDraft> = when (val saved = drafts.saveBody(current, body)) {
             is MailWrite.Done -> {
-                draft = saved.value
+                saved(saved.value)
                 mailWrite { drafts.send(saved.value.id) }
             }
             is MailWrite.Failed -> saved
@@ -148,7 +158,7 @@ internal class MailSempDraftFlow(
     }
 
     private fun edit(body: String) {
-        val current = draft ?: return
+        val current = shown() ?: return
         if (body == current.body && host.state.sendPhase != MailSendPhase.SENDING) {
             host.emit(MailThreadEffect.Compose(MailComposeStart.Draft(current.id)))
             return
@@ -158,7 +168,7 @@ internal class MailSempDraftFlow(
             currentCoroutineContext().ensureActive()
             when (saved) {
                 is MailWrite.Done -> {
-                    draft = saved.value
+                    saved(saved.value)
                     host.update { state -> state.copy(sendPhase = MailSendPhase.IDLE) }
                     host.emit(MailThreadEffect.Compose(MailComposeStart.Draft(saved.value.id)))
                 }
@@ -169,7 +179,7 @@ internal class MailSempDraftFlow(
 
     /** Runs one write of the draft at a time; it publishes nothing once the screen is closed. */
     private fun changing(write: suspend (MailDraft) -> Unit) {
-        val current = draft
+        val current = shown()
         if (current == null || host.state.sendPhase == MailSendPhase.SENDING) return
         host.update { it.copy(sendPhase = MailSendPhase.SENDING, sendFailure = null, sendRefusal = null) }
         givenJob?.cancel()
@@ -178,6 +188,16 @@ internal class MailSempDraftFlow(
             write(current)
             changes += 1
         }
+    }
+
+    /** The draft the person sees; none while the thread is read from an empty screen, which keeps it unshown. */
+    private fun shown() = draft?.takeIf { host.state.draft != null }
+
+    /** Takes over the draft as it was just stored. */
+    private suspend fun saved(stored: MailDraft) {
+        currentCoroutineContext().ensureActive()
+        draft = stored
+        host.update { it.copy(draft = stored.toSempDraft()) }
     }
 
     private fun failed(write: MailWrite.Failed) = host.update {

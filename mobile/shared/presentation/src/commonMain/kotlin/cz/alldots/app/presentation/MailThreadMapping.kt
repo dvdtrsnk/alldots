@@ -6,14 +6,12 @@ import cz.alldots.app.domain.MailDraftFields
 import cz.alldots.app.domain.MailMessage
 import cz.alldots.app.domain.MailThreadDetail
 import cz.alldots.app.domain.MailThreadTask
-import cz.alldots.app.domain.replySourceOf
+import cz.alldots.app.domain.isDraft
+import cz.alldots.app.domain.replySource
 
-private const val DRAFTS = "drafts"
 private const val ARCHIVE = "archive"
 private const val TRASH = "trash"
 private const val TASK_DONE = "done"
-
-internal fun MailMessage.isDraft() = folderPurpose == DRAFTS
 
 internal fun MailAddress.label() = name.ifBlank { address }
 
@@ -26,11 +24,6 @@ internal fun MailThreadTask.toItem() = MailTaskItem(
     peopleNames = peopleNames,
     peopleLink = peopleLink.toInfo(),
 )
-
-/** The message a reply answers: the last one that is not the person's own, else the last one that is not a draft. */
-internal fun MailThreadDetail.replySource(): MailMessage? {
-    return replySourceOf(messages.filterNot { it.isDraft() }) { it.own }
-}
 
 /** The messages the screen shows: every one but the drafts. */
 internal fun MailThreadDetail.shownMessages(): List<MailMessage> = messages.filterNot { it.isDraft() }

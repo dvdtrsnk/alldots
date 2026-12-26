@@ -489,6 +489,19 @@ class MailComposeViewModelTest : MainDispatcherTest() {
             vm.close()
         }
 
+    @Test fun `an own conversation that is gone leaves the default mailbox and any other failure stops`() =
+        runTest(dispatcher) {
+            FailureKind.entries.forEach { kind ->
+                val drafts = ScriptedMailDraftRepository(prefilled = MailCall(mailDone(answering())))
+                val mail = ScriptedMailRepository(thread = MailCall(mailFailure(kind)))
+                val vm = viewModel(fromProject(ownThreadId = "own"), drafts, twoBoxes(), mail)
+                runCurrent()
+                val expected = if (kind == FailureKind.NOT_FOUND) listOf("m0") else emptyList()
+                assertEquals(expected, drafts.prefilled.asked.map { it.mailboxId }, "$kind")
+                vm.close()
+            }
+        }
+
     @Test fun `without a mailbox a reply from a project opens the editor with nothing to send from`() =
         runTest(dispatcher) {
             val drafts = ScriptedMailDraftRepository()

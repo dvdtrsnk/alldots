@@ -127,7 +127,7 @@ class ItemViewModel internal constructor(
     private val bringing = bringFlow(viewModelScope, choices, { asked -> update { it.copy(bring = asked) } }) { kind ->
         update { it.copy(writeFailure = ItemWriteFailure(null, kind)) }
     }
-    private val records = ItemRecordFlow(host, copies, reads, itemId, ::loadQuietly) { detail }
+    private val records = ItemRecordFlow(host, copies, reads, itemId, ::loadQuietly, ::inTurn) { detail }
     private val reader = reads
     private val choiceFlow = ItemChoiceFlow(host, reads, writes, { detail }, ::isBlocked) { key, call ->
         // A choice added is set on the item, which the edits that wait then saw.
@@ -661,6 +661,33 @@ class ItemViewModel internal constructor(
         current.database.property(propertyKey)?.system != false ||
             (current.item.calendarLock != null && propertyKey in CALENDAR_DECIDED_KEYS) ||
             state.value.fields.firstOrNull { it.propertyKey == propertyKey }?.editable == false
+
+    /**
+     * Takes the turn of the writes for [read], which says what an edit writes, so that no later edit is written before
+     * it. The write it answers runs in the same turn; without one the edits that waited go on.
+     */
+    private fun inTurn(read: suspend () -> (() -> Unit)?) {
+        val queued = waited
+        writeRuns = true
+        unsettled = true
+        update {
+            val next = it.copy(saving = true)
+            if (queued != null) next else next.copy(writeFailure = null, choiceFailure = null)
+        }
+        writeJob = viewModelScope.launch {
+            val write = read()
+            ensureActive()
+            writeRuns = false
+            if (write == null) {
+                goOn()
+            } else {
+                // The write of an edit that had waited clears no failure.
+                waited = queued
+                write()
+                waited = null
+            }
+        }
+    }
 
     /**
      * Runs the write of the edit whose turn it is, one at a time as [take] and [goOn] hand them out, then reads the

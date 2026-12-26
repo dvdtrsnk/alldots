@@ -9,7 +9,10 @@ import cz.alldots.app.domain.ItemAddress
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.Tenant
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
@@ -486,5 +489,87 @@ class BringCopyTest : MainDispatcherTest() {
         runCurrent()
         assertNotNull(transcript.state.value.writeFailure)
         transcript.close()
+    }
+
+    private fun TestScope.flow(
+        fixture: BringFixture,
+        scope: CoroutineScope = backgroundScope,
+        shown: (BringQuestion?) -> Unit,
+    ) = BringCopyFlow(scope, fixture.choices(), fixture.copies, shown) {}
+
+    private fun request(id: String, linked: MutableList<String>, finished: MutableList<String>) = BringRequest(
+        itemId = id,
+        name = id,
+        kind = BringKind.PERSON,
+        spaceId = "s1",
+        projectId = "p-shared",
+        link = {
+            linked += id
+            RepositoryResult.Content(Unit)
+        },
+        onlyForMe = { RepositoryResult.Content(Unit) },
+        finished = { finished += id },
+    )
+
+    @Test fun `a question that waited behind a failed one is asked also after only for me`() = runTest(dispatcher) {
+        val fixture = projectPage()
+        val gate = CompletableDeferred<Unit>()
+        fixture.copies.beforeAnswer = { if (it.startsWith("bring:")) gate.await() }
+        fixture.copies.bringAnswer = RepositoryResult.Failure(FailureKind.UNAVAILABLE)
+        var shown: BringQuestion? = null
+        val finished = mutableListOf<String>()
+        val flow = flow(fixture) { shown = it }
+        flow.ask(request("a", mutableListOf(), finished))
+        runCurrent()
+        flow.confirm()
+        flow.ask(request("b", mutableListOf(), finished))
+        gate.complete(Unit)
+        runCurrent()
+        assertEquals("a" to BringPhase.FAILED, shown?.name to shown?.phase)
+
+        flow.onlyForMe()
+        runCurrent()
+
+        assertEquals("b" to BringPhase.ASKING, shown?.name to shown?.phase)
+        assertEquals(listOf("a"), finished)
+    }
+
+    @Test fun `a newer question ends the one that waited behind a failed one`() = runTest(dispatcher) {
+        val fixture = projectPage()
+        val gate = CompletableDeferred<Unit>()
+        fixture.copies.beforeAnswer = { if (it.startsWith("bring:")) gate.await() }
+        fixture.copies.bringAnswer = RepositoryResult.Failure(FailureKind.UNAVAILABLE)
+        val finished = mutableListOf<String>()
+        val flow = flow(fixture) {}
+        flow.ask(request("a", mutableListOf(), finished))
+        runCurrent()
+        flow.confirm()
+        flow.ask(request("b", mutableListOf(), finished))
+        gate.complete(Unit)
+        runCurrent()
+
+        flow.ask(request("c", mutableListOf(), finished))
+        runCurrent()
+
+        assertEquals(setOf("a", "b"), finished.toSet())
+    }
+
+    @Test fun `a confirmed copy is brought and linked also when the screen closes meanwhile`() = runTest(dispatcher) {
+        val fixture = projectPage()
+        val gate = CompletableDeferred<Unit>()
+        fixture.copies.beforeAnswer = { if (it.startsWith("bring:")) gate.await() }
+        val linked = mutableListOf<String>()
+        val screen = CoroutineScope(Job() + dispatcher)
+        val flow = flow(fixture, screen) {}
+        flow.ask(request("a", linked, mutableListOf()))
+        runCurrent()
+        flow.confirm()
+        runCurrent()
+
+        screen.cancel()
+        gate.complete(Unit)
+        runCurrent()
+
+        assertEquals(listOf("a"), linked)
     }
 }

@@ -11,12 +11,14 @@ import cz.alldots.app.domain.FacetResult
 import cz.alldots.app.domain.HEALTH_RECORDS_KEY
 import cz.alldots.app.domain.ItemMoveRepository
 import cz.alldots.app.domain.ItemTenants
+import cz.alldots.app.domain.NewItemRule
 import cz.alldots.app.domain.OpenCollection
 import cz.alldots.app.domain.OpenedCollection
 import cz.alldots.app.domain.PropertyKind
 import cz.alldots.app.domain.SharedCopiesRepository
 import cz.alldots.app.domain.SpaceAccess
 import cz.alldots.app.domain.Tenant
+import cz.alldots.app.domain.newItemRule
 import cz.alldots.app.domain.spaceId
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
@@ -159,10 +161,8 @@ class CollectionViewModel internal constructor(
 
     override val lifelong: (CollectionState) -> CollectionState
         get() = { state ->
-            // Nothing is created among the health records of a space; on the page of a project one is made as the
-            // person's own.
-            val records = own != Tenant.Personal && state.header?.key == HEALTH_RECORDS_KEY
-            val canCreate = state.canCreate && (!records || recordProject() != null)
+            val rule = newItemRule(state.header?.key, own, recordProject())
+            val canCreate = state.canCreate && rule != NewItemRule.NONE
             state.copy(inSpace = access != null, readOnly = readOnly, canCreate = canCreate)
         }
 
@@ -237,7 +237,8 @@ class CollectionViewModel internal constructor(
         val source = copies
         val spaceId = own.spaceId
         val projectId = recordProject()
-        val named = (action as? CollectionAction.Write.Create)?.takeIf { state.value.header?.key == HEALTH_RECORDS_KEY }
+        val brought = newItemRule(state.value.header?.key, own, projectId) == NewItemRule.OWN_THEN_BROUGHT
+        val named = (action as? CollectionAction.Write.Create)?.takeIf { brought }
         return when {
             asking == null -> false
             source == null -> false

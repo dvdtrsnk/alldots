@@ -11,9 +11,11 @@ import cz.alldots.app.domain.linksOwnOnly
 import cz.alldots.app.domain.map
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * One item of the person's own, [itemId], chosen for something of the space [spaceId]. A health record is shown at the
@@ -39,8 +41,11 @@ internal class BringRequest(
  * they are not asked.
  *
  * A newer question ends the one that is still open. While a copy is brought the newer one waits for its turn, and a
- * write that is on its way is never cancelled.
+ * write that is on its way is never cancelled: a confirmed copy is brought and linked also when the screen closes.
+ * Dismissing a question whose link failed leaves the copy in the shared project, unlinked: it is offered there among
+ * the project's own, and bringing the same item again answers that copy.
  */
+@Suppress("TooManyFunctions") // The one owner of the question: each way it moves on is a function.
 internal class BringCopyFlow(
     private val scope: CoroutineScope,
     private val choices: ProjectChoices,
@@ -68,6 +73,9 @@ internal class BringCopyFlow(
             return
         }
         preview?.cancel()
+        // One that waited behind a question whose write failed is older than this one.
+        next?.finished?.invoke()
+        next = null
         val replaced = request
         set(null)
         request = asked
@@ -113,17 +121,20 @@ internal class BringCopyFlow(
         if (project == null || busy) return
         set(shown.copy(phase = BringPhase.BRINGING))
         scope.launch {
-            val address = made ?: when (val brought = answer { copies.bring(project, asked.itemId) }) {
-                is Answer.Done -> brought.value
-                is Answer.Rejected -> return@launch again(brought.kind)
-            }
+            val refused = withContext(NonCancellable) { bringAndLink(asked, project) }
             ensureActive()
-            made = address
-            when (val linked = answer { asked.link(address) }) {
-                is Answer.Done -> end(failure = null)
-                is Answer.Rejected -> again(linked.kind)
-            }
+            if (refused == null) end(failure = null) else again(refused.kind)
         }
+    }
+
+    /** Brings the copy, unless an earlier try did, and links it; answers what was refused. */
+    private suspend fun bringAndLink(asked: BringRequest, project: String): Answer.Rejected? {
+        val address = made ?: when (val brought = answer { copies.bring(project, asked.itemId) }) {
+            is Answer.Done -> brought.value
+            is Answer.Rejected -> return brought
+        }
+        made = address
+        return answer { asked.link(address) } as? Answer.Rejected
     }
 
     fun onlyForMe() {
@@ -145,6 +156,7 @@ internal class BringCopyFlow(
             (answer(link) as? Answer.Rejected)?.let { failed(it.kind) }
             asked.finished()
         }
+        askNext()
     }
 
     private fun again(kind: FailureKind?) {
@@ -158,10 +170,13 @@ internal class BringCopyFlow(
         set(null)
         failure?.let { failed(it.kind) }
         asked.finished()
-        next?.let {
-            next = null
-            ask(it)
-        }
+        askNext()
+    }
+
+    private fun askNext() {
+        val waited = next ?: return
+        next = null
+        ask(waited)
     }
 
     private fun set(next: BringQuestion?) {

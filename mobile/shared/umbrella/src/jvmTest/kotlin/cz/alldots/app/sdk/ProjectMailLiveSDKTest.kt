@@ -5,6 +5,7 @@ import cz.alldots.app.core.StoredSession
 import cz.alldots.app.presentation.ProjectMailPhase
 import cz.alldots.app.presentation.ProjectMailThreadPhase
 import cz.alldots.app.presentation.ProjectMailThreadViewModel
+import cz.alldots.app.presentation.ScreenViewModel
 import cz.alldots.app.presentation.SessionPhase
 import io.ktor.http.ContentType
 import io.ktor.http.HttpStatusCode
@@ -153,6 +154,8 @@ class ProjectMailLiveSDKTest {
         HomeSDK(sessionStorage = storage, dataDirectory = data.path, offersSpaces = true)
             .also { sdk -> closers += { sdk.sync.stop() } }
 
+    private fun <T : ScreenViewModel<*, *, *>> T.owned(): T = also { screen -> closers += { screen.closeAndJoin() } }
+
     private suspend fun until(what: String, condition: () -> Boolean) {
         val met = runCatching { withTimeout(MAIL_WAIT_MILLIS) { while (!condition()) delay(20) } }
         check(met.isSuccess) { "never: $what ${server.requests}" }
@@ -165,12 +168,12 @@ class ProjectMailLiveSDKTest {
      * window read the person's own mail ahead of its screens.
      */
     private suspend fun HomeSDK.readMail(connected: Boolean = true): ProjectMailThreadViewModel {
-        val session = sessionViewModel().also { closers += it::close }
+        val session = sessionViewModel().owned()
         withTimeout(MAIL_WAIT_MILLIS) { session.state.first { it.phase == SessionPhase.SIGNED_IN } }
         if (connected) connect()
-        val list = space(MAIL_SPACE).projectMailViewModel(MAIL_PROJECT).also { closers += it::close }
+        val list = space(MAIL_SPACE).projectMailViewModel(MAIL_PROJECT).owned()
         withTimeout(MAIL_WAIT_MILLIS) { list.state.first { it.phase == ProjectMailPhase.CONTENT } }
-        val thread = space(MAIL_SPACE).projectMailThreadViewModel(THREAD).also { closers += it::close }
+        val thread = space(MAIL_SPACE).projectMailThreadViewModel(THREAD).owned()
         withTimeout(MAIL_WAIT_MILLIS) { thread.state.first { it.phase == ProjectMailThreadPhase.CONTENT } }
         SECRETS.forEach { secret -> until("$secret is kept") { directory.holds(secret) } }
         return thread

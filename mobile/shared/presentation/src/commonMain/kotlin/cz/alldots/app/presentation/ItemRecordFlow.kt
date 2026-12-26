@@ -13,8 +13,7 @@ import cz.alldots.app.domain.canAddTarget
 import cz.alldots.app.domain.canRemoveTarget
 import cz.alldots.app.domain.removalOf
 import cz.alldots.app.domain.spaceId
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 
@@ -23,19 +22,19 @@ import kotlinx.coroutines.launch
  * to a task and, for those who may, its removal from the project; the removal of a shown record from a project asks
  * first and is never queued; and the person's own record opens as the original.
  */
+@Suppress("LongParameterList") // What of the screen the flow reads and tells.
 internal class ItemRecordFlow(
     private val host: FlowHost<ItemState, ItemEffect>,
     private val copies: SharedCopiesRepository?,
     private val reads: CollectionReads,
     private val itemId: String,
     private val changed: () -> Unit,
+    /** Holds the turn of the writes while what a removal needs to know is read, then runs the write it answers. */
+    private val inTurn: (read: suspend () -> (() -> Unit)?) -> Unit,
     private val detail: () -> ItemDetail?,
 ) {
     /** The removals that wait for the person's confirmation, the first of which is asked about. */
     private val asked = mutableListOf<Removal>()
-
-    /** The read before the removal of each target; a new removal of the same one replaces it. */
-    private val checking = mutableMapOf<String, Job>()
 
     private class Removal(
         val item: ItemAddress,
@@ -83,9 +82,9 @@ internal class ItemRecordFlow(
                 ),
             )
             is RecordRemoval.ReadTarget -> askForShown(current, removal.spaceId, key, targetId, write)
-            is RecordRemoval.IfShown -> check(targetId) {
+            is RecordRemoval.IfShown -> inTurn {
                 val shown = source.spacesShowing(itemId)
-                ensureActive()
+                currentCoroutineContext().ensureActive()
                 when {
                     // Removing a shown record takes it out for everybody, so it is not queued unasked.
                     shown == null -> failed(FailureKind.UNAVAILABLE)
@@ -95,8 +94,9 @@ internal class ItemRecordFlow(
                             RecordTakeOut(name, others = false),
                         ),
                     )
-                    else -> write()
+                    else -> return@inTurn write
                 }
+                null
             }
         }
     }
@@ -106,15 +106,15 @@ internal class ItemRecordFlow(
      * and one they may not is left; a link of the person's own is removed as any other.
      */
     private fun askForShown(current: ItemDetail, spaceId: String, key: String, targetId: String, write: () -> Unit) =
-        check(targetId) {
+        inTurn {
             val read = answer { reads.item(targetId, emptyList()) }
-            ensureActive()
+            currentCoroutineContext().ensureActive()
             when (read) {
                 is Answer.Rejected -> failed(read.kind)
                 is Answer.Done -> {
                     val record = read.value.sharedRecord
                     when {
-                        record == null -> write()
+                        record == null -> return@inTurn write
                         record.canRemove -> ask(
                             Removal(
                                 ItemAddress(itemId, current.item.tenant), spaceId, key, targetId, targetId,
@@ -124,12 +124,8 @@ internal class ItemRecordFlow(
                     }
                 }
             }
+            null
         }
-
-    private fun check(targetId: String, read: suspend CoroutineScope.() -> Unit) {
-        checking.remove(targetId)?.cancel()
-        checking[targetId] = host.scope.launch(block = read)
-    }
 
     private fun failed(kind: FailureKind?) = host.update { it.copy(writeFailure = ItemWriteFailure(null, kind)) }
 

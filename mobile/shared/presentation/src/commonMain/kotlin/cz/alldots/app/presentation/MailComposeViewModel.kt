@@ -15,6 +15,7 @@ import cz.alldots.app.domain.MailWrite
 import cz.alldots.app.domain.MailboxRepository
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.mailAttempt
+import cz.alldots.app.domain.replyMailbox
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
@@ -90,7 +91,11 @@ class MailComposeViewModel internal constructor(
             val accounts = mailAttempt { mailboxes.mailboxes() }
             val senders = (accounts as? RepositoryResult.Content)?.value.orEmpty().toSenders()
             val prepared: MailWrite<MailDraft?> = when (accounts) {
-                is RepositoryResult.Content -> when (val from = mail.replyMailbox(start, senders)) {
+                is RepositoryResult.Content -> when (
+                    val from = (start as? MailComposeStart.ProjectReply)
+                        ?.let { mail.replyMailbox(it.ownThreadId, senders.map { sender -> sender.mailboxId }) }
+                        ?: MailWrite.Done(null)
+                ) {
                     is MailWrite.Done -> session.open(start, from.value)
                     is MailWrite.Failed -> from
                 }

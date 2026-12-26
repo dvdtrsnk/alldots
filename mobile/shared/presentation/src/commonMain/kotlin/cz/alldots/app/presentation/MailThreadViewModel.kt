@@ -14,8 +14,10 @@ import cz.alldots.app.domain.MailSpaceSharing
 import cz.alldots.app.domain.MailThreadDetail
 import cz.alldots.app.domain.MailWrite
 import cz.alldots.app.domain.RepositoryResult
+import cz.alldots.app.domain.isDraft
 import cz.alldots.app.domain.mailAttempt
 import cz.alldots.app.domain.mailWrite
+import cz.alldots.app.domain.replySource
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
@@ -214,7 +216,7 @@ class MailThreadViewModel internal constructor(
         detail = loaded
         linkUnsure = false
         // The readers of a draft that is out of date by now are not those of the one shown.
-        val readers = if (asOf == drafting.changes) seenIn else state.value.seenIn
+        val readers = if (drafting.isCurrent(asOf)) seenIn else state.value.seenIn
         val shown = drafting.show(sempDraft, asOf)
         val open = expanded ?: loaded.defaultExpanded()
         expanded = open

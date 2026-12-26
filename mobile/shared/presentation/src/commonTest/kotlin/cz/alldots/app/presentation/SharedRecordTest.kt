@@ -323,4 +323,27 @@ class SharedRecordTest : MainDispatcherTest() {
         assertEquals(emptyList(), fixture.reads.calls.filter { it.startsWith("delete") || it.startsWith("trash") })
         list.close()
     }
+
+    @Test fun `an edit made while a record is read before its removal waits for it`() = runTest(dispatcher) {
+        val fixture = recordsOfProject()
+        val gate = CompletableDeferred<Unit>()
+        val vm = screen(fixture, "p-shared", "projects")
+        val answer = fixture.reads.itemAnswer
+        fixture.reads.itemAnswer = { id ->
+            if (id == "h-copy") gate.await()
+            answer(id)
+        }
+        takeOut(vm, "h-copy")
+        takeOut(vm, "h-two")
+
+        assertEquals(false, fixture.reads.calls.any { it.startsWith("item:h-two") })
+        assertEquals(true, vm.state.value.saving)
+        gate.complete(Unit)
+        runCurrent()
+
+        assertEquals(true, fixture.reads.calls.any { it.startsWith("item:h-two") })
+        assertEquals(false, vm.state.value.saving)
+        assertNotNull(vm.state.value.question)
+        vm.close()
+    }
 }
