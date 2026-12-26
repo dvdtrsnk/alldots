@@ -2,7 +2,7 @@ import { loadModuleCatalogs, resolveCatalogLabel, type ModuleCatalogs } from "@a
 import type { Pool, PoolClient } from "pg";
 import type { AgentRunDisplayStatus } from "../agentRuns/agentRunDisplayStatus.js";
 import { getAgentRunDetail, getAgentRunReplyOutcome } from "../agentRuns/agentRunDetail.js";
-import { agentRunErrorFields } from "../agentRuns/agentRunErrorSummary.js";
+import { agentRunErrorFields, agentRunErrorSummary } from "../agentRuns/agentRunErrorSummary.js";
 import { getAgentRun } from "../agentRuns/agentRunsStore.js";
 import { getTenantKind } from "../auth/usersStore.js";
 import { withTransaction } from "../db/pool.js";
@@ -11,6 +11,7 @@ import { toManifestLocale } from "../manifest/catalogResolution.js";
 import { findTickThread } from "../semp/sempTickThreadStore.js";
 import { formatHeartbeatRuleLabel } from "./heartbeatRuleLabel.js";
 import { findProjectVisibleToPerson } from "./heartbeatRunScope.js";
+import { listCarriedOutcomes, type CarriedOutcome } from "./carriedOutcomes.js";
 import {
   listHeartbeatsByProject,
   listLastFinishedOccurrenceRuns,
@@ -124,6 +125,12 @@ async function readLastOccurrence(
   return { at: last.scheduledFor, status: lastOccurrenceStatusOf(detail.displayStatus), errorSummary };
 }
 
+async function carriedLastOccurrence(outcome: CarriedOutcome, locale: string): Promise<LastOccurrence> {
+  const errorSummary =
+    outcome.status === "failed" ? await agentRunErrorSummary(outcome.errorCode ?? "internal", locale) : null;
+  return { at: outcome.at, status: outcome.status, errorSummary };
+}
+
 /**
  * `GET /api/projects/:id/heartbeats`: the project's user-made automations (`origin = 'user'`), oldest
  * first, with rule, localized `ruleLabel`, enabled state, next due time, last outcome, task and tick thread. A tick
@@ -142,16 +149,20 @@ export function createProjectHeartbeatsRouteHandler(pool: Pool) {
     const rows = await withTransaction(pool, async (client) => {
       if (!(await findProjectVisibleToPerson(client, projectId))) throw new NotFoundError("Project not found");
       const heartbeats = await listHeartbeatsByProject(client, projectId, new Map(), "user");
-      const lastRuns = await listLastFinishedOccurrenceRuns(
-        client,
-        heartbeats.map((heartbeat) => heartbeat.id),
-      );
+      const ids = heartbeats.map((heartbeat) => heartbeat.id);
+      const lastRuns = await listLastFinishedOccurrenceRuns(client, ids);
+      const carried = await listCarriedOutcomes(client, ids, lastRuns);
       const lastRunOf = new Map(lastRuns.map((last) => [last.heartbeatId, last]));
       const inSpace = (await getTenantKind(client)) === "space";
       const bodies: ProjectHeartbeatBody[] = [];
       for (const heartbeat of heartbeats) {
         const last = lastRunOf.get(heartbeat.id);
-        const lastOccurrence = last ? await readLastOccurrence(client, last, locale) : null;
+        const outcome = carried.get(heartbeat.id);
+        const lastOccurrence = outcome
+          ? await carriedLastOccurrence(outcome, locale)
+          : last
+            ? await readLastOccurrence(client, last, locale)
+            : null;
         const threadId = inSpace ? null : ((await findTickThread(client, heartbeat.id))?.id ?? null);
         bodies.push(toProjectHeartbeatBody(heartbeat, label, lastOccurrence, threadId));
       }

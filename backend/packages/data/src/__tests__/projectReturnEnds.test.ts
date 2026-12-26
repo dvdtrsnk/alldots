@@ -403,22 +403,15 @@ describe("a return of what the space made itself", () => {
   });
 });
 
-describe("a return that leaves content no part can bring back", () => {
-  it("fails for an agent's server and changes neither tenant", async () => {
+describe("a return of a space with an agent's server", () => {
+  it("leaves the server to end with the space", async () => {
     const space = await spaceWorld(pool, shared);
-    await asEditor(shared, () => addHeld(space, "mcpServers"));
+    const { id: serverId } = await asEditor(shared, () => addHeld(space, "mcpServers"));
     const transfer = await endShare(pool, owner, projectId);
-    const before = [await snapshotTenant(adminPool, owner.tenantId), await snapshotTenant(adminPool, shared.spaceId)];
 
-    await runTransfer(pool, transfer.id);
+    await runTransferStrictly(pool, transfer.id);
 
-    expect(await transfersOf(adminPool, projectId)).toMatchObject([
-      { state: "done" },
-      { state: "failed", error_code: "project_not_shareable" },
-    ]);
-    expect(await tenantStatus(adminPool, shared.spaceId)).toBe("active");
-    expect([...differenceOf(before[0]!, await snapshotTenant(adminPool, owner.tenantId)).keys()]).toEqual([]);
-    expect([...differenceOf(before[1]!, await snapshotTenant(adminPool, shared.spaceId)).keys()]).toEqual([]);
+    expect(await itemRows(owner.tenantId, serverId)).toEqual([]);
   });
 });
 

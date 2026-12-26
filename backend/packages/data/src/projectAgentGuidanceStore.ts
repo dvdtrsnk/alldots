@@ -1,12 +1,12 @@
 import type { Pool, PoolClient } from "pg";
-import { GuidanceReferenceNotFoundError } from "@alldots/shared";
+import { currentActingUserId, GuidanceReferenceNotFoundError } from "@alldots/shared";
 import type {
   GuidanceReferenceStore,
   ProjectAgentGuidance,
   ProjectAgentGuidanceStore,
   TransactionRunner,
 } from "@alldots/shared";
-import { requireSingleRow, withTransaction } from "./db/pool.js";
+import { requireAffectedRows, requireSingleRow, withTransaction } from "./db/pool.js";
 import { NotFoundError } from "./errors.js";
 import { getDatabaseByModuleId } from "./chokePoint/databasesStore.js";
 import { getItemById } from "./chokePoint/itemsStore.js";
@@ -68,17 +68,69 @@ export const projectAgentGuidanceStore: ProjectAgentGuidanceStore<PoolClient> = 
     const current = await lockGuidance(tx, row.projectItemId);
     const version = await projectAgentGuidanceVersionStore.next(tx, row.projectItemId, current?.updated_at ?? null);
     const { rows } = await tx.query<ProjectAgentGuidanceRow>(
-      `INSERT INTO project_agent_guidance (project_item_id, owner_user_id, markdown, updated_at)
-       VALUES ($1, $2, $3, $4)
-       ON CONFLICT (project_item_id)
-       DO UPDATE SET markdown = EXCLUDED.markdown, updated_at = EXCLUDED.updated_at
+      `INSERT INTO project_agent_guidance (project_item_id, owner_user_id, markdown, updated_at, updated_by)
+       VALUES ($1, $2, $3, $4, $5)
+       ON CONFLICT (tenant_id, project_item_id)
+       DO UPDATE SET markdown = EXCLUDED.markdown, updated_at = EXCLUDED.updated_at, updated_by = EXCLUDED.updated_by
        RETURNING project_item_id, owner_user_id, markdown, updated_at`,
-      [row.projectItemId, row.ownerUserId, row.markdown, version],
+      [row.projectItemId, row.ownerUserId, row.markdown, version, currentActingUserId()],
     );
     publishProjectAgentInvalidation(tx, row.projectItemId);
     return mapRow(requireSingleRow(rows, "project_agent_guidance upsert"));
   },
 };
+
+/** Who wrote the instructions last, of a row the caller holds locked. */
+export async function loadGuidanceWriter(tx: PoolClient, projectItemId: string): Promise<string | null> {
+  const { rows } = await tx.query<{ updated_by: string | null }>(
+    "SELECT updated_by FROM project_agent_guidance WHERE project_item_id = $1",
+    [projectItemId],
+  );
+  return requireSingleRow(rows, "project_agent_guidance writer").updated_by;
+}
+
+export async function setGuidanceWriter(tx: PoolClient, projectItemId: string, writer: string | null): Promise<void> {
+  const updated = await tx.query("UPDATE project_agent_guidance SET updated_by = $2 WHERE project_item_id = $1", [
+    projectItemId,
+    writer,
+  ]);
+  requireAffectedRows(updated, "project_agent_guidance writer");
+}
+
+/** A text written by someone else that no agent reads until the owner accepts it as the project's instructions. */
+export interface GuidanceProposal {
+  markdown: string;
+  version: string;
+  byName: string | null;
+}
+
+export async function loadGuidanceProposal(tx: PoolClient, projectItemId: string): Promise<GuidanceProposal | null> {
+  const { rows } = await tx.query<{
+    proposed_markdown: string;
+    proposed_version: Date;
+    proposed_by_name: string | null;
+  }>(
+    `SELECT proposed_markdown, proposed_version, proposed_by_name
+     FROM project_agent_guidance WHERE project_item_id = $1 AND proposed_markdown IS NOT NULL`,
+    [projectItemId],
+  );
+  const row = rows[0];
+  return row
+    ? { markdown: row.proposed_markdown, version: row.proposed_version.toISOString(), byName: row.proposed_by_name }
+    : null;
+}
+
+/**
+ * Ends the proposed text of a row the caller holds locked and says whether it had one. The caller announces the change.
+ */
+export async function clearGuidanceProposal(tx: PoolClient, projectItemId: string): Promise<boolean> {
+  const { rowCount } = await tx.query(
+    `UPDATE project_agent_guidance SET proposed_markdown = NULL, proposed_version = NULL, proposed_by_name = NULL
+     WHERE project_item_id = $1 AND proposed_markdown IS NOT NULL`,
+    [projectItemId],
+  );
+  return (rowCount ?? 0) > 0;
+}
 
 /**
  * `requireProjectsItem` looks the item up in the Projects database: no foreign key ties an id to one logical
