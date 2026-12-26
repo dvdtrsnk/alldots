@@ -45,7 +45,8 @@ same shared ViewModels, so the two apps are expected to behave alike
   failure with retry), `inlineNavigationTitle()`, `listRowButton()` (the
   whole-row style of a `Button` in a `List`, which every such row uses) and
   `StatusIdentifiers`; it uses SwiftUI, and UIKit or AppKit only in the small files
-  that `mobile/docs/architecture.md` lists.
+  that `mobile/docs/architecture.md` lists. A view with unsent text marks itself
+  with `holdsScreen(_:)`, so that its screen is not replaced (`ScreenHold`).
 - `Modules/Core/Dependencies` — `SceneContainer`, the Factory container each
   scene creates, which registers the `ScreenModelFactory`.
 - `Modules/Features/<Name>` (`<Name>FeatureTests` beside each; Account, Auth,
@@ -119,6 +120,7 @@ the larger ones. Among the tests, the shared window helper
 decisions this platform is held to are
 `docs/adr/2026-12-21-mobile-the-mac-app-is-a-target-of-its-own-over-the-shared-core.md`,
 `docs/adr/2026-12-26-mobile-both-apps-share-the-item-move-question-in-a-core-module.md`,
+`docs/adr/2026-12-26-mobile-a-screen-with-unsent-text-is-not-replaced.md`,
 `docs/adr/2026-12-24-mobile-the-mac-app-draws-its-control-layer-in-liquid-glass.md`
 (`mobile/docs/mac-design.md` has its surfaces, tokens and checklist),
 `docs/adr/2026-10-24-kotlin-multiplatform-below-native-mobile-ui.md` (CoreKit's sources as the only production

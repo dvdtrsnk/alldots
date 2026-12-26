@@ -38,7 +38,7 @@ class SyncSDK internal constructor(
     /** The id of each space the person lost, not one whose shared project came back to them. */
     val goneSpaces: Flow<String> get() = socket.goneSpaces
 
-    /** The name of the project of a space of [goneSpaces], `null` for a space that had none. */
+    /** The name of the project of a space of [goneSpaces], `null` when the device keeps none. */
     fun goneProjectName(spaceId: String): String? = socket.goneProjectName(spaceId)
 
     /**
