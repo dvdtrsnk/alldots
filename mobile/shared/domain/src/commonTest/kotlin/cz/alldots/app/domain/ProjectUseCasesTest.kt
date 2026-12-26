@@ -117,4 +117,19 @@ class CloseSubprojectsTest {
         assertEquals(failure(FailureKind.REJECTED), closed)
         assertEquals(listOf("c1", "c1x"), writes.updates.map { it.first })
     }
+
+    @Test fun `a project the person only reads is not closed`() = runTest {
+        val writes = RecordingWrites()
+        val below = listOf(
+            treeItem("p", status = "done"),
+            treeItem("open", parent = "p"),
+            treeItem("over", parent = "p", status = "done"),
+            treeItem("read", parent = "p").copy(readOnly = true),
+        )
+
+        val closed = CloseSubprojects(writes)(ProjectContext(nestedProjectsDatabase, below), "p", "done")
+
+        assertEquals(RepositoryResult.Content(1), closed)
+        assertEquals(listOf("open"), writes.updates.map { it.first })
+    }
 }

@@ -8,9 +8,7 @@ package cz.alldots.app.domain
  */
 class CloseSubprojects(private val writes: CollectionWrites) {
     suspend operator fun invoke(context: ProjectContext, projectId: String, status: String): RepositoryResult<Int> {
-        val active = context.tree.descendantsOf(projectId).mapNotNull { id ->
-            context.item(id)?.takeIf { context.tree.node(id)?.closed == false && !it.readOnly }
-        }
+        val active = context.closableSubprojects(projectId)
         var closed = 0
         for (item in active) {
             val change = mapOf(PROJECT_STATUS_KEY to FieldValue.Choices(listOf(status)))
@@ -22,3 +20,9 @@ class CloseSubprojects(private val writes: CollectionWrites) {
         return RepositoryResult.Content(closed)
     }
 }
+
+/** The projects below [projectId] that are still active and the person may write, in the order the tree lists them. */
+fun ProjectContext.closableSubprojects(projectId: String): List<CollectionItem> =
+    tree.descendantsOf(projectId).mapNotNull { id ->
+        item(id)?.takeIf { tree.node(id)?.closed == false && !it.readOnly }
+    }

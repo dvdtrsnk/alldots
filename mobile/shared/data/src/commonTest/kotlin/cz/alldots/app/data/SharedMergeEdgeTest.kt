@@ -4,6 +4,7 @@ import cz.alldots.app.core.FailureKind
 import cz.alldots.app.domain.CollectionQuery
 import cz.alldots.app.domain.CollectionScope
 import cz.alldots.app.domain.CollectionWrites
+import cz.alldots.app.domain.FacetSelection
 import cz.alldots.app.domain.FieldValue
 import cz.alldots.app.domain.LoadOverview
 import cz.alldots.app.domain.LoadProjectContext
@@ -373,5 +374,91 @@ class SharedMergeEdgeTest {
         server.failingRequests.clear()
 
         assertTrue(!server.shared.copies.copies(anew = false).isEmpty)
+    }
+
+    @Test fun `counts hold what every read they need answered`() = runTest {
+        data class Case(val copies: Boolean, val personalFails: Boolean, val sharedFails: Boolean, val count: Int)
+        val cases = listOf(
+            Case(copies = true, personalFails = false, sharedFails = false, count = 4),
+            Case(copies = true, personalFails = true, sharedFails = false, count = 3),
+            Case(copies = true, personalFails = false, sharedFails = true, count = 3),
+            Case(copies = true, personalFails = true, sharedFails = true, count = 3),
+            Case(copies = false, personalFails = false, sharedFails = false, count = 3),
+            Case(copies = false, personalFails = true, sharedFails = false, count = 3),
+            Case(copies = false, personalFails = false, sharedFails = true, count = 3),
+            Case(copies = false, personalFails = true, sharedFails = true, count = 3),
+        )
+        for (case in cases) {
+            val server = ScriptedTenants().apply {
+                projects = listOf(Shared("s1", "root"))
+                if (case.copies) copies = listOf(Triple("s1", "x", "x-copy"), Triple("s1", "p", "p-copy"))
+                add("s1", row("p-copy", "people"))
+                facets[MINE] = """{"facets":[{"property":"projects","values":[{"value":"a","count":3}]}]}"""
+                if (case.personalFails) failingRequests += "$MINE POST /api/databases/$MINE-people/query"
+                if (case.sharedFails) failingRequests += "s1 POST /api/databases/s1-people/query"
+            }
+            val reads = server.reads()
+            val people = server.database(reads, "people")
+            val query = CollectionQuery(scope = CollectionScope.Related("projects", "x"))
+
+            val counted = reads.facets(people, query, listOf("projects")).content()
+
+            assertEquals(case.count, counted.single().values.sumOf { it.count }, case.toString())
+        }
+    }
+
+    @Test fun `a shared project whose counts fail adds nothing to them`() = runTest {
+        val server = ScriptedTenants().apply {
+            projects = listOf(Shared("s1", "root"))
+            facets[MINE] = """{"facets":[{"property":"projects","values":[{"value":"a","count":3}]}]}"""
+            facets["s1"] = facets.getValue(MINE)
+            failingRequests += "s1 POST /api/databases/s1-events/facets"
+        }
+        val reads = server.reads()
+        val events = server.database(reads, "events")
+
+        val counted = reads.facets(events, CollectionQuery(), listOf("projects")).content()
+
+        assertEquals(listOf(3), counted.single().values.map { it.count })
+    }
+
+    @Test fun `a failed personal read of one facet's items leaves all counts as the server answered`() = runTest {
+        val server = ScriptedTenants().apply {
+            projects = listOf(Shared("s1", "root"))
+            copies = listOf(Triple("s1", "x", "x-copy"), Triple("s1", "p", "p-copy"))
+            add("s1", row("p-copy", "people"))
+            facets[MINE] = """{"facets":[{"property":"projects","values":[{"value":"a","count":3}]},""" +
+                """{"property":"company","values":[{"value":"c","count":2}]}]}"""
+            // Only the read without the facet's own selection lacks the chosen id.
+            val originals = "$MINE POST /api/databases/$MINE-people/query"
+            failingBody = { request, body -> request == originals && "chosen" !in body }
+        }
+        val reads = server.reads()
+        val people = server.database(reads, "people")
+        val query = CollectionQuery(
+            scope = CollectionScope.Related("projects", "x"),
+            selections = listOf(FacetSelection.OneOf("projects", listOf("chosen"))),
+        )
+
+        val counted = reads.facets(people, query, listOf("projects", "company")).content()
+
+        assertEquals(listOf(3, 2), counted.map { facet -> facet.values.sumOf { it.count } })
+    }
+
+    @Test fun `the counts hold the shared projects that answer and the list names the others`() = runTest {
+        val server = ScriptedTenants().apply {
+            projects = listOf(Shared("s1", "one", name = "One"), Shared("s2", "two", name = "Two"))
+            add("s1", row("one"))
+            add("s2", row("two"))
+            failingRequests += "s1 POST /api/databases/s1-projects/query"
+        }
+        val reads = server.reads()
+        val projects = server.database(reads, "projects")
+
+        val counted = reads.facets(projects, CollectionQuery(), listOf("status")).content()
+        val page = reads.query(projects, CollectionQuery()).content()
+
+        assertEquals(1, counted.single().values.sumOf { it.count })
+        assertEquals(listOf("One"), page.unavailableProjects)
     }
 }

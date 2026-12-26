@@ -5,6 +5,7 @@ import cz.alldots.app.domain.DeleteImpact
 import cz.alldots.app.domain.FieldValue
 import cz.alldots.app.domain.ItemDetail
 import cz.alldots.app.domain.ProjectContext
+import cz.alldots.app.domain.closableSubprojects
 import cz.alldots.app.domain.spaceId
 
 /**
@@ -58,7 +59,7 @@ private fun projectView(
         ProjectLine(it.id, it.title, it.color, it.closed, it.tenant.spaceId, it.shared)
     }
     val level = tree.levelOf(projectId)
-    val active = tree.descendantsOf(projectId).count { tree.node(it)?.closed == false }
+    val active = context.closableSubprojects(projectId).size
     return ProjectView(
         parent = tree.parentOf(projectId)?.let(::line),
         subprojects = tree.descendantsOf(projectId).mapNotNull { id ->

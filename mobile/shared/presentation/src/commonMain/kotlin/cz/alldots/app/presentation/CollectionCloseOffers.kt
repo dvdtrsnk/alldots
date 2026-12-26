@@ -9,6 +9,7 @@ import cz.alldots.app.domain.FieldValue
 import cz.alldots.app.domain.LoadProjectContext
 import cz.alldots.app.domain.PROJECT_STATUS_KEY
 import cz.alldots.app.domain.ProjectContext
+import cz.alldots.app.domain.closableSubprojects
 import cz.alldots.app.domain.map
 import cz.alldots.app.domain.nestsProjects
 import cz.alldots.app.domain.then
@@ -105,8 +106,6 @@ internal class CollectionCloseOffers(
 /** The offer to close the active projects below [projectId] once its status is [keys]; `null` when there is none. */
 internal fun ProjectContext.closeOffer(projectId: String, keys: List<String>): CloseOffer? {
     val status = keys.singleOrNull()?.takeIf { it in CLOSED_PROJECT_STATUSES }
-    val active = tree.descendantsOf(projectId).count { id ->
-        tree.node(id)?.let { !it.closed && !it.readOnly } == true
-    }
+    val active = closableSubprojects(projectId).size
     return status?.takeIf { active > 0 }?.let { CloseOffer(it, active) }
 }

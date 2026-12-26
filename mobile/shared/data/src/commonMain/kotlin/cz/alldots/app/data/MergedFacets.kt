@@ -38,6 +38,7 @@ internal class MergedFacets(private val selections: TenantSelections, private va
      * The counts of the items of [sources] by their values: one read with every selection, and one more for each facet
      * that has one, without it, as a facet ignores its own.
      */
+    @Suppress("ReturnCount") // Each early return is a personal read that failed.
     suspend fun counted(
         database: CollectionDatabase,
         query: CollectionQuery,
@@ -49,7 +50,7 @@ internal class MergedFacets(private val selections: TenantSelections, private va
         val selected = query.selections.map { it.propertyKey }.filter { it in propertyKeys }.toSet()
         // A tenant whose items cannot be read has no count, which is not a count of none.
         val failed = mutableSetOf<Tenant>()
-        suspend fun itemsWithout(key: String?): Map<Tenant, List<CollectionItem>> {
+        suspend fun itemsWithout(key: String?): Map<Tenant, List<CollectionItem>>? {
             val kept = query.selections.filter { it.propertyKey != key }
             val variant = sources.mapNotNull { source ->
                 val query = source.query.copy(selections = kept)
@@ -61,8 +62,7 @@ internal class MergedFacets(private val selections: TenantSelections, private va
             val originals = if (judged) {
                 val asked = personal.query.copy(selections = kept, cursor = null)
                 val mine = Source(personal.tenant, null, personal.databaseId, asked)
-                pages.personalIds(database, listOfNotNull(selections.narrowed(database, mine)))
-                    ?: return emptyMap()
+                pages.personalIds(database, listOfNotNull(selections.narrowed(database, mine))) ?: return null
             } else {
                 null
             }
@@ -77,8 +77,9 @@ internal class MergedFacets(private val selections: TenantSelections, private va
                 items.filter { shown.holds(it, tenant, emptySet()) }
             }
         }
-        val full = itemsWithout(null)
-        val without = selected.associateWith { itemsWithout(it) }
+        // A personal read that fails leaves nothing counted here, so the server's own counts stay.
+        val full = itemsWithout(null) ?: return emptyMap()
+        val without = selected.associateWith { itemsWithout(it) ?: return emptyMap() }
         // A tenant a selection leaves out altogether still counts in the facet that ignores it.
         val counted = full.keys + without.values.flatMap { it.keys } - failed
         return counted.associateWith { tenant ->

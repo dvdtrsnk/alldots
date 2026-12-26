@@ -541,4 +541,26 @@ class ItemProjectTest : MainDispatcherTest() {
         assertTrue(moves.calls.isEmpty())
         vm.close()
     }
+
+    @Test fun `the page offers to close only what the person may write, also after it is read again`() =
+        runTest(dispatcher) {
+            val read = treeProject("f", "Read child", parentId = "a").copy(readOnly = true)
+            val cases = listOf(listOf(childProject, closedChild, read) to 1, listOf(closedChild, read) to null)
+            for ((below, count) in cases) {
+                everyone = listOf(parentProject) + below
+                fake.updates.clear()
+                val vm = open("a")
+                vm.setStatus("done")
+                runCurrent()
+                vm.onAction(ItemAction.Refresh)
+                runCurrent()
+
+                assertEquals(count?.let { CloseOffer("done", it) }, vm.project().closeOffer)
+                fake.updates.clear()
+                vm.onAction(ItemAction.Project.CloseSubprojects)
+                runCurrent()
+                assertEquals(listOfNotNull(count?.let { "b" }), fake.updates.map { it.first })
+                vm.close()
+            }
+        }
 }

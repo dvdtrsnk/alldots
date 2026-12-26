@@ -70,6 +70,9 @@ class ScriptedTenants(offline: OfflineLayer? = null) {
     /** Requests that fail, each a part of `tenant METHOD path`. */
     val failingRequests = mutableSetOf<String>()
 
+    /** Requests that fail by what they ask, told by `tenant METHOD path` and the body. */
+    var failingBody: (String, String) -> Boolean = { _, _ -> false }
+
     /** No request reaches the server while set. */
     var unreachable = false
 
@@ -155,7 +158,8 @@ class ScriptedTenants(offline: OfflineLayer? = null) {
     private fun answer(tenant: String, method: String, path: String, body: String): Pair<HttpStatusCode, JsonElement> {
         requests += "$tenant $method $path"
         bodies += "$tenant $method $path" to body
-        val refused = tenant in failing || failingRequests.any { it in "$tenant $method $path" }
+        val refused = tenant in failing || failingRequests.any { it in "$tenant $method $path" } ||
+            failingBody("$tenant $method $path", body)
         if (refused) return HttpStatusCode.InternalServerError to JsonObject(emptyMap())
         val database = Regex("^/api/databases/$tenant-([^/]+)/(query|facets)$").find(path)
         val item = Regex("^/api/items/([^/]+)$").find(path)
