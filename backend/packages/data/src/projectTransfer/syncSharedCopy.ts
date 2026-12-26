@@ -206,8 +206,13 @@ export async function bringIntoSharedProject(
     return { preview: { hasNotes: hasNotes(original), companies } };
   }
 
+  // An offer left on a copy that was made is finished first, so that the check below can tell whether it is there.
+  if (row && row.base !== null && row.offer !== null) {
+    const finished = await syncCopy(sharing, original.id, { create: false, gone: new Set() });
+    if (finished === "refused") throw spaceReadOnlyError();
+  }
   let gone: ReadonlySet<string> = new Set();
-  if (row && row.base !== null && row.offer === null) {
+  if (row && row.base !== null) {
     const own = await findGoneCopies(sharing, [original.id]);
     if (own === "refused") throw spaceReadOnlyError();
     if (!own.has(row.copyId)) return { copy: { spaceId, itemId: row.copyId } };

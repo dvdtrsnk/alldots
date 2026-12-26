@@ -3,20 +3,23 @@ import { deleteBlocks, getBlocksMap, readPageBlocks } from "@alldots/block-model
 import * as Y from "yjs";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { CORE_TASK_NAMES } from "@alldots/queue";
-import { runInTenant, runMemberlessContentWork } from "@alldots/shared";
+import { runInSpace, runInTenant, runMemberlessContentWork } from "@alldots/shared";
 import { withTransaction } from "../db/pool.js";
-import { mutateDoc } from "../docs/docPersistence.js";
+import { loadDocWithClient, mutateDoc } from "../docs/docPersistence.js";
 import { getDocByItemId } from "../docs/docsStore.js";
 import { createSubpageWithClient } from "../docs/pageOperations.js";
 import { purgeTrashedSubtreeWithClient } from "../chokePoint/itemTrash.js";
 import { recomputePersonLastContact } from "../people/lastContact.js";
 import { updateItemWithClient } from "../chokePoint/itemWrites.js";
-import { PEOPLE_MODULE_ID } from "../seed/tenDatabaseKeys.js";
+import { PEOPLE_MODULE_ID, PROJECTS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
 import {
   handleSyncSharedCopiesOfMemberTask,
   handleSyncSharedCopyTask,
   bringIntoSharedProject,
 } from "../projectTransfer/syncSharedCopy.js";
+import { setSelfPersonId } from "../selfPerson.js";
+import { PAGES_MODULE_ID } from "../seed/pagesModuleKey.js";
+import { createSpace } from "../tenancy/createSpace.js";
 import { personalPlace } from "../projectTransfer/locateMovedItem.js";
 import { readRequestTranslation } from "../projectTransfer/translateRequest.js";
 import { createFullProject, PRIVATE_TEXTS, type FullProject } from "../testSupport/projectMoveFixtures.js";
@@ -141,6 +144,18 @@ async function pageTexts(tenantId: string, itemId: string): Promise<string[]> {
     for (const row of state.rows) Y.applyUpdate(ydoc, row.bytes);
     return readPageBlocks(ydoc).map((block) => block.text.map((run) => run.insert).join(""));
   });
+}
+
+/** The pages the blocks of an item's page name. */
+async function namedPages(tenantId: string, itemId: string): Promise<string[]> {
+  return runInTenant(tenantId, () =>
+    withTransaction(pool, async (client) => {
+      const doc = await getDocByItemId(client, itemId);
+      if (!doc) return [];
+      const ydoc = await loadDocWithClient(client, doc.id);
+      return readPageBlocks(ydoc).flatMap((block) => (block.pageId === null ? [] : [block.pageId]));
+    }),
+  );
 }
 
 /** Whether any row of the space holds the string, documents and their history included. */
@@ -525,6 +540,171 @@ describe("a request names a copy or its original", () => {
   });
 });
 
+describe("what a copy does not take, and what is not brought", () => {
+  const companies = () => owner.world.databaseId("companies");
+  const spaceCompanies = () => space.databaseId("companies");
+
+  async function companiesProperty(who: { world: ShareOwner["world"] }) {
+    const property = await who.world.run(() =>
+      who.world.cp.getPropertyByKey(who.world.databaseId("people"), "companies"),
+    );
+    if (!property) throw new Error("There is no companies property");
+    return property.id;
+  }
+
+  async function personWithFirm(name: string) {
+    const original = await newPerson(owner, { name });
+    const firm = await owner.world.run(() =>
+      owner.world.cp.createItem({ databaseId: companies(), properties: { name: `${name} firm` } }),
+    );
+    await relate(owner, owner.world.databaseId("people"), "companies", original, firm.id);
+    const copy = await ownerBrings(project.projects.root, original);
+    const firmCopy = await copyOf(owner.tenantId, firm.id);
+    await clearQueue(adminPool);
+    return { original, firm: firm.id, copy, firmCopy };
+  }
+
+  async function unlinkInOriginal(original: string, firm: string) {
+    const relationPropertyId = await companiesProperty(owner);
+    await owner.world.run(() =>
+      owner.world.cp.deleteRelation({ relationPropertyId, callerItemId: original, targetItemId: firm }),
+    );
+    await drain();
+  }
+
+  async function asMember(copy: string, firmCopy: string, link: boolean) {
+    await asEditor(shared, async () => {
+      const property = await space.cp.getPropertyByKey(space.databaseId("people"), "companies");
+      if (!property) throw new Error("There is no companies property");
+      const edge = { relationPropertyId: property.id, callerItemId: copy, targetItemId: firmCopy };
+      await (link ? space.cp.createRelation(edge) : space.cp.deleteRelation(edge));
+    });
+  }
+
+  const linked = (copy: string, firmCopy: string) =>
+    count("item_relations WHERE tenant_id = $1 AND $2 IN (item_a, item_b) AND $3 IN (item_a, item_b)", [
+      shared.spaceId,
+      copy,
+      firmCopy,
+    ]);
+
+  it("keeps a link a member made, also once the original unlinks the company", async () => {
+    const { original, firm, copy, firmCopy } = await personWithFirm("Member links");
+    await unlinkInOriginal(original, firm);
+    expect(await linked(copy, firmCopy)).toBe(0);
+    await asMember(copy, firmCopy, true);
+    await relate(owner, owner.world.databaseId("people"), "companies", original, firm);
+    await drain();
+    await unlinkInOriginal(original, firm);
+    expect(await linked(copy, firmCopy)).toBe(1);
+  });
+
+  it("does not link again what a member unlinked", async () => {
+    const { original, copy, firmCopy } = await personWithFirm("Member unlinks");
+    await asMember(copy, firmCopy, false);
+    await update(owner, original, "people", { phones: "1" });
+    await drain();
+    expect(await linked(copy, firmCopy)).toBe(0);
+  });
+
+  it("puts no company and no note of the original under a copy in the trash", async () => {
+    const { original, copy } = await personWithFirm("Trashed copy");
+    await asEditor(shared, () => space.cp.softDeleteItem(space.databaseId("people"), copy));
+    const added = await owner.world.run(() =>
+      owner.world.cp.createItem({ databaseId: companies(), properties: { name: "SECRET-firm-of-trashed" } }),
+    );
+    await relate(owner, owner.world.databaseId("people"), "companies", original, added.id);
+    await owner.world.run(() => writePageTextBlocks(pool, original, ["SECRET-note-of-trashed"]));
+    await drain();
+    expect(await spaceHolds("SECRET-firm-of-trashed")).toBe(false);
+    expect(await spaceHolds("SECRET-note-of-trashed")).toBe(false);
+  });
+
+  it("makes a purged company copy anew once the original links the company again", async () => {
+    const { original, firm, copy, firmCopy } = await personWithFirm("Relinked");
+    await unlinkInOriginal(original, firm);
+    await asEditor(shared, () => space.cp.softDeleteItem(spaceCompanies(), firmCopy));
+    await space.transaction((client) => purgeTrashedSubtreeWithClient(client, firmCopy, new Date(Date.now() + 60_000)));
+    await relate(owner, owner.world.databaseId("people"), "companies", original, firm);
+    await drain();
+    const anew = await copyOf(owner.tenantId, firm);
+    expect(anew).not.toBe(firmCopy);
+    expect(await linked(copy, anew)).toBe(1);
+  });
+
+  it("follows an edit of a subpage alone, and leaves a subpage copy in the trash", async () => {
+    const original = await newPerson(owner, { name: "With subpage" });
+    const { pages } = await owner.world.run(() =>
+      withTransaction(pool, (client) =>
+        createSubpageWithClient(client, { parent: { itemId: original }, title: "Deeper" }, "user"),
+      ),
+    );
+    const subpage = pages[0]?.pageItemId ?? "";
+    await owner.world.run(() => writePageTextBlocks(pool, subpage, ["first words"]));
+    const copy = await ownerBrings(project.projects.root, original);
+    const subpageCopy = await copyOf(owner.tenantId, subpage);
+    // The page of the copy names the copied subpage, not the original's.
+    expect(await namedPages(shared.spaceId, copy)).toEqual([subpageCopy]);
+    await clearQueue(adminPool);
+
+    await owner.world.run(() => writePageTextBlocks(pool, subpage, ["second words"]));
+    await drain();
+    expect(await pageTexts(shared.spaceId, subpageCopy)).toContain("second words");
+
+    await asEditor(shared, () => space.cp.softDeleteItem(space.databaseId("people"), copy));
+    await asEditor(shared, () => space.cp.restoreItem(space.databaseId("people"), copy));
+    const pagesOfSpace = await asEditor(shared, () => space.cp.listDatabases());
+    const holder = pagesOfSpace.find((database) => database.ownerModuleId === PAGES_MODULE_ID);
+    if (!holder) throw new Error("The space has no database of pages");
+    await asEditor(shared, () => space.cp.softDeleteItem(holder.id, subpageCopy));
+    await owner.world.run(() => writePageTextBlocks(pool, subpage, ["SECRET-under-trash"]));
+    await drain();
+    expect(await spaceHolds("SECRET-under-trash")).toBe(false);
+  });
+
+  const bringInto = (projectId: string, itemId: string) =>
+    bringIntoSharedProject(pool, owner.tenantId, { userId: owner.userId, projectId, itemId, dryRun: false });
+
+  it("refuses a project of a space that is no shared project", async () => {
+    const spaceId = await createSpace(pool, { ownerUserId: owner.userId, name: "Team" });
+    const member = { userId: owner.userId, role: "owner" as const };
+    const projectId = await runInSpace(spaceId, member, async () => {
+      const databases = await space.cp.listDatabases();
+      const projects = databases.find((database) => database.ownerModuleId === PROJECTS_MODULE_ID);
+      if (!projects) throw new Error("The space has no Projects");
+      return (await space.cp.createItem({ databaseId: projects.id, properties: { name: "Team work" } })).id;
+    });
+    await expect(bringInto(projectId, person())).rejects.toThrow("Project not found");
+  });
+
+  it.each([
+    {
+      name: "a project in the trash",
+      project: async () => {
+        const databaseId = space.databaseId(PROJECTS_MODULE_ID);
+        const item = await asEditor(shared, () => space.cp.createItem({ databaseId, properties: { name: "Old" } }));
+        await asEditor(shared, () => space.cp.softDeleteItem(databaseId, item.id));
+        return item.id;
+      },
+      item: async () => person(),
+      error: "Project not found",
+    },
+    {
+      name: "an item that is neither a person nor a company",
+      project: async () => project.projects.root,
+      item: async () =>
+        (
+          await owner.world.run(() =>
+            owner.world.cp.createItem({ databaseId: owner.world.projectsDatabaseId, properties: { name: "Mine" } }),
+          )
+        ).id,
+      error: "Item not found",
+    },
+  ])("refuses $name", async ({ project: into, item, error }) => {
+    await expect(bringInto(await into(), await item())).rejects.toThrow(error);
+  });
+});
+
 describe("a person an editor brings into the project", () => {
   let editor: ShareOwner;
   let mine: string;
@@ -632,6 +812,29 @@ describe("a person an editor brings into the project", () => {
     expect(await copyOf(editor.tenantId, firm)).not.toBe(firmCopy);
   });
 
+  it("copies and follows their own person by name alone", async () => {
+    const people = editor.world.databaseId("people");
+    const self = await newPerson(editor, { name: "Me", phones: "555-self" });
+    const firm = await editor.world.run(() =>
+      editor.world.cp.createItem({ databaseId: editor.world.databaseId("companies"), properties: { name: "My firm" } }),
+    );
+    await relate(editor, people, "companies", self, firm.id);
+    await editor.world.run(() => writePageTextBlocks(pool, self, ["a note about me"]));
+    await editor.world.run(() => withTransaction(pool, (client) => setSelfPersonId(client, self)));
+    await clearQueue(adminPool);
+
+    const brought = await bring(editor.userId, editor.tenantId, self);
+    if (!("copy" in brought)) throw new Error("Nothing was copied");
+    await update(editor, self, "people", { name: "Myself", phones: "556-self" });
+    await drain();
+
+    const taken = await properties(shared.spaceId, brought.copy.itemId);
+    expect(taken.name).toBe("Myself");
+    expect(taken.phones).toBeUndefined();
+    expect(await pageTexts(shared.spaceId, brought.copy.itemId)).not.toContain("a note about me");
+    expect(await spaceHolds("My firm")).toBe(false);
+  });
+
   it("answers a copy in the trash and makes no second one", async () => {
     const copy = await copyOf(editor.tenantId, mine);
     await asEditor(shared, () => space.cp.softDeleteItem(space.databaseId("people"), copy));
@@ -650,6 +853,14 @@ describe("a person an editor brings into the project", () => {
     const copy = await copyOf(editor.tenantId, mine);
     await changeRole("viewer");
     await expect(bring(editor.userId, editor.tenantId, mine)).rejects.toMatchObject({ code: "space_read_only" });
+    // Refused before anything is looked at or recorded, also for a person that has no copy.
+    const uncopied = await newPerson(editor, { name: "Not yet" });
+    for (const dryRun of [true, false]) {
+      await expect(bring(editor.userId, editor.tenantId, uncopied, dryRun)).rejects.toMatchObject({
+        code: "space_read_only",
+      });
+    }
+    expect(await count("project_transfer_copies WHERE original_id = $1", [uncopied])).toBe(0);
     await update(editor, mine, "people", { phones: "10" });
     await drain();
     expect(await properties(shared.spaceId, copy)).toMatchObject({ phones: "9" });
@@ -784,6 +995,21 @@ describe("a run of the copy that stops", () => {
     await update(owner, original, "people", { phones: "3" });
     await drain();
     expect(await properties(stopped.spaceId, copy)).toMatchObject({ phones: expected });
+  });
+
+  it("makes a purged copy anew also while an offer for it is unconfirmed", async () => {
+    const original = await newPerson(owner, { name: "Purged while offered", phones: "1" });
+    const copy = await ownerBrings(projectId, original);
+    await update(owner, original, "people", { phones: "2" });
+    await clearQueue(adminPool);
+    await stoppedAt("confirm", stopped.spaceId, () => runJob(job(original)));
+    const world = await spaceWorld(pool, stopped);
+    await asEditor(stopped, () => world.cp.softDeleteItem(world.databaseId("people"), copy));
+    await world.transaction((client) => purgeTrashedSubtreeWithClient(client, copy, new Date(Date.now() + 60_000)));
+
+    const again = await ownerBrings(projectId, original);
+    expect(again).not.toBe(copy);
+    expect(await properties(stopped.spaceId, again)).toMatchObject({ phones: "2" });
   });
 
   it.each<{ transaction: Transaction; after: string }>([
