@@ -168,14 +168,67 @@ class MergedTrashRepositoryTest {
         assertEquals(emptySet(), next.items.map { it.id }.toSet().intersect(kept.items.map { it.id }.toSet()))
     }
 
-    @Test fun `an unknown cursor without shared projects starts anew on the personal server`() = runTest {
+    @Test fun `a cursor that cannot be read is an error and never the first page`() = runTest {
         threeTenants()
-        server.projects = emptyMap()
 
-        assertEquals(page().items.map { it.id }, page("merged-99").items.map { it.id })
+        for (cursor in listOf("merged-99", "merged-{}", "50")) {
+            assertIs<RepositoryResult.Failure>(repository.items(cursor), cursor)
+        }
     }
 
-    @Test fun `a restore that reaches no tenant fails`() = runTest {
+    @Test fun `a next page needs nothing but its cursor`() = runTest {
+        threeTenants()
+        val first = page()
+        val other = MergedTrashRepository(
+            HttpAccountTrashRepository(server.recorder.api, HttpCollectionReads(server.recorder.api)),
+            server.shared,
+        )
+
+        val next = assertIs<RepositoryResult.Content<AccountTrashPage>>(other.items(first.nextCursor)).value
+
+        assertEquals(page(first.nextCursor), next)
+    }
+
+    private enum class Answer { OK, REFUSED, FAILED }
+
+    /** `null` is a failed restore; otherwise the status of the personal id and of the shared one. */
+    private val outcomes = listOf(
+        Triple(Answer.OK, Answer.OK, AccountRestoreStatus.RESTORED to AccountRestoreStatus.RESTORED),
+        Triple(Answer.OK, Answer.REFUSED, AccountRestoreStatus.RESTORED to AccountRestoreStatus.NOT_FOUND),
+        Triple(Answer.OK, Answer.FAILED, AccountRestoreStatus.RESTORED to AccountRestoreStatus.FAILED),
+        Triple(Answer.REFUSED, Answer.OK, AccountRestoreStatus.FAILED to AccountRestoreStatus.RESTORED),
+        Triple(Answer.REFUSED, Answer.REFUSED, null),
+        Triple(Answer.REFUSED, Answer.FAILED, null),
+        Triple(Answer.FAILED, Answer.OK, AccountRestoreStatus.FAILED to AccountRestoreStatus.RESTORED),
+        Triple(Answer.FAILED, Answer.REFUSED, null),
+        Triple(Answer.FAILED, Answer.FAILED, null),
+    )
+
+    @Test fun `a restore tells what each tenant answered and never calls a failed request not found`() = runTest {
+        threeTenants()
+        page()
+        val codes =
+            mapOf(Answer.REFUSED to HttpStatusCode.Forbidden, Answer.FAILED to HttpStatusCode.InternalServerError)
+        for ((own, theirs, expected) in outcomes) {
+            statuses.clear()
+            codes[own]?.let { statuses[null] = it }
+            codes[theirs]?.let { statuses[SPACE_A] = it }
+
+            val result = repository.restore(listOf("p1", "a1"), emptyList())
+
+            val case = "personal $own, shared $theirs"
+            if (expected == null) {
+                assertIs<RepositoryResult.Failure>(result, case)
+            } else {
+                val results = assertIs<RepositoryResult.Content<List<AccountRestoreResult>>>(result, case).value
+                val byId = results.associateBy { it.id }
+                assertEquals(expected, byId.getValue("p1").status to byId.getValue("a1").status, case)
+                for (one in results) assertEquals(one.status == AccountRestoreStatus.FAILED, one.failure != null, case)
+            }
+        }
+    }
+
+    @Test fun `a restore in a shared project alone fails when its request does and counts a refusal`() = runTest {
         threeTenants()
         page()
         statuses[SPACE_A] = HttpStatusCode.InternalServerError
@@ -188,22 +241,6 @@ class MergedTrashRepositoryTest {
         assertEquals(
             listOf(AccountRestoreResult("a1", AccountRestoreStatus.NOT_FOUND)),
             assertIs<RepositoryResult.Content<List<AccountRestoreResult>>>(refused).value,
-        )
-    }
-
-    @Test fun `a failed personal restore is told apart where a shared one succeeded`() = runTest {
-        threeTenants()
-        page()
-        statuses[null] = HttpStatusCode.InternalServerError
-
-        val result = repository.restore(listOf("p1", "a1"), emptyList())
-
-        assertEquals(
-            setOf(
-                AccountRestoreResult("p1", AccountRestoreStatus.NOT_FOUND),
-                AccountRestoreResult("a1", AccountRestoreStatus.RESTORED),
-            ),
-            assertIs<RepositoryResult.Content<List<AccountRestoreResult>>>(result).value.toSet(),
         )
     }
 

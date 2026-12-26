@@ -111,7 +111,7 @@ class TrashViewModel internal constructor(
                         cursor = result.value.nextCursor
                         it.copy(
                             loadingMore = false,
-                            // A listing the repository no longer knows starts over, with rows the page already has.
+                            // An item two tenants hold can come on two pages.
                             items = (it.items + result.value.items.map { row -> row.toRow() }).distinctBy { row ->
                                 row.id
                             },
@@ -142,6 +142,9 @@ class TrashViewModel internal constructor(
                 is Answer.Done -> {
                     emit(result.value.toEffect(before))
                     load(before.tab)
+                    // Set after the reload began, which clears the state: the rest of the restore is still to be told.
+                    result.value.firstNotNullOfOrNull { it.failure }
+                        ?.let { kind -> update { it.copy(writeFailure = Failed(kind)) } }
                 }
             }
         }
@@ -156,7 +159,8 @@ private fun TrashState.ids(): List<String> = when (tab) {
 private fun List<AccountRestoreResult>.toEffect(before: TrashState): TrashEffect.Restored {
     val restored = filter { it.status == AccountRestoreStatus.RESTORED }
     val name = restored.singleOrNull()?.let { one -> before.items.firstOrNull { it.id == one.id }?.databaseName }
-    return TrashEffect.Restored(restored.size, size - restored.size, name)
+    val refused = count { it.status != AccountRestoreStatus.RESTORED && it.status != AccountRestoreStatus.FAILED }
+    return TrashEffect.Restored(restored.size, refused, name)
 }
 
 private fun TrashState.failed(kind: FailureKind?) = copy(phase = TrashPhase.ERROR, failure = kind)

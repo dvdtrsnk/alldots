@@ -1,6 +1,7 @@
 package cz.alldots.app.data
 
 import cz.alldots.app.core.AccountRestoreStatus
+import cz.alldots.app.core.FailureKind
 import cz.alldots.app.domain.AccountRestoreResult
 import cz.alldots.app.domain.AccountTrashDatabase
 import cz.alldots.app.domain.AccountTrashItem
@@ -10,6 +11,7 @@ import cz.alldots.app.domain.CollectionSchema
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.SharedProject
 import cz.alldots.app.domain.Tenant
+import cz.alldots.app.domain.then
 import io.ktor.http.HttpMethod
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -19,8 +21,6 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
 private const val PAGE_SIZE = 50
-/** How many unfinished listings are kept: several screens can page the trash at once. */
-private const val KEPT_LISTINGS = 8
 private const val FORBIDDEN_STATUS = 403
 private const val CURSOR_PREFIX = "merged-"
 
@@ -37,21 +37,10 @@ class MergedTrashRepository(
     private val personal: AccountTrashRepository,
     private val shared: SharedContent,
 ) : AccountTrashRepository {
-    /** What was read of one tenant and not listed yet, and the server's cursor of its next page. */
-    private data class Rest(val held: List<AccountTrashItem>, val next: String?)
+    /** What was read of one tenant from the page at [at] and not listed yet, and the cursor of its next page. */
+    private data class Rest(val at: String?, val held: List<AccountTrashItem>, val next: String?)
 
-    private data class Paging(
-        val cursor: String,
-        val projects: Map<Tenant, String>,
-        val rests: Map<Tenant, Rest>,
-        val listed: Set<String>,
-        val total: Int,
-        val unavailable: Set<Tenant>,
-    )
-
-    /** Where each unfinished listing stands, by the cursor it gave, the oldest first. */
-    private val listings = mutableMapOf<String, Paging>()
-    private var pages = 0
+    private class Read(val rests: Map<Tenant, Rest>, val total: Int, val failed: Set<Tenant>)
 
     /** The tenant of each deleted item and database read; what is not here is the person's own. */
     private var owners: Map<String, Tenant> = emptyMap()
@@ -62,15 +51,15 @@ class MergedTrashRepository(
         get() = unnamed
 
     override suspend fun items(cursor: String?): RepositoryResult<AccountTrashPage> {
-        val kept = cursor?.let(listings::get)
-        val projects = if (kept == null) projects() else kept.projects
+        if (cursor != null && cursor.startsWith(CURSOR_PREFIX)) return nextPage(cursor)
+        val projects = projects()
         return when {
-            kept != null -> page(kept)
             projects.isEmpty() -> {
-                owners = emptyMap()
                 unnamed = emptyList()
-                personal.items(cursor?.takeUnless { it.startsWith(CURSOR_PREFIX) })
+                personal.items(cursor)
             }
+            // Only a merged cursor says where the listing of several tenants stands.
+            cursor != null -> RepositoryResult.Failure(FailureKind.INVALID_DATA)
             else -> firstPage(projects)
         }
     }
@@ -153,15 +142,16 @@ class MergedTrashRepository(
             )
             val theirs = restoredIn(others, answers) { of(it, itemIds + databaseIds) }
             val mine = own?.await()
-            // A request that restored nothing anywhere is a failure, unless every tenant only refused the member.
             val failure = mine as? RepositoryResult.Failure ?: theirs.broken
-            if (failure != null && !theirs.restored && mine !is RepositoryResult.Content) {
+            val answered = theirs.answered || mine is RepositoryResult.Content
+            // With no answer at all a failed request is the failure of the restore, not a result of each id.
+            if (failure != null && !answered) {
                 failure
             } else {
                 val personalResults = when (mine) {
                     null -> emptyList()
                     is RepositoryResult.Content -> mine.value
-                    is RepositoryResult.Failure -> notRestored(of(Tenant.Personal, itemIds + databaseIds))
+                    is RepositoryResult.Failure -> failed(of(Tenant.Personal, itemIds + databaseIds), mine.kind)
                 }
                 RepositoryResult.Content(personalResults + theirs.results)
             }
@@ -171,7 +161,7 @@ class MergedTrashRepository(
     /** What the shared tenants answered to a restore; [broken] is a request that failed without being refused. */
     private class Restored(
         val results: List<AccountRestoreResult>,
-        val restored: Boolean,
+        val answered: Boolean,
         val broken: RepositoryResult.Failure?,
     )
 
@@ -181,27 +171,29 @@ class MergedTrashRepository(
         idsOf: (Tenant) -> List<String>,
     ): Restored {
         val results = mutableListOf<AccountRestoreResult>()
-        var restored = false
+        var answered = false
         var broken: RepositoryResult.Failure? = null
         tenants.zip(answers).forEach { (tenant, answer) ->
             when (val read = answer.decode<AccountRestoreDto>()) {
                 is RepositoryResult.Content -> {
-                    restored = true
+                    answered = true
                     results += read.value.results.map { AccountRestoreResult(it.id, it.status.toRestoreStatus()) }
                 }
-                is RepositoryResult.Failure -> {
-                    if (!answer.isRefusal()) broken = read
-                    results += notRestored(idsOf(tenant))
+                is RepositoryResult.Failure -> if (answer.isRefusal()) {
+                    results += idsOf(tenant).map { AccountRestoreResult(it, AccountRestoreStatus.NOT_FOUND) }
+                } else {
+                    broken = read
+                    results += failed(idsOf(tenant), read.kind)
                 }
             }
         }
-        return Restored(results, restored, broken)
+        return Restored(results, answered, broken)
     }
 
-    private fun ApiResponse.isRefusal(): Boolean = (this as? ApiResponse.Failure)?.status == FORBIDDEN_STATUS
+    private fun failed(ids: List<String>, kind: FailureKind) =
+        ids.map { AccountRestoreResult(it, AccountRestoreStatus.FAILED, kind) }
 
-    private fun notRestored(ids: List<String>) =
-        ids.map { AccountRestoreResult(it, AccountRestoreStatus.NOT_FOUND) }
+    private fun ApiResponse.isRefusal(): Boolean = (this as? ApiResponse.Failure)?.status == FORBIDDEN_STATUS
 
     private fun restoreBody(itemIds: List<String>, databaseIds: List<String>): String = buildJsonObject {
         if (itemIds.isNotEmpty()) put("itemIds", JsonArray(itemIds.map(::JsonPrimitive)))
@@ -209,46 +201,72 @@ class MergedTrashRepository(
     }.toString()
 
     private suspend fun projects(): Map<Tenant, String> =
-        (shared.sharedProjects.sharedProjects() as? RepositoryResult.Content)?.value.orEmpty()
-            .associate { project: SharedProject -> Tenant.Space(project.space.id) to project.name }
+        (shared.sharedProjects.sharedProjects() as? RepositoryResult.Content)?.value.orEmpty().byTenant()
+
+    private fun List<SharedProject>.byTenant(): Map<Tenant, String> =
+        associate { Tenant.Space(it.space.id) to it.name }
 
     private fun ApiResponse.isMissing(): Boolean =
         (this as? ApiResponse.Failure)?.status == AuthenticatedApi.NOT_FOUND_STATUS
 
-    private suspend fun firstPage(projects: Map<Tenant, String>): RepositoryResult<AccountTrashPage> =
+    private suspend fun firstPage(projects: Map<Tenant, String>): RepositoryResult<AccountTrashPage> {
+        val start = (listOf(Tenant.Personal) + projects.keys).associateWith<Tenant, String?> { null }
+        return when (val read = read(projects, start)) {
+            is RepositoryResult.Failure -> read
+            is RepositoryResult.Content -> {
+                val (own, others) = read.value.rests.entries.partition { it.key == Tenant.Personal }
+                val sharedIds = others.flatMap { rest -> rest.value.held.map { it.id } }.toSet()
+                val doubled = own.sumOf { rest -> rest.value.held.count { it.id in sharedIds } }
+                page(projects, read.value.rests, null, read.value.total - doubled, read.value.failed)
+            }
+        }
+    }
+
+    /** The page [cursor] stands at; the pages it was in the middle of are read again. */
+    private suspend fun nextPage(cursor: String): RepositoryResult<AccountTrashPage> {
+        val from = TrashCursor.decode(cursor.removePrefix(CURSOR_PREFIX))
+            ?: return RepositoryResult.Failure(FailureKind.INVALID_DATA)
+        return shared.sharedProjects.sharedProjects().then { readOn(from, it.byTenant()) }
+    }
+
+    private suspend fun readOn(from: TrashCursor, projects: Map<Tenant, String>): RepositoryResult<AccountTrashPage> {
+        val at = from.positions.associate { it.tenant to it.cursor }
+            .filterKeys { it == Tenant.Personal || it in projects }
+        return when (val read = read(projects, at)) {
+            is RepositoryResult.Failure -> read
+            is RepositoryResult.Content -> {
+                val unavailable = read.value.failed + from.unavailable.map { Tenant.Space(it) }
+                page(projects, read.value.rests, from.last, from.total, unavailable)
+            }
+        }
+    }
+
+    /** The page of each tenant of [at] at its cursor; a shared tenant that fails is in [Read.failed]. */
+    private suspend fun read(projects: Map<Tenant, String>, at: Map<Tenant, String?>): RepositoryResult<Read> =
         coroutineScope {
-            val own = async { personal.items(null) }
-            val theirs = readPages(projects, projects.keys.associateWith { null })
-            when (val mine = own.await()) {
+            val own = if (Tenant.Personal in at) async { personal.items(at[Tenant.Personal]) } else null
+            val theirs = readShared(projects, at.filterKeys { it != Tenant.Personal })
+            when (val mine = own?.await()) {
+                null -> RepositoryResult.Content(theirs)
                 is RepositoryResult.Failure -> mine
                 is RepositoryResult.Content -> {
-                    val rests = mapOf<Tenant, Rest>(
-                        Tenant.Personal to Rest(mine.value.items, mine.value.nextCursor),
-                    ) + theirs.rests
-                    val sharedIds = theirs.rests.values.flatMap { rest -> rest.held.map { it.id } }.toSet()
-                    val doubled = mine.value.items.count { it.id in sharedIds }
-                    page(
-                        Paging(
-                            cursor = "",
-                            projects = projects,
-                            rests = rests,
-                            listed = emptySet(),
-                            total = mine.value.totalCount + theirs.total - doubled,
-                            unavailable = theirs.failed,
+                    val rest = Rest(at[Tenant.Personal], mine.value.items, mine.value.nextCursor)
+                    RepositoryResult.Content(
+                        Read(
+                            mapOf<Tenant, Rest>(Tenant.Personal to rest) + theirs.rests,
+                            mine.value.totalCount + theirs.total,
+                            theirs.failed,
                         ),
                     )
                 }
             }
         }
 
-    private class Pages(val rests: Map<Tenant, Rest>, val total: Int, val failed: Set<Tenant>)
-
-    /** The pages of the shared tenants after [cursors]; a tenant that fails is in [Pages.failed]. */
-    private suspend fun readPages(projects: Map<Tenant, String>, cursors: Map<Tenant, String?>): Pages {
-        val asked = cursors.keys.toList()
+    private suspend fun readShared(projects: Map<Tenant, String>, at: Map<Tenant, String?>): Read {
+        val asked = at.keys.toList()
         val answers = shared.reads.send(
             asked.map { tenant ->
-                val query = listOfNotNull("limit" to "$PAGE_SIZE", cursors[tenant]?.let { "cursor" to it })
+                val query = listOfNotNull("limit" to "$PAGE_SIZE", at[tenant]?.let { "cursor" to it })
                 TenantRequest(tenant, HttpMethod.Get, "/api/trash/items", query)
             },
         )
@@ -270,9 +288,9 @@ class MergedTrashRepository(
             val items = dto.items.map {
                 it.toItem(schema).copy(tenant = tenant, projectName = projects[tenant])
             }
-            Rest(items, dto.nextCursor)
+            Rest(at[tenant], items, dto.nextCursor)
         }
-        return Pages(rests, rows.values.sumOf { it.totalCount }, failed)
+        return Read(rests, rows.values.sumOf { it.totalCount }, failed)
     }
 
     /** The schema of each tenant, whose title properties name its items. */
@@ -283,54 +301,68 @@ class MergedTrashRepository(
         }.toMap()
     }
 
-    /** The next page of [from]: each tenant's next page is read before the list goes past its last item. */
-    private suspend fun page(from: Paging): RepositoryResult<AccountTrashPage> {
-        val rests = from.rests.toMutableMap()
-        val listed = from.listed.toMutableSet()
-        val unavailable = from.unavailable.toMutableSet()
+    /**
+     * The page after [last]: each tenant's next page is read before the list goes past its last item. What the pages
+     * [from] hold up to [last] is listed already.
+     */
+    private suspend fun page(
+        projects: Map<Tenant, String>,
+        from: Map<Tenant, Rest>,
+        last: TrashMark?,
+        total: Int,
+        failed: Set<Tenant>,
+    ): RepositoryResult<AccountTrashPage> {
+        val rests = from.mapValues { it.value.after(last) }.toMutableMap()
+        val unavailable = failed.toMutableSet()
+        val listed = mutableSetOf<String>()
         val items = mutableListOf<AccountTrashItem>()
         while (items.size < PAGE_SIZE) {
             val dry = rests.filterValues { it.held.isEmpty() && it.next != null }
             if (dry.isNotEmpty()) {
-                val failure = refill(from.projects, dry, rests, unavailable)
-                if (failure != null) return failure
+                when (val read = read(projects, dry.mapValues { it.value.next })) {
+                    is RepositoryResult.Failure -> return read
+                    is RepositoryResult.Content -> {
+                        rests -= dry.keys
+                        rests += read.value.rests.mapValues { it.value.after(last) }
+                        unavailable += read.value.failed
+                    }
+                }
             } else {
                 val (tenant, item) = rests.takeNewest() ?: break
                 if (!rests.holdsAsShared(tenant, item.id) && listed.add(item.id)) items += item
             }
         }
-        val more = rests.values.any { it.held.isNotEmpty() || it.next != null }
-        val next = if (more) "$CURSOR_PREFIX${++pages}" else null
         owners = owners + items.associate { it.id to it.tenant }
-        listings.remove(from.cursor)
-        if (next != null) {
-            listings[next] = from.copy(cursor = next, rests = rests, listed = listed, unavailable = unavailable)
-            while (listings.size > KEPT_LISTINGS) listings.remove(listings.keys.first())
-        }
-        unnamed = from.projects.filterKeys { it in unavailable }.values.toList()
-        return RepositoryResult.Content(AccountTrashPage(items, from.total, next, unnamed))
+        unnamed = projects.filterKeys { it in unavailable }.values.toList()
+        val next = items.lastOrNull()?.let { newest -> cursorAfter(newest, rests, total, unavailable) }
+        return RepositoryResult.Content(AccountTrashPage(items, total, next, unnamed))
     }
 
-    /** Reads the next page of each tenant of [dry] into [rests]; answers the failure of a personal read. */
-    private suspend fun refill(
-        projects: Map<Tenant, String>,
-        dry: Map<Tenant, Rest>,
-        rests: MutableMap<Tenant, Rest>,
-        unavailable: MutableSet<Tenant>,
-    ): RepositoryResult.Failure? {
-        dry[Tenant.Personal]?.let { own ->
-            when (val read = personal.items(own.next)) {
-                is RepositoryResult.Failure -> return read
-                is RepositoryResult.Content -> rests[Tenant.Personal] = Rest(read.value.items, read.value.nextCursor)
+    private fun Rest.after(last: TrashMark?): Rest =
+        if (last == null) this else copy(held = held.filter { last.isBefore(it) })
+
+    /** Where the listing stands after [newest], or `null` when no tenant holds more. */
+    private fun cursorAfter(
+        newest: AccountTrashItem,
+        rests: Map<Tenant, Rest>,
+        total: Int,
+        unavailable: Set<Tenant>,
+    ): String? {
+        val positions = rests.mapNotNull { (tenant, rest) ->
+            when {
+                rest.held.isNotEmpty() -> TrashPosition.of(tenant, rest.at)
+                rest.next != null -> TrashPosition.of(tenant, rest.next)
+                else -> null
             }
         }
-        val others = dry.filterKeys { it != Tenant.Personal }
-        if (others.isNotEmpty()) {
-            val read = readPages(projects, others.mapValues { it.value.next })
-            others.keys.forEach { rests[it] = read.rests[it] ?: Rest(emptyList(), null) }
-            unavailable += read.failed
-        }
-        return null
+        if (positions.isEmpty()) return null
+        val cursor = TrashCursor(
+            positions,
+            TrashMark(newest.deletedAt, newest.id),
+            total,
+            unavailable.filterIsInstance<Tenant.Space>().map { it.id },
+        )
+        return CURSOR_PREFIX + cursor.encode()
     }
 
     /** Whether the personal copy of [id] is passed over, as a shared tenant holds it and the item counts as theirs. */

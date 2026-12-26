@@ -1,6 +1,7 @@
 package cz.alldots.app.domain
 
 import cz.alldots.app.core.AccountRestoreStatus
+import cz.alldots.app.core.FailureKind
 
 /**
  * An item the person deleted that can still be restored. [databaseKey] and [databaseName] say what it was;
@@ -39,7 +40,8 @@ data class AccountTrashPage(
     val unavailableProjects: List<String> = emptyList(),
 )
 
-data class AccountRestoreResult(val id: String, val status: AccountRestoreStatus)
+/** [failure] says why the request of a `FAILED` id got no answer. */
+data class AccountRestoreResult(val id: String, val status: AccountRestoreStatus, val failure: FailureKind? = null)
 
 interface AccountTrashRepository {
     /** The names of the shared projects whose last read failed. */

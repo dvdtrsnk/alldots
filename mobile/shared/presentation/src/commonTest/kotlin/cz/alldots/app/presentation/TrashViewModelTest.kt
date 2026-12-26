@@ -196,7 +196,7 @@ class TrashViewModelTest : MainDispatcherTest() {
             vm.close()
         }
 
-    @Test fun `a listing that starts over adds no row the page already has`() = runTest(dispatcher) {
+    @Test fun `a later page adds no row the page already has`() = runTest(dispatcher) {
         val trash = ScriptedTrash(
             items = listOf(
                 { RepositoryResult.Content(AccountTrashPage(listOf(TASK, FILE), 3, "c1")) },
@@ -312,6 +312,24 @@ class TrashViewModelTest : MainDispatcherTest() {
             assertEquals(listOf<TrashEffect>(TrashEffect.Restored(1, 1, "Úkoly")), effectsOf(vm))
             assertEquals(false, vm.state.value.selecting)
             assertTrue(vm.state.value.selected.isEmpty())
+            vm.close()
+        }
+
+    @Test fun `a restore that failed in part reports what was restored and why the rest was not`() =
+        runTest(dispatcher) {
+            val answer = listOf(
+                AccountRestoreResult("i1", AccountRestoreStatus.RESTORED),
+                AccountRestoreResult("i2", AccountRestoreStatus.FAILED, FailureKind.UNAVAILABLE),
+            )
+            val vm = viewModel(ScriptedTrash(restore = { RepositoryResult.Content(answer) }))
+            runCurrent()
+            vm.onAction(TrashAction.ToggleSelecting)
+            vm.onAction(TrashAction.SelectAll)
+            vm.onAction(TrashAction.RestoreSelected)
+            runCurrent()
+
+            assertEquals(listOf<TrashEffect>(TrashEffect.Restored(1, 0, "Úkoly")), effectsOf(vm))
+            assertEquals(FailureKind.UNAVAILABLE, vm.state.value.writeFailure?.kind)
             vm.close()
         }
 
