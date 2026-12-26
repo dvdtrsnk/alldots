@@ -146,6 +146,7 @@ extension NoteEditor {
     /// is held. A text view offers its text to be copied or used in any way and never names a move; Option leaves only
     /// the copy.
     func drop(_ sender: any NSDraggingInfo) -> Bool {
+        guard !state.readOnly else { return false }
         let location = textView.location(at: textView.convert(sender.draggingLocation, from: nil))
         let source = textView.selectedRange()
         let isMove = (sender.draggingSource as? NSTextView) === textView
