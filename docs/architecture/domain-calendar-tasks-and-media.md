@@ -282,8 +282,8 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
     starting on `to` (`from` when absent): the series' user fields (as materialization copies them, `endDate` keeping
     the length), edges without invitations and, in a space, each member's own values, the rule moved by `to - from` days
     (each weekday by that many days modulo 7, month dates clamped to 1..31) and `recurrenceEnd` moved alike. Its
-    `exceptionDates` are those of the old series from `from` on, with the days of its trashed occurrence items among
-    them, moved by as many days. The live occurrence items whose day is `from` or later move to it, their
+    `exceptionDates` are those of the old series from `from` on, with the starts of its trashed occurrence items among
+    them, listed as the purge lists them, moved by as many days. The live occurrence items whose day is `from` or later move to it, their
     `occurrenceDate`, `date`, `endDate` and the day of a `recurrenceId` they have from an ended binding by as many days,
     and the old series ends the day before `from`, or is trashed when the new one replaces all of it. The trashed
     occurrence items stay with the old series: one restored later shows on its own day, unless that series is trashed.
@@ -456,8 +456,9 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
   member's `privateNote` instead. A timed Event without a `timeZone` gets the one it is wall clock in: its snapshot's,
   for an exception else its series', else that of the member's personal tenant. Its values are not converted, so the
   rule, `exceptionDates` and `recurrenceId` hold across a change of the clocks. An all-day Event without a zone stays
-  without one. The `exceptionDates` of the space series also name the days of the personal series' trashed occurrence
-  items, which are not copied, at the time the series starts; a plain day is not among them.
+  without one. The `exceptionDates` of the space series also name the starts of the personal series' trashed occurrence
+  items, which are not copied, as the purge lists them (the regular occurrence at the series' own time, else exactly the
+  start the item names); a plain day is not among them.
 - **A UID is attached once per space.** The space step first takes the transaction advisory lock
   `space-event-uid:<space id>:<UID>`, before the bindings and any item, and looks for another live, not cancelled
   series master or single Event with the UID. When there is one, or when another member's calendar became the source of
@@ -1903,8 +1904,9 @@ comes back from a shared project, which are `returnedRemoteStateStore.ts`'s), of
   timed Event without a zone in the tenant's, a `recurrence` rule as its RRULE; a new override as a change of its
   series' occurrence (`seriesRef`), whose original start is its `recurrenceId` or, without one, its `occurrenceDate` at
   the time the series starts; a cancelled occurrence the provider never had as an override as an exception date
-  of its series, at the time the series starts then; once the provider has it, the day is also added to the
-  `exceptionDates` the stored series holds by then, at the start time it has by then.
+  of its series at its cancelled start (`cancelledStartOf`: the regular occurrence at the series' own time, else exactly
+  the start it names); once the provider has it, that start is also added to the `exceptionDates` the stored series holds
+  by then.
   After a push the sent fields are the new `base_snapshot`, so the next fetch of them is no change; a create stores the
   UID the provider answered in it. A create of a restored exception at its regular start also stores its `occurrenceDate`.
   A create and a move by `moveEvent` store what they wrote in one transaction under the account's guard, and the personal
