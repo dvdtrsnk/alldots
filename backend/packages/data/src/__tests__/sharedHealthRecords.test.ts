@@ -1334,6 +1334,25 @@ describe("a sync that runs while the copy is ended", () => {
   });
 });
 
+describe("properties that are no object", () => {
+  it("leaves the guard of copies to judge the item, not the shape", async () => {
+    const scene = await newScene();
+    // No writer makes such properties, so the rows are written directly.
+    const spoil = (tenantId: string, itemId: string) =>
+      runInTenant(tenantId, () =>
+        withTransaction(pool, (client) =>
+          client.query("UPDATE items SET properties = '[]'::jsonb WHERE tenant_id = $1 AND id = $2", [
+            tenantId,
+            itemId,
+          ]),
+        ),
+      );
+
+    await expect(spoil(scene.owner.tenantId, scene.record)).resolves.toMatchObject({ rowCount: 1 });
+    await expect(spoil(scene.shared.spaceId, scene.copy)).rejects.toMatchObject({ code: "health_record_locked" });
+  });
+});
+
 describe("the grant of the project's agent", () => {
   it("is parked while the project is shared and comes back with the return", async () => {
     const scene = await newScene(async (owner, root) => {
