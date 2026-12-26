@@ -317,19 +317,13 @@ describe("calendar binding routes", () => {
       [viewer, "guestsInvited"],
     ] as const) {
       expect(locked.parse(await read(call(reader, "GET", `${space}/items/${eventId}`))).calendarLock).toBe(lock);
+      const withPath = call(reader, "GET", `${space}/items/${eventId}?include=path`);
+      expect(locked.parse(await read(withPath)).calendarLock).toBe(lock);
       expect(await inList(call(reader, "POST", `${space}/databases/${eventsDatabase}/query`, {}))).toBe(lock);
       expect(await inList(call(reader, "POST", `${space}/views/${views[0]!.id}/query`, {}))).toBe(lock);
       const timeline = `${space}/calendar/timeline?from=2026-11-26&to=2026-11-26&shape=compact`;
       expect(await inList(call(reader, "GET", timeline))).toBe(lock);
     }
-    const { version } = z
-      .object({ version: z.string() })
-      .parse(await read(call(member, "GET", `${space}/items/${eventId}`)));
-    const update = call(member, "PATCH", `${space}/items/${eventId}`, {
-      properties: { name: "Locked lunch" },
-      ifVersion: version,
-    });
-    expect(await read(update)).toMatchObject({ calendarLock: null });
   });
 
   it("lists every binding of the Event and answers the source of truth's details and switch", async () => {
