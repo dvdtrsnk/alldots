@@ -101,9 +101,13 @@ internal class HttpSharedCopiesRepository(
         targetId: String,
     ): RepositoryResult<Unit> {
         val space = reads(Tenant.Space(spaceId))
-        val inverse = personalInverse(space, reads(Tenant.Personal), itemId, propertyKey)
-            ?: return RepositoryResult.Failure(FailureKind.NOT_FOUND)
-        return writes(Tenant.Personal).link(targetId, inverse, itemId)
+        return personalInverse(space, reads(Tenant.Personal), itemId, propertyKey).then { inverse ->
+            if (inverse == null) {
+                RepositoryResult.Failure(FailureKind.NOT_FOUND)
+            } else {
+                writes(Tenant.Personal).link(targetId, inverse, itemId)
+            }
+        }
     }
 
     override suspend fun createRecord(title: String): RepositoryResult<CollectionItem> =

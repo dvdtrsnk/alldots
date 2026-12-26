@@ -279,6 +279,27 @@ class SpaceKeptDataTest : QueueReplayFixture() {
             }
         }
 
+    @Test fun `a purge of records keeps every page with a text the server does not hold`() = runTest {
+        val layer = layer()
+        val record = "00000000-0000-0000-0000-000000000001"
+        val subpage = "00000000-0000-0000-0000-000000000002"
+        val written = "00000000-0000-0000-0000-000000000003"
+        layer.read(QUEUE_SESSION, ITEM.copy(space = SPACE_A)) {
+            success("""{"id":"$record","sharedRecord":{"userId":"u1"}}""")
+        }
+        val links = "[sub](alldots://item/$subpage) [notes](alldots://item/$written)"
+        layer.store.pages.keep(account, KeptPage(record, links, "e1", null, SPACE_A))
+        layer.store.pages.keep(account, KeptPage(subpage, "values", "e1", null, SPACE_A))
+        layer.store.pages.keep(account, KeptPage(written, "base", "e1", "typed offline", SPACE_A))
+
+        layer.dropMail(account, SPACE_A, MailGone.All)
+
+        val kept = listOf(record, subpage, written).map { layer.store.pages.page(account, it, SPACE_A)?.local }
+        assertEquals(listOf(null, null, "typed offline"), kept)
+        assertNull(layer.store.pages.page(account, record, SPACE_A))
+        assertNull(layer.store.pages.page(account, subpage, SPACE_A))
+    }
+
     @Test fun `an answer on its way when something of its space is gone is not kept`() = runTest {
         val layer = layer()
         val conversation = ApiRequest(HttpMethod.Get, "/api/mail/threads/t1", space = SPACE_A)

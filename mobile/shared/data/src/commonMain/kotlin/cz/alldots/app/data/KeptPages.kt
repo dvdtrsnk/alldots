@@ -100,6 +100,11 @@ internal class KeptPages(private val store: OfflineStore) {
     }
 
     /** Removes the page of [itemId] in [space]; called with the store's lock held. */
+    /** [delete], unless the page holds a text the server does not. Called with the store's lock held. */
+    fun deleteUnwritten(account: String, itemId: String, space: String?) {
+        if (at(account, itemId, space)?.local == null) delete(account, itemId, space)
+    }
+
     fun delete(account: String, itemId: String, space: String?) {
         store.delete(store.pageFile(account, keptFileName(space, itemId)))
     }

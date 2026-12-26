@@ -33,7 +33,8 @@ class HttpProjectMailRepository(private val api: AuthenticatedApi) : ProjectMail
 
     /**
      * The conversation with why each message without text has none: only the content route says so, and it asks no
-     * mail provider in a space. A reason that cannot be read is left out.
+     * mail provider in a space. A message whose content cannot be read is missing it as the provider could not be
+     * reached, so it is not shown as an empty one.
      */
     override suspend fun thread(threadId: String): RepositoryResult<ProjectMailThread> {
         val path = "/api/mail/threads/${threadId.encodeURLPathPart()}"
@@ -45,7 +46,9 @@ class HttpProjectMailRepository(private val api: AuthenticatedApi) : ProjectMail
             thread.messages.filter { it.contentState == MailContentStateDto.REMOTE }
                 .map { message -> async { message.emailId to readContent(message.emailId, remoteImages = false) } }
                 .awaitAll()
-        }.associate { (emailId, read) -> emailId to (read as? RepositoryResult.Content)?.value }
+        }.associate { (emailId, read) ->
+            emailId to ((read as? RepositoryResult.Content)?.value ?: unread(emailId))
+        }
         val databaseId = (items.databaseId(THREADS_KEY) as? RepositoryResult.Content)?.value
         return RepositoryResult.Content(
             ProjectMailThread(
@@ -105,6 +108,9 @@ class HttpProjectMailRepository(private val api: AuthenticatedApi) : ProjectMail
             "${messagePath(emailId)}/content",
             if (remoteImages) listOf("allowRemoteImages" to "true") else emptyList(),
         ).decode()
+
+    private fun unread(emailId: String) =
+        ProjectMailContentDto(emailId, MailContentStateDto.REMOTE, reason = "providerUnreachable")
 
     private fun messagePath(emailId: String) = "/api/mail/messages/${emailId.encodeURLPathPart()}"
 }

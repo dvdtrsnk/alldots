@@ -35,6 +35,28 @@ fun broughtKindLinked(databaseKey: String?, fromKey: String?): BroughtKind? =
  */
 fun linksOwnOnly(projectReadOnly: Boolean, hasOwnLink: Boolean): Boolean = projectReadOnly && hasOwnLink
 
+/** How "new" on a list of items makes one. */
+enum class NewItemRule {
+    /** In the tenant of the list. */
+    USUAL,
+
+    /** Nothing is made. */
+    NONE,
+
+    /** As the person's own, which is then brought into the project the list is of. */
+    OWN_THEN_BROUGHT,
+}
+
+/**
+ * How "new" on a list of the database [databaseKey] of [tenant] makes an item, on the page of the project [projectId] or
+ * on none. Nothing is created among the health records of a space.
+ */
+fun newItemRule(databaseKey: String?, tenant: Tenant, projectId: String?): NewItemRule = when {
+    databaseKey != HEALTH_RECORDS_KEY || tenant == Tenant.Personal -> NewItemRule.USUAL
+    projectId == null -> NewItemRule.NONE
+    else -> NewItemRule.OWN_THEN_BROUGHT
+}
+
 /** Whether a target may be added to the relation [key]; a copy of a health record takes a task only. */
 fun CollectionItem.canAddTarget(key: String, readOnly: Boolean): Boolean =
     sharedRecord == null || (key == RECORD_TASKS_KEY && !readOnly)

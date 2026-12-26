@@ -10,7 +10,8 @@ private val ID_IN_TEXT = Regex("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-
  * Deletes from the device what it keeps of the health records shown in the space [space] when the server says that
  * [gone] may name one of them: every kept answer that names a record, a file or a subpage of one, and their kept page
  * texts. Which items those are, the kept answers say (`sharedRecord`). All of them go at once, as an answer does not
- * say which record a file or subpage is of.
+ * say which record a file or subpage is of. A page with a text the server does not hold stays: a record of a shared
+ * project is read-only and has none, so such a page is one the person wrote that the text of a record only links.
  */
 internal suspend fun OfflineStore.purgeRecords(account: String, space: String, gone: MailGone) {
     val records = answersOf(account, space).flatMapTo(mutableSetOf()) { (_, body) -> recordIdsIn(body) }
@@ -19,7 +20,7 @@ internal suspend fun OfflineStore.purgeRecords(account: String, space: String, g
     // A subpage that was only ever opened is named by the text of the page that links it.
     val linked = records.flatMap { id -> linkedFrom(account, id, space) }
     purge(account, space, records)
-    using(account, keeping = false) { (records + linked).forEach { pages.delete(account, it, space) } }
+    using(account, keeping = false) { (records + linked).forEach { pages.deleteUnwritten(account, it, space) } }
 }
 
 /** The ids the kept page of [itemId] and the pages it links name. */

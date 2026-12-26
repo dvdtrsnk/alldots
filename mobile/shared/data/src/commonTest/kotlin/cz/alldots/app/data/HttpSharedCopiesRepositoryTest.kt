@@ -1,0 +1,80 @@
+package cz.alldots.app.data
+
+import cz.alldots.app.core.FailureKind
+import cz.alldots.app.domain.CopyPreview
+import cz.alldots.app.domain.ItemAddress
+import cz.alldots.app.domain.RepositoryResult
+import cz.alldots.app.domain.Tenant
+import kotlinx.coroutines.test.runTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+
+class HttpSharedCopiesRepositoryTest {
+    private val server = ScriptedTenants().apply {
+        projects = listOf(Shared("s1", "root"))
+        add(MINE, Scripted("ada", "people", mapOf("name" to "Ada")), Scripted("bob", "people", mapOf("name" to "Bob")))
+        add(MINE, Scripted("house", "projects", mapOf("name" to "House")))
+        add("s1", Scripted("f1", "files", mapOf("name" to "Plan")))
+    }
+
+    private val repository = HttpSharedCopiesRepository(
+        api = server::apiOf,
+        reads = { HttpCollectionReads(server.apiOf(it)) },
+        writes = server.shared::writesOf,
+        copies = server.shared.copies,
+        tenants = server.shared.tenants,
+    )
+
+    private fun <T> RepositoryResult<T>.value(): T = (this as RepositoryResult.Content<T>).value
+
+    private suspend fun own() = repository.own("s1", "people", "").value().map { it.id }
+
+    @Test fun `what is copied to the space already is not offered as the person's own`() = runTest {
+        server.copies = listOf(Triple("s1", "ada", "ada-copy"))
+
+        assertEquals(listOf("bob"), own())
+    }
+
+    @Test fun `a preview asks with a dry run and a copy that was brought is remembered in its space`() = runTest {
+        assertEquals(CopyPreview(true, 2, 1), repository.preview("root", "bob").value())
+        assertTrue("dryRun" in server.bodies.last().second)
+        assertEquals(listOf("ada", "bob"), own())
+
+        val made = repository.bring("root", "bob").value()
+
+        assertEquals(ItemAddress("made", Tenant.Space("s1")), made)
+        assertEquals(Tenant.Space("s1"), server.shared.tenants.of("made", Tenant.Personal))
+        assertEquals(setOf("s1"), server.shared.copies.copies(anew = false).of("bob").keys)
+    }
+
+    @Test fun `the person's own link is written by the inverse relation at their item`() = runTest {
+        repository.linkOwn("s1", "f1", "projects", "house").value()
+
+        assertTrue("$MINE PUT /api/items/house/relations/files/f1" in server.requests, "${server.requests}")
+    }
+
+    @Test fun `a failed read of the own link is told as it failed and not as not found`() = runTest {
+        listOf("s1 GET /api/schema", "$MINE GET /api/schema", "s1 GET /api/items/f1").forEach { broken ->
+            server.failingRequests.clear()
+            server.failingRequests += broken
+
+            val answer = repository.linkOwn("s1", "f1", "projects", "house")
+
+            assertEquals(RepositoryResult.Failure(FailureKind.UNAVAILABLE), answer, broken)
+        }
+    }
+
+    @Test fun `a take out is sent to the tenant of the item it was asked at`() = runTest {
+        repository.takeOut(ItemAddress("f1", Tenant.Space("s1")), "s1", "projects", "root", "f1").value()
+        repository.takeOut(ItemAddress("ada", Tenant.Personal), "s1", "projects", "root", "ada").value()
+
+        assertEquals(
+            listOf(
+                "s1 DELETE /api/items/f1/relations/projects/root",
+                "$MINE DELETE /api/items/ada/relations/projects/root",
+            ),
+            server.requests.filter { " DELETE " in it },
+        )
+    }
+}

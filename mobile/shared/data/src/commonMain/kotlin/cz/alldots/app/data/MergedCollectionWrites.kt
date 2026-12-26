@@ -32,22 +32,31 @@ private const val PINNED_ORDER_KEY = "pinnedOrder"
 
 /**
  * The relation of the personal schema that says from the target's side what [propertyKey] of the item [itemId] of a
- * space says, for a link of that item with a personal one, which is written at the personal item.
+ * space says, for a link of that item with a personal one, which is written at the personal item; `null` when the
+ * schemas name none. A read that fails answers its own failure.
  */
 internal suspend fun personalInverse(
     space: CollectionReads,
     own: CollectionReads,
     itemId: String,
     propertyKey: String,
+): RepositoryResult<String?> = space.schema().then { theirs ->
+    own.schema().then { personal ->
+        space.item(itemId, emptyList()).map { item -> inverseOf(theirs, personal, item.databaseId, propertyKey) }
+    }
+}
+
+private fun inverseOf(
+    theirs: CollectionSchema,
+    personal: CollectionSchema,
+    databaseId: String,
+    propertyKey: String,
 ): String? {
-    val theirs = (space.schema() as? RepositoryResult.Content)?.value
-    val personal = (own.schema() as? RepositoryResult.Content)?.value
-    val item = (space.item(itemId, emptyList()) as? RepositoryResult.Content)?.value
-    val source = item?.let { theirs?.databaseById(it.databaseId) }
+    val source = theirs.databaseById(databaseId)
     val targetKey = source?.property(propertyKey)?.takeIf { it.kind == PropertyKind.RELATION }
-        ?.targetDatabaseId?.let { theirs?.databaseById(it) }?.key
-    val sourceId = source?.key?.let { personal?.database(it) }?.id
-    val back = targetKey?.takeIf { sourceId != null }?.let { personal?.database(it) }?.properties.orEmpty()
+        ?.targetDatabaseId?.let { theirs.databaseById(it) }?.key
+    val sourceId = source?.key?.let { personal.database(it) }?.id
+    val back = targetKey?.takeIf { sourceId != null }?.let { personal.database(it) }?.properties.orEmpty()
         .filter { it.kind == PropertyKind.RELATION && it.targetDatabaseId == sourceId }
     return (back.firstOrNull { it.key in CONTEXT_RELATIONS } ?: back.firstOrNull())?.key
 }

@@ -71,6 +71,9 @@ class HttpProjectMailRepositoryTest {
     private val sent = mutableListOf<SentMail>()
     private var down = false
 
+    /** The message whose content the server fails to answer. */
+    private var broken: String? = null
+
     private fun TestScope.api(offline: Boolean = false): AuthenticatedApi {
         val config = MockEngineConfig().apply {
             dispatcher = StandardTestDispatcher(testScheduler)
@@ -79,7 +82,9 @@ class HttpProjectMailRepositoryTest {
                 val path = request.url.encodedPath
                 val body = request.body.toByteArray().decodeToString()
                 sent += SentMail(request.method.value, path, request.url.encodedQuery, body)
-                if (path.contains("/api/blobs/")) {
+                if (path.endsWith("/messages/$broken/content")) {
+                    respond("", HttpStatusCode.InternalServerError)
+                } else if (path.contains("/api/blobs/")) {
                     respond("pdf", HttpStatusCode.OK)
                 } else {
                     val answer = answerOf(request.method, path.removePrefix(BASE))
@@ -163,6 +168,15 @@ class HttpProjectMailRepositoryTest {
         assertEquals("snippet of pending", thread.messages[1].preview)
         val contents = sent.filter { it.path.endsWith("/content") }
         assertEquals(REASONS.size, contents.size)
+    }
+
+    @Test fun `a message whose content cannot be read is not shown as an empty one`() = runTest {
+        broken = "pending"
+
+        val thread = HttpProjectMailRepository(api()).thread("th1").value()
+
+        val message = thread.messages.single { it.emailId == "pending" }
+        assertEquals(ProjectMailMissing.PROVIDER_UNREACHABLE, message.missing)
     }
 
     @Test fun `the writes and the content send their address query and body`() = runTest {

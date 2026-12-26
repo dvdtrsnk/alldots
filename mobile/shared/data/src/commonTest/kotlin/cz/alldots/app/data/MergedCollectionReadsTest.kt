@@ -8,6 +8,7 @@ import cz.alldots.app.domain.CollectionScope
 import cz.alldots.app.domain.FacetResult
 import cz.alldots.app.domain.FacetSelection
 import cz.alldots.app.domain.FieldValue
+import cz.alldots.app.domain.ProjectMailRef
 import cz.alldots.app.domain.QueryAllItems
 import cz.alldots.app.domain.RelatedCollection
 import cz.alldots.app.domain.RepositoryResult
@@ -420,6 +421,27 @@ class MergedCollectionReadsTest {
         val rows: List<RelatedCollection> = reads.related("a", includeSubprojects = true).value()
 
         assertEquals(listOf("personal-events" to 5), rows.map { it.databaseId to it.count })
+    }
+
+    @Test fun `mail of a shared project below is a row of its own, and a copied item has none`() = runTest {
+        fun world(copied: Boolean) = ScriptedTenants().apply {
+            projects = listOf(Shared("s1", "child", name = "Garden", parent = "a"))
+            add(MINE, project("a"))
+            related[MINE] = mapOf("threads" to 2)
+            related["s1"] = mapOf("threads" to 3)
+            if (copied) copies = listOf(Triple("s1", "a", "child"))
+        }
+        suspend fun rows(world: ScriptedTenants): List<RelatedCollection> {
+            val reads = world.reads()
+            world.database(reads, "projects")
+            return reads.related("a", includeSubprojects = true).value()
+        }
+
+        val split = rows(world(copied = false)).map { it.count to it.projectMail }
+        val merged = rows(world(copied = true)).map { it.count to it.projectMail }
+
+        assertEquals(listOf(2 to null, 3 to ProjectMailRef("s1", "child", "Garden")), split)
+        assertEquals(listOf(5 to null), merged)
     }
 
     @Test fun `people, companies and files list the same before and after a project with some of them is shared`() =
