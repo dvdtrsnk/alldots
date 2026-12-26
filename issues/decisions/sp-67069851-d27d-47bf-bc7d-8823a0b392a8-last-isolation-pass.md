@@ -66,6 +66,17 @@ pass over its own change. What is left are the known limits above.
 
 **The final isolation review has passed.**
 
+## Added on 2026-12-26: what came after `ee367feeb`
+
+Read on `5afdc4375`, `origin/feature/shared-spaces` on that day, from `ee367feeb`: issues 35 to 41 of epic 10, four corrections of the apps, and the parts of epics 11 to 13 merged by then.
+
+- **Readers.** Two on `claude-opus-5-6` that wrote none of the code, by the same finding rule: one read the seven issues of epic 10 as one change (`calendar/sync` and the nine changed calendar files beside it), one the rest of `backend/` for tenant isolation and roles. By reading only.
+- **Findings: none** that production can reach. No new space route is without its case in the isolation suite. Every new tenant table has row-level security and keys led by `tenant_id`.
+- **Two defects of the move of a project** (epic 11), which only tests start: T1, a day that was trashed and restored goes along as excluded; T2, a returned project forgets a version of the owner's that waits for its merge. Read again and confirmed by the thread of this issue. They go into sp-5ba81059-535d-4c56-b30e-f5b11f5880d3, which serves the routes. Lines and corrections: the handover of this issue.
+- **Of the table above** issues 35 to 38 repaired A3-D1 (for the events of a space), RULE2-1, RACE-2, S-1, NEWID-BASE and MS-DAY. A2-1 stays a known limit.
+- **Not read:** most of the move of a project (`projectTransfer/`), which has a review of its own in sp-74f39d4c-d2c0-45d2-b09e-6233d35aacfd; the shared Kotlin, Swift and web code merged since; the adapters but for their differences.
+- **Run on the merge of `5afdc4375` into the branch of this issue, whose product code is the same:** 16 of 16 files (the 14, `projectTreeIsolation` and `guidanceDriftIsolation`), all 1,239 cases passed, 15 of them in a second run. `rowLevelSecurity` first stopped at its count of tenant tables, 97 for 98, which two pull requests had each raised by themselves; with 98 set by hand its 14 cases pass, and #2596 corrected the number. One case of `tenantIsolationJobs` compared a digest before the message of its own seed was logged (`runAfterCommit` does not wait); the whole file then passed twice, 165 of 165
+
 ## Not run, not covered
 
 - Real Google, Microsoft and CalDAV accounts, a running Caddy, load.
