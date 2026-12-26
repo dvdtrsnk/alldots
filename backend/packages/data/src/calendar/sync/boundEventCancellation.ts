@@ -4,7 +4,11 @@
 import { getEventCalendarFacts } from "../eventCalendarFactsStore.js";
 import { listDaysElsewhere } from "../eventDaysElsewhereStore.js";
 import type { PoolClient } from "pg";
-import { getItemById } from "../../chokePoint/itemsStore.js";
+import { seriesItemIds } from "./boundEventOccurrences.js";
+import { getItemById, lockItemById } from "../../chokePoint/itemsStore.js";
+import { EVENT_OCCURRENCE_DATE_PROPERTY_KEY } from "../eventOccurrenceId.js";
+import { EVENT_CANCELLED_PROPERTY_KEY } from "../syncedEventFields.js";
+import { isDayGone, isPastEvent } from "../occurrenceReset.js";
 import { getSystemTimezone } from "../../systemSettings.js";
 import type { DatabaseRow, ItemRow } from "../../types.js";
 import {
@@ -23,11 +27,13 @@ import type { PushedSpaceEvent } from "./boundEventOverwritten.js";
 import { listWaitingBoundEventPushes, recordBoundEventPushCancelled } from "./boundEventPushStore.js";
 import {
   cancelItem,
-  seriesItemIds,
   type BoundChange,
   type BoundChangeOptions,
   type BoundSpaceOutcome,
   type LiveBoundEvent,
+  liveItem,
+  pendingPushTo,
+  type BoundBinding,
 } from "./boundEventSync.js";
 import { enqueueCalendarBoundEventPush, enqueueCalendarSpaceEventPairing } from "./calendarAccountSyncEnqueue.js";
 import { filledText } from "./remoteEventPatch.js";
@@ -139,4 +145,33 @@ export async function applyMasterDeletion(
       ? await carryMove?.(client, { events, binding, source: current, successor })
       : undefined;
   return { kind: "applied", spaceEventId: row.spaceEventId, movedTo: successor.calendarItemId, ...moved };
+}
+
+/**
+ * The provider changed the days of the series, which the caller holds and has written: marks each live occurrence item
+ * no provider holds `cancelled` when its day is none of the series any more, except a past one, which took place.
+ * A change of it that waited for its push is lost, and that push tells it. A waiting restore, whose day the series may lack, goes on. `keptDays` are the days
+ * the provider has an exception of, whether its item took anything of it or not.
+ */
+export async function cancelGoneDays(
+  client: PoolClient,
+  eventsDatabaseId: string,
+  { masterEventId, userId }: BoundBinding,
+  { source, keptDays }: { source: SpaceEventBinding | null; keptDays: ReadonlySet<string> | undefined },
+): Promise<void> {
+  const series = await liveItem(client, eventsDatabaseId, masterEventId);
+  if (series === null) return;
+  const spaceZone = await getSystemTimezone(client);
+  for (const itemId of await seriesItemIds(client, eventsDatabaseId, masterEventId)) {
+    const item = await lockItemById(client, eventsDatabaseId, itemId);
+    const day = item?.properties[EVENT_OCCURRENCE_DATE_PROPERTY_KEY];
+    if (item === null || typeof day !== "string" || item.properties[EVENT_CANCELLED_PROPERTY_KEY] === true) continue;
+    if (keptDays?.has(day) || isPastEvent(item.properties, spaceZone)) continue;
+    if (!(await isDayGone(client, series.properties, day))) continue;
+    const pending = await pendingPushTo(client, source, itemId);
+    if (pending?.restoresDay && !pending.isEnded) continue;
+    await cancelItem(client, eventsDatabaseId, itemId, userId);
+    if (source === null || (await recordBoundEventPushCancelled(client, itemId, source.id)) === null) continue;
+    await enqueueCalendarBoundEventPush(client, itemId);
+  }
 }

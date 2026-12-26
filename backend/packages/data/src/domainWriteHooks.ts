@@ -50,7 +50,13 @@ import {
   mailboxServiceItemUpdatePreLockHook,
 } from "./mail/mailboxServiceHooks.js";
 import { sanitizeMailHtml } from "./mail/htmlSanitize.js";
-import { EMAILS_MODULE_ID, MAILBOXES_MODULE_ID } from "./seed/emailModuleKeys.js";
+import { EMAILS_MODULE_ID, MAILBOXES_MODULE_ID, THREADS_MODULE_ID } from "./seed/emailModuleKeys.js";
+import {
+  keptMailEdgeDeleteHook,
+  keptMailEdgeWriteHook,
+  keptMailItemCreateHook,
+  keptMailItemPreLockHook,
+} from "./mail/sharedMail/sharedMailWriter.js";
 import { registerItemReadProjection, registerSpaceOwnerOnlyProperties } from "./chokePoint/hooks.js";
 import { registerRelatedRowContributor } from "./chokePoint/relatedContributors.js";
 import { personMailThreadsRelatedRow } from "./mail/threadRelatedCount.js";
@@ -765,6 +771,15 @@ for (const hook of relationEdgeWriteHooks) registerRelationEdgeWriteHook(hook);
 for (const hook of relationEdgeDeleteHooks) registerRelationEdgeDeleteHook(hook);
 for (const hook of relationEdgeChangedHooks) registerRelationEdgeChangedHook(hook);
 for (const hook of relationEdgeBeforeLinkBreakHooks) registerRelationEdgeBeforeLinkBreakHook(hook);
+
+// The mail a space keeps is written by `mail/sharedMail/` alone.
+registerItemCreateHook(keptMailItemCreateHook);
+registerRelationEdgeWriteHook(keptMailEdgeWriteHook);
+registerRelationEdgeDeleteHook(keptMailEdgeDeleteHook);
+for (const moduleId of [EMAILS_MODULE_ID, THREADS_MODULE_ID]) {
+  registerItemDeletePreLockHook(moduleId, keptMailItemPreLockHook);
+  registerItemRestorePreLockHook(moduleId, keptMailItemPreLockHook);
+}
 
 // Module-specific extensions of update, trash and approval: at most one per module.
 registerItemPatchApprovalContribution(TASKS_MODULE_ID, projectRecurrenceApproval);

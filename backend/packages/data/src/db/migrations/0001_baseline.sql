@@ -184,6 +184,21 @@ BEGIN
 END;
 $$;
 
+CREATE FUNCTION public.enforce_mail_attachment_located() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+  IF NEW.blob_id IS NULL AND NEW.provider_part IS NULL AND EXISTS (
+    SELECT 1 FROM public.mail_message_meta m
+     WHERE m.tenant_id = NEW.tenant_id AND m.item_id = NEW.message_item_id AND m.mailbox_item_id IS NOT NULL
+  ) THEN
+    RAISE EXCEPTION 'an attachment of a mailbox message records its bytes or where the provider holds them'
+      USING ERRCODE = 'check_violation', CONSTRAINT = 'mail_attachments_stored_or_located_check';
+  END IF;
+  RETURN NEW;
+END;
+$$;
+
 CREATE FUNCTION public.enforce_relation_cardinality() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
@@ -1003,7 +1018,9 @@ GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.blobs TO alldots_side;
 -- deleted only with their space. `detail_fields`: of a locked Event and a binding with private details, which of
 -- `description` and `url` a change in the space wrote, the only ones of the two the push sends. `person_fields`, of an occurrence item: the fields whose value a person wrote last (a
 -- text's key, or `schedule` for the date, the times and the zone), never a value. A row that has only these, for an item
--- no change of which a provider needs, has the status `none`.
+-- no change of which a provider needs, has the status `none`. `restore_ended`: the change that restores a day ended
+-- `failed` or `conflict`, which the reason of the end in `last_error_code` no longer says; the next intent turns it back
+-- into that code.
 CREATE TABLE public.bound_event_push_state (
     tenant_id uuid DEFAULT public.app_tenant_default() NOT NULL,
     event_item_id uuid NOT NULL,
@@ -1018,6 +1035,7 @@ CREATE TABLE public.bound_event_push_state (
     lease_until timestamp with time zone,
     person_fields text[] DEFAULT '{}'::text[] NOT NULL,
     detail_fields text[] DEFAULT '{}'::text[] NOT NULL,
+    restore_ended boolean DEFAULT false NOT NULL,
     CONSTRAINT bound_event_push_state_lease_check CHECK (((lease_id IS NULL) = (lease_until IS NULL))),
     CONSTRAINT bound_event_push_state_operation_check CHECK ((operation = ANY (ARRAY['update'::text, 'delete'::text]))),
     CONSTRAINT bound_event_push_state_source_binding_check CHECK (((source_binding_id IS NOT NULL) OR (operation = 'delete'::text) OR (status = 'none'::text))),
@@ -1040,10 +1058,8 @@ GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.bound_event_push_state TO alld
 -- The provider identity and `base_snapshot` of an account calendar Event that was attached to a space: the remote
 -- event no longer has an Event in this tenant, `space_tenant_id` and `space_event_id` name the space Event it applies
 -- to (the series master, or the occurrence item of an exception). Written by the calendar binding and read by the
--- calendar sync, which creates no Event for a remote id held here. `kept_days`, on the state of a series: by the original
--- day (`YYYY-MM-DD`), the `description`, `url` and `alertMinutes` of an exception that a trash in the space deleted at
--- the provider, for the restore of the day. Nothing is written from them to the space. `sync_nonce`: the key of the
--- fingerprints in the space's `bound_event_sync_records`, renewed when what such a record says is stored here.
+-- calendar sync, which creates no Event for a remote id held here. `sync_nonce`: the key of the fingerprints in the
+-- space's `bound_event_sync_records`, renewed when what such a record says is stored here.
 CREATE TABLE public.bound_event_remote_state (
     tenant_id uuid DEFAULT public.app_tenant_default() NOT NULL,
     calendar_item_id uuid NOT NULL,
@@ -1053,10 +1069,8 @@ CREATE TABLE public.bound_event_remote_state (
     base_snapshot jsonb DEFAULT '{}'::jsonb NOT NULL,
     space_tenant_id uuid NOT NULL,
     space_event_id uuid NOT NULL,
-    kept_days jsonb DEFAULT '{}'::jsonb NOT NULL,
     sync_nonce bytea NOT NULL,
     CONSTRAINT bound_event_remote_state_base_snapshot_check CHECK ((jsonb_typeof(base_snapshot) = 'object'::text)),
-    CONSTRAINT bound_event_remote_state_kept_days_check CHECK ((jsonb_typeof(kept_days) = 'object'::text)),
     CONSTRAINT bound_event_remote_state_sync_nonce_check CHECK ((octet_length(sync_nonce) = 32))
 );
 
@@ -1068,6 +1082,44 @@ ALTER TABLE ONLY public.bound_event_remote_state
 GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.bound_event_remote_state TO alldots_side;
 
 -- ----------------------------------------------------------------------------------------------------
+-- bound_event_kept_days
+-- ----------------------------------------------------------------------------------------------------
+
+-- What a trash in the space deleted at the provider of one day of a bound series, in the tenant of the member of the
+-- source's calendar, for the restore of the day: the day is the original one (`day`) of the space series
+-- `space_event_id`, whatever calendar, account or provider id the series has by then. `kept` is the provider's version
+-- with all its fields, `base` what it is compared with, `trashed` the shared fields the item had in the trash, and
+-- `component` the provider's own text of the exception where it has one (CalDAV). `account_item_id` is the account the
+-- day was deleted from. `sync_nonce`: as in `bound_event_remote_state`, for the restore. A row goes with the restore
+-- or with the purge of the trash. Nothing is written from it to the space but what the member changed.
+CREATE TABLE public.bound_event_kept_days (
+    tenant_id uuid DEFAULT public.app_tenant_default() NOT NULL,
+    space_tenant_id uuid NOT NULL,
+    space_event_id uuid NOT NULL,
+    day date NOT NULL,
+    account_item_id uuid NOT NULL,
+    kept jsonb NOT NULL,
+    base jsonb NOT NULL,
+    trashed jsonb NOT NULL,
+    component text,
+    sync_nonce bytea NOT NULL,
+    kept_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT bound_event_kept_days_base_check CHECK ((jsonb_typeof(base) = 'object'::text)),
+    CONSTRAINT bound_event_kept_days_kept_check CHECK ((jsonb_typeof(kept) = 'object'::text)),
+    CONSTRAINT bound_event_kept_days_sync_nonce_check CHECK ((octet_length(sync_nonce) = 32)),
+    CONSTRAINT bound_event_kept_days_trashed_check CHECK ((jsonb_typeof(trashed) = 'object'::text))
+);
+
+COMMENT ON TABLE public.bound_event_kept_days IS 'alldots:tenancy=tenant';
+
+ALTER TABLE ONLY public.bound_event_kept_days
+    ADD CONSTRAINT bound_event_kept_days_pkey PRIMARY KEY (tenant_id, space_tenant_id, space_event_id, day);
+
+CREATE INDEX bound_event_kept_days_kept_at_idx ON public.bound_event_kept_days USING btree (tenant_id, kept_at);
+
+GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.bound_event_kept_days TO alldots_side;
+
+-- ----------------------------------------------------------------------------------------------------
 -- bound_event_sync_records
 -- ----------------------------------------------------------------------------------------------------
 
@@ -1077,7 +1129,8 @@ GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.bound_event_remote_state TO al
 -- member's `bound_event_remote_state` as the key, so no other member can tell a value from it. It says something only
 -- while `tag` fits that nonce, which the member's transaction renews. `is_gone`: the version was the deletion of an
 -- exception; `was_source`: the copy was the Event's source of truth; `is_notice_due`: the member is still to be told that
--- the change took a value that waited for its push, or that a move gave up one of theirs.
+-- the change took a value that waited for its push, or that a move gave up one of theirs. `replaced_values`: the former
+-- values of the item that the version replaced, which the member is still to be told; no route answers them.
 CREATE TABLE public.bound_event_sync_records (
     tenant_id uuid DEFAULT public.app_tenant_default() NOT NULL,
     event_item_id uuid NOT NULL,
@@ -1087,6 +1140,7 @@ CREATE TABLE public.bound_event_sync_records (
     is_gone boolean NOT NULL,
     was_source boolean NOT NULL,
     is_notice_due boolean NOT NULL,
+    replaced_values jsonb,
     CONSTRAINT bound_event_sync_records_fingerprint_check CHECK ((jsonb_typeof(fingerprint) = 'object'::text)),
     CONSTRAINT bound_event_sync_records_tag_check CHECK ((octet_length(tag) = 32))
 );
@@ -2177,8 +2231,7 @@ CREATE TABLE public.mail_attachments (
     byte_size bigint NOT NULL,
     tenant_id uuid DEFAULT public.app_tenant_default() NOT NULL,
     provider_part text,
-    CONSTRAINT mail_attachments_disposition_check CHECK ((disposition = ANY (ARRAY['attachment'::text, 'inline'::text]))),
-    CONSTRAINT mail_attachments_stored_or_located_check CHECK (((blob_id IS NOT NULL) OR (provider_part IS NOT NULL)))
+    CONSTRAINT mail_attachments_disposition_check CHECK ((disposition = ANY (ARRAY['attachment'::text, 'inline'::text])))
 );
 
 COMMENT ON TABLE public.mail_attachments IS 'alldots:tenancy=tenant';
@@ -2193,6 +2246,8 @@ ALTER TABLE ONLY public.mail_attachments
     ADD CONSTRAINT mail_attachments_pkey PRIMARY KEY (id);
 
 CREATE INDEX mail_attachments_message_item_id_idx ON public.mail_attachments USING btree (message_item_id);
+
+CREATE TRIGGER mail_attachments_located_trigger BEFORE INSERT OR UPDATE OF blob_id, provider_part ON public.mail_attachments FOR EACH ROW EXECUTE FUNCTION public.enforce_mail_attachment_located();
 
 GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.mail_attachments TO alldots_side;
 
@@ -2220,6 +2275,9 @@ CREATE TABLE public.mail_drafts (
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
     sent_at timestamp with time zone,
+    reply_to_space_id uuid,
+    reply_to_email_id uuid,
+    CONSTRAINT mail_drafts_reply_to_check CHECK (((reply_to_space_id IS NULL) = (reply_to_email_id IS NULL))),
     CONSTRAINT mail_drafts_bcc_recipients_check CHECK ((jsonb_typeof(bcc_recipients) = 'array'::text)),
     CONSTRAINT mail_drafts_cc_recipients_check CHECK ((jsonb_typeof(cc_recipients) = 'array'::text)),
     CONSTRAINT mail_drafts_created_by_check CHECK ((created_by = ANY (ARRAY['user'::text, 'agent'::text]))),
@@ -2588,29 +2646,6 @@ ALTER TABLE ONLY public.mail_thread_changes
 CREATE INDEX mail_thread_changes_tenant_seq_idx ON public.mail_thread_changes USING btree (tenant_id, seq);
 
 GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.mail_thread_changes TO alldots_side;
-
--- ----------------------------------------------------------------------------------------------------
--- mail_thread_space_links
--- ----------------------------------------------------------------------------------------------------
-
--- The project of a space a mail thread belongs to, set by the owner of the space. `space_tenant_id` and
--- `project_item_id` name rows of the space and have no key: the space is another tenant.
-CREATE TABLE public.mail_thread_space_links (
-    tenant_id uuid DEFAULT public.app_tenant_default() NOT NULL,
-    thread_id uuid NOT NULL,
-    space_tenant_id uuid NOT NULL,
-    project_item_id uuid NOT NULL,
-    created_at timestamp with time zone DEFAULT now() NOT NULL
-);
-
-COMMENT ON TABLE public.mail_thread_space_links IS 'alldots:tenancy=tenant';
-
-ALTER TABLE ONLY public.mail_thread_space_links
-    ADD CONSTRAINT mail_thread_space_links_pkey PRIMARY KEY (tenant_id, thread_id);
-
-CREATE INDEX mail_thread_space_links_project_idx ON public.mail_thread_space_links USING btree (tenant_id, space_tenant_id, project_item_id);
-
-GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.mail_thread_space_links TO alldots_side;
 
 -- ----------------------------------------------------------------------------------------------------
 -- mail_threads
@@ -3697,6 +3732,56 @@ CREATE INDEX sessions_user_id_idx ON public.sessions USING btree (user_id);
 GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.sessions TO alldots_data;
 
 -- ----------------------------------------------------------------------------------------------------
+-- shared_mail_messages
+-- ----------------------------------------------------------------------------------------------------
+
+-- Which members' conversations a message of a space's kept mail came from: one row per contributing source message.
+CREATE TABLE public.shared_mail_messages (
+    tenant_id uuid DEFAULT public.app_tenant_default() NOT NULL,
+    email_id uuid NOT NULL,
+    user_id uuid NOT NULL,
+    source_email_id uuid NOT NULL,
+    content_error text,
+    CONSTRAINT shared_mail_messages_content_error_check CHECK ((content_error = ANY (ARRAY['mailboxUnavailable'::text, 'reauthorizationRequired'::text, 'messageNotFound'::text, 'providerUnreachable'::text, 'attachmentTooLarge'::text])))
+);
+
+COMMENT ON TABLE public.shared_mail_messages IS 'alldots:tenancy=tenant';
+
+ALTER TABLE ONLY public.shared_mail_messages
+    ADD CONSTRAINT shared_mail_messages_pkey PRIMARY KEY (tenant_id, email_id, user_id, source_email_id);
+
+CREATE INDEX shared_mail_messages_user_idx ON public.shared_mail_messages USING btree (tenant_id, user_id);
+
+GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.shared_mail_messages TO alldots_side;
+
+-- ----------------------------------------------------------------------------------------------------
+-- shared_mail_sources
+-- ----------------------------------------------------------------------------------------------------
+
+-- A conversation a member added to a project of the space. `source_thread_id` names a row of that member's personal
+-- tenant; a removed source stays until the member's link is deleted.
+CREATE TABLE public.shared_mail_sources (
+    tenant_id uuid DEFAULT public.app_tenant_default() NOT NULL,
+    thread_id uuid NOT NULL,
+    user_id uuid NOT NULL,
+    source_thread_id uuid NOT NULL,
+    project_item_id uuid NOT NULL,
+    added_at timestamp with time zone DEFAULT now() NOT NULL,
+    removed_at timestamp with time zone
+);
+
+COMMENT ON TABLE public.shared_mail_sources IS 'alldots:tenancy=tenant';
+
+ALTER TABLE ONLY public.shared_mail_sources
+    ADD CONSTRAINT shared_mail_sources_pkey PRIMARY KEY (tenant_id, thread_id, user_id, source_thread_id, project_item_id);
+
+CREATE INDEX shared_mail_sources_user_idx ON public.shared_mail_sources USING btree (tenant_id, user_id, source_thread_id);
+
+CREATE INDEX shared_mail_sources_project_idx ON public.shared_mail_sources USING btree (tenant_id, project_item_id);
+
+GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.shared_mail_sources TO alldots_side;
+
+-- ----------------------------------------------------------------------------------------------------
 -- space_calendar_feeds
 -- ----------------------------------------------------------------------------------------------------
 
@@ -4562,6 +4647,9 @@ ALTER TABLE ONLY public.shared_companion_events
 ALTER TABLE ONLY public.bound_event_push_state
     ADD CONSTRAINT bound_event_push_state_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id);
 
+ALTER TABLE ONLY public.bound_event_kept_days
+    ADD CONSTRAINT bound_event_kept_days_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id);
+
 ALTER TABLE ONLY public.bound_event_remote_state
     ADD CONSTRAINT bound_event_remote_state_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id);
 
@@ -4793,12 +4881,6 @@ ALTER TABLE ONLY public.mail_thread_change_counters
 ALTER TABLE ONLY public.mail_thread_changes
     ADD CONSTRAINT mail_thread_changes_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id);
 
-ALTER TABLE ONLY public.mail_thread_space_links
-    ADD CONSTRAINT mail_thread_space_links_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id);
-
-ALTER TABLE ONLY public.mail_thread_space_links
-    ADD CONSTRAINT mail_thread_space_links_thread_id_fkey FOREIGN KEY (tenant_id, thread_id) REFERENCES public.mail_threads(tenant_id, id) ON DELETE CASCADE;
-
 ALTER TABLE ONLY public.mail_threads
     ADD CONSTRAINT mail_threads_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id);
 
@@ -4852,6 +4934,15 @@ ALTER TABLE ONLY public.project_agent_guidance
 
 ALTER TABLE ONLY public.project_agent_guidance
     ADD CONSTRAINT project_agent_guidance_owner_user_id_tenant_fkey FOREIGN KEY (tenant_id, owner_user_id) REFERENCES public.tenant_memberships(tenant_id, user_id);
+
+ALTER TABLE ONLY public.shared_mail_messages
+    ADD CONSTRAINT shared_mail_messages_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id);
+
+ALTER TABLE ONLY public.shared_mail_messages
+    ADD CONSTRAINT shared_mail_messages_email_id_tenant_fkey FOREIGN KEY (tenant_id, email_id) REFERENCES public.items(tenant_id, id) ON DELETE CASCADE DEFERRABLE INITIALLY DEFERRED;
+
+ALTER TABLE ONLY public.shared_mail_sources
+    ADD CONSTRAINT shared_mail_sources_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id);
 
 ALTER TABLE ONLY public.personal_space_links
     ADD CONSTRAINT personal_space_links_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id);
@@ -5423,6 +5514,12 @@ CREATE POLICY tenant_isolation ON public.bound_event_push_state AS RESTRICTIVE U
 
 CREATE POLICY tenant_rows ON public.bound_event_push_state USING (true) WITH CHECK (true);
 
+ALTER TABLE public.bound_event_kept_days ENABLE ROW LEVEL SECURITY;
+
+CREATE POLICY tenant_isolation ON public.bound_event_kept_days AS RESTRICTIVE USING ((tenant_id = ( SELECT public.app_tenant_default() AS app_tenant_default))) WITH CHECK ((tenant_id = ( SELECT public.app_tenant_default() AS app_tenant_default)));
+
+CREATE POLICY tenant_rows ON public.bound_event_kept_days USING (true) WITH CHECK (true);
+
 ALTER TABLE public.bound_event_remote_state ENABLE ROW LEVEL SECURITY;
 
 CREATE POLICY tenant_isolation ON public.bound_event_remote_state AS RESTRICTIVE USING ((tenant_id = ( SELECT public.app_tenant_default() AS app_tenant_default))) WITH CHECK ((tenant_id = ( SELECT public.app_tenant_default() AS app_tenant_default)));
@@ -5669,12 +5766,6 @@ CREATE POLICY tenant_isolation ON public.mail_thread_changes AS RESTRICTIVE USIN
 
 CREATE POLICY tenant_rows ON public.mail_thread_changes USING (true) WITH CHECK (true);
 
-ALTER TABLE public.mail_thread_space_links ENABLE ROW LEVEL SECURITY;
-
-CREATE POLICY tenant_isolation ON public.mail_thread_space_links AS RESTRICTIVE USING ((tenant_id = ( SELECT public.app_tenant_default() AS app_tenant_default))) WITH CHECK ((tenant_id = ( SELECT public.app_tenant_default() AS app_tenant_default)));
-
-CREATE POLICY tenant_rows ON public.mail_thread_space_links USING (true) WITH CHECK (true);
-
 ALTER TABLE public.mail_threads ENABLE ROW LEVEL SECURITY;
 
 CREATE POLICY tenant_isolation ON public.mail_threads AS RESTRICTIVE USING ((tenant_id = ( SELECT public.app_tenant_default() AS app_tenant_default))) WITH CHECK ((tenant_id = ( SELECT public.app_tenant_default() AS app_tenant_default)));
@@ -5728,6 +5819,18 @@ ALTER TABLE public.person_email_index ENABLE ROW LEVEL SECURITY;
 CREATE POLICY tenant_isolation ON public.person_email_index AS RESTRICTIVE USING ((tenant_id = ( SELECT public.app_tenant_default() AS app_tenant_default))) WITH CHECK ((tenant_id = ( SELECT public.app_tenant_default() AS app_tenant_default)));
 
 CREATE POLICY tenant_rows ON public.person_email_index USING (true) WITH CHECK (true);
+
+ALTER TABLE public.shared_mail_messages ENABLE ROW LEVEL SECURITY;
+
+CREATE POLICY tenant_isolation ON public.shared_mail_messages AS RESTRICTIVE USING ((tenant_id = ( SELECT public.app_tenant_default() AS app_tenant_default))) WITH CHECK ((tenant_id = ( SELECT public.app_tenant_default() AS app_tenant_default)));
+
+CREATE POLICY tenant_rows ON public.shared_mail_messages USING (true) WITH CHECK (true);
+
+ALTER TABLE public.shared_mail_sources ENABLE ROW LEVEL SECURITY;
+
+CREATE POLICY tenant_isolation ON public.shared_mail_sources AS RESTRICTIVE USING ((tenant_id = ( SELECT public.app_tenant_default() AS app_tenant_default))) WITH CHECK ((tenant_id = ( SELECT public.app_tenant_default() AS app_tenant_default)));
+
+CREATE POLICY tenant_rows ON public.shared_mail_sources USING (true) WITH CHECK (true);
 
 ALTER TABLE public.personal_space_links ENABLE ROW LEVEL SECURITY;
 

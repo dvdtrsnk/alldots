@@ -88,6 +88,7 @@ import { resetPersonalOccurrence } from "./personalOccurrenceReset.js";
 import { trashGoneDays } from "./personalSeriesDays.js";
 import {
   createProperties,
+  itemWhenLeftOf,
   mergeBaseSnapshot,
   providerChanges,
   snapshotFields,
@@ -432,10 +433,17 @@ async function preparePass(
     // version when the space has another by a run that stopped: it waits for the provider's.
     const isOpen = (row: BoundRemoteEvent) => openRecords.get(row.nonce)?.isLive === true;
     const unsettled = live.filter(isToSettle).map(({ row }) => row);
+    // A version left for the space that no push merges is offered again until the space takes it, also after a run
+    // that stopped while it did.
+    const left = live.map(({ row }) => row).filter((row) => itemWhenLeftOf(row) !== null);
+    const leftIds = new Set(left.map((row) => row.remoteId));
     const upserts = [
       ...fetchedUpserts,
-      ...[...ended, ...unsettled].flatMap((row) =>
-        fetched.has(row.remoteId) || deleted.has(row.remoteId) || heldIds.has(row.remoteId) || isOpen(row)
+      ...[...ended, ...unsettled, ...left].flatMap((row) =>
+        fetched.has(row.remoteId) ||
+        deleted.has(row.remoteId) ||
+        heldIds.has(row.remoteId) ||
+        (isOpen(row) && !leftIds.has(row.remoteId))
           ? []
           : restoredEvent(row),
       ),
@@ -461,7 +469,8 @@ async function preparePass(
         personalUpserts.push(event);
         continue;
       }
-      const stored = fetched.has(event.remoteId) ? {} : { isStoredVersion: true as const };
+      const isNewToSpace = fetched.has(event.remoteId) || leftIds.has(event.remoteId);
+      const stored = isNewToSpace ? {} : { isStoredVersion: true as const };
       if (own !== undefined) {
         const isOlder = isOlderSequence(event, own.row.baseSnapshot);
         if (isOlder && own.row.href !== event.href) {

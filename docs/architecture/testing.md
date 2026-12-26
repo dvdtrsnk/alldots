@@ -211,7 +211,7 @@ isolation case.
   for a space. When it reads or changes the space for its caller, its case in `ROUTE_CASES` answers a user who is no
   member 404 `not_found` and every role that may not use it 403 `space_owner_required` or `space_read_only`, with the same
   comparison over the space and the caller's personal tenant (`expectRefusedUnchanged`). Some answers differ on purpose.
-  The mail view of a space project is empty for everybody but the space's owner. A proposal confirmed into a space that
+  The mail view of a space project is empty for whoever is no active member of the space. A proposal confirmed into a space that
   its user no longer owns is reopened, and what it made in the space stays. The owner who leaves gets 409
   `space_owner_cannot_leave`. A route that acts on the caller's own row alone answers whatever the space is: the merge
   proposals of an event leave out one whose space the caller is not in, and such a one can still be dismissed. No
