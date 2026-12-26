@@ -563,8 +563,8 @@ Each window follows what the server changes through one `WS /api/sync` connectio
 bearer token, and a close with 4401 signs the window out as a `401` does. It reconnects
 after a drop with the web client's backoff (1 s floor, ceiling doubling to 30 s,
 jittered) and raises every topic once after each successful connect. `item` and
-`relation` frames raise the `SyncTopic` of their database's canonical key (from
-`GET /api/schema`, read on each connect): `calendars`, `events` and `tasks` raise
+`relation` frames raise the `SyncTopic` of their database's canonical key (read on each connect, below):
+`calendars`, `events` and `tasks` raise
 `CALENDAR`, `invitations` raises `INVITATIONS`, `mailboxes`, `folders` and `emails`
 raise `MAIL_ACCOUNTS`; `mailThread` invalidation frames raise `MAIL_THREADS` and
 `approvalRequest` ones `APPROVALS`, which the Semp badge of the Mac app's sidebar follows (`SempSDK.forWindow`). An `item` or `relation` frame of any
@@ -574,9 +574,28 @@ flow: every screen that reloads after a write of its window reloads after such a
 page again in place, and an open note reads its page again in place, keeping the ids of the blocks the new version
 leaves unchanged or changes in place (`docs/adr/2026-12-05-mobile-screens-that-follow-their-window-follow-item-changes-elsewhere.md`). `notification` frames raise by kind: `calendar_invitation`
 raises `INVITATIONS`, `mail_sync_error` and `mail_sync_stalled` raise `MAIL_ACCOUNTS`.
-The socket follows every tenant of the person: on each connect it reads the spaces list, catches up the personal tenant
-and each listed space with a cursor of its own (`GET /api/spaces/<id>/api/sync/changes`; the cursor of a space that is
-lost is dropped), and reads each tenant's schema for the database keys of its frames. A frame with a `spaceId` makes
+The socket follows every tenant of the person, each with a cursor of its own (the cursor of a space that is lost is
+dropped, and those of another account are never sent). A connect reads them all with one request after the app modules,
+`GET /api/sync/connect?since=…` (`SyncConnect`): the list of the spaces, which is applied as one read from
+`GET /api/spaces` is (`SpaceMembership.refreshBy`), what each tenant changed since its cursor, and the database keys of
+its schema. A tenant the answer could not read is caught up and asked for its schema on its own, and stays listed. The
+short schema of the answer never replaces the kept `GET /api/schema`: the socket holds the schema version of each tenant
+in memory and reads the full schema of one that is new to it in the background, after the topics are raised. Without a
+readable answer, as from a server that has no such route, the connect reads the spaces list, then
+`GET /api/sync/changes` (`/api/spaces/<id>/api/sync/changes` for a space) and `GET /api/schema` of each tenant.
+A `spaces` frame (the list, a role in it or the invitations changed) reads the list of the spaces first, so what came
+back or is lost is settled, then makes every kept answer stale, replays the queue, makes the warm-up due and raises every
+topic of the personal tenant and of each listed space; a list that cannot be read is read again with the backoff of a
+reconnect. A `doc:moved` frame records the move (`AuthenticatedApi.moved`), makes the answers of the tenant it left that
+name the item stale, raises the open note and `ITEMS` in both tenants. `SyncSDK` offers two flows: `movedItems` (each
+item learned to be in another tenant, with `everything` for a whole shared project that came back) and `goneSpaces` (the
+projects the person lost, not one that came back). `LostSpacesModel` of CoreKit relays both on Apple; the Android app,
+which starts no socket, follows neither.
+Reads made inside `AuthenticatedApi.batched` (the warm-up's task lists, calendar windows and agenda page, and a shared
+project's projects) go out together as `POST /api/batch-read` (`BatchedReads`), which takes a database query or facet
+count, the timeline, agenda, reminders, search, habits, recordings and open approvals: they wait 20 ms or for 60 of them, and each answer comes back to its read, is kept under that read's own key and is handled as the
+answer of a request of its own. An entry the server had no room for is asked once more; after a batch that cannot be
+read, every read goes out alone. A frame with a `spaceId` makes
 stale the kept answers and pages of that space only (`KeptChange.InSpace`; a `Naming` change without a space concerns the
 personal answers only) and raises the topics of that space (`SyncChanges` keeps a revision per `Tenant` and topic, which
 `SpaceContentSDK` follows for its space, and `changesOfSpaces(topic)` merges for the calendar screens, which reload on the
@@ -1083,9 +1102,9 @@ as a read of its item: it is fresh under the key of `GET /api/items/<id>/page.md
 with the pages and not with the answers. A change of a space reaches that space's keys only, a personal one that names
 what it changed the personal keys only, and a key that cannot be read is taken as affected by any change. A `relation`
 frame, an app module switch and a frame the client does not read make everything stale. On each connect `SyncSocket`
-reads `GET /api/sync/changes` since the cursor of the last connect of the account and hands what changed to
-`OfflineLayer.connected`; the first connect, a `reset` and a failed read make everything stale. The connect still
-raises every topic.
+reads what changed since the cursor of the last connect of the account, with the one request of a connect or, as its
+fallback, from `GET /api/sync/changes` (_Live updates_), and hands it to `OfflineLayer.connected`; the first connect, a `reset` and a
+failed read make everything stale. The connect still raises every topic.
 
 A shared space's content is kept apart from the personal tenant's
 (`docs/adr/2026-12-19-mobile-a-spaces-content-is-kept-apart-and-deleted-when-the-space-is-lost.md`). An `ApiRequest`
@@ -1113,8 +1132,9 @@ deletes its answers, its members list, its pages and its acknowledged writes, dr
 the unsent and the refused texts of its pages, and `SpaceMembership.gone` emits its id. Any other answer decides nothing.
 `SpaceMembership.lost` emits the id of a space that ended either way, once for each read that found it. The deletion is
 one hold of the store's lock. An answer whose request went out before it is not kept, nor is a page whose save it
-overtook, nor a list older than the kept one. The app closes the screens of `SpaceContentSDK` on `lost` as *Apple
-routing* says, the sync socket drops the cursor of the space, and `HomeSDK.space` answers a new `SpaceContentSDK` after
+overtook, nor a list older than the kept one. The Apple app closes the screens of `SpaceContentSDK` for a project that
+is gone (`goneSpaces`) as *Apple routing* says (a project that came back closes nothing, and the Android app starts no
+socket), the sync socket drops the cursor of the space, and `HomeSDK.space` answers a new `SpaceContentSDK` after
 a loss. A list that cannot be read, or a `404` for a space the list still has, deletes nothing.
 
 A text of a space's page that the server refuses because the member is a viewer (`403 space_read_only`) leaves the page,
@@ -1412,6 +1432,13 @@ open. The file name is the attachment's own without any path or reserved charact
 with an extension of its media type (`attachmentFileName` in `shared/domain`); `FileInboxAttachmentFiles` refuses a
 name that sanitizer would change as `INVALID_DATA`, so no path reaches the file system. Every end of the session
 deletes them.
+
+The warm-up (`OfflineWarmup`, run by `OfflineWarmupSchedule` after a replay of the queue) reads ahead of the screens,
+with the requests they send, the person's own offline set and then that of each shared project the device lists
+(`OfflineWarmup.runProject`): its schema, the project's item, page info and page, and, many in one request, its task
+lists, projects, calendar windows and first agenda page. Nothing of the person's own diary, sleep, Inbox, recordings or
+mail is asked of a space. Each tenant is read at most once every 30 minutes, so a project shared a minute ago is read at
+once, and one that is lost on the way ends its own reads only.
 
 ## The project tree
 

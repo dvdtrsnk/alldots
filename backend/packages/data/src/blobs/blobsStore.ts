@@ -161,7 +161,7 @@ export async function findOrCreateBlob(client: Queryable, input: CreateBlobInput
 
 /**
  * Content-hash dedup shares one blob between uploads, so it is deleted only when nothing references it: no visible
- * item (live or trashed), mail or inbox attachment, speech row, or open Processing proposal envelope. Returns the
+ * item (live or trashed, by a value or by its transcription's preparation), mail or inbox attachment, speech row, or open Processing proposal envelope. Returns the
  * `storage_key` so the caller removes the bytes after commit; null when still referenced or absent.
  */
 export async function deleteBlobIfUnreferenced(client: Queryable, id: string): Promise<string | null> {
@@ -182,6 +182,12 @@ export async function deleteBlobIfUnreferenced(client: Queryable, id: string): P
          SELECT 1 FROM items
          WHERE tenant_id = app_tenant_default() AND database_id = ANY($3::uuid[])
            AND lower(properties #>> '{file,blobId}') = lower($2::text)
+       )
+       AND NOT EXISTS (
+         SELECT 1 FROM items
+         WHERE tenant_id = app_tenant_default() AND database_id = ANY($3::uuid[])
+           AND (lower(computed #>> '{prepare,normalizedBlobId}') = lower($2::text)
+             OR lower(computed #>> '{prepare,playbackBlobId}') = lower($2::text))
        )
        AND NOT EXISTS (
          SELECT 1 FROM properties p

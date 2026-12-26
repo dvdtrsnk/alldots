@@ -1,5 +1,6 @@
 import type { Pool } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { writeComputed } from "../chokePoint/itemsStore.js";
 import { confirmProposalWithClient } from "../inbox/proposalConfirm.js";
 import { withTransaction } from "../db/pool.js";
 import { PARKED_TABLES } from "../projectTransfer/parkedRowsStore.js";
@@ -11,6 +12,7 @@ import {
   runTransferStrictly,
   type ShareOwner,
 } from "../testSupport/projectTransferFixtures.js";
+import { createTranscriptRecord } from "../testSupport/transcriptFixtures.js";
 import { differenceOf, snapshotTenant, type TenantSnapshot } from "../testSupport/tenantSnapshot.js";
 import { createRuntimeRolePool, getTestPool, resetDatabase } from "../testSupport/testDb.js";
 
@@ -35,6 +37,31 @@ async function cardOf(id: string): Promise<Record<string, unknown>> {
   );
   if (!rows[0]) throw new Error("The card is gone");
   return rows[0].properties;
+}
+
+/** A transcript of the project that quotes other items, and one that stays whose action item became a moved task. */
+async function addParkedTranscriptionRows(): Promise<void> {
+  const transcripts = owner.world.databaseId("transcripts");
+  const [moved, staying] = await owner.world.run(async () => [
+    (await createTranscriptRecord(pool, transcripts, { name: "Planning" })).id,
+    (await createTranscriptRecord(pool, transcripts, { name: "Somewhere else" })).id,
+  ]);
+  await owner.world.link("projects", "transcripts", project.projects.root, moved);
+  await owner.world.run(() =>
+    withTransaction(pool, async (client) => {
+      await writeComputed(client, transcripts, moved, "suggestSpeakers", { proposedSpeakers: [] });
+      // A request that stays and names the project, which the move takes from it until the return.
+      await client.query("INSERT INTO recording_requests (file_item_id, project_item_id) VALUES ($1, $2)", [
+        staying,
+        project.projects.root,
+      ]);
+      await client.query(
+        `INSERT INTO transcript_action_item_states (transcript_item_id, action_item_id, state, task_item_id)
+         VALUES ($1, 0, 'added', $2)`,
+        [staying, project.tasks.subtask],
+      );
+    }),
+  );
 }
 
 /** A row without the columns that only say when and how often it was written. */
@@ -77,6 +104,7 @@ beforeAll(async () => {
     "DELETE FROM docs WHERE tenant_id = $1 AND item_id IN (SELECT (r ->> 'itemId')::uuid FROM items c, jsonb_array_elements(c.properties -> 'results') r WHERE c.id = $2)",
     [owner.tenantId, confirmedCard],
   );
+  await addParkedTranscriptionRows();
   before = await snapshotTenant(adminPool, owner.tenantId);
   const share = await prepareShare(adminPool, pool, owner, project.projects.root);
   await runTransferStrictly(pool, share.id);

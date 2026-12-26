@@ -4,7 +4,6 @@ import { withTransaction } from "../db/pool.js";
 import { projectAgentGuidanceStore } from "../projectAgentGuidanceStore.js";
 import { holdTransaction } from "../testSupport/heldTransaction.js";
 import { beforeStatementsAfter, losingAnswerOfCommitAfter } from "../testSupport/lostConnection.js";
-import { writePageTextBlocks } from "../testSupport/pageFixtures.js";
 import { createFullProject } from "../testSupport/projectMoveFixtures.js";
 import {
   clearQueue,
@@ -12,6 +11,7 @@ import {
   MOVE_MARK,
   newShareOwner,
   prepareShare,
+  startShare,
   queuedJobs,
   runTransfer,
   runTransferStrictly,
@@ -205,10 +205,6 @@ it("rolls back when a lock is not given in 5 seconds, and moves in the next atte
 
 describe("a project that cannot move", () => {
   const CONTENT: [string, (root: string, task: string) => Promise<unknown>][] = [
-    ["pages", (root) => owner.world.run(() => writePageTextBlocks(pool, root, ["Plan"]))],
-    ["files", (root) => owner.world.newLinkedItem("files", "projects", root, { name: "plan.pdf" })],
-    ["events", (root) => owner.world.newLinkedItem("events", "project", root, { name: "Fair", date: "2027-04-01" })],
-    ["recordings", (root) => owner.world.newLinkedItem("transcripts", "project", root, { name: "Meeting" })],
     [
       "agent",
       (root) =>
@@ -227,7 +223,7 @@ describe("a project that cannot move", () => {
   it.each(CONTENT)("because of its %s is refused with the part's name and unchanged", async (part, addContent) => {
     const { root, task } = await newSmallProject();
     await addContent(root, task);
-    const transfer = await prepareShare(adminPool, pool, owner, root);
+    const transfer = await startShare(pool, owner, root);
     const before = await snapshotTenant(adminPool, owner.tenantId);
 
     await expect(runTransferStrictly(pool, transfer.id)).rejects.toMatchObject({

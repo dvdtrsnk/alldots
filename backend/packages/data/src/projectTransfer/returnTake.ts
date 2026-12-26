@@ -5,8 +5,17 @@ import { z } from "zod";
 import { CALENDARS_MODULE_ID } from "../seed/calendarsKeys.js";
 import { PROJECTS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
 import { SYSTEM_SETTINGS_MODULE_ID } from "../systemSettings.js";
+import {
+  listBlobReferences,
+  readPreparations,
+  readSourceBlobs,
+  type BlobReference,
+  type SourceBlob,
+} from "./blobReferences.js";
 import { assertUnreferenced, takeRows } from "./movedRows.js";
-import { projectNotShareable, SPACE_SEEDED_AT_SQL } from "./parts/part.js";
+import type { TransferHalf } from "./moveBetweenOwnTenants.js";
+import { projectNotShareable, SPACE_SEEDED_AT_SQL, type PartReturn } from "./parts/part.js";
+import { readSpacePages, takeDocs, type SpacePage, type TakenDocs } from "./returnPages.js";
 import { DATABASE_KEY_SQL, readSystemSchema, type SystemSchema } from "./systemSchema.js";
 import { TRANSFER_PARTS } from "./transferParts.js";
 
@@ -75,6 +84,14 @@ export interface SpaceContent {
   signals: readonly string[];
   memberValues: readonly MemberValue[];
   options: readonly SpaceOption[];
+  pages: readonly SpacePage[];
+  docs: TakenDocs;
+  blobReferences: readonly BlobReference[];
+  blobs: readonly SourceBlob[];
+  /** The preparations of transcriptions, as JSON text by item. */
+  preparations: ReadonlyMap<string, string>;
+  /** What each part that brings its own content back puts into the owner's tenant, once the items are there. */
+  partReturns: readonly PartReturn[];
 }
 
 /** Every item of the space but the settings item, the system project and the calendar its seed made. */
@@ -105,7 +122,9 @@ async function assertContentCanReturn(client: PoolClient, schema: SystemSchema):
 }
 
 /** Takes the space's content. The caller holds the space's tenant row and all its memberships, so nobody writes. */
-export async function takeSpaceContent(client: PoolClient, ownerUserId: string): Promise<SpaceContent> {
+export async function takeSpaceContent(half: TransferHalf): Promise<SpaceContent> {
+  const { client } = half;
+  const { ownerUserId } = half.transfer;
   const schema = await readSystemSchema(client);
   await assertContentCanReturn(client, schema);
 
@@ -187,6 +206,21 @@ export async function takeSpaceContent(client: PoolClient, ownerUserId: string):
     [itemIds, definitionIds],
   );
 
+  const pages = await readSpacePages(client, itemIds);
+  const docs = await takeDocs(
+    client,
+    pages.map((page) => page.docId),
+  );
+  const blobReferences = await listBlobReferences(client, itemIds);
+  const blobs = await readSourceBlobs(client, [...new Set(blobReferences.map((reference) => reference.blobId))]);
+  const preparations = await readPreparations(client, itemIds);
+
+  const partReturns: PartReturn[] = [];
+  for (const part of TRANSFER_PARTS) {
+    const bring = await part.takeBack?.(half, itemIds, schema);
+    if (bring) partReturns.push(bring);
+  }
+
   const all = [itemIds];
   const createKeys = await takeRows(client, "idempotency_keys", "x.item_id = ANY($1::uuid[])", all);
   const series = await takeRows(client, "task_recurrence", "x.item_id = ANY($1::uuid[])", all);
@@ -217,6 +251,7 @@ export async function takeSpaceContent(client: PoolClient, ownerUserId: string):
   const databases = await takeRows(client, "databases", "x.id = ANY($1::uuid[])", [databaseIds]);
 
   return {
+    partReturns,
     schema,
     items: rows.map((row) => ({ ...itemSchema.parse(JSON.parse(row)), row })),
     calendarProjectIds,
@@ -250,6 +285,11 @@ export async function takeSpaceContent(client: PoolClient, ownerUserId: string):
       value: row.value,
     })),
     options: options.rows,
+    pages,
+    docs,
+    blobReferences,
+    blobs,
+    preparations,
   };
 }
 

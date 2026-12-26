@@ -21,7 +21,6 @@ import {
   losingAnswerOfCommitAfter,
   runningAfterCommit,
 } from "../testSupport/lostConnection.js";
-import { writePageTextBlocks } from "../testSupport/pageFixtures.js";
 import { backendPid, waitForBackendBlockedBy } from "../testSupport/lockWaits.js";
 import { createFullProject, createTaskCard } from "../testSupport/projectMoveFixtures.js";
 import {
@@ -355,20 +354,35 @@ describe("what else comes back", () => {
   });
 });
 
-describe("a return that leaves content no part can bring back", () => {
-  const contents: [string, (space: SpaceWorld) => Promise<unknown>][] = [
-    ["a page", () => writePageTextBlocks(pool, taskId, ["Written in the space"])],
-    ["an event", (space) => addTo(space, "events", { date: "2027-02-01" })],
-    ["a file", (space) => addTo(space, "files")],
-    ["a transcript", (space) => addTo(space, "transcripts")],
-    ["an agent's server", (space) => addTo(space, "mcpServers")],
-  ];
-  const addTo = (space: SpaceWorld, moduleId: string, properties: Record<string, unknown> = {}): Promise<unknown> =>
-    space.cp.createItem({ databaseId: space.databaseId(moduleId), properties: { name: "Held", ...properties } });
+const addHeld = (
+  space: SpaceWorld,
+  moduleId: string,
+  properties: Record<string, unknown> = {},
+): Promise<{ id: string }> =>
+  space.cp.createItem({ databaseId: space.databaseId(moduleId), properties: { name: "Held", ...properties } });
 
-  it.each(contents)("fails for %s and changes neither tenant", async (_name, add) => {
+describe("a return of what the space made itself", () => {
+  const contents: [string, string, Record<string, unknown>][] = [
+    ["an event", "events", { date: "2027-02-01" }],
+    ["a transcript", "transcripts", {}],
+  ];
+
+  it.each(contents)("brings %s made in the space to the owner", async (_name, moduleId, properties) => {
     const space = await spaceWorld(pool, shared);
-    await asEditor(shared, () => add(space));
+    const { id: heldId } = await asEditor(shared, () => addHeld(space, moduleId, properties));
+    const transfer = await endShare(pool, owner, projectId);
+
+    await runTransferStrictly(pool, transfer.id);
+
+    expect(await itemRows(owner.tenantId, heldId)).toEqual([{ trashed: false }]);
+    expect(await itemRows(shared.spaceId, heldId)).toEqual([]);
+  });
+});
+
+describe("a return that leaves content no part can bring back", () => {
+  it("fails for an agent's server and changes neither tenant", async () => {
+    const space = await spaceWorld(pool, shared);
+    await asEditor(shared, () => addHeld(space, "mcpServers"));
     const transfer = await endShare(pool, owner, projectId);
     const before = [await snapshotTenant(adminPool, owner.tenantId), await snapshotTenant(adminPool, shared.spaceId)];
 

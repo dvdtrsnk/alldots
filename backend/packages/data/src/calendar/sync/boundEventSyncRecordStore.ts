@@ -115,6 +115,14 @@ export async function listSyncRecordsByTag(
   return rows.map((row) => ({ ...recordOf(row), isLive: z.boolean().parse(row.is_live) }));
 }
 
+/** Deletes what is recorded of the items of a space that leave it. Returns the rows deleted. */
+export async function deleteSyncRecordsOfItems(client: Queryable, eventItemIds: readonly string[]): Promise<number> {
+  const result = await client.query("DELETE FROM bound_event_sync_records WHERE event_item_id = ANY($1::uuid[])", [
+    eventItemIds,
+  ]);
+  return result.rowCount ?? 0;
+}
+
 /** Deletes the records of the user's bindings in the space, before these lose their member. Returns the rows deleted. */
 export async function deleteSyncRecordsOfUser(client: Queryable, spaceId: string, userId: string): Promise<number> {
   const result = await client.query(

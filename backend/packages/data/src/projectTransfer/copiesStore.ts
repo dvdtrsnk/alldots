@@ -7,7 +7,7 @@ import { requireRowCount } from "./movedRows.js";
 const baseSchema = z.record(z.string(), z.unknown());
 
 /** `database` is the inline database that keeps the trashed rows of one that moved. */
-export type CopyKind = "person" | "company" | "database";
+export type CopyKind = "person" | "company" | "database" | "file" | "page";
 
 export interface Original {
   id: string;

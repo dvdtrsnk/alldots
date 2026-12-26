@@ -24,7 +24,9 @@ export type TransferErrorCode =
   /** The owner's account is no longer active. */
   | "owner_inactive"
   /** The space the project should move into is no longer `provisioning`. */
-  | "space_closed";
+  | "space_closed"
+  /** The disk has no room for a copy of the project's files. */
+  | "storage_full";
 
 /** Ends the transfer as `failed` with `code` instead of trying again. */
 export class TransferFailedError extends Error {
@@ -324,6 +326,29 @@ export async function renewLease(
   );
   if (result.rowCount === 0) return null;
   return toTransfer(requireSingleRow(result.rows, "project_transfers lease renewal"));
+}
+
+/** How many bytes of files the transfer has to copy and has copied; the caller holds the transfer locked. */
+export async function recordBytes(
+  client: PoolClient,
+  transferId: string,
+  bytes: { total: number; done: number },
+): Promise<void> {
+  requireAffectedRows(
+    await client.query(
+      "UPDATE project_transfers SET bytes_total = $2, bytes_done = $3 WHERE id = $1 AND finished_at IS NULL",
+      [transferId, bytes.total, bytes.done],
+    ),
+    "project_transfers bytes",
+  );
+}
+
+/** A transfer as it is stored, without a lock; `null` when it is gone. */
+export async function getTransfer(client: Pool | PoolClient, transferId: string): Promise<ProjectTransfer | null> {
+  const { rows } = await client.query<TransferDbRow>(`SELECT ${COLUMNS} FROM project_transfers WHERE id = $1`, [
+    transferId,
+  ]);
+  return rows[0] ? toTransfer(rows[0]) : null;
 }
 
 /** Ends the run of a transfer the caller holds locked and lets the next one start after `seconds`; returns when. */

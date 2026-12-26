@@ -114,6 +114,55 @@ export async function recordBoundEventPushIntent(
   return Number(revision);
 }
 
+/** Records the push an Event brings into a space after it had ended as a conflict or a failure. */
+export async function insertSettledBoundEventPush(
+  client: Queryable,
+  eventItemId: string,
+  sourceBindingId: string,
+  push: { status: "conflict" | "failed"; errorCode: string | null },
+): Promise<void> {
+  await client.query(
+    `INSERT INTO bound_event_push_state (event_item_id, operation, source_binding_id, status, last_error_code)
+     VALUES ($1, 'update', $2, $3, $4)`,
+    [eventItemId, sourceBindingId, push.status, push.errorCode],
+  );
+}
+
+export interface TakenBoundEventPush {
+  eventItemId: string;
+  operation: BoundEventPushOperation;
+  status: string;
+  lastErrorCode: string | null;
+  /** A push job holds its lease: what it sends may still reach the provider. */
+  leased: boolean;
+}
+
+/** Deletes and returns every push state of the space in scope. */
+export async function takeBoundEventPushes(client: Queryable): Promise<TakenBoundEventPush[]> {
+  const { rows } = await client.query<Record<string, unknown>>(
+    `DELETE FROM bound_event_push_state
+     RETURNING event_item_id, operation, status, last_error_code,
+       coalesce(lease_until > now(), false) AS leased`,
+  );
+  return rows.map((raw) => {
+    const row = eventItemIdRow
+      .extend({
+        operation: z.enum(BOUND_EVENT_PUSH_OPERATIONS),
+        status: z.string(),
+        last_error_code: z.string().nullable(),
+        leased: z.boolean(),
+      })
+      .parse(raw);
+    return {
+      eventItemId: row.event_item_id,
+      operation: row.operation,
+      status: row.status,
+      lastErrorCode: row.last_error_code,
+      leased: row.leased,
+    };
+  });
+}
+
 /** A change of the Event that waits for its push. */
 export interface PendingBoundEventPush {
   operation: BoundEventPushOperation;

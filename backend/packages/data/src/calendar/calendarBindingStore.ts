@@ -684,6 +684,20 @@ export async function endAllEventBindings(
   return result.rowCount ?? 0;
 }
 
+/** Ends every active binding of a space that is ending, with no successor, and returns them. */
+export async function endBindingsOfSpace(
+  client: PoolClient,
+  spaceId: string,
+): Promise<(SpaceEventBinding & { eventId: string })[]> {
+  const { rows } = await client.query<Record<string, unknown>>(
+    `UPDATE space_event_bindings SET state = 'ended', ended_at = now()
+      WHERE tenant_id = $1 AND state = 'active'
+      RETURNING event_id, ${BINDING_COLUMNS}`,
+    [spaceId],
+  );
+  return rows.map((row) => ({ ...bindingOf(bindingRow.parse(row)), eventId: eventIdRow.parse(row).event_id }));
+}
+
 /**
  * Ends the member's active bindings of `keys`: the account the Event was bound to is gone or no longer lists its
  * calendar. A key of another member, or already ended, changes nothing; a `sourceOfTruth` binding goes to its Event's

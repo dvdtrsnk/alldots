@@ -294,6 +294,8 @@ describe("what arrives in the space", () => {
     expect([...spaceChanges.keys()].sort()).toEqual([
       "agent_database_grants",
       "databases",
+      "doc_snapshot_history",
+      "docs",
       "idempotency_keys",
       "item_relations",
       "items",
@@ -621,6 +623,8 @@ describe("what nobody else notices", () => {
     ]);
     expect(ofTenant(transfer.spaceTenantId)).toEqual([
       "itemSearchBackfill",
+      "itemSearchPageText",
+      "pageTitleMirror",
       "projectTransfer",
       "remindersResync",
       "rollupRecomputeFull",

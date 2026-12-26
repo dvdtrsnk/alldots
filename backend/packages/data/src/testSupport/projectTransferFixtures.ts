@@ -60,7 +60,7 @@ export function runTransfer(pool: Pool, transferId: string, steps?: TransferStep
   return runAsSystem("test", () => handleProjectTransferTask(pool, { transferId }, steps));
 }
 
-/** The registered preparation of a share, and a move that is never ready: the transfer stays `preparing`. */
+/** A share that only completes its space, and a move that is never ready: the transfer stays `preparing`. */
 export const STEPS_WITH_WAITING_MOVE: TransferSteps = {
   share: { prepare: [completeSpace], move: { name: "waitingMove", run: async () => {} }, settle: [] },
   return: { prepare: [], settle: [] },
@@ -144,10 +144,16 @@ export async function runTransferStrictly(pool: Pool, transferId: string): Promi
   if (errors.length > 0) throw errors[0];
 }
 
-/** Prepares the space and stops before the move, so the next run of the job begins with it. */
+/** Every registered step of a share's preparation, and a move that is never ready. */
+const STEPS_UP_TO_THE_MOVE: TransferSteps = {
+  ...STEPS_WITH_WAITING_MOVE,
+  share: { ...STEPS_WITH_WAITING_MOVE.share, prepare: TRANSFER_STEPS.share.prepare },
+};
+
+/** Prepares the share and stops before the move, so the next run of the job begins with it. */
 export async function prepareShare(adminPool: Pool, pool: Pool, owner: ShareOwner, projectId: string) {
   const transfer = await startShare(pool, owner, projectId);
-  await runTransfer(pool, transfer.id, STEPS_WITH_WAITING_MOVE);
+  await runTransfer(pool, transfer.id, STEPS_UP_TO_THE_MOVE);
   await letLeaseRunOut(adminPool, transfer.id);
   return transfer;
 }

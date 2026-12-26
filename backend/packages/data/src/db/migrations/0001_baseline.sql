@@ -1448,7 +1448,8 @@ GRANT SELECT,USAGE ON SEQUENCE public.doc_updates_id_seq TO alldots_side;
 
 CREATE TABLE public.docs (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
-    item_id uuid NOT NULL,
+    item_id uuid,
+    detached_item_id uuid,
     kind text DEFAULT 'page'::text NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     history_available_from timestamp with time zone,
@@ -1456,6 +1457,7 @@ CREATE TABLE public.docs (
     last_edited_at timestamp with time zone,
     last_edited_by text,
     last_edited_by_user uuid,
+    CONSTRAINT docs_item_or_detached_check CHECK (((item_id IS NULL) <> (detached_item_id IS NULL))),
     CONSTRAINT docs_kind_check CHECK ((kind = ANY (ARRAY['page'::text, 'canvas'::text]))),
     CONSTRAINT docs_last_edited_by_check CHECK ((last_edited_by = ANY (ARRAY['user'::text, 'ai_agent'::text, 'system'::text])))
 );
@@ -1468,6 +1470,10 @@ ALTER TABLE ONLY public.docs
 CREATE UNIQUE INDEX docs_tenant_id_id_uq ON public.docs USING btree (tenant_id, id);
 
 CREATE UNIQUE INDEX docs_tenant_item_id_uq ON public.docs USING btree (tenant_id, item_id);
+
+-- A detached document belongs to no item: the original of a page whose item is in a project's space, or a page prepared
+-- for a move. Only the transfer of a project reads it as a page and writes it.
+CREATE INDEX docs_tenant_detached_item_id_idx ON public.docs USING btree (tenant_id, detached_item_id) WHERE (detached_item_id IS NOT NULL);
 
 GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.docs TO alldots_side;
 
@@ -3099,8 +3105,8 @@ CREATE TABLE public.project_transfer_copies (
     copy_id uuid NOT NULL,
     base jsonb,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
-    CONSTRAINT project_transfer_copies_base_check CHECK (((base IS NULL) = (kind = 'database'::text)) AND ((base IS NULL) OR (jsonb_typeof(base) = 'object'::text))),
-    CONSTRAINT project_transfer_copies_kind_check CHECK ((kind = ANY (ARRAY['person'::text, 'company'::text, 'database'::text])))
+    CONSTRAINT project_transfer_copies_base_check CHECK (((base IS NULL) = (kind = ANY (ARRAY['database'::text, 'page'::text]))) AND ((base IS NULL) OR (jsonb_typeof(base) = 'object'::text))),
+    CONSTRAINT project_transfer_copies_kind_check CHECK ((kind = ANY (ARRAY['person'::text, 'company'::text, 'database'::text, 'file'::text, 'page'::text])))
 );
 
 COMMENT ON TABLE public.project_transfer_copies IS 'alldots:tenancy=tenant';
@@ -3111,6 +3117,61 @@ ALTER TABLE ONLY public.project_transfer_copies
 CREATE UNIQUE INDEX project_transfer_copies_copy_uq ON public.project_transfer_copies USING btree (tenant_id, copy_id);
 
 GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.project_transfer_copies TO alldots_side;
+
+-- ----------------------------------------------------------------------------------------------------
+-- project_transfer_blobs
+-- ----------------------------------------------------------------------------------------------------
+
+-- The files of a transfer, in the owner's personal tenant: `writing` is an attempt's file, which may be half written,
+-- `ready` a verified copy of `old_blob_id` under the key the blob gets in the other tenant, and `discard` a key whose row
+-- the move deleted. The settle step deletes the files and then the rows.
+CREATE TABLE public.project_transfer_blobs (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    tenant_id uuid DEFAULT public.app_tenant_default() NOT NULL,
+    transfer_id uuid NOT NULL,
+    old_blob_id uuid,
+    new_blob_id uuid,
+    storage_key text NOT NULL,
+    content_hash text,
+    byte_size bigint,
+    state text NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT project_transfer_blobs_state_check CHECK ((state = ANY (ARRAY['writing'::text, 'ready'::text, 'discard'::text]))),
+    CONSTRAINT project_transfer_blobs_copy_check CHECK (((state = 'discard'::text) = (old_blob_id IS NULL)) AND ((old_blob_id IS NULL) = (new_blob_id IS NULL))),
+    CONSTRAINT project_transfer_blobs_ready_check CHECK ((state <> 'ready'::text) OR ((content_hash IS NOT NULL) AND (byte_size IS NOT NULL)))
+);
+
+COMMENT ON TABLE public.project_transfer_blobs IS 'alldots:tenancy=tenant';
+
+ALTER TABLE ONLY public.project_transfer_blobs
+    ADD CONSTRAINT project_transfer_blobs_pkey PRIMARY KEY (tenant_id, id);
+
+CREATE UNIQUE INDEX project_transfer_blobs_ready_uq ON public.project_transfer_blobs USING btree (tenant_id, transfer_id, old_blob_id) WHERE (state = 'ready'::text);
+
+GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.project_transfer_blobs TO alldots_side;
+
+-- ----------------------------------------------------------------------------------------------------
+-- project_transfer_pages
+-- ----------------------------------------------------------------------------------------------------
+
+-- The pages a transfer prepared, in the owner's personal tenant: the source document with the last update it was
+-- prepared from, and the document made of it in the other tenant. The rows of a share stay until its return, which
+-- finds by them the originals of items purged in the space.
+CREATE TABLE public.project_transfer_pages (
+    tenant_id uuid DEFAULT public.app_tenant_default() NOT NULL,
+    transfer_id uuid NOT NULL,
+    item_id uuid NOT NULL,
+    source_doc_id uuid NOT NULL,
+    source_last_update_id bigint NOT NULL,
+    prepared_doc_id uuid NOT NULL
+);
+
+COMMENT ON TABLE public.project_transfer_pages IS 'alldots:tenancy=tenant';
+
+ALTER TABLE ONLY public.project_transfer_pages
+    ADD CONSTRAINT project_transfer_pages_pkey PRIMARY KEY (tenant_id, transfer_id, item_id);
+
+GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.project_transfer_pages TO alldots_side;
 
 -- ----------------------------------------------------------------------------------------------------
 -- project_transfer_parked_rows
@@ -4669,6 +4730,12 @@ ALTER TABLE ONLY public.project_mcp_grants
 ALTER TABLE ONLY public.project_transfer_copies
     ADD CONSTRAINT project_transfer_copies_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id);
 
+ALTER TABLE ONLY public.project_transfer_blobs
+    ADD CONSTRAINT project_transfer_blobs_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id);
+
+ALTER TABLE ONLY public.project_transfer_pages
+    ADD CONSTRAINT project_transfer_pages_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id);
+
 ALTER TABLE ONLY public.project_transfer_parked_rows
     ADD CONSTRAINT project_transfer_parked_rows_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id);
 
@@ -5532,6 +5599,18 @@ ALTER TABLE public.project_transfer_copies ENABLE ROW LEVEL SECURITY;
 CREATE POLICY tenant_isolation ON public.project_transfer_copies AS RESTRICTIVE USING ((tenant_id = ( SELECT public.app_tenant_default() AS app_tenant_default))) WITH CHECK ((tenant_id = ( SELECT public.app_tenant_default() AS app_tenant_default)));
 
 CREATE POLICY tenant_rows ON public.project_transfer_copies USING (true) WITH CHECK (true);
+
+ALTER TABLE public.project_transfer_blobs ENABLE ROW LEVEL SECURITY;
+
+CREATE POLICY tenant_isolation ON public.project_transfer_blobs AS RESTRICTIVE USING ((tenant_id = ( SELECT public.app_tenant_default() AS app_tenant_default))) WITH CHECK ((tenant_id = ( SELECT public.app_tenant_default() AS app_tenant_default)));
+
+CREATE POLICY tenant_rows ON public.project_transfer_blobs USING (true) WITH CHECK (true);
+
+ALTER TABLE public.project_transfer_pages ENABLE ROW LEVEL SECURITY;
+
+CREATE POLICY tenant_isolation ON public.project_transfer_pages AS RESTRICTIVE USING ((tenant_id = ( SELECT public.app_tenant_default() AS app_tenant_default))) WITH CHECK ((tenant_id = ( SELECT public.app_tenant_default() AS app_tenant_default)));
+
+CREATE POLICY tenant_rows ON public.project_transfer_pages USING (true) WITH CHECK (true);
 
 ALTER TABLE public.project_transfer_parked_rows ENABLE ROW LEVEL SECURITY;
 

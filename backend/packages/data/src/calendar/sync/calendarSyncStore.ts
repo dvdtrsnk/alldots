@@ -946,6 +946,15 @@ export async function bindEventRemoteStates(
   return result.rowCount ?? 0;
 }
 
+/** Deletes and returns the member's states that point at the space, which is ending. */
+export async function takeBoundStatesOfSpace(client: Queryable, spaceTenantId: string): Promise<BoundRemoteEvent[]> {
+  const { rows } = await client.query<Record<string, unknown>>(
+    `DELETE FROM bound_event_remote_state WHERE space_tenant_id = $1 RETURNING ${BOUND_REMOTE_COLUMNS}`,
+    [spaceTenantId],
+  );
+  return rows.map(boundRemoteOf);
+}
+
 /** Returns the rows deleted. */
 export async function deleteEventRemoteStatesOfCalendar(client: Queryable, calendarItemId: string): Promise<number> {
   const result = await client.query("DELETE FROM event_remote_state WHERE calendar_item_id = $1", [calendarItemId]);

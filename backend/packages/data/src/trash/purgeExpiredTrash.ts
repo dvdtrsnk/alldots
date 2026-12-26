@@ -1,6 +1,6 @@
 import type { Pool } from "pg";
 import { createChokePoint } from "../chokePoint/chokePoint.js";
-import { ForbiddenError } from "../errors.js";
+import { ConflictError, ForbiddenError } from "../errors.js";
 import * as itemsStore from "../chokePoint/itemsStore.js";
 import type { BlobStorageWriter } from "../mail/blobStorage.js";
 import { forEachActiveTenant } from "../tenancy/forEachActiveTenant.js";
@@ -46,6 +46,11 @@ export async function purgeExpiredTrash(
         // Archived after the candidate read: its items go with the database, so skip without an error.
         if (err instanceof ForbiddenError && err.code === "database_archived") {
           logger.debug({ itemId: candidate.id }, "Skipped a trashed item of a database that was archived meanwhile");
+          continue;
+        }
+        // A subpage of a shared project waits for its parent to come back.
+        if (err instanceof ConflictError && err.code === "project_shared") {
+          logger.debug({ itemId: candidate.id }, "Skipped a trashed subpage of a shared project");
           continue;
         }
         logger.error({ err, itemId: candidate.id }, "Failed to purge trashed item");
