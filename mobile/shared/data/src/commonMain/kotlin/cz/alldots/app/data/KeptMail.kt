@@ -99,5 +99,7 @@ internal fun SyncFrame.mailGone(): MailGone? = when (this) {
     is SyncFrame.MailThreadChanged -> MailGone.Named(setOf(threadId))
     is SyncFrame.DatabaseChanged ->
         if (deleted && itemId != null) MailGone.Named(items = listOf(databaseId to itemId)) else null
-    else -> null
+    is SyncFrame.Notified, is SyncFrame.PageChanged, SyncFrame.SummaryChanged, SyncFrame.ApprovalsChanged,
+    SyncFrame.AppModulesChanged, SyncFrame.SpacesChanged, is SyncFrame.DocMoved,
+    -> null
 }

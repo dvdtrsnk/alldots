@@ -20,10 +20,7 @@ import cz.alldots.app.domain.tenantOf
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonElement
 
-/**
- * One item as the item routes answer it; the values are decoded by the properties of its database. [version] is the
- * token the next write sends as `ifVersion`.
- */
+/** Whose record a copy of a health record is and what the person may do with it. */
 @Serializable
 internal data class SharedRecordDto(
     val userId: String,
@@ -34,6 +31,10 @@ internal data class SharedRecordDto(
     fun toCore() = SharedRecord(userId, displayName, mine, canRemove)
 }
 
+/**
+ * One item as the item routes answer it; the values are decoded by the properties of its database. [version] is the
+ * token the next write sends as `ifVersion`.
+ */
 @Serializable
 internal data class CollectionItemDto(
     val id: String,
