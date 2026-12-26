@@ -27,6 +27,8 @@ internal class ItemPickerFlow(
     private val itemId: String,
     private val database: () -> CollectionDatabase?,
     private val chosen: (ItemAction.Edit.AddTarget) -> Unit,
+    /** The person's own targets of the property that a shared project has no copy of, found by the text. */
+    private val own: suspend (CollectionProperty, String) -> List<RelationTarget> = { _, _ -> emptyList() },
 ) {
     private var property: CollectionProperty? = null
     private var job: Job? = null
@@ -34,7 +36,12 @@ internal class ItemPickerFlow(
     /** The targets the last search offered, which tell the tenant of the one chosen. */
     private var offered: List<RelationTarget> = emptyList()
 
-    fun found(targetId: String): RelationTarget? = offered.firstOrNull { it.id == targetId }
+    private var offeredOwn: List<RelationTarget> = emptyList()
+
+    fun found(targetId: String): RelationTarget? = (offered + offeredOwn).firstOrNull { it.id == targetId }
+
+    /** Whether [targetId] was offered as one of the person's own that the shared project has no copy of. */
+    fun isOwn(targetId: String): Boolean = offeredOwn.any { it.id == targetId }
 
     fun handle(action: ItemAction.Picker) {
         when (action) {
@@ -54,8 +61,10 @@ internal class ItemPickerFlow(
         }
         job = host.scope.launch {
             val answered = answer { find(target, text) }
+            val mine = own(target, text)
             ensureActive()
             if (answered is Answer.Done) offered = answered.value
+            offeredOwn = mine
             host.update { state ->
                 val picker = state.picker ?: return@update state
                 when (answered) {
@@ -66,6 +75,7 @@ internal class ItemPickerFlow(
                             loading = false,
                             failure = null,
                             candidates = answered.value.map { it.toView() },
+                            own = mine.map { it.toView() },
                         ),
                     )
                 }

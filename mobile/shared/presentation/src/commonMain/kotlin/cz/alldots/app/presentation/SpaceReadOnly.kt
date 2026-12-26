@@ -82,6 +82,10 @@ private fun CollectionAction.allowedWhenReadOnly(): Boolean = when (this) {
     is CollectionAction.Table -> true
     is CollectionAction.Tree.SearchMovePicker, CollectionAction.Tree.CloseMovePicker -> true
     CollectionAction.ConfirmMove, is CollectionAction.Write, is CollectionAction.SectionChange -> false
+    CollectionAction.ConfirmBring,
+    CollectionAction.LinkOnlyForMe,
+    CollectionAction.DismissBring,
+    -> true
     CollectionAction.Retry,
     CollectionAction.Refresh,
     is CollectionAction.Search,
@@ -132,6 +136,9 @@ private fun ItemDetailsAction.allowedWhenReadOnly(): Boolean = when (this) {
     is ItemDetailsAction.DismissMerge,
     ItemDetailsAction.DismissMergeRefusal,
     ItemDetailsAction.ConfirmMove,
+    ItemDetailsAction.ConfirmBring,
+    ItemDetailsAction.LinkOnlyForMe,
+    ItemDetailsAction.DismissBring,
     is ItemDetailsAction.SetHabit,
     is ItemDetailsAction.SetTitle,
     ItemDetailsAction.ToggleDone,

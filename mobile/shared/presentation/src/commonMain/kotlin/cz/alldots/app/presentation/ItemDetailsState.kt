@@ -91,6 +91,12 @@ data class ItemDetailsState(
     val projectChoices: List<ProjectRef> = emptyList(),
     val projectSearch: String = "",
     val personChoices: List<EntityRef> = emptyList(),
+    /**
+     * In a shared project, the person's own people that have no copy there; they are listed after [personChoices], and
+     * choosing one asks [bring] first.
+     */
+    val ownPersonChoices: List<EntityRef> = emptyList(),
+    val bring: BringQuestion? = null,
     val notice: Failed? = null,
     val attendance: ItemAttendance? = null,
     /** An occurrence of a repeating event: deleting it asks whether the later occurrences go too. */

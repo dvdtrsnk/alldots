@@ -42,6 +42,7 @@ internal fun itemState(
         attribution = names?.attribution(detail.item.createdBy, detail.item.lastEditedBy),
         unavailableProjects = detail.unavailableProjects,
         calendarLock = detail.item.calendarLock,
+        sharedRecord = detail.item.sharedRecord,
         related = detail.related.map {
             val related = it.database
             RelatedView(

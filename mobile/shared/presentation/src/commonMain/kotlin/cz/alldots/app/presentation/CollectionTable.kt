@@ -1,6 +1,7 @@
 package cz.alldots.app.presentation
 
 import cz.alldots.app.core.EventLock
+import cz.alldots.app.core.SharedRecord
 import cz.alldots.app.domain.CONTEXT_RELATIONS
 import cz.alldots.app.domain.CollectionDatabase
 import cz.alldots.app.domain.CollectionItem
@@ -33,13 +34,15 @@ data class CollectionCell(
 
 /**
  * The cells of the item [itemId], one per column and in the order of the columns, and the [picture] among them. With a
- * [calendarLock] the item is not deleted and the cells its calendar holds are not editable.
+ * [calendarLock] the item is not deleted and the cells its calendar holds are not editable. A [sharedRecord] is not
+ * deleted and none of its cells is editable.
  */
 data class CollectionTableRow(
     val itemId: String,
     val cells: List<CollectionCell>,
     val picture: ItemPicture?,
     val calendarLock: EventLock? = null,
+    val sharedRecord: SharedRecord? = null,
 )
 
 /** The column the person ordered the table by. */
@@ -118,7 +121,7 @@ private fun CollectionItem.rowOf(
 ): CollectionTableRow {
     val cells = properties.map { cellOf(database, it, readOnly) }
     val picture = pictureAmong { key -> cells.firstOrNull { it.propertyKey == key }?.content }
-    return CollectionTableRow(id, cells, picture, calendarLock)
+    return CollectionTableRow(id, cells, picture, calendarLock, sharedRecord)
 }
 
 private fun CollectionItem.cellOf(

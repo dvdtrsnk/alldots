@@ -1,5 +1,6 @@
 package cz.alldots.app.presentation
 
+import cz.alldots.app.core.EntityRef
 import cz.alldots.app.core.LockRefusal
 import androidx.lifecycle.viewModelScope
 import cz.alldots.app.core.AppModuleKey
@@ -54,6 +55,8 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlin.experimental.ExperimentalObjCRefinement
 import kotlin.native.HiddenFromObjC
+
+private const val PEOPLE_RELATION = "people"
 
 /**
  * What the Podrobnosti sheet is made of: one item, the catalogs it picks from, the signal to the open lists, an
@@ -153,6 +156,7 @@ class ItemDetailsViewModel internal constructor(
 ) {
     private var item: WorkItem? = null
     private var choices: Choices? = null
+    private var ownChoices: List<EntityRef> = emptyList()
     private var names: MemberNames? = null
     private var loadJob: Job? = null
     private var timezone: String? = null
@@ -172,6 +176,11 @@ class ItemDetailsViewModel internal constructor(
 
     /** The change waiting for the answer to [ItemDetailsState.askingScope]. */
     private var scoped: SheetChange? = null
+
+    private val bringing =
+        bringFlow(viewModelScope, dependencies.choices, { asked -> update { it.copy(bring = asked) } }) { kind ->
+            update { it.copy(notice = Failed(kind)) }
+        }
 
     /** What the writes left that were answered while later ones waited. */
     private val answered = AnsweredWrites()
@@ -351,6 +360,11 @@ class ItemDetailsViewModel internal constructor(
                 meeting?.handle(action)
             is ItemDetailsAction.Subtasks -> subtasks?.handle(action)
             is ItemDetailsAction.OpenPerson -> emit(ItemDetailsEffect.ShowPerson(action.personId))
+            is ItemDetailsAction.TogglePerson ->
+                if (staying() && !bringsPerson(action.personId)) edit(action)
+            ItemDetailsAction.ConfirmBring -> bringing?.confirm()
+            ItemDetailsAction.LinkOnlyForMe -> bringing?.onlyForMe()
+            ItemDetailsAction.DismissBring -> bringing?.dismiss()
             is ItemDetailsAction.LoadShareProjects -> share?.loadProjects(action.spaceId)
             is ItemDetailsAction.ShareToSpace -> share?.share(action.spaceId, action.projectId, action.privateDetails)
             ItemDetailsAction.DismissShareRefusal -> share?.dismissRefusal()
@@ -368,7 +382,7 @@ class ItemDetailsViewModel internal constructor(
             is ItemDetailsAction.SetTimed, is ItemDetailsAction.SetEnded, is ItemDetailsAction.SetTimeFrom,
             is ItemDetailsAction.SetTimeTo, is ItemDetailsAction.SetAllDay, is ItemDetailsAction.SetRepeat,
             is ItemDetailsAction.SetRepeatRule, ItemDetailsAction.SkipOccurrence, is ItemDetailsAction.SetSeriesEnd,
-            is ItemDetailsAction.TogglePerson, is ItemDetailsAction.RemoveFile,
+            is ItemDetailsAction.RemoveFile,
             is ItemDetailsAction.Unlink, is ItemDetailsAction.Relink, is ItemDetailsAction.SetAssignees,
             is ItemDetailsAction.SetStart, is ItemDetailsAction.SetEnd, is ItemDetailsAction.SetAlert,
             is ItemDetailsAction.SetTravel, is ItemDetailsAction.SetUrl, is ItemDetailsAction.SelectCalendar,
@@ -452,6 +466,46 @@ class ItemDetailsViewModel internal constructor(
             reread()
         }
         update { it.copy(move = view) }
+    }
+
+    /** Asks before a person of the person's own is shown to the members of a shared project; `false` for another. */
+    private fun bringsPerson(personId: String): Boolean {
+        val asking = bringing ?: return false
+        val source = dependencies.choices?.copies ?: return false
+        val spaceId = dependencies.choices.own.spaceId ?: return false
+        val current = item ?: return false
+        val found = ownChoices.firstOrNull { it.id == personId } ?: return false
+        if (current.people.any { it.id == personId }) return false
+        asking.ask(
+            BringRequest(
+                itemId = personId,
+                name = found.title,
+                kind = BringKind.PERSON,
+                spaceId = spaceId,
+                link = { copy -> addCopy(EntityRef(copy.itemId, found.title), personId) },
+                onlyForMe = { source.linkOwn(spaceId, current.id, PEOPLE_RELATION, personId) },
+                finished = { load(silent = true) },
+            ),
+        )
+        return true
+    }
+
+    /** Offers [copy] as a person of the project instead of the original and adds it to the item. */
+    private fun addCopy(copy: EntityRef, originalId: String): RepositoryResult<Unit> {
+        choices = choices?.let { it.copy(people = it.people + copy) }
+        ownChoices = ownChoices.filter { it.id != originalId }
+        publish()
+        edit(ItemDetailsAction.TogglePerson(copy.id))
+        return RepositoryResult.Content(Unit)
+    }
+
+    /** The person's own people with no copy in the shared project, none for a member who only reads. */
+    private suspend fun ownPeople(): List<EntityRef> {
+        val source = dependencies.choices?.copies
+        val spaceId = dependencies.choices?.own?.spaceId
+        if (source == null || spaceId == null || readOnly) return emptyList()
+        return (source.own(spaceId, PEOPLE_RELATION, "") as? RepositoryResult.Content)?.value.orEmpty()
+            .map { EntityRef(it.id, it.title) }
     }
 
     private fun edit(action: ItemDetailsAction) {
@@ -822,6 +876,7 @@ class ItemDetailsViewModel internal constructor(
                 val projects = offeredProjects()
                 val people = dependencies.catalog.people()
                 if (projects is RepositoryResult.Content && people is RepositoryResult.Content) {
+                    ownChoices = ownPeople()
                     Choices(projects.value, people.value)
                 } else {
                     null
@@ -865,6 +920,7 @@ class ItemDetailsViewModel internal constructor(
                 },
                 projectChoices = picked?.projects.orEmpty().filterNot { it.readOnly }.matching(previous.projectSearch),
                 personChoices = picked?.people.orEmpty(),
+                ownPersonChoices = ownChoices,
                 attendance = meeting?.shown,
                 sentAnswer = meeting?.sentReply,
                 canShare = share != null && current.onWritableAccountCalendar,

@@ -6,6 +6,7 @@ import cz.alldots.app.core.AudioPlayer
 import cz.alldots.app.core.FailureKind
 import cz.alldots.app.core.RecordingStatus
 import cz.alldots.app.core.TranscriptActionState
+import cz.alldots.app.domain.spaceId
 import cz.alldots.app.domain.CatalogRepository
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.SpaceAccess
@@ -18,6 +19,8 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.launch
+
+private const val PEOPLE_DATABASE = "people"
 
 /**
  * The transcript [transcriptId]: the notes Semp wrote (summary, decisions, action items), the words by speaker with a
@@ -37,6 +40,7 @@ class TranscriptViewModel internal constructor(
     switchedOff: Flow<Set<AppModuleKey>> = emptyFlow(),
     private val access: SpaceAccess? = null,
     projects: TranscriptProjects? = null,
+    private val choices: ProjectChoices? = null,
 ) : ScreenViewModel<TranscriptState, TranscriptAction, TranscriptEffect>(
     TranscriptState(inSpace = access != null, readOnly = access?.readOnly?.value == true),
 ) {
@@ -47,6 +51,12 @@ class TranscriptViewModel internal constructor(
 
     /** Whether a refresh was asked for while a change ran; it runs after the change. */
     private var refreshWaits = false
+    private val bringing = bringFlow(viewModelScope, choices, { asked -> update { it.copy(bring = asked) } }) { kind ->
+        update { it.copy(writeFailure = Failed(kind)) }
+    }
+
+    /** The voice that the question of a person brought in is about. */
+    private var bringingSpeaker: String? = null
     private val playback = TranscriptPlayback(player, { state.value.player }, ::changePlayer)
     private val projectFlow = projects?.let { choices ->
         val host = FlowHost(viewModelScope, { state.value }, ::update, ::emit)
@@ -118,6 +128,8 @@ class TranscriptViewModel internal constructor(
             is TranscriptAction.Search -> search(action.query)
             is TranscriptAction.Player -> player(action)
             is TranscriptAction.Speaker -> speaker(action)
+            TranscriptAction.ConfirmBring -> bringing?.confirm()
+            TranscriptAction.DismissBring -> bringing?.dismiss()
             is TranscriptAction.AddTask -> change(action.itemId) { transcripts.addTask(transcriptId, action.itemId) }
             is TranscriptAction.Follow -> change(action.itemId) { transcripts.note(transcriptId, action.itemId, true) }
             is TranscriptAction.Undo -> undo(action.itemId)
@@ -141,7 +153,12 @@ class TranscriptViewModel internal constructor(
         when (action) {
             is TranscriptAction.Speaker.OpenMenu -> openSpeakerMenu(action.speaker)
             TranscriptAction.Speaker.CloseMenu -> update {
-                it.copy(speakerMenu = null, candidates = emptyList(), candidatesLoading = false)
+                it.copy(
+                    speakerMenu = null,
+                    candidates = emptyList(),
+                    ownCandidates = emptyList(),
+                    candidatesLoading = false,
+                )
             }
             is TranscriptAction.Speaker.Assign -> assign(action.personId)
         }
@@ -202,9 +219,12 @@ class TranscriptViewModel internal constructor(
     }
 
     private fun openSpeakerMenu(speaker: String) {
-        update { it.copy(speakerMenu = speaker, candidates = emptyList(), candidatesLoading = true) }
+        update {
+            it.copy(speakerMenu = speaker, candidates = emptyList(), ownCandidates = emptyList(), candidatesLoading = true)
+        }
         viewModelScope.launch {
             val result = answer { transcripts.candidates(transcriptId) }
+            val own = ownPeople()
             ensureActive()
             update { current ->
                 if (current.speakerMenu != speaker) {
@@ -213,6 +233,7 @@ class TranscriptViewModel internal constructor(
                     when (result) {
                         is Answer.Done -> current.copy(
                             candidates = result.value.toRows(speaker),
+                            ownCandidates = own,
                             candidatesLoading = false,
                         )
                         is Answer.Rejected -> current.copy(
@@ -228,8 +249,44 @@ class TranscriptViewModel internal constructor(
 
     private fun assign(personId: String?) {
         val speaker = state.value.speakerMenu ?: return
-        update { it.copy(speakerMenu = null, candidates = emptyList(), candidatesLoading = false) }
-        change(itemId = null) { transcripts.assignSpeaker(transcriptId, speaker, personId) }
+        val own = state.value.ownCandidates.firstOrNull { it.personId == personId }
+        update {
+            it.copy(speakerMenu = null, candidates = emptyList(), ownCandidates = emptyList(), candidatesLoading = false)
+        }
+        if (own == null) {
+            change(itemId = null) { transcripts.assignSpeaker(transcriptId, speaker, personId) }
+        } else {
+            bring(speaker, own)
+        }
+    }
+
+    /** Asks before the person's own person is brought in; the voice is in the transcript, so nothing is for them only. */
+    private fun bring(speaker: String, person: TranscriptCandidateRow) {
+        val spaceId = choices?.own?.spaceId ?: return
+        bringingSpeaker = speaker
+        bringing?.ask(
+            BringRequest(
+                itemId = person.personId,
+                name = person.name,
+                kind = BringKind.PERSON,
+                spaceId = spaceId,
+                link = { copy ->
+                    change(itemId = null) {
+                        transcripts.assignSpeaker(transcriptId, bringingSpeaker.orEmpty(), copy.itemId)
+                    }
+                    RepositoryResult.Content(Unit)
+                },
+            ),
+        )
+    }
+
+    /** The person's own people with no copy in the shared project, none for a member who only reads. */
+    private suspend fun ownPeople(): List<TranscriptCandidateRow> {
+        val source = choices?.copies ?: return emptyList()
+        val spaceId = choices.own.spaceId ?: return emptyList()
+        if (readOnly) return emptyList()
+        return (source.own(spaceId, PEOPLE_DATABASE, "") as? RepositoryResult.Content)?.value.orEmpty()
+            .map { TranscriptCandidateRow(it.id, it.title, current = false) }
     }
 
     /** Takes back what was done to an action item: the task of an added one, the following of a followed one. */
@@ -297,6 +354,6 @@ private fun TranscriptAction.writes(): Boolean = when (this) {
     is TranscriptAction.Project -> !closes()
     TranscriptAction.Retry, TranscriptAction.Refresh, is TranscriptAction.SelectTab, is TranscriptAction.Search,
     is TranscriptAction.Player, TranscriptAction.Speaker.CloseMenu, TranscriptAction.OpenEvent,
-    TranscriptAction.DismissFailure,
+    TranscriptAction.DismissFailure, TranscriptAction.ConfirmBring, TranscriptAction.DismissBring,
     -> false
 }

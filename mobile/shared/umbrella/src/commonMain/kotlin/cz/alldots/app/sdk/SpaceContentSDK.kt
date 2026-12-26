@@ -150,6 +150,9 @@ class SpaceContentSDK internal constructor(
         inSpace = true,
     )
 
+    private val projectChoices =
+        ProjectChoices(Tenant.Space(spaceId), shared.catalog, shared.moves, shared.sharedCopies)
+
     private val workViewModels = WorkViewModelFactory(
         work.tasks,
         work.details,
@@ -167,7 +170,7 @@ class SpaceContentSDK internal constructor(
         directory,
         bindings = HttpEventBindingRepository(api),
         foreignZone = { zones.foreignZoneOf(spaceId) },
-        choices = ProjectChoices(Tenant.Space(spaceId), shared.catalog, shared.moves),
+        choices = projectChoices,
     )
 
     /**
@@ -202,6 +205,7 @@ class SpaceContentSDK internal constructor(
             tenants = shared.tenants,
             own = Tenant.Space(spaceId),
             personalLinks = shared.personalLinks,
+            choices = projectChoices,
         ),
     )
 
@@ -223,6 +227,7 @@ class SpaceContentSDK internal constructor(
         shared.moves,
         Tenant.Space(spaceId),
         work.attendance,
+        shared.sharedCopies,
     )
 
     private val agents = SempProjectAgentViewModelFactory(

@@ -3,9 +3,11 @@ package cz.alldots.app.presentation
 import androidx.lifecycle.viewModelScope
 import cz.alldots.app.core.AppModuleKey
 import cz.alldots.app.core.FailureKind
+import cz.alldots.app.core.LockRefusal
 import cz.alldots.app.core.ProjectRef
 import cz.alldots.app.domain.CALENDAR_DECIDED_KEYS
 import cz.alldots.app.domain.CollectionItem
+import cz.alldots.app.domain.CollectionProperty
 import cz.alldots.app.domain.CollectionReads
 import cz.alldots.app.domain.CollectionWrites
 import cz.alldots.app.domain.FieldValue
@@ -34,6 +36,7 @@ import cz.alldots.app.domain.then
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
@@ -77,6 +80,7 @@ class ItemViewModel internal constructor(
     private val tenants: ItemTenants = ItemTenants(),
     private val own: Tenant = Tenant.Personal,
     private val personalLinks: PersonalLinksRepository? = null,
+    choices: ProjectChoices? = null,
 ) : ScreenViewModel<ItemState, ItemAction, ItemEffect>(
     ItemState().inSpaceOf(access, access?.readOnly?.value == true),
 ) {
@@ -109,8 +113,15 @@ class ItemViewModel internal constructor(
         }
     }
     private val project = ItemProjectFlow(host, writes, itemId, { detail }, { load(quiet = true) }, moveFlow)
-    private val picker = ItemPickerFlow(host, findTargets, writes, itemId, { detail?.database }, ::take)
-    private val choices = ItemChoiceFlow(host, reads, writes, { detail }, ::isBlocked) { key, call ->
+    private val copies = choices?.copies
+    private val picker =
+        ItemPickerFlow(host, findTargets, writes, itemId, { detail?.database }, ::take, ::ownTargets)
+    private val bringing = bringFlow(viewModelScope, choices, { asked -> update { it.copy(bring = asked) } }) { kind ->
+        update { it.copy(writeFailure = ItemWriteFailure(null, kind)) }
+    }
+    private val records = ItemRecordFlow(viewModelScope, host, copies, reads, itemId, ::loadQuietly) { detail }
+    private val reader = reads
+    private val choiceFlow = ItemChoiceFlow(host, reads, writes, { detail }, ::isBlocked) { key, call ->
         // A choice added is set on the item, which the edits that wait then saw.
         val chosen: (Any?) -> Unit = { saved -> (saved as? CollectionItem)?.let { seen(key, it.values[key]) } }
         mutate(key, choice = true, afterDone = chosen, call = call)
@@ -126,6 +137,7 @@ class ItemViewModel internal constructor(
         }
         followRole(access) { update { it } }
         reloadOnChanges(changes) { onAction(ItemAction.Refresh) }
+        access?.let { followRecordRefusals(it) }
         finishWhenSwitchedOff(
             switchedOff,
             module = { detail?.takeIf { !state.value.deleted }?.let { AppModuleKey.owningDatabase(it.database.key) } },
@@ -135,14 +147,31 @@ class ItemViewModel internal constructor(
         load(quiet = false)
     }
 
+    private fun followRecordRefusals(space: SpaceAccess) {
+        viewModelScope.launch {
+            space.recordRefusals.drop(1).collect {
+                update { it.copy(refusal = LockRefusal.RECORD_LOCKED) }
+                load(quiet = true)
+            }
+        }
+    }
+
+    private fun loadQuietly() = load(quiet = true)
+
     override val lifelong: (ItemState) -> ItemState
-        get() = { state -> state.inSpaceOf(access, readOnly) }
+        get() = { state -> state.inSpaceOf(access, readOnly || detail?.item?.sharedRecord != null) }
 
     @Suppress("CyclomaticComplexMethod") // One branch per action.
     override fun onAction(action: ItemAction) {
         if (isClosed) return
         if (readOnly && action.editsOthers() && !placesProject(action)) return
+        if (records.locks(action, readOnly, state.value.picker?.propertyKey)) return
         when (action) {
+            ItemAction.ConfirmBring -> bringing?.confirm()
+            ItemAction.LinkOnlyForMe -> bringing?.onlyForMe()
+            ItemAction.DismissBring -> bringing?.dismiss()
+            ItemAction.ConfirmTakeOut -> records.confirm()
+            ItemAction.DismissTakeOut -> records.dismiss()
             ItemAction.ConfirmMove -> moveFlow?.confirm()
             ItemAction.DismissMove -> moveFlow?.dismiss()
             ItemAction.Retry -> load(quiet = false)
@@ -150,7 +179,8 @@ class ItemViewModel internal constructor(
                 load(quiet = true)
                 if (access != null) viewModelScope.launch { access.refresh() }
             }
-            ItemAction.DismissWriteFailure -> update { it.copy(writeFailure = null, choiceFailure = null) }
+            ItemAction.DismissWriteFailure ->
+                update { it.copy(writeFailure = null, choiceFailure = null, refusal = null) }
             is ItemAction.Edit -> take(action)
             is ItemAction.Picker -> picker.handle(action)
             is ItemAction.Page -> page.handle(action)
@@ -172,6 +202,8 @@ class ItemViewModel internal constructor(
             detail = null
             linksJob?.cancel()
             moveFlow?.dismiss()
+            bringing?.dismiss()
+            records.dismiss()
             update { ItemState(saving = !waiting.isEmpty, move = it.move) }
         }
         loadJob = viewModelScope.launch {
@@ -319,7 +351,7 @@ class ItemViewModel internal constructor(
                 detail?.toggled(action.propertyKey, action.key)?.let { choose(action.propertyKey, it, waited?.shown) }
             // Its writes go through [mutate] like those of every other edit, whose turn this is.
             is ItemAction.Edit.Choice ->
-                choices.handle(action, detail?.let { shownInstead(it, setOf(action.propertyKey)) })
+                choiceFlow.handle(action, detail?.let { shownInstead(it, setOf(action.propertyKey)) })
             is ItemAction.Edit.Unlink -> mutate(action.propertyKey) { writes.unlinkValue(itemId, action.propertyKey) }
             is ItemAction.Edit.Relink ->
                 mutate(action.propertyKey, afterDone = { relinked = action.propertyKey }) {
@@ -334,8 +366,10 @@ class ItemViewModel internal constructor(
                 if (writesParent(action.propertyKey)) {
                     moveParent(null)
                 } else {
-                    mutate(action.propertyKey, afterDone = { seenTargets(action.propertyKey, emptyList()) }) {
-                        writes.unlinkEdge(itemId, action.propertyKey, action.targetId)
+                    records.remove(action.propertyKey, action.targetId) {
+                        mutate(action.propertyKey, afterDone = { seenTargets(action.propertyKey, emptyList()) }) {
+                            writes.unlinkEdge(itemId, action.propertyKey, action.targetId)
+                        }
                     }
                 }
             }
@@ -345,6 +379,7 @@ class ItemViewModel internal constructor(
     private fun addTarget(action: ItemAction.Edit.AddTarget) {
         when {
             writesParent(action.propertyKey) -> moveParent(action.targetId)
+            bringsFirst(action) -> Unit
             movesToProject(action) -> Unit
             else -> {
                 val shown = shownTarget(action.propertyKey)
@@ -360,6 +395,78 @@ class ItemViewModel internal constructor(
     private fun supersedeMove(propertyKey: String, targetId: String) {
         val parent = writesParent(propertyKey)
         if (parent || choosesProject(propertyKey, picker.found(targetId)?.databaseKey)) moveFlow?.dismiss()
+    }
+
+    /**
+     * The person's own targets the shared project has no copy of, for a relation to people, companies or health
+     * records on an item of a space; a member who only reads is offered none.
+     */
+    private suspend fun ownTargets(property: CollectionProperty, search: String): List<RelationTarget> {
+        val spaceId = detail?.item?.tenant?.spaceId
+        val source = copies
+        if (spaceId == null || source == null || readOnly) return emptyList()
+        val schema = (reader.schema() as? RepositoryResult.Content)?.value
+        val key = property.targetDatabaseId?.let { schema?.databaseById(it)?.key }
+        if (key == null || bringKindOf(key) == null) return emptyList()
+        return (source.own(spaceId, key, search) as? RepositoryResult.Content)?.value.orEmpty()
+    }
+
+    /**
+     * Asks before [action] shows something of the person's own to the members of a shared project: an own person or
+     * company chosen in one, an own health record linked to one of its projects, from either side. `false` for every
+     * other choice, which is written as it stands.
+     */
+    private fun bringsFirst(action: ItemAction.Edit.AddTarget): Boolean {
+        val current = detail ?: return false
+        val request = ownChosen(current, action) ?: sharedProjectChosen(current, action) ?: return false
+        bringing?.ask(request) ?: return false
+        return true
+    }
+
+    /** An item of the person's own picked on an item of a space. */
+    private fun ownChosen(current: ItemDetail, action: ItemAction.Edit.AddTarget): BringRequest? {
+        val spaceId = current.item.tenant.spaceId ?: return null
+        val found = picker.found(action.targetId)?.takeIf { picker.isOwn(action.targetId) } ?: return null
+        val kind = bringKindOf(found.databaseKey) ?: return null
+        val atProject = current.database.key == PROJECTS_DATABASE_KEY
+        // A record linked to anything but a project stays the person's own link.
+        if (kind == BringKind.HEALTH_RECORD && !atProject) return null
+        val key = action.propertyKey
+        val shown = shownTarget(key)
+        return BringRequest(
+            itemId = action.targetId,
+            name = found.title,
+            kind = kind,
+            spaceId = spaceId,
+            projectId = current.item.id.takeIf { kind == BringKind.HEALTH_RECORD },
+            // The record is in the project by being brought; a person or company is linked to the item then.
+            link = { copy ->
+                if (kind == BringKind.HEALTH_RECORD) {
+                    RepositoryResult.Content(Unit)
+                } else {
+                    picker.target(key, copy.itemId, shown)
+                }
+            },
+            onlyForMe = { writes.link(itemId, key, action.targetId) },
+            finished = ::loadQuietly,
+        )
+    }
+
+    /** A shared project picked for the projects of a health record of the person's own. */
+    private fun sharedProjectChosen(current: ItemDetail, action: ItemAction.Edit.AddTarget): BringRequest? {
+        if (current.database.key != HEALTH_RECORDS || action.propertyKey !in PROJECT_RELATIONS) return null
+        if (current.item.tenant != Tenant.Personal) return null
+        val tenant = picker.found(action.targetId)?.tenant ?: tenants.of(action.targetId)
+        val spaceId = tenant.spaceId ?: return null
+        return BringRequest(
+            itemId = itemId,
+            name = state.value.header?.title.orEmpty(),
+            kind = BringKind.HEALTH_RECORD,
+            spaceId = spaceId,
+            projectId = action.targetId,
+            onlyForMe = { writes.link(itemId, action.propertyKey, action.targetId) },
+            finished = ::loadQuietly,
+        )
     }
 
     /** Whether [key] is the parent of a project, which is written as a move of the project. */
@@ -438,7 +545,7 @@ class ItemViewModel internal constructor(
     private fun navigate(action: ItemAction.Navigate) {
         when (action) {
             is ItemAction.Navigate.OpenTarget ->
-                emit(ItemEffect.OpenItem(action.id, action.databaseKey, tenantOfOpened(action.id).spaceId))
+                records.open(action.id, action.databaseKey, tenantOfOpened(action.id)) { emit(it) }
             is ItemAction.Navigate.OpenPersonalLink ->
                 emit(ItemEffect.OpenItem(action.itemId, action.databaseKey))
             is ItemAction.Navigate.OpenRelated -> openRelated(action)
@@ -585,6 +692,12 @@ class ItemViewModel internal constructor(
  * it, and writes the personal properties (pin, private note, reminder, alarm) through [ItemAction.Edit] instead.
  */
 private fun ItemAction.editsOthers(): Boolean = when (this) {
+    ItemAction.ConfirmBring,
+    ItemAction.LinkOnlyForMe,
+    ItemAction.DismissBring,
+    ItemAction.ConfirmTakeOut,
+    ItemAction.DismissTakeOut,
+    -> false
     ItemAction.ConfirmMove,
     is ItemAction.Picker,
     is ItemAction.Project,

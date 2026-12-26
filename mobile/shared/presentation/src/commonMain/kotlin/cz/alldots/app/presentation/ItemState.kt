@@ -2,6 +2,8 @@ package cz.alldots.app.presentation
 
 import cz.alldots.app.core.EventLock
 import cz.alldots.app.core.FailureKind
+import cz.alldots.app.core.LockRefusal
+import cz.alldots.app.core.SharedRecord
 
 enum class ItemPhase { LOADING, CONTENT, ERROR }
 
@@ -58,6 +60,8 @@ data class PickerView(
     val loading: Boolean,
     val failure: Failed?,
     val candidates: List<TargetView>,
+    /** In a shared project, the person's own items that have no copy there; they are listed after [candidates]. */
+    val own: List<TargetView> = emptyList(),
 )
 
 data class PersonalLinkItem(val id: String, val title: String)
@@ -167,4 +171,10 @@ data class ItemState(
      * change.
      */
     val unavailableProjects: List<String> = emptyList(),
+    /** The item is a copy of a health record, or a file or subpage of one: it is read-only. */
+    val sharedRecord: SharedRecord? = null,
+    val bring: BringQuestion? = null,
+    val question: RecordTakeOut? = null,
+    /** The last write the server refused because it changed a copy of a health record. */
+    val refusal: LockRefusal? = null,
 )

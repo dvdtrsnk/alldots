@@ -1,6 +1,19 @@
 package cz.alldots.app.presentation
 
 sealed interface ItemAction {
+    /** Brings what [ItemState.bring] asks about into the shared project and links the copy. */
+    data object ConfirmBring : ItemAction
+
+    /** Writes the person's own link instead, which only they see. */
+    data object LinkOnlyForMe : ItemAction
+
+    data object DismissBring : ItemAction
+
+    /** Takes the health record of [ItemState.question] out of its project for everybody. */
+    data object ConfirmTakeOut : ItemAction
+
+    data object DismissTakeOut : ItemAction
+
     data object Retry : ItemAction
 
     /** Reads the item again over what is on screen, for when the screen appears again. */
