@@ -1,8 +1,8 @@
 package cz.alldots.app.data
 
+import cz.alldots.app.core.SharedRecord
 import cz.alldots.app.domain.Author
 import cz.alldots.app.domain.BlobRef
-import cz.alldots.app.core.SharedRecord
 import cz.alldots.app.domain.CollectionDatabase
 import cz.alldots.app.domain.CollectionItem
 import cz.alldots.app.domain.CollectionPage

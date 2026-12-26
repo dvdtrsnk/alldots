@@ -83,10 +83,10 @@ internal class BringCopyFlow(
         }
 
     fun confirm() {
-        val asked = request ?: return
-        val shown = question ?: return
-        val project = projectId ?: return
-        if (busy) return
+        val asked = request
+        val shown = question
+        val project = projectId
+        if (asked == null || shown == null || project == null || busy) return
         set(shown.copy(phase = BringPhase.BRINGING))
         job = scope.launch {
             val address = made ?: when (val brought = answer { copies.bring(project, asked.itemId) }) {

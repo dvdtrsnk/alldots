@@ -165,7 +165,11 @@ class ItemViewModel internal constructor(
     override fun onAction(action: ItemAction) {
         if (isClosed) return
         if (readOnly && action.editsOthers() && !placesProject(action)) return
-        if (records.locks(action, readOnly, state.value.picker?.propertyKey)) return
+        if (!records.locks(action, readOnly, state.value.picker?.propertyKey)) dispatch(action)
+    }
+
+    @Suppress("CyclomaticComplexMethod") // One branch per action.
+    private fun dispatch(action: ItemAction) {
         when (action) {
             ItemAction.ConfirmBring -> bringing?.confirm()
             ItemAction.LinkOnlyForMe -> bringing?.onlyForMe()
@@ -405,9 +409,9 @@ class ItemViewModel internal constructor(
         val source = copies
         if (spaceId == null || source == null || readOnly) return emptyList()
         val schema = (reader.schema() as? RepositoryResult.Content)?.value
-        val key = property.targetDatabaseId?.let { schema?.databaseById(it)?.key }
-        if (key == null || bringKindOf(key) == null) return emptyList()
-        return (source.own(spaceId, key, search) as? RepositoryResult.Content)?.value.orEmpty()
+        val key = property.targetDatabaseId?.let { schema?.databaseById(it)?.key }?.takeIf { bringKindOf(it) != null }
+        val found = key?.let { source.own(spaceId, it, search) }
+        return (found as? RepositoryResult.Content)?.value.orEmpty()
     }
 
     /**
@@ -416,20 +420,20 @@ class ItemViewModel internal constructor(
      * other choice, which is written as it stands.
      */
     private fun bringsFirst(action: ItemAction.Edit.AddTarget): Boolean {
-        val current = detail ?: return false
-        val request = ownChosen(current, action) ?: sharedProjectChosen(current, action) ?: return false
-        bringing?.ask(request) ?: return false
-        return true
+        val request = detail?.let { ownChosen(it, action) ?: sharedProjectChosen(it, action) }
+        val asking = bringing.takeIf { request != null }
+        request?.let { asking?.ask(it) }
+        return asking != null
     }
 
     /** An item of the person's own picked on an item of a space. */
     private fun ownChosen(current: ItemDetail, action: ItemAction.Edit.AddTarget): BringRequest? {
-        val spaceId = current.item.tenant.spaceId ?: return null
-        val found = picker.found(action.targetId)?.takeIf { picker.isOwn(action.targetId) } ?: return null
-        val kind = bringKindOf(found.databaseKey) ?: return null
-        val atProject = current.database.key == PROJECTS_DATABASE_KEY
+        val spaceId = current.item.tenant.spaceId
+        val found = picker.found(action.targetId)?.takeIf { picker.isOwn(action.targetId) }
         // A record linked to anything but a project stays the person's own link.
-        if (kind == BringKind.HEALTH_RECORD && !atProject) return null
+        val atProject = current.database.key == PROJECTS_DATABASE_KEY
+        val kind = bringKindOf(found?.databaseKey)?.takeIf { it != BringKind.HEALTH_RECORD || atProject }
+        if (spaceId == null || found == null || kind == null) return null
         val key = action.propertyKey
         val shown = shownTarget(key)
         return BringRequest(
@@ -453,10 +457,9 @@ class ItemViewModel internal constructor(
 
     /** A shared project picked for the projects of a health record of the person's own. */
     private fun sharedProjectChosen(current: ItemDetail, action: ItemAction.Edit.AddTarget): BringRequest? {
-        if (current.database.key != HEALTH_RECORDS || action.propertyKey !in PROJECT_RELATIONS) return null
-        if (current.item.tenant != Tenant.Personal) return null
+        val ofOwnRecord = current.database.key == HEALTH_RECORDS && current.item.tenant == Tenant.Personal
         val tenant = picker.found(action.targetId)?.tenant ?: tenants.of(action.targetId)
-        val spaceId = tenant.spaceId ?: return null
+        val spaceId = tenant.spaceId?.takeIf { ofOwnRecord && action.propertyKey in PROJECT_RELATIONS } ?: return null
         return BringRequest(
             itemId = itemId,
             name = state.value.header?.title.orEmpty(),

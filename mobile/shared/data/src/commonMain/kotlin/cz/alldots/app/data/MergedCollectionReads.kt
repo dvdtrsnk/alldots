@@ -18,6 +18,7 @@ import cz.alldots.app.domain.LoadProjectContext
 import cz.alldots.app.domain.PROJECTS_DATABASE_KEY
 import cz.alldots.app.domain.PROJECT_PARENT_KEY
 import cz.alldots.app.domain.PageContent
+import cz.alldots.app.domain.ProjectMailRef
 import cz.alldots.app.domain.PropertyKind
 import cz.alldots.app.domain.QUERY_ALL_LIMIT
 import cz.alldots.app.domain.QueryAllItems
@@ -678,6 +679,7 @@ class MergedCollectionReads(
                     projects.firstOrNull { Tenant.Space(it.space.id) == target.key }?.let { unavailable += it.name }
                     emptyList()
                 }
+
             }
             val project = below[target.key]
             val mailDatabase = schema.database(THREADS_KEY)

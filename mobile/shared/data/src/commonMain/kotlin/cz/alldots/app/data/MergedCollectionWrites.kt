@@ -40,14 +40,14 @@ internal suspend fun personalInverse(
     itemId: String,
     propertyKey: String,
 ): String? {
-    val theirs = (space.schema() as? RepositoryResult.Content)?.value ?: return null
-    val personal = (own.schema() as? RepositoryResult.Content)?.value ?: return null
-    val item = (space.item(itemId, emptyList()) as? RepositoryResult.Content)?.value ?: return null
-    val source = theirs.databaseById(item.databaseId) ?: return null
-    val targetKey = source.property(propertyKey)?.takeIf { it.kind == PropertyKind.RELATION }
-        ?.targetDatabaseId?.let(theirs::databaseById)?.key ?: return null
-    val sourceId = source.key?.let(personal::database)?.id ?: return null
-    val back = personal.database(targetKey)?.properties.orEmpty()
+    val theirs = (space.schema() as? RepositoryResult.Content)?.value
+    val personal = (own.schema() as? RepositoryResult.Content)?.value
+    val item = (space.item(itemId, emptyList()) as? RepositoryResult.Content)?.value
+    val source = item?.let { theirs?.databaseById(it.databaseId) }
+    val targetKey = source?.property(propertyKey)?.takeIf { it.kind == PropertyKind.RELATION }
+        ?.targetDatabaseId?.let { theirs?.databaseById(it) }?.key
+    val sourceId = source?.key?.let { personal?.database(it) }?.id
+    val back = targetKey?.takeIf { sourceId != null }?.let { personal?.database(it) }?.properties.orEmpty()
         .filter { it.kind == PropertyKind.RELATION && it.targetDatabaseId == sourceId }
     return (back.firstOrNull { it.key in CONTEXT_RELATIONS } ?: back.firstOrNull())?.key
 }

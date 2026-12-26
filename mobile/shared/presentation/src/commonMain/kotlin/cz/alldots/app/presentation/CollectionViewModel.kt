@@ -13,6 +13,7 @@ import cz.alldots.app.domain.ItemTenants
 import cz.alldots.app.domain.OpenCollection
 import cz.alldots.app.domain.OpenedCollection
 import cz.alldots.app.domain.PropertyKind
+import cz.alldots.app.domain.SharedCopiesRepository
 import cz.alldots.app.domain.SpaceAccess
 import cz.alldots.app.domain.Tenant
 import cz.alldots.app.domain.spaceId
@@ -231,13 +232,24 @@ class CollectionViewModel internal constructor(
      * there; `false` for every other write.
      */
     private fun createsOwnRecord(action: CollectionAction.Write): Boolean {
-        val asking = bringing ?: return false
-        val source = copies ?: return false
-        val spaceId = own.spaceId ?: return false
-        val projectId = recordProject() ?: return false
-        if (action !is CollectionAction.Write.Create || state.value.header?.key != HEALTH_RECORDS) return false
-        val title = action.title.trim()
-        if (title.isEmpty() || state.value.creating) return true
+        val asking = bringing
+        val source = copies
+        val spaceId = own.spaceId
+        val projectId = recordProject()
+        val named = (action as? CollectionAction.Write.Create)?.takeIf { state.value.header?.key == HEALTH_RECORDS }
+        if (asking == null || source == null || spaceId == null || projectId == null || named == null) return false
+        val title = named.title.trim()
+        if (title.isNotEmpty() && !state.value.creating) createOwnRecord(asking, source, spaceId, projectId, title)
+        return true
+    }
+
+    private fun createOwnRecord(
+        asking: BringCopyFlow,
+        source: SharedCopiesRepository,
+        spaceId: String,
+        projectId: String,
+        title: String,
+    ) {
         update { it.copy(creating = true, writeFailure = null) }
         viewModelScope.launch {
             val created = answer { source.createRecord(title) }
@@ -264,7 +276,6 @@ class CollectionViewModel internal constructor(
                 }
             }
         }
-        return true
     }
 
     /** Opens the database and runs the first query; also what a retry after a failure does. */

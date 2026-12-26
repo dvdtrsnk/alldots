@@ -31,8 +31,9 @@ internal suspend fun OfflineStore.purgeMail(account: String, space: String, gone
     val databases = THREADS_AND_EMAILS.mapNotNull(schema::get).toSet()
     val named = when (gone) {
         MailGone.All -> emptySet()
-        is MailGone.Named -> gone.ids +
-            gone.items.filter { (database, _) -> databases.isEmpty() || database in databases }.map { it.second }
+        is MailGone.Named ->
+            gone.ids +
+                gone.items.filter { (database, _) -> databases.isEmpty() || database in databases }.map { it.second }
     }
     if (gone is MailGone.Named && named.isEmpty()) return
     val conversations = keptConversations(account, space)

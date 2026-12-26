@@ -1,12 +1,12 @@
 package cz.alldots.app.presentation
 
-import cz.alldots.app.core.EntityRef
-import cz.alldots.app.core.LockRefusal
 import androidx.lifecycle.viewModelScope
 import cz.alldots.app.core.AppModuleKey
+import cz.alldots.app.core.EntityRef
 import cz.alldots.app.core.FailureKind
 import cz.alldots.app.core.ItemKind
 import cz.alldots.app.core.ItemMoveRefusal
+import cz.alldots.app.core.LockRefusal
 import cz.alldots.app.core.ProjectRef
 import cz.alldots.app.core.TaskRepeat
 import cz.alldots.app.core.TaskStatus
@@ -470,12 +470,12 @@ class ItemDetailsViewModel internal constructor(
 
     /** Asks before a person of the person's own is shown to the members of a shared project; `false` for another. */
     private fun bringsPerson(personId: String): Boolean {
-        val asking = bringing ?: return false
-        val source = dependencies.choices?.copies ?: return false
-        val spaceId = dependencies.choices.own.spaceId ?: return false
-        val current = item ?: return false
-        val found = ownChoices.firstOrNull { it.id == personId } ?: return false
-        if (current.people.any { it.id == personId }) return false
+        val asking = bringing
+        val source = dependencies.choices?.copies
+        val spaceId = dependencies.choices?.own?.spaceId
+        val current = item?.takeIf { shown -> shown.people.none { it.id == personId } }
+        val found = ownChoices.firstOrNull { it.id == personId }
+        if (asking == null || source == null || spaceId == null || current == null || found == null) return false
         asking.ask(
             BringRequest(
                 itemId = personId,

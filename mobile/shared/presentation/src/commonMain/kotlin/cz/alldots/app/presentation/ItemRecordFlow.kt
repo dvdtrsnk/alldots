@@ -63,7 +63,21 @@ internal class ItemRecordFlow(
      */
     fun remove(key: String, targetId: String, write: () -> Unit) {
         val current = detail() ?: return
-        val source = copies ?: return write()
+        val source = copies
+        if (source == null) {
+            write()
+        } else {
+            removeFrom(current, source, key, targetId, write)
+        }
+    }
+
+    private fun removeFrom(
+        current: ItemDetail,
+        source: SharedCopiesRepository,
+        key: String,
+        targetId: String,
+        write: () -> Unit,
+    ) {
         val tenant = current.item.tenant
         val spaceId = tenant.spaceId
         val target = (current.item.values[key] as? FieldValue.Targets)?.targets?.firstOrNull { it.id == targetId }
