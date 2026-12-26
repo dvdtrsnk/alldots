@@ -186,7 +186,8 @@ class SharedRecordLiveSDKTest {
     private fun File.holds(text: String) = walk().any { it.isFile && text in it.readText() }
 
     private suspend fun HomeSDK.open(id: String, databaseKey: String): ItemViewModel {
-        val page = space(SPACE).collections.itemViewModel(id, databaseKey).also { closers += it::close }
+        val page = space(SPACE).collections.itemViewModel(id, databaseKey)
+            .also { screen -> closers += { screen.closeAndJoin() } }
         withTimeout(WAIT_MILLIS) {
             page.state.first { it.phase == ItemPhase.CONTENT && it.page.status == PageStatus.READY }
         }
@@ -195,7 +196,7 @@ class SharedRecordLiveSDKTest {
 
     /** Signs in and opens the record and its file, which the device keeps from then on. */
     private suspend fun HomeSDK.readRecord(connected: Boolean = true): ItemViewModel {
-        val session = sessionViewModel().also { closers += it::close }
+        val session = sessionViewModel().also { screen -> closers += { screen.closeAndJoin() } }
         withTimeout(WAIT_MILLIS) { session.state.first { it.phase == SessionPhase.SIGNED_IN } }
         if (connected) connect()
         open(SCAN, "files")

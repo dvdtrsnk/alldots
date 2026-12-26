@@ -190,16 +190,17 @@ class SharedTasksLiveSDKTest {
 
     /** Signs the SDK in and reads the schema of the space, which in the app the sync socket does. */
     private suspend fun HomeSDK.signedIn(): HomeSDK {
-        val session = sessionViewModel().also { closers += it::close }
+        val session = sessionViewModel().also { screen -> closers += { screen.closeAndJoin() } }
         withTimeout(SHARED_WAIT_MILLIS) { session.state.first { it.phase == SessionPhase.SIGNED_IN } }
-        val item = space(SHARED_SPACE).collections.itemViewModel(SHARED_TASK, "tasks").also { closers += it::close }
+        val item = space(SHARED_SPACE).collections.itemViewModel(SHARED_TASK, "tasks")
+            .also { screen -> closers += { screen.closeAndJoin() } }
         withTimeout(SHARED_WAIT_MILLIS) { item.state.first { it.phase == ItemPhase.CONTENT } }
         assertTrue("GET /api/spaces/$SHARED_SPACE/api/schema" in server.requests)
         return this
     }
 
     private fun HomeSDK.list(): TasksViewModel =
-        tasksViewModel({ DAY }, TasksStart()).also { closers += it::close }
+        tasksViewModel({ DAY }, TasksStart()).also { screen -> closers += { screen.closeAndJoin() } }
 
     private suspend fun TasksViewModel.shown(condition: (TasksState) -> Boolean): TasksState =
         withTimeout(SHARED_WAIT_MILLIS) { state.first { it.phase == TasksPhase.CONTENT && condition(it) } }
@@ -245,9 +246,10 @@ class SharedTasksLiveSDKTest {
     @Test fun `without spaces the list, the sheet and the habits ask no space`() = runBlocking<Unit> {
         val sdk = sdk(directory, offersSpaces = false)
         sdk.list().shown { it.titles() == setOf("Own") }
-        val sheet = sdk.itemDetailsViewModel(ItemKind.TASK, OWN_TASK).also { closers += it::close }
+        val sheet = sdk.itemDetailsViewModel(ItemKind.TASK, OWN_TASK)
+            .also { screen -> closers += { screen.closeAndJoin() } }
         withTimeout(SHARED_WAIT_MILLIS) { sheet.state.first { it.phase == ItemDetailsPhase.CONTENT } }
-        val habits = sdk.habits.habitsViewModel().also { closers += it::close }
+        val habits = sdk.habits.habitsViewModel().also { screen -> closers += { screen.closeAndJoin() } }
         withTimeout(SHARED_WAIT_MILLIS) { habits.state.first { it.phase == HabitsPhase.CONTENT } }
 
         assertEquals(emptyList(), server.toSpaces())
