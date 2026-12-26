@@ -858,3 +858,53 @@ describe("a trashed extra date on a day whose regular occurrence has a live item
     });
   });
 });
+
+describe("a trashed exception of the provider's, and the series then starts at another time", () => {
+  const VEVENTS = {
+    vevents: [
+      WEEKLY,
+      [
+        "SUMMARY:Moved",
+        `RECURRENCE-ID;${at(DAY, "090000")}`,
+        `DTSTART;${at(DAY, "140000")}`,
+        `DTEND;${at(DAY, "143000")}`,
+      ],
+    ],
+  };
+  const tenantOf = (s: Series, place: SeriesPlace): string => (place === "space" ? s.bound.space : s.bound.a.tenantId);
+  const exception = async (tenantId: string): Promise<string> => {
+    const { rows } = await admin.query(
+      "SELECT id FROM items WHERE tenant_id = $1 AND properties->>'recurrenceId' = $2",
+      [tenantId, `${DAY}T09:00`],
+    );
+    return z.object({ id: z.uuid() }).parse(rows[0]).id;
+  };
+  const trashedAndMoved = async (s: Series, place: SeriesPlace): Promise<string> => {
+    const itemId = await exception(tenantOf(s, place));
+    await s.trash(itemId);
+    await s.edit(s.seriesId, { timeFrom: "10:00", timeTo: "10:30" });
+    return itemId;
+  };
+
+  it.each(PLACES)("$place: its purge keeps the day off the series", async ({ place }) => {
+    await withSeries(place, VEVENTS, async (s) => {
+      const itemId = await trashedAndMoved(s, place);
+      await runInTenant(tenantOf(s, place), () =>
+        createChokePoint(pool).purgeExpiredTrashSubtree(itemId, new Date("2100-01-01T00:00:00Z")),
+      );
+
+      expect((await s.properties(s.seriesId)).exceptionDates).toEqual([`${DAY}T10:00`]);
+      expect(await shownOn(s, place, DAY)).toEqual([]);
+    });
+  });
+
+  it.each(PLACES)("$place: its restore puts the day back at the series' new start", async ({ place }) => {
+    await withSeries(place, VEVENTS, async (s) => {
+      const itemId = await trashedAndMoved(s, place);
+      await s.restore(itemId);
+
+      expect((await s.properties(s.seriesId)).exceptionDates ?? []).toEqual([]);
+      expect((await s.properties(itemId)).occurrenceDate).toBe(DAY);
+    });
+  });
+});

@@ -7,11 +7,11 @@ import {
   runItemUpdatePreLockHooks,
   type ItemPurgeHook,
   type ItemPurgePreLockHook,
-  type ItemRestoreHook,
+  type ItemRestoreHook, type ItemDeleteHook,
   type ItemRestorePreLockHook,
   type ItemTrashPreLockHookContext,
 } from "../chokePoint/hooks.js";
-import { getItemById, lockItemById } from "../chokePoint/itemsStore.js";
+import { getItemById, lockItemById, setTrashedItemProperty } from "../chokePoint/itemsStore.js";
 import { updateItemWithClient } from "../chokePoint/itemWrites.js";
 import { CALENDAR_BINDING_WRITER } from "../chokePoint/writerKind.js";
 import { isSpaceTenant } from "../personalValues/personalContext.js";
@@ -239,6 +239,21 @@ export const cancelledOccurrenceRestoreHook: ItemRestoreHook = async ({ client, 
     start = listedStartOf(item.properties, series.properties);
   }
   if (start !== null) await writeExceptionDates(client, series, exceptionDatesWithout(series.properties, start));
+};
+
+/**
+ * Stores, on a trashed Event that names a regular start of its series and has no `occurrenceDate`, that start's day. The
+ * start it names tells the day only until the series gets another start time.
+ */
+export const trashedRegularDayHook: ItemDeleteHook = async ({ client, database, item }) => {
+  if (!isEventsDatabase(database) || item.properties[EVENT_OCCURRENCE_DATE_PROPERTY_KEY] != null) return;
+  const seriesId = item.properties[EVENT_SERIES_ID_PROPERTY_KEY];
+  const start = item.properties[EVENT_RECURRENCE_ID_PROPERTY_KEY];
+  if (typeof seriesId !== "string" || typeof start !== "string" || start === "") return;
+  const series = await getItemById(client, database.id, seriesId);
+  if (series === null || !isRegularStartOf(series.properties, start)) return;
+  const key = EVENT_OCCURRENCE_DATE_PROPERTY_KEY;
+  await setTrashedItemProperty(client, database.id, item.id, key, dayOfStart(start), { keepVersion: true });
 };
 
 /** Whether an entry of `exceptionDates` names the occurrence that starts at `start`. */

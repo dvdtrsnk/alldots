@@ -122,6 +122,7 @@ import {
   cancelledOccurrencePurgeHook,
   cancelledOccurrencePurgePreLockHook,
   cancelledOccurrenceRestoreHook,
+  trashedRegularDayHook,
   cancelledOccurrenceRestorePreLockHook,
 } from "./calendar/cancelledOccurrences.js";
 import {
@@ -572,6 +573,8 @@ const itemDeleteHooks: readonly ItemDeleteHook[] = [
   // A user's or agent's trash of an Event in a read-only account calendar is refused before any other hook runs.
   accountCalendarEventDeleteHook,
   boundEventDeleteGuard,
+  // The day of a trashed exception is kept while the start it names still tells it.
+  trashedRegularDayHook,
   nextOccurrenceSeriesItemDeleteHook,
   itemSearchDeleteHook,
   // A user's or agent's trash of a Mailboxes item is refused (only the mailbox removal, as the system writer,
