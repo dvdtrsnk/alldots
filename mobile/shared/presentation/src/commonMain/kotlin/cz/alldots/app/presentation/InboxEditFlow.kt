@@ -6,12 +6,12 @@ import cz.alldots.app.domain.InboxChoice
 import cz.alldots.app.domain.InboxChoiceKeys
 import cz.alldots.app.domain.InboxControl
 import cz.alldots.app.domain.InboxField
+import cz.alldots.app.domain.InboxFieldKeys
 import cz.alldots.app.domain.InboxInput
 import cz.alldots.app.domain.applying
 import cz.alldots.app.domain.change
 import cz.alldots.app.domain.idsOf
 import cz.alldots.app.domain.revisionOf
-import cz.alldots.app.domain.visibleFields
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.withLock
@@ -22,7 +22,10 @@ import kotlinx.coroutines.sync.withLock
  * write that fails is said so and the stack is read again, and a confirmation of the card into a space that waits for
  * that write is not sent.
  */
-internal class InboxEditFlow(private val context: InboxFlowContext) {
+internal class InboxEditFlow(
+    private val context: InboxFlowContext,
+    private val destinations: InboxDestinationFlow,
+) {
     private val model = context.model
 
     fun handle(action: InboxAction) {
@@ -42,9 +45,16 @@ internal class InboxEditFlow(private val context: InboxFlowContext) {
         val card = model.editable(action.cardId)
         val field = card?.fieldOf(action.key)
         if (card == null || field == null) return
-        val choice = model.choicesFor(card, field).firstOrNull { it.id == action.choiceId }
-            ?: InboxChoice(action.choiceId, "", none = action.choiceId == null)
+        val offered = model.offeredChoices(card, field).firstOrNull { it.id == action.choiceId }
+        // A project that is listed but not offered, a shared one the person does not own, is not written anywhere.
+        if (offered == null && field.key == InboxFieldKeys.PROJECT &&
+            model.choicesFor(card, field).any { it.id == action.choiceId }
+        ) {
+            return
+        }
+        val choice = offered ?: InboxChoice(action.choiceId, "", none = action.choiceId == null)
         when {
+            field.key == InboxFieldKeys.PROJECT && destinations.pick(card, choice) -> Unit
             field.key == InboxChoiceKeys.TYPE -> typed(card, action.choiceId)
             field.control == InboxControl.CHOICE ->
                 card.revisionOf(field, choice)?.let { write(card.id, InboxChange.Revise(it)) }
@@ -77,7 +87,7 @@ internal class InboxEditFlow(private val context: InboxFlowContext) {
         if (card != null && field != null) write(cardId, card.change(field, input))
     }
 
-    private fun InboxCard.fieldOf(key: String): InboxField? = visibleFields().firstOrNull { it.key == key }
+    private fun InboxCard.fieldOf(key: String): InboxField? = model.fieldsOf(this).firstOrNull { it.key == key }
 
     private fun write(cardId: String, change: InboxChange) {
         val card = model.card(cardId)
@@ -97,7 +107,11 @@ internal class InboxEditFlow(private val context: InboxFlowContext) {
             if (pending > 0) model.writing[cardId] = pending else model.writing.remove(cardId)
             when (answer) {
                 null -> context.render()
-                is Answer.Rejected -> context.changeFailed(cardId, InboxProblem.EDIT, answer.kind)
+                is Answer.Rejected -> {
+                    // A card with a project of its own gets it back when the write of the person's pick was refused.
+                    if (current?.hasProjectField() == true) model.lookAgain(cardId)
+                    context.changeFailed(cardId, InboxProblem.EDIT, answer.kind)
+                }
                 is Answer.Done -> saved(cardId, answer.value, pending)
             }
         }

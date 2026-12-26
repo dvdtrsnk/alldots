@@ -67,6 +67,10 @@ public struct InboxChoice: Equatable, Sendable, Identifiable {
     public let suggested: Bool
     public let none: Bool
     public let isNew: Bool
+    /// The space of a shared project offered as a choice.
+    public let spaceId: String?
+    /// The root of a shared project, which carries the mark.
+    public let isShared: Bool
 
     /// Unique within one control, which lists a choice once.
     public var identity: String { id ?? "none" }
@@ -84,7 +88,9 @@ public struct InboxChoice: Equatable, Sendable, Identifiable {
         disabled: Bool = false,
         suggested: Bool = false,
         none: Bool = false,
-        isNew: Bool = false
+        isNew: Bool = false,
+        spaceId: String? = nil,
+        isShared: Bool = false
     ) {
         self.id = id
         self.label = label
@@ -99,6 +105,8 @@ public struct InboxChoice: Equatable, Sendable, Identifiable {
         self.suggested = suggested
         self.none = none
         self.isNew = isNew
+        self.spaceId = spaceId
+        self.isShared = isShared
     }
 }
 

@@ -153,6 +153,7 @@ internal data class InboxOptionDto(
     val hint: String? = null,
     val suggested: Boolean = false,
     val none: Boolean = false,
+    val spaceId: String? = null,
 )
 
 /**

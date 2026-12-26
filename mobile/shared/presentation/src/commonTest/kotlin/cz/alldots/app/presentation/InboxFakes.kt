@@ -25,6 +25,7 @@ import cz.alldots.app.domain.InboxSpaces
 import cz.alldots.app.domain.InboxStack
 import cz.alldots.app.domain.InboxType
 import cz.alldots.app.domain.InboxValue
+import cz.alldots.app.domain.ItemTenants
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.applying
 
@@ -146,7 +147,7 @@ internal class ScriptedInboxSpaceDecisions : InboxSpaceDecisions {
 
 /** The spaces of a person who owns none. */
 internal fun noInboxSpaces() =
-    InboxSpaces(FakeSpaces(emptyList()), ScriptedInboxSpaceDecisions(), FakeSpaceCatalogs()::of)
+    InboxSpaces(FakeSharedProjects(emptyList()), ScriptedInboxSpaceDecisions(), ItemTenants())
 
 private val inboxTaskSchema = InboxSchema(
     "task",

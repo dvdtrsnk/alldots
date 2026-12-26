@@ -119,4 +119,5 @@ private fun InboxOptionDto.toChoice() = InboxChoice(
     disabled = disabled,
     suggested = suggested,
     none = none,
+    spaceId = spaceId,
 )

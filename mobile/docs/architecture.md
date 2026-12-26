@@ -1391,39 +1391,43 @@ list; such a view reads the pages it shows again every time, because the changes
 disappear with the ownership of a space. `MailThreadsState.fromCache` is `true` until the server answered; a failed
 refresh keeps the kept rows and raises `actionFailed`. Searches are not kept, and writes stay server calls.
 
-A person who owns a space can link threads of their own mail to its projects
+A person who owns or edits a shared project can add a conversation of their own mail to it and to its subprojects
 (`docs/architecture/domain-mail-and-inbox.md`, *Mail of a shared project*). The server answers a link as ids only, so
-`MailSpaceSharing` (`shared/domain`) reads the owned spaces, the open projects of the chosen one and the names of a
-linked project from the membership list and the space's own project list, which the offline set keeps like every read of
-a space; the open thread reads them again when the device learns something new. A thread shows the link as
-`MailThreadState.space` (`MailThreadSpaceFlow`, `shared/presentation`): `UNAVAILABLE` for a project its space does not
-have any more, which can only be changed or removed, and nothing at all once the space is lost. The link, the task and
-the copy of an attachment are personal requests that name a space (`HttpMailSpaceRepository`, `shared/data`), and a
+`MailSpaceSharing` (`shared/domain`) reads the shared projects the person may edit, the open projects that can be linked
+from the merged catalog, and the names of a linked project from the shared project and the merged project tree, which
+answers nothing for a tenant it could not read; the open thread reads them again when the device learns something new. A
+thread shows its links as `MailThreadState.space.links` (`MailThreadSpaceFlow`, `shared/presentation`), in the order of
+the server, and one project the server suggests (`suggested`) while the person can add it. A link to a project its shared
+project does not have any more is `UNAVAILABLE` and can only be removed, and nothing is shown once the shared project is
+lost. Adding is asked about first (`question`): all members will see the conversation, and `preview`, a dry run of the
+link, counts what they will see, or stays empty when the server cannot say. The link, its removal, the task and the copy
+of an attachment are personal requests that name a space and a project (`HttpMailSpaceRepository`, `shared/data`), and a
 `403` or `404` to one of them that names the space makes the app read the person's spaces again
-(`SpaceMembership.refusedNaming`); the removal of the link names no space. All four go out last (above). After each one
-the server carried out or gave a `MailSpaceRefusal` the thread is read again, and after every link or removal that
-failed: its answer may have been lost, and a task or a copy names the space and the project that are shown, which the
-server refuses when its own link names another one (`LINK_CHANGED`), so neither is sent until a read of the thread
-confirmed the link that is shown. A task keeps its `Idempotency-Key` until it is made or its name, day or project
-changes, so a retry after a lost answer makes no second one. What is kept on the device is the linked threads' rows, by
-view as above; a thread's detail, its link and the state of a copy are not kept. A project of a space has the row
-"Linked mail" only for the space's owner (`ItemState.ownsSpace`, which follows the role of `SpaceAccess`): it opens the
-personal thread list with `MailListStart.spaceProject`, which names the project it shows
+(`SpaceMembership.refusedNaming`). All go out last (above). After a task or a copy the server carried out or gave a
+`MailSpaceRefusal`, and after every link or removal, the thread is read again: the answer of a failed one may have been
+lost, and a server with one link per thread replaces the other one. A task or a copy names the project it goes to, which
+the server refuses when the thread has no such link (`LINK_CHANGED`), so after a failed write of a link neither is sent
+until a read of the thread confirmed that the link is there. A task keeps its `Idempotency-Key` until it is made or its
+name, day or project changes, so a retry after a lost answer makes no second one. What is kept on the device is the
+linked threads' rows, by view as above; a thread's detail, its links and the state of a copy are not kept. A project of a
+space has the row "Linked mail" only for the space's owner (`ItemState.ownsSpace`, which follows the role of
+`SpaceAccess`): it opens the personal thread list with `MailListStart.spaceProject`, which names the project it shows
 (`MailThreadsState.spaceProject`) and is one of the space's screens when the space is lost (*Apple routing*), while a
 thread opened from it and a reply are the person's own. Only the Apple app has these screens.
 
-A person who owns a space can confirm an Inbox card into one of its open projects
+A person who owns a shared project can confirm an Inbox card into one of its open projects
 (`docs/architecture/domain-mail-and-inbox.md`, *Confirming a card into a space*). `InboxCard.space` is what the server
 says of the card: `null` when it may not go, else the values that would stay behind, which the card shows by the labels
-of its own editor or of the schema, and the items its confirmation creates. A card that may go shows its destination
-(`InboxCardState.destination`, `InboxDestinationFlow` in `shared/presentation`) once the owned spaces are read and there
-is at least one: the personal tenant, or the chosen space and project, which hide the card's own project field unless
-that field is what makes the card invalid. With a space chosen it also lists what the space's members will read and the
-editor does not show at that moment (`InboxDestinationState.shared`, `InboxSharedMapping.kt`): values of the card's own
-item by label and text, every other item by its name and database with its other values, a value the app cannot write as
-text by its label alone, and values without a label once under one general name. The choice lives in the open Inbox and
-is stored nowhere. A card that Semp computes again keeps it until the new proposal is there, and it goes back to
-personal when the card may not go any more or the person does not own the space any more.
+of its own editor or of the schema, and the items its confirmation creates. The project field of such a card offers the
+owned shared projects beside the personal ones, and a card without that field, other than a recording's, gets one once
+the person owns a shared project. A card whose chosen project is shared shows its destination
+(`InboxCardState.destination`, `InboxDestinationFlow` in `shared/presentation`), and it also lists what the members will
+read and the editor does not show at that moment (`InboxDestinationState.shared`, `InboxSharedMapping.kt`): values of the
+card's own item by label and text, every other item by its name and database with its other values, a value the app
+cannot write as text by its label alone, and values without a label once under one general name. The choice lives in the
+open Inbox and is stored nowhere. While Semp computes a card again it keeps a project the person picked; one that an
+earlier proposal gave is dropped once the card's own project has another value. The card goes back to personal when it
+may not go any more or the person does not own the shared project any more.
 
 The confirmation into a space (`InboxSpaceDecisions`, `HttpInboxSpaceRepository` in `shared/data`) is not queued: it and
 the undo of it go out last (above), so offline both fail, and the card keeps its place in the stack, busy, until the server
@@ -1439,7 +1443,7 @@ without its answer the card stays. A card that Semp computed again into one of a
 decided like any other. A decision that was handed to `shared/data` goes on when the Inbox is closed, and one that still
 waits for an earlier change of the card is dropped
 (`docs/adr/2026-12-23-mobile-an-inbox-decision-about-a-space-outlives-its-screen.md`). The notice after a confirmation
-names the space and opens the created item there (`InboxEffect.OpenItem` with the space). The undo names the items that
+names the shared project and opens the created item in its space (`InboxEffect.OpenItem` with the space). The undo names the items that
 stay in a space the person does not own any more, and the item whose change by a member refuses it. The server refuses
 an edit of a captured item whose card is confirmed into a space (`409 inbox_card_in_space`): the Journal shows it as
 `InboxItemRefusal`, and so does the list of the refused changes when the edit was queued. Only the Apple app offers the
