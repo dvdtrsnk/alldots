@@ -268,6 +268,11 @@ import {
   taskSeriesItemRestorePreLockHook,
 } from "./tasks/taskSeriesTrash.js";
 import { threadValueEdgeDeleteHook, threadValueEdgeWriteHook } from "./mail/threadValueEdges.js";
+import {
+  mailboxlessProjectPurgePreLockHook,
+  mailboxlessThreadEdgeDeleteHook,
+  mailboxlessThreadRestoreHook,
+} from "./mail/mailboxlessThreads.js";
 import { transcriptSpeakerEdgeWriteHook } from "./transcription/transcriptionSpeakerEdges.js";
 import { transcriptProblemDeleteHook } from "./transcription/transcriptProblemDeleteHook.js";
 import { transcriptSpeakerSuggestionEdgeChangedHook } from "./transcription/transcriptSpeakerSuggestion.js";
@@ -458,6 +463,7 @@ const itemPurgePreLockHooks: readonly (readonly [string, ItemPurgePreLockHook])[
   [PROJECTS_MODULE_ID, projectSpaceRootPreLockHook],
   // What a purged project or parent task held in a project space gets the root, once the purge removed its edges.
   [PROJECTS_MODULE_ID, projectSpaceProjectPurgePreLockHook],
+  [PROJECTS_MODULE_ID, mailboxlessProjectPurgePreLockHook],
   [TASKS_MODULE_ID, taskTreeItemPurgePreLockHook],
   // Under the lock of the task tree.
   [TASKS_MODULE_ID, projectSpaceTaskPurgePreLockHook],
@@ -648,6 +654,7 @@ const itemRestoreHooks: readonly ItemRestoreHook[] = [
   // A restored mailbox without a sync state gets a default one; its folders and messages of its deletion epoch
   // return.
   mailboxItemRestoreHook,
+  mailboxlessThreadRestoreHook,
   mailThreadChangeItemRestoreHook,
   // Restore brings back the subpages of the item's deletion epoch.
   hostItemRestoreHook,
@@ -704,6 +711,7 @@ const relationEdgeWriteHooks: readonly RelationEdgeWriteHook[] = [
 
 const relationEdgeDeleteHooks: readonly RelationEdgeDeleteHook[] = [
   threadValueEdgeDeleteHook,
+  mailboxlessThreadEdgeDeleteHook,
   inboxTypeEdgeDeleteHook,
   inboxSourceEdgeDeleteHook,
   // A user's or agent's move of an Event out of a read-only account calendar.

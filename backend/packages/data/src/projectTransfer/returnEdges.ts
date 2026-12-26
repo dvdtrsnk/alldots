@@ -112,7 +112,7 @@ async function bothExist(client: PoolClient, itemA: string, itemB: string): Prom
 type Inserted = "inserted" | "present" | "refused";
 
 /** Inserts one edge unless it is there, its relation has no room, or what it names is gone. */
-async function insertEdgeWithRoom(client: PoolClient, edge: ReturnedEdge): Promise<Inserted> {
+export async function insertEdgeWithRoom(client: PoolClient, edge: ReturnedEdge): Promise<Inserted> {
   const params = [edge.definitionId, edge.itemA, edge.itemB];
   const present = await client.query(
     `SELECT 1 FROM item_relations

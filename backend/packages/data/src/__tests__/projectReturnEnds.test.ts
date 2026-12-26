@@ -213,28 +213,22 @@ describe("a return that cannot run yet or at all", () => {
     expect((await endShare(pool, owner, projectId)).id).not.toBe(transfer.id);
   });
 
-  // Without the attachment no other part of the move refuses: the messages alone have to.
-  it.each([true, false])(
-    "is refused while the space keeps mail (with an attachment: %s), which stays with the space",
-    async (attached) => {
-      await asEditor(shared, () => seedKeptMail(pool, { userId: shared.editor.userId, projectId }));
-      if (!attached) {
-        await adminPool.query("DELETE FROM mail_attachments WHERE tenant_id = $1", [shared.spaceId]);
-        await adminPool.query("DELETE FROM blobs WHERE tenant_id = $1", [shared.spaceId]);
-      }
-      const transfer = await endShare(pool, owner, projectId);
+  it("brings the mail the space keeps back to the owner", async () => {
+    await asEditor(shared, () => seedKeptMail(pool, { userId: shared.editor.userId, projectId }));
+    // The fixture stores no bytes; the transfer of a stored attachment is covered with real ones.
+    await adminPool.query("DELETE FROM mail_attachments WHERE tenant_id = $1", [shared.spaceId]);
+    await adminPool.query("DELETE FROM blobs WHERE tenant_id = $1", [shared.spaceId]);
+    const transfer = await endShare(pool, owner, projectId);
 
-      await runTransfer(pool, transfer.id);
+    await runTransferStrictly(pool, transfer.id);
 
-      expect(await transfersOf(adminPool, projectId)).toMatchObject([
-        { state: "done" },
-        { state: "failed", error_code: "project_not_shareable" },
-      ]);
-      expect(await tenantStatus(adminPool, shared.spaceId)).toBe("active");
-      const kept = await adminPool.query("SELECT 1 FROM mail_message_meta WHERE tenant_id = $1", [shared.spaceId]);
-      expect(kept.rows).toHaveLength(1);
-    },
-  );
+    const messages = await adminPool.query("SELECT mailbox_item_id FROM mail_message_meta WHERE tenant_id = $1", [
+      owner.tenantId,
+    ]);
+    expect(messages.rows).toEqual([{ mailbox_item_id: null }]);
+    const kept = await adminPool.query("SELECT 1 FROM mail_message_meta WHERE tenant_id = $1", [shared.spaceId]);
+    expect(kept.rows).toEqual([]);
+  });
 
   it.each([
     ["while the space is read", (target: Pool) => failingStatement(target, "DELETE FROM item_relations", { times: 1 })],
