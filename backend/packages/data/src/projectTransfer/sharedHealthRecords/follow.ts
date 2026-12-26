@@ -58,6 +58,16 @@ export async function lockSharing(client: PoolClient, spaceId: string, userId: s
   return (await lockActiveMembership(client, spaceId, userId))?.role ?? null;
 }
 
+/**
+ * For work that is not done while the space takes nothing of the person: a step that makes its rows, a removal that its
+ * copy has to lose.
+ */
+export async function requireSharing(client: PoolClient, spaceId: string, userId: string): Promise<void> {
+  if ((await lockSharing(client, spaceId, userId)) === null) {
+    throw new NotFoundError(`The space ${spaceId} takes no health record of the person`);
+  }
+}
+
 /** A file whose bytes are not at the key reserved for them yet. */
 interface Missing {
   itemId: string;
@@ -69,7 +79,8 @@ interface Missing {
 
 /**
  * With `consentTo` the run is the person's say that the record is shown at that project, written into their tenant by the
- * first attempt only. Returns the id of the copy, `null` when the space has no row of the record.
+ * first attempt only, and again should the space's row go while the run lasts. Returns the id of the copy, `null` when
+ * the space has no row of the record.
  */
 export async function followHealthRecord(
   pool: Pool,
@@ -81,6 +92,11 @@ export async function followHealthRecord(
   for (let attempt = 1; attempt <= ATTEMPTS; attempt += 1) {
     const { record, seen } = await readBoth(pool, ref, consent);
     consent = undefined;
+    // A run that read the person's tenant before the say took the row away: the say makes it again.
+    if (!record && consentTo !== undefined && attempt > 1) {
+      consent = consentTo;
+      continue;
+    }
     if (!record || !seen) return null;
     const written = await inOwnTransaction(pool, ref.spaceId, (client) =>
       writeSeen(client, { ref, record, seen, storages }),
@@ -218,9 +234,9 @@ async function readShown(
 }
 
 /**
- * Deletes the person's row after the space's row went: with a purged original or with the membership, and only what the
- * run has seen, so that a later say of the person stays. A record that is shown nowhere keeps both rows, by which a
- * purge of its original finds them.
+ * Deletes the person's row after the space's row went: with a purged original or with the membership. A row that shows
+ * something by now has a later say of the person, which stays unless the original is gone. A record that is shown
+ * nowhere keeps both rows, by which a purge of its original finds them.
  */
 async function forgetShown(pool: Pool, ref: RecordRef, revision: string): Promise<void> {
   const { spaceId, personalTenantId, originalId } = ref;
@@ -228,6 +244,7 @@ async function forgetShown(pool: Pool, ref: RecordRef, revision: string): Promis
     const [row] = await store.lockShownRows(client, { spaceTenantId: spaceId, originalId });
     if (!row || BigInt(row.revision) > BigInt(revision)) return;
     const gone = (await readRecordOriginal(client, originalId)).state === "gone";
+    if (!gone && row.shownProjectIds.length > 0) return;
     if (gone) await deleteRecordProjectLinks(client, spaceId, originalId);
     await store.deleteShownRow(client, spaceId, originalId);
   });

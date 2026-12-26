@@ -26,7 +26,11 @@ import { expandItemRelations } from "../chokePoint/relationExpansion.js";
 import type { CollectionMetadataResolver } from "../manifest/collectionMetadata.js";
 import { createSubpageWithClient } from "../docs/pageOperations.js";
 import { removePointerEdge, writePointerEdge } from "../projectTransfer/pointerEdges.js";
-import { handleEraseSharedHealthOfAccountTask } from "../projectTransfer/sharedHealthRecords/lifecycle.js";
+import {
+  eraseRecordsOfMember,
+  handleEraseSharedHealthOfAccountTask,
+} from "../projectTransfer/sharedHealthRecords/lifecycle.js";
+import { followHealthRecord } from "../projectTransfer/sharedHealthRecords/follow.js";
 import { handleDeleteSharedHealthBytesTask } from "../projectTransfer/sharedHealthRecords/bytesJob.js";
 import { bringIntoSharedProject, handleSyncSharedCopyTask } from "../projectTransfer/syncSharedCopy.js";
 import { writePageTextBlocks } from "../testSupport/pageFixtures.js";
@@ -1234,6 +1238,73 @@ describe("a record of two shared projects", () => {
   });
 });
 
+/** A promise the test resolves itself. */
+function signal(): { promise: Promise<void>; resolve: () => void } {
+  let resolve: () => void = () => {};
+  const promise = new Promise<void>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+}
+
+describe("a say given after a leave whose job has not run", () => {
+  /** A shared record whose person left and is a member again, with the job of the leave still queued. */
+  async function leftAndBack() {
+    const scene = await newScene();
+    const { spaceId } = scene.shared;
+    await runInTenant(spaceId, () =>
+      withTransaction(pool, (client) => eraseRecordsOfMember(client, spaceId, scene.owner.userId)),
+    );
+    const ref = {
+      spaceId,
+      personalTenantId: scene.owner.tenantId,
+      userId: scene.owner.userId,
+      originalId: scene.record,
+    };
+    const say = (through: Pool = pool) => followHealthRecord(through, ref, undefined, scene.root);
+    const expectShown = async (copyId: string | null) => {
+      expect(await idsIn(spaceId, [copyId!])).toBe(1);
+      const { rows } = await adminPool.query<{ shown: string[] }>(
+        `SELECT shown_project_ids AS shown FROM project_transfer_copies
+          WHERE tenant_id = $1 AND kind = 'healthRecord' AND original_id = $2`,
+        [scene.owner.tenantId, scene.record],
+      );
+      expect(rows).toEqual([{ shown: [scene.root] }]);
+    };
+    return { ref, say, expectShown };
+  }
+
+  it("is not undone by that job", async () => {
+    const { say, expectShown } = await leftAndBack();
+    const copyId = await say();
+    await drain();
+    await expectShown(copyId);
+  });
+
+  it("stays when the job read the person's tenant before it and writes the space after it", async () => {
+    const { ref, say, expectShown } = await leftAndBack();
+    await clearQueue(adminPool);
+    const consented = signal();
+    const jobDone = signal();
+    let request: Promise<string | null> | undefined;
+    await followHealthRecord(
+      // The job's second transaction is the one of the person's tenant.
+      runningAfterCommit(pool, 2, async () => {
+        request = say(
+          runningAfterCommit(pool, 2, async () => {
+            consented.resolve();
+            await jobDone.promise;
+          }),
+        );
+        await consented.promise;
+      }),
+      ref,
+    );
+    jobDone.resolve();
+    await expectShown(await request!);
+  });
+});
+
 describe("a sync that runs while the copy is ended", () => {
   it.each([
     ["the removal", "first"],
@@ -1718,6 +1789,25 @@ describe("the settle step", () => {
     expect(await queuedJobs(adminPool)).toContainEqual(
       expect.objectContaining({ task: CORE_TASK_NAMES.SYNC_SHARED_COPY, tenantId: personalTenantId }),
     );
+  });
+});
+
+describe("a removal in a space that is not active", () => {
+  it("fails and leaves the link with the copy that has it", async () => {
+    const scene = await newScene();
+    await setTestTenantStatus(adminPool, scene.shared.spaceId, "suspended");
+    await expect(
+      removeOwnRecordLink(pool, {
+        userId: scene.owner.userId,
+        personalTenantId: scene.owner.tenantId,
+        spaceId: scene.shared.spaceId,
+        originalId: scene.record,
+        projectId: scene.root,
+      }),
+    ).rejects.toThrow("takes no health record");
+    expect(await projectLinks(scene.owner, scene.record, scene.root)).toBe(1);
+    expect(await idsIn(scene.shared.spaceId, [scene.copy])).toBe(1);
+    await clearQueue(adminPool);
   });
 });
 

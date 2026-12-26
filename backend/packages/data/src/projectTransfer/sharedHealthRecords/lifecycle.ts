@@ -17,7 +17,7 @@ import { transferStorages, type TransferStorages } from "../transferStorage.js";
 import { deleteRecordBytes } from "./bytesJob.js";
 import type { TransferRun, TransferStep } from "../transferSteps.js";
 import { enqueueByteDeletion, eraseCopies, takeCopies, type ErasedBytes } from "./erase.js";
-import { followHealthRecord, hasCopy, lockSharing, requireEditor } from "./follow.js";
+import { followHealthRecord, hasCopy, lockSharing, requireEditor, requireSharing } from "./follow.js";
 import { readRecordOriginal } from "./readOriginal.js";
 import { asHealthCopyWriter, inOwnTransaction } from "./scope.js";
 import * as store from "./store.js";
@@ -63,9 +63,7 @@ export const shareProjectHealthRecords: TransferStep = {
     for (let from = 0; from < rows.length; from += SETTLE_BATCH) {
       await inOwnTransaction(pool, spaceTenantId, async (client) => {
         // The step is not done while a shown record has no row, so it fails and is run again.
-        if ((await lockSharing(client, spaceTenantId, ownerUserId)) === null) {
-          throw new Error(`The space ${spaceTenantId} takes no health record of its project's owner`);
-        }
+        await requireSharing(client, spaceTenantId, ownerUserId);
         await hold(client);
         for (const row of rows.slice(from, from + SETTLE_BATCH)) {
           const record = { userId: ownerUserId, sourceItemId: row.originalId };
@@ -147,8 +145,9 @@ export async function removeOwnRecordLink(
     return null;
   });
   if (copyId === null) return;
-  const marked = await inOwnTransaction(pool, spaceId, async (client) => {
-    if ((await lockSharing(client, spaceId, userId)) === null) return false;
+  await inOwnTransaction(pool, spaceId, async (client) => {
+    // Where the space takes nothing, the link stays with the copy that has it.
+    await requireSharing(client, spaceId, userId);
     // Between the move and the settle step there is no row yet to write the removal on.
     await store.insertRecord(client, { itemId: copyId, userId, sourceItemId: originalId });
     const record = await store.lockRecordOfSource(client, userId, originalId);
@@ -159,10 +158,8 @@ export async function removeOwnRecordLink(
     if ((await listShownAt(client, record.itemId)).length === 0) await eraseCopies(client, [record.itemId]);
     if (edges > 0) await publishSyncReset(client);
     await queueInOwnerTenant(client, spaceId, record);
-    return true;
   });
-  if (marked) await followHealthRecord(pool, { spaceId, personalTenantId, userId, originalId });
-  else await inOwnTransaction(pool, personalTenantId, unshow);
+  await followHealthRecord(pool, { spaceId, personalTenantId, userId, originalId });
 }
 
 /** Returns how many edges went; there is none where no copy is made yet. */

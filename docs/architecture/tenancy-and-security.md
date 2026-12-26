@@ -587,8 +587,10 @@ nobody edits. Everything of it is in `projectTransfer/sharedHealthRecords/`, the
   owner or editor may link a record to a task and take it off a project. A copy is written past the domain hooks, so
   nothing is transcribed and no rule fires.
 - The bytes of a copy are the copy's alone to the members: an upload that would be matched to them by content hash, a
-  recording included, and a value of another item that would name their blob are `403 health_record_locked`, and the
-  transcription job ends without reading a file of a copy. The same bytes in the person's own tenant are untouched.
+  recording included, and a value of another item that would name their blob are `403 health_record_locked`, because
+  another reference would keep the bytes after the copy is erased; the transcription job ends without reading a file of
+  a copy, because a recording of a copy is never sent to a provider from the shared project. The same bytes in the
+  person's own tenant are untouched.
 - **Following.** `syncSharedCopy` compares the whole and replaces the copy's pages. It goes on while the person is a
   member, also a viewer. In a space that is not active a run adds nothing.
 - **One transaction per tenant**, the same for the job, the request that brings a record in and what follows the person's
@@ -602,7 +604,9 @@ nobody edits. Everything of it is in `projectTransfer/sharedHealthRecords/`, the
   unreferenced blobs; the bytes by `deleteSharedHealthBytes`): the link removed by either side, the last live project of
   the space gone, the membership ended, the end of the sharing (before the content moves back). An original in the trash
   erases the copy and keeps the record's row suspended until it is restored. A record shown nowhere keeps the space's
-  row and the person's, until its original is purged, the membership ends or the sharing ends.
+  row and the person's, until its original is purged, the membership ends or the sharing ends. A run deletes the person's
+  row only when it shows nothing or the original is gone, so a say given while the run lasted stays, and the request
+  makes the space's row again. A person's removal of their link fails in a space that takes nothing of them.
 - **A deleted account** ends its memberships from the personal tenant, which queues `eraseSharedHealthOfAccount` for
   each space. The purge of the account erases what is left in every space the person was in, bytes included, before it
   drops the memberships, and does not finish while that fails. The purge of a space deletes its copies with its other
