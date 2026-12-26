@@ -5,7 +5,6 @@ import cz.alldots.app.core.TimelineVisibility
 import cz.alldots.app.domain.ItemChange
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.Schedule
-import cz.alldots.app.domain.TaskScope
 import cz.alldots.app.domain.WorkItem
 import io.ktor.client.engine.mock.respond
 import io.ktor.http.HttpMethod
@@ -14,9 +13,7 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
@@ -45,11 +42,9 @@ private fun taskJson(visibility: String?) =
     """{"id":"$TASK","databaseId":"$TASKS_ID","version":"3","properties":{"name":"Water","assignees":["u1"]""" +
         (visibility?.let { ""","timelineVisibility":"$it"""" } ?: "") + "}}"
 
-private fun obj(text: String): JsonObject = ApiJson.parseToJsonElement(text).jsonObject
-
 private fun jsonObject(vararg pairs: Pair<String, JsonElement>) = JsonObject(mapOf(*pairs))
 
-/** A member's day in a space: the query that lists it, the value that reads it and the switch that writes it. */
+/** A member's day in a space: the value that reads it and the switch that writes it. */
 class SpaceMemberDayTest {
     private fun recorder(visibility: String? = null) = Recorder { request ->
         val path = request.url.encodedPath
@@ -64,35 +59,6 @@ class SpaceMemberDayTest {
     }
 
     private fun task() = WorkItem(ItemKind.TASK, TASK, "v1", "Water", Schedule("2026-12-19", null, null))
-
-    @Test fun `the member's day query is the Today filter of a shown task or an assigned one with no value`() =
-        runTest {
-            val recorder = recorder()
-            val api = recorder.api.inSpace(SPACE_A)
-
-            val answer = HttpTaskRepository(ItemsApi(api), ItemWrites(api)).todayOfMember("u1")
-
-            assertIs<RepositoryResult.Content<List<WorkItem>>>(answer)
-            val query = recorder.requests.indexOfFirst { it.url.encodedPath.endsWith("/query") }
-            assertEquals("$WIRE_SPACE/api/databases/$TASKS_ID/query", recorder.requests[query].url.encodedPath)
-            val filter = recorder.bodyJson(query).getValue("filter").jsonObject
-            assertEquals("and", filter.getValue("type").jsonPrimitive.content)
-            val nodes = filter.getValue("nodes").jsonArray
-            assertEquals(2, nodes.size)
-            assertEquals(TaskFilters.forScope(TaskScope.TODAY), nodes[0])
-            assertEquals(
-                obj(
-                    """{"type":"or","nodes":[
-                      {"type":"equals","property":"timelineVisibility","value":"shown"},
-                      {"type":"and","nodes":[
-                        {"type":"is_empty","property":"timelineVisibility"},
-                        {"type":"in","property":"assignees","value":["u1"]}
-                      ]}
-                    ]}""",
-                ),
-                nodes[1],
-            )
-        }
 
     @Test fun `a task reads the member's own value of its place in the day`() = runTest {
         val cases = mapOf(

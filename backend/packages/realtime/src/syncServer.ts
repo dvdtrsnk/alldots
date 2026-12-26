@@ -67,6 +67,7 @@ export interface SyncServer {
 /** The only `type` values a drop warning may name. */
 const KNOWN_MESSAGE_TYPES: ReadonlySet<string> = new Set<RealtimeMessage["type"] | AgentStreamMessage["type"]>([
   "invalidation",
+  "reset",
   "doc_update",
   "agent_run_event",
   "notification_created",
@@ -201,7 +202,11 @@ export async function createSyncServer(pool: Pool, options: SyncServerOptions): 
   }
 
   function forgetSpace(client: WebSocket, spaceId: string): void {
-    docSync.closeSpaceDocs(client, spaceId);
+    const identity = identityByClient.get(client);
+    const user = identity && { userId: identity.userId, personalTenantId: identity.tenantId };
+    docSync.closeSpaceDocs(client, spaceId, user).catch((err: unknown) => {
+      logger.error({ err }, "Sync server could not say where a closed page went");
+    });
     invalidationCoalescer.discardSpace(client, spaceId);
   }
 
@@ -234,7 +239,10 @@ export async function createSyncServer(pool: Pool, options: SyncServerOptions): 
         return;
       }
       for (const client of clients) {
-        if (identityByClient.has(client)) applySpaces(client, read, generation, closesBefore);
+        if (identityByClient.has(client)) {
+          applySpaces(client, read, generation, closesBefore);
+          sendWithBackpressure(client, JSON.stringify({ type: "spaces" } satisfies OutboundFrame));
+        }
       }
     } finally {
       refreshesInFlight -= 1;
@@ -292,10 +300,11 @@ export async function createSyncServer(pool: Pool, options: SyncServerOptions): 
       if (!frame) return;
       switch (frame.type) {
         case "doc:open": {
+          const user = { userId: identity.userId, personalTenantId: identity.tenantId };
           const open =
             frame.spaceId === undefined
-              ? docSync.handleOpen(ws, identity.tenantId, frame.docId)
-              : docSync.handleOpen(ws, frame.spaceId, frame.docId, memberOf(ws, frame.spaceId));
+              ? docSync.handleOpen(ws, identity.tenantId, frame.docId, undefined, user)
+              : docSync.handleOpen(ws, frame.spaceId, frame.docId, memberOf(ws, frame.spaceId), user);
           open.catch((err: unknown) => {
             logger.error({ err }, "Sync server failed to handle doc:open");
           });
@@ -549,6 +558,13 @@ export async function createSyncServer(pool: Pool, options: SyncServerOptions): 
               ) {
                 client.close(SESSION_REVOKED_CLOSE_CODE, "session revoked");
               }
+            }
+            return;
+          }
+          case "reset": {
+            // A device reads everything again after `spaces`; no client sees a frame of the reset itself.
+            for (const client of wss.clients) {
+              if (isRecipient(client, tenantId)) sendWithBackpressure(client, JSON.stringify({ type: "spaces" }));
             }
             return;
           }

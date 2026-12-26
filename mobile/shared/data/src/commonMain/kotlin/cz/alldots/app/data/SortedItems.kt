@@ -8,6 +8,7 @@ import cz.alldots.app.domain.PropertyKind
 import cz.alldots.app.domain.SortSpec
 
 private const val CREATED_AT = "createdAt"
+private const val UPDATED_AT = "updatedAt"
 
 /**
  * The order of items of several tenants under the sort of [query], comparing as the server does: an item without a
@@ -39,11 +40,7 @@ private fun compareBy(
 ): Int {
     val property = spec.propertyKey?.let(database::property)
     val result = when {
-        property == null && spec.systemKey == CREATED_AT ->
-            missingLast(first.createdAt.ifEmpty { null }, second.createdAt.ifEmpty { null }, spec) { a, b ->
-                a.compareTo(b)
-            }
-        property == null -> 0
+        property == null -> missingLast(first.stamp(spec), second.stamp(spec), spec) { a, b -> a.compareTo(b) }
         property.kind == PropertyKind.SELECT -> {
             val positions = property.options.withIndex().associate { it.value.key to it.index }
             fun position(item: CollectionItem) =
@@ -56,6 +53,13 @@ private fun compareBy(
     }
     return result
 }
+
+/** The item timestamp [spec] sorts by, `null` for none. */
+private fun CollectionItem.stamp(spec: SortSpec): String? = when (spec.systemKey) {
+    CREATED_AT -> createdAt
+    UPDATED_AT -> updatedAt
+    else -> ""
+}.ifEmpty { null }
 
 private fun <T : Any> missingLast(first: T?, second: T?, spec: SortSpec, compare: (T, T) -> Int): Int = when {
     first == null && second == null -> 0

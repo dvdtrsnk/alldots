@@ -9,7 +9,10 @@ import { TRANSFER_PARTS } from "./transferParts.js";
 const libraryImage = { holds: ["blob"], never: "the library never moves" } as const satisfies ColumnClass;
 const mailItem = { holds: ["item"], never: "mail never moves" } as const satisfies ColumnClass;
 
-/** Tables of the tenant or its owner alone: mail, credentials, settings, the Inbox, the library, exports. */
+/**
+ * Tables of the tenant or its owner alone: mail, credentials, settings, the Inbox, the library, exports. A share moves
+ * no mail row; the return takes the mail a space keeps itself (`returnMail.ts`).
+ */
 const STAYING: PartClasses = {
   tables: {
     app_preferences: { class: "stays", columns: { user_id: "user" } },
@@ -56,6 +59,14 @@ const STAYING: PartClasses = {
       columns: { id: "row", message_item_id: "item", blob_id: "blob" },
       keys: { mail_attachments_pkey: "rowStays" },
     },
+    moved_ids: {
+      class: "stays",
+      columns: {
+        space_tenant_id: { holds: ["tenant"], never: "names a space that has ended" },
+        old_id: { holds: ["item", "database", "row"], never: "names what a space called it" },
+        new_id: { holds: ["item", "database", "row"], never: "names what the owner calls it" },
+      },
+    },
     mail_drafts: {
       class: "stays",
       columns: {
@@ -68,6 +79,8 @@ const STAYING: PartClasses = {
         bcc_recipients: [],
         agent_run_id: [],
         conversation_id: [],
+        reply_to_space_id: { holds: ["tenant"], never: "names a space" },
+        reply_to_email_id: [],
       },
       keys: { mail_drafts_pkey: "rowStays" },
     },
@@ -110,14 +123,6 @@ const STAYING: PartClasses = {
     mail_thread_aliases: { class: "stays", columns: { from_thread_id: [], to_thread_id: "row" } },
     mail_thread_change_counters: { class: "stays", columns: { epoch: [] } },
     mail_thread_changes: { class: "stays", columns: { thread_id: [] } },
-    mail_thread_space_links: {
-      class: "stays",
-      columns: {
-        thread_id: "row",
-        space_tenant_id: { holds: ["tenant"], never: "names a space" },
-        project_item_id: { holds: ["item"], never: "names a project of a space" },
-      },
-    },
     mail_threads: {
       class: "stays",
       columns: { id: "row", item_id: mailItem },
@@ -135,6 +140,12 @@ const STAYING: PartClasses = {
       class: "stays",
       columns: { id: "row", notification_id: "row", push_subscription_id: "row" },
       keys: { push_deliveries_pkey: "rowStays", push_deliveries_pair_idx: "rowStays" },
+    },
+    // Rows of a space alone: a share finds none, and the return erases them.
+    shared_mail_messages: { class: "stays", columns: { email_id: "row", user_id: [], source_email_id: [] } },
+    shared_mail_sources: {
+      class: "stays",
+      columns: { thread_id: [], user_id: [], source_thread_id: [], project_item_id: [] },
     },
     tenant_app_modules: { class: "stays", columns: {} },
     tenant_exports: {
@@ -170,6 +181,10 @@ const STAYING: PartClasses = {
     [CORE_TASK_NAMES.MAIL_ACCOUNT_SYNC]: "stays",
     [CORE_TASK_NAMES.MAIL_ACCOUNT_SYNC_SWEEP]: "none",
     [CORE_TASK_NAMES.MAIL_SENT_COPY]: "none",
+    [CORE_TASK_NAMES.SHARE_MAIL_THREAD]: "stays",
+    [CORE_TASK_NAMES.SHARE_MAIL_REPLY]: "stays",
+    [CORE_TASK_NAMES.SHARED_MAIL_SETTLE]: "none",
+    [CORE_TASK_NAMES.SHARED_MAIL_BYTES]: "none",
     [CORE_TASK_NAMES.MAIL_SEARCH_REINDEX_SWEEP]: "none",
     [CORE_TASK_NAMES.MAIL_OAUTH_STATES_SWEEP]: "none",
     [CORE_TASK_NAMES.MAIL_CONTENT_CACHE_SWEEP]: "none",

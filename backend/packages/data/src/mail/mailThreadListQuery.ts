@@ -140,7 +140,7 @@ export function mailThreadCopyCtes(
       AND NOT EXISTS (SELECT 1 FROM mail_drafts d WHERE d.tenant_id = m.tenant_id AND d.email_item_id = i.id AND d.sent_at IS NULL)))
 ), copy_stats AS (
   SELECT thread_id, bool_or(attached) AS has_attachment, bool_or(flagged) AS flagged,
-    bool_or(received AND NOT is_read) AS unread
+    bool_or(received AND NOT is_read AND mailbox_item_id IS NOT NULL) AS unread
   FROM copies GROUP BY thread_id
 ), thread_subject AS (
   -- The conversation's subject is its earliest message's, so a reply or a bounce threaded later does not rename it.
@@ -162,7 +162,7 @@ export const MAIL_SEARCH_MESSAGES_CTE = `search_messages AS (
       AND (CASE WHEN fd.email_is_a THEN r.item_a ELSE r.item_b END) = i.id
       JOIN items f ON f.tenant_id = m.tenant_id AND f.database_id = (SELECT folders FROM schema_ids)
         AND f.id = CASE WHEN fd.email_is_a THEN r.item_b ELSE r.item_a END AND f.deleted_at IS NULL
-      WHERE f.properties->>'specialPurpose' IN ('drafts', 'sent')) AS excluded_from_unread
+      WHERE f.properties->>'specialPurpose' IN ('drafts', 'sent')) OR m.mailbox_item_id IS NULL AS excluded_from_unread
   FROM mail_message_meta m JOIN items i ON i.tenant_id = m.tenant_id AND i.id = m.item_id
     AND i.database_id = (SELECT emails FROM schema_ids)
   WHERE m.tenant_id = app_tenant_default() AND m.thread_id IS NOT NULL AND i.deleted_at IS NULL
@@ -296,8 +296,13 @@ export async function listMailThreads(
     );
     if (!folder.rows.length) throw new NotFoundError("Folder not found");
   }
+  // A thread without a mailbox is in no folder, so it shows in the lists of its project and of a person on it.
+  const related =
+    filters.box === "inbox" && (filters.projectId || filters.personId)
+      ? ` OR (($6::uuid IS NOT NULL OR $7::uuid IS NOT NULL) AND ${mailThreadPredicates.mailboxless})`
+      : "";
   const predicates: string[] = [
-    `($4::uuid IS NOT NULL OR $8::uuid IS NOT NULL OR $9::uuid[] IS NOT NULL OR ${mailThreadPredicates[filters.box]})`,
+    `($4::uuid IS NOT NULL OR $8::uuid IS NOT NULL OR $9::uuid[] IS NOT NULL OR ${mailThreadPredicates[filters.box]}${related})`,
     `($8::uuid IS NULL OR l.thread_id = $8::uuid)`,
     `($9::uuid[] IS NULL OR l.thread_id = ANY($9::uuid[]))`,
     `($10::uuid[] IS NULL OR l.thread_id = ANY($10::uuid[]))`,
@@ -342,8 +347,11 @@ WITH ${mailThreadCopyCtes(8, { threadIdsParameter: 10 })}, thread_project AS (
     AND i.id = CASE WHEN rd.property_id_a = p.id THEN r.item_b ELSE r.item_a END OFFSET 0) person
   WHERE m.tenant_id = app_tenant_default()
 ), ${MAIL_SEARCH_MESSAGES_CTE}, dedup AS (
-  SELECT DISTINCT ON (thread_id, message_id) thread_id, message_id, item_id, activity, subject, envelope, preview_text
-  FROM copies ORDER BY thread_id, message_id, activity DESC NULLS LAST, item_id DESC
+  -- A message without a mailbox is never a second copy: in a space two senders may use one Message-ID.
+  SELECT DISTINCT ON (thread_id, CASE WHEN mailbox_item_id IS NULL THEN item_id::text ELSE message_id END)
+    thread_id, message_id, item_id, activity, subject, envelope, preview_text
+  FROM copies ORDER BY thread_id, CASE WHEN mailbox_item_id IS NULL THEN item_id::text ELSE message_id END,
+    activity DESC NULLS LAST, item_id DESC
 ), thread_stats AS (
   SELECT thread_id, count(*)::int AS message_count FROM dedup GROUP BY thread_id
 ), latest AS (

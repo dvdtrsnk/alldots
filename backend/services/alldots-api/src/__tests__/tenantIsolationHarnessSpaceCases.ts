@@ -4,6 +4,7 @@ import { Readable } from "node:stream";
 import { beforeAll, describe, expect, it } from "vitest";
 import { composeProjectAgentGuidanceMarkdown, fingerprintGuidanceDriftSubject, runInTenant } from "@alldots/shared";
 import { createTestTenant } from "@alldots/data/testSupport";
+import { seedKeptMail, type KeptMailFixture } from "@alldots/data/testSupport/keptMail";
 import {
   agentGuidanceDriftFindingsStore,
   CORE_AGENT_RUN_ACTION_ID,
@@ -51,6 +52,7 @@ import {
   sendOk,
   tenantRowsFootprint,
 } from "./tenantIsolationHarness.js";
+import { expectItemsShownAsRead } from "./shownAsRead.js";
 
 // ---------------------------------------------------------------------------------------------
 // The space form of the routes
@@ -77,6 +79,10 @@ interface StableSpaceRows {
 
 /** What a request in the space form names. The fresh part is created again for every request that consumes it. */
 interface SpaceRowIds extends StableSpaceRows {
+  /** A kept conversation of `projectItemId` with one message and one stored attachment. */
+  mailThreadId: string;
+  mailEmailId: string;
+  mailAttachmentId: string;
   itemId: string;
   /** An item of the Projects database, whose `pinned` is personal. */
   projectItemId: string;
@@ -263,6 +269,13 @@ async function spaceRowsOf(tenantId: string): Promise<SpaceRowIds> {
     const projects = (await chokePoint.listDatabases()).find((candidate) => candidate.ownerModuleId === "projects");
     if (!projects) throw new Error("The tenant has no Projects database");
     const project = await chokePoint.createItem({ databaseId: projects.id, properties: { name: "Space project" } });
+    const { rows: owners } = await withTransaction(pool, (client) =>
+      client.query<{ user_id: string }>(
+        "SELECT user_id FROM tenant_memberships WHERE tenant_id = app_tenant_default() AND role = 'owner' AND state = 'active'",
+      ),
+    );
+    if (!owners[0]) throw new Error("The tenant has no owner to keep mail for");
+    const mail: KeptMailFixture = await seedKeptMail(pool, { userId: owners[0].user_id, projectId: project.id });
     const trashed = await chokePoint.createItem({ databaseId: stable.databaseId, properties: {} });
     await chokePoint.softDeleteItem(stable.databaseId, trashed.id);
     const relation = (await chokePoint.listProperties(stable.databaseId)).find(
@@ -525,6 +538,9 @@ async function spaceRowsOf(tenantId: string): Promise<SpaceRowIds> {
       targetItemId: event.id,
     });
     return {
+      mailThreadId: mail.threadId,
+      mailEmailId: mail.emailId,
+      mailAttachmentId: mail.attachmentId,
       fileItemId: audioFile.id,
       transcriptId,
       taskId: task.id,
@@ -577,6 +593,38 @@ interface SpaceCase {
  * One case per entry that declares `space`. An entry without it needs none: its space form is refused for everyone.
  */
 export const SPACE_CASES: Record<string, SpaceCase> = {
+  "mail threads": {
+    success: 200,
+    slots: ["projectItemId"],
+    // The list of an unknown or foreign project is empty.
+    foreignStatus: 200,
+    build: (ids) => GET(`/api/mail/threads?projectId=${ids.projectItemId}`),
+  },
+  "mail thread detail": {
+    success: 200,
+    slots: ["mailThreadId"],
+    build: (ids) => GET(`/api/mail/threads/${ids.mailThreadId}`),
+  },
+  "mail thread task create": {
+    success: 201,
+    slots: ["mailThreadId"],
+    build: (ids) => POST(`/api/mail/threads/${ids.mailThreadId}/tasks`, { name: "Kept mail task" }),
+  },
+  "mail thread project remove": {
+    success: 200,
+    slots: ["mailThreadId", "projectItemId"],
+    build: (ids) => DELETE(`/api/mail/threads/${ids.mailThreadId}/project?projectId=${ids.projectItemId}`),
+  },
+  "mail message content": {
+    success: 200,
+    slots: ["mailEmailId"],
+    build: (ids) => GET(`/api/mail/messages/${ids.mailEmailId}/content`),
+  },
+  "mail attachment save": {
+    success: 200,
+    slots: ["mailEmailId", "mailAttachmentId"],
+    build: (ids) => POST(`/api/mail/messages/${ids.mailEmailId}/attachments/${ids.mailAttachmentId}/save`),
+  },
   "approval queue": { success: 200, slots: [], build: () => GET("/api/approval-requests") },
   "approval request count": { success: 200, slots: [], build: () => GET("/api/approval-requests/count") },
   "approval request detail": {
@@ -1134,6 +1182,21 @@ export const SPACE_CASES: Record<string, SpaceCase> = {
   "schema projection": { success: 200, slots: [], build: () => GET("/api/schema") },
 };
 
+/**
+ * The series a case names gets the member's own values of the personal properties, so that the stored row and what the
+ * member reads differ.
+ */
+async function giveOwnValues(spaceId: string, member: Member, run: SpaceCase, ids: SpaceRowIds): Promise<void> {
+  const own = (itemId: string, values: Record<string, unknown>) =>
+    sendOk(member, inSpaceForm(spaceId, PUT(`/api/items/${itemId}/personal`, { values })));
+  if (run.slots.includes("recurringTaskId") || run.slots.includes("taskSeriesId")) {
+    await own(ids.recurringTaskId, { alarm: true, privateNote: `of ${member.email}` });
+  }
+  if (run.slots.includes("eventSeriesId")) {
+    await own(ids.eventSeriesId, { alertMinutes: 5, privateNote: `of ${member.email}` });
+  }
+}
+
 async function joinSpaceAs(owner: Member, spaceId: string, member: Member, role: "editor" | "viewer"): Promise<void> {
   await sendOk(owner, POST(`/api/spaces/${spaceId}/invitations`, { email: member.email, role }));
   const offers = z
@@ -1165,11 +1228,13 @@ export const SPACE_ROUTE_PARTS = 3;
 /** The space form of the entries of part `part` (1-based), on a space world of the file's own. */
 export function registerSpaceRoutePart(part: number): void {
   describe(`the space form of every route, part ${part} of ${SPACE_ROUTE_PARTS}`, () => {
-    let foreignRows: SpaceRowIds[];
+    let otherSpaceRows: SpaceRowIds;
+    let ownerRows: SpaceRowIds;
 
     beforeAll(async () => {
       spaceWorld = await seedSpaceWorld();
-      foreignRows = [await spaceRowsOf(spaceWorld.spaceBId), await spaceRowsOf(spaceWorld.ownerTenantId)];
+      otherSpaceRows = await spaceRowsOf(spaceWorld.spaceBId);
+      ownerRows = await spaceRowsOf(spaceWorld.ownerTenantId);
     }, 120_000);
 
     /** An unknown space answers a member of another space and a user without one; so must a space that exists. */
@@ -1187,9 +1252,15 @@ export function registerSpaceRoutePart(part: number): void {
       const request = inSpaceForm(spaceAId, GET(`/api/items/${ids.itemId}`));
       for (const member of [owner, editor, viewer]) expect((await send(member, request)).status).toBe(200);
       for (const stranger of [onlyB, nobody]) expect((await send(stranger, request)).status).toBe(404);
-      // A's rows are not reachable from B's space or from the personal form either.
+      // A's rows are not reachable from B's space. In the personal form a member is told where the item is and anybody
+      // else learns nothing.
       expect((await send(onlyB, inSpaceForm(spaceWorld.spaceBId, GET(`/api/items/${ids.itemId}`)))).status).toBe(404);
-      expect((await send(owner, GET(`/api/items/${ids.itemId}`))).status).toBe(404);
+      for (const member of [owner, editor, viewer]) {
+        expect((await send(member, GET(`/api/items/${ids.itemId}`))).status).toBe(410);
+      }
+      for (const stranger of [onlyB, nobody]) {
+        expect((await send(stranger, GET(`/api/items/${ids.itemId}`))).status).toBe(404);
+      }
     });
 
     API_ENTRIES.forEach((entry, index) => {
@@ -1232,8 +1303,16 @@ export function registerSpaceRoutePart(part: number): void {
         }[level];
 
         for (const member of permitted) {
-          const answer = await send(member, inSpaceForm(spaceAId, run.build(await spaceRowsOf(spaceAId), member)));
+          const ids = await spaceRowsOf(spaceAId);
+          await giveOwnValues(spaceAId, member, run, ids);
+          const request = run.build(ids, member);
+          const answer = await send(member, inSpaceForm(spaceAId, request));
           expect(answer.status, `${member.email}: ${answer.text}`).toBe(run.success);
+          if (request.method !== "GET") {
+            await expectItemsShownAsRead(answer.text, (itemId) =>
+              send(member, inSpaceForm(spaceAId, GET(`/api/items/${itemId}`))),
+            );
+          }
         }
         // A refused request consumes nothing, so the refused callers share one set of rows.
         const refusedRows = await spaceRowsOf(spaceAId);
@@ -1256,11 +1335,19 @@ export function registerSpaceRoutePart(part: number): void {
       it(`${label}: an id of space B or of the owner's personal tenant answers like an unknown id`, async () => {
         const run = SPACE_CASES[entry.name];
         if (!run) throw new Error(`no space case for '${entry.name}'`);
+        const { owner, editor, onlyB, spaceAId, spaceBId } = spaceWorld;
+        // The owner's own personal ids are no foreign ids to the owner, whose request follows them there, so they are
+        // sent by a caller who is no part of that tenant: the editor, and where only an owner may call, B's owner in B.
+        const stranger =
+          level === "owner" ? { caller: onlyB, spaceId: spaceBId } : { caller: editor, spaceId: spaceAId };
         for (const slot of run.slots) {
-          for (const foreign of foreignRows) {
-            const own = await spaceRowsOf(spaceWorld.spaceAId);
-            const answer = await expectForeignLikeRandom(spaceWorld.owner, [foreign[slot]], ([value]) =>
-              inSpaceForm(spaceWorld.spaceAId, run.build({ ...own, [slot]: value! })),
+          for (const { caller, spaceId, foreign } of [
+            { caller: owner, spaceId: spaceAId, foreign: otherSpaceRows },
+            { ...stranger, foreign: ownerRows },
+          ]) {
+            const own = await spaceRowsOf(spaceId);
+            const answer = await expectForeignLikeRandom(caller, [foreign[slot]], ([value]) =>
+              inSpaceForm(spaceId, run.build({ ...own, [slot]: value! })),
             );
             if (run.foreignStatus !== undefined) {
               expect(answer.status, `${slot}: ${answer.text}`).toBe(run.foreignStatus);

@@ -49,7 +49,7 @@ class MergedCollectionWrites(
      * what is the person's own there is not known; a personal one goes on.
      */
     private suspend fun projectsFor(tenant: Tenant): RepositoryResult<List<SharedProject>> =
-        when (val read = shared.listed()) {
+        when (val read = shared.listed(tenant)) {
             is RepositoryResult.Content -> read
             is RepositoryResult.Failure ->
                 if (tenant == Tenant.Personal) RepositoryResult.Content(emptyList()) else read
@@ -86,7 +86,9 @@ class MergedCollectionWrites(
         over: Map<String, FieldValue?>?,
     ): RepositoryResult<CollectionItem> {
         val tenant = tenantOf(itemId)
-        val projects = when (val read = projectsFor(tenant)) {
+        // A pin needs the order of the shared pins too, so it fails with a list of them that cannot be read.
+        val ordered = database.key == PROJECTS_DATABASE_KEY && pins(changes)
+        val projects = when (val read = if (ordered) shared.listed(tenant) else projectsFor(tenant)) {
             is RepositoryResult.Failure -> return read
             is RepositoryResult.Content -> read.value
         }
@@ -95,27 +97,51 @@ class MergedCollectionWrites(
             is RepositoryResult.Failure -> return read
             is RepositoryResult.Content -> read.value
         }
-        val place = project != null && database.key == PROJECTS_DATABASE_KEY && WorkKeys.TAGS in values
-        if (!place) {
+        val place = database.key == PROJECTS_DATABASE_KEY && WorkKeys.TAGS in values
+        if (project == null || !place) {
             return databaseOf(tenant, database).then { theirs ->
                 writes(tenant).update(theirs, itemId, version, values, over).then { written ->
                     RepositoryResult.Content(reads.seenAs(theirs, written, tenant))
                 }
             }
         }
+        return updatePlaced(database, project, itemId, version, values, over)
+    }
+
+    /**
+     * [update] of a shared project whose areas change: the rest goes to its space, the areas to the person's place.
+     * The areas are a member's own place: last writer wins, no conflict check.
+     */
+    @Suppress("ReturnCount", "LongParameterList") // One early return per failure; the arguments are those of the write.
+    private suspend fun updatePlaced(
+        database: CollectionDatabase,
+        project: SharedProject,
+        itemId: String,
+        version: String,
+        values: Map<String, FieldValue?>,
+        over: Map<String, FieldValue?>?,
+    ): RepositoryResult<CollectionItem> {
+        val tenant = Tenant.Space(project.space.id)
         val areas = (values[WorkKeys.TAGS] as? FieldValue.Choices)?.keys.orEmpty()
-        val placed = shared.sharedProjects.setPlace(itemId, PlaceChange.Areas(areas))
-        // Nothing else is written where the place is not, so a failure means the item is as it was.
-        if (placed is RepositoryResult.Failure) return placed
         val rest = values - WorkKeys.TAGS
+        // The place goes last: a refused write of the rest, such as of a stale version, leaves the areas as they were.
+        // With no rest the item is read before it: the answer is that item, and one that cannot be read writes nothing.
         val written = if (rest.isEmpty()) {
-            null
+            reads.itemIn(tenant, itemId)
         } else {
             databaseOf(tenant, database).then { theirs ->
                 writes(tenant).update(theirs, itemId, version, rest, over?.minus(WorkKeys.TAGS))
+                    .then { RepositoryResult.Content(reads.seenAs(database, it, tenant)) }
             }
         }
-        return if (written is RepositoryResult.Failure) written else reads.itemIn(tenant, itemId)
+        val answer = when (written) {
+            is RepositoryResult.Failure -> return written
+            is RepositoryResult.Content -> written.value
+        }
+        val placed = shared.sharedProjects.setPlace(itemId, PlaceChange.Areas(areas))
+        if (placed is RepositoryResult.Failure) return placed
+        val choices = areas.takeIf { it.isNotEmpty() }?.let { mapOf(WorkKeys.TAGS to FieldValue.Choices(it)) }
+        return RepositoryResult.Content(answer.copy(values = answer.values - WorkKeys.TAGS + choices.orEmpty()))
     }
 
     /** [changes] with the place of a new pin among those of every tenant, where the list is a merged one. */
@@ -138,9 +164,14 @@ class MergedCollectionWrites(
     private suspend fun nextPinnedOrder(database: CollectionDatabase): RepositoryResult<Double> {
         val pinned = FilterTree("""{"type":"equals","property":"$PINNED_KEY","value":true}""")
         val query = CollectionQuery(quickFilter = pinned)
-        return QueryAllItems(reads)(database, query).map { items ->
-            val orders = items.mapNotNull { (it.values[PINNED_ORDER_KEY] as? FieldValue.Number)?.number }
-            (orders.maxOrNull() ?: 0.0) + 1
+        return QueryAllItems(reads).whole(database, query).then { pinnedNow ->
+            // A project that does not answer may hold the highest order, so none is made up without it.
+            if (pinnedNow.unavailableProjects.isNotEmpty()) {
+                RepositoryResult.Failure(FailureKind.UNAVAILABLE)
+            } else {
+                val orders = pinnedNow.items.mapNotNull { (it.values[PINNED_ORDER_KEY] as? FieldValue.Number)?.number }
+                RepositoryResult.Content((orders.maxOrNull() ?: 0.0) + 1)
+            }
         }
     }
 
@@ -158,7 +189,7 @@ class MergedCollectionWrites(
     ): RepositoryResult<ProjectMoveOutcome> {
         val from = tenantOf(projectId)
         val to = parentId?.let(::tenantOf) ?: Tenant.Personal
-        val projects = when (val read = projectsFor(from)) {
+        val projects = when (val read = shared.listed(from)) {
             is RepositoryResult.Failure -> return read
             is RepositoryResult.Content -> read.value
         }
@@ -249,7 +280,7 @@ class MergedCollectionWrites(
         writesOf(itemId).relinkValue(itemId, propertyKey)
 
     override suspend fun delete(itemId: String): RepositoryResult<Unit> =
-        projectsFor(tenantOf(itemId)).then { projects ->
+        shared.listed(tenantOf(itemId)).then { projects ->
             // A shared project ends in its sharing, not by a deletion of the root.
             if (projects.any { it.id == itemId }) RepositoryResult.Failure(FailureKind.REJECTED)
             else writesOf(itemId).delete(itemId)
@@ -271,8 +302,15 @@ class MergedCollectionWrites(
         optionWrites(property).then { it.removeOption(property, key) }
 
     /** An area of a project is the person's own, on whichever screen its choices are edited. */
+    @Suppress("ReturnCount") // Each early return is a case with nothing more to do.
     private suspend fun optionWrites(property: CollectionProperty): RepositoryResult<CollectionWrites> {
         if (own == Tenant.Personal || property.key != WorkKeys.TAGS) return RepositoryResult.Content(writes(own))
+        val projects = when (val read = projectsFor(own)) {
+            is RepositoryResult.Failure -> return read
+            is RepositoryResult.Content -> read.value
+        }
+        // The areas of a space made by hand are its own.
+        if (projects.none { Tenant.Space(it.space.id) == own }) return RepositoryResult.Content(writes(own))
         return schemaOf(Tenant.Personal).then { personal ->
             val areas = personal.database(PROJECTS_DATABASE_KEY)?.property(WorkKeys.TAGS)?.id
             RepositoryResult.Content(writes(if (property.id == areas) Tenant.Personal else own))

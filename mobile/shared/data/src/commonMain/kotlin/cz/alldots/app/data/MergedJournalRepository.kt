@@ -1,5 +1,6 @@
 package cz.alldots.app.data
 
+import cz.alldots.app.core.StoredSession
 import cz.alldots.app.domain.CalendarDay
 import cz.alldots.app.domain.CalendarEntry
 import cz.alldots.app.domain.CalendarEntryKind
@@ -42,13 +43,14 @@ class MergedJournalRepository(
 ) : JournalRepository by personal {
 
     override suspend fun period(period: JournalPeriod): RepositoryResult<JournalPeriodPage> = coroutineScope {
+        val asked = shared.tenants.asking()
         val own = async { personal.period(period) }
         val day = CalendarDay.parse(period.key).takeIf { period.type == JournalPeriodType.DAY }
         val projects = day?.let {
             (shared.sharedProjects.sharedProjects() as? RepositoryResult.Content)?.value
         }.orEmpty()
         val others = if (day != null && projects.isNotEmpty()) eventsOf(day, projects) else SharedEvents()
-        own.await().map { it.with(others) }
+        own.await().map { it.with(others, asked) }
     }
 
     private class SharedEvents(
@@ -57,24 +59,26 @@ class MergedJournalRepository(
     )
 
     /** [others] joined into this page, and the Inbox targets given the tenant their item is in. */
-    private fun JournalPeriodPage.with(others: SharedEvents): JournalPeriodPage {
+    private fun JournalPeriodPage.with(others: SharedEvents, asked: StoredSession?): JournalPeriodPage {
         val joined = if (others.events.isEmpty()) {
             events
         } else {
             (others.events + events).distinctBy { it.id }.sortedWith(asListed)
         }
-        joined.groupBy { it.tenant }.forEach { (tenant, group) -> shared.tenants.learn(group.map { it.id }, tenant) }
+        joined.groupBy { it.tenant }.forEach { (tenant, group) ->
+            shared.tenants.learn(group.map { it.id }, tenant, asked)
+        }
         return copy(
             events = joined,
             unavailableProjects = others.unavailable,
-            inbox = inbox.map { it.withTenant() },
+            inbox = inbox.map { it.withTenant(asked) },
         )
     }
 
-    private fun JournalInboxEntry.withTenant(): JournalInboxEntry {
+    private fun JournalInboxEntry.withTenant(asked: StoredSession?): JournalInboxEntry {
         val found = target ?: return this
         return if (found.tenant != Tenant.Personal) {
-            shared.tenants.learn(listOf(found.itemId), found.tenant)
+            shared.tenants.learn(listOf(found.itemId), found.tenant, asked)
             this
         } else {
             copy(target = found.copy(tenant = shared.tenants.of(found.itemId)))

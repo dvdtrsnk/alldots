@@ -1,3 +1,4 @@
+import { seedKeptMail } from "@alldots/data/testSupport/keptMail";
 import { z } from "zod";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { Readable } from "node:stream";
@@ -208,8 +209,9 @@ async function mergeProposalState(proposalId: string): Promise<string | undefine
 /** What is stored for the threads of the tenant, read as the superuser. */
 async function threadSpaceLinks(tenantId: string): Promise<{ threadId: string; projectId: string }[]> {
   const { rows } = await adminPool.query<{ threadId: string; projectId: string }>(
-    `SELECT thread_id AS "threadId", project_item_id AS "projectId"
-       FROM mail_thread_space_links WHERE tenant_id = $1 ORDER BY thread_id`,
+    `SELECT t.id AS "threadId", l.item_b AS "projectId"
+       FROM personal_space_links l JOIN mail_threads t ON t.tenant_id = l.tenant_id AND t.item_id = l.item_a
+      WHERE l.tenant_id = $1 AND l.database_key = 'threads' ORDER BY t.id, l.item_b`,
     [tenantId],
   );
   return rows;
@@ -312,11 +314,11 @@ async function expectLinkedSpaceRefusals(
 }
 
 /**
- * A view of B's threads by a project of a space holds B's linked thread while B owns the space. It is empty, and no
- * refusal, for an editor, a viewer and a user who left, though the link is still stored: the answer does not tell
- * whether the space exists.
+ * A view of B's threads by a project of a space holds B's linked thread while B is a member of the space. It is empty,
+ * and no refusal, for a user who left, though the link is still stored: the answer does not tell whether the space
+ * exists.
  */
-async function expectSpaceViewOfOwnerOnly(viewOf: (filter: string) => Request): Promise<void> {
+async function expectSpaceViewOfMembersOnly(viewOf: (filter: string) => Request): Promise<void> {
   const threadId = await isolatedThreadOf(b);
   const shared = await spaceWithProject(b.member);
   await sendOk(b.member, PUT(`/api/mail/threads/${threadId}/space-project`, shared));
@@ -330,7 +332,7 @@ async function expectSpaceViewOfOwnerOnly(viewOf: (filter: string) => Request): 
   expect(await threadsOf(shared.spaceId)).toEqual([threadId]);
   expect(await threadsOf(randomUUID())).toEqual([]);
   await afterLosingTheSpace(shared.spaceId, async (who) => {
-    expect(await threadsOf(shared.spaceId), who).toEqual([]);
+    expect(await threadsOf(shared.spaceId), who).toEqual(who === "no member" ? [] : [threadId]);
   });
   expect(await threadSpaceLinks(b.tenantId)).toContainEqual({ threadId, projectId: shared.projectId });
 }
@@ -1045,7 +1047,7 @@ export const ROUTE_CASES: Record<string, RouteCase> = {
     const answer = await expectExcludesA(b.member, GET("/api/mail/threads"), [second]);
     expect(answer.headers["cache-control"]).toBe("no-store");
     expectText(answer.text, [...Object.values(ownValues)], [first, ...Object.values(foreignValues)]);
-    await expectSpaceViewOfOwnerOnly((filter) => GET(`/api/mail/threads?${filter}`));
+    await expectSpaceViewOfMembersOnly((filter) => GET(`/api/mail/threads?${filter}`));
   },
   "mail thread detail": async () => {
     // Each attachment's file has a project of its own tenant.
@@ -1468,7 +1470,7 @@ export const ROUTE_CASES: Record<string, RouteCase> = {
     const spaceOfB = await spaceWithProject(b.member);
     const linkOf = (threadId: string | undefined, body: Record<string, unknown> = spaceOfB): Request =>
       PUT(`/api/mail/threads/${threadId}/space-project`, body);
-    const [linksOfA, linksOfB] = [await threadSpaceLinks(a.tenantId), await threadSpaceLinks(b.tenantId)];
+    const linksOfA = await threadSpaceLinks(a.tenantId);
 
     // B is no member of A's space, which answers like an unknown one.
     const spaceOfA = await spaceWithProject(a.member);
@@ -1486,8 +1488,12 @@ export const ROUTE_CASES: Record<string, RouteCase> = {
       );
       await sendOk(b.member, POST(`/api/space-invitations/${rows[0]?.id}/accept`));
       const member = await send(b.member, linkOf(own, shared));
-      expect(member.status, `${role}: ${member.text}`).toBe(403);
-      expect(readString(member.text, "error", "code")).toBe("space_owner_required");
+      if (role === "viewer") {
+        expect(member.status, member.text).toBe(403);
+        expect(readString(member.text, "error", "code")).toBe("space_read_only");
+      } else {
+        expect(member.status, member.text).toBe(200);
+      }
       await sendOk(b.member, POST(`/api/spaces/${shared.spaceId}/leave`));
     }
     // A project of A's space answers like an unknown one, as do a trashed project and one of another space of B.
@@ -1511,12 +1517,29 @@ export const ROUTE_CASES: Record<string, RouteCase> = {
     }
     await expectForeign404(b.member, [foreign], ([id]) => linkOf(id));
     expect(await threadSpaceLinks(a.tenantId)).toEqual(linksOfA);
-    expect(await threadSpaceLinks(b.tenantId)).toEqual(linksOfB);
 
     const answer = await expectExcludesA(b.member, linkOf(own), [own]);
-    expect(JSON.parse(answer.text)).toEqual({ threadId: own, spaceProject: spaceOfB });
+    expect(JSON.parse(answer.text)).toMatchObject({ threadId: own });
     expect(await threadSpaceLinks(b.tenantId)).toContainEqual({ threadId: own, projectId: spaceOfB.projectId });
     expect((await send(b.member, inSpaceForm(spaceId, linkOf(own)))).status).toBe(404);
+  },
+  "mail thread project remove": async () => {
+    const [spaceOfB, spaceOfA] = [await spaceWithProject(b.member), await spaceWithProject(a.member)];
+    const kept = (target: { spaceId: string; projectId: string }, member: Member) =>
+      runInTenant(target.spaceId, () => seedKeptMail(pool, { userId: member.userId, projectId: target.projectId }));
+    const [own, foreign] = [await kept(spaceOfB, b.member), await kept(spaceOfA, a.member)];
+    const removeOf = (threadId: string | undefined, projectId = spaceOfB.projectId): Request =>
+      DELETE(`/api/mail/threads/${threadId}/project?projectId=${projectId}`);
+    const before = await tenantRowsFootprint([spaceOfA.spaceId]);
+
+    // The route is the space's alone, and A's space and thread answer like unknown ones.
+    expect((await send(b.member, removeOf(own.threadId))).status).toBe(404);
+    expect((await send(b.member, inSpaceForm(spaceOfA.spaceId, removeOf(foreign.threadId)))).status).toBe(404);
+    await expectForeign404(b.member, [foreign.threadId], ([id]) => inSpaceForm(spaceOfB.spaceId, removeOf(id)));
+    expect(await tenantRowsFootprint([spaceOfA.spaceId])).toEqual(before);
+
+    const answer = await sendOk(b.member, inSpaceForm(spaceOfB.spaceId, removeOf(own.threadId)));
+    expect(JSON.parse(answer)).toEqual({ threadId: own.threadId });
   },
   "mail thread space project clear": async () => {
     const [own, foreign] = [await isolatedThreadOf(b), await isolatedThreadOf(a)];
@@ -1533,7 +1556,7 @@ export const ROUTE_CASES: Record<string, RouteCase> = {
     expect(await threadSpaceLinks(b.tenantId)).toContainEqual({ threadId: own, projectId: spaceOfB.projectId });
 
     const answer = await expectExcludesA(b.member, unlinkOf(own), [own]);
-    expect(JSON.parse(answer.text)).toEqual({ threadId: own, spaceProject: null });
+    expect(JSON.parse(answer.text)).toEqual({ threadId: own, spaceProject: null, spaceProjects: [] });
     expect((await threadSpaceLinks(b.tenantId)).map((row) => row.threadId)).not.toContain(own);
   },
   "mail thread space task create": async () => {
@@ -1557,7 +1580,9 @@ export const ROUTE_CASES: Record<string, RouteCase> = {
     const taskId = readString(answer.text, "taskId");
     const seen = await sendOk(editor, inSpaceForm(spaceOfB.spaceId, GET(`/api/items/${taskId}`)));
     expect(seen).toContain("Space task");
-    expect((await send(b.member, GET(`/api/items/${taskId}`))).status).toBe(404);
+    // A member of the space is told where the task is; anybody else learns nothing.
+    expect((await send(b.member, GET(`/api/items/${taskId}`))).status).toBe(410);
+    expect((await send(a.member, GET(`/api/items/${taskId}`))).status).toBe(404);
     expect(await contentCounts(a.tenantId, spaceOfA.spaceId, b.tenantId)).toEqual(before);
   },
   "mail attachment copy to space": async () => {
@@ -1811,7 +1836,7 @@ export const ROUTE_CASES: Record<string, RouteCase> = {
       removed: [],
     });
     expect(crossed.cursor).toBe(delta.cursor);
-    await expectSpaceViewOfOwnerOnly((filter) => GET(`/api/mail/threads/changes?since=${delta.cursor}&${filter}`));
+    await expectSpaceViewOfMembersOnly((filter) => GET(`/api/mail/threads/changes?since=${delta.cursor}&${filter}`));
   },
   "mail oauth start": async () => {
     await startMailOauth(a.member);
@@ -5237,6 +5262,16 @@ export const ROUTE_CASES: Record<string, RouteCase> = {
       await expectForeign404(b.member, [space.id, space.invitationId], ([id, invitationId]) =>
         POST(`/api/spaces/${id}/invitations/${invitationId}/revoke`),
       );
+    }),
+  // B names a project of a space of A's and an item of A's own: the answer of unknown ids, and neither gets a row.
+  "bring a person or company into a shared project": () =>
+    leavesAUnchanged(async () => {
+      const { spaceId, projectId } = await spaceWithProject(a.member);
+      const before = await contentCounts(a.tenantId, spaceId);
+      await expectForeign404(b.member, [projectId, a.itemId], ([project, itemId]) =>
+        POST(`/api/shared-projects/${project}/copies`, { itemId }),
+      );
+      expect(await contentCounts(a.tenantId, spaceId)).toEqual(before);
     }),
   "list space members": () =>
     leavesSpaceOfAUnchanged(async (space) => {

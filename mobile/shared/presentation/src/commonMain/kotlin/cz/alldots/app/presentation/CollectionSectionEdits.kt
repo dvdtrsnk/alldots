@@ -73,7 +73,7 @@ internal class CollectionSectionEdits(
         when (opening) {
             is Answer.Rejected -> host.update { it.copy(writeFailure = Failed(opening.kind)) }
             is Answer.Done -> loaded()?.let { now ->
-                show(CollectionLoaded(opening.value, now.items, now.nextCursor, now.projects))
+                show(now.withOpened(opening.value))
             }
         }
     }

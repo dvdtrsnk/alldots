@@ -8,6 +8,7 @@ import type { CreatedBy, DocKind } from "../types.js";
 import { notifyDocUpdate } from "../realtimeHook.js";
 import { resolveDocHistoryRetentionDays, retentionHours } from "./docHistoryConfig.js";
 import { logger } from "./logger.js";
+import { queueCopiesOfWrittenPage } from "../projectTransfer/sharedCopyQueue.js";
 import { assertSweepNotFailedEntirely, type SweepOutcome } from "./sweepOutcome.js";
 import { forEachActiveTenant } from "../tenancy/forEachActiveTenant.js";
 import { enqueueSearchLaneJob } from "../search/searchLaneEnqueue.js";
@@ -169,6 +170,7 @@ async function appendDocUpdateWithClient(
     [id, docId, updateBuffer, createdBy, created_at, retentionHours(retentionDays)],
   );
   if (doc.kind === "page") {
+    await queueCopiesOfWrittenPage(client, doc.item_id);
     // Both jobs exist only if the edit commits; `preserve_run_at` collapses a burst of edits onto the first run time
     // (the default `replace` would push it back for as long as the user types).
     enqueueSearchLaneJob(

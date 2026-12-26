@@ -19,9 +19,13 @@ internal class CollectionLoaded(
     val opened: OpenedCollection,
     val items: List<CollectionItem>,
     val nextCursor: String?,
-    val projects: ProjectContext? = null,
-    val unavailableProjects: List<String> = emptyList(),
+    val projects: ProjectContext?,
+    val unavailableProjects: List<String>,
 ) {
+    /** The same answer over the database as [opened] has it now. */
+    fun withOpened(opened: OpenedCollection) =
+        CollectionLoaded(opened, items, nextCursor, projects, unavailableProjects)
+
     /** The same answer with [items] in place of its own: an item changed or moved. */
     fun withItems(
         items: List<CollectionItem>

@@ -2,6 +2,7 @@ package cz.alldots.app.presentation
 
 import androidx.lifecycle.ViewModelStore
 import cz.alldots.app.core.FailureKind
+import cz.alldots.app.domain.CollectionPage
 import cz.alldots.app.domain.CollectionScope
 import cz.alldots.app.domain.FacetResult
 import cz.alldots.app.domain.FacetSelection
@@ -405,6 +406,21 @@ class CollectionViewModelTest : MainDispatcherTest() {
         vm.onAction(CollectionAction.LoadMore)
         runCurrent()
         assertEquals(2, fake.queries.size)
+        vm.close()
+    }
+
+    @Test fun `the projects not read of an earlier page stay named after the next one`() = runTest(dispatcher) {
+        fake.queryAnswer = { _, query ->
+            val (item, next, name) =
+                if (query.cursor == null) Triple(alpha, "c1", "Garden") else Triple(beta, null, "Shed")
+            RepositoryResult.Content(CollectionPage(listOf(item), next, listOf(name)))
+        }
+        val vm = open()
+
+        vm.onAction(CollectionAction.LoadMore)
+        runCurrent()
+
+        assertEquals(listOf("Garden", "Shed"), vm.state.value.unavailableProjects)
         vm.close()
     }
 

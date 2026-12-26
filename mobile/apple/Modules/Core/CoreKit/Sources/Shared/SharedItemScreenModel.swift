@@ -68,7 +68,8 @@ extension SharedItemScreenModel {
             attribution: state.attribution.map(Attribution.init),
             picture: state.picture.map(ItemPicture.init),
             move: ItemMoveView(state.move),
-            personalLinks: state.personalLinks.map(personalLinks)
+            personalLinks: state.personalLinks.map(personalLinks),
+            unavailableProjects: state.unavailableProjects
         )
     }
 

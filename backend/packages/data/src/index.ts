@@ -67,7 +67,7 @@ export { propertyDeleteWithClient } from "./chokePoint/propertyOps.js";
 export { viewDeleteWithClient } from "./chokePoint/viewOps.js";
 export { computeDeleteImpact, type DeleteImpact } from "./trash/deleteImpact.js";
 export { itemDeleteWithClient } from "./chokePoint/itemTrash.js";
-export { SYSTEM_WRITER, type WriterIdentity, type WriterKind } from "./chokePoint/writerKind.js";
+export * from "./chokePoint/exports.js";
 export {
   assertAgentDatabaseAccess,
   PERSON_READER,
@@ -305,7 +305,7 @@ export { seedTenDatabasesInTransaction, type TenDatabases } from "./seed/seedTen
 export { manifest as systemDatabasesModuleManifest } from "./seed/systemDatabasesModuleManifest.js";
 export * from "./systemSettings.js";
 export * from "./calendarTime.js";
-export { createCoreTaskList, createApiCoreTaskList, CORE_CRONTAB } from "./worker.js";
+export { createCoreTaskList, createApiCoreTaskList, CORE_CRONTAB, setSharedMailRuntime } from "./worker.js";
 export { createAgentTaskList, noopAgentQueueTask, type AgentQueueTaskHandler } from "./agentWorker.js";
 export {
   mergeModuleTaskListForAffinity,
@@ -818,7 +818,7 @@ export { RETENTION_DAYS, purgeExpiredTrash, handleItemTrashPurgeSweepTask } from
 export { purgeExpiredArchivedDatabases } from "./trash/purgeArchivedDatabases.js";
 export { forEachActiveTenant } from "./tenancy/forEachActiveTenant.js";
 export * from "./tenancy/provisioning.js";
-export * from "./projectTransfer/startTransfers.js";
+export * from "./projectTransfer/exports.js";
 export { acceptInvitation } from "./tenancy/acceptInvitation.js";
 export { getUserTenantBinding } from "./tenancy/tenantsStore.js";
 export { getActiveMembership, lockActiveMembership, listActiveSpaceMemberships } from "./tenancy/membershipsStore.js";
@@ -858,11 +858,7 @@ export { filterRecognitionCandidates, RECOGNITION_TARGETS } from "./inbox/inboxR
 export { createMailContactsRouteHandler } from "./mail/mailContactsRoute.js";
 export { MailAttachmentTooLargeError, MailDraftAlreadySentError, MailDraftNotEditableError } from "./mail/draft.js";
 export * from "./mail/mailDraftRouteHandlers.js";
-export {
-  createMailThreadDetailRouteHandler,
-  createMailThreadListRouteHandler,
-  createMailThreadReadRouteHandler,
-} from "./mail/mailThreadRoutes.js";
+export * from "./mail/mailThreadRoutes.js";
 export * from "./mail/mailThreadSpaceProjectRoutes.js";
 export * from "./mail/mailThreadSpaceCopyRoutes.js";
 

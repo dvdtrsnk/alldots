@@ -1,3 +1,4 @@
+import { assertCreateKeyNotMoved } from "../projectTransfer/movedCreateKeysStore.js";
 import { randomUUID } from "node:crypto";
 import type { PoolClient } from "pg";
 import { z } from "zod";
@@ -141,6 +142,8 @@ export async function lockItemByIdNowait(
 }
 
 export interface InsertItemInput {
+  /** The id the row gets; a new one when absent. */
+  id?: string;
   databaseId: string;
   properties: Record<string, unknown>;
   idempotencyKey?: string;
@@ -166,7 +169,7 @@ export async function insertItemWithReplay(
   input: InsertItemInput,
   resolveCreateProperties?: () => Promise<Record<string, unknown>>,
 ): Promise<InsertItemResult> {
-  const generatedId = randomUUID();
+  const generatedId = input.id ?? randomUUID();
   const itemId: string = generatedId;
 
   if (input.idempotencyKey) {
@@ -214,6 +217,9 @@ export async function insertItemWithReplay(
       );
       // Cannot fail after the DELETE in this same transaction; kept as a defensive guard.
       requireAffectedRows(reReserve, `idempotency_keys row for key '${input.idempotencyKey}'`);
+    } else {
+      // The throw rolls the reservation back.
+      await assertCreateKeyNotMoved(client, input.idempotencyKey);
     }
   }
 
@@ -458,11 +464,12 @@ export async function lockItemsHoldingOption(
 
 /**
  * Sets one key of a trashed row's `properties`, in the caller's transaction, and advances `updated_at` and `version`
- * unless `keepVersion`, which only People's `lastContact` passes (`UpdateItemWithClientOptions.keepVersion`).
+ * unless `keepVersion`, which People's `lastContact` (`UpdateItemWithClientOptions.keepVersion`) and the
+ * `occurrenceDate` an Event gets as it is trashed pass.
  * Throws when the row is gone or live. It runs no hook, so only the owner of the key or a system write that no hook
  * judges calls it, for a value that has to change while the row is in the trash: the option removal (a select value),
  * People's derived `lastContact`, an ownership transfer disconnecting a space's MCP servers and a returned project's
- * proposal results.
+ * proposal results, and the day of a trashed exception.
  */
 export async function setTrashedItemProperty(
   client: Queryable,

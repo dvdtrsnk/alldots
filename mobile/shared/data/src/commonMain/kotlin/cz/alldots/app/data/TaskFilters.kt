@@ -1,6 +1,5 @@
 package cz.alldots.app.data
 
-import cz.alldots.app.core.TimelineVisibility
 import cz.alldots.app.domain.TaskScope
 import kotlinx.serialization.json.JsonObject
 
@@ -49,22 +48,6 @@ internal object TaskFilters {
         val tasks = forScope(scope)
         return if (assignee == null) tasks else Filter.and(tasks, Filter.oneOf(WorkKeys.ASSIGNEES, listOf(assignee)))
     }
-
-    /**
-     * Today in the day of the member [userId] of a space: the Today filter, and the member's own value of
-     * `timelineVisibility` is `shown`, or is empty while the task is assigned to them. It is the rule the server's
-     * timeline applies to a task of a space (`timelineMemberDay.ts`).
-     */
-    fun todayOfMember(userId: String): JsonObject = Filter.and(
-        forScope(TaskScope.TODAY),
-        Filter.or(
-            Filter.equals(WorkKeys.TIMELINE_VISIBILITY, TimelineVisibility.SHOWN.wireName()),
-            Filter.and(
-                Filter.isEmpty(WorkKeys.TIMELINE_VISIBILITY),
-                Filter.oneOf(WorkKeys.ASSIGNEES, listOf(userId)),
-            ),
-        ),
-    )
 
     private fun forScope(scope: TaskScope): JsonObject = when (scope) {
         TaskScope.TODAY -> Filter.and(visible(), today())

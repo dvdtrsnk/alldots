@@ -9,7 +9,7 @@ import { createChokePoint } from "../chokePoint/chokePoint.js";
 import { withTransaction } from "../db/pool.js";
 import { runIdempotent } from "../idempotency/idempotentResponsesStore.js";
 import { confirmProposalWithClient } from "../inbox/proposalConfirm.js";
-import { setMailThreadSpaceLink } from "../mail/mailThreadSpaceLinksStore.js";
+import { upsertMailThreadLink } from "../projectTransfer/personalSpaceLinksStore.js";
 import { deleteOwnAccount } from "../tenancy/deleteAccount.js";
 import { activateMembership } from "../tenancy/membershipsStore.js";
 import { deleteSpace } from "../tenancy/spaceDeletion.js";
@@ -42,6 +42,7 @@ import {
   transfersOf,
   type ShareOwner,
 } from "../testSupport/projectTransferFixtures.js";
+import { seedKeptMail } from "../testSupport/keptMailFixture.js";
 import { differenceOf, snapshotTenant } from "../testSupport/tenantSnapshot.js";
 import { createRuntimeRolePool, getTestPool, resetDatabase } from "../testSupport/testDb.js";
 
@@ -212,6 +213,23 @@ describe("a return that cannot run yet or at all", () => {
     expect((await endShare(pool, owner, projectId)).id).not.toBe(transfer.id);
   });
 
+  it("brings the mail the space keeps back to the owner", async () => {
+    await asEditor(shared, () => seedKeptMail(pool, { userId: shared.editor.userId, projectId }));
+    // The fixture stores no bytes; the transfer of a stored attachment is covered with real ones.
+    await adminPool.query("DELETE FROM mail_attachments WHERE tenant_id = $1", [shared.spaceId]);
+    await adminPool.query("DELETE FROM blobs WHERE tenant_id = $1", [shared.spaceId]);
+    const transfer = await endShare(pool, owner, projectId);
+
+    await runTransferStrictly(pool, transfer.id);
+
+    const messages = await adminPool.query("SELECT mailbox_item_id FROM mail_message_meta WHERE tenant_id = $1", [
+      owner.tenantId,
+    ]);
+    expect(messages.rows).toEqual([{ mailbox_item_id: null }]);
+    const kept = await adminPool.query("SELECT 1 FROM mail_message_meta WHERE tenant_id = $1", [shared.spaceId]);
+    expect(kept.rows).toEqual([]);
+  });
+
   it.each([
     ["while the space is read", (target: Pool) => failingStatement(target, "DELETE FROM item_relations", { times: 1 })],
     ["while the owner is written", (target: Pool) => failingStatement(target, "INSERT INTO items", { times: 1 })],
@@ -259,12 +277,12 @@ describe("what else comes back", () => {
     const thread = await owner.world.run(
       async () => (await owner.world.cp.createItem({ databaseId: threadsId, properties: {} })).id,
     );
-    const linkId = randomUUID();
+    const mailThreadId = randomUUID();
     await runInTenant(owner.tenantId, () =>
       withTransaction(pool, async (client) => {
         // A thread row is made by ingest alone, which needs a mailbox.
-        await client.query("INSERT INTO mail_threads (id, item_id) VALUES ($1, $2)", [linkId, thread]);
-        await setMailThreadSpaceLink(client, linkId, { spaceId: shared.spaceId, projectId });
+        await client.query("INSERT INTO mail_threads (id, item_id) VALUES ($1, $2)", [mailThreadId, thread]);
+        await upsertMailThreadLink(client, { threadItemId: thread, spaceId: shared.spaceId, projectId });
       }),
     );
 
@@ -273,7 +291,7 @@ describe("what else comes back", () => {
     const { rows } = await adminPool.query<{ edges: number; links: number }>(
       `SELECT (SELECT count(*)::int FROM item_relations
                 WHERE tenant_id = $1 AND $2 IN (item_a, item_b) AND $3 IN (item_a, item_b)) AS edges,
-              (SELECT count(*)::int FROM mail_thread_space_links WHERE tenant_id = $1) AS links`,
+              (SELECT count(*)::int FROM personal_space_links WHERE tenant_id = $1 AND item_a = $2) AS links`,
       [owner.tenantId, thread, projectId],
     );
     expect(rows).toEqual([{ edges: 1, links: 0 }]);

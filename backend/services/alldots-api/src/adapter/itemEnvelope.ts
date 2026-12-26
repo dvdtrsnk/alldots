@@ -1,5 +1,5 @@
 import type { Item, ItemRelationTarget } from "@alldots/shared";
-import type { Pool } from "pg";
+import type { Pool, PoolClient } from "pg";
 import { loadBlobMetadataForItems, withTransaction } from "@alldots/data";
 import type { ItemBlobMetadata, ItemRow, ItemValueLinks } from "@alldots/data";
 
@@ -59,20 +59,25 @@ export function toItemEnvelope(
   };
 }
 
-/**
- * One blob lookup for all items, never one per item. Must run inside the caller's tenant scope;
- * keeps the order of `items`.
- */
-export async function toItemEnvelopes(
-  pool: Pool,
+/** The envelopes with their blob metadata, read on `client`; one lookup for all items, never one per item. */
+export async function toItemEnvelopesOn(
+  client: PoolClient,
   items: readonly (ItemRow & { links?: ItemValueLinks; derived?: Item["derived"]; automation?: Item["automation"] })[],
 ): Promise<ItemEnvelope[]> {
   const envelopes = items.map(toItemEnvelope);
-  const metadata = await withTransaction(pool, (client) => loadBlobMetadataForItems(client, envelopes));
+  const metadata = await loadBlobMetadataForItems(client, envelopes);
   return envelopes.map((envelope) => {
     const blobs = metadata.get(envelope.id);
     return blobs === undefined ? envelope : { ...envelope, blobs };
   });
+}
+
+/** Must run inside the caller's tenant scope; keeps the order of `items`. */
+export async function toItemEnvelopes(
+  pool: Pool,
+  items: readonly (ItemRow & { links?: ItemValueLinks; derived?: Item["derived"]; automation?: Item["automation"] })[],
+): Promise<ItemEnvelope[]> {
+  return withTransaction(pool, (client) => toItemEnvelopesOn(client, items));
 }
 
 export async function toItemEnvelopeWithBlobs(

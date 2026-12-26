@@ -1,9 +1,11 @@
+import "../domainWriteHooks.js";
 import type { Pool } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { writeComputed } from "../chokePoint/itemsStore.js";
 import { confirmProposalWithClient } from "../inbox/proposalConfirm.js";
 import { withTransaction } from "../db/pool.js";
 import { PARKED_TABLES } from "../projectTransfer/parkedRowsStore.js";
+import { addMailAccount, copyConversations, receiveMail } from "../testSupport/projectMailFixtures.js";
 import { addAgentSetup } from "../testSupport/projectMoveAgentFixtures.js";
 import { createFullProject, createTaskCard, type FullProject } from "../testSupport/projectMoveFixtures.js";
 import { addParkedEdgeAndViewItem, addTaskFollowingAnEvent, endShare } from "../testSupport/projectReturnFixtures.js";
@@ -17,8 +19,17 @@ import { createTranscriptRecord } from "../testSupport/transcriptFixtures.js";
 import { differenceOf, snapshotTenant, type TenantSnapshot } from "../testSupport/tenantSnapshot.js";
 import { createRuntimeRolePool, getTestPool, resetDatabase } from "../testSupport/testDb.js";
 
-/** The log, the search rows and the record of the transfers themselves; jobs are in no tenant table. */
-const NOT_COMPARED = ["sync_changes", "item_search_index", "project_transfers"];
+/**
+ * The log, the search rows and what the return records of the transfers themselves; jobs are in no tenant table.
+ */
+const NOT_COMPARED = [
+  "sync_changes",
+  "item_search_index",
+  "project_transfers",
+  "moved_ids",
+  "mail_thread_changes",
+  "mail_thread_change_counters",
+];
 
 let adminPool: Pool;
 let pool: Pool;
@@ -109,9 +120,13 @@ beforeAll(async () => {
     [owner.tenantId, confirmedCard],
   );
   await addParkedTranscriptionRows();
+  const account = await addMailAccount(pool, owner);
+  const conversation = await receiveMail(pool, account, { id: "<round@x>", day: 1, file: true });
+  await owner.world.link("threads", "project", conversation.threadItemId, project.projects.root);
   before = await snapshotTenant(adminPool, owner.tenantId);
   const share = await prepareShare(adminPool, pool, owner, project.projects.root);
   await runTransferStrictly(pool, share.id);
+  await copyConversations(adminPool, pool);
   const { rows } = await adminPool.query<{ table_name: string }>(
     "SELECT DISTINCT table_name FROM project_transfer_parked_rows WHERE tenant_id = $1",
     [owner.tenantId],

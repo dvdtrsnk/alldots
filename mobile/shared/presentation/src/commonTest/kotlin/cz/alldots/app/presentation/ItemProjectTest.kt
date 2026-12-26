@@ -76,6 +76,15 @@ class ItemProjectTest : MainDispatcherTest() {
             vm.close()
         }
 
+    @Test fun `a project names the shared projects missing from its related collections`() = runTest(dispatcher) {
+        fake.missingProjects = listOf("Garden")
+
+        val vm = open("a")
+
+        assertEquals(listOf("Garden"), vm.state.value.unavailableProjects)
+        vm.close()
+    }
+
     @Test fun `a project tells its own colour or that it has none`() = runTest(dispatcher) {
         everyone = listOf(
             projectItem("a", "Blue project", extra = mapOf("color" to FieldValue.Text("#007AFF"))),
@@ -120,6 +129,28 @@ class ItemProjectTest : MainDispatcherTest() {
             assertEquals(ItemPhase.CONTENT, vm.state.value.phase)
             assertNull(vm.state.value.project)
             vm.close()
+        }
+
+    @Test fun `a parent of a project whose tree cannot be read is refused and nothing is written`() =
+        runTest(dispatcher) {
+            val edits = listOf(
+                ItemAction.Edit.AddTarget("parent", "d"),
+                ItemAction.Edit.RemoveTarget("parent", "d"),
+            )
+            for (edit in edits) {
+                fake.schemaAnswer = { RepositoryResult.Content(testSchema.withDatabase(nestedProjectsDb)) }
+                fake.itemAnswer = { RepositoryResult.Content(parentProject) }
+                fake.queryAnswer = { _, _ -> failure(FailureKind.UNAVAILABLE) }
+                val vm = factory.itemViewModel("a", "projects")
+                runCurrent()
+
+                vm.onAction(edit)
+                runCurrent()
+
+                assertEquals(ItemWriteFailure("parent", FailureKind.UNAVAILABLE), vm.state.value.writeFailure, "$edit")
+                assertTrue(fake.projectMoves.isEmpty() && fake.calls.none { "parent" in it }, fake.calls.toString())
+                vm.close()
+            }
         }
 
     // Counting the subprojects.
@@ -531,6 +562,29 @@ class ItemProjectTest : MainDispatcherTest() {
             vm.close()
         }
         assertTrue(moves.calls.isEmpty())
+    }
+
+    @Test fun `an older parent write asks nothing once another parent is chosen`() = runTest(dispatcher) {
+        val held = CompletableDeferred<Unit>()
+        val vm = openToMove(ProjectMoveOutcome.Moved)
+        var asked = 0
+        fake.moveProjectAnswer = {
+            asked += 1
+            if (asked > 1) RepositoryResult.Content(ProjectMoveOutcome.Moved)
+            else held.await().let { RepositoryResult.Content(sharedParent) }
+        }
+
+        vm.onAction(ItemAction.Edit.AddTarget("parent", "a"))
+        runCurrent()
+        vm.onAction(ItemAction.Edit.AddTarget("parent", "e"))
+        // The read after the older write fails, so the newer choice is dropped before its turn.
+        fake.itemAnswer = { failure(FailureKind.UNAVAILABLE) }
+        held.complete(Unit)
+        runCurrent()
+
+        assertEquals(ItemMoveView(), vm.state.value.move)
+        assertTrue(moves.calls.isEmpty())
+        vm.close()
     }
 
     @Test fun `a parent written where the project is asks nothing`() = runTest(dispatcher) {

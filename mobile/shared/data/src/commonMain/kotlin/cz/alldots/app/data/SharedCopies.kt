@@ -4,6 +4,7 @@ import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.Tenant
 import io.ktor.http.HttpMethod
 import kotlinx.serialization.Serializable
+import kotlin.concurrent.atomics.ExperimentalAtomicApi
 
 /** `GET /api/shared-projects/copies`: which items of a shared project are copies of the person's own. */
 @Serializable
@@ -27,12 +28,15 @@ internal class CopyList(val copies: List<CopyDto> = emptyList()) {
 
 /**
  * Reads the copies over the personal [api] when a list asks for them anew, and keeps what was read for the rest of the
- * list's reads. A read that fails leaves nothing out: a list rather shows an item twice than misses it.
+ * list's reads. A read that fails answers what an earlier one read, and nothing where there is none: a list rather
+ * shows an item twice than misses it.
  */
 internal class SharedCopies(private val api: AuthenticatedApi, private val states: TenantStates) {
+    @OptIn(ExperimentalAtomicApi::class)
     suspend fun copies(anew: Boolean): CopyList {
         val state = states.of(Tenant.Personal)
-        return state.copies?.takeUnless { anew } ?: read()?.also { state.copies = it } ?: CopyList()
+        val kept = state.copies.load()
+        return kept?.takeUnless { anew } ?: read()?.also(state.copies::store) ?: kept ?: CopyList()
     }
 
     private suspend fun read(): CopyList? {

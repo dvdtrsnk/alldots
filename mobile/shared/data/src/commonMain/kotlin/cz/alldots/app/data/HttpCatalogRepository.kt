@@ -3,6 +3,7 @@ package cz.alldots.app.data
 import cz.alldots.app.core.EntityRef
 import cz.alldots.app.core.ProjectRef
 import cz.alldots.app.core.SpaceRole
+import cz.alldots.app.core.StoredSession
 import cz.alldots.app.domain.CLOSED_PROJECT_STATUSES
 import cz.alldots.app.domain.CatalogRepository
 import cz.alldots.app.domain.CollectionReads
@@ -65,22 +66,31 @@ internal class MergedCatalogRepository(
     private val tenants: ItemTenants,
     private val collections: CollectionReads,
 ) : CatalogRepository {
-    override suspend fun projects(): RepositoryResult<List<ProjectRef>> = allNodes().map { it.pickable() }
+    override suspend fun projects(): RepositoryResult<List<ProjectRef>> = allNodes().map { it.nodes.pickable() }
 
-    override suspend fun projectTree(): RepositoryResult<ProjectTree> = allNodes().map { ProjectTree.of(it) }
+    override suspend fun projectTree(): RepositoryResult<ProjectTree> =
+        allNodes().map { ProjectTree.of(it.nodes, it.unread) }
 
     override suspend fun people(): RepositoryResult<List<EntityRef>> = personal.people()
 
-    /** The nodes of the shared tenants before the personal ones: of a project in two answers the shared one counts. */
-    private suspend fun allNodes(): RepositoryResult<List<ProjectNode>> =
-        shared.sharedProjects().then { nodesWith(it) }
+    /** The [nodes] of every tenant that was read; [unread] are the shared tenants left out. */
+    private class AllNodes(val nodes: List<ProjectNode>, val unread: Set<Tenant>)
 
-    private suspend fun nodesWith(projects: List<SharedProject>): RepositoryResult<List<ProjectNode>> {
+    /** The nodes of the shared tenants before the personal ones: of a project in two answers the shared one counts. */
+    private suspend fun allNodes(): RepositoryResult<AllNodes> {
+        val asked = tenants.asking()
+        return shared.sharedProjects().then { nodesWith(it, asked) }
+    }
+
+    private suspend fun nodesWith(
+        projects: List<SharedProject>,
+        asked: StoredSession?,
+    ): RepositoryResult<AllNodes> {
         val spaces = projects.map { Tenant.Space(it.space.id) }.distinct()
         val epochs = spaces.associateWith { reads.epochOf(it) }
         val read = readProjects(listOf<Tenant>(Tenant.Personal) + spaces)
         return read.getValue(Tenant.Personal).map { own ->
-            tenants.learn(own.map { it.id }, Tenant.Personal)
+            tenants.learn(own.map { it.id }, Tenant.Personal, asked)
             val areaColors = areaColorsFor(projects)
             // A space may be lost while another tenant is still read: nothing of it is told or handed on.
             val kept = projects.filter {
@@ -90,10 +100,12 @@ internal class MergedCatalogRepository(
             val theirs = kept.flatMap { project ->
                 val tenant = Tenant.Space(project.space.id)
                 val found = (read.getValue(tenant) as? RepositoryResult.Content)?.value.orEmpty()
-                tenants.learn(found.map { it.id }, tenant)
+                tenants.learn(found.map { it.id }, tenant, asked)
                 project.nodesOf(found, areaColors)
             }
-            theirs + own.map { it.toProjectNode() }
+            val answered = kept.map { Tenant.Space(it.space.id) }
+                .filterTo(mutableSetOf<Tenant>()) { read.getValue(it) is RepositoryResult.Content }
+            AllNodes(theirs + own.map { it.toProjectNode() }, spaces.toSet<Tenant>() - answered)
         }
     }
 

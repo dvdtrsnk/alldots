@@ -33,6 +33,7 @@ internal data class CollectionItemDto(
     val derived: DerivedDto? = null,
     val blobs: Map<String, BlobDto> = emptyMap(),
     val createdAt: String = "",
+    val updatedAt: String = "",
     val version: String = "",
     val createdBy: String? = null,
     val lastEditedBy: String? = null,
@@ -49,6 +50,7 @@ internal data class CollectionItemDto(
         }
         derived?.apply(values, database)
         return CollectionItem(id, databaseId, values, originsOf(), createdAt, version, createdBy, lastEditedBy)
+            .copy(updatedAt = updatedAt)
     }
 
     private fun targetsOf(targets: List<CollectionRelationTargetDto>): FieldValue =

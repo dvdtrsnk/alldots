@@ -132,4 +132,15 @@ class CloseSubprojectsTest {
         assertEquals(RepositoryResult.Content(1), closed)
         assertEquals(listOf("open"), writes.updates.map { it.first })
     }
+
+    @Test fun `closing where a shared project could not be read does not answer that all was closed`() = runTest {
+        val writes = RecordingWrites()
+        val below = listOf(treeItem("p", status = "done"), treeItem("open", parent = "p"))
+        val context = ProjectContext(nestedProjectsDatabase, below, unavailableProjects = listOf("Shared"))
+
+        val closed = CloseSubprojects(writes)(context, "p", "done")
+
+        assertEquals(RepositoryResult.Failure(FailureKind.UNAVAILABLE), closed)
+        assertEquals(listOf("open"), writes.updates.map { it.first })
+    }
 }

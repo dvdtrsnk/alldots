@@ -1097,12 +1097,14 @@ describe("Google Calendar adapter", () => {
           kept: [UNREADABLE],
         },
         { row: "a line of an unknown name", lines: [RULE, EXCLUDED, "X-PAUSED:20261216"] },
-      ])("a series with $row", ({ lines, kept = lines.filter((line) => line !== RULE && line !== EXCLUDED) }) => {
+      ])("a series with $row", ({ row, lines, kept = lines.filter((line) => line !== RULE && line !== EXCLUDED) }) => {
         it.each([
           {
             what: "its start time",
             change: { timeFrom: "10:00", timeTo: "10:30", exceptionDates: ["2026-12-02T10:00"] },
             own: [RULE, "EXDATE;TZID=America/New_York:20261202T100000"],
+            // A further rule moves with the start unless it has hours of its own, so the former time stays excluded too.
+            former: row === "a second rule" ? ["EXDATE;TZID=America/New_York:20261202T090000"] : [],
           },
           {
             what: "a cancelled day",
@@ -1115,12 +1117,12 @@ describe("Google Calendar adapter", () => {
             change: { recurrenceRule: "FREQ=WEEKLY;BYDAY=WE,TH" },
             own: ["RRULE:FREQ=WEEKLY;BYDAY=WE,TH", EXCLUDED],
           },
-        ])("keeps it when $what changes here", async ({ change, own }) => {
+        ])("keeps it when $what changes here", async ({ change, own, former = [] }) => {
           const held = holdSeries(lines);
 
           await put({ ref, fields: { ...fields, ...change }, base: fields });
 
-          expect(held.lines()).toEqual([...own, ...kept]);
+          expect(held.lines()).toEqual([...own, ...kept, ...former]);
         });
       });
 

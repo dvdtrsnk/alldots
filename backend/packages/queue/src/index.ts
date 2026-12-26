@@ -128,6 +128,10 @@ export const CORE_TASK_NAMES = {
   PROJECT_TRANSFER: "projectTransfer",
   // Enqueues every unfinished transfer that nobody works on and whose pause is over.
   PROJECT_TRANSFER_SWEEP: "projectTransferSweep",
+  // Brings a shared project's copy of one person or company up to its original; queued by writes of the original.
+  SYNC_SHARED_COPY: "syncSharedCopy",
+  // Queues that for every copy a member brought into a space in which they can write again.
+  SYNC_SHARED_COPIES_OF_MEMBER: "syncSharedCopiesOfMember",
   // Deletes standalone upload blobs nothing references 24 hours after creation.
   BLOBS_UNREFERENCED_SWEEP: "blobsUnreferencedSweep",
   // Recomputes one person's derived `lastContact`; the sweep queues people whose linked source's date fell in
@@ -186,6 +190,13 @@ export const CORE_TASK_NAMES = {
   CALENDAR_PUSH_CHANNELS: "calendarPushChannels",
   // Queues that maintenance for every account that has a push channel or could have one.
   CALENDAR_PUSH_CHANNELS_SWEEP: "calendarPushChannelsSweep",
+  // Brings a space's copy of a thread of the personal tenant up to date; job key `share-mail:<tenant>:<space>:<thread>`.
+  SHARE_MAIL_THREAD: "shareMailThread",
+  SHARE_MAIL_REPLY: "shareMailReply",
+  // Unlinks and deletes the removed sources of a space's kept mail.
+  SHARED_MAIL_SETTLE: "sharedMailSettle",
+  // Deletes files of a space's kept mail that no blob names.
+  SHARED_MAIL_BYTES: "sharedMailBytes",
 } as const;
 export type CoreTaskName = (typeof CORE_TASK_NAMES)[keyof typeof CORE_TASK_NAMES];
 
@@ -244,6 +255,8 @@ export const CORE_TASK_AFFINITY: Record<CoreTaskName, TaskAffinity> = {
   [CORE_TASK_NAMES.TENANT_PURGE]: "api",
   [CORE_TASK_NAMES.PROJECT_TRANSFER]: "api",
   [CORE_TASK_NAMES.PROJECT_TRANSFER_SWEEP]: "api",
+  [CORE_TASK_NAMES.SYNC_SHARED_COPY]: "api",
+  [CORE_TASK_NAMES.SYNC_SHARED_COPIES_OF_MEMBER]: "api",
   [CORE_TASK_NAMES.BLOBS_UNREFERENCED_SWEEP]: "api",
   [CORE_TASK_NAMES.PEOPLE_LAST_CONTACT_RECOMPUTE]: "api",
   [CORE_TASK_NAMES.PEOPLE_LAST_CONTACT_SWEEP]: "api",
@@ -267,6 +280,10 @@ export const CORE_TASK_AFFINITY: Record<CoreTaskName, TaskAffinity> = {
   [CORE_TASK_NAMES.CALENDAR_ATTENDEES_CHANGE]: "api",
   [CORE_TASK_NAMES.CALENDAR_PUSH_CHANNELS]: "api",
   [CORE_TASK_NAMES.CALENDAR_PUSH_CHANNELS_SWEEP]: "api",
+  [CORE_TASK_NAMES.SHARE_MAIL_THREAD]: "api",
+  [CORE_TASK_NAMES.SHARE_MAIL_REPLY]: "api",
+  [CORE_TASK_NAMES.SHARED_MAIL_SETTLE]: "api",
+  [CORE_TASK_NAMES.SHARED_MAIL_BYTES]: "api",
 };
 
 /** The closed set of task names the agents runtime may run. */
@@ -335,6 +352,8 @@ export const TASK_TENANCY: Record<CoreTaskName | AgentTaskName, TaskTenancy> = {
   [CORE_TASK_NAMES.TENANT_PURGE]: "system",
   [CORE_TASK_NAMES.PROJECT_TRANSFER]: "system",
   [CORE_TASK_NAMES.PROJECT_TRANSFER_SWEEP]: "system",
+  [CORE_TASK_NAMES.SYNC_SHARED_COPY]: "tenant",
+  [CORE_TASK_NAMES.SYNC_SHARED_COPIES_OF_MEMBER]: "tenant",
   [CORE_TASK_NAMES.BLOBS_UNREFERENCED_SWEEP]: "system",
   [CORE_TASK_NAMES.PEOPLE_LAST_CONTACT_RECOMPUTE]: "tenant",
   [CORE_TASK_NAMES.PEOPLE_LAST_CONTACT_SWEEP]: "system",
@@ -358,6 +377,10 @@ export const TASK_TENANCY: Record<CoreTaskName | AgentTaskName, TaskTenancy> = {
   [CORE_TASK_NAMES.CALENDAR_ATTENDEES_CHANGE]: "tenant",
   [CORE_TASK_NAMES.CALENDAR_PUSH_CHANNELS]: "tenant",
   [CORE_TASK_NAMES.CALENDAR_PUSH_CHANNELS_SWEEP]: "system",
+  [CORE_TASK_NAMES.SHARE_MAIL_THREAD]: "tenant",
+  [CORE_TASK_NAMES.SHARE_MAIL_REPLY]: "tenant",
+  [CORE_TASK_NAMES.SHARED_MAIL_SETTLE]: "tenant",
+  [CORE_TASK_NAMES.SHARED_MAIL_BYTES]: "tenant",
   [AGENT_TASK_NAMES.HEARTBEAT_FIRE_AGENT]: "tenant",
   [AGENT_TASK_NAMES.AGENT_RUN]: "tenant",
   [AGENT_TASK_NAMES.DELEGATED_AGENT_RUN]: "tenant",

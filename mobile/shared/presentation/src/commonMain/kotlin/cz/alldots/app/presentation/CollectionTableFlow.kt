@@ -215,7 +215,9 @@ internal class CollectionTableFlow(
     private fun delete(ids: List<String>) {
         val current = loaded() ?: return
         // What the person only reads is not theirs to delete.
-        val own = ids.mapNotNull(current::item).filterNot { it.readOnly }
+        val chosen = ids.mapNotNull(current::item)
+        val own = chosen.filterNot { it.readOnly }
+        if (own.size < chosen.size) host.update { it.copy(writeFailure = Failed(FailureKind.REJECTED)) }
         val (busy, items) = own.partition { writing.isWriting(it.id) }
         afterWrites(busy, ::delete)
         if (items.isEmpty()) return

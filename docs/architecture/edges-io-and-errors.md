@@ -61,11 +61,70 @@ provides these, so no route reimplements them:
   `23505` → 409 `unique_violation`, `23503` → 409 `foreign_key_violation`, `23514` → 400
   `check_violation`, and `40001`/`40P01` that outlived the transaction retry → 503
   `transaction_conflict` with `Retry-After: 1`. Any other error is logged and answered `500 internal_error`;
+- the item of an answer and the item of a `version_conflict` are shown as the signed-in person reads them
+  (`adapter/shownItems.ts`): with their own values of personal properties, without what only the owner is told, and with
+  a rollup over a closed database hidden. It happens in the scope in which the handler ran, so a route only returns the
+  stored row. `version` is the row's, and an answer stored under an `Idempotency-Key` stays raw and is projected when it
+  is sent. An error of the projection is an error of the request. A route that answers a row inside a `body` projects it
+  itself. The envelope functions of `adapter/itemEnvelope.ts` serialize a row as it is given: a test fails when a file
+  outside `adapter/`, other than `itemsHandler.ts` whose routes project in their own transaction, imports one of them;
 - authorization covers ownership of the resource being mutated, not just the existence of a session.
   An identifier in the body (a user id, a "decided by") is a claim to check against the
   authenticated identity;
 - a foreign resource id gets the same status, body and headers as a random id. Resolve the
-  resource inside the tenant before any conditional branch (ETag/304, cache headers, early return).
+  resource inside the tenant before any conditional branch (ETag/304, cache headers, early return). The one
+  exception is a session user naming something that another tenant of their own holds, moved or not: see below.
+
+A request can arrive after its item moved between the user's personal tenant and a space, with the ids and at the
+address it was made with. Only a session user's request is looked for (a run credential, a job, `/mcp`, a feed and a
+voice session get the plain 404), and only among the user's personal tenant and the spaces they are an active member of
+(`locateMovedItems`). It happens in one place (`adapter/movedItems.ts`, and `adapter/movedPages.ts` for the page and
+upload listeners): after a route refused because something is not there (`not_found`, `validation_failed` or a
+foreign-key violation), and, for a read whose filter or query names an item, before the route runs, since it would
+answer an empty list. An item of a disabled app module is not looked for.
+
+- A read by id, and a query, overview or timeline whose filter names a moved item, answer `410 item_moved` with
+  `{ itemId, spaceId }` (`null`: the personal tenant), never an empty list. So does a read whose query names it.
+- A write listed in `FOLLOWING_ROUTES` runs once more in the tenant of its subject, the item of its path or the one a
+  new item is put under, through the same route, with the role read as for any request there, and answers with
+  `X-Alldots-Space`. Databases, properties and relation definitions are translated by key, copied people, companies
+  and files to their copies; properties that are personal in a space are written as the member's own, and those a
+  personal tenant lacks are left out. A column key a return gave anew is replaced by the new one wherever a followed write names a column: a value, the
+  relation of the path, a new item's relations and a view's configuration. Every non-`GET` route is in that list, in `STAYING_ROUTES` or in
+  `FILTERED_READS`; a test fails for one in none. The writes to an inline database, its properties and views follow it
+  by its own id, and a restore from the trash and an upload that attaches to an item follow that item.
+- A create or a relation write that links an item that stayed to one that moved leads to the latter's copy, or becomes
+  a pointer edge, which takes no metadata except the `addedAt` of a task's host event. A link from a space's item to the member's own item becomes a pointer only
+  for the owner of the shared project; for any other member the write, and a whole create that asks for it, stays
+  refused. A link that leads to a copy is not restricted by this. A single-valued relation that becomes a pointer is written as the pointer
+  first and the cleared edge second, so no failure loses both, and a repeat finishes the clear; an edge that replaces a
+  pointer is written before the pointer is removed. `expectedTargetItemId` is met by the pointer or by the edge, and a
+  pointer another request wrote since it was checked refuses the write with `409 version_conflict`. Between two shared
+  projects it is `409 item_link_elsewhere`. A task put into an Event elsewhere, or closed in one, is a pointer too,
+  and only while the task is live. A personal task's completion writes the `completedInEvent` pointer and the status in
+  one transaction. A space's task, which the owner alone can close in an Event of their own, has its pointer in the
+  personal tenant: the pointer is committed first and the status after it, and a repeat finishes a stop between them.
+  The host-event `DELETE` routes remove a host pointer and, as for an edge, leave the completion. Reopening a personal
+  task, or closing it in an Event of its own tenant, removes its completion pointer. A write in a space touches no
+  personal tenant, so a space's task keeps its pointer until its project returns, which drops every completion pointer
+  of a task that is not done.
+  A pointer of a single-valued relation is refused when the item has an edge, and one whose target is held by at most
+  one item when the target has an edge or another pointer. An edge of the personal tenant is read in the pointer's
+  transaction. A space's edge and the pointer are in two tenants, so it is read before the pointer is written and again
+  after, and the pointer that write made is taken back. The other way round, the route that adds an edge refuses one
+  beside such a pointer. It reads the pointers before its write, and for a personal item again in the edge's own
+  transaction, under the lock the pointer is written with (`pointerRivalEdgeWriteHook`). A space's edge and the
+  pointers are in two tenants, so there the first read is the only one. A space's item set to a personal project is still shown
+  under the space's root; its pointer takes effect when the project returns.
+- A repeated create whose item left answers that item, and a repeated action whose answer was stored in the tenant the
+  item left answers from that stored response. A repeated task of an action item answers the task made where the
+  request knows its transcript.
+- The former owner's request to a space whose project came back to them is followed into the personal tenant, from
+  the commit of the return's move. The return keeps in `moved_ids` which id or key became which, so this works after
+  the space is purged; after a second sharing the request goes through the personal tenant to the new space. Anybody
+  else gets the 404 of an unknown space. An upload that names no item, the schema and a download of a blob by the id the
+  space had are answered from the personal tenant the same way, with `X-Alldots-Space: personal`. A blob that moved is
+  otherwise read at its new id alone, which the read of its item answers.
 
 The MCP endpoint (`/mcp`, `src/mcp/mcpHandler.ts`) authenticates by bearer token and dispatches the
 same generic catalog.
@@ -200,7 +259,8 @@ same generic catalog.
   payload. `doc:open` takes an optional `spaceId`: with one, the socket's user must hold an active membership in that
   active space, else the open is dropped exactly like an unknown document, and the document's reads and writes run
   in `runInSpace` as that member, so every transaction re-reads the membership and the write is attributed to them.
-  A viewer's update (SyncStep2 or Update) is refused like an update to a closed document, without a write, a fan-out
+  When the document left because its item moved, the socket's user is told so with `doc:moved` (below), for `doc:open`,
+  an update and a space the user has left alike. A viewer's update (SyncStep2 or Update) is refused like an update to a closed document, without a write, a fan-out
   or an acknowledgement, and the viewer keeps receiving the other members' updates. A membership that has ended, a
   role that has changed and a space that has left `active` apply to the next frame and the next update.
 - Every use of a document asks whether a disabled app module closes it, not only `doc:open`: the app module
@@ -233,6 +293,13 @@ same generic catalog.
   (`docSync.ts`) carry Yjs bytes. When a referenced `doc_updates` row is gone, doc sync falls back to
   a full SyncStep2 from `doc_snapshots`. Doc-sync writes are rate-limited per socket
   (`MAX_UPDATES_PER_WINDOW`), and inbound frames are capped (`MAX_INBOUND_FRAME_BYTES`).
+- `spaces` tells a user's sockets that their list of shared projects changed, and with it that everything is to be
+  read again. It follows every membership signal (a sharing, an acceptance, a removal, a change of role, an end; and, to
+  the invited account alone, an invitation that is made, renewed, revoked, declined or whose space stops being
+  active) and
+  stands for the live message `{ "type": "reset" }` of `publishSyncReset`, which no client sees.
+- `doc:moved` (`docId`, `itemId`, `movedTo`) answers a socket that uses a page whose item is now in another tenant of
+  its user; the page there has a document of its own, which the client asks for by the item.
 - Document invalidations are coalesced per `tenant/docId` (`docInvalidationThrottle.ts`): one leading
   lookup, one dirty flag, and one fresh tenant-scoped read at the trailing boundary of a 1 s window.
   At most one lookup runs per key. The trailing read sends the current persisted state, even when

@@ -5,6 +5,7 @@ import cz.alldots.app.core.ProjectRef
 import cz.alldots.app.core.SpaceRole
 import cz.alldots.app.domain.CloseSubprojects
 import cz.alldots.app.domain.CollectionItem
+import cz.alldots.app.domain.CollectionPage
 import cz.alldots.app.domain.FieldValue
 import cz.alldots.app.domain.ItemTenants
 import cz.alldots.app.domain.PersonalLink
@@ -351,6 +352,21 @@ class SharedPlaceViewerTest : ProjectSectionsTestBase() {
         vm.close()
     }
 
+    @Test fun `a viewer of the space sets their own area and pin on a shared project's page and renames nothing`() =
+        runTest(dispatcher) {
+            val vm = openPage(readOnlyRoot(), access = viewer)
+
+            vm.onAction(ItemAction.Edit.ToggleChoice("tags", "work"))
+            runCurrent()
+            vm.onAction(ItemAction.Edit.SetFlag("pinned", true))
+            runCurrent()
+            vm.onAction(ItemAction.Edit.Rename("Other"))
+            runCurrent()
+
+            assertEquals(listOf(setOf("tags"), setOf("pinned")), fake.updates.map { it.third.keys })
+            vm.close()
+        }
+
     @Test fun `a project is not put under its own subproject from its page`() = runTest(dispatcher) {
         val vm = openPage(parentProject)
 
@@ -359,6 +375,89 @@ class SharedPlaceViewerTest : ProjectSectionsTestBase() {
 
         assertTrue(fake.projectMoves.isEmpty())
         assertNotNull(vm.state.value.writeFailure)
+        vm.close()
+    }
+
+    @Test fun `an item opens in the space of its row, else of what the reads saw`() = runTest(dispatcher) {
+        sharedList()
+        tenants.learn(listOf("unlisted"), SPACE)
+        val vm = openShared()
+        val opened = mutableListOf<String?>()
+        val collecting = launch {
+            vm.effects.collect { if (it is CollectionEffect.OpenItem) opened += it.spaceId }
+        }
+
+        listOf("p4", "unlisted", "p1").forEach { vm.onAction(CollectionAction.OpenItem(it)) }
+        runCurrent()
+
+        assertEquals(listOf("space-a", "space-a", null), opened)
+        collecting.cancel()
+        vm.close()
+    }
+
+    @Test fun `the projects not read are named across pages and both reads of the tree`() = runTest(dispatcher) {
+        val vm = openShared()
+        var asked = 0
+        fake.queryAnswer = { _, _ ->
+            asked += 1
+            RepositoryResult.Content(CollectionPage(everyone, null, listOf("Project $asked")))
+        }
+
+        vm.onAction(CollectionAction.Refresh)
+        runCurrent()
+
+        assertEquals((1..asked).map { "Project $it" }, vm.state.value.unavailableProjects)
+        assertTrue(asked > 1)
+        fake.queryAnswer = { _, _ -> page(*everyone.toTypedArray()) }
+        vm.onAction(CollectionAction.Refresh)
+        runCurrent()
+        assertTrue(vm.state.value.unavailableProjects.isEmpty())
+        vm.close()
+    }
+
+    @Test fun `a drop, a table edit and a deletion of a read-only subproject write nothing`() = runTest(dispatcher) {
+        sharedList()
+        val vm = openShared()
+
+        vm.moveToSection("p2", "a", "b")
+        vm.onAction(CollectionAction.Table.SetChoices(listOf("p2"), "status", listOf("done")))
+        runCurrent()
+
+        assertTrue(fake.updates.isEmpty())
+        assertTrue(fake.projectMoves.isEmpty())
+        vm.onAction(CollectionAction.Table.Delete(listOf("p2", "p1")))
+        runCurrent()
+        assertEquals(listOf("delete:p1"), fake.calls.filter { it.startsWith("delete:") })
+        assertEquals(Failed(FailureKind.REJECTED), vm.state.value.writeFailure)
+        vm.close()
+    }
+
+    @Test fun `a changed section keeps the projects not read named`() = runTest(dispatcher) {
+        val vm = openShared()
+        fake.queryAnswer = { _, _ -> RepositoryResult.Content(CollectionPage(everyone, null, listOf("Shed"))) }
+        vm.onAction(CollectionAction.Refresh)
+        runCurrent()
+
+        vm.onAction(CollectionAction.EditSection("a", " Home ", null, null))
+        runCurrent()
+
+        assertEquals(listOf("Shed"), vm.state.value.unavailableProjects)
+        vm.close()
+    }
+
+    @Test fun `an item created on the screen of a shared project opens in its space`() = runTest(dispatcher) {
+        serve()
+        val vm = CollectionViewModelFactory(fake, fake, own = SPACE)
+            .collectionViewModel(CollectionTarget.Whole("projects", null))
+        val effects = mutableListOf<CollectionEffect>()
+        val collector = launch { vm.effects.collect { effects += it } }
+        runCurrent()
+
+        vm.onAction(CollectionAction.Write.Create("New"))
+        runCurrent()
+
+        assertEquals(listOf<CollectionEffect>(CollectionEffect.OpenItem("new", "projects", "space-a")), effects)
+        collector.cancel()
         vm.close()
     }
 }

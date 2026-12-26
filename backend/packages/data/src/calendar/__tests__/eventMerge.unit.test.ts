@@ -121,6 +121,21 @@ describe.each([
   });
 });
 
+describe("an exclusion of a copy that starts at another time, at the space's own start", () => {
+  it.each([
+    { space: null, what: "an empty list" },
+    { space: ["2026-12-16T09:00"], what: "another cancelled day" },
+  ])("is dropped, not read as the space's regular day, beside $what", ({ space }) => {
+    const base = series({ timeFrom: "10:00", exceptionDates: null });
+    const local = series({ exceptionDates: space });
+    const remote = series({ timeFrom: "10:00", exceptionDates: ["2026-12-09T09:00"] });
+
+    const result = mergeBoundEventFields({ ...base }, local, remote);
+
+    expect(result.fields.exceptionDates).toEqual(space);
+  });
+});
+
 describe("a list that is full", () => {
   it("gives up its oldest day for one cancelled here", () => {
     const day = (index: number): string => new Date(Date.UTC(2020, 0, 1 + index)).toISOString().slice(0, 10) + "T09:00";

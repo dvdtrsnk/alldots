@@ -40,6 +40,7 @@ internal fun itemState(
         fields = fields,
         picture = pictureAmong { key -> fields.firstOrNull { it.propertyKey == key }?.content },
         attribution = names?.attribution(detail.item.createdBy, detail.item.lastEditedBy),
+        unavailableProjects = detail.unavailableProjects,
         related = detail.related.map {
             val related = it.database
             RelatedView(related.id, related.key, related.name, related.icon, related.color, it.count)

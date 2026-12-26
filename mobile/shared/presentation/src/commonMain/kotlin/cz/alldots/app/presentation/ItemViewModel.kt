@@ -13,6 +13,7 @@ import cz.alldots.app.domain.ItemDetail
 import cz.alldots.app.domain.ItemMoveRepository
 import cz.alldots.app.domain.ItemTenants
 import cz.alldots.app.domain.LoadItemDetail
+import cz.alldots.app.domain.LoadProjectContext
 import cz.alldots.app.domain.MoveProject
 import cz.alldots.app.domain.PROJECT_PARENT_KEY
 import cz.alldots.app.domain.PersonalLinksRepository
@@ -28,6 +29,7 @@ import cz.alldots.app.domain.movesItemTo
 import cz.alldots.app.domain.nestsProjects
 import cz.alldots.app.domain.spaceId
 import cz.alldots.app.domain.takesFromViewer
+import cz.alldots.app.domain.then
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
@@ -94,6 +96,7 @@ class ItemViewModel internal constructor(
     private var waited: WaitingEdit? = null
     private val host = FlowHost<ItemState, ItemEffect>(viewModelScope, { state.value }, { update(it) }, { emit(it) })
     private val moveProject = MoveProject(writes)
+    private val loadProjects = LoadProjectContext(reads)
     private val page = ItemPageFlow(host, reads, writes, itemId)
     private val preview = ItemPreviewFlow(host, reads)
     private val deletion = ItemDeletionFlow(host, reads, writes, itemId, undo)
@@ -356,14 +359,17 @@ class ItemViewModel internal constructor(
     }
 
     /** Whether [key] is the parent of a project, which is written as a move of the project. */
-    private fun writesParent(key: String): Boolean = key == PROJECT_PARENT_KEY && detail?.projects != null
+    private fun writesParent(key: String): Boolean =
+        key == PROJECT_PARENT_KEY && detail?.database?.nestsProjects == true
 
     private fun moveParent(parentId: String?) {
         val current = detail ?: return
         val shown = shownTarget(PROJECT_PARENT_KEY)
         val target = parentId?.let { RelationTarget(it, databaseKey = null, title = "", color = null) }
         val moved: (Any?) -> Unit = { outcome ->
-            if (outcome is ProjectMoveOutcome) {
+            // Nothing is asked about a parent the person has chosen another one over since.
+            val superseded = outcome != ProjectMoveOutcome.Moved && waiting.choosesTarget(PROJECT_PARENT_KEY)
+            if (outcome is ProjectMoveOutcome && !superseded) {
                 project.moved(outcome, current.item, state.value.header?.title.orEmpty()) {
                     seenTargets(PROJECT_PARENT_KEY, listOfNotNull(target))
                 }
@@ -371,8 +377,9 @@ class ItemViewModel internal constructor(
         }
         val tree = current.projects?.tree
         mutate(PROJECT_PARENT_KEY, afterDone = moved) {
-            if (tree == null) writes.moveProject(itemId, parentId, shown)
-            else moveProject(tree, itemId, parentId, shown)
+            // A tree the page could not read is read again, so no parent is written without its checks.
+            if (tree != null) moveProject(tree, itemId, parentId, shown)
+            else loadProjects(current.database).then { moveProject(it.tree, itemId, parentId, shown) }
         }
     }
 
@@ -393,18 +400,19 @@ class ItemViewModel internal constructor(
         return true
     }
 
-    /** Whether a person who only reads may still do [action]: it changes the parent of the root of a shared project. */
+    /**
+     * Whether a person who only reads may still do [action]: it changes their own area or pin of a shared project, or
+     * the parent of its root.
+     */
     @Suppress("ReturnCount") // Each early return is a case with nothing more to do.
     private fun placesProject(action: ItemAction): Boolean {
         val current = detail ?: return false
-        val takes = current.item.takesFromViewer(current.database, PROJECT_PARENT_KEY)
-        if (current.projects == null || !takes) return false
         // The property the action is about; any other action of the picker is about the one it is open for.
         val key = (action as? ItemAction.Picker.Open)?.propertyKey
             ?: (action as? ItemAction.Picker)?.let { state.value.picker?.propertyKey }
-            ?: (action as? ItemAction.Edit.AddTarget)?.propertyKey
-            ?: (action as? ItemAction.Edit.RemoveTarget)?.propertyKey
-        return key == PROJECT_PARENT_KEY
+            ?: (action as? ItemAction.Edit)?.key
+        if (key == null || !current.item.takesFromViewer(current.database, key)) return false
+        return key != PROJECT_PARENT_KEY || current.projects != null
     }
 
     /** The tenant of the item [id] the person opens from here: what a relation or a project of this page says. */

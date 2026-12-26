@@ -64,8 +64,17 @@ private fun CalendarGestureViewModel.tickInSpace(task: CalendarEntry, inEventId:
         repeats = { write?.byCommand != true },
         ended = { succeeded -> answered.ended(tick, succeeded && write != null) },
     ) { entry, event ->
+        val was = answered.lastStatus(entry.id) ?: entry.status
         write = taskStatusWrite(entry, event, tick.wanted, tick.saw, answered.lastStatus(entry.id))
-        write?.let { edit.setStatus(entry, event, it) } ?: RepositoryResult.Content(Unit)
+        val ticked = write?.let { edit.setStatus(entry, event, it) } ?: RepositoryResult.Content(Unit)
+        // As a tick of a personal task, one of a task's own row can be taken back.
+        // The step is that of the write, which the screen may not show yet.
+        val changed = write?.status?.let { (it == CalendarEntry.STATUS_DONE) != (was == CalendarEntry.STATUS_DONE) }
+        if (changed == true && !skip && event == null) {
+            ticked.then { undo?.toggled(entry.copy(status = was)) }
+        } else {
+            ticked
+        }
     }
 }
 
