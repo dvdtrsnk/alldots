@@ -20,13 +20,14 @@ data class EventBinding(val role: EventBindingRole, val state: EventBindingState
  * [EventBindingRole.SOURCE_OF_TRUTH] binding and false without one: with [privateDetails] the space keeps neither the
  * description nor the link of the event, and [writeThrough] says whether the changes of other members are written to
  * that member's calendar. [canChange] is whether this person may change what the calendar holds of the event, and
- * [lock] why only some may, `null` for an event that no calendar decides about.
+ * [lock] why only some may, `null` for an event that no calendar decides about. [canChange] is `null` when the answer
+ * does not say it.
  */
 data class EventBindings(
     val bindings: List<EventBinding>,
     val privateDetails: Boolean,
     val writeThrough: Boolean,
-    val canChange: Boolean,
+    val canChange: Boolean?,
     val lock: EventLock?,
 )
 

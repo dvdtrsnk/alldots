@@ -21,7 +21,7 @@ internal data class EventBindingsDto(
     val bindings: List<EventBindingDto>,
     val privateDetails: Boolean,
     val writeThrough: Boolean,
-    val canChange: Boolean,
+    val canChange: Boolean? = null,
     val lock: String? = null,
 )
 

@@ -273,6 +273,19 @@ class ItemDetailsBindingTest : MainDispatcherTest() {
             vm.close()
         }
 
+    @Test fun `without the server saying it the calendar of another member keeps the event unless it takes changes`() =
+        runTest(dispatcher) {
+            val cases = listOf(false to true, true to false)
+            cases.forEach { (writeThrough, readOnly) ->
+                bindings.answer = RepositoryResult.Content(
+                    EventBindings(listOf(binding("u3")), false, writeThrough, canChange = null, lock = null),
+                )
+                val vm = sheet()
+                assertEquals(readOnly, vm.state.value.bindingReadOnly, "writeThrough $writeThrough")
+                vm.close()
+            }
+        }
+
     @Test fun `a cancelled event says so`() = runTest(dispatcher) {
         assertFalse(sheet(anEvent()).state.value.cancelled)
         val vm = sheet(anEvent().copy(cancelled = true))
