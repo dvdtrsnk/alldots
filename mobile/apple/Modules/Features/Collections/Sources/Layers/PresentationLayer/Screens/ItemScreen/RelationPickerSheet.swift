@@ -69,14 +69,20 @@ private extension RelationPickerSheet {
                             isRound: true,
                             size: 30
                         )
-                        Text(Self.name(of: target)).lineLimit(2)
+                        HStack(alignment: .firstTextBaseline, spacing: 4) {
+                            Text(Self.name(of: target)).lineLimit(2)
+                            if target.isSharedProject { SharedProjectMark() }
+                        }
                         Spacer()
                     }
                     .contentShape(Rectangle())
                 }
                 .listRowButton()
                 .foregroundStyle(.primary)
-                .accessibilityLabel(Text(Self.spokenName(of: target)))
+                .accessibilityLabel(SharedProjectLabel.text(
+                    Self.spokenName(of: target),
+                    isShared: target.isSharedProject
+                ))
                 .accessibilityIdentifier(CollectionsIdentifiers.pickerCandidatePrefix + target.id)
             }
         }

@@ -9,10 +9,10 @@ struct PagePanel: View {
     // MARK: - Dependencies
     let page: PageView
     let placeholder: LocalizedStringKey
+    @Binding var isEditing: Bool
     let send: (ItemAction) -> Void
 
     // MARK: - State
-    @State private var isEditing = false
     @Environment(\.spaceControls)
     private var controls
 

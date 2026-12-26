@@ -84,6 +84,14 @@ final class SempChatPresenter: ObservableObject {
         closeLostSpaces()
     }
 
+    /// The runs of a shared project that came back to its owner ended with the sharing and none of them comes back,
+    /// so their pages close as those of a lost project do. A move of one item, and a project that is shared, leave the
+    /// chat as it is: a run stays where it was made, and the approvals and threads belong to no tenant.
+    func move(_ item: MovedItem) {
+        guard item.everything, item.to == nil, let from = item.from else { return }
+        closeSpace(from)
+    }
+
     func dismiss() {
         isPresented = false
     }

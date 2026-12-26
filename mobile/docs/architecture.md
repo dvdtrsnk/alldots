@@ -440,6 +440,23 @@ because on macOS AppKit kept a closed window's tab bar environment, root navigat
 included, alive in `SceneLifetimeTests`, which checks that a closed scene releases
 its composition and its screen model factory.
 
+**Apple screens that move.** An item moves between tenants when a project is
+shared, taken back or put under another. NavigatorUI can neither tell nor replace
+the entries of a path, so an entry stays and what it shows changes.
+`NavigationContext.moved` (`MovedScreens`) records each `MovedItem` of
+`LostSpacesModel.moved()` and answers the address a destination has after the
+moves that came since it was opened (`AppDestination.moved(by:)`);
+`NavigatorStackAdapter` notes the move count with each destination it pushes or
+presents, so its `top`, `presented` and `holds(space:)` answer current addresses.
+Every destination is drawn by `MovedDestination`, which shows the current address
+unless a view of the screen holds it (`ScreenHold`, `holdsScreen(_:)`: typed text
+that is not sent, or an open sheet of the screen) and then exchanges it when the
+hold ends; until then the old screen goes on working, its writes follow the item
+and its reads answer `UNAVAILABLE` over what it shows. A first read of an old
+address answers `410`, on which the client emits the move again. The pages of a
+project's tasks and of an event's details keep their screen when only the tenant
+changes.
+
 **Apple routing.** `NavigationContext` drops a route for a tab whose stack has
 not registered yet. A stack's root registers each time it appears, through
 `NavigationContext.register(_ navigator:for:)`, which keeps the
@@ -456,15 +473,27 @@ path, as it is in the app; an entry other code appended leaves `top` nil, and
 the push goes through, until that entry is popped. An effect raised while a
 screen is not observing (for example while the detail covers Home) waits in the
 bridge's `EffectQueue` and is routed once when the screen observes again. When
-the person loses a space, what a tab shows in front decides whether its stacks
-close (`NavigationContext.closeSpace(_:)`): the sheet over the stack, or without
+the person loses a shared project, what a tab shows in front decides whether its stacks
+close (`NavigationContext.closeSpace(_:name:)`): the sheet over the stack, or without
 one its top page, and inside a sheet whose own stack covers the tab what is in
 front there, where a stack that shows its root, or that an event's sheet hides
 behind its Podrobnosti, counts as the sheet. When that is of the space, each
 stack of the tab that holds a page or a sheet of the space closes its sheets and
-shows its root, and the window shows the Overview tab and the notice that the
-space is gone. When it is something else, such as a mail reply the person
-writes, nothing closes yet. The context keeps the lost space until no stack
+shows its root, and the window shows the Overview tab and the alert that the
+project was deleted or is no longer shared with the person, by its name when the
+app knows it (`LostSpacesModel.projectName(of:)`); while the alert is shown,
+another lost project closes its screens and raises no second one. A project that
+came back to its owner raises none, because `LostSpacesModel.ids()` does not name
+it. An own leave is named by it, but the sharing sheet in front is of no shared
+project, and leaving closes the project's page, so the window the person leaves in
+raises none; another window that shows the project does. When what is in front is
+something else, such as a mail reply the person writes, nothing closes yet. A deletion of a
+shared project whose sheet was closed before it ended still leaves that project's
+page once the project is gone, when that page is what its tab shows; while a sheet
+of something else is over it, it waits until that sheet is closed, so that typed
+text stays. No alert is shown. A deletion that is refused, or that leaves the
+project shared after all, closes nothing. The window's `NavigationContext` owns the
+wait, which ends on sign-out, when the window goes, and after ten minutes. The context keeps the lost space until no stack
 holds anything of it, or until `reset()`, and is asked again
 (`closeLostSpaces()`) when the depth or the sheet of a stack changed, or an
 event's sheet switched between its pages, so the stacks close once something of

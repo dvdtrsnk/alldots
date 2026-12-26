@@ -111,35 +111,37 @@ final class OverviewRowsTests: XCTestCase {
         XCTAssertEqual(rows.map(\.identifier), [OverviewIdentifiers.collectionPrefix + "events"])
     }
 
-    // MARK: - Spaces
-    func testThePersonalOverviewListsEachSharedSpaceBelowItsOtherCardsAndOpensItsOverview() {
+    // MARK: - Shared projects
+    func testTheListedSpacesMakeNoCardOfTheirOwn() {
         let content = OverviewContent(
             projects: [OverviewProject(id: "p1", name: "Alldots", color: nil, status: nil)],
             collections: [
                 OverviewCollection(databaseId: "d1", ownerModuleId: "events", name: "Events", icon: nil, color: nil)
             ],
-            spaces: [OverviewSpace(id: "s1", name: "Family"), OverviewSpace(id: "s2", name: "Team")]
+            spaces: [OverviewSpace(id: "s1", name: "Family")]
         )
         let sections = OverviewRows.sections(content)
         XCTAssertEqual(
             sections.map(\.titleKey),
-            ["overview.section.main", "overview.section.projects", "overview.section.collections",
-             "overview.section.spaces"]
+            ["overview.section.main", "overview.section.projects", "overview.section.collections"]
         )
-        let spaces = OverviewRows.spaces(content)
-        XCTAssertEqual(sections.last?.rows.map(\.target), spaces.map(\.target))
-        XCTAssertEqual(spaces.map(\.target), [.space(id: "s1"), .space(id: "s2")])
-        XCTAssertEqual(
-            spaces.map(\.identifier),
-            [OverviewIdentifiers.spacePrefix + "s1", OverviewIdentifiers.spacePrefix + "s2"]
-        )
-        XCTAssertEqual(spaces.map(\.trailing), [.none, .none])
+        XCTAssertFalse(sections.flatMap(\.rows).map(\.target).contains(.space(id: "s1")))
     }
 
-    func testAPersonalOverviewWithoutSpacesHasNoCardForThem() {
-        let sections = OverviewRows.sections(OverviewContent())
-        XCTAssertFalse(sections.contains { $0.titleKey == "overview.section.spaces" })
-        XCTAssertTrue(OverviewRows.spaces(OverviewContent()).isEmpty)
+    func testOnlyTheRootOfASharedProjectCarriesTheMark() {
+        let rows = OverviewRows.projects(OverviewContent(projects: [
+            OverviewProject(id: "p1", name: "Cottage", color: nil, status: nil, isShared: true),
+            OverviewProject(id: "p2", name: "Garden", color: nil, status: nil)
+        ]))
+        XCTAssertEqual(rows.map(\.isShared), [false, true, false])
+    }
+
+    func testTheProjectsThatDidNotLoadAreNamedInOneRow() {
+        XCTAssertNil(OverviewRows.unavailableProjects(OverviewContent()))
+        XCTAssertEqual(
+            OverviewRows.unavailableProjects(OverviewContent(unavailableProjects: ["Cottage", "Garden"])),
+            ["Cottage", "Garden"].formatted(.list(type: .and))
+        )
     }
 
     func testTheOverviewOfASpaceHasTheTasksTheRecordingsPinnedProjectsAllProjectsAndTheCollectionsAndNothingElse() {

@@ -21,17 +21,21 @@ final class SharedProjectsMappingTests: XCTestCase {
 
     @MainActor
     func testCollectionMapsWhatItSaysOfSharedProjects() {
-        let row = SharedSDK.CollectionRow(
-            id: "g", title: "Garden", group: nil, date: nil, subtitle: [], fileType: nil, rating: nil,
-            subproject: nil, subprojectColor: nil, color: nil, spaceId: "s1", isShared: true, readOnly: true
-        )
-        XCTAssertEqual(
-            SharedCollectionScreenModel.row(row),
-            CollectionRow(
-                id: "g", title: "Garden", group: nil, date: nil, subtitle: [], fileType: nil,
-                spaceId: "s1", isShared: true, readOnly: true
+        // The two rights differ in each case, so a field that is not mapped keeps its default and fails one of them.
+        for (parent, section) in [(false, true), (true, false)] {
+            let row = SharedSDK.CollectionRow(
+                id: "g", title: "Garden", group: nil, date: nil, subtitle: [], fileType: nil, rating: nil,
+                subproject: nil, subprojectColor: nil, color: nil, spaceId: "s1", isShared: true, readOnly: true,
+                takesNewParent: parent, takesNewSection: section
             )
-        )
+            XCTAssertEqual(
+                SharedCollectionScreenModel.row(row),
+                CollectionRow(
+                    id: "g", title: "Garden", group: nil, date: nil, subtitle: [], fileType: nil,
+                    spaceId: "s1", isShared: true, readOnly: true, takesNewParent: parent, takesNewSection: section
+                )
+            )
+        }
         let candidate = SharedSDK.MoveCandidate(
             id: "g", title: "Garden", path: ["Garden"], spaceId: "s1", isShared: true
         )

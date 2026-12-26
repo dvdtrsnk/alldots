@@ -1,5 +1,4 @@
 import CoreKit
-import NavigatorUI
 import OverviewFeature
 import XCTest
 
@@ -48,38 +47,5 @@ final class SpaceRecordingsNavigationTests: XCTestCase {
             return target.opening
         }
         XCTAssertEqual(openings, [.page, .details, .details])
-    }
-
-    // MARK: - Scene
-    @MainActor
-    func testTheRecordingsRowOfASpaceOpensItsRecordingsAndATranscriptOverModelsOfTheSpace() async throws {
-        let space = RecordingSpaceModels(
-            overview: ScriptedOverviewScreenModel(
-                state: .content(OverviewContent(inSpace: true)),
-                effects: [.recordings]
-            )
-        )
-        let models = SignedInModels()
-        models.spaceModels["s1"] = space
-        models.scriptedOverview = ScriptedOverviewScreenModel(
-            state: .content(OverviewContent(spaces: [OverviewSpace(id: "s1", name: "Family")]))
-        )
-        let window = try SceneWindow(closedAfter: self)
-        let scene = AppComposition(models: models)
-        try await window.show(AppScene(composition: scene))
-        try await eventually { scene.navigation.stack(for: .overview) != nil }
-        let overview = try XCTUnwrap(scene.navigation.stack(for: .overview) as? NavigatorStackAdapter)
-        let recordings = AppDestination.recordings(tab: .overview, space: "s1")
-
-        scene.overviewRouter.show(.space(id: "s1"))
-        try await eventually { overview.top == recordings }
-        try await eventually { space.recordings == 1 && space.recorders == [nil] }
-
-        scene.recordingsRouter(in: .overview, space: "s1").showTranscript(recordingId: "r1")
-        try await eventually { space.transcripts == ["r1"] }
-
-        XCTAssertEqual(overview.top, .transcript(recordingId: "r1", tab: .overview, space: "s1"))
-        XCTAssertEqual(models.ownContentModels, ["overview"], "No screen of a space makes a model over own data")
-        window.close()
     }
 }

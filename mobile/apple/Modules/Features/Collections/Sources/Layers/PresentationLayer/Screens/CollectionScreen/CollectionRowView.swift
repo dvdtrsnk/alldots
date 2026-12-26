@@ -22,7 +22,10 @@ struct CollectionRowView: View {
                     label: appearance.badgeLabel(of: row)
                 )
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(row.title).font(.body).lineLimit(1)
+                    HStack(spacing: 4) {
+                        Text(row.title).font(.body).lineLimit(1)
+                        if row.isShared { SharedProjectMark() }
+                    }
                     if !subtitle.isEmpty {
                         Text(subtitle).font(.footnote).foregroundStyle(Theme.Colors.secondaryText).lineLimit(1)
                     }

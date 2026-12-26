@@ -10,8 +10,9 @@ import Foundation
 public protocol CollectionsRouting: AnyObject {
 
     // MARK: - Collections and items
-    /// Opens the detail of an item of any database, except an event, which has its own sheet.
-    func showItem(itemId: String, databaseKey: String?)
+    /// Opens the detail of an item of any database, except an event, which has its own sheet. `spaceId` is the shared
+    /// project the item is in, `nil` for one of the person's own, whatever the screen that asks shows.
+    func showItem(itemId: String, databaseKey: String?, spaceId: String?)
     /// Opens a collection, such as the files of a project or a related collection of an item.
     func showCollection(_ target: CollectionTarget)
 
@@ -19,8 +20,8 @@ public protocol CollectionsRouting: AnyObject {
     /// The subpage `itemId` linked from the notes of a project, under the pages of `trail`, outermost first;
     /// `focusTitle` puts the cursor into its title.
     func showPage(itemId: String, trail: [String], focusTitle: Bool)
-    /// The shared "Podrobnosti" sheet of an event.
-    func showEvent(itemId: String)
+    /// The shared "Podrobnosti" sheet of an event of the shared project `spaceId`, `nil` for the person's own.
+    func showEvent(itemId: String, spaceId: String?)
     /// The tasks of a project; with `includeSubprojects` those of the projects below it too.
     func showProjectTasks(projectId: String, includeSubprojects: Bool)
     /// The mail of a project; with `includeSubprojects` that of the projects below it too.
@@ -39,10 +40,10 @@ public protocol CollectionsRouting: AnyObject {
 final class PreviewCollectionsRouter: CollectionsRouting {
 
     // MARK: - Methods
-    func showItem(itemId: String, databaseKey: String?) {}
+    func showItem(itemId: String, databaseKey: String?, spaceId: String?) {}
     func showCollection(_ target: CollectionTarget) {}
     func showPage(itemId: String, trail: [String], focusTitle: Bool) {}
-    func showEvent(itemId: String) {}
+    func showEvent(itemId: String, spaceId: String?) {}
     func showProjectTasks(projectId: String, includeSubprojects: Bool) {}
     func showProjectMail(projectId: String, includeSubprojects: Bool) {}
     func showLinkedMail(projectId: String) {}
