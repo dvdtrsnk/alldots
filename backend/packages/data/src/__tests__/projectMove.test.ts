@@ -379,7 +379,7 @@ describe("the edges", () => {
       [row.item_a_tenant_id, row.item_a],
       [row.item_b_tenant_id, row.item_b],
     ]);
-    expect(pointers).toHaveLength(10);
+    expect(pointers).toHaveLength(9);
     expect(pointers).toEqual(
       expect.arrayContaining([
         ["journal.project", own(staying.diary), shared(projects.root)],
@@ -387,7 +387,6 @@ describe("the edges", () => {
         ["tasks.healthRecords", shared(tasks.task), own(staying.healthRecord)],
         ["tasks.subtasks", shared(tasks.task), own(tasks.foreignSubtask)],
         ["projects.subprojects", shared(projects.root), own(projects.trashedSub)],
-        ["projects.subprojects", own(projects.parent), shared(projects.root)],
         ["tasks.hostEvents", shared(tasks.subtask), own(staying.event)],
         ["projects.tasks", shared(projects.root), own(tasks.trashedTask)],
         [`${plants.databaseId}.stock`, shared(plants.rows.basil), own(staying.row)],
@@ -417,6 +416,7 @@ describe("what stays with the owner", () => {
       "properties",
       "relation_definitions",
       "rollup_dependencies",
+      "shared_project_places",
       "sync_changes",
       "task_recurrence",
       "value_link_sources",
@@ -513,7 +513,6 @@ describe("what stays with the owner", () => {
     ]);
     expect(await of("items")).toMatchObject(
       expect.arrayContaining([
-        { id: projects.root, properties: { tags: [expect.any(String)] } },
         {
           id: tasks.subtask,
           properties: {
