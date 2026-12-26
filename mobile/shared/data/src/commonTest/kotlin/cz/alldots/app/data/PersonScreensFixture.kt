@@ -1,3 +1,5 @@
+@file:Suppress("MatchingDeclarationName")
+
 package cz.alldots.app.data
 
 import io.ktor.client.engine.mock.MockRequestHandleScope
@@ -7,7 +9,11 @@ import io.ktor.http.HttpStatusCode
 
 /** A server of the person and of the shared projects [projects], by their space; [zones] name a space's clock. */
 internal class PersonScreensServer(
-    private val answer: suspend MockRequestHandleScope.(space: String?, path: String, HttpRequestData) -> HttpResponseData,
+    private val answer: suspend MockRequestHandleScope.(
+        space: String?,
+        path: String,
+        HttpRequestData
+    ) -> HttpResponseData,
 ) {
     var projects: Map<String, String> = emptyMap()
     var zones: Map<String, String> = emptyMap()

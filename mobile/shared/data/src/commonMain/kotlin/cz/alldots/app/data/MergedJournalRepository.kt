@@ -1,6 +1,5 @@
 package cz.alldots.app.data
 
-import cz.alldots.app.core.FailureKind
 import cz.alldots.app.domain.CalendarDay
 import cz.alldots.app.domain.CalendarEntry
 import cz.alldots.app.domain.CalendarEntryKind
@@ -52,7 +51,10 @@ class MergedJournalRepository(
         own.await().map { it.with(others) }
     }
 
-    private class SharedEvents(val events: List<JournalEvent> = emptyList(), val unavailable: List<String> = emptyList())
+    private class SharedEvents(
+        val events: List<JournalEvent> = emptyList(),
+        val unavailable: List<String> = emptyList(),
+    )
 
     /** [others] joined into this page, and the Inbox targets given the tenant their item is in. */
     private fun JournalPeriodPage.with(others: SharedEvents): JournalPeriodPage {
@@ -71,11 +73,12 @@ class MergedJournalRepository(
 
     private fun JournalInboxEntry.withTenant(): JournalInboxEntry {
         val found = target ?: return this
-        if (found.tenant != Tenant.Personal) {
+        return if (found.tenant != Tenant.Personal) {
             shared.tenants.learn(listOf(found.itemId), found.tenant)
-            return this
+            this
+        } else {
+            copy(target = found.copy(tenant = shared.tenants.of(found.itemId)))
         }
-        return copy(target = found.copy(tenant = shared.tenants.of(found.itemId)))
     }
 
     private suspend fun eventsOf(day: CalendarDay, projects: List<SharedProject>): SharedEvents {
@@ -89,24 +92,21 @@ class MergedJournalRepository(
                 listOf("from" to day.plusDays(-margin).toString(), "to" to day.plusDays(margin).toString()),
             )
         }
-        val events = mutableListOf<JournalEvent>()
-        val projectIds = mutableMapOf<String, String>()
+        val read = mutableListOf<Pair<JournalEvent, String?>>()
         val unavailable = mutableListOf<String>()
-        projects.zip(shared.reads.send(requests)).forEach { (project, answer) ->
-            if ((answer as? ApiResponse.Failure)?.status == AuthenticatedApi.NOT_FOUND_STATUS) return@forEach
-            val clock = (clocks[project.space.id] as? RepositoryResult.Content)?.value
-            val found = clock?.let { eventsIn(answer, Tenant.Space(project.space.id), day, it) }
-            if (found == null) {
-                unavailable += project.name
-            } else {
-                found.forEach { (event, projectId) ->
-                    events += event
-                    projectId?.let { projectIds[event.id] = it }
-                }
+        projects.zip(shared.reads.send(requests))
+            .filterNot { (_, answer) -> answer.isMissing() }
+            .forEach { (project, answer) ->
+                val clock = (clocks[project.space.id] as? RepositoryResult.Content)?.value
+                val found = clock?.let { eventsIn(answer, Tenant.Space(project.space.id), day, it) }
+                if (found == null) unavailable += project.name else read += found
             }
-        }
-        return SharedEvents(events.withAreaColors(projectIds), unavailable)
+        val projectIds = read.mapNotNull { (event, projectId) -> projectId?.let { event.id to it } }.toMap()
+        return SharedEvents(read.map { it.first }.withAreaColors(projectIds), unavailable)
     }
+
+    private fun ApiResponse.isMissing(): Boolean =
+        (this as? ApiResponse.Failure)?.status == AuthenticatedApi.NOT_FOUND_STATUS
 
     /** The events of one tenant that touch [day] on the person's clock, each with its project; `null` if unreadable. */
     private fun eventsIn(
@@ -117,8 +117,8 @@ class MergedJournalRepository(
     ): List<Pair<JournalEvent, String?>>? {
         val timeline = (answer.decode<TimelineResponse>() as? RepositoryResult.Content)?.value ?: return null
         val entries = timeline.items.filter { (it["kind"] as? JsonPrimitive)?.contentOrNull == EVENT_KIND }
-        val events = entries.map { it.toEvent(tenant, day, clock) ?: return null }
-        return events.mapNotNull { it.value }
+        val events = entries.map { it.toEvent(tenant, day, clock) }
+        return if (null in events) null else events.mapNotNull { it?.value }
     }
 
     /** An event of the timeline, `value` `null` when it does not touch [day]. */
@@ -128,9 +128,10 @@ class MergedJournalRepository(
         val dto = try {
             ApiJson.decodeFromJsonElement(JournalEventDto.serializer(), this)
         } catch (_: SerializationException) {
-            return null
+            null
         }
-        val date = dto.date?.let(CalendarDay::parse) ?: return null
+        val date = dto?.date?.let(CalendarDay::parse)
+        if (dto == null || date == null) return null
         val shown = clock.shown(
             CalendarEntry(
                 id = dto.id,
@@ -149,17 +150,20 @@ class MergedJournalRepository(
                 version = null,
             ),
         )
-        if (shown.date > day || (shown.endDate ?: shown.date) < day) return Read(null)
+        val touches = shown.date <= day && (shown.endDate ?: shown.date) >= day
         val event = dto.toDomain().copy(timeFrom = shown.timeFrom, timeTo = shown.timeTo, tenant = tenant)
-        return Read(event to dto.project?.id)
+        return Read((event to dto.project?.id).takeIf { touches })
     }
 
     /** Each event in the colour of the area of its project, where the person filed it under one. */
     private suspend fun List<JournalEvent>.withAreaColors(projectIds: Map<String, String>): List<JournalEvent> {
-        if (projectIds.isEmpty()) return this
-        val tree: ProjectTree = (shared.catalog.projectTree() as? RepositoryResult.Content)?.value ?: return this
+        val tree: ProjectTree? = if (projectIds.isEmpty()) {
+            null
+        } else {
+            (shared.catalog.projectTree() as? RepositoryResult.Content)?.value
+        }
         return map { event ->
-            val color = projectIds[event.id]?.let { tree.node(it) }?.areaColor
+            val color = projectIds[event.id]?.let { tree?.node(it) }?.areaColor
             color?.let { event.copy(projectColor = it) } ?: event
         }
     }

@@ -3,10 +3,10 @@ package cz.alldots.app.data
 import cz.alldots.app.core.FailureKind
 import cz.alldots.app.core.InMemorySessionStorage
 import cz.alldots.app.core.StoredSession
-import cz.alldots.app.domain.Tenant
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.SempProblemAction
 import cz.alldots.app.domain.SempProblemSeverity
+import cz.alldots.app.domain.Tenant
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
 import io.ktor.client.request.HttpRequestData

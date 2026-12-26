@@ -7,7 +7,6 @@ import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.Tenant
 import cz.alldots.app.domain.map
 import cz.alldots.app.domain.processing
-import cz.alldots.app.domain.spaceId
 import io.ktor.http.HttpMethod
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -37,20 +36,21 @@ class MergedRecordingsRepository(
         if (eventId != null) return personal.list(eventId)
         val found = (shared.sharedProjects.sharedProjects() as? RepositoryResult.Content)?.value.orEmpty()
         val named: Map<Tenant, String> = found.associate { Tenant.Space(it.space.id) to it.name }
-        if (named.isEmpty()) {
-            return personal.list(null).also {
+        return if (named.isEmpty()) {
+            personal.list(null).also {
                 projects = named
                 failed = emptySet()
             }
-        }
-        return coroutineScope {
-            val own = async { personal.list(null) }
-            val theirs = async { read(named.keys) }
-            own.await().map { mine ->
-                val read = theirs.await()
-                projects = named
-                failed = read.failed
-                merged(mine, read.entries)
+        } else {
+            coroutineScope {
+                val own = async { personal.list(null) }
+                val theirs = async { read(named.keys) }
+                own.await().map { mine ->
+                    val read = theirs.await()
+                    projects = named
+                    failed = read.failed
+                    merged(mine, read.entries)
+                }
             }
         }
     }

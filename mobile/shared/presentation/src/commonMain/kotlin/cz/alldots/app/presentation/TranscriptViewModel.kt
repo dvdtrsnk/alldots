@@ -28,6 +28,7 @@ import kotlinx.coroutines.launch
  * says so, and a member who can only read changes nothing: no speaker is named, no action item is taken up and the
  * project stays. With [projects] the person can give the transcript another project.
  */
+@Suppress("TooManyFunctions")
 class TranscriptViewModel internal constructor(
     private val transcriptId: String,
     private val transcripts: TranscriptRepository,
@@ -104,6 +105,7 @@ class TranscriptViewModel internal constructor(
         read(showWait = true)
     }
 
+    @Suppress("CyclomaticComplexMethod")
     override fun onAction(action: TranscriptAction) {
         if (action.ignoredBy(this, readOnly)) return
         when (action) {

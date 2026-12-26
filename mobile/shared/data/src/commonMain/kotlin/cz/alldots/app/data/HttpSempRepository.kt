@@ -12,7 +12,6 @@ import cz.alldots.app.domain.SempSendRequest
 import cz.alldots.app.domain.SempThread
 import cz.alldots.app.domain.SempThreadsPage
 import cz.alldots.app.domain.SempThreadsQuery
-import cz.alldots.app.domain.Tenant
 import cz.alldots.app.domain.map
 import cz.alldots.app.domain.spaceId
 import cz.alldots.app.domain.then
@@ -92,9 +91,12 @@ class HttpSempRepository(
     private suspend fun SempRefInput.withDatabase(): RepositoryResult<SempRefInput> {
         if (kind != SempRefKind.ITEM) return RepositoryResult.Content(this)
         val now = tenants.of(id, own = tenant)
-        if (databaseId != null && now == tenant) return RepositoryResult.Content(this)
-        val there = now.spaceId?.let(inSpace) ?: api
-        return there.send(HttpMethod.Get, "/api/items/$id").decode<ItemDto>().map { copy(databaseId = it.databaseId) }
+        return if (databaseId != null && now == tenant) {
+            RepositoryResult.Content(this)
+        } else {
+            val there = now.spaceId?.let(inSpace) ?: api
+            there.send(HttpMethod.Get, "/api/items/$id").decode<ItemDto>().map { copy(databaseId = it.databaseId) }
+        }
     }
 
     override suspend fun retry(threadId: String, messageId: String): RepositoryResult<Unit> =

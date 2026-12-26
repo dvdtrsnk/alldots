@@ -35,6 +35,7 @@ class RecordingsSDK internal constructor(private val factory: RecordingsViewMode
     fun meetingViewModel(eventId: String): MeetingViewModel = factory.meetingViewModel(eventId)
 
     internal companion object {
+        @Suppress("LongParameterList")
         fun create(
             api: AuthenticatedApi,
             details: ItemRepository,

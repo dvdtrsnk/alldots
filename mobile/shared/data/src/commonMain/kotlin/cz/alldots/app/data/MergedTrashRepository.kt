@@ -28,6 +28,7 @@ private val newestItemFirst = compareByDescending<AccountTrashItem> { it.deleted
  * project that cannot be read is left out and named; a failed personal read fails. A restore goes to the tenant that
  * holds the id.
  */
+@Suppress("TooManyFunctions")
 class MergedTrashRepository(
     private val personal: AccountTrashRepository,
     private val shared: SharedContent,
@@ -57,14 +58,17 @@ class MergedTrashRepository(
 
     override suspend fun items(cursor: String?): RepositoryResult<AccountTrashPage> {
         val kept = paging?.takeIf { cursor != null && it.cursor == cursor }
-        if (kept != null) return page(kept)
-        val projects = projects()
-        if (projects.isEmpty()) {
-            paging = null
-            owners = emptyMap()
-            return personal.items(cursor)
+        val projects = if (kept == null) projects() else kept.projects
+        return when {
+            kept != null -> page(kept)
+            projects.isEmpty() -> {
+                paging = null
+                owners = emptyMap()
+                unnamed = emptyList()
+                personal.items(cursor)
+            }
+            else -> firstPage(projects)
         }
-        return firstPage(projects)
     }
 
     override suspend fun databases(): RepositoryResult<List<AccountTrashDatabase>> {
@@ -256,30 +260,15 @@ class MergedTrashRepository(
         while (items.size < PAGE_SIZE) {
             val dry = rests.filterValues { it.held.isEmpty() && it.next != null }
             if (dry.isNotEmpty()) {
-                val own = dry[Tenant.Personal]
-                if (own != null) {
-                    when (val read = personal.items(own.next)) {
-                        is RepositoryResult.Failure -> return read
-                        is RepositoryResult.Content ->
-                            rests[Tenant.Personal] = Rest(read.value.items, read.value.nextCursor)
-                    }
-                }
-                val others = dry.filterKeys { it != Tenant.Personal }
-                if (others.isNotEmpty()) {
-                    val read = readPages(from.projects, others.mapValues { it.value.next })
-                    others.keys.forEach { rests[it] = read.rests[it] ?: Rest(emptyList(), null) }
-                    unavailable += read.failed
-                }
-                continue
+                val failure = refill(from.projects, dry, rests, unavailable)
+                if (failure != null) return failure
+            } else {
+                val (tenant, item) = rests.takeNewest() ?: break
+                // The personal copy of a doubled id is passed over: the item counts as the shared tenant has it.
+                val doubled = tenant == Tenant.Personal &&
+                    rests.any { (other, rest) -> other != Tenant.Personal && rest.held.any { it.id == item.id } }
+                if (!doubled && listed.add(item.id)) items += item
             }
-            val (tenant, rest) = rests.entries.filter { it.value.held.isNotEmpty() }
-                .minWithOrNull { a, b -> newestItemFirst.compare(a.value.held.first(), b.value.held.first()) }
-                ?.let { it.key to it.value } ?: break
-            val item = rest.held.first()
-            rests[tenant] = rest.copy(held = rest.held.drop(1))
-            val doubled = tenant == Tenant.Personal &&
-                rests.any { (other, held) -> other != Tenant.Personal && held.held.any { it.id == item.id } }
-            if (!doubled && listed.add(item.id)) items += item
         }
         val more = rests.values.any { it.held.isNotEmpty() || it.next != null }
         val next = if (more) "$CURSOR_PREFIX${++pages}" else null
@@ -287,5 +276,36 @@ class MergedTrashRepository(
         paging = next?.let { from.copy(cursor = it, rests = rests, listed = listed, unavailable = unavailable) }
         unnamed = from.projects.filterKeys { it in unavailable }.values.toList()
         return RepositoryResult.Content(AccountTrashPage(items, from.total, next, unnamed))
+    }
+
+    /** Reads the next page of each tenant of [dry] into [rests]; answers the failure of a personal read. */
+    private suspend fun refill(
+        projects: Map<Tenant, String>,
+        dry: Map<Tenant, Rest>,
+        rests: MutableMap<Tenant, Rest>,
+        unavailable: MutableSet<Tenant>,
+    ): RepositoryResult.Failure? {
+        dry[Tenant.Personal]?.let { own ->
+            when (val read = personal.items(own.next)) {
+                is RepositoryResult.Failure -> return read
+                is RepositoryResult.Content -> rests[Tenant.Personal] = Rest(read.value.items, read.value.nextCursor)
+            }
+        }
+        val others = dry.filterKeys { it != Tenant.Personal }
+        if (others.isNotEmpty()) {
+            val read = readPages(projects, others.mapValues { it.value.next })
+            others.keys.forEach { rests[it] = read.rests[it] ?: Rest(emptyList(), null) }
+            unavailable += read.failed
+        }
+        return null
+    }
+
+    /** Takes the newest item the tenants hold, with its tenant. */
+    private fun MutableMap<Tenant, Rest>.takeNewest(): Pair<Tenant, AccountTrashItem>? {
+        val (tenant, rest) = entries.filter { it.value.held.isNotEmpty() }
+            .minWithOrNull { a, b -> newestItemFirst.compare(a.value.held.first(), b.value.held.first()) }
+            ?: return null
+        put(tenant, rest.copy(held = rest.held.drop(1)))
+        return tenant to rest.held.first()
     }
 }

@@ -8,6 +8,8 @@ import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.Tenant
 import io.ktor.client.engine.mock.toByteArray
 import io.ktor.http.HttpStatusCode
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonArray
@@ -31,6 +33,9 @@ class MergedTrashRepositoryTest {
     private val statuses = mutableMapOf<String?, HttpStatusCode>()
     private val restored = mutableMapOf<String?, List<String>>()
 
+    /** The tenants are asked at once. */
+    private val restoredLock = Mutex()
+
     private val server = PersonScreensServer { space, path, request ->
         statuses[space]?.let { failed(it) } ?: when (path) {
             "/api/schema" -> json("""{"tenant":{},"databases":[]}""")
@@ -47,7 +52,7 @@ class MergedTrashRepositoryTest {
             "/api/trash/restore" -> {
                 val ids = Json.parseToJsonElement(request.body.toByteArray().decodeToString())
                     .jsonObject.getValue("itemIds").jsonArray.map { it.jsonPrimitive.content }
-                restored[space] = ids
+                restoredLock.withLock { restored[space] = ids }
                 json("""{"results":[${ids.joinToString(",") { """{"id":"$it","status":"restored"}""" }}]}""")
             }
             else -> failed(HttpStatusCode.NotFound)

@@ -19,6 +19,7 @@ import kotlinx.coroutines.launch
  * part left while an answer runs is saved after it, over the version the answer gave. A proposal exists for the
  * person's own project only ([inSpace] has none). [read] reads the instructions as the server has them.
  */
+@Suppress("LongParameterList", "TooManyFunctions")
 internal class SempAgentGuidanceFlow(
     private val projectId: String,
     private val edit: EditSempProjectAgent,
@@ -127,7 +128,8 @@ internal class SempAgentGuidanceFlow(
 
     /** Accepts or discards the proposal, unless typed text waits to be saved or a write runs. */
     fun answerProposal(accept: Boolean) {
-        if (inSpace || !mayEdit() || document?.proposed == null || !settled) return
+        val mayAnswer = !inSpace && mayEdit()
+        if (!mayAnswer || document?.proposed == null || !settled) return
         conflicted = false
         answeringProposal = true
         host.update { it.showing(SempSaveState.SAVING) }
