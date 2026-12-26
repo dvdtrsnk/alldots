@@ -46,8 +46,8 @@ internal class InboxDestinationFlow(private val context: InboxFlowContext, priva
 
     /**
      * Takes a pick in the project field of [card]. A shared project becomes the destination; a choice of the person's
-     * own tenant ends it. Answers whether that was all, or the card's own field still has to be written: not when the
-     * card has no project field of its own, and, for a person who owns a shared project, not when it holds the choice.
+     * own tenant ends it. Answers true when the card's own field is left as it is: the choice is a shared project, the
+     * card has no project field of its own, or the field already holds the choice.
      */
     fun pick(card: InboxCard, choice: InboxChoice): Boolean {
         val destination = model.destinationOf(choice)
@@ -58,7 +58,7 @@ internal class InboxDestinationFlow(private val context: InboxFlowContext, priva
         } else {
             model.destinations.remove(card.id)
         }
-        val held = model.owned.isNotEmpty() && choice.id == card.idsOf(InboxFieldKeys.PROJECT).firstOrNull()
+        val held = choice.id == card.idsOf(InboxFieldKeys.PROJECT).firstOrNull()
         return destination != null || !card.hasProjectField() || held
     }
 }

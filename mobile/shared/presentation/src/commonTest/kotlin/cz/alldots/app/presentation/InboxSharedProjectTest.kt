@@ -123,6 +123,18 @@ class InboxSharedProjectTest : InboxSpaceFixture() {
         vm.close()
     }
 
+    @Test fun `picking the value the card has writes nothing`() = runTest(dispatcher) {
+        for (shared in listOf(listOf(sharedProject(FAMILY, "g1")), emptyList())) {
+            projects.listed = shared
+            val inbox = ScriptedInbox(stackOf(proposing(card(), "p1")))
+            val vm = viewModel(inbox)
+            choosePersonal(vm)
+            runCurrent()
+            assertEquals(emptyList(), edits(inbox))
+            vm.close()
+        }
+    }
+
     @Test fun `a card proposed for a shared project starts there and none is not overruled`() = runTest(dispatcher) {
         val proposed = listOf(proposing(card(), "g1"), cardOf(InboxCardKind.EVENT, proposed = "g1"))
         for (card in proposed) {
