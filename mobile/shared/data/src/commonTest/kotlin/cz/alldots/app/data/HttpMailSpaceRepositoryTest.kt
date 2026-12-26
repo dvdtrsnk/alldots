@@ -2,6 +2,7 @@ package cz.alldots.app.data
 
 import cz.alldots.app.core.FailureKind
 import cz.alldots.app.core.MailContentUnavailable
+import cz.alldots.app.core.MailSharePreview
 import cz.alldots.app.core.MailSpaceRefusal
 import cz.alldots.app.domain.MailSpaceItemRef
 import cz.alldots.app.domain.MailSpaceOutcome
@@ -10,8 +11,12 @@ import cz.alldots.app.domain.MailSpaceTask
 import cz.alldots.app.domain.RepositoryResult
 import io.ktor.http.HttpStatusCode
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.launchIn
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
@@ -38,9 +43,10 @@ class HttpMailSpaceRepositoryTest {
     private val task = MailSpaceTask("Call Petr", "2026-12-24", "key-1")
 
     private val link: SpaceWrite = { it.link("t1", project) }
-    private val unlink: SpaceWrite = { it.unlink("t1") }
+    private val unlink: SpaceWrite = { it.unlink("t1", project) }
     private val createTask: SpaceWrite = { it.createTask("t1", project, task) }
     private val copy: SpaceWrite = { it.copyAttachment("e1", "a1", project) }
+    private val preview: suspend (HttpMailSpaceRepository) -> RepositoryResult<*> = { it.preview("t1", project) }
 
     private fun Recorder.sent() = requests.map { "${it.method.value} ${it.url.encodedPath}" }
 
@@ -50,7 +56,7 @@ class HttpMailSpaceRepositoryTest {
             if (request.url.encodedPath == "/api/spaces") json(spaces) else json(body, status)
         }
 
-    @Test fun `a link names the space and the project and an unlink names nothing`() = runTest {
+    @Test fun `a link names the space and the project in its body and an unlink in its query`() = runTest {
         val recorder = server("""{"threadId":"t1","spaceProject":null}""")
 
         assertEquals(RepositoryResult.Content(MailSpaceOutcome.Done(Unit)), link(HttpMailSpaceRepository(recorder.api)))
@@ -65,6 +71,41 @@ class HttpMailSpaceRepositoryTest {
             recorder.bodyJson(),
         )
         assertEquals("", recorder.bodies[1].decodeToString())
+        val removed = recorder.requests[1].url.parameters
+        assertEquals(SPACE_A to PROJECT_ID, removed["spaceId"] to removed["projectId"])
+    }
+
+    @Test fun `a preview asks for a dry run of the link and answers what the project would see`() = runTest {
+        val recorder = server(
+            """{"preview":{"messages":3,"attachments":2,"attachmentBytes":5000000000,"attachmentsKnown":false}}""",
+        )
+
+        val answer = HttpMailSpaceRepository(recorder.api).preview("t1", project)
+
+        assertEquals(RepositoryResult.Content(MailSharePreview(3, 2, 5_000_000_000, false)), answer)
+        assertEquals(listOf("PUT $LINK"), recorder.sent())
+        assertEquals(Json.parseToJsonElement("""{$TARGET,"dryRun":true}"""), recorder.bodyJson())
+    }
+
+    @Test fun `a preview announces no change`() = runTest {
+        val preview = """{"preview":{"messages":1,"attachments":0,"attachmentBytes":0,"attachmentsKnown":true}}"""
+        val recorder = server(preview)
+        var announced = 0
+        val listening = recorder.api.changes.events.onEach { announced++ }
+            .launchIn(TestScope(UnconfinedTestDispatcher(testScheduler)))
+
+        HttpMailSpaceRepository(recorder.api).preview("t1", project)
+
+        assertEquals(0, announced)
+        listening.cancel()
+    }
+
+    @Test fun `a preview a server cannot give is a failure`() = runTest {
+        val recorder = server(refused("validation_failed"), HttpStatusCode.BadRequest)
+
+        val answer = HttpMailSpaceRepository(recorder.api).preview("t1", project)
+
+        assertEquals(RepositoryResult.Failure(FailureKind.REJECTED), answer)
     }
 
     @Test fun `a task names its target name day and the key of its submission and answers where it is`() = runTest {
@@ -154,14 +195,14 @@ class HttpMailSpaceRepositoryTest {
         }
     }
 
-    @Test fun `a refusal that names the space reads the spaces of the person again and an unlink reads nothing`() =
+    @Test fun `a refusal that names the space reads the spaces of the person again`() =
         runTest {
             val refusals = listOf(
                 HttpStatusCode.Forbidden to refused("space_owner_required"),
                 HttpStatusCode.NotFound to refused("not_found"),
             )
             for ((status, body) in refusals) {
-                for ((write, reads) in listOf(link to 1, createTask to 1, copy to 1, unlink to 0)) {
+                for ((write, reads) in listOf(link to 1, createTask to 1, copy to 1, unlink to 1, preview to 1)) {
                     val recorder = server(body, status)
 
                     write(HttpMailSpaceRepository(recorder.api))
