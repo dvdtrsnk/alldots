@@ -1,0 +1,208 @@
+// The way back of the part `events`: every binding of the space ends, and a series the owner's calendar holds follows
+// that calendar as a personal one again, with the changes its provider still needs. Nothing is deleted at a provider.
+import { randomUUID } from "node:crypto";
+import type { PoolClient } from "pg";
+import { endBindingsOfSpace } from "../../calendar/calendarBindingStore.js";
+import { isOwnCalendar } from "../../calendar/calendarRowHooks.js";
+import { EVENT_SERIES_ID_PROPERTY_KEY } from "../../calendar/eventOccurrenceId.js";
+import { takeBoundEventPushes, type TakenBoundEventPush } from "../../calendar/sync/boundEventPushStore.js";
+import { deleteSyncRecordsOfItems } from "../../calendar/sync/boundEventSyncRecordStore.js";
+import { enqueueCalendarEventPush } from "../../calendar/sync/calendarAccountSyncEnqueue.js";
+import {
+  getAccountOfCalendar,
+  resolveCalendarSyncIds,
+  takeBoundStatesOfSpace,
+  type BoundRemoteEvent,
+  type CalendarSyncIds,
+} from "../../calendar/sync/calendarSyncStore.js";
+import {
+  insertSettledEventPush,
+  isRestoredDayCode,
+  recordEventPushIntent,
+} from "../../calendar/sync/eventPushStore.js";
+import {
+  clearCursorOfTrackedCalendar,
+  insertReturnedEventRemoteState,
+} from "../../calendar/sync/returnedRemoteStateStore.js";
+import { CALENDARS_MODULE_ID } from "../../seed/calendarsKeys.js";
+import type { TransferHalf } from "../moveBetweenOwnTenants.js";
+import { readSystemSchema, requireDefinition, type SystemSchema } from "../systemSchema.js";
+import { NotPreparedError } from "../transferStorage.js";
+import { insertEdges } from "./edges.js";
+import { lockAccountOrWait } from "./eventAccounts.js";
+import type { PartReturn } from "./part.js";
+
+/** An Event that comes back, with the master of its series, itself for a master or single Event. */
+interface ReturnedEvent {
+  id: string;
+  masterId: string;
+}
+
+/** The owner's calendar a series was bound to in the space; `isSource` when its changes were sent there. */
+interface OwnBinding {
+  calendarItemId: string;
+  isSource: boolean;
+}
+
+export async function takeEventsBack(
+  { client, transfer }: TransferHalf,
+  itemIds: readonly string[],
+  space: SystemSchema,
+): Promise<PartReturn> {
+  const { rows } = await client.query<{ id: string; master_id: string }>(
+    `SELECT id, coalesce(properties->>$3, id::text) AS master_id FROM items
+      WHERE tenant_id = app_tenant_default() AND id = ANY($1::uuid[]) AND database_id = $2 ORDER BY id`,
+    [itemIds, space.databases.get("events") ?? null, EVENT_SERIES_ID_PROPERTY_KEY],
+  );
+  const events = rows.map((row) => ({ id: row.id, masterId: row.master_id }));
+
+  const pushes = await takeBoundEventPushes(client);
+  if (pushes.some((push) => push.leased)) throw new NotPreparedError("a calendar push runs");
+  await deleteSyncRecordsOfItems(
+    client,
+    events.map((event) => event.id),
+  );
+  const bindings = new Map<string, OwnBinding>();
+  for (const binding of await endBindingsOfSpace(client, transfer.spaceTenantId)) {
+    if (binding.userId !== transfer.ownerUserId) continue;
+    const isSource = binding.role === "sourceOfTruth";
+    if (isSource || !bindings.has(binding.eventId)) {
+      bindings.set(binding.eventId, { calendarItemId: binding.calendarItemId, isSource });
+    }
+  }
+  return (half) => bringEventsBack(half, events, bindings, pushes);
+}
+
+async function bringEventsBack(
+  { client, transfer }: TransferHalf,
+  events: readonly ReturnedEvent[],
+  bindings: ReadonlyMap<string, OwnBinding>,
+  pushes: readonly TakenBoundEventPush[],
+): Promise<void> {
+  const ids = await resolveCalendarSyncIds(client);
+  if (ids === null) throw new Error("The tenant has no calendar databases");
+  await guardOwnAccounts(client, ids, bindings);
+
+  const states = await takeBoundStatesOfSpace(client, transfer.spaceTenantId);
+  const followed = await followAgain(client, events, bindings, states);
+  await placeInCalendars(client, ids, events, followed);
+  await handOverPushes(client, events, bindings, pushes);
+}
+
+async function guardOwnAccounts(
+  client: PoolClient,
+  ids: CalendarSyncIds,
+  bindings: ReadonlyMap<string, OwnBinding>,
+): Promise<void> {
+  const accounts = new Set<string>();
+  for (const calendarItemId of new Set([...bindings.values()].map((binding) => binding.calendarItemId))) {
+    const accountItemId = await getAccountOfCalendar(client, ids, calendarItemId);
+    if (accountItemId !== null) accounts.add(accountItemId);
+  }
+  for (const accountItemId of [...accounts].sort()) await lockAccountOrWait(client, accountItemId);
+}
+
+/**
+ * Gives each Event the remote event the owner's calendar holds for it, and returns the calendar of each that got one.
+ * A state that is left over is dropped, and its calendar read in full by the next pass.
+ */
+async function followAgain(
+  client: PoolClient,
+  events: readonly ReturnedEvent[],
+  bindings: ReadonlyMap<string, OwnBinding>,
+  states: readonly BoundRemoteEvent[],
+): Promise<Map<string, string>> {
+  const followed = new Map<string, string>();
+  const used = new Set<BoundRemoteEvent>();
+  for (const event of events) {
+    const calendarItemId = bindings.get(event.masterId)?.calendarItemId;
+    const state = states.find((held) => held.spaceEventId === event.id && held.calendarItemId === calendarItemId);
+    if (!state) continue;
+    // What the held deletion decides has to happen first: a personal Event carries no such mark.
+    if (state.goneSince !== undefined) throw new NotPreparedError("a deletion at the provider is being decided");
+    if (await insertReturnedEventRemoteState(client, event.id, state)) {
+      followed.set(event.id, state.calendarItemId);
+      used.add(state);
+    }
+  }
+  for (const state of states) {
+    if (!used.has(state)) await clearCursorOfTrackedCalendar(client, state.calendarItemId);
+  }
+  return followed;
+}
+
+/**
+ * An Event follows the calendar of its remote event. Any other stays in the calendar of the owner's own it was in
+ * before the share, or goes to the owner's own default one, so none is created at a provider.
+ */
+async function placeInCalendars(
+  client: PoolClient,
+  ids: CalendarSyncIds,
+  events: readonly ReturnedEvent[],
+  followed: ReadonlyMap<string, string>,
+): Promise<void> {
+  if (events.length === 0) return;
+  const { rows: calendars } = await client.query<{ id: string; kind: string | null; is_default: boolean }>(
+    `SELECT id, properties->>'kind' AS kind, coalesce(properties->'isDefault' = 'true'::jsonb, false) AS is_default
+       FROM items WHERE tenant_id = app_tenant_default() AND database_id = $1 AND deleted_at IS NULL ORDER BY id`,
+    [ids.calendarsDatabaseId],
+  );
+  const own = calendars.filter((calendar) => isOwnCalendar(calendar.kind));
+  const fallback = (own.find((calendar) => calendar.is_default) ?? own[0])?.id;
+  if (fallback === undefined) throw new Error(`The tenant has no calendar of its own in ${CALENDARS_MODULE_ID}`);
+  const ownIds = new Set(own.map((calendar) => calendar.id));
+
+  const { rows: edges } = await client.query<{ event_id: string; calendar_id: string }>(
+    `SELECT CASE WHEN item_a = ANY($2::uuid[]) THEN item_a ELSE item_b END AS event_id,
+            CASE WHEN item_a = ANY($2::uuid[]) THEN item_b ELSE item_a END AS calendar_id
+       FROM item_relations WHERE tenant_id = app_tenant_default() AND relation_definition_id = $1
+        AND (item_a = ANY($2::uuid[]) OR item_b = ANY($2::uuid[]))`,
+    [ids.calendarEventsRelationDefinitionId, events.map((event) => event.id)],
+  );
+  const current = new Map(edges.map((edge) => [edge.event_id, edge.calendar_id]));
+  const moves: { eventId: string; calendarId: string }[] = [];
+  for (const { id } of events) {
+    const held = current.get(id);
+    const calendarId = followed.get(id) ?? (held !== undefined && ownIds.has(held) ? held : fallback);
+    if (held !== calendarId) moves.push({ eventId: id, calendarId });
+  }
+  const moved = moves.map((move) => move.eventId);
+  await client.query(
+    `DELETE FROM item_relations WHERE tenant_id = app_tenant_default() AND relation_definition_id = $1
+        AND (item_a = ANY($2::uuid[]) OR item_b = ANY($2::uuid[]))`,
+    [ids.calendarEventsRelationDefinitionId, moved],
+  );
+  const { side } = requireDefinition(await readSystemSchema(client), "events.calendar");
+  await insertEdges(
+    client,
+    moves.map(({ eventId, calendarId }) => {
+      const [itemA, itemB] = side === "a" ? [eventId, calendarId] : [calendarId, eventId];
+      return { id: randomUUID(), definitionId: ids.calendarEventsRelationDefinitionId, itemA, itemB, metadata: "{}" };
+    }),
+  );
+}
+
+/** What the provider still needs of a series the owner's calendar was the source of goes on from that calendar. */
+async function handOverPushes(
+  client: PoolClient,
+  events: readonly ReturnedEvent[],
+  bindings: ReadonlyMap<string, OwnBinding>,
+  pushes: readonly TakenBoundEventPush[],
+): Promise<void> {
+  const masterOf = new Map(events.map((event) => [event.id, event.masterId]));
+  for (const push of pushes) {
+    const masterId = masterOf.get(push.eventItemId);
+    if (masterId === undefined || bindings.get(masterId)?.isSource !== true) continue;
+    if (push.status === "pending") {
+      const act = isRestoredDayCode(push.lastErrorCode) ? "restored" : null;
+      await recordEventPushIntent(client, push.eventItemId, push.operation, act);
+      await enqueueCalendarEventPush(client, push.eventItemId);
+    } else if (push.status === "conflict" || push.status === "failed") {
+      await insertSettledEventPush(client, push.eventItemId, {
+        operation: push.operation,
+        status: push.status,
+        errorCode: push.lastErrorCode,
+      });
+    }
+  }
+}

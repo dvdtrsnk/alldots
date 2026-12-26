@@ -9,8 +9,11 @@ const id = z.uuid();
 const json = z.record(z.string(), z.unknown());
 
 const PARKED_ROWS = {
-  /** What the values of an item lost: the `tags` of a project, and the trail of a task that names events that stay. */
-  items: z.object({ id, properties: json }),
+  /**
+   * What the values of an item lost: the `tags` of a project, and the trail of a task that names events that stay; and
+   * the `computed` keys of a transcription that quote other items of the owner.
+   */
+  items: z.object({ id, properties: json.default({}), computed: json.optional() }),
   item_origins: z.object({
     item_id: id,
     proposal_id: id,
@@ -87,6 +90,15 @@ const PARKED_ROWS = {
     z.object({ item_id: id, template: json }),
     z.object({ series_id: id, skipped_dates: z.array(z.string()) }),
   ]),
+  /** What an action item of a transcript named and cannot name while the project is shared: its task or its person. */
+  transcript_action_item_states: z.object({
+    transcript_item_id: id,
+    action_item_id: z.number(),
+    task_item_id: id.nullable().optional(),
+    owner_person_id: id.nullable().optional(),
+  }),
+  /** A recording request that loses the project or the Event it names, which stays on the other side. */
+  recording_requests: z.object({ file_item_id: id, project_item_id: id.nullable(), event_item_id: id.nullable() }),
 } as const;
 
 export type ParkedTable = keyof typeof PARKED_ROWS;
