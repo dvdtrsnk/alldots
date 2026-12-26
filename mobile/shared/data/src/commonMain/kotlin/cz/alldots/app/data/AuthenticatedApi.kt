@@ -457,6 +457,13 @@ class AuthenticatedApi(
         offline?.dropMail(account, space, MailGone.Named(setOf(threadId)))
     }
 
+    /** Deletes what is kept of the health records of this space, one of which the person just took out. */
+    internal suspend fun forgetRecords(itemIds: Set<String>) {
+        val space = spaceId ?: return
+        val account = storage.load()?.let(::accountKey) ?: return
+        offline?.dropMail(account, space, MailGone.Named(itemIds))
+    }
+
     /** Reads the bytes at [path]; [maxBytes] and [requestTimeoutMillis] bound the read ([ApiClient.download]). */
     suspend fun download(path: String, maxBytes: Long? = null, requestTimeoutMillis: Long? = null): ApiBytesResponse {
         val stored = storage.load()

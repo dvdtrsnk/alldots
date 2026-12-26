@@ -8,4 +8,4 @@ package cz.alldots.app.core
 enum class EventLock { ORGANIZED_BY_OTHERS, READ_ONLY_CALENDAR, GUESTS_INVITED }
 
 /** A change the server refuses because something other than the person's role in the project keeps the item as it is. */
-enum class LockRefusal { EVENT_LOCKED }
+enum class LockRefusal { EVENT_LOCKED, RECORD_LOCKED }

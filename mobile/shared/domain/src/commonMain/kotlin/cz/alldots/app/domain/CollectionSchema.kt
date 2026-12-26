@@ -72,10 +72,14 @@ val CALENDAR_DECIDED_KEYS: Set<String> = setOf(
     "calendar",
 )
 
+/** The relation of a health record to its follow-up tasks, the one thing a copy in a shared project takes. */
+const val RECORD_TASKS_KEY = "tasks"
+
 /** Whether a person may write the value of [property] on this item, as a viewer of its space with [readOnly]. */
 fun CollectionItem.canWrite(property: CollectionProperty, readOnly: Boolean = false): Boolean =
     property.isWritable(origins[property.key]?.kind ?: ValueKind.OWN, readOnly) &&
-        (calendarLock == null || property.key !in CALENDAR_DECIDED_KEYS)
+        (calendarLock == null || property.key !in CALENDAR_DECIDED_KEYS) &&
+        (sharedRecord == null || property.key == RECORD_TASKS_KEY)
 
 /** An order by a property of the database, or by an item timestamp ([systemKey] is `createdAt` or `updatedAt`). */
 data class SortSpec(val propertyKey: String?, val systemKey: String?, val descending: Boolean)

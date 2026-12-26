@@ -4,6 +4,7 @@ import cz.alldots.app.domain.CatalogRepository
 import cz.alldots.app.domain.CollectionReads
 import cz.alldots.app.domain.CollectionWrites
 import cz.alldots.app.domain.RepositoryResult
+import cz.alldots.app.domain.SharedCopiesRepository
 import cz.alldots.app.domain.SharedProject
 import cz.alldots.app.domain.ItemMoveRepository
 import cz.alldots.app.domain.PersonalLinksRepository
@@ -68,6 +69,16 @@ class SharedContent(
     )
 
     val moves: ItemMoveRepository = HttpItemMoveRepository(api, tenants)
+
+    private val tenantReads = mutableMapOf<Tenant, CollectionReads>()
+
+    /** The reads of [tenant] over its own api and schema. */
+    private fun readsOf(tenant: Tenant): CollectionReads =
+        tenantReads.getOrPut(tenant) { HttpCollectionReads(api(tenant)) }
+
+    /** The person's own items as shared projects hold them, and the ways one gets there and out. */
+    val sharedCopies: SharedCopiesRepository =
+        HttpSharedCopiesRepository(api, ::readsOf, ::writesOf, copies, tenants)
 
     val personalLinks: PersonalLinksRepository = HttpPersonalLinksRepository(personal)
 }
