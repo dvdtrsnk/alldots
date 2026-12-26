@@ -17,6 +17,7 @@ import { deleteMailThreadLinks, listMailThreadLinks } from "../projectTransfer/p
 import { getActiveSpaceMembership } from "../tenancy/membershipsStore.js";
 import { announceMailThreadChanged } from "./mailThreadActions.js";
 import { lockMailThreadMutation } from "./mailThreadMutationGuard.js";
+import { trashUnplacedAtBodyEnd } from "./mailboxlessThreads.js";
 import { readMailThreadSpaceProjects, type MailThreadSpaceProject } from "./mailThreadSpaceLinksStore.js";
 import { listKeptSourceMessages, type SourceMessage } from "./sharedMail/personalConversation.js";
 import {
@@ -162,7 +163,10 @@ export function createMailThreadSpaceProjectClearRouteHandler(pool: Pool) {
         const link = { threadItemId: current.itemId, spaceId, projectId, askedNotAfter };
         if (await deleteMailThreadLinks(client, link)) changed = true;
       }
-      if (changed) announceMailThreadChanged(client, current.threadId);
+      if (changed) {
+        announceMailThreadChanged(client, current.threadId);
+        trashUnplacedAtBodyEnd(client, [current.itemId]);
+      }
       for (const spaceId of new Set(member.map((target) => target.spaceId))) {
         await enqueueShareMailThreadRecheck(client, { spaceId, threadId: current.threadId });
       }

@@ -4,6 +4,7 @@ import { join } from "node:path";
 import type { Pool, PoolClient } from "pg";
 import { runAsSystem, runInSpace, runInTenant } from "@alldots/shared";
 import { createChokePoint } from "../chokePoint/chokePoint.js";
+import { purgeTrashedSubtreeWithClient } from "../chokePoint/itemTrash.js";
 import { addViewItem } from "../chokePoint/viewItemsStore.js";
 import { withTransaction } from "../db/pool.js";
 import { startProjectShareEnd } from "../projectTransfer/startProjectShareEnd.js";
@@ -120,6 +121,11 @@ export async function spaceWorld(pool: Pool, shared: SharedProject): Promise<Spa
       return asEditor(shared, async () => (await pool.query<T>(sql, params)).rows);
     },
   };
+}
+
+/** Purges a trashed item of the tenant in scope as the trash job does once its retention is over. */
+export async function purgeTrashedItem(pool: Pool, itemId: string): Promise<void> {
+  await withTransaction(pool, (client) => purgeTrashedSubtreeWithClient(client, itemId, new Date(Date.now() + 60_000)));
 }
 
 export async function purgeDeletedTenants(pool: Pool): Promise<void> {
