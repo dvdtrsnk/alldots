@@ -55,7 +55,11 @@ class SpaceAccessTest {
         return AuthenticatedApi(ApiClient(engine), storage, offline = layer) {}
     }
 
-    private fun refused() = """{"error":{"code":"$refusal","details":{"eventId":"$refusedEvent"}}}"""
+    private fun refused() = if (refusal == "calendar_event_locked") {
+        """{"error":{"code":"$refusal","details":{"reason":"organized_by_others"}}}"""
+    } else {
+        """{"error":{"code":"$refusal","details":{"eventId":"$refusedEvent"}}}"""
+    }
 
     private fun list() = """{"spaces":[${
         roles.entries.joinToString(",") { (id, role) ->
@@ -193,7 +197,7 @@ class SpaceAccessTest {
 
         layer.observed(success())
 
-        assertEquals(mapOf("series-1" to 1), access.lockRefusals.first { it.isNotEmpty() })
+        assertEquals(mapOf("i1" to 1), access.lockRefusals.first { it.isNotEmpty() })
         assertEquals(emptyMap(), access.bindingRefusals.value)
         assertEquals(false, access.readOnly.value)
     }

@@ -418,7 +418,7 @@ class AuthenticatedApi(
     private suspend fun heed(session: StoredSession, request: ApiRequest, response: ApiResponse) {
         if (session != storage.load()) return
         noteMoves(request, response)
-        if (response is ApiResponse.Failure) refusedOrGone(response, request.space)
+        if (response is ApiResponse.Failure) refusedOrGone(response, request)
     }
 
     /** Records what [response] to [request] tells of an item that is in another tenant than the one asked. */
@@ -435,9 +435,10 @@ class AuthenticatedApi(
     }
 
     /** A refusal of a write that followed its item is one of the space that answered it. */
-    private suspend fun refusedOrGone(response: ApiResponse.Failure, asked: String?) {
+    private suspend fun refusedOrGone(response: ApiResponse.Failure, request: ApiRequest) {
         val answered = response.movedTo
-        spaces.refused(response, if (answered == null) asked else answered.space)
+        val asked = request.space
+        spaces.refused(response, if (answered == null) asked else answered.space, pathItemId(request.path))
         spaces.refreshAfter(response.status, asked)
     }
 

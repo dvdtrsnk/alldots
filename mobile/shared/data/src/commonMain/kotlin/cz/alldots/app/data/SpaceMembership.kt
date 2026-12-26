@@ -92,7 +92,7 @@ internal class SpaceMembership(private val api: AuthenticatedApi) {
      * record is counted for the space. A space that was lost has no access any more, and a refusal that arrives late
      * does not make a new one.
      */
-    fun refused(response: ApiResponse.Failure, space: String?) {
+    fun refused(response: ApiResponse.Failure, space: String?, itemId: String? = null) {
         if (space == null || response.status != FORBIDDEN_STATUS) return
         val access = accesses.load()[api.session() to space]
         when (response.errorCode()) {
@@ -101,7 +101,7 @@ internal class SpaceMembership(private val api: AuthenticatedApi) {
             BINDING_READ_ONLY_CODE ->
                 response.detailsText("eventId")?.let { access?.bindingRefused(it) }
             EVENT_LOCKED_CODE ->
-                response.detailsText("eventId")?.let { access?.lockRefused(it) }
+                if (response.detailsText("reason") != null) itemId?.let { access?.lockRefused(it) }
             RECORD_LOCKED_CODE -> access?.recordRefused()
         }
     }
