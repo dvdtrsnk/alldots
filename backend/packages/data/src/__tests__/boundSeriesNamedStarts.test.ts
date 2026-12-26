@@ -28,7 +28,8 @@ import { syncHttpCalendarAccount, useCalendarHttpProviders } from "../testSuppor
 import { pinServerDay } from "../testSupport/pinServerDay.js";
 import { createRuntimeRolePool, getTestPool, resetDatabase } from "../testSupport/testDb.js";
 
-// Temporary proofs for issue 35. Each case asserts the wanted outcome; "control" cases show that the set-up works.
+// Which starts a bound or personal series leaves out when its times or rules change, and what stays of a day that is
+// back. "CONTROL" cases show that the set-up works.
 
 pinServerDay("2026-12-01");
 
@@ -255,8 +256,7 @@ describe("a day trashed and restored in the space, whose source is then another 
         graph.move(DAY, "13");
         await appliedPass(b.tenantId, accountId);
       }
-      const before = { provider: graph.december(), shown: await shownOn(s, "space", DAY) };
-      if (own === "after") expect(before.shown).toEqual([`${DAY} 14:00`]);
+      if (own === "after") expect(await shownOn(s, "space", DAY)).toEqual([`${DAY} 14:00`]);
       expect(graph.deleted).toEqual([]);
 
       await s.edit(s.seriesId, { name: "Planning" });
@@ -265,17 +265,15 @@ describe("a day trashed and restored in the space, whose source is then another 
       );
       expect(pushed).toMatchObject({ kind: "sent" });
       expect(graph.master.subject).toBe("Planning");
-      const written = { deleted: [...graph.deleted], provider: graph.december() };
-      await appliedPass(b.tenantId, accountId);
+      for (let round = 0; round < 3; round += 1) await appliedPass(b.tenantId, accountId);
       const day = await s.properties(dayId);
       const end = {
-        deleted: written.deleted,
+        deleted: graph.deleted,
         cancelled: day.cancelled === true,
         shown: (await s.worlds.timeline(s.bound, owner, DAY, DAY)).map(({ timeFrom }) => timeFrom),
       };
-      for (let round = 0; round < 2; round += 1) await appliedPass(b.tenantId, accountId);
       if (restored === false) expect(end.deleted).toEqual([DAY]);
-      else expect(end).toMatchObject({ deleted: [], cancelled: false });
+      else expect(end).toEqual({ deleted: [], cancelled: false, shown: [own === "no" ? "09:00" : "14:00"] });
     });
   });
 
@@ -305,7 +303,6 @@ describe("a day trashed and restored in the space, whose source is then another 
           name,
           exceptionDates: exceptionDates ?? [],
           shown: await shownOn(s, "space", DAY),
-          told: await s.told(),
         };
         expect(end).toMatchObject({ name: "Planning", shown: [`${DAY} 09:00`], exceptionDates: [] });
       });
@@ -371,8 +368,6 @@ describe("a cancelled extra date on a day that the rule has too, and the series 
         const end = {
           shown: await shownOn(s, place, DAY),
           regularExcluded: linesOf(s.vevents()[0], "EXDATE").some((line) => line.includes("20261209T100000")),
-          lines: linesOf(s.vevents()[0], "DTSTART", "RRULE", "RDATE", "EXDATE"),
-          told: await s.told(),
         };
         expect(end).toMatchObject({ shown: [`${DAY} 10:00`], regularExcluded: false });
       });
@@ -441,12 +436,9 @@ describe("neighbouring cases of named starts", () => {
         const lines = (s.vevents()[0] ?? []).filter((line) => !/^(UID|DTSTAMP)/.test(line));
         s.put([...lines, EXTRA_OFF]);
         await s.pass();
-        const { recurrence, recurrenceRule, exceptionDates } = await s.properties(s.seriesId);
         const end = {
           shown: await shownOn(s, place, DAY),
           item: (await s.properties(itemId)).cancelled === true,
-          rule: { recurrence, recurrenceRule, exceptionDates },
-          told: await s.told(),
         };
         expect(end).toMatchObject({ shown: [`${DAY} 09:00`], item: false });
       });
@@ -469,7 +461,6 @@ describe("neighbouring cases of named starts", () => {
         const end = {
           shown: await shownOn(s, place, DAY),
           other: await shownOn(s, place, "2026-12-16"),
-          lines: linesOf(s.vevents()[0], "DTSTART", "RDATE", "EXDATE"),
         };
         expect(end).toMatchObject({ shown: [`${DAY} 10:00`], other: [] });
       });
@@ -509,7 +500,6 @@ describe("neighbouring cases of named starts", () => {
       await s.pass();
       const end = {
         shown: (await shownOn(s, place, DAY)).length,
-        lines: linesOf(s.vevents()[0], "DTSTART", "RDATE", "EXDATE"),
       };
       expect(end.shown).toBe(1);
     });
@@ -559,13 +549,12 @@ describe("neighbouring cases of named starts", () => {
         await s.restore(dayId);
         await s.edit(s.seriesId, { name: "Planning" });
         const order = first === "series" ? [s.seriesId, dayId] : [dayId, s.seriesId];
-        const pushed: unknown[] = [];
-        for (const id of order) pushed.push(await push(id).catch(String));
+        for (const id of order) expect(await push(id)).toMatchObject({ kind: "sent" });
+        expect(graph.master.subject).toBe("Planning");
         await pass();
         const end = {
           deleted: graph.deleted,
           cancelled: (await s.properties(dayId)).cancelled === true,
-          told: await s.told(),
         };
         expect(end).toMatchObject({ deleted: [], cancelled: false });
       });
@@ -659,7 +648,6 @@ async function calDavCopy() {
       a.fake.removeCalendar("work");
       await worlds.pass(a);
     },
-    marked: async () => (await worlds.exceptionVersions(a)).some((snapshot) => snapshot.dayBase !== undefined),
     shown: async () =>
       (await worlds.timeline(world, owner, DAY, DAY)).map(
         ({ title, timeFrom }) => `${timeFrom ?? "-"} ${title ?? "-"}`,

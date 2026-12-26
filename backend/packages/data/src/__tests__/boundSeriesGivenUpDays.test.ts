@@ -21,9 +21,8 @@ import { GoogleSeriesProvider } from "../testSupport/googleSeriesProvider.js";
 import { pinServerDay } from "../testSupport/pinServerDay.js";
 import { createRuntimeRolePool, getTestPool, resetDatabase } from "../testSupport/testDb.js";
 
-// Temporary proofs for issue 38. LOSS cases assert the wanted outcome and fail on ee367feeb; CONTROL cases pass.
-// OFF cases take the entry of the restored day off the series' list by hand, as the repair would at the restore, and show
-// that every reader of the list is right then.
+// When a day that a bound series leaves out is on its list, and that a day that is back stays. "CONTROL" cases show that
+// the set-up works.
 
 pinServerDay("2026-12-01");
 

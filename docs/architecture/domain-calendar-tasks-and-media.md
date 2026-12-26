@@ -224,7 +224,8 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
   what a write of the series locks first and the series row, before the item's. A day that is on the list already, or that
   a live occurrence item stands for, is not added, and a series that is in the trash or gone gets nothing: when it is
   restored after that, it shows the day. The restore of an occurrence item in a space takes its entry off the list again
-  (`cancelledOccurrenceRestoreHook`), so the list names a start only while the space gives it up.
+  (`cancelledOccurrenceRestoreHook`). The entry of an item that names another start stays while a calendar is the source,
+  until the push of the restore takes it off.
 - **Members' values of an Event series in a space.** The transaction that stores an occurrence, by materialization or by
   the bound sync for a new exception, copies every member's own values of the series to it (`copyItemMemberValues`)
   except `timelineVisibility`, which a read takes from the series while the occurrence has none. A split copies all of
@@ -606,7 +607,8 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
       instead as in a conflict, the provider winning a field both changed, with one `calendar_change_overwritten`. An
       intent names no fields and its push sends the item as the space has it, so every field the space has another value
       of waits with it, also one that another member's sync wrote. The schedule is one field, and
-      `exceptionDates` merge by day. Of the series or single Event, a title, place, time, rule or shared detail that the
+      `exceptionDates` merge as in *Write-back*: regular entries by day, others by their start. Of the series
+      or single Event, a title, place, time, rule or shared detail that the
       new copy has otherwise than what it was paired with, and the space otherwise than the new copy, stays the space's,
       and the next push writes it over the member's: the transaction that deletes the state of the old copy tells the
       member with one `calendar_change_overwritten`, also when nothing of the copies is compared. When a run stops before
