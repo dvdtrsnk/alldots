@@ -98,7 +98,7 @@ describe("calendar binding routes", () => {
     const fake = new FakeCalendarProvider();
     fake.addCalendar({ remoteId: "work", url: "/cal/work/", name: "Work", color: null, readOnly: false, ctag: null });
     fake.addCalendar({ remoteId: "holidays", url: null, name: "Holidays", color: null, readOnly: true, ctag: null });
-    for (const remoteId of ["lunch", "private", "refused", "hosted", "listed"]) {
+    for (const remoteId of ["lunch", "private", "refused", "hosted", "listed", "locked"]) {
       fake.putEvent(
         "work",
         remoteEvent(remoteId, {
@@ -127,7 +127,17 @@ describe("calendar binding routes", () => {
     }
     fake.putEvent("holidays", remoteEvent("new-year", { name: "New Year", date: "2027-01-01" }));
     await syncAccountCalendars(runtimePool, member.tenantId, member.userId, fake);
-    for (const remoteId of ["lunch", "private", "refused", "hosted", "listed", "weekly", "opened", "new-year"]) {
+    for (const remoteId of [
+      "lunch",
+      "private",
+      "refused",
+      "hosted",
+      "listed",
+      "locked",
+      "weekly",
+      "opened",
+      "new-year",
+    ]) {
       const { rows } = await adminPool.query<{ id: string }>(
         "SELECT event_item_id AS id FROM event_remote_state WHERE tenant_id = $1 AND remote_id = $2",
         [member.tenantId, remoteId],
@@ -281,6 +291,45 @@ describe("calendar binding routes", () => {
     expect(event?.properties.url ?? null).toBeNull();
     const read = await call(member, "GET", `/api/spaces/${spaceId}/api/events/${result.eventId}/bindings`);
     expect(binding.parse(await read.json()).privateDetails).toBe(true);
+  });
+
+  it("answers the reader's calendarLock beside an Event on every read of it", async () => {
+    const { eventId } = attached.parse(await (await attach(member, events.get("locked")!)).json());
+    await adminPool.query(
+      "INSERT INTO event_calendar_facts (tenant_id, event_id, lock) VALUES ($1, $2, 'guestsInvited')",
+      [spaceId, eventId],
+    );
+    const eventsDatabase = await databaseOf(member, spaceId, "events");
+    const { rows: views } = await adminPool.query<{ id: string }>(
+      "SELECT id FROM views WHERE tenant_id = $1 AND database_id = $2 AND type = 'table' LIMIT 1",
+      [spaceId, eventsDatabase],
+    );
+    const locked = z.object({ calendarLock: z.string().nullable() });
+    const listed = z.object({ items: z.array(z.object({ id: z.string(), calendarLock: z.string().nullable() })) });
+    const space = `/api/spaces/${spaceId}/api`;
+    const read = async (response: Promise<Response>): Promise<unknown> => (await response).json();
+    const inList = async (response: Promise<Response>) =>
+      listed.parse(await read(response)).items.find((item) => item.id === eventId)?.calendarLock;
+
+    // The source of the Event may change it; a viewer may change nothing.
+    for (const [reader, lock] of [
+      [member, null],
+      [viewer, "guestsInvited"],
+    ] as const) {
+      expect(locked.parse(await read(call(reader, "GET", `${space}/items/${eventId}`))).calendarLock).toBe(lock);
+      expect(await inList(call(reader, "POST", `${space}/databases/${eventsDatabase}/query`, {}))).toBe(lock);
+      expect(await inList(call(reader, "POST", `${space}/views/${views[0]!.id}/query`, {}))).toBe(lock);
+      const timeline = `${space}/calendar/timeline?from=2026-11-26&to=2026-11-26&shape=compact`;
+      expect(await inList(call(reader, "GET", timeline))).toBe(lock);
+    }
+    const { version } = z
+      .object({ version: z.string() })
+      .parse(await read(call(member, "GET", `${space}/items/${eventId}`)));
+    const update = call(member, "PATCH", `${space}/items/${eventId}`, {
+      properties: { name: "Locked lunch" },
+      ifVersion: version,
+    });
+    expect(await read(update)).toMatchObject({ calendarLock: null });
   });
 
   it("lists every binding of the Event and answers the source of truth's details and switch", async () => {
