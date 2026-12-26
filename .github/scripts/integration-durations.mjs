@@ -10,7 +10,8 @@ const log = (args.length ? args.map((file) => readFileSync(file, "utf8")).join("
 );
 const measured = new Map();
 const shards = new Map();
-let current;
+const unsharded = { summary: undefined };
+let current = unsharded;
 let shardCount = 0;
 function refuse(message) {
   console.error(message);
@@ -42,7 +43,9 @@ for (const line of log.split(/\r?\n/)) {
   }
 }
 if (!measured.size) refuse("No passed files found");
-if (shardCount && shards.size !== shardCount) refuse(`Missing shard logs: found ${shards.size} of ${shardCount}`);
+const missingShards = Array.from({ length: shardCount }, (_, index) => index + 1).filter((index) => !shards.has(index));
+if (missingShards.length) console.warn(`Missing shard logs: ${missingShards.join(", ")}`);
+if (!shards.size) shards.set(1, unsharded);
 const missingSummaries = [...shards].filter(([, shard]) => shard.summary === undefined).map(([index]) => index);
 if (missingSummaries.length) {
   console.warn(`No summary for shard(s): ${missingSummaries.join(", ")}; passed file count was not checked`);

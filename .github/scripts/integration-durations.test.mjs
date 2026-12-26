@@ -82,6 +82,13 @@ test("accepts a stopped shard with unfinished files", (t) => {
   });
   assert.match(result.stdout, /kept: 1; median: 1/);
 });
+test("accepts missing shard logs and retains unmeasured durations", (t) => {
+  const { root, target } = fixture(t);
+  const result = run(root, shard(1, 1) + line("a", 10));
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stderr, /Missing shard logs: 2/);
+  assert.equal(JSON.parse(readFileSync(target, "utf8"))["packages/data/src/c.test.ts"], 30);
+});
 test("refuses invalid logs and old durations without writing", (t) => {
   const cases = [
     { logs: "no results", message: /No passed files/ },
@@ -90,7 +97,7 @@ test("refuses invalid logs and old durations without writing", (t) => {
       message: /Invalid measured duration for packages\/data\/src\/a.test.ts/,
     },
     { logs: shard(1, 2) + line("a", 10) + line("a", 20), message: /passed twice/ },
-    { logs: shard(1, 1) + line("a", 10), message: /Missing shard/ },
+    { logs: `${stamp} Test Files 3 passed (3)\n` + line("a", 10), message: /Passed file count differs from summaries/ },
     {
       logs:
         shard(1, 1) + line("a", 10) + `${stamp} vitest --shard=2/2\n${stamp} Test Files 1 failed (1)\n` + line("b", 50),
