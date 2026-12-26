@@ -888,7 +888,7 @@ internals proven against the real library by its unit test; an upgrade must re-p
   is in no Sent folder. Mail to oneself is therefore received; only its Sent copy is the user's own. The list's and the
   summary's `unread` and the actions' incoming copies (Drafts copies excluded) read it.
 - The Inbox list and a folder's list are computed over a window of candidate threads (`mail/mailThreadCandidates.ts`):
-  the newest threads with a live message in an Inbox folder or that folder, keyed by their newest live message of any
+  the newest threads with a live message in an Inbox folder (and those with a message without a mailbox) or that folder, keyed by their newest live message of any
   folder, drafts included. The key is never older than the thread's place in the list, so the page's rows up to the
   window's last key are final; a page reaching past it is computed again over a window four times larger (the first
   holds four pages). Every other list (Flagged, Semp drafts, a thread or set of threads) reads every message.
@@ -1036,8 +1036,8 @@ changed since (`mail/mailThreadChanges.ts`, hooks in `mail/mailThreadChangeHooks
   - Other members' links to the space are deleted in their tenants by the settle step `removeMemberMailLinks`; their
     own mail is not touched. The space keeps no mail row.
 - **Mail without a mailbox** in a personal tenant is what a return brought (`mail/mailboxlessThreads.ts`). It is in no
-  folder, no unread count and no sync, and no action writes it to a provider. A project's Inbox list, search and related
-  lists show it. Nobody can answer as its account; an answer is a mail of the user's own mailbox. A thread taken out of
+  folder, no unread count and no sync, and no action writes it to a provider. A project's and a person's Inbox list, search
+  and related lists show it. Nobody can answer as its account; an answer is a mail of the user's own mailbox. A thread taken out of
   its last project goes to the trash with its messages (restoring the thread restores them), and purging its last
   project erases it. Sharing it again copies its stored text.
 - Reading in the space form (nothing else of mail answers there): `GET /api/mail/threads?projectId=&cursor=` (project

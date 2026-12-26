@@ -10,6 +10,7 @@ import { getPropertyByKey } from "../chokePoint/propertiesStore.js";
 import { getRelationDefinitionByPropertyId } from "../chokePoint/relationsStore.js";
 import { SYSTEM_WRITER } from "../chokePoint/writerKind.js";
 import { runAtBodyEndOnce } from "../db/pool.js";
+import { listMailThreadLinks } from "../projectTransfer/personalSpaceLinksStore.js";
 import { createActionQueueAffinity } from "../scheduler/actions.js";
 import { EMAILS_MODULE_ID, THREADS_MODULE_ID } from "../seed/emailModuleKeys.js";
 import { lockMailThreadMutation } from "./mailThreadMutationGuard.js";
@@ -57,16 +58,16 @@ async function listUnplaced(client: PoolClient, threadItemIds: readonly string[]
         AND NOT EXISTS (SELECT 1 FROM item_relations r
               WHERE r.tenant_id = t.tenant_id AND r.relation_definition_id = $2
                 AND (r.item_a = t.item_id OR r.item_b = t.item_id))
-        AND NOT EXISTS (SELECT 1 FROM personal_space_links l
-              WHERE l.tenant_id = t.tenant_id AND l.database_key = 'threads' AND l.relation_key = 'project'
-                AND l.item_a = t.item_id)
       ORDER BY t.item_id`,
     [[...threadItemIds], definitionId],
   );
-  return rows.map((raw) => {
+  const threads = rows.map((raw) => {
     const row = z.object({ item_id: z.uuid(), emails: z.array(z.uuid()) }).parse(raw);
     return { threadItemId: row.item_id, emailIds: row.emails };
   });
+  const links = await listMailThreadLinks(client, { threadItemIds: threads.map((thread) => thread.threadItemId) });
+  const linkedToSpace = new Set(links.map((link) => link.threadItemId));
+  return threads.filter((thread) => !linkedToSpace.has(thread.threadItemId));
 }
 
 const unlinked = new WeakMap<PoolClient, Set<string>>();

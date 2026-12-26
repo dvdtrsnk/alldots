@@ -296,13 +296,13 @@ export async function listMailThreads(
     );
     if (!folder.rows.length) throw new NotFoundError("Folder not found");
   }
-  // A thread without a mailbox is in no folder, so the project it came back with is where it shows.
-  const inProject =
-    filters.box === "inbox" && filters.projectId
-      ? ` OR ($6::uuid IS NOT NULL AND ${mailThreadPredicates.mailboxless})`
+  // A thread without a mailbox is in no folder, so it shows in the lists of its project and of a person on it.
+  const related =
+    filters.box === "inbox" && (filters.projectId || filters.personId)
+      ? ` OR (($6::uuid IS NOT NULL OR $7::uuid IS NOT NULL) AND ${mailThreadPredicates.mailboxless})`
       : "";
   const predicates: string[] = [
-    `($4::uuid IS NOT NULL OR $8::uuid IS NOT NULL OR $9::uuid[] IS NOT NULL OR ${mailThreadPredicates[filters.box]}${inProject})`,
+    `($4::uuid IS NOT NULL OR $8::uuid IS NOT NULL OR $9::uuid[] IS NOT NULL OR ${mailThreadPredicates[filters.box]}${related})`,
     `($8::uuid IS NULL OR l.thread_id = $8::uuid)`,
     `($9::uuid[] IS NULL OR l.thread_id = ANY($9::uuid[]))`,
     `($10::uuid[] IS NULL OR l.thread_id = ANY($10::uuid[]))`,

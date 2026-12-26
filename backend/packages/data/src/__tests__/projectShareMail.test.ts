@@ -10,6 +10,7 @@ import { listMailThreads } from "../mail/mailThreadListQuery.js";
 import {
   createMailThreadArchiveRouteHandler,
   createMailThreadFlagRouteHandler,
+  createMailThreadListRouteHandler,
   createMailThreadReadRouteHandler,
   createMailThreadRestoreRouteHandler,
   createMailThreadTrashRouteHandler,
@@ -80,6 +81,7 @@ const list = (account: MailAccount, filters: { box?: "inbox" | "all"; projectId?
     ),
   );
 
+/** `sql` is a `FROM` clause written in this file, its parameters from `$2` on; no input reaches it. */
 const count = async (tenantId: string, sql: string, params: unknown[] = []): Promise<number> =>
   (await admin.query<{ n: number }>(`SELECT count(*)::int AS n FROM ${sql}`, [tenantId, ...params])).rows[0]!.n;
 
@@ -329,6 +331,37 @@ describe("returning a project with conversations", () => {
     );
     expect(JSON.stringify(unreadOnes)).toContain(linked.threadId);
     expect(JSON.stringify(unreadOnes)).not.toContain(third!.threadId);
+  });
+
+  it("lists the third for a person it is linked to", async () => {
+    const third = (await list(owner, { box: "all" })).find(
+      (thread) => ![linked.threadId, filed.threadId, unrelated.threadId].includes(thread.threadId),
+    )!;
+    const { rows } = await admin.query<{ item_id: string }>(
+      "SELECT item_id FROM mail_message_meta WHERE thread_id = $1",
+      [third.threadId],
+    );
+    const { world } = owner;
+    const person = await world.run(
+      async () =>
+        (await world.cp.createItem({ databaseId: world.databaseId("people"), properties: { name: "Writer" } })).id,
+    );
+    await world.run(() =>
+      withTransaction(pool, async (client) => {
+        const property = await world.cp.getPropertyByKey(world.databaseId("emails"), "senderPeople");
+        await createRelationWithClient(
+          client,
+          { relationPropertyId: property!.id, callerItemId: rows[0]!.item_id, targetItemId: person },
+          { ownerProcess: "emails" },
+        );
+      }),
+    );
+
+    const threads = await runInTenant(owner.tenantId, () =>
+      createMailThreadListRouteHandler(pool)({ req: { url: `/api/mail/threads?personId=${person}` } }),
+    );
+
+    expect(threads.body.threads.map((thread) => thread.threadId)).toContain(third.threadId);
   });
 
   it.each([
