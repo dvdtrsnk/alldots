@@ -81,8 +81,7 @@ async function withLiveParents(
   );
   return places.map((place) => ({
     ...place,
-    parentProjectId:
-      place.parentProjectId !== null && live.has(place.parentProjectId) ? place.parentProjectId : null,
+    parentProjectId: place.parentProjectId !== null && live.has(place.parentProjectId) ? place.parentProjectId : null,
   }));
 }
 
