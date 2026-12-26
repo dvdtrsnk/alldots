@@ -119,7 +119,7 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
   any other writer naming them (`403 owner_violation`), except the calendar module's own writes: the cleared raw
   rule, the new start time of a series on its `exceptionDates`, the zone and original start of an occurrence item, the
   zone and `exceptionDates` of a split's new series and, both written as `CALENDAR_BINDING_WRITER`, the original start of
-  an occurrence that a split moves to another day and the day of a purged occurrence item on its series'
+  an occurrence that a split moves to another day and the start of a purged occurrence item on its series'
   `exceptionDates`, the start a restored occurrence item of a space takes off that list; and except the `timeZone` of an Event that an Inbox card creates in a space of another zone
   (`withZoneOfOtherTenant`; *Confirming a card into a space* in `domain-mail-and-inbox.md`). It judges the values for every
   writer (`400 validation_failed`): a valid IANA zone (no fixed offsets), non-blank RRULE text, a list of local starts,
@@ -218,10 +218,12 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
 - Cancelling an occurrence is trashing its item; readers treat a trashed occurrence item as cancelled. The day of an
   occurrence item is its `occurrenceDate` or, without one, the day of its `recurrenceId`
   (`calendar/cancelledOccurrences.ts`).
-- The purge of a trashed occurrence item puts its day on the `exceptionDates` of its series, whatever kind of rule that
-  has, at the time the series starts then, so the day stays cancelled (`cancelledOccurrencePurgeHook`). It is written in
+- The purge of a trashed occurrence item puts its start on the `exceptionDates` of its series, whatever kind of rule
+  that has, so the start stays cancelled (`cancelledOccurrencePurgeHook`, `cancelledStartOf`): the regular occurrence of
+  its day at the time the series starts then, else exactly the start the item names, so a purged extra date takes no
+  regular occurrence along. An attach, a split and the move of a project list a trashed item's start the same way. It is written in
   the purge's transaction as `CALENDAR_BINDING_WRITER`, which records no push, once the purge pre-lock hook has locked
-  what a write of the series locks first and the series row, before the item's. A day that is on the list already, or that
+  what a write of the series locks first and the series row, before the item's. A start that is on the list already, or that
   a live occurrence item stands for, is not added, and a series that is in the trash or gone gets nothing: when it is
   restored after that, it shows the day. The restore of an occurrence item in a space takes its entry off the list again
   (`cancelledOccurrenceRestoreHook`). The entry of an item that names another start stays while a calendar is the source,

@@ -20,12 +20,21 @@ import { createActionQueueAffinity } from "../../scheduler/actions.js";
 import { getSystemTimezone } from "../../systemSettings.js";
 import { assertValidTimezone } from "../../timezone.js";
 import type { ItemRow } from "../../types.js";
-import { exceptionDatesWith, occurrenceDayOf, originalStartOf } from "../cancelledOccurrences.js";
+import {
+  cancelledStartOf,
+  exceptionDatesWithStart,
+  occurrenceDayOf,
+  originalStartOf,
+} from "../cancelledOccurrences.js";
 import { EVENT_SERIES_ID_PROPERTY_KEY } from "../eventOccurrenceId.js";
 import { readSyncedEventSeries } from "../eventSeries.js";
 import { logger } from "../logger.js";
 import { changesDays, hasOccurrenceAt } from "../occurrenceReset.js";
-import { clearsRecurrenceReplacedByProviderRule, SYNCED_EVENT_PROPERTY_KEYS } from "../syncedEventFields.js";
+import {
+  clearsRecurrenceReplacedByProviderRule,
+  SYNCED_EVENT_PROPERTY_KEYS,
+  type LocalStart,
+} from "../syncedEventFields.js";
 import {
   EVENT_EXCEPTION_DATES_PROPERTY_KEY,
   EVENT_RECURRENCE_ID_PROPERTY_KEY,
@@ -177,7 +186,7 @@ type Plan =
       fields: RemoteEventFields;
       icalUid: string | null;
     }
-  | { kind: "cancelOccurrence"; endpoint: Endpoint; series: Series; day: string; fields: RemoteEventFields }
+  | { kind: "cancelOccurrence"; endpoint: Endpoint; series: Series; start: LocalStart; fields: RemoteEventFields }
   /**
    * The provider took the day of a changed occurrence off the series, or the series away, while the change waited:
    * `overwritten` are the fields it changed, `version` that of the series here. `restored`: the change is the restore
@@ -448,8 +457,9 @@ async function planPush(
     const endpoint = await endpointOf(client, ids, calendarItemId);
     const fields = localEventFields(series.item.properties, tenantZone, false);
     if (endpoint === null || fields === null) return { kind: "nothing" };
-    const exceptionDates = exceptionDatesWith(series.item.properties, [day]);
-    return { kind: "cancelOccurrence", endpoint, series: series.series, day, fields: { ...fields, exceptionDates } };
+    const start = cancelledStartOf(item.properties, series.item.properties) ?? day;
+    const exceptionDates = exceptionDatesWithStart(series.item.properties, start);
+    return { kind: "cancelOccurrence", endpoint, series: series.series, start, fields: { ...fields, exceptionDates } };
   }
 
   const fields = localEventFields(item.properties, tenantZone, seriesId !== null);
@@ -967,7 +977,7 @@ function pushedTo({ ids, eventItemId }: PushContext, { calendarItemId, account }
  */
 async function cancelOccurrence(
   context: PushContext,
-  { endpoint, series, day, fields: local }: Extract<Plan, { kind: "cancelOccurrence" }>,
+  { endpoint, series, start, fields: local }: Extract<Plan, { kind: "cancelOccurrence" }>,
 ): Promise<CalendarEventPushResult> {
   const adapter = await adapterFor(context, endpoint);
   const base = baseFieldsOf(snapshotFields(series.stored.baseSnapshot));
@@ -975,7 +985,7 @@ async function cancelOccurrence(
   if (await isSeenAnew(adapter, endpoint.remote, series.stored, context)) return waitForSeries(context, endpoint);
   // A change of the series here would replace details that nobody has seen.
   const fields = hasUnseenDetails(series.stored)
-    ? { ...base, exceptionDates: exceptionDatesWith({ ...base }, [day]) }
+    ? { ...base, exceptionDates: exceptionDatesWithStart({ ...base }, start) }
     : local;
   let ref: RemoteEventRef;
   try {
@@ -992,7 +1002,7 @@ async function cancelOccurrence(
       {
         databaseId: context.ids.eventsDatabaseId,
         itemId: series.eventItemId,
-        propertiesPatch: { [EVENT_EXCEPTION_DATES_PROPERTY_KEY]: exceptionDatesWith(row.properties, [day]) },
+        propertiesPatch: { [EVENT_EXCEPTION_DATES_PROPERTY_KEY]: exceptionDatesWithStart(row.properties, start) },
       },
       {
         writer: CALENDAR_SYNC_WRITER,

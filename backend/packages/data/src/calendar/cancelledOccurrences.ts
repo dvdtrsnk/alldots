@@ -61,28 +61,63 @@ export function originalStartOf(
 }
 
 /**
- * The days of the series' trashed occurrence items, ascending. A day a live occurrence item stands for is not cancelled,
- * and an Event that is no series has none. The caller holds the series row when no occurrence item may change meanwhile.
+ * The start a cancelled occurrence item takes off its series: the regular one of its day as the bare day, which is read
+ * at the series' own time, else exactly the start it names. `null` for an item that names none.
  */
-export async function readCancelledDays(
+export function cancelledStartOf(
+  occurrence: Readonly<Record<string, unknown>>,
+  series: Readonly<Record<string, unknown>>,
+): LocalStart | null {
+  const named = occurrence[EVENT_RECURRENCE_ID_PROPERTY_KEY];
+  return regularDayOf(occurrence, series) ?? (typeof named === "string" && named !== "" ? named : null);
+}
+
+/**
+ * The starts of the series' trashed occurrence items (`cancelledStartOf`), ascending. A start a live occurrence item
+ * stands for is not cancelled, and an Event that is no series has none. The caller holds the series row when no
+ * occurrence item may change meanwhile.
+ */
+export async function readCancelledStarts(
   client: PoolClient,
   eventsDatabaseId: string,
   series: { id: string; properties: Record<string, unknown> },
-): Promise<string[]> {
+): Promise<LocalStart[]> {
   if (!isEventSeriesRow(series.properties)) return [];
-  const { rows } = await client.query<{ day: string }>(
-    `SELECT day
-       FROM (SELECT coalesce(properties->>'occurrenceDate', left(properties->>'recurrenceId', 10)) COLLATE "C" AS day,
-                    deleted_at
-               FROM items
-              WHERE database_id = $1 AND properties->>$3 = $2) occurrence
-      WHERE day IS NOT NULL
-      GROUP BY day
-     HAVING bool_and(deleted_at IS NOT NULL)
-      ORDER BY day`,
+  const { rows } = await client.query<{ properties: Record<string, unknown>; isTrashed: boolean }>(
+    `SELECT properties, deleted_at IS NOT NULL AS "isTrashed" FROM items
+      WHERE database_id = $1 AND properties->>$3 = $2`,
     [eventsDatabaseId, series.id, EVENT_SERIES_ID_PROPERTY_KEY],
   );
-  return rows.map(({ day }) => day);
+  const live = rows.filter((row) => !row.isTrashed).map((row) => row.properties);
+  const starts = rows
+    .filter((row) => row.isTrashed)
+    .flatMap((row) => cancelledStartOf(row.properties, series.properties) ?? [])
+    .filter((start) => !live.some((occurrence) => standsFor(occurrence, series.properties, start)));
+  return [...new Set(starts)].sort();
+}
+
+/** Whether the item stands for `start`: the regular occurrence of its day, or for an extra date the very start it names. */
+function standsFor(
+  occurrence: Readonly<Record<string, unknown>>,
+  series: Readonly<Record<string, unknown>>,
+  start: LocalStart,
+): boolean {
+  return isRegularStartOf(series, start)
+    ? regularDayOf(occurrence, series) === dayOfStart(start)
+    : occurrence[EVENT_RECURRENCE_ID_PROPERTY_KEY] === start;
+}
+
+/** The series' `exceptionDates` with every start of `starts`, the regular ones first, which replace their days' others. */
+export function exceptionDatesWithStarts(
+  properties: Record<string, unknown>,
+  starts: readonly LocalStart[],
+): LocalStart[] {
+  const regular = starts.filter((start) => isRegularStartOf(properties, start));
+  let listed = exceptionDatesWith(properties, regular.map(dayOfStart));
+  for (const start of starts.filter((entry) => !regular.includes(entry))) {
+    listed = exceptionDatesWithStart({ ...properties, [EVENT_EXCEPTION_DATES_PROPERTY_KEY]: listed }, start);
+  }
+  return listed;
 }
 
 /**
@@ -235,19 +270,19 @@ export const cancelledOccurrencePurgePreLockHook: ItemPurgePreLockHook = lockSer
 export const cancelledOccurrenceRestorePreLockHook: ItemRestorePreLockHook = lockSeriesOfTrashedItem;
 
 /**
- * The purge of the item a cancelled day was kept by: a live series keeps the day on its `exceptionDates` from then on.
- * Written as the calendar binding, which records no push: the cancellation had its own. A day a live item of the
+ * The purge of the item a cancelled day was kept by: a live series keeps its start on its `exceptionDates` from then on.
+ * Written as the calendar binding, which records no push: the cancellation had its own. A start a live item of the
  * series stands for is left to that item. A trashed series, or one removed for good, gets nothing.
  */
 export const cancelledOccurrencePurgeHook: ItemPurgeHook = async ({ client, database, item }) => {
   if (!isEventsDatabase(database)) return;
   const seriesId = item.properties[EVENT_SERIES_ID_PROPERTY_KEY];
-  const day = occurrenceDayOf(item.properties);
-  if (typeof seriesId !== "string" || day === null) return;
+  if (typeof seriesId !== "string") return;
   const series = await lockItemById(client, database.id, seriesId);
   if (series === null || series.deletedAt !== null || !isEventSeriesRow(series.properties)) return;
-  if (await hasLiveOccurrence(client, database.id, seriesId, day)) return;
-  const exceptionDates = exceptionDatesWith(series.properties, [day]);
+  const start = cancelledStartOf(item.properties, series.properties);
+  if (start === null || (await hasLiveOccurrenceAt(client, database.id, seriesId, series.properties, start))) return;
+  const exceptionDates = exceptionDatesWithStart(series.properties, start);
   if (isDeepStrictEqual(exceptionDates, series.properties[EVENT_EXCEPTION_DATES_PROPERTY_KEY])) return;
   await updateItemWithClient(
     client,
@@ -271,46 +306,25 @@ export async function hasLiveOccurrenceAt(
   series: Record<string, unknown>,
   start: LocalStart,
 ): Promise<boolean> {
-  const day = dayOfStart(start);
   const { rows } = await client.query<{ properties: Record<string, unknown> }>(
     `SELECT properties FROM items
       WHERE database_id = $1 AND deleted_at IS NULL AND properties->>$4 = $2
         AND coalesce(properties->>'occurrenceDate', left(properties->>'recurrenceId', 10)) = $3`,
-    [eventsDatabaseId, seriesId, day, EVENT_SERIES_ID_PROPERTY_KEY],
+    [eventsDatabaseId, seriesId, dayOfStart(start), EVENT_SERIES_ID_PROPERTY_KEY],
   );
-  const isRegular = isRegularStartOf(series, start);
-  return rows.some(({ properties }) =>
-    isRegular ? regularDayOf(properties, series) === day : properties[EVENT_RECURRENCE_ID_PROPERTY_KEY] === start,
-  );
-}
-
-async function hasLiveOccurrence(
-  client: PoolClient,
-  eventsDatabaseId: string,
-  seriesId: string,
-  day: string,
-): Promise<boolean> {
-  const { rows } = await client.query<{ found: boolean }>(
-    `SELECT EXISTS (
-       SELECT 1 FROM items
-        WHERE database_id = $1 AND deleted_at IS NULL AND properties->>$4 = $2
-          AND coalesce(properties->>'occurrenceDate', left(properties->>'recurrenceId', 10)) = $3
-     ) AS found`,
-    [eventsDatabaseId, seriesId, day, EVENT_SERIES_ID_PROPERTY_KEY],
-  );
-  return rows[0]?.found === true;
+  return rows.some(({ properties }) => standsFor(properties, series, start));
 }
 
 /**
- * The days the series of `master` leaves out once it is the space's: `cancelledDays` among them. The regular entry of a
+ * The starts the series of `master` leaves out once it is the space's: `cancelledStarts` among them. The regular entry of a
  * day that one of the live `occurrences` stands for is not one, as a restored day stays on the member's list.
  */
 export function listedDaysOfSeries(
   master: Record<string, unknown>,
-  cancelledDays: Parameters<typeof exceptionDatesWith>[1],
+  cancelledStarts: readonly LocalStart[],
   occurrences: readonly Record<string, unknown>[],
 ): LocalStart[] {
-  let listed = exceptionDatesWith(master, cancelledDays);
+  let listed = exceptionDatesWithStarts(master, cancelledStarts);
   for (const occurrence of occurrences) {
     const day = regularDayOf(occurrence, master);
     if (day === null) continue;

@@ -7,10 +7,10 @@ import type { PoolClient } from "pg";
 import { CORE_TASK_NAMES } from "@alldots/queue";
 import { insertActiveSpaceEventBinding } from "../../calendar/calendarBindingStore.js";
 import {
-  exceptionDatesWith,
+  exceptionDatesWithStarts,
   namesStart,
   occurrenceDayOf,
-  readCancelledDays,
+  readCancelledStarts,
 } from "../../calendar/cancelledOccurrences.js";
 import { EVENT_SERIES_ID_PROPERTY_KEY } from "../../calendar/eventOccurrenceId.js";
 import { deleteProposalsOfEvents } from "../../calendar/eventMergeProposals.js";
@@ -167,10 +167,10 @@ const text = (value: unknown): string | null => (typeof value === "string" && va
 async function readLeftOutDays(client: PoolClient, { master, days, kind }: MovedSeries) {
   if (!isEventSeriesRow(master.properties)) return { exceptionDates: null, cancels: false };
   const left = [
-    ...(await readCancelledDays(client, master.databaseId, master)),
+    ...(await readCancelledStarts(client, master.databaseId, master)),
     ...(await readDaysLeftBehind(client, master, days)),
   ];
-  const exceptionDates = exceptionDatesWith(master.properties, left);
+  const exceptionDates = exceptionDatesWithStarts(master.properties, left);
   let cancels = false;
   if (kind.kind === "bound") {
     const remote = await getEventRemoteState(client, master.id);
