@@ -216,13 +216,21 @@ export async function deleteSharedMailContributions(
   );
 }
 
-/** Deletes every record of the space in scope about who added what, and returns the sources. */
-export async function takeSharedMailRecords(client: PoolClient): Promise<SharedMailSource[]> {
-  await client.query("DELETE FROM shared_mail_messages WHERE tenant_id = app_tenant_default()");
-  const { rows } = await client.query(
+/**
+ * Deletes every record of the space in scope about who added what, and returns the sources with how many kept messages
+ * stood for one of a member.
+ */
+export async function takeSharedMailRecords(
+  client: PoolClient,
+): Promise<{ sources: SharedMailSource[]; contributions: number }> {
+  const contributions = await client.query("DELETE FROM shared_mail_messages WHERE tenant_id = app_tenant_default()");
+  const sources = await client.query(
     `DELETE FROM shared_mail_sources WHERE tenant_id = app_tenant_default() RETURNING ${SOURCE_COLUMNS}`,
   );
-  return rows.map(toSource);
+  return {
+    sources: sources.rowCount === 0 ? [] : sources.rows.map(toSource),
+    contributions: contributions.rowCount ?? 0,
+  };
 }
 
 /** The members' conversations of which a kept message has its snippet only. */

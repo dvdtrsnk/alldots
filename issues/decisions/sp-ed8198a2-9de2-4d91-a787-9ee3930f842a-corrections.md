@@ -94,6 +94,19 @@ Exact changes in `issues/items/sp-ed8198a2-9de2-4d91-a787-9ee3930f842a.md`:
 - ````` A day with another project than its series stays with a pointer. ````` became ````` A day with another project than its series stays with the owner and keeps naming its series by `seriesId` (the id does not change); the series in the space leaves that date out. No pointer row is written: `personal_space_links` holds edges, and the series is a property. `````
 - ````` - A cancelled day does not come back; a day of another project stays the owner's. ````` became ````` - A cancelled day does not come back. A day of another project stays the owner's with the same `seriesId`, the series in the space leaves its date out, and no row of `personal_space_links` is written for it. `````
 
+## From when the ten minutes for a running transcription count
+
+Question: the record lets a move wait "up to 10 minutes" for a transcription that runs. From when, and what becomes of the job when the time is over? The review of pull request 2533 asked, and the controller accepted the correction. Read at `acdef6625`, with `projectTransfer/parts/recordings.ts` of that pull request.
+
+- **From the creation of the transfer** (chosen): the time is on the transfer already, survives a restart of the job, and bounds the wait of the whole move. *From the first attempt that finds the run* is rejected: it needs a column for a difference nobody sees.
+- **Then the run goes on in the target** (chosen): the move takes the last checkpoint and queues the job there. Nothing closes the old run; it finds its items gone and stops. *Close it from the move* is rejected: the run is in another process, and the move holds no claim on it.
+- **One provider call may be paid twice** (accepted): the one the old run is making when the time is over. *Wait for it without an end* is rejected: a long recording would hold the project back. The criterion promised one charge for every running transcription; it promises it now for one that ends within the time.
+
+Exact changes in `issues/items/sp-ed8198a2-9de2-4d91-a787-9ee3930f842a.md`:
+
+- ````` the move waits up to 10 minutes for it, then closes the run at its last checkpoint, and it continues in the target. ````` became ````` the move waits for it until the transfer is 10 minutes old, counted from the creation of the transfer; after that the move takes the last checkpoint, the job is queued in the target and continues there, and the old run finds its items gone and stops. Only a provider call the old run is still making then is made and paid again. `````
+- ````` a running one ends once with one charge, and one never transcribed stays so. ````` became ````` one that runs and ends before the transfer is 10 minutes old holds the move and ends once with one charge, one that runs longer continues in the target from its last checkpoint and ends once there, and one never transcribed stays so. `````
+
 ## Actor and model
 
 Actor: claude-delegated-by-david, in thr_i2njp3g943 for the controller thr_47nas5ebvw. Model: claude-opus-5-6. Date: 2026-12-25.
