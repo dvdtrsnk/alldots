@@ -532,6 +532,8 @@ describe("how a lock changes", () => {
     ["readOnlyCalendar stays without a guest", "readOnlyCalendar", null, true, "readOnlyCalendar"],
     ["readOnlyCalendar gives way to the organizer", "readOnlyCalendar", "organizedByOthers", true, "organizedByOthers"],
     ["a mirror lifts no guest lock", "guestsInvited", null, false, "guestsInvited"],
+    ["a read-only mirror does not replace it", "guestsInvited", "readOnlyCalendar", false, "guestsInvited"],
+    ["a mirror adds the organizer's lock", "guestsInvited", "organizedByOthers", false, "organizedByOthers"],
     ["the source of truth lifts it", "guestsInvited", null, true, null],
     ["an open Event is locked by the first guest", null, "guestsInvited", false, "guestsInvited"],
   ] as const)("%s", (_what, stored, next, isSourceOfTruth, expected) => {
@@ -895,6 +897,18 @@ describe("a meeting somebody else organizes", () => {
       canInvite: false,
       canRemove: false,
     });
+  });
+
+  it("is answered by an invited member who is an observer of a meeting with guests", async () => {
+    const { world, eventId } = await guestMeeting();
+    world.b.fake.putEvent("work", meeting({ etag: '"copy"', organizer: boss, attendees: [ME] }));
+    await kit.settle(world, [world.a, world.b]);
+    await admin.query("UPDATE space_event_bindings SET role = 'observer' WHERE tenant_id = $1 AND user_id = $2", [
+      world.space,
+      world.b.userId,
+    ]);
+
+    expect(await attendanceOf(world, world.b, eventId)).toMatchObject({ canRespond: true });
   });
 
   it("takes no version from another invited member's copy, however late its SEQUENCE", async () => {

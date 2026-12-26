@@ -69,7 +69,7 @@ export function nextLock(
 ): CalendarLock | null {
   if (stored === "organizedByOthers") return stored;
   if (stored === "readOnlyCalendar") return next === "organizedByOthers" ? next : stored;
-  if (stored === "guestsInvited" && next === null && !isSourceOfTruth) return stored;
+  if (stored === "guestsInvited" && next !== "organizedByOthers" && !isSourceOfTruth) return stored;
   return next;
 }
 

@@ -555,7 +555,7 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
   `sourceOfTruth` binding; the move of a shared project makes a `sourceOfTruth` one, or a `mirror` when the account
   only attends or the calendar is read-only. Only a `sourceOfTruth` is written to the provider (*Writing a bound Event
   through*).
-  A `mirror` is a member's copy the Event takes values from and nothing writes to; an Event has at most one active
+  A `mirror` is a member's copy the Event takes values from and writes nothing to but that member's answer; an Event has at most one active
   binding of the two roles together. The guard of an open Event, the push and the binding's switch ask for the
   `sourceOfTruth` (`getSourceOfTruthBinding`), so they never find a `mirror`, and the database refuses a
   `bound_event_push_state` row of one. **The source binding** is the
@@ -565,7 +565,7 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
   (the sync that applies changes, the pairing, the
   takeover, `GET .../bindings` and the guard of a locked Event, for whether there is one to hand over or to leave the
   trash to the space's owner) asks `getEventSource`, which finds either. The **answering binding** of a member is their
-  oldest active `attendee` binding of the Event, else their `mirror`, else, of a meeting others organize,
+  oldest active `attendee` binding of the Event, else their `mirror`, else, of a locked Event,
   their `observer` (`getActiveAnsweringBinding`).
   - **What the calendar decides** (`event_calendar_facts`, `calendar/eventCalendarFactsStore.ts`). An Event without a
     row is open. `lock` is `organizedByOthers` when the source's account is only an attendee, else `readOnlyCalendar`
@@ -573,7 +573,8 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
     are its writers; a sync that finds the first guest, or the last one gone, changes the lock in the transaction that
     applies the change. A series has one lock, the strongest its master or any day of its own in that calendar gives, so a
     guest of one day alone locks it until that day has none. A lock outlives its source: `organizedByOthers` stays, `readOnlyCalendar` gives way only to
-    `organizedByOthers`, and `guestsInvited` is lifted when the sync of a `sourceOfTruth` finds the last guest gone.
+    `organizedByOthers`, and `guestsInvited` is lifted when the sync of a `sourceOfTruth` finds the last guest gone; a
+    `mirror` replaces it only by `organizedByOthers`.
     The facts go with the sharing.
     **The organizer's own calendar.** The addresses of a member's calendar (the account's, and the calendar's own id
     at the provider) are in `member_calendar_addresses`, a tenant table of the space keyed by member and calendar. A
