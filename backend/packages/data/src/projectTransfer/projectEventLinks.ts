@@ -61,8 +61,8 @@ export async function takeProjectEventOfInvitation(
   const stored =
     row === null ? await readPointer(client, invitationItemId) : { spaceId: row.spaceId, eventId: row.eventId };
   if (stored !== null) {
-    // A member who left answers in their own calendar again; the owner of the mail keeps the project's Event.
-    const userId = row === null ? await getTenantUserId(client) : null;
+    // Somebody who left answers in their own calendar again, the owner of the mail too: the space takes nothing of theirs.
+    const userId = await getTenantUserId(client);
     if (userId !== null && (await getActiveSpaceMembership(client, stored.spaceId, userId)) === null) return null;
     return (await getTenantStatus(client, stored.spaceId)) === "active" ? stored : null;
   }

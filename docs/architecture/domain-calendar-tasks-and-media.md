@@ -120,8 +120,9 @@ mail names.
   queues a job that adopts the fields that still hold what the invitation gave, by `invitationEventFields`, or marks the
   Event `cancelled`. The job reads the current invitation and the earlier values from the row, and stores the new ones
   beside them before it writes the Event, so a job that stops between the two commits, runs again or runs after a later
-  one ends with the same state. It writes nothing while that person is a viewer of the space. The owner's answer goes out from their mailbox and becomes
-  their `response`.
+  one ends with the same state. It writes nothing while that person is a viewer of the space. The owner's answer goes
+  out from their mailbox and becomes their `response`; once they have left the space, it goes into their own calendar,
+  and the Event made there follows the organizer too.
 - **Another member with the same UID** in their own mailbox gets a pointer from their Invitations item to the space
   Event instead of an Event of their own (`projectTransfer/projectEventLinks.ts`), and answers from their mailbox.
   A project with two Events reached by mail under one UID does not move (`project_not_shareable`, `mailEvents`).

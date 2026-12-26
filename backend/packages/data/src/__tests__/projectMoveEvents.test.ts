@@ -299,6 +299,24 @@ describe("an event a move cannot take", () => {
       )
     ).id;
 
+  /** Only the mail pipeline writes the edge of an invitation to its Event. */
+  const receivedBy = async (owner: ShareOwner, eventId: string, properties: Record<string, unknown>) => {
+    const { id } = await owner.world.run(() =>
+      owner.world.cp.createItem({ databaseId: owner.world.databaseId("invitations"), properties: {} }),
+    );
+    await adminPool.query("UPDATE items SET properties = properties || $2::jsonb WHERE id = $1", [
+      id,
+      JSON.stringify(properties),
+    ]);
+    await adminPool.query(
+      `INSERT INTO item_relations (tenant_id, relation_definition_id, item_a, item_b)
+       SELECT p.tenant_id, (p.config->>'relationDefinitionId')::uuid, $1, $2 FROM properties p
+         JOIN databases d ON d.tenant_id = p.tenant_id AND d.id = p.database_id
+        WHERE d.owner_module_id = 'invitations' AND p.key = 'event' AND p.tenant_id = $3`,
+      [id, eventId, owner.tenantId],
+    );
+  };
+
   /** Each makes the Event of the project. */
   const CASES: [string, "calendarEvents" | "mailEvents", (owner: ShareOwner) => Promise<string>][] = [
     [
@@ -331,17 +349,28 @@ describe("an event a move cannot take", () => {
       "mailEvents",
       async (owner) => {
         const eventId = await localEvent(owner);
-        const { id: invitationId } = await owner.world.run(() =>
-          owner.world.cp.createItem({ databaseId: owner.world.databaseId("invitations"), properties: {} }),
-        );
-        // Only the mail pipeline writes the edge of an invitation to its Event.
-        await adminPool.query(
-          `INSERT INTO item_relations (tenant_id, relation_definition_id, item_a, item_b)
-           SELECT p.tenant_id, (p.config->>'relationDefinitionId')::uuid, $1, $2 FROM properties p
-             JOIN databases d ON d.tenant_id = p.tenant_id AND d.id = p.database_id
-            WHERE d.owner_module_id = 'invitations' AND p.key = 'event' AND p.tenant_id = $3`,
-          [invitationId, eventId, owner.tenantId],
-        );
+        await receivedBy(owner, eventId, {});
+        return eventId;
+      },
+    ],
+    [
+      "a received meeting with a guest invited by mail",
+      "mailEvents",
+      async (owner) => {
+        const eventId = await localEvent(owner);
+        await receivedBy(owner, eventId, { uid: "received-and-invited@example.test" });
+        await runInTenant(owner.tenantId, () => withTransaction(pool, (client) => inviteGuestByEmail(client, eventId)));
+        await clearQueue(adminPool);
+        return eventId;
+      },
+    ],
+    [
+      "an event of two mail invitations",
+      "mailEvents",
+      async (owner) => {
+        const eventId = await localEvent(owner);
+        await receivedBy(owner, eventId, { uid: "first@example.test" });
+        await receivedBy(owner, eventId, { uid: "second@example.test" });
         return eventId;
       },
     ],

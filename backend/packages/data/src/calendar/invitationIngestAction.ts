@@ -299,7 +299,8 @@ async function applyRequest(client: PoolClient, context: MessageContext, event: 
       );
       return;
     }
-    await updateInvitationFromRequest(client, context, existing.id, event);
+    // An owner of the mail who left the space and answered again has their own Event, which follows too.
+    await updateAnsweredInvitation(client, context, existing, event);
     await enqueueSharedMeeting(client, shared);
     return;
   }

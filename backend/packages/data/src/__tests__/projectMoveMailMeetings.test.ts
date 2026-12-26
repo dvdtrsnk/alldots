@@ -511,6 +511,26 @@ describe("changes of the guests in the space", () => {
     expect(await linkedPeople(sent.eventId)).toEqual([guest]);
   });
 
+  it("takes no invitation on a participant edge, from the server either", async () => {
+    const personId = await newPerson("edge@example.test");
+    const link = inSpace(spaceId, asOwner(), async () => {
+      const cp = createChokePoint(pool);
+      const events = (await cp.listDatabases()).find((database) => database.ownerModuleId === "events")!;
+      const property = (await cp.getPropertyByKey(events.id, "people"))!;
+      await cp.createRelation(
+        {
+          relationPropertyId: property.id,
+          callerItemId: sent.eventId,
+          targetItemId: personId,
+          metadata: { invitation: { status: "pending", email: "edge@example.test", mailboxId: randomUUID() } },
+        },
+        { writerKind: "system" },
+        owner.userId,
+      );
+    });
+    await expect(link).rejects.toMatchObject({ details: { reason: "invitationReadOnly" } });
+  });
+
   it("removes nobody when the request cannot invite whom it adds", async () => {
     const email = "no-mailbox@example.test";
     const personId = await newPerson(email);
@@ -538,6 +558,9 @@ describe("changes of the guests in the space", () => {
       createEventAttendanceRouteHandler(pool)({ params: { id: sent.eventId }, identity: identity(viewer) }),
     );
     expect(read.body).toMatchObject({ canInvite: false, canRemove: false });
+    expect(await inSpace(spaceId, viewer, () => listCalendarLocks(pool, viewer.userId, [sent.eventId]))).toEqual(
+      new Map([[sent.eventId, "guestsInvited"]]),
+    );
     await hand(heir.userId, owner.userId);
   });
 
@@ -735,6 +758,60 @@ describe("a move with an invitation still on its way", () => {
   });
 });
 
+describe("a return with mail of a meeting still waiting", () => {
+  it("waits, keeping what stays with the owner, and returns once it is gone", async () => {
+    const owner = await newShareOwner(admin, pool);
+    const projectId = (await owner.world.newChain(1))[0]!;
+    const { eventId, guest } = await newMeeting(owner, projectId, "Returning");
+    await mails.send();
+    const spaceId = await move(owner, projectId);
+    await edit(spaceId, { userId: owner.userId, role: "owner" }, eventId, { timeFrom: "09:00" });
+    const back = await runAsSystem("test", () =>
+      startProjectShareEnd(pool, { userId: owner.userId, projectId, trash: false }),
+    );
+    const kept = () => rows("SELECT 1 FROM shared_event_mail WHERE event_id = $1", [eventId]);
+
+    // First the space's job waits, then the message it queued for the guest.
+    for (const deliver of [() => runQueuedPairingJobs(admin, pool, spaceId), () => mails.send()]) {
+      await runTransfer(pool, back.id);
+      expect(await transfersOf(admin, projectId)).toContainEqual(
+        expect.objectContaining({ id: back.id, state: "preparing" }),
+      );
+      expect(await kept()).toHaveLength(1);
+      await deliver();
+      await letLeaseRunOut(admin, back.id);
+    }
+
+    await runTransferStrictly(pool, back.id);
+    expect(await kept()).toEqual([]);
+    expect(mails.sentTo(guest)).toEqual(["REQUEST", "REQUEST"]);
+  });
+});
+
+describe("an inviter who leaves with a change still on its way", () => {
+  it.each([
+    ["before the space's job runs", false],
+    ["before the message is sent", true],
+  ])("mails nobody when they leave %s", async (_, jobRanFirst) => {
+    const owner = await newShareOwner(admin, pool);
+    const projectId = (await owner.world.newChain(1))[0]!;
+    const { eventId, guest } = await newMeeting(owner, projectId, "Leaving");
+    await mails.send();
+    const spaceId = await move(owner, projectId);
+    const heir = await addMember(spaceId);
+    await edit(spaceId, { userId: owner.userId, role: "owner" }, eventId, { timeFrom: "09:00" });
+    if (jobRanFirst) await runQueuedPairingJobs(admin, pool, spaceId);
+    await runAsSystem("test", () =>
+      transferSpaceOwnership(pool, { spaceId, actorUserId: owner.userId, newOwnerUserId: heir.userId }),
+    );
+    await runAsSystem("test", () => leaveSpace(pool, spaceId, owner.userId));
+
+    await deliverChanges(spaceId);
+
+    expect(mails.sentTo(guest)).toEqual(["REQUEST"]);
+  });
+});
+
 describe("a meeting somebody else organizes", () => {
   let owner: ShareOwner;
   let member: ShareOwner;
@@ -864,6 +941,15 @@ describe("a meeting somebody else organizes", () => {
     ).toEqual([{ value: "declined" }]);
   });
 
+  it("keeps apart a meeting of the same UID that somebody else organizes", async () => {
+    const other = await addMember(spaceId);
+    const otherMail = { userId: other.userId, world: await setupMailAttachmentWorld(pool, other.tenantId) };
+    const organizer = "ORGANIZER;CN=Mallory:mailto:mallory@example.test";
+    await invitationMail.deliver(otherMail.world, "other-invite", ics({ organizer }), "mallory@example.test");
+    await invitationMail.respond(otherMail, (await invitationOf(other.tenantId)).id as string, "accepted");
+    expect(await eventsOf(other.tenantId)).toHaveLength(1);
+  });
+
   it("lets the member who left answer into their own calendar again", async () => {
     await runAsSystem("test", () =>
       removeSpaceMember(pool, { spaceId, actorUserId: owner.userId, memberUserId: member.userId }),
@@ -898,6 +984,29 @@ describe("a meeting somebody else organizes", () => {
     await runAsSystem("test", () =>
       transferSpaceOwnership(pool, { spaceId, actorUserId: heir.userId, newOwnerUserId: owner.userId }),
     );
+  });
+
+  it("lets the owner of the mail who left answer into their own calendar", async () => {
+    const leaver = await newShareOwner(admin, pool);
+    const chain = (await leaver.world.newChain(1))[0]!;
+    const leaverMail = { userId: leaver.userId, world: await setupMailAttachmentWorld(pool, leaver.tenantId) };
+    await invitationMail.deliver(leaverMail.world, "leaver-invite", ics());
+    const invitationId = (await invitationOf(leaver.tenantId)).id as string;
+    await invitationMail.respond(leaverMail, invitationId, "accepted");
+    await leaver.world.link("events", "project", (await eventsOf(leaver.tenantId))[0]!, chain);
+    await clearQueue(admin);
+    const sharedId = await move(leaver, chain);
+    const heir = await addMember(sharedId);
+    await runAsSystem("test", () =>
+      transferSpaceOwnership(pool, { spaceId: sharedId, actorUserId: leaver.userId, newOwnerUserId: heir.userId }),
+    );
+    await runAsSystem("test", () => leaveSpace(pool, sharedId, leaver.userId));
+
+    await invitationMail.respond(leaverMail, invitationId, "tentative");
+    const [own] = await eventsOf(leaver.tenantId);
+    const update = ics({ sequence: 1, dtStart: "DTSTART:20261022T160000Z", dtEnd: "DTEND:20261022T170000Z" });
+    await invitationMail.deliver(leaverMail.world, "leaver-update", update);
+    expect((await propertiesOf(leaver.tenantId, own!)).timeFrom).toBe("18:00");
   });
 
   it("returns to the owner without a mail", async () => {
