@@ -151,6 +151,7 @@ export const ITEMS_CLASSES: PartClasses = {
         item_id: "item",
         property_id: "property",
         value: { holds: ["option"], never: "a personal property has fixed options" },
+        copied_from: { holds: ["item"], never: "names a personal Event, and the move builds these rows without it" },
       },
     },
     item_origins: {
@@ -275,6 +276,7 @@ export const ITEMS_CLASSES: PartClasses = {
     [CORE_TASK_NAMES.TASK_HOST_EVENT_ENDED]: "requeued",
     [CORE_TASK_NAMES.JOURNAL_INBOX_RECOMPUTE]: "stays",
     [CORE_TASK_NAMES.REMINDERS_RESYNC]: "none",
+    [CORE_TASK_NAMES.FORMER_MEMBER_UNASSIGN]: "none",
     [CORE_TASK_NAMES.ITEM_TRASH_PURGE_SWEEP]: "none",
     [CORE_TASK_NAMES.PROJECT_TRANSFER]: "none",
     [CORE_TASK_NAMES.PROJECT_TRANSFER_SWEEP]: "none",

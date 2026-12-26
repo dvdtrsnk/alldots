@@ -38,6 +38,15 @@ internal class SpaceMembership(private val api: AuthenticatedApi) {
     /** The id of each space that ended, lost or returned, once for each read that found it. */
     val lost: Flow<String> = mutableLost.asSharedFlow()
 
+    // Written only under [lock]; read without it. Kept under the account it was learned in.
+    private val goneNames = AtomicReference<Map<Pair<String, String>, String>>(emptyMap())
+
+    /** The name of the project of [space], once [gone] told of it, `null` when the list never named one. */
+    fun goneProjectName(space: String): String? {
+        val session = api.session() ?: return null
+        return goneNames.load()[accountKey(session) to space]
+    }
+
     private val mutableGone = MutableSharedFlow<String>(extraBufferCapacity = LOST_BUFFER)
 
     /** The id of each space of [lost] the person lost, not one whose shared project came back to them. */
@@ -64,12 +73,12 @@ internal class SpaceMembership(private val api: AuthenticatedApi) {
         while (true) {
             val current = accesses.load()
             current[space]?.let { return it }
-            val created = SpaceAccess { fromServer -> if (fromServer) serverRoleIn(space) else api.listedRole(space) }
+            val created = SpaceAccess { fromServer ->
+                if (!fromServer) api.listedRole(space) else if (refresh() == null) null else roles[space]
+            }
             if (accesses.compareAndSet(current, current + (space to created))) return created
         }
     }
-
-    private suspend fun serverRoleIn(space: String): SpaceRole? = if (refresh() == null) null else roles[space]
 
     /**
      * A write of [space] that the server refused as read-only ends what the member may do there, and a request refused
@@ -124,7 +133,10 @@ internal class SpaceMembership(private val api: AuthenticatedApi) {
         }
 
     /** [refresh] with another way to [read] the list: a body of the shape of `GET /api/spaces`, `null` for none. */
-    internal suspend fun refreshBy(read: suspend () -> ApiResponse.Success?): Set<String>? = refresh(null, null, read)
+    internal suspend fun refreshBy(
+        requestTimeoutMillis: Long,
+        read: suspend () -> ApiResponse.Success?,
+    ): Set<String>? = refresh(null, requestTimeoutMillis, read)
 
     private suspend fun refresh(
         unlisted: String?,
@@ -150,7 +162,8 @@ internal class SpaceMembership(private val api: AuthenticatedApi) {
             // a caller that goes away stopped the rest.
             withContext(NonCancellable) {
                 if (sent != null) api.offline?.keepSpaces(account, answer, sent)
-                api.offline?.store?.spaces?.noteProjects(account, projectsOf(answer.body))
+                val named = projectsOf(answer.body)
+                api.offline?.store?.spaces?.noteProjects(account, named.ids, named.names)
                 // A space nothing was decided of is asked about again.
                 known = listed + fates.filter { it.second == Fate.Undecided }.map { it.first }
                 active = listed
@@ -165,7 +178,13 @@ internal class SpaceMembership(private val api: AuthenticatedApi) {
     private suspend fun end(account: String, space: String, fate: Fate) {
         when (fate) {
             Fate.Undecided -> return
-            Fate.Lost -> api.offline?.forgetSpaces(account, setOf(space))
+            Fate.Lost -> {
+                // Forgetting the space deletes its name too.
+                api.offline?.store?.spaces?.projectName(account, space)?.let {
+                    goneNames.store(goneNames.load() + ((account to space) to it))
+                }
+                api.offline?.forgetSpaces(account, setOf(space))
+            }
             is Fate.Returned -> api.offline?.moveSpace(account, space, fate.to, fate.itemId)
             // What could not be moved when the space came back is still kept of it.
             is Fate.ReturnedBefore ->
@@ -219,13 +238,20 @@ private sealed interface Fate {
     data class Returned(val to: String?, val itemId: String) : Fate
 }
 
-/** The root project of each space of [body], a list of spaces; none where it names none. */
-private fun projectsOf(body: String): Map<String, String> =
-    (parseJsonObject(body)?.get("spaces") as? JsonArray).orEmpty().mapNotNull { element ->
+/** The root project of each space of a list of spaces that names one, by the id of the space: its id and its name. */
+private class ListedProjects(val ids: Map<String, String>, val names: Map<String, String>)
+
+private fun projectsOf(body: String): ListedProjects {
+    val ids = mutableMapOf<String, String>()
+    val names = mutableMapOf<String, String>()
+    (parseJsonObject(body)?.get("spaces") as? JsonArray).orEmpty().forEach { element ->
         val space = element as? JsonObject
-        val id = space?.text("id")
-        val project = space?.objectAt("project")?.text("id")
-        if (id != null && project != null) id to project else null
-    }.toMap()
+        val id = space?.text("id") ?: return@forEach
+        val project = space.objectAt("project") ?: return@forEach
+        project.text("id")?.let { ids[id] = it }
+        project.text("name")?.let { names[id] = it }
+    }
+    return ListedProjects(ids, names)
+}
 
 private fun JsonArray?.orEmpty(): List<JsonElement> = this ?: emptyList()

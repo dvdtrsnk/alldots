@@ -6,15 +6,28 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { Pool } from "pg";
 import { z } from "zod";
 import { runInTenant, type SpaceMemberRole } from "@alldots/shared";
-import { createRuntimeRolePool, createTestTenant, getTestPool, resetDatabase } from "@alldots/data/testSupport";
 import {
+  createRuntimeRolePool,
+  createTestTenant,
+  getTestPool,
+  resetDatabase,
+  setAppModulesForTest,
+} from "@alldots/data/testSupport";
+import {
+  createChokePoint,
   createSpace,
   createUser,
+  getDatabaseByModuleId,
   hashPassword,
+  inPlace,
+  listPlaces,
   loadFullModuleRegistry,
   LocalFsBlobStorageWriter,
   login,
   provisionTenant,
+  recomputeRollupCell,
+  withTransaction,
+  writeOwnPersonalValues,
   type PasswordResetMailer,
 } from "@alldots/data";
 import { createDispatcher } from "../app.js";
@@ -37,6 +50,7 @@ const databaseList = z.object({ databases: z.array(z.object({ id: z.string(), ke
 
 interface Caller {
   userId: string;
+  tenantId: string;
   headers: Record<string, string>;
 }
 
@@ -63,7 +77,7 @@ async function newCaller(): Promise<Caller> {
   const { token } = await runInTenant(tenantId, () =>
     login(adminPool, { email, password: PASSWORD, platform: "ios", ip: "127.0.0.1" }),
   );
-  return { userId: user.id, headers: { Authorization: `Bearer ${token}` } };
+  return { userId: user.id, tenantId, headers: { Authorization: `Bearer ${token}` } };
 }
 
 async function addMember(member: Caller, role: SpaceMemberRole): Promise<void> {
@@ -238,5 +252,42 @@ describe("the answers of the series routes in a space", () => {
     const ownerSplit = await answerOf(owner, "POST", `/events/series/${series.id}/split`, { from: "2027-03-04" });
     expect(ownerSplit.properties.alertMinutes).not.toBe(own.alertMinutes);
     expect(ownerSplit.properties.privateNote).not.toBe(own.privateNote);
+  }, 60_000);
+
+  // The one personal write that carries `ifVersion` is made for a request that followed its item into the space.
+  it("hides a rollup over a switched-off app module in the item of a refused personal write", async () => {
+    const task = await answerOf(owner, "POST", `/databases/${tasksDatabaseId}/items`, {
+      properties: { name: "Probed", date: day(0) },
+    });
+    await adminPool.query("UPDATE databases SET schema_locked = false WHERE id = $1", [tasksDatabaseId]);
+    await runInTenant(spaceId, async () => {
+      await setAppModulesForTest(runtimePool, { transcripts: true });
+      const chokePoint = createChokePoint(runtimePool);
+      const target = await withTransaction(runtimePool, (client) => getDatabaseByModuleId(client, "transcripts"));
+      if (!target) throw new Error("The space has no Transcripts database");
+      await chokePoint.createRelationProperty({
+        sourceDatabaseId: tasksDatabaseId,
+        key: "probe",
+        name: "Probe",
+        targetDatabaseId: target.id,
+        cardinality: "many_to_many",
+      });
+      const rollup = await chokePoint.createProperty({
+        databaseId: tasksDatabaseId,
+        key: "probeCount",
+        name: "Probe count",
+        type: "rollup",
+        config: { relationPropertyKey: "probe", aggregation: "count" },
+      });
+      await recomputeRollupCell(runtimePool, rollup.id, task.id);
+    });
+    await setAppModulesForTest(runtimePool, spaceId, { transcripts: false });
+
+    const user = { userId: editor.userId, personalTenantId: editor.tenantId };
+    const place = (await listPlaces(runtimePool, user)).find((candidate) => candidate.tenantId === spaceId);
+    if (!place) throw new Error("The editor has no place in the space");
+    await expect(
+      inPlace(user, place, () => writeOwnPersonalValues(runtimePool, task.id, { alarm: true }, user.userId, "999999")),
+    ).rejects.toMatchObject({ details: { current: { computed: { probeCount: { value: null, hidden: true } } } } });
   }, 60_000);
 });

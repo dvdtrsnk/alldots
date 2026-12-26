@@ -4,6 +4,7 @@ import { Readable } from "node:stream";
 import { beforeAll, describe, expect, it } from "vitest";
 import { composeProjectAgentGuidanceMarkdown, fingerprintGuidanceDriftSubject, runInTenant } from "@alldots/shared";
 import { createTestTenant } from "@alldots/data/testSupport";
+import { seedKeptMail, type KeptMailFixture } from "@alldots/data/testSupport/keptMail";
 import {
   agentGuidanceDriftFindingsStore,
   CORE_AGENT_RUN_ACTION_ID,
@@ -78,6 +79,10 @@ interface StableSpaceRows {
 
 /** What a request in the space form names. The fresh part is created again for every request that consumes it. */
 interface SpaceRowIds extends StableSpaceRows {
+  /** A kept conversation of `projectItemId` with one message and one stored attachment. */
+  mailThreadId: string;
+  mailEmailId: string;
+  mailAttachmentId: string;
   itemId: string;
   /** An item of the Projects database, whose `pinned` is personal. */
   projectItemId: string;
@@ -264,6 +269,13 @@ async function spaceRowsOf(tenantId: string): Promise<SpaceRowIds> {
     const projects = (await chokePoint.listDatabases()).find((candidate) => candidate.ownerModuleId === "projects");
     if (!projects) throw new Error("The tenant has no Projects database");
     const project = await chokePoint.createItem({ databaseId: projects.id, properties: { name: "Space project" } });
+    const { rows: owners } = await withTransaction(pool, (client) =>
+      client.query<{ user_id: string }>(
+        "SELECT user_id FROM tenant_memberships WHERE tenant_id = app_tenant_default() AND role = 'owner' AND state = 'active'",
+      ),
+    );
+    if (!owners[0]) throw new Error("The tenant has no owner to keep mail for");
+    const mail: KeptMailFixture = await seedKeptMail(pool, { userId: owners[0].user_id, projectId: project.id });
     const trashed = await chokePoint.createItem({ databaseId: stable.databaseId, properties: {} });
     await chokePoint.softDeleteItem(stable.databaseId, trashed.id);
     const relation = (await chokePoint.listProperties(stable.databaseId)).find(
@@ -526,6 +538,9 @@ async function spaceRowsOf(tenantId: string): Promise<SpaceRowIds> {
       targetItemId: event.id,
     });
     return {
+      mailThreadId: mail.threadId,
+      mailEmailId: mail.emailId,
+      mailAttachmentId: mail.attachmentId,
       fileItemId: audioFile.id,
       transcriptId,
       taskId: task.id,
@@ -578,6 +593,38 @@ interface SpaceCase {
  * One case per entry that declares `space`. An entry without it needs none: its space form is refused for everyone.
  */
 export const SPACE_CASES: Record<string, SpaceCase> = {
+  "mail threads": {
+    success: 200,
+    slots: ["projectItemId"],
+    // The list of an unknown or foreign project is empty.
+    foreignStatus: 200,
+    build: (ids) => GET(`/api/mail/threads?projectId=${ids.projectItemId}`),
+  },
+  "mail thread detail": {
+    success: 200,
+    slots: ["mailThreadId"],
+    build: (ids) => GET(`/api/mail/threads/${ids.mailThreadId}`),
+  },
+  "mail thread task create": {
+    success: 201,
+    slots: ["mailThreadId"],
+    build: (ids) => POST(`/api/mail/threads/${ids.mailThreadId}/tasks`, { name: "Kept mail task" }),
+  },
+  "mail thread project remove": {
+    success: 200,
+    slots: ["mailThreadId", "projectItemId"],
+    build: (ids) => DELETE(`/api/mail/threads/${ids.mailThreadId}/project?projectId=${ids.projectItemId}`),
+  },
+  "mail message content": {
+    success: 200,
+    slots: ["mailEmailId"],
+    build: (ids) => GET(`/api/mail/messages/${ids.mailEmailId}/content`),
+  },
+  "mail attachment save": {
+    success: 200,
+    slots: ["mailEmailId", "mailAttachmentId"],
+    build: (ids) => POST(`/api/mail/messages/${ids.mailEmailId}/attachments/${ids.mailAttachmentId}/save`),
+  },
   "approval queue": { success: 200, slots: [], build: () => GET("/api/approval-requests") },
   "approval request count": { success: 200, slots: [], build: () => GET("/api/approval-requests/count") },
   "approval request detail": {

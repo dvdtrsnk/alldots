@@ -61,6 +61,9 @@ internal class ItemMoveFlow(
     private var previewOut = false
     private var previewing: Job? = null
 
+    /** Whether a move was sent and is not answered, so the item is on its way out of its tenant. */
+    val sent: Boolean get() = view.working && !previewOut
+
     /** Moves [itemId] of the tenant [from] into [project], or with `null` to the personal tenant without one. */
     fun request(itemId: String, title: String, from: Tenant, project: ProjectRef?) {
         if (view.working) return
@@ -85,7 +88,7 @@ internal class ItemMoveFlow(
 
     /** Shows why the screen itself does not move the item; a move that was sent is left to its answer. */
     fun refuse(refusal: ItemMoveRefusal) {
-        if (view.working && !previewOut) return
+        if (sent) return
         drop()
         update(ItemMoveView(refusal = refusal))
     }
@@ -99,9 +102,9 @@ internal class ItemMoveFlow(
 
     /** Takes down the offer and what is shown; the answer of a move that was sent is still shown when it comes. */
     fun dismiss() {
-        val sent = view.working && !previewOut
+        val out = sent
         drop()
-        update(ItemMoveView(working = sent))
+        update(ItemMoveView(working = out))
     }
 
     private fun drop() {

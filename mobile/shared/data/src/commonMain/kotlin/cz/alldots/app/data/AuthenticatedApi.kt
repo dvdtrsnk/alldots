@@ -175,6 +175,9 @@ class AuthenticatedApi(
     /** The id of each space of [lostSpaces] that the person lost, as opposed to one whose project came back to them. */
     val goneSpaces: Flow<String> get() = spaces.gone
 
+    /** The name of the project of a space of [goneSpaces]; the device has forgotten everything else of it. */
+    fun goneProjectName(space: String): String? = spaces.goneProjectName(space)
+
     /** Where the items that moved are now; the store's, which the windows share, or without a layer the root's own. */
     internal val moves: KeptMoves get() = offline?.store?.moves ?: personal.ownMoves
     private val ownMoves = KeptMoves()
@@ -258,8 +261,8 @@ class AuthenticatedApi(
      * never queued and goes out only after every change that waits on the device ([OfflineLayer.sendLast]); with
      * [afterSpaceTexts] the note texts of the spaces are among them, for a write after which the device loses a space.
      * [shown] is what the screen shows where a write of a space writes, for the queue to compare with the server's item;
-     * it is not sent. [readsOnly] is for a `POST` that only asks, which its path does not tell from a write of the same
-     * path: outside the offline set and not queued, it announces nothing and leaves the kept answers as they are.
+     * it is not sent. [readsOnly] is for a `POST` or `PUT` that only asks, which its path does not tell from a write of the
+     * same path: outside the offline set and not queued, it announces nothing and leaves the kept answers as they are.
      */
     suspend fun send(
         method: HttpMethod,

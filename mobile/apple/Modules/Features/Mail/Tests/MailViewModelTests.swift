@@ -93,15 +93,17 @@ final class MailViewModelTests: XCTestCase {
         viewModel.send(.loadBody(emailId: "e1"))
         viewModel.send(.saveAttachment(emailId: "e1", attachmentId: "a1"))
         viewModel.send(.open(.file(fileItemId: "f1")))
-        viewModel.send(.copyAttachment(emailId: "e1", attachmentId: "a1"))
-        viewModel.send(.space(.link(projectId: "p1")))
+        let linked = MailSpaceProjectRef(spaceId: "s1", projectId: "p1")
+        viewModel.send(.copyAttachment(emailId: "e1", attachmentId: "a1", project: linked))
+        viewModel.send(.space(.link(spaceId: "s1", projectId: "p1")))
+        viewModel.send(.space(.confirmLink))
         XCTAssertEqual(
             model.actions,
             [
                 .toggleFlag, .move(.archive), .sendDraft(body: "Text"), .editDraft(body: "Edited"),
                 .loadBody(emailId: "e1"), .saveAttachment(emailId: "e1", attachmentId: "a1"),
-                .open(.file(fileItemId: "f1")), .copyAttachment(emailId: "e1", attachmentId: "a1"),
-                .space(.link(projectId: "p1"))
+                .open(.file(fileItemId: "f1")), .copyAttachment(emailId: "e1", attachmentId: "a1", project: linked),
+                .space(.link(spaceId: "s1", projectId: "p1")), .space(.confirmLink)
             ]
         )
         let observer = Task { await viewModel.observe() }

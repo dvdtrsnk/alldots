@@ -1,4 +1,5 @@
-import { describe, expect, it } from "vitest";
+import { randomUUID } from "node:crypto";
+import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { runAsSystem, runInSpace } from "@alldots/shared";
 import { changeSpaceMemberRole } from "@alldots/data";
@@ -81,7 +82,7 @@ describe("a late write to what moved", () => {
     const task = await newTask(owner);
     await share(owner, project.id);
     const answer = await call(owner, "PUT", `/api/items/${task.id}/relations/project`, { targetItemId: project.dig });
-    expect(answer.status).toBeGreaterThanOrEqual(400);
+    expect(answer).toMatchObject({ status: 400, body: { error: { code: "validation_failed" } } });
     expect(answer.status).toBeLessThan(500);
     expect(await pointersOf(owner.tenantId, task.id)).toEqual([]);
   });
@@ -96,9 +97,9 @@ describe("a late write to what moved", () => {
     // The relation was set anew after the late request saw it.
     expect((await call(owner, "PUT", relation, { targetItemId: other.id })).status).toBe(200);
     const stale = await call(owner, "PUT", relation, { targetItemId: project.id, expectedTargetItemId: project.dig });
-    expect(stale.status).toBeGreaterThanOrEqual(400);
+    expect(stale).toMatchObject({ status: 409, body: { error: { code: "version_conflict" } } });
     const noted = await call(owner, "PUT", `${relation}/${project.id}`, { metadata: { note: "x" } });
-    expect(noted.status).toBeGreaterThanOrEqual(400);
+    expect(noted).toMatchObject({ status: 400, body: { error: { code: "validation_failed" } } });
     expect(await pointersOf(owner.tenantId, task.id)).toEqual([]);
   });
 
@@ -139,9 +140,37 @@ describe("a late write to what moved", () => {
     const mine = await statusOf(member, "", member.world.databaseId("tasks"));
     expect((await call(member, "POST", `/api/properties/${mine.id}/options`, { label: "Waiting" })).status).toBe(201);
 
-    await call(member, "PUT", `/api/items/${project.dig}/personal`, { properties: { status: "waiting" } });
+    const late = await call(member, "PUT", `/api/items/${project.dig}/personal`, { values: { status: "waiting" } });
+
+    expect(late).toMatchObject({ status: 400, space: shared.spaceId, body: { error: { code: "validation_failed" } } });
 
     expect((await spaceStatus()).config).toEqual(before);
+  });
+
+  it("lets the owner alone link a shared item to an item of their own", async () => {
+    const owner = await newPerson();
+    const member = await newPerson();
+    const project = await newProject(owner);
+    await shareWithEditor(harness.adminPool, harness.runtimePool, owner, project.id, member);
+    const set = async (person: Person) => {
+      const own = await person.world.run(() =>
+        person.world.cp.createItem({ databaseId: person.world.projectsDatabaseId, properties: { name: "Own" } }),
+      );
+      return call(person, "PUT", `/api/items/${project.dig}/relations/project`, { targetItemId: own.id });
+    };
+    const linked = async () =>
+      (
+        await harness.adminPool.query<{ tenant_id: string }>(
+          "SELECT tenant_id FROM personal_space_links WHERE $1 IN (item_a, item_b)",
+          [project.dig],
+        )
+      ).rows.map((row) => row.tenant_id);
+
+    expect(await set(member)).toMatchObject({ status: 400, body: { error: { code: "validation_failed" } } });
+    expect(await linked()).toEqual([]);
+
+    expect((await set(owner)).status).toBe(200);
+    expect(await linked()).toEqual([owner.tenantId]);
   });
 
   it("refuses a malformed request for a moved item as it would for any other", async () => {
@@ -157,13 +186,13 @@ describe("a late write to what moved", () => {
       headers: { ...owner.headers, "Content-Type": "text/markdown; charset=utf-8", "If-Match": project.etag },
       body: new Uint8Array([0x61, 0xff, 0xfe]),
     });
-    expect(badText.status).toBe(400);
+    expect([badText.status, await badText.json()]).toMatchObject([400, { error: { code: "validation_failed" } }]);
     const badField = await call(owner, "POST", `/api/items/${project.dig}/page/insert`, {
-      placement: { at: "end" },
+      placement: "end",
       markdown: "x",
       nope: 1,
     });
-    expect(badField.status).toBe(400);
+    expect(badField).toMatchObject({ status: 400, body: { error: { code: "validation_failed" } } });
     expect((await read()).body).toBe(before);
   });
 
@@ -182,7 +211,7 @@ describe("a late write to what moved", () => {
     const status = properties.properties.find((property) => property.key === "status")?.id;
     await runTransferStrictly(harness.runtimePool, (await endShare(harness.runtimePool, owner, project.id)).id);
     const answer = await call(owner, "PATCH", `${space}/api/properties/${status}/options/%E0%A4%A`, { label: "x" });
-    expect(answer.status).toBeGreaterThanOrEqual(400);
+    expect(answer).toMatchObject({ status: 400, body: { error: { code: "validation_failed" } } });
     expect(answer.status).toBeLessThan(500);
   });
 
@@ -201,6 +230,698 @@ describe("a late write to what moved", () => {
     });
   });
 
+  it("follows a new inline database and a recording of what moved, and tells a stranger nothing", async () => {
+    const owner = await newPerson();
+    const project = await newProject(owner);
+    const event = await owner.world.newLinkedItem("events", "project", project.id, {
+      name: "Meet the gardener",
+      date: "2027-01-10",
+    });
+    await owner.world.run(() => enableAppModulesForTest(harness.runtimePool, "transcripts"));
+    const shared = await share(owner, project.id);
+    const database = { name: "Beds", parentItemId: project.id };
+    const audio = (eventId: string) => ({
+      "Content-Type": "audio/mp4",
+      "X-Filename": "note.m4a",
+      "X-Event-Id": eventId,
+    });
+
+    const stranger = await newPerson();
+    await stranger.world.run(() => enableAppModulesForTest(harness.runtimePool, "transcripts"));
+    expect((await call(stranger, "POST", "/api/recordings", "audio", audio(event))).status).toBe(404);
+    expect((await call(stranger, "POST", "/api/databases", database)).space).toBeNull();
+    expect(await call(owner, "POST", "/api/databases", database)).toMatchObject({ status: 201, space: shared.spaceId });
+    expect(await call(owner, "POST", "/api/recordings", "audio", audio(event))).toMatchObject({
+      status: 201,
+      space: shared.spaceId,
+    });
+  });
+
+  it("links a new item to the original of a person its offline device knew by a copy", async () => {
+    const owner = await newPerson();
+    const project = await newProject(owner);
+    await share(owner, project.id);
+    const { rows } = await harness.adminPool.query<{ copy_id: string }>(
+      "SELECT copy_id FROM project_transfer_copies WHERE tenant_id = $1 AND original_id = $2",
+      [owner.tenantId, project.bob],
+    );
+
+    const made = await call(owner, "POST", `/api/databases/${project.tasks}/items`, {
+      properties: { name: "Ask Bob" },
+      relations: [{ propertyKey: "people", targetItemIds: [rows[0]?.copy_id] }],
+    });
+
+    expect(made.status).toBe(201);
+    const id = (made.body as { id: string }).id;
+    const edges = await harness.adminPool.query(
+      "SELECT 1 FROM item_relations WHERE tenant_id = $1 AND item_a IN ($2, $3) AND item_b IN ($2, $3)",
+      [owner.tenantId, id, project.bob],
+    );
+    expect(edges.rowCount).toBe(1);
+    expect(await pointersOf(owner.tenantId, id)).toEqual([]);
+  });
+
+  it("sets the alarm of a moved series as the member's own on its current task", async () => {
+    const owner = await newPerson();
+    const project = await newProject(owner);
+    const made = await call(owner, "PATCH", `/api/items/${project.dig}`, {
+      properties: { date: "2027-01-10" },
+      ifVersion: project.versions.dig,
+    });
+    expect(made.status).toBe(200);
+    expect((await call(owner, "PUT", `/api/tasks/${project.dig}/recurrence`, { preset: "daily" })).status).toBe(200);
+    const read = () => call(owner, "GET", `/api/items/${project.dig}`);
+    const { seriesId } = (await read()).body as { properties: unknown } & { seriesId?: string };
+    const series = seriesId ?? ((await read()).body as { properties: { seriesId: string } }).properties.seriesId;
+    const shared = await share(owner, project.id);
+
+    const late = await call(owner, "PATCH", `/api/tasks/series/${series}`, { name: "Dig daily", alarm: true });
+
+    expect(late).toMatchObject({ status: 200, space: shared.spaceId, body: { seriesId: series } });
+    const inSpace = await call(owner, "GET", `/api/spaces/${shared.spaceId}/api/items/${project.dig}`);
+    expect(inSpace).toMatchObject({ body: { properties: { name: "Dig daily", alarm: true } } });
+  });
+
+  it("takes an upload and reads of the schema at the address of a project that came back", async () => {
+    const owner = await newPerson();
+    const project = await newProject(owner);
+    const shared = await share(owner, project.id);
+    const space = `/api/spaces/${shared.spaceId}/api`;
+    const listed = (await call(owner, "GET", `${space}/databases`)).body as {
+      databases: { id: string; key: string }[];
+    };
+    const tasks = listed.databases.find((database) => database.key === "tasks");
+    if (!tasks) throw new Error("The space has no tasks");
+    const attached = await call(owner, "POST", `${space}/files`, "Planting plan", {
+      "Content-Type": "text/plain",
+      "X-Filename": "plan.txt",
+      "X-Attach-To-Item": project.dig,
+      "X-Attach-Relation": "tasks",
+    });
+    const { file } = itemBody.parse(attached.body).properties as { file: { blobId: string } };
+    await runTransferStrictly(harness.runtimePool, (await endShare(harness.runtimePool, owner, project.id)).id);
+    const upload = (person: Person) =>
+      call(person, "POST", `${space}/files`, "Seeds", { "Content-Type": "text/plain", "X-Filename": "seeds.txt" });
+
+    expect(await upload(owner)).toMatchObject({ status: 201, space: "personal" });
+    expect(await upload(await newPerson())).toMatchObject({ status: 404, space: null });
+    expect(await call(owner, "GET", `${space}/databases/${tasks.id}/properties`)).toMatchObject({
+      status: 410,
+      body: { error: { code: "item_moved" } },
+    });
+    const stranger = await newPerson();
+    const reads = [
+      ["GET", `${space}/blobs/${file.blobId}`, undefined, { status: 200, body: "Planting plan" }],
+      ["GET", `${space}/schema`, undefined, { status: 200 }],
+      ["POST", `${space}/blobs`, "%PDF-1.4 seed list", { status: 201 }],
+    ] as const;
+    for (const [method, path, body, answer] of reads) {
+      const headers = { "Content-Type": "text/plain" };
+      expect(await call(owner, method, path, body, headers)).toMatchObject({ ...answer, space: "personal" });
+      expect(await call(stranger, method, path, body, headers)).toMatchObject({ status: 404, space: null });
+    }
+  });
+
+  it.each([
+    ["in the space", true],
+    ["in the personal tenant", false],
+  ])("refuses a stale version of a write of personal values alone %s", async (_label, shared) => {
+    const owner = await newPerson();
+    const project = await newProject(owner);
+    if (shared) await share(owner, project.id);
+    const patch = (ifVersion: string) =>
+      call(owner, "PATCH", `/api/items/${project.dig}`, { properties: { manualOrder: 3 }, ifVersion });
+
+    expect(await patch("0")).toMatchObject({ status: 409, body: { error: { code: "version_conflict" } } });
+    if (shared) expect((await patch(project.versions.dig)).status).toBe(200);
+  });
+
+  /** A task of the owner outside any project, and an event of a project that is then shared. */
+  async function taskAndMovedEvent() {
+    const owner = await newPerson();
+    const project = await newProject(owner);
+    const event = await owner.world.newLinkedItem("events", "project", project.id, {
+      name: "Meet the gardener",
+      date: "2027-01-10",
+    });
+    const task = await newTask(owner);
+    const shared = await share(owner, project.id);
+    const pointers = async () =>
+      (
+        await harness.adminPool.query<{ relation_key: string }>(
+          "SELECT relation_key FROM personal_space_links WHERE tenant_id = $1 AND $2 IN (item_a, item_b) ORDER BY 1",
+          [owner.tenantId, task.id],
+        )
+      ).rows.map((row) => row.relation_key);
+    return { owner, event, task: task.id, spaceId: shared.spaceId, pointers };
+  }
+
+  it.each([
+    ["that event", (event: string) => `/host-events/${event}`],
+    ["all events", () => "/host-events"],
+  ])("keeps a late link of a task to a moved event as a pointer, removed with %s", async (_label, removal) => {
+    const { owner, event, task, pointers } = await taskAndMovedEvent();
+
+    expect(await call(owner, "PUT", `/api/tasks/${task}/host-events/${event}`)).toMatchObject({
+      status: 200,
+      body: { taskId: task, hostEvents: [] },
+    });
+    expect(await pointers()).toEqual(["hostEvents"]);
+
+    expect((await call(owner, "DELETE", `/api/tasks/${task}${removal(event)}`, {})).status).toBe(200);
+    expect(await pointers()).toEqual([]);
+  });
+
+  it.each(["hostEvents", "completedInEvent"])(
+    "writes no pointer of %s, which the system owns, for a create",
+    async (propertyKey) => {
+      const { owner, event, task } = await taskAndMovedEvent();
+      const { databaseId } = z
+        .object({ databaseId: z.string() })
+        .parse((await call(owner, "GET", `/api/items/${task}`)).body);
+      const body = { properties: { name: "Plan" }, relations: [{ propertyKey, targetItemIds: [event] }] };
+
+      const answer = await call(owner, "POST", `/api/databases/${databaseId}/items`, body, {
+        "Idempotency-Key": `owned-${task}`,
+      });
+
+      expect(answer.status).toBeGreaterThanOrEqual(400);
+      expect(answer.status).toBeLessThan(500);
+      const written = await harness.adminPool.query("SELECT 1 FROM personal_space_links WHERE tenant_id = $1", [
+        owner.tenantId,
+      ]);
+      expect(written.rows).toEqual([]);
+    },
+  );
+
+  it("refuses a keyed create whose link carries metadata, with no item and no pointer", async () => {
+    const { owner, task, event } = await taskAndMovedEvent();
+    const { databaseId } = z
+      .object({ databaseId: z.string() })
+      .parse((await call(owner, "GET", `/api/items/${task}`)).body);
+
+    const answer = await call(
+      owner,
+      "POST",
+      `/api/databases/${databaseId}/items`,
+      { properties: { name: "Plan" }, relations: [{ propertyKey: "events", targetItemIds: [event], metadata: {} }] },
+      { "Idempotency-Key": `noted-${task}` },
+    );
+
+    expect(answer).toMatchObject({ status: 400, body: { error: { code: "validation_failed" } } });
+    const written = await harness.adminPool.query("SELECT 1 FROM personal_space_links WHERE tenant_id = $1", [
+      owner.tenantId,
+    ]);
+    expect(written.rows).toEqual([]);
+  });
+
+  const edgesBetween = async (tenantId: string, first: string, second: string) =>
+    (
+      await harness.adminPool.query(
+        "SELECT item_a, item_b FROM item_relations WHERE tenant_id = $1 AND $2 IN (item_a, item_b) AND $3 IN (item_a, item_b)",
+        [tenantId, first, second],
+      )
+    ).rows;
+
+  it("restores no pointer as an edge that would close a cycle of tasks", async () => {
+    const owner = await newPerson();
+    const project = await newProject(owner);
+    const task = await newTask(owner);
+    const { spaceId } = await share(owner, project.id);
+    const set = (prefix: string, child: string, parent: string) =>
+      call(owner, "PUT", `${prefix}/api/items/${child}/relations/parent`, { targetItemId: parent });
+    expect((await set("", task.id, project.dig)).status).toBe(200);
+    expect((await set(`/api/spaces/${spaceId}`, project.dig, task.id)).status).toBe(200);
+
+    await runTransferStrictly(harness.runtimePool, (await endShare(harness.runtimePool, owner, project.id)).id);
+
+    expect(await edgesBetween(owner.tenantId, task.id, project.dig)).toHaveLength(1);
+    expect(await pointersOf(owner.tenantId, task.id)).toHaveLength(1);
+  });
+
+  it("says where an item is that the stored filter of a queried view names", async () => {
+    const owner = await newPerson();
+    const project = await newProject(owner);
+    const filter = { type: "relation_contains", property: "project", value: project.id };
+    const made = await call(owner, "POST", `/api/databases/${owner.world.databaseId("tasks")}/views`, {
+      name: "Of the garden",
+      type: "table",
+      config: { filter },
+    });
+    const view = `/api/views/${itemBody.pick({ id: true }).parse(made.body).id}/query`;
+    expect((await call(owner, "POST", view, {})).status).toBe(200);
+    const { spaceId } = await share(owner, project.id);
+
+    expect(await call(owner, "POST", view, {})).toMatchObject({
+      status: 410,
+      body: { error: { code: "item_moved", details: { itemId: project.id, spaceId } } },
+    });
+    // A filter the request sends takes the stored one's place.
+    const other = { type: "is_not_empty", property: "name" };
+    expect((await call(owner, "POST", view, { filter: other })).status).toBe(200);
+  });
+
+  it("answers a view of a switched off app module as unknown, whatever its stored filter names", async () => {
+    const owner = await newPerson();
+    const project = await newProject(owner);
+    const { world } = owner;
+    await world.run(() => enableAppModulesForTest(harness.runtimePool, "transcripts"));
+    const made = await call(owner, "POST", `/api/databases/${world.databaseId("transcripts")}/views`, {
+      name: "Of the garden",
+      type: "table",
+      config: { filter: { type: "relation_contains", property: "project", value: project.id } },
+    });
+    const viewId = itemBody.pick({ id: true }).parse(made.body).id;
+    await share(owner, project.id);
+    expect((await call(owner, "POST", `/api/views/${viewId}/query`, {})).status).toBe(410);
+    await world.run(() => setAppModulesForTest(harness.runtimePool, { transcripts: false }));
+
+    const unknown = randomUUID();
+    const closed = await call(owner, "POST", `/api/views/${viewId}/query`, {});
+    const missing = await call(owner, "POST", `/api/views/${unknown}/query`, {});
+    expect(closed.status).toBe(404);
+    expect(JSON.stringify(closed.body).replaceAll(viewId, unknown)).toBe(JSON.stringify(missing.body));
+  });
+
+  it("says a column the return renamed by its new key, wherever a late write names one", async () => {
+    const owner = await newPerson();
+    const project = await newProject(owner);
+    const other = await newProject(owner);
+    const { spaceId } = await share(owner, project.id);
+    const space = `/api/spaces/${spaceId}/api`;
+    const { databases } = z
+      .object({ databases: z.array(z.object({ id: z.uuid(), key: z.string().nullable() })) })
+      .parse((await call(owner, "GET", `${space}/databases`)).body);
+    const [tasks, projects] = ["tasks", "projects"].map(
+      (key) => databases.find((database) => database.key === key)?.id,
+    );
+    if (!tasks || !projects) throw new Error("The space has no tasks or projects");
+    await runTransferStrictly(harness.runtimePool, (await endShare(harness.runtimePool, owner, project.id)).id);
+    // As the return records a column whose key the owner had taken: the space's key is `taken`, home's is `project`.
+    await harness.adminPool.query(
+      `INSERT INTO moved_ids (tenant_id, space_tenant_id, kind, scope, old_id, new_id)
+       VALUES ($1, $2, 'propertyKey', $3, 'taken', 'project'), ($1, $2, 'propertyKey', $4, 'higher', 'parent')`,
+      [owner.tenantId, spaceId, tasks, projects],
+    );
+    const item = `${space}/items/${project.dig}/relations/taken`;
+    const linked = async (itemId: string) => (await edgesBetween(owner.tenantId, itemId, other.id)).length;
+
+    const config = {
+      groupBy: "taken",
+      sort: [{ property: "taken", direction: "asc" }],
+      filter: {
+        type: "and",
+        nodes: [
+          { type: "not", node: { type: "relation_is_empty", property: "taken" } },
+          // The second step is a column of the database the first one reaches.
+          { type: "relation_path_contains", path: ["taken", "higher"], value: other.id },
+        ],
+      },
+      propertyOrder: ["taken"],
+      visibility: { taken: false },
+      widths: { taken: 10 },
+    };
+    const renamed = JSON.stringify(config).replaceAll("taken", "project").replaceAll("higher", "parent");
+    const writes: [string, () => Promise<void>][] = [
+      [
+        "a relation set",
+        async () => {
+          expect((await call(owner, "PUT", item, { targetItemId: other.id })).status).toBe(200);
+          expect(await linked(project.dig)).toBe(1);
+        },
+      ],
+      [
+        "a relation removed",
+        async () => {
+          expect((await call(owner, "DELETE", `${item}/${other.id}`)).status).toBe(200);
+          expect(await linked(project.dig)).toBe(0);
+        },
+      ],
+      [
+        "a relation added",
+        async () => {
+          expect((await call(owner, "PUT", `${item}/${other.id}`, {})).status).toBe(200);
+          expect(await linked(project.dig)).toBe(1);
+        },
+      ],
+      [
+        "a relation of a new item",
+        async () => {
+          const made = await call(owner, "POST", `${space}/databases/${tasks}/items`, {
+            properties: { name: "Plan" },
+            relations: [{ propertyKey: "taken", targetItemIds: [other.id] }],
+          });
+          expect(made.status).toBe(201);
+          expect(await linked(itemBody.parse(made.body).id)).toBe(1);
+        },
+      ],
+      [
+        "a view, made and changed",
+        async () => {
+          const view = z.object({ id: z.uuid(), config: z.unknown() });
+          const made = await call(owner, "POST", `${space}/databases/${tasks}/views`, {
+            name: "Mine",
+            type: "table",
+            config,
+          });
+          expect(made.status).toBe(201);
+          const { id, config: stored } = view.parse(made.body);
+          expect(stored).toEqual(JSON.parse(renamed));
+          const changed = await call(owner, "PATCH", `${space}/views/${id}`, { config: { groupBy: "taken" } });
+          expect(changed).toMatchObject({ status: 200, body: { config: { groupBy: "project" } } });
+        },
+      ],
+    ];
+    for (const [label, write] of writes) {
+      await write().catch((error: unknown) => {
+        throw new Error(label, { cause: error });
+      });
+    }
+  });
+
+  it("keeps the personal project a space's item was given when the project returns", async () => {
+    const owner = await newPerson();
+    const project = await newProject(owner);
+    const home = await newProject(owner);
+    const { spaceId } = await share(owner, project.id);
+    const item = `/api/spaces/${spaceId}/api/items/${project.dig}`;
+    expect((await call(owner, "PUT", `${item}/relations/project`, { targetItemId: home.id })).status).toBe(200);
+    expect(await edgesBetween(spaceId, project.id, project.dig)).toHaveLength(1);
+
+    await runTransferStrictly(harness.runtimePool, (await endShare(harness.runtimePool, owner, project.id)).id);
+
+    expect(await edgesBetween(owner.tenantId, home.id, project.dig)).toHaveLength(1);
+    expect(await edgesBetween(owner.tenantId, project.id, project.dig)).toEqual([]);
+    expect(await pointersOf(owner.tenantId, project.dig)).toEqual([]);
+    // The edge to the space's root that the pointer's took the room of is counted.
+    const { rows } = await harness.adminPool.query<{ counts: Record<string, number> }>(
+      "SELECT unrestored_counts AS counts FROM project_transfers WHERE personal_tenant_id = $1 AND direction = 'return'",
+      [owner.tenantId],
+    );
+    expect(rows[0]?.counts).toMatchObject({ item_relations: 1 });
+  });
+
+  it("closes a task in a moved event it was put into", async () => {
+    const { owner, event, task, pointers } = await taskAndMovedEvent();
+    const complete = () => call(owner, "PUT", `/api/tasks/${task}/completed-in-event/${event}`, {});
+
+    expect(await complete()).toMatchObject({ status: 404, body: { error: { code: "not_found" } } });
+    await call(owner, "PUT", `/api/tasks/${task}/host-events/${event}`);
+    expect((await complete()).status).toBe(200);
+
+    // A pointer is named by the property on the relation's first side, the Event's here.
+    expect(await pointers()).toEqual(["completedTasks", "hostEvents"]);
+    const read = await call(owner, "GET", `/api/items/${task}`);
+    expect(read.body).toMatchObject({ properties: { status: "done" } });
+  });
+
+  /** Puts the task into an upcoming Event of the owner's own tenant; answers how many edges join the two. */
+  async function hostLocally(owner: Person, task: string) {
+    const local = await owner.world.run(() =>
+      owner.world.cp.createItem({
+        databaseId: owner.world.databaseId("events"),
+        properties: { name: "Water the beds", date: "2027-01-11" },
+      }),
+    );
+    expect((await call(owner, "PUT", `/api/tasks/${task}/host-events/${local.id}`)).status).toBe(200);
+    const edges = async () =>
+      (
+        await harness.adminPool.query(
+          "SELECT 1 FROM item_relations WHERE tenant_id = $1 AND $2 IN (item_a, item_b) AND $3 IN (item_a, item_b)",
+          [owner.tenantId, task, local.id],
+        )
+      ).rowCount;
+    return { id: local.id, edges };
+  }
+
+  it("keeps one completion through closing in a moved event, reopening and closing in a local one", async () => {
+    const { owner, event, task, pointers } = await taskAndMovedEvent();
+    const local = await hostLocally(owner, task);
+    await call(owner, "PUT", `/api/tasks/${task}/host-events/${event}`);
+    const completeIn = (eventId: string) => call(owner, "PUT", `/api/tasks/${task}/completed-in-event/${eventId}`, {});
+    const reopen = async () => {
+      const { version } = itemBody.parse((await call(owner, "GET", `/api/items/${task}`)).body);
+      return call(owner, "PATCH", `/api/items/${task}`, { properties: { status: "notDone" }, ifVersion: version });
+    };
+
+    expect((await completeIn(event)).status).toBe(200);
+    // The hosting edge alone: the hook adds no completion in the upcoming local event.
+    expect(await local.edges()).toBe(1);
+    expect(await pointers()).toEqual(["completedTasks", "hostEvents"]);
+
+    expect((await reopen()).status).toBe(200);
+    expect(await pointers()).toEqual(["hostEvents"]);
+    expect((await completeIn(event)).status).toBe(200);
+
+    expect((await completeIn(local.id)).status).toBe(200);
+    expect(await local.edges()).toBe(2);
+    expect(await pointers()).toEqual(["hostEvents"]);
+
+    expect((await completeIn(event)).status).toBe(200);
+    expect(await local.edges()).toBe(1);
+    expect(await pointers()).toEqual(["completedTasks", "hostEvents"]);
+  });
+
+  it("leaves a custom database's own completedTasks link alone when the task is reopened", async () => {
+    const owner = await newPerson();
+    const project = await newProject(owner);
+    const task = await newTask(owner);
+    const tasks = owner.world.databaseId("tasks");
+    const database = z.object({ id: z.uuid() }).parse(
+      (
+        await call(owner, "POST", "/api/databases", {
+          name: "Chores",
+          parentItemId: project.id,
+          properties: [
+            {
+              key: "completedTasks",
+              name: "Done with",
+              type: "relation",
+              targetDatabaseId: tasks,
+              cardinality: "many_to_many",
+            },
+          ],
+        })
+      ).body,
+    );
+    const row = itemBody.parse(
+      (await call(owner, "POST", `/api/databases/${database.id}/items`, { properties: { name: "Weed" } })).body,
+    );
+    expect((await call(owner, "PUT", `/api/items/${row.id}/relations/completedTasks/${task.id}`, {})).status).toBe(200);
+    const local = await hostLocally(owner, task.id);
+    // The cut link of the custom database stays as a pointer of the same property name.
+    await share(owner, project.id);
+    const status = async (next: string) => {
+      const { version } = itemBody.parse((await call(owner, "GET", `/api/items/${task.id}`)).body);
+      return call(owner, "PATCH", `/api/items/${task.id}`, { properties: { status: next }, ifVersion: version });
+    };
+
+    expect((await status("done")).status).toBe(200);
+    expect(await local.edges()).toBe(2);
+    expect((await status("notDone")).status).toBe(200);
+    expect(await local.edges()).toBe(1);
+    expect(await pointersOf(owner.tenantId, task.id)).toHaveLength(1);
+  });
+
+  it.each([
+    ["the task", false],
+    ["the event", true],
+  ])("writes no pointer and no status when %s was trashed", async (_label, targetTrashed) => {
+    const { owner, event, task, spaceId, pointers } = await taskAndMovedEvent();
+    expect((await call(owner, "PUT", `/api/tasks/${task}/host-events/${event}`)).status).toBe(200);
+    const trashed = targetTrashed ? `/api/spaces/${spaceId}/api/items/${event}` : `/api/items/${task}`;
+    expect((await call(owner, "DELETE", trashed)).status).toBeLessThan(300);
+    const refused = { status: 404, body: { error: { code: "not_found" } } };
+
+    expect(await call(owner, "PUT", `/api/tasks/${task}/completed-in-event/${event}`, {})).toMatchObject(refused);
+    expect(await call(owner, "PUT", `/api/tasks/${task}/host-events/${event}`)).toMatchObject(refused);
+    expect(await pointers()).toEqual(["hostEvents"]);
+    const stored = await harness.adminPool.query<{ status: string }>(
+      "SELECT properties->>'status' AS status FROM items WHERE tenant_id = $1 AND id = $2",
+      [owner.tenantId, task],
+    );
+    expect(stored.rows[0]?.status).toBe("notDone");
+  });
+
+  it("refuses a new task of a moved project with a second project kept at home", async () => {
+    const owner = await newPerson();
+    const shared = await newProject(owner);
+    await share(owner, shared.id);
+    // Followed into the space, the create can only point at the project that stayed.
+    const home = await newProject(owner);
+
+    const answer = await call(owner, "POST", `/api/databases/${owner.world.databaseId("tasks")}/items`, {
+      properties: { name: "Call" },
+      relations: [{ propertyKey: "project", targetItemIds: [shared.id, home.id] }],
+    });
+
+    expect(answer.status).toBeGreaterThanOrEqual(400);
+    const written = await harness.adminPool.query("SELECT 1 FROM personal_space_links WHERE tenant_id = $1", [
+      owner.tenantId,
+    ]);
+    expect(written.rowCount).toBe(0);
+  });
+
+  it.each(["count", "query"])("tells a %s whose filter names a moved item where it is", async (read) => {
+    const owner = await newPerson();
+    const project = await newProject(owner);
+    const shared = await share(owner, project.id);
+    const databaseId = owner.world.databaseId("tasks");
+    const filter = { type: "relation_contains", property: "project", value: project.id };
+
+    const answer =
+      read === "count"
+        ? await call(owner, "POST", "/api/items/count", { items: [{ databaseId, filter }] })
+        : await call(owner, "POST", `/api/databases/${databaseId}/query`, { filter });
+
+    expect(answer).toMatchObject({
+      status: 410,
+      body: { error: { code: "item_moved", details: { itemId: project.id, spaceId: shared.spaceId } } },
+    });
+  });
+
+  it("names the moved item, not its database, to a filtered query of a space that ended", async () => {
+    const owner = await newPerson();
+    const project = await newProject(owner);
+    const shared = await share(owner, project.id);
+    const space = `/api/spaces/${shared.spaceId}/api`;
+    const listed = (await call(owner, "GET", `${space}/databases`)).body as {
+      databases: { id: string; key: string }[];
+    };
+    await runTransferStrictly(harness.runtimePool, (await endShare(harness.runtimePool, owner, project.id)).id);
+    const filter = { type: "relation_contains", property: "project", value: project.id };
+
+    // Every database, so that no order in which the ids are found answers this by chance.
+    for (const database of listed.databases) {
+      expect(await call(owner, "POST", `${space}/databases/${database.id}/query`, { filter })).toMatchObject({
+        status: 410,
+        body: { error: { code: "item_moved", details: { itemId: project.id, spaceId: null } } },
+      });
+    }
+  });
+
+  it("closes a space's task in an event of the owner's own tenant, for the owner alone", async () => {
+    const owner = await newPerson();
+    const member = await newPerson();
+    const project = await newProject(owner);
+    const eventsDatabaseId = owner.world.databaseId("events");
+    const home = await owner.world.run(() =>
+      owner.world.cp.createItem({
+        databaseId: eventsDatabaseId,
+        properties: { name: "At home", date: "2027-01-10" },
+      }),
+    );
+    const spaceEvent = await owner.world.newLinkedItem("events", "project", project.id, {
+      name: "Upcoming in the project",
+      date: "2027-01-11",
+    });
+    const { spaceId } = await shareWithEditor(harness.adminPool, harness.runtimePool, owner, project.id, member);
+    const task = `/api/spaces/${spaceId}/api/tasks/${project.dig}`;
+    expect((await call(owner, "PUT", `${task}/host-events/${spaceEvent}`)).status).toBe(200);
+    expect((await call(owner, "PUT", `${task}/host-events/${home.id}`)).status).toBe(200);
+    const complete = (person: Person) => call(person, "PUT", `${task}/completed-in-event/${home.id}`, {});
+
+    expect(await complete(member)).toMatchObject({ status: 404 });
+    for (const attempt of [await complete(owner), await complete(owner)]) expect(attempt.status).toBe(200);
+
+    const pointers = await harness.adminPool.query<{ relation_key: string }>(
+      "SELECT relation_key FROM personal_space_links WHERE tenant_id = $1 AND $2 IN (item_a, item_b) ORDER BY 1",
+      [owner.tenantId, project.dig],
+    );
+    expect(pointers.rows.map((row) => row.relation_key)).toEqual(["completedTasks", "hostEvents"]);
+    const read = await call(owner, "GET", `/api/spaces/${spaceId}/api/items/${project.dig}`);
+    expect(read.body).toMatchObject({ properties: { status: "done" } });
+    // The hosting edge alone: no completion in the upcoming event of the space.
+    const edges = await harness.adminPool.query(
+      "SELECT 1 FROM item_relations WHERE tenant_id = $1 AND $2 IN (item_a, item_b) AND $3 IN (item_a, item_b)",
+      [spaceId, project.dig, spaceEvent],
+    );
+    expect(edges.rowCount).toBe(1);
+  });
+
+  it.each([
+    ["drops the completion of a space's task reopened before", "notDone", 1],
+    ["keeps the completion of a space's task still done when", "done", 2],
+  ])("%s the project returns", async (_label, status, edges) => {
+    const owner = await newPerson();
+    const project = await newProject(owner);
+    const home = await owner.world.run(() =>
+      owner.world.cp.createItem({
+        databaseId: owner.world.databaseId("events"),
+        properties: { name: "At home", date: "2027-01-10" },
+      }),
+    );
+    const { spaceId } = await share(owner, project.id);
+    const item = `/api/spaces/${spaceId}/api/items/${project.dig}`;
+    const task = `/api/spaces/${spaceId}/api/tasks/${project.dig}`;
+    expect((await call(owner, "PUT", `${task}/host-events/${home.id}`)).status).toBe(200);
+    expect((await call(owner, "PUT", `${task}/completed-in-event/${home.id}`, {})).status).toBe(200);
+    if (status === "notDone") {
+      const { version } = itemBody.parse((await call(owner, "GET", item)).body);
+      expect((await call(owner, "PATCH", item, { properties: { status }, ifVersion: version })).status).toBe(200);
+    }
+
+    await runTransferStrictly(harness.runtimePool, (await endShare(harness.runtimePool, owner, project.id)).id);
+
+    const joined = await harness.adminPool.query(
+      "SELECT 1 FROM item_relations WHERE tenant_id = $1 AND $2 IN (item_a, item_b) AND $3 IN (item_a, item_b)",
+      [owner.tenantId, project.dig, home.id],
+    );
+    expect(joined.rowCount).toBe(edges);
+    expect(await pointersOf(owner.tenantId, project.dig)).toEqual([]);
+  });
+
+  it("writes nothing for an event trashed while a space's task is closed in it", async () => {
+    const owner = await newPerson();
+    const project = await newProject(owner);
+    const home = await owner.world.run(() =>
+      owner.world.cp.createItem({
+        databaseId: owner.world.databaseId("events"),
+        properties: { name: "At home", date: "2027-01-10" },
+      }),
+    );
+    const { spaceId } = await share(owner, project.id);
+    const task = `/api/spaces/${spaceId}/api/tasks/${project.dig}`;
+    expect((await call(owner, "PUT", `${task}/host-events/${home.id}`)).status).toBe(200);
+    const other = await harness.adminPool.connect();
+    try {
+      await other.query("BEGIN");
+      await other.query("UPDATE items SET deleted_at = now() WHERE id = $1", [home.id]);
+      const closed = call(owner, "PUT", `${task}/completed-in-event/${home.id}`, {});
+      await vi.waitFor(async () => {
+        const waiting = await harness.adminPool.query("SELECT 1 FROM pg_locks WHERE NOT granted");
+        expect(waiting.rowCount).toBeGreaterThan(0);
+      });
+      await other.query("COMMIT");
+
+      expect(await closed).toMatchObject({ status: 404 });
+    } finally {
+      other.release();
+    }
+    const read = await call(owner, "GET", `/api/spaces/${spaceId}/api/items/${project.dig}`);
+    expect(read.body).toMatchObject({ properties: { status: "notDone" } });
+    expect(await pointersOf(owner.tenantId, project.dig)).toHaveLength(1);
+  });
+
+  it.each([
+    ["a host event", "host-events", undefined],
+    ["a completion", "completed-in-event", {}],
+  ])("refuses %s between two shared projects", async (_label, route, body) => {
+    const owner = await newPerson();
+    const first = await newProject(owner);
+    const second = await newProject(owner);
+    const event = await owner.world.newLinkedItem("events", "project", second.id, {
+      name: "Meet",
+      date: "2027-01-10",
+    });
+    const { spaceId } = await share(owner, first.id);
+    await share(owner, second.id);
+
+    const answer = await call(owner, "PUT", `/api/spaces/${spaceId}/api/tasks/${first.dig}/${route}/${event}`, body);
+
+    expect(answer).toMatchObject({ status: 409, body: { error: { code: "item_link_elsewhere" } } });
+  });
+
   it("follows an upload that attaches to a moved item", async () => {
     const owner = await newPerson();
     const project = await newProject(owner);
@@ -214,6 +935,33 @@ describe("a late write to what moved", () => {
     expect(uploaded).toMatchObject({ status: 201, space: shared.spaceId });
   });
 
+  it("follows an upload that attaches to an item of a project that came back", async () => {
+    const owner = await newPerson();
+    const project = await newProject(owner);
+    const shared = await share(owner, project.id);
+    await runTransferStrictly(harness.runtimePool, (await endShare(harness.runtimePool, owner, project.id)).id);
+    const uploaded = await call(owner, "POST", `/api/spaces/${shared.spaceId}/api/files`, "Seeds to sow", {
+      "Content-Type": "text/plain",
+      "X-Filename": "sow.txt",
+      "X-Attach-To-Item": project.dig,
+      "X-Attach-Relation": "tasks",
+    });
+    expect(uploaded).toMatchObject({ status: 201, space: "personal" });
+  });
+
+  it("answers with the item as stored when a personal value of a followed write is refused", async () => {
+    const owner = await newPerson();
+    const project = await newProject(owner);
+    const shared = await share(owner, project.id);
+
+    const late = await call(owner, "PATCH", `/api/items/${project.dig}`, {
+      properties: { name: "Late", manualOrder: "first" },
+      ifVersion: project.versions.dig,
+    });
+
+    expect(late).toMatchObject({ status: 200, space: shared.spaceId, body: { properties: { name: "Late" } } });
+  });
+
   it("follows a restore of a moved item that was trashed since", async () => {
     const owner = await newPerson();
     const project = await newProject(owner);
@@ -225,6 +973,29 @@ describe("a late write to what moved", () => {
       space: shared.spaceId,
     });
     expect((await call(owner, "GET", `/api/spaces/${shared.spaceId}${item}`)).status).toBe(200);
+  });
+
+  it("writes and removes no pointer of an item a switched off app module hides", async () => {
+    const owner = await newPerson();
+    const [first, second] = [await newProject(owner), await newProject(owner)];
+    const { world } = owner;
+    await world.run(() => enableAppModulesForTest(harness.runtimePool, "transcripts"));
+    const transcript = await world.run(() =>
+      createTranscriptRecord(harness.runtimePool, world.databaseId("transcripts"), { name: "Call" }),
+    );
+    await share(owner, first.id);
+    await share(owner, second.id);
+    const relation = `/api/items/${transcript.id}/relations/project`;
+    expect((await call(owner, "PUT", `${relation}/${first.id}`, {})).status).toBe(200);
+    await world.run(() => setAppModulesForTest(harness.runtimePool, { transcripts: false }));
+    for (const answer of [
+      await call(owner, "DELETE", `${relation}/${first.id}`),
+      await call(owner, "PUT", `${relation}/${second.id}`, {}),
+      await call(owner, "PUT", relation, { targetItemId: second.id }),
+    ]) {
+      expect(answer.status).toBeGreaterThanOrEqual(400);
+    }
+    expect(await pointersOf(owner.tenantId, transcript.id)).toHaveLength(1);
   });
 
   it("says nothing of an item of an app module that is switched off", async () => {

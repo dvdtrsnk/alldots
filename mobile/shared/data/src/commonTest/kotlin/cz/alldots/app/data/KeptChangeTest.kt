@@ -36,6 +36,8 @@ class KeptChangeTest {
             SyncFrame.MailThreadChanged("th") to KeptChange.Naming(setOf("th")),
             SyncFrame.Notified("calendar_invitation") to KeptChange.Naming(emptySet()),
             SyncFrame.SummaryChanged to KeptChange.Naming(emptySet()),
+            SyncFrame.SpacesChanged to KeptChange.Everything,
+            SyncFrame.DocMoved("i", MovedTo(null)) to KeptChange.Naming(setOf("i")),
         )
         cases.forEach { (frame, change) -> assertEquals(change, frame.keptChange(), "$frame") }
     }
@@ -93,6 +95,14 @@ class SpaceKeptChangeTest {
         assertEquals(
             KeptChange.InSpace(SPACE_B, KeptChange.Everything),
             keptChangeOf(listOf(SyncChangeDto("schema", databaseId = "db")), SPACE_B),
+        )
+    }
+
+    @Test fun `a spaces frame changes every tenant and a moved page only the one it left`() {
+        assertEquals(KeptChange.Everything, SyncFrame.SpacesChanged.keptChange(SPACE_A))
+        assertEquals(
+            KeptChange.InSpace(SPACE_A, KeptChange.Naming(setOf("i"))),
+            SyncFrame.DocMoved("i", MovedTo(SPACE_B)).keptChange(SPACE_A),
         )
     }
 

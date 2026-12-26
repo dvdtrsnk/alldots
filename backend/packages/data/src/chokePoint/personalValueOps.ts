@@ -3,7 +3,7 @@
 // personal tenant, where a personal property is an ordinary value, it updates the item.
 import { createActionQueueAffinity } from "../scheduler/actions.js";
 import type { PoolClient } from "pg";
-import { NotFoundError, ValidationError } from "../errors.js";
+import { ConflictError, NotFoundError, ValidationError } from "../errors.js";
 import { runAfterCommit, withTransaction } from "../db/pool.js";
 import { notifyInvalidation } from "../realtimeHook.js";
 import type { ItemRow, PropertyRow } from "../types.js";
@@ -26,6 +26,8 @@ export interface SetPersonalValuesInput {
   itemId: string;
   /** Keys of personal properties of the item's database; `null` clears the member's own value. */
   values: Record<string, unknown>;
+  /** A member's write is refused when the item is at another version, as a shared write with it is. */
+  ifVersion?: string;
 }
 
 export interface SetPersonalValuesOptions {
@@ -33,6 +35,8 @@ export interface SetPersonalValuesOptions {
   actingUserId?: string;
   humanWriterUserId?: string;
   writer?: WriterIdentity;
+  /** By key, the personal Event a pairing took the member's value from. */
+  copiedFrom?: Readonly<Record<string, string>>;
 }
 
 function personalPropertiesNamed(properties: PropertyRow[], keys: readonly string[]): Map<string, PropertyRow> {
@@ -107,6 +111,10 @@ export async function setPersonalValuesWithClient(
   }
 
   const item = await readLiveItem(client, input.itemId);
+  if (input.ifVersion !== undefined && input.ifVersion !== item.version) {
+    const [current] = await hideClosedRollupValuesForWriter(client, writer, await projectItemsForRead(client, [item]));
+    throw new ConflictError("Item was modified since ifVersion was read", { current });
+  }
   const propertyIds = [...named.values()].map((property) => property.id);
   const stored = new Map(
     (await listMemberValues(client, userId, [item.id], propertyIds)).map((row) => [row.propertyId, row.value]),
@@ -118,7 +126,10 @@ export async function setPersonalValuesWithClient(
   for (const [key, property] of named) {
     const value = input.values[key];
     if (value === null) await deleteMemberValue(client, { userId, itemId: item.id, propertyId: property.id });
-    else await upsertMemberValue(client, { userId, itemId: item.id, propertyId: property.id, value });
+    else {
+      const copiedFrom = options.copiedFrom?.[key];
+      await upsertMemberValue(client, { userId, itemId: item.id, propertyId: property.id, value, copiedFrom });
+    }
   }
   await runPersonalValueWriteHooks({ client, database, item, userId, writer, values: input.values, previous });
   runAfterCommit(client, () =>
@@ -141,9 +152,10 @@ export function writeOwnPersonalValues(
   itemId: string,
   values: Record<string, unknown>,
   userId: string,
+  ifVersion?: string,
 ): Promise<ItemRow> {
   const ops = createPersonalValueOps({ pool, queueAffinity: createActionQueueAffinity() });
-  return ops.setPersonalValues({ itemId, values }, userId, userId, { writerKind: "user" });
+  return ops.setPersonalValues({ itemId, values, ifVersion }, userId, userId, { writerKind: "user" });
 }
 
 export function createPersonalValueOps(deps: Pick<ChokePointDeps, "pool" | "queueAffinity">) {

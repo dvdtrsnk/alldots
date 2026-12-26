@@ -6,6 +6,7 @@ import {
   ChokePointError,
   describeModuleToolFailure,
   ForbiddenError,
+  isEndedProjectSpace,
   NotFoundError,
   RateLimitedError,
   resolveSpaceIdentity,
@@ -19,11 +20,12 @@ import { authenticateSpaceSession } from "./requestScope.js";
 import {
   answerElsewhere,
   answerFromEndedSpace,
+  enteringRequest,
   answerBeforeRoute,
-  settlingPointers,
   type FollowedRequest,
   type RouteAnswer,
 } from "./movedItems.js";
+import { settlingPointers } from "./movedPointers.js";
 import { databaseErrorResponse, toErrorResponseBody, statusForError } from "./errorContract.js";
 import { conflictAsShown, toShownItemEnvelope } from "./shownItems.js";
 import { logger } from "../logger.js";
@@ -183,7 +185,14 @@ export function createAdapterRequestListener(
       const followed = (request: { body: unknown; params: Record<string, string> }): FollowedRequest | null =>
         options.route === undefined || options.admin || options.crossTenant
           ? null
-          : { req, res, route: options.route, session: sessionIdentity, access: options.space, ...request };
+          : enteringRequest({
+              req,
+              res,
+              route: options.route,
+              session: sessionIdentity,
+              access: options.space,
+              ...request,
+            });
 
       // The space id is a claim until the membership is read, before the body.
       let spaceAccess;
@@ -192,9 +201,10 @@ export function createAdapterRequestListener(
           spaceId === undefined ? undefined : await resolveSpaceIdentity(pool, sessionIdentity, spaceId, options.space);
       } catch (error) {
         if (!(error instanceof NotFoundError) || spaceId === undefined) throw error;
+        // Only the former owner's request is read: anybody else's is refused whatever its body holds.
+        if (!(await isEndedProjectSpace(pool, sessionIdentity.user.id, spaceId))) throw error;
         const request = followed(await readRequest());
-        const answer =
-          request && (await answerFromEndedSpace(pool, request, spaceId, settlingPointers(pool, request, execute)));
+        const answer = request && (await answerFromEndedSpace(pool, request, spaceId, execute));
         if (!answer) throw error;
         sendJson(res, answer.status, answer.body);
         return;
@@ -205,11 +215,11 @@ export function createAdapterRequestListener(
       const settled = moved ? settlingPointers(pool, moved, execute) : execute;
       let result: RouteAnswer;
       try {
-        const early = moved && (await answerBeforeRoute(pool, moved, tenantId, settled));
-        result = early ?? (await settled(spaceAccess, request.params, request.body));
+        const early = moved && (await answerBeforeRoute(pool, moved, tenantId, execute));
+        result = early ?? (await settled(spaceAccess, moved?.params ?? request.params, moved?.body ?? request.body));
       } catch (error) {
         if (!moved) throw error;
-        result = await answerElsewhere(pool, moved, tenantId, error, settled);
+        result = await answerElsewhere(pool, moved, tenantId, error, execute);
       }
       sendJson(res, result.status, result.body);
     } catch (err) {

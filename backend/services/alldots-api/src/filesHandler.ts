@@ -14,7 +14,7 @@ import {
   resolveUploadAttachTarget,
   type BlobStorageWriter,
 } from "@alldots/data";
-import { writeMovedPage } from "./adapter/movedItems.js";
+import { runFromEndedSpace, writeMovedPage } from "./adapter/movedPages.js";
 import { openRequestScope } from "./adapter/requestScope.js";
 import { optionalHeader, requireHeader } from "./adapter/requestValidation.js";
 import { toShownItemEnvelope } from "./adapter/shownItems.js";
@@ -71,8 +71,6 @@ export interface FilesRequestListenerOptions {
 export function createFilesRequestListener(pool: Pool, options: FilesRequestListenerOptions) {
   async function handleRequest(req: IncomingMessage, res: ServerResponse, spaceId: string | undefined): Promise<void> {
     try {
-      const { identity, run } = await openRequestScope(pool, req, spaceId, "write");
-
       const upload = async (actingUserId: string) => {
         const contentLengthHeader = req.headers["content-length"];
         if (typeof contentLengthHeader === "string") {
@@ -132,14 +130,21 @@ export function createFilesRequestListener(pool: Pool, options: FilesRequestList
         sendJson(res, result.created ? 201 : 200, await toShownItemEnvelope(pool, result.item));
       };
       try {
+        const { identity, run } = await openRequestScope(pool, req, spaceId, "write");
         await run(() => upload(identity.user.id));
       } catch (error) {
         // The target is resolved before the body is read, so a refusal for it left the bytes to send again.
-        const attach = req.readableDidRead ? null : readAttachHeaders(req);
-        if (!attach) throw error;
+        // Read without its checks, which would replace a refusal that came before the upload read the headers.
+        const attachId = z.uuid().safeParse(req.headers["x-attach-to-item"]);
+        if (req.readableDidRead) throw error;
+        if (req.headers["x-attach-to-item"] === undefined) {
+          await runFromEndedSpace(pool, { req, res, spaceId }, error, (session) => upload(session.user.id));
+          return;
+        }
+        if (!attachId.success) throw error;
         await writeMovedPage(
           pool,
-          { req, res, spaceId, itemId: attach.targetItemId.toLowerCase() },
+          { req, res, spaceId, itemId: attachId.data.toLowerCase() },
           error,
           async () => "",
           (userId, work) => work(() => upload(userId)),

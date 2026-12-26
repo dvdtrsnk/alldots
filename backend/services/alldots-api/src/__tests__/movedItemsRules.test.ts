@@ -66,7 +66,7 @@ describe("the rules of following a moved item", () => {
       `/api/spaces/${first.spaceId}`,
       project.dig,
       "Once",
-      project.versions.dig,
+      await versionOf(owner, `/api/spaces/${second.spaceId}`, project.dig),
     );
     expect(fromFirstSpace).toMatchObject({ status: 200, space: second.spaceId });
     const version = itemBody.parse(fromFirstSpace.body).version;
@@ -179,13 +179,39 @@ describe("the rules of following a moved item", () => {
     const { taskId } = z.object({ taskId: z.string() }).parse(before.body);
     const shared = await share(owner, project.id);
     const space = `/api/spaces/${shared.spaceId}`;
-    expect(await task("", 0)).toMatchObject({ space: shared.spaceId, body: { taskId } });
+    // The task stayed outside the project, so the answer names no other tenant than the asked one.
+    expect(await task("", 0)).toMatchObject({ space: null, body: { taskId } });
 
     const during = await task(space, 1);
     expect(during.status).toBeLessThan(300);
     const second = z.object({ taskId: z.string() }).parse(during.body).taskId;
     await takeBack(owner, project.id);
     expect(await task(space, 1)).toMatchObject({ space: "personal", body: { taskId: second } });
+  });
+
+  it("answers the repeated task of an action item whose task moved without its transcript", async () => {
+    const owner = await newPerson();
+    const project = await newProject(owner);
+    const { world } = owner;
+    await world.run(() => enableAppModulesForTest(harness.runtimePool, "transcripts"));
+    const transcript = await world.run(() =>
+      createTranscriptRecord(harness.runtimePool, world.databaseId("transcripts"), {
+        name: "Call",
+        meetingNotes: {
+          title: "Call",
+          summary: "",
+          shortSummary: "",
+          decisions: [],
+          actionItems: [{ text: "Order seeds", ownerSpeaker: null, due: null, startsAt: null }],
+        },
+      }),
+    );
+    const task = () => call(owner, "POST", `/api/transcripts/${transcript.id}/action-items/0/task`, {});
+    const { taskId } = z.object({ taskId: z.string() }).parse((await task()).body);
+    await world.link("tasks", "project", taskId, project.id);
+    const shared = await share(owner, project.id);
+
+    expect(await task()).toMatchObject({ status: 200, space: shared.spaceId, body: { taskId } });
   });
 
   it("lands a late write on the option and the person the return renamed or folded", async () => {
@@ -308,10 +334,19 @@ describe("the rules of following a moved item", () => {
       body: { error: { code: "space_read_only" } },
     });
     await runAsSystem("test", () => removeSpaceMember(harness.runtimePool, role));
-    expect((await rename(member, "", project.dig, "Mine", version)).status).toBe(404);
-    expect((await call(member, "GET", `/api/items/${project.dig}`)).status).toBe(404);
+    expect(await rename(member, "", project.dig, "Mine", version)).toMatchObject({
+      status: 404,
+      body: { error: { code: "not_found" } },
+    });
+    expect(await call(member, "GET", `/api/items/${project.dig}`)).toMatchObject({
+      status: 404,
+      body: { error: { code: "not_found" } },
+    });
     await takeBack(owner, project.id);
-    expect((await rename(member, space, project.dig, "Mine", version)).status).toBe(404);
+    expect(await rename(member, space, project.dig, "Mine", version)).toMatchObject({
+      status: 404,
+      body: { error: { code: "not_found" } },
+    });
   });
 
   it("answers a stranger like for an id that does not exist, on every route that follows", async () => {
@@ -381,7 +416,7 @@ describe("the rules of following a moved item", () => {
     await share(owner, project.id);
     const headers = await runCredential(owner, staying.id);
     const insert = (itemId: string) =>
-      call(owner, "POST", `/api/items/${itemId}/page/insert`, { placement: { at: "end" }, markdown: "x" }, headers);
+      call(owner, "POST", `/api/items/${itemId}/page/insert`, { placement: "end", markdown: "x" }, headers);
     const moved = await insert(project.dig);
     expect(moved.space).toBeNull();
     expect(moved.status).toBe((await insert(randomUUID())).status);
@@ -412,7 +447,8 @@ describe("the rules of following a moved item", () => {
         relations: [{ propertyKey: "project", targetItemIds: ["nope"] }],
       }),
     ];
-    expect(refused.map((answer) => answer.status)).toEqual([400, 400, 400]);
+    for (const answer of refused)
+      expect(answer).toMatchObject({ status: 400, body: { error: { code: "validation_failed" } } });
   });
 
   it("keeps a link made offline to a project that was shared since, as an edge after the return", async () => {

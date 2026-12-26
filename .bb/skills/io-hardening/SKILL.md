@@ -37,20 +37,17 @@ add one soon add the other.
   membership; the space a Semp chat's `space.*` tool names, after the run actor's active
   `owner` membership; and a space named in the body of a personal route or stored in a row
   of the user's own personal tenant, after that user's active membership with the role the
-  operation requires (`owner` for the copy of an MCP server, the link of a mail thread,
-  what is made in the space from a linked one and the confirmation of an Inbox card into a
-  space with its settle job and undo, `owner` or `editor` for the attach of an Event), read
-  again in the space's transaction. The tenant that
-  holds an item a session user's request names and the asked tenant does not, among the user's own
-  tenant and the spaces of their active memberships, and the personal tenant of the former owner of a space whose
-  project's return has committed, are sources too (`adapter/movedItems.ts`).
+  operation requires (`owner` for the copy of an MCP server, what is made in the space from
+  a linked mail thread and the confirmation of an Inbox card into a space with its settle
+  job and undo, `owner` or `editor` for the attach of an Event and for adding a mail thread
+  or taking it out, any member for a `replyTo` draft), read again in the space's
+  transaction.
 - **A foreign resource id answers exactly like a random id.** Same status, body
   and headers. Resolve the resource inside the tenant before any conditional
   branch (ETag/304, cache headers, early returns), so no branch distinguishes
-  "exists in another tenant" from "does not exist". The one exception is a session user
-  who is a member of the tenant that holds the item: a request for an item that moved between
-  their tenants is answered `410 item_moved` or followed there
-  (`docs/architecture/edges-io-and-errors.md`, "Request handling").
+  "exists in another tenant" from "does not exist". The only exception is a session user naming an item, database,
+  property or view that another tenant of their own holds, moved or not, which is answered as
+  `docs/architecture/edges-io-and-errors.md` describes ("Request handling", and `doc:moved` among the frames).
 - **A log line or error message, anywhere in the handler, carries ids and counts, never user content.**
   Item properties, mail subjects or addresses, file names, prompts and model
   output stay out: logs are not tenant-scoped.

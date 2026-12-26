@@ -3,7 +3,7 @@ import { createServer, type Server } from "node:http";
 import { randomUUID } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, beforeAll } from "vitest";
+import { afterAll, beforeAll, expect } from "vitest";
 import type { Pool } from "pg";
 import { WebSocket } from "ws";
 import { z } from "zod";
@@ -60,12 +60,15 @@ export function movedItemsHarness() {
     adminPool = getTestPool();
     runtimePool = await createRuntimeRolePool(adminPool, "alldots_data");
     await resetDatabase(adminPool);
+    // A transfer copies the files the routes stored, so both read one root.
+    const filesDir = join(tmpdir(), `alldots-test-blobs-${randomUUID()}`);
+    process.env.FILES_STORAGE_DIR = filesDir;
     const dispatch = await createDispatcher(runtimePool, {
       passwordResetMailer: noopMailer,
       appBaseUrl: "http://localhost",
       setupToken: "unused-setup-token",
       moduleRegistry,
-      blobStorage: new LocalFsBlobStorageWriter(join(tmpdir(), `alldots-test-blobs-${randomUUID()}`)),
+      blobStorage: new LocalFsBlobStorageWriter(filesDir),
       maxFileSizeBytes: 10 * 1024 * 1024,
     });
     wireRealtimeHooks(runtimePool);
@@ -159,7 +162,11 @@ export function movedItemsHarness() {
     await world.link("tasks", "people", water, bob);
     await world.link("tasks", "people", await task("Meet Ada"), ada);
     const version = async (id: string) => itemBody.parse((await call(owner, "GET", `/api/items/${id}`)).body).version;
-    await call(owner, "POST", `/api/items/${dig}/page/insert`, { placement: { at: "end" }, markdown: "Before\n" });
+    const inserted = await call(owner, "POST", `/api/items/${dig}/page/insert`, {
+      placement: "end",
+      markdown: "Before\n",
+    });
+    expect(inserted).toMatchObject({ status: 200 });
     const etag = (await call(owner, "GET", `/api/items/${dig}/page.md`)).etag ?? "";
     const versions = { dig: await version(dig), water: await version(water), project: await version(project.id) };
     return { id: project.id, tasks: world.databaseId("tasks"), dig, water, ada, bob, versions, etag };

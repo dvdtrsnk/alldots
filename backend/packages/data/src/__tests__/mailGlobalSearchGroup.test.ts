@@ -237,6 +237,7 @@ describe("the mail group of global search: one entry per thread", () => {
           { kind: "date", value: listed?.lastMessageAt },
         ],
         snippet: expect.stringContaining("Celková cena"),
+        messageId: "<offer@example.test>",
       });
       expect(listed?.lastMessageAt).toMatch(/^2026-03-04T09:30:00\.\d{6}Z$/);
       expect(group?.items[0]?.snippet?.length).toBeLessThanOrEqual(160);

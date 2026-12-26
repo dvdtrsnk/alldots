@@ -15,6 +15,7 @@ import {
   requireActiveSpaceOwner,
   requireSpaceOwner,
 } from "./membershipsStore.js";
+import { publishInvitationsChanged } from "./membershipSignal.js";
 import {
   resolveAnsweredInvitationNotification,
   resolveRevokedInvitationNotification,
@@ -29,7 +30,7 @@ import { lockUserTenantBinding } from "./tenantsStore.js";
 /** A space invitation is open for 14 days. */
 export const SPACE_INVITATION_TTL_DAYS = 14;
 
-/** Not accepted, declined or revoked, and not expired. */
+/** Not accepted, declined or revoked, and not expired. A constant fragment of SQL, never built from input. */
 const PENDING = "accepted_at IS NULL AND declined_at IS NULL AND revoked_at IS NULL AND expires_at > now()";
 
 /** Not accepted, declined or revoked; an expired invitation still holds the one pending slot of its address. */
@@ -125,6 +126,7 @@ export async function inviteToSpace(pool: Pool, input: InviteToSpaceInput): Prom
       [input.spaceId, email, role, input.inviterUserId, SPACE_INVITATION_TTL_DAYS],
     );
     const { id: invitationId, term } = requireSingleRow(rows, "space invitation");
+    await publishInvitationsChanged(client, input.spaceId, [email]);
 
     const { rows: inviters } = await client.query<{ display_name: string | null; email: string }>(
       "SELECT display_name, email FROM users WHERE id = $1",
@@ -223,6 +225,7 @@ export async function revokeSpaceInvitation(
     );
     if (result.rowCount === 0) throw new NotFoundError("Not found");
     const revoked = requireSingleRow(result.rows, "revoked space invitation");
+    await publishInvitationsChanged(client, action.spaceId, [revoked.email]);
     runAfterCommit(client, () => resolveRevokedInvitationNotification(pool, action.invitationId, revoked.email));
   });
 }
@@ -335,11 +338,13 @@ export async function acceptSpaceInvitation(pool: Pool, invitationId: string, us
 
 export async function declineSpaceInvitation(pool: Pool, invitationId: string, userId: string): Promise<void> {
   await withTransaction(pool, async (client) => {
-    await lockInvitationOfUser(client, invitationId, userId);
-    requireAffectedRows(
-      await client.query("UPDATE space_invitations SET declined_at = now() WHERE id = $1", [invitationId]),
-      "space invitation decline",
+    const { tenantId } = await lockInvitationOfUser(client, invitationId, userId);
+    const declined = await client.query<{ email: string }>(
+      "UPDATE space_invitations SET declined_at = now() WHERE id = $1 RETURNING email",
+      [invitationId],
     );
+    requireAffectedRows(declined, "space invitation decline");
+    await publishInvitationsChanged(client, tenantId, [requireSingleRow(declined.rows, "declined invitation").email]);
   });
   await resolveAnsweredInvitationNotification(pool, invitationId, userId);
 }
@@ -353,7 +358,25 @@ export async function revokePendingSpaceInvitations(
     `UPDATE space_invitations SET revoked_at = now() WHERE tenant_id = $1 AND ${PENDING} RETURNING id, email`,
     [spaceId],
   );
+  await publishInvitationsChanged(
+    client,
+    spaceId,
+    rows.map((row) => row.email),
+  );
   return rows;
+}
+
+/** Signals those with a pending invitation of the space that what it offers them changed. */
+export async function publishPendingInvitationsChanged(client: PoolClient, spaceId: string): Promise<void> {
+  const { rows } = await client.query<{ email: string }>(
+    `SELECT email FROM space_invitations WHERE tenant_id = $1 AND ${PENDING}`,
+    [spaceId],
+  );
+  await publishInvitationsChanged(
+    client,
+    spaceId,
+    rows.map((row) => row.email),
+  );
 }
 
 /** Erases every invitation of the space in any state; the purge calls it before it deletes the space's memberships. */

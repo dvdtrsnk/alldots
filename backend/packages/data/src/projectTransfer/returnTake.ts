@@ -1,6 +1,7 @@
 // The read half of the move back: everything the space holds that its seed did not make leaves the space, live or
 // trashed, whether or not it hangs in the project's tree.
 import type { PoolClient } from "pg";
+import { ConflictError } from "../errors.js";
 import { z } from "zod";
 import { CALENDARS_MODULE_ID } from "../seed/calendarsKeys.js";
 import { PROJECTS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
@@ -13,6 +14,8 @@ import {
   type SourceBlob,
 } from "./blobReferences.js";
 import { assertUnreferenced, takeRows } from "./movedRows.js";
+import { MCP_SERVERS_MODULE_ID } from "../seed/mcpModuleKeys.js";
+import { takeSpaceAgent, type SpaceAgent } from "./parts/agentReturn.js";
 import type { TransferHalf } from "./moveBetweenOwnTenants.js";
 import { projectNotShareable, SPACE_SEEDED_AT_SQL, type PartReturn } from "./parts/part.js";
 import { readSpacePages, takeDocs, type SpacePage, type TakenDocs } from "./returnPages.js";
@@ -63,6 +66,7 @@ export type StoredResponse = string;
 
 export interface SpaceContent {
   schema: SystemSchema;
+  agent: SpaceAgent;
   items: ReturnedItem[];
   /** The system project of the space's calendar, which stays; the owner has one of their own. */
   calendarProjectIds: readonly string[];
@@ -94,13 +98,17 @@ export interface SpaceContent {
   partReturns: readonly PartReturn[];
 }
 
-/** Every item of the space but the settings item, the system project and the calendar its seed made. */
+/**
+ * Every item of the space but the settings item, the system project and the calendar its seed made, and its MCP
+ * servers, which end with it.
+ */
 const RETURNED_ITEMS_SQL = `SELECT i.id FROM items i
    JOIN databases d ON d.tenant_id = i.tenant_id AND d.id = i.database_id
   WHERE i.tenant_id = app_tenant_default()
     AND coalesce(${DATABASE_KEY_SQL}, '') <> '${SYSTEM_SETTINGS_MODULE_ID}'
     AND NOT (coalesce(${DATABASE_KEY_SQL}, '') = '${PROJECTS_MODULE_ID}' AND i.properties ->> 'systemActive' IS NOT DISTINCT FROM 'true')
     AND NOT (coalesce(${DATABASE_KEY_SQL}, '') = '${CALENDARS_MODULE_ID}' AND i.created_at = ${SPACE_SEEDED_AT_SQL})
+    AND coalesce(${DATABASE_KEY_SQL}, '') <> '${MCP_SERVERS_MODULE_ID}'
   ORDER BY i.id`;
 
 const ids = (rows: { id: string }[]): string[] => rows.map((row) => row.id);
@@ -118,6 +126,11 @@ async function listIds(client: PoolClient, sql: string, params: unknown[] = []):
 async function assertContentCanReturn(client: PoolClient, schema: SystemSchema): Promise<void> {
   for (const part of TRANSFER_PARTS) {
     if (await part.heldBySpace?.(client, schema)) throw projectNotShareable(part.name);
+  }
+  // The mail members added stays in the space, so the purge of the space would erase it.
+  const mail = await client.query("SELECT 1 FROM mail_threads WHERE tenant_id = app_tenant_default() LIMIT 1");
+  if (mail.rows.length > 0) {
+    throw new ConflictError("The project keeps mail that cannot come back yet", undefined, "project_not_shareable");
   }
 }
 
@@ -137,6 +150,7 @@ export async function takeSpaceContent(half: TransferHalf): Promise<SpaceContent
     "SELECT id FROM items WHERE tenant_id = app_tenant_default() AND id = ANY($1::uuid[]) ORDER BY id FOR UPDATE",
     [itemIds],
   );
+  const agent = await takeSpaceAgent(client, ownerUserId, itemIds);
   // The columns of members' databases, and the columns they added to system databases to point at one of them.
   const propertyIds = await listIds(
     client,
@@ -253,6 +267,7 @@ export async function takeSpaceContent(half: TransferHalf): Promise<SpaceContent
   return {
     partReturns,
     schema,
+    agent,
     items: rows.map((row) => ({ ...itemSchema.parse(JSON.parse(row)), row })),
     calendarProjectIds,
     databases,

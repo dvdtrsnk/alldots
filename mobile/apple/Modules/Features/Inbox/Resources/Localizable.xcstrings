@@ -209,6 +209,22 @@
         }
       }
     },
+    "inbox.card.confirming" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Čeká se na server"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Waiting for the server"
+          }
+        }
+      }
+    },
     "inbox.choice.none" : {
       "localizations" : {
         "cs" : {
@@ -321,86 +337,6 @@
         }
       }
     },
-    "inbox.destination" : {
-      "localizations" : {
-        "cs" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Kam"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Goes to"
-          }
-        }
-      }
-    },
-    "inbox.destination.close" : {
-      "localizations" : {
-        "cs" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Zavřít"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Close"
-          }
-        }
-      }
-    },
-    "inbox.destination.confirming" : {
-      "localizations" : {
-        "cs" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Čeká na odpověď serveru"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Waiting for the server"
-          }
-        }
-      }
-    },
-    "inbox.destination.empty" : {
-      "localizations" : {
-        "cs" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Prostor nemá žádný otevřený projekt."
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "The space has no open project."
-          }
-        }
-      }
-    },
-    "inbox.destination.failed" : {
-      "localizations" : {
-        "cs" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Projekty se nepodařilo načíst."
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "The projects could not be read."
-          }
-        }
-      }
-    },
     "inbox.destination.flag.on" : {
       "localizations" : {
         "cs" : {
@@ -413,22 +349,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Yes"
-          }
-        }
-      }
-    },
-    "inbox.destination.footer" : {
-      "localizations" : {
-        "cs" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Na výběr jsou jen prostory, které vlastníš."
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Only spaces you own are listed."
           }
         }
       }
@@ -461,38 +381,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "other values"
-          }
-        }
-      }
-    },
-    "inbox.destination.personal" : {
-      "localizations" : {
-        "cs" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Osobní"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Personal"
-          }
-        }
-      }
-    },
-    "inbox.destination.project" : {
-      "localizations" : {
-        "cs" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Projekt v prostoru „%@“"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Project in “%@”"
           }
         }
       }
@@ -609,22 +497,6 @@
         }
       }
     },
-    "inbox.destination.retry" : {
-      "localizations" : {
-        "cs" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Zkusit znovu"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Try again"
-          }
-        }
-      }
-    },
     "inbox.destination.shared" : {
       "localizations" : {
         "cs" : {
@@ -637,22 +509,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "The members of “%@” will see what the card creates."
-          }
-        }
-      }
-    },
-    "inbox.destination.title" : {
-      "localizations" : {
-        "cs" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Kam karta půjde"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Where the card goes"
           }
         }
       }
@@ -813,6 +669,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Name"
+          }
+        }
+      }
+    },
+    "inbox.field.project" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Projekt"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Project"
           }
         }
       }
