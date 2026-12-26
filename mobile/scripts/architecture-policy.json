@@ -2645,6 +2645,7 @@
         "sharing.blocked.partOfShared",
         "sharing.blocked.systemProject",
         "sharing.blocked.transferRunning",
+        "sharing.event.untitled",
         "sharing.calendar",
         "sharing.calendar.footer",
         "sharing.confirm",

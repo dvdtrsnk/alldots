@@ -25,16 +25,11 @@ internal data class EventBindingsDto(
     val lock: String? = null,
 )
 
-private const val NOT_FOUND_STATUS = 404
-
 /** The calendar bindings of an event of a space, `GET /api/events/:id/bindings` of the space's api. */
 class HttpEventBindingRepository(private val api: AuthenticatedApi) : EventBindingRepository {
 
     override suspend fun bindings(eventId: String): RepositoryResult<EventBindings> {
         val answer = api.send(HttpMethod.Get, "/api/events/$eventId/bindings")
-        if ((answer as? ApiResponse.Failure)?.status == NOT_FOUND_STATUS) {
-            return RepositoryResult.Content(UNBOUND)
-        }
         return answer.decode<EventBindingsDto>().then { dto ->
             val bindings = dto.bindings.map { it.toBinding() }
             val lock = eventLockOf(dto.lock)
@@ -47,15 +42,6 @@ class HttpEventBindingRepository(private val api: AuthenticatedApi) : EventBindi
         }
     }
 }
-
-/** What an event without a binding answers: nobody's calendar holds it. */
-private val UNBOUND = EventBindings(
-    emptyList(),
-    privateDetails = false,
-    writeThrough = false,
-    canChange = true,
-    lock = null,
-)
 
 private val eventLocks = mapOf(
     "organizedByOthers" to EventLock.ORGANIZED_BY_OTHERS,

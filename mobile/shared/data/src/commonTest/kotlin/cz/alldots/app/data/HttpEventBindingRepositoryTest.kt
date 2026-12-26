@@ -88,12 +88,10 @@ class HttpEventBindingRepositoryTest {
         )
     }
 
-    @Test fun `an unknown event has no bindings and other failures keep their kind`() = runTest {
+    @Test fun `an unknown event and other failures keep their kind`() = runTest {
         val unknown = Recorder { json("""{"error":{"code":"not_found"}}""", HttpStatusCode.NotFound) }
         assertEquals(
-            RepositoryResult.Content(
-                EventBindings(emptyList(), privateDetails = false, writeThrough = false, canChange = true, lock = null),
-            ),
+            RepositoryResult.Failure(FailureKind.NOT_FOUND),
             HttpEventBindingRepository(unknown.api.inSpace("s1")).bindings("e1"),
         )
 

@@ -42,7 +42,9 @@ class NoteEditorViewModel internal constructor(
     access: SpaceAccess? = null,
     private val sharedRecord: (suspend (String) -> RepositoryResult<Boolean>)? = null,
 ) : ScreenViewModel<NoteEditorState, NoteEditorAction, NoteEditorEffect>(
-    NoteEditorState(readOnly = access?.readOnly?.value == true || (source is NoteEditorSource.Page && sharedRecord != null)),
+    NoteEditorState(
+        readOnly = access?.readOnly?.value == true || (source is NoteEditorSource.Page && sharedRecord != null),
+    ),
 ) {
     private val pageId = (source as? NoteEditorSource.Page)?.itemId
     private var roleReadOnly = access?.readOnly?.value == true
@@ -102,7 +104,10 @@ class NoteEditorViewModel internal constructor(
         if (isClosed) return
         if (readOnly && !action.reads()) return
         when (action) {
-            NoteEditorAction.Retry -> { checkRecord(); store.load() }
+            NoteEditorAction.Retry -> {
+                checkRecord()
+                store.load()
+            }
             NoteEditorAction.Refresh -> store.reread()
             NoteEditorAction.DismissProblem -> update { it.copy(problem = null, problemFailure = null) }
             NoteEditorAction.Flush -> store.flush()

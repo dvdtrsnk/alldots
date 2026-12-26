@@ -180,7 +180,8 @@ internal fun ItemDetailsAction.changesCalendar(): Boolean = when (this) {
     ItemDetailsAction.SkipOccurrence, is ItemDetailsAction.SetSeriesEnd, is ItemDetailsAction.SelectCalendar,
     -> true
     ItemDetailsAction.Retry, ItemDetailsAction.DismissNotice, ItemDetailsAction.LoadChoices,
-    is ItemDetailsAction.SearchProjects, is ItemDetailsAction.SearchOwnPeople, is ItemDetailsAction.OpenPerson, ItemDetailsAction.DismissMove,
+    is ItemDetailsAction.SearchProjects, is ItemDetailsAction.SearchOwnPeople,
+    is ItemDetailsAction.OpenPerson, ItemDetailsAction.DismissMove,
     ItemDetailsAction.LoadSubtasks, is ItemDetailsAction.AnswerAttendance, is ItemDetailsAction.SetReminder,
     is ItemDetailsAction.SetAlert, is ItemDetailsAction.SetTravel, is ItemDetailsAction.SetResponse,
     is ItemDetailsAction.SetPrivateNote, is ItemDetailsAction.SetInMyDay, is ItemDetailsAction.ApplyScope,

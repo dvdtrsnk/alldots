@@ -1,8 +1,8 @@
 package cz.alldots.app.sdk
 
 import cz.alldots.app.data.AuthenticatedApi
-import cz.alldots.app.data.HttpJournalRepository
 import cz.alldots.app.data.HttpCollectionReads
+import cz.alldots.app.data.HttpJournalRepository
 import cz.alldots.app.data.HttpNotePageRepository
 import cz.alldots.app.domain.SpaceAccess
 import cz.alldots.app.domain.map

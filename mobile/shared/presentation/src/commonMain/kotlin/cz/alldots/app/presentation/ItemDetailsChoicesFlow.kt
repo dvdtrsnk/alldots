@@ -43,18 +43,19 @@ internal class ItemDetailsChoicesFlow(
         }
     }
 
-    fun choose(action: ItemDetailsAction) {
-        if (action is ItemDetailsAction.SearchOwnPeople) {
-            ownRevision += 1
-            searchJob?.cancel()
-            searchJob = host.scope.launch {
-                val found = callbacks.ownPeople(action.text)
-                ensureActive()
-                callbacks.setOwn(found)
-                callbacks.finished(callbacks.current())
-            }
-            return
+    private fun searchOwn(text: String) {
+        ownRevision += 1
+        searchJob?.cancel()
+        searchJob = host.scope.launch {
+            val found = callbacks.ownPeople(text)
+            ensureActive()
+            callbacks.setOwn(found)
+            callbacks.finished(callbacks.current())
         }
+    }
+
+    fun choose(action: ItemDetailsAction) {
+        if (action is ItemDetailsAction.SearchOwnPeople) return searchOwn(action.text)
         if (action is ItemDetailsAction.SearchProjects) {
             host.update { it.searching(action.text, callbacks.current()?.projects.orEmpty().writable()) }
             return
