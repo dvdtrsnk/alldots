@@ -189,8 +189,14 @@ describe("a version of the source after the push of the space's change ended", (
     const seriesId = await worlds.attachRemote(world, a, weekly("weekly", {}, OWN));
     const itemId = (await worlds.openOccurrence(world, owner, seriesId, DAY)).item.id;
     await worlds.edit(world, owner, itemId, { place: "Roof" });
-    a.fake.failNextWrite = new CalendarSyncWriteUnsupportedError("refused");
-    expect((await worlds.push(world, a, itemId)).kind).toBe("failed");
+    let kind = "waiting";
+    for (let round = 0; round < 4 && kind === "waiting"; round += 1) {
+      a.fake.failNextWrite = new CalendarSyncWriteUnsupportedError("refused");
+      ({ kind } = await worlds.push(world, a, itemId));
+      if (kind === "waiting") await worlds.pass(a);
+    }
+    a.fake.failNextWrite = null;
+    expect(kind).toBe("failed");
 
     a.fake.putEvent("work", exceptionOf("weekly", DAY, { place: "Garden" }, OWN));
     await worlds.pass(a);
@@ -258,7 +264,6 @@ describe("the version of a day that an Event rule refuses", () => {
       moveSeries,
       move,
       pass: () => worlds.pass(second),
-      push: () => worlds.push(world, second, itemId),
       /** The pushes that a pass makes wait or queues again, each followed by a pass. */
       settle: async () => {
         for (let round = 0; round < 4; round += 1) {

@@ -71,7 +71,7 @@ import {
   listWaitingBoundEventPushes,
   recordBoundEventPushCancelled,
   recordBoundEventPushIntent,
-  type PendingBoundEventPush,
+  type UnsentBoundEventPush,
   type WaitingBoundEventPush,
 } from "./boundEventPushStore.js";
 import {
@@ -1001,11 +1001,14 @@ async function settleNamedDay(
   const item = await lockLiveItem(client, events, row.spaceEventId);
   const series = await getItemById(client, events.id, binding.masterEventId);
   const pending = await pendingPushTo(client, source, row.spaceEventId);
+  // A change of the item that waits goes on; one whose push ended is asked again, and reads first.
+  const readsFirst = pending?.isEnded === true ? ({ readsFirst: true } as const) : {};
+  const resumed = pending === null ? {} : ({ resumePush: true, ...readsFirst } as const);
   if (change.kind === "cancel") {
     if (item === null || series === null) return applied;
     if (!change.isReset) return cancelNamedDay(client, day, { item, series, pending });
     await setBackNamedDay(client, day, item, series);
-    return applied;
+    return { ...applied, ...resumed };
   }
   const isGivenUp = item === null && pending?.operation !== "delete";
   if (series === null || series.deletedAt !== null || isGivenUp) {
@@ -1015,7 +1018,7 @@ async function settleNamedDay(
   const { event } = change;
   const shown = await dayWithChoices(client, events.id, row.spaceEventId, { series, privateDetails });
   const mergeBase = mergeBaseOfDay(event, day.base, row, shown);
-  const merged = { ...applied, resumePush: true, mergeBase } as const;
+  const merged = { ...applied, resumePush: true, mergeBase, ...readsFirst } as const;
   if (item === null || shown === null) return merged;
   const { chosen } = shown;
   const isNew = isNewVersion(event, row);
@@ -1037,7 +1040,7 @@ async function settleNamedDay(
   const brought = day.base.brought;
   const told = await replacedIn(client, { item, patch, series: series.properties, madeOn, brought });
   await writeBoundItem(client, events.id, item.id, patch, userId);
-  return pending === null ? { ...applied, ...told } : { ...applied, ...told, resumePush: true };
+  return { ...applied, ...told, ...resumed };
 }
 
 /** Whether a cancelled occurrence item has, but for being cancelled, only what its series gives the day. */
@@ -1080,11 +1083,13 @@ async function setBackNamedDay(
 async function cancelNamedDay(
   client: PoolClient,
   { events, change, source }: NamedDay,
-  { item, series, pending }: { item: ItemRow; series: ItemRow; pending: PendingBoundEventPush | null },
+  { item, series, pending }: { item: ItemRow; series: ItemRow; pending: UnsentBoundEventPush | null },
 ): Promise<BoundSpaceOutcome> {
   const { row, binding } = change.live;
   const applied = { kind: "applied", spaceEventId: row.spaceEventId } as const;
-  if (pending?.restoresDay === true) return { ...applied, resumePush: true };
+  if (pending?.restoresDay === true) {
+    return { ...applied, resumePush: true, ...(pending.isEnded ? { readsFirst: true as const } : {}) };
+  }
   await cancelItem(client, events.id, row.spaceEventId, binding.userId);
   await endWaitingChange(client, item, { series, source, privateDetails: binding.privateDetails });
   return applied;

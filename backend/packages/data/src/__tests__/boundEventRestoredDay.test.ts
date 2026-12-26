@@ -1,10 +1,9 @@
 import "../domainWriteHooks.js";
 import type { Pool } from "pg";
 import { runAsSystem } from "@alldots/shared";
-import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { z } from "zod";
 import { CalendarSyncWriteUnsupportedError } from "../calendar/sync/adapter.js";
-import type { BoundChange } from "../calendar/sync/boundEventSync.js";
 import { changeSpaceMemberRole, leaveSpace } from "../tenancy/spaceMembers.js";
 import { remoteEvent } from "../testSupport/accountCalendarFixture.js";
 import { boundEventWorlds, exceptionOf, weekly, type Person } from "../testSupport/boundEventWorld.js";
@@ -12,31 +11,6 @@ import { pinServerDay } from "../testSupport/pinServerDay.js";
 import { createRuntimeRolePool, getTestPool, resetDatabase } from "../testSupport/testDb.js";
 
 // A day or Event that comes back from the space's trash has what its member did to it meanwhile.
-
-interface Hooks {
-  /** Between the space transaction of a new exception, or of another version, and the member's. */
-  afterCreate: (() => Promise<unknown>) | null;
-  afterUpdate: (() => Promise<unknown>) | null;
-}
-const HOOKS = vi.hoisted((): Hooks => ({ afterCreate: null, afterUpdate: null }));
-// As boundEventHeldDays.test.ts does it.
-vi.mock("../calendar/sync/boundEventSync.js", async (importOriginal) => {
-  const original = await importOriginal<typeof import("../calendar/sync/boundEventSync.js")>();
-  return {
-    ...original,
-    applyBoundChangeInSpace: async (...args: Parameters<typeof original.applyBoundChangeInSpace>) => {
-      const change: BoundChange = args[1];
-      const outcome = await original.applyBoundChangeInSpace(...args);
-      const hook = change.kind === "create" ? "afterCreate" : change.kind === "update" ? "afterUpdate" : null;
-      const after = hook === null ? null : HOOKS[hook];
-      if (hook !== null && after !== null) {
-        HOOKS[hook] = null;
-        await after();
-      }
-      return outcome;
-    },
-  };
-});
 
 pinServerDay("2026-12-01");
 const DAY = "2026-12-09";
@@ -52,9 +26,6 @@ beforeAll(async () => {
   await resetDatabase(admin);
   pool = await createRuntimeRolePool(admin, "alldots_data");
   worlds = boundEventWorlds(admin, pool);
-});
-afterEach(() => {
-  Object.assign(HOOKS, { afterCreate: null, afterUpdate: null });
 });
 afterAll(async () => {
   await pool.end();
@@ -100,19 +71,6 @@ async function copyOf(kind: "viewer" | "second") {
       put(fields);
       await pass();
     },
-    setBack: () => holder.fake.deleteEvent(calendar, `copy-${DAY}`),
-    /** The provider gives the day alone a new id. */
-    renewDayId: (fields: Fields) => {
-      holder.fake.deleteEvent(calendar, `copy-${DAY}`);
-      holder.fake.putEvent(calendar, { ...exceptionOf("copy", DAY, fields, OWN), remoteId: `copy-again-${DAY}` });
-    },
-    /** The provider gives the whole series new ids, with the day as `fields`. */
-    renewIds: (fields: Fields) => {
-      holder.fake.deleteEvent(calendar, `copy-${DAY}`);
-      holder.fake.deleteEvent(calendar, "copy");
-      holder.fake.putEvent(calendar, weekly("again", {}, OWN));
-      holder.fake.putEvent(calendar, exceptionOf("again", DAY, fields, OWN));
-    },
     takeOver: async () => {
       if (kind === "second") {
         a.fake.removeCalendar("work");
@@ -130,11 +88,8 @@ async function copyOf(kind: "viewer" | "second") {
       );
       await worlds.writeThrough(world, b, true);
     },
-    edit: (id: string, properties: Record<string, unknown>) => worlds.edit(world, owner, id, properties),
     trash: (id: string) => worlds.trash(world, owner, id),
     restore: (id: string) => worlds.restore(world, owner, id),
-    /** Sends a change of the space to the first source's calendar. */
-    pushFirst: async (id: string) => (await worlds.push(world, a, id)).kind,
     settle: async (id: string): Promise<string | undefined> => {
       const kinds: string[] = [];
       while (kinds.length < 8) {
@@ -145,7 +100,6 @@ async function copyOf(kind: "viewer" | "second") {
       }
       return kinds.at(-1);
     },
-    states: () => worlds.exceptionStates(holder),
     atProvider: () => {
       const found = holder.fake.events(calendar).find(({ fields }) => fields.recurrenceId?.startsWith(DAY) === true);
       return found === undefined ? null : `${found.fields.timeFrom} ${found.fields.name} ${found.fields.place}`;
@@ -332,5 +286,55 @@ describe("an Event that its member changes while its trash waits in the space, a
     }
     const { name, place } = a.fake.event("work", "event").fields;
     expect({ name, place, told: await toldOf([owner, a]) }).toEqual({ name: "Renamed", place: "Clinic", told: 0 });
+  });
+});
+
+describe("a version of a copy that follows of a day whose item is in the space's trash", () => {
+  /** `a` is the source of the series, `b` an editor whose own copy follows. */
+  async function followed() {
+    const world = await worlds.newWorld();
+    const { a, b, owner } = world;
+    await worlds.writeThrough(world, a, true);
+    const seriesId = await worlds.attachRemote(world, a, weekly("weekly", {}, OWN));
+    b.fake.putEvent("work", weekly("copy", {}, OWN));
+    await worlds.writeThrough(world, b, true);
+    await worlds.pass(b);
+    const { id } = (await worlds.openOccurrence(world, owner, seriesId, DAY)).item;
+    const move = async (fields: Fields) => {
+      b.fake.putEvent("work", exceptionOf("copy", DAY, fields, OWN));
+      await worlds.pass(b);
+    };
+    return { world, id, move };
+  }
+
+  it("arrives over a value that the space sent before the trash was sent too", async () => {
+    const { world, id, move } = await followed();
+    const { a, b, owner } = world;
+    await worlds.edit(world, owner, id, { place: "Roof" });
+    await worlds.push(world, a, id);
+    await worlds.pass(a);
+    await worlds.trash(world, owner, id);
+    await worlds.push(world, a, id);
+    await move({ place: "Clinic" });
+    await worlds.restore(world, owner, id);
+    for (let round = 0; round < 3; round += 1) {
+      await worlds.push(world, a, id);
+      await worlds.pass(a);
+    }
+    await worlds.pass(b);
+    expect((await worlds.stored(id)).properties.place).toBe("Clinic");
+  });
+
+  it("is stored as known when a newer one takes the change back", async () => {
+    const { world, id, move } = await followed();
+    const { b, owner } = world;
+    await move(AT_THREE);
+    await worlds.trash(world, owner, id);
+    await move({ ...AT_THREE, name: "Dentist" });
+    // The series' own values, which is what the state holds as the merge base.
+    await move({ timeFrom: "09:00", timeTo: "09:30" });
+    const versions = await worlds.exceptionVersions(b);
+    expect(versions).toHaveLength(1);
+    expect(versions[0]).not.toHaveProperty("awaitsMerge");
   });
 });

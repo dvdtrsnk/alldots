@@ -3,12 +3,10 @@
 // (`boundEventSync.ts`), which holds the member's membership and the Event's `sourceOfTruth` rows.
 import type { PoolClient } from "pg";
 import { seriesItemIds } from "./boundEventOccurrences.js";
-import { lockItemById } from "../../chokePoint/itemsStore.js";
+import { getItemById, lockItemById } from "../../chokePoint/itemsStore.js";
 import { EVENT_OCCURRENCE_DATE_PROPERTY_KEY } from "../eventOccurrenceId.js";
 import { EVENT_CANCELLED_PROPERTY_KEY } from "../syncedEventFields.js";
-import { isDayGone } from "../occurrenceReset.js";
-import { isPastEvent } from "../occurrenceReset.js";
-import { getItemById } from "../../chokePoint/itemsStore.js";
+import { isDayGone, isPastEvent } from "../occurrenceReset.js";
 import { getSystemTimezone } from "../../systemSettings.js";
 import type { DatabaseRow, ItemRow } from "../../types.js";
 import {
