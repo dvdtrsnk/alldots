@@ -1,15 +1,23 @@
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { CORE_TASK_NAMES } from "@alldots/queue";
 import type { Pool, PoolClient } from "pg";
+import { z } from "zod";
 import { runAsSystem, runInSpace, runInTenant } from "@alldots/shared";
 import { createChokePoint } from "../chokePoint/chokePoint.js";
 import { addViewItem } from "../chokePoint/viewItemsStore.js";
-import { withTransaction } from "../db/pool.js";
+import { requireAffectedRows, withTransaction } from "../db/pool.js";
+import { handleLinkJournalSharedEventsTask } from "../journal/journalSharedEventLinksJob.js";
+import { handleForgetSharedProjectPlacesTask } from "../projects/sharedProjectPlacesHooks.js";
+import { syncJournalEventLinks } from "../journal/journalEventLinks.js";
+import { purgeExpiredTrash } from "../trash/purgeExpiredTrash.js";
+import { LocalFsBlobStorageWriter } from "../mail/blobStorage.js";
 import { startProjectShareEnd } from "../projectTransfer/startProjectShareEnd.js";
 import type { ProjectTransfer } from "../projectTransfer/transferStore.js";
 import { activateMembership } from "../tenancy/membershipsStore.js";
 import { handleTenantPurgeTask } from "../tenancy/tenantPurgeJob.js";
+import { writePageMarkdownBlocks } from "./pageFixtures.js";
 import type { FullProject } from "./projectMoveFixtures.js";
 import { newShareOwner, prepareShare, runTransferStrictly, type ShareOwner } from "./projectTransferFixtures.js";
 
@@ -148,4 +156,47 @@ export async function returnedPagesOf(adminPool: Pool, tenantId: string, itemId:
     [tenantId, itemId],
   );
   return rows.map((row) => row.page_id);
+}
+
+const sharedProjectJob = z.object({ id: z.string(), task: z.string(), payload: z.unknown() });
+
+/**
+ * Runs the tenant's queued jobs that clean up its places of shared projects and write its diary links to their events,
+ * as the worker runs them. Answers how many ran.
+ */
+export async function runQueuedSharedProjectJobs(adminPool: Pool, pool: Pool, tenantId: string): Promise<number> {
+  const handlers = new Map<string, (pool: Pool, payload: unknown) => Promise<void>>([
+    [CORE_TASK_NAMES.FORGET_SHARED_PROJECT_PLACES, handleForgetSharedProjectPlacesTask],
+    [CORE_TASK_NAMES.LINK_JOURNAL_SHARED_EVENTS, handleLinkJournalSharedEventsTask],
+  ]);
+  const { rows } = await adminPool.query(
+    `SELECT j.id::text AS id, t.identifier AS task, j.payload -> 'payload' AS payload
+       FROM graphile_worker._private_jobs j JOIN graphile_worker._private_tasks t ON t.id = j.task_id
+      WHERE t.identifier = ANY($1::text[]) AND j.payload ->> 'tenantId' = $2 ORDER BY j.id`,
+    [[...handlers.keys()], tenantId],
+  );
+  const jobs = z.array(sharedProjectJob).parse(rows);
+  for (const job of jobs) {
+    const handle = handlers.get(job.task);
+    if (!handle) throw new Error(`No handler for ${job.task}`);
+    requireAffectedRows(
+      await adminPool.query("DELETE FROM graphile_worker._private_jobs WHERE id = $1", [job.id]),
+      "queued job removal",
+    );
+    await runInTenant(tenantId, () => handle(pool, job.payload));
+  }
+  return jobs.length;
+}
+
+/** Writes a diary page that links to the items and syncs its `events`, as the page's text job does. */
+export async function writeDiaryLinks(pool: Pool, entryId: string, itemIds: readonly string[]): Promise<void> {
+  const markdown = itemIds.map((id) => `[Event](alldots://items/${id})`).join("\n\n");
+  await writePageMarkdownBlocks(pool, entryId, markdown);
+  await withTransaction(pool, (client) => syncJournalEventLinks(client, entryId, markdown));
+}
+
+/** Purges everything in the trash of a space, however recently it was put there. */
+export async function purgeSpaceTrash(pool: Pool, spaceId: string): Promise<void> {
+  const storage = new LocalFsBlobStorageWriter(await mkdtemp(join(tmpdir(), "alldots-space-trash-")));
+  await runInTenant(spaceId, () => purgeExpiredTrash(pool, storage, -1));
 }

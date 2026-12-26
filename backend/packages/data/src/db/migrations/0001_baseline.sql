@@ -2949,6 +2949,32 @@ CREATE INDEX personal_space_links_item_b_idx ON public.personal_space_links USIN
 GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.personal_space_links TO alldots_side;
 
 -- ----------------------------------------------------------------------------------------------------
+-- shared_project_places
+-- ----------------------------------------------------------------------------------------------------
+
+-- Where a shared project stands in one person's own list: the areas of their `Projects.tags` for any project of the
+-- space, and for its root a parent among their own projects. A row of a person's personal tenant; the space and both
+-- projects are in other tenants or unchecked, so none is a foreign key. A project without a row has the areas of the
+-- nearest project above it in the same shared project.
+CREATE TABLE public.shared_project_places (
+    tenant_id uuid DEFAULT public.app_tenant_default() NOT NULL,
+    space_tenant_id uuid NOT NULL,
+    project_item_id uuid NOT NULL,
+    areas text[] DEFAULT '{}'::text[] NOT NULL,
+    parent_project_id uuid,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL
+);
+
+COMMENT ON TABLE public.shared_project_places IS 'alldots:tenancy=tenant';
+
+ALTER TABLE ONLY public.shared_project_places
+    ADD CONSTRAINT shared_project_places_pkey PRIMARY KEY (tenant_id, project_item_id);
+
+CREATE INDEX shared_project_places_space_idx ON public.shared_project_places USING btree (tenant_id, space_tenant_id);
+
+GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.shared_project_places TO alldots_side;
+
+-- ----------------------------------------------------------------------------------------------------
 -- process_heartbeats
 -- ----------------------------------------------------------------------------------------------------
 
@@ -5048,6 +5074,9 @@ ALTER TABLE ONLY public.shared_mail_sources
 ALTER TABLE ONLY public.personal_space_links
     ADD CONSTRAINT personal_space_links_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id);
 
+ALTER TABLE ONLY public.shared_project_places
+    ADD CONSTRAINT shared_project_places_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id);
+
 ALTER TABLE ONLY public.project_agent_guidance
     ADD CONSTRAINT project_agent_guidance_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id);
 
@@ -5968,6 +5997,12 @@ ALTER TABLE public.personal_space_links ENABLE ROW LEVEL SECURITY;
 CREATE POLICY tenant_isolation ON public.personal_space_links AS RESTRICTIVE USING ((tenant_id = ( SELECT public.app_tenant_default() AS app_tenant_default))) WITH CHECK ((tenant_id = ( SELECT public.app_tenant_default() AS app_tenant_default)));
 
 CREATE POLICY tenant_rows ON public.personal_space_links USING (true) WITH CHECK (true);
+
+ALTER TABLE public.shared_project_places ENABLE ROW LEVEL SECURITY;
+
+CREATE POLICY tenant_isolation ON public.shared_project_places AS RESTRICTIVE USING ((tenant_id = ( SELECT public.app_tenant_default() AS app_tenant_default))) WITH CHECK ((tenant_id = ( SELECT public.app_tenant_default() AS app_tenant_default)));
+
+CREATE POLICY tenant_rows ON public.shared_project_places USING (true) WITH CHECK (true);
 
 ALTER TABLE public.project_agent_guidance ENABLE ROW LEVEL SECURITY;
 

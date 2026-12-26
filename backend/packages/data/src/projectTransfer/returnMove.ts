@@ -43,6 +43,12 @@ import { enqueueRollups } from "./parts/items.js";
 import { enqueueMovedTaskJobs } from "./parts/series.js";
 import { replaceIds } from "./parts/viewConfigTransfer.js";
 import { restoreParked, Unrestored } from "./restoreParked.js";
+import { restorePlaces } from "./restorePlaces.js";
+import {
+  deleteSharedProjectPlacesOfSpace,
+  listSharedProjectPlaces,
+  type SharedProjectPlace,
+} from "../projects/sharedProjectPlacesStore.js";
 import { bringPages } from "./returnPages.js";
 import { COMPANIES_PROPERTY_KEY, insertReturnedValues } from "./returnedValuesStore.js";
 import { settleReturnedValueLinks } from "./returnValueLinks.js";
@@ -129,7 +135,8 @@ export async function moveSpaceBack({ pool, transfer, hold }: Pick<TransferRun, 
     },
     writeHalf: async (half, content) => {
       if (!health) throw new Error("The read half of a move did not run");
-      await bringContent(half, content, health, first);
+      const places = first ? await takePlaces(half) : [];
+      await bringContent(half, content, health, { first, places });
       const { client, transfer: moving } = half;
       await publishSyncReset(client);
       await enqueueRemindersResync(client, moving.personalTenantId);
@@ -150,11 +157,21 @@ async function endSpace({ client, transfer }: TransferHalf): Promise<void> {
   await beginTenantDeletion(client, transfer.spaceTenantId);
 }
 
+/**
+ * The owner's places of the project, deleted as they are read. The memberships are locked and ended by then, so no
+ * write of a place is left behind.
+ */
+async function takePlaces({ client, transfer }: TransferHalf): Promise<SharedProjectPlace[]> {
+  const places = await listSharedProjectPlaces(client, transfer.spaceTenantId);
+  await deleteSharedProjectPlacesOfSpace(client, transfer.spaceTenantId);
+  return places;
+}
+
 async function bringContent(
   half: TransferHalf,
   content: SpaceContent,
   health: EndedHealthRecords,
-  first: boolean,
+  { first, places }: { first: boolean; places: readonly SharedProjectPlace[] },
 ): Promise<void> {
   const { client, transfer } = half;
   const { ownerUserId, spaceTenantId } = transfer;
@@ -237,6 +254,7 @@ async function bringContent(
   const others = [...touching, ...parked.edges];
   const linked = await insertReturnedEdges(client, { own, touching: others, pointers }, unrestored);
   await rememberLinkedCompanies(client, target, linked, persons, transfer.projectItemId);
+  await restorePlaces(client, target, { rootItemId: transfer.projectItemId, arrivingIds, places, first }, unrestored);
   // A task that is in an event again takes its day from it.
   const hosted = tasksOfHostEdges(target, [...others, ...pointers]);
   await enqueueMovedTaskJobs(client, { itemIds: [...arrivingIds, ...hosted] }, hosted);
@@ -267,6 +285,7 @@ async function bringContent(
     ...foldedThreadIds(mail).map(([oldId, newId]): MovedId => ({ kind: "item", scope: "", oldId, newId })),
   ]);
   await deleteCopies(client, spaceTenantId);
+  await deleteSharedProjectPlacesOfSpace(client, spaceTenantId);
 }
 
 /** Everything the space named that the owner's tenant names otherwise, but for the keys of columns. */

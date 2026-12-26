@@ -68,6 +68,7 @@ export async function takeEdges(
   for (const id of inline.parkedDefinitionIds) crossing.delete(id);
   const targetDefinition = (id: string): string | undefined => ids.get(id) ?? (crossing.has(id) ? id : undefined);
 
+  const parentDefinition = requireDefinition(set.schema, "projects.subprojects").id;
   const moved: Edge[] = [];
   const pointers: PersonalSpaceLinkInput[] = [];
   const staying: Edge[] = [];
@@ -88,6 +89,8 @@ export async function takeEdges(
       continue;
     }
     if (a && b) throw new Error("A relation inside the project has no counterpart in the space");
+    // The root's parent is kept in the owner's place of the project, not as a pointer.
+    if (!a && edge.itemB === set.rootItemId && edge.definitionId === parentDefinition) continue;
     const side = sides.get(edge.definitionId);
     if (!side) throw new Error("An edge of the project has no relation");
     pointers.push({

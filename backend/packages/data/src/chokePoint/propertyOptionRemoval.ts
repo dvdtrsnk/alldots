@@ -5,6 +5,9 @@ import type { DatabaseReader } from "../agentGrants/agentDatabaseAccess.js";
 import { notifyInvalidation } from "../realtimeHook.js";
 import type { PropertyType } from "../types.js";
 import type { ChokePointDeps } from "./chokePointDeps.js";
+import { removeSharedProjectArea } from "../projects/sharedProjectPlacesStore.js";
+import { PROJECTS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
+import * as databasesStore from "./databasesStore.js";
 import * as itemsStore from "./itemsStore.js";
 import { updateItemWithClient } from "./itemWrites.js";
 import * as propertiesStore from "./propertiesStore.js";
@@ -55,6 +58,11 @@ export function createPropertyOptionRemovalOps(deps: Pick<ChokePointDeps, "pool"
           } else {
             await itemsStore.setTrashedItemProperty(client, property.databaseId, item.id, property.key, value);
           }
+        }
+        // The areas of a shared project are the person's own options, kept outside the items.
+        if (property.key === "tags") {
+          const database = await databasesStore.getDatabase(client, property.databaseId);
+          if (database?.ownerModuleId === PROJECTS_MODULE_ID) await removeSharedProjectArea(client, optionKey);
         }
         await enqueuePropertySearchReindex(client, [property.databaseId]);
         runAfterCommit(client, () =>

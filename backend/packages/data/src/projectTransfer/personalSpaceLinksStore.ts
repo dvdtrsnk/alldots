@@ -3,6 +3,7 @@
 import type { PoolClient } from "pg";
 import { requireAffectedRows } from "../db/pool.js";
 import { requireRowCount } from "./movedRows.js";
+import { DATABASE_KEY_SQL } from "./systemSchema.js";
 
 export interface PersonalSpaceLinkInput {
   /** The id of the edge the pointer stands for. */
@@ -213,4 +214,121 @@ export async function moveMailThreadLinks(client: PoolClient, fromItemId: string
     [fromItemId, toItemId],
   );
   await deleteMailThreadLinks(client, { threadItemId: fromItemId });
+}
+
+/** A pointer from an item of the tenant in scope into a space, as the value of one of its relation properties. */
+export interface SpaceTarget {
+  propertyId: string;
+  itemId: string;
+  targetId: string;
+  spaceId: string;
+}
+
+/**
+ * The targets, in spaces the tenant's person is an active member of, of the relation properties `propertyIds` of
+ * `itemIds`, oldest first. A mail thread's projects are left out: the thread's own routes answer them.
+ */
+export async function listSpaceTargets(
+  client: PoolClient,
+  itemIds: readonly string[],
+  propertyIds: readonly string[],
+): Promise<SpaceTarget[]> {
+  if (itemIds.length === 0 || propertyIds.length === 0) return [];
+  const { rows } = await client.query<{ property_id: string; item_id: string; target_id: string; space_id: string }>(
+    `WITH pointer AS (
+       SELECT database_key, relation_key, true AS side_a, item_a AS item_id, item_b AS target_id,
+              item_b_tenant_id AS space_id, created_at, id
+         FROM personal_space_links
+        WHERE tenant_id = app_tenant_default() AND item_a_tenant_id = tenant_id AND item_b_tenant_id <> tenant_id
+          AND item_a = ANY($1::uuid[])
+       UNION ALL
+       SELECT database_key, relation_key, false, item_b, item_a, item_a_tenant_id, created_at, id
+         FROM personal_space_links
+        WHERE tenant_id = app_tenant_default() AND item_b_tenant_id = tenant_id AND item_a_tenant_id <> tenant_id
+          AND item_b = ANY($1::uuid[])
+     )
+     SELECT p.id AS property_id, pointer.item_id, pointer.target_id, pointer.space_id
+       FROM pointer
+       JOIN databases d ON d.tenant_id = app_tenant_default()
+         AND coalesce(${DATABASE_KEY_SQL}, d.id::text) = pointer.database_key
+       JOIN properties a ON a.tenant_id = d.tenant_id AND a.database_id = d.id AND a.key = pointer.relation_key
+       JOIN relation_definitions rd ON rd.tenant_id = a.tenant_id AND rd.property_id_a = a.id
+       JOIN properties p ON p.tenant_id = rd.tenant_id
+         AND p.id = CASE WHEN pointer.side_a THEN rd.property_id_a ELSE rd.property_id_b END
+      WHERE p.id = ANY($2::uuid[]) AND NOT (pointer.database_key = 'threads' AND pointer.relation_key = 'project')
+        AND EXISTS (SELECT 1 FROM users person
+              JOIN tenant_memberships m ON m.user_id = person.id AND m.state = 'active'
+              JOIN tenants space ON space.id = m.tenant_id AND space.kind = 'space' AND space.status = 'active'
+             WHERE person.tenant_id = app_tenant_default() AND m.tenant_id = pointer.space_id)
+      ORDER BY pointer.created_at, pointer.id`,
+    [itemIds, propertyIds],
+  );
+  return rows.map((row) => ({
+    propertyId: row.property_id,
+    itemId: row.item_id,
+    targetId: row.target_id,
+    spaceId: row.space_id,
+  }));
+}
+
+/**
+ * The pointers that hold the value of the relation `$1` for the item `$3` on side A (`$2`) or side B.
+ * A mail thread's projects are not such a value: a thread has any number of them.
+ */
+const POINTERS_OF_END_SQL = `link.tenant_id = app_tenant_default() AND rd.tenant_id = link.tenant_id AND rd.id = $1
+    AND a.tenant_id = rd.tenant_id AND a.id = rd.property_id_a AND d.tenant_id = a.tenant_id AND d.id = a.database_id
+    AND link.database_key = coalesce(${DATABASE_KEY_SQL}, d.id::text) AND link.relation_key = a.key
+    AND CASE WHEN $2::boolean THEN link.item_a ELSE link.item_b END = $3
+    AND NOT (link.database_key = 'threads' AND link.relation_key = 'project')`;
+
+/** The other ends of those pointers, as far as a read shows them: in spaces the person is an active member of. */
+export async function listPointerTargets(
+  client: PoolClient,
+  end: { definitionId: string; sideA: boolean; itemId: string },
+): Promise<string[]> {
+  const { rows } = await client.query<{ id: string }>(
+    `SELECT CASE WHEN $2::boolean THEN link.item_b ELSE link.item_a END AS id
+       FROM personal_space_links link, relation_definitions rd, properties a, databases d
+      WHERE ${POINTERS_OF_END_SQL}
+        AND EXISTS (SELECT 1 FROM users person
+              JOIN tenant_memberships m ON m.user_id = person.id AND m.state = 'active'
+              JOIN tenants space ON space.id = m.tenant_id AND space.kind = 'space' AND space.status = 'active'
+             WHERE person.tenant_id = app_tenant_default()
+               AND m.tenant_id IN (link.item_a_tenant_id, link.item_b_tenant_id))`,
+    [end.definitionId, end.sideA, end.itemId],
+  );
+  return rows.map((row) => row.id);
+}
+
+/** Deletes those pointers, but the ones to `keep`; returns how many went. */
+export async function deletePointersOfEnd(
+  client: PoolClient,
+  end: { definitionId: string; sideA: boolean; itemId: string },
+  keep: readonly string[] = [],
+): Promise<number> {
+  const result = await client.query(
+    `DELETE FROM personal_space_links link USING relation_definitions rd, properties a, databases d
+      WHERE ${POINTERS_OF_END_SQL}
+        AND CASE WHEN $2::boolean THEN link.item_b ELSE link.item_a END <> ALL($4::uuid[])`,
+    [end.definitionId, end.sideA, end.itemId, keep],
+  );
+  return result.rowCount ?? 0;
+}
+
+/** Keeps a pointer from an item of the tenant in scope as side A or B of a relation to an item of a space. */
+export async function insertPointerOfEnd(
+  client: PoolClient,
+  end: { databaseKey: string; relationKey: string; sideA: boolean; itemId: string },
+  target: { spaceId: string; itemId: string },
+): Promise<void> {
+  await client.query(
+    `INSERT INTO personal_space_links (database_key, relation_key, item_a_tenant_id, item_a, item_b_tenant_id, item_b)
+     SELECT $1, $2,
+            CASE WHEN $3::boolean THEN app_tenant_default() ELSE $5::uuid END,
+            CASE WHEN $3::boolean THEN $4::uuid ELSE $6::uuid END,
+            CASE WHEN $3::boolean THEN $5::uuid ELSE app_tenant_default() END,
+            CASE WHEN $3::boolean THEN $6::uuid ELSE $4::uuid END
+     ON CONFLICT (tenant_id, item_a, item_b, database_key, relation_key) DO NOTHING`,
+    [end.databaseKey, end.relationKey, end.sideA, end.itemId, target.spaceId, target.itemId],
+  );
 }

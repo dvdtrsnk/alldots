@@ -1,4 +1,6 @@
 import { seedKeptMail } from "@alldots/data/testSupport/keptMail";
+import { shareWithEditor } from "@alldots/data/testSupport/projectReturnFixtures";
+import { newShareOwner } from "@alldots/data/testSupport/projectTransferFixtures";
 import { z } from "zod";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { Readable } from "node:stream";
@@ -228,6 +230,16 @@ async function spaceWithProject(member: Member): Promise<{ spaceId: string; proj
     return (await createChokePoint(pool).createItem({ databaseId, properties: { name: "Link probe" } })).id;
   });
   return { spaceId, projectId };
+}
+
+/** A project of a third person's, shared with A's member as an editor. */
+async function projectSharedWithA(): Promise<{ spaceId: string; projectId: string }> {
+  const owner = await newShareOwner(adminPool, pool);
+  const project = await owner.world.run(() =>
+    owner.world.cp.createItem({ databaseId: owner.world.projectsDatabaseId, properties: { name: "Shared probe" } }),
+  );
+  const shared = await shareWithEditor(adminPool, pool, owner, project.id, { ...owner, userId: a.member.userId });
+  return { spaceId: shared.spaceId, projectId: project.id };
 }
 
 /** What a request may write in the tenants, as counts read by the superuser. */
@@ -5264,6 +5276,32 @@ export const ROUTE_CASES: Record<string, RouteCase> = {
       );
     }),
   // B names a project of a space of A's and an item of A's own: the answer of unknown ids, and neither gets a row.
+  "list the places of shared projects": async () => {
+    const { projectId } = await projectSharedWithA();
+    await sendOk(a.member, PUT(`/api/shared-projects/${projectId}/place`, { areas: [] }));
+    expect((await send(a.member, GET("/api/shared-projects/places"))).text).toContain(projectId);
+    expectNoneOf((await send(b.member, GET("/api/shared-projects/places"))).text, [projectId], "places");
+  },
+  "write the place of a shared project": async () => {
+    const { projectId } = await projectSharedWithA();
+    await sendOk(a.member, PUT(`/api/shared-projects/${projectId}/place`, { areas: [] }));
+    await expectForeign404(b.member, [projectId], ([id]) => PUT(`/api/shared-projects/${id}/place`, { areas: [] }));
+  },
+  "list the copies of the person's records in shared projects": async () => {
+    const { projectId } = await projectSharedWithA();
+    const itemId = await runInTenant(a.tenantId, async () => {
+      const databaseId = await databaseIdFor(a.tenantId, "people");
+      return (await createChokePoint(pool).createItem({ databaseId, properties: { name: "Copy probe" } })).id;
+    });
+    await sendOk(a.member, POST(`/api/shared-projects/${projectId}/copies`, { itemId }));
+    expect((await send(a.member, GET("/api/shared-projects/copies"))).text).toContain(itemId);
+    expectNoneOf((await send(b.member, GET("/api/shared-projects/copies"))).text, [itemId], "copies");
+  },
+  "list the person's own links to a shared project": async () => {
+    const { projectId } = await projectSharedWithA();
+    await sendOk(a.member, GET(`/api/projects/${projectId}/personal-links`));
+    await expectForeign404(b.member, [projectId], ([id]) => GET(`/api/projects/${id}/personal-links`));
+  },
   "bring a person or company into a shared project": () =>
     leavesAUnchanged(async () => {
       const { spaceId, projectId } = await spaceWithProject(a.member);

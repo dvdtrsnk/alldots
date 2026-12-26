@@ -21,6 +21,7 @@ export * from "./errors.js";
 export * from "./types.js";
 export { normalizeWallClockTime } from "./timezone.js";
 export { parseIncludeSubprojectsParam } from "./projects/includeSubprojectsParam.js";
+export * from "./projects/sharedProjectViews.js";
 export { buildItemSearchQuery } from "./search/itemSearchQuery.js";
 export { indexItem } from "./search/itemSearchIndexer.js";
 export { enqueueItemSearchBackfill, type ItemSearchBackfillOptions } from "./search/itemSearchBackfill.js";

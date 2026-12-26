@@ -77,6 +77,7 @@ const TENANT_TABLES = [
   "mail_thread_changes",
   "shared_mail_messages",
   "shared_mail_sources",
+  "shared_project_places",
   "mail_message_meta",
   "mail_attachments",
   "mail_message_content_cache",

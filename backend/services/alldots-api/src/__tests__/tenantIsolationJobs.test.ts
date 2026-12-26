@@ -49,6 +49,7 @@ import {
   createRelationWithClient,
   createSempChatThread,
   createSpace,
+  ensureJournalPeriodDoc,
   createTaskHostEventPutRouteHandler,
   createTasksDayRolloverAction,
   createUser,
@@ -117,6 +118,7 @@ import {
   writePageTextBlocks,
 } from "@alldots/data/testSupport";
 import { seedKeptMail } from "@alldots/data/testSupport/keptMail";
+import { writeDiaryLinks } from "@alldots/data/testSupport/projectReturnFixtures";
 import {
   attachSyncedEvent,
   FakeCalendarProvider,
@@ -1234,6 +1236,51 @@ const cases: Record<string, TaskCase> = {
     },
     async expectDone(_tenant, payload) {
       await expectCopyFollowed(payload);
+    },
+  },
+  [CORE_TASK_NAMES.FORGET_SHARED_PROJECT_PLACES]: {
+    tenancy: "tenant",
+    async seed(tenant) {
+      const spaceId = randomUUID();
+      // Raw SQL: a place is written only for a project that was shared, and only its end queues this job.
+      await adminPool.query(
+        `INSERT INTO shared_project_places (tenant_id, space_tenant_id, project_item_id, areas)
+         VALUES ($1, $2, $3, '{}')`,
+        [tenant.tenantId, spaceId, randomUUID()],
+      );
+      return { spaceId };
+    },
+    async expectDone(tenant, payload) {
+      await expectRows(
+        tenant,
+        "SELECT project_item_id FROM shared_project_places WHERE space_tenant_id = $1",
+        [str(payload, "spaceId")],
+        [],
+      );
+    },
+  },
+  [CORE_TASK_NAMES.LINK_JOURNAL_SHARED_EVENTS]: {
+    tenancy: "tenant",
+    async seed(tenant) {
+      const spaceId = await createSpace(pool, { ownerUserId: tenant.userId, name: `Space ${randomUUID()}` });
+      const space = { tenantId: spaceId, userId: tenant.userId };
+      const events = await moduleDatabaseId(space, "events");
+      const event = await inTenant(space, () =>
+        chokePoint.createItem({ databaseId: events, properties: { name: "Standup", date: "2027-02-01" } }),
+      );
+      const journalItemId = await inTenant(tenant, () =>
+        withTransaction(pool, async (client) => (await ensureJournalPeriodDoc(client, "day", "2027-02-01")).itemId),
+      );
+      await inTenant(tenant, () => writeDiaryLinks(pool, journalItemId, [event.id]));
+      return { journalItemId, eventId: event.id };
+    },
+    async expectDone(tenant, payload) {
+      await expectRows(
+        tenant,
+        "SELECT item_a = $1::uuid OR item_b = $1::uuid AS linked FROM personal_space_links WHERE item_a = $1 OR item_b = $1",
+        [str(payload, "journalItemId")],
+        [{ linked: true }],
+      );
     },
   },
   [CORE_TASK_NAMES.DELETE_SHARED_HEALTH_BYTES]: {

@@ -5,7 +5,7 @@ import type { Pool } from "pg";
 import { z } from "zod";
 import {
   adaptItemValues,
-  canPoint,
+  assertCanPointFromNewItem,
   ConflictError,
   ChokePointError,
   findIdempotentReplay,
@@ -611,9 +611,11 @@ async function linkElsewhere(
   }
   const body = isRecord(request.body) ? request.body : {};
   const metadata = isRecord(body.metadata) ? body.metadata : {};
-  const edge = await writePointerEdge(pool, user, pointer, metadata);
+  // A set of a single-valued relation replaces what it holds; in the person's own tenant the pointer's write does it.
+  const replace = request.params.targetItemId === undefined;
+  const edge = await writePointerEdge(pool, user, pointer, metadata, { replace });
   if (!edge) return null;
-  if (request.params.targetItemId === undefined) {
+  if (replace && subjectPlace.member !== null) {
     // A single-valued relation set elsewhere loses its edge here.
     const space = await spaceAccessOf(pool, request, subjectPlace);
     await execute(space, request.params, { targetItemId: null });
@@ -645,15 +647,24 @@ async function createWithPointers(
   );
   if (moved.size === 0) return null;
   // Everything is checked before the item is made: a link no pointer can hold refuses the whole create.
-  for (const relation of relations) {
-    for (const targetId of relation.targetItemIds) {
+  for (const propertyKey of new Set(relations.map((relation) => relation.propertyKey))) {
+    const targetIds = relations.filter((r) => r.propertyKey === propertyKey).flatMap((r) => r.targetItemIds);
+    const targets = targetIds.flatMap((targetId) => {
       const target = moved.get(targetId);
-      if (!target) continue;
-      if (place.member && target.member) {
-        throw new ConflictError("Shared projects cannot be linked", undefined, "item_link_elsewhere");
-      }
-      if (!(await canPoint(pool, user, place, request.params.id ?? "", relation.propertyKey))) return null;
+      return target ? [{ targetId, target }] : [];
+    });
+    if (targets.length === 0) continue;
+    if (place.member && targets.some(({ target }) => target.member)) {
+      throw new ConflictError("Shared projects cannot be linked", undefined, "item_link_elsewhere");
     }
+    const can = await assertCanPointFromNewItem(pool, user, {
+      subject: place,
+      databaseId: request.params.id ?? "",
+      propertyKey,
+      targetCount: new Set(targetIds).size,
+      targets,
+    });
+    if (!can) return null;
   }
   const kept = relations
     .map((r) => ({ ...r, targetItemIds: r.targetItemIds.filter((id) => !moved.has(id)) }))
