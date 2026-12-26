@@ -3,18 +3,18 @@ schemaVersion: 1
 id: "sp-4fc7a070-7f0a-4c51-bcd0-fdabb6043b7b"
 title: "[shared-spaces-12 14/23] Let every screen of the iPhone and iPad follow a shared project"
 kind: "implementation"
-state: "open"
-stateReason: null
+state: "closed"
+stateReason: "completed"
 labels: ["spec:approved"]
 parent: "sp-076b81db-7ecc-48fe-a6e5-04c085cd023e"
 assignees: []
 milestone: null
 createdAt: "2026-12-25T10:40:35.168Z"
-updatedAt: "2026-12-25T23:53:34.260Z"
-closedAt: null
+updatedAt: "2026-12-26T14:39:16.349Z"
+closedAt: "2026-12-26T14:39:16.349Z"
 source: null
 approval: {"specSha256":"edddb741e647bec09bd60da3de7ce014f9cdd06dbcc5b1af5555acd33696818e","source":"repository","actor":"claude-delegated-by-david","at":"2026-12-25T23:53:34.260Z"}
-resolution: null
+resolution: {"pullRequests":[],"commit":"2af999bcffd56e14cd792f779de039f06c2b27be","at":"2026-12-26T14:39:16.349Z"}
 ---
 **Blocked by:** sp-31848f25-7f5b-47cb-a13b-abd86b416e1f, sp-384c97b9-5b1b-4a67-97d8-55cfd9709af0, sp-1870f753-d8e7-4272-a5c0-0581564535a7, sp-bd7ccdad-6a8a-406d-8421-d018e4ee8f99, sp-ee0b9151-87b8-4953-a412-f1c069d51c35
 
