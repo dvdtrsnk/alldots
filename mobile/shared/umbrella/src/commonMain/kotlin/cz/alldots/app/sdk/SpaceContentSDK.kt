@@ -203,6 +203,9 @@ class SpaceContentSDK internal constructor(
         playerSeats,
         api.changes.events,
         access,
+        shared.catalog,
+        shared.moves,
+        Tenant.Space(spaceId),
     )
 
     private val agents = SempProjectAgentViewModelFactory(
