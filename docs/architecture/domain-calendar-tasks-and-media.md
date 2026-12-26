@@ -218,7 +218,8 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
   `calendar/materializeEventOccurrence.ts` and the series split (`calendar/eventSeriesFuture.ts`) write them, except
   that the calendar sync and the calendar binding write the `seriesId` of a provider's exception, clear the
   `occurrenceDate` of an item they make one (*The binding's sync*) and write that of an exception the provider set back
-  to its series (below), and the trash of an Event writes it on an item that names a regular start of its series. Materialization copies the series' fields (not invitations) under
+  to its series (below), and the trash of an Event writes it on an item that names a regular start of its series, as does
+  the push that creates a restored exception at its regular start (`keepRestoredDay`). Materialization copies the series' fields (not invitations) under
   `pg_advisory_xact_lock('eventOccurrence:<tenant>:<seriesId>:<date>')` and the series row `FOR NO KEY UPDATE`, and
   creates at most one item per occurrence: a sync that stores a provider's exception holds the series
   row too, so the day's item is looked for again once that row is locked. An occurrence of a series whose `cancelled` is
@@ -1771,9 +1772,10 @@ comes back from a shared project, which are `returnedRemoteStateStore.ts`'s), of
   after the same local Event, which is read and replaced with the fields, live again if it was cancelled. Deleting an
   override cancels the occurrence in its series' resource. A write of the series leaves a cancelled override whose
   start its `exceptionDates` still name as it is and adds no `EXDATE` for that day; it drops one they no longer name,
-  as when the day is back or the series starts at another time. A write of the times or the recurrence of a series keeps
-  the lines the Events model does not hold and the app does not show: `RDATE`, `EXRULE` and, while the Event has a
-  rule, every `RRULE` but the first, which the Event's rule replaces in its place, as it is the one a pass reads. An
+  as when the day is back or the series starts at another time, and writes an `EXDATE` value for its start where a further
+  `RRULE` still excludes it (as for Google, *Write-back*). A write of the times or the recurrence of a series keeps what a
+  further `RRULE` excludes, by an `EXDATE` value or a cancelled override, and the lines the Events model does not hold
+  and the app does not show: `RDATE`, `EXRULE` and, while the Event has a rule, every `RRULE` but the first, which the Event's rule replaces in its place, as it is the one a pass reads. An
   `RDATE` value that the resource excludes, by an `EXDATE` value or a cancelled override, goes when the `exceptionDates`
   written do not name its start, because the write would bring it back; one with a live override stays. Starts are compared
   by instant, and in a series without a zone a floating time only with a floating one. A new override never replaces a
