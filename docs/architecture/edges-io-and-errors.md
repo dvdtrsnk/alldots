@@ -87,7 +87,8 @@ answer an empty list. An item of a disabled app module is not looked for.
   by its own id, and a restore from the trash and an upload that attaches to an item follow that item.
 - A create or a relation write that links an item that stayed to one that moved leads to the latter's copy, or becomes
   a pointer edge, which takes no metadata. A single-valued relation that becomes a pointer is written as the pointer
-  first and the cleared edge second, so no failure loses both, and a repeat finishes the clear. Between two shared
+  first and the cleared edge second, so no failure loses both, and a repeat finishes the clear; an edge that replaces a
+  pointer is written before the pointer is removed. `expectedTargetItemId` is met by the pointer or by the edge. Between two shared
   projects it is `409 item_link_elsewhere`. Other link
   routes, as a task's host events, are refused.
 - A repeated create whose item left answers that item, and a repeated action whose answer was stored in the tenant the

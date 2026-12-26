@@ -139,13 +139,13 @@ describe("the pointer of a late relation write", { timeout: 180_000 }, () => {
     expect(await links()).toEqual(before);
   });
 
-  it("does not let a pointer that meets the precondition overwrite an edge", async () => {
+  it("replaces an edge and a pointer when the pointer meets the precondition, the edge first", async () => {
     const { set, link, links, home, third, first } = await world();
     expect((await set(first, home)).status).toBe(200);
     await link(third);
 
-    expect((await set(home, first)).status).toBe(409);
-    expect(await links()).toEqual({ edges: [third], pointers: [first] });
+    expect((await set(home, first)).status).toBe(200);
+    expect(await links()).toEqual({ edges: [home], pointers: [] });
   });
 
   it("keeps a pointer and no edge when two late writes meet", async () => {
