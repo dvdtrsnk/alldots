@@ -10,6 +10,7 @@ import cz.alldots.app.domain.ItemMoveRepository
 import cz.alldots.app.domain.ItemMoveResult
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.Tenant
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -29,8 +30,19 @@ class FakeMoves : ItemMoveRepository {
     override suspend fun preview(itemId: String, from: Tenant, projectId: String?) =
         previewAnswer.also { previews += itemId to projectId }
 
-    override suspend fun move(itemId: String, from: Tenant, projectId: String?, to: Tenant) =
-        moveAnswer.also { moves += Triple(itemId, projectId, to) }
+    /** While set, a sent move stays unanswered until it completes. */
+    var moveGate: CompletableDeferred<Unit>? = null
+
+    override suspend fun move(
+        itemId: String,
+        from: Tenant,
+        projectId: String?,
+        to: Tenant,
+    ): RepositoryResult<ItemMoveOutcome<ItemMoveResult>> {
+        moves += Triple(itemId, projectId, to)
+        moveGate?.await()
+        return moveAnswer
+    }
 }
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -204,4 +216,33 @@ class TasksMoveTest : MainDispatcherTest() {
 
             assertEquals(SHARED_PROJECT.id, row(vm, "t").projectId)
         }
+
+    @Test fun `a write answered after the move changes nothing of the moved row`() = runTest(dispatcher) {
+        listOf(true, false).forEach { saved ->
+            shared.tasks = listOf(aTask("t", project = OWN_PROJECT))
+            val moveGate = CompletableDeferred<Unit>().also { moves.moveGate = it }
+            val write = CompletableDeferred<Unit>()
+            fake.onUpdate = { item, _ ->
+                write.await()
+                if (saved) RepositoryResult.Content(item) else RepositoryResult.Failure(FailureKind.UNAVAILABLE)
+            }
+            val vm = tasks()
+            runCurrent()
+            vm.onAction(TasksAction.MoveToProject("t", SHARED_PROJECT.id))
+            runCurrent()
+            vm.onAction(TasksAction.ConfirmMove)
+            vm.onAction(TasksAction.Rename("t", "New"))
+            runCurrent()
+
+            shared.tasks = listOf(aTask("t", project = SHARED_PROJECT).inSpace())
+            moveGate.complete(Unit)
+            runCurrent()
+            write.complete(Unit)
+            runCurrent()
+
+            assertEquals("s1", row(vm, "t").spaceId, "saved $saved")
+            assertEquals(SHARED_PROJECT.id, row(vm, "t").projectId, "saved $saved")
+            vm.close()
+        }
+    }
 }

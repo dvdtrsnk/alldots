@@ -3,8 +3,10 @@ package cz.alldots.app.data
 import cz.alldots.app.domain.Habits
 import cz.alldots.app.domain.HabitsRepository
 import cz.alldots.app.domain.RepositoryResult
+import cz.alldots.app.domain.SharedProject
 import cz.alldots.app.domain.Tenant
 import cz.alldots.app.domain.spaceId
+import cz.alldots.app.domain.then
 import io.ktor.http.HttpMethod
 import kotlin.concurrent.atomics.AtomicReference
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
@@ -21,8 +23,10 @@ class MergedHabitsRepository(
 ) : HabitsRepository {
     private val seen = AtomicReference<Map<String, Tenant>>(emptyMap())
 
-    override suspend fun load(days: Int): RepositoryResult<Habits> {
-        val projects = (shared.sharedProjects.sharedProjects() as? RepositoryResult.Content)?.value.orEmpty()
+    override suspend fun load(days: Int): RepositoryResult<Habits> =
+        shared.sharedProjects.sharedProjects().then { projects -> loadOver(days, projects) }
+
+    private suspend fun loadOver(days: Int, projects: List<SharedProject>): RepositoryResult<Habits> {
         val tenants = listOf<Tenant>(Tenant.Personal) + projects.map { Tenant.Space(it.space.id) }.distinct()
         val query = listOf("days" to days.toString())
         val answers = shared.reads.send(tenants.map { TenantRequest(it, HttpMethod.Get, "/api/habits", query) })

@@ -158,4 +158,10 @@ class MergedTaskRepositoryTest {
     private companion object {
         const val MANUAL = "cccccccc-3333-4333-8333-cccccccccccc"
     }
+
+    @Test fun `an unread list of shared projects fails the answer`() = runTest {
+        spaces = listOf("unreadable")
+
+        assertIs<RepositoryResult.Failure>(repository().list(TaskScope.TODAY))
+    }
 }

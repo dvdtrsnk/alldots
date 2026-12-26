@@ -67,13 +67,6 @@ sealed interface TasksAction {
     /** `null` takes the task out of its project. */
     data class MoveToProject(val taskId: String, val projectId: String?) : TasksAction
 
-    /**
-     * The task dragged to the group [section], between the shown tasks [afterTaskId] and [beforeTaskId] (`null` at the
-     * group's start or end), or onto the shown task [ontoTaskId], which makes it that task's last subtask. It takes the
-     * day of the task above it (`TaskArrangement`); a move into the late group from another group, or one that leaves
-     * the task where it was, changes nothing. Put between tasks it takes the level of the task below it: a subtask of
-     * that task's parent, or a task at the top.
-     */
     /** Assigns a task of a shared project to the members [userIds], to nobody when it is empty. */
     data class SetAssignees(val taskId: String, val userIds: List<String>) : TasksAction
 
@@ -83,6 +76,13 @@ sealed interface TasksAction {
     /** Takes down what is shown of a move and drops the moves that wait for it. */
     data object DismissMove : TasksAction
 
+    /**
+     * The task dragged to the group [section], between the shown tasks [afterTaskId] and [beforeTaskId] (`null` at the
+     * group's start or end), or onto the shown task [ontoTaskId], which makes it that task's last subtask. It takes the
+     * day of the task above it (`TaskArrangement`); a move into the late group from another group, or one that leaves
+     * the task where it was, changes nothing. Put between tasks it takes the level of the task below it: a subtask of
+     * that task's parent, or a task at the top.
+     */
     data class MoveTask(
         val taskId: String,
         val section: TaskSectionKind,

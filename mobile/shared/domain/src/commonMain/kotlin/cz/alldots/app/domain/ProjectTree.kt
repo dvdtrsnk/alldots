@@ -41,6 +41,16 @@ data class ProjectNode(
 val ProjectRef.tenant: Tenant get() = tenantOf(spaceId)
 
 /**
+ * Whether choosing [projectId] (`null` for none) for an item of the tenant [from] that is in [currentProjectId] takes
+ * the item to another tenant, which leaving a shared project for none does too. [chosen] is the project [projectId]
+ * names; a project nobody offers takes the item nowhere.
+ */
+fun movesToAnotherTenant(from: Tenant, currentProjectId: String?, projectId: String?, chosen: ProjectRef?): Boolean =
+    projectId != currentProjectId &&
+        (projectId == null || chosen != null) &&
+        (chosen?.tenant ?: Tenant.Personal) != from
+
+/**
  * The projects as a forest, built from the `parent` relation of each. It is the one place that knows what lies below
  * a project: the task list, the tree of the all-projects page, the move picker and the close offer all ask it.
  *

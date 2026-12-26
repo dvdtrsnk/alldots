@@ -206,7 +206,8 @@ final class SharedTasksMappingTests: XCTestCase {
                 me: "u1",
                 unavailableProjects: ["Club"],
                 assignedToMeOnly: true,
-                offersAssignedToMe: true
+                offersAssignedToMe: true,
+                working: true
             )
         )
         let mapped = state.groups[0].rows[0]
@@ -219,7 +220,7 @@ final class SharedTasksMappingTests: XCTestCase {
         XCTAssertEqual(state.unavailableProjects, ["Club"])
         XCTAssertTrue(state.assignedToMeOnly)
         XCTAssertTrue(state.offersAssignedToMe)
-        XCTAssertEqual(state.move, CoreKit.ItemMoveView())
+        XCTAssertEqual(state.move, CoreKit.ItemMoveView(working: true))
     }
 
     @MainActor
@@ -334,7 +335,8 @@ private extension SharedTasksMappingTests {
         me: String? = nil,
         unavailableProjects: [String] = [],
         assignedToMeOnly: Bool = false,
-        offersAssignedToMe: Bool = false
+        offersAssignedToMe: Bool = false,
+        working: Bool = false
     ) -> SharedSDK.TasksState {
         SharedSDK.TasksState(
             phase: phase,
@@ -363,7 +365,7 @@ private extension SharedTasksMappingTests {
             unavailableProjects: unavailableProjects,
             assignedToMeOnly: assignedToMeOnly,
             offersAssignedToMe: offersAssignedToMe,
-            move: SharedSDK.ItemMoveView(offer: nil, working: false, preparing: false, refusal: nil, failure: nil)
+            move: SharedSDK.ItemMoveView(offer: nil, working: working, preparing: false, refusal: nil, failure: nil)
         )
     }
 }

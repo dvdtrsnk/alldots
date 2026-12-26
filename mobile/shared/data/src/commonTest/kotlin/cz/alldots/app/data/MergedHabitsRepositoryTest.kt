@@ -135,4 +135,18 @@ class MergedHabitsRepositoryTest {
 
         assertEquals(50, loaded.habits.size)
     }
+
+    @Test fun `an unread list of shared projects fails the load and forgets no series`() = runTest {
+        habits[SPACE_B] = listOf(habitJson("b", "B"))
+        val repository = repository()
+        load(repository)
+
+        val listed = spaces
+        spaces = listOf("unreadable")
+        assertIs<RepositoryResult.Failure>(repository.load(30))
+        spaces = listed
+        repository.complete("b", "2026-12-25")
+
+        assertTrue(recorder.requests.last().url.encodedPath.startsWith("/api/spaces/$SPACE_B/"))
+    }
 }

@@ -100,6 +100,7 @@ class WorkViewModelFactory(
             merges,
             foreignZone,
             choices,
+            tenants,
         )
 
     /** One new ViewModel per call; the caller owns it (see [ScreenViewModel]). [today] is `yyyy-MM-dd`. */

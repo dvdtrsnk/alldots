@@ -1,12 +1,19 @@
 package cz.alldots.app.presentation
 
+import cz.alldots.app.core.FailureKind
 import cz.alldots.app.core.ItemKind
+import cz.alldots.app.core.ItemMoveRefusal
 import cz.alldots.app.core.ProjectRef
+import cz.alldots.app.domain.CatalogRepository
 import cz.alldots.app.domain.ItemChange
+import cz.alldots.app.domain.ItemMoveOutcome
+import cz.alldots.app.domain.ItemMovePreview
+import cz.alldots.app.domain.ItemTenants
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.SeriesPlace
 import cz.alldots.app.domain.Tenant
 import cz.alldots.app.domain.WorkItem
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
@@ -182,5 +189,144 @@ class ItemDetailsMoveTest : MainDispatcherTest() {
         vm.onAction(ItemDetailsAction.SetInMyDay(true))
         runCurrent()
         assertEquals(true, vm.state.value.offersReminder)
+    }
+
+    @Test fun `no edit is taken while a sent move is out, with or without a question`() = runTest(dispatcher) {
+        listOf(true, false).forEach { asks ->
+            fake.updates.clear()
+            moves.previewAnswer =
+                RepositoryResult.Content(ItemMoveOutcome.Done(ItemMovePreview(asks, null)))
+            val gate = CompletableDeferred<Unit>().also { moves.moveGate = it }
+            val vm = open(aTask("t", project = OWN_PROJECT), Tenant.Personal)
+            vm.onAction(ItemDetailsAction.SelectProject(SHARED_PROJECT.id))
+            runCurrent()
+            if (asks) vm.onAction(ItemDetailsAction.ConfirmMove)
+            runCurrent()
+
+            vm.onAction(ItemDetailsAction.SetTitle("New"))
+            runCurrent()
+
+            assertTrue(fake.updates.isEmpty(), "asks $asks")
+            assertEquals(Failed(FailureKind.REJECTED), vm.state.value.notice, "asks $asks")
+            gate.complete(Unit)
+            runCurrent()
+            vm.close()
+        }
+    }
+
+    @Test fun `a confirmation without a question blocks no later edit`() = runTest(dispatcher) {
+        val vm = open(aTask("t", project = OWN_PROJECT), Tenant.Personal)
+
+        vm.onAction(ItemDetailsAction.ConfirmMove)
+        vm.onAction(ItemDetailsAction.SetTitle("New"))
+        runCurrent()
+
+        assertEquals(listOf<ItemChange>(ItemChange.Title("New")), fake.updates.map { it.second })
+    }
+
+    @Test fun `an item not found while its move is out is read again once the move is refused`() =
+        runTest(dispatcher) {
+            val gate = CompletableDeferred<Unit>().also { moves.moveGate = it }
+            moves.moveAnswer = RepositoryResult.Content(ItemMoveOutcome.Refused(ItemMoveRefusal.READ_ONLY))
+            val vm = open(aTask("t", project = OWN_PROJECT), Tenant.Personal)
+            vm.onAction(ItemDetailsAction.SelectProject(SHARED_PROJECT.id))
+            runCurrent()
+            vm.onAction(ItemDetailsAction.ConfirmMove)
+            var reads = 0
+            fake.onLoad = { _, _ ->
+                reads += 1
+                RepositoryResult.Failure(FailureKind.NOT_FOUND)
+            }
+            fake.elsewhere.tryEmit(Unit)
+            runCurrent()
+            assertEquals(1, reads)
+            assertTrue(effects.isEmpty())
+
+            fake.onLoad = { _, _ ->
+                reads += 1
+                RepositoryResult.Content(aTask("t", project = OWN_PROJECT))
+            }
+            gate.complete(Unit)
+            runCurrent()
+
+            assertEquals(2, reads)
+            assertTrue(effects.isEmpty())
+        }
+
+    @Test fun `a project the person can only read is refused`() = runTest(dispatcher) {
+        val vm = open(aTask("t", project = OWN_PROJECT), Tenant.Personal)
+
+        vm.onAction(ItemDetailsAction.SelectProject(READ_ONLY_PROJECT.id))
+        runCurrent()
+
+        assertEquals(ItemMoveRefusal.READ_ONLY, vm.state.value.move.refusal)
+        assertTrue(moves.previews.isEmpty())
+        assertTrue(fake.updates.isEmpty())
+    }
+
+    @Test fun `a space made by hand offers its own projects and moves nothing`() = runTest(dispatcher) {
+        val ownProject = ProjectRef("h1", "Ours", "#111111")
+        fake.projectAnswer = RepositoryResult.Content(listOf(ownProject))
+        val everyTenant = object : CatalogRepository by fake.catalog {
+            override suspend fun projects(): RepositoryResult<List<ProjectRef>> =
+                RepositoryResult.Content(listOf(OWN_PROJECT, SHARED_PROJECT))
+        }
+        listOf<String?>(null, "h1").forEach { chosen ->
+            fake.updates.clear()
+            val item = aTask("t", project = SHARED_SUBPROJECT).copy(tenant = Tenant.Space("hand"))
+            fake.onLoad = { _, _ -> RepositoryResult.Content(item) }
+            val vm = fake.factory(choices = ProjectChoices(Tenant.Space("hand"), everyTenant, moves))
+                .itemDetailsViewModel(ItemKind.TASK, "t")
+            runCurrent()
+
+            // The choice is made before anything asked for the projects.
+            vm.onAction(ItemDetailsAction.SelectProject(chosen))
+            runCurrent()
+
+            assertTrue(moves.previews.isEmpty(), "$chosen")
+            assertEquals(listOf<ItemChange>(ItemChange.Project(chosen)), fake.updates.map { it.second })
+            assertEquals(listOf("h1"), vm.state.value.projectChoices.map { it.id })
+            vm.close()
+        }
+    }
+
+    @Test fun `the personal sheet moves an item from the tenant that holds it`() = runTest(dispatcher) {
+        val tenants = ItemTenants().apply { learn(listOf("t"), Tenant.Space("s1")) }
+        listOf(SHARED_SUBPROJECT.id to 0, null to 1).forEach { (chosen, asked) ->
+            moves.previews.clear()
+            fake.onLoad = { _, _ -> RepositoryResult.Content(aTask("t", project = SHARED_PROJECT)) }
+            val vm = fake.factory(tenants = tenants, choices = ProjectChoices(Tenant.Personal, fake.catalog, moves))
+                .itemDetailsViewModel(ItemKind.TASK, "t")
+            runCurrent()
+            vm.onAction(ItemDetailsAction.LoadChoices)
+            runCurrent()
+
+            vm.onAction(ItemDetailsAction.SelectProject(chosen))
+            runCurrent()
+
+            assertEquals(asked, moves.previews.size, "$chosen")
+            vm.close()
+        }
+    }
+
+    @Test fun `a person with no project of their own moves a task into a shared one`() = runTest(dispatcher) {
+        fake.projectAnswer = RepositoryResult.Content(listOf(SHARED_PROJECT))
+        val vm = open(aTask("t"), Tenant.Personal)
+
+        vm.onAction(ItemDetailsAction.SelectProject(SHARED_PROJECT.id))
+        runCurrent()
+
+        assertEquals(listOf<Pair<String, String?>>("t" to SHARED_PROJECT.id), moves.previews)
+    }
+
+    @Test fun `a shared space whose project is closed is not taken for one made by hand`() = runTest(dispatcher) {
+        // A closed project is in the tree and in no list of projects to pick.
+        fake.projectAnswer = RepositoryResult.Content(listOf(OWN_PROJECT))
+        val vm = open(aTask("t", project = SHARED_PROJECT).inSpace(), Tenant.Space("s1"))
+
+        vm.onAction(ItemDetailsAction.SelectProject(null))
+        runCurrent()
+
+        assertEquals(listOf<Pair<String, String?>>("t" to null), moves.previews)
     }
 }

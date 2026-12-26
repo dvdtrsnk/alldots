@@ -1253,7 +1253,8 @@ of the person's own over it stays until then, as *Apple routing* says of the tab
 A personal event moves into a space from its Podrobnosti sheet
 (`docs/adr/2026-12-21-mobile-a-personal-event-is-shared-into-a-space-from-its-details.md`): `HttpItemRepository` reads
 the event's `calendar` relation with its `kind` and `readOnly`, `ItemDetailsState.canShare` says it is an account
-calendar that takes changes and `shareSpaces` lists the spaces the person owns or edits.
+calendar that takes changes and `shareSpaces` lists the spaces the person owns or edits, without those of a shared
+project.
 `ItemDetailsAction.LoadShareProjects` reads the projects of the picked space through that space's catalog, and
 `ShareToSpace` calls `POST /api/events/<id>/attach-to-space` (`EventSharingRepository`). The request waits for the edits
 of the sheet before it and names the event they left, then goes out last (above); after an edit that failed it is not
@@ -1266,7 +1267,8 @@ sheet makes such a read again, so an event that is gone closes it. The Apple she
 A personal event that looks like an event of one of the person's spaces has a merge proposal, which the Podrobnosti
 sheet offers; nothing merges until the person accepts it. The sheet of a personal event reads
 `GET /api/events/<id>/merge-proposals` (`EventMergeRepository`; the series' id for an occurrence) with every read of its
-item, and `ItemDetailsState.mergeProposals` names the space and its event for each; a failed read keeps what is shown.
+item, and `ItemDetailsState.mergeProposals` names for each the event and its space, or the project where the space is a shared
+project's and the project names can be read (`NamedEventMerges`); a failed read keeps what is shown.
 `AcceptMerge` calls `POST /api/calendar/merge-proposals/<id>/accept`: success announces the change and emits
 `SharedToSpace` with the space event, as sharing does. A `409 event_not_mergeable` sets `mergeRefusal` (`linkedContent`,
 `spaceEventGone` or `notPairable`) and keeps the proposal, a `404` removes it, and a second accept or a dismissal while
@@ -1343,7 +1345,8 @@ space made by hand is not read. Today and Planned then keep what is in the perso
 shared project is its maker's unless they chose otherwise (`assigneesOfNew`). Writes follow the item to its tenant, a
 viewer's row takes only a new place in the order, a task goes under a task of its own tenant only, and a lost project's
 rows leave at once. Choosing a project of another tenant for a task or an event, or none for one of a shared project,
-moves it (`ItemMoveFlow`) after the person confirms. The habits of every shared project are read into the one habits
+moves it (`ItemMoveFlow`), after the person confirms when the move changes who sees the item. A space made by hand
+is no shared project: its sheet offers its own projects only. The habits of every shared project are read into the one habits
 list too (`MergedHabitsRepository`). A space's task or event offers the switch "In my day"
 (`ItemChange.InMyDay`, `PUT /api/items/:id/personal` with `timelineVisibility`), which a viewer can set. A viewer's own
 values (the reminder and alert, the travel time, the answer, the private note and "In my day") of an occurrence that is

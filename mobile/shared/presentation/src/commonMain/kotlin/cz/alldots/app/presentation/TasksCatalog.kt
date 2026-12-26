@@ -73,7 +73,7 @@ internal fun TasksState.shaped(
     val needle = foldForSearch(search)
     val offersMine = catalog.projects.any { it.spaceId != null }
     val mineOnly = assignedToMeOnly && offersMine
-    val inView = loaded.inViewOf(tab, me).filter { !mineOnly || me in it.assignees }
+    val inView = inView(loaded).filter { !mineOnly || me in it.assignees }
     val matching = inView.filter(filter::matches).filter { needle.isEmpty() || it.holds(needle) }
     val shown = if (hideDone) matching.filter { !it.isClosed || it.id in lingering } else matching
     val ownColors = catalog.projects.associate { it.id to it.color }
@@ -130,9 +130,12 @@ private fun TaskRow.shownIn(
 private fun ProjectRef.option(count: Int): TaskFilterOption =
     TaskFilterOption(id, title, color, count, ancestors, spaceId, isShared)
 
-/** The tasks [tab] lists of [this] for [me]: on Today and Planned those in their day, else all of them. */
-internal fun List<WorkItem>.inViewOf(tab: TasksTab, me: String?): List<WorkItem> =
-    if (tab == TasksTab.TODAY || tab == TasksTab.PLANNED) filter { it.isInDayOf(me) } else this
+/**
+ * The tasks the tab lists of [loaded]: on Today and Planned of the person's own list those in the day of
+ * [TasksState.me], else all of them.
+ */
+internal fun TasksState.inView(loaded: List<WorkItem>): List<WorkItem> =
+    if (!inSpace && (tab == TasksTab.TODAY || tab == TasksTab.PLANNED)) loaded.filter { it.isInDayOf(me) } else loaded
 
 internal fun WorkItem.holds(needle: String): Boolean =
     listOf(title, description, project?.title.orEmpty()).any { foldForSearch(it).contains(needle) }

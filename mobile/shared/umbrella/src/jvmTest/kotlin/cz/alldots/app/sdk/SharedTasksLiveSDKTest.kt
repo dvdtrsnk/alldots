@@ -3,6 +3,7 @@ package cz.alldots.app.sdk
 import cz.alldots.app.core.InMemorySessionStorage
 import cz.alldots.app.core.ItemKind
 import cz.alldots.app.core.StoredSession
+import cz.alldots.app.core.TasksTab
 import cz.alldots.app.presentation.HabitsPhase
 import cz.alldots.app.presentation.ItemDetailsPhase
 import cz.alldots.app.presentation.ItemPhase
@@ -33,6 +34,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 import java.net.ServerSocket
 import java.nio.file.Files
@@ -124,8 +126,8 @@ private class SharedTasksServer(private val port: Int = ServerSocket(0).use { it
                 json("""{"items":[$listed],"nextCursor":null}""")
             }
             path == "/api/databases/db-tasks-${suffix(space)}/items" -> {
-                val id = Regex(""""id":"([0-9a-f-]{36})"""").find(body)?.groupValues?.get(1) ?: "made"
-                val name = Regex(""""name":"([^"]*)"""").find(body)!!.groupValues[1]
+                val name = Regex(""""name":"([^"]*)"""").find(body)?.groupValues?.get(1).orEmpty()
+                val id = Regex(""""id":"([0-9a-f-]{36})"""").find(body)?.groupValues?.get(1) ?: "made-$name"
                 rows[id] = TaskRecord(space, name)
                 json(item(id), HttpStatusCode.Created)
             }
@@ -188,10 +190,16 @@ class SharedTasksLiveSDKTest {
         copies += it
     }
 
-    /** Signs the SDK in and reads the schema of the space, which in the app the sync socket does. */
-    private suspend fun HomeSDK.signedIn(): HomeSDK {
+    /** Restores the session, as a launch of the app does. */
+    private suspend fun HomeSDK.resumed(): HomeSDK {
         val session = sessionViewModel().also { closers += it::close }
         withTimeout(SHARED_WAIT_MILLIS) { session.state.first { it.phase == SessionPhase.SIGNED_IN } }
+        return this
+    }
+
+    /** Signs the SDK in and reads the schema of the space, which in the app the sync socket does. */
+    private suspend fun HomeSDK.signedIn(): HomeSDK {
+        resumed()
         val item = space(SHARED_SPACE).collections.itemViewModel(SHARED_TASK, "tasks").also { closers += it::close }
         withTimeout(SHARED_WAIT_MILLIS) { item.state.first { it.phase == ItemPhase.CONTENT } }
         assertTrue("GET /api/spaces/$SHARED_SPACE/api/schema" in server.requests)
@@ -209,27 +217,40 @@ class SharedTasksLiveSDKTest {
     private fun TasksState.titles() = rows().map { it.title }.toSet()
 
     private suspend fun until(what: () -> String, condition: () -> Boolean) {
-        val met = runCatching { withTimeout(SHARED_WAIT_MILLIS) { while (!condition()) delay(10) } }
-        check(met.isSuccess) { "never: ${what()} ${server.requests}" }
+        val met = withTimeoutOrNull(SHARED_WAIT_MILLIS) { while (!condition()) delay(10) }
+        check(met != null) { "never: ${what()} ${server.requests}" }
     }
 
     @Test fun `offline the list shows the shared project and what is done there reaches its space`() =
         runBlocking<Unit> {
             val online = sdk(directory).signedIn().list()
             online.shown { it.titles() == setOf("Own", "Shared") && it.projectOptions.size == 2 }
+            // The list of every task is read once too, so that it can be shown offline.
+            online.onAction(TasksAction.SelectTab(TasksTab.ALL))
+            online.shown { it.tab == TasksTab.ALL && !it.switching }
+            online.onAction(TasksAction.SelectTab(TasksTab.TODAY))
+            online.shown { it.tab == TasksTab.TODAY && !it.switching }
             server.stop()
 
             online.onAction(TasksAction.ToggleDone(SHARED_TASK))
             online.shown { state -> state.rows().single { it.id == SHARED_TASK }.done }
             online.onAction(TasksAction.Add("Offline", "", DAY, null, SHARED_PROJECT, false, false))
             online.shown { "Offline" in it.titles() }
+            online.onAction(
+                TasksAction.Add("Theirs", "", DAY, null, SHARED_PROJECT, false, false, assignees = listOf("u2")),
+            )
             online.onAction(TasksAction.MoveToProject(SHARED_TASK, OWN_PROJECT))
             online.shown { it.move.failure != null || it.move.refusal != null }
 
             val restarted = relaunched(directory)
-            val offline = sdk(restarted).list().shown { it.titles() == setOf("Own", "Shared", "Offline") }
+            // Whose day a task is in is told by the person's id, which the kept session holds.
+            val list = sdk(restarted).resumed().list()
+            val offline = list.shown { it.me != null && it.titles() == setOf("Own", "Shared", "Offline") }
             assertTrue(offline.rows().single { it.id == SHARED_TASK }.done)
             assertEquals(SHARED_SPACE, offline.rows().single { it.title == "Offline" }.spaceId)
+            // The task given to somebody else is queued with that person: it is in the list of all, not in Today.
+            list.onAction(TasksAction.SelectTab(TasksTab.ALL))
+            list.shown { "Theirs" in it.titles() }
 
             server.start()
             server.requests.clear()

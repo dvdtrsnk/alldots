@@ -2,6 +2,7 @@ package cz.alldots.app.presentation
 
 import cz.alldots.app.core.EntityRef
 import cz.alldots.app.core.FailureKind
+import cz.alldots.app.core.SpaceRole
 import cz.alldots.app.core.TaskRepeat
 import cz.alldots.app.core.TaskSectionKind
 import cz.alldots.app.core.TaskStatus
@@ -10,8 +11,12 @@ import cz.alldots.app.core.TimelineVisibility
 import cz.alldots.app.domain.ItemChange
 import cz.alldots.app.domain.ItemTenants
 import cz.alldots.app.domain.RepositoryResult
+import cz.alldots.app.domain.TaskList
+import cz.alldots.app.domain.TaskLists
+import cz.alldots.app.domain.TaskScope
 import cz.alldots.app.domain.Tenant
 import cz.alldots.app.domain.WorkItem
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.launch
@@ -310,4 +315,41 @@ class TasksSharedProjectsTest : MainDispatcherTest() {
 
         assertEquals(listOf<TasksEffect>(TasksEffect.OpenDetails("x", "s1")), effects)
     }
+
+    @Test fun `the list of one space keeps what is not in the person's day`() = runTest(dispatcher) {
+        fake.onTasks = { RepositoryResult.Content(listOf(aTask("theirs", assignees = listOf("u2")))) }
+        val vm = fake.factory(accessAs(SpaceRole.EDITOR), directoryOf()).tasksViewModel({ WORK_TODAY }, TasksStart())
+        runCurrent()
+
+        assertEquals(listOf("theirs"), vm.state.value.groups.flatMap { it.rows }.map { it.id })
+    }
+
+    @Test fun `a fresh catalog asked for is read even when a quiet load supersedes the one that asked`() =
+        runTest(dispatcher) {
+            var gate = CompletableDeferred(Unit)
+            val slow = object : TaskLists {
+                override suspend fun list(scope: TaskScope): RepositoryResult<TaskList> {
+                    gate.await()
+                    return shared.lists.list(scope)
+                }
+            }
+            val spaceChanges = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+            val vm = fake.factory(lists = slow, spaceChanges = spaceChanges)
+                .tasksViewModel({ WORK_TODAY }, TasksStart())
+            runCurrent()
+            val read = fake.catalogCalls
+
+            gate = CompletableDeferred()
+            fake.elsewhere.tryEmit(Unit)
+            runCurrent()
+            spaceChanges.tryEmit(Unit)
+            runCurrent()
+            val superseding = fake.catalogCalls
+            gate.complete(Unit)
+            runCurrent()
+
+            // Both loads read the projects: the one that asked and the one that took its place.
+            assertEquals(read + 2, superseding)
+            assertEquals(TasksPhase.CONTENT, vm.state.value.phase)
+        }
 }

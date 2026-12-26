@@ -12,6 +12,7 @@ import cz.alldots.app.domain.Tenant
 import cz.alldots.app.domain.WorkItem
 import cz.alldots.app.domain.map
 import cz.alldots.app.domain.spaceId
+import cz.alldots.app.domain.then
 import io.ktor.http.HttpMethod
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -27,8 +28,10 @@ class MergedTaskRepository(
     private val shared: SharedContent,
     private val ofSpace: (String) -> TaskRepository,
 ) : TaskRepository by personal, TaskLists {
-    override suspend fun list(scope: TaskScope): RepositoryResult<TaskList> {
-        val projects = (shared.sharedProjects.sharedProjects() as? RepositoryResult.Content)?.value.orEmpty()
+    override suspend fun list(scope: TaskScope): RepositoryResult<TaskList> =
+        shared.sharedProjects.sharedProjects().then { projects -> listOver(scope, projects) }
+
+    private suspend fun listOver(scope: TaskScope, projects: List<SharedProject>): RepositoryResult<TaskList> {
         val spaces = projects.map { Tenant.Space(it.space.id) }.distinct()
         val read = readAll(taskListQuery(scope), listOf<Tenant>(Tenant.Personal) + spaces)
         return read.getValue(Tenant.Personal).map { own ->

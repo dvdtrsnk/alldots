@@ -25,9 +25,9 @@ import cz.alldots.app.domain.Tenant
 import cz.alldots.app.domain.WorkItem
 import cz.alldots.app.domain.assigneesOfNew
 import cz.alldots.app.domain.map
+import cz.alldots.app.domain.movesToAnotherTenant
 import cz.alldots.app.domain.singleLineTitle
 import cz.alldots.app.domain.spaceId
-import cz.alldots.app.domain.tenantOf
 import cz.alldots.app.domain.then
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -111,6 +111,9 @@ class TasksViewModel internal constructor(
     /** The series tracked as habits and still running; the last read is kept when a later one fails. */
     private var habitSeries: Set<String> = emptySet()
     private var loadJob: Job? = null
+
+    /** Whether a change asked for the projects to be read again and no load has read them since. */
+    private var catalogStale = false
     private val writes = Mutex()
 
     /** The names of the members of each shared space, read once for the life of the screen. */
@@ -308,7 +311,7 @@ class TasksViewModel internal constructor(
             catalog.projects,
             state.value.groups,
             IsoDate.parse(today()),
-            loaded.inViewOf(state.value.tab, dependencies.me()),
+            state.value.inView(loaded),
         ).orEmpty().filter(::allows)
         if (edits.isEmpty()) {
             startMoves(moves)
@@ -328,9 +331,7 @@ class TasksViewModel internal constructor(
         return parts.filterIsInstance<TasksAction.MoveToProject>().mapNotNull { part ->
             val task = loaded.named(part.taskId)?.takeUnless(catalog::readsOnly) ?: return@mapNotNull null
             val project = part.projectId?.let { id -> catalog.projects.firstOrNull { it.id == id } }
-            if (part.projectId != null && project == null) return@mapNotNull null
-            val leaves = tenantOf(project?.spaceId) != task.tenant ||
-                (project == null && task.tenant != Tenant.Personal && task.project != null)
+            val leaves = movesToAnotherTenant(task.tenant, task.project?.id, part.projectId, project)
             PendingMove(part, part.taskId, project).takeIf { leaves }
         }
     }
@@ -430,8 +431,14 @@ class TasksViewModel internal constructor(
      */
     private enum class Load { SCREEN, TAB, QUIET }
 
+    private fun modeOf(requested: Load): Load =
+        if (state.value.phase == TasksPhase.LOADING) Load.SCREEN else requested
+
     /** A change made elsewhere can be a project created or renamed, so [freshCatalog] reads the projects again. */
-    private fun load(mode: Load, freshCatalog: Boolean = false) {
+    private fun load(requested: Load, freshCatalog: Boolean = false) {
+        // A load that supersedes the first one shows its failure as the first one would.
+        val mode = modeOf(requested)
+        catalogStale = catalogStale || freshCatalog
         loadJob?.cancel()
         when (mode) {
             Load.SCREEN -> update { it.copy(phase = TasksPhase.LOADING, failure = null, switching = false) }
@@ -443,7 +450,7 @@ class TasksViewModel internal constructor(
             val result = try {
                 dependencies.fetch(
                     tab,
-                    catalog.takeIf { !freshCatalog && it.projects.isNotEmpty() },
+                    catalog.takeIf { !catalogStale && it.projects.isNotEmpty() },
                     state.value.habitsEnabled,
                 )
             } catch (cancelled: CancellationException) {
@@ -461,6 +468,7 @@ class TasksViewModel internal constructor(
                     }
                 }
                 is RepositoryResult.Content -> {
+                    catalogStale = false
                     catalog = result.value.catalog
                     habitSeries = result.value.habitSeries ?: habitSeries
                     loaded = result.value.tasks.map { withDefault(written.notOlderThan(it)) }
@@ -488,6 +496,7 @@ class TasksViewModel internal constructor(
         pendingWrites += 1
         publishSaving()
         viewModelScope.launch {
+            var overtaken = false
             val result = writes.withLock {
                 val current = loaded.named(task.id)
                 if (current == null) {
@@ -498,32 +507,40 @@ class TasksViewModel internal constructor(
                 val written = sent(current, edit)
                 pendingWrites -= 1
                 publishSaving()
-                // The next queued write reads the version this one left, so it is taken before the lock is released;
-                // while later writes wait, the row keeps what they show.
-                if (written is RepositoryResult.Content) {
-                    answered.record(task.id, edit.change, written.value)
-                    // A target set in a space leaves the version as it is, also when the space refuses it later.
-                    val inSpace = dependencies.access != null || current.tenant != Tenant.Personal
-                    val unversioned = edit.change is ItemChange.OneTarget && inSpace
-                    val against = current.version.takeUnless { unversioned }
-                    this@TasksViewModel.written.record(task.id, against, written.value)
-                    val latest = loaded.named(task.id)?.takeIf { pendingWrites > 0 }
-                    if (latest == null) answered.taken(task.id)
-                    replace(latest?.copy(version = written.value.version) ?: written.value)
-                }
+                overtaken = loaded.named(task.id)?.let { it.tenant != current.tenant } == true
+                if (written is RepositoryResult.Content && !overtaken) keep(current, edit, written.value)
                 written
             }
             ensureActive()
             gesture.settled(edit, stored = result is RepositoryResult.Content)
             when (result) {
                 null -> Unit
-                is RepositoryResult.Failure -> {
-                    replace(task)
-                    update { it.copy(notice = result.kind) }
-                }
-                is RepositoryResult.Content -> if (edit.reload) load(Load.QUIET)
+                is RepositoryResult.Failure -> refused(task, result.kind, overtaken)
+                is RepositoryResult.Content -> if (edit.reload || overtaken) load(Load.QUIET)
             }
         }
+    }
+
+    /**
+     * Takes what the server answered to [edit] of [current]. The next queued write reads the version this one left, so
+     * it is taken before the lock is released; while later writes wait, the row keeps what they show.
+     */
+    private fun keep(current: WorkItem, edit: TaskWrite, stored: WorkItem) {
+        answered.record(current.id, edit.change, stored)
+        // A target set in a space leaves the version as it is, also when the space refuses it later.
+        val inSpace = dependencies.access != null || current.tenant != Tenant.Personal
+        val unversioned = edit.change is ItemChange.OneTarget && inSpace
+        written.record(current.id, current.version.takeUnless { unversioned }, stored)
+        val latest = loaded.named(current.id)?.takeIf { pendingWrites > 0 }
+        if (latest == null) answered.taken(current.id)
+        replace(latest?.copy(version = stored.version) ?: stored)
+    }
+
+    /** Puts [task] back after a refused write; one that was moved meanwhile is read from its new tenant instead. */
+    private fun refused(task: WorkItem, failure: FailureKind, moved: Boolean) {
+        if (!moved) replace(task)
+        update { it.copy(notice = failure) }
+        if (moved) load(Load.QUIET)
     }
 
     /** Writes [edit] of [current], which holds what the writes before it left. */

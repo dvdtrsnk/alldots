@@ -24,6 +24,7 @@ import cz.alldots.app.domain.HabitsRepository
 import cz.alldots.app.domain.ItemChange
 import cz.alldots.app.domain.ItemChanges
 import cz.alldots.app.domain.ItemRepository
+import cz.alldots.app.domain.ItemTenants
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.Schedule
 import cz.alldots.app.domain.ScheduleRules
@@ -34,9 +35,11 @@ import cz.alldots.app.domain.Tenant
 import cz.alldots.app.domain.WorkItem
 import cz.alldots.app.domain.holding
 import cz.alldots.app.domain.isInDayOf
+import cz.alldots.app.domain.movesToAnotherTenant
 import cz.alldots.app.domain.pathMatches
 import cz.alldots.app.domain.spaceId
 import cz.alldots.app.domain.tenant
+import cz.alldots.app.domain.then
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -72,6 +75,8 @@ internal class ItemDetailsDependencies(
     val foreignZone: (suspend () -> RepositoryResult<String?>)? = null,
     /** The projects of every tenant and the move between them; `null` where the item cannot leave its tenant. */
     val choices: ProjectChoices? = null,
+    /** Which tenant holds an item the sheet shows from another one. */
+    val tenants: ItemTenants = ItemTenants(),
 ) {
     val changes: ItemChanges get() = work.changes
     val undo: ItemUndo get() = work.undo
@@ -286,8 +291,8 @@ class ItemDetailsViewModel internal constructor(
             },
         )
     }
-    private var moveConfirmed = false
     private var goneWhileMoving = false
+    private var handMadeSpace = false
     private var left = false
 
     private var readOnly = dependencies.access?.readOnly?.value == true
@@ -349,10 +354,7 @@ class ItemDetailsViewModel internal constructor(
             is ItemDetailsAction.AcceptMerge -> merge?.accept(action.proposalId)
             is ItemDetailsAction.DismissMerge -> merge?.dismiss(action.proposalId)
             ItemDetailsAction.DismissMergeRefusal -> merge?.dismissRefusal()
-            ItemDetailsAction.ConfirmMove -> {
-                moveConfirmed = true
-                moveFlow?.confirm()
-            }
+            ItemDetailsAction.ConfirmMove -> moveFlow?.confirm()
             ItemDetailsAction.DismissMove -> moveFlow?.dismiss()
             is ItemDetailsAction.SetHabit ->
                 if (habitsEnabled) habit?.set(action.on) { edit(ItemDetailsAction.SetRepeat(TaskRepeat.DAILY)) }
@@ -379,7 +381,7 @@ class ItemDetailsViewModel internal constructor(
      * made.
      */
     private fun staying(): Boolean {
-        val leaving = share?.leaving == true || merge?.merging == true || moveConfirmed || left
+        val leaving = share?.leaving == true || merge?.merging == true || moveFlow?.sent == true || left
         if (leaving) update { it.copy(notice = Failed(FailureKind.REJECTED)) }
         return !leaving
     }
@@ -387,15 +389,31 @@ class ItemDetailsViewModel internal constructor(
     /** A project of the item's own tenant is an edit; one of another tenant, or leaving a shared one, is a move. */
     private fun selectProject(action: ItemDetailsAction.SelectProject) {
         val flow = moveFlow
-        val own = dependencies.choices?.own
+        val space = dependencies.choices?.own as? Tenant.Space
         val current = item ?: return
+        // Whether the space is one made by hand is known with its projects.
+        if (space != null && choices == null) return selectOnceChosen(action)
+        val own = dependencies.choices?.own
         val project = action.projectId?.let { id -> choices?.projects?.firstOrNull { it.id == id } }
-        val leaves = own != null && action.projectId != current.project?.id &&
-            if (action.projectId == null) own != Tenant.Personal else project != null && project.tenant != own
+        val from = own?.let { dependencies.tenants.of(current.id, it) }
+        val leaves = from != null && !handMadeSpace &&
+            movesToAnotherTenant(from, current.project?.id, action.projectId, project)
         when {
             flow == null || !leaves -> edit(action)
             project?.readOnly == true -> flow.refuse(ItemMoveRefusal.READ_ONLY)
-            else -> writes.afterEdits(send = { move(flow, own, project) }, unsent = {})
+            else -> writes.afterEdits(send = { move(flow, from, project) }, unsent = {})
+        }
+    }
+
+    private fun selectOnceChosen(action: ItemDetailsAction.SelectProject) {
+        chooseProjects(ItemDetailsAction.LoadChoices)
+        viewModelScope.launch {
+            choicesJob?.join()
+            if (choices == null) {
+                update { it.copy(notice = Failed(FailureKind.UNAVAILABLE)) }
+            } else if (staying()) {
+                selectProject(action)
+            }
         }
     }
 
@@ -421,13 +439,11 @@ class ItemDetailsViewModel internal constructor(
     }
 
     private fun showMove(view: ItemMoveView) {
-        if (!view.working) {
-            moveConfirmed = false
-            // The move did not remove the item after all: the read that was ignored is made again.
-            if (goneWhileMoving && (view.refusal != null || view.failure != null)) {
-                goneWhileMoving = false
-                reread()
-            }
+        // The move did not remove the item after all: the read that was ignored is made again.
+        val stayed = view.refusal != null || view.failure != null
+        if (!view.working && stayed && goneWhileMoving) {
+            goneWhileMoving = false
+            reread()
         }
         update { it.copy(move = view) }
     }
@@ -798,7 +814,7 @@ class ItemDetailsViewModel internal constructor(
         choicesJob = viewModelScope.launch {
             val found = try {
                 // The people are those of the item's own tenant: in a space they have other ids than in the personal one.
-                val projects = (dependencies.choices?.catalog ?: dependencies.catalog).projects()
+                val projects = offeredProjects()
                 val people = dependencies.catalog.people()
                 if (projects is RepositoryResult.Content && people is RepositoryResult.Content) {
                     Choices(projects.value, people.value)
@@ -813,6 +829,20 @@ class ItemDetailsViewModel internal constructor(
             ensureActive()
             if (found != null) choices = found
             publish(choicesFailed = found == null)
+        }
+    }
+
+    /**
+     * The projects of every tenant; in a space made by hand, its own ones, between which the item only changes its
+     * project. Such a space holds no project of the catalog of every tenant, the closed ones of its tree included.
+     */
+    private suspend fun offeredProjects(): RepositoryResult<List<ProjectRef>> {
+        val across = dependencies.choices
+        val space = across?.own as? Tenant.Space
+        if (across == null || space == null) return (across?.catalog ?: dependencies.catalog).projects()
+        return across.catalog.projectTree().then { tree ->
+            handMadeSpace = tree.ids.none { tree.node(it)?.tenant == space }
+            (if (handMadeSpace) dependencies.catalog else across.catalog).projects()
         }
     }
 
