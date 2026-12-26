@@ -240,4 +240,16 @@ private final class Appearance {
 
     // MARK: - Properties
     var appeared = false
+
+    #if !os(macOS)
+        /// The text field of the window whose text is `text`, however deep it lies.
+        func textField(reading text: String) -> UITextField? {
+            var views: [UIView] = window.map { [$0] } ?? []
+            while let view = views.popLast() {
+                if let field = view as? UITextField, field.text == text { return field }
+                views += view.subviews
+            }
+            return nil
+        }
+    #endif
 }

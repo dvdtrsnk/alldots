@@ -33,16 +33,20 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 private val SPACE = Tenant.Space("space-a")
+private fun flatListOf(databaseKey: String) =
+    CollectionTarget.OfItem(databaseKey, relationKey = "people", itemId = "person-1")
+
 private val WHOLE = CollectionTarget.Whole("projects", null)
 
 /** The projects of one person: a list that reads no tree. */
-private val FLAT = CollectionTarget.OfItem("projects", relationKey = "people", itemId = "person-1")
+private val FLAT = flatListOf("projects")
 
 private class SectionCase(
     val name: String,
     val item: CollectionItem,
     val takes: Boolean,
-    val flat: Boolean = false,
+    /** What it takes in a list that reads no tree, where no parent is loaded. */
+    val flatTakes: Boolean = takes,
     val access: SpaceAccess? = null,
     /** The projects the server holds besides the parent, and those the list's filter matches. */
     val others: List<CollectionItem>? = null,
@@ -104,9 +108,7 @@ class SharedPlaceViewerTest : ProjectSectionsTestBase() {
             SectionCase("an own project", otherProject, takes = true),
             SectionCase("an own subproject", childProject, takes = true),
             SectionCase("a shared root only read", readOnlyRoot(), takes = true),
-            SectionCase("a read-only subproject in the tree", readOnlySubproject(), takes = false),
-            SectionCase("a shared root in a flat list", readOnlyRoot(), takes = true, flat = true),
-            SectionCase("a read-only subproject in a flat list", readOnlySubproject(), takes = true, flat = true),
+            SectionCase("a read-only subproject", readOnlySubproject(), takes = false, flatTakes = true),
             SectionCase("an editor's subproject", childProject.copy(tenant = SPACE), takes = true, access = editor),
             SectionCase(
                 "a read-only subproject whose parent is not loaded",
@@ -136,7 +138,14 @@ class SharedPlaceViewerTest : ProjectSectionsTestBase() {
     }
 
     @Test fun `a row takes another section exactly when a move to it writes`() {
-        for (case in sectionCases()) {
+        val cases = sectionCases().flatMap { case ->
+            // A board and a dimmed project are of the whole list alone.
+            val lists = if (case.board || case.matched != null) listOf(false) else listOf(false, true)
+            lists.map { flat -> case to flat }
+        }
+        for ((case, flat) in cases) {
+            val takes = if (flat) case.flatTakes else case.takes
+            val name = if (flat) "${case.name} in a flat list" else case.name
             runTest(dispatcher) {
                 fake.updates.clear()
                 fake.projectMoves.clear()
@@ -144,8 +153,8 @@ class SharedPlaceViewerTest : ProjectSectionsTestBase() {
                 all = (case.others ?: listOf(parentProject)).plus(case.item).distinctBy { it.id }
                 matching = case.matched ?: all
                 val target = when {
-                    case.flat -> FLAT
-                    else -> CollectionTarget.Whole(case.database.key, null)
+                    flat -> flatListOf(checkNotNull(case.database.key))
+                    else -> CollectionTarget.Whole(checkNotNull(case.database.key), null)
                 }
                 val vm = openShared(case.access, target)
                 if (case.board) vm.onAction(CollectionAction.SelectLayout(CollectionLayout.BOARD))
@@ -157,8 +166,8 @@ class SharedPlaceViewerTest : ProjectSectionsTestBase() {
                 vm.moveToSection(case.item.id, "", "b")
                 runCurrent()
 
-                assertEquals(case.takes, row.takesNewSection, case.name)
-                assertEquals(case.takes, fake.updates.isNotEmpty() || fake.projectMoves.isNotEmpty(), case.name)
+                assertEquals(takes, row.takesNewSection, name)
+                assertEquals(takes, fake.updates.isNotEmpty() || fake.projectMoves.isNotEmpty(), name)
                 vm.close()
             }
         }

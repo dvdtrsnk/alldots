@@ -156,11 +156,14 @@ final class SharingViewModel: ObservableObject {
         case .end:
             send(.end(trash: false), from: .end)
         case .trash:
-            endsByOwnAction = true
-            isDeleting = true
+            // While a request runs the shared screen takes no other, which then is not the person's deletion.
+            if !state.working {
+                endsByOwnAction = true
+                isDeleting = true
+            }
             send(.end(trash: true), from: .trash)
         case .leave:
-            endsByOwnAction = true
+            if !state.working { endsByOwnAction = true }
             send(.leave, from: .leave)
         case .remove(let person):
             send(.remove(userId: person.userId), from: .person(person.userId))

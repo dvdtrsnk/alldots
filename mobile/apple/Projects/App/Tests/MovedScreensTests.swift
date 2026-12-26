@@ -189,7 +189,7 @@ final class MovedScreensTests: XCTestCase {
 
         XCTAssertEqual(stack.top?.space, "s1")
         XCTAssertTrue(stack.holds(space: "s1"))
-        if let presented = stack.presented { XCTAssertEqual(presented.space, "s1") }
+        XCTAssertEqual(stack.presented?.space, "s1")
     }
 
     @MainActor

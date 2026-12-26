@@ -42,11 +42,11 @@ struct ProjectContent: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: Theme.Spacing.large) {
-                if let parent = state.project?.parent {
-                    ProjectParentButton(parent: parent) { show(.project(parent)) }
-                }
                 if header.isShared {
                     SharedProjectLine { show(.sharing) }
+                }
+                if let parent = state.project?.parent {
+                    ProjectParentButton(parent: parent) { show(.project(parent)) }
                 }
                 ProjectLinkHeading(
                     title: "project.tasks",

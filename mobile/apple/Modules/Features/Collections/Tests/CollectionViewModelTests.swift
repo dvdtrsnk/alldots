@@ -85,6 +85,13 @@ final class CollectionViewModelTests: XCTestCase {
 
         XCTAssertTrue(row.isLiftable)
         XCTAssertEqual(CollectionItemTransfer.moves([CollectionItemTransfer(row, in: unsorted)], to: client), [])
+
+        let placed = CollectionRow(
+            id: "p2", title: "Beta", group: nil, date: nil, subtitle: [], fileType: nil, rating: nil,
+            takesNewParent: false, takesNewSection: true
+        )
+        XCTAssertTrue(placed.isLiftable)
+        XCTAssertEqual(CollectionItemTransfer.moves([CollectionItemTransfer(placed, in: unsorted)], under: "p1"), [])
     }
 
     @MainActor

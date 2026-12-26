@@ -13,7 +13,7 @@ struct LostSpaceNotice: ViewModifier {
         }
     }
 
-    private var sentence: Text {
+    var sentence: Text {
         guard let name = presentation.projectName else { return Text("project.lost.unnamed") }
         return Text("project.lost \(name)")
     }

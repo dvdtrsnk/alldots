@@ -23,9 +23,11 @@ final class MovedDestinationTests: XCTestCase {
         scene.navigation.moved.record(shared)
         scene.navigation.moved.record(shared)
         try await eventually { space.items == ["p1"] }
+        try await Task.sleep(for: .milliseconds(300))
 
         XCTAssertEqual(space.items, ["p1"])
         XCTAssertEqual(stack.navigator.count, 2)
+        XCTAssertEqual(space.itemModels.first?.observations, 0, "The page made anew is covered, so it reads nothing")
         window.close()
     }
 
@@ -39,6 +41,7 @@ final class MovedDestinationTests: XCTestCase {
         try await Task.sleep(for: .milliseconds(300))
 
         XCTAssertEqual(space.tasks, [])
+        XCTAssertEqual(models.ownContentModels.filter { $0 == "tasks" }.count, 1, "They are made once, personally")
         XCTAssertEqual(tasks.moved(by: shared).screen, tasks.screen)
         window.close()
     }
@@ -66,6 +69,39 @@ final class MovedDestinationTests: XCTestCase {
         try await eventually { second.items == ["p1"] }
 
         XCTAssertEqual(second.items, ["p1"])
+        window.close()
+    }
+
+    @MainActor
+    func testTheTextTypedWhileThePageIsHeldIsSentExactlyOnceBeforeTheExchange() async throws {
+        let (scene, first, window) = try await scene()
+        let second = RecordingSpaceModels()
+        models.spaceModels["s2"] = second
+        scene.navigation.push(
+            .collectionItem(itemId: "c1", databaseKey: "companies", tab: .overview, space: "s1"),
+            in: .overview
+        )
+        try await eventually { first.itemModels.first?.observations == 1 }
+        let header = ItemHeader(
+            itemId: "c1", databaseId: "companies", databaseKey: "companies", databaseName: "Companies",
+            icon: nil, color: nil, title: "Acme"
+        )
+        first.itemModels[0].publish(ItemState(phase: .content, header: header, inSpace: true))
+        try await eventually { window.textField(reading: "Acme") != nil }
+        let field = try XCTUnwrap(window.textField(reading: "Acme"))
+        XCTAssertTrue(field.becomeFirstResponder())
+        field.insertText(" Ltd")
+        let typed = try XCTUnwrap(field.text)
+
+        scene.navigation.moved.record(MovedItem(itemId: "c1", from: "s1", to: "s2", everything: true))
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertEqual(second.items, [], "A field that holds text keeps its page")
+
+        field.resignFirstResponder()
+        try await eventually { second.items == ["c1"] }
+
+        XCTAssertEqual(second.items, ["c1"])
+        XCTAssertEqual(first.itemModels[0].actions.filter { $0 == .edit(.rename(typed)) }.count, 1)
         window.close()
     }
 

@@ -7,12 +7,13 @@ extension View {
 
     /// Lets a project of a section be dragged onto another project, another section or the top level; the drag shows
     /// the row as it is drawn, on the card behind it, which is behind the whole row and not behind this view. `began`
-    /// is told when the drag lifts.
+    /// is told when the drag lifts, `ended` once it is over, whether it was dropped or cancelled.
     @ViewBuilder
     func projectDraggable(
         _ project: ProjectTreeRow,
         in section: CollectionSection,
         isEnabled: Bool = true,
+        ended: @escaping () -> Void = {},
         began: @escaping () -> Void
     ) -> some View {
         if isEnabled {
@@ -20,6 +21,9 @@ extension View {
                 self.padding(.horizontal, Theme.Spacing.medium)
                     .frame(minHeight: Theme.Layout.rowHeight)
                     .background(Theme.Colors.card)
+            }
+            .onDragSessionUpdated { session in
+                if case .ended = session.phase { ended() }
             }
         } else {
             self

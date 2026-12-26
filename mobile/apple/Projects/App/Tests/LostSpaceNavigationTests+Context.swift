@@ -1,4 +1,5 @@
 import NavigatorUI
+import SwiftUI
 import XCTest
 
 @testable import Alldots
@@ -15,6 +16,7 @@ extension LostSpaceNavigationTests {
 
         XCTAssertTrue(context.lostSpace.isShown)
         XCTAssertEqual(context.lostSpace.projectName, "Cottage")
+        XCTAssertEqual(LostSpaceNotice(presentation: context.lostSpace).sentence, Text("project.lost \("Cottage")"))
     }
 
     @MainActor
@@ -25,6 +27,7 @@ extension LostSpaceNavigationTests {
 
         XCTAssertTrue(context.lostSpace.isShown)
         XCTAssertNil(context.lostSpace.projectName)
+        XCTAssertEqual(LostSpaceNotice(presentation: context.lostSpace).sentence, Text("project.lost.unnamed"))
     }
 
     @MainActor
