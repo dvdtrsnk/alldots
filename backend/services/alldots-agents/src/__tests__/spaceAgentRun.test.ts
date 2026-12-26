@@ -62,15 +62,18 @@ import type { GatewayModel } from "../modelComposition.js";
 import { createSempMessageTask } from "../sempMessageTask.js";
 import { systemPromptOf } from "./transcriptContext.js";
 
-/** While set, the runtime reads its run through this pool, so that a case knows which backend that read is. */
-const runReads = vi.hoisted((): { pool: Pool | undefined } => ({ pool: undefined }));
+/**
+ * While set, a run read on the pool `from` goes through `to`, so that a case knows which backend it is. A read on a
+ * transaction's own client stays on it.
+ */
+const runReads = vi.hoisted((): { from?: Pool; to?: Pool } => ({}));
 
 vi.mock("@alldots/data", async (importOriginal) => {
   const actual = await importOriginal<typeof AlldotsData>();
   return {
     ...actual,
     getAgentRun: (...[client, ...rest]: Parameters<typeof actual.getAgentRun>) =>
-      actual.getAgentRun(runReads.pool ?? client, ...rest),
+      actual.getAgentRun(client === runReads.from ? (runReads.to ?? client) : client, ...rest),
   };
 });
 
@@ -1110,7 +1113,7 @@ describe("a transfer of the space's ownership while its agent writes", () => {
       const transferPid = await waitForBackendBlockedBy(admin, held.pid);
       // The call starts by reading its run. The run's own delta and event writes wait for the transfer too, on other
       // connections, so the wait is for this one.
-      runReads.pool = callPool;
+      Object.assign(runReads, { from: pool, to: callPool });
       transferWaits.resolve();
       await vi.waitFor(
         async () => {
@@ -1126,7 +1129,7 @@ describe("a transfer of the space's ownership while its agent writes", () => {
       transferWaits.resolve();
       await held.release();
       await Promise.all([transferring, working]);
-      runReads.pool = undefined;
+      Object.assign(runReads, { from: undefined, to: undefined });
       await callPool.end();
     }
 
