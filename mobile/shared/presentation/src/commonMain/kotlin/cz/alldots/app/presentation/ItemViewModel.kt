@@ -13,6 +13,7 @@ import cz.alldots.app.domain.ItemDetail
 import cz.alldots.app.domain.ItemMoveRepository
 import cz.alldots.app.domain.ItemTenants
 import cz.alldots.app.domain.LoadItemDetail
+import cz.alldots.app.domain.LoadProjectContext
 import cz.alldots.app.domain.MoveProject
 import cz.alldots.app.domain.PROJECT_PARENT_KEY
 import cz.alldots.app.domain.PersonalLinksRepository
@@ -28,6 +29,7 @@ import cz.alldots.app.domain.movesItemTo
 import cz.alldots.app.domain.nestsProjects
 import cz.alldots.app.domain.spaceId
 import cz.alldots.app.domain.takesFromViewer
+import cz.alldots.app.domain.then
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
@@ -94,6 +96,7 @@ class ItemViewModel internal constructor(
     private var waited: WaitingEdit? = null
     private val host = FlowHost<ItemState, ItemEffect>(viewModelScope, { state.value }, { update(it) }, { emit(it) })
     private val moveProject = MoveProject(writes)
+    private val loadProjects = LoadProjectContext(reads)
     private val page = ItemPageFlow(host, reads, writes, itemId)
     private val preview = ItemPreviewFlow(host, reads)
     private val deletion = ItemDeletionFlow(host, reads, writes, itemId, undo)
@@ -356,7 +359,8 @@ class ItemViewModel internal constructor(
     }
 
     /** Whether [key] is the parent of a project, which is written as a move of the project. */
-    private fun writesParent(key: String): Boolean = key == PROJECT_PARENT_KEY && detail?.projects != null
+    private fun writesParent(key: String): Boolean =
+        key == PROJECT_PARENT_KEY && detail?.database?.nestsProjects == true
 
     private fun moveParent(parentId: String?) {
         val current = detail ?: return
@@ -371,8 +375,9 @@ class ItemViewModel internal constructor(
         }
         val tree = current.projects?.tree
         mutate(PROJECT_PARENT_KEY, afterDone = moved) {
-            if (tree == null) writes.moveProject(itemId, parentId, shown)
-            else moveProject(tree, itemId, parentId, shown)
+            // A tree the page could not read is read again, so no parent is written without its checks.
+            if (tree != null) moveProject(tree, itemId, parentId, shown)
+            else loadProjects(current.database).then { moveProject(it.tree, itemId, parentId, shown) }
         }
     }
 

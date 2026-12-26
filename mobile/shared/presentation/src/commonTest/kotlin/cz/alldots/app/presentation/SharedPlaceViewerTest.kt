@@ -400,7 +400,7 @@ class SharedPlaceViewerTest : ProjectSectionsTestBase() {
         vm.close()
     }
 
-    @Test fun `a drop and a table edit of a subproject that is only read write nothing`() = runTest(dispatcher) {
+    @Test fun `a drop, a table edit and a deletion of a read-only subproject write nothing`() = runTest(dispatcher) {
         sharedList()
         val vm = openShared()
 
@@ -410,6 +410,25 @@ class SharedPlaceViewerTest : ProjectSectionsTestBase() {
 
         assertTrue(fake.updates.isEmpty())
         assertTrue(fake.projectMoves.isEmpty())
+        vm.onAction(CollectionAction.Table.Delete(listOf("p2", "p1")))
+        runCurrent()
+        assertEquals(listOf("delete:p1"), fake.calls.filter { it.startsWith("delete:") })
+        vm.close()
+    }
+
+    @Test fun `an item created on the screen of a shared project opens in its space`() = runTest(dispatcher) {
+        serve()
+        val vm = CollectionViewModelFactory(fake, fake, own = SPACE)
+            .collectionViewModel(CollectionTarget.Whole("projects", null))
+        val effects = mutableListOf<CollectionEffect>()
+        val collector = launch { vm.effects.collect { effects += it } }
+        runCurrent()
+
+        vm.onAction(CollectionAction.Write.Create("New"))
+        runCurrent()
+
+        assertEquals(listOf<CollectionEffect>(CollectionEffect.OpenItem("new", "projects", "space-a")), effects)
+        collector.cancel()
         vm.close()
     }
 }

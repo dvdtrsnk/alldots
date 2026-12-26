@@ -122,6 +122,28 @@ class ItemProjectTest : MainDispatcherTest() {
             vm.close()
         }
 
+    @Test fun `a parent of a project whose tree cannot be read is refused and nothing is written`() =
+        runTest(dispatcher) {
+            val edits = listOf(
+                ItemAction.Edit.AddTarget("parent", "d"),
+                ItemAction.Edit.RemoveTarget("parent", "d"),
+            )
+            for (edit in edits) {
+                fake.schemaAnswer = { RepositoryResult.Content(testSchema.withDatabase(nestedProjectsDb)) }
+                fake.itemAnswer = { RepositoryResult.Content(parentProject) }
+                fake.queryAnswer = { _, _ -> failure(FailureKind.UNAVAILABLE) }
+                val vm = factory.itemViewModel("a", "projects")
+                runCurrent()
+
+                vm.onAction(edit)
+                runCurrent()
+
+                assertEquals(ItemWriteFailure("parent", FailureKind.UNAVAILABLE), vm.state.value.writeFailure, "$edit")
+                assertTrue(fake.projectMoves.isEmpty() && fake.calls.none { "parent" in it }, fake.calls.toString())
+                vm.close()
+            }
+        }
+
     // Counting the subprojects.
 
     @Test fun `the related collections count the subprojects too until the person leaves them out`() =

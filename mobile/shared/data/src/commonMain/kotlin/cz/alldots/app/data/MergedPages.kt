@@ -10,7 +10,6 @@ import cz.alldots.app.domain.QUERY_ALL_LIMIT
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.SharedProject
 import cz.alldots.app.domain.Tenant
-import cz.alldots.app.domain.map
 import cz.alldots.app.domain.spaceId
 import io.ktor.http.HttpMethod
 import io.ktor.http.encodeURLPathPart

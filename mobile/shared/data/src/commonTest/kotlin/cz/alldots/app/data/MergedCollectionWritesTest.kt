@@ -114,9 +114,9 @@ class MergedCollectionWritesTest {
             )
 
             val sent = world.sent()
-            assertEquals(listOf("$MINE $PLACE", "s1 PATCH /api/items/root"), sent.map { it.first })
-            assertEquals("""{"areas":["work"]}""", sent.first().second)
-            assertTrue("tags" !in sent.last().second)
+            assertEquals(listOf("s1 PATCH /api/items/root", "$MINE $PLACE"), sent.map { it.first })
+            assertEquals("""{"areas":["work"]}""", sent.last().second)
+            assertTrue("tags" !in sent.first().second)
         }
 
     @Test fun `clearing the areas of a shared project sends an empty list`() = runTest {

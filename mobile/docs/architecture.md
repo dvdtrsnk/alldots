@@ -1654,6 +1654,9 @@ What a write of a screen does where the person shares projects:
 | a project to a parent in another tenant | a question and a move of the item (`NeedsItemMove`) |
 | the deletion of the root of a shared project | refused |
 
+A health record of a shared project is read-only for every member, editors included. A write of a project's areas
+together with other values writes the areas last.
+
 A viewer of a shared project may change `pinned`, its areas, the parent of its root and every property the schema
 marks `personal`, which are their own; every other write to a row they only read is ignored.
 

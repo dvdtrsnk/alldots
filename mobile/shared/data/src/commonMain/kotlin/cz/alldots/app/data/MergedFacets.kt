@@ -9,7 +9,6 @@ import cz.alldots.app.domain.FacetValue
 import cz.alldots.app.domain.FieldValue
 import cz.alldots.app.domain.PropertyKind
 import cz.alldots.app.domain.Tenant
-import cz.alldots.app.domain.map
 
 /** The counts of the facets of a list of several tenants. */
 internal class MergedFacets(private val selections: TenantSelections, private val pages: MergedPages) {

@@ -353,11 +353,11 @@ class SharedMergeEdgeTest {
         assertEquals(listOf(3), counted.single().values.map { it.count })
     }
 
-    @Test fun `nothing else of a project is written where its place is not`() = runTest {
+    @Test fun `the place of a project is not written where the rest of the write is refused`() = runTest {
         val server = ScriptedTenants().apply {
             projects = listOf(Shared("s1", "root"))
             add("s1", row("root"))
-            failingRequests += "PUT /api/shared-projects"
+            failingRequests += "s1 PATCH"
         }
         val reads = server.reads()
         val projects = server.database(reads, "projects")
@@ -367,7 +367,7 @@ class SharedMergeEdgeTest {
         val result = writes(server, reads).update(projects, "root", "1", changes, null)
 
         assertIs<RepositoryResult.Failure>(result)
-        assertTrue(server.requests.none { it.startsWith("s1 PATCH") })
+        assertTrue(server.requests.none { "PUT /api/shared-projects" in it })
     }
 
     @Test fun `copies that could not be read are asked for again`() = runTest {

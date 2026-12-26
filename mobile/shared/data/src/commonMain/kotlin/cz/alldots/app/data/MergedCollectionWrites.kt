@@ -104,10 +104,8 @@ class MergedCollectionWrites(
             }
         }
         val areas = (values[WorkKeys.TAGS] as? FieldValue.Choices)?.keys.orEmpty()
-        val placed = shared.sharedProjects.setPlace(itemId, PlaceChange.Areas(areas))
-        // Nothing else is written where the place is not, so a failure means the item is as it was.
-        if (placed is RepositoryResult.Failure) return placed
         val rest = values - WorkKeys.TAGS
+        // The place goes last: a refused write of the rest, such as of a stale version, leaves the areas as they were.
         val written = if (rest.isEmpty()) {
             null
         } else {
@@ -115,7 +113,9 @@ class MergedCollectionWrites(
                 writes(tenant).update(theirs, itemId, version, rest, over?.minus(WorkKeys.TAGS))
             }
         }
-        return if (written is RepositoryResult.Failure) written else reads.itemIn(tenant, itemId)
+        if (written is RepositoryResult.Failure) return written
+        val placed = shared.sharedProjects.setPlace(itemId, PlaceChange.Areas(areas))
+        return if (placed is RepositoryResult.Failure) placed else reads.itemIn(tenant, itemId)
     }
 
     /** [changes] with the place of a new pin among those of every tenant, where the list is a merged one. */
