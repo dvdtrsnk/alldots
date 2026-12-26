@@ -35,6 +35,9 @@ data class SempFinding(
     val canForbid: Boolean,
 )
 
+/** The instructions waiting to be accepted or discarded, as one Markdown text. */
+data class SempProposedText(val text: String, val savedByName: String?)
+
 data class SempToolRow(
     val registrationId: String,
     val label: String,
@@ -162,6 +165,10 @@ data class SempProjectAgentState(
     val changeFailed: Boolean = false,
     val hasUnsavedInstructions: Boolean = false,
     val refusedInstructions: Map<SempSection, String> = emptyMap(),
+    /** What others proposed for the instructions; only in the person's own project, while they may edit. */
+    val proposed: SempProposedText? = null,
+    /** While the proposal is being accepted or discarded. */
+    val answeringProposal: Boolean = false,
 ) {
     /**
      * An answer that adds its line gives the instructions a new version, so the finding is not answered while a write
@@ -189,6 +196,11 @@ sealed interface SempProjectAgentAction {
     data class SaveSection(val section: SempSection, val from: String, val text: String) : Edit
 
     data object RetrySave : Edit
+
+    /** Takes what is proposed as the instructions; it replaces all four parts. */
+    data object AcceptProposal : Edit
+
+    data object DiscardProposal : Edit
 
     data class ResolveDrift(val answer: SempDriftAnswer) : Edit
 
