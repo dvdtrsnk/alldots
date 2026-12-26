@@ -65,7 +65,9 @@ private fun CalendarGestureViewModel.tickInSpace(task: CalendarEntry, inEventId:
         ended = { succeeded -> answered.ended(tick, succeeded && write != null) },
     ) { entry, event ->
         write = taskStatusWrite(entry, event, tick.wanted, tick.saw, answered.lastStatus(entry.id))
-        write?.let { edit.setStatus(entry, event, it) } ?: RepositoryResult.Content(Unit)
+        val ticked = write?.let { edit.setStatus(entry, event, it) } ?: RepositoryResult.Content(Unit)
+        // As a tick of a personal task, one of a task's own row can be taken back.
+        if (write != null && !skip && event == null) ticked.then { undo?.toggled(entry) } else ticked
     }
 }
 
