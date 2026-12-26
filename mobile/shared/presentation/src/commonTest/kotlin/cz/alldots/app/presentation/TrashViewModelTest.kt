@@ -399,6 +399,31 @@ class TrashViewModelTest : MainDispatcherTest() {
             vm.close()
         }
 
+    @Test fun `a restore refused as a whole stays told through every reload until dismissed`() = runTest(dispatcher) {
+        val changes = MutableSharedFlow<Unit>()
+        val vm = viewModel(ScriptedTrash(restore = { RepositoryResult.Failure(FailureKind.UNAVAILABLE) }), changes)
+        runCurrent()
+        vm.onAction(TrashAction.Restore("i1"))
+        runCurrent()
+
+        val reloads = listOf<suspend () -> Unit>(
+            { changes.emit(Unit) },
+            { vm.onAction(TrashAction.Retry) },
+            { vm.onAction(TrashAction.SelectTab(TrashTab.DATABASES)) },
+        )
+        for (reload in reloads) {
+            reload()
+            runCurrent()
+            assertEquals(FailureKind.UNAVAILABLE, vm.state.value.writeFailure?.kind)
+        }
+        vm.onAction(TrashAction.DismissFailure)
+        vm.onAction(TrashAction.Retry)
+        runCurrent()
+
+        assertNull(vm.state.value.writeFailure)
+        vm.close()
+    }
+
     @Test fun `restoring a database sends its id as a database`() = runTest(dispatcher) {
         val answer = listOf(AccountRestoreResult("d1", AccountRestoreStatus.RESTORED))
         val trash = ScriptedTrash(restore = { RepositoryResult.Content(answer) })

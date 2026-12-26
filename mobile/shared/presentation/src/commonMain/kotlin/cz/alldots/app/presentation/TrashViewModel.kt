@@ -24,7 +24,7 @@ class TrashViewModel internal constructor(
     private var loadJob: Job? = null
     private var cursor: String? = null
 
-    /** The part of the last restore that failed; it stays told while the list is read again. */
+    /** Why the last restore failed, in whole or in part; it stays told while the list is read again. */
     private var unrestored: Failed? = null
 
     init {
@@ -145,7 +145,10 @@ class TrashViewModel internal constructor(
             }
             ensureActive()
             when (result) {
-                is Answer.Rejected -> update { it.copy(working = false, writeFailure = Failed(result.kind)) }
+                is Answer.Rejected -> {
+                    unrestored = Failed(result.kind)
+                    update { it.copy(working = false, writeFailure = unrestored) }
+                }
                 is Answer.Done -> {
                     emit(result.value.toEffect(before))
                     unrestored = result.value.firstNotNullOfOrNull { it.failure }?.let { Failed(it) }
