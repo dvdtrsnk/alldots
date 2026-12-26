@@ -85,6 +85,18 @@ Exact changes in `issues/items/sp-e041f496-0481-4f23-9964-e2b9ced3bb7f.md`:
 - `````   - `tasks/defaultAssignees.ts` gives a new task without the key `assignees` to `requestedByUserId` first; only then does a writer with `agentProjectItemId` mean nobody. ````` became `````   - `tasks/defaultAssignees.ts` already gives a new task without the key `assignees` to `requestedByUserId` first; only then does a writer with `agentProjectItemId` mean nobody. `````
 - ````` backend/packages/data/src/chokePoint/writerKind.ts, backend/packages/data/src/tasks/defaultAssignees.ts, backend/packages/data/src/{calendar ````` became ````` backend/packages/data/src/{calendar `````
 
+## Whom the end of a membership takes off a task (2026-12-26)
+
+Question: section 3 takes "this one person only" out of `assignees`. What about a second former member on the same task, whose own job still waits? Decided by the controller; the code of 11/16 does it (`tasks/carriedAssignees.ts`).
+
+- **They go with the first one, and every active member stays** (chosen). A write of `assignees` may name active members only, so one that kept the second former member would be refused, and the first job could never finish while it waits for the other.
+- *Take out one person only* is rejected for that reason. *Let this write name a former member* is rejected: it would open the rule of the choke point for a name that the next job takes out anyway.
+
+Exact changes in `issues/items/sp-fff1bb0e-bcbd-42f5-bc48-c5c7236ddf42.md`:
+
+- ````` takes out this one person only. ````` became ````` takes out this person, and with them anyone else on that task who is no longer an active member, whom a write may not name; every active member stays. A leave and a removal do the same. `````
+- ````` A task given to somebody else before it ran keeps them. ````` became ````` A task given to somebody else before it ran keeps them. A task that two members with deleted accounts and an active one share keeps the active one alone after the first of the two jobs, and the second changes nothing. `````
+
 ## Actor and model
 
-Actor: claude-delegated-by-david, in thr_i2njp3g943 for the controller thr_47nas5ebvw. Model: claude-opus-5-6. Date: 2026-12-25, *How a deleted account leaves its open tasks* and *Which issue adds `requestedByUserId`* 2026-12-26.
+Actor: claude-delegated-by-david, in thr_i2njp3g943 for the controller thr_47nas5ebvw. Model: claude-opus-5-6. Date: 2026-12-25, the sections after the first *Exact changes* 2026-12-26.
