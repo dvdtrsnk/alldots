@@ -640,9 +640,10 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
     successor of the same member that is not `merged` takes the
     ended binding's `private_details`; a `merged` one and another member's keep them true. The description and link the
     space has stay there in every case. With no such binding the Event has none until one qualifies (below): it stays a space Event and nothing is written to a
-    provider for it. The ending runs in the transaction of the change that causes it, whatever its scope, and queues the
-    pairing job of the Event (`{ eventId }`) with it; the successor is chosen only in the space's scope, by that job or
-    a later takeover, so the Event has no source until then. A
+    provider for it. An ending through `endBindingsWithHandover` runs in the transaction of the change that causes it, whatever
+    its scope, and queues the pairing job of the Event (`{ eventId }`) with it; the successor is chosen only in the
+    space's scope, by that job or a later takeover, so the Event has no source until then. A deletion the sync sees
+    (`endEventSource`) chooses the successor in its own space transaction. A
     member's sync pass sets `writable` on the member's active bindings of each calendar it lists to match that
     calendar's `readOnly`, for the rows that differ, so a calendar that became read-only at the provider is not
     chosen. After a handover the binding's sync, the write guard (with

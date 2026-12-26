@@ -58,7 +58,7 @@ interface Caller {
   headers: Record<string, string>;
 }
 
-type Method = "GET" | "POST" | "PUT" | "PATCH";
+type Method = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
 
 describe("calendar binding routes", () => {
   let adminPool: Pool;
@@ -317,12 +317,25 @@ describe("calendar binding routes", () => {
       [viewer, "guestsInvited"],
     ] as const) {
       expect(locked.parse(await read(call(reader, "GET", `${space}/items/${eventId}`))).calendarLock).toBe(lock);
-      const withPath = call(reader, "GET", `${space}/items/${eventId}?include=path`);
-      expect(locked.parse(await read(withPath)).calendarLock).toBe(lock);
+      const answered = locked.extend({ path: z.array(z.object({ calendarLock: z.string().nullable().optional() })) });
+      const detail = answered.parse(await read(call(reader, "GET", `${space}/items/${eventId}?include=path`)));
+      expect([detail.calendarLock, detail.path.at(-1)?.calendarLock]).toEqual([lock, lock]);
       expect(await inList(call(reader, "POST", `${space}/databases/${eventsDatabase}/query`, {}))).toBe(lock);
       expect(await inList(call(reader, "POST", `${space}/views/${views[0]!.id}/query`, {}))).toBe(lock);
       const timeline = `${space}/calendar/timeline?from=2026-11-26&to=2026-11-26&shape=compact`;
       expect(await inList(call(reader, "GET", timeline))).toBe(lock);
+    }
+
+    expect((await call(member, "DELETE", `${space}/items/${eventId}`)).status).toBeLessThan(300);
+    const trash = z.object({
+      items: z.array(z.object({ item: z.object({ id: z.string(), calendarLock: z.string().nullable().optional() }) })),
+    });
+    for (const [reader, lock] of [
+      [member, null],
+      [viewer, "guestsInvited"],
+    ] as const) {
+      const listedTrash = trash.parse(await read(call(reader, "GET", `${space}/trash/items`)));
+      expect(listedTrash.items.find((entry) => entry.item.id === eventId)?.item.calendarLock).toBe(lock);
     }
   });
 

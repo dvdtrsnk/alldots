@@ -3,6 +3,7 @@ import type { Pool, PoolClient } from "pg";
 import { z } from "zod";
 import type { ModuleCatalogs } from "@alldots/module-registry";
 import { getCalendarClock, type CalendarClock } from "../calendarTime.js";
+import { withCalendarLocks } from "../calendar/calendarLockRead.js";
 import { requireSingleRow, withSavepoint, withTransaction, type Queryable } from "../db/pool.js";
 import * as databasesStore from "../chokePoint/databasesStore.js";
 import { databaseRestoreWithClient } from "../chokePoint/databaseOps.js";
@@ -407,7 +408,7 @@ function daysUntil(clock: CalendarClock, purgeAt: Date, now: Date): number {
  * System databases are named in the caller's `users.locale`.
  */
 export function createTrashItemsRouteHandler(pool: Pool) {
-  return async (ctx: RouteLocale & RouteUrl): Promise<CustomRouteResult> => {
+  return async (ctx: RouteLocale & RouteUser & RouteUrl): Promise<CustomRouteResult> => {
     const url = requestUrl(ctx.req);
     const limit = readLimit(url.searchParams.get("limit"));
     const cursor = readCursor(url.searchParams.get("cursor"));
@@ -441,7 +442,19 @@ export function createTrashItemsRouteHandler(pool: Pool) {
       };
     });
     const nextCursor = page.hasMore && last ? encodeCursor({ at: last.deleted_at_exact, id: last.id }) : null;
-    return { status: 200, body: { items, totalCount: page.totalCount, nextCursor } };
+    const locked = await withCalendarLocks(
+      pool,
+      ctx.identity.user.id,
+      items.map((entry) => entry.item),
+    );
+    return {
+      status: 200,
+      body: {
+        items: items.map((entry, index) => ({ ...entry, item: locked[index] })),
+        totalCount: page.totalCount,
+        nextCursor,
+      },
+    };
   };
 }
 
