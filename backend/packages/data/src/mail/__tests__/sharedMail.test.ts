@@ -1126,5 +1126,4 @@ describe("the mail of a shared project", () => {
 
     expect(await mailRows()).toEqual([]);
   });
-
 });

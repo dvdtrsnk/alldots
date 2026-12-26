@@ -50,17 +50,17 @@ function findSpaceDisagreements(
   definitions: readonly MountedRoute[],
   matrix: readonly RouteMatrixEntry[],
 ): MountedRoute[] {
-  const answering = (candidate: RouteMatrixEntry): MountedRoute | undefined =>
-    definitions.find(
-      (definition) =>
-        definition.method === candidate.method &&
-        pathPatternToRegExp(definition.path).test(candidate.path.split("?")[0]!),
-    );
-  const apiEntries = matrix.filter((candidate) => candidate.surface === "api");
+  const patterns = definitions.map((definition) => ({ definition, pattern: pathPatternToRegExp(definition.path) }));
+  const disagreeing = new Set<MountedRoute>();
+  for (const candidate of matrix.filter((entry) => entry.surface === "api")) {
+    const path = candidate.path.split("?")[0]!;
+    const answering = patterns.find(
+      ({ definition, pattern }) => definition.method === candidate.method && pattern.test(path),
+    )?.definition;
+    if (answering && answering.space !== candidate.space) disagreeing.add(answering);
+  }
   return definitions
-    .filter((definition) =>
-      apiEntries.some((candidate) => answering(candidate) === definition && candidate.space !== definition.space),
-    )
+    .filter((definition) => disagreeing.has(definition))
     .map(({ method, path, space }) => ({ method, path, space }));
 }
 
