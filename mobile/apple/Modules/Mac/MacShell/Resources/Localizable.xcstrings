@@ -129,6 +129,22 @@
         }
       }
     },
+    "common.ok" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "OK"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "OK"
+          }
+        }
+      }
+    },
     "create.capture" : {
       "localizations" : {
         "cs" : {
@@ -545,6 +561,86 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "The project was not changed"
+          }
+        }
+      }
+    },
+    "project.lost.message %@" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "„%@“ někdo smazal, nebo už s tebou není sdílený."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%@” was deleted or is no longer shared with you."
+          }
+        }
+      }
+    },
+    "project.lost.several.message" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Někdo je smazal, nebo už s tebou nejsou sdílené."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "They were deleted or are no longer shared with you."
+          }
+        }
+      }
+    },
+    "project.lost.several.title" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Některé projekty už nejsou dostupné"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Some projects are no longer available"
+          }
+        }
+      }
+    },
+    "project.lost.title" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Projekt už není dostupný"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The project is no longer available"
+          }
+        }
+      }
+    },
+    "project.lost.unnamed" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Někdo ho smazal, nebo už s tebou není sdílený."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "It was deleted or is no longer shared with you."
           }
         }
       }
@@ -2073,6 +2169,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Projects could not be loaded. Try again"
+          }
+        }
+      }
+    },
+    "sidebar.projects.unavailable %@" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nepodařilo se načíst: %@"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Could not be loaded: %@"
           }
         }
       }

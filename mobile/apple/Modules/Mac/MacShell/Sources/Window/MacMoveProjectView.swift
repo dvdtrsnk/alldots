@@ -1,4 +1,5 @@
 import CoreKit
+import DesignSystem
 import MacKit
 import SwiftUI
 
@@ -65,13 +66,17 @@ struct MacMoveProjectView: View {
         let path: String
         /// Nil is the top level.
         let projectId: String?
+        var isShared = false
     }
 
     private var rows: [Row] {
         let title = String(localized: "project.topLevel", bundle: .module)
         let offersTop = picker.canClearParent && search.isEmpty
         return (offersTop ? [Row(id: "top", title: title, path: "", projectId: nil)] : []) + picker.candidates.map {
-            Row(id: $0.id, title: $0.title, path: $0.path.dropLast().joined(separator: " / "), projectId: $0.id)
+            Row(
+                id: $0.id, title: $0.title, path: $0.path.dropLast().joined(separator: " / "), projectId: $0.id,
+                isShared: $0.isShared
+            )
         }
     }
 
@@ -80,6 +85,7 @@ struct MacMoveProjectView: View {
             HStack(spacing: MacPanelMetrics.rowPadding) {
                 MacPanelIcon(icon: MacPageIcon(symbol: row.projectId == nil ? "arrow.up.to.line" : "folder"))
                 Text(verbatim: row.title).font(MacTypography.paletteRow).lineLimit(1).layoutPriority(1)
+                if row.isShared { SharedProjectMark().fixedSize().layoutPriority(2) }
                 Text(verbatim: row.path).font(MacTypography.caption).foregroundStyle(.secondary).lineLimit(1)
                 Spacer(minLength: 0)
             }

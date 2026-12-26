@@ -8,6 +8,7 @@ import { requireAffectedRows } from "../db/pool.js";
 import { getDatabaseByModuleId } from "../chokePoint/databasesStore.js";
 import { PAGES_MODULE_ID } from "../docs/pagesDatabase.js";
 import { TRASHED_PAGES_MAP_NAME } from "../docs/pageTrash.js";
+import { notReturnedPageSql } from "./returnedPagesStore.js";
 import { assertKnownValue } from "../dbRowValidation.js";
 import { enqueueSearchLaneJob } from "../search/searchLaneEnqueue.js";
 import type { CreatedBy, DocKind } from "../types.js";
@@ -50,7 +51,11 @@ export function enqueuePageText(client: PoolClient, itemId: string): void {
 }
 
 /** The live Pages items under any of `parentIds`, without those below them. */
-export async function listSubpageIds(client: PoolClient, parentIds: readonly string[]): Promise<string[]> {
+export async function listSubpageIds(
+  client: PoolClient,
+  parentIds: readonly string[],
+  { withoutReturned = false }: { withoutReturned?: boolean } = {},
+): Promise<string[]> {
   if (parentIds.length === 0) return [];
   const database = await getDatabaseByModuleId(client, PAGES_MODULE_ID);
   if (!database) return [];
@@ -58,18 +63,23 @@ export async function listSubpageIds(client: PoolClient, parentIds: readonly str
     `SELECT id FROM items
       WHERE tenant_id = app_tenant_default() AND database_id = $1 AND deleted_at IS NULL
         AND lower(properties ->> 'parentItemId') = ANY($2::text[])
+        AND (NOT $3::boolean OR ${notReturnedPageSql("items")})
       ORDER BY id`,
-    [database.id, parentIds],
+    [database.id, parentIds, withoutReturned],
   );
   return rows.map((row) => row.id);
 }
 
-/** Every live subpage below `rootIds`, at any depth. */
+/**
+ * Every live subpage below `rootIds`, at any depth, that a copy of those takes along: a page a sharing left there, and
+ * what is below it, is not one of them.
+ */
 export async function listSubpageTree(client: PoolClient, rootIds: readonly string[]): Promise<string[]> {
   const found = new Set<string>();
   let frontier = [...rootIds];
   while (frontier.length > 0) {
-    frontier = (await listSubpageIds(client, frontier)).filter((id) => !found.has(id) && !rootIds.includes(id));
+    const level = await listSubpageIds(client, frontier, { withoutReturned: true });
+    frontier = level.filter((id) => !found.has(id) && !rootIds.includes(id));
     for (const id of frontier) found.add(id);
   }
   return [...found];

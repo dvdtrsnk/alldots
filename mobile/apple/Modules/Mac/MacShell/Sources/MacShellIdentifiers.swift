@@ -15,6 +15,8 @@ public enum MacShellIdentifiers {
     static let projectShare = "sidebar.project.share"
     static let sidebarInvitations = "sidebar.invitations"
     static let moreInvitations = "sidebar.invitations.more"
+    static let unavailableProjects = "sidebar.projects.unavailable"
+    static let lostOk = "projectLost.ok"
     static let projectTogglePrefix = "sidebar.projectToggle."
     static let renameField = "sidebar.rename"
     static let syncWaiting = "sync.waiting"
