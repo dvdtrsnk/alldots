@@ -115,7 +115,7 @@ class ItemViewModel internal constructor(
     private val bringing = bringFlow(viewModelScope, choices, { asked -> update { it.copy(bring = asked) } }) { kind ->
         update { it.copy(writeFailure = ItemWriteFailure(null, kind)) }
     }
-    private val records = ItemRecordFlow(viewModelScope, host, copies, reads, itemId, ::loadQuietly) { detail }
+    private val records = ItemRecordFlow(host, copies, reads, itemId, ::loadQuietly) { detail }
     private val reader = reads
     private val choiceFlow = ItemChoiceFlow(host, reads, writes, { detail }, ::isBlocked) { key, call ->
         // A choice added is set on the item, which the edits that wait then saw.
@@ -482,18 +482,23 @@ class ItemViewModel internal constructor(
         val moves = moveFlow ?: return false
         val found = picker.found(action.targetId)
         val isProject = found?.databaseKey == PROJECTS_DATABASE_KEY || action.propertyKey in PROJECT_RELATIONS
-        if (current.database.key !in MOVING_DATABASES || !isProject) return false
-        val tenant = found?.tenant ?: tenants.of(action.targetId, current.item.tenant)
-        if (tenant == current.item.tenant) return false
-        val to = ProjectRef(action.targetId, found?.title.orEmpty(), spaceId = tenant.spaceId)
-        moves.request(itemId, state.value.header?.title.orEmpty(), current.item.tenant, to)
-        return true
+        return if (current.database.key !in MOVING_DATABASES || !isProject) {
+            false
+        } else {
+            val tenant = found?.tenant ?: tenants.of(action.targetId, current.item.tenant)
+            if (tenant == current.item.tenant) {
+                false
+            } else {
+                val to = ProjectRef(action.targetId, found?.title.orEmpty(), spaceId = tenant.spaceId)
+                moves.request(itemId, state.value.header?.title.orEmpty(), current.item.tenant, to)
+                true
+            }
+        }
     }
 
     /** Whether a person who only reads may still do [action]: it changes the parent of the root of a shared project. */
     private fun placesProject(action: ItemAction): Boolean {
-        val current = detail ?: return false
-        if (current.projects == null || !current.item.takesFromViewer(current.database, PROJECT_PARENT_KEY)) {
+        if (detail?.let { it.projects != null && it.item.takesFromViewer(it.database, PROJECT_PARENT_KEY) } != true) {
             return false
         }
         return when (action) {

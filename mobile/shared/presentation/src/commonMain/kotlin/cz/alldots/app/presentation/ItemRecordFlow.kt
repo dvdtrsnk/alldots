@@ -8,7 +8,6 @@ import cz.alldots.app.domain.RECORD_TASKS_KEY
 import cz.alldots.app.domain.SharedCopiesRepository
 import cz.alldots.app.domain.Tenant
 import cz.alldots.app.domain.spaceId
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
@@ -22,7 +21,6 @@ private const val RECORD_PROJECTS_KEY = "projects"
  * first and is never queued; and the person's own record opens as the original.
  */
 internal class ItemRecordFlow(
-    private val scope: CoroutineScope,
     private val host: FlowHost<ItemState, ItemEffect>,
     private val copies: SharedCopiesRepository?,
     private val reads: CollectionReads,
@@ -90,7 +88,7 @@ internal class ItemRecordFlow(
             current.database.key == HEALTH_RECORDS && key == RECORD_PROJECTS_KEY && spaceId == null -> {
                 val projectSpace = target?.tenant?.spaceId ?: return write()
                 job?.cancel()
-                job = scope.launch {
+                job = host.scope.launch {
                     val shown = source.spacesShowing(itemId)
                     ensureActive()
                     if (projectSpace in shown) {
@@ -111,7 +109,7 @@ internal class ItemRecordFlow(
     private fun askForShown(spaceId: String, key: String, targetId: String, write: () -> Unit) {
         val current = detail() ?: return
         job?.cancel()
-        job = scope.launch {
+        job = host.scope.launch {
             val record = (answer { reads.item(targetId, emptyList()) } as? Answer.Done)?.value?.sharedRecord
             ensureActive()
             when {
@@ -134,7 +132,7 @@ internal class ItemRecordFlow(
         val removal = pending ?: return
         val source = copies ?: return
         dismiss()
-        job = scope.launch {
+        job = host.scope.launch {
             val removed = answer {
                 source.takeOut(
                     ItemAddress(removal.itemId, removal.tenant),
@@ -163,7 +161,7 @@ internal class ItemRecordFlow(
         if (source == null || databaseKey != HEALTH_RECORDS || tenant == Tenant.Personal) {
             return emit(ItemEffect.OpenItem(id, databaseKey, tenant.spaceId))
         }
-        scope.launch {
+        host.scope.launch {
             val original = source.originalRecord(id)
             ensureActive()
             val opened = original?.let { ItemEffect.OpenItem(it, databaseKey) }

@@ -86,7 +86,8 @@ internal class BringCopyFlow(
         val asked = request
         val shown = question
         val project = projectId
-        if (asked == null || shown == null || project == null || busy) return
+        if (asked == null || shown == null) return
+        if (project == null || busy) return
         set(shown.copy(phase = BringPhase.BRINGING))
         job = scope.launch {
             val address = made ?: when (val brought = answer { copies.bring(project, asked.itemId) }) {

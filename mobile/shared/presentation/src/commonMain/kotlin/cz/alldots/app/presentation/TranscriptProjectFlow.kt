@@ -81,10 +81,12 @@ internal class TranscriptProjectFlow(
 
     private fun pick(projectId: String?) {
         if (host.state.picker == null) return
-        val project = projectId?.let { id -> offered.firstOrNull { it.id == id } ?: return }
+        val project = projectId?.let { id -> offered.firstOrNull { it.id == id } }
+        if (projectId != null && project == null) return
         close()
         val current = host.state.project
-        if (current != null && !current.inherited && current.id == projectId) return
-        move.request(transcriptId, host.state.title, choices.from, project)
+        if (current == null || current.inherited || current.id != projectId) {
+            move.request(transcriptId, host.state.title, choices.from, project)
+        }
     }
 }
