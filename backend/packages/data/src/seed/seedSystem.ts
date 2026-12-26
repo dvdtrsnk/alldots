@@ -43,7 +43,7 @@ import { seedTenDatabasesInTransaction } from "./seedTenDatabases.js";
 import { TASKS_DAY_ROLLOVER_ACTION_ID, TASKS_DAY_ROLLOVER_HEARTBEAT } from "../tasks/tasksDayRolloverAction.js";
 import { createJournalWeeklyCleanupHeartbeat } from "../journal/journalWeeklyCleanupAction.js";
 import { seedLibraryModuleInTransaction } from "./seedLibraryModule.js";
-import { seedEmailModuleInTransaction } from "./seedEmailModule.js";
+import { seedEmailModuleInTransaction, seedSharedMailDatabasesInTransaction } from "./seedEmailModule.js";
 import { seedInboxPipelineInTransaction } from "./seedInboxPipeline.js";
 import { INBOX_MODULE_ID } from "./inboxPipelineKeys.js";
 import { SEEDED_DEFAULT_INBOX_TYPES_KEY, SEEDED_DEFAULT_INBOX_TYPES_NAME } from "../inbox/defaultInboxTypes.js";
@@ -429,6 +429,14 @@ async function seedSpaceInTransaction(
     "space",
   );
 
+  const sharedMail = await seedSharedMailDatabasesInTransaction(client, {
+    ownerProjectItemId: projectItemId,
+    projectsDatabaseId: databases.projects.id,
+    companiesDatabaseId: databases.companies.id,
+    filesDatabaseId: databases.files.id,
+    computedKeyRegistry,
+  });
+
   await createHeartbeat(client, {
     projectItemId,
     name: "Manifest drift check",
@@ -445,13 +453,16 @@ async function seedSpaceInTransaction(
   if (!eventsProperty) {
     throw new Error("Files.events property not found after seedTenDatabasesInTransaction");
   }
-  // No Emails, so no attachments relation for the trigger to skip.
   await createHeartbeat(client, {
     projectItemId,
     name: "Files transcription trigger",
     rule: { kind: "onItemEvent", databaseId: databases.files.id, event: "create" },
     actionId: FILES_TRANSCRIPTION_TRIGGER_ACTION_ID,
-    actionConfig: { filesDatabaseId: databases.files.id, eventsRelationPropertyId: eventsProperty.id },
+    actionConfig: {
+      filesDatabaseId: databases.files.id,
+      attachmentsRelationPropertyId: sharedMail.attachmentsRelationPropertyId,
+      eventsRelationPropertyId: eventsProperty.id,
+    },
   });
   await createHeartbeat(client, {
     projectItemId,

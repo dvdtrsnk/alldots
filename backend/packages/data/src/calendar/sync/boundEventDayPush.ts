@@ -4,10 +4,12 @@
 // provider first and then the two tenants in transactions of their own, in an order a repeat after a stop can carry on
 // from: a new exception's state is stored before its item is marked, so that the repeat finds the state; a cancelled day
 // is on the space series before it is in the snapshot, so that no push of the series takes it for a day given back.
+import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import type { PoolClient } from "pg";
 import { getItemById } from "../../chokePoint/itemsStore.js";
 import { withTransaction } from "../../db/pool.js";
+import { ValidationError } from "../../errors.js";
 import { inPersonalTenantOf, inPersonalTenantScopeOf } from "../../tenancy/userTenants.js";
 import type { ItemRow } from "../../types.js";
 import { exceptionDatesWith, namesStart, occurrenceDayOf } from "../cancelledOccurrences.js";
@@ -27,7 +29,22 @@ import {
   type PutRemoteEventResult,
   type RemoteEventFields,
 } from "./adapter.js";
-import { boundDayFields, boundStartOf, tellCancelledChange, type StoredRead } from "./boundEventOverwritten.js";
+import { mergeKeptDay, replacedSinceBrought, type RestoredDay, valuesOf } from "./boundEventDay.js";
+import {
+  forgetKeptDay,
+  getKeptDay,
+  storeRestoredDay,
+  type KeptDay,
+  type KeptDayKey,
+} from "./boundEventKeptDayStore.js";
+import {
+  boundDayFields,
+  boundStartOf,
+  notifyOverwritten,
+  notifyReplaced,
+  tellCancelledChange,
+  type StoredRead,
+} from "./boundEventOverwritten.js";
 import {
   adapterFor,
   calendarOf,
@@ -42,11 +59,10 @@ import {
   type PushContext,
 } from "./boundEventPushContext.js";
 import { recordBoundEventPushRefusal, recordBoundEventPushRuleWait } from "./boundEventPushStore.js";
-import { writeAsSource } from "./boundEventSync.js";
+import { applyBoundChangeInSpace, writeAsSource } from "./boundEventSync.js";
 import { storedReadOf, syncTagOf } from "./boundEventSyncRecord.js";
 import { enqueueCalendarAccountSync } from "./calendarAccountSyncEnqueue.js";
 import {
-  forgetBoundSeriesDay,
   getBoundEventRemoteStateOfSpaceEvent,
   insertBoundEventRemoteState,
   listBoundEventRemoteStates,
@@ -64,7 +80,14 @@ import {
   SERIES_READ_PUSH_CODE,
 } from "./eventPushStore.js";
 import { endpointOf, readPushedEvent, refOf, refuseHiddenWrite, type Endpoint } from "./eventPushEndpoint.js";
-import { baseFieldsOf, hasUnseenDetails, participantsOf, snapshotFields, snapshotOf } from "./remoteEventPatch.js";
+import {
+  baseFieldsOf,
+  hasUnseenDetails,
+  localEventFields,
+  participantsOf,
+  snapshotFields,
+  snapshotOf,
+} from "./remoteEventPatch.js";
 
 interface DayCalendar {
   endpoint: Endpoint;
@@ -79,17 +102,30 @@ interface DayTarget extends DayCalendar {
 export type DayPlan =
   /** The series lost the day, or the item is cancelled, so the change that waits is lost. */
   | ({ kind: "loseDay" } & DayCalendar)
-  /** A pass has still to give the provider's exception of the day its item, or to settle what the member changed there. */
-  | ({ kind: "awaitException" } & DayCalendar)
+  /**
+   * A pass has still to give the provider's exception of the day its item, or to settle what the member changed there.
+   * `replaces`: the exception stands for the restored day, so what a trash kept of it goes.
+   */
+  | ({ kind: "awaitException"; replaces?: KeptDayKey } & DayCalendar)
   /** The provider hides the rule of the series, so what the calendar has of the day is not known. */
   | ({ kind: "awaitRule" } & DayTarget)
   /** Another space Event holds the provider's exception of the day, which the write would replace. */
-  | ({ kind: "dayConflict" } & DayTarget)
-  | ({ kind: "createDay"; fields: RemoteEventFields; start: LocalStart } & DayTarget)
+  | ({ kind: "dayConflict"; replaces?: KeptDayKey } & DayTarget)
+  | ({ kind: "createDay"; fields: RemoteEventFields; start: LocalStart; restored: Restored | null } & DayTarget)
   /** `fields` are the series' with the day excluded, `null` when the calendar has it so already. */
   | ({ kind: "cancelDay"; day: string; fields: RemoteEventFields | null } & DayTarget);
 
 type NoDayPlan = { kind: "nothing" } | { kind: "failed"; code: string };
+
+/** The restore of a day whose trash kept the member's version. */
+interface Restored {
+  row: KeptDay;
+  /** The item as the provider would have it. */
+  held: RemoteEventFields;
+  /** The item as the provider would have it, without the merge. */
+  sent: RemoteEventFields;
+  merge: RestoredDay;
+}
 
 /** What the provider needs of an occurrence item that has no state in the member's calendar. In the member's tenant. */
 export async function planDayPush(
@@ -126,7 +162,9 @@ export async function planDayPush(
 
   const isRestore = isRestoredDayCode(lastErrorCode);
   if (!isRestore && (await isLost(client, item, series))) return { ...day, kind: "loseDay" };
-  const sides = boundDayFields(target, state);
+  const key = { spaceTenantId: spaceId, spaceEventId: series.id, day: dayOfStart(start) };
+  const row = isRestore ? await getKeptDay(client, key) : null;
+  const sides = boundDayFields(target, state, row?.kept ?? null);
   if (sides === null) return { kind: "failed", code: "invalidEvent" };
   if (!isRestore) {
     if (lostEventFields(sides.unchanged, sides.fields).length === 0) return { kind: "nothing" };
@@ -136,8 +174,17 @@ export async function planDayPush(
     if (wasHeld && !hadPass(context)) return { ...day, kind: "awaitException" };
   }
   if (isReadOnly) return { kind: "failed", code: "calendarNotWritable" };
-  const held = await heldException(client, day, spaceId, dayOfStart(start));
-  return held ?? { ...day, kind: "createDay", fields: sides.fields, start };
+  const held = await heldException(client, day, spaceId, key.day);
+  if (held !== null) {
+    const isReplacing = row !== null && (held.kind === "awaitException" || held.kind === "dayConflict");
+    return isReplacing ? { ...held, replaces: key } : held;
+  }
+  if (row === null) return { ...day, kind: "createDay", fields: sides.fields, start, restored: null };
+  const shown = localEventFields(item.properties, target.spaceZone, true);
+  if (shown === null) return { kind: "failed", code: "invalidEvent" };
+  const merge = mergeKeptDay(row, { held: shown, sent: sides.fields }, target.privateDetails);
+  const restored = { row, held: shown, sent: sides.fields, merge };
+  return { ...day, kind: "createDay", fields: merge.fields, start, restored };
 }
 
 /** Whether a sync pass of the source was applied since the push of this change last waited for one. */
@@ -169,6 +216,12 @@ async function heldException(
 
 /** Carries out the plan with no transaction open, from the space's scope. */
 export async function pushDay(context: PushContext, plan: DayPlan): Promise<CalendarEventPushResult> {
+  if ((plan.kind === "awaitException" || plan.kind === "dayConflict") && plan.replaces !== undefined) {
+    const { replaces } = plan;
+    await inPersonalTenantScopeOf(context.pool, context.target.userId, () =>
+      storeInMemberTenant(context, plan, (client) => forgetKeptDay(client, replaces)),
+    );
+  }
   switch (plan.kind) {
     case "loseDay":
       return loseDay(context, plan);
@@ -259,7 +312,16 @@ async function createDay(
   plan: Extract<DayPlan, { kind: "createDay" }>,
 ): Promise<CalendarEventPushResult> {
   const { spaceId, eventItemId, target } = context;
-  const { series, fields, start } = plan;
+  const { series, start, restored, endpoint } = plan;
+  let fields = plan.fields;
+  if (restored !== null) {
+    const outcome = await restoreInSpace(context, plan, restored);
+    if ("ended" in outcome) return outcome.ended;
+    fields = outcome.fields;
+  }
+  const kept = { spaceTenantId: spaceId, spaceEventId: target.masterId, day: dayOfStart(start) };
+  // Another account would send the guests of the former one's organizer.
+  const component = restored?.row.accountItemId === endpoint.account.accountItemId ? restored.row.component : null;
   let ref;
   try {
     ref = await putUnlessChanged(context, plan, {
@@ -269,6 +331,7 @@ async function createDay(
       fields,
       icalUid: null,
       createKey: eventItemId,
+      component,
     });
   } catch (error) {
     // The provider may have lost the day since the last pass, which only the next one tells. A day it had excluded
@@ -289,7 +352,7 @@ async function createDay(
       const own = await getBoundEventRemoteStateOfSpaceEvent(client, spaceId, eventItemId, calendarItemId);
       // The day has an exception again, so what a trash kept of it is of no use from here on.
       if (own !== null) {
-        await forgetBoundSeriesDay(client, series, dayOfStart(start));
+        await forgetKeptDay(client, kept);
         return true;
       }
       if (stored.length !== 1 || stored[0]?.remoteId !== seriesRemoteId) return false;
@@ -304,13 +367,90 @@ async function createDay(
         spaceEventId: eventItemId,
         nonce: newSyncNonce(),
       });
-      await forgetBoundSeriesDay(client, series, dayOfStart(start));
+      await forgetKeptDay(client, kept);
       return true;
     }),
   );
   if (!isHeld) return retryPush(context);
   await markSentDay(context, start);
   return settle(context, "sent", null, { kind: "sent", operation: "update" });
+}
+
+/**
+ * Writes what the restore takes from the kept version into the item of the space, as the calendar sync, and then stores
+ * in the member's tenant that the item has it, before the provider is asked: from then on what the space holds is what
+ * goes out, and the notice of a value one of the two lost is written with it. Answers how the push ended, or the fields it
+ * goes on with.
+ */
+async function restoreInSpace(
+  context: PushContext,
+  plan: Extract<DayPlan, { kind: "createDay" }>,
+  { row, held, sent, merge }: Restored,
+): Promise<{ ended: CalendarEventPushResult } | { fields: RemoteEventFields }> {
+  const { spaceId, eventItemId } = context;
+  const { series, start, endpoint } = plan;
+  const { remoteId, href, calendarItemId } = series;
+  // The space takes the version as that of an exception, which has no state yet: the row has the nonce of one.
+  const version = { remoteId: `${remoteId}#${start}`, href, etag: null, seriesRemoteId: remoteId };
+  const participants = { organizer: null, attendees: [] };
+  const state: BoundRemoteEvent = {
+    calendarItemId,
+    ...version,
+    baseSnapshot: snapshotOf({ ...version, ...participants, fields: sent }),
+    spaceTenantId: spaceId,
+    spaceEventId: eventItemId,
+    nonce: row.nonce,
+  };
+  const change = {
+    kind: "update",
+    live: { row: state, binding: sourceBindingOf(context) },
+    event: { ...version, ...participants, fields: merge.fields },
+  } as const;
+  let applied;
+  try {
+    applied = await applyBoundChangeInSpace(context.pool, change, {
+      mergeOfRevision: context.revision,
+      replaces: valuesOf(held, merge.replaced),
+      takesWaiting: merge.notTaken.length > 0,
+    });
+  } catch (error) {
+    if (!(error instanceof ValidationError)) throw error;
+    const ended = await settle(context, "failed", "invalidEvent", { kind: "failed", code: "invalidEvent" });
+    return { ended };
+  }
+  if (applied.kind === "ended") return { ended: await settle(context, "sent", null, { kind: "nothing" }) };
+  if (applied.kind === "pendingPush") return { ended: { kind: "superseded" } };
+  const resumed = applied.kind === "applied" ? applied.resumed : undefined;
+  // What a run before this one brought and the space holds otherwise by now was chosen since, and stays.
+  const { privateDetails } = context.target;
+  const since =
+    resumed === undefined
+      ? new Set<never>()
+      : replacedSinceBrought(
+          snapshotFields(resumed.change.live.row.baseSnapshot),
+          { merged: merge.fields, held },
+          privateDetails,
+        );
+  const final = since.size === 0 ? merge : mergeKeptDay(row, { held, sent }, privateDetails, since);
+  const isKept = final.notTaken.length > 0 || resumed?.isNoticeDue === true;
+  // A value that a stopped run replaced and the space has chosen since is told by the notice of the kept value alone.
+  const chosenSince = new Set(valuesOf(held, final.notTaken).map((value) => JSON.stringify(value)));
+  const replaced = (applied.kind === "applied" ? (applied.replaced ?? []) : []).flatMap((notice) => {
+    const values = notice.values.filter((value) => !chosenSince.has(JSON.stringify(value)));
+    return values.length === 0 ? [] : [{ ...notice, values }];
+  });
+  await inPersonalTenantScopeOf(context.pool, context.target.userId, () =>
+    storeInMemberTenant(context, plan, async (client) => {
+      const { spaceTenantId, spaceEventId, day } = row;
+      const stored = { spaceTenantId, spaceEventId, day, ...final.stored, nonce: newSyncNonce() };
+      if (!(await storeRestoredDay(client, stored))) return;
+      const calendar = calendarOf(plan.ids, endpoint, spaceId);
+      const { name } = final.fields;
+      await notifyReplaced(client, calendar, replaced);
+      if (isKept) await notifyOverwritten(client, calendar, eventItemId, name, `restored:${randomUUID()}`);
+    }),
+  );
+  return { fields: final.fields };
 }
 
 /**
@@ -348,7 +488,8 @@ async function cancelDay(
   }
   await inPersonalTenantScopeOf(context.pool, context.target.userId, () =>
     storeInMemberTenant(context, plan, async (client) => {
-      await forgetBoundSeriesDay(client, series, day);
+      const { spaceId: spaceTenantId, target } = context;
+      await forgetKeptDay(client, { spaceTenantId, spaceEventId: target.masterId, day });
       // Another version is a later one, for the write was accepted on this one. A push of the series that merged has
       // stored its content with the former ETag.
       const [current] = await listBoundEventRemoteStates(client, [series.calendarItemId], [series.remoteId]);

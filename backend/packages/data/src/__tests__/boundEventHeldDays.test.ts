@@ -11,7 +11,14 @@ import { handleCalendarSpaceEventPairingTask } from "../calendar/sync/spaceEvent
 import { createChokePoint } from "../chokePoint/chokePoint.js";
 import { changeSpaceMemberRole, leaveSpace } from "../tenancy/spaceMembers.js";
 import { FakeCalendarProvider, hiddenEvent, syncAccountCalendars } from "../testSupport/accountCalendarFixture.js";
-import { boundEventWorlds, exceptionOf, weekly, type BoundWorld, type Person } from "../testSupport/boundEventWorld.js";
+import {
+  boundEventWorlds,
+  exceptionOf,
+  keptDays,
+  weekly,
+  type BoundWorld,
+  type Person,
+} from "../testSupport/boundEventWorld.js";
 import {
   CALDAV_SERIES_ID,
   calendarResource,
@@ -133,7 +140,8 @@ const COPIES = [
   { copy: "a viewer's copy", way: "viewer" },
   { copy: "a copy held back by the source's switch", way: "switch" },
 ] as const;
-type Way = (typeof COPIES)[number]["way"];
+/** `second`: a copy in another account of `a`'s. */
+type Way = (typeof COPIES)[number]["way"] | "second";
 
 /** `holder`'s copy `copy` of the series that `a` shared, in the calendar `calendar`; nobody changed it yet. */
 async function following(way: Way) {
@@ -141,8 +149,8 @@ async function following(way: Way) {
   const { a, b, owner } = world;
   if (way !== "switch") await worlds.writeThrough(world, a, true);
   const seriesId = await worlds.attachRemote(world, a, weekly("weekly"));
-  const holder = way === "merged" ? a : b;
-  const calendar = way === "merged" ? "other" : "work";
+  const holder = way === "merged" ? a : way === "second" ? await worlds.secondAccount(a, "second") : b;
+  const calendar = way === "merged" ? "other" : way === "second" ? "second" : "work";
   const icalUid = way === "merged" ? "own@provider.example" : SHARED_UID;
   refuseSecondExceptions(holder.fake);
   holder.fake.putEvent(calendar, weekly("copy", {}, { icalUid }));
@@ -170,8 +178,9 @@ async function following(way: Way) {
     deleteDay: (day: string) => holder.fake.deleteEvent(calendar, `copy-${day}`),
     /** The copy becomes the source of truth; no pass has read it as the source yet but for a merged one. */
     takeOver: async () => {
-      if (way === "merged") {
-        a.fake.deleteEvent("work", "weekly");
+      if (way === "merged" || way === "second") {
+        if (way === "merged") a.fake.deleteEvent("work", "weekly");
+        else a.fake.removeCalendar("work");
         await worlds.pass(a);
         return;
       }
@@ -821,7 +830,10 @@ describe("a held day while the copy follows", () => {
       await worlds.pass(a);
 
       expect(await worlds.exceptionStates(a)).toEqual(named);
-      expect(await worlds.exceptionVersions(a)).toMatchObject([{ fields: { timeFrom: "11:00" } }]);
+      // The space takes nothing of a trashed item: the version is left beside what the day had.
+      expect(await worlds.exceptionVersions(a)).toMatchObject([
+        { fields: { timeFrom: "09:00" }, provided: { fields: { timeFrom: "11:00" } } },
+      ]);
     },
   );
 
@@ -1086,44 +1098,47 @@ describe("a day changed in a copy before the copy followed the space", () => {
 });
 
 describe("what the member had on a held day whose trash was sent", () => {
-  const at = (f: Following) => {
-    const found = f.holder.fake.events("work").find(({ fields }) => fields.recurrenceId?.startsWith(DAY) === true);
+  const at = (f: Following, calendar: string) => {
+    const found = f.holder.fake.events(calendar).find(({ fields }) => fields.recurrenceId?.startsWith(DAY) === true);
     if (found === undefined) return null;
     const { name, timeFrom, place, description, alertMinutes } = found.fields;
     return { name, timeFrom, place, description, alertMinutes };
   };
-  const keptDays = async (f: Following): Promise<unknown[]> => {
-    const { rows } = await admin.query<Record<string, unknown>>(
-      "SELECT kept_days FROM bound_event_remote_state WHERE tenant_id = $1 AND kept_days <> '{}'",
-      [f.holder.tenantId],
-    );
-    return rows;
-  };
+  const kept = (f: Following) => keptDays(admin, f.holder.tenantId);
 
   it.each([
-    { how: "as the pass read it", between: null, text: "Dentist" },
-    { how: "changed again before the trash was sent", between: "change", text: "Newer" },
-    { how: "set back before the trash was sent", between: "delete", text: "Dentist" },
-  ])("comes back when the day is restored: $how", async ({ between, text }) => {
-    const f = await following("viewer");
+    { how: "as the pass read it", way: "viewer", between: null, text: "Dentist", name: "Dentist" },
+    { how: "changed again before the trash was sent", way: "viewer", between: "change", text: "Newer", name: "Weekly" },
+    { how: "set back before the trash was sent", way: "viewer", between: "delete", text: "Dentist", name: "Dentist" },
+    {
+      how: "of a marked day of a second account's copy",
+      way: "second",
+      between: null,
+      text: "Dentist",
+      name: "Dentist",
+    },
+  ] as const)("comes back when the day is restored: $how", async ({ way, between, text, name }) => {
+    const calendar = way === "second" ? "second" : "work";
+    const f = await following(way);
     await f.change(f.moved(DAY, { alertMinutes: 25, name: "Dentist" }));
     const id = await f.open(f.a);
     await f.takeOver();
     await worlds.trash(f.world, f.world.owner, id);
     expect(await f.push(id)).toEqual({ kind: "waiting", code: "seriesChanged" });
     await f.pass();
-    if (between === "change") f.holder.fake.putEvent("work", f.moved(DAY, { alertMinutes: 25, description: "Newer" }));
+    if (between === "change")
+      f.holder.fake.putEvent(calendar, f.moved(DAY, { alertMinutes: 25, description: "Newer" }));
     if (between === "delete") f.deleteDay(DAY);
     expect(await f.push(id)).toEqual({ kind: "sent", operation: "delete" });
-    expect(at(f)).toBeNull();
-    expect(await keptDays(f)).toEqual([{ kept_days: { [DAY]: { alertMinutes: 25, description: text, url: null } } }]);
+    expect(at(f, calendar)).toBeNull();
+    expect(await kept(f)).toEqual({ [DAY]: { alertMinutes: 25, description: text, url: null } });
     await worlds.restore(f.world, f.world.owner, id);
     const kinds = await settle(() => f.push(id), f.pass);
-    expect({ last: kinds.at(-1), at: at(f), shown: await f.shown() }).toEqual({
+    expect({ last: kinds.at(-1), at: at(f, calendar), shown: await f.shown() }).toEqual({
       last: "sent",
-      at: { name: "Weekly", timeFrom: "09:00", place: "Room A", description: text, alertMinutes: 25 },
-      shown: ["09:00 Weekly"],
+      at: { name, timeFrom: "10:00", place: "Room A", description: text, alertMinutes: 25 },
+      shown: [`10:00 ${name}`],
     });
-    expect(await keptDays(f)).toEqual([]);
+    expect(await kept(f)).toEqual({});
   });
 });

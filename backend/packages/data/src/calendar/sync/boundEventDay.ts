@@ -4,6 +4,7 @@
 // `givenBackFields` which ones go when the member's exception does; both decide per field, with the date, the times and
 // the zone as one.
 import { isDeepStrictEqual } from "node:util";
+import { DateTime } from "luxon";
 import { z } from "zod";
 import { copiedEndDate } from "../duplicateCalendarItem.js";
 import { occurrenceDayOf } from "../cancelledOccurrences.js";
@@ -12,6 +13,7 @@ import type { RemoteEvent, RemoteEventFields } from "./adapter.js";
 import { DAY_FIELDS, keysOf, type DayField } from "./boundEventDayFields.js";
 import { seriesFieldsOnDay } from "./boundEventOverwritten.js";
 import { remoteEventFieldsSchema } from "./calendarSyncSchemas.js";
+import { mergeBoundEventFields } from "./eventMerge.js";
 import {
   baseFieldsOf,
   boundProviderChanges,
@@ -21,6 +23,8 @@ import {
   inSeriesZone,
   isSameSchedule,
   providedVersion,
+  SCHEDULE_GROUP_KEYS,
+  scheduleOf,
   seriesFieldsOn,
   snapshotFields,
   textOf,
@@ -239,6 +243,75 @@ export function takenFields(event: DayVersion, comparison: DayComparison, day: D
   );
 }
 
+/** A value the space had that a member's change replaced, as their notice tells it. */
+export const replacedValueSchema = z.discriminatedUnion("kind", [
+  z.strictObject({ kind: z.literal("text"), value: z.string() }),
+  z.strictObject({ kind: z.literal("rule"), value: z.string() }),
+  z.strictObject({ kind: z.literal("schedule"), date: z.string(), time: z.string().nullable() }),
+]);
+export type ReplacedValue = z.infer<typeof replacedValueSchema>;
+
+/** What a write of a member's version into the item of the space is made of, each as a push reads it. */
+export interface ItemWrite {
+  before: RemoteEventFields;
+  after: RemoteEventFields;
+  /** The version the member's change was made on: the stored one, or the base the sync compares with. */
+  madeOn: RemoteEventFields;
+  /** Of an exception, what its series gives the day. */
+  given?: RemoteEventFields | null;
+  /** The values a sync of this copy brought into the item. */
+  brought?: Partial<RemoteEventFields> | null;
+}
+
+/** The values `fields` has of the fields `keys`, its schedule as one and no empty one. */
+export function valuesOf(fields: RemoteEventFields, keys: readonly string[]): ReplacedValue[] {
+  const isScheduled = keys.some((key) => key === "schedule" || key === "timeZone" || SCHEDULE_KEYS.has(key));
+  const values: ReplacedValue[] = [];
+  if (isScheduled) values.push({ kind: "schedule", date: fields.date, time: fields.timeFrom?.slice(0, 5) ?? null });
+  for (const key of ["name", "place", "description", "url", "recurrenceRule"] as const) {
+    const value = keys.includes(key) ? textOf(fields[key]) : null;
+    if (value !== null) values.push({ kind: key === "recurrenceRule" ? "rule" : "text", value });
+  }
+  return values;
+}
+
+const SCHEDULE_KEYS: ReadonlySet<string> = new Set(SCHEDULE_GROUP_KEYS);
+
+/** Whether two schedules start and end at the same instants, whatever their zones are called. */
+function isSameTime(one: RemoteEventFields, other: RemoteEventFields): boolean {
+  if (isSameSchedule(one, other)) return true;
+  const [a, b] = [scheduleOf(one), scheduleOf(other)];
+  if (a.timeFrom === null || b.timeFrom === null || a.timeZone === null || b.timeZone === null) return false;
+  const instants = ({ date, endDate, timeFrom, end, timeZone }: typeof a): number[] =>
+    [
+      [date, timeFrom],
+      [endDate ?? date, end],
+    ].map(([day, time]) => DateTime.fromISO(`${day}T${time}`, { zone: timeZone ?? undefined }).toMillis());
+  const [from, to] = [instants(a), instants(b)];
+  return from[0] === to[0] && from[1] === to[1];
+}
+
+/**
+ * The values the write takes from the item that the member did not have in front of them when they changed theirs: a
+ * field of which the item has another value than the version the change was made on, and gets the member's. Not one that
+ * the item has from its series or from a sync of the copy, and no empty one. Answered as the item has them.
+ */
+export function replacedValues({ before, after, madeOn, given, brought }: ItemWrite): ReplacedValue[] {
+  const replaced: ReplacedValue[] = [];
+  for (const group of CHOSEN_GROUPS) {
+    const isSchedule = group.includes("date");
+    const same = (one: RemoteEventFields, other: RemoteEventFields): boolean =>
+      isSchedule ? isSameTime(one, other) : !differsIn(group, one, other);
+    if (same(before, after) || same(before, madeOn) || same(madeOn, after)) continue;
+    if (given != null && same(before, given)) continue;
+    if (brought != null && group.every((key) => Object.hasOwn(brought, key))) {
+      if (same(before, { ...before, ...brought })) continue;
+    }
+    replaced.push(...valuesOf(before, group));
+  }
+  return replaced;
+}
+
 /**
  * The fields of the item that go with the member's exception, whose stored version has the fields `stored`: those that
  * have its value, and of one no pass has settled, with its base in `unsettled`, also those with a value a sync brought,
@@ -256,6 +329,164 @@ export function givenBackFields(
       (field) => unsettled?.chosen.has(field) !== true && (isSame(field, day.item, stored) || isBrought(field)),
     ),
   );
+}
+
+/** What a restore of a day makes of what its trash kept and of the item of the space. */
+export interface RestoredDay {
+  /** What the provider is to have: the shared fields merged, and what the member alone has as it was kept. */
+  fields: RemoteEventFields;
+  /** The shared fields that the item takes from the kept version. */
+  taken: DayField[];
+  /** The fields the member had changed to another value than the space chose after the trash, which stays. */
+  notTaken: DayField[];
+  /** Of `taken`, the fields of which the item had another value than the member's change was made on. */
+  replaced: DayField[];
+  /**
+   * What the kept day holds once the item has `taken`: the item's shared values are the member's version and what that
+   * is compared with, so a repeat or a later restore of the day takes nothing for a change of the member's again.
+   */
+  stored: Record<"kept" | "base" | "trashed", RemoteEventFields>;
+}
+
+/**
+ * Merges the version `kept` of a trashed exception, which the member changed against `base`, with the item of the space:
+ * `held` as a push reads it, and `sent` as the provider would have it. A field the member changed takes theirs, but one
+ * the item has another value of than it had in the trash (`trashed`) was chosen in the space after the member's version
+ * was gone, and stays.
+ */
+export function mergeKeptDay(
+  { kept, base, trashed }: Record<"kept" | "base" | "trashed", RemoteEventFields>,
+  { held, sent }: { held: RemoteEventFields; sent: RemoteEventFields },
+  privateDetails: boolean,
+  chosenSince: ReadonlySet<DayField> = new Set(),
+): RestoredDay {
+  const { fields: merged } = mergeBoundEventFields({ ...base }, sent, kept);
+  const fields: RemoteEventFields = { ...merged, recurrenceId: sent.recurrenceId, alertMinutes: kept.alertMinutes };
+  if (privateDetails) Object.assign(fields, { description: kept.description, url: kept.url });
+  const restored: Omit<RestoredDay, "stored"> = { fields, taken: [], notTaken: [], replaced: [] };
+  const shared = sharedFields(privateDetails);
+  for (const field of shared) {
+    const isMembers = !isSame(field, kept, base);
+    const isChosen = chosenSince.has(field) || !isSame(field, held, trashed);
+    if (isChosen || !isMembers) {
+      Object.assign(fields, pickKeys(sent, [field]));
+      if (isChosen && isMembers && !isSame(field, kept, sent)) restored.notTaken.push(field);
+      continue;
+    }
+    Object.assign(fields, pickKeys(kept, [field]));
+    if (isSame(field, sent, kept)) continue;
+    restored.taken.push(field);
+    if (!isSame(field, sent, base)) restored.replaced.push(field);
+  }
+  const trashedNow = { ...held, ...pickKeys(fields, restored.taken) };
+  const version = { ...kept, ...pickKeys(trashedNow, shared) };
+  return { ...restored, stored: { kept: version, base: version, trashed: trashedNow } };
+}
+
+/**
+ * The shared fields that the space has had as `merged`, which `brought` tells of a run that stopped, and holds otherwise
+ * by now: the space chose them since.
+ */
+export function replacedSinceBrought(
+  brought: EventContent,
+  { merged, held }: { merged: RemoteEventFields; held: RemoteEventFields },
+  privateDetails: boolean,
+): ReadonlySet<DayField> {
+  const isReplaced = (field: DayField) => isSame(field, brought, merged) && !isSame(field, held, merged);
+  return new Set(sharedFields(privateDetails).filter(isReplaced));
+}
+
+function pickKeys(from: RemoteEventFields, fields: readonly DayField[]): Partial<RemoteEventFields> {
+  return Object.fromEntries(fields.flatMap(keysOf).map((key) => [key, from[key]]));
+}
+
+/** The fields a left version is compared in one by one, the times and the zone as one. */
+const CHOSEN_GROUPS: readonly (readonly (keyof RemoteEventFields)[])[] = [
+  ["name"],
+  ["place"],
+  ["recurrenceRule"],
+  [...SCHEDULE_GROUP_KEYS, "timeZone"],
+  ["description"],
+  ["url"],
+];
+
+/** Whether two versions have other values of one of `CHOSEN_GROUPS`, a schedule compared as one. */
+function differsIn(
+  group: readonly (keyof RemoteEventFields)[],
+  one: RemoteEventFields,
+  other: RemoteEventFields,
+): boolean {
+  return group.includes("date")
+    ? !isSameSchedule(one, other)
+    : group.some((key) => textOf(one[key]) !== textOf(other[key]));
+}
+
+/**
+ * The version `fields` that was left, without what the space chose for the item since: a field the item holds `now`
+ * another value of than `itemWhenLeft` keeps the value of `base`, so that nothing of it is written. `isKept`: one of
+ * those has another value than the member's, whose change of it is lost.
+ */
+export function withoutChosenSince(
+  fields: RemoteEventFields,
+  {
+    base,
+    itemWhenLeft,
+    now,
+    waited = null,
+  }: { base: RemoteEventFields; itemWhenLeft: RemoteEventFields; now: RemoteEventFields; waited?: Waited | null },
+): { fields: RemoteEventFields; isKept: boolean } {
+  const taken = { ...fields };
+  let isKept = false;
+  for (const group of CHOSEN_GROUPS) {
+    const differs = (one: RemoteEventFields, other: RemoteEventFields): boolean => differsIn(group, one, other);
+    if (!differs(base, fields)) continue;
+    const isWaited = waited?.groups.includes(group[0] ?? "") === true;
+    if (!isWaited && !differs(itemWhenLeft, now)) continue;
+    Object.assign(taken, Object.fromEntries(group.map((key) => [key, base[key]])));
+    // A value the space has or had while the change waited is nothing the member of the copy changed. The source's
+    // version has the waited fields alone.
+    const isHeldBefore =
+      !differs(fields, itemWhenLeft) || !differs(fields, { ...itemWhenLeft, ...(waited?.source ?? {}) });
+    if (differs(fields, now) && !isHeldBefore) isKept = true;
+  }
+  return { fields: taken, isKept };
+}
+
+/**
+ * What a change that waited for its push had changed when a version of a copy that follows was first left: its fields,
+ * by the first key of their group, and what the stored version of the source's copy had in them then, `null` when it
+ * cannot be told.
+ */
+export interface Waited {
+  groups: readonly string[];
+  source: Partial<RemoteEventFields> | null;
+}
+
+/**
+ * The fields that wait for the source's push: those in which the item differs from the source's stored version, or all
+ * when that is not known. A field in which the item has the value of `base`, the copy's, waits for nothing: the change
+ * of its member was made on the space's value.
+ */
+export function waitedFields({
+  item,
+  source,
+  base,
+  privateDetails,
+}: {
+  item: RemoteEventFields;
+  source: RemoteEventFields | null;
+  base: RemoteEventFields;
+  privateDetails: boolean;
+}): Waited {
+  const groups = CHOSEN_GROUPS.filter(
+    (group) =>
+      !(privateDetails && group.some((key) => key === "description" || key === "url")) &&
+      (source === null || differsIn(group, source, item)) &&
+      differsIn(group, item, base),
+  );
+  // It is stored in the state of another member, so it has nothing but the fields that waited.
+  const kept = source === null ? null : Object.fromEntries(groups.flat().map((key) => [key, source[key]]));
+  return { groups: groups.map((group) => group[0] ?? ""), source: kept };
 }
 
 /**

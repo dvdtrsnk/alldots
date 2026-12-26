@@ -103,6 +103,13 @@ import {
 } from "./people/lastContact.js";
 import { handleFormerMemberUnassignTask } from "./tasks/unassignFormerMember.js";
 import { handleDerivedValuesInvalidateTask } from "./derived/projectDerivedValueInvalidation.js";
+import {
+  handleShareMailThreadTask,
+  requireSharedMailRuntime,
+  setSharedMailRuntime,
+} from "./mail/sharedMail/shareMailThreadJob.js";
+import { handleShareMailReplyTask } from "./mail/sharedMail/replyTo.js";
+import { handleSharedMailBytesTask, handleSharedMailSettleTask } from "./mail/sharedMail/sharedMailJobs.js";
 
 function requirePropertyType(payload: unknown, field: string): PropertyType {
   const value = requireStringPayloadField(payload, field);
@@ -315,6 +322,18 @@ export function createCoreTaskList(
         { jobId: helpers.job.id, isFinalAttempt: helpers.job.attempts >= helpers.job.max_attempts },
       );
     },
+    [CORE_TASK_NAMES.SHARE_MAIL_THREAD]: async (payload) => {
+      await handleShareMailThreadTask(pool, requireSharedMailRuntime(), payload);
+    },
+    [CORE_TASK_NAMES.SHARE_MAIL_REPLY]: async (payload) => {
+      await handleShareMailReplyTask(pool, payload);
+    },
+    [CORE_TASK_NAMES.SHARED_MAIL_SETTLE]: async () => {
+      await handleSharedMailSettleTask(pool);
+    },
+    [CORE_TASK_NAMES.SHARED_MAIL_BYTES]: async (payload) => {
+      await handleSharedMailBytesTask(pool, filesBlobStorage, payload);
+    },
     [CORE_TASK_NAMES.MAILBOX_REMOVAL]: async (payload) => {
       await handleMailboxRemovalTask(pool, payload);
     },
@@ -469,3 +488,5 @@ export function createApiCoreTaskList(...args: Parameters<typeof createCoreTaskL
   delete taskList[AGENT_TASK_NAMES.HEARTBEAT_FIRE_AGENT];
   return taskList;
 }
+
+export { setSharedMailRuntime };

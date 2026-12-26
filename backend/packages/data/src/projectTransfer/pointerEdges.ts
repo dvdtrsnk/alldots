@@ -18,6 +18,7 @@ import {
   upsertPersonalSpaceLink,
 } from "./personalSpaceLinksStore.js";
 import { readSystemSchema, type SystemSchema } from "./systemSchema.js";
+import { THREADS_MODULE_ID } from "../seed/emailModuleKeys.js";
 
 export interface PointerEdgeRequest {
   /** The item of the request's path, and the tenant that holds it. */
@@ -115,7 +116,8 @@ function pointableRelation(
     withTransaction(pool, async (client) => {
       const schema = await readSystemSchema(client);
       const name = relationName(schema, databaseId, propertyKey);
-      if (!name) return null;
+      // A thread's link to a project of a space is added by `mail/` alone, which puts its source in the space.
+      if (!name || (name.databaseKey === THREADS_MODULE_ID && name.relationKey === "project")) return null;
       const databaseKey = [...schema.databases].find(([, id]) => id === databaseId)?.[0];
       const property = schema.properties.get(`${databaseKey}.${propertyKey}`);
       if (!property) return null;

@@ -1337,11 +1337,23 @@ leaves the previous value with its failure.
 
 The calendar merges the tenants of the person on the device
 (`docs/adr/2026-12-19-mobile-the-calendar-merges-a-persons-tenants-on-the-device.md`, narrowed by
-`docs/adr/2026-12-22-mobile-the-calendar-shows-a-spaces-times-on-the-persons-clock.md`): `MergedCalendarRepository`,
+`docs/adr/2026-12-22-mobile-the-calendar-shows-a-spaces-times-on-the-persons-clock.md` and
+`docs/adr/2026-12-26-mobile-the-calendar-reads-shared-projects-in-batches-as-one.md`): `MergedCalendarRepository`,
 `MergedCalendarAgendaRepository` and `MergedCalendarCatalogRepository` (`shared/data`) read the personal tenant and each
-active space with one request per tenant, each answer kept per tenant. The window and the agenda merge the entries by
-time; the calendars list holds the personal calendars first and then each space's. A failed personal read fails the
-screen; a space whose read fails is left out and named in `unavailableSpaces`. Each tenant's server answers and takes
+active space through the tenant's own repository, so each answer is kept per tenant, and with an active space the reads
+of all of them, the projects of each among them, go out many in one `POST /api/batch-read` (`batched`). The window and
+the agenda merge the entries by time; the calendars list holds the personal calendars first and then each space's. A
+failed personal read fails the screen; a space whose read fails is left out and named in `unavailableSpaces`. A space
+that holds a project is named by the project in the calendar, the agenda and the calendars list, and an item two tenants
+answer is shown as the space has it; `ItemTenants` learns where each item read is. An entry of a space has the color of the person's area
+of its project, else the one it was answered with, else the project's (the merged project tree), and an event without
+any is `#FF9500`, whatever its calendar; a personal event keeps the color of its calendar. The calendar of a shared
+project takes the area's or the project's color, else `#FF9500`; hiding the personal calendar Tasks hides the tasks of
+every space. The new item form offers the projects of every tenant the person may write to, and the project alone
+decides where the item is created, in one `POST` with its `project` relation; a shared project's calendar is not offered
+for itself. A new task of a shared project carries `assignees` only when the person chose them, and one for others only
+is not put in the calendar before the next read, online or offline. The undo center writes a step in the tenant that holds the item (`TenantItemRepository`), with the schedule
+on that tenant's clock (`CalendarRepository.storedSchedule`). Each tenant's server answers and takes
 its own zone's wall clock, so `SpaceClock` (`shared/domain`) converts a space's timed entries from the zone its timeline
 names to the personal timeline's before they are merged, and converts the schedule of a write back with the zones of the
 last window read. The agenda, whose answer names no zone, and a write before any window take the zones from
@@ -1352,9 +1364,10 @@ reach over midnight is cut at `24:00` (`CalendarEntry.spaceSchedule` keeps the s
 change them), and a repeating draft whose days the space's rule cannot name is refused. A space's holidays are
 left out, since the personal tenant gives the same days. The key of an item on screen
 (`CalendarItem.key`, `CalendarAgendaEntry.key`) includes its space, so two tenants' items with one id stay two; a space's
-item opens in its space, is moved there and is read-only for a viewer. An editor puts a new event on a space's calendar
-(`NewCalendarItemViewModel` offers it as a group of its own, and an event goes to the tenant of its calendar) and a new
-task in a space the form names (`NewItemAction.Create.spaceId`); a member's personal values of the item are set with
+item opens in its space, is moved there and is read-only for a viewer. An editor of a space made without a project puts
+a new event on its calendar (`NewCalendarItemViewModel` offers it as a group of its own, and an event without a project
+goes to the tenant of its calendar) and a new task in a space the form names (`NewItemAction.Create.spaceId`); a
+member's personal values of the item are set with
 `PUT /api/items/:id/personal`, never in the create or the series body.
 
 Today, search and the device's reminders follow the same tenants. The Today filter of the tasks tab also queries each
@@ -1392,7 +1405,7 @@ disappear with the ownership of a space. `MailThreadsState.fromCache` is `true` 
 refresh keeps the kept rows and raises `actionFailed`. Searches are not kept, and writes stay server calls.
 
 A person who owns or edits a shared project can add a conversation of their own mail to it and to its subprojects
-(`docs/architecture/domain-mail-and-inbox.md`, *Links to a space project*). The server answers a link as ids only, so
+(`docs/architecture/domain-mail-and-inbox.md`, *Mail of a shared project*). The server answers a link as ids only, so
 `MailSpaceSharing` (`shared/domain`) reads the shared projects the person may edit, the open projects that can be linked
 from the merged catalog, and the names of a linked project from the shared project and the merged project tree, which
 answers nothing for a tenant it could not read; the open thread reads them again when the device learns something new. A

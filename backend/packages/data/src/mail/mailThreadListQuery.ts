@@ -342,8 +342,11 @@ WITH ${mailThreadCopyCtes(8, { threadIdsParameter: 10 })}, thread_project AS (
     AND i.id = CASE WHEN rd.property_id_a = p.id THEN r.item_b ELSE r.item_a END OFFSET 0) person
   WHERE m.tenant_id = app_tenant_default()
 ), ${MAIL_SEARCH_MESSAGES_CTE}, dedup AS (
-  SELECT DISTINCT ON (thread_id, message_id) thread_id, message_id, item_id, activity, subject, envelope, preview_text
-  FROM copies ORDER BY thread_id, message_id, activity DESC NULLS LAST, item_id DESC
+  -- A message without a mailbox is never a second copy: in a space two senders may use one Message-ID.
+  SELECT DISTINCT ON (thread_id, CASE WHEN mailbox_item_id IS NULL THEN item_id::text ELSE message_id END)
+    thread_id, message_id, item_id, activity, subject, envelope, preview_text
+  FROM copies ORDER BY thread_id, CASE WHEN mailbox_item_id IS NULL THEN item_id::text ELSE message_id END,
+    activity DESC NULLS LAST, item_id DESC
 ), thread_stats AS (
   SELECT thread_id, count(*)::int AS message_count FROM dedup GROUP BY thread_id
 ), latest AS (
