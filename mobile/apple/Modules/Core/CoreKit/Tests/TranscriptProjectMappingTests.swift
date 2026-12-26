@@ -31,7 +31,9 @@ final class TranscriptProjectMappingTests: XCTestCase {
         XCTAssertNil(closed.picker)
         XCTAssertFalse(closed.canSetProject)
         XCTAssertEqual(closed.move, CoreKit.ItemMoveView())
-        let asking = SharedSDK.ItemMoveView(offer: nil, working: false, preparing: true, refusal: nil, failure: nil)
+        let asking = SharedSDK.ItemMoveView(
+            offer: nil, working: false, preparing: true, refusal: nil, failure: nil, events: []
+        )
         let moving = SharedTranscriptScreenModel.state(state(picker: nil, canSetProject: true, move: asking))
         XCTAssertEqual(moving.move, CoreKit.ItemMoveView(preparing: true))
     }
