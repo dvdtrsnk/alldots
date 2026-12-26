@@ -81,6 +81,9 @@ class ScriptedTenants(offline: OfflineLayer? = null) {
     var overview = "{}"
     var personalLinks = """{"links":[]}"""
 
+    /** An item read alone comes without its relations, as one that was not asked to expand them. */
+    var bareItems = false
+
     /** Every request as `tenant METHOD path`, a batch's entries each as their own. */
     val requests = mutableListOf<String>()
     val bodies = mutableListOf<Pair<String, String>>()
@@ -100,6 +103,8 @@ class ScriptedTenants(offline: OfflineLayer? = null) {
     }
 
     val shared = SharedContent(api, HttpSpacesRepository(api), true) { apiOf(Tenant.Space(it)) }
+
+    fun signIn(token: String) = storage.save(StoredSession("https://s.example", token))
 
     fun databaseId(tenant: String, key: String) = "$tenant-$key"
 
@@ -174,7 +179,8 @@ class ScriptedTenants(offline: OfflineLayer? = null) {
                 parseJsonObject(facets[tenant] ?: """{"facets":[]}""")
             path.endsWith("/related") -> related(tenant)
             item != null ->
-                items[tenant].orEmpty().firstOrNull { it.id == item.groupValues[1] }?.let { json(tenant, it) }
+                items[tenant].orEmpty().firstOrNull { it.id == item.groupValues[1] }
+                    ?.let { json(tenant, if (bareItems) it.copy(relations = emptyMap()) else it) }
             else -> null
         }
         val missing = HttpStatusCode.NotFound to JsonObject(emptyMap())

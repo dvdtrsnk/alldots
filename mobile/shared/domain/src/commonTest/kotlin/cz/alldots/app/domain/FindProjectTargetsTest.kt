@@ -92,6 +92,12 @@ class FindProjectTargetsTest {
         assertTrue("gamma-child" in ids)
     }
 
+    @Test fun `a project the person only reads is not offered`() = runTest {
+        val read = treeItem("theirs", "Theirs").copy(readOnly = true)
+
+        assertTrue(found(ProjectsOnlyReads(items + read), "").none { it.id == "theirs" })
+    }
+
     @Test fun `a search finds a project by its own name`() = runTest {
         assertEquals(listOf("alpha-grandchild"), found(ProjectsOnlyReads(items), "grandchild").map { it.id })
     }

@@ -281,4 +281,97 @@ class SharedMergeEdgeTest {
         assertEquals(emptyList(), listed.unavailableProjects)
         LoadOverview(overview)().content()
     }
+
+    @Test fun `what is kept of a tenant ends with the session and with the space`() = runTest {
+        val server = ScriptedTenants().apply { projects = listOf(Shared("s1", "root")) }
+        val spaces = server.api.spaces
+        spaces.refresh()
+        val space = Tenant.Space("s1")
+        fun kept() = server.shared.writesOf(space) to server.shared.writesOf(Tenant.Personal)
+        val first = kept()
+        assertEquals(first, kept())
+
+        server.signIn("another")
+        val signedIn = kept()
+        spaces.refresh()
+        server.projects = emptyList()
+        spaces.refresh()
+        val lost = kept()
+
+        assertTrue(first.first !== signedIn.first && first.second !== signedIn.second, "session")
+        assertTrue(signedIn.first !== lost.first, "lost")
+        assertTrue(signedIn.second === lost.second, "personal stays")
+    }
+
+    @Test fun `an item read without its parent keeps its areas and each read asks for the parents anew`() = runTest {
+        val server = ScriptedTenants().apply {
+            projects = listOf(Shared("s1", "root", areas = listOf("work")))
+            add("s1", row("root"), row("child", parent = "root"), row("grandchild", parent = "child"))
+            bareItems = true
+        }
+        val reads = server.reads()
+        server.shared.tenants.learn(listOf("grandchild"), Tenant.Space("s1"))
+
+        val read = List(2) { reads.item("grandchild", emptyList()).content() }
+
+        read.forEach { assertEquals(FieldValue.Choices(listOf("work")), it.values["tags"]) }
+        assertEquals(2, server.requests.count { it == "s1 POST /api/databases/s1-projects/query" })
+    }
+
+    @Test fun `a related list counts a copy whose original it does not hold`() = runTest {
+        val server = ScriptedTenants().apply {
+            projects = listOf(Shared("s1", "root"))
+            copies = listOf(Triple("s1", "x", "x-copy"), Triple("s1", "p", "p-copy"))
+            add("s1", row("p-copy", "people"))
+        }
+        val reads = server.reads()
+        val people = server.database(reads, "people")
+        val query = CollectionQuery(scope = CollectionScope.Related("projects", "x"))
+
+        val counted = reads.facets(people, query, listOf("projects")).content()
+
+        assertEquals(1, counted.single().values.sumOf { it.count })
+    }
+
+    @Test fun `facets whose items cannot be read keep what the server counted`() = runTest {
+        val server = ScriptedTenants().apply {
+            projects = listOf(Shared("s1", "root"))
+            facets[MINE] = """{"facets":[{"property":"status","values":[{"value":"done","count":3}]}]}"""
+            failingRequests += "$MINE POST /api/databases/$MINE-projects/query"
+        }
+        val reads = server.reads()
+        val projects = server.database(reads, "projects")
+
+        val counted = reads.facets(projects, CollectionQuery(), listOf("status")).content()
+
+        assertEquals(listOf(3), counted.single().values.map { it.count })
+    }
+
+    @Test fun `nothing else of a project is written where its place is not`() = runTest {
+        val server = ScriptedTenants().apply {
+            projects = listOf(Shared("s1", "root"))
+            add("s1", row("root"))
+            failingRequests += "PUT /api/shared-projects"
+        }
+        val reads = server.reads()
+        val projects = server.database(reads, "projects")
+        server.shared.tenants.learn(listOf("root"), Tenant.Space("s1"))
+        val changes = mapOf("tags" to FieldValue.Choices(listOf("work")), "name" to FieldValue.Text("New"))
+
+        val result = writes(server, reads).update(projects, "root", "1", changes, null)
+
+        assertIs<RepositoryResult.Failure>(result)
+        assertTrue(server.requests.none { it.startsWith("s1 PATCH") })
+    }
+
+    @Test fun `copies that could not be read are asked for again`() = runTest {
+        val server = ScriptedTenants().apply {
+            copies = listOf(Triple("s1", "x", "x-copy"))
+            failingRequests += "copies"
+        }
+        assertTrue(server.shared.copies.copies(anew = true).isEmpty)
+        server.failingRequests.clear()
+
+        assertTrue(!server.shared.copies.copies(anew = false).isEmpty)
+    }
 }

@@ -13,6 +13,7 @@ import cz.alldots.app.domain.ItemDetail
 import cz.alldots.app.domain.ItemMoveRepository
 import cz.alldots.app.domain.ItemTenants
 import cz.alldots.app.domain.LoadItemDetail
+import cz.alldots.app.domain.MoveProject
 import cz.alldots.app.domain.PROJECT_PARENT_KEY
 import cz.alldots.app.domain.PersonalLinksRepository
 import cz.alldots.app.domain.ProjectMoveOutcome
@@ -92,6 +93,7 @@ class ItemViewModel internal constructor(
     /** The edit that is starting when it waited for others: a failure that is shown is then not its to clear. */
     private var waited: WaitingEdit? = null
     private val host = FlowHost<ItemState, ItemEffect>(viewModelScope, { state.value }, { update(it) }, { emit(it) })
+    private val moveProject = MoveProject(writes)
     private val page = ItemPageFlow(host, reads, writes, itemId)
     private val preview = ItemPreviewFlow(host, reads)
     private val deletion = ItemDeletionFlow(host, reads, writes, itemId, undo)
@@ -367,7 +369,11 @@ class ItemViewModel internal constructor(
                 }
             }
         }
-        mutate(PROJECT_PARENT_KEY, afterDone = moved) { writes.moveProject(itemId, parentId, shown) }
+        val tree = current.projects?.tree
+        mutate(PROJECT_PARENT_KEY, afterDone = moved) {
+            if (tree == null) writes.moveProject(itemId, parentId, shown)
+            else moveProject(tree, itemId, parentId, shown)
+        }
     }
 
     /**

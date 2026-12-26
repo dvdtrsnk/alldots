@@ -34,18 +34,15 @@ class SharedContent(
 
     internal val reads: TenantReads = TenantReads(api)
 
-    internal val copies: SharedCopies = SharedCopies(personal)
+    internal val states: TenantStates = TenantStates(api)
+
+    internal val copies: SharedCopies = SharedCopies(personal, states)
 
     /** The reads of the person's own tenant, for what another tenant's screen needs of it. */
     internal val personalReads: CollectionReads = HttpCollectionReads(personal)
 
-    private val writes = mutableMapOf<Tenant, CollectionWrites>()
-
     /** The writes of [tenant] over its own api and schema. */
-    fun writesOf(tenant: Tenant): CollectionWrites = writes.getOrPut(tenant) {
-        val own = api(tenant)
-        HttpCollectionWrites(own, HttpCollectionReads(own))
-    }
+    fun writesOf(tenant: Tenant): CollectionWrites = states.of(tenant).writes
 
     /**
      * The shared projects of the person, none when they cannot be listed. Where the last list of the spaces read holds

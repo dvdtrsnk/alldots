@@ -3,6 +3,7 @@ package cz.alldots.app.data
 import cz.alldots.app.domain.CollectionDatabase
 import cz.alldots.app.domain.CollectionItem
 import cz.alldots.app.domain.CollectionQuery
+import cz.alldots.app.domain.CollectionScope
 import cz.alldots.app.domain.FacetResult
 import cz.alldots.app.domain.FacetValue
 import cz.alldots.app.domain.FieldValue
@@ -40,23 +41,38 @@ internal class MergedFacets(private val selections: TenantSelections, private va
     suspend fun counted(
         database: CollectionDatabase,
         query: CollectionQuery,
-        sources: List<Source>,
+        routes: Pair<Source, List<Source>>,
         copies: CopyList,
         propertyKeys: List<String>,
     ): Map<Tenant, List<FacetResult>> {
+        val (personal, sources) = routes
         val selected = query.selections.map { it.propertyKey }.filter { it in propertyKeys }.toSet()
+        // A tenant whose items cannot be read has no count, which is not a count of none.
+        val failed = mutableSetOf<Tenant>()
         suspend fun itemsWithout(key: String?): Map<Tenant, List<CollectionItem>> {
             val kept = query.selections.filter { it.propertyKey != key }
             val variant = sources.mapNotNull { source ->
                 val query = source.query.copy(selections = kept)
                 selections.narrowed(database, Source(source.tenant, source.project, source.databaseId, query))
             }
-            val shown = Shown(copies, null, selections.tagSelection(database, query.copy(selections = kept)))
+            // A list of one item's own shows a copy whose original it lacks, so the counts hold it too.
+            val judged = !copies.isEmpty && query.scope != CollectionScope.Everything &&
+                database.key in COPIED_DATABASES
+            val originals = if (judged) {
+                val asked = personal.query.copy(selections = kept, cursor = null)
+                val mine = Source(personal.tenant, null, personal.databaseId, asked)
+                pages.personalIds(database, listOfNotNull(selections.narrowed(database, mine)))
+                    ?: return emptyMap()
+            } else {
+                null
+            }
+            val shown = Shown(copies, originals, selections.tagSelection(database, query.copy(selections = kept)))
             val expand = database.contextRelations().map { it.key }
             val paged = variant.map {
                 Source(it.tenant, it.project, it.databaseId, it.query.copy(cursor = null, expand = expand))
             }
             val read = pages.readAll(paged, database)
+            read.failed.forEach { failed += it.tenant }
             return read.items.mapValues { (tenant, items) ->
                 items.filter { shown.holds(it, tenant, emptySet()) }
             }
@@ -64,7 +80,7 @@ internal class MergedFacets(private val selections: TenantSelections, private va
         val full = itemsWithout(null)
         val without = selected.associateWith { itemsWithout(it) }
         // A tenant a selection leaves out altogether still counts in the facet that ignores it.
-        val counted = full.keys + without.values.flatMap { it.keys }
+        val counted = full.keys + without.values.flatMap { it.keys } - failed
         return counted.associateWith { tenant ->
             propertyKeys.map { key ->
                 FacetResult(key, countsOf(database, key, (without[key] ?: full)[tenant].orEmpty()))

@@ -3,12 +3,14 @@ package cz.alldots.app.presentation
 import cz.alldots.app.core.FailureKind
 import cz.alldots.app.core.ProjectRef
 import cz.alldots.app.core.SpaceRole
+import cz.alldots.app.domain.CloseSubprojects
 import cz.alldots.app.domain.CollectionItem
 import cz.alldots.app.domain.FieldValue
 import cz.alldots.app.domain.ItemTenants
 import cz.alldots.app.domain.PersonalLink
 import cz.alldots.app.domain.PersonalLinks
 import cz.alldots.app.domain.PersonalLinksRepository
+import cz.alldots.app.domain.ProjectContext
 import cz.alldots.app.domain.ProjectMoveOutcome
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.SpaceAccess
@@ -42,12 +44,15 @@ class SharedPlaceViewerTest : ProjectSectionsTestBase() {
         matching = listOf(parentProject, readOnlySubproject(), readOnlyRoot())
     }
 
-    private fun TestScope.openShared(): CollectionViewModel {
+    private val viewer = SpaceAccess { SpaceRole.VIEWER }
+
+    private fun TestScope.openShared(access: SpaceAccess? = null): CollectionViewModel {
         serve()
         val factory = CollectionViewModelFactory(
             fake,
             fake,
             items = work.itemRepository,
+            access = access,
             moves = moves,
             tenants = tenants,
         )
@@ -132,6 +137,74 @@ class SharedPlaceViewerTest : ProjectSectionsTestBase() {
         assertEquals(ItemMoveView(), vm.state.value.move)
         assertEquals(listOf("preview p4 p2"), moves.calls)
         vm.close()
+    }
+
+    @Test fun `an answer of an older move asks nothing once a newer one started`() = runTest(dispatcher) {
+        val starts = mapOf<String, CollectionViewModel.() -> Unit>(
+            "another project" to { move("p4", "p1") },
+            "a drop on a section" to { moveToSection("p2", "", "b") },
+        )
+        for ((name, older) in starts) {
+            moves.calls.clear()
+            fake.projectMoves.clear()
+            val answers = mutableListOf<CompletableDeferred<ProjectMoveOutcome>>()
+            fake.moveProjectAnswer = {
+                val answer = CompletableDeferred<ProjectMoveOutcome>().also(answers::add)
+                RepositoryResult.Content(answer.await())
+            }
+            val vm = openShared()
+            vm.older()
+            runCurrent()
+            vm.move("p3", "p4")
+            runCurrent()
+
+            answers.first().complete(
+                ProjectMoveOutcome.NeedsItemMove(ProjectRef("p1", "Parent", spaceId = "space-a")),
+            )
+            runCurrent()
+
+            assertEquals(2, answers.size, name)
+            assertEquals(ItemMoveView(), vm.state.value.move, name)
+            assertTrue(moves.calls.isEmpty(), name)
+            vm.close()
+        }
+    }
+
+    @Test fun `a viewer of the space places a shared root and deletes only their own`() = runTest(dispatcher) {
+        sharedList()
+        val vm = openShared(viewer)
+
+        vm.onAction(CollectionAction.Tree.OpenMovePicker("p4"))
+        runCurrent()
+        assertNotNull(vm.state.value.tree?.picker)
+        vm.move("p4", "p1")
+        runCurrent()
+        vm.moveToSection("p4", "", "b")
+        vm.onAction(CollectionAction.Tree.ClearParent("p2"))
+        vm.onAction(CollectionAction.Table.Delete(listOf("p2")))
+        runCurrent()
+
+        assertEquals(listOf<Pair<String, String?>>("p4" to "p1"), fake.projectMoves)
+        assertEquals(listOf("p4"), fake.updates.map { it.first })
+        assertTrue(fake.calls.none { it.startsWith("delete:") })
+        vm.close()
+    }
+
+    @Test fun `a table writes only the place of a shared project that is only read`() {
+        val row = readOnlyRoot()
+        val writable = nestedProjectsDb.properties.filter { row.writableOn(nestedProjectsDb, it, true) }
+
+        assertTrue(writable.all { it.key in setOf("tags", "pinned", "parent") }, writable.map { it.key }.toString())
+        assertTrue(writable.any { it.key == "parent" })
+    }
+
+    @Test fun `closing the subprojects leaves those the person only reads`() = runTest(dispatcher) {
+        val context = ProjectContext(nestedProjectsDb, listOf(parentProject, readOnlySubproject()))
+
+        CloseSubprojects(fake)(context, "p1", "done")
+
+        assertTrue(fake.updates.isEmpty())
+        assertNull(context.closeOffer("p1", listOf("done")))
     }
 
     // The page of an item.
@@ -261,6 +334,31 @@ class SharedPlaceViewerTest : ProjectSectionsTestBase() {
 
         assertEquals(0, asked)
         assertNull(vm.state.value.move.offer)
+        vm.close()
+    }
+
+    @Test fun `a viewer of the space changes the parent of a shared root on its page`() = runTest(dispatcher) {
+        val vm = openPage(readOnlyRoot(), access = viewer)
+
+        vm.onAction(ItemAction.Edit.AddTarget("parent", "p1"))
+        runCurrent()
+        vm.onAction(ItemAction.Edit.RemoveTarget("parent", "p1"))
+        runCurrent()
+        vm.onAction(ItemAction.Edit.AddTarget("project", "p1"))
+        runCurrent()
+
+        assertEquals(listOf<Pair<String, String?>>("p4" to "p1", "p4" to null), fake.projectMoves)
+        vm.close()
+    }
+
+    @Test fun `a project is not put under its own subproject from its page`() = runTest(dispatcher) {
+        val vm = openPage(parentProject)
+
+        vm.onAction(ItemAction.Edit.AddTarget("parent", "p2"))
+        runCurrent()
+
+        assertTrue(fake.projectMoves.isEmpty())
+        assertNotNull(vm.state.value.writeFailure)
         vm.close()
     }
 }

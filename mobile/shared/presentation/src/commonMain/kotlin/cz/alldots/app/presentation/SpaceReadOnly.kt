@@ -8,6 +8,7 @@ import cz.alldots.app.domain.CollectionProperty
 import cz.alldots.app.domain.SpaceAccess
 import cz.alldots.app.domain.canWrite
 import cz.alldots.app.domain.takesFromViewer
+import cz.alldots.app.domain.takesNewParent
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.launch
@@ -40,7 +41,8 @@ internal fun ViewModel.followRole(access: SpaceAccess?, changed: () -> Unit) {
 
 /**
  * Whether a collection [screen] drops this action: it is closed, or the member can only read and the action writes or
- * moves an item between sections. A table still takes the member's own values, which [CollectionTableFlow] tells from
+ * moves an item between sections, unless it places [row], a project of a shared one: its area, and at its root its
+ * parent, are the member's own. A table still takes the member's own values, which [CollectionTableFlow] tells from
  * the others.
  */
 internal fun CollectionAction.ignoredBy(
@@ -58,7 +60,7 @@ private fun CollectionAction.placesShared(row: CollectionItem?): Boolean {
     val reparents = this is CollectionAction.Tree.Move ||
         this is CollectionAction.Tree.ClearParent ||
         this is CollectionAction.Tree.OpenMovePicker
-    return this is CollectionAction.MoveToSection || (row.shared && reparents)
+    return this is CollectionAction.MoveToSection || (reparents && row.takesNewParent)
 }
 
 /** The item whose place this action changes, or offers to change. */

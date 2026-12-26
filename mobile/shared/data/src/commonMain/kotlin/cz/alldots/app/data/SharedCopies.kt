@@ -1,6 +1,7 @@
 package cz.alldots.app.data
 
 import cz.alldots.app.domain.RepositoryResult
+import cz.alldots.app.domain.Tenant
 import io.ktor.http.HttpMethod
 import kotlinx.serialization.Serializable
 
@@ -15,10 +16,7 @@ internal data class CopyDto(val spaceId: String, val originalId: String, val cop
 internal class CopyList(val copies: List<CopyDto> = emptyList()) {
     val isEmpty: Boolean get() = copies.isEmpty()
 
-    private val ids: Set<String> = copies.map { it.copyId }.toSet()
     private val originals: Map<String, String> = copies.associate { it.copyId to it.originalId }
-
-    fun isCopy(itemId: String): Boolean = itemId in ids
 
     fun originalOf(copyId: String): String? = originals[copyId]
 
@@ -31,14 +29,14 @@ internal class CopyList(val copies: List<CopyDto> = emptyList()) {
  * Reads the copies over the personal [api] when a list asks for them anew, and keeps what was read for the rest of the
  * list's reads. A read that fails leaves nothing out: a list rather shows an item twice than misses it.
  */
-internal class SharedCopies(private val api: AuthenticatedApi) {
-    private var last: CopyList? = null
-
+internal class SharedCopies(private val api: AuthenticatedApi, private val states: TenantStates) {
     suspend fun copies(anew: Boolean): CopyList {
-        if (!anew) last?.let { return it }
+        val state = states.of(Tenant.Personal)
+        return state.copies?.takeUnless { anew } ?: read()?.also { state.copies = it } ?: CopyList()
+    }
+
+    private suspend fun read(): CopyList? {
         val read = api.send(HttpMethod.Get, "/api/shared-projects/copies").decodeEveryField<CopiesDto>()
-        val list = CopyList((read as? RepositoryResult.Content)?.value?.copies.orEmpty())
-        last = list
-        return list
+        return (read as? RepositoryResult.Content)?.let { CopyList(it.value.copies) }
     }
 }

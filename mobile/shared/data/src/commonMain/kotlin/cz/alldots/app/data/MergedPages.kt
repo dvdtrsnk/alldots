@@ -148,7 +148,7 @@ internal class MergedPages(
     }
 
     /** Every id of the personal answer to the list, read to its end, so a copy is judged by its original. */
-    private suspend fun personalIds(
+    suspend fun personalIds(
         database: CollectionDatabase,
         sources: List<Source>,
     ): Set<String>? {

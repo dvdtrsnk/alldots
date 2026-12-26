@@ -41,7 +41,6 @@ class MergedCollectionWrites(
     private val reads: MergedCollectionReads,
     private val shared: SharedContent,
 ) : CollectionWrites {
-    private val tenantReads = mutableMapOf<Tenant, HttpCollectionReads>()
 
     private fun tenantOf(itemId: String): Tenant = shared.tenants.of(itemId, own)
 
@@ -58,8 +57,7 @@ class MergedCollectionWrites(
 
     private fun writesOf(itemId: String): CollectionWrites = writes(tenantOf(itemId))
 
-    private fun readsOf(tenant: Tenant): HttpCollectionReads =
-        tenantReads.getOrPut(tenant) { HttpCollectionReads(shared.api(tenant)) }
+    private fun readsOf(tenant: Tenant): HttpCollectionReads = shared.states.of(tenant).reads
 
     private suspend fun schemaOf(tenant: Tenant): RepositoryResult<CollectionSchema> = readsOf(tenant).schema()
 
@@ -107,6 +105,8 @@ class MergedCollectionWrites(
         }
         val areas = (values[WorkKeys.TAGS] as? FieldValue.Choices)?.keys.orEmpty()
         val placed = shared.sharedProjects.setPlace(itemId, PlaceChange.Areas(areas))
+        // Nothing else is written where the place is not, so a failure means the item is as it was.
+        if (placed is RepositoryResult.Failure) return placed
         val rest = values - WorkKeys.TAGS
         val written = if (rest.isEmpty()) {
             null
@@ -115,11 +115,7 @@ class MergedCollectionWrites(
                 writes(tenant).update(theirs, itemId, version, rest, over?.minus(WorkKeys.TAGS))
             }
         }
-        return when {
-            placed is RepositoryResult.Failure -> placed
-            written is RepositoryResult.Failure -> written
-            else -> reads.itemIn(tenant, itemId)
-        }
+        return if (written is RepositoryResult.Failure) written else reads.itemIn(tenant, itemId)
     }
 
     /** [changes] with the place of a new pin among those of every tenant, where the list is a merged one. */

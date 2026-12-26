@@ -61,13 +61,7 @@ class MergedCollectionReads(
     private val reads: CollectionReads,
     private val shared: SharedContent,
 ) : CollectionReads {
-    /** The options of a select property that only a space has, by database key and property key. */
-    private val spaceOptions = mutableMapOf<Pair<String, String>, List<PropertyOption>>()
-
-    /** The parent of every project of a space read so far, by tenant. */
-    private val parents = mutableMapOf<Tenant, MutableMap<String, String?>>()
-
-    private val selections = TenantSelections()
+    private val selections = TenantSelections(shared.states)
 
     private val pages = MergedPages(shared, selections) { database, items, project -> seen(database, items, project) }
 
@@ -84,25 +78,32 @@ class MergedCollectionReads(
             else (shared.personalReads.schema() as? RepositoryResult.Content)?.value
         }
         val areas = if (personal == null) schema else schema.withAreasOf(personal)
-        if (spaceOptions.isEmpty()) return RepositoryResult.Content(areas)
+        val options = shared.states.all().flatMap { it.options.entries }.groupBy({ it.key }, { it.value })
+        if (options.isEmpty()) return RepositoryResult.Content(areas)
         return RepositoryResult.Content(
-            areas.copy(databases = areas.databases.map { database -> database.withSpaceOptions() }),
+            areas.copy(databases = areas.databases.map { database -> database.withSpaceOptions(options) }),
         )
     }
 
-    private fun CollectionDatabase.withSpaceOptions(): CollectionDatabase = copy(
+    private fun CollectionDatabase.withSpaceOptions(
+        options: Map<Pair<String, String>, List<List<PropertyOption>>>,
+    ): CollectionDatabase = copy(
         properties = properties.map { property ->
-            val more = spaceOptions[key.orEmpty() to property.key]
-                ?.filter { option -> property.options.none { it.key == option.key } }
-            if (more.isNullOrEmpty()) property else property.copy(options = property.options + more)
+            val more = options[key.orEmpty() to property.key].orEmpty().flatten().distinctBy { it.key }
+                .filter { option -> property.options.none { it.key == option.key } }
+            if (more.isEmpty()) property else property.copy(options = property.options + more)
         },
     )
+
+    /** A read from the start takes nothing over from the parents an earlier one saw. */
+    private fun forgetParents() = shared.states.all().forEach { it.parents = mutableMapOf() }
 
     override suspend fun query(
         database: CollectionDatabase,
         query: CollectionQuery,
     ): RepositoryResult<CollectionPage> {
         val projects = shared.projects()
+        if (query.cursor == null) forgetParents()
         // The tenants a list reads can change while it is paged, so its next page follows the kind of its cursor.
         val merged = query.cursor?.let(::isMergedCursor)
         if (merged == false) return readOwn(database, query, projects)
@@ -188,8 +189,9 @@ class MergedCollectionReads(
         project: SharedProject,
         items: List<CollectionItem>,
     ): Map<String, String?> {
-        val known = parents.getOrPut(tenant) { mutableMapOf() }
-        items.forEach { known[it.id] = it.parentId() }
+        val known = shared.states.of(tenant).parents
+        // An item may be read without its parent, so only a parent that is there says anything.
+        items.forEach { item -> item.parentId()?.let { known[item.id] = it } }
         if (items.all { resolves(it.id, project, known) }) return known
         val id = databaseIdIn(tenant, database) ?: return known
         val all =
@@ -251,6 +253,7 @@ class MergedCollectionReads(
     @Suppress("ReturnCount") // Each early return is a case with nothing more to do.
     private suspend fun noteOptions(database: CollectionDatabase, items: List<CollectionItem>, tenant: Tenant) {
         val key = database.key ?: return
+        val options = shared.states.of(tenant).options
         val unknown = database.properties.filter { property ->
             (property.kind == PropertyKind.SELECT || property.kind == PropertyKind.MULTI_SELECT) &&
                 property.key != WorkKeys.TAGS &&
@@ -258,7 +261,7 @@ class MergedCollectionReads(
                     val chosen = (item.values[property.key] as? FieldValue.Choices)?.keys.orEmpty()
                     chosen.any { choice ->
                         property.options.none { it.key == choice } &&
-                            spaceOptions[key to property.key].orEmpty().none { it.key == choice }
+                            options[key to property.key].orEmpty().none { it.key == choice }
                     }
                 }
         }
@@ -267,8 +270,7 @@ class MergedCollectionReads(
             ?.database(key) ?: return
         unknown.forEach { property ->
             val more = theirs.property(property.key)?.options.orEmpty()
-            spaceOptions[key to property.key] =
-                (spaceOptions[key to property.key].orEmpty() + more).distinctBy { it.key }
+            options[key to property.key] = (options[key to property.key].orEmpty() + more).distinctBy { it.key }
         }
     }
 
@@ -417,8 +419,9 @@ class MergedCollectionReads(
                 is RepositoryResult.Content -> results[source.tenant] = read.value.toDomain()
             }
         }
-        if (counted) counts.counted(database, query, others, copies, propertyKeys).forEach { (tenant, found) ->
-            results[tenant] = found
+        if (counted) {
+            val read = counts.counted(database, query, personal to others, copies, propertyKeys)
+            results += read
         }
         return RepositoryResult.Content(counts.added(database, propertyKeys, results))
     }
@@ -427,6 +430,7 @@ class MergedCollectionReads(
     @Suppress("ReturnCount") // Each early return is a case with nothing more to do.
     override suspend fun item(itemId: String, expand: List<String>): RepositoryResult<CollectionItem> {
         val projects = shared.projects()
+        forgetParents()
         val tenant = shared.tenants.of(itemId, own)
         if (tenant != own) return itemElsewhere(tenant, itemId, expand, projects)
         val read = reads.item(itemId, expand)

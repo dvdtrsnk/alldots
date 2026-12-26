@@ -39,6 +39,9 @@ internal class CollectionTreeFlow(
     private var picker: Pair<String, String>? = null
     private var refusal: ProjectTreeRefusal? = null
 
+    /** How many moves were started: only the newest one may still be asked about. */
+    private var moves = 0
+
     /** Forgets what the person opened and closed: the next tree starts open again. */
     fun reset() {
         expanded = emptySet()
@@ -128,6 +131,7 @@ internal class CollectionTreeFlow(
         if (current == null || context == null || item == null) return false
         val cleared = item.nestedUnder(null)
         superseded()
+        val own = ++moves
         show(current.withProjects(context.replacing(cleared)))
         writing.started(
             id,
@@ -150,7 +154,7 @@ internal class CollectionTreeFlow(
                         is ProjectMoveOutcome.NeedsItemMove, is ProjectMoveOutcome.RefusedBySharing -> {
                             undo(id, item, cleared)
                             undone()
-                            elsewhere(item, context.tree.node(id)?.title.orEmpty(), outcome)
+                            if (own == moves) elsewhere(item, context.tree.node(id)?.title.orEmpty(), outcome)
                         }
                     }
                     is Answer.Rejected -> {
@@ -187,6 +191,7 @@ internal class CollectionTreeFlow(
         val projectId = item.id
         val moved = item.nestedUnder(parentId?.let(context.tree::node))
         superseded()
+        val own = ++moves
         if (parentId != null) expanded = expanded + parentId
         show(current.withProjects(context.replacing(moved)))
         writing.started(
@@ -207,7 +212,7 @@ internal class CollectionTreeFlow(
                         }
                         is ProjectMoveOutcome.NeedsItemMove, is ProjectMoveOutcome.RefusedBySharing -> {
                             undo(projectId, item, moved)
-                            elsewhere(item, context.tree.node(projectId)?.title.orEmpty(), outcome)
+                            if (own == moves) elsewhere(item, context.tree.node(projectId)?.title.orEmpty(), outcome)
                         }
                     }
                     is Answer.Rejected -> {

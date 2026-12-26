@@ -26,15 +26,13 @@ internal class Shown(
 }
 
 /** What the person narrowed a merged list by, as each tenant is asked it. */
-internal class TenantSelections {
-    /** The ids a relation choice of the filter sheet stands for, by property, shown id and tenant. */
-    private val relationIds = mutableMapOf<String, MutableMap<String, MutableMap<Tenant, MutableSet<String>>>>()
-
+internal class TenantSelections(private val states: TenantStates) {
     /** The choice [shownId] of [propertyKey] stands for [ids] too, besides what it was known to stand for. */
     fun remember(database: CollectionDatabase, propertyKey: String, shownId: String, ids: Map<Tenant, Set<String>>) {
-        val known = relationIds.getOrPut(choiceKey(database, propertyKey), ::mutableMapOf)
-            .getOrPut(shownId, ::mutableMapOf)
-        ids.forEach { (tenant, found) -> known.getOrPut(tenant, ::mutableSetOf) += found }
+        ids.forEach { (tenant, found) ->
+            states.of(tenant).relationIds.getOrPut(choiceKey(database, propertyKey), ::mutableMapOf)
+                .getOrPut(shownId, ::mutableSetOf) += found
+        }
     }
 
     fun tagSelection(database: CollectionDatabase, query: CollectionQuery): Set<String>? =
@@ -76,11 +74,13 @@ internal class TenantSelections {
             return emptyList<FacetSelection>().takeIf { selection.values.any { it in places } }
         }
         if (database.property(selection.propertyKey)?.kind != PropertyKind.RELATION) return listOf(selection)
+        val choice = choiceKey(database, selection.propertyKey)
         val ids = selection.values.flatMap { id ->
-            val byTenant = relationIds[choiceKey(database, selection.propertyKey)]?.get(id)
             when {
-                byTenant == null -> if (tenant == Tenant.Personal) listOf(id) else emptyList()
-                else -> byTenant[tenant].orEmpty().toList()
+                states.all().any { it.relationIds[choice]?.containsKey(id) == true } ->
+                    states.of(tenant).relationIds[choice]?.get(id).orEmpty()
+                tenant == Tenant.Personal -> listOf(id)
+                else -> emptyList()
             }
         }
         return listOf(selection.copy(values = ids)).takeIf { ids.isNotEmpty() }

@@ -105,6 +105,8 @@ internal class CollectionCloseOffers(
 /** The offer to close the active projects below [projectId] once its status is [keys]; `null` when there is none. */
 internal fun ProjectContext.closeOffer(projectId: String, keys: List<String>): CloseOffer? {
     val status = keys.singleOrNull()?.takeIf { it in CLOSED_PROJECT_STATUSES }
-    val active = tree.descendantsOf(projectId).count { tree.node(it)?.closed == false }
+    val active = tree.descendantsOf(projectId).count { id ->
+        tree.node(id)?.let { !it.closed && !it.readOnly } == true
+    }
     return status?.takeIf { active > 0 }?.let { CloseOffer(it, active) }
 }
