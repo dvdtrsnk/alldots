@@ -7,6 +7,7 @@ import XCTest
 /// The screens of the real scene when the items they show move to another tenant.
 final class MovedDestinationTests: XCTestCase {
 
+    @MainActor private lazy var models = SignedInModels()
     private let project = AppDestination.collectionItem(itemId: "p1", databaseKey: "projects", tab: .overview)
     private let shared = MovedItem(itemId: "p1", from: nil, to: "s1", everything: true)
 
@@ -41,12 +42,59 @@ final class MovedDestinationTests: XCTestCase {
         window.close()
     }
 
+    /// An open picker holds the item page, as a typed field does.
+    @MainActor
+    func testAHeldPageStaysAndIsExchangedOnceReleased() async throws {
+        let (scene, _, first, window) = try await scene()
+        let second = RecordingSpaceModels()
+        models.spaceModels["s2"] = second
+        scene.navigation.push(
+            .collectionItem(itemId: "p1", databaseKey: "projects", tab: .overview, space: "s1"),
+            in: .overview
+        )
+        try await eventually { first.itemModels.first?.observations == 1 }
+        let picker = PickerView(propertyKey: "areas", name: "Areas", loading: true, failure: nil, candidates: [])
+        first.itemModels[0].publish(ItemState(picker: picker, inSpace: true))
+        try await Task.sleep(for: .milliseconds(300))
+
+        scene.navigation.moved.record(MovedItem(itemId: "p1", from: "s1", to: "s2", everything: true))
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertEqual(second.items, [])
+
+        first.itemModels[0].publish(ItemState(inSpace: true))
+        try await eventually { second.items == ["p1"] }
+
+        XCTAssertEqual(second.items, ["p1"])
+        window.close()
+    }
+
+    @MainActor
+    func testAnEventsSheetKeepsThePageItShowsAndWhatThatPagePushed() async throws {
+        let (scene, _, first, window) = try await scene()
+        let second = RecordingSpaceModels()
+        models.spaceModels["s2"] = second
+        let event = ItemDetailsTarget(kind: .event, id: "e1", tab: .overview, opening: .page, space: "s1")
+        scene.navigation.presentSheet(.details(event), from: .overview)
+        try await eventually { first.meetings == ["e1"] && scene.navigation.layers(of: .overview).count == 2 }
+        scene.navigation.push(.inbox(tab: .overview), in: .overview)
+        let sheet = try XCTUnwrap(scene.navigation.stack(for: .overview) as? NavigatorStackAdapter)
+        try await eventually { sheet.navigator.count == 1 }
+
+        scene.navigation.moved.record(MovedItem(itemId: "e1", from: "s1", to: "s2", everything: false))
+        try await eventually { second.meetings == ["e1"] }
+
+        XCTAssertEqual(second.meetings, ["e1"])
+        XCTAssertEqual(second.itemDetails, [])
+        XCTAssertEqual(sheet.navigator.count, 1)
+        XCTAssertEqual(sheet.top, .inbox(tab: .overview))
+        window.close()
+    }
+
     // MARK: - Helpers
     @MainActor
     private func scene() async throws
         -> (AppComposition, NavigatorStackAdapter, RecordingSpaceModels, SceneWindow) {
         let space = RecordingSpaceModels()
-        let models = SignedInModels()
         models.spaceModels["s1"] = space
         let window = try SceneWindow(closedAfter: self)
         let scene = AppComposition(models: models)

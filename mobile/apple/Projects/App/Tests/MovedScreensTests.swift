@@ -191,4 +191,24 @@ final class MovedScreensTests: XCTestCase {
         XCTAssertTrue(stack.holds(space: "s1"))
         if let presented = stack.presented { XCTAssertEqual(presented.space, "s1") }
     }
+
+    @MainActor
+    func testACoveredTabAndTheStackOfASheetAnswerTheCurrentAddresses() {
+        let context = NavigationContext()
+        let tabStack = NavigatorStackAdapter(Navigator(configuration: .init()), moved: context.moved)
+        context.register(tabStack, for: .calendar)
+        context.presentSheet(
+            .details(ItemDetailsTarget(kind: .event, id: "e1", tab: .calendar)),
+            from: .calendar
+        )
+        let sheetStack = NavigatorStackAdapter(Navigator(configuration: .init()), moved: context.moved)
+        context.cover(.calendar, with: sheetStack)
+        sheetStack.push(.collectionItem(itemId: "p1", databaseKey: "projects", tab: .calendar))
+
+        context.moved.record(move("p1", nil, "s1", everything: true))
+
+        XCTAssertEqual(sheetStack.top?.space, "s1")
+        XCTAssertTrue(sheetStack.holds(space: "s1"))
+        XCTAssertEqual(context.layers(of: .calendar).count, 2)
+    }
 }

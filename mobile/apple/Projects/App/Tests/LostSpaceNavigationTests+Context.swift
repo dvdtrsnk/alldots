@@ -18,6 +18,16 @@ extension LostSpaceNavigationTests {
     }
 
     @MainActor
+    func testTheNoticeOfAProjectTheDeviceNeverNamedHasNoName() {
+        let (context, _) = makeStack(holding: [space, .inbox(tab: .overview)])
+
+        context.closeSpace("s1", name: nil)
+
+        XCTAssertTrue(context.lostSpace.isShown)
+        XCTAssertNil(context.lostSpace.projectName)
+    }
+
+    @MainActor
     func testNothingClosesUnderTheWakeGuardAndTheSpaceClosesOnceItIsGone() {
         let (context, stack) = makeStack(holding: [space, .inbox(tab: .overview)])
         var requested: [AppTab] = []

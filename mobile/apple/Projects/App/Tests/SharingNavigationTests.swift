@@ -70,6 +70,9 @@ final class SharingNavigationTests: XCTestCase {
             AppSharingRouter(context: context, tab: .overview, projectId: "p1").closeAbandonedProject()
 
             XCTAssertEqual(stacks[.overview]?.pushed, left ? [] : [top])
+            guard left else { continue }
+            context.closeSpace("s1", name: nil)
+            XCTAssertFalse(context.lostSpace.isShown, "The page is gone, so the loss raises no notice")
         }
     }
 
