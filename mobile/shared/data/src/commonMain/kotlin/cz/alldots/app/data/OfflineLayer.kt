@@ -260,11 +260,14 @@ class OfflineLayer internal constructor(
         when (val sent = writes.allSent(accountKey(session)) { pages.writeWaiting(personalOnly = !withSpaceTexts) }) {
             is RepositoryResult.Failure -> ApiResponse.Failure(sent.kind, null)
             is RepositoryResult.Content -> transmit(request.resolved(sent.value)).also { response ->
-                if (response is ApiResponse.Success) {
-                    wrote()
-                } else {
-                    state.locked { state.freshness.wrote() }
-                    observed(response)
+                when {
+                    // A read that only waited for the queue changes nothing on the server.
+                    request.readsOnly -> observed(response)
+                    response is ApiResponse.Success -> wrote()
+                    else -> {
+                        state.locked { state.freshness.wrote() }
+                        observed(response)
+                    }
                 }
             }
         }

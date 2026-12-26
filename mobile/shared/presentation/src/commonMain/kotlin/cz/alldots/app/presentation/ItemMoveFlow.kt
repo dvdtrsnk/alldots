@@ -1,5 +1,6 @@
 package cz.alldots.app.presentation
 
+import cz.alldots.app.core.BlockingEvent
 import cz.alldots.app.core.FailureKind
 import cz.alldots.app.core.ItemMoveAudience
 import cz.alldots.app.core.ItemMoveRefusal
@@ -31,7 +32,8 @@ data class ItemMoveOffer(
 
 /**
  * What a screen shows of a move: the [offer] to confirm, that a request is out ([working]), that the files of a
- * confirmed move are being copied ([preparing]), and why a move did not happen ([refusal] or [failure]).
+ * confirmed move are being copied ([preparing]), and why a move did not happen ([refusal] or [failure]), with the
+ * [events] that keep the item where it is.
  */
 data class ItemMoveView(
     val offer: ItemMoveOffer? = null,
@@ -39,6 +41,7 @@ data class ItemMoveView(
     val preparing: Boolean = false,
     val refusal: ItemMoveRefusal? = null,
     val failure: FailureKind? = null,
+    val events: List<BlockingEvent> = emptyList(),
 )
 
 /**
@@ -134,7 +137,8 @@ internal class ItemMoveFlow(
         when (answer) {
             is RepositoryResult.Failure -> update(ItemMoveView(failure = answer.kind))
             is RepositoryResult.Content -> when (val outcome = answer.value) {
-                is ItemMoveOutcome.Refused -> update(ItemMoveView(refusal = outcome.refusal))
+                is ItemMoveOutcome.Refused ->
+                    update(ItemMoveView(refusal = outcome.refusal, events = outcome.events))
                 is ItemMoveOutcome.Done -> done(outcome.value)
             }
         }

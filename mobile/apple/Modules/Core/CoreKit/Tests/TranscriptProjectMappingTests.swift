@@ -61,7 +61,9 @@ final class TranscriptProjectMappingTests: XCTestCase {
                 available: false, failed: false, playing: false, position: 0, duration: 0, rate: 1
             ),
             working: false, writeFailure: nil, readable: false, inSpace: false, readOnly: false, picker: picker,
-            move: SharedSDK.ItemMoveView(offer: nil, working: false, preparing: false, refusal: nil, failure: nil),
+            move: SharedSDK.ItemMoveView(
+                offer: nil, working: false, preparing: false, refusal: nil, failure: nil, events: []
+            ),
             canSetProject: canSetProject
         )
     }

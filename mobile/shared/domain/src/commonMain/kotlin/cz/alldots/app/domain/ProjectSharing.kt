@@ -1,10 +1,12 @@
 package cz.alldots.app.domain
 
+import cz.alldots.app.core.BlockingEvent
 import cz.alldots.app.core.ProjectInvitee
 import cz.alldots.app.core.ProjectSharingBlock
 import cz.alldots.app.core.ProjectSharingContents
 import cz.alldots.app.core.ProjectSharingRefusal
 import cz.alldots.app.core.ProjectTransferDirection
+import cz.alldots.app.core.ProjectTransferObstacle
 import cz.alldots.app.core.ProjectTransferProgress
 import cz.alldots.app.core.SpaceRole
 import kotlinx.coroutines.currentCoroutineContext
@@ -16,7 +18,8 @@ enum class ProjectSharingStatus { NONE, PREPARING, SHARED, ENDING, FAILED }
 /**
  * The sharing of the project [projectId], which is a part of the shared project [rootProjectId] (itself when it is a
  * part of none). [role] is the person's role in it, [spaceId] is there while it is shared or ending and after a failed
- * return, [progress] while it is being moved and [failed] says which move failed.
+ * return, [progress] while it is being moved and [failed] says which move failed; [obstacle] says why it failed when
+ * the server does, with the [obstacleEvents] in the way.
  */
 data class ProjectSharing(
     val projectId: String,
@@ -27,6 +30,8 @@ data class ProjectSharing(
     val spaceId: String?,
     val progress: ProjectTransferProgress?,
     val failed: ProjectTransferDirection?,
+    val obstacle: ProjectTransferObstacle? = null,
+    val obstacleEvents: List<BlockingEvent> = emptyList(),
 ) {
     /** Where the project stands: a failed share leaves it as it was, a failed return leaves it shared. */
     val standing: ProjectStanding
@@ -46,14 +51,26 @@ data class ProjectSharing(
 /** Where a project stands with its sharing, whatever became of the last move. */
 enum class ProjectStanding { NOT_SHARED, PREPARING, SHARED, ENDING }
 
-/** What sharing a project would do: it is [blocked] and has no [contents], or it has them. */
-data class ProjectSharingPreview(val blocked: ProjectSharingBlock?, val contents: ProjectSharingContents?)
+/**
+ * What sharing a project would do: it is [blocked] and has no [contents], or it has them. [events] are those that
+ * block it.
+ */
+data class ProjectSharingPreview(
+    val blocked: ProjectSharingBlock?,
+    val contents: ProjectSharingContents?,
+    val events: List<BlockingEvent> = emptyList(),
+)
 
 /** How a request about the sharing of a project ended: [Done] with its answer, or [Refused]. */
 sealed interface ProjectSharingOutcome<out T> {
     data class Done<out T>(val value: T) : ProjectSharingOutcome<T>
 
-    data class Refused(val refusal: ProjectSharingRefusal) : ProjectSharingOutcome<Nothing>
+    /** [obstacle] and [events] are there when events keep the project from being shared. */
+    data class Refused(
+        val refusal: ProjectSharingRefusal,
+        val obstacle: ProjectTransferObstacle? = null,
+        val events: List<BlockingEvent> = emptyList(),
+    ) : ProjectSharingOutcome<Nothing>
 }
 
 /**
@@ -63,9 +80,13 @@ sealed interface ProjectSharingOutcome<out T> {
  * fail without having been sent when there is no connection.
  */
 interface ProjectSharingRepository {
-    suspend fun sharing(projectId: String): RepositoryResult<ProjectSharingOutcome<ProjectSharing>>
+    /** With [afterChanges] the state is asked for after every change that waits on the device was sent. */
+    suspend fun sharing(
+        projectId: String,
+        afterChanges: Boolean = false,
+    ): RepositoryResult<ProjectSharingOutcome<ProjectSharing>>
 
-    /** Owner only: what sharing the project would do. */
+    /** Owner only: what sharing the project would do, asked after every change that waits on the device was sent. */
     suspend fun preview(projectId: String): RepositoryResult<ProjectSharingOutcome<ProjectSharingPreview>>
 
     /** Owner only. [calendarWriteThrough] is the owner's switch for the events of the connected calendar. */

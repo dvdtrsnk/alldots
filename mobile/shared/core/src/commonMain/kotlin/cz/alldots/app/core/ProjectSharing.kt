@@ -19,8 +19,28 @@ enum class ProjectSharingRefusal {
     NOT_SHARED,
 }
 
-/** Why a project cannot be shared now. */
-enum class ProjectSharingBlock { TRANSFER_RUNNING, SYSTEM_PROJECT, PART_OF_SHARED, ACCOUNT_INACTIVE }
+/**
+ * Why a project cannot be shared now. With [EVENTS_NOT_SAVED] and [CALENDAR_SIGN_IN] the preview names the events that
+ * stand in the way.
+ */
+enum class ProjectSharingBlock {
+    TRANSFER_RUNNING,
+    SYSTEM_PROJECT,
+    PART_OF_SHARED,
+    ACCOUNT_INACTIVE,
+    EVENTS_NOT_SAVED,
+    CALENDAR_SIGN_IN,
+}
+
+/**
+ * What made a move of a project fail: events a connected calendar does not have ([EVENTS_NOT_SAVED]) or cannot save
+ * before the person signs in to its account again ([CALENDAR_SIGN_IN]), or no room on the server for a copy of the
+ * files ([STORAGE_FULL]). While events stand in the way a new try would end the same way.
+ */
+enum class ProjectTransferObstacle { EVENTS_NOT_SAVED, CALENDAR_SIGN_IN, STORAGE_FULL }
+
+/** An event that stands in the way; [date] is its local day and [account] the address of its calendar's account. */
+data class BlockingEvent(val id: String, val name: String?, val date: String?, val account: String?)
 
 /** Which way a project is being moved: to its shared form ([SHARE]) or back to its owner ([RETURN]). */
 enum class ProjectTransferDirection { SHARE, RETURN }

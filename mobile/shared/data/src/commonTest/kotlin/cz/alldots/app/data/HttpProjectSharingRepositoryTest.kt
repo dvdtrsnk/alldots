@@ -1,5 +1,6 @@
 package cz.alldots.app.data
 
+import cz.alldots.app.core.BlockingEvent
 import cz.alldots.app.core.FailureKind
 import cz.alldots.app.core.ProjectCopiedParts
 import cz.alldots.app.core.ProjectInvitee
@@ -11,6 +12,7 @@ import cz.alldots.app.core.ProjectSharingBlock
 import cz.alldots.app.core.ProjectSharingContents
 import cz.alldots.app.core.ProjectSharingRefusal
 import cz.alldots.app.core.ProjectTransferDirection
+import cz.alldots.app.core.ProjectTransferObstacle
 import cz.alldots.app.core.ProjectTransferProgress
 import cz.alldots.app.core.ProjectUnsharedParts
 import cz.alldots.app.core.SpaceRole
@@ -62,6 +64,17 @@ private val READ_CONTENTS = ProjectSharingContents(
 
 private fun preview(blocked: String = "null", contents: String = CONTENTS) =
     """{"preview":{"projectId":"p1","blocked":$blocked,"contents":$contents}}"""
+
+private const val EVENTS = """[{"id":"e1","name":"Kotel","date":"2027-03-14","account":"jana@example.com"},
+    {"id":"e2","name":null,"date":null,"account":null}]"""
+
+private val READ_EVENTS = listOf(
+    BlockingEvent("e1", "Kotel", "2027-03-14", "jana@example.com"),
+    BlockingEvent("e2", null, null, null),
+)
+
+private fun stoppedBy(direction: String, reason: String, events: String = "[]") =
+    """{"direction":"$direction","errorCode":"copy_failed","reason":$reason,"events":$events}"""
 
 private val FRIEND = ProjectInvitee("a@example.com", SpaceRole.EDITOR)
 
@@ -239,5 +252,70 @@ class HttpProjectSharingRepositoryTest {
         )
 
         assertEquals(routes.map { null }, routes.map { (method, path) -> QueuedRoute.of(method, path) })
+    }
+
+    @Test fun `a preview blocked by events names them`() = runTest {
+        listOf(
+            "eventsNotSaved" to ProjectSharingBlock.EVENTS_NOT_SAVED,
+            "calendarSignIn" to ProjectSharingBlock.CALENDAR_SIGN_IN,
+        ).forEach { (word, block) ->
+            val body = """{"preview":{"projectId":"p1","blocked":"$word","blockedEvents":$EVENTS,"contents":null}}"""
+            assertEquals(
+                ProjectSharingPreview(block, null, READ_EVENTS),
+                repository(recorder(body = body)).preview("p1").done(),
+            )
+        }
+    }
+
+    @Test fun `a failed move says why and what stands in the way`() = runTest {
+        data class Case(val failure: String, val obstacle: ProjectTransferObstacle?, val events: List<BlockingEvent>)
+        listOf(
+            Case(
+                stoppedBy("share", "\"eventsNotSaved\"", EVENTS),
+                ProjectTransferObstacle.EVENTS_NOT_SAVED,
+                READ_EVENTS,
+            ),
+            Case(
+                stoppedBy("share", "\"calendarSignIn\"", EVENTS),
+                ProjectTransferObstacle.CALENDAR_SIGN_IN,
+                READ_EVENTS,
+            ),
+            Case(
+                stoppedBy("return", "\"calendarSignIn\"", EVENTS),
+                ProjectTransferObstacle.CALENDAR_SIGN_IN,
+                READ_EVENTS,
+            ),
+            Case(stoppedBy("return", "\"storageFull\""), ProjectTransferObstacle.STORAGE_FULL, emptyList()),
+            Case(stoppedBy("share", "\"somethingNew\""), null, emptyList()),
+            Case(stoppedBy("share", "null"), null, emptyList()),
+            Case(failure("share"), null, emptyList()),
+        ).forEach { case ->
+            val body = sharingAnswer("failed", spaceId = "\"s1\"", failure = case.failure)
+            val read = repository(recorder(body = body)).sharing("p1").done()
+            assertEquals(case.obstacle, read.obstacle, case.failure)
+            assertEquals(case.events, read.obstacleEvents, case.failure)
+        }
+    }
+
+    @Test fun `a start refused for events hands them over`() = runTest {
+        fun refusal(details: String) =
+            """{"error":{"code":"project_not_shareable","details":$details}}"""
+        listOf(
+            refusal("""{"reason":"eventsNotSaved","events":$EVENTS}""") to ProjectSharingOutcome.Refused(
+                ProjectSharingRefusal.NOT_SHAREABLE,
+                ProjectTransferObstacle.EVENTS_NOT_SAVED,
+                READ_EVENTS,
+            ),
+            refusal("""{"reason":"calendarSignIn","events":$EVENTS}""") to ProjectSharingOutcome.Refused(
+                ProjectSharingRefusal.NOT_SHAREABLE,
+                ProjectTransferObstacle.CALENDAR_SIGN_IN,
+                READ_EVENTS,
+            ),
+            refusal("""{"reason":"systemProject","events":[]}""") to
+                ProjectSharingOutcome.Refused(ProjectSharingRefusal.NOT_SHAREABLE),
+        ).forEach { (body, expected) ->
+            val answered = repository(recorder(HttpStatusCode.Conflict, body)).start("p1", listOf(FRIEND), true)
+            assertEquals(expected, answered.content(), body)
+        }
     }
 }

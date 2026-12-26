@@ -262,7 +262,8 @@ class AuthenticatedApi(
      * [afterSpaceTexts] the note texts of the spaces are among them, for a write after which the device loses a space.
      * [shown] is what the screen shows where a write of a space writes, for the queue to compare with the server's item;
      * it is not sent. [readsOnly] is for a `POST` that only asks, which its path does not tell from a write of the same
-     * path: outside the offline set and not queued, it announces nothing and leaves the kept answers as they are.
+     * path, and for a read that [goesLast]: outside the offline set and not queued, it announces nothing and leaves the
+     * kept answers as they are.
      */
     suspend fun send(
         method: HttpMethod,
