@@ -119,7 +119,10 @@ private class GardenServer {
         if (full == "/api/batch-read") return HttpStatusCode.NotFound to "{}"
         asked += "$method $full"
         val inSpace = full.startsWith(GARDEN_PREFIX)
-        if (inSpace && !shared) return HttpStatusCode.NotFound to "{}"
+        return if (inSpace && !shared) HttpStatusCode.NotFound to "{}" else serveAvailable(method, full, body, inSpace)
+    }
+
+    private fun serveAvailable(method: String, full: String, body: String, inSpace: Boolean): Pair<HttpStatusCode, String> {
         val tenant = when {
             inSpace -> "garden"
             full.startsWith(OWN_PREFIX) -> "moved"
@@ -132,26 +135,32 @@ private class GardenServer {
             Regex(""""parentProjectId":("[^"]*"|null)""").find(body)?.let { parent = it.groupValues[1] }
             return HttpStatusCode.OK to """{"place":${place()}}"""
         }
-        val answered = when {
-            path == "/api/auth/session" -> ME_SESSION
-            path == "/api/spaces" -> spaces()
-            path == "/api/shared-projects/places" -> """{"places":[${if (shared) place() else ""}]}"""
-            path == "/api/shared-projects/copies" -> """{"copies":[]}"""
-            path == "/api/schema" -> schemaOf(tenant)
-            path == "/api/databases" ->
-                """{"databases":[{"id":"${databaseOf(tenant)}","key":"projects","name":"Projects"}]}"""
-            path == "/api/databases/${databaseOf(tenant)}/query" ->
-                """{"items":[${projectsOf(tenant).joinToString(",")}],"nextCursor":null}"""
-            inSpace && path == "/api/items/g1" -> project("garden", "g1", "Garden", 1)
-            path == "/api/items/p1" && !ownIsShared -> project("own", "p1", "Own", 2)
-            path == "/api/search" -> searchOf(tenant)
-            path == "/api/overview" -> OVERVIEW
-            path == "/api/habits" -> """{"today":"2026-12-25","habits":[]}"""
-            path.endsWith("/related") -> "[]"
-            path == "/api/badge-counts" || path == "/api/notification-preferences" -> "{}"
-            else -> return HttpStatusCode.NotFound to "{}"
-        }
-        return HttpStatusCode.OK to answered
+        val answered = read(path, tenant, inSpace)
+        return if (answered == null) HttpStatusCode.NotFound to "{}" else HttpStatusCode.OK to answered
+    }
+
+    private fun read(path: String, tenant: String, inSpace: Boolean): String? = when {
+        path == "/api/auth/session" -> ME_SESSION
+        path == "/api/spaces" -> spaces()
+        path == "/api/shared-projects/places" -> """{"places":[${if (shared) place() else ""}]}"""
+        path == "/api/shared-projects/copies" -> """{"copies":[]}"""
+        path == "/api/schema" -> schemaOf(tenant)
+        path == "/api/databases" ->
+            """{"databases":[{"id":"${databaseOf(tenant)}","key":"projects","name":"Projects"}]}"""
+        path == "/api/databases/${databaseOf(tenant)}/query" ->
+            """{"items":[${projectsOf(tenant).joinToString(",")}],"nextCursor":null}"""
+        inSpace && path == "/api/items/g1" -> project("garden", "g1", "Garden", 1)
+        path == "/api/items/p1" && !ownIsShared -> project("own", "p1", "Own", 2)
+        else -> readOther(path, tenant)
+    }
+
+    private fun readOther(path: String, tenant: String): String? = when {
+        path == "/api/search" -> searchOf(tenant)
+        path == "/api/overview" -> OVERVIEW
+        path == "/api/habits" -> """{"today":"2026-12-25","habits":[]}"""
+        path.endsWith("/related") -> "[]"
+        path == "/api/badge-counts" || path == "/api/notification-preferences" -> "{}"
+        else -> null
     }
 
     private fun space(id: String, projectId: String, name: String) =

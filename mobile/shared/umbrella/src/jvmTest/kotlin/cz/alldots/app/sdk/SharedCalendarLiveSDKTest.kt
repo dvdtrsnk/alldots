@@ -84,34 +84,50 @@ private class SharedCalendarServer {
     fun stop() = server.stop(gracePeriodMillis = 0, timeoutMillis = 500)
 
     private suspend fun ApplicationCall.answer() {
-        if (unreachable) return json("""{"error":{"code":"unavailable"}}""", HttpStatusCode.ServiceUnavailable)
+        if (unreachable) {
+            json("""{"error":{"code":"unavailable"}}""", HttpStatusCode.ServiceUnavailable)
+        } else {
+            answerReachable()
+        }
+    }
+
+    private suspend fun ApplicationCall.answerReachable() {
         val match = FAMILY_PATH.matchEntire(request.path())
         val path = match?.groupValues?.get(1) ?: request.path()
         val tenant = if (match == null) "own" else "family"
         asked += request.path()
-        val answer = when {
-            path == "/api/auth/session" -> SIGNED_IN
-            path == "/api/spaces" -> FAMILY_LIST
-            path == "/api/shared-projects/places" -> """{"places":[]}"""
-            path == "/api/badge-counts" || path == "/api/notification-preferences" -> "{}"
-            path == "/api/schema" ->
-                """{"tenant":{"timezone":"UTC","today":"$DAY"},"databases":[${databases(tenant)}]}"""
-            path == "/api/databases" -> """{"databases":[${databases(tenant)}]}"""
-            path == "/api/calendar/timeline" -> timeline(tenant)
-            path == "/api/databases/projects-$tenant/query" -> projects(tenant)
-            path == "/api/databases/sleepSettings-$tenant/query" -> SLEEP_OFF
-            path.endsWith("/query") -> NOTHING
+        when {
             path == "/api/databases/events-family/items" && request.httpMethod == HttpMethod.Post -> {
                 created += receiveText()
-                return json(
+                json(
                     """{"id":"made","databaseId":"events-family","version":"1","properties":{}}""",
-                    HttpStatusCode.Created
+                    HttpStatusCode.Created,
                 )
             }
-            // A batch and every other route are as on a server without them.
-            else -> return json("""{"error":{"code":"not_found"}}""", HttpStatusCode.NotFound)
+            else -> {
+                val answer = read(path, tenant)
+                if (answer == null) {
+                    json("""{"error":{"code":"not_found"}}""", HttpStatusCode.NotFound)
+                } else {
+                    json(answer)
+                }
+            }
         }
-        json(answer)
+    }
+
+    private fun read(path: String, tenant: String): String? = when {
+        path == "/api/auth/session" -> SIGNED_IN
+        path == "/api/spaces" -> FAMILY_LIST
+        path == "/api/shared-projects/places" -> """{"places":[]}"""
+        path == "/api/badge-counts" || path == "/api/notification-preferences" -> "{}"
+        path == "/api/schema" ->
+            """{"tenant":{"timezone":"UTC","today":"$DAY"},"databases":[${databases(tenant)}]}"""
+        path == "/api/databases" -> """{"databases":[${databases(tenant)}]}"""
+        path == "/api/calendar/timeline" -> timeline(tenant)
+        path == "/api/databases/projects-$tenant/query" -> projects(tenant)
+        path == "/api/databases/sleepSettings-$tenant/query" -> SLEEP_OFF
+        path.endsWith("/query") -> NOTHING
+        else -> null
     }
 
     private fun timeline(tenant: String): String {
