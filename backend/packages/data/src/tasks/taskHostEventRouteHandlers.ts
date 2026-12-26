@@ -10,7 +10,9 @@ import * as relationsStore from "../chokePoint/relationsStore.js";
 import type { WriterIdentity } from "../chokePoint/writerKind.js";
 import { withTransaction } from "../db/pool.js";
 import { NotFoundError, ValidationError } from "../errors.js";
+import { deletePointersOfItem } from "../projectTransfer/personalSpaceLinksStore.js";
 import { TASKS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
+import { COMPLETION_POINTER_KEY } from "./taskCompletedInEventHook.js";
 import { readEventTasks, type EventTasks } from "./taskStateInEvent.js";
 import type { CustomRouteResult, RouteParams, RouteBody, RouteUser } from "../customRoute.js";
 
@@ -287,6 +289,8 @@ export function createTaskCompleteInEventRouteHandler(pool: Pool) {
           userId,
         );
       }
+      // The completion named here takes the place of one in an Event of another tenant.
+      await deletePointersOfItem(client, taskId, COMPLETION_POINTER_KEY);
       if (others.length === edges.length) {
         await createRelationWithClient(
           client,

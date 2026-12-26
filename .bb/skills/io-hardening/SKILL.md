@@ -44,9 +44,9 @@ add one soon add the other.
 - **A foreign resource id answers exactly like a random id.** Same status, body
   and headers. Resolve the resource inside the tenant before any conditional
   branch (ETag/304, cache headers, early returns), so no branch distinguishes
-  "exists in another tenant" from "does not exist". The only exceptions are the answers for a moved item to a session
-  user that `docs/architecture/edges-io-and-errors.md` describes ("Request handling", and `doc:moved` among the
-  frames).
+  "exists in another tenant" from "does not exist". The only exception is a session user naming an item, database,
+  property or view that another tenant of their own holds, moved or not, which is answered as
+  `docs/architecture/edges-io-and-errors.md` describes ("Request handling", and `doc:moved` among the frames).
 - **A log line or error message, anywhere in the handler, carries ids and counts, never user content.**
   Item properties, mail subjects or addresses, file names, prompts and model
   output stay out: logs are not tenant-scoped.

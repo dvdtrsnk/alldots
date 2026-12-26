@@ -35,3 +35,4 @@ export { MovedCreateError } from "./movedCreateKeysStore.js";
 export { listStoredResponses, runWithAdoptedResponses } from "../idempotency/idempotentResponsesStore.js";
 export { findActionItemTask } from "../transcription/transcriptActionItems.js";
 export { readTaskHostEvents } from "../tasks/taskHostEventRouteHandlers.js";
+export { completeTaskInMovedEvent } from "../tasks/completeInMovedEvent.js";

@@ -138,7 +138,9 @@ function isTargetOf(
   );
 }
 
-/** Whether an item of the database can point at `targetId` of another tenant by the property. */
+/**
+ * The relation by which an item of the database can point at `targetId` of another tenant, or `null` when it cannot.
+ */
 export async function canPoint(
   pool: Pool,
   user: MovedItemUser,
@@ -147,9 +149,10 @@ export async function canPoint(
   propertyKey: string,
   target: TenantPlace,
   targetId: string,
-): Promise<boolean> {
+): Promise<{ single: boolean } | null> {
   const relation = await pointableRelation(pool, user, subject, databaseId, propertyKey);
-  return relation !== null && (await isTargetOf(pool, user, target, targetId, relation.targetDatabaseKey));
+  if (relation === null) return null;
+  return (await isTargetOf(pool, user, target, targetId, relation.targetDatabaseKey)) ? relation : null;
 }
 
 /** Whether the item's own tenant has an edge of the relation that leaves no room for another target. */
@@ -177,7 +180,7 @@ export async function removePointers(pool: Pool, user: MovedItemUser, ids: reado
 }
 
 /** The ends of the pointer the request names and whether its relation holds one item; a live target unless removing. */
-async function pointerEnds(
+export async function pointerEnds(
   pool: Pool,
   user: MovedItemUser,
   request: PointerEdgeRequest,

@@ -331,6 +331,7 @@ const EXPECTED_RUNTIME_EXPORTS = [
   "compileSort",
   "completeAppleNativeSignIn",
   "completeExternalSignIn",
+  "completeTaskInMovedEvent",
   "computeDeleteImpact",
   "computeDestructiveResourceProjection",
   "computeJournalMergeProjection",

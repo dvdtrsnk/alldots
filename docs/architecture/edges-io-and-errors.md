@@ -66,7 +66,7 @@ provides these, so no route reimplements them:
   authenticated identity;
 - a foreign resource id gets the same status, body and headers as a random id. Resolve the
   resource inside the tenant before any conditional branch (ETag/304, cache headers, early return). The one
-  exception is a session user who is a member of the tenant that holds the item: see below.
+  exception is a session user naming something that another tenant of their own holds, moved or not: see below.
 
 A request can arrive after its item moved between the user's personal tenant and a space, with the ids and at the
 address it was made with. Only a session user's request is looked for (a run credential, a job, `/mcp`, a feed and a
@@ -86,14 +86,17 @@ answer an empty list. An item of a disabled app module is not looked for.
   `FILTERED_READS`; a test fails for one in none. The writes to an inline database, its properties and views follow it
   by its own id, and a restore from the trash and an upload that attaches to an item follow that item.
 - A create or a relation write that links an item that stayed to one that moved leads to the latter's copy, or becomes
-  a pointer edge, which takes no metadata. A link from a space's item to the member's own item becomes a pointer only
+  a pointer edge, which takes no metadata except the `addedAt` of a task's host event. A link from a space's item to the member's own item becomes a pointer only
   for the owner of the shared project; for any other member the write, and a whole create that asks for it, stays
   refused. A link that leads to a copy is not restricted by this. A single-valued relation that becomes a pointer is written as the pointer
   first and the cleared edge second, so no failure loses both, and a repeat finishes the clear; an edge that replaces a
   pointer is written before the pointer is removed. `expectedTargetItemId` is met by the pointer or by the edge, and a
   pointer another request wrote since it was checked refuses the write with `409 version_conflict`. Between two shared
-  projects it is `409 item_link_elsewhere`. Other link
-  routes, as a task's host events, are refused.
+  projects it is `409 item_link_elsewhere`. A task put into an Event elsewhere, or closed in one, is a pointer too,
+  and only while the task is live: closing writes the `completedInEvent` pointer and the status in one transaction of
+  the task's tenant. That is the task's own tenant only when it is the personal one; a space's task takes no pointer
+  to its completion. The host-event `DELETE` routes remove a host pointer and, as for an edge, leave the completion.
+  Reopening the task, or closing it in an Event of its own tenant, removes the completion pointer.
 - A repeated create whose item left answers that item, and a repeated action whose answer was stored in the tenant the
   item left answers from that stored response. A repeated task of an action item answers the task made where the
   request knows its transcript.

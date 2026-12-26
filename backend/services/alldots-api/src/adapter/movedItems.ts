@@ -25,7 +25,7 @@ import {
   MovedCreateError,
   personalPlace,
   projectPersonalValues,
-  readEventTasks,
+  completeTaskInMovedEvent,
   readOwnPointers,
   readTaskHostEvents,
   readRequestTranslation,
@@ -212,7 +212,6 @@ export const STAYING_ROUTES: ReadonlySet<string> = new Set([
   "PUT /api/admin/accounts/:userId/role",
   "POST /api/admin/invites",
   "POST /api/admin/invites/:id/revoke",
-  "POST /api/items/count",
 ]);
 
 /** The relation properties of a new item that name what it is put under. */
@@ -239,6 +238,7 @@ export const FILTERED_READS: ReadonlySet<string> = new Set([
   "GET /api/calendar/timeline",
   "GET /api/calendar/agenda",
   "GET /api/transcript-summaries",
+  "POST /api/items/count",
 ]);
 
 const uuid = z.uuid();
@@ -464,7 +464,9 @@ export async function answerFromEndedSpace(
   if (method === "GET" || FILTERED_READS.has(request.route)) {
     const [elsewhere] = onward;
     if (elsewhere) throw new ItemMovedError(elsewhere[0], elsewhere[1]);
-    const [home] = await itemsHeldIn(pool, user, personal, named, true);
+    // An item before a database or a view: a filtered query of a database is told about what its filter names.
+    const [item] = await itemsHeldIn(pool, user, personal, named);
+    const [home] = item === undefined ? await itemsHeldIn(pool, user, personal, named, true) : [item];
     if (home !== undefined) throw new ItemMovedError(home, personal);
     return null;
   }
@@ -657,9 +659,18 @@ async function adaptBody(
   return { body: adapted, personal };
 }
 
-function databaseOfItem(pool: Pool, user: MovedItemUser, place: TenantPlace, itemId: string) {
+function databaseOfItem(
+  pool: Pool,
+  user: MovedItemUser,
+  place: TenantPlace,
+  itemId: string,
+  which: "live" | "any" = "any",
+) {
   return inPlace(user, place, () =>
-    withTransaction(pool, async (client) => (await getItemsByIdsIncludingDeleted(client, [itemId]))[0]?.databaseId),
+    withTransaction(pool, async (client) => {
+      const item = (await getItemsByIdsIncludingDeleted(client, [itemId]))[0];
+      return which === "live" && item?.deletedAt !== null ? undefined : item?.databaseId;
+    }),
   );
 }
 
@@ -770,11 +781,17 @@ async function linkElsewhere(
     const removed = await removePointerEdge(pool, user, pointer);
     return removed ? { status: 200, body: toRelationEnvelope(removed) } : null;
   }
-  const databaseId = await databaseOfItem(pool, user, subjectPlace, subjectId);
+  if (request.route === COMPLETE_ROUTE) {
+    const body = closingBodySchema.safeParse(request.body ?? {});
+    if (!body.success) return null;
+    const tasks = await completeTaskInMovedEvent(pool, user, pointer, body.data.status ?? "done");
+    return tasks === null ? null : { status: 200, body: tasks };
+  }
+  // A trashed subject takes no link, as its route refuses it.
+  const databaseId = await databaseOfItem(pool, user, subjectPlace, subjectId, "live");
   if (databaseId === undefined) return null;
   if (!(await canPoint(pool, user, subjectPlace, databaseId, propertyKey, targetPlace, targetId))) return null;
   if (request.route === HOST_PUT_ROUTE) return putHostEventPointer(pool, user, pointer);
-  if (request.route === COMPLETE_ROUTE) return completeElsewhere(pool, request, databaseId, pointer);
   if (request.route === SET_ROUTE) return setPointer(pool, request, pointer, expected, execute);
   // Adding replaces nothing, as for an edge.
   const full = () =>
@@ -800,39 +817,6 @@ async function putHostEventPointer(pool: Pool, user: MovedItemUser, pointer: Poi
 }
 
 const closingBodySchema = z.strictObject({ status: z.enum(["done", "wontDo"]).optional() });
-
-/**
- * A task closed in an Event that left, which the task was put into: the task is closed where it is and a pointer says
- * in which Event. Answers that Event's tasks. `null` when the task was not put into it by a pointer.
- */
-async function completeElsewhere(
-  pool: Pool,
-  request: FollowedRequest,
-  databaseId: string,
-  pointer: PointerEdgeRequest,
-): Promise<RouteAnswer | null> {
-  const user = userOf(request.session);
-  const { subject, subjectId, target, targetId, propertyKey } = pointer;
-  const body = closingBodySchema.safeParse(request.body ?? {});
-  if (!body.success) return null;
-  const hosts = await readOwnPointers(pool, user, subject, subjectId, "hostEvents");
-  if (!hosts.targetIds.includes(targetId)) return null;
-  if (await isHeldByEdge(pool, user, subject, databaseId, subjectId, propertyKey)) return null;
-  const before = await readOwnPointers(pool, user, subject, subjectId, propertyKey);
-  // The status first: a refused one leaves no pointer.
-  await inPlace(user, subject, () =>
-    createChokePoint(pool).updateItem(
-      { databaseId, itemId: subjectId, propertiesPatch: { status: body.data.status ?? "done" } },
-      user.userId,
-      user.userId,
-      { writerKind: "user" },
-    ),
-  );
-  if (!(await writePointerEdge(pool, user, pointer, {}))) return null;
-  await before.remove(targetId);
-  const tasks = await inPlace(user, target, () => withTransaction(pool, (client) => readEventTasks(client, targetId)));
-  return tasks === null ? null : { status: 200, body: tasks };
-}
 
 /**
  * A single-valued relation set elsewhere: the pointer is written first and the edge the item has is cleared after it,
@@ -1001,7 +985,9 @@ async function createWithPointers(
       }
       if (isAnothersLink(place, target)) return null;
       const databaseId = request.params.id ?? "";
-      if (!(await canPoint(pool, user, place, databaseId, relation.propertyKey, target, targetId))) return null;
+      const pointable = await canPoint(pool, user, place, databaseId, relation.propertyKey, target, targetId);
+      // A pointer passes no check of the create itself, so a second target of a single-valued relation is refused here.
+      if (!pointable || (pointable.single && relation.targetItemIds.length > 1)) return null;
     }
   }
   const kept = relations

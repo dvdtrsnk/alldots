@@ -110,6 +110,26 @@ export async function setPersonalSpaceLinkEnds(
   requireAffectedRows(result, "personal_space_links ends");
 }
 
+/** The items the pointers named `relationKey` lead to from `itemId`, whichever side of the relation it is on. */
+export async function listPointedItems(client: PoolClient, itemId: string, relationKey: string): Promise<string[]> {
+  const { rows } = await client.query<{ other_id: string }>(
+    `SELECT CASE WHEN item_a = $1 THEN item_b ELSE item_a END AS other_id FROM personal_space_links
+      WHERE tenant_id = app_tenant_default() AND (item_a = $1 OR item_b = $1) AND relation_key = $2`,
+    [itemId, relationKey],
+  );
+  return rows.map((row) => row.other_id);
+}
+
+/** Deletes the pointers named `relationKey` of `itemId` and returns how many there were. */
+export async function deletePointersOfItem(client: PoolClient, itemId: string, relationKey: string): Promise<number> {
+  const { rowCount } = await client.query(
+    `DELETE FROM personal_space_links
+      WHERE tenant_id = app_tenant_default() AND (item_a = $1 OR item_b = $1) AND relation_key = $2`,
+    [itemId, relationKey],
+  );
+  return rowCount ?? 0;
+}
+
 /** Deletes those of the pointers that are still there and returns how many they were. */
 export async function deletePersonalSpaceLinks(client: PoolClient, ids: readonly string[]): Promise<number> {
   const { rowCount } = await client.query(

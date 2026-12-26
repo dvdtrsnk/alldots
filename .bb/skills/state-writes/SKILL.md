@@ -198,10 +198,9 @@ another's.
 - Let the `tenant_id` column default stamp the row; do not pass it. RLS
   `WITH CHECK` refuses a row for another tenant anyway.
 - Existence and uniqueness checks are per tenant, and stores and routes handle
-  another tenant's id exactly like a missing id. The only exceptions are the
-  answers for a moved item to a session user that
-  `docs/architecture/edges-io-and-errors.md` describes ("Request handling", and
-  `doc:moved` among the frames).
+  another tenant's id exactly like a missing id. The only exception is a session user naming an item, database,
+  property or view that another tenant of their own holds, moved or not, which is answered as
+  `docs/architecture/edges-io-and-errors.md` describes ("Request handling", and `doc:moved` among the frames).
 - Cross-tenant system work runs tenant by tenant, each tenant's work inside
   that tenant — never as one query over every tenant.
 

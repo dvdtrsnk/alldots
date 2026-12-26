@@ -387,6 +387,130 @@ describe("a late write to what moved", () => {
     expect(read.body).toMatchObject({ properties: { status: "done" } });
   });
 
+  /** Puts the task into an upcoming Event of the owner's own tenant; answers how many edges join the two. */
+  async function hostLocally(owner: Person, task: string) {
+    const local = await owner.world.run(() =>
+      owner.world.cp.createItem({
+        databaseId: owner.world.databaseId("events"),
+        properties: { name: "Water the beds", date: "2027-01-11" },
+      }),
+    );
+    expect((await call(owner, "PUT", `/api/tasks/${task}/host-events/${local.id}`)).status).toBe(200);
+    const edges = async () =>
+      (
+        await harness.adminPool.query(
+          "SELECT 1 FROM item_relations WHERE tenant_id = $1 AND $2 IN (item_a, item_b) AND $3 IN (item_a, item_b)",
+          [owner.tenantId, task, local.id],
+        )
+      ).rowCount;
+    return { id: local.id, edges };
+  }
+
+  it("keeps one completion through closing in a moved event, reopening and closing in a local one", async () => {
+    const { owner, event, task, pointers } = await taskAndMovedEvent();
+    const local = await hostLocally(owner, task);
+    await call(owner, "PUT", `/api/tasks/${task}/host-events/${event}`);
+    const completeIn = (eventId: string) => call(owner, "PUT", `/api/tasks/${task}/completed-in-event/${eventId}`, {});
+    const reopen = async () => {
+      const { version } = itemBody.parse((await call(owner, "GET", `/api/items/${task}`)).body);
+      return call(owner, "PATCH", `/api/items/${task}`, { properties: { status: "notDone" }, ifVersion: version });
+    };
+
+    expect((await completeIn(event)).status).toBe(200);
+    // The hosting edge alone: the hook adds no completion in the upcoming local event.
+    expect(await local.edges()).toBe(1);
+    expect(await pointers()).toEqual(["completedTasks", "hostEvents"]);
+
+    expect((await reopen()).status).toBe(200);
+    expect(await pointers()).toEqual(["hostEvents"]);
+    expect((await completeIn(event)).status).toBe(200);
+
+    expect((await completeIn(local.id)).status).toBe(200);
+    expect(await local.edges()).toBe(2);
+    expect(await pointers()).toEqual(["hostEvents"]);
+
+    expect((await completeIn(event)).status).toBe(200);
+    expect(await local.edges()).toBe(1);
+    expect(await pointers()).toEqual(["completedTasks", "hostEvents"]);
+  });
+
+  it.each([
+    ["the task", false],
+    ["the event", true],
+  ])("writes no pointer and no status when %s was trashed", async (_label, targetTrashed) => {
+    const { owner, event, task, spaceId, pointers } = await taskAndMovedEvent();
+    expect((await call(owner, "PUT", `/api/tasks/${task}/host-events/${event}`)).status).toBe(200);
+    const trashed = targetTrashed ? `/api/spaces/${spaceId}/api/items/${event}` : `/api/items/${task}`;
+    expect((await call(owner, "DELETE", trashed)).status).toBeLessThan(300);
+    const refused = { status: 404, body: { error: { code: "not_found" } } };
+
+    expect(await call(owner, "PUT", `/api/tasks/${task}/completed-in-event/${event}`, {})).toMatchObject(refused);
+    expect(await call(owner, "PUT", `/api/tasks/${task}/host-events/${event}`)).toMatchObject(refused);
+    expect(await pointers()).toEqual(["hostEvents"]);
+    const stored = await harness.adminPool.query<{ status: string }>(
+      "SELECT properties->>'status' AS status FROM items WHERE tenant_id = $1 AND id = $2",
+      [owner.tenantId, task],
+    );
+    expect(stored.rows[0]?.status).toBe("notDone");
+  });
+
+  it("refuses a new task of a moved project with a second project kept at home", async () => {
+    const owner = await newPerson();
+    const shared = await newProject(owner);
+    await share(owner, shared.id);
+    // Followed into the space, the create can only point at the project that stayed.
+    const home = await newProject(owner);
+
+    const answer = await call(owner, "POST", `/api/databases/${owner.world.databaseId("tasks")}/items`, {
+      properties: { name: "Call" },
+      relations: [{ propertyKey: "project", targetItemIds: [shared.id, home.id] }],
+    });
+
+    expect(answer.status).toBeGreaterThanOrEqual(400);
+    const written = await harness.adminPool.query("SELECT 1 FROM personal_space_links WHERE tenant_id = $1", [
+      owner.tenantId,
+    ]);
+    expect(written.rowCount).toBe(0);
+  });
+
+  it.each(["count", "query"])("tells a %s whose filter names a moved item where it is", async (read) => {
+    const owner = await newPerson();
+    const project = await newProject(owner);
+    const shared = await share(owner, project.id);
+    const databaseId = owner.world.databaseId("tasks");
+    const filter = { type: "relation_contains", property: "project", value: project.id };
+
+    const answer =
+      read === "count"
+        ? await call(owner, "POST", "/api/items/count", { items: [{ databaseId, filter }] })
+        : await call(owner, "POST", `/api/databases/${databaseId}/query`, { filter });
+
+    expect(answer).toMatchObject({
+      status: 410,
+      body: { error: { code: "item_moved", details: { itemId: project.id, spaceId: shared.spaceId } } },
+    });
+  });
+
+  it("names the moved item, not its database, to a filtered query of a space that ended", async () => {
+    const owner = await newPerson();
+    const project = await newProject(owner);
+    const shared = await share(owner, project.id);
+    const space = `/api/spaces/${shared.spaceId}/api`;
+    const listed = (await call(owner, "GET", `${space}/databases`)).body as {
+      databases: { id: string; key: string }[];
+    };
+    await runTransferStrictly(harness.runtimePool, (await endShare(harness.runtimePool, owner, project.id)).id);
+    const filter = { type: "relation_contains", property: "project", value: project.id };
+
+    // Every database, so that no order in which the ids are found answers this by chance.
+    for (const database of listed.databases) {
+      expect(await call(owner, "POST", `${space}/databases/${database.id}/query`, { filter })).toMatchObject({
+        status: 410,
+        body: { error: { code: "item_moved", details: { itemId: project.id, spaceId: null } } },
+      });
+    }
+  });
+
   it("follows an upload that attaches to a moved item", async () => {
     const owner = await newPerson();
     const project = await newProject(owner);

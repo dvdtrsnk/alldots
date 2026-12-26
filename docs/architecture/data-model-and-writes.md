@@ -57,8 +57,11 @@ RLS in [tenancy-and-security.md](tenancy-and-security.md). Paths are relative to
 - A request that reaches an item after it moved can ask for an edge between a personal tenant and a space. It is written
   as the owner's pointer (`projectTransfer/pointerEdges.ts`), outside the choke point, after the relation and the target
   database are checked as for an edge. A session user's REST set or clear of a
-  single-valued relation (`PUT /api/items/:id/relations/:propertyKey`) replaces or removes its pointer, and a `DELETE`
-  that names the pointer's target removes it; agent tools and `/mcp` leave pointers as they are.
+  single-valued relation (`PUT /api/items/:id/relations/:propertyKey`) replaces or removes its pointer, a `DELETE`
+  that names the pointer's target removes it, and the host-event `DELETE` routes remove host pointers. A task's
+  completion pointer is also removed by the Tasks process when the task is reopened and by
+  `PUT /api/tasks/:id/completed-in-event/:eventId`, whoever calls them. Otherwise agent tools and `/mcp` leave
+  pointers as they are.
   `personalSpaceLinksStore.ts` holds the SQL of `personal_space_links` for these writes.
 - The files and pages of a project are prepared before the move and only tied to their items in it
   (`prepareBlobs.ts`, `preparePages.ts`). A move that finds a file without a copy, or more than 50 pages changed since
