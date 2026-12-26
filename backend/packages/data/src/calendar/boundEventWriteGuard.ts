@@ -114,8 +114,10 @@ async function lockBoundSwitch(client: PoolClient, masterId: string): Promise<bo
 
 async function readCalendarLock(client: PoolClient, masterId: string): Promise<CalendarLock | null> {
   const scope = currentTenantScope();
-  // A personal tenant holds no facts, so its Events read as open; a scope of no tenant sees nothing to decide on.
-  if (scope?.kind !== "tenant") throw outsideSpaceScope();
+  // Only work outside the strict scope mode has no scope. A personal tenant holds no facts, so its Events read as open,
+  // and a system scope sees the rows of no space to decide on.
+  if (scope === undefined) return null;
+  if (scope.kind !== "tenant") throw outsideSpaceScope();
   return (await getEventCalendarFacts(client, scope.tenantId, masterId))?.lock ?? null;
 }
 
