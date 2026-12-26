@@ -5,6 +5,7 @@ import { z } from "zod";
 import { deleteDatabaseWithItems } from "../chokePoint/databasesStore.js";
 import type { SpaceContent } from "./returnTake.js";
 import { insertRows } from "./movedRows.js";
+import type { MovedId } from "./movedIdsStore.js";
 import type { SystemSchema } from "./systemSchema.js";
 
 const databaseRowSchema = z.object({ id: z.uuid(), key: z.string().nullable() });
@@ -23,7 +24,7 @@ export type OptionKeys = ReadonlyMap<string, ReadonlyMap<string, string>>;
 /** Adds the options made in the space to the owner's properties. */
 export async function addReturnedOptions(
   client: PoolClient,
-  content: SpaceContent,
+  content: Pick<SpaceContent, "options">,
   target: SystemSchema,
 ): Promise<OptionKeys> {
   const renamed = new Map<string, Map<string, string>>();
@@ -58,7 +59,7 @@ export async function insertReturnedSchema(
   client: PoolClient,
   content: SpaceContent,
   ids: ReadonlyMap<string, string>,
-): Promise<void> {
+): Promise<MovedId[]> {
   const { rows: databaseKeys } = await client.query<{ key: string }>(
     "SELECT key FROM databases WHERE tenant_id = app_tenant_default() AND key IS NOT NULL",
   );
@@ -73,6 +74,7 @@ export async function insertReturnedSchema(
   ]);
 
   const newPropertyKeys: Record<string, string> = {};
+  const renamedColumns: MovedId[] = [];
   const columns = new Map<string, Set<string>>();
   for (const text of content.properties) {
     const property = propertyRowSchema.parse(JSON.parse(text));
@@ -88,7 +90,10 @@ export async function insertReturnedSchema(
     }
     const key = freeKey(property.key, taken);
     taken.add(key);
-    if (key !== property.key) newPropertyKeys[property.id] = key;
+    if (key !== property.key) {
+      newPropertyKeys[property.id] = key;
+      renamedColumns.push({ kind: "propertyKey", scope: property.database_id, oldId: property.key, newId: key });
+    }
   }
   const map = JSON.stringify(Object.fromEntries(ids));
   await insertRows(
@@ -111,6 +116,7 @@ export async function insertReturnedSchema(
     { source_database_id: "coalesce(($2::jsonb ->> x.source_database_id::text)::uuid, x.source_database_id)" },
     [map],
   );
+  return renamedColumns;
 }
 
 /**

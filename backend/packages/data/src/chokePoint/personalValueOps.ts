@@ -1,8 +1,9 @@
 // A member's write of personal values: `PUT /api/items/:id/personal`. Unlike every other item write it changes no
 // shared content, so a viewer may make it; in a space it writes the member's own `member_property_values` rows and in a
 // personal tenant, where a personal property is an ordinary value, it updates the item.
+import { createActionQueueAffinity } from "../scheduler/actions.js";
 import type { PoolClient } from "pg";
-import { NotFoundError, ValidationError } from "../errors.js";
+import { ConflictError, NotFoundError, ValidationError } from "../errors.js";
 import { runAfterCommit, withTransaction } from "../db/pool.js";
 import { notifyInvalidation } from "../realtimeHook.js";
 import type { ItemRow, PropertyRow } from "../types.js";
@@ -24,6 +25,8 @@ export interface SetPersonalValuesInput {
   itemId: string;
   /** Keys of personal properties of the item's database; `null` clears the member's own value. */
   values: Record<string, unknown>;
+  /** A member's write is refused when the item is at another version, as a shared write with it is. */
+  ifVersion?: string;
 }
 
 export interface SetPersonalValuesOptions {
@@ -107,6 +110,11 @@ export async function setPersonalValuesWithClient(
   }
 
   const item = await readLiveItem(client, input.itemId);
+  if (input.ifVersion !== undefined && input.ifVersion !== item.version) {
+    throw new ConflictError("Item was modified since ifVersion was read", {
+      current: (await projectItemsForRead(client, [item]))[0],
+    });
+  }
   const propertyIds = [...named.values()].map((property) => property.id);
   const stored = new Map(
     (await listMemberValues(client, userId, [item.id], propertyIds)).map((row) => [row.propertyId, row.value]),
@@ -136,6 +144,18 @@ export async function setPersonalValuesWithClient(
     }),
   );
   return (await projectItemsForRead(client, [item]))[0]!;
+}
+
+/** A person's own values of an item of the tenant in scope, for a late request that names them beside shared ones. */
+export function writeOwnPersonalValues(
+  pool: ChokePointDeps["pool"],
+  itemId: string,
+  values: Record<string, unknown>,
+  userId: string,
+  ifVersion?: string,
+): Promise<ItemRow> {
+  const ops = createPersonalValueOps({ pool, queueAffinity: createActionQueueAffinity() });
+  return ops.setPersonalValues({ itemId, values, ifVersion }, userId, userId, { writerKind: "user" });
 }
 
 export function createPersonalValueOps(deps: Pick<ChokePointDeps, "pool" | "queueAffinity">) {

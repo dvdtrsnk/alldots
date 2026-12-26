@@ -1,0 +1,40 @@
+// What the package exports to start project transfers and to answer a request whose item moved.
+export * from "./startTransfers.js";
+export {
+  inPlace,
+  isEndedProjectSpace,
+  itemsHeldIn,
+  listPlaces,
+  locateMovedDocument,
+  locateMovedItems,
+  personalPlace,
+  type MovedItemUser,
+  type TenantPlace,
+} from "./locateMovedItem.js";
+export {
+  adaptItemValues,
+  readRequestTranslation,
+  translateText,
+  translateValue,
+  type RequestTranslation,
+  type TranslationSource,
+} from "./translateRequest.js";
+export {
+  canPoint,
+  readOwnPointers,
+  type OwnPointers,
+  removePointerEdge,
+  writePointerEdge,
+  listPointerRivals,
+  runRefusingPointerRivals,
+  removePointers,
+  type PointerEdgeRequest,
+} from "./pointerEdges.js";
+export { writeOwnPersonalValues } from "../chokePoint/personalValueOps.js";
+export { projectPersonalValues } from "../personalValues/personalReads.js";
+export { MovedCreateError } from "./movedCreateKeysStore.js";
+export { listStoredResponses, runWithAdoptedResponses } from "../idempotency/idempotentResponsesStore.js";
+export { findActionItemTask } from "../transcription/transcriptActionItems.js";
+export { readTaskHostEvents } from "../tasks/taskHostEventRouteHandlers.js";
+export { completeTaskInMovedEvent } from "../tasks/completeInMovedEvent.js";
+export { renameColumns } from "./renamedColumns.js";

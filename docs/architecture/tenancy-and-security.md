@@ -173,8 +173,9 @@ tenant_memberships (tenant_id, user_id)`, next to the single-column key to `user
   stay in. A parked row is a row, or a part of one, that the space has no place for (`table_name`, `parked_row`), kept
   for the way back. A create key names the item it made and the space the item is in now. An id of the space has no
   key, because it is a row of another tenant. Each is written through its own store of
-  `projectTransfer/`, by it alone, but for the pointers with `database_key` `threads` and `relation_key` `project`:
-  `mail/` writes those for the threads added to a shared project.
+  `projectTransfer/`, by it alone, but for `personal_space_links`: `mail/` writes the pointers with `database_key`
+  `threads` and `relation_key` `project`, for the threads added to a shared project, and the Tasks process writes and
+  removes completion pointers, both through that table's store.
 - An operation that writes in two tenants, as the attach of an Event, the hand-off of a task and the confirmation of an
   Inbox card into a space do, uses transactions in the person's personal tenant and in the space, each in its own scope,
   never one transaction over both. There is one exception: the move of a project between its owner's personal tenant and
@@ -383,7 +384,8 @@ The move makes the space `deleting`, which answers them as a space that does not
 - **What comes back.** A copy of a person or a company folds into its original with what a member changed in it, told
   by the values the copy was made with: an empty field is filled, and a value that differs is written to the original's
   notes, except a last contact, of which the later date holds. A pointer becomes an edge again, or stays when its other end is in
-  another space. A row that was parked returns when what it names still exists (a grant of a tool only when nothing of
+  another space, its relation has no room or the guard of the task or project tree refuses the edge. Where the pointer
+  set another place for an item the space keeps under its root, the pointer's edge takes the place of the root's. A row that was parked returns when what it names still exists (a grant of a tool only when nothing of
   its project waits for the owner), a newer row with the same key wins,
   and what does not return is counted by kind in `project_transfers.unrestored_counts`.
 - **The space is left empty.** The purge of a space whose project went back first checks for an item or a database that
@@ -568,6 +570,12 @@ Only these sources may supply a tenant identity:
 - the authenticated session;
 - a space named by the request path, once the session user's active membership in it has been read (see
   [Requests in a space](#requests-in-a-space));
+- the tenant that holds an item, database, property or view that a session user's request names and the asked tenant does
+  not: one of the user's own
+  tenant and the spaces their active memberships name, each read in its own scope
+  (`projectTransfer/locateMovedItem.ts`);
+- a return in `project_transfers` whose move has committed (`settling` or `done`), by which the former owner's
+  request to a space that ended is served in their personal tenant;
 - a space named by the arguments of a `space.*` tool of a Semp chat, once the active `owner` membership of the run's
   actor in it has been read;
 - a space named by the body of a personal route, or stored in a row of the user's own personal tenant, once that user's
@@ -655,7 +663,9 @@ A request names a space through the space-scoped path `/api/spaces/<id>/api/<res
   path.
 - **Edge check.** After authentication and before the body is read, `resolveSpaceIdentity` reads the session user's
   `active` membership in the named tenant, which must be an `active` tenant of kind `space`. A user without one (not a
-  member, removed, left), a personal tenant and an unknown id are one 404 `not_found` with one body. A `viewer` on a
+  member, removed, left), a personal tenant and an unknown id are one 404 `not_found` with one body (some requests of the former
+  owner of a space whose project came back are served instead, see
+  [Request handling](edges-io-and-errors.md#request-handling)). A `viewer` on a
   `write` route is refused 403 `space_read_only`, and an editor or a viewer on an `owner` route 403
   `space_owner_required`. The handler then runs in `runInSpace`, whose scope carries the acting
   member (user id and the role the edge read), with an identity whose `tenantId` is the space, `role` is `member` and

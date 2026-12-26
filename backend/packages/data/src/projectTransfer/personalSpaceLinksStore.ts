@@ -111,12 +111,128 @@ export async function setPersonalSpaceLinkEnds(
   requireAffectedRows(result, "personal_space_links ends");
 }
 
+/** The two keys that name a relation: the database of its side A and the property there. */
+export type PointerRelation = Pick<PersonalSpaceLinkInput, "databaseKey" | "relationKey">;
+
+/** The items the pointers of the relation lead to from `itemId`, whichever side of it the item is on. */
+export async function listPointedItems(
+  client: PoolClient,
+  itemId: string,
+  relation: PointerRelation,
+): Promise<string[]> {
+  const { rows } = await client.query<{ other_id: string }>(
+    `SELECT CASE WHEN item_a = $1 THEN item_b ELSE item_a END AS other_id FROM personal_space_links
+      WHERE tenant_id = app_tenant_default() AND (item_a = $1 OR item_b = $1) AND database_key = $2
+        AND relation_key = $3`,
+    [itemId, relation.databaseKey, relation.relationKey],
+  );
+  return rows.map((row) => row.other_id);
+}
+
+/** Deletes the pointers of the relation that `itemId` is an end of and returns how many there were. */
+export async function deletePointersOfItem(
+  client: PoolClient,
+  itemId: string,
+  relation: PointerRelation,
+): Promise<number> {
+  const { rowCount } = await client.query(
+    `DELETE FROM personal_space_links
+      WHERE tenant_id = app_tenant_default() AND (item_a = $1 OR item_b = $1) AND database_key = $2
+        AND relation_key = $3`,
+    [itemId, relation.databaseKey, relation.relationKey],
+  );
+  return rowCount ?? 0;
+}
+
+/** Deletes those of the pointers that are still there and returns how many they were. */
+export async function deletePersonalSpaceLinks(client: PoolClient, ids: readonly string[]): Promise<number> {
+  const { rowCount } = await client.query(
+    "DELETE FROM personal_space_links WHERE tenant_id = app_tenant_default() AND id = ANY($1::uuid[])",
+    [ids],
+  );
+  return rowCount ?? 0;
+}
+
 export async function deletePersonalSpaceLink(client: PoolClient, id: string): Promise<void> {
   const result = await client.query(
     "DELETE FROM personal_space_links WHERE tenant_id = app_tenant_default() AND id = $1",
     [id],
   );
   requireAffectedRows(result, "personal_space_links delete");
+}
+
+type EndColumn = "item_a" | "item_b";
+
+/** The columns of the item on `side` of a relation and of the one on its other side. */
+export function endColumns(side: "a" | "b"): readonly [own: EndColumn, other: EndColumn] {
+  return side === "a" ? ["item_a", "item_b"] : ["item_b", "item_a"];
+}
+
+export interface PointerEnd {
+  databaseKey: string;
+  relationKey: string;
+  /** The side of the relation the item is on. */
+  side: "a" | "b";
+  itemId: string;
+}
+
+/** The pointer of two items by one relation, written again with the metadata given. */
+export async function upsertPersonalSpaceLink(
+  client: PoolClient,
+  link: Omit<PersonalSpaceLinkInput, "id">,
+): Promise<{ id: string; metadata: unknown }> {
+  const { rows } = await client.query<{ id: string; metadata: unknown }>(
+    `INSERT INTO personal_space_links
+       (database_key, relation_key, item_a_tenant_id, item_a, item_b_tenant_id, item_b, metadata)
+     VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb)
+     ON CONFLICT (tenant_id, item_a, item_b, database_key, relation_key)
+       DO UPDATE SET metadata = EXCLUDED.metadata
+     RETURNING id, metadata`,
+    [link.databaseKey, link.relationKey, link.itemATenantId, link.itemA, link.itemBTenantId, link.itemB, link.metadata],
+  );
+  const written = rows[0];
+  if (!written) throw new Error("A pointer was not written");
+  return written;
+}
+
+/** `null` when there is no pointer between the two. */
+export async function deletePersonalSpaceLinkOfEnds(
+  client: PoolClient,
+  link: Pick<PersonalSpaceLinkInput, "databaseKey" | "relationKey" | "itemA" | "itemB">,
+): Promise<{ id: string; metadata: unknown } | null> {
+  const { rows, rowCount } = await client.query<{ id: string; metadata: unknown }>(
+    `DELETE FROM personal_space_links
+      WHERE tenant_id = app_tenant_default() AND item_a = $1 AND item_b = $2 AND database_key = $3
+        AND relation_key = $4
+      RETURNING id, metadata`,
+    [link.itemA, link.itemB, link.databaseKey, link.relationKey],
+  );
+  return rowCount ? (rows[0] ?? null) : null;
+}
+
+/** Holds other writers of one relation's pointers of an item off until the transaction ends, also while it has none. */
+export async function lockPointerEnd(client: PoolClient, end: PointerEnd): Promise<void> {
+  await client.query(
+    "SELECT pg_advisory_xact_lock(hashtextextended('pointerEnd:' || app_tenant_default()::text || ':' || $1, 0))",
+    [`${end.itemId}:${end.databaseKey}:${end.relationKey}`],
+  );
+}
+
+/** The items the pointers of one relation of an item lead to, each pointer locked to the end of the transaction. */
+export async function lockPointerTargets(
+  client: PoolClient,
+  end: PointerEnd,
+  { lock = true }: { lock?: boolean } = {},
+): Promise<{ id: string; itemId: string }[]> {
+  const [own, other] = endColumns(end.side);
+  // Both column names are literals of `EndColumn`.
+  const { rows } = await client.query<{ id: string; item_id: string }>(
+    `SELECT id, ${other} AS item_id FROM personal_space_links
+      WHERE tenant_id = app_tenant_default() AND ${own} = $1 AND database_key = $2 AND relation_key = $3
+      ORDER BY id ${lock ? "FOR UPDATE" : ""}`,
+    [end.itemId, end.databaseKey, end.relationKey],
+  );
+  return rows.map((row) => ({ id: row.id, itemId: row.item_id }));
 }
 
 // A mail thread's link to a project of a space is the pointer of its `Threads.project` edge: `item_a` the thread's item

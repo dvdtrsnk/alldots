@@ -2803,6 +2803,32 @@ CREATE INDEX moved_create_keys_item_idx ON public.moved_create_keys USING btree 
 GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.moved_create_keys TO alldots_side;
 
 -- ----------------------------------------------------------------------------------------------------
+-- moved_ids
+-- ----------------------------------------------------------------------------------------------------
+
+-- What a returned space called something that is called otherwise in its owner's personal tenant: the id of a system
+-- database, property or relation definition, of a copy that folded into its original and of a page's document, and the
+-- key of an option or column that was taken there. `scope` is '' for an id; for an option's key the property's id in
+-- the space, for a column's key the database's id in the space. A request that reaches the space afterwards is
+-- translated with it, so it is kept as long as the tenant is, and nothing it names is a foreign key.
+CREATE TABLE public.moved_ids (
+    tenant_id uuid DEFAULT public.app_tenant_default() NOT NULL,
+    space_tenant_id uuid NOT NULL,
+    kind text NOT NULL,
+    scope text NOT NULL,
+    old_id text NOT NULL,
+    new_id text NOT NULL,
+    CONSTRAINT moved_ids_kind_check CHECK ((kind = ANY (ARRAY['database'::text, 'property'::text, 'relationDefinition'::text, 'item'::text, 'file'::text, 'document'::text, 'blob'::text, 'optionKey'::text, 'propertyKey'::text])))
+);
+
+COMMENT ON TABLE public.moved_ids IS 'alldots:tenancy=tenant';
+
+ALTER TABLE ONLY public.moved_ids
+    ADD CONSTRAINT moved_ids_pkey PRIMARY KEY (tenant_id, space_tenant_id, kind, scope, old_id);
+
+GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.moved_ids TO alldots_side;
+
+-- ----------------------------------------------------------------------------------------------------
 -- notification_preferences
 -- ----------------------------------------------------------------------------------------------------
 
@@ -4908,6 +4934,9 @@ ALTER TABLE ONLY public.member_property_values
 ALTER TABLE ONLY public.moved_create_keys
     ADD CONSTRAINT moved_create_keys_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id);
 
+ALTER TABLE ONLY public.moved_ids
+    ADD CONSTRAINT moved_ids_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id);
+
 ALTER TABLE ONLY public.notification_preferences
     ADD CONSTRAINT notification_preferences_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id);
 
@@ -5804,6 +5833,12 @@ ALTER TABLE public.moved_create_keys ENABLE ROW LEVEL SECURITY;
 CREATE POLICY tenant_isolation ON public.moved_create_keys AS RESTRICTIVE USING ((tenant_id = ( SELECT public.app_tenant_default() AS app_tenant_default))) WITH CHECK ((tenant_id = ( SELECT public.app_tenant_default() AS app_tenant_default)));
 
 CREATE POLICY tenant_rows ON public.moved_create_keys USING (true) WITH CHECK (true);
+
+ALTER TABLE public.moved_ids ENABLE ROW LEVEL SECURITY;
+
+CREATE POLICY tenant_isolation ON public.moved_ids AS RESTRICTIVE USING ((tenant_id = ( SELECT public.app_tenant_default() AS app_tenant_default))) WITH CHECK ((tenant_id = ( SELECT public.app_tenant_default() AS app_tenant_default)));
+
+CREATE POLICY tenant_rows ON public.moved_ids USING (true) WITH CHECK (true);
 
 ALTER TABLE public.notification_preferences ENABLE ROW LEVEL SECURITY;
 
