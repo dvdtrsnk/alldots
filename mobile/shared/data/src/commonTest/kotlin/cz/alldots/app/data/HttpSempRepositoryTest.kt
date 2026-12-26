@@ -4,7 +4,6 @@ import cz.alldots.app.core.FailureKind
 import cz.alldots.app.core.InMemorySessionStorage
 import cz.alldots.app.core.StoredSession
 import cz.alldots.app.domain.ItemTenants
-import cz.alldots.app.domain.Tenant
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.SempChangeKind
 import cz.alldots.app.domain.SempHandoff
@@ -17,6 +16,7 @@ import cz.alldots.app.domain.SempSendRequest
 import cz.alldots.app.domain.SempStepStatus
 import cz.alldots.app.domain.SempThreadKind
 import cz.alldots.app.domain.SempThreadsQuery
+import cz.alldots.app.domain.Tenant
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.MockRequestHandleScope
 import io.ktor.client.engine.mock.respond

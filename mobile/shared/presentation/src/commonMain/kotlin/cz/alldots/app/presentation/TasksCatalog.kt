@@ -11,9 +11,9 @@ import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.TaskFilter
 import cz.alldots.app.domain.TaskSections
 import cz.alldots.app.domain.WorkItem
+import cz.alldots.app.domain.foldForSearch
 import cz.alldots.app.domain.isInDayOf
 import cz.alldots.app.domain.spaceId
-import cz.alldots.app.domain.foldForSearch
 import kotlinx.coroutines.CancellationException
 
 /** The projects the filter sheet offers, and every project as the tree that says what lies below each. */

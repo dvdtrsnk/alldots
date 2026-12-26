@@ -6,8 +6,8 @@ import cz.alldots.app.domain.CollectionItem
 import cz.alldots.app.domain.CollectionProperty
 import cz.alldots.app.domain.CollectionSchema
 import cz.alldots.app.domain.FieldValue
-import cz.alldots.app.domain.PROJECT_PARENT_KEY
 import cz.alldots.app.domain.PROJECTS_DATABASE_KEY
+import cz.alldots.app.domain.PROJECT_PARENT_KEY
 import cz.alldots.app.domain.RelationTarget
 import cz.alldots.app.domain.SharedProject
 import cz.alldots.app.domain.Tenant

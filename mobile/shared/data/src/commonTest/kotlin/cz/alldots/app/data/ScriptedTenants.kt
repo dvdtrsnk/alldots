@@ -1,6 +1,5 @@
 package cz.alldots.app.data
 
-import io.ktor.utils.io.errors.IOException
 import cz.alldots.app.core.InMemorySessionStorage
 import cz.alldots.app.core.StoredSession
 import cz.alldots.app.domain.CollectionDatabase
@@ -15,6 +14,7 @@ import io.ktor.client.engine.mock.toByteArray
 import io.ktor.client.request.HttpRequestData
 import io.ktor.client.request.HttpResponseData
 import io.ktor.http.HttpStatusCode
+import io.ktor.utils.io.errors.IOException
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -193,7 +193,10 @@ class ScriptedTenants(offline: OfflineLayer? = null) {
                         put("timezone", "UTC")
                         put("name", "space of ${project.name}")
                         put("locale", "en")
-                        put("project", buildJsonObject { put("id", project.id); put("name", project.name) })
+                        put("project", buildJsonObject {
+                            put("id", project.id)
+                            put("name", project.name)
+                        })
                     },
                 )
             }
@@ -218,14 +221,21 @@ class ScriptedTenants(offline: OfflineLayer? = null) {
     private fun copies() = buildJsonObject {
         putJsonArray("copies") {
             copies.forEach { (space, original, copy) ->
-                add(buildJsonObject { put("spaceId", space); put("originalId", original); put("copyId", copy) })
+                add(buildJsonObject {
+                    put("spaceId", space)
+                    put("originalId", original)
+                    put("copyId", copy)
+                })
             }
         }
     }
 
     private fun databases(tenant: String) = buildJsonObject {
         putJsonArray("databases") {
-            DATABASES.forEach { key -> add(buildJsonObject { put("id", databaseId(tenant, key)); put("key", key) }) }
+            DATABASES.forEach { key -> add(buildJsonObject {
+                put("id", databaseId(tenant, key))
+                put("key", key)
+            }) }
         }
     }
 

@@ -103,7 +103,11 @@ internal data class JournalInboxTypeDto(val id: String? = null, val emoji: Strin
 
 /** The item a confirmed processing made (`openTarget` of the backend's `JournalInboxItemSummary`). */
 @Serializable
-internal data class JournalInboxTargetDto(val itemId: String, val databaseKey: String? = null, val spaceId: String? = null)
+internal data class JournalInboxTargetDto(
+    val itemId: String,
+    val databaseKey: String? = null,
+    val spaceId: String? = null
+)
 
 @Serializable
 internal data class JournalInboxDto(

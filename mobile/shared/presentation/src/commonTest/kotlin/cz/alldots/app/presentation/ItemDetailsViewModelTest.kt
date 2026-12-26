@@ -747,7 +747,7 @@ class ItemDetailsViewModelTest : MainDispatcherTest() {
                     is ItemChange.Assignees -> item.copy(assignees = change.userIds)
                     is ItemChange.InMyDay -> item.copy(
                         timelineVisibility =
-                            if (change.shown) TimelineVisibility.SHOWN else TimelineVisibility.HIDDEN,
+                        if (change.shown) TimelineVisibility.SHOWN else TimelineVisibility.HIDDEN,
                     )
                     else -> item
                 }

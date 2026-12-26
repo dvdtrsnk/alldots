@@ -1,6 +1,5 @@
 package cz.alldots.app.data
 
-import cz.alldots.app.core.FailureKind
 import cz.alldots.app.domain.CalendarDay
 import cz.alldots.app.domain.CalendarEntry
 import cz.alldots.app.domain.CalendarEntryKind

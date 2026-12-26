@@ -34,9 +34,12 @@ class MergedCzechNameOrderTest {
 
                 val listed = QueryAllItems(reads)(server.database(reads, "events"), query)
 
-                assertEquals(expected, assertIs<RepositoryResult.Content<List<*>>>(listed).value.map {
-                    (it as cz.alldots.app.domain.CollectionItem).title()
-                })
+                assertEquals(
+                    expected,
+                    assertIs<RepositoryResult.Content<List<*>>>(listed).value.map {
+                        (it as cz.alldots.app.domain.CollectionItem).title()
+                    }
+                )
             }
     }
 }

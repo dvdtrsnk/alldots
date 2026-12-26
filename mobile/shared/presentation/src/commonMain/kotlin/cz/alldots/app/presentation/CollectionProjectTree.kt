@@ -145,7 +145,8 @@ private class SectionNesting(
 internal fun moveCandidates(context: ProjectContext, projectId: String, search: String): List<MoveCandidate> {
     val tree = context.tree
     return tree.moveTargetsOf(projectId)
-        .map { id -> val node = tree.node(id)
+        .map { id ->
+            val node = tree.node(id)
             MoveCandidate(
                 id,
                 node?.title.orEmpty(),

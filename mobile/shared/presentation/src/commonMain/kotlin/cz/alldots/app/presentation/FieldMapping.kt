@@ -7,11 +7,11 @@ import cz.alldots.app.domain.CollectionItem
 import cz.alldots.app.domain.CollectionProperty
 import cz.alldots.app.domain.FieldValue
 import cz.alldots.app.domain.PropertyKind
-import cz.alldots.app.domain.RelationTarget
-import cz.alldots.app.domain.spaceId
 import cz.alldots.app.domain.PropertyOption
+import cz.alldots.app.domain.RelationTarget
 import cz.alldots.app.domain.ValueKind
 import cz.alldots.app.domain.ValueOrigin
+import cz.alldots.app.domain.spaceId
 
 internal fun CollectionProperty.fieldKind(): FieldKind? = when (kind) {
     PropertyKind.TEXT -> FieldKind.TEXT

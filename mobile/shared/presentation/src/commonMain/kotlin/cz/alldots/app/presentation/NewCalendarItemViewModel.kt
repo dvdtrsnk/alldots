@@ -19,12 +19,12 @@ import cz.alldots.app.domain.ScheduleEditing
 import cz.alldots.app.domain.Tenant
 import cz.alldots.app.domain.spaceId
 import cz.alldots.app.domain.tenant
-import kotlin.uuid.ExperimentalUuidApi
-import kotlin.uuid.Uuid
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
+import kotlin.uuid.ExperimentalUuidApi
+import kotlin.uuid.Uuid
 
 enum class NewItemPhase { LOADING, EDITING, SAVING, FAILED }
 

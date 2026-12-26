@@ -2,14 +2,12 @@ package cz.alldots.app.sdk
 
 import cz.alldots.app.core.InMemorySessionStorage
 import cz.alldots.app.core.StoredSession
-import cz.alldots.app.presentation.CollectionAction
 import cz.alldots.app.presentation.CollectionPhase
 import cz.alldots.app.presentation.CollectionState
 import cz.alldots.app.presentation.CollectionTarget
 import cz.alldots.app.presentation.FieldContent
 import cz.alldots.app.presentation.ItemAction
 import cz.alldots.app.presentation.ItemPhase
-import cz.alldots.app.presentation.OverviewAction
 import cz.alldots.app.presentation.OverviewPhase
 import cz.alldots.app.presentation.OverviewState
 import cz.alldots.app.presentation.SearchAction

@@ -103,8 +103,10 @@ private class SharedCalendarServer {
             path.endsWith("/query") -> NOTHING
             path == "/api/databases/events-family/items" && request.httpMethod == HttpMethod.Post -> {
                 created += receiveText()
-                return json("""{"id":"made","databaseId":"events-family","version":"1","properties":{}}""",
-                    HttpStatusCode.Created)
+                return json(
+                    """{"id":"made","databaseId":"events-family","version":"1","properties":{}}""",
+                    HttpStatusCode.Created
+                )
             }
             // A batch and every other route are as on a server without them.
             else -> return json("""{"error":{"code":"not_found"}}""", HttpStatusCode.NotFound)

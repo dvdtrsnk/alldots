@@ -18,12 +18,12 @@ import cz.alldots.app.domain.SleepRepository
 import cz.alldots.app.domain.SyncAccountCalendars
 import cz.alldots.app.domain.SyncChanges
 import cz.alldots.app.domain.SyncTopic
-import kotlin.experimental.ExperimentalObjCRefinement
-import kotlin.native.HiddenFromObjC
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.merge
 import kotlinx.datetime.Instant
+import kotlin.experimental.ExperimentalObjCRefinement
+import kotlin.native.HiddenFromObjC
 
 /**
  * Creates the ViewModels of the calendar, whose constructors are internal, for the SDK in the umbrella module. The

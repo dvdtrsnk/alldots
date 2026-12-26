@@ -5,11 +5,11 @@ import cz.alldots.app.domain.CollectionDatabase
 import cz.alldots.app.domain.CollectionWrites
 import cz.alldots.app.domain.Tenant
 import cz.alldots.app.domain.spaceId
-import kotlin.io.encoding.Base64
-import kotlin.io.encoding.ExperimentalEncodingApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
+import kotlin.io.encoding.Base64
+import kotlin.io.encoding.ExperimentalEncodingApi
 
 /**
  * Adding to the collection: a new item that is opened at once, or an uploaded file that joins the list. Both are

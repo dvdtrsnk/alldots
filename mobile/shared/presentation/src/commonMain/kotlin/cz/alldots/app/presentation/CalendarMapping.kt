@@ -5,8 +5,8 @@ import cz.alldots.app.domain.CalendarEntry
 import cz.alldots.app.domain.CalendarEntryKind
 import cz.alldots.app.domain.CalendarInfo
 import cz.alldots.app.domain.ClockTime
-import cz.alldots.app.domain.ScheduleEditing
 import cz.alldots.app.domain.SHARED_EVENT_COLOR
+import cz.alldots.app.domain.ScheduleEditing
 import cz.alldots.app.domain.Tenant
 import cz.alldots.app.domain.layoutTimeline
 

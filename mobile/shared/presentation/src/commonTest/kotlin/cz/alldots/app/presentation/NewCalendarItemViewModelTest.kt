@@ -2,11 +2,11 @@ package cz.alldots.app.presentation
 
 import androidx.lifecycle.ViewModelStore
 import cz.alldots.app.core.FailureKind
+import cz.alldots.app.core.ProjectRef
 import cz.alldots.app.domain.CalendarCatalogRepository
 import cz.alldots.app.domain.CalendarInfo
 import cz.alldots.app.domain.CalendarKind
 import cz.alldots.app.domain.CalendarRepeat
-import cz.alldots.app.core.ProjectRef
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.Tenant
 import kotlinx.coroutines.ExperimentalCoroutinesApi

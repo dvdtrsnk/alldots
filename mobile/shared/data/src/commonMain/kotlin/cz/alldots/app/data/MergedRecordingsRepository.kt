@@ -7,7 +7,6 @@ import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.Tenant
 import cz.alldots.app.domain.map
 import cz.alldots.app.domain.processing
-import cz.alldots.app.domain.spaceId
 import io.ktor.http.HttpMethod
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope

@@ -1,7 +1,5 @@
 package cz.alldots.app.data
 
-import kotlinx.coroutines.test.StandardTestDispatcher
-import kotlin.time.TestTimeSource
 import cz.alldots.app.domain.CollectionDatabase
 import cz.alldots.app.domain.CollectionItem
 import cz.alldots.app.domain.CollectionPage
@@ -15,12 +13,14 @@ import cz.alldots.app.domain.RelatedCollection
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.SortSpec
 import cz.alldots.app.domain.Tenant
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
+import kotlin.time.TestTimeSource
 
 private val BY_NAME = listOf(SortSpec("name", null, false))
 

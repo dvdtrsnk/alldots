@@ -11,9 +11,6 @@ import cz.alldots.app.domain.SessionStatus
 import cz.alldots.app.domain.Space
 import cz.alldots.app.domain.SpaceProject
 import cz.alldots.app.domain.Tenant
-import kotlin.test.Test
-import kotlin.test.assertEquals
-import kotlin.test.assertTrue
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
@@ -25,6 +22,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 private val CONTENT = RepositoryResult.Content(overviewData)
 private val SIGNED_IN = FakeAuthRepository(initial = SessionStatus.SignedIn(testSession))

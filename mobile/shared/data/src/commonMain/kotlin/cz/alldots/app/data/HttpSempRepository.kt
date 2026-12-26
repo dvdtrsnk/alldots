@@ -12,7 +12,6 @@ import cz.alldots.app.domain.SempSendRequest
 import cz.alldots.app.domain.SempThread
 import cz.alldots.app.domain.SempThreadsPage
 import cz.alldots.app.domain.SempThreadsQuery
-import cz.alldots.app.domain.Tenant
 import cz.alldots.app.domain.map
 import cz.alldots.app.domain.spaceId
 import cz.alldots.app.domain.then
