@@ -128,6 +128,7 @@ class CollectionViewModel internal constructor(
     private val records = CollectionRecordFlow(
         host, CollectionRecordContext(config, own, tenants, copies, bringing), { loaded }, ::query,
     )
+    private val actions = ActionHandler()
 
     init {
         access?.let(records::followRefusals)
@@ -161,26 +162,48 @@ class CollectionViewModel internal constructor(
         // A copy of a health record is not moved between sections.
         if (placed?.sharedRecord != null) return
         when (action) {
-            CollectionAction.Retry -> load()
-            CollectionAction.Refresh -> query()
-            is CollectionAction.Search -> change { copy(search = action.text.trim()) }
-            is CollectionAction.SelectQuickFilter -> change { copy(quickKey = action.key) }
-            is CollectionAction.SelectSort -> sort(action.axis)
-            is CollectionAction.SelectLayout -> relayout(action.layout)
+            CollectionAction.Retry, CollectionAction.Refresh -> actions.reload(action)
+            is CollectionAction.Search, is CollectionAction.SelectQuickFilter,
+            is CollectionAction.SelectSort, is CollectionAction.SelectLayout -> actions.select(action)
             CollectionAction.LoadMore -> loadMore()
             is CollectionAction.OpenItem -> records.open(action.id)
-            CollectionAction.ConfirmMove -> moveFlow?.confirm()
-            CollectionAction.DismissMove -> moveFlow?.dismiss()
+            CollectionAction.ConfirmMove, CollectionAction.DismissMove -> actions.move(action)
             CollectionAction.DismissWriteFailure -> {
                 update { it.copy(writeFailure = null, uploadFailure = null, refusal = null) }
                 tree.dismissRefusal()
             }
-            is CollectionAction.Filter -> filter(action)
+            is CollectionAction.Filter, is CollectionAction.SectionChange -> actions.filter(action)
             is CollectionAction.Write -> if (!records.createsOwnRecord(action)) adding.handle(action)
-            CollectionAction.ConfirmBring -> bringing?.confirm()
-            CollectionAction.LinkOnlyForMe -> bringing?.onlyForMe()
-            CollectionAction.DismissBring -> bringing?.dismiss()
-            is CollectionAction.SectionChange -> sections.handle(action)
+            CollectionAction.ConfirmBring, CollectionAction.LinkOnlyForMe,
+            CollectionAction.DismissBring -> actions.bring(action)
+        }
+    }
+
+    private inner class ActionHandler {
+        fun reload(action: CollectionAction) {
+            if (action == CollectionAction.Retry) load() else query()
+        }
+
+        fun select(action: CollectionAction) {
+            if (action is CollectionAction.Search) change { copy(search = action.text.trim()) }
+            if (action is CollectionAction.SelectQuickFilter) change { copy(quickKey = action.key) }
+            if (action is CollectionAction.SelectSort) sort(action.axis)
+            if (action is CollectionAction.SelectLayout) relayout(action.layout)
+        }
+
+        fun move(action: CollectionAction) {
+            if (action == CollectionAction.ConfirmMove) moveFlow?.confirm() else moveFlow?.dismiss()
+        }
+
+        fun filter(action: CollectionAction) {
+            if (action is CollectionAction.Filter) this@CollectionViewModel.filter(action)
+            if (action is CollectionAction.SectionChange) sections.handle(action)
+        }
+
+        fun bring(action: CollectionAction) {
+            if (action == CollectionAction.ConfirmBring) bringing?.confirm()
+            if (action == CollectionAction.LinkOnlyForMe) bringing?.onlyForMe()
+            if (action == CollectionAction.DismissBring) bringing?.dismiss()
         }
     }
 
