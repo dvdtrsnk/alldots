@@ -72,9 +72,10 @@ internal class HttpSharedCopiesRepository(
                 RelationTarget(item.id, databaseKey, title, null)
             }
             cursor = page.nextCursor
-        } while (cursor != null)
-        tenants.learn(targets.map { it.id }, Tenant.Personal)
-        RepositoryResult.Content(targets)
+        } while (cursor != null && targets.size < OWN_LIMIT)
+        val offered = targets.take(OWN_LIMIT)
+        tenants.learn(offered.map { it.id }, Tenant.Personal)
+        RepositoryResult.Content(offered)
     }
 
     override suspend fun preview(projectId: String, itemId: String): RepositoryResult<CopyPreview> {

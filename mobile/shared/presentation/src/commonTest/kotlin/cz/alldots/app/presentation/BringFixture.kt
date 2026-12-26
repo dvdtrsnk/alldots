@@ -87,6 +87,7 @@ class FakeSharedCopies : SharedCopiesRepository {
     var original: String? = null
     var shownIn: Set<String>? = emptySet()
     val calls = mutableListOf<String>()
+    val searches = mutableListOf<String>()
 
     /** Requests recorded by [asked] that returned; preview and creation do not use [asked]. */
     val answered = mutableListOf<String>()
@@ -107,7 +108,8 @@ class FakeSharedCopies : SharedCopiesRepository {
         search: String,
     ): RepositoryResult<List<RelationTarget>> {
         beforeAnswer("own:$databaseKey")
-        return RepositoryResult.Content(ownAnswer[databaseKey].orEmpty())
+        searches += search
+        return RepositoryResult.Content(ownAnswer[databaseKey].orEmpty().filter { it.title.contains(search, true) })
     }
 
     override suspend fun preview(projectId: String, itemId: String): RepositoryResult<CopyPreview> {

@@ -24,7 +24,7 @@ final class CalendarEditor: ObservableObject, Identifiable {
             case .setPlace: self = .place
             case .setUrl: self = .url
             case .setDescription: self = .notes
-            case .retry, .dismissNotice, .loadChoices, .searchProjects, .toggleDone, .skip, .setFlagged, .setReminder,
+            case .retry, .dismissNotice, .loadChoices, .searchProjects, .searchOwnPeople, .toggleDone, .skip, .setFlagged, .setReminder,
                  .setDate, .setTimed, .setEnded, .setTimeFrom, .setTimeTo, .setAllDay, .setRepeat, .setRepeatRule,
                  .skipOccurrence, .setHabit, .setSeriesEnd, .applyScope, .cancelScope, .selectProject, .togglePerson,
                  .removeFile, .unlink, .relink, .setStart, .setEnd, .setAlert, .setTravel, .selectCalendar, .delete,

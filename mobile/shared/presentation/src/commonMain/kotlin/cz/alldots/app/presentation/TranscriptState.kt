@@ -146,6 +146,9 @@ sealed interface TranscriptAction {
 
         data object CloseMenu : Speaker
 
+        /** Searches the person's own people for the open speaker menu. */
+        data class SearchOwnPeople(val text: String) : Speaker
+
         /** Gives the open voice to [personId], or takes the assignment back with `null`. */
         data class Assign(val personId: String?) : Speaker
     }

@@ -356,7 +356,8 @@ class ItemDetailsViewModel internal constructor(
             ItemDetailsAction.Retry -> load(silent = false)
             ItemDetailsAction.DismissNotice ->
                 update { it.copy(notice = null, bindingRefused = false, refusal = null) }
-            ItemDetailsAction.LoadChoices, is ItemDetailsAction.SearchProjects -> choiceFlow.choose(action)
+            ItemDetailsAction.LoadChoices, is ItemDetailsAction.SearchProjects,
+            is ItemDetailsAction.SearchOwnPeople -> choiceFlow.choose(action)
             ItemDetailsAction.Delete ->
                 if (staying()) delete(undoable = true) { dependencies.items.delete(it.kind, it.id) }
             ItemDetailsAction.DeleteFollowing ->
@@ -512,11 +513,11 @@ class ItemDetailsViewModel internal constructor(
     }
 
     /** The person's own people with no copy in the shared project, none for a member who only reads. */
-    private suspend fun ownPeople(): List<EntityRef> {
+    private suspend fun ownPeople(query: String): List<EntityRef> {
         val source = dependencies.choices?.copies
         val spaceId = dependencies.choices?.own?.spaceId
         if (source == null || spaceId == null || readOnly) return emptyList()
-        return (source.own(spaceId, PEOPLE_RELATION, "") as? RepositoryResult.Content)?.value.orEmpty()
+        return (source.own(spaceId, PEOPLE_RELATION, query) as? RepositoryResult.Content)?.value.orEmpty()
             .map { EntityRef(it.id, it.title) }
     }
 

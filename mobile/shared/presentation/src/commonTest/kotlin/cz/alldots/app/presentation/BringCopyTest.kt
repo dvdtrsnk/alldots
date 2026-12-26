@@ -177,6 +177,34 @@ class BringCopyTest : MainDispatcherTest() {
         }
     }
 
+    @Test fun `the sheet searches the person's own people at the repository`() = runTest(dispatcher) {
+        val fixture = BringFixture()
+        val vm = sheet(fixture)
+        vm.onAction(ItemDetailsAction.SearchOwnPeople("Jana"))
+        runCurrent()
+        assertEquals("Jana", fixture.copies.searches.last())
+        assertEquals(listOf("p-own"), vm.state.value.ownPersonChoices.map { it.id })
+        vm.onAction(ItemDetailsAction.SearchOwnPeople("missing"))
+        runCurrent()
+        assertTrue(vm.state.value.ownPersonChoices.isEmpty())
+        vm.close()
+    }
+
+    @Test fun `the speaker menu searches the person's own people at the repository`() = runTest(dispatcher) {
+        val fixture = BringFixture()
+        val vm = TranscriptViewModel(
+            "tr-1", ScriptedTranscript(), LoggedPlayer(), access = fixture.access, choices = fixture.choices(),
+        )
+        runCurrent()
+        vm.onAction(TranscriptAction.Speaker.OpenMenu(vm.state.value.segments.first().speaker))
+        runCurrent()
+        vm.onAction(TranscriptAction.Speaker.SearchOwnPeople("missing"))
+        runCurrent()
+        assertEquals("missing", fixture.copies.searches.last())
+        assertTrue(vm.state.value.ownCandidates.isEmpty())
+        vm.close()
+    }
+
     @Test fun `naming who speaks asks to bring the person in, with no link only for me`() = runTest(dispatcher) {
         val fixture = BringFixture()
         val transcript = ScriptedTranscript()

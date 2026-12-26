@@ -205,7 +205,7 @@ private extension ItemDetailsAction {
     /// Whether the action writes something, unlike one that only reads or shows.
     var isChange: Bool {
         switch self {
-        case .retry, .dismissNotice, .loadChoices, .searchProjects, .loadSubtasks, .openPerson, .cancelScope,
+        case .retry, .dismissNotice, .loadChoices, .searchProjects, .searchOwnPeople, .loadSubtasks, .openPerson, .cancelScope,
              .loadShareProjects, .dismissShareRefusal, .dismissMergeRefusal, .dismissMove, .dismissBring: false
         case .setTitle, .toggleDone, .skip, .setDescription, .setPlace, .setFlagged, .setReminder, .setDate, .setTimed,
              .setEnded, .setTimeFrom, .setTimeTo, .setAllDay, .setRepeat, .setRepeatRule, .skipOccurrence, .setHabit,

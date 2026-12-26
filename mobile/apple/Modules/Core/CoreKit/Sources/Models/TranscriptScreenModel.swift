@@ -305,6 +305,7 @@ public enum TranscriptAction: Equatable, Sendable {
     case cycleRate
     case openSpeakerMenu(speaker: String)
     case closeSpeakerMenu
+    case searchOwnPeople(String)
     case assignSpeaker(personId: String?)
     /// Brings the person of `bring` into the shared project and names the voice with the copy.
     case confirmBring

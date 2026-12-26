@@ -189,6 +189,7 @@ extension ItemDetailsAction {
         case .dismissBring: SharedSDK.ItemDetailsActionDismissBring.shared
         case .loadChoices: SharedSDK.ItemDetailsActionLoadChoices.shared
         case .searchProjects(let text): SharedSDK.ItemDetailsActionSearchProjects(text: text)
+        case .searchOwnPeople(let text): SharedSDK.ItemDetailsActionSearchOwnPeople(text: text)
         case .setTitle(let title, let shown): SharedSDK.ItemDetailsActionSetTitle(title: title, shown: shown)
         case .toggleDone: SharedSDK.ItemDetailsActionToggleDone.shared
         case .skip: SharedSDK.ItemDetailsActionSkip.shared

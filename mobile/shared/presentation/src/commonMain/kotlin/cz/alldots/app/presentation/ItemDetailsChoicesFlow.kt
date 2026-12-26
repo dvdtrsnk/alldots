@@ -15,7 +15,7 @@ import kotlinx.coroutines.launch
 
 internal class ItemDetailsChoiceCallbacks(
     val current: () -> Choices?,
-    val ownPeople: suspend () -> List<EntityRef>,
+    val ownPeople: suspend (String) -> List<EntityRef>,
     val setOwn: (List<EntityRef>) -> Unit,
     val setHandMade: (Boolean) -> Unit,
     val finished: (Choices?) -> Unit,
@@ -27,6 +27,8 @@ internal class ItemDetailsChoicesFlow(
     private val callbacks: ItemDetailsChoiceCallbacks,
 ) {
     private var job: Job? = null
+    private var searchJob: Job? = null
+    private var ownRevision = 0
 
     suspend fun await() { job?.join() }
 
@@ -42,18 +44,32 @@ internal class ItemDetailsChoicesFlow(
     }
 
     fun choose(action: ItemDetailsAction) {
+        if (action is ItemDetailsAction.SearchOwnPeople) {
+            ownRevision += 1
+            searchJob?.cancel()
+            searchJob = host.scope.launch {
+                val found = callbacks.ownPeople(action.text)
+                ensureActive()
+                callbacks.setOwn(found)
+                callbacks.finished(callbacks.current())
+            }
+            return
+        }
         if (action is ItemDetailsAction.SearchProjects) {
             host.update { it.searching(action.text, callbacks.current()?.projects.orEmpty().writable()) }
             return
         }
         if (job?.isActive == true || callbacks.current() != null) return
         host.update { it.copy(choices = ChoicesPhase.LOADING) }
+        val revision = ownRevision
         job = host.scope.launch {
             val found = try {
                 val projects = offeredProjects()
                 val people = dependencies.catalog.people()
                 if (projects is RepositoryResult.Content && people is RepositoryResult.Content) {
-                    callbacks.setOwn(callbacks.ownPeople())
+                    val own = callbacks.ownPeople("")
+                    ensureActive()
+                    if (revision == ownRevision) callbacks.setOwn(own)
                     Choices(projects.value, people.value)
                 } else {
                     null

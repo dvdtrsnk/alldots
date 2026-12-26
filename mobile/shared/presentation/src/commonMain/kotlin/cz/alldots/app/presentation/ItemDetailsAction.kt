@@ -76,6 +76,9 @@ sealed interface ItemDetailsAction {
      */
     data class SearchProjects(val text: String) : ItemDetailsAction
 
+    /** Searches the person's own people available to bring into this project. */
+    data class SearchOwnPeople(val text: String) : ItemDetailsAction
+
     /** `null` is no project. */
     data class SelectProject(val projectId: String?) : ItemDetailsAction
     data class TogglePerson(val personId: String) : ItemDetailsAction

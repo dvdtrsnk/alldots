@@ -159,6 +159,7 @@ class TranscriptViewModel internal constructor(
                 )
             }
             is TranscriptAction.Speaker.Assign -> assign(action.personId)
+            is TranscriptAction.Speaker.SearchOwnPeople -> searchOwnPeople(action.text)
         }
     }
 
@@ -217,6 +218,9 @@ class TranscriptViewModel internal constructor(
     }
 
     private fun openSpeakerMenu(speaker: String) {
+        ownSearch?.cancel()
+        ownRevision += 1
+        val revision = ownRevision
         update {
             val emptied = it.copy(candidates = emptyList(), ownCandidates = emptyList())
             emptied.copy(speakerMenu = speaker, candidatesLoading = true)
@@ -232,7 +236,7 @@ class TranscriptViewModel internal constructor(
                     when (result) {
                         is Answer.Done -> current.copy(
                             candidates = result.value.first.toRows(speaker),
-                            ownCandidates = result.value.second,
+                            ownCandidates = if (revision == ownRevision) result.value.second else current.ownCandidates,
                             candidatesLoading = false,
                         )
                         is Answer.Rejected -> current.copy(
@@ -250,7 +254,7 @@ class TranscriptViewModel internal constructor(
     private suspend fun <T> withOwnPeople(found: Answer<T>): Answer<Pair<T, List<TranscriptCandidateRow>>> =
         when (found) {
             is Answer.Rejected -> found
-            is Answer.Done -> answer { RepositoryResult.Content(found.value to ownPeople()) }
+            is Answer.Done -> answer { RepositoryResult.Content(found.value to ownPeople("")) }
         }
 
     private fun assign(personId: String?) {
@@ -287,11 +291,25 @@ class TranscriptViewModel internal constructor(
     }
 
     /** The person's own people with no copy in the shared project, none for a member who only reads. */
-    private suspend fun ownPeople(): List<TranscriptCandidateRow> {
+    private var ownSearch: kotlinx.coroutines.Job? = null
+    private var ownRevision = 0
+
+    private fun searchOwnPeople(query: String) {
+        val speaker = state.value.speakerMenu ?: return
+        ownRevision += 1
+        ownSearch?.cancel()
+        ownSearch = viewModelScope.launch {
+            val people = ownPeople(query)
+            ensureActive()
+            update { if (it.speakerMenu == speaker) it.copy(ownCandidates = people) else it }
+        }
+    }
+
+    private suspend fun ownPeople(query: String): List<TranscriptCandidateRow> {
         val source = choices?.copies
         val spaceId = choices?.own?.spaceId
         if (source == null || spaceId == null || readOnly) return emptyList()
-        return (source.own(spaceId, PEOPLE_DATABASE, "") as? RepositoryResult.Content)?.value.orEmpty()
+        return (source.own(spaceId, PEOPLE_DATABASE, query) as? RepositoryResult.Content)?.value.orEmpty()
             .map { TranscriptCandidateRow(it.id, it.title, current = false) }
     }
 
@@ -359,7 +377,8 @@ private fun TranscriptAction.writes(): Boolean = when (this) {
     -> true
     is TranscriptAction.Project -> !closes()
     TranscriptAction.Retry, TranscriptAction.Refresh, is TranscriptAction.SelectTab, is TranscriptAction.Search,
-    is TranscriptAction.Player, TranscriptAction.Speaker.CloseMenu, TranscriptAction.OpenEvent,
+    is TranscriptAction.Player, TranscriptAction.Speaker.CloseMenu, is TranscriptAction.Speaker.SearchOwnPeople,
+    TranscriptAction.OpenEvent,
     TranscriptAction.DismissFailure, TranscriptAction.ConfirmBring, TranscriptAction.DismissBring,
     -> false
 }

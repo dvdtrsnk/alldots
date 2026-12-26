@@ -11,6 +11,7 @@ public enum ItemDetailsAction: Equatable, Sendable {
     case dismissBring
     /// Narrows the projects to pick from to those whose path ("Parent > Child") holds the text, ignoring case.
     case searchProjects(String)
+    case searchOwnPeople(String)
     /// `shown` is what the field showed when typing began, `nil` when it is the title the sheet shows; the same holds
     /// for the other texts that are written when their field is left.
     case setTitle(String, shown: String? = nil)

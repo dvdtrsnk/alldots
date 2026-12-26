@@ -195,6 +195,7 @@ extension SharedTranscriptScreenModel {
         case .cycleRate: SharedSDK.TranscriptActionPlayerCycleRate.shared
         case .openSpeakerMenu(let speaker): SharedSDK.TranscriptActionSpeakerOpenMenu(speaker: speaker)
         case .closeSpeakerMenu: SharedSDK.TranscriptActionSpeakerCloseMenu.shared
+        case .searchOwnPeople(let text): SharedSDK.TranscriptActionSpeakerSearchOwnPeople(text: text)
         case .assignSpeaker(let personId): SharedSDK.TranscriptActionSpeakerAssign(personId: personId)
         case .addTask(let itemId): SharedSDK.TranscriptActionAddTask(itemId: Int32(itemId))
         case .follow(let itemId): SharedSDK.TranscriptActionFollow(itemId: Int32(itemId))
