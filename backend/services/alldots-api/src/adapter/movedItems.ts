@@ -125,6 +125,7 @@ export const FOLLOWING_ROUTES: ReadonlySet<string> = new Set([
   "POST /api/trash/restore",
 ]);
 export const STAYING_ROUTES: ReadonlySet<string> = new Set([
+  "PUT /api/shared-projects/:projectId/place",
   "PATCH /api/heartbeats/:id",
   "POST /api/heartbeats/:id/trigger",
   "POST /api/agent-guidance-drift/:id/resolve",

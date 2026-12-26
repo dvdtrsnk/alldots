@@ -16,6 +16,7 @@ import { purgeExpiredTrash } from "../trash/purgeExpiredTrash.js";
 import { LocalFsBlobStorageWriter } from "../mail/blobStorage.js";
 import { startProjectShareEnd } from "../projectTransfer/startProjectShareEnd.js";
 import type { ProjectTransfer } from "../projectTransfer/transferStore.js";
+import { beginTenantDeletion } from "../tenancy/deleteAccount.js";
 import { activateMembership } from "../tenancy/membershipsStore.js";
 import { handleTenantPurgeTask } from "../tenancy/tenantPurgeJob.js";
 import { writePageMarkdownBlocks } from "./pageFixtures.js";
@@ -205,4 +206,10 @@ export async function writeDiaryLinks(pool: Pool, entryId: string, itemIds: read
 export async function purgeSpaceTrash(pool: Pool, spaceId: string): Promise<void> {
   const storage = new LocalFsBlobStorageWriter(await mkdtemp(join(tmpdir(), "alldots-space-trash-")));
   await runInTenant(spaceId, () => purgeExpiredTrash(pool, storage, -1));
+}
+
+/** Deletes a space and purges it, its memberships still in place when the purge begins. */
+export async function purgeSpace(pool: Pool, spaceId: string): Promise<void> {
+  await runInTenant(spaceId, () => withTransaction(pool, (client) => beginTenantDeletion(client, spaceId)));
+  await purgeDeletedTenants(pool);
 }
