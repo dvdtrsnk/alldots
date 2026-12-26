@@ -45,12 +45,13 @@ Question: which files and members do steps 6 and 7 need beyond the record? Asked
 Exact changes in `issues/items/sp-bd7ccdad-6a8a-406d-8421-d018e4ee8f99.md`:
 
 - ````` `P/JournalContentState.kt`: the event's `spaceId`, the page's `unavailableProjects`. ````` became ````` `P/JournalContentState.kt`: the event's `spaceId`; `P/JournalState.kt`: `unavailableProjects` of the shown period and of `JournalPeriodContent`. `````
-- ````` `AccountTrashPage` gets `val unavailableProjects: List<String> = emptyList()`.⏎ ````` became ````` `AccountTrashPage` gets `val unavailableProjects: List<String> = emptyList()`.⏎- `AccountTrashRepository` also gets `val unavailableProjects: List<String> get() = emptyList()` and `suspend fun sharedCount(): Int = 0`, which `ProfileViewModel` adds to the count.⏎ `````
+- ````` `AccountTrashPage` gets `val unavailableProjects: List<String> = emptyList()`.⏎ ````` became ````` `AccountTrashPage` gets `val unavailableProjects: List<String> = emptyList()`.⏎- `AccountTrashRepository` also gets `val unavailableProjects: List<String> get() = emptyList()` and `suspend fun sharedCount(): Int = 0`.⏎ `````
 - ````` tests `SempApprovalUseCasesTest.kt`, `SempProjectAgentModelsTest.kt` ````` became ````` tests `SempApprovalUseCasesTest.kt`, `SempProjectAgentModelsTest.kt`, `SempUseCasesTest.kt` (its fake repository needs `answerProposal`) `````
 - ````` `Journal{Action,ViewModel,ContentState,Mapping}.kt` ````` became ````` `Journal{Action,ViewModel,State,ContentState,Mapping}.kt` `````
 - ````` `MergedJournalRepositoryTest.kt` (new)⏎ ````` became ````` `MergedJournalRepositoryTest.kt` (new), `PersonScreensFixture.kt` (new)⏎ `````
 - ````` shared/data `MergedTrashRepository.kt` (new), shared/presentation ````` became ````` shared/data `MergedTrashRepository.kt` (new) and `HttpAccountTrashRepository.kt` (its mapping of a row and of the status of a restore becomes `internal` for it, and takes a schema that could not be read), shared/presentation `````
 - ````` tests `MergedTrashRepositoryTest.kt` (new), `TrashViewModelTest.kt`, ````` became ````` tests `MergedTrashRepositoryTest.kt` (new), `TrashViewModelTest.kt`, `ProfileViewModelTest.kt`, `AccountUnusedRepositories.kt` (its factory takes a trash repository), `````
+- ````` `P/ProfileViewModel.kt` adds the `totalCount` of the shared tenants, read with `limit=1`; one that fails adds nothing. ````` became ````` `MergedTrashRepository.sharedCount()` is the sum of the `totalCount` of the shared tenants alone, each read with `limit=1`; one that fails adds nothing. `P/ProfileViewModel.kt` adds it to the personal number. `````
 
 ## Actor and model
 
