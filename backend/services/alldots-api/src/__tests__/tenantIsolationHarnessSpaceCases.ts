@@ -52,6 +52,7 @@ import {
   sendOk,
   tenantRowsFootprint,
 } from "./tenantIsolationHarness.js";
+import { expectItemsShownAsRead } from "./shownAsRead.js";
 
 // ---------------------------------------------------------------------------------------------
 // The space form of the routes
@@ -1199,6 +1200,21 @@ export const SPACE_CASES: Record<string, SpaceCase> = {
   "schema projection": { success: 200, slots: [], build: () => GET("/api/schema") },
 };
 
+/**
+ * The series a case names gets the member's own values of the personal properties, so that the stored row and what the
+ * member reads differ.
+ */
+async function giveOwnValues(spaceId: string, member: Member, run: SpaceCase, ids: SpaceRowIds): Promise<void> {
+  const own = (itemId: string, values: Record<string, unknown>) =>
+    sendOk(member, inSpaceForm(spaceId, PUT(`/api/items/${itemId}/personal`, { values })));
+  if (run.slots.includes("recurringTaskId") || run.slots.includes("taskSeriesId")) {
+    await own(ids.recurringTaskId, { alarm: true, privateNote: `of ${member.email}` });
+  }
+  if (run.slots.includes("eventSeriesId")) {
+    await own(ids.eventSeriesId, { alertMinutes: 5, privateNote: `of ${member.email}` });
+  }
+}
+
 async function joinSpaceAs(owner: Member, spaceId: string, member: Member, role: "editor" | "viewer"): Promise<void> {
   await sendOk(owner, POST(`/api/spaces/${spaceId}/invitations`, { email: member.email, role }));
   const offers = z
@@ -1305,8 +1321,16 @@ export function registerSpaceRoutePart(part: number): void {
         }[level];
 
         for (const member of permitted) {
-          const answer = await send(member, inSpaceForm(spaceAId, run.build(await spaceRowsOf(spaceAId), member)));
+          const ids = await spaceRowsOf(spaceAId);
+          await giveOwnValues(spaceAId, member, run, ids);
+          const request = run.build(ids, member);
+          const answer = await send(member, inSpaceForm(spaceAId, request));
           expect(answer.status, `${member.email}: ${answer.text}`).toBe(run.success);
+          if (request.method !== "GET") {
+            await expectItemsShownAsRead(answer.text, (itemId) =>
+              send(member, inSpaceForm(spaceAId, GET(`/api/items/${itemId}`))),
+            );
+          }
         }
         // A refused request consumes nothing, so the refused callers share one set of rows.
         const refusedRows = await spaceRowsOf(spaceAId);
