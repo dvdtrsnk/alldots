@@ -384,7 +384,7 @@ describe("the edges", () => {
       expect.arrayContaining([
         ["journal.project", own(staying.diary), shared(projects.root)],
         ["threads.project", own(staying.mailThread), shared(projects.root)],
-        ["healthRecords.projects", own(staying.healthRecord), shared(projects.root)],
+        ["tasks.healthRecords", shared(tasks.task), own(staying.healthRecord)],
         ["tasks.subtasks", shared(tasks.task), own(tasks.foreignSubtask)],
         ["projects.subprojects", shared(projects.root), own(projects.trashedSub)],
         ["projects.subprojects", own(projects.parent), shared(projects.root)],

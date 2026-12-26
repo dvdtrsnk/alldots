@@ -46,10 +46,10 @@ import {
 import { TIMELINE_VISIBILITIES, TIMELINE_VISIBILITY_KEY } from "../calendar/timelineVisibilityKeys.js";
 import { createProps, selectConfig, type PropSpec } from "./propSpecs.js";
 
-/** The core databases of a personal tenant; a space has no Health records and no Journal. */
+/** The core databases of a personal tenant; a space has no Journal. */
 export type TenDatabases = Record<CoreDatabaseModuleId, DatabaseRow>;
 
-export type SpaceCoreDatabases = Omit<TenDatabases, typeof HEALTH_RECORDS_MODULE_ID | typeof JOURNAL_MODULE_ID>;
+export type SpaceCoreDatabases = Omit<TenDatabases, typeof JOURNAL_MODULE_ID>;
 
 export type SeededCoreDatabases<K extends TenantKind> = K extends "space" ? SpaceCoreDatabases : TenDatabases;
 
@@ -88,8 +88,8 @@ async function createDb(client: PoolClient, key: CoreDatabaseModuleId): Promise<
 
 /**
  * Creates the hardcoded core databases, their properties, relations and default views in the caller's
- * transaction: unlocked, own properties then relations, locked once complete. A space gets neither Health records
- * nor Journal, and so none of the relations that reach them. Not idempotent.
+ * transaction: unlocked, own properties then relations, locked once complete. A space gets no
+ * Journal, and so none of the relations that reach it. Not idempotent.
  */
 export function seedTenDatabasesInTransaction<K extends TenantKind>(
   client: PoolClient,
@@ -389,41 +389,39 @@ export async function seedTenDatabasesInTransaction(
     ]);
   }
 
-  const healthRecords = personal ? await createDb(client, HEALTH_RECORDS_MODULE_ID) : null;
-  if (healthRecords) {
-    await createBuiltInProps(client, healthRecords.id, [
-      { key: "name", name: "Name", type: "title", owner: "user" },
-      { key: "date", name: "Date", type: "date", owner: "user" },
-      {
-        key: "status",
-        name: "Status",
-        type: "select",
-        owner: "user",
-        config: selectConfig(["monitoring", "resolved"], { monitoring: "#FF9500", resolved: "#34C759" }),
-      },
-      // Text, not a relation to People: it also covers pets.
-      { key: "subject", name: "Subject", type: "text", owner: "user" },
-      {
-        key: "type",
-        name: "Type",
-        type: "select",
-        owner: "user",
-        config: selectConfig(["health", "condition", "symptom"]),
-      },
-      {
-        key: "tags",
-        name: "Tags",
-        type: "multi_select",
-        owner: "user",
-        config: selectConfig(["bloodTests", "medication", "epilepsy", "dentalHygiene", "bloodPressure", "prevention"], {
-          bloodTests: "#FF9500",
-          medication: "#AF52DE",
-          bloodPressure: "#FF2D55",
-          prevention: "#34C759",
-        }),
-      },
-    ]);
-  }
+  const healthRecords = await createDb(client, HEALTH_RECORDS_MODULE_ID);
+  await createBuiltInProps(client, healthRecords.id, [
+    { key: "name", name: "Name", type: "title", owner: "user" },
+    { key: "date", name: "Date", type: "date", owner: "user" },
+    {
+      key: "status",
+      name: "Status",
+      type: "select",
+      owner: "user",
+      config: selectConfig(["monitoring", "resolved"], { monitoring: "#FF9500", resolved: "#34C759" }),
+    },
+    // Text, not a relation to People: it also covers pets.
+    { key: "subject", name: "Subject", type: "text", owner: "user" },
+    {
+      key: "type",
+      name: "Type",
+      type: "select",
+      owner: "user",
+      config: selectConfig(["health", "condition", "symptom"]),
+    },
+    {
+      key: "tags",
+      name: "Tags",
+      type: "multi_select",
+      owner: "user",
+      config: selectConfig(["bloodTests", "medication", "epilepsy", "dentalHygiene", "bloodPressure", "prevention"], {
+        bloodTests: "#FF9500",
+        medication: "#AF52DE",
+        bloodPressure: "#FF2D55",
+        prevention: "#34C759",
+      }),
+    },
+  ]);
 
   const companies = await createDb(client, COMPANIES_MODULE_ID);
   await createBuiltInProps(client, companies.id, [
@@ -579,17 +577,15 @@ export async function seedTenDatabasesInTransaction(
     cardinality: "many_to_many",
     inverse: { key: "files", name: "Files" },
   });
-  if (healthRecords) {
-    // Files <-> Health records: explicit bidirectional attachments.
-    await relate({
-      sourceDatabaseId: files.id,
-      key: "healthRecords",
-      name: "Health records",
-      targetDatabaseId: healthRecords.id,
-      cardinality: "many_to_many",
-      inverse: { key: "files", name: "Files" },
-    });
-  }
+  // Files <-> Health records: explicit bidirectional attachments.
+  await relate({
+    sourceDatabaseId: files.id,
+    key: "healthRecords",
+    name: "Health records",
+    targetDatabaseId: healthRecords.id,
+    cardinality: "many_to_many",
+    inverse: { key: "files", name: "Files" },
+  });
   // Files <-> Companies: explicit bidirectional attachments.
   await relate({
     sourceDatabaseId: files.id,
@@ -655,27 +651,25 @@ export async function seedTenDatabasesInTransaction(
     cardinality: "many_to_many",
     inverse: { key: "meetings", name: "Meetings" },
   });
-  if (healthRecords) {
-    // Health records -> Projects (hub backlink).
-    await relate({
-      sourceDatabaseId: healthRecords.id,
-      key: "projects",
-      name: "Projects",
-      targetDatabaseId: projects.id,
-      cardinality: "many_to_many",
-      inverse: { key: "healthRecords", name: "Health records" },
-    });
-    // Tasks <-> Health records: a follow-up task and its records.
-    await relate({
-      sourceDatabaseId: tasks.id,
-      key: "healthRecords",
-      name: "Health records",
-      targetDatabaseId: healthRecords.id,
-      cardinality: "many_to_many",
-      owner: "user",
-      inverse: { key: "tasks", name: "Tasks", owner: "user" },
-    });
-  }
+  // Health records -> Projects (hub backlink).
+  await relate({
+    sourceDatabaseId: healthRecords.id,
+    key: "projects",
+    name: "Projects",
+    targetDatabaseId: projects.id,
+    cardinality: "many_to_many",
+    inverse: { key: "healthRecords", name: "Health records" },
+  });
+  // Tasks <-> Health records: a follow-up task and its records.
+  await relate({
+    sourceDatabaseId: tasks.id,
+    key: "healthRecords",
+    name: "Health records",
+    targetDatabaseId: healthRecords.id,
+    cardinality: "many_to_many",
+    owner: "user",
+    inverse: { key: "tasks", name: "Tasks", owner: "user" },
+  });
   // Transcripts -> People ("speakers"): one-directional; each edge maps a diarization speaker key to a
   // person via { speaker } metadata, validated by `assertSpeakerEdgeWritable`.
   await relate({
@@ -745,11 +739,11 @@ export async function seedTenDatabasesInTransaction(
     [EVENTS_MODULE_ID]: events,
     [COMPANIES_MODULE_ID]: companies,
     [TRANSCRIPTS_MODULE_ID]: transcripts,
+    [HEALTH_RECORDS_MODULE_ID]: healthRecords,
   };
-  const all: TenDatabases | SpaceCoreDatabases =
-    healthRecords && journal
-      ? { ...spaceDatabases, [HEALTH_RECORDS_MODULE_ID]: healthRecords, [JOURNAL_MODULE_ID]: journal }
-      : spaceDatabases;
+  const all: TenDatabases | SpaceCoreDatabases = journal
+    ? { ...spaceDatabases, [JOURNAL_MODULE_ID]: journal }
+    : spaceDatabases;
   for (const database of Object.values(all)) {
     await client.query(`UPDATE databases SET schema_locked = true WHERE id = $1`, [database.id]);
   }

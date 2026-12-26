@@ -22,12 +22,15 @@ RLS in [tenancy-and-security.md](tenancy-and-security.md). Paths are relative to
   private to the package (`items-store-private`).
 - A caller that already holds a transaction calls the `*WithClient` function with its client; the
   `ChokePoint` facade methods open their own `withTransaction`.
-- Two operations write these tables without the choke point: the purge of a whole tenant (_Account deletion and purge_
+- Three writers write these tables without the choke point: the purge of a whole tenant (_Account deletion and purge_
   in [tenancy-and-security.md](tenancy-and-security.md)), and the move of a project between its owner's personal tenant
   and the project's space (`data/projectTransfer/`), whose parts also write the tables of other modules themselves. The
   move of an item is no mutation of it. Rows leave one tenant with `DELETE ... RETURNING` and are inserted in the other
   with their ids, versions, times and attribution, so no create, update or delete runs, and no hook, heartbeat, history
   or notification with it. Devices are told with one `reset` per tenant instead of one message per row.
+  The third is the writer of a shared project's copies of health records
+  (`data/projectTransfer/sharedHealthRecords/`): it writes a copy's items, options, relations and documents in the space
+  and erases them past the trash, so that no hook, rule or transcription runs on a copy, which is no event.
   - `transferTables.ts` puts every tenant table, every column that holds an id, JSON included, every unique key that does
     not begin with `tenant_id` and every queue task whose payload names an item into one class. A new one without a class
     fails `projectTransferTables.test.ts`, and stops the move before it writes anything.
@@ -147,6 +150,9 @@ RLS in [tenancy-and-security.md](tenancy-and-security.md). Paths are relative to
     original's value and of what the project gives, and never goes back. Nothing writes an original from a copy while
     the project is shared. The copy follows while the original is live and its owner writes in the space; a copy in the
     trash is left alone.
+  - A shared project's copy of a health record has one writer, the module `data/projectTransfer/sharedHealthRecords/`,
+    which follows the original; members and the original's owner change nothing of it but its links to tasks and its
+    removal from a project (see tenancy-and-security.md).
   - The return of a shared project writes no document of a person's or company's original and no value the original
     already has, but a later `lastContact`, which replaces the earlier one and is not recorded. Otherwise it fills an
     empty field or links a company and records that in `project_returned_values`; what differs

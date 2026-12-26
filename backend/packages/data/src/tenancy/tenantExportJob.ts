@@ -13,6 +13,11 @@ import { getSystemTimezone } from "../systemSettings.js";
 import { forEachActiveTenant } from "./forEachActiveTenant.js";
 import { logger } from "./logger.js";
 import { listSpaceMembers } from "./membershipsStore.js";
+import {
+  propertiesWithoutWithheldOptions,
+  readWithheldCopies,
+  WITHHELD_ROWS,
+} from "../projectTransfer/sharedHealthRecords/exportFilter.js";
 import { SPACE_EXPORT_TABLES } from "./spaceExportTables.js";
 import { getSpaceProfile } from "./spaceProfilesStore.js";
 import {
@@ -83,6 +88,8 @@ interface ArchiveContent {
   documents: { name: string; read: () => Promise<unknown> }[];
   tableNames: string[];
   readRows: (tableName: string) => TableRows;
+  /** Of a space: the blobs that no row of the archive names. */
+  withheldBlobIds?: readonly string[];
 }
 
 /** The `SELECT` that yields one `line` per exported row of a table. */
@@ -255,26 +262,39 @@ async function readMembers(client: PoolClient): Promise<unknown> {
 async function spaceContent(client: PoolClient, requestedBy: string): Promise<ArchiveContent> {
   const withheldKeys = JSON.stringify(await withheldKeysByDatabase(client));
   const requesterTables: readonly string[] = SPACE_EXPORT_TABLES.requesterValues;
+  const withheld = await readWithheldCopies(client, requestedBy);
   return {
+    withheldBlobIds: withheld.blobIds,
     documents: [
       { name: "space.json", read: () => readSpace(client) },
       { name: "members.json", read: () => readMembers(client) },
     ],
     tableNames: [...SPACE_EXPORT_TABLES.sharedContent, ...requesterTables].sort(),
     readRows: (tableName) => {
-      const every = everyRow(tableName);
-      if (requesterTables.includes(tableName)) {
-        return { sql: `${every.sql} AND t.user_id = $2`, params: [...every.params, requestedBy] };
-      }
-      if (tableName !== "items") return every;
-      return {
-        sql: `SELECT jsonb_set(to_jsonb(t), '{properties}', t.properties - ARRAY(
-                SELECT jsonb_array_elements_text($1::jsonb -> t.database_id::text)))::text AS line
-                FROM items t WHERE t.tenant_id = app_current_tenant()`,
-        params: [withheldKeys],
-      };
+      const rows = tableRows(tableName);
+      const filter = WITHHELD_ROWS[tableName];
+      if (!filter) return rows;
+      const params = [...rows.params, withheld[filter.of]];
+      return { sql: `${rows.sql} AND ${filter.keeps(`$${params.length}::uuid[]`)}`, params };
     },
   };
+
+  function tableRows(tableName: string): TableRows {
+    const every = everyRow(tableName);
+    if (tableName === "properties") {
+      return propertiesWithoutWithheldOptions(withheld.itemIds, EXPORT_EXCLUDED_COLUMNS[tableName] ?? []);
+    }
+    if (requesterTables.includes(tableName)) {
+      return { sql: `${every.sql} AND t.user_id = $2`, params: [...every.params, requestedBy] };
+    }
+    if (tableName !== "items") return every;
+    return {
+      sql: `SELECT jsonb_set(to_jsonb(t), '{properties}', t.properties - ARRAY(
+                SELECT jsonb_array_elements_text($1::jsonb -> t.database_id::text)))::text AS line
+                FROM items t WHERE t.tenant_id = app_current_tenant()`,
+      params: [withheldKeys],
+    };
+  }
 }
 
 interface ArchiveResult {
@@ -331,7 +351,8 @@ async function writeArchive(
          SELECT b.id, b.storage_key,
                 EXISTS (SELECT 1 FROM mail_attachments m
                          WHERE m.blob_id = b.id AND m.tenant_id = app_current_tenant()) AS in_mail
-           FROM blobs b WHERE b.tenant_id = app_current_tenant() ORDER BY b.id`,
+           FROM blobs b WHERE b.tenant_id = app_current_tenant() AND b.id <> ALL($1::uuid[]) ORDER BY b.id`,
+      [content.withheldBlobIds ?? []],
     );
     for (;;) {
       const { rows } = await client.query<{ id: string; storage_key: string; in_mail: boolean }>(

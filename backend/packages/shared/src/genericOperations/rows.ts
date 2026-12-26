@@ -108,6 +108,8 @@ export interface ExpandedRelationTarget extends ReducedRelationTarget {
   metadata: Record<string, unknown>;
   properties?: Record<string, unknown>;
   blobs?: Record<string, { blobId: string; byteSize: number; mimeType: string; filename: string | null }>;
+  /** In a space, as at an item. */
+  sharedRecord?: SharedRecordMark | null;
 }
 /**
  * A relation target in a database the reading agent's project may not read: its id only. A target in a closed app-module
@@ -119,6 +121,15 @@ export interface HiddenRelationTarget {
 }
 /** One target of an expanded relation property. */
 export type ItemRelationTarget = ExpandedRelationTarget | HiddenRelationTarget;
+
+export interface SharedRecordMark {
+  /** The member the record belongs to, who changes the original. */
+  userId: string;
+  displayName: string | null;
+  mine: boolean;
+  /** Whether the caller may take it out of a project. */
+  canRemove: boolean;
+}
 
 export interface Item {
   automation?: {
@@ -157,6 +168,8 @@ export interface Item {
   lastEditedBy: string | null;
   /** Present on item reads and queries: true exactly when the item was created from an Inbox proposal. */
   fromInbox?: boolean;
+  /** On an item answered from a shared project: whose health record it is a copy or a part of, else `null`. */
+  sharedRecord?: SharedRecordMark | null;
   relations?: Record<string, ItemRelationTarget[]>;
   relationsTruncated?: string[];
   /** Present only when the read asked for `include: ["links"]`; keyed by property key, empty when the item has no link. */

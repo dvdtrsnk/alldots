@@ -10,6 +10,7 @@ import { loadRelationEdgeContext } from "../chokePoint/relationEdgeContext.js";
 import type { RelationEdge } from "../chokePoint/relationOps.js";
 import type { RelationEdgeWriteHook } from "../chokePoint/hooks.js";
 import { inPlace, personalPlace, type MovedItemUser, type TenantPlace } from "./locateMovedItem.js";
+import { removeOwnRecordLink } from "./sharedHealthRecords/lifecycle.js";
 import {
   deletePersonalSpaceLink,
   deletePersonalSpaceLinkOfEnds,
@@ -19,6 +20,7 @@ import {
   lockPointerTargets,
   upsertPersonalSpaceLink,
 } from "./personalSpaceLinksStore.js";
+import { queueCopiesOfWrittenItems } from "./sharedCopyQueue.js";
 import { readSystemSchema, type SystemSchema } from "./systemSchema.js";
 import { THREADS_MODULE_ID } from "../seed/emailModuleKeys.js";
 
@@ -231,6 +233,10 @@ function toEdge(ends: PointerEnds, id: string, metadata: unknown): RelationEdge 
   };
 }
 
+function linksIntoRecordCopy({ databaseKey, relationKey }: PointerEnds): boolean {
+  return relationKey === "healthRecords" && (databaseKey === "tasks" || databaseKey === "files");
+}
+
 /** A pointer the relation of the subject already has. */
 export interface HeldPointer {
   id: string;
@@ -322,6 +328,8 @@ export async function writePointerEdge(
         if (await hasEdge(client, ends, one, true)) throw one.refusal();
       }
       const written = await upsertPersonalSpaceLink(client, { ...ends, metadata: JSON.stringify(metadata) });
+      // A task or file of a shared project linked to a record of the user's own: the record's copy takes the link.
+      if (linksIntoRecordCopy(ends)) await queueCopiesOfWrittenItems(client, [ends.itemB]);
       return toEdge(ends, written.id, written.metadata);
     }),
   );
@@ -412,9 +420,33 @@ export async function removePointerEdge(
 ): Promise<RelationEdge | null> {
   const ends = await pointerEnds(pool, user, request, true);
   if (!ends) return null;
+  // A record taken off a project of a shared project is taken out of its space in the same transaction.
+  if (ends.databaseKey === "healthRecords" && ends.relationKey === "projects") {
+    const found = await inPlace(user, personalPlace(user), () =>
+      withTransaction(pool, async (client) => {
+        const { rows } = await client.query<{ id: string; metadata: unknown }>(
+          `SELECT id, metadata FROM personal_space_links
+            WHERE tenant_id = app_tenant_default() AND item_a = $1 AND item_b = $2 AND database_key = $3
+              AND relation_key = $4`,
+          [ends.itemA, ends.itemB, ends.databaseKey, ends.relationKey],
+        );
+        return rows[0];
+      }),
+    );
+    if (!found) return null;
+    await removeOwnRecordLink(pool, {
+      userId: user.userId,
+      personalTenantId: ends.itemATenantId,
+      spaceId: ends.itemBTenantId,
+      originalId: ends.itemA,
+      projectId: ends.itemB,
+    });
+    return toEdge(ends, found.id, found.metadata);
+  }
   return inPlace(user, personalPlace(user), () =>
     withTransaction(pool, async (client) => {
       const removed = await deletePersonalSpaceLinkOfEnds(client, ends);
+      if (removed && linksIntoRecordCopy(ends)) await queueCopiesOfWrittenItems(client, [ends.itemB]);
       return removed ? toEdge(ends, removed.id, removed.metadata) : null;
     }),
   );

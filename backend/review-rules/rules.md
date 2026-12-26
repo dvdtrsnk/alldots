@@ -8,8 +8,10 @@
   late relation write is stored as, `projectTransfer/pointerEdges.ts` and, for a task closed in a moved Event,
   `tasks/completeInMovedEvent.ts`; of the removal of a task's completion pointer, that file,
   `tasks/taskCompletedInEventHook.ts` and `tasks/taskHostEventRouteHandlers.ts`; and of the links of mail threads added
-  to a shared project, `mail/`. All go through that table's store
-  (`docs/architecture/data-model-and-writes.md`, *One write path*).
+  to a shared project, `mail/`. All go through that table's store. The read-only copies of health records a shared
+  project shows are written past the choke point by `projectTransfer/sharedHealthRecords/` alone, and those writes are no event
+  of anybody. A member's link of a copy to a task, and the removal of its link to a task or a project, are ordinary
+  relation writes (`docs/architecture/data-model-and-writes.md`, *One write path*).
  
 - The backend assumes the first version: the schema is `0001_baseline.sql`, edited in
   place with the seed alongside. A second migration file, a backfill, a data cutover, a

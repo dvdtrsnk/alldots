@@ -1236,6 +1236,43 @@ const cases: Record<string, TaskCase> = {
       await expectCopyFollowed(payload);
     },
   },
+  [CORE_TASK_NAMES.DELETE_SHARED_HEALTH_BYTES]: {
+    tenancy: "tenant",
+    async seed(tenant) {
+      // Bytes no row of the tenant names, as an erased copy leaves them.
+      const storageKey = `${tenant.tenantId}/files/${randomUUID()}-erased`;
+      const storage = new LocalFsBlobStorageWriter(join(blobRoot, "files"));
+      await storage.writeStream(storageKey, Readable.from([Buffer.from(`erased ${tenant.tenantId}`)]));
+      return { recordItemIds: [randomUUID()], storageKeys: [storageKey] };
+    },
+    async expectDone(_tenant, payload) {
+      const [storageKey] = z.array(z.string()).parse(payload.storageKeys);
+      await expect(readFile(join(blobRoot, "files", storageKey!))).rejects.toMatchObject({ code: "ENOENT" });
+    },
+  },
+  [CORE_TASK_NAMES.ERASE_SHARED_HEALTH_OF_ACCOUNT]: {
+    tenancy: "tenant",
+    async seed(tenant) {
+      return inTenant(tenant, () =>
+        withTransaction(pool, async (client) => {
+          const userId = tenant.userId;
+          await client.query(
+            "INSERT INTO shared_health_records (item_id, user_id, source_item_id) VALUES ($1, $2, $3)",
+            [randomUUID(), userId, randomUUID()],
+          );
+          return { userId };
+        }),
+      );
+    },
+    async expectDone(tenant) {
+      const { rows } = await inTenant(tenant, () =>
+        withTransaction(pool, (client) =>
+          client.query<{ n: number }>("SELECT count(*)::int AS n FROM shared_health_records"),
+        ),
+      );
+      expect(rows[0]?.n).toBe(0);
+    },
+  },
   [CORE_TASK_NAMES.SHARE_MAIL_THREAD]: {
     tenancy: "tenant",
     async seed(tenant) {

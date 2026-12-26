@@ -206,6 +206,13 @@ describe("user references of tenant tables", () => {
       insert: `INSERT INTO semp_problems (tenant_id, user_id, category, kind, severity, source_table, source_id, dedupe_key)
                VALUES ($1, $2, 'mail', 'sync', 'warning', 'mail_account_sync_state', gen_random_uuid(), 'key')`,
     },
+    {
+      table: "shared_health_records",
+      column: "user_id",
+      deleteRule: "c",
+      insert: `INSERT INTO shared_health_records (tenant_id, item_id, user_id, source_item_id)
+               VALUES ($1, gen_random_uuid(), $2, gen_random_uuid())`,
+    },
   ];
   const UNEXERCISED_TABLES = [
     ["agent_guidance_drift_findings", "resolved_by"],
@@ -221,7 +228,7 @@ describe("user references of tenant tables", () => {
     ["space_invitations", "invited_by"],
   ];
 
-  it("names tenant_memberships (tenant_id, user_id) in all seventeen keys, with the delete behavior they had", async () => {
+  it("names tenant_memberships (tenant_id, user_id) in all eighteen keys, with the delete behavior they had", async () => {
     const { rows } = await adminPool.query<{ table_name: string; column_name: string; delete_rule: string }>(
       `SELECT c.relname::text AS table_name, a.attname::text AS column_name, k.confdeltype::text AS delete_rule
          FROM pg_constraint k
