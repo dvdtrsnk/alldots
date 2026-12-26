@@ -24,6 +24,7 @@ import io.ktor.server.routing.route
 import io.ktor.server.routing.routing
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.resetMain
@@ -39,6 +40,8 @@ import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+
+private const val MAIN_SETTLE_MILLIS = 500L
 
 private const val OFFERED_WAIT_MILLIS = 10_000L
 private const val FAMILY_SPACE = "aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa"
@@ -142,6 +145,8 @@ class OfferedSpacesLiveSDKTest {
     @BeforeTest fun installMain() = Dispatchers.setMain(Dispatchers.Default.limitedParallelism(1))
 
     @AfterTest fun tearDown() {
+        // A cancelled coroutine still ends on Main, so it gets the time to do so while Main is there.
+        runBlocking { delay(MAIN_SETTLE_MILLIS) }
         Dispatchers.resetMain()
         server.stop()
     }
@@ -149,7 +154,7 @@ class OfferedSpacesLiveSDKTest {
     private suspend fun foundTasks(offersSpaces: Boolean): List<Pair<String?, String?>> {
         val search = HomeSDK(sessionStorage = storage, offersSpaces = offersSpaces).searchViewModel()
         search.onAction(SearchAction.QueryChanged("roof"))
-        // A retry searches at once, without the wait for more typing.
+        // A retry searches at once, without waiting for more typing.
         search.onAction(SearchAction.Retry)
         val found = withTimeout(OFFERED_WAIT_MILLIS) { search.state.first { it.phase == SearchPhase.RESULTS } }
         search.close()

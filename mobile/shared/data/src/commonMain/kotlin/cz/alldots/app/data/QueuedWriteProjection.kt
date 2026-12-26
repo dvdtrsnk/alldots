@@ -3,6 +3,7 @@ package cz.alldots.app.data
 import cz.alldots.app.core.FailureKind
 import cz.alldots.app.core.TimelineVisibility
 import cz.alldots.app.domain.CalendarDay
+import cz.alldots.app.domain.isForOthersOnly
 import io.ktor.http.HttpMethod
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.JsonArray
@@ -65,6 +66,8 @@ internal class ProjectionContext(
     val timezone: String? = null,
     /** The space of each shared project, by the id of its project, for a place that has no row yet. */
     val spaces: Map<String, String> = emptyMap(),
+    /** The user id of the person the queue belongs to, `null` while the device keeps none. */
+    val me: String? = null,
 )
 
 /**
@@ -242,7 +245,8 @@ internal object QueuedWriteProjection {
             made == null || root == null -> element
             read.isFirstQueryPage(database) && ItemFilterMatch.matches(query?.get("filter"), made, context.today) ->
                 root.withItem(made, query?.get("sort"))
-            kind != null && read.holdsDay(made.objectAt("properties")?.text("date"), root) ->
+            kind != null && !(kind == "task" && isForOthersOnly(made.newAssignees(), context.me)) &&
+                read.holdsDay(made.objectAt("properties")?.text("date"), root) ->
                 root.withEntry(entryOf(made, kind))
             else -> root
         }
@@ -408,6 +412,8 @@ internal class QueuedViews(private val store: OfflineStore, private val today: (
             created,
             schema?.objectAt("tenant")?.text("timezone"),
             if (placing) sharedSpaces(account) else emptyMap(),
+            // Only a new item can be for others, and reading the person takes a turn of the store.
+            if (created.isEmpty()) null else store.people.person(account)?.id,
         )
         return QueuedWriteProjection.apply(read, answer, writes, context)
     }
