@@ -53,7 +53,8 @@ class SearchSpacesTest : MainDispatcherTest() {
         onAction(SearchAction.QueryChanged(text))
     }
 
-    @Test fun `matches are interleaved, cut to the limit, counted over all and each listed once`() = runTest(dispatcher) {
+    @Test
+    fun `matches are interleaved, cut to the limit, counted over all and each listed once`() = runTest(dispatcher) {
         val shared = FAMILY.copy(project = SpaceProject("garden", "Garden"))
         fun found(total: Int, vararg ids: String) = SearchEverything(
             ScriptedSearchRepository({ tasks(total, *ids.map { task(it, it) }.toTypedArray()) }),

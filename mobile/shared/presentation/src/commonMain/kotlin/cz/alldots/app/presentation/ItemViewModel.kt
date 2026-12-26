@@ -493,7 +493,9 @@ class ItemViewModel internal constructor(
     /** Whether a person who only reads may still do [action]: it changes the parent of the root of a shared project. */
     private fun placesProject(action: ItemAction): Boolean {
         val current = detail ?: return false
-        if (current.projects == null || !current.item.takesFromViewer(current.database, PROJECT_PARENT_KEY)) return false
+        if (current.projects == null || !current.item.takesFromViewer(current.database, PROJECT_PARENT_KEY)) {
+            return false
+        }
         return when (action) {
             is ItemAction.Picker.Open -> action.propertyKey == PROJECT_PARENT_KEY
             is ItemAction.Picker -> state.value.picker?.propertyKey == PROJECT_PARENT_KEY

@@ -476,7 +476,9 @@ class NewCalendarItemViewModelTest : MainDispatcherTest() {
                 val effects = effectsOf(vm)
 
                 vm.onAction(
-                    event(calendarId = row.calendar).copy(kind = kind, projectId = row.project, spaceId = row.spaceName),
+                    event(calendarId = row.calendar).copy(
+                        kind = kind, projectId = row.project, spaceId = row.spaceName,
+                    ),
                 )
                 runCurrent()
 

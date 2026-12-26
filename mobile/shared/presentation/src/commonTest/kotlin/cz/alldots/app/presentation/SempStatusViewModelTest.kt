@@ -276,7 +276,9 @@ class SempStatusViewModelTest : MainDispatcherTest() {
             "p3" to SempProblemAction.OpenProject("own"),
         )
         val fake = FakeSempStatusRepository(
-            reportAnswer = RepositoryResult.Content(report(*problems.map { problem(it.first, it.second) }.toTypedArray())),
+            reportAnswer = RepositoryResult.Content(
+                report(*problems.map { problem(it.first, it.second) }.toTypedArray()),
+            ),
         )
         val vm = status(fake, tenants = tenants)
         val effects = effectsOf(vm)

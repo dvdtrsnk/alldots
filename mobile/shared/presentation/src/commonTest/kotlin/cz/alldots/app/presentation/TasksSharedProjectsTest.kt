@@ -54,7 +54,9 @@ class TasksSharedProjectsTest : MainDispatcherTest() {
         val parent = aTask("parent", project = project, assignees = mine)
         return listOf(
             parent.copy(manualOrder = 2.0),
-            aTask("sub", project = project, assignees = mine).copy(parent = cz.alldots.app.core.EntityRef("parent", "Task parent")),
+            aTask("sub", project = project, assignees = mine).copy(
+                parent = cz.alldots.app.core.EntityRef("parent", "Task parent"),
+            ),
             aTask("late", date = YESTERDAY, project = project, assignees = mine),
             aTask("repeats", project = project, assignees = mine).copy(repeat = TaskRepeat.DAILY),
             aTask("first", project = project, assignees = mine).copy(manualOrder = 1.0),
@@ -90,7 +92,9 @@ class TasksSharedProjectsTest : MainDispatcherTest() {
                 "theirs" to listOf("u2"),
             )
             listOf(WORK_TODAY, YESTERDAY, TOMORROW).forEach { date ->
-                shared.tasks = cases.map { (id, who) -> aTask(id, date = date, project = SHARED_PROJECT, assignees = who).inSpace() }
+                shared.tasks = cases.map { (id, who) ->
+                    aTask(id, date = date, project = SHARED_PROJECT, assignees = who).inSpace()
+                }
                 val tab = if (date == TOMORROW) TasksTab.PLANNED else TasksTab.TODAY
 
                 assertEquals(setOf("nobody", "mine", "both"), tasks(tab).ids().toSet(), date)
@@ -104,7 +108,9 @@ class TasksSharedProjectsTest : MainDispatcherTest() {
         val parent = aTask("theirs", project = SHARED_PROJECT, assignees = listOf("u2")).inSpace()
         shared.tasks = listOf(
             parent,
-            aTask("sub", project = SHARED_PROJECT).inSpace().copy(parent = cz.alldots.app.core.EntityRef("theirs", "old title")),
+            aTask("sub", project = SHARED_PROJECT).inSpace().copy(
+                parent = cz.alldots.app.core.EntityRef("theirs", "old title"),
+            ),
             aTask("taken", project = SHARED_PROJECT, assignees = listOf("u2")).inSpace()
                 .copy(timelineVisibility = TimelineVisibility.SHOWN),
             aTask("hidden", project = SHARED_PROJECT).inSpace().copy(timelineVisibility = TimelineVisibility.HIDDEN),
@@ -268,7 +274,8 @@ class TasksSharedProjectsTest : MainDispatcherTest() {
         }
     }
 
-    @Test fun `a new shared task without a choice is the person's at once and after the answer`() = runTest(dispatcher) {
+    @Test
+    fun `a new shared task without a choice is the person's at once and after the answer`() = runTest(dispatcher) {
         fake.onCreate = { task ->
             val made = aTask("new", project = SHARED_PROJECT).copy(tenant = task.tenant)
             shared.tasks = listOf(made)

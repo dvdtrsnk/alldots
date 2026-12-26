@@ -361,7 +361,9 @@ class CalendarSpacesTest : MainDispatcherTest() {
         runTest(dispatcher) {
             agenda.pages = {
                 RepositoryResult.Content(
-                    CalendarAgendaPage(listOf(OWN_MEETING.copy(id = "own"), FAMILY_DINNER), null, unavailableSpaces = listOf("Team")),
+                    CalendarAgendaPage(
+                        listOf(OWN_MEETING.copy(id = "own"), FAMILY_DINNER), null, unavailableSpaces = listOf("Team"),
+                    ),
                 )
             }
             val vm = agendaModel()
