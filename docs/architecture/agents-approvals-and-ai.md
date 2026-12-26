@@ -358,7 +358,8 @@ The project set on a mail thread never takes part in a send decision.
   on that; making it reversible requires capturing classification inside the operation instead.
 - Inherited sensitivity: an item of a `SENSITIVITY_INHERITING_MODULE_IDS` database (Files, Transcripts, Inbox) with a
   live relation edge to a sensitive item is treated as sensitive for an agent (`inheritedSensitivity.ts`); not
-  transitive. Single-item access needs the access on every linked sensitive database; lists and global search omit such
+  transitive. A Pages item below a sensitive item (through `parentItemId`) is treated the same. Single-item access needs
+  the access on every such sensitive database; lists and global search omit such
   items in SQL (`inheritedSensitivityDeniedSql`); refusals do not name the linked record.
 - An agent without read access to a sensitive database may not filter, sort, group, facet or aggregate over it:
   `compileFilterNode` refuses relation/path/rollup conditions reaching a closed database, `assertNoSortOverClosedRollup`
@@ -372,6 +373,9 @@ The project set on a mail thread never takes part in a send decision.
   permission that opens it. Human REST is unchanged except that a closed database is `none` for the person too: its
   reads answer `not_found` and its item, schema and curated-view membership writes are refused with 403
   `app_module_disabled`.
+- In a shared project's space no agent can be given access to a sensitive database: a grant is refused with
+  `sensitive_database_shared`. A grant the project's agent had before is parked at the move and comes back with the
+  return.
 - Per-turn read allowance: items the user attached to a Semp message (`item`, `block`, `transcriptSegment` refs, read
   from the persisted refs) are inserted into `agent_run_read_allowances` at turn start and deleted when the turn
   settles (`backend/services/alldots-agents/src/sempTurnReadAllowances.ts`). The check honours it for a `read` of that
@@ -675,8 +679,8 @@ grants, as any run of the space does (*Agents of a space project*).
 - **Retry and regenerate.** The message of a hand-off does not count as the thread's latest one for them
   (`lockSempReply`), because it arrives whenever the run ends. A reply whose turn handed work over is not regenerated:
   the new turn would hand it over again.
-- **What crosses.** Into the space goes the `task` alone, as Semp wrote it. A space has no sensitive database, so no
-  exclusion of one applies there; the prompt of the chat tells Semp to leave health and sleep content out unless the
+- **What crosses.** Into the space goes the `task` alone, as Semp wrote it. No agent of a space reads a sensitive database, and what
+  Semp writes into a task is not filtered for one; the prompt of the chat tells Semp to leave health and sleep content out unless the
   person asks to share it. Out of the space come names and a run's result, which other members can influence through the
   project's instructions and content; the prompt calls them untrusted data and allows a start only at the person's
   request.

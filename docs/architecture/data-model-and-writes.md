@@ -133,6 +133,9 @@ RLS in [tenancy-and-security.md](tenancy-and-security.md). Paths are relative to
     original's value and of what the project gives, and never goes back. Nothing writes an original from a copy while
     the project is shared. The copy follows while the original is live and its owner writes in the space; a copy in the
     trash is left alone.
+  - A shared project's copy of a health record has one writer, the module `data/projectTransfer/sharedHealthRecords/`,
+    which follows the original; members and the original's owner change nothing of it but its links to tasks and its
+    removal from a project (see tenancy-and-security.md).
   - Provider-backed user state (mail flags) converges through desired/current state owned by the
     sync process (see transactions doc, _Provider write-backs_).
 - Tables outside the item model have one writing store too: e.g. every write to `approval_requests`

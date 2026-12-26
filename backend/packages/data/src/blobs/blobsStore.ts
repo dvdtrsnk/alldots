@@ -166,6 +166,14 @@ export async function findOrCreateBlob(client: Queryable, input: CreateBlobInput
  */
 export async function deleteBlobIfUnreferenced(client: Queryable, id: string): Promise<string | null> {
   assertMemberMayWrite();
+  return deleteErasedBlob(client, id);
+}
+
+/**
+ * The same for the erasure of what a member of any role takes back or takes along when they go, which their role does
+ * not hold up.
+ */
+export async function deleteErasedBlob(client: Queryable, id: string): Promise<string | null> {
   const locked = await client.query<{ id: string }>(
     "SELECT id FROM blobs WHERE tenant_id = app_tenant_default() AND id = $1::uuid FOR UPDATE",
     [id],

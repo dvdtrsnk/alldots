@@ -12,6 +12,7 @@ import { deleteUserMemberValues } from "../personalValues/memberPropertyValuesSt
 import { deleteUserProblems } from "../semp/sempProblemsStore.js";
 import { deleteUserSyncChanges } from "../sync/syncChangeLog.js";
 import { logger } from "./logger.js";
+import { eraseHealthOfDeletedAccount } from "../projectTransfer/sharedHealthRecords/lifecycle.js";
 import { listSpacesOfUsers } from "./membershipsStore.js";
 import { reassignSpaceInvitations } from "./spaceInvitations.js";
 import { detachExportRequester } from "./tenantExportsStore.js";
@@ -95,6 +96,7 @@ export async function detachUsersFromSpaces(pool: Pool, userIds: readonly string
         const ownerUserId = await getTenantOwnerUserId(client);
         if (ownerUserId === null) throw new Error("A space of a purged user has no active owner");
         for (const userId of memberUserIds) {
+          await eraseHealthOfDeletedAccount(client, userId);
           const counts = {
             pushDeliveries: await affected(
               client,

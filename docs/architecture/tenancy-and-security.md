@@ -252,8 +252,9 @@ tenant_memberships (tenant_id, user_id)`, next to the single-column key to `user
 
 ### Space provisioning
 
-A space holds Projects, Tasks, People, Files, Events, Companies and Transcripts with every relation among them
-and none that reaches Journal or Health records; the System settings database and its one item with a `timezone`
+A space holds Projects, Tasks, People, Files, Events, Companies, Transcripts and Health records (`sensitive`, filled
+by copies alone, see [Health records of a shared project](#health-records-of-a-shared-project)) with every relation
+among them and none that reaches Journal; the System settings database and its one item with a `timezone`
 and no `selfPerson` relation; the Calendars database with its default calendar only (no relation to
 Mailboxes) and its Subscribed events database; the heartbeats of task day rollover, file transcription trigger,
 transcription requeue, next-occurrence refresh and the two drift checks, all attached to the Calendars project;
@@ -261,7 +262,7 @@ the `mcpServers` database, without an owning project and so without agent instru
 `transcripts` on and every other one off. The transcription trigger omits
 `attachmentsRelationPropertyId`, since a space has no Emails. A space never has the "Alldots" project, system
 project guidance, Library, Email, the Inbox pipeline and its default types, the "MCP" project, the Invitations database,
-Recipes, Sleep, Journal or Health records. `seedSystem` chooses between this seed and the personal one by
+Recipes, Sleep or Journal. `seedSystem` chooses between this seed and the personal one by
 `getTenantKind` (`seed/seedSystem.ts`), under the same per-tenant advisory lock and tenant admission rule.
 
 After the seed the settings item of a space has one writer, the owner's `PATCH /api/spaces/:spaceId`. Its `name` and
@@ -530,6 +531,40 @@ The transaction of `moveBetweenOwnTenants` begins in a system scope and is the o
 set to the tenant of each half right before the half, so it changes from one tenant to the other once. No other code
 outside `pool.ts` sets `app.tenant_id`, which `moveBetweenOwnTenants.test.ts` checks in the sources.
 
+### Health records of a shared project
+
+A health record linked to a project of a shared project is shown there as a copy that follows the original and that
+nobody edits. Everything of it is in `projectTransfer/sharedHealthRecords/`, the only writer of the copies.
+
+- **What says it is shown.** The `healthRecord` row of `project_transfer_copies` in the person's tenant, with the
+  projects in `shown_project_ids`. The move of the project writes it for the live records linked to a project of the
+  set; later only `POST /api/shared-projects/:projectId/copies` does (owner or editor, with a dry run). A pointer of
+  `personal_space_links` alone shows nothing.
+- **What crosses**, and nothing else: the record's values, its notes page with the live subpages as their present
+  garbage-collected state (links to items that are not in the space lose their address), the files linked to it with
+  their bytes, and its links to tasks of the project. Never another record, another project, or that there is one.
+- **In the space**, `shared_health_records` names each copy and whose it is, `shared_health_record_items` its files and
+  subpages. Triggers refuse every write to them, their pages and relations, and the creation of an item in Health records,
+  with `403 health_record_locked`, unless the module's writer set `alldots.health_copy_writer` for its transaction; an
+  owner or editor may link a record to a task and take it off a project. A copy is written past the domain hooks, so
+  nothing is transcribed and no rule fires.
+- **Following.** `syncSharedCopy` compares the whole and replaces the copy's pages. It goes on while the person is a
+  member, also a viewer.
+- **One transaction per tenant**, the same for the job, the request that brings a record in and what follows the person's
+  own removal (`followHealthRecord`): the space names the record and its `revision`; the person's tenant takes the
+  removals marked there, unless its row already has that revision, takes the request's consent and reads the original;
+  the space, under its tenant row, the membership and the record's row, writes only if the revision is still the one
+  read. Every write of the record's row draws a new one from a sequence, and the step and the request make the row, showing
+  nothing, before they read the person's tenant, so a removal or a leave always has a row to be written on.
+- **Erasure** is in the space's transaction that ends the showing, past the trash (items, pages, search rows, edges,
+  unreferenced blobs; the bytes by `deleteSharedHealthBytes`): the link removed by either side, the last live project of
+  the space gone, the membership ended, the end of the sharing (before the content moves back). An original in the trash
+  erases the copy and keeps the record's row suspended until it is restored.
+- **A deleted account** ends its memberships from the personal tenant, which queues `eraseSharedHealthOfAccount` for
+  each space. The purge of the account erases what is left in every space the person was in, bytes included, before it
+  drops the memberships, and does not finish while that fails.
+- **The export** of a space leaves out the copies of everybody but the person who asks.
+
 In a scope with a member each of these also re-reads the membership (see [Requests in a space](#requests-in-a-space)).
 
 Two paths write from a personal tenant into a space, each for one user and each as three transactions that see one
@@ -543,6 +578,8 @@ one run per 10 seconds of writes), and `POST /api/shared-projects/:projectId/cop
 session user's own into a project (`bringIntoSharedProject`; a viewer is answered `403 space_read_only`, and `404` a
 project or item that is not the user's). A member who can write again has their copies of that space queued from their
 own tenant (`syncSharedCopiesOfMember`).
+The copy of a health record is made by the same job and the same route through its own module (see
+[Health records of a shared project](#health-records-of-a-shared-project)).
 
 Physical connections open inside `runDetachedAsSystem`. A socket's callbacks run in the async context
 that opened it, so a connection first opened inside a request would otherwise deliver its `LISTEN`

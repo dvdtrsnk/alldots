@@ -14,6 +14,10 @@ import { listActiveSpaceMemberships, type MembershipRole } from "../tenancy/memb
 import { listFollowedOfSpace, lockCopyRows } from "./copiesStore.js";
 import { COMPANY_EDGES_KEY } from "./copyRecordKeys.js";
 import { confirmCopies, hasNotes, offerCopies, readOriginal, writeCopies } from "./copyRecord.js";
+import { followHealthRecord } from "./sharedHealthRecords/follow.js";
+import { bringHealthRecord, isHealthRecord } from "./sharedHealthRecords/lifecycle.js";
+import { isShownRecord } from "./sharedHealthRecords/store.js";
+import { transferStorages } from "./transferStorage.js";
 import { enqueueSharedCopySync } from "./sharedCopyQueue.js";
 import { isProjectSpace } from "./transferStore.js";
 
@@ -125,6 +129,14 @@ export async function handleSyncSharedCopyTask(pool: Pool, payload: unknown): Pr
   if (scope?.kind !== "tenant") throw new Error("A shared copy is followed in the tenant of its original");
   const userId = await getTenantUserId(pool);
   if (userId === null) throw new Error("The tenant of an original has no user");
+  if (await withTransaction(pool, (client) => isShownRecord(client, spaceId, originalId))) {
+    await followHealthRecord(
+      pool,
+      { spaceId, personalTenantId: scope.tenantId, userId, originalId },
+      transferStorages(),
+    );
+    return;
+  }
   const memberships = await runDetachedAsSystem("shared-copy", () => listActiveSpaceMemberships(pool, userId));
   const role = memberships.find((membership) => membership.tenantId === spaceId)?.role;
   if (role !== "owner" && role !== "editor") return;
@@ -162,16 +174,18 @@ export interface BringIntoProjectInput {
   userId: string;
   /** A live project of a shared project, its root or one below. */
   projectId: string;
-  /** A person or company of the user's own tenant. */
+  /** A person, company or health record of the user's own tenant. */
   itemId: string;
   dryRun: boolean;
 }
 
 export type BringIntoProjectResult =
-  { copy: { spaceId: string; itemId: string } } | { preview: { hasNotes: boolean; companies: number } };
+  | { copy: { spaceId: string; itemId: string } }
+  /** `files` for a health record, the only original with files of its own to show. */
+  | { preview: { hasNotes: boolean; companies: number; files?: number } };
 
 /**
- * Copies a person or company of the caller's own into a shared project, complete, and answers the copy there is when
+ * Copies a person, company or health record of the caller's own into a shared project, complete, and answers the copy there is when
  * there is one. `NotFoundError` for a project the user has no place in or an item that is not theirs,
  * `space_read_only` for a viewer.
  */
@@ -183,6 +197,10 @@ export async function bringIntoSharedProject(
   const { spaceId, role } = await runDetachedAsSystem("shared-copy", () =>
     findSpaceOfProject(pool, input.userId, input.projectId),
   );
+  const isRecord = await runDetachedAsSystem("shared-copy", () =>
+    runInTenant(personalTenantId, () => withTransaction(pool, (client) => isHealthRecord(client, input.itemId))),
+  );
+  if (isRecord) return bringHealthRecord(pool, { ...input, personalTenantId, spaceId });
   if (role === "viewer") throw spaceReadOnlyError();
   const sharing: Sharing = { pool, personalTenantId, spaceId, userId: input.userId, role };
   const notFound = () => new NotFoundError("Item not found", { itemId: input.itemId });

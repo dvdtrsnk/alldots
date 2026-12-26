@@ -6,6 +6,8 @@ import { withTransaction } from "../db/pool.js";
 import { ConflictError } from "../errors.js";
 import type { RelationEdge } from "../chokePoint/relationOps.js";
 import { inPlace, personalPlace, type MovedItemUser, type TenantPlace } from "./locateMovedItem.js";
+import { removeOwnRecordLink } from "./sharedHealthRecords/lifecycle.js";
+import { queueCopiesOfWrittenItems } from "./sharedCopyQueue.js";
 import { readSystemSchema } from "./systemSchema.js";
 
 export interface PointerEdgeRequest {
@@ -120,6 +122,10 @@ export async function writePointerEdge(
       );
       const written = rows[0];
       if (!written) throw new Error("A pointer was not written");
+      // A task of a shared project linked to a record of the user's own: the record's copy takes the link.
+      if (ends.databaseKey === "tasks" && ends.relationKey === "healthRecords") {
+        await queueCopiesOfWrittenItems(client, [ends.itemB]);
+      }
       return toEdge(ends, written.id, written.metadata);
     }),
   );
@@ -133,6 +139,29 @@ export async function removePointerEdge(
 ): Promise<RelationEdge | null> {
   const ends = await pointerEnds(pool, user, request);
   if (!ends) return null;
+  // A record taken off a project of a shared project is taken out of its space in the same transaction.
+  if (ends.databaseKey === "healthRecords" && ends.relationKey === "projects") {
+    const found = await inPlace(user, personalPlace(user), () =>
+      withTransaction(pool, async (client) => {
+        const { rows } = await client.query<{ id: string; metadata: unknown }>(
+          `SELECT id, metadata FROM personal_space_links
+            WHERE tenant_id = app_tenant_default() AND item_a = $1 AND item_b = $2 AND database_key = $3
+              AND relation_key = $4`,
+          [ends.itemA, ends.itemB, ends.databaseKey, ends.relationKey],
+        );
+        return rows[0];
+      }),
+    );
+    if (!found) return null;
+    await removeOwnRecordLink(pool, {
+      userId: user.userId,
+      personalTenantId: ends.itemATenantId,
+      spaceId: ends.itemBTenantId,
+      originalId: ends.itemA,
+      projectId: ends.itemB,
+    });
+    return toEdge(ends, found.id, found.metadata);
+  }
   return inPlace(user, personalPlace(user), () =>
     withTransaction(pool, async (client) => {
       const { rows, rowCount } = await client.query<{ id: string; metadata: unknown }>(
@@ -143,6 +172,9 @@ export async function removePointerEdge(
         [ends.itemA, ends.itemB, ends.databaseKey, ends.relationKey],
       );
       const removed = rows[0];
+      if (rowCount && removed && ends.databaseKey === "tasks" && ends.relationKey === "healthRecords") {
+        await queueCopiesOfWrittenItems(client, [ends.itemB]);
+      }
       return rowCount && removed ? toEdge(ends, removed.id, removed.metadata) : null;
     }),
   );

@@ -428,8 +428,14 @@ export function createDocSyncRegistry(pool: Pool): DocSyncRegistry {
               }),
             );
           } catch (err) {
-            // The member's role changed to viewer since the socket last read it; the transaction found it.
-            if (scope.kind === "space" && err instanceof ForbiddenError && err.code === "space_read_only") return;
+            // Unacknowledged, as a viewer's: the member's role changed to viewer since the socket last read it, or the
+            // page belongs to a copy of a health record.
+            if (
+              scope.kind === "space" &&
+              err instanceof ForbiddenError &&
+              (err.code === "space_read_only" || err.code === "health_record_locked")
+            )
+              return;
             throw err;
           }
           if (!written) {

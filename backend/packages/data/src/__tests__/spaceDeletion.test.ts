@@ -1595,7 +1595,7 @@ describe("deleting spaces and the accounts of their members", () => {
         ORDER BY 1`,
     );
     // Deleted with the member: notifications, notification_preferences, app_preferences, member_property_values,
-    // semp_problems, mail_oauth_states (cascade), space_calendar_feeds (when the membership ends).
+    // semp_problems, mail_oauth_states, shared_health_records (cascade), space_calendar_feeds (when the membership ends).
     // Detached and kept, ended: space_event_bindings.user_id.
     // Named after the space's owner: agent_runs.actor_user_id, project_agent_guidance.owner_user_id,
     // space_invitations.invited_by. Cleared: approval_requests.decided_by, agent_guidance_drift_findings.resolved_by.
@@ -1615,6 +1615,7 @@ describe("deleting spaces and the accounts of their members", () => {
       "notifications.user_id",
       "project_agent_guidance.owner_user_id",
       "semp_problems.user_id",
+      "shared_health_records.user_id",
       "space_calendar_feeds.user_id",
       "space_event_bindings.user_id",
       "space_invitations.invited_by",

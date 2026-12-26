@@ -24,6 +24,7 @@ import { moveBetweenOwnTenants, type TransferHalf } from "./moveBetweenOwnTenant
 import type { PartInsert } from "./parts/part.js";
 import { listOwnEndsOfSpaceLinks } from "./personalSpaceLinksStore.js";
 import { isSameSet, readProjectSet, type ProjectSet } from "./projectSet.js";
+import { planSharedHealthRecords } from "./sharedHealthRecords/lifecycle.js";
 import { readSystemSchema, type SystemSchema } from "./systemSchema.js";
 import { TRANSFER_PARTS } from "./transferParts.js";
 import { enqueueProjectTransfer } from "./transferQueue.js";
@@ -89,6 +90,9 @@ async function moveOnce({ pool, transfer, hold }: TransferRun, target: SystemSch
       const { set, cardIds } = await lockProject(half);
       // Reads the items' names, so before they are gone.
       await settleProposalsOfSharedProject(half.client, cardIds, set.itemIds, half.transfer.spaceTenantId);
+      // Reads the edges to the projects, so before a part turns them into the owner's pointers.
+      const source = await readSystemSchema(half.client);
+      await planSharedHealthRecords(half.client, source, half.transfer.spaceTenantId, set.itemIds);
       const inserts: PartInsert[] = [];
       for (const part of [...TRANSFER_PARTS].reverse()) inserts.unshift(await part.take(half, set, target));
       for (const part of TRANSFER_PARTS) await part.release?.(half);

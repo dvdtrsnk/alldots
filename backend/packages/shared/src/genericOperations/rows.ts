@@ -120,6 +120,15 @@ export interface HiddenRelationTarget {
 /** One target of an expanded relation property. */
 export type ItemRelationTarget = ExpandedRelationTarget | HiddenRelationTarget;
 
+export interface SharedRecordMark {
+  /** The member the record belongs to, who changes the original. */
+  userId: string;
+  displayName: string | null;
+  mine: boolean;
+  /** Whether the caller may take it out of a project. */
+  canRemove: boolean;
+}
+
 export interface Item {
   automation?: {
     status: "pending" | "found" | "notFound" | "error" | "locked";
@@ -157,6 +166,8 @@ export interface Item {
   lastEditedBy: string | null;
   /** Present on item reads and queries: true exactly when the item was created from an Inbox proposal. */
   fromInbox?: boolean;
+  /** On an item answered from a shared project: whose health record it is a copy or a part of, else `null`. */
+  sharedRecord?: SharedRecordMark | null;
   relations?: Record<string, ItemRelationTarget[]>;
   relationsTruncated?: string[];
   /** Present only when the read asked for `include: ["links"]`; keyed by property key, empty when the item has no link. */

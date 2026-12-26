@@ -298,6 +298,21 @@ export async function requireActiveSpaceOwner(
   assertOwnerRole(membership.role);
 }
 
+/** Runs in the transaction that ends a membership, or that erases an account out of a space it had left. */
+export type MembershipHook = (client: PoolClient, spaceId: string, userId: string) => Promise<void>;
+
+const membershipEndHooks: MembershipHook[] = [];
+const accountErasureHooks: MembershipHook[] = [];
+
+/** This module is loaded by the pool itself, so what needs more than memberships is registered, not imported. */
+export function registerMembershipEndHook(hook: MembershipHook): void {
+  membershipEndHooks.push(hook);
+}
+
+export function registerAccountErasureHook(hook: MembershipHook): void {
+  accountErasureHooks.push(hook);
+}
+
 /** Changes the role of a membership whose row the caller holds locked. */
 export async function setMembershipRole(
   client: PoolClient,
@@ -341,6 +356,7 @@ export async function endMembership(
   );
   await deleteMemberCalendarFeed(client, spaceId, userId);
   await endMemberSpaceEventBindings(client, spaceId, userId);
+  for (const hook of membershipEndHooks) await hook(client, spaceId, userId);
 }
 
 /**
@@ -444,6 +460,15 @@ export async function removeUserFromSpaces(client: PoolClient, userId: string): 
     if (membership?.state !== "active") continue;
     if (membership.role === "owner") ownedSpaceIds.push(spaceId);
     else await endMembership(client, spaceId, userId, "removed");
+  }
+  // Also where the user is no longer a member: an erased account leaves no row that names a record of theirs.
+  const { rows: former } = await client.query<{ tenant_id: string }>(
+    "SELECT tenant_id FROM tenant_memberships WHERE user_id = $1 AND state <> 'active' ORDER BY tenant_id",
+    [userId],
+  );
+  for (const { tenant_id: spaceId } of former) {
+    if (!(await lockSpaceRowForAccountDeletion(client, spaceId))) continue;
+    for (const hook of accountErasureHooks) await hook(client, spaceId, userId);
   }
   return ownedSpaceIds;
 }
