@@ -485,7 +485,8 @@ The rules:
   a Semp chat is (*Tenant kinds and memberships*) and the AI gateway's accounting of a space's call, which enters the personal tenant of the space's owner, a tenant id that the router function
   `ai_space_owner_tenant()` returns for the space in scope; and to announce a committed write, where the realtime
   publish re-enters the tenant of the caller's scope without its member ([Requests in a space](#requests-in-a-space),
-  "Every transaction"). Do not use it for other work in the caller's tenant, which would then run without the member's
+  "Every transaction"); and to stamp the envelope of the job that the end of a membership in another tenant queues
+  for its space (`formerMemberUnassign`, *The end of a membership*). Do not use it for other work in the caller's tenant, which would then run without the member's
   checks.
 - `moveBetweenOwnTenants(pool, transferId, { readHalf, writeHalf })` (`projectTransfer/moveBetweenOwnTenants.ts`) is the
   one transaction over two tenants. It starts in a system scope outside every transaction. Under the lock of the
@@ -1370,7 +1371,7 @@ decides what is pushed is always their own, read in their personal tenant.
     - the saved filters of a view (`views.config`);
     - the values of a `member` property that was deleted before the purge, which stay in `items.properties`;
     - a queued job of the space that names the member (calendar pairing and reply, badge refresh, push dismissal, the run
-      of a heartbeat that a member started, the sync of an MCP server copied to the space), until it has run or, once its
+      of a heartbeat that a member started, the sync of an MCP server copied to the space, `formerMemberUnassign`), until it has run or, once its
       attempts are used up, is pruned.
 
     Such an id resolves to nobody once the account is gone, and no name, address or personal value of the member is
