@@ -201,4 +201,6 @@ data class CollectionState(
     val move: ItemMoveView = ItemMoveView(),
     /** Why chosen items were not deleted, until [CollectionAction.DismissWriteFailure]. */
     val refusal: LockRefusal? = null,
+    /** The question before a new health record of the person's own is shown in a shared project. */
+    val bring: BringQuestion? = null,
 )

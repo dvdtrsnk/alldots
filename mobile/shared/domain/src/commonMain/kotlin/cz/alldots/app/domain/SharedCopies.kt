@@ -36,9 +36,9 @@ interface SharedCopiesRepository {
     suspend fun spacesShowing(originalId: String): Set<String>
 
     /**
-     * Removes the relation [propertyKey] of the item [itemId] of [tenant] to [targetId], which takes a health record
-     * out of a project for everybody. It is never queued, and what the device keeps of the records of the space
-     * [spaceId] goes with it.
+     * Removes the relation [propertyKey] of the item [itemId] of [tenant] to [targetId], which takes the health
+     * record [recordId] out of a project of the space [spaceId] for everybody. It is never queued, and what the device
+     * keeps of the records of the space goes with it.
      */
     suspend fun takeOut(
         tenant: Tenant,
@@ -46,5 +46,6 @@ interface SharedCopiesRepository {
         itemId: String,
         propertyKey: String,
         targetId: String,
+        recordId: String,
     ): RepositoryResult<Unit>
 }

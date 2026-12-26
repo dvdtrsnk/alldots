@@ -123,16 +123,14 @@ internal class HttpSharedCopiesRepository(
         itemId: String,
         propertyKey: String,
         targetId: String,
+        recordId: String,
     ): RepositoryResult<Unit> {
-        val copyIds = setOfNotNull(
-            itemId.takeIf { tenant.spaceId != null },
-            copies.copies(anew = false).of(itemId)[spaceId],
-            targetId.takeIf { tenant.spaceId != null },
-        )
+        // A record of a space is the copy itself; the person's original names its copy there.
+        val copyId = if (tenant.spaceId != null) recordId else copies.copies(anew = false).of(recordId)[spaceId]
         val edge = "/api/items/${itemId.encodeURLPathPart()}/relations/${propertyKey.encodeURLPathPart()}/" +
             targetId.encodeURLPathPart()
         val removed = api(tenant).send(HttpMethod.Delete, edge, goesLast = true).ignoreBody()
-        if (removed is RepositoryResult.Content) api(Tenant.Space(spaceId)).forgetRecords(copyIds)
+        if (removed is RepositoryResult.Content) api(Tenant.Space(spaceId)).forgetRecords(setOfNotNull(copyId))
         return removed
     }
 }

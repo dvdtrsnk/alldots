@@ -218,8 +218,13 @@ internal class CollectionTableFlow(
         // What the person only reads is not theirs to delete.
         val own = ids.mapNotNull(current::item).filterNot { it.readOnly }
         // One event its calendar keeps stops the whole choice, so that nobody has to find out what is left of it.
-        val locked = own.any { it.calendarLock != null }
-        if (locked) host.update { it.copy(refusal = LockRefusal.EVENT_LOCKED) }
+        val refusal = when {
+            own.any { it.calendarLock != null } -> LockRefusal.EVENT_LOCKED
+            own.any { it.sharedRecord != null } -> LockRefusal.RECORD_LOCKED
+            else -> null
+        }
+        val locked = refusal != null
+        if (locked) host.update { it.copy(refusal = refusal) }
         val (busy, items) = own.filterNot { locked }.partition { writing.isWriting(it.id) }
         afterWrites(busy, ::delete)
         if (items.isEmpty()) return

@@ -364,6 +364,7 @@ class HomeSDK(
                 moves = shared.moves,
                 tenants = shared.tenants,
                 personalLinks = shared.personalLinks,
+                choices = ProjectChoices(Tenant.Personal, shared.catalog, shared.moves, shared.sharedCopies),
             ),
         )
 
@@ -440,7 +441,7 @@ class HomeSDK(
         spaceChanges = syncChanges.changesOfSpaces(SyncTopic.ITEMS),
         sharing = eventSharing,
         merges = eventMerges,
-        choices = ProjectChoices(Tenant.Personal, shared.catalog, shared.moves),
+        choices = ProjectChoices(Tenant.Personal, shared.catalog, shared.moves, shared.sharedCopies),
     )
 
     /** The Tasks screen. [today] is `yyyy-MM-dd`, asked again whenever the screen groups its tasks. */
