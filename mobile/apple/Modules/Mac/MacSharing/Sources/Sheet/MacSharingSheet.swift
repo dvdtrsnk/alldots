@@ -146,7 +146,7 @@ private extension MacSharingSheet {
             }
             .macButton(.primary)
             .keyboardShortcut(.defaultAction)
-            .disabled(session.trimmedAddress.isEmpty || state.working)
+            .disabled(session.trimmedAddress.isEmpty || state.working || state.hasEventsInTheWay)
             .accessibilityIdentifier(
                 state.failedTransfer == .share ? MacSharingIdentifiers.retry : MacSharingIdentifiers.continue
             )

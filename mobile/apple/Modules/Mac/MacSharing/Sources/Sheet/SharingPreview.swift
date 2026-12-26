@@ -13,7 +13,10 @@ struct SharingPreview: View {
         let state = session.state
         Form {
             if let blocked = state.blocked {
-                Section { SharingNotice(Text(verbatim: blocked.macMessage)) }
+                Section {
+                    SharingNotice(Text(verbatim: blocked.macMessage))
+                    SharingBlockedEvents(events: state.blockedEvents)
+                }
             } else {
                 invitees
                 if let contents = state.contents {

@@ -19,6 +19,7 @@ struct SharingStartForm: View {
                         text: Text("sharing.failed.share", bundle: .module),
                         identifier: SharingIdentifiers.failedShare
                     )
+                    SharingBlockedEvents(events: viewModel.state.obstacleEvents)
                 }
             }
             Section {
@@ -37,7 +38,7 @@ struct SharingStartForm: View {
                     )
                     .frame(maxWidth: .infinity)
                 }
-                .disabled(!viewModel.canSendInvitation)
+                .disabled(!viewModel.canSendInvitation || viewModel.state.hasEventsInTheWay)
                 .accessibilityIdentifier(SharingIdentifiers.continueButton)
             }
         }

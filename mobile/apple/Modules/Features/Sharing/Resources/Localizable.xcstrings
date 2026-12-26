@@ -1,6 +1,13 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "sharing.event.untitled" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "cs" : { "stringUnit" : { "state" : "translated", "value" : "Událost bez názvu" } },
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Untitled event" } }
+      }
+    },
     "common.back" : {
       "extractionState" : "manual",
       "localizations" : {
