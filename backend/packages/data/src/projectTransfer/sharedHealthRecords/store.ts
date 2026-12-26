@@ -9,7 +9,6 @@ export interface SharedRecord {
   itemId: string;
   userId: string;
   sourceItemId: string;
-  suspended: boolean;
   removed: boolean;
   removedProjectIds: string[];
   /** Drawn anew by every write of the row or its copy, from a sequence, so that it never repeats. */
@@ -20,20 +19,18 @@ interface RecordRow {
   item_id: string;
   user_id: string;
   source_item_id: string;
-  suspended: boolean;
   removed: boolean;
   removed_project_ids: string[];
   revision: string;
 }
 
-const RECORD_COLUMNS = `item_id, user_id, source_item_id, suspended_at IS NOT NULL AS suspended,
+const RECORD_COLUMNS = `item_id, user_id, source_item_id,
   removed_at IS NOT NULL AS removed, removed_project_ids, revision::text AS revision`;
 
 const toRecord = (row: RecordRow): SharedRecord => ({
   itemId: row.item_id,
   userId: row.user_id,
   sourceItemId: row.source_item_id,
-  suspended: row.suspended,
   removed: row.removed,
   removedProjectIds: row.removed_project_ids,
   revision: row.revision,
@@ -232,7 +229,7 @@ export async function lockShownRows(
 }
 
 /**
- * Makes the row, or adds the projects to the one there is; returns the copy's id. `consent` names the item the space has
+ * Makes the row, or adds the projects to the one there is. `consent` names the item the space has
  * for the record, and says whether the projects replace what the row showed.
  */
 export async function addShownProjects(
@@ -241,21 +238,18 @@ export async function addShownProjects(
   originalId: string,
   projectIds: readonly string[],
   consent?: { copyId: string; replace: boolean },
-): Promise<string> {
-  const { rows } = await client.query<{ copy_id: string }>(
+): Promise<void> {
+  const result = await client.query(
     `INSERT INTO project_transfer_copies (space_tenant_id, kind, original_id, copy_id, base, shown_project_ids)
      VALUES ($1, 'healthRecord', $2, coalesce($4::uuid, gen_random_uuid()), '{}'::jsonb, $3::uuid[])
      ON CONFLICT (tenant_id, space_tenant_id, original_id) DO UPDATE
         SET copy_id = coalesce($4::uuid, project_transfer_copies.copy_id),
             shown_project_ids = CASE WHEN $5 THEN EXCLUDED.shown_project_ids ELSE (SELECT array_agg(DISTINCT id ORDER BY id)
               FROM unnest(project_transfer_copies.shown_project_ids || EXCLUDED.shown_project_ids) AS id) END
-      WHERE project_transfer_copies.kind = 'healthRecord'
-     RETURNING copy_id`,
+      WHERE project_transfer_copies.kind = 'healthRecord'`,
     [spaceTenantId, originalId, [...projectIds].sort(), consent?.copyId ?? null, consent?.replace ?? false],
   );
-  const row = rows[0];
-  if (!row) throw new Error("A health record has a copy of another kind");
-  return row.copy_id;
+  if (result.rowCount !== 1) throw new Error("A health record has a copy of another kind");
 }
 
 export async function saveShownRow(
@@ -289,34 +283,19 @@ export async function deleteShownRow(client: PoolClient, spaceTenantId: string, 
   );
 }
 
-/** Deletes the person's own links of the record to projects of the space, to all of them without `projectIds`. */
-export async function deleteRecordProjectLinks(
+/** The tasks or files of the space the person linked to their record. */
+export async function listLinkedIds(
   client: PoolClient,
   spaceTenantId: string,
   originalId: string,
-  projectIds?: readonly string[],
-): Promise<number> {
-  const deleted = await client.query(
-    `DELETE FROM personal_space_links
-      WHERE tenant_id = app_tenant_default() AND database_key = 'healthRecords' AND relation_key = 'projects'
-        AND item_a = $1 AND item_b_tenant_id = $2 AND ($3::uuid[] IS NULL OR item_b = ANY($3::uuid[]))`,
-    [originalId, spaceTenantId, projectIds ?? null],
-  );
-  return deleted.rowCount ?? 0;
-}
-
-/** The tasks of the space the person linked to their record. */
-export async function listLinkedTaskIds(
-  client: PoolClient,
-  spaceTenantId: string,
-  originalId: string,
+  databaseKey: "tasks" | "files",
 ): Promise<string[]> {
   const { rows } = await client.query<{ id: string }>(
     `SELECT item_a AS id FROM personal_space_links
-      WHERE tenant_id = app_tenant_default() AND database_key = 'tasks' AND relation_key = 'healthRecords'
+      WHERE tenant_id = app_tenant_default() AND database_key = $3 AND relation_key = 'healthRecords'
         AND item_a_tenant_id = $1 AND item_b = $2
       ORDER BY item_a`,
-    [spaceTenantId, originalId],
+    [spaceTenantId, originalId, databaseKey],
   );
   return rows.map((row) => row.id);
 }

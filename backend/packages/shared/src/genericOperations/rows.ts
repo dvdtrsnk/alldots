@@ -108,6 +108,8 @@ export interface ExpandedRelationTarget extends ReducedRelationTarget {
   metadata: Record<string, unknown>;
   properties?: Record<string, unknown>;
   blobs?: Record<string, { blobId: string; byteSize: number; mimeType: string; filename: string | null }>;
+  /** In a space, as at an item. */
+  sharedRecord?: SharedRecordMark | null;
 }
 /**
  * A relation target in a database the reading agent's project may not read: its id only. A target in a closed app-module

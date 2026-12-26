@@ -167,6 +167,10 @@ function toEdge(ends: PointerEnds, id: string, metadata: unknown): RelationEdge 
   };
 }
 
+function linksIntoRecordCopy({ databaseKey, relationKey }: PointerEnds): boolean {
+  return relationKey === "healthRecords" && (databaseKey === "tasks" || databaseKey === "files");
+}
+
 /** `null` when the relation is no system relation of the subject or the target is not one of its items. */
 export async function writePointerEdge(
   pool: Pool,
@@ -182,10 +186,8 @@ export async function writePointerEdge(
   return inPlace(user, personalPlace(user), () =>
     withTransaction(pool, async (client) => {
       const written = await upsertPersonalSpaceLink(client, { ...ends, metadata: JSON.stringify(metadata) });
-      // A task of a shared project linked to a record of the user's own: the record's copy takes the link.
-      if (ends.databaseKey === "tasks" && ends.relationKey === "healthRecords") {
-        await queueCopiesOfWrittenItems(client, [ends.itemB]);
-      }
+      // A task or file of a shared project linked to a record of the user's own: the record's copy takes the link.
+      if (linksIntoRecordCopy(ends)) await queueCopiesOfWrittenItems(client, [ends.itemB]);
       return toEdge(ends, written.id, written.metadata);
     }),
   );
@@ -225,9 +227,7 @@ export async function removePointerEdge(
   return inPlace(user, personalPlace(user), () =>
     withTransaction(pool, async (client) => {
       const removed = await deletePersonalSpaceLinkOfEnds(client, ends);
-      if (removed && ends.databaseKey === "tasks" && ends.relationKey === "healthRecords") {
-        await queueCopiesOfWrittenItems(client, [ends.itemB]);
-      }
+      if (removed && linksIntoRecordCopy(ends)) await queueCopiesOfWrittenItems(client, [ends.itemB]);
       return removed ? toEdge(ends, removed.id, removed.metadata) : null;
     }),
   );

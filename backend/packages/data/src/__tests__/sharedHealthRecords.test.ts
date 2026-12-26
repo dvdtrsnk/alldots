@@ -7,7 +7,7 @@ import { Readable } from "node:stream";
 import { deleteBlocks, readPageBlocks } from "@alldots/block-model";
 import { CORE_TASK_NAMES } from "@alldots/queue";
 import { runAsSystem, runInSpace, runInTenant, runMemberlessContentWork } from "@alldots/shared";
-import type { Pool } from "pg";
+import { escapeIdentifier, type Pool } from "pg";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { assertAgentDatabaseAccess } from "../agentGrants/agentDatabaseAccess.js";
 import { setAgentDatabaseGrant } from "../agentGrants/agentDatabaseGrantsAdminStore.js";
@@ -17,6 +17,9 @@ import { LocalFsBlobStorageWriter } from "../mail/blobStorage.js";
 import { withTransaction } from "../db/pool.js";
 import { mutateDoc } from "../docs/docPersistence.js";
 import { getOrCreateDoc } from "../docs/docsStore.js";
+import { getItemById } from "../chokePoint/itemsStore.js";
+import { expandItemRelations } from "../chokePoint/relationExpansion.js";
+import type { CollectionMetadataResolver } from "../manifest/collectionMetadata.js";
 import { createSubpageWithClient } from "../docs/pageOperations.js";
 import { removePointerEdge, writePointerEdge } from "../projectTransfer/pointerEdges.js";
 import { handleEraseSharedHealthOfAccountTask } from "../projectTransfer/sharedHealthRecords/lifecycle.js";
@@ -201,9 +204,11 @@ async function everythingOf(tenantId: string): Promise<string> {
   );
   const found: string[] = [];
   for (const { name } of tables) {
-    const { rows } = await adminPool.query<Record<string, unknown>>(`SELECT * FROM "${name}" WHERE tenant_id = $1`, [
-      tenantId,
-    ]);
+    const { rows } = await adminPool.query<Record<string, unknown>>(
+      // `name` is a table name read from the catalog.
+      `SELECT * FROM ${escapeIdentifier(name)} WHERE tenant_id = $1`,
+      [tenantId],
+    );
     for (const row of rows) {
       for (const value of Object.values(row)) {
         found.push(Buffer.isBuffer(value) ? value.toString("utf8") : JSON.stringify(value));
@@ -391,6 +396,7 @@ describe("no copy stays", () => {
   it("when the sharing ends, and the owner has the record once with the task a member linked", async () => {
     const scene = await newScene();
     const made = await copyItems(scene);
+    const file = await copiedFile(scene);
     const { task } = await asEditor(scene.shared, async () => {
       const tasks = scene.space.databaseId("tasks");
       const task = await scene.space.cp.createItem({ databaseId: tasks, properties: { name: "Member task" } });
@@ -412,6 +418,41 @@ describe("no copy stays", () => {
       [scene.owner.tenantId, task, scene.record],
     );
     expect(rows[0]!.n).toBe(1);
+    // A device that still names a copy is led to the original.
+    const moved = await adminPool.query<{ old_id: string; kind: string; new_id: string }>(
+      "SELECT old_id, kind, new_id FROM moved_ids WHERE tenant_id = $1 AND old_id = ANY($2::text[])",
+      [scene.owner.tenantId, made],
+    );
+    expect(Object.fromEntries(moved.rows.map((row) => [row.old_id, [row.kind, row.new_id]]))).toMatchObject({
+      [scene.copy]: ["item", scene.record],
+      [file]: ["file", scene.file],
+    });
+    expect(moved.rows).toHaveLength(made.length);
+  });
+
+  it("when its only member deletes their account, and the purge of the space finishes", async () => {
+    const scene = await newScene();
+    await runInTenant(scene.shared.spaceId, () =>
+      withTransaction(pool, (client) =>
+        endMembership(client, scene.shared.spaceId, scene.shared.editor.userId, "left"),
+      ),
+    );
+    await clearQueue(adminPool);
+    await runAsSystem("test account erasure", () =>
+      deleteAccountAsAdmin(pool, { actorUserId: scene.shared.editor.userId, targetUserId: scene.owner.userId }),
+    );
+    // The space first, whose members' rows hold back the purge of the account.
+    for (let run = 0; run < 2; run += 1) {
+      await handleTenantPurgeTask(pool, {
+        files: process.env.FILES_STORAGE_DIR!,
+        mailAttachments: process.env.MAIL_ATTACHMENTS_DIR!,
+      });
+    }
+    const { rows } = await adminPool.query("SELECT 1 FROM tenants WHERE id = ANY($1::uuid[])", [
+      [scene.shared.spaceId, scene.owner.tenantId],
+    ]);
+    expect(rows).toEqual([]);
+    await expect(spaceBytes(scene)).rejects.toMatchObject({ code: "ENOENT" });
   });
 
   it("shows the record again after its restore", async () => {
@@ -796,6 +837,20 @@ describe("what the members read and cannot write", () => {
     expect(seen?.sharedRecord).toMatchObject({ mine: false, canRemove: false });
   });
 
+  it("marks the record where it is a related item", async () => {
+    const projects = scene.space.databaseId("projects");
+    const resolver = { resolve: () => ({ clientVisible: true }) } as unknown as CollectionMetadataResolver;
+    const [project] = await as("viewer", () =>
+      withTransaction(pool, async (client) => {
+        const found = await getItemById(client, projects, scene.root);
+        return expandItemRelations(client, [found!], { relations: { healthRecords: [] }, resolver });
+      }),
+    );
+    expect(project?.relations?.healthRecords).toMatchObject([
+      { id: scene.copy, sharedRecord: { userId: scene.owner.userId, mine: false, canRemove: false } },
+    ]);
+  });
+
   it.each(["owner", "viewer"] as const)("refuses a write of the %s", async (role) => {
     const before = await everythingOf(scene.shared.spaceId);
     await expect(
@@ -883,6 +938,47 @@ describe("the files of a record", () => {
     });
     await drain();
     await expectNoCopy(scene, made);
+  });
+});
+
+describe("a file the project has on its own", () => {
+  const edgesToCopy = async (scene: Scene, fileId: string) => {
+    const { rows } = await adminPool.query<{ n: number }>(
+      `SELECT count(*)::int AS n FROM item_relations
+        WHERE tenant_id = $1 AND (item_a, item_b) IN (($2, $3), ($3, $2))`,
+      [scene.shared.spaceId, scene.copy, fileId],
+    );
+    return rows[0]!.n;
+  };
+
+  it("is linked to the copy while the person links it to their record, and stays the project's", async () => {
+    const scene = await newScene();
+    const own = await asEditor(scene.shared, async () => {
+      const databaseId = scene.space.databaseId("files");
+      return (await scene.space.cp.createItem({ databaseId, properties: { name: "Plan.pdf" } })).id;
+    });
+    const request = {
+      subjectId: scene.record,
+      subject: { tenantId: scene.owner.tenantId, member: null },
+      targetId: own,
+      target: {
+        tenantId: scene.shared.spaceId,
+        member: { userId: scene.owner.userId, role: "owner" as const },
+      },
+      propertyKey: "files",
+    };
+    const user = { userId: scene.owner.userId, personalTenantId: scene.owner.tenantId };
+
+    await clearQueue(adminPool);
+    expect(await writePointerEdge(pool, user, request, {})).not.toBeNull();
+    await drain();
+    expect(await edgesToCopy(scene, own)).toBe(1);
+    expect(await idsIn(scene.shared.spaceId, [own])).toBe(1);
+
+    expect(await removePointerEdge(pool, user, request)).not.toBeNull();
+    await drain();
+    expect(await edgesToCopy(scene, own)).toBe(0);
+    expect(await idsIn(scene.shared.spaceId, [own])).toBe(1);
   });
 });
 

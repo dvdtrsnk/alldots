@@ -10,6 +10,8 @@ import { NotFoundError } from "../../errors.js";
 import { HEALTH_RECORDS_MODULE_ID, PROJECTS_MODULE_ID, TASKS_MODULE_ID } from "../../seed/tenDatabaseKeys.js";
 import { publishSyncReset } from "../../sync/syncChangeLog.js";
 import { hasNotes } from "../copyRecord.js";
+import { deleteRecordProjectLinks, insertPersonalSpaceLinkIfAbsent } from "../personalSpaceLinksStore.js";
+import { enqueueSharedCopySync } from "../sharedCopyQueue.js";
 import { readSystemSchema, requireDatabaseId, requireDefinition, type SystemSchema } from "../systemSchema.js";
 import { transferStorages, type TransferStorages } from "../transferStorage.js";
 import { deleteRecordBytes } from "./bytesJob.js";
@@ -127,7 +129,7 @@ export async function removeOwnRecordLink(
   const { userId, personalTenantId, spaceId, originalId, projectId } = input;
   const unshow = async (client: PoolClient) => {
     const [row] = await store.lockShownRows(client, { spaceTenantId: spaceId, originalId });
-    await store.deleteRecordProjectLinks(client, spaceId, originalId, [projectId]);
+    await deleteRecordProjectLinks(client, spaceId, originalId, [projectId]);
     if (!row?.shownProjectIds.includes(projectId)) return;
     row.shownProjectIds = row.shownProjectIds.filter((id) => id !== projectId);
     if (row.shownProjectIds.length === 0) await store.deleteShownRow(client, spaceId, originalId);
@@ -182,14 +184,7 @@ async function queueInOwnerTenant(
   ]);
   const personalTenantId = requireSingleRow(rows, "user personal tenant").tenant_id;
   await runDetachedAsSystem("shared-health", () =>
-    runInTenant(personalTenantId, () =>
-      enqueueJob(
-        client,
-        CORE_TASK_NAMES.SYNC_SHARED_COPY,
-        { spaceId: spaceTenantId, originalId: record.sourceItemId },
-        { jobKey: `shared-copy:${spaceTenantId}:${record.sourceItemId}`, jobKeyMode: "replace" },
-      ),
-    ),
+    runInTenant(personalTenantId, () => enqueueSharedCopySync(client, spaceTenantId, record.sourceItemId)),
   );
 }
 
@@ -367,12 +362,14 @@ export async function handBackHealthRecords(
   ended: EndedHealthRecords,
 ): Promise<void> {
   for (const link of ended.taskLinks) {
-    await client.query(
-      `INSERT INTO personal_space_links (database_key, relation_key, item_a_tenant_id, item_a, item_b_tenant_id, item_b)
-       VALUES ('tasks', 'healthRecords', $1, $2, $3, $4)
-       ON CONFLICT (tenant_id, item_a, item_b, database_key, relation_key) DO NOTHING`,
-      [spaceTenantId, link.taskId, personalTenantId, link.recordId],
-    );
+    await insertPersonalSpaceLinkIfAbsent(client, {
+      databaseKey: "tasks",
+      relationKey: "healthRecords",
+      itemATenantId: spaceTenantId,
+      itemA: link.taskId,
+      itemBTenantId: personalTenantId,
+      itemB: link.recordId,
+    });
   }
   await enqueueByteDeletion(client, ended.bytes);
   for (const record of ended.others) await queueInOwnerTenant(client, spaceTenantId, record);

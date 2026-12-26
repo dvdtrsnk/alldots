@@ -25,6 +25,7 @@ import { deleteSpaceCalendarFeeds } from "./spaceCalendarFeedsStore.js";
 import { deleteInvitationsToAddress, deleteSpaceInvitations } from "./spaceInvitations.js";
 import { mayPurgeProjectSpace } from "../projectTransfer/projectSpaceRemnants.js";
 import { deleteOwnerTransfers } from "../projectTransfer/transferStore.js";
+import { asHealthCopyWriter } from "../projectTransfer/sharedHealthRecords/scope.js";
 import { orderTablesForPurge, type TableForeignKey } from "./tenantPurgeOrder.js";
 
 /** Erases `deleting` tenants outside the choke point: bytes before rows, under per-tenant try-locks. */
@@ -164,12 +165,17 @@ async function removeTenantDirectories(ctx: PurgeContext): Promise<void> {
   for (const root of ctx.roots) await rm(join(root, ctx.tenantId), { recursive: true, force: true });
 }
 
+/** One transaction of row deletes, past the guard that refuses every other writer of a shared project's health copies. */
+function deletingRows<T>(ctx: PurgeContext, work: (client: PoolClient) => Promise<T>): Promise<T> {
+  return withTransaction(ctx.pool, (client) => asHealthCopyWriter(client, () => work(client)));
+}
+
 async function deleteInChunks(ctx: PurgeContext, table: string): Promise<number> {
   const quoted = escapeIdentifier(table);
   let deleted = 0;
   for (;;) {
     checkpoint(ctx);
-    const result = await withTransaction(ctx.pool, (client) =>
+    const result = await deletingRows(ctx, (client) =>
       client.query(
         `DELETE FROM ${quoted} WHERE ctid = ANY(ARRAY(SELECT ctid FROM ${quoted} WHERE tenant_id = $1 LIMIT $2))`,
         [ctx.tenantId, ROW_CHUNK],
@@ -184,7 +190,7 @@ async function deleteInChunks(ctx: PurgeContext, table: string): Promise<number>
 /** Deletes every tenant row of `table` in one statement, so a self-referencing foreign key sees the whole set. */
 async function deleteInOneStatement(ctx: PurgeContext, table: string): Promise<number> {
   checkpoint(ctx);
-  const result = await withTransaction(ctx.pool, (client) =>
+  const result = await deletingRows(ctx, (client) =>
     client.query(`DELETE FROM ${escapeIdentifier(table)} WHERE tenant_id = $1`, [ctx.tenantId]),
   );
   return result.rowCount ?? 0;

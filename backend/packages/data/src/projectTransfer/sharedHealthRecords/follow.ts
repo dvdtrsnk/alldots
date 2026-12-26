@@ -24,6 +24,7 @@ import { adoptBlobs, type SourceBlob } from "../blobReferences.js";
 import { withSpaceOptions } from "../copyRecord.js";
 import { listCopies } from "../copiesStore.js";
 import { deleteDoc, insertDoc } from "../pageDocs.js";
+import { deleteRecordProjectLinks, insertPersonalSpaceLinkIfAbsent } from "../personalSpaceLinksStore.js";
 import { readSystemSchema, requireDatabaseId, requireDefinition, type SystemSchema } from "../systemSchema.js";
 import { transferStorages, type TransferStorages } from "../transferStorage.js";
 import { enqueueSharedCopySync } from "../sharedCopyQueue.js";
@@ -102,7 +103,10 @@ type Seen =
   | { kind: "drop" }
   | { kind: "unshown" }
   | { kind: "trashed" }
-  | ({ kind: "live"; row: store.ShownRow; linkedTaskIds: string[] } & Pick<Run, "original" | "ownFiles" | "primaries">);
+  | ({ kind: "live"; row: store.ShownRow; linkedTaskIds: string[]; linkedFileIds: string[] } & Pick<
+      Run,
+      "original" | "ownFiles" | "primaries"
+    >);
 
 /** The first two transactions of a run: the space's, then the person's. */
 async function readBoth(pool: Pool, ref: RecordRef, consentTo: string | undefined) {
@@ -143,7 +147,7 @@ export function requireEditor(role: MembershipRole | null): void {
 async function forgetBefore(client: PoolClient, ref: RecordRef, revision: string): Promise<void> {
   const [row] = await store.lockShownRows(client, { spaceTenantId: ref.spaceId, originalId: ref.originalId });
   if (!row || BigInt(row.revision) >= BigInt(revision)) return;
-  await store.deleteRecordProjectLinks(client, ref.spaceId, ref.originalId);
+  await deleteRecordProjectLinks(client, ref.spaceId, ref.originalId);
   await store.deleteShownRow(client, ref.spaceId, ref.originalId);
 }
 
@@ -168,8 +172,8 @@ async function readShown(
   // The row itself stays until the space has written: a run that stops before that is found again by it.
   if (unapplied) {
     const removed = new Set(record.removed ? (row?.shownProjectIds ?? []) : record.removedProjectIds);
-    if (record.removed) await store.deleteRecordProjectLinks(client, spaceId, originalId);
-    else if (removed.size > 0) await store.deleteRecordProjectLinks(client, spaceId, originalId, [...removed]);
+    if (record.removed) await deleteRecordProjectLinks(client, spaceId, originalId);
+    else if (removed.size > 0) await deleteRecordProjectLinks(client, spaceId, originalId, [...removed]);
     if (row) {
       row.shownProjectIds = row.shownProjectIds.filter((id) => !removed.has(id));
       row.revision = record.revision;
@@ -181,13 +185,14 @@ async function readShown(
       copyId: record.itemId,
       replace: consent.replace,
     });
-    await client.query(
-      `INSERT INTO personal_space_links
-         (database_key, relation_key, item_a_tenant_id, item_a, item_b_tenant_id, item_b)
-       VALUES ('healthRecords', 'projects', $1, $2, $3, $4)
-       ON CONFLICT (tenant_id, item_a, item_b, database_key, relation_key) DO NOTHING`,
-      [personalTenantId, originalId, spaceId, consent.projectId],
-    );
+    await insertPersonalSpaceLinkIfAbsent(client, {
+      databaseKey: "healthRecords",
+      relationKey: "projects",
+      itemATenantId: personalTenantId,
+      itemA: originalId,
+      itemBTenantId: spaceId,
+      itemB: consent.projectId,
+    });
     await enqueueSharedCopySync(client, spaceId, originalId);
     row = await lock();
     if (row) await store.saveShownRow(client, { ...row, revision: record.revision });
@@ -206,7 +211,8 @@ async function readShown(
     row,
     original,
     ownFiles: await listCopies(client, spaceId, "file"),
-    linkedTaskIds: await store.listLinkedTaskIds(client, spaceId, originalId),
+    linkedTaskIds: await store.listLinkedIds(client, spaceId, originalId, "tasks"),
+    linkedFileIds: await store.listLinkedIds(client, spaceId, originalId, "files"),
     primaries: await locateBlobs(client, original.files),
   };
 }
@@ -221,7 +227,7 @@ async function forgetShown(pool: Pool, ref: RecordRef, revision: string, dropped
     const [row] = await store.lockShownRows(client, { spaceTenantId: spaceId, originalId });
     if (!row || BigInt(row.revision) > BigInt(revision)) return;
     const gone = dropped && (await readRecordOriginal(client, originalId)).state === "gone";
-    if (gone) await store.deleteRecordProjectLinks(client, spaceId, originalId);
+    if (gone) await deleteRecordProjectLinks(client, spaceId, originalId);
     if (gone || row.shownProjectIds.length === 0) await store.deleteShownRow(client, spaceId, originalId);
   });
 }
@@ -265,13 +271,14 @@ async function writeSeen(
     await store.setRecordState(client, record.itemId, { suspended: false });
     return [];
   }
-  const { row, original, ownFiles, linkedTaskIds, primaries } = seen;
+  const { row, original, ownFiles, linkedTaskIds, linkedFileIds, primaries } = seen;
   const run: Run = { client, ref, copyId: record.itemId, original, ownFiles, primaries, storages };
   const made = await hasCopy(client, record.itemId);
   const missing = await reserveFiles(run);
   if (missing.length === 0) {
     await writeCopy(run, {
       projectIds,
+      linkedFileIds: [...(await listOwnItems(client, linkedFileIds))],
       // A copy that is made anew takes every link of the person; one that is there only what changed since.
       taskIds: made ? linkedTaskIds.filter((id) => !row.linkedTaskIds.includes(id)) : linkedTaskIds,
       unlinkedTaskIds: row.linkedTaskIds.filter((id) => !linkedTaskIds.includes(id)),
@@ -348,10 +355,10 @@ async function fileParts(run: Run) {
   const parts = await store.listParts(client, ref.userId);
   return original.files.map((file) => {
     const projects = ownFiles.get(file.id);
-    if (projects !== undefined && own.has(projects)) return { file, itemId: projects, own: true as const, parts };
+    if (projects !== undefined && own.has(projects)) return { file, itemId: projects, own: true as const };
     const existing = parts.filter((part) => part.sourceItemId === file.id);
     const mine = existing.find((part) => part.recordItemId === run.copyId) ?? existing[0];
-    return { file, itemId: mine?.itemId ?? randomUUID(), own: false as const, parts, mine };
+    return { file, itemId: mine?.itemId ?? randomUUID(), own: false as const, mine };
   });
 }
 
@@ -445,7 +452,13 @@ async function copyBytes(pool: Pool, ref: RecordRef, file: Missing, storages: Tr
 /** Writes what of the copy differs from the original, and tells the devices when anything did. */
 async function writeCopy(
   run: Run,
-  links: { projectIds: readonly string[]; taskIds: readonly string[]; unlinkedTaskIds: readonly string[] },
+  links: {
+    projectIds: readonly string[];
+    /** Files the project has on its own that the person linked to the record. */
+    linkedFileIds: readonly string[];
+    taskIds: readonly string[];
+    unlinkedTaskIds: readonly string[];
+  },
 ): Promise<void> {
   const { client, copyId, original } = run;
   const schema = await readSystemSchema(client);
@@ -463,7 +476,7 @@ async function writeCopy(
       ...original.files.map((file) => file.id),
       ...original.pages.slice(1).map((page) => page.itemId),
     ]);
-    await writeEdges(client, schema, copyId, { ...links, fileIds }, changed);
+    await writeEdges(client, schema, copyId, { ...links, fileIds: [...fileIds, ...links.linkedFileIds] }, changed);
     if (!changed.any) return;
     await removeUnusedOptions(client);
     for (const itemId of [copyId, ...fileIds, ...pageIds]) {

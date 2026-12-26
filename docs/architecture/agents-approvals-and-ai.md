@@ -7,13 +7,13 @@ run. See also [data-model-and-writes.md](data-model-and-writes.md), [transaction
 
 ## Actors and agent identity
 
-| Actor | Carries | Approval gate | Per-database grants |
-|---|---|---|---|
-| REST user session | `userId`, `restSession` | never | databases of disabled app modules closed; sensitivity and grants not checked |
-| Agent run (AgentTool) | `userId`, `runId`, `agentProjectItemId` | yes | yes, on the run's project |
-| `/mcp` restricted run credential | same as a run | yes | yes, on the run's project |
-| `/mcp` human token ("external client") | `userId`, `externalClient: true` | no | sensitive databases and databases of disabled app modules always refused |
-| System | `SYSTEM_WRITER` | never | not checked |
+| Actor                                  | Carries                                 | Approval gate | Per-database grants                                                          |
+| -------------------------------------- | --------------------------------------- | ------------- | ---------------------------------------------------------------------------- |
+| REST user session                      | `userId`, `restSession`                 | never         | databases of disabled app modules closed; sensitivity and grants not checked |
+| Agent run (AgentTool)                  | `userId`, `runId`, `agentProjectItemId` | yes           | yes, on the run's project                                                    |
+| `/mcp` restricted run credential       | same as a run                           | yes           | yes, on the run's project                                                    |
+| `/mcp` human token ("external client") | `userId`, `externalClient: true`        | no            | sensitive databases and databases of disabled app modules always refused     |
+| System                                 | `SYSTEM_WRITER`                         | never         | not checked                                                                  |
 
 - The writer of a choke-point write is a `WriterIdentity` (`backend/packages/data/src/chokePoint/writerKind.ts`).
   `agentProjectItemId` and `externalClient` are never set together. No input schema accepts any of these markers;
@@ -60,7 +60,7 @@ run. See also [data-model-and-writes.md](data-model-and-writes.md), [transaction
 4. `page.insert`: additive, blocks authored `ai_agent`.
 5. Module agent tools classified `approval: "none"` (reads, writes through non-destructive generic operations, drafts
    nothing sends, the guarded `heartbeat.trigger` on the run's own project, and `space.agentRun.start`, which starts one
-   run in a space the chat's person owns; what that run writes obeys this list in the space) (*Handing work to a space*).
+   run in a space the chat's person owns; what that run writes obeys this list in the space) (_Handing work to a space_).
 
 ### Destructive generic operations
 
@@ -146,7 +146,7 @@ The project set on a mail thread never takes part in a send decision.
   `ApprovalResourceBusyError` (409 `approval_resource_busy`), which marks the transaction rollback-only and leaves an
   approved request queued for retry. Only genuine `55P03` / false try-lock map to busy. One projection waits: that of an
   item patch that names `recurrence` waits for the `task_recurrence` row and, in a space when the patch also closes the
-  series' current task, before it for the stored occurrences (*Recurrence model* in
+  series' current task, before it for the stored occurrences (_Recurrence model_ in
   [domain-calendar-tasks-and-media.md](domain-calendar-tasks-and-media.md)). It takes them behind the item row in the
   order of the completion itself, and each wait ends at the latest with the pool's `statement_timeout`
   (`STATEMENT_TIMEOUT_MS` in `db/pool.ts`, 60 s): the call fails, and an approved request stays queued for retry.
@@ -173,7 +173,7 @@ The project set on a mail thread never takes part in a send decision.
   `argumentsTruncated`. Lists, counts, `PATCH` answers, notifications, push and search are value-free. Widening this is
   a new decision.
 - The `approval_pending` notification goes to the actor of the requesting run. A transfer of a space's ownership
-  moves it with the run (*Agents of a space project*).
+  moves it with the run (_Agents of a space project_).
 
 ### Requests that name a disabled app module's data
 
@@ -182,8 +182,8 @@ The project set on a mail thread never takes part in a send decision.
   `relation_set`, `page_replace` or `page_convert` snapshot, the database of `database_archive`, the property of
   `property_delete`, the view of `view_delete`, and the ids of a generic operation's `canonicalInput` (`itemId`,
   `callerItemId`, `targetItemId`, `databaseId`, `propertyId`, `relationPropertyId`, `viewId`). An item counts when it
-  lies in a closed database, under an item of one, is a satellite or lies under one (data-model-and-writes.md, *App
-  modules*). The heartbeat write tools are read from their typed arguments: `heartbeat.create` names the project of
+  lies in a closed database, under an item of one, is a satellite or lies under one (data-model-and-writes.md, _App
+  modules_). The heartbeat write tools are read from their typed arguments: `heartbeat.create` names the project of
   the new heartbeat and, for an `onItemEvent` rule, the database it fires on; `heartbeat.update` and
   `heartbeat.setEnabled` name a heartbeat; `heartbeat.update` also names a rule. A project that owns a closed
   database, a heartbeat of one and a rule on a closed database close the request (`closedAppModuleHeartbeatSql` and
@@ -241,7 +241,7 @@ The project set on a mail thread never takes part in a send decision.
   selection only pre-fills read-class tools on the client. A grant decides visibility, approval decides execution.
 - `mcp_tool_registrations.risk_class`/`requires_approval` are owned by the annotation sync
   (`classifyMcpToolFromAnnotations`, `upsertClassifiedMcpToolRegistration`) while `classification_source =
-  'annotation'`, and by a person once a person sets either (`manual`; only the ownership transfer of a space returns a
+'annotation'`, and by a person once a person sets either (`manual`; only the ownership transfer of a space returns a
   tool to `annotation`, as unclassified with approval). Mapping: `readOnlyHint` → `read`, no
   approval; else `destructiveHint` not explicitly false → `destructive`; else `openWorldHint` explicitly true →
   `outbound`; else `write`; no annotations → `unclassified` with approval.
@@ -254,31 +254,31 @@ The project set on a mail thread never takes part in a send decision.
   (`backend/packages/data/src/agentGrants/`). Defaults: a non-sensitive system database is always `write` (rows
   ignored); a sensitive database without a row is `none`; a user-created database without a row is `write`. Only
   `agentDatabaseGrantsAdminStore.ts` writes rows (user routes); a purged project's rows go through their foreign key
-  (data-model-and-writes.md, *Storage*).
+  (data-model-and-writes.md, _Storage_).
 - A closed database, one owned by a disabled app module or an inline database that hangs under an item such a module
-  hides (data-model-and-writes.md, *App modules*), is `none` for an agent project, for an external `/mcp` client and
+  hides (data-model-and-writes.md, _App modules_), is `none` for an agent project, for an external `/mcp` client and
   for the signed-in person, ahead of grants, defaults and the per-turn allowance: `databaseClosedSql` is the first
   branch of the access expression of every reader (`appModuleClosedSql`, the owner test alone, is only for a place
   that means the owner). For these readers it is omitted rather than hidden: on the guarded paths below no
   `{ id, hidden: true }` stands in for it and nothing says it exists. The refusal of an agent's or an external client's
   point check of an item, a relation or a page is the one an ungranted sensitive database gets, so it does not tell
   the two apart; the reads of a database, a property and a view are not that refusal, they answer `not_found` (the
-  person's bullet and *Guarded paths* below). An item or relation write the project or client requests against a
-  closed database is the exception: the app-module write check (data-model-and-writes.md, *App modules*) runs ahead of
+  person's bullet and _Guarded paths_ below). An item or relation write the project or client requests against a
+  closed database is the exception: the app-module write check (data-model-and-writes.md, _App modules_) runs ahead of
   the access check and answers 403 `app_module_disabled`, and the approval projection of `item.patch`, `relation.put`,
   `relation.set`, `item.delete`, `relation.delete` and `link.unlink` answers it too, before an approval request is
   stored. A database, property or view write is refused the same way, to all three requesters (see the person's bullet
   below), and the approval projection of `database.archive`, `property.delete` and `view.delete` answers it too.
 - A satellite of a disabled app module, an item of an open database that exists only for it (the system project of a
   closed database, a Files or Inbox item whose live links all lead to items that lie in or under a closed database, a
-  Pages subpage that hangs under what the module hides; data-model-and-writes.md, *App modules*), is hidden from all
+  Pages subpage that hangs under what the module hides; data-model-and-writes.md, _App modules_), is hidden from all
   three readers in the listings and answers a point read as an item that does not exist. That answer follows the
   database's own access check, so grants and inherited sensitivity decide first: an agent project without `read` on
   Projects or Files gets the grant refusal, not the missing item. A write requested against one gets the same 403
   `app_module_disabled` as a write to a closed database, and that one runs ahead of the access check. So does the
   creation of an inline database below an item the module hides (`database.create` with a `parentItemId`). The
   calendar timeline, which the person's route, the `calendar.timeline` agent tool and its `/mcp` tool read alike, shows
-  no project that is a satellite on an Event, a Task or an occurrence (data-model-and-writes.md, *App modules*).
+  no project that is a satellite on an Event, a Task or an occurrence (data-model-and-writes.md, _App modules_).
 - The signed-in person is the third reader (`PERSON_READER`): a REST session that is not acting for an agent, which
   `readerOf` in `genericApplicationService.ts` maps to it. Its access is `none` for a closed database and `write`
   otherwise; sensitivity, grants and the per-turn allowance do not apply, so the person still reads every sensitive
@@ -303,7 +303,7 @@ The project set on a mail thread never takes part in a send decision.
   relation property into one. The membership writes of a curated view (`viewItem.add`, `viewItem.remove`,
   `viewItem.reorder`) carry that reader too: one that names an item of a closed database or a satellite is refused with
   the same 403 to each of the three, ahead of the external client's own `write` check of the item's databases (an agent
-  run has no per-grant check on membership writes; data-model-and-writes.md, *App modules*). The rollup values in the
+  run has no per-grant check on membership writes; data-model-and-writes.md, _App modules_). The rollup values in the
   response of a write are hidden as in a read (`hideClosedRollupValuesForWriter`). A REST route that must find a closed object for a write of
   the person (the relation property of `PUT /api/items/:id/relations/…`, the database of a property create or delete)
   looks it up without the reader, so the refusal is not that of a lookup.
@@ -373,7 +373,7 @@ The project set on a mail thread never takes part in a send decision.
   permission that opens it. Human REST is unchanged except that a closed database is `none` for the person too: its
   reads answer `not_found` and its item, schema and curated-view membership writes are refused with 403
   `app_module_disabled`.
-- In a shared project's space no agent can be given access to a sensitive database: a grant is refused with
+- In a space no agent can be given access to a sensitive database: a grant is refused with
   `sensitive_database_shared`. A grant the project's agent had before is parked at the move and comes back with the
   return.
 - Per-turn read allowance: items the user attached to a Semp message (`item`, `block`, `transcriptSegment` refs, read
@@ -383,13 +383,13 @@ The project set on a mail thread never takes part in a send decision.
   closed database. A ref to an item a disabled app module hides (a closed database's item, an item under one, a
   satellite, an item under a satellite, a proposal card that targets a closed database) gets no allowance and gives
   the turn nothing to read: its expansion is `null`, which `expandSempRefs` renders as it does an item that no longer
-  exists (data-model-and-writes.md, *App modules*).
+  exists (data-model-and-writes.md, _App modules_).
 - Heartbeat read scope (`resolveHeartbeatReadScope`): a run on a Semp `chat` thread reads every project's heartbeats,
   minus those of a project holding a sensitive grant the caller lacks (`SENSITIVE_PROJECT_HEARTBEAT_EXCLUSION`); other
   runs see their own project. The approval-gated `heartbeat.create/update/setEnabled` use the same scope, checked at
   snapshot, description and handler; `heartbeat.trigger` stays own-project; system automations are out of reach. A
   new tool widening a chat run's reach records which exclusion it reuses. Both scopes also leave out the heartbeats of
-  a disabled app module (data-model-and-writes.md, *App modules*): an unknown id and such a heartbeat's id answer the
+  a disabled app module (data-model-and-writes.md, _App modules_): an unknown id and such a heartbeat's id answer the
   same on `heartbeat.history`, `heartbeat.trigger`, `heartbeat.update` and `heartbeat.setEnabled`, and an `onItemEvent`
   rule naming a closed database is refused on `heartbeat.create` and `heartbeat.update` as a database that does not
   exist. The `heartbeats` of the permission manifest every run receives (`generatePermissionManifest`) leave them out
@@ -446,7 +446,7 @@ The project set on a mail thread never takes part in a send decision.
   (`mcp/mcpServerWriteHook.ts`). Members read a server's name and connection state through the item routes and never
   its credential. Its address (`connectionConfig`) can carry a secret, so in a space it is a value for the active
   owner alone: every other member and an agent read the item without the key, and a filter or sort by it sees no value
-  (*What only the owner reads* in `data-model-and-writes.md`). A tool granted in a space acts with the owner's account
+  (_What only the owner reads_ in `data-model-and-writes.md`). A tool granted in a space acts with the owner's account
   in every run of the project, whoever starts it, editors included. `GET /api/mcp-servers` lists the servers of the
   personal tenant and, to the owner, of a space. The owner disconnects a server by trashing its item.
 
@@ -462,7 +462,7 @@ The project set on a mail thread never takes part in a send decision.
   in one transaction under the user's authority, and is idempotent: an already `confirmed` card returns its stored
   result. Failures roll everything back with 400 naming `ref` and field.
 - With a `space` in the request the items are created in a project of a space the user owns, in transactions of the two
-  tenants in sequence ([domain-mail-and-inbox.md](domain-mail-and-inbox.md), *Confirming a card into a space*). The
+  tenants in sequence ([domain-mail-and-inbox.md](domain-mail-and-inbox.md), _Confirming a card into a space_). The
   rules of `update` and `link` steps, `newOptions`, `followUp` and exact matches do not apply there: only `create` steps
   and `pageSections` cross, and the blocks' ids come from the attempt instead of the proposal.
 - Update steps carry `before`/`after`. Confirm locks update items (sorted), then relation-definition advisory keys
@@ -501,7 +501,7 @@ The project set on a mail thread never takes part in a send decision.
   Inbox item (`inbox/inboxItemEdit.ts`, see [domain-mail-and-inbox.md](domain-mail-and-inbox.md)), which reverse a
   confirmation the same way (`reverseConfirmationWithClient`). A card confirmed into a space is reversed by the reopen
   alone (`reopenProposalFromSpace`): the edit is refused and the deletion leaves the space's items
-  ([domain-mail-and-inbox.md](domain-mail-and-inbox.md), *Editing and deleting an Inbox item*).
+  ([domain-mail-and-inbox.md](domain-mail-and-inbox.md), _Editing and deleting an Inbox item_).
 - Reopening a confirmed card (`undoConfirmedProposal.ts`) reverses only what confirm recorded: created items
   soft-deleted, patched values restored, recorded edges reversed (`writtenRelations`, `removedRelations` written by
   `writeRecordedEdge`), derived blocks removed, stored MCP credentials deleted, queued follow-ups cancelled. Every
@@ -638,7 +638,7 @@ The project set on a mail thread never takes part in a send decision.
   confer no access; expansion and history labels read through `readSempRefContext` under the turn's tenant scope. An
   `item`, `block` or `transcriptSegment` ref to an item a disabled app module hides is refused as a ref to an id that
   names nothing is (`validateSempMessageRefs`; the switches are read without a lock, so the send takes none)
-  (data-model-and-writes.md, *App modules*).
+  (data-model-and-writes.md, _App modules_).
 - A rejected tick approval outcome continues with a tool-less acknowledgement turn; the outcome excerpt is untrusted
   data capped at 32 KiB.
 - Heartbeat agent runs receive composition-root dependencies (gateway client, run project resolvers) as an argument;
@@ -655,7 +655,7 @@ The project set on a mail thread never takes part in a send decision.
 
 A Semp chat reaches a project of a shared space only by handing its agent a task
 (`backend/packages/data/src/semp/sempSpaceHandoffTools.ts`). The agent works in the space with the space's own tools and
-grants, as any run of the space does (*Agents of a space project*).
+grants, as any run of the space does (_Agents of a space project_).
 
 - **Who.** `space.project.list`, `space.agentRun.start` and `space.agentRun.get` are offered to a run on a `chat` thread
   of a personal tenant (`findSpaceHandoffCaller`) and to no other: not on an `item` or `tick` thread, not in a space, not
@@ -705,12 +705,12 @@ space's scope.
   space every owner or editor does, also the first time; a new row names the space's active owner, and the
   `agent_guidance_drift_resolved` notification goes to the user the row names.
 - **What members see.** Members see results only. Every member lists a space project's runs and reads one (`GET
-  /api/agent-runs?projectItemId=` and `GET /api/agent-runs/:id`): the runs whose actor is the space's active owner, how
+/api/agent-runs?projectItemId=` and `GET /api/agent-runs/:id`): the runs whose actor is the space's active owner, how
   each ended and its result; a run that waits says only that it waits. The detail carries `approvals` for the owner
   alone. The steps, the retry, the approval requests and the project's database grants are the owner's. A run that an
   approval outcome wakes stores a fixed text as its `task`, in both tenant kinds
   (`backend/services/alldots-agents/src/sempMessageTask.ts`). A rejection always wakes a new run. Any other outcome
-  wakes one unless a cached session can be reused (*Message order*); the run of a reused session keeps the `task` it
+  wakes one unless a cached session can be reused (_Message order_); the run of a reused session keeps the `task` it
   has. In a space only approval outcomes wake a run this way, so the `task` of such a run is always the fixed text. The
   message with the outcome's kind and the execution result goes to the model and into the run's `user_message` event,
   whose text no route of a space serves. The title of such a run is its `task`. The title of its reply (its row in the
@@ -719,7 +719,7 @@ space's scope.
   result.
 - **Approvals.** The four approval routes serve a space to its owner, over the requests of the owner's runs, and an
   approved operation executes in the space.
-- **Costs.** An AI call made in a space carries no run id (*Budgets and accounting*), so a run of a space has no known
+- **Costs.** An AI call made in a space carries no run id (_Budgets and accounting_), so a run of a space has no known
   cost: every `costUsd` and the `usage` of a run are `null` there.
 - **Transfer.** The transaction that changes the two roles also hands the agents to the new owner
   (`handOverSpaceAgents`, `backend/packages/data/src/tenancy/spaceAgentHandover.ts`): the new owner becomes the actor

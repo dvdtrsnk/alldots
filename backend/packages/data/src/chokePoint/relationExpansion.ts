@@ -198,7 +198,7 @@ export async function expandItemRelations(
   );
   const targets = await projectItemsForRead(
     client,
-    targetRows.rows.map((row) => ({
+    targetRows.rows.map((row): ItemRow => ({
       id: row.id,
       databaseId: row.database_id,
       properties: jsonObject.parse(row.properties),
@@ -381,6 +381,7 @@ export async function expandItemRelations(
           title: typeof target.properties[titleKey] === "string" ? String(target.properties[titleKey]) : "",
           ...look,
           metadata: edge.metadata,
+          ...(target.sharedRecord === undefined ? {} : { sharedRecord: target.sharedRecord }),
           ...(projection.length ? { properties: values } : {}),
           ...(Object.keys(targetBlobs).length ? { blobs: targetBlobs } : {}),
         };
