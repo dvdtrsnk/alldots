@@ -206,13 +206,13 @@ private extension ItemDetailsAction {
     var isChange: Bool {
         switch self {
         case .retry, .dismissNotice, .loadChoices, .searchProjects, .loadSubtasks, .openPerson, .cancelScope,
-             .loadShareProjects, .dismissShareRefusal, .dismissMergeRefusal, .dismissMove: false
+             .loadShareProjects, .dismissShareRefusal, .dismissMergeRefusal, .dismissMove, .dismissBring: false
         case .setTitle, .toggleDone, .skip, .setDescription, .setPlace, .setFlagged, .setReminder, .setDate, .setTimed,
              .setEnded, .setTimeFrom, .setTimeTo, .setAllDay, .setRepeat, .setRepeatRule, .skipOccurrence, .setHabit,
              .setSeriesEnd, .applyScope, .selectProject, .togglePerson, .removeFile, .unlink, .relink, .setStart,
              .setEnd, .setAlert, .setTravel, .setUrl, .selectCalendar, .delete, .deleteFollowing, .answerAttendance,
              .invite, .removeAttendee, .addSubtask, .toggleSubtask, .setAssignees, .setResponse, .setPrivateNote,
-             .setInMyDay, .shareToSpace, .acceptMerge, .dismissMerge, .confirmMove: true
+             .setInMyDay, .shareToSpace, .acceptMerge, .dismissMerge, .confirmMove, .confirmBring, .linkOnlyForMe: true
         }
     }
 }

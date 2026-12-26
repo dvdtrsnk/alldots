@@ -31,7 +31,7 @@ final class CalendarEditor: ObservableObject, Identifiable {
                  .deleteFollowing, .answerAttendance, .invite, .removeAttendee, .loadSubtasks, .addSubtask,
                  .toggleSubtask, .openPerson, .setAssignees, .setResponse, .setPrivateNote, .setInMyDay,
                  .loadShareProjects, .shareToSpace, .dismissShareRefusal, .acceptMerge, .dismissMerge,
-                 .dismissMergeRefusal, .confirmMove, .dismissMove:
+                 .dismissMergeRefusal, .confirmMove, .dismissMove, .confirmBring, .linkOnlyForMe, .dismissBring:
                 return nil
             }
         }
