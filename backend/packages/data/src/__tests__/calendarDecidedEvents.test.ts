@@ -633,6 +633,24 @@ describe("how a lock changes", () => {
     expect(await lockOf(world, seriesId)).toBe("guestsInvited");
   });
 
+  it("is not lifted by the sync of a mirror whose copy shows no guest", async () => {
+    const { world, eventId } = await guestMeeting();
+    world.b.fake.putEvent("work", meeting({ etag: '"meeting-2"', organizer: ME, attendees: [GUEST] }));
+    await kit.settle(world, [world.a, world.b]);
+    await setCalendarAddresses(world, world.b, ["importer@example.test"]);
+    await runAsSystem("test", () => leaveSpace(pool, world.space, world.a.userId));
+    await kit.settle(world, [world.b]);
+    expect(await kit.active(world, eventId)).toContain("b work mirror");
+
+    world.b.fake.putEvent("work", meeting({ etag: '"meeting-3"', organizer: ME, attendees: [] }));
+    await kit.settle(world, [world.b]);
+
+    const facts = await kit.as(world, world.b, () =>
+      withTransaction(pool, (client) => getEventCalendarFacts(client, world.space, eventId)),
+    );
+    expect(facts?.lock).toBe("guestsInvited");
+  });
+
   it.each([
     ["the first guest", [], [GUEST], "guestsInvited"],
     ["the last guest gone", [GUEST], [], null],
@@ -860,6 +878,25 @@ describe("a meeting somebody else organizes", () => {
     expect(writesOf(world.a)).toEqual([]);
   });
 
+  it.each([
+    ["a member whose copy names them", "b", "work", [ME], true],
+    ["a member whose copy does not name them", "b", "work", [GUEST], false],
+    ["a member whose copy is in a read-only calendar", "b", "feed", [ME], false],
+    ["the member of the source of truth", "a", null, [ME], false],
+  ] as const)("is answered in the space by %s: %s", async (_who, person, calendar, attendees, canRespond) => {
+    const { world, eventId } = await foreignMeeting();
+    if (calendar !== null) {
+      world.b.fake.putEvent(calendar, meeting({ etag: '"copy"', organizer: boss, attendees: [...attendees] }));
+      await kit.settle(world, [world.a, world.b]);
+    }
+
+    expect(await attendanceOf(world, world[person], eventId)).toMatchObject({
+      canRespond,
+      canInvite: false,
+      canRemove: false,
+    });
+  });
+
   it("takes no version from another invited member's copy, however late its SEQUENCE", async () => {
     const { world, eventId } = await foreignMeeting();
     world.b.fake.putEvent("work", meeting({ etag: '"meeting-2"', organizer: boss, attendees: [ME] }));
@@ -894,11 +931,9 @@ describe("a meeting somebody else organizes", () => {
       }),
     );
     expect(answer.status).toBe(202);
-    for (const reply of (await queuedJobs(admin)).filter(
-      (job) => job.task === CORE_TASK_NAMES.CALENDAR_BOUND_EVENT_REPLY,
-    )) {
-      await runBoundEventReply(pool, reply.tenantId!, reply.payload, world.b.fake);
-    }
+    const replies = (await queuedJobs(admin)).filter((job) => job.task === CORE_TASK_NAMES.CALENDAR_BOUND_EVENT_REPLY);
+    expect(replies.map((job) => job.payload)).toMatchObject([{ userId: world.b.userId }]);
+    for (const reply of replies) await runBoundEventReply(pool, reply.tenantId!, reply.payload, world.b.fake);
 
     const { rows } = await admin.query<{ item_id: string }>(
       "SELECT item_id FROM member_property_values WHERE tenant_id = $1 AND user_id = $2",
