@@ -65,7 +65,7 @@ Exact changes:
 
 Question: step 9 and its criterion ask for the whole table of the trial, on a signed build on an iPhone and an iPad. The owner decided that Apple work is build-only for the rest of the program (`issues/decisions/sp-8f57fc03-6223-440a-a6b1-525a9f722da6.md`): missing evidence of that kind never blocks a pull request or the close of an issue. What does the issue owe, and who tries the rest? Asked by the controller.
 
-- **The table with what was tried, NOT TRIED for the rest, and the rest in sp-3e23e46f-de27-4f4e-936f-069c4a51487a** (chosen). That issue is open, waits for this one already, checks each screen by hand in the simulator and makes an issue of what is not met. It names three rows itself, so that they are tried whatever the table says: the gallery in dark appearance with the largest text, a mail and a book under "Only for you", and the page of a deleted project under the sheet of an event.
+- **The table with what was tried, NOT TRIED for the rest, and the rest in sp-3e23e46f-de27-4f4e-936f-069c4a51487a** (chosen). That issue is open, waits for this one already, checks each screen by hand in the simulator and makes an issue of what is not met. It names three cases itself, so that they are tried whatever the table says: the gallery in dark appearance with the largest text and a mail and a book under "Only for you", which are parts of rows of the table, and the page of a deleted project under the sheet of an event, which the table does not have.
 - *The criterion as it was.* Rejected: it holds the issue up for evidence the owner's decision does not ask for.
 - *No trial at all.* Rejected: what has been tried is worth showing, and the rows not tried would be known to nobody.
 - *The rows in sp-3ed15c8d-afb6-43fa-805a-61586c0aa2e3* (13/09). Rejected: it ends the program and looks at no screen.
@@ -83,7 +83,7 @@ Exact changes in `issues/items/sp-4fc7a070-7f0a-4c51-bcd0-fdabb6043b7b.md`:
 Exact changes in `issues/items/sp-3e23e46f-de27-4f4e-936f-069c4a51487a.md`:
 
 - ````` Any difference but the mark, the initials, "Only for you" and "Share" is a finding.⏎ ````` became ````` Any difference but the mark, the initials, "Only for you" and "Share" is a finding.⏎   Try also every row that the table in the pull request of sp-4fc7a070-7f0a-4c51-bcd0-fdabb6043b7b marks NOT TRIED, in the simulator (iPhone and iPad), and in any case these: the gallery of projects in dark appearance with the largest text size, with a shared project in it; under "Only for you" of a shared project a mail and a book, each of which opens as the person's own; the page of a shared project whose deletion ends after its sheet was closed, while the sheet of an event is over that page: the page stays until the event's sheet is closed, typed text in it is kept, then the page is left and no alert is shown.⏎ `````
-- ````` - The table of step 2 is in the handover, one line per route.⏎ ````` became ````` - The table of step 2 is in the handover, one line per route.⏎- The handover names every row of the trial of sp-4fc7a070-7f0a-4c51-bcd0-fdabb6043b7b that step 3 takes over, with its device, result and evidence.⏎ `````
+- ````` - The table of step 2 is in the handover, one line per route.⏎ ````` became ````` - The table of step 2 is in the handover, one line per route.⏎- The handover names every row of the trial of sp-4fc7a070-7f0a-4c51-bcd0-fdabb6043b7b that step 3 takes over, and each of the three cases that step 3 names, with its device, result and evidence.⏎ `````
 
 ## Actor and model
 
