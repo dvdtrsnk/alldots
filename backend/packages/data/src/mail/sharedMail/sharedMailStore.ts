@@ -69,16 +69,20 @@ export async function listSharedMailSources(
   return rows.map(toSource);
 }
 
-/** Inserts the source, or opens a removed one again, and answers whether it did; a live one stays as it is. */
+/**
+ * Inserts the source, or opens one removed before `askedAt` again, and answers whether it did; any other stays as it
+ * is.
+ */
 export async function openSharedMailSource(
   client: PoolClient,
   source: Omit<SharedMailSource, "removedAt">,
+  askedAt: string,
 ): Promise<boolean> {
   const result = await client.query(
     `INSERT INTO shared_mail_sources (thread_id, user_id, source_thread_id, project_item_id) VALUES ($1, $2, $3, $4)
      ON CONFLICT (tenant_id, thread_id, user_id, source_thread_id, project_item_id)
-       DO UPDATE SET removed_at = NULL, added_at = now() WHERE shared_mail_sources.removed_at IS NOT NULL`,
-    [source.threadId, source.userId, source.sourceThreadId, source.projectId],
+       DO UPDATE SET removed_at = NULL, added_at = now() WHERE shared_mail_sources.removed_at < $5::timestamptz`,
+    [source.threadId, source.userId, source.sourceThreadId, source.projectId, askedAt],
   );
   return result.rowCount === 1;
 }

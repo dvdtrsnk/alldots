@@ -977,10 +977,13 @@ changed since (`mail/mailThreadChanges.ts`, hooks in `mail/mailThreadChangeHooks
   request that makes or reopens a source. An owner or editor of the space may call it; a viewer is 403
   `space_read_only`, a user who is no member 404, anything but a live project of the space 400 on `projectId`, a thread
   with no message to share 409 `mail_thread_not_shareable`. `dryRun` answers `{ preview: { messages, attachments,
-  attachmentBytes, attachmentsKnown } }` and writes nothing. The request opens the source in the space, then one
-  transaction of the personal tenant writes the link (a row of `personal_space_links`, database `threads`, relation
-  `project`; a thread may have several) and queues `shareMailThread`, keyed by space and thread. It answers
-  `{ threadId, spaceProject, spaceProjects }`.
+  attachmentBytes, attachmentsKnown } }` and writes nothing. One transaction of the personal tenant writes the link (a
+  row of `personal_space_links`, database `threads`, relation `project`; a thread may have several), marked pending, and
+  queues `shareMailThread`, keyed by space and thread. Then the source is opened in the space and the mark is cleared.
+  It answers `{ threadId, spaceProject, spaceProjects }`.
+- The job first makes the two sides agree. A pending link gets its source while the user may keep mail there, and is
+  deleted otherwise, or when the thread or the project cannot be shared. A live source whose link is gone is taken out,
+  unless its user is no member of the space any more. A pointer a project move left behind is never pending.
 - The job runs in the adder's personal tenant and writes in the space as that member, the membership and role read `FOR
   SHARE` in each transaction. It copies 50 messages per transaction and copies bytes to a blob of the space. A message
   is the same one as a kept one by Message-ID, sender address and date: it is not copied again, the thread gets a
@@ -991,8 +994,8 @@ changed since (`mail/mailThreadChanges.ts`, hooks in `mail/mailThreadChangeHooks
   the job is retried with the queue's delays and queued again after a successful sync of the mailbox while something is
   missing.
 - A commit that puts a message into a linked thread, or merges threads, queues the job for every linked space. The job
-  never makes a source: with the source removed or missing, the user no owner or editor any more, or the space not
-  active, nothing is added. A message the provider deleted stays. A personal merge moves the links and the sources to the
+  makes a source only for a pending link: with the source removed or missing, the user no owner or editor any more, or
+  the space not active, nothing is added. A message the provider deleted stays. A personal merge moves the links and the sources to the
   surviving thread and folds a source held twice.
 - Taking out: `DELETE /api/mail/threads/:threadId/space-project?spaceId=&projectId=` (personal; without both parameters every
   link of the thread) takes out what the caller added while they are an owner or editor. A viewer is 403

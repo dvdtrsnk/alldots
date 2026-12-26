@@ -9,6 +9,9 @@ const SHARE_LANE = "shared-mail";
 /** The delays of a fetch that failed; a later sync of the account queues the thread again. */
 const SHARE_MAX_ATTEMPTS = 8;
 
+/** Longer than a request that is adding the thread can still run. */
+const SHARE_RECHECK_DELAY_MS = 5 * 60_000;
+
 const BYTES_MAX_ATTEMPTS = 25;
 
 function scopedTenantId(): string {
@@ -26,6 +29,19 @@ export async function enqueueShareMailThread(
     jobKey: `share-mail:${scopedTenantId()}:${payload.spaceId}:${payload.threadId}`,
     queueName: tenantLane(SHARE_LANE),
     maxAttempts: SHARE_MAX_ATTEMPTS,
+  });
+}
+
+/** The same job once more, after the requests under way are over. It replaces no job that is due now. */
+export async function enqueueShareMailThreadRecheck(
+  client: PoolClient,
+  payload: { spaceId: string; threadId: string },
+): Promise<void> {
+  await enqueueJob(client, CORE_TASK_NAMES.SHARE_MAIL_THREAD, payload, {
+    jobKey: `share-mail-recheck:${scopedTenantId()}:${payload.spaceId}:${payload.threadId}`,
+    queueName: tenantLane(SHARE_LANE),
+    maxAttempts: SHARE_MAX_ATTEMPTS,
+    runAt: new Date(Date.now() + SHARE_RECHECK_DELAY_MS),
   });
 }
 

@@ -555,15 +555,15 @@ Only these sources may supply a tenant identity:
 - a space named by the body of a personal route, or stored in a row of the user's own personal tenant, once that user's
   active membership in it with the role the operation requires has been read; the scope that then opens for them
   (`runInSpace`) reads it again in the space's transaction. The copy of an MCP server
-  (`POST /api/mcp-servers/:id/copy-to-space`), the sharing of a mail thread to a project (`PUT` and `DELETE
-  /api/mail/threads/:threadId/space-project`, an `owner` or `editor`) and its jobs, a reply to kept mail (`POST
-  /api/mail/drafts` with `replyTo`, any member) and what is made in the space from a linked thread (`POST
+  (`POST /api/mcp-servers/:id/copy-to-space`) and what is made in the space from a linked thread (`POST
   /api/mail/threads/:threadId/space-tasks`, `POST
   /api/mail/messages/:emailId/attachments/:attachmentId/copy-to-space`), the confirmation of an Inbox card into a space
   (`POST /api/proposals/:id/confirm` with `space`), the job that settles it (`inboxSpaceConfirmSettle`) and its undo
   (`POST /api/proposals/:id/reopen`), which read the space off the card, require the `owner` (`ownerOnly`), the attach of
   an Event (`POST /api/events/:id/attach-to-space`) an `owner` or `editor`, and the sync of a calendar binding and the
-  merge proposals act with the role the member has;
+  merge proposals act with the role the member has. Adding a mail thread to a shared project and taking it out (`PUT`
+  and `DELETE /api/mail/threads/:threadId/space-project`) take an `owner` or `editor`, as does the writing of their jobs,
+  and a reply to kept mail (`POST /api/mail/drafts` with `replyTo`) takes any member;
 - the queue job envelope, stamped from the producer's scope by `enqueueJob`;
 - a NOTIFY payload whose tenant Postgres computed in the publishing statement;
 - a caller authenticated with an internal token, cross-checked against a row visible in that tenant;

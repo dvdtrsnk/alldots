@@ -26,7 +26,8 @@ export async function insertPersonalSpaceLinks(
   const result = await client.query(
     `INSERT INTO personal_space_links
        (id, database_key, relation_key, item_a_tenant_id, item_a, item_b_tenant_id, item_b, metadata)
-     SELECT id, database_key, relation_key, item_a_tenant_id, item_a, item_b_tenant_id, item_b, metadata::jsonb
+     SELECT id, database_key, relation_key, item_a_tenant_id, item_a, item_b_tenant_id, item_b,
+            metadata::jsonb - 'pending' - 'intoThreadId'
        FROM unnest($1::uuid[], $2::text[], $3::text[], $4::uuid[], $5::uuid[], $6::uuid[], $7::uuid[], $8::text[])
          AS link (id, database_key, relation_key, item_a_tenant_id, item_a, item_b_tenant_id, item_b, metadata)`,
     [
@@ -128,19 +129,69 @@ export interface MailThreadLink {
 }
 
 /**
- * `false` when the link is there already. Either way it counts as asked for now (`metadata.askedAt`), so an older
- * removal leaves it, while its place among the thread's links stays.
+ * Writes the link of an add that is asked for now (`metadata.askedAt`), so an older removal leaves it, while its place
+ * among the thread's links stays. It is `pending` until the space has the source; `intoThreadId` is the kept thread an
+ * answer joins. `inserted` is `false` when the link was there already.
  */
-export async function upsertMailThreadLink(client: PoolClient, link: MailThreadLink): Promise<boolean> {
-  const { rows } = await client.query<{ inserted: boolean }>(
+export async function upsertMailThreadLink(
+  client: PoolClient,
+  link: MailThreadLink,
+  intoThreadId?: string,
+): Promise<{ inserted: boolean; askedAt: string }> {
+  const { rows } = await client.query<{ inserted: boolean; asked_at: string }>(
     `INSERT INTO personal_space_links
        (database_key, relation_key, item_a_tenant_id, item_a, item_b_tenant_id, item_b, metadata)
-     VALUES ('threads', 'project', app_tenant_default(), $1, $2, $3, jsonb_build_object('askedAt', now()))
+     VALUES ('threads', 'project', app_tenant_default(), $1, $2, $3,
+             jsonb_strip_nulls(jsonb_build_object('askedAt', now(), 'pending', true, 'intoThreadId', $4::uuid)))
      ON CONFLICT (tenant_id, item_a, item_b, database_key, relation_key) DO UPDATE SET metadata = EXCLUDED.metadata
-     RETURNING (xmax = 0) AS inserted`,
-    [link.threadItemId, link.spaceId, link.projectId],
+     RETURNING (xmax = 0) AS inserted, metadata->>'askedAt' AS asked_at`,
+    [link.threadItemId, link.spaceId, link.projectId, intoThreadId ?? null],
   );
-  return rows[0]?.inserted === true;
+  const [row] = rows;
+  if (row === undefined) throw new Error("A mail thread link was not written");
+  return { inserted: row.inserted, askedAt: row.asked_at };
+}
+
+/** An add whose source the space may not have yet. */
+export interface PendingMailThreadLink {
+  projectId: string;
+  askedAt: string;
+  intoThreadId?: string;
+}
+
+export async function listPendingMailThreadLinks(
+  client: PoolClient,
+  filter: { threadItemId: string; spaceId: string },
+): Promise<PendingMailThreadLink[]> {
+  const { rows } = await client.query<{ item_b: string; asked_at: string; into_thread_id: string | null }>(
+    `SELECT item_b, metadata->>'askedAt' AS asked_at, metadata->>'intoThreadId' AS into_thread_id
+       FROM personal_space_links
+      WHERE tenant_id = app_tenant_default() AND database_key = 'threads' AND relation_key = 'project'
+        AND item_a_tenant_id = tenant_id AND item_a = $1 AND item_b_tenant_id = $2 AND metadata ? 'pending'
+      ORDER BY created_at, id`,
+    [filter.threadItemId, filter.spaceId],
+  );
+  return rows.map((row) => ({
+    projectId: row.item_b,
+    askedAt: row.asked_at,
+    ...(row.into_thread_id === null ? {} : { intoThreadId: row.into_thread_id }),
+  }));
+}
+
+/** Ends the pending state of the add `askedAt` names; a later one stays pending. `false` when there is no link. */
+export async function confirmMailThreadLink(
+  client: PoolClient,
+  link: MailThreadLink,
+  askedAt: string,
+): Promise<boolean> {
+  const { rowCount } = await client.query(
+    `UPDATE personal_space_links
+        SET metadata = CASE WHEN metadata->>'askedAt' = $4 THEN metadata - 'pending' - 'intoThreadId' ELSE metadata END
+      WHERE tenant_id = app_tenant_default() AND database_key = 'threads' AND relation_key = 'project'
+        AND item_a_tenant_id = tenant_id AND item_a = $1 AND item_b_tenant_id = $2 AND item_b = $3`,
+    [link.threadItemId, link.spaceId, link.projectId, askedAt],
+  );
+  return (rowCount ?? 0) > 0;
 }
 
 export async function listMailThreadLinks(

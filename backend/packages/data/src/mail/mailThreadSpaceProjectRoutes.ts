@@ -26,6 +26,7 @@ import {
   requireKeeperRole,
   requireThread,
 } from "./sharedMail/threadSharing.js";
+import { enqueueShareMailThreadRecheck } from "./sharedMail/sharedMailQueue.js";
 
 export interface MailThreadSpaceProjectBody {
   /** The live thread: a merged-away id is answered with its target. */
@@ -60,9 +61,9 @@ function previewOf(messages: readonly SourceMessage[]): MailThreadSpaceProjectPr
 const bodySchema = z.strictObject({ spaceId: z.uuid(), projectId: z.uuid(), dryRun: z.boolean().optional() });
 
 /**
- * Adds the thread to a project of a space the user is owner or editor of: the source is opened in the space, then one
- * transaction of the personal tenant writes the link and queues the copy. A repeat adds nothing twice. `dryRun`
- * changes nothing and answers what would be shown.
+ * Adds the thread to a project of a space the user is owner or editor of: one transaction of the personal tenant writes
+ * the link and queues the copy, then the source is opened in the space. A repeat adds nothing twice. `dryRun` changes
+ * nothing and answers what would be shown.
  */
 export function createMailThreadSpaceProjectSetRouteHandler(pool: Pool) {
   return async (
@@ -88,7 +89,7 @@ export function createMailThreadSpaceProjectSetRouteHandler(pool: Pool) {
       await openConversationInSpace(
         pool,
         { spaceId, projectId, userId, sourceThreadIds: thread.ids, sourceThreadId: thread.threadId, messages },
-        { dryRun },
+        null,
       );
       return { status: 200, body: previewOf(messages) };
     }
@@ -122,7 +123,8 @@ function parseTarget(url: URL): MailThreadSpaceProject | null {
 /**
  * Takes out what the user added: the named link, or every link of the thread. The space erases first, then the link is
  * deleted, so a repeat after a lost connection finishes it. A space the user is no member of keeps what they added,
- * and only their link goes. A viewer is refused.
+ * and only their link goes. A viewer is refused. The thread's job looks again later, for an add that opened its source
+ * while the link was being deleted.
  */
 export function createMailThreadSpaceProjectClearRouteHandler(pool: Pool) {
   return async (ctx: RouteParams & RouteUrl & RouteUser): Promise<CustomRouteResult<MailThreadSpaceProjectBody>> => {
@@ -154,6 +156,9 @@ export function createMailThreadSpaceProjectClearRouteHandler(pool: Pool) {
         if (await deleteMailThreadLinks(client, link)) changed = true;
       }
       if (changed) announceMailThreadChanged(client, current.threadId);
+      for (const spaceId of new Set(member.map((target) => target.spaceId))) {
+        await enqueueShareMailThreadRecheck(client, { spaceId, threadId: current.threadId });
+      }
       return readLinkedBody(client, current.threadId);
     });
     return { status: 200, body };

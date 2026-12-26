@@ -1128,22 +1128,169 @@ describe("the mail of a shared project", () => {
     expect(await mailRows()).toEqual([]);
   });
 
-  it("takes back what the request opened when the member lost the role before the link", async () => {
-    const threadId = await conversation();
+  /** Runs `work` while `body` of a trigger runs `when` a row of `table` is written. */
+  async function withTrigger(table: string, when: string, body: string, work: () => Promise<unknown>): Promise<void> {
     await admin.query(
-      `CREATE FUNCTION demote_adder() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER AS $$ BEGIN
-         UPDATE tenant_memberships SET role = 'viewer' WHERE tenant_id = NEW.tenant_id AND user_id = NEW.user_id;
+      `CREATE FUNCTION in_the_gap() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER AS $$ BEGIN
+         ${body}
          RETURN NEW; END $$;
-       CREATE TRIGGER demote_adder AFTER INSERT ON shared_mail_sources FOR EACH ROW EXECUTE FUNCTION demote_adder()`,
+       CREATE TRIGGER in_the_gap ${when} ON ${table} FOR EACH ROW EXECUTE FUNCTION in_the_gap()`,
     );
     try {
-      await expect(share(editor, threadId)).rejects.toMatchObject({ code: "space_read_only" });
+      await work();
     } finally {
-      await admin.query("DROP TRIGGER demote_adder ON shared_mail_sources; DROP FUNCTION demote_adder()");
+      await admin.query(`DROP TRIGGER in_the_gap ON ${table}; DROP FUNCTION in_the_gap()`);
     }
+  }
+
+  const links = async (member: Member) =>
+    (
+      await admin.query<{ pending: boolean }>(
+        "SELECT metadata ? 'pending' AS pending FROM personal_space_links WHERE tenant_id = $1",
+        [member.tenantId],
+      )
+    ).rows;
+
+  const sourceRows = async () => (await mailRows()).filter((row) => row.startsWith("shared_mail_sources"));
+
+  it.each([
+    ["the source cannot be written", "shared_mail_sources", "BEFORE INSERT"],
+    ["the request dies before the link is confirmed", "personal_space_links", "BEFORE UPDATE"],
+  ])("has the job finish an add when %s, also when it runs twice", async (_case, table, when) => {
+    const threadId = await conversation();
+    await withTrigger(table, when, "RAISE EXCEPTION 'cut';", () =>
+      expect(share(editor, threadId)).rejects.toThrow("cut"),
+    );
+    expect(await links(editor)).toEqual([{ pending: true }]);
+
+    await runShare(editor, threadId);
+    const once = await spaceRows();
+    await runShare(editor, threadId);
+
+    expect(await spaceRows()).toEqual(once);
+    expect(await links(editor)).toEqual([{ pending: false }]);
+    expect((await threadDetail(owner)).messages).toHaveLength(3);
+  });
+
+  it("withdraws an add when the member lost the role before the source was opened", async () => {
+    const threadId = await conversation();
+    await withTrigger(
+      "personal_space_links",
+      "AFTER INSERT",
+      `UPDATE tenant_memberships SET role = 'viewer'
+        WHERE tenant_id = NEW.item_b_tenant_id AND user_id = '${editor.userId}';`,
+      () => expect(share(editor, threadId)).rejects.toMatchObject({ code: "space_read_only" }),
+    );
+
+    await runShare(editor, threadId);
+
+    expect(await links(editor)).toEqual([]);
+    expect(await mailRows()).toEqual([]);
+  });
+
+  it("takes out the source of an add whose link was deleted while it was opened", async () => {
+    const threadId = await conversation();
+    await withTrigger(
+      "shared_mail_sources",
+      "AFTER INSERT",
+      `DELETE FROM personal_space_links WHERE item_b_tenant_id = NEW.tenant_id;`,
+      () => share(editor, threadId),
+    );
     await runSpaceJobs();
 
     expect(await mailRows()).toEqual([]);
+  });
+
+  it.each([
+    ["takes out a source without a link", false, 0],
+    ["keeps what somebody who left added, also without their link", true, 3],
+  ])("the job %s", async (_case, leaves, messages) => {
+    const threadId = await shared();
+    await admin.query("DELETE FROM personal_space_links WHERE tenant_id = $1", [editor.tenantId]);
+    if (leaves) await runAsSystem("test", () => leaveSpace(pool, spaceId, editor.userId));
+
+    await runShare(editor, threadId);
+    await runSpaceJobs();
+
+    expect((await mailRows()).filter((row) => row.startsWith("mail_message_meta"))).toHaveLength(messages);
+  });
+
+  it("opens no source for a link that no add asked for", async () => {
+    const threadId = await conversation();
+    await share(editor, threadId);
+    await unshare(editor, threadId);
+    await runSpaceJobs();
+    // As a moved project leaves a pointer behind: the same row without the pending mark.
+    await admin.query(
+      `INSERT INTO personal_space_links
+         (tenant_id, database_key, relation_key, item_a_tenant_id, item_a, item_b_tenant_id, item_b, metadata)
+       SELECT tenant_id, 'threads', 'project', tenant_id, item_id, $2, $3, '{}'::jsonb
+         FROM mail_threads WHERE tenant_id = $1 AND id = $4`,
+      [editor.tenantId, spaceId, project, threadId],
+    );
+
+    await runShare(editor, threadId);
+
+    expect(await sourceRows()).toEqual([]);
+  });
+
+  it("finishes a pending add for the thread it was merged into meanwhile", async () => {
+    const threadId = await conversation();
+    const other = await receive(editor, { id: "<b@x.test>", day: 7, body: "another conversation" });
+    await withTrigger("shared_mail_sources", "BEFORE INSERT", "RAISE EXCEPTION 'cut';", () =>
+      expect(share(editor, other.threadId)).rejects.toThrow("cut"),
+    );
+    await inMember(editor, () => withTransaction(pool, (client) => reassignThread(client, other.threadId, threadId)));
+
+    await runShare(editor, threadId);
+
+    expect(await links(editor)).toEqual([{ pending: false }]);
+    expect((await threadDetail(owner)).messages).toHaveLength(4);
+  });
+
+  it("refuses to take out for an adder who is a viewer now", async () => {
+    const threadId = await shared();
+    await admin.query("UPDATE tenant_memberships SET role = 'viewer' WHERE tenant_id = $1 AND user_id = $2", [
+      spaceId,
+      editor.userId,
+    ]);
+
+    await expect(unshare(editor, threadId)).rejects.toMatchObject({ code: "space_read_only" });
+
+    expect(await links(editor)).toHaveLength(1);
+    expect((await threadDetail(owner)).messages).toHaveLength(3);
+  });
+
+  it("queues a second look at the thread when the adder takes it out", async () => {
+    const threadId = await shared();
+    await takeShareJobs();
+
+    await unshare(editor, threadId);
+
+    expect(await takeShareJobs()).toEqual([{ spaceId, threadId }]);
+  });
+
+  it("answers a written reply draft without replyTo when its thread cannot be read afterwards", async () => {
+    await shared();
+    const [first] = (await threadDetail(owner)).messages;
+    await admin.query("ALTER TABLE shared_mail_sources RENAME TO shared_mail_sources_gone");
+    try {
+      const created = await inMember(owner, () =>
+        createMailDraftCreateRouteHandler(pool)({
+          ...replyContext(owner),
+          body: {
+            mailboxId: owner.mailbox.id,
+            mode: "reply",
+            body: "text",
+            replyTo: { spaceId, emailId: first?.emailId ?? "" },
+          },
+        }),
+      );
+      expect(created.status).toBe(201);
+      expect(created.body.replyTo).toBeUndefined();
+    } finally {
+      await admin.query("ALTER TABLE shared_mail_sources_gone RENAME TO shared_mail_sources");
+    }
   });
 
   it("merges a thread that is not copied yet into the one that is", async () => {
@@ -1176,6 +1323,7 @@ describe("the mail of a shared project", () => {
     await runSpaceJobs();
 
     expect(added).toBeNull();
+    expect(await links(owner)).toEqual([]);
     expect(await mailRows()).toEqual([]);
   });
 

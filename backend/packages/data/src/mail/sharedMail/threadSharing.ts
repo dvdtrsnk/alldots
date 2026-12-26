@@ -1,16 +1,22 @@
-// Adding a conversation to a project of a space and taking it out again, as a member asks for it. Adding is the only
-// place that makes a source or opens a removed one.
+// Adding a conversation to a project of a space and taking it out again, as a member asks for it. An add writes the
+// personal link first and then the source in the space; the request does both, and the thread's job finishes one that
+// stopped in between. Nothing else makes a source or opens a removed one.
 import type { Pool, PoolClient } from "pg";
 import { runDetachedAsSystem, runInTenant } from "@alldots/shared";
 import { withTransaction, assertMemberMayWrite, spaceReadOnlyError } from "../../db/pool.js";
 import { ConflictError, NotFoundError, ValidationError } from "../../errors.js";
 import { findProjectVisibleToPerson } from "../../scheduler/heartbeatRunScope.js";
 import { eraseSharedMailSources } from "./eraseSharedMail.js";
-import { upsertMailThreadLink } from "../../projectTransfer/personalSpaceLinksStore.js";
-import { getActiveSpaceMembership } from "../../tenancy/membershipsStore.js";
+import {
+  confirmMailThreadLink,
+  deleteMailThreadLinks,
+  listMailThreadLinks,
+  listPendingMailThreadLinks,
+  upsertMailThreadLink,
+} from "../../projectTransfer/personalSpaceLinksStore.js";
+import { getActiveSpaceMembership, type MembershipRole } from "../../tenancy/membershipsStore.js";
 import { announceMailThreadChanged, resolveMailThreadForAction } from "../mailThreadActions.js";
 import { lockMailThreadMutation } from "../mailThreadMutationGuard.js";
-import { logger } from "../logger.js";
 import {
   identityOf,
   listKeptSourceMessages,
@@ -73,15 +79,14 @@ async function findKeptThreadOf(client: PoolClient, added: AddedConversation): P
 }
 
 /**
- * Checks the target and, unless `dryRun`, opens the source in the space; the messages follow with the job. `opened` is
- * the kept thread when this call made or reopened the source. `null` answers an `intoThreadId` that is in the project no
- * more; nothing is written then.
+ * Checks the target and, with `askedAt`, opens the source in the space; the messages follow with the job. Without it
+ * nothing changes. `false` answers an `intoThreadId` that is in the project no more; nothing is written then.
  */
 export async function openConversationInSpace(
   pool: Pool,
   added: AddedConversation,
-  { dryRun }: { dryRun: boolean },
-): Promise<{ opened: string | null } | null> {
+  askedAt: string | null,
+): Promise<boolean> {
   const role = await requireKeeperRole(pool, added.spaceId, added.userId);
   return inKeptSpace(added.spaceId, added.userId, role, () =>
     withTransaction(pool, (client) =>
@@ -90,9 +95,9 @@ export async function openConversationInSpace(
         const [first] = added.messages;
         if (first === undefined)
           throw new ConflictError("The thread has no message to share", undefined, "mail_thread_not_shareable");
-        if (dryRun) {
+        if (askedAt === null) {
           await requireSpaceProject(client, added.projectId);
-          return { opened: null };
+          return true;
         }
         await lockKeptMail(client);
         await requireSpaceProject(client, added.projectId);
@@ -106,17 +111,21 @@ export async function openConversationInSpace(
             answered === null
               ? []
               : await listSharedMailSources(client, { threadId: answered, projectId: added.projectId });
-          if (answered === null || live.length === 0) return null;
+          if (answered === null || live.length === 0) return false;
           threadId = answered;
         }
-        const opened = await openSharedMailSource(client, {
-          threadId,
-          userId: added.userId,
-          sourceThreadId: added.sourceThreadId,
-          projectId: added.projectId,
-        });
+        await openSharedMailSource(
+          client,
+          {
+            threadId,
+            userId: added.userId,
+            sourceThreadId: added.sourceThreadId,
+            projectId: added.projectId,
+          },
+          askedAt,
+        );
         await syncKeptThreadProjects(client, threadId);
-        return { opened: opened ? threadId : null };
+        return true;
       }),
     ),
   );
@@ -158,59 +167,158 @@ export async function removeKeptThread(pool: Pool, target: { threadId: string; p
   });
 }
 
-/**
- * Adds the thread to the project of the space (`null` when `intoThreadId` is in it no more): the source is opened there, then one transaction of the personal tenant
- * writes the link and queues the copy. When that second step fails, a source this call opened is erased again, so none
- * stays without a link.
- */
-export async function addThreadToSpaceProject(
-  pool: Pool,
-  input: { userId: string; requestedThreadId: string; spaceId: string; projectId: string; intoThreadId?: string },
-): Promise<string | null> {
-  const { userId, requestedThreadId, spaceId, projectId, intoThreadId } = input;
-  const { thread, messages } = await withTransaction(pool, async (client) => {
-    const thread = await requireThread(client, requestedThreadId);
+/** Work on the space's kept mail that is no member's: it also runs for one who may not write there any more. */
+function asSpaceSystem<T>(pool: Pool, spaceId: string, work: (client: PoolClient) => Promise<T>): Promise<T> {
+  return runDetachedAsSystem("shared-project-mail", () => runInTenant(spaceId, () => withTransaction(pool, work)));
+}
+
+interface AskedAdd {
+  userId: string;
+  requestedThreadId: string;
+  spaceId: string;
+  projectId: string;
+  intoThreadId?: string;
+}
+
+async function readAddedThread(pool: Pool, threadId: string) {
+  return withTransaction(pool, async (client) => {
+    const thread = await requireThread(client, threadId);
     return { thread, messages: await listKeptSourceMessages(client, thread.threadId) };
   });
-  const source = await openConversationInSpace(
-    pool,
-    {
+}
+
+function conversationOf(add: AskedAdd, read: Awaited<ReturnType<typeof readAddedThread>>): AddedConversation {
+  return {
+    spaceId: add.spaceId,
+    projectId: add.projectId,
+    userId: add.userId,
+    sourceThreadIds: read.thread.ids,
+    sourceThreadId: read.thread.threadId,
+    messages: read.messages,
+    ...(add.intoThreadId === undefined ? {} : { intoThreadId: add.intoThreadId }),
+  };
+}
+
+/** Deletes the link of an add that gets no source; a later ask for the same stays. */
+async function withdrawAsk(pool: Pool, add: AskedAdd, askedAt: string): Promise<void> {
+  await withTransaction(pool, async (client) => {
+    await lockMailThreadMutation(client);
+    const thread = await requireThread(client, add.requestedThreadId);
+    const link = { threadItemId: thread.itemId, spaceId: add.spaceId, projectId: add.projectId };
+    if (await deleteMailThreadLinks(client, { ...link, askedNotAfter: askedAt }))
+      announceMailThreadChanged(client, thread.threadId);
+  });
+}
+
+/**
+ * The second half of an add: opens the source in the space and ends the pending state of the link. A link deleted
+ * meanwhile takes the source out again. `null` when the answered thread is in the project no more.
+ */
+async function completeAdd(pool: Pool, add: AskedAdd, askedAt: string): Promise<string | null> {
+  const read = await readAddedThread(pool, add.requestedThreadId);
+  if (!(await openConversationInSpace(pool, conversationOf(add, read), askedAt))) {
+    await withdrawAsk(pool, add, askedAt);
+    return null;
+  }
+  const { thread, linked } = await withTransaction(pool, async (client) => {
+    await lockMailThreadMutation(client);
+    const thread = await requireThread(client, add.requestedThreadId);
+    const link = { threadItemId: thread.itemId, spaceId: add.spaceId, projectId: add.projectId };
+    return { thread, linked: await confirmMailThreadLink(client, link, askedAt) };
+  });
+  if (!linked) {
+    const filter = { userId: add.userId, sourceThreadIds: thread.ids, projectId: add.projectId };
+    await asSpaceSystem(pool, add.spaceId, (client) => eraseMatchingSources(client, filter));
+  }
+  return thread.threadId;
+}
+
+/**
+ * Adds the thread to the project of the space (`null` when `intoThreadId` is in it no more). One transaction of the
+ * personal tenant writes the link and queues the job, then the source is opened in the space. A failure in between
+ * leaves a pending link, which the job completes or withdraws.
+ */
+export async function addThreadToSpaceProject(pool: Pool, add: AskedAdd): Promise<string | null> {
+  const { userId, requestedThreadId, spaceId, projectId, intoThreadId } = add;
+  // Refuses what cannot be added before anything is written.
+  await openConversationInSpace(pool, conversationOf(add, await readAddedThread(pool, requestedThreadId)), null);
+  const askedAt = await withTransaction(pool, async (client) => {
+    await lockMailThreadMutation(client);
+    const current = await requireThread(client, requestedThreadId);
+    const membership = await getActiveSpaceMembership(client, spaceId, userId, { lock: "share" });
+    if (membership === null) throw new NotFoundError("Not found");
+    if (membership.role === "viewer") throw spaceReadOnlyError();
+    const link = { threadItemId: current.itemId, spaceId, projectId };
+    const { inserted, askedAt } = await upsertMailThreadLink(client, link, intoThreadId);
+    if (inserted) announceMailThreadChanged(client, current.threadId);
+    await enqueueShareMailThread(client, { spaceId, threadId: current.threadId });
+    return askedAt;
+  });
+  return completeAdd(pool, add, askedAt);
+}
+
+/** An add the space refuses for good: nothing left to share, or no live project to share it to. */
+function isRefusedForGood(error: unknown): boolean {
+  if (error instanceof ConflictError) return error.code === "mail_thread_not_shareable";
+  return error instanceof ValidationError;
+}
+
+/**
+ * Makes the two sides of a thread's adds to a space agree, as its job does first. A pending link gets its source while
+ * the member may keep mail there, and is withdrawn otherwise. A live source whose link is gone is taken out, unless
+ * its user left the space: what a leaver added stays, also without their link.
+ */
+export async function reconcileThreadAdds(
+  pool: Pool,
+  target: {
+    userId: string;
+    spaceId: string;
+    role: MembershipRole | null;
+    /** The personal thread, with its id and every id merged into it. */
+    thread: { threadId: string; itemId: string; ids: string[] };
+  },
+): Promise<void> {
+  const { userId, spaceId, role, thread } = target;
+  const pending = await withTransaction(pool, (client) =>
+    listPendingMailThreadLinks(client, { threadItemId: thread.itemId, spaceId }),
+  );
+  for (const { projectId, askedAt, intoThreadId } of pending) {
+    const add = {
+      userId,
       spaceId,
       projectId,
-      userId,
-      sourceThreadIds: thread.ids,
-      sourceThreadId: thread.threadId,
-      messages,
+      requestedThreadId: thread.threadId,
       ...(intoThreadId === undefined ? {} : { intoThreadId }),
-    },
-    { dryRun: false },
-  );
-  if (source === null) return null;
-  const { opened } = source;
-  try {
-    return await withTransaction(pool, async (client) => {
-      await lockMailThreadMutation(client);
-      const current = await requireThread(client, requestedThreadId);
-      const membership = await getActiveSpaceMembership(client, spaceId, userId, { lock: "share" });
-      if (membership === null) throw new NotFoundError("Not found");
-      if (membership.role === "viewer") throw spaceReadOnlyError();
-      if (await upsertMailThreadLink(client, { threadItemId: current.itemId, spaceId, projectId }))
-        announceMailThreadChanged(client, current.threadId);
-      await enqueueShareMailThread(client, { spaceId, threadId: current.threadId });
-      return current.threadId;
-    });
-  } catch (error) {
-    if (opened !== null) {
-      // As the space's own work: the member may have lost the role or the membership, and only this call's work goes.
-      const filter = { threadId: opened, userId, sourceThreadIds: [thread.threadId], projectId };
-      await runDetachedAsSystem("shared-project-mail", () =>
-        runInTenant(spaceId, () => withTransaction(pool, (client) => eraseMatchingSources(client, filter))),
-      ).catch((cleanupError: unknown) => {
-        const errorName = cleanupError instanceof Error ? cleanupError.name : typeof cleanupError;
-        logger.warn({ spaceId, errorName }, "A shared mail source without a link was not erased");
-      });
+    };
+    if (mayKeepMail(role)) {
+      try {
+        await completeAdd(pool, add, askedAt);
+      } catch (error) {
+        if (!isRefusedForGood(error)) throw error;
+        await withdrawAsk(pool, add, askedAt);
+      }
+      continue;
     }
-    throw error;
+    const filter = { userId, sourceThreadIds: thread.ids, projectId };
+    const sources = await asSpaceSystem(pool, spaceId, (client) => listSharedMailSources(client, filter));
+    if (sources.length === 0) await withdrawAsk(pool, add, askedAt);
+  }
+  if (role === null) return;
+  // The sources are read before the links, and a link is written before its source.
+  const sources = await asSpaceSystem(pool, spaceId, (client) =>
+    listSharedMailSources(client, { userId, sourceThreadIds: thread.ids }),
+  );
+  if (sources.length === 0) return;
+  const { ids, linked } = await withTransaction(pool, async (client) => {
+    await lockMailThreadMutation(client);
+    const current = await requireThread(client, thread.threadId);
+    const links = await listMailThreadLinks(client, { threadItemIds: [current.itemId], spaceId });
+    return { ids: current.ids, linked: new Set(links.map((link) => link.projectId)) };
+  });
+  for (const projectId of new Set(sources.map((source) => source.projectId))) {
+    if (linked.has(projectId)) continue;
+    const filter = { userId, sourceThreadIds: ids, projectId };
+    await asSpaceSystem(pool, spaceId, (client) => eraseMatchingSources(client, filter));
   }
 }
 

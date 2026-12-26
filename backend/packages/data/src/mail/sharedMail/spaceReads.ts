@@ -15,7 +15,7 @@ import { htmlToPlainText } from "../mailPlainText.js";
 import { getMailThreadDetail } from "../mailThreadDetail.js";
 import { listMailThreads, parseMailThreadListCursor } from "../mailThreadListQuery.js";
 import { listSharedMailSources } from "./sharedMailStore.js";
-import { resolveKeptThreadId } from "./spaceThreads.js";
+import { lockKeptMail, resolveKeptThreadId } from "./spaceThreads.js";
 import { createRelationWithClient } from "../../chokePoint/relationOps.js";
 import { getPropertyByKey } from "../../chokePoint/propertiesStore.js";
 import { getRelationDefinitionByPropertyId, listRelationsForItem } from "../../chokePoint/relationsStore.js";
@@ -182,6 +182,7 @@ export async function saveSpaceMailAttachment(
   input: { emailId: string; attachmentId: string },
 ): Promise<{ fileItemId: string }> {
   return withTransaction(pool, async (client) => {
+    await lockKeptMail(client);
     const { rows } = await client.query<{ blob_id: string | null; thread_item_id: string | null }>(
       `SELECT a.blob_id, t.item_id AS thread_item_id FROM mail_attachments a
          JOIN mail_message_meta m ON m.tenant_id = a.tenant_id AND m.item_id = a.message_item_id

@@ -1,6 +1,7 @@
 // The `shareMailThread` job, in the personal tenant of the member who added a conversation: compares the thread with
 // the space's copy and adds what is missing. Every transaction that writes holds the space's kept-mail locks and reads
-// the live sources again, so a conversation that was taken out gets nothing back. It never makes a source.
+// the live sources again, so a conversation that was taken out gets nothing back. It makes a source only to finish an
+// add that stopped after its link was written.
 import type { Pool, PoolClient } from "pg";
 import { z } from "zod";
 import { getTenantUserId } from "../../auth/usersStore.js";
@@ -43,6 +44,7 @@ import {
 import { inKeptSpace, mayKeepMail, readKeeperRole } from "./sharedMailSpace.js";
 import { asSharedMailWriter } from "./sharedMailWriter.js";
 import { findKeptMessage, lockKeptMail, mergeKeptThreads, syncKeptThreadProjects } from "./spaceThreads.js";
+import { reconcileThreadAdds } from "./threadSharing.js";
 
 /** What the job reads providers and stores files with. */
 export interface SharedMailRuntime {
@@ -346,6 +348,7 @@ async function fillMissing(
   );
   await run.space(() =>
     withTransaction(run.pool, async (client) => {
+      await lockKeptMail(client);
       const gone = threadEmailIds.filter((id) => !byId.has(id));
       const filling = new Set(unfilled.map((contribution) => contribution.emailId));
       for (const { emailId } of await listUnfilledContributions(client, run.userId, gone)) {
@@ -394,6 +397,7 @@ export async function handleShareMailThreadTask(
   const { userId, thread } = personal;
   if (userId === null || thread === null) return;
   const role = await readKeeperRole(pool, spaceId, userId);
+  await reconcileThreadAdds(pool, { userId, spaceId, role, thread });
   if (!mayKeepMail(role)) return;
   const run: Run = {
     pool,

@@ -50,12 +50,11 @@ export function seedKeptMail(pool: Pool, input: { userId: string; projectId: str
         },
         attachments: [attachment],
       });
-      await openSharedMailSource(client, {
-        threadId,
-        userId: input.userId,
-        sourceThreadId: randomUUID(),
-        projectId: input.projectId,
-      });
+      await openSharedMailSource(
+        client,
+        { threadId, userId: input.userId, sourceThreadId: randomUUID(), projectId: input.projectId },
+        new Date().toISOString(),
+      );
       await syncKeptThreadProjects(client, threadId);
       const { rows } = await client.query<{ id: string }>(
         "SELECT id FROM mail_attachments WHERE tenant_id = app_tenant_default() AND message_item_id = $1",

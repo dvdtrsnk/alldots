@@ -1,6 +1,7 @@
 // HTTP routes of Alldots mail drafts. Each handler parses and bounds the request, runs one `draft.ts` operation in one
 // transaction and answers its view.
 import type { Pool } from "pg";
+import { logger } from "./logger.js";
 import { z } from "zod";
 import { withTransaction } from "../db/pool.js";
 import { NotFoundError, ValidationError } from "../errors.js";
@@ -92,6 +93,20 @@ async function withReplyTo(pool: Pool, userId: string, draft: EmailDraftView): P
   return replyTo === null ? draft : { ...draft, replyTo };
 }
 
+/**
+ * For an answer to a committed write: a failed read leaves `replyTo` out instead of failing the request, which a client
+ * would repeat.
+ */
+async function withReplyToAfterWrite(pool: Pool, userId: string, draft: EmailDraftView): Promise<MailDraftRouteView> {
+  try {
+    return await withReplyTo(pool, userId, draft);
+  } catch (error) {
+    const errorName = error instanceof Error ? error.name : typeof error;
+    logger.warn({ draftId: draft.id, errorName }, "The reply target of a written draft was not read");
+    return draft;
+  }
+}
+
 /** A malformed id names no draft, so it gets the same 404 as an unknown one. */
 function draftIdOf(ctx: RouteParams & RouteBody & RouteUser): string {
   const id = z.uuid().safeParse(ctx.params.id);
@@ -148,7 +163,7 @@ export function createMailDraftCreateRouteHandler(pool: Pool, dependencies: Mail
           writeContext(ctx, queueAffinity),
         ),
       );
-      return { status: 201, body: await withReplyTo(pool, userId, prefilled) };
+      return { status: 201, body: await withReplyToAfterWrite(pool, userId, prefilled) };
     }
     const newFields = newDraftFieldsSchema.safeParse(fields);
     if (!newFields.success) throw invalidBody(newFields.error);
@@ -187,7 +202,7 @@ export function createMailDraftUpdateRouteHandler(pool: Pool) {
         writeContext(ctx, queueAffinity),
       ),
     );
-    return { status: 200, body: await withReplyTo(pool, ctx.identity.user.id, draft) };
+    return { status: 200, body: await withReplyToAfterWrite(pool, ctx.identity.user.id, draft) };
   };
 }
 
@@ -232,7 +247,7 @@ export function createMailDraftAttachmentAddRouteHandler(
         writeContext(ctx, queueAffinity),
       ),
     );
-    return { status: 200, body: await withReplyTo(pool, ctx.identity.user.id, draft) };
+    return { status: 200, body: await withReplyToAfterWrite(pool, ctx.identity.user.id, draft) };
   };
 }
 
@@ -253,7 +268,7 @@ export function createMailDraftAttachmentRemoveRouteHandler(pool: Pool) {
         writeContext(ctx, queueAffinity),
       ),
     );
-    return { status: 200, body: await withReplyTo(pool, ctx.identity.user.id, draft) };
+    return { status: 200, body: await withReplyToAfterWrite(pool, ctx.identity.user.id, draft) };
   };
 }
 
