@@ -116,6 +116,83 @@ class MailThreadStaleDraftTest : MainDispatcherTest() {
             vm.close()
         }
 
+    @Test fun `a chosen draft survives a different draft found by a later load`() = runTest(dispatcher) {
+        val selected = mailDraft(body = "Selected").copy(id = "d2")
+        val drafts = ScriptedMailDraftRepository(
+            read = MailCall(mailContent(mailDraft()), mailContent(selected), mailContent(mailDraft(body = "Reloaded"))),
+        )
+        val vm = held(ScriptedMailRepository(thread = MailCall(mailContent(withDraft))), drafts, FakeSharedProjects())
+        runCurrent()
+        vm.onAction(MailThreadAction.ShowDraft("d2"))
+        runCurrent()
+        vm.onAction(MailThreadAction.Reload)
+        runCurrent()
+        assertEquals("d2", vm.state.value.draft?.id)
+        assertEquals("Selected", vm.state.value.draft?.body)
+        vm.close()
+    }
+
+    @Test fun `a chosen draft replaces a different one installed while its readers wait`() = runTest(dispatcher) {
+        val gate = CompletableDeferred<Unit>()
+        val linked = listOf(MailSpaceProject("s1", "p1"))
+        val selected = mailDraft(body = "Selected").copy(id = "d2")
+        val drafts = ScriptedMailDraftRepository(read = MailCall(mailContent(selected), mailContent(mailDraft())))
+        val mail = ScriptedMailRepository(
+            thread = MailCall(mailContent(mailDetail(spaceProjects = linked)), mailContent(withDraft.copy(spaceProjects = linked))),
+        )
+        val projects = FakeSharedProjects()
+        val vm = held(mail, drafts, projects)
+        runCurrent()
+        projects.holdNext(gate)
+        vm.onAction(MailThreadAction.ShowDraft("d2"))
+        runCurrent()
+        vm.onAction(MailThreadAction.Reload)
+        runCurrent()
+        gate.complete(Unit)
+        runCurrent()
+        assertEquals("d2", vm.state.value.draft?.id)
+        assertEquals("Selected", vm.state.value.draft?.body)
+        vm.close()
+    }
+
+    @Test fun `a load begun before a choice cannot replace that choice when its thread answers`() = runTest(dispatcher) {
+        val gate = CompletableDeferred<Unit>()
+        val selected = mailDraft(body = "Selected").copy(id = "d2")
+        val drafts = ScriptedMailDraftRepository(read = MailCall(mailContent(mailDraft()), mailContent(selected)))
+        val mail = ScriptedMailRepository(
+            thread = MailCall(mailContent(withDraft), answersLate(gate, RepositoryResult.Content(withDraft))),
+        )
+        val vm = held(mail, drafts, FakeSharedProjects())
+        runCurrent()
+        vm.onAction(MailThreadAction.Reload)
+        runCurrent()
+        vm.onAction(MailThreadAction.ShowDraft("d2"))
+        runCurrent()
+        gate.complete(Unit)
+        runCurrent()
+        assertEquals("d2", vm.state.value.draft?.id)
+        vm.close()
+    }
+
+    @Test fun `the last of two explicitly chosen drafts wins`() = runTest(dispatcher) {
+        val gate = CompletableDeferred<Unit>()
+        val first = mailDraft(body = "First").copy(id = "d2")
+        val second = mailDraft(body = "Second").copy(id = "d3")
+        val drafts = ScriptedMailDraftRepository(
+            read = MailCall(answersLate(gate, RepositoryResult.Content(first)), mailContent(second)),
+        )
+        val vm = held(ScriptedMailRepository(), drafts, FakeSharedProjects())
+        runCurrent()
+        vm.onAction(MailThreadAction.ShowDraft("d2"))
+        runCurrent()
+        vm.onAction(MailThreadAction.ShowDraft("d3"))
+        runCurrent()
+        gate.complete(Unit)
+        runCurrent()
+        assertEquals("d3", vm.state.value.draft?.id)
+        vm.close()
+    }
+
     @Test fun `a reload while the draft is written does not replace the draft that is sent`() = runTest(dispatcher) {
         val gate = CompletableDeferred<Unit>()
         val drafts = ScriptedMailDraftRepository(

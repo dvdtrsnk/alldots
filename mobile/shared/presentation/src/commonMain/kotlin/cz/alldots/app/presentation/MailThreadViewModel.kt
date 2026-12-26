@@ -168,12 +168,12 @@ class MailThreadViewModel internal constructor(
             }
         }
         space.loadSpaces()
+        val asOf = drafting.changes
         loadJob = viewModelScope.launch {
             val result = mailAttempt { mail.thread(threadId) }
             ensureActive()
             when (result) {
                 is RepositoryResult.Content -> {
-                    val asOf = drafting.changes
                     val sempDraft = result.value.messages.lastOrNull { it.isDraft() }
                         ?.let { drafting.read(it.emailId) }
                     ensureActive()

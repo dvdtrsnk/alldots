@@ -72,7 +72,7 @@ internal class MailSempDraftFlow(
     }
 
     /** The draft that [show] of [loaded] answers. */
-    fun upcoming(loaded: MailDraft?): MailDraft? = if (loaded == null && isGiven) draft else loaded
+    fun upcoming(loaded: MailDraft?): MailDraft? = if (isGiven && loaded?.id != draft?.id) draft else loaded
 
     /**
      * Whether what was read after [asOf] changes still says what the draft is: it was neither replaced nor written
@@ -86,10 +86,10 @@ internal class MailSempDraftFlow(
      */
     fun show(loaded: MailDraft?, asOf: Int): MailDraft? {
         if (!isCurrent(asOf) || loaded == draft) return draft
-        changes += 1
-        if (loaded != null || !isGiven) {
+        if (loaded != null && loaded.id == draft?.id && loaded.version == draft?.version) return draft
+        if (!isGiven || loaded?.id == draft?.id) {
+            changes += 1
             draft = loaded
-            isGiven = false
         }
         return draft
     }
@@ -101,21 +101,19 @@ internal class MailSempDraftFlow(
             val before = changes
             val answer = mailAttempt { drafts.read(draftId) }
             ensureActive()
-            // A load of the thread, which reads its drafts too, brought another version of it meanwhile.
             if (before != changes && draft?.id == draftId) return@launch
-            changes += 1
             val given = (answer as? RepositoryResult.Content)?.value
             if (given != null && given.isOfferable() && given.threadId == threadId) {
                 // The names are read first: until they are here, Send and Edit act on the draft that is shown.
-                val readAt = changes
                 val names = seenIn(given, linked())
                 ensureActive()
-                // A load of the thread brought another version of it while the readers were read.
-                if (readAt != changes && draft != null) return@launch
+                if (before != changes && draft?.id == draftId) return@launch
+                changes += 1
                 draft = given
                 isGiven = true
                 host.update { it.copy(draft = given.toSempDraft(), seenIn = names) }
             } else if ((answer.isGone() || given?.isSent == true) && draft?.id == draftId) {
+                changes += 1
                 draft = null
                 isGiven = false
                 host.update { it.copy(draft = null, seenIn = emptyList()) }
@@ -146,6 +144,7 @@ internal class MailSempDraftFlow(
         currentCoroutineContext().ensureActive()
         when (sent) {
             is MailWrite.Done -> {
+                changes += 1
                 draft = null
                 isGiven = false
                 val done = MailSendPhase.SENT
@@ -196,6 +195,7 @@ internal class MailSempDraftFlow(
     /** Takes over the draft as it was just stored. */
     private suspend fun saved(stored: MailDraft) {
         currentCoroutineContext().ensureActive()
+        changes += 1
         draft = stored
         host.update { it.copy(draft = stored.toSempDraft()) }
     }
