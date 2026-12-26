@@ -666,6 +666,26 @@ export async function addPropertyOption(
 }
 
 /**
+ * Adds an option another tenant's property has, under the key it has there. The property that already has the key, or
+ * an option of the same label, keeps its own: `optionKey` is the key to store. `null` when the property is full.
+ */
+export async function adoptPropertyOption(
+  client: PoolClient,
+  propertyId: string,
+  option: { key: string; label?: string },
+): Promise<(PropertyOptionWrite & { added: boolean }) | null> {
+  const { property, database, options } = await lockPropertyForOptionWrite(client, propertyId);
+  const label = option.label?.trim().toLowerCase();
+  const own =
+    options.find((existing) => existing.key === option.key) ??
+    (label === undefined ? undefined : options.find((existing) => existing.label?.trim().toLowerCase() === label));
+  if (own) return { property, database, optionKey: own.key, added: false };
+  if (options.length >= PROPERTY_OPTION_LIMIT) return null;
+  const updated = await writePropertyOptions(client, property, [...options, option]);
+  return { property: updated, database, optionKey: option.key, added: true };
+}
+
+/**
  * Writes the label, color, icon or any of them of one option, also on a schema-locked database; key and position
  * stay. Refuses an unknown key, an empty patch, an invalid label and a duplicate label.
  */

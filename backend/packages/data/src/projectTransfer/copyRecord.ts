@@ -7,6 +7,7 @@ import * as Y from "yjs";
 import type { PoolClient } from "pg";
 import { z } from "zod";
 import { createItemWithClient, updateItemWithClient } from "../chokePoint/itemWrites.js";
+import { adoptPropertyOptionWithClient } from "../chokePoint/propertyOps.js";
 import { createRelationIfAbsentWithClient, deleteRelationWithClient } from "../chokePoint/relationOps.js";
 import { lockItemById, writeComputed } from "../chokePoint/itemsStore.js";
 import { getDocByItemId, getOrCreateDoc } from "../docs/docsStore.js";
@@ -20,10 +21,10 @@ import { COMPANY_EDGES_KEY, ORIGINAL_VALUES_KEY } from "./copyRecordKeys.js";
 import { deleteCopyRow, lockCopyRows, recordCopy, saveCopyBase, type CopyRow } from "./copiesStore.js";
 import type { InTenant } from "./moveBetweenOwnTenants.js";
 import { encodeDoc, listSubpageTree, presentState, repointPageBlocks } from "./pageDocs.js";
-import { addOptions, type UsedOption } from "./parts/items.js";
 import { readSystemSchema, requireDatabaseId, type SystemSchema } from "./systemSchema.js";
 
 const companyEdgesSchema = z.record(z.uuid(), z.uuid());
+const usedOptionSchema = z.looseObject({ key: z.string(), label: z.string().optional() });
 const originalValuesSchema = z.record(z.string(), z.unknown());
 
 /** Stands in `companyEdges` for an edge a member made themselves, which is not removed with the original's. */
@@ -113,6 +114,7 @@ async function readCompanies(
 ): Promise<Original["companies"]> {
   const definition = schema.properties.get("people.companies")?.definition;
   if (!definition) return [];
+  // Column names, one of two literals.
   const [mine, theirs] = definition.side === "a" ? ["item_a", "item_b"] : ["item_b", "item_a"];
   const { rows } = await client.query<{ id: string; live: boolean }>(
     `SELECT i.id, i.deleted_at IS NULL AS live FROM item_relations edge
@@ -142,7 +144,7 @@ async function readPages(client: PoolClient, rootId: string): Promise<Original["
   const result: Original["pages"] = [];
   for (const page of pages) {
     const doc = await getDocByItemId(client, page.itemId);
-    const state = doc?.kind === "page" ? (await presentState(client, doc.id)).state : null;
+    const state = doc?.kind === "page" ? (await presentState(client, doc.id, { marked: false })).state : null;
     result.push({ ...page, state });
   }
   return result;
@@ -172,9 +174,9 @@ export async function makeCopy(run: CopyRun, original: Original): Promise<string
   const companies = new Map<string, string>();
   for (const id of companyIds) companies.set(id, await ensureCompanyCopy(run, id));
 
-  const copyId = await inTenant(spaceTenantId, (space) => createCopy(space, original));
+  const { copyId, values } = await inTenant(spaceTenantId, (space) => createCopy(space, original));
   const edges = await inTenant(spaceTenantId, (space) => linkCompanies(space, copyId, [...companies], {}));
-  const base: Record<string, unknown> = { ...original.values };
+  const base: Record<string, unknown> = { ...values };
   if (original.kind === "person") base[COMPANY_EDGES_KEY] = edges;
   await inTenant(personalTenantId, () =>
     recordCopy(client, spaceTenantId, { kind: original.kind, originalId: original.id, copyId, base }),
@@ -215,19 +217,32 @@ async function ensureCompanyCopy(run: CopyRun, originalId: string): Promise<stri
     row: (await lockCopyRows(client, spaceTenantId, [originalId])).get(originalId),
     original: await readOriginal(client, originalId),
   }));
-  if (found.row) return found.row.copyId;
+  const { row } = found;
+  if (row) {
+    const there = await inTenant(spaceTenantId, async () => {
+      const { rows } = await client.query("SELECT 1 FROM items WHERE tenant_id = app_tenant_default() AND id = $1", [
+        row.copyId,
+      ]);
+      return rows.length > 0;
+    });
+    if (there) return row.copyId;
+    await inTenant(personalTenantId, () => deleteCopyRow(client, spaceTenantId, originalId));
+  }
   if (!found.original) throw new Error("A linked company is gone while it was copied");
   return makeCopy(run, found.original);
 }
 
 /** The values the space has a property for, with `lastContact` the floor its recompute keeps. */
-async function createCopy(client: PoolClient, original: Original): Promise<string> {
+async function createCopy(
+  client: PoolClient,
+  original: Original,
+): Promise<{ copyId: string; values: Record<string, unknown> }> {
   const databaseKey = COPY_DATABASES[original.kind];
   const schema = await readSystemSchema(client);
-  await addUsedOptions(client, schema, original.options);
+  const values = await withSpaceOptions(client, schema, original);
   const databaseId = requireDatabaseId(schema, databaseKey);
   const properties = Object.fromEntries(
-    Object.entries(original.values).filter(([key]) => schema.properties.has(`${databaseKey}.${key}`)),
+    Object.entries(values).filter(([key, value]) => value !== null && schema.properties.has(`${databaseKey}.${key}`)),
   );
   const item = await createItemWithClient(
     client,
@@ -235,15 +250,31 @@ async function createCopy(client: PoolClient, original: Original): Promise<strin
     { allowedSystemKeys: [LAST_CONTACT_PROPERTY_KEY], systemOwnerProcess: PEOPLE_MODULE_ID },
   );
   await writeFloor(client, databaseId, item.id, original.values[LAST_CONTACT_PROPERTY_KEY]);
-  return item.id;
+  return { copyId: item.id, values };
 }
 
-async function addUsedOptions(client: PoolClient, schema: SystemSchema, options: Original["options"]): Promise<void> {
-  const used: UsedOption[] = options.flatMap((option) => {
-    const property = schema.properties.get(`${option.database}.${option.property}`);
-    return property ? [{ propertyId: property.id, key: option.key, option: option.option }] : [];
-  });
-  await addOptions(client, used);
+/**
+ * Gives the space the options the original's values use and returns the values with the space's own keys, without
+ * those of a property that takes no further option.
+ */
+async function withSpaceOptions(
+  client: PoolClient,
+  schema: SystemSchema,
+  original: Original,
+): Promise<Record<string, unknown>> {
+  const values = { ...original.values };
+  for (const used of original.options) {
+    const property = schema.properties.get(`${used.database}.${used.property}`);
+    if (!property) continue;
+    const option = usedOptionSchema.parse(JSON.parse(used.option));
+    const key = await adoptPropertyOptionWithClient(client, property.id, option);
+    if (key === used.key) continue;
+    const value = values[used.property];
+    if (Array.isArray(value)) {
+      values[used.property] = value.flatMap((entry: unknown) => (entry !== used.key ? [entry] : key ? [key] : []));
+    } else values[used.property] = key;
+  }
+  return values;
 }
 
 async function writeFloor(client: PoolClient, databaseId: string, itemId: string, date: unknown): Promise<void> {
@@ -363,10 +394,11 @@ async function mergeValues(
   const copy = await lockItemById(client, databaseId, copyId);
   if (!copy || copy.deletedAt) return false;
 
+  const values = await withSpaceOptions(client, schema, original);
   const patch: Record<string, unknown> = {};
-  for (const key of new Set([...Object.keys(original.values), ...Object.keys(base)])) {
+  for (const key of new Set([...Object.keys(values), ...Object.keys(base)])) {
     if (!schema.properties.has(`${databaseKey}.${key}`)) continue;
-    const theirs = original.values[key] ?? null;
+    const theirs = values[key] ?? null;
     const mine = copy.properties[key] ?? null;
     const taken = base[key] ?? null;
     if (key === LAST_CONTACT_PROPERTY_KEY) {
@@ -376,7 +408,7 @@ async function mergeValues(
     } else if (isDeepStrictEqual(mine, theirs)) {
       set(base, key, theirs);
       delete seen[key];
-    } else if (isDeepStrictEqual(mine, taken) || (Object.hasOwn(seen, key) && isDeepStrictEqual(mine, seen[key]))) {
+    } else if (isDeepStrictEqual(mine, Object.hasOwn(seen, key) ? seen[key] : taken)) {
       patch[key] = theirs;
       set(base, key, theirs);
       delete seen[key];
@@ -384,7 +416,6 @@ async function mergeValues(
       seen[key] = theirs;
     }
   }
-  await addUsedOptions(client, schema, original.options);
   if (Object.keys(patch).length > 0) {
     await updateItemWithClient(
       client,

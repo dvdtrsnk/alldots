@@ -207,6 +207,72 @@ describe("a copy of a person or company follows its original", () => {
     await update(owner, person(), "people", { phones: "444" });
     await drain();
     expect(await properties(shared.spaceId, copy)).toMatchObject({ phones: "444" });
+
+    // After a run saw the two differ, only what the original has now gives the field back, not an older value.
+    await updateCopy(copy, "people", { phones: "555" });
+    await update(owner, person(), "people", { phones: "666" });
+    await drain();
+    await updateCopy(copy, "people", { phones: "444" });
+    await update(owner, person(), "people", { phones: "777" });
+    await drain();
+    expect(await properties(shared.spaceId, copy)).toMatchObject({ phones: "444" });
+    await updateCopy(copy, "people", { phones: "777" });
+  });
+
+  it("writes nothing into the notes of a copy when a run finds them unchanged", async () => {
+    const updates = async () => {
+      const { rows } = await adminPool.query<{ n: number }>(
+        `SELECT count(*)::int AS n FROM doc_updates u JOIN docs d ON d.id = u.doc_id
+          WHERE d.tenant_id = $1 AND d.item_id = $2`,
+        [shared.spaceId, copy],
+      );
+      return rows[0]?.n;
+    };
+    await update(owner, person(), "people", { contact: "phone" });
+    await drain();
+    const before = await updates();
+    await update(owner, person(), "people", { contact: "signal" });
+    await drain();
+    expect(await updates()).toBe(before);
+  });
+
+  it("removes the link to a company that came with the share once the original unlinks it", async () => {
+    const { rows } = await adminPool.query<{ edge: string; company: string }>(
+      `SELECT base -> 'companyEdges' ->> key AS edge, key AS company
+         FROM project_transfer_copies, jsonb_object_keys(base -> 'companyEdges') key
+        WHERE tenant_id = $1 AND space_tenant_id = $2 AND original_id = $3`,
+      [owner.tenantId, shared.spaceId, person()],
+    );
+    const came = rows[0];
+    if (!came) throw new Error("No company came with the share");
+    const there = async () =>
+      (await adminPool.query("SELECT 1 FROM item_relations WHERE id = $1", [came.edge])).rowCount;
+    expect(await there()).toBe(1);
+    await owner.world.run(async () => {
+      const property = await owner.world.cp.getPropertyByKey(owner.world.databaseId("people"), "companies");
+      if (!property) throw new Error("There is no companies property");
+      await owner.world.cp.deleteRelation({
+        relationPropertyId: property.id,
+        callerItemId: person(),
+        targetItemId: came.company,
+      });
+    });
+    await drain();
+    expect(await there()).toBe(0);
+  });
+
+  it("brings a linked company that was in the trash as the person was linked, once it is restored", async () => {
+    const companies = owner.world.databaseId("companies");
+    const late = await owner.world.run(() =>
+      owner.world.cp.createItem({ databaseId: companies, properties: { name: "Restored later" } }),
+    );
+    await relate(owner, owner.world.databaseId("people"), "companies", person(), late.id);
+    await owner.world.run(() => owner.world.cp.softDeleteItem(companies, late.id));
+    await drain();
+    expect(await spaceHolds("Restored later")).toBe(false);
+    await owner.world.run(() => owner.world.cp.restoreItem(companies, late.id));
+    await drain();
+    expect(await spaceHolds("Restored later")).toBe(true);
   });
 
   it("adds an option the space does not have", async () => {

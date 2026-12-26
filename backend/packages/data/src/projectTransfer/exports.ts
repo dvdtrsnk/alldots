@@ -24,3 +24,4 @@ export { writeOwnPersonalValues } from "../chokePoint/personalValueOps.js";
 export { projectPersonalValues } from "../personalValues/personalReads.js";
 export { MovedCreateError } from "./movedCreateKeysStore.js";
 export { listStoredResponses, runWithAdoptedResponses } from "../idempotency/idempotentResponsesStore.js";
+export { bringIntoSharedProject } from "./syncSharedCopy.js";
