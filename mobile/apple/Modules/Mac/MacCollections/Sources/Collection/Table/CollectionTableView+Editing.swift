@@ -111,7 +111,8 @@ extension CollectionTableView {
                 store: session.store,
                 save: session.save,
                 commit: { commit($0, row: row) },
-                close: { endEditing(of: TableCursor.Cell(row: row.ref, column: column.id), goingOn: false) }
+                close: { endEditing(of: TableCursor.Cell(row: row.ref, column: column.id), goingOn: false) },
+                openRecord: { open(row, nil) }
             )
         }
     }

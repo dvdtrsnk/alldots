@@ -15,6 +15,7 @@ struct FieldEditor: View {
     let save: (ItemAction.Edit) -> Void
     let commit: (ItemAction.Edit) -> Void
     let close: () -> Void
+    var openRecord: (() -> Void)? = nil
 
     // MARK: - Body
     var body: some View {
@@ -27,6 +28,9 @@ struct FieldEditor: View {
                     close()
                 }
             }
+        }
+        .onChange(of: store.state.question) { _, question in
+            if question != nil { openRecord?() }
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(MacCollectionsIdentifiers.editorPrefix + field.propertyKey)
