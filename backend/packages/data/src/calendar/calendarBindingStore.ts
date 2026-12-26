@@ -97,7 +97,8 @@ export async function getEventSource(
 
 /**
  * The binding a member answers a space Event through: their oldest active `attendee` one, else their `mirror`, else,
- * of a locked Event, their `observer`; `null` when they hold none. Whether its account may answer is the provider copy's to say.
+ * of a locked Event, their `observer`; `null` when they hold none. Whether its account may answer is the provider
+ * copy's to say.
  */
 export async function getActiveAnsweringBinding(
   client: Pool | PoolClient,
@@ -450,7 +451,7 @@ export async function insertActiveSpaceEventBinding(
     return { ...binding, inserted: true };
   }
   const { rows } = await client.query<Record<string, unknown>>(
-    `SELECT ${BINDING_COLUMNS} FROM space_event_bindings b
+    `SELECT ${BINDING_COLUMNS} FROM space_event_bindings
       WHERE tenant_id = $1 AND event_id = $2 AND user_id = $3 AND calendar_item_id = $4 AND state = 'active'`,
     [input.spaceId, input.eventId, input.userId, input.calendarItemId],
   );
@@ -667,7 +668,7 @@ export async function moveSourceToOwnCopy(
 ): Promise<SpaceEventBinding | null> {
   assertSpaceScope(spaceId);
   const { rows } = await client.query<Record<string, unknown>>(
-    `SELECT ${BINDING_COLUMNS} FROM space_event_bindings b
+    `SELECT ${BINDING_COLUMNS} FROM space_event_bindings
       WHERE tenant_id = $1 AND event_id = $2 AND user_id = $3 AND state = 'active' AND role = 'observer' AND writable
         AND EXISTS (SELECT 1 FROM space_event_bindings o ${FACTS_JOIN}
                      WHERE o.tenant_id = $1 AND o.id = space_event_bindings.id AND ${MAY_CHANGE_THROUGH})
