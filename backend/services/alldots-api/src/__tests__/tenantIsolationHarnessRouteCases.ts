@@ -5264,6 +5264,11 @@ export const ROUTE_CASES: Record<string, RouteCase> = {
       );
     }),
   // B names a project of a space of A's and an item of A's own: the answer of unknown ids, and neither gets a row.
+  "list the pages sharings left at a person or company": async () => {
+    const own = await sendOk(b.member, GET(`/api/items/${b.itemId}/returned-pages`));
+    expect(own).toBe('{"pages":[]}');
+    await expectForeign404(b.member, [a.itemId], ([id]) => GET(`/api/items/${id}/returned-pages`));
+  },
   "bring a person or company into a shared project": () =>
     leavesAUnchanged(async () => {
       const { spaceId, projectId } = await spaceWithProject(a.member);

@@ -1511,6 +1511,9 @@ CREATE TABLE public.docs (
     last_edited_at timestamp with time zone,
     last_edited_by text,
     last_edited_by_user uuid,
+    -- Set by every update whose author is not `system`. A copy of a person or company begins without it, so the return
+    -- of a project can tell whether anybody wrote on it after the history that said so is gone.
+    written_at timestamp with time zone,
     CONSTRAINT docs_item_or_detached_check CHECK (((item_id IS NULL) <> (detached_item_id IS NULL))),
     CONSTRAINT docs_kind_check CHECK ((kind = ANY (ARRAY['page'::text, 'canvas'::text]))),
     CONSTRAINT docs_last_edited_by_check CHECK ((last_edited_by = ANY (ARRAY['user'::text, 'ai_agent'::text, 'system'::text])))
@@ -3197,6 +3200,53 @@ CREATE UNIQUE INDEX project_transfer_copies_copy_uq ON public.project_transfer_c
 GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.project_transfer_copies TO alldots_side;
 
 -- ----------------------------------------------------------------------------------------------------
+-- project_returned_pages
+-- ----------------------------------------------------------------------------------------------------
+
+-- The subpages that ended sharings left at a person or company of the owner. No `page` block names them, and no copy of
+-- the original takes them along.
+CREATE TABLE public.project_returned_pages (
+    tenant_id uuid DEFAULT public.app_tenant_default() NOT NULL,
+    page_id uuid NOT NULL,
+    item_id uuid NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL
+);
+
+COMMENT ON TABLE public.project_returned_pages IS 'alldots:tenancy=tenant';
+
+ALTER TABLE ONLY public.project_returned_pages
+    ADD CONSTRAINT project_returned_pages_pkey PRIMARY KEY (tenant_id, page_id);
+
+CREATE INDEX project_returned_pages_item_idx ON public.project_returned_pages USING btree (tenant_id, item_id);
+
+GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.project_returned_pages TO alldots_side;
+
+-- ----------------------------------------------------------------------------------------------------
+-- project_returned_values
+-- ----------------------------------------------------------------------------------------------------
+
+-- What the return of a project wrote into a person or company of the owner: one row for each value it filled, for each
+-- entry of a list and for each company it linked (`value` is the company's id). A copy for another project leaves these
+-- out until the owner's own write removes the row.
+CREATE TABLE public.project_returned_values (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    tenant_id uuid DEFAULT public.app_tenant_default() NOT NULL,
+    item_id uuid NOT NULL,
+    property_id uuid NOT NULL,
+    value jsonb NOT NULL,
+    project_id uuid NOT NULL
+);
+
+COMMENT ON TABLE public.project_returned_values IS 'alldots:tenancy=tenant';
+
+ALTER TABLE ONLY public.project_returned_values
+    ADD CONSTRAINT project_returned_values_pkey PRIMARY KEY (id);
+
+CREATE INDEX project_returned_values_item_idx ON public.project_returned_values USING btree (tenant_id, item_id);
+
+GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.project_returned_values TO alldots_side;
+
+-- ----------------------------------------------------------------------------------------------------
 -- project_transfer_blobs
 -- ----------------------------------------------------------------------------------------------------
 
@@ -4864,6 +4914,12 @@ ALTER TABLE ONLY public.project_mail_signals
 ALTER TABLE ONLY public.project_mcp_grants
     ADD CONSTRAINT project_mcp_grants_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id);
 
+ALTER TABLE ONLY public.project_returned_pages
+    ADD CONSTRAINT project_returned_pages_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id);
+
+ALTER TABLE ONLY public.project_returned_values
+    ADD CONSTRAINT project_returned_values_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id);
+
 ALTER TABLE ONLY public.project_transfer_copies
     ADD CONSTRAINT project_transfer_copies_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id);
 
@@ -5187,6 +5243,15 @@ ALTER TABLE ONLY public.member_property_values
 
 ALTER TABLE ONLY public.docs
     ADD CONSTRAINT docs_item_id_tenant_fkey FOREIGN KEY (tenant_id, item_id) REFERENCES public.items(tenant_id, id) ON DELETE CASCADE DEFERRABLE INITIALLY DEFERRED;
+
+ALTER TABLE ONLY public.project_returned_pages
+    ADD CONSTRAINT project_returned_pages_page_id_tenant_fkey FOREIGN KEY (tenant_id, page_id) REFERENCES public.items(tenant_id, id) ON DELETE CASCADE DEFERRABLE INITIALLY DEFERRED;
+
+ALTER TABLE ONLY public.project_returned_values
+    ADD CONSTRAINT project_returned_values_item_id_tenant_fkey FOREIGN KEY (tenant_id, item_id) REFERENCES public.items(tenant_id, id) ON DELETE CASCADE DEFERRABLE INITIALLY DEFERRED;
+
+ALTER TABLE ONLY public.project_returned_values
+    ADD CONSTRAINT project_returned_values_property_id_fkey FOREIGN KEY (tenant_id, property_id) REFERENCES public.properties(tenant_id, id) ON DELETE CASCADE DEFERRABLE INITIALLY DEFERRED;
 
 ALTER TABLE ONLY public.external_credentials
     ADD CONSTRAINT external_credentials_item_id_tenant_fkey FOREIGN KEY (tenant_id, item_id) REFERENCES public.items(tenant_id, id) ON DELETE CASCADE DEFERRABLE INITIALLY DEFERRED;
@@ -5748,6 +5813,18 @@ ALTER TABLE public.project_mcp_grants ENABLE ROW LEVEL SECURITY;
 CREATE POLICY tenant_isolation ON public.project_mcp_grants AS RESTRICTIVE USING ((tenant_id = ( SELECT public.app_tenant_default() AS app_tenant_default))) WITH CHECK ((tenant_id = ( SELECT public.app_tenant_default() AS app_tenant_default)));
 
 CREATE POLICY tenant_rows ON public.project_mcp_grants USING (true) WITH CHECK (true);
+
+ALTER TABLE public.project_returned_pages ENABLE ROW LEVEL SECURITY;
+
+CREATE POLICY tenant_isolation ON public.project_returned_pages AS RESTRICTIVE USING ((tenant_id = ( SELECT public.app_tenant_default() AS app_tenant_default))) WITH CHECK ((tenant_id = ( SELECT public.app_tenant_default() AS app_tenant_default)));
+
+CREATE POLICY tenant_rows ON public.project_returned_pages USING (true) WITH CHECK (true);
+
+ALTER TABLE public.project_returned_values ENABLE ROW LEVEL SECURITY;
+
+CREATE POLICY tenant_isolation ON public.project_returned_values AS RESTRICTIVE USING ((tenant_id = ( SELECT public.app_tenant_default() AS app_tenant_default))) WITH CHECK ((tenant_id = ( SELECT public.app_tenant_default() AS app_tenant_default)));
+
+CREATE POLICY tenant_rows ON public.project_returned_values USING (true) WITH CHECK (true);
 
 ALTER TABLE public.project_transfer_copies ENABLE ROW LEVEL SECURITY;
 

@@ -22,7 +22,13 @@ import { ensurePagesDatabase } from "../docs/pagesDatabase.js";
 import { LocalFsBlobStorageWriter } from "../mail/blobStorage.js";
 import { handleItemSearchPageTextTask } from "../search/pageTextJob.js";
 import { appendPageText, writePageTextBlocks } from "../testSupport/pageFixtures.js";
-import { asEditor, endShare, shareWithEditor, type SharedProject } from "../testSupport/projectReturnFixtures.js";
+import {
+  asEditor,
+  endShare,
+  returnedPagesOf,
+  shareWithEditor,
+  type SharedProject,
+} from "../testSupport/projectReturnFixtures.js";
 import {
   newShareOwner,
   runTransferStrictly,
@@ -433,34 +439,36 @@ describe("a project with files, pages and subpages that is shared and ended", ()
       expect(await pageTexts(root)).toContain(`page:${trashedSubpage}`);
     });
 
-    it("has what was added to the notes of the person on the original, with the version from before", async () => {
-      expect(await pageTexts(person)).toEqual(expect.arrayContaining(["Notes on Petra", "likes tulips"]));
-      expect(await pageTexts(person)).toContain(`page:${addedSubpage}`);
+    it("leaves the person's own notes as they were and keeps what was added on a returned page", async () => {
+      expect([...(await pageTexts(person))].sort()).toEqual(["Notes on Petra", `page:${personSubpage}`].sort());
       const personDocId = await docIdOf(person);
       const before = readPageBlocks(await own(() => openDocVersionAt(pool, personDocId, beforeShare))).map(plain);
       expect(before).toContain("Notes on Petra");
-      expect(before).not.toContain("likes tulips");
+      const [returned, ...others] = await returnedPagesOf(adminPool, owner.tenantId, person);
+      expect(others).toEqual([]);
+      const texts = await pageTexts(returned ?? "");
+      expect(texts).toEqual(expect.arrayContaining(["Notes on Petra", "likes tulips", `page:${addedSubpage}`]));
     });
 
-    it("has nothing of the notes twice after a second round trip", async () => {
+    it("has nothing twice after a second round trip with nothing written", async () => {
       const notes = async () => ({ page: await pageTexts(person), subpage: await pageTexts(personSubpage) });
       const expected = await notes();
       expect(expected.subpage).toEqual(["pollen"]);
-      expect([...expected.page].sort()).toEqual(
-        ["Notes on Petra", `page:${personSubpage}`, "likes tulips", `page:${addedSubpage}`].sort(),
-      );
+      const returned = await returnedPagesOf(adminPool, owner.tenantId, person);
       const again = await shareWithEditor(adminPool, pool, owner, root, shared.editor);
       const back = await endShare(pool, owner, root);
       await runTransferStrictly(pool, back.id);
       expect(again.spaceId).not.toBe(shared.spaceId);
       expect(await notes()).toEqual(expected);
+      expect(await returnedPagesOf(adminPool, owner.tenantId, person)).toEqual(returned);
       const { rows } = await adminPool.query<{ title: string; n: number }>(
         `SELECT properties ->> 'title' AS title, count(*)::int AS n FROM items
           WHERE tenant_id = $1 AND properties ->> 'title' IN ('Allergies', 'Vet') GROUP BY 1 ORDER BY 1`,
         [owner.tenantId],
       );
+      // One of the person's own "Allergies" and the one that came back under the returned page.
       expect(rows).toEqual([
-        { title: "Allergies", n: 1 },
+        { title: "Allergies", n: 2 },
         { title: "Vet", n: 1 },
       ]);
     });

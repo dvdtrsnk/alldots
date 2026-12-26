@@ -7,6 +7,7 @@ import { getSelfPersonId } from "../selfPerson.js";
 import { projectSubtreeIdsSql } from "../projects/projectTree.js";
 import { listProjectFiles, type ProjectFiles } from "./projectFiles.js";
 import type { TransferPart } from "./parts/part.js";
+import { crossingEdgeSql } from "./returnedValuesStore.js";
 import { readSystemSchema, requireDatabaseId, requireDefinition, type SystemSchema } from "./systemSchema.js";
 
 export interface ProjectSet {
@@ -74,7 +75,13 @@ export async function readProjectSet(
     databaseIds: [...databaseIds].sort(),
     fileCopyIds: files.copiedIds,
     personIds,
-    companyIds: await listLinked(client, [...moved, ...others], companiesId),
+    // Of a person, only the companies a copy for this project may show.
+    companyIds: [
+      ...new Set([
+        ...(await listLinked(client, moved, companiesId)),
+        ...(await listLinked(client, others, companiesId, rootItemId)),
+      ]),
+    ].sort(),
     selfPersonId,
     schema,
   };
@@ -147,16 +154,25 @@ async function listRowsOf(client: PoolClient, databaseIds: readonly string[]): P
   return ids(rows);
 }
 
-async function listLinked(client: PoolClient, itemIds: readonly string[], databaseId: string): Promise<string[]> {
+/** With `projectId`, without the links a return of another project made. */
+async function listLinked(
+  client: PoolClient,
+  itemIds: readonly string[],
+  databaseId: string,
+  projectId?: string,
+): Promise<string[]> {
+  const crossing = projectId === undefined ? "true" : crossingEdgeSql("relation", 3);
   const { rows } = await client.query<{ id: string }>(
     `SELECT DISTINCT linked.id
-       FROM (SELECT item_b AS id FROM item_relations WHERE tenant_id = app_tenant_default() AND item_a = ANY($1::uuid[])
+       FROM (SELECT item_b AS id FROM item_relations relation
+              WHERE tenant_id = app_tenant_default() AND item_a = ANY($1::uuid[]) AND ${crossing}
              UNION
-             SELECT item_a FROM item_relations WHERE tenant_id = app_tenant_default() AND item_b = ANY($1::uuid[])) edge
+             SELECT item_a FROM item_relations relation
+              WHERE tenant_id = app_tenant_default() AND item_b = ANY($1::uuid[]) AND ${crossing}) edge
        JOIN items linked ON linked.tenant_id = app_tenant_default() AND linked.id = edge.id
       WHERE linked.database_id = $2 AND linked.deleted_at IS NULL
       ORDER BY linked.id`,
-    [itemIds, databaseId],
+    projectId === undefined ? [itemIds, databaseId] : [itemIds, databaseId, projectId],
   );
   return ids(rows);
 }
