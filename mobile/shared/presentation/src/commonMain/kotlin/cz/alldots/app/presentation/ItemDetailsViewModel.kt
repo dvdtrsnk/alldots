@@ -1,5 +1,6 @@
 package cz.alldots.app.presentation
 
+import cz.alldots.app.core.LockRefusal
 import androidx.lifecycle.viewModelScope
 import cz.alldots.app.core.AppModuleKey
 import cz.alldots.app.core.FailureKind
@@ -170,6 +171,9 @@ class ItemDetailsViewModel internal constructor(
     /** The refusals of bound events in the space that this sheet shows no message for: from before it, or shown. */
     private var seenRefusals = dependencies.access?.bindingRefusals?.value.orEmpty()
 
+    /** [seenRefusals] of the writes refused because the event's calendar decides. */
+    private var seenLocks = dependencies.access?.lockRefusals?.value.orEmpty()
+
     /** The change waiting for the answer to [ItemDetailsState.askingScope]. */
     private var scoped: SheetChange? = null
 
@@ -185,8 +189,7 @@ class ItemDetailsViewModel internal constructor(
     /** The number of the repetition shown, and the version of the item that last showed the one before it. */
     private var repeatRevision = 0
     private var earlierRepeatVersion: String? = null
-    // An event of a space has no meeting: its attendance, invitations and participants stay personal.
-    private val meeting: EventAttendanceFlow? = if (kind == ItemKind.EVENT && dependencies.access == null) {
+    private val meeting: EventAttendanceFlow? = if (kind == ItemKind.EVENT) {
         EventAttendanceFlow(
             dependencies.attendance,
             viewModelScope,
@@ -308,6 +311,8 @@ class ItemDetailsViewModel internal constructor(
         }
         dependencies.access?.let { access ->
             viewModelScope.launch { access.bindingRefusals.collect { showBindingRefusal() } }
+            // The refused change is gone from what the device keeps, and the lock may be new, so both are read again.
+            viewModelScope.launch { access.lockRefusals.collect { if (showLockRefusal() && item != null) reread() } }
         }
         followAppModule(dependencies.enabledAppModules, AppModuleKey.HABITS) { enabled ->
             habitsEnabled = enabled
@@ -332,18 +337,19 @@ class ItemDetailsViewModel internal constructor(
 
     @Suppress("CyclomaticComplexMethod") // One branch per action.
     override fun onAction(action: ItemDetailsAction) {
-        val locked = readOnly || calendarBinding?.locks(dependencies.directory?.me) == true
-        if (action.ignoredBy(this, locked)) return
+        if (action.ignoredBy(this, readOnly) || (calendarLocked && action.changesCalendar())) return
         when (action) {
             ItemDetailsAction.Retry -> load(silent = false)
-            ItemDetailsAction.DismissNotice -> update { it.copy(notice = null, bindingRefused = false) }
+            ItemDetailsAction.DismissNotice ->
+                update { it.copy(notice = null, bindingRefused = false, refusal = null) }
             ItemDetailsAction.LoadChoices, is ItemDetailsAction.SearchProjects -> chooseProjects(action)
             ItemDetailsAction.Delete ->
                 if (staying()) delete(undoable = true) { dependencies.items.delete(it.kind, it.id) }
             ItemDetailsAction.DeleteFollowing ->
                 if (staying()) delete(undoable = false) { dependencies.items.deleteFollowing(it) }
             // The change was asked for while the person could still make it: a locked sheet only ends the question.
-            is ItemDetailsAction.ApplyScope -> answerScope(action.scope.takeUnless { locked || !staying() })
+            is ItemDetailsAction.ApplyScope ->
+                answerScope(action.scope.takeUnless { readOnly || calendarLocked || !staying() })
             ItemDetailsAction.CancelScope -> answerScope(null)
             is ItemDetailsAction.AnswerAttendance, is ItemDetailsAction.Invite, is ItemDetailsAction.RemoveAttendee ->
                 meeting?.handle(action)
@@ -375,6 +381,9 @@ class ItemDetailsViewModel internal constructor(
             is ItemDetailsAction.SelectProject -> if (staying()) selectProject(action)
         }
     }
+
+    /** Whether the fields the calendar holds cannot be changed; never for a task or a personal event. */
+    private val calendarLocked: Boolean get() = calendarBinding?.allowsCalendar == false
 
     /**
      * Whether the event stays where it is. While a share or an accepted merge takes it out of the personal calendar, or
@@ -552,6 +561,7 @@ class ItemDetailsViewModel internal constructor(
         hold(found)
         publish()
         showBindingRefusal()
+        showLockRefusal()
         readBeside()
         habit?.refresh()
         subtasks?.refresh()
@@ -777,8 +787,13 @@ class ItemDetailsViewModel internal constructor(
     /** The event a calendar binding and a merge proposal name: the series of an occurrence, else the event itself. */
     private fun masterId(): String = item?.let { it.series?.seriesId ?: it.id } ?: itemId
 
-    /** How many writes of the member's the server refused so far because the event of the sheet is bound. */
-    private fun bindingRefusals(): Int = dependencies.access?.bindingRefusals?.value?.get(masterId()) ?: 0
+    /**
+     * How many writes of the member's the server refused so far because the event of the sheet is bound or its calendar
+     * decides about it.
+     */
+    private fun bindingRefusals(): Int = dependencies.access?.let {
+        (it.bindingRefusals.value[masterId()] ?: 0) + (it.lockRefusals.value[masterId()] ?: 0)
+    } ?: 0
 
     /**
      * Shows the message of a write the server refused because the event of the sheet is synced with another member's
@@ -798,7 +813,19 @@ class ItemDetailsViewModel internal constructor(
      * refusal counted since [refusals]), else the notice of its failure.
      */
     private fun failed(kind: FailureKind, refusals: Int) {
-        if (bindingRefusals() != refusals) showBindingRefusal() else update { it.copy(notice = Failed(kind)) }
+        if (bindingRefusals() == refusals) return update { it.copy(notice = Failed(kind)) }
+        showBindingRefusal()
+        showLockRefusal()
+    }
+
+    /** [showBindingRefusal] of a write refused because the event's calendar decides; whether there was a new one. */
+    private fun showLockRefusal(): Boolean {
+        val refusals = dependencies.access?.lockRefusals?.value ?: return false
+        val event = masterId()
+        if (refusals[event] == seenLocks[event]) return false
+        seenLocks = refusals
+        update { it.copy(refusal = LockRefusal.EVENT_LOCKED) }
+        return true
     }
 
     /**
@@ -877,7 +904,8 @@ class ItemDetailsViewModel internal constructor(
                 bindingEnded = calendarBinding?.ended() == true,
                 responseGoesToCalendar = calendarBinding?.answersThroughCalendar(dependencies.directory?.me) == true,
                 cancelled = current.cancelled,
-                bindingReadOnly = calendarBinding?.locks(dependencies.directory?.me) == true,
+                bindingReadOnly = calendarLocked,
+                calendarLock = calendarBinding?.lock(current.calendarLock),
                 habit = habitsEnabled && habit?.tracked == true,
                 habitSaving = habit?.saving ?: false,
                 canTrackHabit = habitsEnabled && current.kind == ItemKind.TASK,

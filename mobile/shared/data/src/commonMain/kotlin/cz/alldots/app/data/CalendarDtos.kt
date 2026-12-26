@@ -74,6 +74,7 @@ internal data class TimelineEntryDto(
     val seriesId: String? = null,
     val occurrenceDate: String? = null,
     val attendance: String? = null,
+    val calendarLock: String? = null,
     val tasks: List<EventTaskDto>? = null,
     val hostEvent: HostEventDto? = null,
     val project: TimelineProjectDto? = null,

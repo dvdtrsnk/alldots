@@ -12,6 +12,7 @@ import cz.alldots.app.domain.ScheduleEditing
 import cz.alldots.app.domain.SyncAccountCalendars
 import cz.alldots.app.domain.Tenant
 import cz.alldots.app.domain.isEditable
+import cz.alldots.app.domain.isMovable
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.launch
@@ -146,7 +147,7 @@ class CalendarViewModel internal constructor(
     private fun moveToDay(itemId: String, day: String) {
         val entry = entryOf(itemId)
         val target = CalendarDay.parse(day)
-        if (entry != null && target != null && entry.isEditable) {
+        if (entry != null && target != null && entry.isMovable) {
             val schedule = ScheduleEditing.toDay(entry.schedule, target)
             if (schedule != entry.schedule) {
                 val from = scheduleShown(entry.id)
@@ -160,7 +161,8 @@ class CalendarViewModel internal constructor(
 
     private fun hold(itemId: String, mode: CalendarClipboardMode) {
         val entry = entryOf(itemId)
-        if (entry != null && entry.isEditable) {
+        val holds = if (mode == CalendarClipboardMode.CUT) entry?.isMovable else entry?.isEditable
+        if (entry != null && holds == true) {
             copied = entry
             update { it.copy(clipboard = CalendarClipboard(mode, entry.title), selectedItemId = null) }
         }
@@ -205,7 +207,7 @@ class CalendarViewModel internal constructor(
     private fun delete(itemId: String) {
         val entry = entryOf(itemId)
         update { it.copy(selectedItemId = null) }
-        if (entry != null && entry.isEditable) {
+        if (entry != null && entry.isMovable) {
             queued(entry.id, null, CalendarPlacing(entry.id, schedule = null, following = false)) { current, _ ->
                 edit.delete(current).then { undo?.deleted(current) }
             }

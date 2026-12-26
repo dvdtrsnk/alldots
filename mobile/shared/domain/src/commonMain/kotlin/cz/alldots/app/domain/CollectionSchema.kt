@@ -56,9 +56,26 @@ fun CollectionProperty.isWritable(origin: ValueKind = ValueKind.OWN, readOnly: B
     !system && kind != PropertyKind.FILE && kind != PropertyKind.IMAGE && origin != ValueKind.DERIVED &&
         (!readOnly || personal)
 
+/** The properties of an event that its calendar holds, which a [CollectionItem.calendarLock] keeps. */
+val CALENDAR_DECIDED_KEYS: Set<String> = setOf(
+    "name",
+    "date",
+    "endDate",
+    "timeFrom",
+    "timeTo",
+    "timeZone",
+    "place",
+    "description",
+    "url",
+    "recurrence",
+    "recurrenceEnd",
+    "calendar",
+)
+
 /** Whether a person may write the value of [property] on this item, as a viewer of its space with [readOnly]. */
 fun CollectionItem.canWrite(property: CollectionProperty, readOnly: Boolean = false): Boolean =
-    property.isWritable(origins[property.key]?.kind ?: ValueKind.OWN, readOnly)
+    property.isWritable(origins[property.key]?.kind ?: ValueKind.OWN, readOnly) &&
+        (calendarLock == null || property.key !in CALENDAR_DECIDED_KEYS)
 
 /** An order by a property of the database, or by an item timestamp ([systemKey] is `createdAt` or `updatedAt`). */
 data class SortSpec(val propertyKey: String?, val systemKey: String?, val descending: Boolean)

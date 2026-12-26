@@ -1,5 +1,7 @@
 package cz.alldots.app.domain
 
+import cz.alldots.app.core.EventLock
+
 /**
  * An item another item points at. [databaseKey] is `null` for a database a person created. [path] is, for a project
  * a picker offers, the names from its top-level project down to it, itself last; it is empty for anything else.
@@ -66,6 +68,8 @@ data class CollectionItem(
     val shared: Boolean = false,
     /** The person can only read it. */
     val readOnly: Boolean = false,
+    /** Why the calendar of an event of a space keeps this person from changing [CALENDAR_DECIDED_KEYS] of it. */
+    val calendarLock: EventLock? = null,
 )
 
 /** One collection connected to an item, with the filter that selects exactly the connected items. */

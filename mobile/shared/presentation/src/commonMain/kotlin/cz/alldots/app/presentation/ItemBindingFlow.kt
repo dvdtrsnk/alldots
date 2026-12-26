@@ -1,5 +1,6 @@
 package cz.alldots.app.presentation
 
+import cz.alldots.app.core.EventLock
 import cz.alldots.app.core.FailureKind
 import cz.alldots.app.domain.EventBinding
 import cz.alldots.app.domain.EventBindingRepository
@@ -57,11 +58,20 @@ internal class ItemBindingFlow(
     /** Whether the event has bindings and none of them is an active source of truth any more. */
     fun ended(): Boolean = read?.let { all -> all.bindings.isNotEmpty() && all.activeSourceOfTruth() == null } == true
 
-    /** Whether the content of the event is another member's to change: they sync it with their calendar. */
-    fun locks(me: String?): Boolean = read?.let {
-        val source = it.activeSourceOfTruth()
-        source != null && source.userId != me && !it.writeThrough
-    } == true
+    /**
+     * Whether the person may change what the calendar holds of the event; `false` until the bindings were read, so that
+     * nothing is changed that the server may refuse.
+     */
+    val allowsCalendar: Boolean get() = read?.canChange == true
+
+    /**
+     * Why the event's calendar keeps the person from changing it, `null` when it lets them. Until the bindings were read
+     * it is [known], the lock of the item the sheet shows.
+     */
+    fun lock(known: EventLock?): EventLock? {
+        val bindings = read ?: return known
+        return bindings.lock.takeUnless { bindings.canChange }
+    }
 
     /** Whether the person's answer to the event goes through their own calendar: it carries their invitation. */
     fun answersThroughCalendar(me: String?): Boolean = me != null && read?.bindings.orEmpty().any {

@@ -1,5 +1,6 @@
 package cz.alldots.app.presentation
 
+import cz.alldots.app.core.EventLock
 import cz.alldots.app.core.FailureKind
 
 enum class ItemPhase { LOADING, CONTENT, ERROR }
@@ -157,6 +158,8 @@ data class ItemState(
     val attribution: Attribution? = null,
     val picture: ItemPicture? = null,
     val move: ItemMoveView = ItemMoveView(),
+    /** Why the event's calendar keeps the person from changing what it holds and from deleting it. */
+    val calendarLock: EventLock? = null,
     /** What the person alone has tied to a project of a space, by collection. */
     val personalLinks: List<PersonalLinkGroup> = emptyList(),
     /**

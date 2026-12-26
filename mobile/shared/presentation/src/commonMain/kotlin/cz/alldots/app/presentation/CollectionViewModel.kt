@@ -163,7 +163,7 @@ class CollectionViewModel internal constructor(
             CollectionAction.ConfirmMove -> moveFlow?.confirm()
             CollectionAction.DismissMove -> moveFlow?.dismiss()
             CollectionAction.DismissWriteFailure -> {
-                update { it.copy(writeFailure = null, uploadFailure = null) }
+                update { it.copy(writeFailure = null, uploadFailure = null, refusal = null) }
                 tree.dismissRefusal()
             }
             is CollectionAction.Filter -> filter(action)

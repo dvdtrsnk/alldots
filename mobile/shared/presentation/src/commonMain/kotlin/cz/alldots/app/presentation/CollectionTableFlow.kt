@@ -1,5 +1,6 @@
 package cz.alldots.app.presentation
 
+import cz.alldots.app.core.LockRefusal
 import cz.alldots.app.core.FailureKind
 import cz.alldots.app.domain.CollectionDatabase
 import cz.alldots.app.domain.CollectionItem
@@ -218,6 +219,10 @@ internal class CollectionTableFlow(
         val chosen = ids.mapNotNull(current::item)
         val own = chosen.filterNot { it.readOnly }
         if (own.size < chosen.size) host.update { it.copy(writeFailure = Failed(FailureKind.REJECTED)) }
+        if (own.any { it.calendarLock != null }) {
+            host.update { it.copy(refusal = LockRefusal.EVENT_LOCKED) }
+            return
+        }
         val (busy, items) = own.partition { writing.isWriting(it.id) }
         afterWrites(busy, ::delete)
         if (items.isEmpty()) return

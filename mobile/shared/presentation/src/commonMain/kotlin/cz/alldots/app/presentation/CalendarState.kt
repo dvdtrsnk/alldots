@@ -1,5 +1,6 @@
 package cz.alldots.app.presentation
 
+import cz.alldots.app.core.EventLock
 import cz.alldots.app.core.FailureKind
 
 /** How much of the calendar a screen shows: a year of months, a month of days, or one day hour by hour. */
@@ -118,6 +119,8 @@ data class CalendarItem(
     /** One occurrence of a repeating event: a change or a removal asks whether it is for the later ones too. */
     val repeating: Boolean = false,
     val spaceId: String? = null,
+    /** Why the event's calendar keeps this person from moving or removing it, which its menu says. */
+    val calendarLock: EventLock? = null,
 )
 
 /** A day of the window: its items, and the sleep that ends on it (the morning band) and starts on it (evening). */

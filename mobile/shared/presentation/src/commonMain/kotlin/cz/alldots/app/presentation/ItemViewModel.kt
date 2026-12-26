@@ -154,7 +154,8 @@ class ItemViewModel internal constructor(
             is ItemAction.Picker -> picker.handle(action)
             is ItemAction.Page -> page.handle(action)
             is ItemAction.Preview -> preview.handle(action)
-            is ItemAction.Deletion -> deletion.handle(action)
+            // An event its calendar keeps is not deleted.
+            is ItemAction.Deletion -> if (detail?.item?.calendarLock == null) deletion.handle(action)
             is ItemAction.Project -> project.handle(action)
             is ItemAction.Navigate -> navigate(action)
         }

@@ -1,5 +1,7 @@
 package cz.alldots.app.presentation
 
+import cz.alldots.app.domain.EventAttendanceRepository
+import cz.alldots.app.domain.EventAttendance
 import androidx.lifecycle.viewModelScope
 import cz.alldots.app.core.AppModuleKey
 import cz.alldots.app.core.FailureKind
@@ -35,6 +37,8 @@ private class MeetingData(
     val tasks: List<MeetingTask>,
     val suggestions: List<MeetingSuggestion>,
     val recordings: List<RecordingEntry>,
+    /** `null` when it is not asked for or could not be read, which leaves what the page shows. */
+    val attendance: EventAttendance?,
 )
 
 /**
@@ -44,7 +48,8 @@ private class MeetingData(
  * what the server holds. A change reported while one is under way waits until that ended, and the page is then read once
  * more. While a recording of the event is being processed the page reads again on its own. A newer read supersedes the
  * one before it. In a shared space ([access]) the page is the space's, Transcripts is on, and a member who can only
- * read adds and finishes nothing; a page the server refuses them stays refused.
+ * read adds and finishes nothing; a page the server refuses them stays refused. A space also gives its [attendance],
+ * read with the page.
  */
 class MeetingViewModel internal constructor(
     private val eventId: String,
@@ -55,6 +60,7 @@ class MeetingViewModel internal constructor(
     changes: Flow<Unit> = emptyFlow(),
     enabledAppModules: Flow<Set<AppModuleKey>> = emptyFlow(),
     private val access: SpaceAccess? = null,
+    private val attendance: EventAttendanceRepository? = null,
 ) : ScreenViewModel<MeetingState, MeetingAction, MeetingEffect>(
     MeetingState(
         transcriptsEnabled = access != null,
@@ -208,7 +214,8 @@ class MeetingViewModel internal constructor(
             val transcribed = state.value.transcriptsEnabled
             val suggestions = async { if (transcribed) meetings.suggestions(page) else NOTHING_READ }
             val recorded = async { if (transcribed) recordings.list(page) else NOTHING_READ }
-            combine(event.await(), tasks.await(), suggestions.await(), recorded.await())
+            val invited = async { attendance?.attendance(page) as? RepositoryResult.Content }
+            combine(event.await(), tasks.await(), suggestions.await(), recorded.await(), invited.await()?.value)
         }
     }
 
@@ -270,10 +277,11 @@ private fun combine(
     tasks: RepositoryResult<List<MeetingTask>>,
     suggestions: RepositoryResult<List<MeetingSuggestion>>,
     recordings: RepositoryResult<List<RecordingEntry>>,
+    attendance: EventAttendance?,
 ): RepositoryResult<MeetingData> = event.then { found ->
     tasks.then { hosted ->
         suggestions.then { offered ->
-            recordings.map { recorded -> MeetingData(found, hosted, offered, recorded) }
+            recordings.map { recorded -> MeetingData(found, hosted, offered, recorded, attendance) }
         }
     }
 }
@@ -292,6 +300,7 @@ private fun MeetingData.toState(current: MeetingState): MeetingState = current.c
     projectColor = event.project?.color,
     companyName = event.company?.title,
     people = event.people.map { MeetingPersonRow(it.id, it.title) },
+    attendance = if (attendance == null) current.attendance else attendance.shownAttendance(),
     tasks = tasks.map { MeetingTaskRow(it.id, it.title, it.status, it.detail, busy = false) },
     // A read that began while Transcripts was on may end after it was switched off.
     suggestions = if (current.transcriptsEnabled) {

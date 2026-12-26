@@ -54,6 +54,10 @@ val CalendarEntry.isEditable: Boolean
     get() = (kind == CalendarEntryKind.EVENT || kind == CalendarEntryKind.TASK || kind == CalendarEntryKind.TRACE) &&
         (!readOnly || isVirtualOccurrence) && !memberReadOnly
 
+/** Whether a person may move, resize, cut or delete an entry: an [isEditable] one that no calendar lock keeps. */
+val CalendarEntry.isMovable: Boolean
+    get() = isEditable && calendarLock == null
+
 /**
  * The writes of the calendar, each guarded by the rule that decides whether it applies: only a stored event or task
  * can be moved, finished, copied or removed, only a task can be done, and only a task can be put into an event.
@@ -68,7 +72,7 @@ class EditCalendarEntry(internal val repository: CalendarRepository) {
         schedule: CalendarSchedule,
         over: CalendarSchedule? = null,
     ): RepositoryResult<Unit> = when {
-        !entry.isEditable || schedule == entry.schedule -> refused(entry.isEditable)
+        !entry.isMovable || schedule == entry.schedule -> refused(entry.isMovable)
         // A trace is a past day of a task's chain: only its time changes, the day stays.
         entry.kind == CalendarEntryKind.TRACE ->
             if (schedule.date == entry.date) repository.setTraceDayTime(entry, schedule) else refused(true)
@@ -146,7 +150,7 @@ class EditCalendarEntry(internal val repository: CalendarRepository) {
 
     /** Removes [entry]; with [following], an occurrence of a repeating event goes with every later one of its series. */
     suspend fun delete(entry: CalendarEntry, following: Boolean = false): RepositoryResult<Unit> = when {
-        !entry.isEditable || entry.kind == CalendarEntryKind.TRACE -> refused(false)
+        !entry.isMovable || entry.kind == CalendarEntryKind.TRACE -> refused(false)
         !following -> repository.delete(entry)
         entry.isRepeatingEvent -> repository.deleteFollowing(entry)
         else -> refused(false)
@@ -174,7 +178,7 @@ suspend fun EditCalendarEntry.rescheduleFollowing(
     schedule: CalendarSchedule,
     over: CalendarSchedule? = null,
 ): RepositoryResult<String> = when {
-    !entry.isRepeatingEvent || !entry.isEditable -> RepositoryResult.Failure(FailureKind.REJECTED)
+    !entry.isRepeatingEvent || !entry.isMovable -> RepositoryResult.Failure(FailureKind.REJECTED)
     schedule == entry.schedule -> RepositoryResult.Content(entry.seriesId.orEmpty())
     else -> repository.rescheduleFollowing(entry, schedule, over)
 }
