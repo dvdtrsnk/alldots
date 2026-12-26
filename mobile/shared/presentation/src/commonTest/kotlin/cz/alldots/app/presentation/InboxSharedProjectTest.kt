@@ -252,6 +252,21 @@ class InboxSharedProjectTest : InboxSpaceFixture() {
         vm.close()
     }
 
+    @Test fun `the proposed project picked again after a personal one stays through a refresh`() =
+        runTest(dispatcher) {
+            val stacks = arrayOf(stackOf(proposing(card(), "g1")), stackOf(proposing(card(), "p1")))
+            val vm = viewModel(ScriptedInbox(*stacks))
+            choosePersonal(vm)
+            runCurrent()
+            chooseGarden(vm)
+
+            vm.onAction(InboxAction.Refresh)
+            runCurrent()
+
+            assertEquals(HOME, vm.target())
+            vm.close()
+        }
+
     @Test fun `a shared project the person picked stays through a new computation`() = runTest(dispatcher) {
         for (card in listOf(card(), cardOf(InboxCardKind.EVENT))) {
             val vm = viewModel(ScriptedInbox(stackOf(card), stackOf(proposing(card, "g0"))))

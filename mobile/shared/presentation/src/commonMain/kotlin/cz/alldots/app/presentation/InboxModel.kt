@@ -194,6 +194,14 @@ internal class InboxModel {
         looked.remove(cardId)
     }
 
+    /**
+     * The person picked a shared project for [card]: the own project the card holds now is one they have seen, so it is
+     * no new value that would take their pick away. A card not looked at yet is left so.
+     */
+    fun sawOwnProject(card: InboxCard) {
+        if (card.id in looked) looked[card.id] = card.idsOf(InboxFieldKeys.PROJECT).firstOrNull()
+    }
+
     private fun endEarlierProposal(card: InboxCard) {
         if (card.id !in looked || looked[card.id] == card.idsOf(InboxFieldKeys.PROJECT).firstOrNull()) return
         if (destinations[card.id]?.project?.id == looked[card.id]) destinations.remove(card.id)
