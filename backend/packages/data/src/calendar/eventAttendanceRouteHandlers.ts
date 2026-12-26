@@ -39,6 +39,7 @@ import { recurrenceDatesInZone } from "./recurrenceExpansion.js";
 import { EVENT_RECURRENCE_ID_PROPERTY_KEY, formatLocalStart } from "./syncedEventFields.js";
 import type { RemoteEvent, RemoteParticipant } from "./sync/adapter.js";
 import { attendeeRights } from "./sync/attendeeRights.js";
+import { storedEvent } from "./sync/boundEventCopy.js";
 import { BOUND_EVENT_RESPONSE_PROPERTY_KEY } from "./sync/boundEventReplyHooks.js";
 import { enqueueCalendarAttendeesChange, MAX_ATTENDEES_PER_CHANGE } from "./sync/attendeesChangeJob.js";
 import { readCalendarSyncAccount } from "./sync/calendarAccountSyncJob.js";
@@ -346,15 +347,14 @@ async function readOwnCopy(
   const stored =
     (await getBoundEventRemoteStateOfSpaceEvent(client, spaceId, target.event.id, calendarItemId)) ??
     (await getBoundEventRemoteStateOfSpaceEvent(client, spaceId, target.seriesItemId, calendarItemId));
-  if (stored === null) return null;
-  const snapshot = baseSnapshotSchema.safeParse(stored.baseSnapshot);
-  if (!snapshot.success) return null;
+  const [version] = stored === null ? [] : storedEvent(stored);
+  if (stored === null || version === undefined) return null;
   const accountItemId = await getAccountOfCalendar(client, ids, stored.calendarItemId);
   const account = accountItemId === null ? null : await getItemById(client, ids.mailboxesDatabaseId, accountItemId);
   if (account === null) return null;
   const calendar = await getItemById(client, ids.calendarsDatabaseId, stored.calendarItemId);
   return {
-    meeting: snapshot.data,
+    meeting: version,
     ownAddresses: await accountOwnAddresses(client, account.id, account.properties),
     readOnly: calendar === null || calendar.properties.readOnly === true,
   };

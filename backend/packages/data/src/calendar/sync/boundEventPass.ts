@@ -118,7 +118,7 @@ import {
   withSeriesDetails,
   withStoredDetails,
 } from "./remoteEventPatch.js";
-import { invitationOf, ownOrganizerOf, readCopyFacts } from "./syncedInvitations.js";
+import { invitationOf, ownOrganizerOf } from "./syncedInvitations.js";
 import {
   boundStateKey,
   deleteReplacedCopy,
@@ -129,6 +129,7 @@ import {
   tellOpenRecord,
   unsettledBaseOf,
   isDeletedIn,
+  readSeriesCopyFacts,
   isNewSeriesVersion,
   leftToMerge,
   ownSourceCopy,
@@ -714,10 +715,10 @@ async function applyUnlessRefused(
     for (const day of exceptionDaysOf(row, kept)) exceptionDays.add(day);
   }
   const calendarFacts =
-    change.kind === "cancel" || seriesRemoteIdOf(row) !== null
+    change.kind === "cancel"
       ? null
       : await inPersonalTenantOf(pool, binding.userId, (client) =>
-          readCopyFacts(client, ids, row.calendarItemId, change.event),
+          readSeriesCopyFacts(client, ids, pass, row, change.event),
         );
   try {
     return await applyBoundChangeWithMove(pool, change, {
