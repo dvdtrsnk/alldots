@@ -2750,13 +2750,13 @@
         "cs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Prostor nemá žádné otevřené projekty."
+            "value" : "Žádný otevřený sdílený projekt."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "The space has no open projects."
+            "value" : "There is no open shared project."
           }
         }
       }
@@ -2782,13 +2782,29 @@
         "cs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Pošta zůstává jen tvoje: členové prostoru nevidí vlákno ani vazbu."
+            "value" : "Konverzaci uvidí všichni v projektu. Před přidáním se vás aplikace zeptá."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "The mail stays yours: members of the space see neither the thread nor the link."
+            "value" : "Everybody in the project will see the conversation. You will be asked before it is added."
+          }
+        }
+      }
+    },
+    "mail.space.picker.retry" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zkusit znovu"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Try again"
           }
         }
       }

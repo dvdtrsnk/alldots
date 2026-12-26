@@ -1,5 +1,6 @@
 package cz.alldots.app.presentation
 
+import cz.alldots.app.core.FailureKind
 import cz.alldots.app.domain.InboxCard
 import cz.alldots.app.domain.InboxCardKind
 import cz.alldots.app.domain.InboxControl
@@ -20,6 +21,8 @@ import kotlin.test.assertTrue
 /** The shared projects in the project field of an Inbox card. */
 @OptIn(ExperimentalCoroutinesApi::class)
 class InboxSharedProjectTest : InboxSpaceFixture() {
+    private val OFFLINE_EDIT = RepositoryResult.Failure(FailureKind.UNAVAILABLE)
+
     private val withoutProject = InboxSchema(
         "event",
         listOf(InboxGroup("main", listOf(InboxField("name", InboxControl.TEXT, label = "Name")))),
@@ -165,6 +168,27 @@ class InboxSharedProjectTest : InboxSpaceFixture() {
                 vm.close()
             }
         }
+
+    @Test fun `a card whose project Semp's proposal returns to starts at it again`() = runTest(dispatcher) {
+        val proposed = proposing(card(), "g1")
+        for (reset in listOf(true, false)) {
+            val inbox = ScriptedInbox(stackOf(proposed), stackOf(proposed))
+            if (reset) {
+                inbox.onReset = { RepositoryResult.Content(proposed) }
+            } else {
+                inbox.onEdit = { _, _ -> OFFLINE_EDIT }
+            }
+            val vm = viewModel(inbox)
+
+            choosePersonal(vm)
+            runCurrent()
+            if (reset) vm.onAction(InboxAction.Reset("a"))
+            runCurrent()
+
+            assertEquals(HOME, vm.target())
+            vm.close()
+        }
+    }
 
     @Test fun `a shared project the person picked stays through a new computation`() = runTest(dispatcher) {
         for (card in listOf(card(), cardOf(InboxCardKind.EVENT))) {

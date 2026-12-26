@@ -41,7 +41,7 @@ class HttpMailSpaceRepository(private val api: AuthenticatedApi) : MailSpaceRepo
             putTarget(project)
             put("dryRun", true)
         }
-        return api.send(HttpMethod.Put, linkPath(threadId), body = body.toString(), goesLast = true)
+        return api.send(HttpMethod.Put, linkPath(threadId), body = body.toString(), goesLast = true, readsOnly = true)
             .naming(project)
             .decode<MailSharePreviewAnswerDto>()
             .map { (preview) ->

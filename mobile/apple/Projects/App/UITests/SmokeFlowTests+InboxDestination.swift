@@ -22,10 +22,9 @@ extension SmokeFlowTests {
         XCTAssertTrue(field.waitForExistence(timeout: 15), "The seeded card must have the field of its project")
 
         pickTheSharedProject(in: app, from: field)
-        let shared = app.descendants(matching: .any)
-            .matching(NSPredicate(format: "label CONTAINS %@", UITestServer.projectName))
-            .firstMatch
-        XCTAssertTrue(shared.waitForExistence(timeout: 5), "The card must name the shared project it goes into")
+        let notice = app.descendants(matching: .any)[InboxIdentifiers.destinationNotice].firstMatch
+        XCTAssertTrue(notice.waitForExistence(timeout: 5), "The card must say who will see what it creates")
+        XCTAssertTrue(notice.label.contains(UITestServer.projectName), "...and name the shared project")
 
         app.descendants(matching: .any)[InboxIdentifiers.approve].firstMatch.tap()
         let undo = app.descendants(matching: .any)[InboxIdentifiers.toastUndo].firstMatch

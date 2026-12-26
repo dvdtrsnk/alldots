@@ -40,6 +40,8 @@ internal class InboxProposalFlow(private val context: InboxFlowContext) {
                     is Answer.Rejected -> context.changeFailed(cardId, InboxProblem.EDIT, answer.kind)
                     is Answer.Done -> {
                         model.replace(answer.value)
+                        model.lookAgain(cardId)
+                        model.adoptProposals()
                         context.render()
                     }
                 }

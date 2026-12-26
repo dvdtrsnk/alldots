@@ -46,6 +46,9 @@ private extension MailSpacePickerSheet {
                 ProgressView().frame(maxWidth: .infinity)
             case .failed:
                 Text("mail.space.picker.failed", bundle: .module).foregroundStyle(Theme.Colors.secondaryText)
+                Button { send(.retryProjects) } label: { Text("mail.space.picker.retry", bundle: .module) }
+                    .listRowButton()
+                    .accessibilityIdentifier(MailIdentifiers.spacePickerRetry)
             case .ready where picker.projects.isEmpty:
                 Text("mail.space.picker.empty", bundle: .module).foregroundStyle(Theme.Colors.secondaryText)
             case .ready:
@@ -57,7 +60,9 @@ private extension MailSpacePickerSheet {
     }
 
     func row(_ project: ProjectRef) -> some View {
-        let isLinked = state.links.contains { $0.project.projectId == project.id }
+        let isLinked = state.links.contains {
+            $0.project.spaceId == project.spaceId && $0.project.projectId == project.id
+        }
         return Button {
             if let spaceId = project.spaceId { send(.link(spaceId: spaceId, projectId: project.id)) }
         } label: {

@@ -135,7 +135,7 @@ class InboxMailOffersLiveSDKTest {
             }
         }
         inbox.close()
-        return shown.picker!!.options.map { it.id to it.spaceId }
+        return checkNotNull(shown.picker).options.map { it.id to it.spaceId }
     }
 
     @Test fun `a card is offered the shared project the person owns`() = runBlocking<Unit> {
@@ -155,7 +155,7 @@ class InboxMailOffersLiveSDKTest {
         }
         assertEquals(
             setOf("garden" to OWNED_SPACE, "hall" to EDITED_SPACE),
-            shown.space.picker!!.projects.map { it.id to it.spaceId }.toSet(),
+            checkNotNull(shown.space.picker).projects.map { it.id to it.spaceId }.toSet(),
         )
         thread.close()
     }

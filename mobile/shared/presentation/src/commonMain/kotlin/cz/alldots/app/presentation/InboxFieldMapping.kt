@@ -1,3 +1,5 @@
+@file:Suppress("TooManyFunctions") // The one mapping of a card's fields: each function answers one part of a field.
+
 package cz.alldots.app.presentation
 
 import cz.alldots.app.domain.AUTO_LANGUAGE
@@ -81,6 +83,18 @@ private fun InboxModel.selectedItems(
                 .toItem(selected = true, isShared = isShared(id))
         }
     }
+}
+
+/**
+ * The choices of [field] the person can pick. A shared project is one only in the project field of a card that may go
+ * into its space, and only when they own it; the project field a card got beside its editor has, besides those, "none".
+ */
+internal fun InboxModel.offeredChoices(card: InboxCard, field: InboxField): List<InboxChoice> {
+    val all = choicesFor(card, field)
+    val projectField = field.key == InboxFieldKeys.PROJECT
+    val spaces = if (projectField && card.space != null) ownedSpaceIds() else emptySet()
+    val added = projectField && !card.hasProjectField()
+    return all.filter { if (it.spaceId == null) !added || it.none else it.spaceId in spaces }
 }
 
 internal fun InboxModel.fieldState(card: InboxCard, field: InboxField, missing: Set<String>): InboxFieldState {

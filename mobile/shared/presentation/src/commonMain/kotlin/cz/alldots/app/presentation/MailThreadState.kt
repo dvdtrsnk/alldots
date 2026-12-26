@@ -169,7 +169,7 @@ sealed interface MailThreadAction {
     /** Saves an attachment of a message into Files. */
     data class SaveAttachment(val emailId: String, val attachmentId: String) : Fetch
 
-    /** Copies an attachment of a message into the space the thread is linked to. */
+    /** Copies an attachment of a message into [project], one of the shared projects the thread is linked to. */
     data class CopyAttachment(
         val emailId: String,
         val attachmentId: String,

@@ -3,6 +3,7 @@ package cz.alldots.app.presentation
 import cz.alldots.app.core.FailureKind
 import cz.alldots.app.core.MailSharePreview
 import cz.alldots.app.core.MailSpaceRefusal
+import cz.alldots.app.core.ProjectRef
 import cz.alldots.app.core.SpaceRole
 import cz.alldots.app.domain.MailSpaceItemRef
 import cz.alldots.app.domain.MailSpaceProject
@@ -216,6 +217,64 @@ class MailThreadLinksTest : MailThreadSpaceFixture() {
         val vm = open(linked)
 
         assertEquals(MailSpaceProjectPhase.ERROR, vm.link?.phase)
+        vm.close()
+    }
+
+    @Test fun `a lost space takes its question and suggestion, and no late answer brings them back`() =
+        runTest(dispatcher) {
+            val gate = CompletableDeferred<Unit>()
+            val late = answersLate(gate, RepositoryResult.Content(MailSharePreview(1, 0, 0, false)))
+            val vm = open(suggesting, writes = ScriptedMailSpaceRepository(previews = MailCall(late)))
+            vm.space(MailThreadSpaceAction.Link("s1", "p1"))
+            runCurrent()
+
+            lostSpaces.emit("s1")
+            gate.complete(Unit)
+            runCurrent()
+
+            assertNull(vm.space.question)
+            assertNull(vm.space.suggested)
+            vm.close()
+        }
+
+    @Test fun `a read of the projects on its way when a space is lost does not bring its projects back`() =
+        runTest(dispatcher) {
+            shareBoth()
+            val gate = CompletableDeferred<Unit>()
+            val vm = open(unlinked)
+            var reads = 0
+            catalog.openStep = {
+                if (reads++ == 0) {
+                    gate.await()
+                    RepositoryResult.Content(listOf(GARDEN, HALL))
+                } else {
+                    RepositoryResult.Content(listOf(HALL))
+                }
+            }
+            vm.space(MailThreadSpaceAction.OpenPicker)
+            runCurrent()
+
+            projects.listed = listOf(sharedProject(CLUB, "c0"))
+            lostSpaces.emit("s1")
+            gate.complete(Unit)
+            runCurrent()
+
+            assertEquals(listOf(HALL), vm.space.picker?.projects)
+            vm.close()
+        }
+
+    @Test fun `neither a personal project nor one that can only be read is offered`() = runTest(dispatcher) {
+        val personal = ProjectRef("x1", "Own")
+        val readOnly = ProjectRef("p1", "Zahrada", spaceId = "s1", readOnly = true)
+        catalog.open = RepositoryResult.Content(listOf(personal, readOnly, HALL))
+        shareBoth()
+        val vm = open(suggesting)
+
+        vm.space(MailThreadSpaceAction.OpenPicker)
+        runCurrent()
+
+        assertEquals(listOf(HALL), vm.space.picker?.projects)
+        assertNull(vm.space.suggested)
         vm.close()
     }
 }

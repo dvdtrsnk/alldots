@@ -261,7 +261,7 @@ class OfflineLayer internal constructor(
             is RepositoryResult.Failure -> ApiResponse.Failure(sent.kind, null)
             is RepositoryResult.Content -> transmit(request.resolved(sent.value)).also { response ->
                 if (response is ApiResponse.Success) {
-                    wrote()
+                    if (!request.readsOnly) wrote()
                 } else {
                     state.locked { state.freshness.wrote() }
                     observed(response)

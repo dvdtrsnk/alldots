@@ -51,6 +51,7 @@ enum MailIdentifiers {
     static let spaceLinkRemove = "mail.thread.space.link.remove"
     static let spacePicker = "mail.thread.space.picker"
     static let spacePickerClose = "mail.thread.space.picker.close"
+    static let spacePickerRetry = "mail.thread.space.picker.retry"
     /// Followed by the project id.
     static let spacePickerProjectPrefix = "mail.thread.space.picker.project."
     static let spaceFailure = "mail.thread.space.failure"

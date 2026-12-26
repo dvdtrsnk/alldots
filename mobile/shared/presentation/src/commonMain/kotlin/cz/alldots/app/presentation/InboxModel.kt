@@ -186,6 +186,14 @@ internal class InboxModel {
         open.filter { it.space != null }.forEach(::adoptProposal)
     }
 
+    /**
+     * Forgets which own project of card [cardId] was looked at, for a card that returns to what it held: its own project
+     * is taken again as a proposal.
+     */
+    fun lookAgain(cardId: String) {
+        looked.remove(cardId)
+    }
+
     private fun endEarlierProposal(card: InboxCard) {
         if (card.id !in looked || looked[card.id] == card.idsOf(InboxFieldKeys.PROJECT).firstOrNull()) return
         if (destinations[card.id]?.project?.id == looked[card.id]) destinations.remove(card.id)
@@ -213,18 +221,6 @@ internal class InboxModel {
 
     /** Whether [id] is the root of a shared project the person owns. */
     fun isShared(id: String?): Boolean = owned.any { it.id == id }
-
-    /**
-     * The choices of [field] the person can pick. A shared project is one only in the project field of a card that may go
-     * into its space, and only when they own it; the project field a card got beside its editor has, besides those, "none".
-     */
-    fun offeredChoices(card: InboxCard, field: InboxField): List<InboxChoice> {
-        val all = choicesFor(card, field)
-        val projectField = field.key == InboxFieldKeys.PROJECT
-        val spaces = if (projectField && card.space != null) ownedSpaceIds() else emptySet()
-        val added = projectField && !card.hasProjectField()
-        return all.filter { if (it.spaceId == null) !added || it.none else it.spaceId in spaces }
-    }
 
     /** The shared project the card goes into, as the one value of its project field; `null` for any other field. */
     fun chosenShared(card: InboxCard, field: InboxField): ProjectRef? =

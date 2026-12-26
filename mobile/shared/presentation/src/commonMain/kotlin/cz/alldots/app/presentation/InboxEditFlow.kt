@@ -107,7 +107,11 @@ internal class InboxEditFlow(
             if (pending > 0) model.writing[cardId] = pending else model.writing.remove(cardId)
             when (answer) {
                 null -> context.render()
-                is Answer.Rejected -> context.changeFailed(cardId, InboxProblem.EDIT, answer.kind)
+                is Answer.Rejected -> {
+                    // A card with a project of its own gets it back when the write of the person's pick was refused.
+                    if (current?.hasProjectField() == true) model.lookAgain(cardId)
+                    context.changeFailed(cardId, InboxProblem.EDIT, answer.kind)
+                }
                 is Answer.Done -> saved(cardId, answer.value, pending)
             }
         }

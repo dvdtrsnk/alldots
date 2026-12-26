@@ -23,6 +23,7 @@ private extension InboxDestinationView {
     func notice(_ destination: InboxDestination) -> some View {
         VStack(alignment: .leading, spacing: Theme.Spacing.small) {
             Text(destination.target.sharedText)
+                .accessibilityIdentifier(InboxIdentifiers.destinationNotice)
             if let shared = destination.shared { list(shared) }
             if let omitted = destination.omittedText { Text(omitted) }
         }

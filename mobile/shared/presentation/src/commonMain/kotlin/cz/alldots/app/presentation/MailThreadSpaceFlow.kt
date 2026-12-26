@@ -162,6 +162,8 @@ internal class MailThreadSpaceFlow(
                 madeTask = it.madeTask?.takeIf { made -> made.item.spaceId != spaceId },
             )
         }
+        suggest()
+        if (projectsJob?.isActive == true && host.state.space.picker != null) readProjects()
         if (writableJob?.isActive == true) followSpaces()
     }
 

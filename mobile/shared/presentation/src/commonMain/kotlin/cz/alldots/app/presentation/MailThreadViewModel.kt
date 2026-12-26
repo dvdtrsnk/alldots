@@ -40,13 +40,14 @@ import kotlinx.coroutines.withContext
  * [MailThreadAction.LoadBody], by opening the message again or by a reload of the thread. Each message and each
  * attachment save keeps its own state, so one slow provider fetch holds up nothing else.
  *
- * A person who owns a space can link the thread to a project there and make a task or copy an attachment into it
- * ([MailThreadSpaceFlow], [MailThreadFetchFlow]). The thread and the owned spaces are read again after each of these
- * that the server carried out or gave a [cz.alldots.app.core.MailSpaceRefusal], and after every link that failed: a
- * task and a copy name the link that is shown, which the server refuses when it has another one, so until a read
- * answers neither is sent ([throughLink]). A space the person lost ([lostSpaces]) takes the link with it, and [changes]
- * of what the device keeps read the owned spaces and the names of the link again. Each of [mailChanges] reads the
- * thread itself again, quietly.
+ * A person who owns or edits a shared project can add the thread to several of them, each after a confirmation, and
+ * make a task or copy an attachment into one it is linked to ([MailThreadSpaceFlow], [MailThreadFetchFlow]). The thread
+ * and the shared projects the person may edit are read again after each of these that the server carried out or gave a
+ * [cz.alldots.app.core.MailSpaceRefusal], and after every link that failed: a task and a copy name a shown link, which
+ * the server refuses when the thread has it no longer, so until a read answers neither is sent ([throughLink]). A space
+ * the person lost ([lostSpaces]) takes its own links, suggestion and question with it, and [changes] of what the device
+ * keeps read the shared projects and the names of the links again. Each of [mailChanges] reads the thread itself again,
+ * quietly.
  */
 @Suppress("TooManyFunctions") // The one owner of the thread: each way it changes is a function.
 @OptIn(FlowPreview::class)

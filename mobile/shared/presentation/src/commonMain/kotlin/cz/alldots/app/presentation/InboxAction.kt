@@ -1,7 +1,5 @@
 package cz.alldots.app.presentation
 
-/** An [InboxAction] of the choice where a card goes. */
-
 /** An [InboxAction] of the notice about what an approval created. */
 sealed interface InboxResultAction : InboxAction
 

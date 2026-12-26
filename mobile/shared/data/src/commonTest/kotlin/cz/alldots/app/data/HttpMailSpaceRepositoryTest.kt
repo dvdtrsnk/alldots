@@ -11,8 +11,12 @@ import cz.alldots.app.domain.MailSpaceTask
 import cz.alldots.app.domain.RepositoryResult
 import io.ktor.http.HttpStatusCode
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.launchIn
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
@@ -80,6 +84,19 @@ class HttpMailSpaceRepositoryTest {
         assertEquals(RepositoryResult.Content(MailSharePreview(3, 2, 5_000_000_000, false)), answer)
         assertEquals(listOf("PUT $LINK"), recorder.sent())
         assertEquals(Json.parseToJsonElement("""{$TARGET,"dryRun":true}"""), recorder.bodyJson())
+    }
+
+    @Test fun `a preview announces no change`() = runTest {
+        val preview = """{"preview":{"messages":1,"attachments":0,"attachmentBytes":0,"attachmentsKnown":true}}"""
+        val recorder = server(preview)
+        var announced = 0
+        val listening = recorder.api.changes.events.onEach { announced++ }
+            .launchIn(TestScope(UnconfinedTestDispatcher(testScheduler)))
+
+        HttpMailSpaceRepository(recorder.api).preview("t1", project)
+
+        assertEquals(0, announced)
+        listening.cancel()
     }
 
     @Test fun `a preview a server cannot give is a failure`() = runTest {
