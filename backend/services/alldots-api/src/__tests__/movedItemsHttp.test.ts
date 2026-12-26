@@ -144,6 +144,16 @@ describe("a request whose item moved", () => {
     });
     const markdown = `${base}/api/items/${project.dig}/page.md`;
     answers.page = await call(owner, "PUT", markdown, "Offline text\n", { "If-Match": project.etag });
+    // A move gives the page a new version. The device then reads it where the refusal says it is and sends its merge,
+    // which is its own text while the server's is still the one it wrote against.
+    if (answers.page.status === 409) {
+      const space = answers.page.space === "personal" ? "" : `/api/spaces/${answers.page.space}`;
+      const moved = `${space}/api/items/${project.dig}/page.md`;
+      const { etag } = await call(owner, "GET", moved);
+      const merged = await call(owner, "PUT", moved, "Offline text\n", { "If-Match": etag ?? "" });
+      // Sent where the item is, the answer names no other place; the refusal did.
+      answers.page = merged.status === 200 ? { ...merged, space: answers.page.space } : merged;
+    }
     answers.delete = await call(owner, "DELETE", `${items}/${project.water}`);
     return answers;
   }
@@ -200,6 +210,9 @@ describe("a request whose item moved", () => {
     const status = await statusOf(owner, "", project.tasks);
     const shared: SharedProject = await shareWithEditor(harness.adminPool, harness.runtimePool, owner, project.id);
 
+    const page = `/api/items/${project.dig}/page.md`;
+    const stale = await call(owner, "PUT", page, "Stale\n", { "If-Match": project.etag });
+    expect(stale).toMatchObject({ status: 409, space: shared.spaceId });
     const inSpace = await replayDay(owner, "", { ...project, status });
     // The status property stays at home, so the option is made there and goes to the space with its first use.
     expect(statuses(inSpace)).toEqual({ ...everyAnswer(shared.spaceId), option: null });

@@ -159,7 +159,7 @@ describe("a late write to what moved", () => {
     });
     expect(badText.status).toBe(400);
     const badField = await call(owner, "POST", `/api/items/${project.dig}/page/insert`, {
-      placement: { at: "end" },
+      placement: "end",
       markdown: "x",
       nope: 1,
     });

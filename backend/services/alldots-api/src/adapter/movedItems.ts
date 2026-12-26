@@ -8,6 +8,8 @@ import {
   adaptItemValues,
   canPoint,
   ConflictError,
+  createChokePoint,
+  ValidationError,
   ChokePointError,
   findActionItemTask,
   getItemsByIdsIncludingDeleted,
@@ -214,6 +216,7 @@ export const STAYING_ROUTES: ReadonlySet<string> = new Set([
 const CONTAINER_KEYS: ReadonlySet<string> = new Set(["project", "parent"]);
 
 const CREATE_ROUTE = "POST /api/databases/:id/items";
+const ACTION_ITEM_TASK_ROUTE = "POST /api/transcripts/:id/action-items/:actionItemId/task";
 const PATCH_ROUTE = "PATCH /api/items/:id";
 const PERSONAL_ROUTE = "PUT /api/items/:id/personal";
 
@@ -275,6 +278,38 @@ export interface RouteAnswer {
   status: number;
   body: unknown;
 }
+
+/** A value that is one id as a whole, in the lowercase the database answers with; anything else as it is. */
+function canonicalId(value: unknown): unknown {
+  return typeof value === "string" && uuid.safeParse(value).success ? value.toLowerCase() : value;
+}
+
+/**
+ * The request as everything here reads it: the ids of its path and of the links its body asks for in the lowercase
+ * they are compared in. Other values of the body are the client's own and stay as sent.
+ */
+export function enteringRequest(request: FollowedRequest): FollowedRequest {
+  const params = Object.fromEntries(
+    Object.entries(request.params).map(([name, value]) => [name, String(canonicalId(value))]),
+  );
+  const body = request.body;
+  if (!isRecord(body)) return { ...request, params };
+  const relations = relationsSchema.safeParse(body.relations);
+  return {
+    ...request,
+    params,
+    body: {
+      ...body,
+      ...("targetItemId" in body ? { targetItemId: canonicalId(body.targetItemId) } : {}),
+      ...("expectedTargetItemId" in body ? { expectedTargetItemId: canonicalId(body.expectedTargetItemId) } : {}),
+      ...(relations.success
+        ? { relations: relations.data.map((r) => ({ ...r, targetItemIds: r.targetItemIds.map(canonicalId) })) }
+        : {}),
+    },
+  };
+}
+
+const relationsSchema = z.array(z.looseObject({ targetItemIds: z.array(z.unknown()) }));
 
 /** Runs the route once, in the member's space or, without one, in the session's tenant. */
 export type ExecuteRoute = (
@@ -528,7 +563,7 @@ async function actionItemTaskMadeThere(
   source: TranslationSource,
 ): Promise<string | null> {
   const { id, actionItemId } = request.params;
-  if (request.route !== "POST /api/transcripts/:id/action-items/:actionItemId/task") return null;
+  if (request.route !== ACTION_ITEM_TASK_ROUTE) return null;
   if (id === undefined || actionItemId === undefined) return null;
   const place = "place" in source ? source.place : personalPlace(user);
   return inPlace(user, place, () => withTransaction(pool, (client) => findActionItemTask(client, id, actionItemId)));
@@ -622,6 +657,7 @@ async function answerMovedCreate(pool: Pool, request: FollowedRequest, moved: Mo
   });
   if (body === null) throw moved;
   request.res.setHeader(SPACE_HEADER, place.member ? place.tenantId : "personal");
+  if (request.route === ACTION_ITEM_TASK_ROUTE) return { status: 200, body: { taskId: moved.itemId } };
   return { status: 201, body };
 }
 
@@ -838,12 +874,21 @@ async function createWithPointers(
     for (const targetId of relation.targetItemIds) {
       const target = moved.get(targetId);
       if (!target) continue;
-      await writePointerEdge(
+      const pointed = await writePointerEdge(
         pool,
         user,
         { subjectId: itemId, subject: place, targetId, target, propertyKey: relation.propertyKey },
         {},
       );
+      if (pointed) continue;
+      // The target left after the check above: the create is refused as for a missing one, and its item goes to the trash.
+      await inPlace(user, place, () =>
+        createChokePoint(pool).softDeleteItem(request.params.id ?? "", itemId, user.userId, { writerKind: "user" }),
+      );
+      throw new ValidationError("Relation target does not exist", {
+        field: relation.propertyKey,
+        code: "targetNotFound",
+      });
     }
   }
   return answer;
@@ -860,7 +905,8 @@ export interface PageRequest {
 /** Where the page's item lives when the tenant the request names does not have it. */
 async function movedPage(pool: Pool, page: PageRequest) {
   // A malformed id was refused as such and names nothing to look for.
-  if (uuidsIn(page.itemId)[0] !== page.itemId) return null;
+  if (!uuid.safeParse(page.itemId).success) return null;
+  const itemId = page.itemId.toLowerCase();
   // In the space form a run credential is no session and stays the unknown-space 404.
   const session = await (page.spaceId === undefined
     ? authenticateRequest(pool, page.req)
@@ -869,13 +915,13 @@ async function movedPage(pool: Pool, page: PageRequest) {
   const places = await listPlaces(pool, user);
   const requested = places.find((place) => place.tenantId === (page.spaceId ?? session.tenantId));
   if (requested) {
-    const target = (await locateMovedItems(pool, user, requested.tenantId, [page.itemId])).get(page.itemId);
+    const target = (await locateMovedItems(pool, user, requested.tenantId, [itemId])).get(itemId);
     return { session, user, requested, source: { place: requested }, target };
   }
   if (page.spaceId === undefined || !(await isEndedProjectSpace(pool, user.userId, page.spaceId))) return null;
   const personal = personalPlace(user);
-  const onward = (await locateMovedItems(pool, user, personal.tenantId, [page.itemId])).get(page.itemId);
-  const home = onward ?? ((await itemsHeldIn(pool, user, personal, [page.itemId])).size > 0 ? personal : undefined);
+  const onward = (await locateMovedItems(pool, user, personal.tenantId, [itemId])).get(itemId);
+  const home = onward ?? ((await itemsHeldIn(pool, user, personal, [itemId])).size > 0 ? personal : undefined);
   return { session, user, requested: undefined, source: { endedSpaceId: page.spaceId }, target: home };
 }
 
