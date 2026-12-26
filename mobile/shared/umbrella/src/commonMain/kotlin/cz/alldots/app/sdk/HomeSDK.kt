@@ -458,7 +458,7 @@ class HomeSDK(
         { spaceId -> space(spaceId).calendars },
         auth.api.lostSpaces,
         shared,
-    )
+    ) { (auth.status.value as? SessionStatus.SignedIn)?.session?.user?.id }
 
     /** The assistant: the chat and its history, the status of Semp, runs, approvals, a project's agent and the bubble. */
     val semp: SempSDK = SempSDK(auth.api, syncChanges, spacesRepository, { spaceId -> space(spaceId).approvals })

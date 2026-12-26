@@ -59,6 +59,7 @@ class CalendarSDK internal constructor(
     spaceOf: (String) -> SpaceCalendars,
     lostSpaces: Flow<String>,
     shared: SharedContent,
+    me: () -> String?,
 ) {
     private val viewModels = CalendarViewModelFactory(
         MergedCalendarRepository(
@@ -88,6 +89,7 @@ class CalendarSDK internal constructor(
         undo,
         lostSpaces,
         shared.catalog::projects,
+        me,
     )
     private val agenda = CalendarAgendaViewModelFactory(
         MergedCalendarAgendaRepository(

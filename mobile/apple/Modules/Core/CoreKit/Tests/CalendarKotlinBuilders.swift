@@ -203,7 +203,8 @@ enum CalendarKotlin {
     static func newItemState(
         _ phase: SharedSDK.NewItemPhase,
         failure: SharedSDK.FailureKind? = nil,
-        projects: [SharedSDK.ProjectRef] = []
+        projects: [SharedSDK.ProjectRef] = [],
+        me: String? = nil
     ) -> SharedSDK.NewItemState {
         SharedSDK.NewItemState(
             phase: phase,
@@ -250,7 +251,8 @@ enum CalendarKotlin {
                 )
             ],
             defaultDay: "2026-10-17",
-            projects: projects
+            projects: projects,
+            me: me
         )
     }
 

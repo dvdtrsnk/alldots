@@ -1,5 +1,6 @@
 package cz.alldots.app.presentation
 
+import cz.alldots.app.core.FailureKind
 import cz.alldots.app.core.ItemKind
 import cz.alldots.app.core.ProjectRef
 import cz.alldots.app.domain.CalendarEntry
@@ -255,6 +256,25 @@ class CalendarUndoTest : MainDispatcherTest() {
                 assertTrue(case.written(other).isEmpty(), "${case.action} back=$back")
                 vm.close()
             }
+        }
+
+    @Test fun `two quick ticks of a shared project's task are taken back one after the other`() =
+        runTest(dispatcher) {
+            val space = Tenant.Space("s1")
+            val theirs = FakeWork()
+            val tenants = ItemTenants()
+            tenants.learn(listOf("invoice"), space)
+            val vm = shared(theirs, tenants, INVOICE.copy(tenant = space))
+            repository.onWindow = { _, _ -> RepositoryResult.Failure(FailureKind.UNAVAILABLE) }
+            repeat(2) { act(vm, CalendarAction.Gesture.ToggleDone("invoice")) }
+
+            repeat(2) { undoOne() }
+
+            assertEquals(
+                listOf(ItemChange.Done(true), ItemChange.Done(false)),
+                theirs.updates.map { it.second },
+            )
+            vm.close()
         }
 
     @Test fun `the creation of an item in a shared project is taken back where the item is`() = runTest(dispatcher) {

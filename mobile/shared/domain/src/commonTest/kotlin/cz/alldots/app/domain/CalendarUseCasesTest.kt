@@ -1,6 +1,10 @@
 package cz.alldots.app.domain
 
 import cz.alldots.app.core.FailureKind
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -157,6 +161,7 @@ internal class RecordingCalendarRepository(
     }
 }
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class CalendarUseCasesTest {
     private fun timeline(vararg entries: CalendarEntry) =
         CalendarTimeline("Europe/Prague", DAY, 800, DAY, DAY, entries.toList())
@@ -651,6 +656,19 @@ class CalendarUseCasesTest {
         val task = NewCalendarItem(CalendarEntryKind.TASK, " Pay ", schedule, " ", null, submissionKey = "k3")
         assertEquals(RepositoryResult.Content(NewCalendarItemOutcome.Created("new")), create(task))
         assertEquals(listOf("create Pay|null|k3"), repository.calls)
+    }
+
+    @Test fun `a new item is shown in its project's colour before the next read`() = runTest {
+        val changes = CalendarChanges()
+        val shown = async(UnconfinedTestDispatcher(testScheduler)) { changes.created.first() }
+        val draft = NewCalendarItem(
+            EVENT, "Lunch", CalendarSchedule(DAY, null, null, null), null, null, submissionKey = "k",
+            projectId = "house", projectColor = "#FF3B30",
+        )
+
+        CreateCalendarItem(RecordingCalendarRepository(), changes)(draft)
+
+        assertEquals("#FF3B30", shown.await().projectColor)
     }
 
     @Test fun `a new item's title is created on one line`() = runTest {

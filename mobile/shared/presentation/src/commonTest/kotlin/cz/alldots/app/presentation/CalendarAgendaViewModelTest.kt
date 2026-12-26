@@ -203,20 +203,6 @@ class CalendarAgendaViewModelTest : MainDispatcherTest() {
             vm.close()
         }
 
-    @Test fun `a task of a shared project somebody else is assigned to is listed like the person's own`() =
-        runTest(dispatcher) {
-            val own = agendaEntry("own", CalendarEntryKind.TASK, AGENDA_MONDAY)
-            // What the server answers for a task the person is not assigned to: no reminder and no alarm.
-            val theirs = own.copy(id = "theirs", tenant = Tenant.Space("s1"), notifications = false, alarm = false)
-            agenda.onPage = { RepositoryResult.Content(CalendarAgendaPage(listOf(own, theirs), null)) }
-            val vm = viewModel()
-            runCurrent()
-
-            val listed = vm.state.value.days.single().entries
-            assertEquals(listOf("own", "theirs"), listed.map { it.id })
-            vm.close()
-        }
-
     @Test fun `an item listed as the person's own and then as a space's is listed once as the space has it`() =
         runTest(dispatcher) {
             val mine = agendaEntry("moved", CalendarEntryKind.EVENT, AGENDA_MONDAY, "14:00")

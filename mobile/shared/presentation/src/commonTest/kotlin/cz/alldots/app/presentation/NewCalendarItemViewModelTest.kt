@@ -41,6 +41,7 @@ class NewCalendarItemViewModelTest : MainDispatcherTest() {
             repository.changes,
             ScriptedInternetAccountRepository(),
             projects = { projects },
+            me = { "me" },
         ).newCalendarItemViewModel("2026-10-17")
 
     private fun TestScope.loaded(): NewCalendarItemViewModel = viewModel().also { runCurrent() }
@@ -532,6 +533,43 @@ class NewCalendarItemViewModelTest : MainDispatcherTest() {
         assertEquals(first, keyOf("house"))
         assertNotEquals(first, keyOf("garden"))
         vm.close()
+    }
+
+    @Test fun `only a chosen assignee of a task of a shared project is sent`() = runTest(dispatcher) {
+        data class Row(val kind: NewItemKind, val project: String, val chosen: List<String>?, val sent: List<String>?)
+        listOf(
+            Row(NewItemKind.TASK, "house", null, null),
+            Row(NewItemKind.TASK, "house", listOf("me", "eva"), listOf("me", "eva")),
+            Row(NewItemKind.TASK, "house", emptyList(), emptyList()),
+            Row(NewItemKind.EVENT, "house", listOf("eva"), null),
+            Row(NewItemKind.TASK, "garden", listOf("eva"), null),
+            Row(NewItemKind.TASK, "", listOf("eva"), null),
+        ).forEach { row ->
+            val vm = loaded()
+            assertEquals("me", vm.state.value.me)
+
+            vm.onAction(event().copy(kind = row.kind, projectId = row.project, assignees = row.chosen))
+            runCurrent()
+
+            assertEquals(row.sent, checkNotNull(repository.lastDraft).assignees, "$row")
+            vm.close()
+        }
+    }
+
+    @Test fun `a task made for others only is not shown in the calendar before the next read`() = runTest(dispatcher) {
+        val shown = mutableListOf<String>()
+        backgroundScope.launch { repository.changes.created.collect { shown += it.title } }
+        listOf("theirs" to listOf("eva"), "shared" to listOf("eva", "me"), "nobody's" to emptyList())
+            .forEach { (title, assignees) ->
+                val vm = loaded()
+
+                vm.onAction(event(title).copy(kind = NewItemKind.TASK, projectId = "house", assignees = assignees))
+                runCurrent()
+
+                vm.close()
+            }
+
+        assertEquals(listOf("shared", "nobody's"), shown)
     }
 
     private fun own(id: String, name: String) = calendarInfo(id).copy(name = name)

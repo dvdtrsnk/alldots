@@ -50,7 +50,8 @@ extension SharedNewItemScreenModel {
             phase: NewItemPhase(state.phase, failure: state.failure),
             groups: state.groups.map(NewItemCalendarGroup.init),
             defaultDay: state.defaultDay,
-            projects: state.projects.map(CoreKit.ProjectRef.init)
+            projects: state.projects.map(CoreKit.ProjectRef.init),
+            me: state.me
         )
     }
 
@@ -76,7 +77,8 @@ extension SharedNewItemScreenModel {
                 flagged: draft.flagged,
                 repeatEnd: draft.repeatEnd,
                 spaceId: draft.spaceId,
-                projectId: draft.projectId
+                projectId: draft.projectId,
+                assignees: draft.assignees
             )
         case .edited: SharedSDK.NewItemActionEdited.shared
         }

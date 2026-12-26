@@ -58,9 +58,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
-import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -451,8 +451,12 @@ class MergedCalendarsTest {
         }
 
         spaces.listed = RepositoryResult.Content(listOf(space(SPACE_A, "Family")))
+        projectReads = 0
+        read()
+        agendaPage()
         val byHand = assertIs<RepositoryResult.Content<List<CalendarInfo>>>(catalog.calendars()).value.single()
         assertEquals(listOf("Family", "#007AFF", null), listOf(byHand.spaceName, byHand.color, byHand.sharedProjectId))
+        assertEquals(0, projectReads, "with only spaces made by hand the project tree is not read")
     }
 
     @Test fun `a calendar added without a connection gets the id the personal tenant gave it`() = runTest {
@@ -1049,9 +1053,12 @@ internal class FiftyProjectsServer(dispatcher: CoroutineDispatcher, var shared: 
             return json(body(path.replace(SPACE_PREFIX, "")))
         }
         batches += 1
-        val entries = parseJsonObject(request.body.toByteArray().decodeToString())!!.getValue("entries").jsonArray
+        val body = checkNotNull(parseJsonObject(request.body.toByteArray().decodeToString())) {
+            "batch body is not a JSON object"
+        }
+        val entries = body.getValue("entries").jsonArray
         val answers = entries.joinToString(",") { entry ->
-            val asked = (entry.jsonObject.getValue("path") as JsonPrimitive).content.substringBefore('?')
+            val asked = entry.jsonObject.getValue("path").jsonPrimitive.content.substringBefore('?')
             """{"status":200,"body":${body(asked)}}"""
         }
         return json("""{"entries":[$answers]}""")

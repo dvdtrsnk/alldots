@@ -219,11 +219,12 @@ sealed interface NewCalendarItemOutcome {
 
 /**
  * Creates a new event or task after the checks that need no server: a title and a schedule that fits its kind. The
- * calendar is told of it at once.
+ * calendar is told of it at once, unless it is a task given to others than [me].
  */
 class CreateCalendarItem(
     private val repository: CalendarRepository,
     private val changes: CalendarChanges? = null,
+    private val me: () -> String? = { null },
 ) {
     suspend operator fun invoke(draft: NewCalendarItem): RepositoryResult<NewCalendarItemOutcome> {
         val kindFits = draft.kind == CalendarEntryKind.EVENT || draft.kind == CalendarEntryKind.TASK
@@ -240,7 +241,9 @@ class CreateCalendarItem(
         return when (val created = repository.create(trimmed)) {
             is RepositoryResult.Failure -> created
             is RepositoryResult.Content -> {
-                changes?.created(trimmed.asEntry(created.value, repository.firstOccurrenceOf(trimmed)))
+                if (!trimmed.assignedElsewhere(me())) {
+                    changes?.created(trimmed.asEntry(created.value, repository.firstOccurrenceOf(trimmed)))
+                }
                 RepositoryResult.Content(NewCalendarItemOutcome.Created(created.value))
             }
         }

@@ -117,17 +117,6 @@ class CalendarViewModelTest : MainDispatcherTest() {
             vm.close()
         }
 
-    @Test fun `a task of a shared project somebody else is assigned to is shown like the person's own`() =
-        runTest(dispatcher) {
-            val space = Tenant.Space("s1")
-            // What the server answers for a task the person is not assigned to: no reminder and no alarm.
-            serve(entry("theirs", CalendarEntryKind.TASK, schedule("15:00", null), tenant = space), INVOICE)
-            val vm = loaded()
-
-            assertEquals(vm.item("invoice").color, vm.item("theirs").color)
-            vm.close()
-        }
-
     @Test fun `items are laid out beside the ones they overlap and coloured by their calendar`() = runTest(dispatcher) {
         serve(MEETING, LUNCH, INVOICE)
         val vm = loaded()

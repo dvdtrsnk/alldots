@@ -37,6 +37,7 @@ import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.boolean
 import kotlinx.serialization.json.int
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlin.coroutines.CoroutineContext
@@ -514,6 +515,23 @@ class HttpCalendarRepositoryTest {
                 "$kind",
             )
             assertTrue(requests.none { it.method == HttpMethod.Put }, "$kind")
+        }
+    }
+
+    @Test fun `a new task sends its chosen assignees and none without a choice`() = runTest {
+        val schedule = CalendarSchedule(DAY, null, null, null)
+        listOf(null, listOf("eva", "me"), emptyList()).forEach { assignees ->
+            requests.clear()
+            bodies.clear()
+            val draft = NewCalendarItem(
+                CalendarEntryKind.TASK, "Pay", schedule, null, null, submissionKey = "k", assignees = assignees,
+            )
+
+            assertEquals(RepositoryResult.Content("new1"), repository { reads(it) }.create(draft))
+
+            val create = requests.indexOfFirst { it.path() == "/api/databases/db-task/items" }
+            val properties = sent(create).getValue("properties").jsonObject
+            assertEquals(assignees, properties["assignees"]?.jsonArray?.map { it.jsonPrimitive.content })
         }
     }
 

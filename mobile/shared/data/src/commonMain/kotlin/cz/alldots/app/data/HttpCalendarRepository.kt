@@ -380,6 +380,7 @@ private fun NewCalendarItem.toProperties(): JsonObject = buildJsonObject {
     schedule.timeFrom?.let { put("timeFrom", JsonPrimitive(it.toString())) }
     schedule.timeTo?.let { put("timeTo", JsonPrimitive(it.toString())) }
     notes?.let { put("description", JsonPrimitive(it)) }
+    assignees?.let { put(WorkKeys.ASSIGNEES, JsonArray(it.map(::JsonPrimitive))) }
     if (kind == CalendarEntryKind.EVENT) {
         schedule.endDate?.let { put("endDate", JsonPrimitive(it.toString())) }
         place?.let { put("place", JsonPrimitive(it)) }

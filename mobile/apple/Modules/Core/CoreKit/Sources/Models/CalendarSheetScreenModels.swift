@@ -249,6 +249,8 @@ public struct NewItemState: Equatable, Sendable {
     public var groups: [NewItemCalendarGroup]
     public var defaultDay: String
     public var projects: [ProjectRef]
+    /// The user id of the person, whom a task of a shared project goes to without a choice.
+    public var me: String?
 
     public var calendars: [NewItemCalendar] {
         groups.flatMap(\.calendars)
@@ -262,12 +264,14 @@ public struct NewItemState: Equatable, Sendable {
         phase: NewItemPhase,
         groups: [NewItemCalendarGroup] = [],
         defaultDay: String,
-        projects: [ProjectRef] = []
+        projects: [ProjectRef] = [],
+        me: String? = nil
     ) {
         self.phase = phase
         self.groups = groups
         self.defaultDay = defaultDay
         self.projects = projects
+        self.me = me
     }
 }
 
@@ -299,6 +303,9 @@ public struct NewItemDraft: Equatable, Sendable {
     public let repeatEnd: String
     public let spaceId: String
     public let projectId: String
+    /// Whom a new task of a shared project is for, by user id; `nil` leaves the choice to the server, and an event or
+    /// a personal task never reads it.
+    public let assignees: [String]?
 
     public init(
         kind: NewItemKind,
@@ -319,7 +326,8 @@ public struct NewItemDraft: Equatable, Sendable {
         flagged: Bool = false,
         repeatEnd: String = "",
         spaceId: String = "",
-        projectId: String = ""
+        projectId: String = "",
+        assignees: [String]? = nil
     ) {
         self.kind = kind
         self.title = title
@@ -340,6 +348,7 @@ public struct NewItemDraft: Equatable, Sendable {
         self.repeatEnd = repeatEnd
         self.spaceId = spaceId
         self.projectId = projectId
+        self.assignees = assignees
     }
 }
 

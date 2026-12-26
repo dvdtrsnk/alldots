@@ -62,6 +62,8 @@ internal class ProjectionContext(
     val titles: Map<String, String>,
     val created: Map<String, JsonObject>,
     val timezone: String? = null,
+    /** The user id of the person the queue belongs to, `null` while the device keeps none. */
+    val me: String? = null,
 )
 
 /**
@@ -208,7 +210,8 @@ internal object QueuedWriteProjection {
             made == null || root == null -> element
             read.isFirstQueryPage(database) && ItemFilterMatch.matches(query?.get("filter"), made, context.today) ->
                 root.withItem(made, query?.get("sort"))
-            kind != null && read.holdsDay(made.objectAt("properties")?.text("date"), root) ->
+            kind != null && !(kind == "task" && made.assignedElsewhere(context.me)) &&
+                read.holdsDay(made.objectAt("properties")?.text("date"), root) ->
                 root.withEntry(entryOf(made, kind))
             else -> root
         }
@@ -366,7 +369,14 @@ internal class QueuedViews(private val store: OfflineStore, private val today: (
             item?.let { made to if (isTask) it.withTaskDefaults() else it }
         }.toMap()
         val titles = related.mapNotNull { (id, kept) -> kept.titleOf()?.let { id to it } }.toMap()
-        val context = ProjectionContext(databases, day, titles, created, schema?.objectAt("tenant")?.text("timezone"))
+        val context = ProjectionContext(
+            databases,
+            day,
+            titles,
+            created,
+            schema?.objectAt("tenant")?.text("timezone"),
+            store.people.person(account)?.id,
+        )
         return QueuedWriteProjection.apply(read, answer, writes, context)
     }
 

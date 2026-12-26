@@ -25,7 +25,9 @@ import cz.alldots.app.domain.SpaceZones
 import cz.alldots.app.domain.SpacesRepository
 import cz.alldots.app.domain.Tenant
 import cz.alldots.app.domain.map
+import cz.alldots.app.domain.sharedIds
 import cz.alldots.app.domain.then
+import cz.alldots.app.domain.withoutShadowedBy
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.async
@@ -178,7 +180,7 @@ class MergedCalendarRepository(
             }
         }
         clocks.value = named
-        val own = timeline.entries.filterNot { it.id in shared }
+        val own = timeline.entries.withoutShadowedBy(shared)
         return copy(
             timeline = timeline.copy(entries = (own + entries).sortedWith(byTime)),
             calendars = calendars,
@@ -366,8 +368,8 @@ class MergedCalendarAgendaRepository(
         tenants.learnOf(own?.entries.orEmpty(), Tenant.Personal)
         pages.forEach { (space, page) -> tenants.learnOf(page.entries, Tenant.Space(space.id)) }
         val theirs = pages.flatMap { (_, page) -> page.entries }.map { it.coloredBy(tree) }
-        val shared = theirs.mapTo(mutableSetOf()) { it.id }
-        val entries = own?.entries.orEmpty().filterNot { it.id in shared } + theirs
+        val shared = theirs.sharedIds()
+        val entries = own?.entries.orEmpty().withoutShadowedBy(shared) + theirs
         val next = buildMap {
             own?.nextCursor?.let { put(PERSONAL, it) }
             pages.forEach { (space, page) -> page.nextCursor?.let { put(space.id, it) } }

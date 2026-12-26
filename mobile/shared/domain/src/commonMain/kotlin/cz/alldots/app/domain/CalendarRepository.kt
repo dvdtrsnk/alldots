@@ -283,6 +283,8 @@ data class NewCalendarItem(
     val tenant: Tenant = Tenant.Personal,
     val projectId: String? = null,
     val projectColor: String? = null,
+    /** Who a task of a shared project is given to, when the person chose; `null` leaves it to the server. */
+    val assignees: List<String>? = null,
 ) {
     companion object {
 

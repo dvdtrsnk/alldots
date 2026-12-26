@@ -3,10 +3,12 @@ package cz.alldots.app.presentation
 import cz.alldots.app.core.FailureKind
 import cz.alldots.app.core.ItemKind
 import cz.alldots.app.domain.CalendarEntry
+import cz.alldots.app.domain.CalendarEntryKind
 import cz.alldots.app.domain.ItemChange
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.Schedule
 import cz.alldots.app.domain.SeriesPlace
+import cz.alldots.app.domain.Tenant
 import cz.alldots.app.domain.WorkItem
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -65,6 +67,23 @@ class CalendarItemEditsShownTest : MainDispatcherTest() {
             ScriptedInternetAccountRepository(),
             dataChanges,
         ).calendarViewModel("2026-10-16").also { runCurrent() }
+
+    @Test fun `the next read drops a task given to somebody else and shows one given to the person`() =
+        runTest(dispatcher) {
+            val space = Tenant.Space("s1")
+            val away = entry("away", CalendarEntryKind.TASK, tenant = space).copy(title = "Away")
+            val here = entry("here", CalendarEntryKind.TASK, tenant = space).copy(title = "Here")
+            serve(away)
+            val vm = calendar()
+            assertEquals(listOf("Away"), vm.titles().values.toList())
+
+            serve(here)
+            dataChanges.emit(Unit)
+            runCurrent()
+
+            assertEquals(listOf("Here"), vm.titles().values.toList())
+            vm.close()
+        }
 
     private fun TestScope.sheet(): ItemDetailsViewModel {
         work.onLoad = { _, _ -> RepositoryResult.Content(occurrence()) }

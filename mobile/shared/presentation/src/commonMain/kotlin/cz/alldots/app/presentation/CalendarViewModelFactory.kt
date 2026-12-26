@@ -50,6 +50,7 @@ class CalendarViewModelFactory(
     undo: UndoCenter? = null,
     private val lostSpaces: Flow<String> = emptyFlow(),
     private val projects: suspend () -> RepositoryResult<List<ProjectRef>> = { RepositoryResult.Content(emptyList()) },
+    private val me: () -> String? = { null },
 ) {
     private val calendarUndo =
         if (items != null && undo != null) CalendarUndo(ItemUndo(items, undo), calendar) else null
@@ -93,5 +94,12 @@ class CalendarViewModelFactory(
 
     /** [day] is the day the sheet was opened for, `YYYY-MM-DD`. */
     fun newCalendarItemViewModel(day: String): NewCalendarItemViewModel =
-        NewCalendarItemViewModel(day, catalog, CreateCalendarItem(calendar, changes), calendarUndo, projects)
+        NewCalendarItemViewModel(
+            day,
+            catalog,
+            CreateCalendarItem(calendar, changes, me),
+            calendarUndo,
+            projects,
+            me,
+        )
 }
