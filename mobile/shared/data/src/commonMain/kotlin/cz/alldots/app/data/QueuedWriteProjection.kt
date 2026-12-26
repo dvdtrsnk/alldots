@@ -376,7 +376,8 @@ internal class QueuedViews(private val store: OfflineStore, private val today: (
             titles,
             created,
             schema?.objectAt("tenant")?.text("timezone"),
-            store.people.person(account)?.id,
+            // Only a new item can be for others, and reading the person takes a turn of the store.
+            if (created.isEmpty()) null else store.people.person(account)?.id,
         )
         return QueuedWriteProjection.apply(read, answer, writes, context)
     }
