@@ -1,6 +1,8 @@
 // The version of a copy that follows which the space cannot take now, for a change of the item waits or it is in the
 // trash: what is kept of it beside its merge base, and whether there is anything to keep it for (`boundEventSync.ts`).
+import { isDeepStrictEqual } from "node:util";
 import type { PoolClient } from "pg";
+import { withoutPairedCopy } from "./boundEventCopy.js";
 import { getItemById, lockItemById } from "../../chokePoint/itemsStore.js";
 import { getSystemTimezone } from "../../systemSettings.js";
 import type { ItemRow } from "../../types.js";
@@ -21,7 +23,7 @@ import type { SourceVersionRead } from "./boundEventSyncTypes.js";
 import { isBoundEventPushSent, listPersonFields } from "./boundEventPushStore.js";
 import type { BoundRemoteEvent } from "./calendarSyncStore.js";
 import { changedEventFields } from "./eventMerge.js";
-import { itemWhenLeftOf, localEventFields, waitedOf, type LeftVersion } from "./remoteEventPatch.js";
+import { itemWhenLeftOf, snapshotOf, localEventFields, waitedOf, type LeftVersion } from "./remoteEventPatch.js";
 
 /**
  * The item of a day, live or in the trash, as a version of the member's is compared with it: with its series and what a
@@ -78,6 +80,19 @@ export function bringsSomething(version: RemoteEventFields, { base, itemWhenLeft
   // A value the item has already is none to bring, as one of a detail first seen is.
   const toWrite = new Set(changedEventFields(itemWhenLeft, fields));
   return isKept || changedEventFields(base, fields).some((key) => toWrite.has(key));
+}
+
+/**
+ * Whether the version has nothing the member's side has not met: its content is that of the version the state holds, or
+ * of the one a push found an Event rule refuses.
+ */
+export function isAlreadyMet(change: BoundChange): boolean {
+  if (change.kind !== "update") return false;
+  const content = snapshotOf(change.event);
+  const { baseSnapshot } = change.live.row;
+  return (
+    isDeepStrictEqual(content, withoutPairedCopy(baseSnapshot)) || isDeepStrictEqual(content, baseSnapshot.refused)
+  );
 }
 
 /**

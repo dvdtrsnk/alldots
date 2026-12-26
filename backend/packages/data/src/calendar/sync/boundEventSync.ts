@@ -7,7 +7,6 @@
 // its state and writes nothing. A provider's change never writes over a member's change that waits for its push to the
 // Event's source of truth: the push brings both sides together. The space side runs in the space's scope, one
 // transaction per change; the member's tenant side (the stored snapshot) is the apply's own transaction.
-import { isDeepStrictEqual } from "node:util";
 import type { Pool, PoolClient } from "pg";
 import { runDetachedAsSystem, runInSpace } from "@alldots/shared";
 import { getDatabaseByModuleId } from "../../chokePoint/databasesStore.js";
@@ -77,7 +76,15 @@ import {
   fieldsOfDayBase,
 } from "./boundEventDay.js";
 import { replacedIn } from "./boundEventOverwritten.js";
-import { bringsSomething, dayWithChoices, leftOf, leftOfTrashedDay, stillLeft, whileWaiting } from "./boundEventLeft.js";
+import {
+  bringsSomething,
+  dayWithChoices,
+  leftOf,
+  isAlreadyMet,
+  leftOfTrashedDay,
+  stillLeft,
+  whileWaiting,
+} from "./boundEventLeft.js";
 import type { BoundChangeOptions, BoundSpaceOutcome, SourceVersionRead } from "./boundEventSyncTypes.js";
 import { enqueueCalendarBoundEventPush } from "./calendarAccountSyncEnqueue.js";
 import { applyMasterDeletion, cancelGoneDays } from "./boundEventCancellation.js";
@@ -90,7 +97,6 @@ import {
   resumeChange,
   type BoundWriter,
 } from "./boundEventSyncResume.js";
-import { withoutPairedCopy } from "./boundEventCopy.js";
 import { findOccurrenceItemId, trashedOccurrenceIds } from "./boundEventOccurrences.js";
 import { withMergedExceptionDates } from "./eventMerge.js";
 import { deleteBoundEventRemoteStatesOfCalendars, type BoundRemoteEvent } from "./calendarSyncStore.js";
@@ -109,7 +115,6 @@ import {
   localEventFields,
   REMOTE_EVENT_FIELD_KEYS,
   snapshotFields,
-  snapshotOf,
   providedVersion,
 } from "./remoteEventPatch.js";
 import {
@@ -802,19 +807,6 @@ async function leavesToPush(
   }
   await enqueueCalendarBoundEventPush(client, itemId);
   return pending.isEnded ? { kind: "pendingPush", readsFirst: true } : { kind: "pendingPush" };
-}
-
-/**
- * Whether the version has nothing the member's side has not met: its content is that of the version the state holds, or
- * of the one a push found an Event rule refuses.
- */
-function isAlreadyMet(change: BoundChange): boolean {
-  if (change.kind !== "update") return false;
-  const content = snapshotOf(change.event);
-  const { baseSnapshot } = change.live.row;
-  return (
-    isDeepStrictEqual(content, withoutPairedCopy(baseSnapshot)) || isDeepStrictEqual(content, baseSnapshot.refused)
-  );
 }
 
 async function writeInSpace(
