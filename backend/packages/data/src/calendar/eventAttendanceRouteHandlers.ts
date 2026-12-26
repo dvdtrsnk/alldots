@@ -662,7 +662,7 @@ export function createChangeEventInviteesRouteHandler(pool: Pool) {
       throw new ValidationError("A change names at least one address to add or remove", { field: "add" });
     }
     const userId = ctx.identity.user.id;
-    // A locked Event's guests are invited and removed at the provider alone: nothing is sent from a space for it.
+    // Guests are invited and removed at the provider alone: a space sends nothing, and says why when it is the lock.
     const inSpace = await readSpaceAttendance(pool, rawId, userId);
     if (inSpace !== null && inSpace.inviter === userId) {
       if (onlyOccurrence) {
@@ -687,11 +687,13 @@ export function createChangeEventInviteesRouteHandler(pool: Pool) {
       });
       return { status: 200, body: { queued: false } };
     }
-    if (inSpace !== null && inSpace.lock !== null) {
-      await withTransaction(pool, async (client) => {
-        const target = await resolveTarget(client, await eventsOf(client), rawId);
-        await assertBoundEventWritable(client, target.seriesItemId, "user");
-      });
+    if (inSpace !== null) {
+      if (inSpace.lock !== null) {
+        await withTransaction(pool, async (client) => {
+          const target = await resolveTarget(client, await eventsOf(client), rawId);
+          await assertBoundEventWritable(client, target.seriesItemId, "user");
+        });
+      }
       throw cannotChangeAttendees();
     }
     const queued = await withTransaction(pool, async (client) => {

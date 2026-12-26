@@ -756,14 +756,13 @@ export async function lockActiveEventBindings(client: PoolClient, spaceId: strin
 /**
  * Makes the member's observer `bindingId` the Event's `sourceOfTruth` for a change of theirs, so that it goes out
  * through their own calendar; the former source, a `mirror` too, becomes an observer. The caller holds
- * `lockSourceRows`. `sharesDetails` lets the change of the description or link go along.
+ * `lockSourceRows`.
  */
 export async function handOverToWriter(
   client: PoolClient,
   spaceId: string,
   eventId: string,
   bindingId: string,
-  { sharesDetails }: { sharesDetails: boolean },
 ): Promise<void> {
   // An Event has at most one active source, so the old one gives way first.
   await client.query(
@@ -773,9 +772,9 @@ export async function handOverToWriter(
     [spaceId, eventId, bindingId],
   );
   const result = await client.query(
-    `UPDATE space_event_bindings SET role = 'sourceOfTruth', private_details = private_details AND NOT $3
+    `UPDATE space_event_bindings SET role = 'sourceOfTruth'
       WHERE tenant_id = $1 AND id = $2 AND state = 'active'`,
-    [spaceId, bindingId, sharesDetails],
+    [spaceId, bindingId],
   );
   requireAffectedRows(result, "the writer's source");
 }

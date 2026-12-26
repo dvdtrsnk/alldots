@@ -1000,7 +1000,8 @@ GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.blobs TO alldots_side;
 -- in the transaction of the Event's write and by the `calendarBoundEventPush` job, in the space. `source_binding_id` is
 -- the `space_event_bindings` row, the Event's source of truth, that the change was admitted under; `NULL` for a trash no
 -- source admits, which reaches no provider and only ends the Event's bindings. It has no foreign key: binding rows are
--- deleted only with their space. `person_fields`, of an occurrence item: the fields whose value a person wrote last (a
+-- deleted only with their space. `detail_fields`: of a locked Event and a binding with private details, which of
+-- `description` and `url` a change in the space wrote, the only ones of the two the push sends. `person_fields`, of an occurrence item: the fields whose value a person wrote last (a
 -- text's key, or `schedule` for the date, the times and the zone), never a value. A row that has only these, for an item
 -- no change of which a provider needs, has the status `none`.
 CREATE TABLE public.bound_event_push_state (
@@ -1016,6 +1017,7 @@ CREATE TABLE public.bound_event_push_state (
     lease_id uuid,
     lease_until timestamp with time zone,
     person_fields text[] DEFAULT '{}'::text[] NOT NULL,
+    detail_fields text[] DEFAULT '{}'::text[] NOT NULL,
     CONSTRAINT bound_event_push_state_lease_check CHECK (((lease_id IS NULL) = (lease_until IS NULL))),
     CONSTRAINT bound_event_push_state_operation_check CHECK ((operation = ANY (ARRAY['update'::text, 'delete'::text]))),
     CONSTRAINT bound_event_push_state_source_binding_check CHECK (((source_binding_id IS NOT NULL) OR (operation = 'delete'::text) OR (status = 'none'::text))),

@@ -230,7 +230,6 @@ async function prepareBoundWrite(
   client: PoolClient,
   itemId: string,
   writerKind: WriterKind | undefined,
-  { sharesDetails = false }: { sharesDetails?: boolean } = {},
 ): Promise<void> {
   const masterId = await boundMasterIdOfStored(client, itemId);
   const scope = currentTenantScope();
@@ -250,11 +249,15 @@ async function prepareBoundWrite(
   const bindingId = await lockWritersBinding(client, scope.tenantId, masterId);
   if (bindingId === null) return;
   const source = await getEventSource(client, scope.tenantId, masterId);
-  if (source?.id === bindingId && !sharesDetails) return;
-  if (source?.id !== bindingId && (await hasPendingBoundEventPush(client, masterId))) {
-    throw new ConflictError("A change of the event is still on its way to its calendar", { eventId: masterId });
+  if (source?.id === bindingId) return;
+  if (await hasPendingBoundEventPush(client, masterId)) {
+    throw new ConflictError(
+      "A change of the event is still on its way to its calendar",
+      { eventId: masterId },
+      "conflict",
+    );
   }
-  await handOverToWriter(client, scope.tenantId, masterId, bindingId, { sharesDetails });
+  await handOverToWriter(client, scope.tenantId, masterId, bindingId);
 }
 
 function changesGuardedKey(
@@ -324,8 +327,7 @@ export const boundEventUpdatePreLockHook: ItemUpdatePreLockHook = async ({
   const ownWrite = writerKind !== undefined && writerKind !== "system";
   const changed = ownWrite ? await listChangedGuardedKeys(client, itemId, patch) : [];
   if (ownWrite && changed.length === 0) return;
-  const sharesDetails = changed.includes("description") || changed.includes("url");
-  await prepareBoundWrite(client, itemId, writerKind, { sharesDetails });
+  await prepareBoundWrite(client, itemId, writerKind);
 };
 
 export const boundEventDeletePreLockHook: ItemDeletePreLockHook = async ({ client, database, itemId, writerKind }) => {

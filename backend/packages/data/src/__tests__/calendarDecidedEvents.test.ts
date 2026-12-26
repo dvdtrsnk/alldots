@@ -4,6 +4,7 @@ import "../domainWriteHooks.js";
 import type { Pool } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { runAsSystem, runInTenant } from "@alldots/shared";
+import { createChokePoint } from "../chokePoint/chokePoint.js";
 import { withCalendarLocks } from "../calendar/calendarLockRead.js";
 import {
   createChangeEventInviteesRouteHandler,
@@ -11,6 +12,7 @@ import {
 } from "../calendar/eventAttendanceRouteHandlers.js";
 import { readCalendarTimeline } from "../calendar/timelineRead.js";
 import { withTransaction } from "../db/pool.js";
+import { materializeEventOccurrence } from "../calendar/materializeEventOccurrence.js";
 import { leaveSpace } from "../tenancy/spaceMembers.js";
 import { remoteEvent, runQueuedBoundEventPushes } from "../testSupport/accountCalendarFixture.js";
 import { boundEventWorlds, type BoundWorld, type Person } from "../testSupport/boundEventWorld.js";
@@ -41,7 +43,7 @@ const writesOf = (...people: Person[]) =>
 
 const meeting = (
   extra: Parameters<typeof remoteEvent>[2] = {},
-  fields: { name?: string; timeFrom?: string; recurrenceRule?: string } = {},
+  fields: Partial<Parameters<typeof remoteEvent>[1]> = {},
 ) =>
   remoteEvent(
     "meeting",
@@ -163,7 +165,92 @@ describe("the reads of a locked series", () => {
   });
 });
 
+describe("private details of a locked Event", () => {
+  const mine = { description: "Mine", url: "https://example.test/mine" };
+
+  /** A weekly meeting `a` attached with private details, which then got a guest. */
+  async function privateMeeting() {
+    const world = await kit.newWorld();
+    const fields = { recurrenceRule: "FREQ=WEEKLY;BYDAY=TH", ...mine };
+    const seriesId = await kit.attachRemote(world, world.a, meeting({}, fields), { privateDetails: true });
+    world.a.fake.putEvent("work", meeting({ etag: '"meeting-2"', organizer: ME, attendees: [GUEST] }, fields));
+    await kit.settle(world, [world.a]);
+    return { world, seriesId };
+  }
+
+  const dayOf = (world: BoundWorld, seriesId: string) =>
+    kit.as(world, world.a, () =>
+      withTransaction(pool, async (client) => {
+        const { item } = await materializeEventOccurrence(client, {
+          seriesId,
+          occurrenceDate: "2027-01-14",
+          options: { writer: { writerKind: "user" }, actingUserId: world.a.userId },
+        });
+        return item.id;
+      }),
+    );
+
+  it.each([
+    ["the series", "description", "Agenda", "url"],
+    ["the series", "url", "https://example.test/room", "description"],
+    ["one day", "description", "Agenda", "url"],
+    ["one day", "url", "https://example.test/room", "description"],
+  ] as const)("sends of %s the %s the space wrote and keeps the other", async (what, written, value, other) => {
+    const { world, seriesId } = await privateMeeting();
+    const eventId = what === "one day" ? await dayOf(world, seriesId) : seriesId;
+    const sent = () =>
+      world.a.fake.events("work").find((event) => (event.fields.recurrenceId === null) === (what === "the series"))
+        ?.fields;
+    const push = () => runQueuedBoundEventPushes(admin, pool, world.space, world.a.fake.registry());
+
+    await kit.edit(world, world.a, eventId, { [written]: value });
+    // The calendar has a newer version by the time the push gets there.
+    const before = world.a.fake.event("work", "meeting");
+    world.a.fake.putEvent("work", { ...before, etag: '"meeting-3"', fields: { ...before.fields, place: "Moved" } });
+    await push();
+    expect(sent()).toMatchObject({ [written]: value, [other]: mine[other] });
+
+    await kit.edit(world, world.a, eventId, { timeFrom: "09:00" });
+    await push();
+    await kit.settle(world, [world.a]);
+
+    expect(sent()).toMatchObject({ timeFrom: "09:00", [written]: value, [other]: mine[other] });
+    const inSpace = await kit.readAs(world, world.a, eventId);
+    expect(inSpace[written]).toBe(value);
+    expect(inSpace[other]).toBeUndefined();
+    expect((await kit.readBindings(world, world.a, seriesId)).privateDetails).toBe(true);
+  });
+});
+
 describe("a second copy of the meeting", () => {
+  it("waits for the push of the former source before its member changes the Event", async () => {
+    const { world, eventId } = await guestMeeting();
+    world.b.fake.putEvent("work", meeting({ etag: '"meeting-2"', organizer: ME, attendees: [GUEST] }));
+    await kit.settle(world, [world.a, world.b]);
+    await kit.edit(world, world.a, eventId, { timeFrom: "09:00" });
+
+    await expect(kit.edit(world, world.b, eventId, { timeFrom: "08:00" })).rejects.toMatchObject({
+      code: "conflict",
+    });
+    expect(await kit.active(world, eventId)).toEqual(["a work sourceOfTruth", "b work observer"]);
+  });
+
+  it("is refused to an agent run of the member who may change the Event", async () => {
+    const { world, eventId } = await guestMeeting();
+
+    // A run has no acting user.
+    await expect(
+      runInTenant(world.space, () =>
+        createChokePoint(pool).updateItem(
+          { databaseId: world.eventsDatabaseId, itemId: eventId, propertiesPatch: { timeFrom: "09:00" } },
+          undefined,
+          undefined,
+          { writerKind: "agent", onBehalfOfUserId: world.a.userId },
+        ),
+      ),
+    ).rejects.toMatchObject({ code: "calendar_event_locked" });
+  });
+
   it("takes over as the source when its member changes the Event, and only that account writes", async () => {
     const { world, eventId } = await guestMeeting();
     world.b.fake.putEvent("work", meeting({ etag: '"meeting-2"', organizer: ME, attendees: [GUEST] }));
@@ -283,6 +370,17 @@ describe("a meeting somebody else organizes", () => {
     await kit.settle(world, [world.b]);
 
     expect((await kit.stored(eventId)).properties.timeFrom).toBe("10:00");
+  });
+
+  it("is taken over by another invited member's copy as a mirror when the source's member leaves", async () => {
+    const { world, eventId } = await foreignMeeting();
+    world.b.fake.putEvent("work", meeting({ etag: '"meeting-2"', organizer: boss, attendees: [ME] }));
+    await kit.settle(world, [world.a, world.b]);
+
+    await runAsSystem("test", () => leaveSpace(pool, world.space, world.a.userId));
+    await kit.settle(world, [world.b]);
+
+    expect(await kit.active(world, eventId)).toEqual(["b work mirror"]);
   });
 
   it("leaves the invited member answering when the organizer's own copy takes over", async () => {

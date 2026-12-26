@@ -138,7 +138,9 @@ mail names.
 - `timeZone`, `recurrenceRule`, `exceptionDates` and `recurrenceId` are the provider fields of a synced Event:
   system-owned with no owner process (the sync writes them together with `seriesId`, and an Events pre-write
   transform clears the raw rule), written only by `CALENDAR_SYNC_WRITER` and, for the space Events of an attach, by
-  `CALENDAR_BINDING_WRITER`. `calendar/syncedEventFields.ts` refuses
+  `CALENDAR_BINDING_WRITER`; the move of a shared project (`projectTransfer/parts/events.ts`) also writes the
+  `timeZone` of a moved Event that had none and, on a moved series' `exceptionDates`, the dates of the days it takes
+  no item for. `calendar/syncedEventFields.ts` refuses
   any other writer naming them (`403 owner_violation`), except the calendar module's own writes: the cleared raw
   rule, the new start time of a series on its `exceptionDates`, the zone and original start of an occurrence item, the
   zone and `exceptionDates` of a split's new series and, both written as `CALENDAR_BINDING_WRITER`, the original start of
@@ -571,7 +573,7 @@ mail names.
   - **What the calendar decides** (`event_calendar_facts`, `calendar/eventCalendarFactsStore.ts`). An Event without a
     row is open. `lock` is `organizedByOthers` when the source's account is only an attendee, else `readOnlyCalendar`
     for a read-only calendar, else `guestsInvited` with a guest besides the account. The move and the sync of the source
-    are its writers, and for a meeting reached by mail also the job of its guests and the erasure of an account; a sync that finds the first guest, or the last one gone, changes the lock in the transaction that
+    are its writers, the sync of any copy a locked Event takes a change from raises `sequence`, and for a meeting reached by mail the job of its guests and the erasure of an account write too; a sync that finds the first guest, or the last one gone, changes the lock in the transaction that
     applies the change. A lock outlives its source: `organizedByOthers` stays, `readOnlyCalendar` gives way only to
     `organizedByOthers`, and `guestsInvited` is lifted when the sync of a `sourceOfTruth` finds the last guest gone.
     The facts go with the sharing.
@@ -585,15 +587,18 @@ mail names.
     switch opens a locked Event to nobody. A qualifying observer's change makes its binding the `sourceOfTruth` in the
     same transaction, and the former source becomes an `observer` (an `attendee` where others organize the meeting
     and its copy is not in the organizer's calendar, so its member still answers); while a push waits the write is `409 conflict`. A
-    description or link change clears `private_details` of that binding, so both then go between the Event and that
-    member's calendar, also the one the change did not touch. A trash without an active source is the
+    description or link change goes to that member's calendar also while the binding has `private_details`, which
+    stays: the push state names what the space wrote (`bound_event_push_state.detail_fields`, per item, so also for a
+    day), and only the named one is sent, the other keeps the member's value. A further change through the same binding
+    adds its field while the push is not `sent`; after that, or through another binding, the names start anew. Neither
+    field comes from that calendar into the space. A trash without an active source is the
     space owner's. An Event whose guests were invited by mail (`invited_by`) is instead changed and trashed by that user
     alone, while an active owner or editor, whatever bindings others have; once their account is erased and `invited_by`
     is empty, the rule above holds again. Everything else of the Event is as any other Event's. `GET /api/events/:id/bindings` answers
     `canChange` and `lock`; space timeline entries and item reads carry `calendarLock`, `null` when the reader may change
     it (*`GET /api/events/:id/bindings`* below). A member with only an answering binding reads the meeting's attendance from their own state and answers it
     through `response`; others read organizer and attendees from the facts and change nothing.
-  - An `observer` binding is a member's calendar copy of the event; its changes apply to the space Event only when the
+  - An `observer` binding is a member's calendar copy of the event; its changes apply to an open space Event only when the
     calendar is `writable`, the UID of the copy (the series master's for an exception) is the `icalUid` of the space
     Event's master and the source's member lets others change the Event (*What each binding applies*). A read-only copy
     may be the space's own feed that the member subscribed to: it has the Event's UID,
@@ -602,9 +607,9 @@ mail names.
     `sourceOfTruth`, whose changes apply whatever the UID, but for the description and the link, which stay private. An
     `attendee` binding is a copy of an event someone else organizes (the account is an attendee). Every pairing makes its
     binding with `private_details` true, whatever the source's is: only the member who attached the Event was asked, and
-    only about the event they attached. So `false` stands only on a source binding (`sourceOfTruth` or `mirror`) that
-    is not `merged`, of that member or of the owner whose shared project brought the Event, or on the binding through
-    which a member changed the description or link of a locked Event, and the description and link of another member's
+    only about the event they attached. So only a binding that
+    was made a source (`sourceOfTruth` or `mirror`) and is not `merged`, of that member or of the owner whose shared
+    project brought the Event, has `false`, and keeps it when another takes the source; so the description and link of another member's
     copy and of a merged one stay out of the space.
   - **A successor of a locked Event** is, in order: a `writable` `observer` that may change it, as `sourceOfTruth`; any
     other `observer`; an `attendee`, the last two as `mirror`. A later takeover chooses the same way, and a qualifying
@@ -1622,8 +1627,8 @@ The move of a project into its space and back (`data/projectTransfer/`, *Project
   Event, and a series occurrence is materialized in the space by an owner or an editor, since the choke point refuses a
   viewer's write. The page holds the Event's blocks, the tasks hosted in it (`GET /api/events/:id/tasks`, `read`) and its
   transcripts, whose open action items `GET /api/events/:id/transcript-action-items` lists (`read`). In a space no
-  action item is a member's own, so only an item without an owner speaker is listed. An Event's people, invitations and
-  attendance stay personal.
+  action item is a member's own, so only an item without an owner speaker is listed. An Event's people, invitations and the
+  change of its invitees stay personal; its attendance is read and answered in a space too.
 
 ### Internet account calendar sync
 

@@ -69,6 +69,7 @@ import {
   recordBoundEventPushIntent,
   type PendingBoundEventPush,
   type WaitingBoundEventPush,
+  listDetailFields,
 } from "./boundEventPushStore.js";
 import {
   exceptionMarks,
@@ -563,6 +564,7 @@ async function pushedEvent(
     item,
     series: isMaster ? null : await getItemById(client, events.id, binding.masterEventId),
     privateDetails: binding.privateDetails,
+    detailFields: await listDetailFields(client, item.id),
     spaceZone,
     restoresDay: push?.restoresDay ?? false,
     daysElsewhere: await listDaysElsewhere(client, binding.masterEventId),
