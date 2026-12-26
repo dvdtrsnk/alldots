@@ -106,6 +106,27 @@ final class ProjectTreeDropTests: XCTestCase {
         XCTAssertTrue(sections.acceptsTopLevel(dragged: "missing"))
     }
 
+    @MainActor
+    func testNoParentTargetTakesAProjectThatMayNotGetAnotherParent() {
+        let sections = [Self.section("client", rows)]
+        for takesNewParent in [true, false] {
+            let row = CollectionRow(
+                id: "b", title: "Project b", group: nil, date: nil, subtitle: [], fileType: nil, rating: nil,
+                takesNewParent: takesNewParent
+            )
+            let dragged = DraggedProject()
+            dragged.lift(ProjectTreeRow(
+                row: row, depth: 1, childCount: 0, expanded: false, dimmed: false, hasParent: true, closed: false
+            ))
+
+            XCTAssertEqual(dragged.mayLand(onto: "e", in: rows), takesNewParent)
+            XCTAssertEqual(dragged.mayLandOnTopLevel(of: sections), takesNewParent)
+
+            dragged.forget()
+            XCTAssertTrue(dragged.mayLand(onto: "e", in: rows), "A drag that is not known may land anywhere")
+        }
+    }
+
     func testTheTopLevelHasSomethingToTakeOnlyWhenAProjectLiesUnderAnother() {
         XCTAssertTrue([Self.section("client", rows)].hasNestedProjects)
         let split = [

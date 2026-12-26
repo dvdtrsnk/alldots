@@ -39,7 +39,7 @@ struct ProjectTreeRowView: View {
             disclosure
             CollectionRowView(row: row.row, appearance: appearance, showsStatus: true) { open(row.row) }
                 .buttonStyle(.plain)
-                .projectDraggable(row, in: section, isEnabled: row.row.isLiftable) { dragged.projectId = row.id }
+                .projectDraggable(row, in: section, isEnabled: row.row.isLiftable) { dragged.lift(row) }
                 .contextMenu { moveActions }
                 .accessibilityActions { moveActions }
                 .accessibilityValue(Text(level))
@@ -53,7 +53,7 @@ struct ProjectTreeRowView: View {
         .projectDropDestination(
             isTargeted: $isTargeted,
             isEnabled: controls.controls(of: row.row).canEdit,
-            accepts: { shown.accepts(dragged: dragged.projectId, onto: row.id) },
+            accepts: { dragged.mayLand(onto: row.id, in: shown) },
             moves: { CollectionItemTransfer.moves($0, under: row.id) },
             send: drop
         )

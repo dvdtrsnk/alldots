@@ -65,7 +65,7 @@ private extension CollectionSectionedListView {
 
     /// A drop is over, so the project dragged is no longer known to be the one being dragged.
     func dropped(_ action: CollectionAction) {
-        dragged.projectId = nil
+        dragged.forget()
         send(action)
     }
 }

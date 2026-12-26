@@ -53,7 +53,30 @@ extension View {
 final class DraggedProject {
 
     // MARK: - Properties
-    var projectId: String?
+    private(set) var projectId: String?
+    /// Whether the dragged project may get another parent; `true` for a drag that is not known.
+    private var takesNewParent = true
+
+    // MARK: - Methods
+    func lift(_ project: ProjectTreeRow) {
+        projectId = project.id
+        takesNewParent = project.row.takesNewParent
+    }
+
+    func forget() {
+        projectId = nil
+        takesNewParent = true
+    }
+
+    /// Whether the dragged project may be put under the row `targetId` of `rows`.
+    func mayLand(onto targetId: String, in rows: [ProjectTreeRow]) -> Bool {
+        takesNewParent && rows.accepts(dragged: projectId, onto: targetId)
+    }
+
+    /// Whether the dragged project may be taken out of its parent by the top level of `sections`.
+    func mayLandOnTopLevel(of sections: [CollectionSection]) -> Bool {
+        takesNewParent && sections.acceptsTopLevel(dragged: projectId)
+    }
 }
 
 /// A view that takes the projects of the all-projects list dropped on it.
