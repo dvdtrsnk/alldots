@@ -56,6 +56,7 @@ class TranscriptViewModel internal constructor(
     /** The voice that the question of a person brought in is about. */
     private var bringingSpeaker: String? = null
     private val playback = TranscriptPlayback(player, { state.value.player }, ::changePlayer)
+    private val actions = ActionHandler()
     private val projectFlow = projects?.let { choices ->
         TranscriptProjectFlow(FlowHost(viewModelScope, { state.value }, ::update, ::emit), transcriptId, choices) {
             read(showWait = false)
@@ -117,17 +118,12 @@ class TranscriptViewModel internal constructor(
     override fun onAction(action: TranscriptAction) {
         if (action.ignoredBy(this, readOnly)) return
         when (action) {
-            TranscriptAction.Retry -> read(showWait = true)
-            TranscriptAction.Refresh -> read(showWait = state.value.phase != TranscriptPhase.CONTENT)
-            is TranscriptAction.SelectTab -> update { it.copy(tab = action.tab) }
-            is TranscriptAction.Search -> search(action.query)
-            is TranscriptAction.Player -> player(action)
-            is TranscriptAction.Speaker -> speaker(action)
-            TranscriptAction.ConfirmBring -> bringing?.confirm()
-            TranscriptAction.DismissBring -> bringing?.dismiss()
-            is TranscriptAction.AddTask -> change(action.itemId) { transcripts.addTask(transcriptId, action.itemId) }
-            is TranscriptAction.Follow -> change(action.itemId) { transcripts.note(transcriptId, action.itemId, true) }
-            is TranscriptAction.Undo -> undo(action.itemId)
+            TranscriptAction.Retry, TranscriptAction.Refresh -> actions.reload(action)
+            is TranscriptAction.SelectTab, is TranscriptAction.Search -> actions.navigate(action)
+            is TranscriptAction.Player -> actions.player(action)
+            is TranscriptAction.Speaker -> actions.speaker(action)
+            TranscriptAction.ConfirmBring, TranscriptAction.DismissBring -> actions.bring(action)
+            is TranscriptAction.AddTask, is TranscriptAction.Follow, is TranscriptAction.Undo -> actions.task(action)
             is TranscriptAction.Project -> if (state.value.canSetProject || action.closes()) {
                 projectFlow?.onAction(action)
             }
@@ -136,32 +132,57 @@ class TranscriptViewModel internal constructor(
         }
     }
 
-    private fun player(action: TranscriptAction.Player) {
-        when (action) {
-            is TranscriptAction.Player.Seek -> playback.seek(action.seconds)
-            TranscriptAction.Player.TogglePlay -> playback.toggle()
-            TranscriptAction.Player.CycleRate -> playback.cycleRate()
+    private inner class ActionHandler {
+        fun reload(action: TranscriptAction) {
+            read(showWait = action == TranscriptAction.Retry || state.value.phase != TranscriptPhase.CONTENT)
         }
-    }
 
-    private fun speaker(action: TranscriptAction.Speaker) {
-        when (action) {
-            is TranscriptAction.Speaker.OpenMenu -> openSpeakerMenu(action.speaker)
-            TranscriptAction.Speaker.CloseMenu -> update {
-                it.copy(
-                    speakerMenu = null,
-                    candidates = emptyList(),
-                    ownCandidates = emptyList(),
-                    candidatesLoading = false,
-                )
+        fun navigate(action: TranscriptAction) {
+            if (action is TranscriptAction.SelectTab) update { it.copy(tab = action.tab) }
+            if (action is TranscriptAction.Search) search(action.query)
+        }
+
+        fun bring(action: TranscriptAction) {
+            if (action == TranscriptAction.ConfirmBring) bringing?.confirm() else bringing?.dismiss()
+        }
+
+        fun task(action: TranscriptAction) {
+            if (action is TranscriptAction.AddTask) {
+                change(action.itemId) { transcripts.addTask(transcriptId, action.itemId) }
             }
-            is TranscriptAction.Speaker.Assign -> assign(action.personId)
+            if (action is TranscriptAction.Follow) {
+                change(action.itemId) { transcripts.note(transcriptId, action.itemId, true) }
+            }
+            if (action is TranscriptAction.Undo) undo(action.itemId)
         }
-    }
 
-    private fun search(query: String) {
-        update { it.copy(query = query) }
-        detail?.let { found -> update { it.withSegments(found) } }
+        fun player(action: TranscriptAction.Player) {
+            when (action) {
+                is TranscriptAction.Player.Seek -> playback.seek(action.seconds)
+                TranscriptAction.Player.TogglePlay -> playback.toggle()
+                TranscriptAction.Player.CycleRate -> playback.cycleRate()
+            }
+        }
+
+        fun speaker(action: TranscriptAction.Speaker) {
+            when (action) {
+                is TranscriptAction.Speaker.OpenMenu -> openSpeakerMenu(action.speaker)
+                TranscriptAction.Speaker.CloseMenu -> update {
+                    it.copy(
+                        speakerMenu = null,
+                        candidates = emptyList(),
+                        ownCandidates = emptyList(),
+                        candidatesLoading = false,
+                    )
+                }
+                is TranscriptAction.Speaker.Assign -> assign(action.personId)
+            }
+        }
+
+        private fun search(query: String) {
+            update { it.copy(query = query) }
+            detail?.let { found -> update { it.withSegments(found) } }
+        }
     }
 
     private fun changePlayer(step: (TranscriptPlayer) -> TranscriptPlayer) {
