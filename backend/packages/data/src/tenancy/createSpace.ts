@@ -7,10 +7,10 @@ import { NotFoundError, UnauthorizedError, ValidationError } from "../errors.js"
 import { getSystemTimezone } from "../systemSettings.js";
 import { insertSpaceOwnerMembership } from "./membershipsStore.js";
 import { provisionTenant } from "./provisionTenant.js";
-import { insertSpaceProfile } from "./spaceProfilesStore.js";
+import { insertSpaceProfile, SPACE_NAME_MAX_LENGTH } from "./spaceProfilesStore.js";
 import { createTenant, getUserTenantBinding, lockUserTenantBinding } from "./tenantsStore.js";
 
-export const SPACE_NAME_MAX_LENGTH = 120;
+export { SPACE_NAME_MAX_LENGTH };
 
 export interface CreateSpaceInput {
   ownerUserId: string;

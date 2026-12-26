@@ -26,6 +26,7 @@
   "notification.project_invitation_accepted.body": "{member} přijal(a) vaši pozvánku do projektu „{project}“.",
   "notification.task_assigned.title": "{assigner} vám přidělil(a) úkol",
   "notification.task_assigned.body": "„{task}“",
+  "notification.task_assigned.projectBody": "„{task}“ v projektu {project}",
   "notification.spaceRole.owner": "vlastník",
   "notification.spaceRole.editor": "editor",
   "notification.spaceRole.viewer": "čtenář",

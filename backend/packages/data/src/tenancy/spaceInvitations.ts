@@ -315,7 +315,7 @@ export async function acceptSpaceInvitation(
   invitationId: string,
   userId: string,
 ): Promise<{ spaceId: string; project: SpaceProject | null }> {
-  const accepted = await withTransaction(pool, async (client) => {
+  const spaceId = await withTransaction(pool, async (client) => {
     const binding = await lockUserTenantBinding(client, userId);
     if (binding?.status !== "active") throw new UnauthorizedError();
     // Addressed to the caller before anything about the space answers. In any state, so the invitee of an invitation
@@ -341,9 +341,13 @@ export async function acceptSpaceInvitation(
     return invitation.tenantId;
   });
   await resolveAnsweredInvitationNotification(pool, invitationId, userId);
-  const project = await runInTenant(accepted, () => getSpaceProject(pool));
-  if (project) await notifyInvitationAccepted(pool, { invitationId, spaceId: accepted, userId, project });
-  return { spaceId: accepted, project };
+  // The acceptance is committed: a read that fails leaves the answer without the project, not without the success.
+  const project = await runInTenant(spaceId, () => getSpaceProject(pool)).catch((error: unknown) => {
+    logger.error({ errorName: errorName(error), spaceId }, "Project of an accepted invitation unreadable");
+    return null;
+  });
+  if (project) await notifyInvitationAccepted(pool, { invitationId, spaceId, userId, project });
+  return { spaceId, project };
 }
 
 export async function declineSpaceInvitation(pool: Pool, invitationId: string, userId: string): Promise<void> {
@@ -401,10 +405,15 @@ export async function releaseHeldInvitations(
   client: PoolClient,
   spaceId: string,
 ): Promise<{ opened: number; held: HeldInvitation[] }> {
-  const { rowCount } = await client.query(
+  const { rowCount, rows: released } = await client.query<{ email: string }>(
     `UPDATE space_invitations SET expires_at = now() + ($2::int * interval '1 day')
-      WHERE tenant_id = $1 AND sent_at IS NULL AND ${UNRESOLVED} AND expires_at <= created_at`,
+      WHERE tenant_id = $1 AND sent_at IS NULL AND ${UNRESOLVED} AND expires_at <= created_at RETURNING email`,
     [spaceId, SPACE_INVITATION_TTL_DAYS],
+  );
+  await publishInvitationsChanged(
+    client,
+    spaceId,
+    released.map((row) => row.email),
   );
   const { rows } = await client.query<{
     id: string;

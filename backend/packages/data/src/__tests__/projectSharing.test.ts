@@ -1,5 +1,5 @@
-import type { Pool } from "pg";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import pg, { type Pool } from "pg";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { runAsSystem, runInTenant } from "@alldots/shared";
 import { createChokePoint } from "../chokePoint/chokePoint.js";
 import { getPropertyByKey } from "../chokePoint/propertiesStore.js";
@@ -13,6 +13,7 @@ import { readProjectSharing } from "../projectTransfer/sharingState.js";
 import {
   FakeCalendarProvider,
   remoteEvent,
+  runAccountSyncPass,
   syncAccountCalendars,
   syncedEventId,
 } from "../testSupport/accountCalendarFixture.js";
@@ -27,7 +28,10 @@ import {
   transfersOf,
   type ShareOwner,
 } from "../testSupport/projectTransferFixtures.js";
-import { endShare } from "../testSupport/projectReturnFixtures.js";
+import { endShare, shareWithEditor } from "../testSupport/projectReturnFixtures.js";
+import { setAppModulesForTest } from "../testSupport/appModuleFixtures.js";
+import { leaveSpace, transferSpaceOwnership } from "../tenancy/spaceMembers.js";
+import { activateMembership } from "../tenancy/membershipsStore.js";
 import { openSeriesDay } from "../testSupport/seriesDayFixture.js";
 import { createRuntimeRolePool, getTestPool, resetDatabase } from "../testSupport/testDb.js";
 
@@ -130,13 +134,17 @@ async function projectWithUnsentEvents(names: readonly string[], elsewhere?: str
     runInTenant(owner.tenantId, () =>
       createChokePoint(pool).softDeleteItem(owner.world.databaseId("events"), events[name]!),
     );
-  return { owner, projectId, events, setPush, waitForSignIn, signIn, trash };
+  const changeAtProvider = (name: string) =>
+    fake.putEvent("work", remoteEvent(name, { name: `${name} at the provider`, date: "2027-02-01" }));
+  const sync = () => runAccountSyncPass(pool, owner.tenantId, accountId, fake);
+  return { owner, projectId, events, setPush, waitForSignIn, signIn, trash, changeAtProvider, sync };
 }
 
 describe("the preview of a share", () => {
   it("counts, kind by kind, what the move then does", async () => {
     const owner = await newShareOwner(adminPool, pool);
     const { world } = owner;
+    await setAppModulesForTest(pool, owner.tenantId, { transcripts: true });
     const root = await world.newProject({ name: "Garden" });
     const sub = await world.newProject({ name: "Beds" });
     await world.setParent(sub, root);
@@ -212,6 +220,62 @@ describe("the preview of a share", () => {
   });
 });
 
+describe("the preview of a share, beyond what the owner may see", () => {
+  it("counts nothing that a disabled app module hides", async () => {
+    const owner = await newShareOwner(adminPool, pool);
+    const { world } = owner;
+    const root = await world.newProject({ name: "Garden" });
+    await world.newLinkedItem("transcripts", "project", root, { name: "Walk" });
+    await setAppModulesForTest(pool, owner.tenantId, { transcripts: true });
+    expect((await preview(owner, root)).contents!.shared.transcripts).toBe(1);
+
+    await setAppModulesForTest(pool, owner.tenantId, { transcripts: false });
+
+    expect((await preview(owner, root)).contents!.shared.transcripts).toBe(0);
+  });
+
+  it("names a subproject shared on its own only to a member of its space", async () => {
+    const owner = await newShareOwner(adminPool, pool);
+    const root = await owner.world.newProject({ name: "Garden" });
+    const sub = await owner.world.newProject({ name: "Beds" });
+    await owner.world.setParent(sub, root);
+    const { spaceId, editor } = await shareWithEditor(adminPool, pool, owner, sub);
+    const named = async () => (await preview(owner, root)).contents!.notShared.sharedSubprojects;
+    expect(await named()).toEqual([{ projectId: sub, name: "Beds" }]);
+
+    await transferSpaceOwnership(pool, { spaceId, actorUserId: owner.userId, newOwnerUserId: editor.userId });
+    await leaveSpace(pool, spaceId, owner.userId);
+
+    expect(await named()).toEqual([{ projectId: sub, name: "" }]);
+  });
+});
+
+describe("the cost of the preview", () => {
+  it("takes as many queries for thirty events as for three", async () => {
+    const owner = await newShareOwner(adminPool, pool);
+    const root = await owner.world.newProject({ name: "Garden" });
+    const add = async (count: number) => {
+      for (let i = 0; i < count; i += 1) {
+        await owner.world.newLinkedItem("events", "project", root, { name: `e${i}`, date: "2027-03-01" });
+      }
+    };
+    const queries = async () => {
+      const spy = vi.spyOn(pg.Client.prototype, "query");
+      try {
+        await preview(owner, root);
+        return spy.mock.calls.length;
+      } finally {
+        spy.mockRestore();
+      }
+    };
+    await add(3);
+    const few = await queries();
+    await add(27);
+
+    expect(await queries()).toBe(few);
+  });
+});
+
 describe("a share that is on its way", () => {
   it("gives its space the name the project has when it moves", async () => {
     const owner = await newShareOwner(adminPool, pool);
@@ -265,6 +329,13 @@ describe("events that stand in the way of sharing", () => {
       code: "project_not_shareable",
       details: { reason: "eventsNotSaved", events: first.blockedEvents },
     });
+
+    // Neither a property no calendar stores nor what the provider changed is a change of a person to send.
+    const file = await owner.world.newLinkedItem("files", "projects", projectId, { name: "agenda.txt" });
+    await owner.world.link("events", "files", events.failed!, file);
+    project.changeAtProvider("conflict");
+    await project.sync();
+    expect(listed((await preview(owner, projectId)).blockedEvents)).toEqual(notSaved);
     expect(await written()).toEqual(before);
 
     await project.setPush("conflict", "pending");
@@ -335,9 +406,34 @@ describe("events that stand in the way of sharing", () => {
     expect(rowCount).toBe(1);
     await clearQueue(adminPool);
 
+    const second = await runInTenant(owner.tenantId, () => openSeriesDay(pool, series, "2027-01-20", owner.userId));
+    await runInTenant(owner.tenantId, () =>
+      createChokePoint(pool).updateItem(
+        { databaseId: owner.world.databaseId("events"), itemId: second, propertiesPatch: { name: "Changed too" } },
+        owner.userId,
+        owner.userId,
+        USER,
+      ),
+    );
+    await owner.world.run(() =>
+      withTransaction(pool, async (client) => {
+        const property = await getPropertyByKey(client, owner.world.databaseId("events"), "calendar");
+        const edge = { relationPropertyId: property!.id, callerItemId: second };
+        await deleteRelationWithClient(client, { ...edge, targetItemId: work }, undefined, USER);
+        await createRelationWithClient(client, { ...edge, targetItemId: home }, undefined, USER);
+      }),
+    );
+    const failed = await adminPool.query(
+      `UPDATE calendar_event_push_state SET status = 'failed', last_error_code = 'moveUnsupported'
+        WHERE tenant_id = $1 AND event_item_id = $2`,
+      [owner.tenantId, second],
+    );
+    expect(failed.rowCount).toBe(1);
+    await clearQueue(adminPool);
+
     const answer = await preview(owner, projectId);
     expect(answer.blocked).toBe("eventsNotSaved");
-    expect(listed(answer.blockedEvents)).toEqual([day]);
+    expect(listed(answer.blockedEvents)).toEqual([day, second]);
   });
 
   // A locked series records nothing for its source at the move, so its change has to reach the provider first.
@@ -477,8 +573,19 @@ describe("events that stand in the way of sharing", () => {
     });
     expect(await counted(`items WHERE tenant_id = '${spaceId}' AND id = '${eventId}'`)).toBe(1);
 
+    const editor = await newShareOwner(adminPool, pool);
+    await runInTenant(spaceId, () =>
+      withTransaction(pool, (client) => activateMembership(client, spaceId, editor.userId, "editor")),
+    );
+    await transferSpaceOwnership(pool, { spaceId, actorUserId: owner.userId, newOwnerUserId: editor.userId });
+    expect(await sharing(editor, projectId)).toMatchObject({
+      role: "owner",
+      state: "failed",
+      failure: { reason: "calendarSignIn", events: [] },
+    });
+
     await setAccount("ok");
-    expect(await sharing(owner, projectId)).toMatchObject({ state: "failed", failure: { reason: null, events: [] } });
+    expect(await sharing(editor, projectId)).toMatchObject({ state: "failed", failure: { reason: null, events: [] } });
   });
 
   it("shares once every unsaved event is dealt with, and the provider has each as its owner left it", async () => {

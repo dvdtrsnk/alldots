@@ -4,6 +4,7 @@ import { currentActingUserId } from "@alldots/shared";
 import type { ItemCreateHook, ItemUpdateHook } from "../chokePoint/hooks.js";
 import { writeNotification } from "../notifications/notify.js";
 import { TASKS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
+import { getSpaceProject } from "../tenancy/spaceProfilesStore.js";
 
 const ASSIGNEES_KEY = "assignees";
 
@@ -48,13 +49,15 @@ async function notifyAssigned(
   if (recipients.length === 0) return;
   const assigner = capped(await assignerName(client, writer));
   const name = typeof task.properties.name === "string" ? capped(task.properties.name) : null;
+  // A task of a shared project says which one: the recipient has it apart from their own.
+  const project = await getSpaceProject(client);
   for (const userId of recipients) {
     await writeNotification(client, {
       userId,
       kind: "task_assigned",
       titleParams: { assigner },
-      bodyKey: "notification.task_assigned.body",
-      bodyParams: { task: name },
+      bodyKey: project ? "notification.task_assigned.projectBody" : "notification.task_assigned.body",
+      bodyParams: { task: name, ...(project ? { project: capped(project.name) } : {}) },
       linkHref: `?page=task&id=${task.id}`,
       sourceTable: "items",
       sourceId: task.id,

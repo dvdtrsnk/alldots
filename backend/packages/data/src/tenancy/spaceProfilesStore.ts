@@ -13,6 +13,8 @@ export interface SpaceProfile {
   icon: string | null;
 }
 
+export const SPACE_NAME_MAX_LENGTH = 120;
+
 /** A space as its members see it: the profile, the System settings time zone and the caller's role. */
 export interface SpaceSummary extends SpaceProfile {
   id: string;
@@ -99,15 +101,14 @@ export async function insertSpaceProfileIfAbsent(
 export async function setSpaceProject(client: PoolClient, projectItemId: string): Promise<void> {
   requireAffectedRows(
     await client.query(
-      // The space takes the name the project has now: it may have been renamed since the share began. 120 characters is
-      // `SPACE_NAME_MAX_LENGTH`.
+      // The space takes the name the project has now: it may have been renamed since the share began.
       `UPDATE space_profiles SET project_item_id = $1, updated_at = now(),
          name = coalesce(
-           (SELECT nullif(left(btrim(properties ->> 'name'), 120), '') FROM items
+           (SELECT nullif(left(btrim(properties ->> 'name'), $2::int), '') FROM items
              WHERE tenant_id = app_tenant_default() AND id = $1),
            name)
         WHERE tenant_id = app_tenant_default() AND project_item_id IS NULL`,
-      [projectItemId],
+      [projectItemId, SPACE_NAME_MAX_LENGTH],
     ),
     "space_profiles project",
   );

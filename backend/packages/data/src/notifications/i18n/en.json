@@ -26,6 +26,7 @@
   "notification.project_invitation_accepted.body": "{member} accepted your invitation to \"{project}\".",
   "notification.task_assigned.title": "{assigner} assigned you a task",
   "notification.task_assigned.body": "\"{task}\"",
+  "notification.task_assigned.projectBody": "\"{task}\" in the project {project}",
   "notification.spaceRole.owner": "owner",
   "notification.spaceRole.editor": "editor",
   "notification.spaceRole.viewer": "viewer",

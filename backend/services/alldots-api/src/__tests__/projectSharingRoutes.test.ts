@@ -567,6 +567,47 @@ describe("project sharing routes", () => {
     });
   });
 
+  it("refuses to rename the hidden space, which the project names", async () => {
+    const { owner, spaceId } = await sharedProject();
+
+    expect(await answer(owner, "PATCH", `/api/spaces/${spaceId}`, { name: "Orchard" })).toMatchObject([
+      409,
+      { error: { code: "project_shared" } },
+    ]);
+  });
+
+  it("names the project when a task in it is assigned", async () => {
+    const { owner, editor, root, spaceId } = await sharedProject("Cottage");
+    const [, spaces] = await answer(editor, "GET", `/api/spaces/${spaceId}/api/databases`);
+    const databases = z
+      .object({ databases: z.array(z.object({ id: z.string(), ownerModuleId: z.string().nullable() })) })
+      .parse(spaces).databases;
+    const tasks = databases.find((database) => database.ownerModuleId === "tasks")!.id;
+    const [status, created] = await answer(editor, "POST", `/api/spaces/${spaceId}/api/databases/${tasks}/items`, {
+      properties: { name: "Order tiles", assignees: [owner.userId] },
+    });
+    expect([status, created]).toMatchObject([201, {}]);
+    expect(root).toBeTruthy();
+
+    const { rows } = await adminPool.query<{ row: string }>(
+      "SELECT to_jsonb(n)::text AS row FROM notifications n WHERE kind = 'task_assigned' AND tenant_id = $1",
+      [spaceId],
+    );
+    expect(rows.map((found) => found.row)).toEqual([expect.stringContaining("in the project Cottage")]);
+  });
+
+  it("tells each member the end of the sharing removed once, naming the project", async () => {
+    const { owner, editor, viewer, root } = await sharedProject("Cottage");
+
+    expect((await answer(owner, "POST", `/api/projects/${root}/sharing/end`, { trash: false }))[0]).toBe(202);
+    await runTransfersOf(root);
+    await runTransfersOf(root);
+
+    expect(await titlesOf(editor, "space_deleted")).toEqual([expect.stringContaining("Cottage")]);
+    expect(await titlesOf(viewer, "space_deleted")).toEqual([expect.stringContaining("Cottage")]);
+    expect(await titlesOf(owner, "space_deleted")).toEqual([]);
+  });
+
   it("mails each invitation once, however often the share is asked for", async () => {
     const owner = await newCaller();
     const guest = await newCaller();
@@ -683,6 +724,28 @@ describe("project sharing routes", () => {
       expect(await renamed("Second")).toEqual([!writeThrough, writeThrough ? "First" : "Second"]);
     },
   );
+
+  it("refuses the 201st invitation of a day, writes nothing and gives back what it took", async () => {
+    const owner = await newCaller();
+    const root = await owner.world.newProject({ name: "Garden" });
+    for (let i = 0; i < 199; i += 1) throttle.record("projectShareInvite", owner.userId);
+    const counts = async () =>
+      (
+        await adminPool.query(
+          "SELECT (SELECT count(*) FROM tenants) AS tenants, (SELECT count(*) FROM project_transfers) AS transfers, (SELECT count(*) FROM space_invitations) AS invitations",
+        )
+      ).rows;
+    const before = await counts();
+    const guests = ["a@example.test", "b@example.test"].map((email) => ({ email, role: "editor" }));
+
+    const [status] = await answer(owner, "POST", `/api/projects/${root}/sharing`, { invitations: guests });
+
+    expect(status).toBe(429);
+    expect(await counts()).toEqual(before);
+    // The one invitation left of the day was given back, and the share with it.
+    const one = await answer(owner, "POST", `/api/projects/${root}/sharing`, { invitations: guests.slice(0, 1) });
+    expect(one[0]).toBe(202);
+  });
 
   it("refuses the 101st share of a day before anything is written", async () => {
     const owner = await newCaller();

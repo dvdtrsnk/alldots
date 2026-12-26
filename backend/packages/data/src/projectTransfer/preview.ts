@@ -2,18 +2,30 @@
 // shared, or the reason it cannot be shared now. Counted from the set the move itself forms, and it changes nothing.
 import type { Pool, PoolClient } from "pg";
 import { runInTenant } from "@alldots/shared";
+import { appModuleSatelliteHiddenSql, databaseClosedSql } from "../appModules/closedAppModuleDatabases.js";
 import { withTransaction } from "../db/pool.js";
 import { NotFoundError } from "../errors.js";
 import { listProjectAncestorIds, listProjectDescendantIds, PROJECT_SUBPROJECTS_KEY } from "../projects/projectTree.js";
 import { listSystemProjectIds } from "../projects/projectTreeGuard.js";
-import { FILES_MODULE_ID, PROJECTS_MODULE_ID, TRANSCRIPTS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
-import { spaceOwnerRequiredError } from "../tenancy/membershipsStore.js";
+import {
+  FILES_MODULE_ID,
+  HEALTH_RECORDS_MODULE_ID,
+  PROJECTS_MODULE_ID,
+  TRANSCRIPTS_MODULE_ID,
+} from "../seed/tenDatabaseKeys.js";
+import { listActiveSpaceMemberships, spaceOwnerRequiredError } from "../tenancy/membershipsStore.js";
 import { getSpaceProject } from "../tenancy/spaceProfilesStore.js";
 import { getUserTenantBinding } from "../tenancy/tenantsStore.js";
 import { locateProject } from "./locateProject.js";
 import { listProjectMailThreadIds } from "./shareMail.js";
 import { listProjectHealthRecords } from "./sharedHealthRecords/lifecycle.js";
-import { classifyEvents, readEventsInTheWay, type EventBlockReason, type EventInTheWay } from "./parts/eventKinds.js";
+import {
+  classifyEvents,
+  eventsInTheWayOf,
+  type EventBlockReason,
+  type EventInTheWay,
+  type MovedSeries,
+} from "./parts/eventKinds.js";
 import { readProjectSet, type ProjectSet } from "./projectSet.js";
 import { DATABASE_KEY_SQL, requireDatabaseId } from "./systemSchema.js";
 import { TRANSFER_PARTS } from "./transferParts.js";
@@ -74,8 +86,8 @@ export async function readSharingPreview(pool: Pool, userId: string, projectId: 
     return blockedBy(running.length > 0 ? "transferRunning" : "partOfShared");
   }
   const binding = await getUserTenantBinding(pool, userId);
-  return runInTenant(place.tenantId, () =>
-    withTransaction(pool, async (client) => {
+  const own = await runInTenant(place.tenantId, () =>
+    withTransaction(pool, async (client): Promise<SharingPreview | OwnContents> => {
       const relatives = [
         ...(await listProjectAncestorIds(client, place.projectId)),
         ...(await listProjectDescendantIds(client, place.projectId)),
@@ -87,19 +99,36 @@ export async function readSharingPreview(pool: Pool, userId: string, projectId: 
       if (binding?.status !== "active") return blockedBy("accountInactive");
       const set = await readProjectSet(client, place.projectId, TRANSFER_PARTS);
       if (!set) throw new NotFoundError("Project not found", { projectId });
-      const inTheWay = await readEventsInTheWay(client, set.schema, set.itemIds);
+      const classified = await classifyEvents(client, set.schema, set.itemIds);
+      const inTheWay = await eventsInTheWayOf(client, classified);
       if (inTheWay) return blockedBy(inTheWay.reason, inTheWay.events);
-      return { projectId, blocked: null, blockedEvents: [], contents: await readContents(pool, client, set) };
+      return readContents(client, set, classified.series);
     }),
   );
+  if ("blocked" in own) return own;
+  // Outside the scope of the personal tenant: the names are read in the spaces of the subprojects.
+  const sharedSubprojects = await readSharedSubprojects(pool, userId, own.pointers);
+  return {
+    projectId,
+    blocked: null,
+    blockedEvents: [],
+    contents: { ...own.contents, notShared: { sharedSubprojects } },
+  };
 }
 
-async function readContents(pool: Pool, client: PoolClient, set: ProjectSet): Promise<SharingContents> {
+interface OwnContents {
+  contents: Omit<SharingContents, "notShared">;
+  pointers: readonly SharedPointer[];
+}
+
+/** What a disabled app module hides is not counted: its databases and its satellites. */
+async function readContents(client: PoolClient, set: ProjectSet, series: readonly MovedSeries[]): Promise<OwnContents> {
+  const closed = await readClosedDatabaseIds(client);
   const items = await readItemsByDatabase(client, set);
-  const events = await countEvents(client, set);
+  const events = items.events > 0 ? countEvents(series) : { locked: 0, connected: 0 };
   const files = await readFiles(client, set);
   const healthRecords = await listProjectHealthRecords(client, set.schema, set.itemIds);
-  return {
+  const contents = {
     shared: {
       subprojects: items.projects - 1,
       tasks: items.tasks,
@@ -109,7 +138,7 @@ async function readContents(pool: Pool, client: PoolClient, set: ProjectSet): Pr
       events: items.events,
       recordings: files.recordings,
       transcripts: items.transcripts,
-      databases: set.databaseIds.length,
+      databases: set.databaseIds.filter((id) => !closed.has(id)).length,
       heartbeats: await count(
         client,
         "project_heartbeats WHERE tenant_id = app_tenant_default() AND project_item_id = ANY($1::uuid[])",
@@ -122,7 +151,7 @@ async function readContents(pool: Pool, client: PoolClient, set: ProjectSet): Pr
     copied: {
       people: set.personIds.filter((id) => id !== set.selfPersonId).length,
       companies: set.companyIds.length,
-      healthRecords: healthRecords.length,
+      healthRecords: closed.has(set.schema.databases.get(HEALTH_RECORDS_MODULE_ID) ?? "") ? 0 : healthRecords.length,
     },
     staysYours: {
       links: await readStayingLinks(
@@ -143,9 +172,9 @@ async function readContents(pool: Pool, client: PoolClient, set: ProjectSet): Pr
         [set.itemIds],
       ),
     },
-    notShared: { sharedSubprojects: await readSharedSubprojects(pool, client, set) },
     connectedCalendarEvents: events.connected,
   };
+  return { contents, pointers: await readSharedPointers(client, set) };
 }
 
 /** `from` is a constant of this module. */
@@ -154,10 +183,20 @@ async function count(client: PoolClient, from: string, params: unknown[]): Promi
   return Number(rows[0]?.n ?? 0);
 }
 
+async function readClosedDatabaseIds(client: PoolClient): Promise<Set<string>> {
+  const { rows } = await client.query<{ id: string }>(
+    `SELECT d.id FROM databases d WHERE d.tenant_id = app_tenant_default() AND ${databaseClosedSql("d", "")}`,
+  );
+  return new Set(rows.map((row) => row.id));
+}
+
 async function readItemsByDatabase(client: PoolClient, set: ProjectSet) {
   const { rows } = await client.query<{ database_id: string; n: string }>(
-    `SELECT database_id, count(*) AS n FROM items
-      WHERE tenant_id = app_tenant_default() AND id = ANY($1::uuid[]) GROUP BY database_id`,
+    `SELECT i.database_id, count(*) AS n FROM items i JOIN databases d ON d.tenant_id = i.tenant_id AND d.id = i.database_id
+      WHERE i.tenant_id = app_tenant_default() AND i.id = ANY($1::uuid[])
+        AND NOT ${databaseClosedSql("d", "")}
+        AND NOT ${appModuleSatelliteHiddenSql({ itemId: "i.id", databaseId: "i.database_id" })}
+      GROUP BY i.database_id`,
     [set.itemIds],
   );
   const counts = new Map(rows.map((row) => [row.database_id, Number(row.n)]));
@@ -186,7 +225,8 @@ async function readFiles(client: PoolClient, set: ProjectSet) {
                        WHERE blob.tenant_id = file.tenant_id AND blob.id::text = lower(file.properties -> 'file' ->> 'blobId')), 0)
               AS bytes
        FROM items file
-      WHERE file.tenant_id = app_tenant_default() AND file.database_id = $2 AND file.id = ANY($1::uuid[])`,
+      WHERE file.tenant_id = app_tenant_default() AND file.database_id = $2 AND file.id = ANY($1::uuid[])
+        AND NOT ${appModuleSatelliteHiddenSql({ itemId: "file.id", databaseId: "file.database_id" })}`,
     [
       [...set.itemIds, ...set.fileCopyIds],
       requireDatabaseId(set.schema, FILES_MODULE_ID),
@@ -202,8 +242,7 @@ async function readFiles(client: PoolClient, set: ProjectSet) {
 }
 
 /** A locked Event is one whose calendar or guests decide about it; a connected one stays in the owner's calendar. */
-async function countEvents(client: PoolClient, set: ProjectSet): Promise<{ locked: number; connected: number }> {
-  const { series } = await classifyEvents(client, set.schema, set.itemIds);
+function countEvents(series: readonly MovedSeries[]): { locked: number; connected: number } {
   let locked = 0;
   let connected = 0;
   for (const { days, kind } of series) {
@@ -248,6 +287,8 @@ async function readStayingLinks(client: PoolClient, set: ProjectSet, healthRecor
       WHERE edge.tenant_id = app_tenant_default()
         AND (edge.item_a = ANY($1::uuid[])) <> (edge.item_b = ANY($1::uuid[]))
         AND NOT (other.id = ANY($2::uuid[]))
+        AND NOT ${databaseClosedSql("d", "")}
+        AND NOT ${appModuleSatelliteHiddenSql({ itemId: "other.id", databaseId: "other.database_id" })}
         AND coalesce(${DATABASE_KEY_SQL}, '') <> ALL($3::text[])
       GROUP BY ${DATABASE_KEY_SQL}, d.name
       ORDER BY ${DATABASE_KEY_SQL} NULLS LAST, d.name`,
@@ -284,17 +325,32 @@ async function hasOlderPageVersions(client: PoolClient, set: ProjectSet): Promis
   return rows[0]?.found === true;
 }
 
-/** The subprojects that were shared on their own, which the pointer that stands for their place names. */
-async function readSharedSubprojects(pool: Pool, client: PoolClient, set: ProjectSet) {
+interface SharedPointer {
+  tenant_id: string;
+  item_id: string;
+}
+
+/** The pointers that stand for the places of the subprojects that were shared on their own. */
+async function readSharedPointers(client: PoolClient, set: ProjectSet): Promise<SharedPointer[]> {
   // The relation is declared by `subprojects`, so side A of a pointer is the parent.
-  const { rows } = await client.query<{ tenant_id: string; item_id: string }>(
+  const { rows } = await client.query<SharedPointer>(
     `SELECT DISTINCT item_b_tenant_id AS tenant_id, item_b AS item_id FROM personal_space_links
       WHERE tenant_id = app_tenant_default() AND database_key = $2 AND relation_key = $3
         AND item_a_tenant_id = tenant_id AND item_a = ANY($1::uuid[]) AND item_b_tenant_id <> tenant_id`,
     [set.itemIds, PROJECTS_MODULE_ID, PROJECT_SUBPROJECTS_KEY],
   );
+  return rows;
+}
+
+/** A space is entered for the name of its project only by its member; the others are told without one. */
+async function readSharedSubprojects(pool: Pool, userId: string, pointers: readonly SharedPointer[]) {
+  const memberOf = new Set((await listActiveSpaceMemberships(pool, userId)).map((membership) => membership.tenantId));
   const subprojects = [];
-  for (const { tenant_id: tenantId, item_id: itemId } of rows) {
+  for (const { tenant_id: tenantId, item_id: itemId } of pointers) {
+    if (!memberOf.has(tenantId)) {
+      subprojects.push({ projectId: itemId, name: "" });
+      continue;
+    }
     const project = await runInTenant(tenantId, () => getSpaceProject(pool));
     if (project?.id === itemId) subprojects.push({ projectId: project.id, name: project.name });
   }

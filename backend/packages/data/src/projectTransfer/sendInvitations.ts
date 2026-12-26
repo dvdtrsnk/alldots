@@ -50,7 +50,14 @@ export const sendShareInvitations: TransferStep = {
       // Before each invitation, so that a slow mail server cannot let the lease run out under the ones still to mark.
       await run.progress();
       try {
-        await tellInvitee(run, invitation);
+        // A notification that fails is thrown: the invitation is not marked and the step runs again.
+        await notifyInvitee(run, invitation);
+      } catch (error) {
+        failure ??= error instanceof Error ? error : new Error("Notifying an invitee failed", { cause: error });
+        continue;
+      }
+      try {
+        await mailInvitee(run, invitation);
       } catch (error) {
         logger.warn(
           { transferId: run.transfer.id, invitationId: invitation.id, ...describeMailFailure(error) },
@@ -94,11 +101,13 @@ async function releaseInvitations({ pool, transfer, hold }: TransferRun): Promis
   );
 }
 
+const currentTerm = (invitation: HeldInvitation) => (client: PoolClient) =>
+  lockPendingTerm(client, invitation.id, invitation.term);
+
 /** Only an address with an account is notified and mailed. */
-async function tellInvitee({ pool, transfer }: TransferRun, invitation: HeldInvitation): Promise<void> {
+async function notifyInvitee({ pool, transfer }: TransferRun, invitation: HeldInvitation): Promise<void> {
   const { invitee } = invitation;
   if (!invitee) return;
-  const current = (client: PoolClient) => lockPendingTerm(client, invitation.id, invitation.term);
   await writeSpaceInvitationNotification(
     pool,
     {
@@ -109,9 +118,13 @@ async function tellInvitee({ pool, transfer }: TransferRun, invitation: HeldInvi
       role: invitation.role,
       transitionInstance: invitation.term,
     },
-    current,
+    currentTerm(invitation),
   );
-  if (!delivery || !(await withTransaction(pool, current))) return;
+}
+
+async function mailInvitee({ pool, transfer }: TransferRun, invitation: HeldInvitation): Promise<void> {
+  const { invitee } = invitation;
+  if (!invitee || !delivery || !(await withTransaction(pool, currentTerm(invitation)))) return;
   await sendInvitationMail(pool, delivery.mailer, {
     invitationId: invitation.id,
     spaceId: transfer.spaceTenantId,

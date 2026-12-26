@@ -19,7 +19,7 @@ import {
   WITHHELD_ROWS,
 } from "../projectTransfer/sharedHealthRecords/exportFilter.js";
 import { SPACE_EXPORT_TABLES } from "./spaceExportTables.js";
-import { getSpaceProfile } from "./spaceProfilesStore.js";
+import { getSpaceProfile, getSpaceProject } from "./spaceProfilesStore.js";
 import {
   deleteExpiredTenantExports,
   failStaleTenantExports,
@@ -270,7 +270,7 @@ async function spaceContent(client: PoolClient, requestedBy: string): Promise<Ar
   return {
     withheldBlobIds: withheld.blobIds,
     documents: [
-      { name: "space.json", read: () => readSpace(client) },
+      { name: (await getSpaceProject(client)) ? "project.json" : "space.json", read: () => readSpace(client) },
       { name: "members.json", read: () => readMembers(client) },
     ],
     tableNames: [...SPACE_EXPORT_TABLES.sharedContent, ...requesterTables].sort(),

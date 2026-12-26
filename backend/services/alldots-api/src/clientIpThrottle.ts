@@ -5,7 +5,7 @@ import { isIPv4, isIPv6 } from "node:net";
  * attachment fetched from the mail provider on demand), `mailRemoteSearch` (a mail search that asks the providers),
  * `mailHistoryUpload` (a native client's claim or upload of IMAP history), `mailSignalPreview` (a project's mail
  * signals matched against the whole mail index), `emailChangeRequest` (a request to change the account's email, which
- * mails a link), `spaceCreate` (a new space, which seeds a tenant) `spaceInvite` (a space invitation, which may mail
+ * mails a link), `spaceCreate` (a new space, which seeds a tenant), `spaceInvite` (a space invitation, which may mail
  * an address), `projectShare` (a share of a project that is started) and `projectShareInvite` (an invitation written
  * with such a share) are counted per user; the others are public
  * actions reachable without a session, counted per client address. `mailOauthCallback` is the provider's OAuth

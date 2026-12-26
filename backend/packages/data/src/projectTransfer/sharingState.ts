@@ -48,7 +48,9 @@ export function sharingOfPlace(
   projectId: string,
   place: ProjectPlace,
 ): Promise<ProjectSharing> {
-  return place.kind === "own" ? sharingOfOwn(pool, userId, projectId, place) : sharingOfShared(pool, projectId, place);
+  return place.kind === "own"
+    ? sharingOfOwn(pool, userId, projectId, place)
+    : sharingOfShared(pool, userId, projectId, place);
 }
 
 async function sharingOfOwn(pool: Pool, userId: string, projectId: string, place: OwnProject): Promise<ProjectSharing> {
@@ -95,7 +97,12 @@ async function sharingOfOwn(pool: Pool, userId: string, projectId: string, place
   return { ...own, state: "failed", failure: failureOf(last, blocked) };
 }
 
-async function sharingOfShared(pool: Pool, projectId: string, place: SharedProjectPlace): Promise<ProjectSharing> {
+async function sharingOfShared(
+  pool: Pool,
+  userId: string,
+  projectId: string,
+  place: SharedProjectPlace,
+): Promise<ProjectSharing> {
   const answer = {
     projectId,
     rootProjectId: place.root.id,
@@ -110,9 +117,14 @@ async function sharingOfShared(pool: Pool, projectId: string, place: SharedProje
   const last = await findLastTransfer(pool, { spaceTenantId: place.spaceId });
   if (last?.direction !== "return") return { ...answer, state: "shared" };
   if (last.state === "preparing") return { ...answer, state: "ending", progress: progressOf(last) };
+  // The project is back with its owner; the space only waits to be removed.
+  if (last.state === "settling" || last.state === "done") return { ...answer, state: "none", spaceId: null };
   if (last.state !== "failed") return { ...answer, state: "shared" };
   const blocked = await readReturnEventsInTheWay(pool, last);
-  return { ...answer, state: "failed", failure: failureOf(last, blocked) };
+  const failure = failureOf(last, blocked);
+  // The held deletions are in the calendars of the member the return is for: an owner who took over is told no more
+  // than the reason.
+  return { ...answer, state: "failed", failure: last.ownerUserId === userId ? failure : { ...failure, events: [] } };
 }
 
 const progressOf = (transfer: ProjectTransfer) => ({ bytesDone: transfer.bytesDone, bytesTotal: transfer.bytesTotal });

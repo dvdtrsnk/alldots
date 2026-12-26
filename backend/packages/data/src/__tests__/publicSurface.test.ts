@@ -672,6 +672,7 @@ const EXPECTED_RUNTIME_EXPORTS = [
   "getSempVoiceDelivery",
   "getSignInMethods",
   "getSpaceOwnerTenantId",
+  "getSpaceProject",
   "getSystemHealthReport",
   "getSystemSettingsDatabaseId",
   "getSystemSettingsItemId",

@@ -2,6 +2,7 @@
 // are an active member of. The request names no tenant, so the user's are searched.
 import type { Pool, PoolClient } from "pg";
 import { runInTenant } from "@alldots/shared";
+import { isAppModuleSatellite } from "../appModules/closedAppModuleDatabases.js";
 import * as databasesStore from "../chokePoint/databasesStore.js";
 import * as itemsStore from "../chokePoint/itemsStore.js";
 import { withTransaction } from "../db/pool.js";
@@ -64,11 +65,11 @@ async function readOwnProject(client: PoolClient, tenantId: string, projectId: s
   return { kind: "own", tenantId, projectId: project.id, name: project.name, ancestors };
 }
 
-/** A live project of the tenant in scope by its id; `name` is the empty string for one without. */
+/** A live project of the tenant in scope by its id, unless a disabled app module hides it; `name` is the empty string for one without. */
 async function readProject(client: PoolClient, projectId: string): Promise<{ id: string; name: string } | null> {
   const projects = await databasesStore.getDatabaseByModuleId(client, PROJECTS_MODULE_ID);
   const project = projects ? await itemsStore.getItemById(client, projects.id, projectId) : null;
-  if (!project || project.deletedAt) return null;
+  if (!project || project.deletedAt || (await isAppModuleSatellite(client, project.id))) return null;
   const { name } = project.properties;
   return { id: project.id, name: typeof name === "string" ? name : "" };
 }

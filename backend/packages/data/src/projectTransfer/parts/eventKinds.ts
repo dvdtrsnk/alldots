@@ -48,12 +48,16 @@ export type EventKind =
    * push waits.
    */
   | { kind: "unsent"; eventItemId: string; accountItemId: string }
-  /** `eventItemId` is the Event that is the reason, a changed day of a series when the day is. */
-  | { kind: "refused"; eventItemId: string; accountItemId: string | null; part: RefusedKind };
+  /** `eventItemIds` are all the Events that are the reason, the changed days of a series when the days are. */
+  | { kind: "refused"; eventItemIds: readonly string[]; accountItemId: string | null; part: RefusedKind };
 
-const refused = (part: RefusedKind, eventItemId: string, accountItemId: string | null = null): EventKind => ({
+const refused = (
+  part: RefusedKind,
+  eventItemIds: string | readonly string[],
+  accountItemId: string | null = null,
+): EventKind => ({
   kind: "refused",
-  eventItemId,
+  eventItemIds: typeof eventItemIds === "string" ? [eventItemIds] : eventItemIds,
   accountItemId,
   part,
 });
@@ -104,18 +108,23 @@ export async function readEventKind(
   }
   const states = [remote];
   const stateEventIds = [master.id];
+  const refusedDays: string[] = [];
   for (const day of days) {
     // A day moved to another calendar whose push was given up is in no calendar as the owner has it.
     const dayCalendar = await readCalendarOf(context, day.id);
     if (dayCalendar !== null && dayCalendar.id !== calendar.id) {
       const push = await getEventPushState(client, day.id);
       if (push?.status === "failed" || push?.status === "conflict") {
-        return refused("calendarEvents", day.id, account.id);
+        refusedDays.push(day.id);
+        continue;
       }
     }
     const state = await getEventRemoteState(client, day.id);
     if (state === null) continue;
-    if (state.calendarItemId !== calendar.id) return refused("calendarEvents", day.id, account.id);
+    if (state.calendarItemId !== calendar.id) {
+      refusedDays.push(day.id);
+      continue;
+    }
     states.push(state);
     stateEventIds.push(day.id);
   }
@@ -124,11 +133,14 @@ export async function readEventKind(
 
   const snapshots = states.map((state) => baseSnapshotSchema.parse(state.baseSnapshot));
   const copies: EventCalendarFacts[] = [];
+  const uncopied: string[] = [];
   for (const [index, snapshot] of snapshots.entries()) {
     const copy = await readCopyFacts(client, ids, calendar.id, snapshot);
-    if (copy === null) return refused("calendarEvents", stateEventIds[index] ?? master.id, account.id);
-    copies.push(copy);
+    if (copy === null) uncopied.push(stateEventIds[index] ?? master.id);
+    else copies.push(copy);
   }
+  const refusedIds = [...refusedDays, ...uncopied];
+  if (refusedIds.length > 0) return refused("calendarEvents", refusedIds, account.id);
   // The master says who the meeting is; a day with another organizer's or guests of its own locks the series too.
   const lock = CALENDAR_LOCKS.find((candidate) => copies.some((copy) => copy.lock === candidate)) ?? null;
   const [own] = copies;
@@ -151,16 +163,23 @@ export async function readEventKind(
  */
 async function ownKind(context: EventKindContext, master: ItemRow, events: readonly ItemRow[]): Promise<EventKind> {
   const { client, ids } = context;
+  let unsent: EventKind | null = null;
+  const held: string[] = [];
+  let heldAccountItemId: string | null = null;
   for (const event of events) {
     const remote = await getEventRemoteState(client, event.id);
     if (remote === null) continue;
     const push = await getEventPushState(client, event.id);
     const accountItemId = await getAccountOfCalendar(client, ids, remote.calendarItemId);
-    return push?.status === "pending" && accountItemId !== null
-      ? { kind: "unsent", eventItemId: event.id, accountItemId }
-      : refused("calendarEvents", event.id, accountItemId);
+    if (push?.status === "pending" && accountItemId !== null) {
+      unsent ??= { kind: "unsent", eventItemId: event.id, accountItemId };
+    } else {
+      held.push(event.id);
+      heldAccountItemId ??= accountItemId;
+    }
   }
-  return mailKind(context, master, events, null);
+  if (held.length > 0) return refused("calendarEvents", held, heldAccountItemId);
+  return unsent ?? mailKind(context, master, events, null);
 }
 
 /** An Event in an account calendar that mail reaches too is not one of the kinds that move. */
@@ -371,7 +390,14 @@ export async function readEventsInTheWay(
   schema: SystemSchema,
   itemIds: readonly string[],
 ): Promise<EventsInTheWay | null> {
-  const { ids, series } = await classifyEvents(client, schema, itemIds);
+  return eventsInTheWayOf(client, await classifyEvents(client, schema, itemIds));
+}
+
+/** `readEventsInTheWay` for a caller that needs the kinds too and has classified the Events. */
+export async function eventsInTheWayOf(
+  client: PoolClient,
+  { ids, series }: Awaited<ReturnType<typeof classifyEvents>>,
+): Promise<EventsInTheWay | null> {
   const notSaved: EventInTheWay[] = [];
   const signIn: EventInTheWay[] = [];
   const meetings = new Map<string, MovedSeries[]>();
@@ -411,7 +437,8 @@ export async function readEventsInTheWay(
       const code = push?.lastErrorCode;
       if (!ACCOUNT_PUSH_ERROR_CODES.some((candidate) => candidate === code)) continue;
     }
-    await tell(moved, kind.eventItemId, kind.accountItemId, kind.kind === "refused" ? notSaved : signIn);
+    if (kind.kind === "unsent") await tell(moved, kind.eventItemId, kind.accountItemId, signIn);
+    else for (const eventItemId of kind.eventItemIds) await tell(moved, eventItemId, kind.accountItemId, notSaved);
   }
   // The answers that mail brings name one Event of the space by the UID.
   for (const sharing of meetings.values()) {
