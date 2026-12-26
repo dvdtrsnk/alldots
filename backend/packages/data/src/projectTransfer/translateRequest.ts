@@ -31,7 +31,7 @@ function readSchema(pool: Pool, user: MovedItemUser, place: TenantPlace): Promis
   return inPlace(user, place, () => withTransaction(pool, readSystemSchema));
 }
 
-/** The copies the space of `spaceId` has, by original; only the owner of the project has any. */
+/** The copies the user has in the space of `spaceId`, by original: what the move copied, or what they brought in. */
 function readCopies(pool: Pool, user: MovedItemUser, spaceId: string): Promise<Map<string, string>> {
   return inPlace(user, personalPlace(user), () =>
     withTransaction(pool, async (client) => {

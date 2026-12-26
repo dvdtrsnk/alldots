@@ -175,6 +175,7 @@ type Transaction = "offer" | "write" | "confirm";
 
 /** Runs `work` with the named transaction of a run refused, so the run stops at the commit before it. */
 async function stoppedAt(transaction: Transaction, spaceId: string, work: () => Promise<unknown>): Promise<void> {
+  // `spaceId` is the UUID the database gave the space the test created: DDL takes no parameter.
   const triggers: Record<Transaction, string> = {
     offer: "TRIGGER stop_run BEFORE INSERT OR UPDATE ON project_transfer_copies FOR EACH ROW",
     write: `CONSTRAINT TRIGGER stop_run AFTER INSERT OR UPDATE ON items DEFERRABLE INITIALLY DEFERRED

@@ -625,7 +625,10 @@ async function spaceAccessOf(pool: Pool, request: FollowedRequest, place: Tenant
   return resolveSpaceIdentity(pool, request.session, place.tenantId, request.access);
 }
 
-/** A create that links to items elsewhere makes its item without them and then points at them. */
+/**
+ * A create that links to items elsewhere links to their copies where the subject's tenant has them; for the others it
+ * makes its item without them and then points at them.
+ */
 async function createWithPointers(
   pool: Pool,
   request: FollowedRequest,
@@ -635,14 +638,23 @@ async function createWithPointers(
   const user = userOf(request.session);
   const body = request.body;
   if (!isRecord(body)) return null;
-  const relations = relationsOf(body);
+  const named = relationsOf(body);
   const moved = await locateMovedItems(
     pool,
     user,
     place.tenantId,
-    relations.flatMap((r) => r.targetItemIds),
+    named.flatMap((r) => r.targetItemIds),
   );
   if (moved.size === 0) return null;
+  const copies = new Map<string, string>();
+  for (const [targetId, target] of moved) {
+    const { ids } = await readRequestTranslation(pool, user, { place: target }, place);
+    const copy = ids.get(targetId.toLowerCase());
+    if (copy === undefined) continue;
+    copies.set(targetId, copy);
+    moved.delete(targetId);
+  }
+  const relations = named.map((r) => ({ ...r, targetItemIds: r.targetItemIds.map((id) => copies.get(id) ?? id) }));
   // Everything is checked before the item is made: a link no pointer can hold refuses the whole create.
   for (const relation of relations) {
     for (const targetId of relation.targetItemIds) {

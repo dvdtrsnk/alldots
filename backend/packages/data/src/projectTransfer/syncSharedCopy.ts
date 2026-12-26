@@ -90,13 +90,13 @@ const MAX_ROUNDS = 4;
 
 /**
  * Finishes what an earlier run left unconfirmed and then takes the present values. Returns the copy's id; `null` when
- * there is nothing to take it from or into.
+ * there is nothing to take it from or into, `"refused"` when the person no longer writes in the space.
  */
 async function syncCopy(
   sharing: Sharing,
   originalId: string,
   { create, gone }: { create: boolean; gone: ReadonlySet<string> },
-): Promise<string | null> {
+): Promise<{ copyId: string } | "refused" | null> {
   for (let round = 0; round < MAX_ROUNDS; round++) {
     const plan = await inPersonal(sharing, async (client) => {
       const offered = await offerCopies(client, { spaceTenantId: sharing.spaceId, originalId, create, gone });
@@ -106,9 +106,9 @@ async function syncCopy(
     });
     if (!plan) return null;
     const written = await inSpace(sharing, (client) => writeCopies(client, plan));
-    if (!written) return null;
+    if (!written) return "refused";
     await inPersonal(sharing, (client) => confirmCopies(client, sharing.spaceId, written.result));
-    if (plan.fresh) return plan.main.copyId;
+    if (plan.fresh) return { copyId: plan.main.copyId };
   }
   throw new Error("Other runs kept offering the copy of a shared project");
 }
@@ -212,9 +212,10 @@ export async function bringIntoSharedProject(
     const parts = subpages.map((subpage) => subpage.copyId);
     gone = new Set([row.copyId, ...parts, ...(await findGoneCopies(sharing, companies))]);
   }
-  const itemId = await syncCopy(sharing, original.id, { create: true, gone });
-  if (itemId === null) throw notFound();
-  return { copy: { spaceId, itemId } };
+  const synced = await syncCopy(sharing, original.id, { create: true, gone });
+  if (synced === "refused") throw spaceReadOnlyError();
+  if (synced === null) throw notFound();
+  return { copy: { spaceId, itemId: synced.copyId } };
 }
 
 /** The space of the user whose Projects hold the live project, and their role there. */
