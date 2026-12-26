@@ -99,6 +99,23 @@ class MailSpaceSharing(
         catalog.projects().map { all -> all.filter { it.spaceId != null && !it.readOnly } }
 
     /**
+     * The names of the shared projects whose members will read a message of a conversation that is linked to the
+     * projects [linked], and that answers the mail of the space [answered], which counts only for a person who may edit
+     * there. A shared project the person does not have is left out.
+     */
+    suspend fun readers(linked: List<MailSpaceProject>, answered: String?): RepositoryResult<List<String>> {
+        val inConversation = linked.map { it.spaceId }.toSet()
+        val spaces = (inConversation + listOfNotNull(answered)).toList()
+        if (spaces.isEmpty()) return RepositoryResult.Content(emptyList())
+        return sharedProjects.sharedProjects().map { all ->
+            spaces.mapNotNull { id ->
+                all.firstOrNull { it.space.id == id && (id in inConversation || it.space.role != SpaceRole.VIEWER) }
+                    ?.name
+            }
+        }
+    }
+
+    /**
      * The names of [project], whether it is open or closed. The merged tree leaves out a tenant that did not answer:
      * while the shared project is still the person's, or that cannot be read, this is a failure and not a project that
      * is gone.

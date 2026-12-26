@@ -2,11 +2,13 @@ package cz.alldots.app.data
 
 import cz.alldots.app.core.FailureKind
 import cz.alldots.app.core.MailRefusal
+import cz.alldots.app.core.SharedMailRef
 import cz.alldots.app.domain.MailAddress
 import cz.alldots.app.domain.MailContact
 import cz.alldots.app.domain.MailDraft
 import cz.alldots.app.domain.MailDraftFields
 import cz.alldots.app.domain.MailDraftMode
+import cz.alldots.app.domain.MailDraftReply
 import cz.alldots.app.domain.MailOutcome
 import cz.alldots.app.domain.MailPrefill
 import cz.alldots.app.domain.MailSentDraft
@@ -109,6 +111,32 @@ class HttpMailDraftRepositoryTest {
         assertEquals(setOf("mailboxId", "mode", "sourceEmailId", "body"), body.keys)
         assertEquals("forward", body.getValue("mode").jsonPrimitive.content)
         assertEquals("e1", body.getValue("sourceEmailId").jsonPrimitive.content)
+    }
+
+    @Test
+    fun aDraftOfAProjectsMailSendsWhatItAnswersInsteadOfASource() = runTest {
+        val server = MailTestServer(::routes)
+        val message = SharedMailRef("s1", "e9")
+
+        server.drafts().createPrefilled(MailPrefill("m1", MailDraftMode.REPLY, null, "", message))
+
+        val body = sentBody(server)
+        assertEquals(setOf("mailboxId", "mode", "body", "replyTo"), body.keys)
+        assertEquals(
+            Json.parseToJsonElement("""{"spaceId":"s1","emailId":"e9"}"""),
+            body.getValue("replyTo"),
+        )
+    }
+
+    @Test
+    fun aReadDraftSaysWhatItAnswersAndWhoSeesIt() = runTest {
+        val answering = DRAFT_JSON.dropLast(1) +
+            ""","replyTo":{"spaceId":"s1","emailId":"e9","projectIds":["p0","p1"]}}"""
+        val server = MailTestServer { ok(answering) }
+
+        val draft = assertIs<RepositoryResult.Content<MailDraft>>(server.drafts().read(DRAFT)).value
+
+        assertEquals(MailDraftReply(SharedMailRef("s1", "e9"), listOf("p0", "p1")), draft.replyTo)
     }
 
     @Test

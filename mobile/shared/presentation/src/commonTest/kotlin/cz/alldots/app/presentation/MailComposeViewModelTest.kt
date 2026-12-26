@@ -3,11 +3,14 @@ package cz.alldots.app.presentation
 import androidx.lifecycle.ViewModelStore
 import cz.alldots.app.core.FailureKind
 import cz.alldots.app.core.MailRefusal
+import cz.alldots.app.core.SharedMailRef
 import cz.alldots.app.domain.MailAddress
 import cz.alldots.app.domain.MailDraftMode
+import cz.alldots.app.domain.MailDraftReply
 import cz.alldots.app.domain.MailOutcome
 import cz.alldots.app.domain.MailPrefill
 import cz.alldots.app.domain.MailSentDraft
+import cz.alldots.app.domain.MailSpaceProject
 import cz.alldots.app.domain.RepositoryResult
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -37,8 +40,8 @@ class MailComposeViewModelTest : MainDispatcherTest() {
         start: MailComposeStart = MailComposeStart.New,
         drafts: ScriptedMailDraftRepository = ScriptedMailDraftRepository(),
         mailboxes: ScriptedMailboxRepository = ScriptedMailboxRepository(),
-    ) = ScriptedMailRepository()
-        .let { MailViewModelFactory(it, it, drafts, mailboxes, it, it, mailSpaces()) }
+        mail: ScriptedMailRepository = ScriptedMailRepository(),
+    ) = mail.let { MailViewModelFactory(it, it, drafts, mailboxes, it, it, mailSpaces()) }
         .composeViewModel(start)
 
     private val reply = MailComposeStart.Reply("e3", "m1", MailReplyMode.REPLY_ALL)
@@ -441,5 +444,142 @@ class MailComposeViewModelTest : MainDispatcherTest() {
         runCurrent()
         assertTrue(vm.isClosed)
         assertEquals(1, drafts.read.cancellations)
+    }
+
+    private fun twoBoxes() =
+        ScriptedMailboxRepository(list = MailCall(mailContent(listOf(mailAccount("m0"), mailAccount()))))
+
+    /** A draft that answers the mail of a shared project, as the server reads it. */
+    private fun answering(
+        mode: MailDraftMode = MailDraftMode.REPLY,
+        space: String = "s1",
+        projects: List<String> = listOf("p0"),
+    ) = mailDraft(mode = mode).copy(
+        threadId = null,
+        sourceEmailId = null,
+        replyTo = MailDraftReply(SharedMailRef(space, "e9"), projects),
+    )
+
+    private fun fromProject(mode: MailReplyMode = MailReplyMode.REPLY, ownThreadId: String? = null) =
+        MailComposeStart.ProjectReply(SharedMailRef("s1", "e9"), mode, ownThreadId)
+
+    @Test fun `a reply from a project is a draft from the default mailbox or that of the own conversation`() =
+        runTest(dispatcher) {
+            for ((own, mailbox, reads) in listOf(Triple(null, "m0", emptyList()), Triple("own", "m1", listOf("own")))) {
+                val drafts = ScriptedMailDraftRepository(prefilled = MailCall(mailDone(answering())))
+                val mail = ScriptedMailRepository()
+                val vm = viewModel(fromProject(ownThreadId = own), drafts, twoBoxes(), mail)
+                runCurrent()
+                val prefill = MailPrefill(mailbox, MailDraftMode.REPLY, null, "", SharedMailRef("s1", "e9"))
+                assertEquals(listOf(prefill), drafts.prefilled.asked)
+                assertEquals(reads, mail.thread.asked)
+                assertEquals(listOf("Rodina"), vm.state.value.seenIn)
+                vm.close()
+            }
+        }
+
+    @Test fun `without a mailbox a reply from a project opens the editor with nothing to send from`() =
+        runTest(dispatcher) {
+            val drafts = ScriptedMailDraftRepository()
+            val boxes = ScriptedMailboxRepository(list = MailCall(mailContent(emptyList())))
+            val vm = viewModel(fromProject(), drafts, boxes)
+            runCurrent()
+            assertEquals(MailComposePhase.EDITING, vm.state.value.phase)
+            assertEquals(emptyList(), vm.state.value.senders)
+            assertEquals(0, drafts.prefilled.count)
+            vm.close()
+        }
+
+    @Test fun `seen in names who reads an answer of a project by role and mode`() = runTest(dispatcher) {
+        val cases = listOf(
+            answering() to listOf("Rodina"),
+            // The person only reads the shared project of TEAM, so their answer is not added.
+            answering(space = "s2") to emptyList(),
+            answering(mode = MailDraftMode.FORWARD) to emptyList(),
+            answering(projects = emptyList()) to emptyList(),
+        )
+        for ((draft, expected) in cases) {
+            val drafts = ScriptedMailDraftRepository(read = MailCall(mailContent(draft)))
+            val vm = viewModel(MailComposeStart.Draft("d1"), drafts)
+            runCurrent()
+            assertEquals(expected, vm.state.value.seenIn, draft.toString())
+            vm.close()
+        }
+    }
+
+    @Test fun `seen in names every project of a personal conversation for a reply and a forward`() =
+        runTest(dispatcher) {
+            val both = listOf(MailSpaceProject("s1", "p1"), MailSpaceProject("s2", "t0"))
+            for (mode in MailReplyMode.entries) {
+                val cases = listOf(both to listOf("Rodina", "Tým"), emptyList<MailSpaceProject>() to emptyList())
+                for ((links, expected) in cases) {
+                    val drafts = ScriptedMailDraftRepository(
+                        prefilled = MailCall(mailDone(mailDraft(mode = mode.toDraftMode()))),
+                    )
+                    val mail = ScriptedMailRepository(thread = MailCall(mailContent(mailDetail(spaceProjects = links))))
+                    val vm = viewModel(MailComposeStart.Reply("e3", "m1", mode), drafts, mail = mail)
+                    runCurrent()
+                    assertEquals(expected, vm.state.value.seenIn)
+                    vm.close()
+                }
+            }
+        }
+
+    @Test fun `a project added while the editor is open is shown before the message goes`() = runTest(dispatcher) {
+        val linked = mailDetail(spaceProjects = listOf(MailSpaceProject("s1", "p1")))
+        val added = listOf(
+            MailComposeStart.Reply("e3", "m1", MailReplyMode.REPLY) to ScriptedMailDraftRepository(),
+            // The server names no project of the answer yet when the editor opens.
+            fromProject() to ScriptedMailDraftRepository(
+                prefilled = MailCall(mailDone(answering(projects = emptyList()))),
+                read = MailCall(mailContent(answering())),
+            ),
+        )
+        for ((start, drafts) in added) {
+            val mail = ScriptedMailRepository(thread = MailCall(mailContent(mailDetail()), mailContent(linked)))
+            val vm = viewModel(start, drafts, mail = mail)
+            runCurrent()
+            assertEquals(emptyList(), vm.state.value.seenIn)
+            vm.onAction(MailComposeAction.AddAddress("petr@novak.cz"))
+            vm.onAction(MailComposeAction.Send("Re", "Text"))
+            runCurrent()
+            assertEquals(listOf("Rodina"), vm.state.value.seenIn)
+            assertEquals(MailSendPhase.IDLE, vm.state.value.sendPhase)
+            assertEquals(0, drafts.send.count)
+            vm.onAction(MailComposeAction.Send("Re", "Text"))
+            runCurrent()
+            assertEquals(MailSendPhase.SENT, vm.state.value.sendPhase)
+            assertEquals(1, drafts.send.count)
+            vm.close()
+        }
+    }
+
+    @Test fun `a message whose readers cannot be read is not sent`() = runTest(dispatcher) {
+        val drafts = ScriptedMailDraftRepository()
+        val mail = ScriptedMailRepository(
+            thread = MailCall(mailContent(mailDetail()), mailFailure(FailureKind.UNAVAILABLE)),
+        )
+        val vm = viewModel(MailComposeStart.Draft("d1"), drafts, mail = mail)
+        runCurrent()
+        vm.onAction(MailComposeAction.Send("Re", "Text"))
+        runCurrent()
+        assertEquals(MailSendPhase.FAILED, vm.state.value.sendPhase)
+        assertEquals(FailureKind.UNAVAILABLE, vm.state.value.sendFailure)
+        assertEquals(0, drafts.send.count)
+        vm.close()
+    }
+
+    @Test fun `another sender makes the answer of a project again with what it answers`() = runTest(dispatcher) {
+        val drafts = ScriptedMailDraftRepository(prefilled = MailCall(mailDone(answering())))
+        val vm = viewModel(fromProject(), drafts, twoBoxes())
+        runCurrent()
+        vm.onAction(MailComposeAction.SelectSender("m0"))
+        vm.onAction(MailComposeAction.Send("Re", "Text"))
+        runCurrent()
+        val answered = SharedMailRef("s1", "e9")
+        assertEquals(listOf(answered, answered), drafts.prefilled.asked.map { it.replyTo })
+        assertEquals(listOf("m0", "m0"), drafts.prefilled.asked.map { it.mailboxId })
+        assertEquals(0, drafts.create.count)
+        vm.close()
     }
 }

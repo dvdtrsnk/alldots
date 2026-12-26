@@ -63,7 +63,16 @@ class HttpMailDraftRepository internal constructor(
         val body = buildJsonObject {
             put("mailboxId", prefill.mailboxId)
             put("mode", prefill.mode.wire())
-            put("sourceEmailId", prefill.sourceEmailId)
+            prefill.sourceEmailId?.let { put("sourceEmailId", it) }
+            prefill.replyTo?.let { message ->
+                put(
+                    "replyTo",
+                    buildJsonObject {
+                        put("spaceId", message.spaceId)
+                        put("emailId", message.emailId)
+                    },
+                )
+            }
             put("body", prefill.body)
         }
         return api.send(HttpMethod.Post, DRAFTS_PATH, body = body.toString()).draftOutcome()

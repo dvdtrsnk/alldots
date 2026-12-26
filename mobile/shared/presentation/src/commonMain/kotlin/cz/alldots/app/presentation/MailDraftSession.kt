@@ -23,6 +23,9 @@ internal class MailDraftSession(private val drafts: MailDraftRepository) {
     /** Whether leaving has nothing to discard. */
     val isKept get() = held.isKept
 
+    /** The draft as the last write answered it; `null` for a message that has none. */
+    val draft get() = held.draft
+
     /** The person is leaving without the message, so nothing more is sent or uploaded for it. */
     private var isLeaving = false
 
@@ -32,7 +35,8 @@ internal class MailDraftSession(private val drafts: MailDraftRepository) {
     private var lastFailedRemoval: MailWrite.Failed? = null
 
     /** The draft the screen starts from, or none for a blank message. */
-    suspend fun open(start: MailComposeStart): MailWrite<MailDraft?> = held.open(start)
+    suspend fun open(start: MailComposeStart, replyMailboxId: String? = null): MailWrite<MailDraft?> =
+        held.open(start, replyMailboxId)
 
     /** Stores [fields]; [keep] says the person wants the draft to stay. */
     suspend fun save(fields: MailDraftFields, keep: Boolean): MailWrite<MailDraft> = writes.withLock {

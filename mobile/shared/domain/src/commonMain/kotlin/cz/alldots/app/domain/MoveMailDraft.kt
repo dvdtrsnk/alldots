@@ -27,10 +27,11 @@ class MoveMailDraft(private val drafts: MailDraftRepository) {
 
     private suspend fun remake(old: MailDraft, fields: MailDraftFields): RepositoryResult<MailOutcome<MailDraft>> {
         val source = old.sourceEmailId
-        return if (old.mode == MailDraftMode.NEW || source == null) {
+        val answered = old.replyTo?.message
+        return if (old.mode == MailDraftMode.NEW || (source == null && answered == null)) {
             drafts.create(fields, old.threadId)
         } else {
-            drafts.createPrefilled(MailPrefill(fields.mailboxId, old.mode, source, body = ""))
+            drafts.createPrefilled(MailPrefill(fields.mailboxId, old.mode, source, body = "", replyTo = answered))
         }
     }
 
