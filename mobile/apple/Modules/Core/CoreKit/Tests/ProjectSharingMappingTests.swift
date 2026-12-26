@@ -32,12 +32,16 @@ final class ProjectSharingMappingTests: XCTestCase {
             (.transferRunning, .transferRunning),
             (.systemProject, .systemProject),
             (.partOfShared, .partOfShared),
-            (.accountInactive, .accountInactive)
+            (.accountInactive, .accountInactive),
+            (.eventsNotSaved, .eventsNotSaved),
+            (.calendarSignIn, .calendarSignIn)
         ]
         XCTAssertEqual(blocks.count, CoreKit.ProjectSharingBlock.allCases.count)
         for (shared, expected) in blocks {
             XCTAssertEqual(shared.block, expected)
         }
+        let obstacles: [SharedSDK.ProjectTransferObstacle] = [.eventsNotSaved, .calendarSignIn, .storageFull]
+        XCTAssertEqual(obstacles.map(\.obstacle), CoreKit.ProjectTransferObstacle.allCases)
         XCTAssertEqual(SharedSDK.ProjectTransferDirection.share.direction, .share)
         XCTAssertEqual(SharedSDK.ProjectTransferDirection.return.direction, .return)
     }
@@ -174,6 +178,21 @@ final class ProjectSharingMappingTests: XCTestCase {
     }
 
     @MainActor
+    func testSharingMapsTheObstacleAndTheEventsInTheWay() {
+        let events = [SharedSDK.BlockingEvent(id: "e", name: "Boiler", date: "2027-03-14", account: "a@example.com")]
+        let mapped = [CoreKit.BlockingEvent(id: "e", name: "Boiler", date: "2027-03-14", account: "a@example.com")]
+
+        let state = SharedProjectSharingScreenModel.state(
+            sharingState(phase: .preview, obstacle: .calendarSignIn, obstacleEvents: events, blockedEvents: events)
+        )
+
+        XCTAssertEqual(state.obstacle, .calendarSignIn)
+        XCTAssertEqual(state.obstacleEvents, mapped)
+        XCTAssertEqual(state.blockedEvents, mapped)
+        XCTAssertTrue(state.hasEventsInTheWay)
+        XCTAssertFalse(ProjectSharingState(obstacle: .storageFull).hasEventsInTheWay)
+    }
+
     func testSharingActionsMapToTheirKotlinActions() throws {
         typealias Model = SharedProjectSharingScreenModel
         XCTAssertTrue(Model.action(.retry) is SharedSDK.ProjectSharingActionRetry)
@@ -343,11 +362,14 @@ private func sharingState(
     role: SharedSDK.SpaceRole = .owner,
     spaceId: String? = nil,
     failedTransfer: SharedSDK.ProjectTransferDirection? = nil,
+    obstacle: SharedSDK.ProjectTransferObstacle? = nil,
+    obstacleEvents: [SharedSDK.BlockingEvent] = [],
     progress: SharedSDK.ProjectTransferProgress? = nil,
     invitees: [SharedSDK.ProjectInvitee] = [],
     invalidAddress: String? = nil,
     blocked: SharedSDK.ProjectSharingBlock? = nil,
     contents: SharedSDK.ProjectSharingContents? = nil,
+    blockedEvents: [SharedSDK.BlockingEvent] = [],
     calendarWriteThrough: Bool? = nil,
     people: [SharedSDK.ProjectPersonRow] = [],
     invitations: [SharedSDK.ProjectPendingInvitationRow] = [],
@@ -366,11 +388,14 @@ private func sharingState(
         role: role,
         spaceId: spaceId,
         failedTransfer: failedTransfer,
+        obstacle: obstacle,
+        obstacleEvents: obstacleEvents,
         progress: progress,
         invitees: invitees,
         invalidAddress: invalidAddress,
         blocked: blocked,
         contents: contents,
+        blockedEvents: blockedEvents,
         calendarWriteThrough: calendarWriteThrough.map { SharedSDK.KotlinBoolean(bool: $0) },
         people: people,
         invitations: invitations,

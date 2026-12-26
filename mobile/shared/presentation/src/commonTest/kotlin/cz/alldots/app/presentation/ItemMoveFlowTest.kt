@@ -1,5 +1,6 @@
 package cz.alldots.app.presentation
 
+import cz.alldots.app.core.BlockingEvent
 import cz.alldots.app.core.FailureKind
 import cz.alldots.app.core.ItemMoveAudience
 import cz.alldots.app.core.ItemMoveRefusal
@@ -184,5 +185,19 @@ class ItemMoveFlowTest {
 
         assertEquals(ItemMoveView(refusal = ItemMoveRefusal.OWNER_REQUIRED), shown)
         assertEquals(listOf("preview i a"), calls)
+    }
+
+    @Test fun `a refusal for events shows them, from the dry run and from the move`() = runTest {
+        val events = listOf(BlockingEvent("e1", "Kotel", "2027-03-14", null))
+        listOf(ItemMoveRefusal.EVENTS_NOT_SAVED, ItemMoveRefusal.CALENDAR_SIGN_IN).forEach { refusal ->
+            previewAnswer = CompletableDeferred(RepositoryResult.Content(ItemMoveOutcome.Refused(refusal, events)))
+            flow().request("i", "Item", Tenant.Personal, SHARED_A)
+            assertEquals(ItemMoveView(refusal = refusal, events = events), shown, refusal.name)
+
+            previewAnswer = CompletableDeferred(preview(changesAudience = false))
+            moveAnswer = CompletableDeferred(RepositoryResult.Content(ItemMoveOutcome.Refused(refusal, events)))
+            flow().request("i", "Item", Tenant.Personal, SHARED_A)
+            assertEquals(ItemMoveView(refusal = refusal, events = events), shown, refusal.name)
+        }
     }
 }

@@ -68,7 +68,14 @@ internal class FakeSharing(var current: ProjectSharing = sharingOf(ProjectSharin
         private set
     val sent = mutableListOf<String>()
 
-    override suspend fun sharing(projectId: String): RepositoryResult<ProjectSharingOutcome<ProjectSharing>> {
+    /** Whether each read of the state was asked for after the changes that wait. */
+    val readAfterChanges = mutableListOf<Boolean>()
+
+    override suspend fun sharing(
+        projectId: String,
+        afterChanges: Boolean,
+    ): RepositoryResult<ProjectSharingOutcome<ProjectSharing>> {
+        readAfterChanges += afterChanges
         reads += 1
         readStep?.let { return it() }
         val failed = readFailure

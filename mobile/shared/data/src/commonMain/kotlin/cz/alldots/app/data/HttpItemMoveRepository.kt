@@ -2,6 +2,7 @@ package cz.alldots.app.data
 
 import cz.alldots.app.core.FailureKind
 import cz.alldots.app.core.ItemMoveRefusal
+import cz.alldots.app.core.ProjectTransferObstacle
 import cz.alldots.app.domain.ItemMoveOutcome
 import cz.alldots.app.domain.ItemMovePreview
 import cz.alldots.app.domain.ItemMoveRepository
@@ -98,20 +99,29 @@ internal class HttpItemMoveRepository(
     ): RepositoryResult<ItemMoveOutcome<T>> = when (this) {
         is ApiResponse.Success -> read().map { ItemMoveOutcome.Done(it) }
         is ApiResponse.Failure -> {
+            val blocking = blocking().takeIf { errorCode() == "item_not_shareable" }
             val refusal = if (status == AuthenticatedApi.NOT_FOUND_STATUS) {
                 ItemMoveRefusal.NOT_FOUND
             } else {
-                REFUSALS[errorCode()]
+                REFUSALS[errorCode()] ?: blocking?.obstacle?.refusal()
             }
             // The api counts a read-only refusal against the space asked, but it may be the target's: ask again.
             if (refusal == ItemMoveRefusal.READ_ONLY && from is Tenant.Space) {
                 api(from).spaceAccess(from.id).refreshFromServer()
             }
             when {
-                refusal != null -> RepositoryResult.Content(ItemMoveOutcome.Refused(refusal))
+                refusal != null ->
+                    RepositoryResult.Content(ItemMoveOutcome.Refused(refusal, blocking?.events.orEmpty()))
                 errorCode() != null && isRefused() -> RepositoryResult.Failure(FailureKind.REJECTED)
                 else -> RepositoryResult.Failure(kind)
             }
         }
     }
+}
+
+/** A move is refused for events only; a full storage is found out by the transfer, not by the request. */
+private fun ProjectTransferObstacle.refusal(): ItemMoveRefusal? = when (this) {
+    ProjectTransferObstacle.EVENTS_NOT_SAVED -> ItemMoveRefusal.EVENTS_NOT_SAVED
+    ProjectTransferObstacle.CALENDAR_SIGN_IN -> ItemMoveRefusal.CALENDAR_SIGN_IN
+    ProjectTransferObstacle.STORAGE_FULL -> null
 }

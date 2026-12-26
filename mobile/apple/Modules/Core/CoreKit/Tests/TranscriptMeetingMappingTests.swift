@@ -261,7 +261,7 @@ private func transcriptState() -> SharedSDK.TranscriptState {
 }
 
 private func emptyMove() -> SharedSDK.ItemMoveView {
-    SharedSDK.ItemMoveView(offer: nil, working: false, preparing: false, refusal: nil, failure: nil)
+    SharedSDK.ItemMoveView(offer: nil, working: false, preparing: false, refusal: nil, failure: nil, events: [])
 }
 
 private func actionRow(

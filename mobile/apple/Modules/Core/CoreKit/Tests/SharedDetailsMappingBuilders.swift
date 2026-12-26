@@ -232,7 +232,9 @@ extension SharedDetailsMappingTests {
             cancelled: cancelled, bindingReadOnly: bindingReadOnly, calendarLock: calendarLock,
             bindingRefused: bindingRefused, refusal: refusal, timezone: timezone,
             offersReminder: offersReminder,
-            move: SharedSDK.ItemMoveView(offer: nil, working: working, preparing: false, refusal: nil, failure: nil)
+            move: SharedSDK.ItemMoveView(
+                offer: nil, working: working, preparing: false, refusal: nil, failure: nil, events: []
+            )
         )
     }
 }

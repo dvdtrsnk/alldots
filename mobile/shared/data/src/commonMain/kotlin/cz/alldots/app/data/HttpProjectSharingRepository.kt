@@ -36,17 +36,20 @@ private val SHARING_REFUSALS = mapOf(
  * The sharing of a project, `GET /api/projects/:id/sharing` and the routes below it, always asked of the person's own
  * tenant. Nothing of it is kept on the device or queued ([OfflineRoutes]); a start and an end go out only after every
  * change that waits on the device (`goesLast`), so the project moves with all of it; an end waits for the note texts of
- * the spaces too, as the device loses the space of the project with it.
+ * the spaces too, as the device loses the space of the project with it. The preview, and the state when asked so, wait
+ * for the queue as well, so that they do not name an event the person already changed.
  */
 class HttpProjectSharingRepository(private val api: AuthenticatedApi) : ProjectSharingRepository {
 
-    override suspend fun sharing(projectId: String): RepositoryResult<ProjectSharingOutcome<ProjectSharing>> =
-        api.send(HttpMethod.Get, sharingPath(projectId)).sharingAnswer()
+    override suspend fun sharing(
+        projectId: String,
+        afterChanges: Boolean,
+    ): RepositoryResult<ProjectSharingOutcome<ProjectSharing>> =
+        api.send(HttpMethod.Get, sharingPath(projectId), goesLast = afterChanges, readsOnly = true).sharingAnswer()
 
     override suspend fun preview(projectId: String): RepositoryResult<ProjectSharingOutcome<ProjectSharingPreview>> =
-        api.send(HttpMethod.Get, "${sharingPath(projectId)}/preview").sharingOutcome {
-            decodeEveryField<ProjectSharingPreviewAnswerDto>().then { it.preview.read() }
-        }
+        api.send(HttpMethod.Get, "${sharingPath(projectId)}/preview", goesLast = true, readsOnly = true)
+            .sharingOutcome { decodeEveryField<ProjectSharingPreviewAnswerDto>().then { it.preview.read() } }
 
     override suspend fun start(
         projectId: String,
@@ -102,7 +105,10 @@ private fun <T> ApiResponse.sharingOutcome(
     return if (refusal == null) {
         decodeSuccess().map { ProjectSharingOutcome.Done(it) }
     } else {
-        RepositoryResult.Content(ProjectSharingOutcome.Refused(refusal))
+        val blocking = failure?.blocking().takeIf { refusal == ProjectSharingRefusal.NOT_SHAREABLE }
+        RepositoryResult.Content(
+            ProjectSharingOutcome.Refused(refusal, blocking?.obstacle, blocking?.events.orEmpty()),
+        )
     }
 }
 
@@ -131,6 +137,8 @@ private fun ProjectSharingDto.toSharing(): ProjectSharing? {
         spaceId = spaceId,
         progress = progress?.let { ProjectTransferProgress(it.bytesDone, it.bytesTotal) },
         failed = failed,
+        obstacle = failure?.reason?.toObstacle(),
+        obstacleEvents = failure?.events?.map { it.toEvent() }.orEmpty(),
     ).takeUnless { needsSpace && spaceId == null }
 }
 
@@ -154,6 +162,8 @@ private fun String.toBlock(): ProjectSharingBlock? = when (this) {
     "systemProject" -> ProjectSharingBlock.SYSTEM_PROJECT
     "partOfShared" -> ProjectSharingBlock.PART_OF_SHARED
     "accountInactive" -> ProjectSharingBlock.ACCOUNT_INACTIVE
+    "eventsNotSaved" -> ProjectSharingBlock.EVENTS_NOT_SAVED
+    "calendarSignIn" -> ProjectSharingBlock.CALENDAR_SIGN_IN
     else -> null
 }
 
@@ -162,5 +172,6 @@ private fun ProjectSharingPreviewDto.read(): RepositoryResult<ProjectSharingPrev
     val block = blocked?.toBlock()
     val unknown = blocked != null && block == null
     val empty = blocked == null && contents == null
-    return ProjectSharingPreview(block, contents?.toContents()).takeUnless { unknown || empty }.orUnreadable()
+    return ProjectSharingPreview(block, contents?.toContents(), blockedEvents.map { it.toEvent() })
+        .takeUnless { unknown || empty }.orUnreadable()
 }

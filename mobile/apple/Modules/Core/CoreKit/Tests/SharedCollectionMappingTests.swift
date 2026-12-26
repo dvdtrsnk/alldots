@@ -4,7 +4,7 @@ import XCTest
 @testable import CoreKit
 
 private func noMove() -> SharedSDK.ItemMoveView {
-    SharedSDK.ItemMoveView(offer: nil, working: false, preparing: false, refusal: nil, failure: nil)
+    SharedSDK.ItemMoveView(offer: nil, working: false, preparing: false, refusal: nil, failure: nil, events: [])
 }
 
 /// Checks every branch of the collection bridge's state mapping with Kotlin values built here: the real ViewModel

@@ -1,11 +1,13 @@
 package cz.alldots.app.presentation
 
 import androidx.lifecycle.ViewModelStore
+import cz.alldots.app.core.BlockingEvent
 import cz.alldots.app.core.FailureKind
 import cz.alldots.app.core.ProjectInvitee
 import cz.alldots.app.core.ProjectSharingBlock
 import cz.alldots.app.core.ProjectSharingRefusal
 import cz.alldots.app.core.ProjectTransferDirection
+import cz.alldots.app.core.ProjectTransferObstacle
 import cz.alldots.app.core.ProjectTransferProgress
 import cz.alldots.app.core.SpaceRefusal
 import cz.alldots.app.core.SpaceRole
@@ -37,6 +39,18 @@ private val SHARING_INVITATION = ProjectPendingInvitationRow("i1", "a@example.co
 private val SHARING_FRIEND = ProjectInvitee("friend@example.com", SpaceRole.VIEWER)
 
 private val SHARING_ACTIVE_LINK = SpaceFeedLink(active = true, createdAt = "2026-12-20T09:00:00.000Z")
+
+private val SHARING_EVENTS = listOf(BlockingEvent("e1", "Kotel", "2027-03-14", "jana@example.com"))
+
+private val SHARING_EVENT_OBSTACLES =
+    listOf(ProjectTransferObstacle.EVENTS_NOT_SAVED, ProjectTransferObstacle.CALENDAR_SIGN_IN)
+
+/** A move that failed for [obstacle], with its events when events are what stands in the way. */
+private fun sharingFailed(direction: ProjectTransferDirection, obstacle: ProjectTransferObstacle?) =
+    sharingOf(ProjectSharingStatus.FAILED, failed = direction).copy(
+        obstacle = obstacle,
+        obstacleEvents = if (obstacle in SHARING_EVENT_OBSTACLES) SHARING_EVENTS else emptyList(),
+    )
 
 private val SHARING_ALL_ROLES = SpaceRole.entries.toSet()
 private val SHARING_OWNER_ONLY = setOf(SpaceRole.OWNER)
@@ -777,4 +791,101 @@ class ProjectSharingViewModelTest : MainDispatcherTest() {
             assertEquals(2, cancelled)
             assertEquals(2, sharing.reads)
         }
+
+    @Test fun `a new share or end is sent only when no event stands in the way`() = runTest(dispatcher) {
+        val obstacles = SHARING_EVENT_OBSTACLES + ProjectTransferObstacle.STORAGE_FULL + null
+        val directions = ProjectTransferDirection.entries
+        obstacles.forEach { obstacle ->
+            directions.forEach { direction ->
+                val tries = if (direction == ProjectTransferDirection.SHARE) {
+                    listOf(ProjectSharingAction.Continue(listOf(SHARING_FRIEND)) to "preview p1")
+                } else {
+                    listOf(
+                        ProjectSharingAction.End(trash = false) to "end p1 false",
+                        ProjectSharingAction.End(trash = true) to "end p1 true",
+                    )
+                }
+                tries.forEach { (action, written) ->
+                    val label = "$direction $obstacle $action"
+                    val sharing = FakeSharing(sharingFailed(direction, obstacle))
+                    val vm = opened(sharing)
+                    val blocked = obstacle in SHARING_EVENT_OBSTACLES
+                    assertEquals(obstacle, vm.state.value.obstacle, label)
+                    assertEquals(if (blocked) SHARING_EVENTS else emptyList(), vm.state.value.obstacleEvents, label)
+                    does(vm, action)
+                    assertEquals(if (blocked) emptyList() else listOf(written), sharing.sent, label)
+                    if (blocked) {
+                        sharing.current = sharingFailed(direction, obstacle = null)
+                        windowChanged()
+                        assertTrue(vm.state.value.obstacleEvents.isEmpty(), label)
+                        does(vm, action)
+                        assertEquals(listOf(written), sharing.sent, label)
+                    }
+                    vm.close()
+                }
+            }
+        }
+    }
+
+    @Test fun `the state is read again after the waiting changes only while events stand in the way`() =
+        runTest(dispatcher) {
+            (SHARING_EVENT_OBSTACLES + ProjectTransferObstacle.STORAGE_FULL).forEach { obstacle ->
+                val sharing = FakeSharing(sharingFailed(ProjectTransferDirection.SHARE, obstacle))
+                val vm = opened(sharing)
+                sharing.readAfterChanges.clear()
+                windowChanged()
+                assertEquals(listOf(obstacle in SHARING_EVENT_OBSTACLES), sharing.readAfterChanges, obstacle.name)
+                vm.close()
+            }
+        }
+
+    @Test fun `a preview blocked by events is read again until it is the ordinary one`() = runTest(dispatcher) {
+        listOf(ProjectSharingBlock.EVENTS_NOT_SAVED, ProjectSharingBlock.CALENDAR_SIGN_IN).forEach { block ->
+            val sharing = FakeSharing()
+            sharing.preview = ProjectSharingPreview(block, contents = null, events = SHARING_EVENTS)
+            val vm = previewing(sharing)
+            assertEquals(block, vm.state.value.blocked, block.name)
+            assertEquals(SHARING_EVENTS, vm.state.value.blockedEvents, block.name)
+            does(vm, ProjectSharingAction.Confirm)
+            assertEquals(listOf("preview p1"), sharing.sent, block.name)
+
+            sharing.previewStep = { RepositoryResult.Failure(FailureKind.UNAVAILABLE) }
+            windowChanged()
+            assertEquals(SHARING_EVENTS, vm.state.value.blockedEvents, block.name)
+            assertNull(vm.state.value.writeFailure, block.name)
+
+            sharing.previewStep = null
+            sharing.preview = ProjectSharingPreview(blocked = null, contents = contents())
+            windowChanged()
+            assertNull(vm.state.value.blocked, block.name)
+            assertTrue(vm.state.value.blockedEvents.isEmpty(), block.name)
+            assertEquals(contents(), vm.state.value.contents, block.name)
+            does(vm, ProjectSharingAction.Confirm)
+            assertEquals("start p1 [friend@example.com VIEWER] true", sharing.sent.last(), block.name)
+            vm.close()
+        }
+    }
+
+    @Test fun `a start refused for events shows them as the preview would`() = runTest(dispatcher) {
+        listOf(
+            ProjectTransferObstacle.EVENTS_NOT_SAVED to ProjectSharingBlock.EVENTS_NOT_SAVED,
+            ProjectTransferObstacle.CALENDAR_SIGN_IN to ProjectSharingBlock.CALENDAR_SIGN_IN,
+        ).forEach { (obstacle, block) ->
+            val sharing = FakeSharing()
+            sharing.startStep = {
+                RepositoryResult.Content(
+                    ProjectSharingOutcome.Refused(ProjectSharingRefusal.NOT_SHAREABLE, obstacle, SHARING_EVENTS),
+                )
+            }
+            val vm = previewing(sharing)
+            does(vm, ProjectSharingAction.Confirm)
+            assertEquals(ProjectSharingPhase.PREVIEW, vm.state.value.phase, block.name)
+            assertEquals(block, vm.state.value.blocked, block.name)
+            assertEquals(SHARING_EVENTS, vm.state.value.blockedEvents, block.name)
+            assertNull(vm.state.value.contents, block.name)
+            assertNull(vm.state.value.writeFailure, block.name)
+            assertTrue(!vm.state.value.working, block.name)
+            vm.close()
+        }
+    }
 }
