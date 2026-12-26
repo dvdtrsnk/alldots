@@ -175,6 +175,9 @@ class AuthenticatedApi(
     /** The id of each space of [lostSpaces] that the person lost, as opposed to one whose project came back to them. */
     val goneSpaces: Flow<String> get() = spaces.gone
 
+    /** The name of the project of a space of [goneSpaces]; the device has forgotten everything else of it. */
+    fun goneProjectName(space: String): String? = spaces.goneProjectName(space)
+
     /** Where the items that moved are now; the store's, which the windows share, or without a layer the root's own. */
     internal val moves: KeptMoves get() = offline?.store?.moves ?: personal.ownMoves
     private val ownMoves = KeptMoves()

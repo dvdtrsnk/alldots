@@ -1,7 +1,7 @@
 - Two apps over one core: the iPhone and iPad app (`Projects/App`,
   `Modules/Features/*`, `Modules/Core/NoteEditor`) and the Mac app
-  (`Projects/MacApp`, `Modules/Mac/*`) share CoreKit, DesignSystem and
-  Dependencies, which build for both. In those three a platform check used where
+  (`Projects/MacApp`, `Modules/Mac/*`) share CoreKit, DesignSystem,
+  Dependencies and ItemMoves, which build for both. In those four a platform check used where
   a shared abstraction would do is a finding, not a style nitpick; a new
   `#if os(macOS)` branch in an iPhone module is one too, because the module does
   not build for the Mac. The files of `Projects/App` that
@@ -46,7 +46,8 @@
 - Only CoreKit's sources import `SharedSDK`, besides `CoreKitTests`, which
   builds Kotlin values to test the bridges' mappings; features, `DesignSystem`,
   `Dependencies` and the app, and their tests, see CoreKit's Swift value types
-  and `ScreenModel` protocols, never a Kotlin type. A feature depends on CoreKit and `DesignSystem` only —
+  and `ScreenModel` protocols, never a Kotlin type. A feature depends only on core modules (CoreKit,
+  `DesignSystem`, `ItemMoves`, `NoteEditor`, as `mobile/scripts/architecture-policy.json` allows each),
   never on another feature or the app. Business outcomes come from the shared
   ViewModels: Swift code formats, renders and handles platform UX, and does not
   re-derive validation, ordering or what a failure means.
