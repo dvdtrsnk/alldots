@@ -127,6 +127,8 @@ private class MovingServer(@Volatile var sharedIn: String?) {
                         """"project":{"id":"$PROJECT","name":"Cottage"}}]}"""
                 } ?: """{"spaces":[]}""",
             )
+            // As a server without the route: the reads a batch would hold then go out alone.
+            path == "/api/batch-read" -> missing()
             path == "/api/databases" -> json("""{"databases":[${databases(asked)}]}""")
             path == "/api/schema" ->
                 json("""{"tenant":{"timezone":"UTC","today":"2026-12-10"},"databases":[${databases(asked)}]}""")
