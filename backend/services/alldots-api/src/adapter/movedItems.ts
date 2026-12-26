@@ -7,6 +7,9 @@ import {
   type OwnPointers,
   adaptItemValues,
   canPoint,
+  CardinalityViolationError,
+  isHeldByEdge,
+  removePointers,
   ConflictError,
   createChokePoint,
   ValidationError,
@@ -673,6 +676,11 @@ const setBodySchema = z.strictObject({ targetItemId: uuid, expectedTargetItemId:
 const putBodySchema = z.strictObject({ metadata: z.strictObject({}).optional() });
 
 /** The link a relation write asks for, or `null` when the request is none a pointer can stand for. */
+/** A link from a space's item to the member's own, which only the owner of the shared project may make. */
+function isAnothersLink(subject: TenantPlace, target: TenantPlace): boolean {
+  return subject.member !== null && !target.member && subject.member.role !== "owner";
+}
+
 function linkAsked(request: FollowedRequest) {
   const { id: subjectId, propertyKey, targetItemId } = request.params;
   if (!uuid.safeParse(subjectId).success || !subjectId || !propertyKey) return null;
@@ -714,6 +722,8 @@ async function linkElsewhere(
     );
   }
 
+  if (isAnothersLink(subjectPlace, targetPlace)) return null;
+
   const pointer: PointerEdgeRequest = {
     subjectId,
     subject: subjectPlace,
@@ -729,6 +739,13 @@ async function linkElsewhere(
   if (databaseId === undefined) return null;
   if (!(await canPoint(pool, user, subjectPlace, databaseId, propertyKey, targetPlace, targetId))) return null;
   if (request.route === SET_ROUTE) return setPointer(pool, request, pointer, expected, execute);
+  // Adding replaces nothing, as for an edge.
+  if (await isHeldByEdge(pool, user, subjectPlace, databaseId, subjectId, propertyKey)) {
+    throw new CardinalityViolationError("The relation holds its only target already", {
+      field: propertyKey,
+      code: "cardinalityViolation",
+    });
+  }
   const edge = await writePointerEdge(pool, user, pointer, {});
   return edge ? { status: 200, body: toRelationEnvelope(edge) } : null;
 }
@@ -863,6 +880,7 @@ async function createWithPointers(
       if (place.member && target.member) {
         throw new ConflictError("Shared projects cannot be linked", undefined, "item_link_elsewhere");
       }
+      if (isAnothersLink(place, target)) return null;
       const databaseId = request.params.id ?? "";
       if (!(await canPoint(pool, user, place, databaseId, relation.propertyKey, target, targetId))) return null;
     }
@@ -872,6 +890,7 @@ async function createWithPointers(
     .filter((r) => r.targetItemIds.length > 0);
   const answer = await execute(await spaceAccessOf(pool, request, place), request.params, { ...body, relations: kept });
   const itemId = z.object({ id: z.uuid() }).parse(answer.body).id;
+  const written: string[] = [];
   for (const relation of relations) {
     for (const targetId of relation.targetItemIds) {
       const target = moved.get(targetId);
@@ -882,8 +901,13 @@ async function createWithPointers(
         { subjectId: itemId, subject: place, targetId, target, propertyKey: relation.propertyKey },
         {},
       );
-      if (pointed) continue;
-      // The target left after the check above: the create is refused as for a missing one, and its item goes to the trash.
+      if (pointed) {
+        written.push(pointed.id);
+        continue;
+      }
+      // The target left after the check above: the create is refused as for a missing one, its pointers are taken back
+      // and its item goes to the trash.
+      await removePointers(pool, user, written);
       await inPlace(user, place, () =>
         createChokePoint(pool).softDeleteItem(request.params.id ?? "", itemId, user.userId, { writerKind: "user" }),
       );

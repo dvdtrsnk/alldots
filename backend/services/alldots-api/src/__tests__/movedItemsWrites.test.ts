@@ -81,7 +81,7 @@ describe("a late write to what moved", () => {
     const task = await newTask(owner);
     await share(owner, project.id);
     const answer = await call(owner, "PUT", `/api/items/${task.id}/relations/project`, { targetItemId: project.dig });
-    expect(answer.status).toBeGreaterThanOrEqual(400);
+    expect(answer).toMatchObject({ status: 400, body: { error: { code: "validation_failed" } } });
     expect(answer.status).toBeLessThan(500);
     expect(await pointersOf(owner.tenantId, task.id)).toEqual([]);
   });
@@ -96,9 +96,9 @@ describe("a late write to what moved", () => {
     // The relation was set anew after the late request saw it.
     expect((await call(owner, "PUT", relation, { targetItemId: other.id })).status).toBe(200);
     const stale = await call(owner, "PUT", relation, { targetItemId: project.id, expectedTargetItemId: project.dig });
-    expect(stale.status).toBeGreaterThanOrEqual(400);
+    expect(stale).toMatchObject({ status: 409, body: { error: { code: "version_conflict" } } });
     const noted = await call(owner, "PUT", `${relation}/${project.id}`, { metadata: { note: "x" } });
-    expect(noted.status).toBeGreaterThanOrEqual(400);
+    expect(noted).toMatchObject({ status: 400, body: { error: { code: "validation_failed" } } });
     expect(await pointersOf(owner.tenantId, task.id)).toEqual([]);
   });
 
@@ -139,9 +139,37 @@ describe("a late write to what moved", () => {
     const mine = await statusOf(member, "", member.world.databaseId("tasks"));
     expect((await call(member, "POST", `/api/properties/${mine.id}/options`, { label: "Waiting" })).status).toBe(201);
 
-    await call(member, "PUT", `/api/items/${project.dig}/personal`, { properties: { status: "waiting" } });
+    const late = await call(member, "PUT", `/api/items/${project.dig}/personal`, { values: { status: "waiting" } });
+
+    expect(late).toMatchObject({ status: 400, space: shared.spaceId, body: { error: { code: "validation_failed" } } });
 
     expect((await spaceStatus()).config).toEqual(before);
+  });
+
+  it("lets the owner alone link a shared item to an item of their own", async () => {
+    const owner = await newPerson();
+    const member = await newPerson();
+    const project = await newProject(owner);
+    await shareWithEditor(harness.adminPool, harness.runtimePool, owner, project.id, member);
+    const set = async (person: Person) => {
+      const own = await person.world.run(() =>
+        person.world.cp.createItem({ databaseId: person.world.projectsDatabaseId, properties: { name: "Own" } }),
+      );
+      return call(person, "PUT", `/api/items/${project.dig}/relations/project`, { targetItemId: own.id });
+    };
+    const linked = async () =>
+      (
+        await harness.adminPool.query<{ tenant_id: string }>(
+          "SELECT tenant_id FROM personal_space_links WHERE $1 IN (item_a, item_b)",
+          [project.dig],
+        )
+      ).rows.map((row) => row.tenant_id);
+
+    expect(await set(member)).toMatchObject({ status: 400, body: { error: { code: "validation_failed" } } });
+    expect(await linked()).toEqual([]);
+
+    expect((await set(owner)).status).toBe(200);
+    expect(await linked()).toEqual([owner.tenantId]);
   });
 
   it("refuses a malformed request for a moved item as it would for any other", async () => {
@@ -157,13 +185,13 @@ describe("a late write to what moved", () => {
       headers: { ...owner.headers, "Content-Type": "text/markdown; charset=utf-8", "If-Match": project.etag },
       body: new Uint8Array([0x61, 0xff, 0xfe]),
     });
-    expect(badText.status).toBe(400);
+    expect([badText.status, await badText.json()]).toMatchObject([400, { error: { code: "validation_failed" } }]);
     const badField = await call(owner, "POST", `/api/items/${project.dig}/page/insert`, {
       placement: "end",
       markdown: "x",
       nope: 1,
     });
-    expect(badField.status).toBe(400);
+    expect(badField).toMatchObject({ status: 400, body: { error: { code: "validation_failed" } } });
     expect((await read()).body).toBe(before);
   });
 
@@ -182,7 +210,7 @@ describe("a late write to what moved", () => {
     const status = properties.properties.find((property) => property.key === "status")?.id;
     await runTransferStrictly(harness.runtimePool, (await endShare(harness.runtimePool, owner, project.id)).id);
     const answer = await call(owner, "PATCH", `${space}/api/properties/${status}/options/%E0%A4%A`, { label: "x" });
-    expect(answer.status).toBeGreaterThanOrEqual(400);
+    expect(answer).toMatchObject({ status: 400, body: { error: { code: "validation_failed" } } });
     expect(answer.status).toBeLessThan(500);
   });
 

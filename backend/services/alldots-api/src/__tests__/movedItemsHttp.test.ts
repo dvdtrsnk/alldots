@@ -333,8 +333,14 @@ describe("a request whose item moved", () => {
       body: { error: { code: "item_moved", details: { itemId: project.dig, spaceId: shared.spaceId } } },
     });
     const stranger = await newPerson();
-    expect((await call(stranger, "GET", page)).status).toBe(404);
-    expect((await call(stranger, "PUT", page, "Theirs\n", { "If-Match": project.etag })).status).toBe(404);
-    expect((await call(stranger, "GET", `/api/spaces/${shared.spaceId}${page}`)).status).toBe(404);
+    expect(await call(stranger, "GET", page)).toMatchObject({ status: 404, body: { error: { code: "not_found" } } });
+    expect(await call(stranger, "PUT", page, "Theirs\n", { "If-Match": project.etag })).toMatchObject({
+      status: 404,
+      body: { error: { code: "not_found" } },
+    });
+    expect(await call(stranger, "GET", `/api/spaces/${shared.spaceId}${page}`)).toMatchObject({
+      status: 404,
+      body: { error: { code: "not_found" } },
+    });
   });
 });

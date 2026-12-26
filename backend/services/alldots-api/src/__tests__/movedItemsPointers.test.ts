@@ -98,7 +98,7 @@ describe("the pointer of a late relation write", { timeout: 180_000 }, () => {
       return written;
     });
 
-    expect((await set(first, home)).status).toBe(409);
+    expect(await set(first, home)).toMatchObject({ status: 409, body: { error: { code: "version_conflict" } } });
     expect(await links()).toEqual({ edges: [third], pointers: [second] });
   });
 
@@ -108,8 +108,7 @@ describe("the pointer of a late relation write", { timeout: 180_000 }, () => {
 
     const answer = await set(first, home);
 
-    expect(answer.status).toBeGreaterThanOrEqual(400);
-    expect(answer.status).toBeLessThan(500);
+    expect(answer).toMatchObject({ status: 400, body: { error: { code: "validation_failed" } } });
     expect(await links()).toEqual({ edges: [home], pointers: [] });
   });
 
@@ -136,7 +135,7 @@ describe("the pointer of a late relation write", { timeout: 180_000 }, () => {
     const before = await links();
 
     const target = { moved: second, nothing: null, home }[asked];
-    expect((await set(target, third)).status).toBe(409);
+    expect(await set(target, third)).toMatchObject({ status: 409, body: { error: { code: "version_conflict" } } });
     expect(await links()).toEqual(before);
   });
 
@@ -158,6 +157,13 @@ describe("the pointer of a late relation write", { timeout: 180_000 }, () => {
     const after = await links();
     expect(after.edges).toEqual([]);
     expect(after.pointers.length).toBeGreaterThan(0);
+  });
+
+  it("adds no pointer beside the edge of a relation that holds one item", async () => {
+    const { home, first, link, links } = await world();
+
+    expect(await link(first)).toMatchObject({ status: 409, body: { error: { code: "cardinality_violation" } } });
+    expect(await links()).toEqual({ edges: [home], pointers: [] });
   });
 
   it("takes an id in capitals for the same id, at every entry", async () => {
@@ -196,7 +202,7 @@ describe("the pointer of a late relation write", { timeout: 180_000 }, () => {
   });
 
   it("refuses a create whose target leaves before its pointer is written, and keeps no item", async () => {
-    const { owner, task, first } = await world();
+    const { owner, task, first, second, links } = await world();
     const tasks = (await call(owner, "GET", `/api/items/${task}`)).body as { databaseId: string };
     const count = async () =>
       (
@@ -206,23 +212,31 @@ describe("the pointer of a late relation write", { timeout: 180_000 }, () => {
         )
       ).rows[0]?.n;
     const before = await count();
-    const dig = (
-      await harness.adminPool.query<{ id: string }>(
+    const taskOf = async (projectId: string) => {
+      const { rows } = await harness.adminPool.query<{ id: string }>(
         `SELECT i.id FROM items i JOIN item_relations r ON r.tenant_id = i.tenant_id AND $1 IN (r.item_a, r.item_b)
            AND i.id IN (r.item_a, r.item_b) AND i.id <> $1 LIMIT 1`,
-        [first],
-      )
-    ).rows[0]?.id;
-    if (!dig) throw new Error("The moved project has no task");
-    vi.mocked(writePointerEdge).mockResolvedValueOnce(null);
+        [projectId],
+      );
+      if (!rows[0]) throw new Error("The moved project has no task");
+      return rows[0].id;
+    };
+    const targetItemIds = [await taskOf(first), await taskOf(second)];
+    // The first target's pointer is written, the second target is gone by then.
+    vi.mocked(writePointerEdge).mockImplementationOnce(write).mockResolvedValueOnce(null);
 
     const answer = await call(owner, "POST", `/api/databases/${tasks.databaseId}/items`, {
       properties: { name: "Plan" },
-      relations: [{ propertyKey: "subtasks", targetItemIds: [dig] }],
+      relations: [{ propertyKey: "subtasks", targetItemIds }],
     });
 
     expect(answer).toMatchObject({ status: 400, body: { error: { code: "validation_failed" } } });
     expect(await count()).toBe(before);
+    const { rows } = await harness.adminPool.query("SELECT 1 FROM personal_space_links WHERE tenant_id = $1", [
+      owner.tenantId,
+    ]);
+    expect(rows).toEqual([]);
+    expect((await links()).pointers).toEqual([]);
   });
 
   it("answers an id inside a longer string as it answers one of nothing", async () => {

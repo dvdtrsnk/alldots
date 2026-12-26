@@ -25,6 +25,8 @@ export {
   type OwnPointers,
   removePointerEdge,
   writePointerEdge,
+  isHeldByEdge,
+  removePointers,
   type PointerEdgeRequest,
 } from "./pointerEdges.js";
 export { writeOwnPersonalValues } from "../chokePoint/personalValueOps.js";

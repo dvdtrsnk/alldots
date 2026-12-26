@@ -88,6 +88,8 @@ async function edgeTargetOf(client: PoolClient, relation: RelationName, subjectI
 /** The relation of a database's property and the key of the database at its other side. */
 interface PointableRelation extends RelationName {
   targetDatabaseKey: string;
+  /** Whether an item holds at most one target by the property. */
+  single: boolean;
 }
 
 function pointableRelation(
@@ -105,9 +107,10 @@ function pointableRelation(
       const databaseKey = [...schema.databases].find(([, id]) => id === databaseId)?.[0];
       const property = schema.properties.get(`${databaseKey}.${propertyKey}`);
       if (!property) return null;
-      const { targetDatabaseId } = await loadRelationEdgeContext(client, property.id);
+      const { targetDatabaseId, reldef } = await loadRelationEdgeContext(client, property.id);
       const targetDatabaseKey = [...schema.databases].find(([, id]) => id === targetDatabaseId)?.[0];
-      return targetDatabaseKey === undefined ? null : { ...name, targetDatabaseKey };
+      const single = reldef.cardinality === "one_to_one" || (reldef.cardinality === "one_to_many" && name.side === "b");
+      return targetDatabaseKey === undefined ? null : { ...name, targetDatabaseKey, single };
     }),
   );
 }
@@ -142,6 +145,30 @@ export async function canPoint(
 ): Promise<boolean> {
   const relation = await pointableRelation(pool, user, subject, databaseId, propertyKey);
   return relation !== null && (await isTargetOf(pool, user, target, targetId, relation.targetDatabaseKey));
+}
+
+/** Whether the item's own tenant has an edge of the relation that leaves no room for another target. */
+export async function isHeldByEdge(
+  pool: Pool,
+  user: MovedItemUser,
+  subject: TenantPlace,
+  databaseId: string,
+  subjectId: string,
+  propertyKey: string,
+): Promise<boolean> {
+  const relation = await pointableRelation(pool, user, subject, databaseId, propertyKey);
+  if (!relation?.single) return false;
+  const held = () => withTransaction(pool, (client) => edgeTargetOf(client, relation, subjectId));
+  return (await inPlace(user, subject, held)) !== null;
+}
+
+/** Deletes pointers a refused write made. */
+export async function removePointers(pool: Pool, user: MovedItemUser, ids: readonly string[]): Promise<void> {
+  await inPlace(user, personalPlace(user), () =>
+    withTransaction(pool, async (client) => {
+      for (const id of ids) await deletePersonalSpaceLink(client, id);
+    }),
+  );
 }
 
 async function pointerEnds(pool: Pool, user: MovedItemUser, request: PointerEdgeRequest): Promise<PointerEnds | null> {
