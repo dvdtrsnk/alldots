@@ -47,6 +47,8 @@ final class HabitsMappingTests: XCTestCase {
             XCTAssertEqual(row.days, [HabitDayRow(date: "2026-10-16", mark: expected)])
         }
         let row = HabitRow(habit(todayMark: nil, days: []))
+        XCTAssertNil(row.spaceId)
+        XCTAssertEqual(HabitRow(habit(todayMark: nil, days: [], spaceId: "s1")).spaceId, "s1")
         XCTAssertEqual(row.id, "s1")
         XCTAssertEqual(row.name, "Stretch")
         XCTAssertEqual(row.currentStreak, 5)
@@ -92,8 +94,12 @@ final class HabitsMappingTests: XCTestCase {
         let open = SharedHabitsScreenModel.action(.openTask(seriesId: "s3")) as? SharedSDK.HabitsActionOpenTask
         XCTAssertEqual(open?.seriesId, "s3")
         XCTAssertEqual(
-            SharedHabitsScreenModel.effect(SharedSDK.HabitsEffectShowTask(itemId: "item-1")),
+            SharedHabitsScreenModel.effect(SharedSDK.HabitsEffectShowTask(itemId: "item-1", spaceId: nil)),
             .showTask(itemId: "item-1")
+        )
+        XCTAssertEqual(
+            SharedHabitsScreenModel.effect(SharedSDK.HabitsEffectShowTask(itemId: "item-1", spaceId: "s1")),
+            .showTask(itemId: "item-1", spaceId: "s1")
         )
         XCTAssertEqual(SharedHabitsScreenModel.effect(SharedSDK.HabitsEffectClose.shared), .close)
     }
@@ -110,7 +116,8 @@ final class HabitsMappingTests: XCTestCase {
         todayMark: SharedSDK.HabitMark?,
         days: [SharedSDK.HabitDayItem],
         openDay: String? = "2026-10-16",
-        ended: Bool = false
+        ended: Bool = false,
+        spaceId: String? = nil
     ) -> SharedSDK.HabitItem {
         SharedSDK.HabitItem(
             seriesId: "s1",
@@ -127,7 +134,8 @@ final class HabitsMappingTests: XCTestCase {
             todayMark: todayMark,
             openDay: openDay,
             currentItemId: "item-1",
-            days: days
+            days: days,
+            spaceId: spaceId
         )
     }
 }

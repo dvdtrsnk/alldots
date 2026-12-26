@@ -56,22 +56,20 @@ internal class TaskWrite(
     }
 }
 
-/** A task of the screen's own list, not one a space shows below it: a drag neither moves among those nor numbers them. */
-private val isOwn: (WorkItem) -> Boolean = { it.tenant == Tenant.Personal }
-
 /**
  * The writes [this] asks for: those of the new place and parent of a dragged task and of the tasks of its day on
- * [today], read against the shown [groups], or the one [taskWrite] names.
+ * [today] among [inDay], read against the shown [groups], or the one [taskWrite] names.
  */
 internal fun TasksAction.taskWrites(
     loaded: List<WorkItem>,
     projects: List<ProjectRef>,
     groups: List<TaskGroup>,
     today: IsoDate?,
+    inDay: List<WorkItem>,
 ): List<TaskWrite> = when {
-    this is TasksAction.MoveTask -> today?.let { writes(loaded.filter(isOwn), groups, it) }.orEmpty()
-    this is TasksAction.MoveTasks -> today?.let { writes(loaded.filter(isOwn), groups, it) }.orEmpty()
-    this is TasksAction.Batch -> actions.flatMap { it.taskWrites(loaded, projects, groups, today) }
+    this is TasksAction.MoveTask -> today?.let { writes(inDay, groups, it) }.orEmpty()
+    this is TasksAction.MoveTasks -> today?.let { writes(inDay, groups, it) }.orEmpty()
+    this is TasksAction.Batch -> actions.flatMap { it.taskWrites(loaded, projects, groups, today, inDay) }
         .map { write -> shown?.let(write::over) ?: write }
     else -> listOfNotNull(taskWrite(loaded, projects, groups))
 }
@@ -96,16 +94,15 @@ internal fun TasksAction.taskWrite(
         ?.rows?.indentTarget(taskId)
         ?.let { target -> loaded.named(taskId)?.parentWrite(EntityRef(target.id, target.title)) }
     is TasksAction.OutdentTask -> loaded.named(taskId)?.outdentWrite(loaded)
+    is TasksAction.SetAssignees -> loaded.named(taskId)?.assigneesWrite(userIds)
     is TasksAction.MoveTask, is TasksAction.MoveTasks, is TasksAction.DeleteTask, is TasksAction.DeleteTasks,
     is TasksAction.Batch,
     is TasksAction.SelectTab, TasksAction.ToggleHideDone, is TasksAction.SetProject, is TasksAction.SetFlaggedOnly,
     is TasksAction.SetHabitsOnly, is TasksAction.SetIncludeSubprojects, TasksAction.ClearFilters, TasksAction.Retry,
-    TasksAction.Refresh,
+    TasksAction.Refresh, is TasksAction.SetAssignedToMeOnly, TasksAction.ConfirmMove, TasksAction.DismissMove,
     is TasksAction.Search, is TasksAction.Add, is TasksAction.OpenDetails, TasksAction.DismissNotice,
     -> null
 }
-
-internal fun List<WorkItem>.named(taskId: String): WorkItem? = firstOrNull { it.id == taskId }
 
 private fun WorkItem.toggleDoneWrite(): TaskWrite {
     val done = finishesOnTick
@@ -144,6 +141,17 @@ private fun WorkItem.notesWrite(notes: String): TaskWrite? = when {
         inverse = ItemChange.Description(description),
         undoKind = UndoKind.EDIT_TASK,
     ) { it.copy(description = notes) }
+}
+
+private fun WorkItem.assigneesWrite(userIds: List<String>): TaskWrite? = when {
+    tenant == Tenant.Personal || userIds == assignees -> null
+    else -> TaskWrite(
+        this,
+        ItemChange.Assignees(userIds),
+        reload = true,
+        inverse = ItemChange.Assignees(assignees),
+        undoKind = UndoKind.EDIT_TASK,
+    ) { it.copy(assignees = userIds) }
 }
 
 private fun WorkItem.flagWrite(flag: Boolean): TaskWrite? = when {

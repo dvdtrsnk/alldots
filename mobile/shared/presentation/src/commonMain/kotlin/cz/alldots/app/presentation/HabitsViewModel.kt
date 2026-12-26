@@ -8,6 +8,7 @@ import cz.alldots.app.domain.HabitDayState
 import cz.alldots.app.domain.Habits
 import cz.alldots.app.domain.HabitsRepository
 import cz.alldots.app.domain.RepositoryResult
+import cz.alldots.app.domain.spaceId
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
@@ -49,8 +50,9 @@ class HabitsViewModel internal constructor(
             is HabitsAction.Complete -> complete(action.seriesId)
             is HabitsAction.StopTracking -> stopTracking(action.seriesId)
             is HabitsAction.OpenTask ->
-                state.value.habits.firstOrNull { it.seriesId == action.seriesId }?.currentItemId
-                    ?.let { emit(HabitsEffect.ShowTask(it)) }
+                state.value.habits.firstOrNull { it.seriesId == action.seriesId }?.let { habit ->
+                    habit.currentItemId?.let { emit(HabitsEffect.ShowTask(it, habit.spaceId)) }
+                }
             HabitsAction.DismissFailure -> update { it.copy(writeFailed = false, writeFailure = null) }
         }
     }
@@ -139,6 +141,7 @@ private fun Habit.toItem() = HabitItem(
     openDay = openDay,
     currentItemId = currentItemId,
     days = days.map { HabitDayItem(it.date, it.state.toMark()) },
+    spaceId = tenant.spaceId,
 )
 
 private fun HabitDayState.toMark(): HabitMark = when (this) {
