@@ -6,6 +6,7 @@ import cz.alldots.app.domain.FieldValue
 import cz.alldots.app.domain.PROJECTS_DATABASE_KEY
 import cz.alldots.app.domain.PropertyKind
 import cz.alldots.app.domain.RelationTarget
+import cz.alldots.app.domain.spaceId
 
 private const val MAX_SUBTITLE = 3
 private const val MONTH_LENGTH = 7
@@ -37,6 +38,9 @@ internal fun CollectionItem.toRow(database: CollectionDatabase, subtreeOf: Strin
         subproject = subproject?.title,
         subprojectColor = subproject?.color,
         color = (values[COLOR_KEY] as? FieldValue.Text)?.text?.takeIf(HEX_COLOR::matches),
+        spaceId = tenant.spaceId,
+        isShared = shared,
+        readOnly = readOnly,
     )
 }
 

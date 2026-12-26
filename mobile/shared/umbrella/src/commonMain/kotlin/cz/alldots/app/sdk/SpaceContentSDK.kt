@@ -17,6 +17,8 @@ import cz.alldots.app.data.HttpSempProjectTaskRepository
 import cz.alldots.app.data.HttpSempRunRepository
 import cz.alldots.app.data.HttpSempSpaceAgentRepository
 import cz.alldots.app.data.HttpSpaceOverviewRepository
+import cz.alldots.app.data.MergedCollectionReads
+import cz.alldots.app.data.MergedCollectionWrites
 import cz.alldots.app.data.RecordingsData
 import cz.alldots.app.data.SharedContent
 import cz.alldots.app.data.SpaceCalendars
@@ -24,6 +26,7 @@ import cz.alldots.app.data.WorkData
 import cz.alldots.app.domain.AuthRepository
 import cz.alldots.app.domain.CalendarChanges
 import cz.alldots.app.domain.CatalogRepository
+import cz.alldots.app.domain.CollectionWrites
 import cz.alldots.app.domain.InMemoryRecentSearches
 import cz.alldots.app.domain.ItemChanges
 import cz.alldots.app.domain.ItemRepository
@@ -79,7 +82,8 @@ import kotlinx.coroutines.flow.merge
  * [lost] emits once when the person is no member of the space any more, after the device deleted what it kept of it;
  * the app closes the space's screens on it, those under a screen or a sheet of something else once that is gone.
  */
-@Suppress("LongParameterList") // The composition root hands over each part a space shares with the window.
+// The composition root hands over each part a space shares with the window, and builds each screen of the space.
+@Suppress("LongParameterList", "TooManyFunctions")
 class SpaceContentSDK internal constructor(
     val spaceId: String,
     internal val api: AuthenticatedApi,
@@ -160,17 +164,28 @@ class SpaceContentSDK internal constructor(
         HttpCalendarCatalogRepository(api, calendarChanges),
     )
 
+    private val mergedReads = MergedCollectionReads(Tenant.Space(spaceId), reads, shared)
+
+    private val writes = HttpCollectionWrites(api, reads)
+
+    private fun writesOf(tenant: Tenant): CollectionWrites =
+        if (tenant == Tenant.Space(spaceId)) writes else shared.writesOf(tenant)
+
     /** The generic collection screens of the space: any of its databases' items, and one item of it. */
     val collections: CollectionSDK = CollectionSDK(
         CollectionViewModelFactory(
-            reads,
-            HttpCollectionWrites(api, reads),
+            mergedReads,
+            MergedCollectionWrites(Tenant.Space(spaceId), ::writesOf, mergedReads, shared),
             api.changes.events,
             emptyFlow(),
             work.details,
             undo,
             access,
             directory,
+            moves = shared.moves,
+            tenants = shared.tenants,
+            own = Tenant.Space(spaceId),
+            personalLinks = shared.personalLinks,
         ),
     )
 

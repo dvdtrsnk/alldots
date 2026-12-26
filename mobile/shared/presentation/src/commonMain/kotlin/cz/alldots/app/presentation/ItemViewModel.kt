@@ -3,18 +3,31 @@ package cz.alldots.app.presentation
 import androidx.lifecycle.viewModelScope
 import cz.alldots.app.core.AppModuleKey
 import cz.alldots.app.core.FailureKind
+import cz.alldots.app.core.ProjectRef
 import cz.alldots.app.domain.CollectionItem
 import cz.alldots.app.domain.CollectionReads
 import cz.alldots.app.domain.CollectionWrites
 import cz.alldots.app.domain.FieldValue
 import cz.alldots.app.domain.FindRelationTargets
 import cz.alldots.app.domain.ItemDetail
+import cz.alldots.app.domain.ItemMoveRepository
+import cz.alldots.app.domain.ItemTenants
 import cz.alldots.app.domain.LoadItemDetail
+import cz.alldots.app.domain.MoveProject
+import cz.alldots.app.domain.PROJECT_PARENT_KEY
+import cz.alldots.app.domain.PersonalLinksRepository
+import cz.alldots.app.domain.ProjectMoveOutcome
 import cz.alldots.app.domain.RelationTarget
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.ShownTarget
 import cz.alldots.app.domain.SpaceAccess
 import cz.alldots.app.domain.SpaceDirectory
+import cz.alldots.app.domain.Tenant
+import cz.alldots.app.domain.choosesProject
+import cz.alldots.app.domain.movesItemTo
+import cz.alldots.app.domain.nestsProjects
+import cz.alldots.app.domain.spaceId
+import cz.alldots.app.domain.takesFromViewer
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
@@ -55,6 +68,10 @@ class ItemViewModel internal constructor(
     private val access: SpaceAccess? = null,
     private val directory: SpaceDirectory? = null,
     private val modulesLoaded: Flow<Boolean> = flowOf(true),
+    moves: ItemMoveRepository? = null,
+    private val tenants: ItemTenants = ItemTenants(),
+    private val own: Tenant = Tenant.Personal,
+    private val personalLinks: PersonalLinksRepository? = null,
 ) : ScreenViewModel<ItemState, ItemAction, ItemEffect>(
     ItemState().inSpaceOf(access, access?.readOnly?.value == true),
 ) {
@@ -63,6 +80,7 @@ class ItemViewModel internal constructor(
     private var names: MemberNames? = null
     private var loadJob: Job? = null
     private var writeJob: Job? = null
+    private var linksJob: Job? = null
     private var writeRuns = false
 
     /**
@@ -75,10 +93,16 @@ class ItemViewModel internal constructor(
     /** The edit that is starting when it waited for others: a failure that is shown is then not its to clear. */
     private var waited: WaitingEdit? = null
     private val host = FlowHost<ItemState, ItemEffect>(viewModelScope, { state.value }, { update(it) }, { emit(it) })
+    private val moveProject = MoveProject(writes)
     private val page = ItemPageFlow(host, reads, writes, itemId)
     private val preview = ItemPreviewFlow(host, reads)
     private val deletion = ItemDeletionFlow(host, reads, writes, itemId, undo)
-    private val project = ItemProjectFlow(host, writes, itemId, { detail }) { load(quiet = true) }
+    private val moveFlow: ItemMoveFlow? = moves?.let { repository ->
+        ItemMoveFlow(viewModelScope, repository, { view -> update { it.copy(move = view) } }) { _, _ ->
+            load(quiet = true)
+        }
+    }
+    private val project = ItemProjectFlow(host, writes, itemId, { detail }, { load(quiet = true) }, moveFlow)
     private val picker = ItemPickerFlow(host, findTargets, writes, itemId, { detail?.database }, ::take)
     private val choices = ItemChoiceFlow(host, reads, writes, { detail }, ::isBlocked) { key, call ->
         // A choice added is set on the item, which the edits that wait then saw.
@@ -111,8 +135,10 @@ class ItemViewModel internal constructor(
     @Suppress("CyclomaticComplexMethod") // One branch per action.
     override fun onAction(action: ItemAction) {
         if (isClosed) return
-        if (readOnly && action.editsOthers()) return
+        if (readOnly && action.editsOthers() && !placesProject(action)) return
         when (action) {
+            ItemAction.ConfirmMove -> moveFlow?.confirm()
+            ItemAction.DismissMove -> moveFlow?.dismiss()
             ItemAction.Retry -> load(quiet = false)
             ItemAction.Refresh -> {
                 load(quiet = true)
@@ -137,7 +163,9 @@ class ItemViewModel internal constructor(
             writeRuns = false
             unsettled = false
             detail = null
-            update { ItemState(saving = !waiting.isEmpty) }
+            linksJob?.cancel()
+            moveFlow?.dismiss()
+            update { ItemState(saving = !waiting.isEmpty, move = it.move) }
         }
         loadJob = viewModelScope.launch {
             val answered = answerOnceModulesLoaded(modulesLoaded) {
@@ -157,9 +185,27 @@ class ItemViewModel internal constructor(
                     waiting.read()
                     update { itemState(answered.value, it, project.includeSubprojects, readOnly, names) }
                     if (quiet) page.reread() else page.load()
+                    loadLinks(answered.value)
                     goOn()
                 }
             }
+        }
+    }
+
+    /** Reads what the person alone has tied to a project of a space; a failed read changes nothing shown. */
+    private fun loadLinks(loaded: ItemDetail) {
+        val repository = personalLinks ?: return
+        if (access == null || !loaded.database.nestsProjects) return
+        linksJob?.cancel()
+        linksJob = viewModelScope.launch {
+            val read = answer { repository.links(itemId, project.includeSubprojects) }
+            ensureActive()
+            val found = (read as? Answer.Done)?.value ?: return@launch
+            val groups = found.map { links ->
+                val items = links.items.map { PersonalLinkItem(it.id, it.title) }
+                PersonalLinkGroup(links.databaseId, links.databaseKey, links.databaseName, links.count, items)
+            }
+            update { it.copy(personalLinks = groups) }
         }
     }
 
@@ -171,7 +217,7 @@ class ItemViewModel internal constructor(
             emit(ItemEffect.Close)
         }
         // Nothing was read yet that could stay on screen, so this fails as the first read does.
-        detail == null -> update { itemFailure(kind) }
+        detail == null -> update { itemFailure(kind).copy(move = it.move) }
         else -> stayUnsettled(kind)
     }
 
@@ -183,7 +229,7 @@ class ItemViewModel internal constructor(
         // The first read of an item whose app module went off meanwhile: the switch is the answer.
         val isSwitchedOff = kind == FailureKind.NOT_FOUND &&
             finishIfSwitchedOff(AppModuleKey.owningDatabase(databaseKeyHint), sinceOpening = true)
-        if (!isSwitchedOff) update { itemFailure(kind) }
+        if (!isSwitchedOff) update { itemFailure(kind).copy(move = it.move) }
     }
 
     /** Starts [edit], or keeps it until the item is read and the edits before it are written. */
@@ -235,7 +281,9 @@ class ItemViewModel internal constructor(
     @Suppress("CyclomaticComplexMethod") // One branch per edit.
     private fun edit(action: ItemAction.Edit) {
         // The space may have become read-only while the edit waited.
-        if (readOnly && action.editsOthers()) return refusedToViewer(action.key, action is ItemAction.Edit.Choice)
+        if (readOnly && action.editsOthers() && !placesProject(action)) {
+            return refusedToViewer(action.key, action is ItemAction.Edit.Choice)
+        }
         when (action) {
             is ItemAction.Edit.Rename ->
                 write(null, titleChange(detail?.database, action.title), shown = seenBy(action))
@@ -271,17 +319,102 @@ class ItemViewModel internal constructor(
                     writes.relinkValue(itemId, action.propertyKey)
                 }
             is ItemAction.Edit.AddTarget -> {
+                supersedeMove(action.propertyKey, action.targetId)
+                addTarget(action)
+            }
+            is ItemAction.Edit.RemoveTarget -> {
+                supersedeMove(action.propertyKey, action.targetId)
+                if (writesParent(action.propertyKey)) {
+                    moveParent(null)
+                } else {
+                    mutate(action.propertyKey, afterDone = { seenTargets(action.propertyKey, emptyList()) }) {
+                        writes.unlinkEdge(itemId, action.propertyKey, action.targetId)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun addTarget(action: ItemAction.Edit.AddTarget) {
+        when {
+            writesParent(action.propertyKey) -> moveParent(action.targetId)
+            movesToProject(action) -> Unit
+            else -> {
                 val shown = shownTarget(action.propertyKey)
                 val now = RelationTarget(action.targetId, databaseKey = null, title = "", color = null)
                 mutate(action.propertyKey, afterDone = { seenTargets(action.propertyKey, listOf(now)) }) {
                     picker.target(action.propertyKey, action.targetId, shown)
                 }
             }
-            is ItemAction.Edit.RemoveTarget ->
-                mutate(action.propertyKey, afterDone = { seenTargets(action.propertyKey, emptyList()) }) {
-                    writes.unlinkEdge(itemId, action.propertyKey, action.targetId)
-                }
         }
+    }
+
+    /** A new choice of the project of the item ends what was asked about an older one. */
+    private fun supersedeMove(propertyKey: String, targetId: String) {
+        val parent = writesParent(propertyKey)
+        if (parent || choosesProject(propertyKey, picker.found(targetId)?.databaseKey)) moveFlow?.dismiss()
+    }
+
+    /** Whether [key] is the parent of a project, which is written as a move of the project. */
+    private fun writesParent(key: String): Boolean = key == PROJECT_PARENT_KEY && detail?.projects != null
+
+    private fun moveParent(parentId: String?) {
+        val current = detail ?: return
+        val shown = shownTarget(PROJECT_PARENT_KEY)
+        val target = parentId?.let { RelationTarget(it, databaseKey = null, title = "", color = null) }
+        val moved: (Any?) -> Unit = { outcome ->
+            if (outcome is ProjectMoveOutcome) {
+                project.moved(outcome, current.item, state.value.header?.title.orEmpty()) {
+                    seenTargets(PROJECT_PARENT_KEY, listOfNotNull(target))
+                }
+            }
+        }
+        val tree = current.projects?.tree
+        mutate(PROJECT_PARENT_KEY, afterDone = moved) {
+            if (tree == null) writes.moveProject(itemId, parentId, shown)
+            else moveProject(tree, itemId, parentId, shown)
+        }
+    }
+
+    /**
+     * Starts the move of the item into the tenant of the project [action] gives it where that is one; `false` for every
+     * other choice, which is a link.
+     */
+    @Suppress("ReturnCount") // Each early return is a case with nothing more to do.
+    private fun movesToProject(action: ItemAction.Edit.AddTarget): Boolean {
+        val current = detail ?: return false
+        val moves = moveFlow ?: return false
+        val found = picker.found(action.targetId)
+        val from = current.item.tenant
+        val tenant = found?.tenant ?: tenants.of(action.targetId, from)
+        if (!movesItemTo(current.database.key, action.propertyKey, found?.databaseKey, from, tenant)) return false
+        val to = ProjectRef(action.targetId, found?.title.orEmpty(), spaceId = tenant.spaceId)
+        moves.request(itemId, state.value.header?.title.orEmpty(), from, to)
+        return true
+    }
+
+    /** Whether a person who only reads may still do [action]: it changes the parent of the root of a shared project. */
+    @Suppress("ReturnCount") // Each early return is a case with nothing more to do.
+    private fun placesProject(action: ItemAction): Boolean {
+        val current = detail ?: return false
+        val takes = current.item.takesFromViewer(current.database, PROJECT_PARENT_KEY)
+        if (current.projects == null || !takes) return false
+        // The property the action is about; any other action of the picker is about the one it is open for.
+        val key = (action as? ItemAction.Picker.Open)?.propertyKey
+            ?: (action as? ItemAction.Picker)?.let { state.value.picker?.propertyKey }
+            ?: (action as? ItemAction.Edit.AddTarget)?.propertyKey
+            ?: (action as? ItemAction.Edit.RemoveTarget)?.propertyKey
+        return key == PROJECT_PARENT_KEY
+    }
+
+    /** The tenant of the item [id] the person opens from here: what a relation or a project of this page says. */
+    private fun tenantOfOpened(id: String): Tenant {
+        val current = detail
+        val told = current?.item?.values?.values.orEmpty().filterIsInstance<FieldValue.Targets>()
+            .flatMap { it.targets }.firstOrNull { it.id == id }?.tenant
+            ?: current?.projects?.item(id)?.tenant
+        // Without a word of another tenant, the target is where the page is, unless the reads saw it elsewhere.
+        return told?.takeIf { it != Tenant.Personal } ?: tenants.of(id, current?.item?.tenant ?: own)
     }
 
     private fun choose(propertyKey: String, keys: List<String>, shown: Map<String, FieldValue?>?) =
@@ -292,7 +425,10 @@ class ItemViewModel internal constructor(
 
     private fun navigate(action: ItemAction.Navigate) {
         when (action) {
-            is ItemAction.Navigate.OpenTarget -> emit(ItemEffect.OpenItem(action.id, action.databaseKey))
+            is ItemAction.Navigate.OpenTarget ->
+                emit(ItemEffect.OpenItem(action.id, action.databaseKey, tenantOfOpened(action.id).spaceId))
+            is ItemAction.Navigate.OpenPersonalLink ->
+                emit(ItemEffect.OpenItem(action.itemId, action.databaseKey))
             is ItemAction.Navigate.OpenRelated ->
                 detail?.related?.firstOrNull { it.database.id == action.databaseId }?.let {
                     emit(ItemEffect.OpenCollection(it.database.id, it.database.key, it.filter?.json, it.relationKey))
@@ -313,7 +449,10 @@ class ItemViewModel internal constructor(
     ) {
         val current = detail
         if (current == null || changes.isEmpty()) return
-        if (readOnly && changes.keys.any { current.database.property(it)?.personal != true }) {
+        val refused = changes.keys.any {
+            current.database.property(it)?.personal != true && !current.item.takesFromViewer(current.database, it)
+        }
+        if (readOnly && refused) {
             return refusedToViewer(propertyKey)
         }
         if (changes.keys.any { isBlocked(current, it) }) {
@@ -413,6 +552,7 @@ class ItemViewModel internal constructor(
  * it, and writes the personal properties (pin, private note, reminder, alarm) through [ItemAction.Edit] instead.
  */
 private fun ItemAction.editsOthers(): Boolean = when (this) {
+    ItemAction.ConfirmMove,
     is ItemAction.Picker,
     is ItemAction.Project,
     is ItemAction.Deletion,
@@ -427,6 +567,7 @@ private fun ItemAction.editsOthers(): Boolean = when (this) {
     ItemAction.Retry,
     ItemAction.Refresh,
     ItemAction.DismissWriteFailure,
+    ItemAction.DismissMove,
     ItemAction.Page.Reload,
     is ItemAction.Preview,
     is ItemAction.Navigate,

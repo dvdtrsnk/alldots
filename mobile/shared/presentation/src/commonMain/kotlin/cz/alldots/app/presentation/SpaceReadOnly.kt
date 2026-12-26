@@ -2,7 +2,13 @@ package cz.alldots.app.presentation
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import cz.alldots.app.domain.CollectionDatabase
+import cz.alldots.app.domain.CollectionItem
+import cz.alldots.app.domain.CollectionProperty
 import cz.alldots.app.domain.SpaceAccess
+import cz.alldots.app.domain.canWrite
+import cz.alldots.app.domain.takesFromViewer
+import cz.alldots.app.domain.takesNewParent
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.launch
@@ -35,16 +41,47 @@ internal fun ViewModel.followRole(access: SpaceAccess?, changed: () -> Unit) {
 
 /**
  * Whether a collection [screen] drops this action: it is closed, or the member can only read and the action writes or
- * moves an item between sections. A table still takes the member's own values, which [CollectionTableFlow] tells from
+ * moves an item between sections, unless it places [row], a project of a shared one: its area, and at its root its
+ * parent, are the member's own. A table still takes the member's own values, which [CollectionTableFlow] tells from
  * the others.
  */
-internal fun CollectionAction.ignoredBy(screen: ScreenViewModel<*, *, *>, readOnly: Boolean): Boolean =
-    screen.isClosed || (readOnly && !allowedWhenReadOnly())
+internal fun CollectionAction.ignoredBy(
+    screen: ScreenViewModel<*, *, *>,
+    readOnly: Boolean,
+    row: CollectionItem? = null,
+): Boolean = screen.isClosed || (readOnly && !allowedWhenReadOnly() && !placesShared(row))
+
+/**
+ * Whether this action places [row], a project of a shared one the person only reads: its area, and at its root its
+ * parent, are the person's own.
+ */
+private fun CollectionAction.placesShared(row: CollectionItem?): Boolean {
+    if (row?.readOnly != true) return false
+    val reparents = this is CollectionAction.Tree.Move ||
+        this is CollectionAction.Tree.ClearParent ||
+        this is CollectionAction.Tree.OpenMovePicker
+    return this is CollectionAction.MoveToSection || (reparents && row.takesNewParent)
+}
+
+/** The item whose place this action changes, or offers to change. */
+internal val CollectionAction.placedItemId: String?
+    get() = (this as? CollectionAction.MoveToSection)?.itemId
+        ?: (this as? CollectionAction.Tree.Move)?.projectId
+        ?: (this as? CollectionAction.Tree.ClearParent)?.projectId
+        ?: (this as? CollectionAction.Tree.OpenMovePicker)?.projectId
+
+/** Whether the person may write [property] of [this] on a screen that is [screenReadOnly]. */
+internal fun CollectionItem.writableOn(
+    database: CollectionDatabase,
+    property: CollectionProperty,
+    screenReadOnly: Boolean,
+): Boolean = canWrite(property, (screenReadOnly || readOnly) && !takesFromViewer(database, property.key))
 
 private fun CollectionAction.allowedWhenReadOnly(): Boolean = when (this) {
     is CollectionAction.Table.Delete, CollectionAction.Table.Subprojects.Close -> false
     is CollectionAction.Table -> true
-    is CollectionAction.Write, is CollectionAction.SectionChange -> false
+    is CollectionAction.Tree.SearchMovePicker, CollectionAction.Tree.CloseMovePicker -> true
+    CollectionAction.ConfirmMove, is CollectionAction.Write, is CollectionAction.SectionChange -> false
     CollectionAction.Retry,
     CollectionAction.Refresh,
     is CollectionAction.Search,
@@ -54,6 +91,7 @@ private fun CollectionAction.allowedWhenReadOnly(): Boolean = when (this) {
     CollectionAction.LoadMore,
     is CollectionAction.OpenItem,
     CollectionAction.DismissWriteFailure,
+    CollectionAction.DismissMove,
     is CollectionAction.Filter,
     -> true
 }

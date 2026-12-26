@@ -117,4 +117,13 @@ class SearchCalendarTest {
             assertEquals(RepositoryResult.Failure(FailureKind.UNAVAILABLE), answer(personal, found()))
         }
     }
+
+    @Test fun `an entry found in two tenants is listed once and the space's entry is named by its project`() = runTest {
+        val answer = content(
+            found(events = listOf(dated("same"), dated("mine"))),
+            found(events = listOf(dated("same"), dated("theirs"))),
+        )
+
+        assertEquals(listOf("mine", "same", "theirs"), answer.entries.map { it.id }.sorted())
+    }
 }

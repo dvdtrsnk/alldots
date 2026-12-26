@@ -15,6 +15,10 @@ public struct ItemHeader: Equatable, Sendable {
     public let icon: String?
     public let color: String?
     public let title: String
+    /// The person can only read the item.
+    public let readOnly: Bool
+    /// The item is the root of a shared project.
+    public let isShared: Bool
 
     public init(
         itemId: String,
@@ -23,7 +27,9 @@ public struct ItemHeader: Equatable, Sendable {
         databaseName: String,
         icon: String?,
         color: String?,
-        title: String
+        title: String,
+        readOnly: Bool = false,
+        isShared: Bool = false
     ) {
         self.itemId = itemId
         self.databaseId = databaseId
@@ -32,6 +38,8 @@ public struct ItemHeader: Equatable, Sendable {
         self.icon = icon
         self.color = color
         self.title = title
+        self.readOnly = readOnly
+        self.isShared = isShared
     }
 }
 
@@ -138,67 +146,6 @@ public struct PickerView: Equatable, Sendable {
     }
 }
 
-public struct ImpactEntry: Equatable, Sendable {
-
-    public let databaseKey: String?
-    public let count: Int
-
-    public init(databaseKey: String?, count: Int) {
-        self.databaseKey = databaseKey
-        self.count = count
-    }
-}
-
-/// What deleting the item reaches, to be stated before it is confirmed.
-public struct ImpactView: Equatable, Sendable {
-
-    public let related: [ImpactEntry]
-    public let nestedItems: Int
-    public let nestedPages: Int
-    public let takenOverValues: Int
-    public let seriesInstances: Int
-    public let attachments: Int
-    public let hostEvents: Int
-    /// The projects directly below a project that become top-level projects when it is deleted.
-    public let subprojects: Int
-
-    public init(
-        related: [ImpactEntry],
-        nestedItems: Int,
-        nestedPages: Int,
-        takenOverValues: Int,
-        seriesInstances: Int,
-        attachments: Int,
-        hostEvents: Int,
-        subprojects: Int = 0
-    ) {
-        self.related = related
-        self.nestedItems = nestedItems
-        self.nestedPages = nestedPages
-        self.takenOverValues = takenOverValues
-        self.seriesInstances = seriesInstances
-        self.attachments = attachments
-        self.hostEvents = hostEvents
-        self.subprojects = subprojects
-    }
-}
-
-/// The delete confirmation: it first reads the impact, then waits for the person.
-public struct DeletionView: Equatable, Sendable {
-
-    public let loading: Bool
-    public let failure: Failed?
-    public let impact: ImpactView?
-    public let deleting: Bool
-
-    public init(loading: Bool, failure: Failed?, impact: ImpactView?, deleting: Bool) {
-        self.loading = loading
-        self.failure = failure
-        self.impact = impact
-        self.deleting = deleting
-    }
-}
-
 /// A write that did not go through; `kind` is nil for an unexpected failure.
 public struct ItemWriteFailure: Equatable, Sendable {
 
@@ -245,6 +192,10 @@ public struct ItemState: Equatable, Sendable {
     public var attribution: Attribution?
     /// Its picture among the `fields`; nil when it has none or the person took it away.
     public var picture: ItemPicture?
+    /// The move to a project of another tenant that is being asked about or made.
+    public var move: ItemMoveView
+    /// What only the person has tied to a shared project.
+    public var personalLinks: [PersonalLinkGroup]
 
     public init(
         phase: ItemPhase = .loading,
@@ -266,7 +217,9 @@ public struct ItemState: Equatable, Sendable {
         ownsSpace: Bool = false,
         readOnly: Bool = false,
         attribution: Attribution? = nil,
-        picture: ItemPicture? = nil
+        picture: ItemPicture? = nil,
+        move: ItemMoveView = ItemMoveView(),
+        personalLinks: [PersonalLinkGroup] = []
     ) {
         self.phase = phase
         self.failure = failure
@@ -288,6 +241,8 @@ public struct ItemState: Equatable, Sendable {
         self.readOnly = readOnly
         self.attribution = attribution
         self.picture = picture
+        self.move = move
+        self.personalLinks = personalLinks
     }
 }
 
@@ -297,6 +252,9 @@ public enum ItemAction: Equatable, Sendable {
     /// Reads the item again over what is on screen, for when the screen appears again.
     case refresh
     case dismissWriteFailure
+    /// Sends the move offered in `move`.
+    case confirmMove
+    case dismissMove
     case edit(Edit)
     case picker(Picker)
     case page(Page)
@@ -382,12 +340,14 @@ public enum ItemAction: Equatable, Sendable {
 
         case openRelated(databaseId: String)
         case openTarget(id: String, databaseKey: String?)
+        /// Opens an item only the person sees, in their own tenant.
+        case openPersonalLink(itemId: String, databaseKey: String?)
     }
 }
 
 public enum ItemEffect: Equatable, Sendable {
 
-    case openItem(itemId: String, databaseKey: String?)
+    case openItem(itemId: String, databaseKey: String?, spaceId: String? = nil)
     /// Open the collection of the items a related collection holds; `filterJson` is passed back to the collection.
     case openCollection(databaseId: String, databaseKey: String?, filterJson: String?, relationKey: String?)
     /// The item was deleted; its screen is to be closed.

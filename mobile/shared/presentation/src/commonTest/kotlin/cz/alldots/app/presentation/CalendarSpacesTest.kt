@@ -651,7 +651,7 @@ class CalendarSearchSpacesTest : MainDispatcherTest() {
     @Test fun `matches of every tenant are listed by day and each opens in its own`() = runTest(dispatcher) {
         personal.finds(match("same-id", SEARCHED_DAY, at("09:00", "10:00")))
         family.finds(
-            match("same-id", SEARCHED_DAY, at("08:00", "08:30")),
+            match("dinner", SEARCHED_DAY, at("08:00", "08:30")),
             tasks = listOf(match("chore", "2026-12-20"), match("undated", null)),
         )
         val vm = loaded()
@@ -661,7 +661,7 @@ class CalendarSearchSpacesTest : MainDispatcherTest() {
 
         assertEquals(CalendarAgendaSearchPhase.RESULTS, vm.state.value.searchPhase)
         assertEquals(
-            mapOf("2026-12-20" to listOf("$FAMILY_ID:chore"), SEARCHED_DAY to listOf("$FAMILY_ID:same-id", "same-id")),
+            mapOf("2026-12-20" to listOf("$FAMILY_ID:chore"), SEARCHED_DAY to listOf("$FAMILY_ID:dinner", "same-id")),
             vm.keysByDay(),
         )
         assertEquals(
@@ -670,14 +670,14 @@ class CalendarSearchSpacesTest : MainDispatcherTest() {
         )
         assertTrue(vm.state.value.unavailableSpaces.isEmpty())
 
-        listOf("$FAMILY_ID:chore", "$FAMILY_ID:same-id", "same-id").forEach {
+        listOf("$FAMILY_ID:chore", "$FAMILY_ID:dinner", "same-id").forEach {
             vm.onAction(CalendarAgendaAction.Open(it))
         }
         runCurrent()
         assertEquals(
             listOf<CalendarAgendaEffect>(
                 CalendarAgendaEffect.OpenDetails(CalendarAgendaKind.TASK, "chore", FAMILY_ID),
-                CalendarAgendaEffect.OpenDetails(CalendarAgendaKind.EVENT, "same-id", FAMILY_ID),
+                CalendarAgendaEffect.OpenDetails(CalendarAgendaKind.EVENT, "dinner", FAMILY_ID),
                 CalendarAgendaEffect.OpenDetails(CalendarAgendaKind.EVENT, "same-id", null),
             ),
             received,

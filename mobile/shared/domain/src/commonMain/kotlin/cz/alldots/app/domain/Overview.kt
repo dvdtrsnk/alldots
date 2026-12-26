@@ -19,6 +19,9 @@ data class OverviewProject(
     val status: String?,
     val pinned: Boolean,
     val pinnedOrder: Double?,
+    val tenant: Tenant = Tenant.Personal,
+    /** The root of a shared project. */
+    val shared: Boolean = false,
 ) {
     /** Whether the project is over. */
     val closed: Boolean get() = status in CLOSED_PROJECT_STATUSES
@@ -41,6 +44,8 @@ data class Overview(
     val summary: OverviewSummary,
     val projects: List<OverviewProject>,
     val collections: List<OverviewCollection>,
+    /** The names of the shared projects that could not be read. */
+    val unavailableProjects: List<String> = emptyList(),
 )
 
 /** Reads the overview from the server. */

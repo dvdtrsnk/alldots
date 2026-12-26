@@ -54,6 +54,10 @@ data class CollectionRow(
     val subproject: String? = null,
     val subprojectColor: String? = null,
     val color: String? = null,
+    val spaceId: String? = null,
+    /** The root of a shared project. */
+    val isShared: Boolean = false,
+    val readOnly: Boolean = false,
 )
 
 /**
@@ -112,7 +116,13 @@ data class ProjectTreeRow(
 )
 
 /** A project a project can be put under, with the names from the top level down to it ("Parent > Child"). */
-data class MoveCandidate(val id: String, val title: String, val path: List<String>)
+data class MoveCandidate(
+    val id: String,
+    val title: String,
+    val path: List<String>,
+    val spaceId: String? = null,
+    val isShared: Boolean = false,
+)
 
 /**
  * The "Move under..." choice for the project [projectId], named [title]: every project it may go under (not itself,
@@ -185,4 +195,7 @@ data class CollectionState(
     val readOnly: Boolean = false,
     val table: CollectionTable? = null,
     val closeOffer: CloseOffer? = null,
+    /** The names of the shared projects that could not be read. */
+    val unavailableProjects: List<String> = emptyList(),
+    val move: ItemMoveView = ItemMoveView(),
 )

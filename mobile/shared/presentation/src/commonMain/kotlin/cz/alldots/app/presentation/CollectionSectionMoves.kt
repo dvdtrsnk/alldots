@@ -6,8 +6,10 @@ import cz.alldots.app.domain.CollectionItem
 import cz.alldots.app.domain.CollectionProperty
 import cz.alldots.app.domain.CollectionWrites
 import cz.alldots.app.domain.FieldValue
+import cz.alldots.app.domain.PROJECT_PARENT_KEY
 import cz.alldots.app.domain.PropertyKind
 import cz.alldots.app.domain.ValueKind
+import cz.alldots.app.domain.takesFromViewer
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
@@ -107,7 +109,13 @@ internal class CollectionSectionMoves(
         val item = current.items.firstOrNull { it.id == action.itemId }
         if (property == null || item == null) return
         val leaves = current.leaves(item.id)
+        val database = current.opened.database
+        val refused = item.readOnly && (
+            !item.takesFromViewer(database, property.key) ||
+                (leaves && !item.takesFromViewer(database, PROJECT_PARENT_KEY))
+            )
         when {
+            refused -> Unit
             writing.isWriting(item.id) -> Unit
             action.from == action.to && !leaves -> Unit
             !host.state.sectionsMovable || item.origins[property.key]?.kind == ValueKind.DERIVED ->
