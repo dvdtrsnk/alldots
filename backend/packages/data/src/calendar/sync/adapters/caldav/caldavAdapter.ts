@@ -340,6 +340,7 @@ function withComponent(event: RemoteEvent, text: string): RemoteEvent {
   } catch (error) {
     // The override is written anew from the series then: a value elsewhere in the resource keeps no Event unread.
     if (!(error instanceof CalendarResourceUnreadableError)) throw error;
+    logger.warn("CalDAV override unreadable; a later restore of the day is written from its series");
     return event;
   }
   return component === null || component.length > MAX_EVENT_COMPONENT_LENGTH ? event : { ...event, component };
@@ -352,7 +353,10 @@ async function replaceUnlessRefused(
   try {
     return await replaceResource(...args);
   } catch (error) {
-    if (error instanceof CalendarSyncProviderError && error.code === "invalidResponse") return null;
+    if (error instanceof CalendarSyncProviderError && error.code === "invalidResponse") {
+      logger.warn({ code: error.code }, "CalDAV server refused the kept override; writing the day from its series");
+      return null;
+    }
     throw error;
   }
 }

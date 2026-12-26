@@ -42,6 +42,9 @@ import {
 /** A device message carries no more of a body; the notification has it whole. */
 const DEVICE_BODY_MAX_CHARACTERS = 500;
 
+/** By code points, so that no character is cut in half. */
+const firstCharacters = (text: string, max: number): string => Array.from(text).slice(0, max).join("");
+
 export function notificationFanoutJobKey(notificationId: string): string {
   return `notification-fanout:${notificationId}`;
 }
@@ -277,7 +280,7 @@ export async function handleNotificationFanoutTask(
   const payload: NotificationPushPayload = {
     notificationId: notification.id,
     title: notification.title,
-    body: notification.body === null ? null : notification.body.slice(0, DEVICE_BODY_MAX_CHARACTERS),
+    body: notification.body === null ? null : firstCharacters(notification.body, DEVICE_BODY_MAX_CHARACTERS),
     linkHref: notification.linkHref,
     interruptionLevel,
     sourceTable: notification.sourceTable,

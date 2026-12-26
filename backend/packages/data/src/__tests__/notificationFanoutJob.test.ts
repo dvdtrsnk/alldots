@@ -331,6 +331,36 @@ describe("notificationFanout job (issue #151)", () => {
     });
   });
 
+  it("cuts a long body of a device message between characters", async () => {
+    const userId = await createTestUser();
+    await upsertWebPushSubscription(pool, {
+      userId,
+      sessionId: null,
+      endpoint: "https://push.example/web-long-body",
+      p256dh: "p256dh-key",
+      authSecret: "auth-secret",
+    });
+    // The two code units of the last kept character lie on both sides of the 500th unit of the body.
+    const shown = `Smazat pohled „${"a".repeat(484)}😀`;
+    const notificationId = await withTransaction(pool, (client) =>
+      writeNotification(client, {
+        userId,
+        kind: "approval_pending",
+        linkHref: "?page=approvals",
+        sourceTable: "approval_requests",
+        sourceId: "approval-long-body",
+        transitionInstance: "approval-long-body",
+        bodyKey: "approval.viewDelete",
+        bodyParams: { viewName: `${"a".repeat(484)}😀 and more`, databaseName: "Tasks" },
+      }),
+    );
+
+    const sendWebPush = vi.fn().mockResolvedValue({ outcome: "delivered" });
+    await handleNotificationFanoutTask(pool, { notificationId }, { sendWebPush, sendApns: vi.fn() });
+
+    expect(sendWebPush).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ body: shown }));
+  });
+
   it("hands the source table, source id and kind of the notification to both senders (issue #1829)", async () => {
     const userId = await createTestUser();
     await upsertWebPushSubscription(pool, {
