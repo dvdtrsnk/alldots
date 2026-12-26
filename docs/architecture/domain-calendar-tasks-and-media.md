@@ -117,12 +117,14 @@ mail names.
   read as this person, and sends nothing once they are no member or the row is gone. An answer by mail updates the row,
   and a job writes it into the facts.
 - **A meeting by mail.** An update or cancellation from the stored organizer updates the owner's Invitations item and
-  queues a job that adopts the fields that still hold what the invitation last gave, by `invitationEventFields`, or
-  marks the Event `cancelled`. The job reads the current invitation and the previous values from the row, so a job that
-  runs again or after a later one ends with the same state. The owner's answer goes out from their mailbox and becomes
+  queues a job that adopts the fields that still hold what the invitation gave, by `invitationEventFields`, or marks the
+  Event `cancelled`. The job reads the current invitation and the earlier values from the row, and stores the new ones
+  beside them before it writes the Event, so a job that stops between the two commits, runs again or runs after a later
+  one ends with the same state. It writes nothing while that person is a viewer of the space. The owner's answer goes out from their mailbox and becomes
   their `response`.
 - **Another member with the same UID** in their own mailbox gets a pointer from their Invitations item to the space
   Event instead of an Event of their own (`projectTransfer/projectEventLinks.ts`), and answers from their mailbox.
+  A project with two Events reached by mail under one UID does not move (`project_not_shareable`, `mailEvents`).
 - **A leave, a removal, a disconnected mailbox or an account's deletion** mails nobody. The row stays with the person
   until their account is erased; the Event stays in the project, locked. A handover of the project changes nothing here.
 
@@ -566,7 +568,7 @@ mail names.
   - **What the calendar decides** (`event_calendar_facts`, `calendar/eventCalendarFactsStore.ts`). An Event without a
     row is open. `lock` is `organizedByOthers` when the source's account is only an attendee, else `readOnlyCalendar`
     for a read-only calendar, else `guestsInvited` with a guest besides the account. The move and the sync of the source
-    are its writers; a sync that finds the first guest, or the last one gone, changes the lock in the transaction that
+    are its writers, and for a meeting reached by mail also the job of its guests and the erasure of an account; a sync that finds the first guest, or the last one gone, changes the lock in the transaction that
     applies the change. The lock outlives its source and ends with the sharing only.
     A locked Event takes a provider change from its source, from a `writable` `observer` that may change it, and from
     any other copy of the meeting only with a later `SEQUENCE` than the facts hold (`sequence`, the highest one applied).
@@ -578,7 +580,9 @@ mail names.
     same transaction, and the former source becomes an `observer` (an `attendee` where others organize the meeting
     and its copy is not in the organizer's calendar, so its member still answers); while a push waits the write is `409 conflict`. A
     description or link change clears `private_details` of that binding. A trash without an active source is the
-    space owner's. Everything else of the Event is as any other Event's. `GET /api/events/:id/bindings` answers
+    space owner's. An Event whose guests were invited by mail (`invited_by`) is instead changed and trashed by that user
+    alone, while an active owner or editor, whatever bindings others have; once their account is erased and `invited_by`
+    is empty, the rule above holds again. Everything else of the Event is as any other Event's. `GET /api/events/:id/bindings` answers
     `canChange` and `lock`; space timeline entries and item reads carry `calendarLock`, `null` when the reader may change
     it. A member with only an answering binding reads the meeting's attendance from their own state and answers it
     through `response`; others read organizer and attendees from the facts and change nothing.

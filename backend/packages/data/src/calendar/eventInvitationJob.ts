@@ -470,11 +470,13 @@ async function recordInvitationSentWithRetries(
   now: () => Date,
 ): Promise<boolean> {
   const delays = deps.sentAtRetryDelaysMs ?? SENT_AT_RETRY_DELAYS_MS;
+  // One time for every attempt: a repeat after the commit of `sentAt` still knows the send as the first one.
+  const sentAt = now();
   for (let attempt = 0; ; attempt += 1) {
     try {
       return payload.spaceId === undefined
-        ? await recordInvitationSent(deps.pool, payload, sentSequence, now())
-        : await recordSharedInvitationSent(deps.pool, payload, payload.spaceId, sentSequence, now());
+        ? await recordInvitationSent(deps.pool, payload, sentSequence, sentAt)
+        : await recordSharedInvitationSent(deps.pool, payload, payload.spaceId, sentSequence, sentAt);
     } catch (error) {
       if (error instanceof ValidationError || error instanceof NotFoundError) {
         logger.warn(

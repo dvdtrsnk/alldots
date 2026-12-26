@@ -150,7 +150,7 @@ export async function takeMailMeetings(
       kind: "guest",
       mailboxItemId: kind.mailboxItemId,
       invitationItemId: kind.invitationItemId,
-      adopted: storedInvitationFields(invitation, eventZone),
+      adopted: [storedInvitationFields(invitation, eventZone)],
     });
     const { status, organizerName, organizerEmail } = invitation.properties;
     if (status === "accepted" || status === "tentative" || status === "declined") {
@@ -175,6 +175,15 @@ export async function insertMailMeetings(
   moved: readonly MovedMail[],
 ): Promise<void> {
   if (moved.length === 0) return;
+  // Which person each guest is in the space, read before the edges lose the addresses.
+  const { rows: invited } = await client.query<{ event_id: string; person_id: string; email: string }>(
+    `SELECT e.id AS event_id, CASE WHEN r.item_a = e.id THEN r.item_b ELSE r.item_a END AS person_id,
+            r.metadata->'invitation'->>'email' AS email
+       FROM unnest($1::uuid[]) AS e(id)
+       JOIN item_relations r ON r.tenant_id = app_tenant_default() AND r.relation_definition_id = $2
+        AND (r.item_a = e.id OR r.item_b = e.id) AND r.metadata ? 'invitation'`,
+    [moved.map((mail) => mail.eventId), requireDefinition(target, "events.people").id],
+  );
   const stripped = await client.query(
     `UPDATE item_relations SET metadata = metadata - 'invitation'
       WHERE tenant_id = app_tenant_default() AND relation_definition_id = $2
@@ -190,7 +199,14 @@ export async function insertMailMeetings(
     await insertMailCalendarFacts(
       client,
       mail.eventId,
-      { lock: mail.lock, organizer: mail.organizer, attendees: mail.attendees },
+      {
+        lock: mail.lock,
+        organizer: mail.organizer,
+        attendees: mail.attendees.map((attendee) => {
+          const guest = invited.find((row) => row.event_id === mail.eventId && row.email === attendee.email);
+          return guest === undefined ? attendee : { ...attendee, personId: guest.person_id };
+        }),
+      },
       { invitedBy: mail.invitedBy, meetingUid: mail.meetingUid, revision: mail.invitedBy === null ? null : 0 },
     );
   }

@@ -14,8 +14,11 @@ export const sharedGuestSchema = z.object({
 
 export type SharedGuest = z.infer<typeof sharedGuestSchema>;
 
-/** The invitation's fields as they were last given to the space's Event, by Events property key. */
-export const adoptedFieldsSchema = z.record(z.string(), z.unknown());
+/**
+ * The invitation's fields as they were given to the space's Event, by Events property key: one set, or more while an
+ * update is not known to have reached the Event.
+ */
+export const adoptedFieldsSchema = z.array(z.record(z.string(), z.unknown()));
 
 const rowSchema = z.object({
   space_tenant_id: z.uuid(),
@@ -37,7 +40,7 @@ export interface SharedEventMail {
   mailboxItemId: string | null;
   invitationItemId: string | null;
   guests: SharedGuest[];
-  adopted: Record<string, unknown> | null;
+  adopted: Record<string, unknown>[] | null;
   revision: number;
 }
 
@@ -100,7 +103,6 @@ export async function lockSharedEventMailByUid(client: PoolClient, icalUid: stri
   return rows.map(rowOf);
 }
 
-/** Every row of the space in the tenant in scope. */
 /** The space's rows, locked until the transaction ends. */
 export async function listSharedEventMailOfSpace(client: PoolClient, spaceId: string): Promise<SharedEventMail[]> {
   const { rows } = await client.query<Record<string, unknown>>(
@@ -138,11 +140,25 @@ export async function updateSharedGuests(
   return requireSingleRow(result.rows, "shared_event_mail revision").revision;
 }
 
+/** Adds `fields` to the adopted ones and answers those stored before. The caller's row exists. */
+export async function addSharedAdoptedFields(
+  client: PoolClient,
+  spaceId: string,
+  eventId: string,
+  fields: Record<string, unknown>,
+): Promise<Record<string, unknown>[]> {
+  const row = await getSharedEventMail(client, spaceId, eventId, { lock: "update" });
+  if (row === null) throw new Error("The row of a meeting reached by mail is gone while its job runs");
+  const earlier = row.adopted ?? [];
+  await setSharedAdoptedFields(client, spaceId, eventId, [...earlier, fields]);
+  return earlier;
+}
+
 export async function setSharedAdoptedFields(
   client: PoolClient,
   spaceId: string,
   eventId: string,
-  adopted: Record<string, unknown>,
+  adopted: readonly Record<string, unknown>[],
 ): Promise<void> {
   const result = await client.query(
     "UPDATE shared_event_mail SET adopted = $3::jsonb WHERE space_tenant_id = $1 AND event_id = $2",

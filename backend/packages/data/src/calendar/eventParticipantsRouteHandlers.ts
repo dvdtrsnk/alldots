@@ -146,9 +146,9 @@ async function assertGuestsKept(
   const wanted = new Set(personIds);
   const linked = new Set(participants.map((participant) => participant.personId));
   await assertGuestsUntouched(client, eventId, {
-    removedEmails: participants
-      .filter((participant) => participant.role !== "organizer" && !wanted.has(participant.personId))
-      .flatMap((participant) => participant.emails),
+    removed: participants.filter(
+      (participant) => participant.role !== "organizer" && !wanted.has(participant.personId),
+    ),
     invites: sendInvites && personIds.some((personId) => !linked.has(personId)),
   });
 }
@@ -182,7 +182,7 @@ export function createReplaceEventPeopleRouteHandler(pool: Pool) {
       return { status: 200, body: { people, invited: counts.invited, linkedOnly: counts.linkedOnly } };
     }
     return withTransaction(pool, async (client) => {
-      if (inviter.guestsByMail) await assertGuestsKept(client, input);
+      if ((await getMailFacts(client, input.eventId)).guestsByMail) await assertGuestsKept(client, input);
       const counts = await replaceEventPeople(client, input);
       const people = await participantsAfterWrite(client, eventId.toLowerCase(), ctx.identity.user.locale);
       return { status: 200, body: { people, invited: counts.invited, linkedOnly: counts.linkedOnly } };
@@ -217,7 +217,9 @@ export function createInviteEventPersonRouteHandler(pool: Pool) {
       return { status: 200, body: { people } };
     }
     return withTransaction(pool, async (client) => {
-      if (inviter.guestsByMail) await assertBoundEventWritable(client, input.eventId, "user");
+      if ((await getMailFacts(client, input.eventId)).guestsByMail) {
+        await assertBoundEventWritable(client, input.eventId, "user");
+      }
       await inviteEventPerson(client, input);
       const people = await participantsAfterWrite(client, eventId.toLowerCase(), ctx.identity.user.locale);
       return { status: 200, body: { people } };

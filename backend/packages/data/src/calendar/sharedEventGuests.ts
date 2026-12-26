@@ -18,7 +18,7 @@ import { EVENTS_MODULE_ID, PEOPLE_MODULE_ID } from "../seed/tenDatabaseKeys.js";
 import { currentTenantScope } from "@alldots/shared";
 import { inPersonalTenantOf } from "../tenancy/userTenants.js";
 import { assertBoundEventWritable } from "./boundEventWriteGuard.js";
-import { getEventCalendarFacts } from "./eventCalendarFactsStore.js";
+import { getEventCalendarFacts, listMailGuestPersonIds } from "./eventCalendarFactsStore.js";
 import {
   enqueueEventInvitation,
   readEventInvitationSnapshot,
@@ -94,16 +94,6 @@ async function readPerson(client: PoolClient, peopleDatabaseId: string, personId
   };
 }
 
-/** What a change asks of the inviter's row. */
-export interface GuestChange {
-  invite: readonly { personId: string; email: string }[];
-  /** Guests to withdraw, by address. */
-  withdraw: readonly string[];
-  /** Guests whose unsent invitation is sent again, by address. */
-  resend: readonly string[];
-  mailboxId?: string;
-}
-
 interface Invited {
   personId: string;
   name: string | null;
@@ -159,7 +149,7 @@ function changeRow(
     );
     const mailboxId =
       added.length === 0 ? null : await requireOwnMailbox(client, change.mailboxId ?? row.mailboxItemId ?? undefined);
-    const guests: SharedGuest[] = [...kept];
+    let guests: SharedGuest[] = [...kept];
     for (const invited of added) {
       if (mailboxId === null) continue;
       guests.push({
@@ -180,9 +170,19 @@ function changeRow(
       });
     }
     const again = new Set(change.resend);
+    const unsent = (guest: SharedGuest) => again.has(guest.invitation.email) && guest.invitation.sentAt === undefined;
+    // An invitation sent again leaves from the mailbox the request names.
+    let moved = false;
+    if (change.mailboxId !== undefined && guests.some(unsent)) {
+      const from = await requireOwnMailbox(client, change.mailboxId);
+      moved = guests.some((guest) => unsent(guest) && guest.invitation.mailboxId !== from);
+      guests = guests.map((guest) =>
+        unsent(guest) ? { ...guest, invitation: { ...guest.invitation, mailboxId: from } } : guest,
+      );
+    }
     for (const guest of guests) {
       const isNew = added.some((invited) => invited.email === guest.invitation.email);
-      if (!isNew && !(again.has(guest.invitation.email) && guest.invitation.sentAt === undefined)) continue;
+      if (!isNew && !unsent(guest)) continue;
       await enqueueEventInvitation(client, {
         method: "REQUEST",
         eventId,
@@ -193,7 +193,7 @@ function changeRow(
         spaceId,
       });
     }
-    if (added.length + removed.length > 0) {
+    if (moved || added.length + removed.length > 0) {
       await updateSharedGuests(client, spaceId, eventId, guests);
       await enqueueSharedFacts(client, { spaceId, eventId });
     }
@@ -353,25 +353,36 @@ export async function changeSharedEventInvitees(
       }
       if (earlier === undefined) invite.push({ personId, name: person.name, email: address });
     }
-    const removed = new Set(input.remove.map(normalizeEmailAddress));
-    const unlink: string[] = [];
-    for (const personId of meeting.linked) {
-      const person = await readPerson(client, meeting.peopleDatabaseId, personId);
-      if (person?.emails.some((email) => removed.has(email))) unlink.push(personId);
-    }
-    return { meeting, invite, unlink, removed: [...removed] };
+    return { meeting, invite };
   });
-  const { meeting, invite, unlink, removed } = read;
+  const { meeting, invite } = read;
+  const removed = new Set(input.remove.map(normalizeEmailAddress));
+  // The people of the guests withdrawn here; somebody linked without an invitation stays linked.
+  const withdrawn = await inPersonalTenantOf(pool, input.actingUserId, async (client) => {
+    const row = await getSharedEventMail(client, meeting.spaceId, meeting.eventId);
+    const copies = await listCopies(client, meeting.spaceId, "person");
+    return (row?.guests ?? [])
+      .filter((guest) => removed.has(guest.invitation.email))
+      .map((guest) => copies.get(guest.personId) ?? guest.personId);
+  });
+  const invited = invite.map(({ personId }) => personId);
+  const unlink = [...new Set(withdrawn)].filter(
+    (personId) => meeting.linked.has(personId) && !invited.includes(personId),
+  );
+  // The edges first: a request repeated after a failure still finds the guest to withdraw by their address.
+  await withTransaction(pool, (client) =>
+    changeEdges(client, meeting, { link: [], unlink, actingUserId: input.actingUserId }),
+  );
   await changeRow(pool, input.actingUserId, meeting, {
     invite,
-    withdraw: { emails: removed, personIds: unlink },
+    withdraw: { emails: [...removed], personIds: [] },
     resend: [],
     mailboxId: input.mailboxId,
   });
   await withTransaction(pool, (client) =>
     changeEdges(client, meeting, {
-      link: invite.map(({ personId }) => personId).filter((personId) => !meeting.linked.has(personId)),
-      unlink,
+      link: invited.filter((personId) => !meeting.linked.has(personId)),
+      unlink: [],
       actingUserId: input.actingUserId,
     }),
   );
@@ -381,11 +392,14 @@ export async function changeSharedEventInvitees(
 export async function assertGuestsUntouched(
   client: PoolClient,
   eventId: string,
-  change: { removedEmails: readonly string[]; invites: boolean },
+  change: { removed: readonly { personId: string; emails: readonly string[] }[]; invites: boolean },
 ): Promise<void> {
   const facts = await getEventCalendarFacts(client, eventId);
-  const guests = new Set(facts?.attendees.map((attendee) => attendee.email));
-  if (change.invites || change.removedEmails.some((email) => guests.has(email))) {
+  const addresses = new Set(facts?.attendees.map((attendee) => attendee.email));
+  const people = await listMailGuestPersonIds(client, eventId);
+  const isGuest = ({ personId, emails }: { personId: string; emails: readonly string[] }) =>
+    people.has(personId) || emails.some((email) => addresses.has(email));
+  if (change.invites || change.removed.some(isGuest)) {
     await assertBoundEventWritable(client, eventId, "user");
   }
 }

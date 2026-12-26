@@ -12,20 +12,20 @@ import { getTenantUserId } from "../auth/usersStore.js";
 import { getDatabaseByModuleId } from "../chokePoint/databasesStore.js";
 import * as itemsStore from "../chokePoint/itemsStore.js";
 import { updateItemWithClient } from "../chokePoint/itemWrites.js";
-import { getPropertyByKey } from "../chokePoint/propertiesStore.js";
+import { setPersonalValuesWithClient } from "../chokePoint/personalValueOps.js";
 import { CALENDAR_SYNC_WRITER } from "../chokePoint/writerKind.js";
 import { requireSingleRow, withTransaction, type Queryable } from "../db/pool.js";
-import { upsertMemberValue } from "../personalValues/memberPropertyValuesStore.js";
 import { INVITATIONS_MODULE_ID } from "../seed/invitationsKeys.js";
 import { EVENTS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
 import { getSystemTimezone } from "../systemSettings.js";
+import { listCopies } from "../projectTransfer/copiesStore.js";
 import { hasActivePersonalTenant, inPersonalTenantOf } from "../tenancy/userTenants.js";
 import { getMailFacts, writeMailAttendees } from "./eventCalendarFactsStore.js";
 import { enqueueEventInvitation, eventInvitationSnapshotSchema } from "./eventInvitationJob.js";
 import { deriveEventTimeProperties } from "./eventTime.js";
 import { adoptedEventPatch, invitationEventFields } from "./invitationEventFields.js";
 import { guestAttendees, inSharedSpace, readSharedSpaceRole } from "./sharedEventMailSpace.js";
-import { getSharedEventMail, setSharedAdoptedFields } from "./sharedEventMailStore.js";
+import { addSharedAdoptedFields, getSharedEventMail, setSharedAdoptedFields } from "./sharedEventMailStore.js";
 import { BOUND_EVENT_RESPONSE_PROPERTY_KEY } from "./sync/boundEventReplyHooks.js";
 import { EVENT_CANCELLED_PROPERTY_KEY, EVENT_TIME_ZONE_PROPERTY_KEY } from "./syncedEventKeys.js";
 
@@ -133,11 +133,12 @@ async function writeFacts(pool: Pool, { spaceId, eventId }: Meeting): Promise<vo
   const read = await withTransaction(pool, async (client) => ({
     userId: await getTenantUserId(client),
     row: await getSharedEventMail(client, spaceId, eventId),
+    copies: await listCopies(client, spaceId, "person"),
   }));
-  const { userId, row } = read;
+  const { userId, row, copies } = read;
   if (userId === null || row === null) return;
   await inSharedSpace(pool, spaceId, userId, (client) =>
-    writeMailAttendees(client, eventId, guestAttendees(row.guests), row.revision),
+    writeMailAttendees(client, eventId, guestAttendees(row.guests, copies), row.revision),
   );
 }
 
@@ -153,7 +154,7 @@ const textOf = (value: unknown): string | null => (typeof value === "string" && 
 
 /**
  * Brings the space's Event in step with the received invitation: a cancellation marks it `cancelled`, and an update is
- * adopted into each field that still holds what the invitation last gave it.
+ * adopted into each field that still holds what the invitation gave it. Nothing is written for a viewer.
  */
 async function adoptMeeting(pool: Pool, { spaceId, eventId }: Meeting): Promise<void> {
   const read = await withTransaction(pool, async (client) => {
@@ -163,14 +164,15 @@ async function adoptMeeting(pool: Pool, { spaceId, eventId }: Meeting): Promise<
     const invitation =
       invitations === null ? null : await itemsStore.getItemById(client, invitations.id, row.invitationItemId);
     const userId = await getTenantUserId(client);
-    return invitation === null || invitation.deletedAt !== null || userId === null ? null : { row, invitation, userId };
+    return invitation === null || invitation.deletedAt !== null || userId === null ? null : { invitation, userId };
   });
   if (read === null) return;
-  const { row, invitation, userId } = read;
-  const adopted = await inSharedSpace(pool, spaceId, userId, async (client) => {
-    const events = await getDatabaseByModuleId(client, EVENTS_MODULE_ID);
-    const event = events === null ? null : await itemsStore.lockItemById(client, events.id, eventId);
-    if (events === null || event === null || event.deletedAt !== null) return null;
+  const { invitation, userId } = read;
+  if ((await readSharedSpaceRole(pool, spaceId, userId)) === "viewer") return;
+  const zone = await inSharedSpace(pool, spaceId, userId, async (client) => {
+    const target = await lockLiveEvent(client, eventId);
+    if (target === null) return null;
+    const { events, event } = target;
     if (invitation.properties.status === "cancelled") {
       if (event.properties[EVENT_CANCELLED_PROPERTY_KEY] !== true) {
         await updateItemWithClient(
@@ -181,16 +183,30 @@ async function adoptMeeting(pool: Pool, { spaceId, eventId }: Meeting): Promise<
       }
       return null;
     }
-    const zone = textOf(event.properties[EVENT_TIME_ZONE_PROPERTY_KEY]) ?? (await getSystemTimezone(client));
-    const next = storedInvitationFields(invitation, zone);
-    const patch = adoptedEventPatch(row.adopted ?? {}, next, event.properties);
-    if (Object.keys(patch).length > 0) {
-      await updateItemWithClient(client, { databaseId: events.id, itemId: eventId, propertiesPatch: patch });
-    }
-    return next;
+    return textOf(event.properties[EVENT_TIME_ZONE_PROPERTY_KEY]) ?? (await getSystemTimezone(client));
   });
-  if (adopted === null) return;
-  await withTransaction(pool, (client) => setSharedAdoptedFields(client, spaceId, eventId, adopted));
+  if (zone === null) return;
+  const next = storedInvitationFields(invitation, zone);
+  // Stored beside the earlier fields before the Event is written, so whichever of them the Event holds after a failure
+  // between the commits is still taken for the invitation's.
+  const given = await withTransaction(pool, (client) => addSharedAdoptedFields(client, spaceId, eventId, next));
+  const written = await inSharedSpace(pool, spaceId, userId, async (client) => {
+    const target = await lockLiveEvent(client, eventId);
+    if (target === null) return false;
+    const patch = adoptedEventPatch(given, next, target.event.properties);
+    if (Object.keys(patch).length > 0) {
+      await updateItemWithClient(client, { databaseId: target.events.id, itemId: eventId, propertiesPatch: patch });
+    }
+    return true;
+  });
+  if (written !== true) return;
+  await withTransaction(pool, (client) => setSharedAdoptedFields(client, spaceId, eventId, [next]));
+}
+
+async function lockLiveEvent(client: PoolClient, eventId: string) {
+  const events = await getDatabaseByModuleId(client, EVENTS_MODULE_ID);
+  const event = events === null ? null : await itemsStore.lockItemById(client, events.id, eventId);
+  return events === null || event === null || event.deletedAt !== null ? null : { events, event };
 }
 
 async function writeResponse(
@@ -200,12 +216,11 @@ async function writeResponse(
   const userId = await withTransaction(pool, (client) => getTenantUserId(client));
   if (userId === null) return;
   await inSharedSpace(pool, spaceId, userId, async (client) => {
-    const events = await getDatabaseByModuleId(client, EVENTS_MODULE_ID);
-    if (events === null) return;
-    const event = await itemsStore.getItemById(client, events.id, eventId);
-    const property = await getPropertyByKey(client, events.id, BOUND_EVENT_RESPONSE_PROPERTY_KEY);
-    if (event === null || property === null) return;
-    await upsertMemberValue(client, { userId, itemId: eventId, propertyId: property.id, value: response });
+    if ((await lockLiveEvent(client, eventId)) === null) return;
+    await setPersonalValuesWithClient(client, {
+      itemId: eventId,
+      values: { [BOUND_EVENT_RESPONSE_PROPERTY_KEY]: response },
+    });
   });
 }
 

@@ -3,11 +3,15 @@
 import { randomUUID } from "node:crypto";
 import type { Pool } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { runAsSystem, runInSpace, runInTenant } from "@alldots/shared";
+import { runAsSystem, runDetachedAsSystem, runInSpace, runInTenant } from "@alldots/shared";
 import {
   createInviteEventPersonRouteHandler,
   createReplaceEventPeopleRouteHandler,
 } from "../calendar/eventParticipantsRouteHandlers.js";
+import { createChangeEventInviteesRouteHandler } from "../calendar/eventAttendanceRouteHandlers.js";
+import { listCalendarLocks } from "../calendar/calendarLockRead.js";
+import { setEventInvitationDelivery } from "../calendar/eventInvitationJob.js";
+import { handleSharedMailPayload } from "../calendar/sharedEventMailJob.js";
 import { createInvitationReplyAction } from "../calendar/invitationReplyAction.js";
 import { createChokePoint } from "../chokePoint/chokePoint.js";
 import { withTransaction } from "../db/pool.js";
@@ -15,11 +19,17 @@ import { startProjectShareEnd } from "../projectTransfer/startProjectShareEnd.js
 import { activateMembership } from "../tenancy/membershipsStore.js";
 import { createSession, markSessionReauthenticated } from "../auth/sessionsStore.js";
 import { deleteOwnAccount } from "../tenancy/deleteAccount.js";
-import { leaveSpace, removeSpaceMember, transferSpaceOwnership } from "../tenancy/spaceMembers.js";
+import {
+  changeSpaceMemberRole,
+  leaveSpace,
+  removeSpaceMember,
+  transferSpaceOwnership,
+} from "../tenancy/spaceMembers.js";
 import { createInvitationMail, ics, type MailTenant } from "../calendar/__tests__/invitationMailFixtures.js";
 import { runQueuedPairingJobs } from "../testSupport/accountCalendarFixture.js";
 import { guestMails, inviteGuestByEmail, recordGuestAnswer, type Guest } from "../testSupport/eventGuestFixture.js";
-import { beforeStatementsAfter } from "../testSupport/lostConnection.js";
+import { beforeStatementsAfter, failingStatement, losingAnswerOfCommitAfter } from "../testSupport/lostConnection.js";
+import { recordingTransport, transportFor } from "../testSupport/mailSendFakes.js";
 import { writePageTextBlocks } from "../testSupport/pageFixtures.js";
 import { purgeDeletedTenants } from "../testSupport/projectReturnFixtures.js";
 import { setupMailAttachmentWorld } from "../testSupport/mailAttachmentFixtures.js";
@@ -32,6 +42,7 @@ import {
   queuedJobs,
   runTransfer,
   runTransferStrictly,
+  startShare,
   transfersOf,
   type ShareOwner,
 } from "../testSupport/projectTransferFixtures.js";
@@ -405,6 +416,191 @@ describe("guests of the owner's meeting", () => {
   });
 });
 
+describe("changes of the guests in the space", () => {
+  let owner: ShareOwner;
+  let member: ShareOwner;
+  let spaceId: string;
+  let sent: { eventId: string; guest: Guest };
+  let unsent: { eventId: string; guest: Guest };
+  const asOwner = (): Actor => ({ userId: owner.userId, role: "owner" });
+  const asMember = (): Actor => ({ userId: member.userId, role: "editor" });
+  const identity = (actor: Actor) => ({ user: { id: actor.userId, locale: "en" } });
+
+  const newPerson = (emails: string): Promise<string> =>
+    inSpace(spaceId, asOwner(), async () => {
+      const cp = createChokePoint(pool);
+      const people = (await cp.listDatabases()).find((database) => database.ownerModuleId === "people")!;
+      return (await cp.createItem({ databaseId: people.id, properties: { name: "Person", emails } })).id;
+    });
+  const linkedPeople = async (eventId: string): Promise<string[]> =>
+    (
+      await rows(
+        `SELECT person.id FROM item_relations r
+           JOIN items person ON person.id = CASE WHEN r.item_a = $2 THEN r.item_b ELSE r.item_a END
+           JOIN databases db ON db.id = person.database_id AND db.owner_module_id = 'people'
+          WHERE r.tenant_id = $1 AND $2 IN (r.item_a, r.item_b)`,
+        [spaceId, eventId],
+      )
+    ).map((row) => row.id as string);
+  const guestsOf = async (eventId: string) =>
+    (await rows("SELECT guests FROM shared_event_mail WHERE event_id = $1", [eventId]))[0]!.guests as {
+      invitation: { email: string; mailboxId: string; sentAt?: string };
+    }[];
+  const invitees = (actor: Actor, eventId: string, body: Row) =>
+    inSpace(spaceId, actor, () =>
+      createChangeEventInviteesRouteHandler(pool)({ params: { id: eventId }, body, identity: identity(actor) }),
+    );
+  const put = (actor: Actor, eventId: string, personIds: string[]) =>
+    inSpace(spaceId, actor, () =>
+      createReplaceEventPeopleRouteHandler(pool)({
+        params: { id: eventId },
+        body: { people: personIds.map((personId) => ({ personId })), sendInvites: false },
+        identity: identity(actor),
+      }),
+    );
+  const settle = async () => {
+    await deliverChanges(spaceId);
+    await runQueuedPairingJobs(admin, pool, owner.tenantId);
+  };
+
+  beforeAll(async () => {
+    owner = await newShareOwner(admin, pool);
+    const projectId = (await owner.world.newChain(1))[0]!;
+    sent = await newMeeting(owner, projectId, "Sent");
+    await mails.send();
+    unsent = await newMeeting(owner, projectId, "Unsent");
+    await clearQueue(admin);
+    spaceId = await move(owner, projectId);
+    member = await addMember(spaceId);
+  });
+
+  it("locks the Event for every member but the one who invited", async () => {
+    const lockOf = (actor: Actor) =>
+      inSpace(spaceId, actor, () => listCalendarLocks(pool, actor.userId, [sent.eventId]));
+    expect(await lockOf(asOwner())).toEqual(new Map());
+    expect(await lockOf(asMember())).toEqual(new Map([[sent.eventId, "guestsInvited"]]));
+  });
+
+  it("refuses to unlink a guest whose address a member has changed", async () => {
+    const [guest] = await linkedPeople(sent.eventId);
+    await inSpace(spaceId, asMember(), async () => {
+      const cp = createChokePoint(pool);
+      const people = (await cp.listDatabases()).find((database) => database.ownerModuleId === "people")!;
+      await cp.updateItem(
+        { databaseId: people.id, itemId: guest!, propertiesPatch: { emails: "elsewhere@example.test" } },
+        member.userId,
+        member.userId,
+        { writerKind: "user" },
+      );
+    });
+    await expect(put(asMember(), sent.eventId, [])).rejects.toMatchObject({ code: "calendar_event_locked" });
+    expect(await linkedPeople(sent.eventId)).toEqual([guest]);
+  });
+
+  it("sends an unsent invitation from the mailbox the request names", async () => {
+    const [person] = await linkedPeople(unsent.eventId);
+    const [{ invitation }] = (await guestsOf(sent.eventId)) as [{ invitation: { mailboxId: string } }];
+    await inSpace(spaceId, asOwner(), () =>
+      createInviteEventPersonRouteHandler(pool)({
+        params: { id: unsent.eventId, personId: person! },
+        body: { mailboxId: invitation.mailboxId },
+        identity: identity(asOwner()),
+      }),
+    );
+    expect((await guestsOf(unsent.eventId))[0]!.invitation.mailboxId).toBe(invitation.mailboxId);
+    expect((await queuedJobs(admin)).filter((job) => /Invitation/i.test(job.task)).map((job) => job.payload)).toEqual([
+      expect.objectContaining({ mailboxId: invitation.mailboxId }),
+    ]);
+    await settle();
+    expect(mails.sentTo(unsent.guest)).toEqual(["REQUEST"]);
+  });
+
+  it("changes the invitees for the inviter alone, refusing what the route does not take", async () => {
+    const first = "first@example.test";
+    const second = "second@example.test";
+    const personId = await newPerson(`${first}, ${second}`);
+    const add = (email: string) => ({ personId, email });
+    await expect(invitees(asMember(), sent.eventId, { add: [add(first)] })).rejects.toMatchObject({
+      code: "calendar_event_locked",
+    });
+    for (const [body, details] of [
+      [{ add: [add("nobody@example.test")] }, { reason: "personRequired" }],
+      [{ add: [{ email: first }] }, { reason: "personRequired" }],
+      [{ add: [add(first), add(second)] }, { reason: "oneAddressPerPerson" }],
+      [{ add: [add(first)], onlyOccurrence: true }, { field: "onlyOccurrence" }],
+    ] as const) {
+      await expect(invitees(asOwner(), sent.eventId, body)).rejects.toMatchObject({ details });
+    }
+
+    await invitees(asOwner(), sent.eventId, { add: [add(first)] });
+    await settle();
+    await invitees(asOwner(), sent.eventId, { remove: [first], add: [add(second)] });
+    await settle();
+    expect(mails.sentTo({ personId, email: first })).toEqual(["REQUEST", "CANCEL"]);
+    expect(mails.sentTo({ personId, email: second })).toEqual(["REQUEST"]);
+    expect(await linkedPeople(sent.eventId)).toContain(personId);
+    expect((await guestsOf(sent.eventId)).map((guest) => guest.invitation.email)).toEqual([sent.guest.email, second]);
+  });
+
+  it("leaves somebody linked without an invitation when their address is removed", async () => {
+    const email = "linked-only@example.test";
+    const personId = await newPerson(email);
+    await put(asOwner(), sent.eventId, [...(await linkedPeople(sent.eventId)), personId]);
+    await invitees(asOwner(), sent.eventId, { remove: [email] });
+    await settle();
+    expect(await linkedPeople(sent.eventId)).toContain(personId);
+    expect(mails.sentTo({ personId, email })).toEqual([]);
+  });
+
+  it("queues the update a change in flight needs, although recording the send lost its answer", async () => {
+    const email = "in-flight@example.test";
+    const personId = await newPerson(email);
+    await clearQueue(admin);
+    await invitees(asOwner(), sent.eventId, { add: [{ personId, email }] });
+    let delivered = 0;
+    const transport = recordingTransport({
+      send: async () => {
+        if (delivered++ === 0) {
+          await runDetachedAsSystem("test", () => edit(spaceId, asOwner(), sent.eventId, { timeFrom: "08:00" }));
+        }
+        return {};
+      },
+    });
+    setEventInvitationDelivery({
+      pool: losingAnswerOfCommitAfter(pool, "UPDATE shared_event_mail SET guests"),
+      transports: transportFor(transport),
+      sentAtRetryDelaysMs: [0],
+    });
+    await mails.send();
+    // The invitation and the update the change needs.
+    expect(delivered).toBe(2);
+    expect((await guestsOf(sent.eventId)).find((guest) => guest.invitation.email === email)!.invitation.sentAt).toEqual(
+      expect.any(String),
+    );
+    mails.close();
+    mails = guestMails(admin, pool);
+    await clearQueue(admin);
+  });
+});
+
+describe("a move of two Events reached by mail under one UID", () => {
+  it("is refused", async () => {
+    const owner = await newShareOwner(admin, pool);
+    const projectId = (await owner.world.newChain(1))[0]!;
+    const one = await newMeeting(owner, projectId, "One");
+    const two = await newMeeting(owner, projectId, "Two");
+    await mails.send();
+    await admin.query(
+      `UPDATE items SET properties = properties || jsonb_build_object('icalUid',
+         (SELECT properties->>'icalUid' FROM items WHERE id = $1)) WHERE id = $2`,
+      [one.eventId, two.eventId],
+    );
+    const share = await startShare(pool, owner, projectId);
+    await runTransfer(pool, share.id);
+    expect(await transfersOf(admin, projectId)).toMatchObject([{ error_code: "project_not_shareable" }]);
+  });
+});
+
 describe("the deletion of the inviter's account", () => {
   it("removes their rows and mails nobody", async () => {
     const owner = await newShareOwner(admin, pool);
@@ -447,6 +643,11 @@ describe("the deletion of the inviter's account", () => {
         }),
       ),
     ).rejects.toMatchObject({ code: "calendar_event_locked" });
+    expect(
+      await inSpace(spaceId, { userId: heir.userId, role: "owner" }, () =>
+        listCalendarLocks(pool, heir.userId, [meeting.eventId]),
+      ),
+    ).toEqual(new Map([[meeting.eventId, "guestsInvited"]]));
     await edit(spaceId, { userId: heir.userId, role: "owner" }, meeting.eventId, { type: "meeting" });
     await expect(
       edit(spaceId, { userId: heir.userId, role: "owner" }, meeting.eventId, { timeFrom: "09:00" }),
@@ -562,6 +763,27 @@ describe("a meeting somebody else organizes", () => {
     expect(await outbound()).toEqual([]);
   });
 
+  it.each([
+    ["before the Event is written", failingStatement, "UPDATE items", 2],
+    ["after the Event is written", losingAnswerOfCommitAfter, "UPDATE items", 4],
+  ] as const)("follows the last update after a job stopped %s", async (_, breaking, statement, sequence) => {
+    const deliverAt = (revision: number, hour: number) =>
+      invitationMail.deliver(
+        ownerMail.world,
+        `invite-${revision}`,
+        ics({ sequence: revision, dtStart: `DTSTART:20261022T${hour}0000Z`, dtEnd: `DTEND:20261022T${hour + 1}0000Z` }),
+      );
+    const job = { sharedMeeting: { spaceId, eventId } };
+    await deliverAt(sequence, 10 + sequence);
+    await expect(
+      runInTenant(owner.tenantId, () => handleSharedMailPayload(breaking(pool, statement), job)),
+    ).rejects.toThrow();
+    await deliverAt(sequence + 1, 11 + sequence);
+    await runQueuedPairingJobs(admin, pool, owner.tenantId);
+    await runInTenant(owner.tenantId, () => handleSharedMailPayload(pool, job));
+    expect((await propertiesOf(spaceId, eventId)).timeFrom).toBe(`${13 + sequence}:00`);
+  });
+
   it("makes no second Event for a member with the same meeting, and sends their one answer", async () => {
     memberMail = { userId: member.userId, world: await setupMailAttachmentWorld(pool, member.tenantId) };
     const mail = invitationMail;
@@ -593,10 +815,29 @@ describe("a meeting somebody else organizes", () => {
   it("is marked cancelled when the organizer cancels it", async () => {
     await clearQueue(admin);
     const mail = invitationMail;
-    await mail.deliver(ownerMail.world, "cancel-2", ics({ method: "CANCEL", sequence: 2 }));
+    await mail.deliver(ownerMail.world, "cancel-2", ics({ method: "CANCEL", sequence: 9 }));
     await runQueuedPairingJobs(admin, pool, owner.tenantId);
     expect((await propertiesOf(spaceId, eventId)).cancelled).toBe(true);
     expect(await outbound()).toEqual([]);
+  });
+
+  it("writes nothing for an owner of the mail who is now a viewer", async () => {
+    const before = (await propertiesOf(spaceId, eventId)).timeFrom;
+    const update = ics({ sequence: 6, dtStart: "DTSTART:20261022T190000Z", dtEnd: "DTEND:20261022T200000Z" });
+    await invitationMail.deliver(ownerMail.world, "invite-6", update);
+    await clearQueue(admin);
+    const heir = await addMember(spaceId);
+    await runAsSystem("test", () =>
+      transferSpaceOwnership(pool, { spaceId, actorUserId: owner.userId, newOwnerUserId: heir.userId }),
+    );
+    await runAsSystem("test", () =>
+      changeSpaceMemberRole(pool, { spaceId, actorUserId: heir.userId, memberUserId: owner.userId, role: "viewer" }),
+    );
+    await runInTenant(owner.tenantId, () => handleSharedMailPayload(pool, { sharedMeeting: { spaceId, eventId } }));
+    expect((await propertiesOf(spaceId, eventId)).timeFrom).toBe(before);
+    await runAsSystem("test", () =>
+      transferSpaceOwnership(pool, { spaceId, actorUserId: heir.userId, newOwnerUserId: owner.userId }),
+    );
   });
 
   it("returns to the owner without a mail", async () => {

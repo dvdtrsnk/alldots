@@ -241,7 +241,7 @@ function eventPatchOfUpdate(
 ): Record<string, unknown> {
   const asStored = (properties: Record<string, unknown>) =>
     deriveEventTimeProperties(null, invitationEventFields({ id: invitation.id, properties }, timeZone), timeZone);
-  return adoptedEventPatch(asStored(invitation.properties), asStored(parsedFields(event)), linked.properties);
+  return adoptedEventPatch([asStored(invitation.properties)], asStored(parsedFields(event)), linked.properties);
 }
 
 /**

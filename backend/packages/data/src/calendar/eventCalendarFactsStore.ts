@@ -1,6 +1,6 @@
 // `event_calendar_facts`: what an Event of a space says about its calendar, keyed by the series master or single Event.
-// This module is its only writer; its callers are the move of a project, the sync of the Event's source and the jobs of
-// a meeting reached by mail.
+// This module is its only writer; its callers are the move of a project, the sync of the Event's source, the jobs of a
+// meeting reached by mail and the erasure of an account.
 import type { PoolClient } from "pg";
 import { z } from "zod";
 import { normalizeEmailAddress } from "../mail/personEmailIndexStore.js";
@@ -17,6 +17,9 @@ const participantSchema = z.object({
 });
 
 export type CalendarParticipant = z.infer<typeof participantSchema>;
+
+/** A guest invited by mail with the person of the space they are, which no answer carries. */
+export type MailAttendee = CalendarParticipant & { personId: string };
 
 export interface EventCalendarFacts {
   lock: CalendarLock | null;
@@ -212,7 +215,7 @@ export async function insertMailCalendarFacts(
 export async function writeMailAttendees(
   client: PoolClient,
   eventId: string,
-  attendees: readonly CalendarParticipant[],
+  attendees: readonly MailAttendee[],
   revision: number,
 ): Promise<boolean> {
   const result = await client.query(
@@ -221,6 +224,17 @@ export async function writeMailAttendees(
     [eventId, JSON.stringify(attendees), revision],
   );
   return result.rowCount === 1;
+}
+
+/** The people of the space who are guests of a meeting invited by mail, whatever their addresses are now. */
+export async function listMailGuestPersonIds(client: PoolClient, eventId: string): Promise<Set<string>> {
+  const { rows } = await client.query<Record<string, unknown>>(
+    `SELECT guest->>'personId' AS person_id
+       FROM event_calendar_facts f, jsonb_array_elements(f.attendees) AS guest
+      WHERE f.event_id = $1 AND guest->>'personId' IS NOT NULL`,
+    [eventId],
+  );
+  return new Set(rows.map((raw) => z.object({ person_id: z.uuid() }).parse(raw).person_id));
 }
 
 /** The live series masters and single Events of the space in scope that a received meeting's UID names. */

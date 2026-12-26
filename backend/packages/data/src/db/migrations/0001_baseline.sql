@@ -3860,7 +3860,7 @@ CREATE TABLE public.shared_event_mail (
     revision integer DEFAULT 0 NOT NULL,
     CONSTRAINT shared_event_mail_kind_check CHECK ((kind = ANY (ARRAY['organizer'::text, 'guest'::text]))),
     CONSTRAINT shared_event_mail_guests_check CHECK ((jsonb_typeof(guests) = 'array'::text)),
-    CONSTRAINT shared_event_mail_adopted_check CHECK ((jsonb_typeof(adopted) = 'object'::text))
+    CONSTRAINT shared_event_mail_adopted_check CHECK ((jsonb_typeof(adopted) = 'array'::text))
 );
 
 COMMENT ON TABLE public.shared_event_mail IS 'alldots:tenancy=tenant';

@@ -138,9 +138,14 @@ async function relatedEvents(client: PoolClient, schema: SystemSchema, itemIds: 
   );
   const found = [...masters, ...days].map((row) => row.id);
   const { series } = await classify(client, schema, found);
-  for (const { kind } of series) {
+  const uids: string[] = [];
+  for (const { master, kind } of series) {
     if (kind.kind === "refused") throw projectNotShareable(kind.part);
+    const uid = kind.kind === "mailOrganizer" || kind.kind === "mailGuest" ? mailUidOf({ master, kind }) : null;
+    if (uid !== null) uids.push(uid);
   }
+  // The answers that mail brings name one Event of the space by the UID.
+  if (new Set(uids).size < uids.length) throw projectNotShareable("mailEvents");
   return found;
 }
 
