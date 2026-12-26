@@ -2,6 +2,7 @@
 // domain's hook and registers it, so chokePoint/ never has to. Side-effect only. `index.ts` imports it first,
 // so every process registers before any write; a test that deep-imports a choke-point module (bypassing the
 // barrel) must import this file itself.
+import { defaultAssigneesTransform, prepareDefaultAssignees } from "./tasks/defaultAssignees.js";
 import {
   applyRecurrenceCommand,
   validateRecurrenceCommand,
@@ -354,6 +355,8 @@ import { APP_BLOCKING_PAUSES_MODULE_ID, APP_BLOCKING_SETTINGS_MODULE_ID } from "
 
 /** Per owning module, in run order; each transform receives the previous one's output. */
 const itemPreWriteTransforms: readonly (readonly [string, ItemPreWriteTransform, ItemPreWritePreparation])[] = [
+  // Before the Tasks transform: once a preparation defers a key, no later one of its module can be prepared.
+  [TASKS_MODULE_ID, defaultAssigneesTransform, prepareDefaultAssignees],
   [TASKS_MODULE_ID, taskPreWriteTransform, prepareTaskProposal],
   [
     BOOKS_MODULE_ID,

@@ -2,7 +2,12 @@ import { randomUUID } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import { runAsSystem, runInTenant } from "@alldots/shared";
-import { endShare, purgeDeletedTenants, shareWithEditor } from "@alldots/data/testSupport/projectReturnFixtures";
+import {
+  endShare,
+  purgeDeletedTenants,
+  purgeTrashedItem,
+  shareWithEditor,
+} from "@alldots/data/testSupport/projectReturnFixtures";
 import { runTransferStrictly, type ShareOwner } from "@alldots/data/testSupport/projectTransferFixtures";
 import { changeSpaceMemberRole, mintMcpRunCredential, removeSpaceMember, withTransaction } from "@alldots/data";
 import { FOLLOWING_ROUTES } from "../adapter/movedItems.js";
@@ -66,7 +71,7 @@ describe("the rules of following a moved item", () => {
       `/api/spaces/${first.spaceId}`,
       project.dig,
       "Once",
-      project.versions.dig,
+      await versionOf(owner, `/api/spaces/${second.spaceId}`, project.dig),
     );
     expect(fromFirstSpace).toMatchObject({ status: 200, space: second.spaceId });
     const version = itemBody.parse(fromFirstSpace.body).version;
@@ -186,6 +191,31 @@ describe("the rules of following a moved item", () => {
     const second = z.object({ taskId: z.string() }).parse(during.body).taskId;
     await takeBack(owner, project.id);
     expect(await task(space, 1)).toMatchObject({ space: "personal", body: { taskId: second } });
+  });
+
+  it("answers the repeated task of an action item whose task moved without its transcript", async () => {
+    const owner = await newPerson();
+    const project = await newProject(owner);
+    const { world } = owner;
+    await world.run(() => enableAppModulesForTest(harness.runtimePool, "transcripts"));
+    const transcript = await world.run(() =>
+      createTranscriptRecord(harness.runtimePool, world.databaseId("transcripts"), {
+        name: "Call",
+        meetingNotes: {
+          title: "Call",
+          summary: "",
+          shortSummary: "",
+          decisions: [],
+          actionItems: [{ text: "Order seeds", ownerSpeaker: null, due: null, startsAt: null }],
+        },
+      }),
+    );
+    const task = () => call(owner, "POST", `/api/transcripts/${transcript.id}/action-items/0/task`, {});
+    const { taskId } = z.object({ taskId: z.string() }).parse((await task()).body);
+    await world.link("tasks", "project", taskId, project.id);
+    const shared = await share(owner, project.id);
+
+    expect(await task()).toMatchObject({ status: 200, space: shared.spaceId, body: { taskId } });
   });
 
   it("lands a late write on the option and the person the return renamed or folded", async () => {
@@ -381,7 +411,7 @@ describe("the rules of following a moved item", () => {
     await share(owner, project.id);
     const headers = await runCredential(owner, staying.id);
     const insert = (itemId: string) =>
-      call(owner, "POST", `/api/items/${itemId}/page/insert`, { placement: { at: "end" }, markdown: "x" }, headers);
+      call(owner, "POST", `/api/items/${itemId}/page/insert`, { placement: "end", markdown: "x" }, headers);
     const moved = await insert(project.dig);
     expect(moved.space).toBeNull();
     expect(moved.status).toBe((await insert(randomUUID())).status);
@@ -502,5 +532,79 @@ describe("the rules of following a moved item", () => {
       owner.tenantId,
     ]);
     expect(kept.rows).toHaveLength(1);
+  });
+
+  // What a create links to when it names one end of a copy, by the state of the two:
+  //   named    | both ends live | other end trashed or purged  | named end trashed or purged
+  //   original | the copy       | the person's link to it      | refused
+  //   copy     | the original   | the person's link to it      | refused
+  const createCases = (["original", "copy"] as const).flatMap((named) =>
+    [
+      { original: "live", copy: "live" },
+      { original: "live", copy: "trashed" },
+      { original: "live", copy: "purged" },
+      { original: "trashed", copy: "live" },
+      { original: "purged", copy: "live" },
+    ].map((states) => ({ named, ...states })),
+  );
+
+  it.each(createCases)("creates with the $named named: original $original, copy $copy", async (states) => {
+    const owner = await newPerson();
+    const project = await newProject(owner);
+    const shared = await share(owner, project.id);
+    const { world } = owner;
+    const friend = await world.run(() =>
+      world.cp.createItem({ databaseId: world.databaseId("people"), properties: { name: "Friend" } }),
+    );
+    const brought = await call(owner, "POST", `/api/shared-projects/${project.id}/copies`, { itemId: friend.id });
+    const { copy } = z.object({ copy: z.object({ itemId: z.string() }) }).parse(brought.body);
+    const space = `/api/spaces/${shared.spaceId}`;
+    const ends = [
+      { state: states.original, path: `/api/items/${friend.id}`, tenantId: owner.tenantId, id: friend.id },
+      { state: states.copy, path: `${space}/api/items/${copy.itemId}`, tenantId: shared.spaceId, id: copy.itemId },
+    ];
+    for (const end of ends) {
+      if (end.state === "live") continue;
+      expect((await call(owner, "DELETE", end.path)).status).toBe(200);
+      if (end.state === "trashed") continue;
+      await runInTenant(end.tenantId, () => purgeTrashedItem(harness.runtimePool, end.id), owner.userId);
+    }
+
+    // The original is named from the space, the copy from the owner's own tenant.
+    const named = states.named === "original" ? friend.id : copy.itemId;
+    const namedState = states.named === "original" ? states.original : states.copy;
+    const tenant = states.named === "original" ? space : "";
+    const listed = schemaBody.parse((await call(owner, "GET", `${tenant}/api/databases`)).body).databases;
+    const tasks = listed.find((database) => database.key === "tasks")?.id;
+    const made = await call(owner, "POST", `${tenant}/api/databases/${tasks}/items`, {
+      properties: { name: "Ring" },
+      relations: [
+        ...(states.named === "original" ? [{ propertyKey: "project", targetItemIds: [project.id] }] : []),
+        { propertyKey: "people", targetItemIds: [named] },
+      ],
+    });
+    const pointers = await harness.adminPool.query<{ item_a: string; item_b: string }>(
+      "SELECT item_a, item_b FROM personal_space_links WHERE tenant_id = $1",
+      [owner.tenantId],
+    );
+    const pointed = pointers.rows.flatMap((row) => [row.item_a, row.item_b]);
+    if (namedState !== "live") {
+      expect(made.status).toBeGreaterThanOrEqual(400);
+      expect(pointed).toHaveLength(0);
+      return;
+    }
+    expect(made.status).toBe(201);
+    const task = z.object({ id: z.string() }).parse(made.body).id;
+    if (states.original === "live" && states.copy === "live") {
+      const other = states.named === "original" ? copy.itemId : friend.id;
+      const { rows } = await harness.adminPool.query(
+        "SELECT 1 FROM item_relations WHERE $1 IN (item_a, item_b) AND $2 IN (item_a, item_b)",
+        [task, other],
+      );
+      expect(rows).toHaveLength(1);
+      expect(pointed).toHaveLength(0);
+    } else {
+      expect(pointed).toContain(named);
+    }
   });
 });

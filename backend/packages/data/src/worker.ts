@@ -104,6 +104,7 @@ import {
   handlePeopleLastContactSweep,
   handlePeopleLastContactTranscriptsRecomputeTask,
 } from "./people/lastContact.js";
+import { handleFormerMemberUnassignTask } from "./tasks/unassignFormerMember.js";
 import { handleDerivedValuesInvalidateTask } from "./derived/projectDerivedValueInvalidation.js";
 
 function requirePropertyType(payload: unknown, field: string): PropertyType {
@@ -352,6 +353,9 @@ export function createCoreTaskList(
     },
     [CORE_TASK_NAMES.REMINDERS_RESYNC]: async (payload) => {
       await handleRemindersResyncTask(pool, payload);
+    },
+    [CORE_TASK_NAMES.FORMER_MEMBER_UNASSIGN]: async (payload) => {
+      await handleFormerMemberUnassignTask(pool, payload);
     },
     [CORE_TASK_NAMES.ITEM_TRASH_PURGE_SWEEP]: async () => {
       await handleItemTrashPurgeSweepTask(pool, mailBlobStorage, filesBlobStorage);

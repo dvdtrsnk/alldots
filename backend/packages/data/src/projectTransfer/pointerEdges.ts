@@ -75,6 +75,18 @@ async function databaseOf(client: PoolClient, itemId: string): Promise<string | 
   return rows[0]?.database_id;
 }
 
+async function edgeTargetOf(client: PoolClient, relation: RelationName, subjectId: string): Promise<string | null> {
+  const [own, other] = relation.side === "a" ? ["item_a", "item_b"] : ["item_b", "item_a"];
+  const { rows } = await client.query<{ target_id: string }>(
+    `SELECT r.${other} AS target_id
+       FROM item_relations r JOIN items t ON t.tenant_id = r.tenant_id AND t.id = r.${other}
+      WHERE r.tenant_id = app_tenant_default() AND r.relation_definition_id = $1 AND r.${own} = $2
+        AND t.deleted_at IS NULL`,
+    [relation.definitionId, subjectId],
+  );
+  return rows[0]?.target_id ?? null;
+}
+
 /** The relation of a database's property and the key of the database at its other side. */
 interface PointableRelation extends RelationName {
   targetDatabaseKey: string;
@@ -237,7 +249,9 @@ export async function removePointerEdge(
 export interface OwnPointers {
   /** The items they lead to. */
   readonly targetIds: readonly string[];
-  /** Deletes them, but one that leads to `keptTargetId`. */
+  /** The live item the relation's edge in the subject's own tenant leads to. */
+  readonly edgeTargetId: string | null;
+  /** Deletes those of `targetIds`, but one that leads to `keptTargetId`. A pointer written since stays. */
   remove(keptTargetId: string | null): Promise<void>;
 }
 
@@ -248,7 +262,7 @@ export async function readOwnPointers(
   subjectId: string,
   propertyKey: string,
 ): Promise<OwnPointers> {
-  const none: OwnPointers = { targetIds: [], remove: async () => {} };
+  const none: OwnPointers = { targetIds: [], edgeTargetId: null, remove: async () => {} };
   const databaseId = await inPlace(user, subject, () =>
     withTransaction(pool, (client) => databaseOf(client, subjectId)),
   );
@@ -260,13 +274,19 @@ export async function readOwnPointers(
     inPlace(user, personalPlace(user), () => withTransaction(pool, (client) => lockPointerTargets(client, end)));
   const found = await read();
   if (found.length === 0) return none;
+  const seen = new Set(found.map((pointer) => pointer.itemId));
+  const edgeTargetId = await inPlace(user, subject, () =>
+    withTransaction(pool, (client) => edgeTargetOf(client, relation, subjectId)),
+  );
   return {
-    targetIds: found.map((pointer) => pointer.itemId),
+    targetIds: [...seen],
+    edgeTargetId,
     remove: (keptTargetId) =>
       inPlace(user, personalPlace(user), () =>
         withTransaction(pool, async (client) => {
           for (const pointer of await lockPointerTargets(client, end)) {
-            if (pointer.itemId !== keptTargetId) await deletePersonalSpaceLink(client, pointer.id);
+            if (seen.has(pointer.itemId) && pointer.itemId !== keptTargetId)
+              await deletePersonalSpaceLink(client, pointer.id);
           }
         }),
       ),

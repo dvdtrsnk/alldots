@@ -94,7 +94,7 @@
   publisher, an internal-token-authenticated caller cross-checked against a row visible
   in that tenant, an MCP run credential, and a router function resolving an external
   identifier (a Graph subscription id, a Gmail address) to its tenant. So are the tenant that
-  holds an item a session user's request names, among the user's own tenant and the spaces of
+  holds an item, or a database, property or view, that a session user's request names, among the user's own tenant and the spaces of
   their active memberships, and the personal tenant of the former owner of a space whose project's
   return has committed (`adapter/movedItems.ts`, and `doc:moved` on the socket). Three claims become a
   source once a membership read by the server confirms them, and are then not a finding: the
@@ -134,8 +134,8 @@
   it answers a random id: same status, body and headers, and no branch such as an
   ETag/304 check taken before the tenant check. A difference is critical, because it
   tells the caller that the foreign row exists. The one exception is a session user who is a member of the tenant that
-  holds the item: a request for an item that the asked tenant does not hold and another of
-  their tenants does, moved or not, is answered `410 item_moved` or followed
+  holds the item: a request for an item, database, property or view that the asked tenant
+  does not hold and another of their tenants does, moved or not, is answered `410 item_moved` or followed
   there (`adapter/movedItems.ts`), and a socket using its page is sent `doc:moved`.
 - The SQL-injection finding of `tasks/security.md` item 2 (critical) covers test code, DDL
   and trigger or function bodies. Where a statement cannot take parameters, quote inside
