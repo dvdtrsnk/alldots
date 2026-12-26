@@ -101,6 +101,7 @@ final class SharedCollectionMappingTests: XCTestCase {
         XCTAssertEqual(mapped.closeOffer, CloseOffer(count: 2))
         XCTAssertTrue(mapped.saving)
         XCTAssertEqual(mapped.sectionPropertyKey, "status")
+        XCTAssertEqual(mapped.bring, mappedBringQuestion)
     }
 
     @MainActor
@@ -310,7 +311,7 @@ private extension SharedCollectionMappingTests {
             move: SharedSDK.ItemMoveView(
                 offer: nil, working: working, preparing: false, refusal: nil, failure: nil, events: []
             ),
-            refusal: nil, bring: nil
+            refusal: nil, bring: kotlinBringQuestion
         )
     }
 

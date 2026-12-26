@@ -47,21 +47,100 @@ final class SharedProjectMailMappingTests: XCTestCase {
         )
     }
 
-    func testConversationActions() {
-        let preview = SharedProjectMailThreadScreenModel.action(.preview(emailId: "e", attachmentId: "a"))
-            as? SharedSDK.ProjectMailThreadActionPreview
-        XCTAssertEqual(preview?.emailId, "e")
-        XCTAssertEqual(preview?.attachmentId, "a")
-        let takeOut = SharedProjectMailThreadScreenModel.action(.takeOut(projectId: "p1"))
-            as? SharedSDK.ProjectMailThreadActionTakeOut
-        XCTAssertEqual(takeOut?.projectId, "p1")
-        let reply = SharedProjectMailThreadScreenModel.action(.reply(mode: .replyAll))
-            as? SharedSDK.ProjectMailThreadActionReply
-        XCTAssertEqual(reply?.mode, .replyAll)
-        XCTAssertTrue(
-            SharedProjectMailThreadScreenModel.action(.confirmTakeOut)
-                is SharedSDK.ProjectMailThreadActionConfirmTakeOut
+    func testEveryPhaseOfBothScreensIsMapped() {
+        let list: [(SharedSDK.ProjectMailPhase, CoreKit.ProjectMailPhase)] = [
+            (.loading, .loading), (.content, .content), (.empty, .empty), (.error, .error)
+        ]
+        for (kotlin, native) in list {
+            let state = SharedSDK.ProjectMailState(
+                phase: kotlin, failure: nil, refreshing: false, loadingMore: false, hasMore: false, threads: []
+            )
+            XCTAssertEqual(SharedProjectMailScreenModel.state(state), ProjectMailState(phase: native))
+        }
+        let conversation: [(SharedSDK.ProjectMailThreadPhase, CoreKit.ProjectMailThreadPhase)] = [
+            (.loading, .loading), (.content, .content), (.error, .error)
+        ]
+        for (kotlin, native) in conversation {
+            XCTAssertEqual(
+                SharedProjectMailThreadScreenModel.state(conversationState(phase: kotlin)).phase, native
+            )
+        }
+    }
+
+    func testConversationStateIsMappedFieldByField() {
+        let message = messageItem()
+        let task = SharedSDK.MailTaskItem(
+            id: "k1", name: "Send", date: "2026-12-23", done: true,
+            project: SharedSDK.MailLinkedValue(text: "Garden", link: nil), peopleNames: ["Jan"], peopleLink: nil
         )
+        let target = SharedSDK.SempTarget(
+            kind: .mail, title: "Offer", meta: nil, itemId: "i1", databaseId: "d1", mailThreadId: nil, runId: nil,
+            spaceId: "s1"
+        )
+
+        let state = SharedProjectMailThreadScreenModel.state(
+            SharedSDK.ProjectMailThreadState(
+                phase: .content, failure: .unavailable, refreshing: true, subject: "Offer",
+                projects: [SharedSDK.ProjectMailProject(id: "p1", name: "Garden")], addedBy: ["Eva"],
+                messages: [message], tasks: [task], canEdit: true, canRemove: true, canReply: true, hasOwn: true,
+                creatingTask: true,
+                takeOutFrom: [SharedSDK.ProjectMailProject(id: "p2", name: "Cottage")],
+                question: SharedSDK.ProjectMailTakeOut(projectId: "p1", projectName: "Garden", others: true),
+                takingOut: true, actionFailed: true, sempTarget: target
+            )
+        )
+
+        XCTAssertEqual(
+            state,
+            ProjectMailThreadState(
+                phase: .content, failure: .unavailable, refreshing: true, subject: "Offer",
+                projects: [ProjectMailProject(id: "p1", name: "Garden")], addedBy: ["Eva"],
+                messages: [SharedMailThreadScreenModel.message(message)],
+                tasks: [SharedMailThreadScreenModel.task(task)],
+                canEdit: true, canRemove: true, canReply: true, hasOwn: true, creatingTask: true,
+                takeOutFrom: [ProjectMailProject(id: "p2", name: "Cottage")],
+                question: ProjectMailTakeOut(projectId: "p1", projectName: "Garden", others: true),
+                takingOut: true, actionFailed: true,
+                sempTarget: CoreKit.SempTarget(
+                    kind: .mail, title: "Offer", itemId: "i1", databaseId: "d1", spaceId: "s1"
+                )
+            )
+        )
+        XCTAssertEqual(
+            SharedProjectMailThreadScreenModel.state(conversationState(phase: .loading)), ProjectMailThreadState()
+        )
+    }
+
+    func testEveryConversationActionIsMapped() {
+        let actions: [(CoreKit.ProjectMailThreadAction, any SharedSDK.ProjectMailThreadAction)] = [
+            (.retry, SharedSDK.ProjectMailThreadActionRetry.shared),
+            (.refresh, SharedSDK.ProjectMailThreadActionRefresh.shared),
+            (.toggleMessage(emailId: "e"), SharedSDK.ProjectMailThreadActionToggleMessage(emailId: "e")),
+            (.showImages(emailId: "e"), SharedSDK.ProjectMailThreadActionShowImages(emailId: "e")),
+            (
+                .preview(emailId: "e", attachmentId: "a"),
+                SharedSDK.ProjectMailThreadActionPreview(emailId: "e", attachmentId: "a")
+            ),
+            (
+                .saveAttachment(emailId: "e", attachmentId: "a"),
+                SharedSDK.ProjectMailThreadActionSaveAttachment(emailId: "e", attachmentId: "a")
+            ),
+            (.open(fileItemId: "f"), SharedSDK.ProjectMailThreadActionOpen(fileItemId: "f")),
+            (.addTask, SharedSDK.ProjectMailThreadActionAddTask.shared),
+            (.openTask(taskId: "t"), SharedSDK.ProjectMailThreadActionOpenTask(taskId: "t")),
+            (.reply(mode: .replyAll), SharedSDK.ProjectMailThreadActionReply(mode: .replyAll)),
+            (.openOwn, SharedSDK.ProjectMailThreadActionOpenOwn.shared),
+            (.takeOut(projectId: "p"), SharedSDK.ProjectMailThreadActionTakeOut(projectId: "p")),
+            (.takeOut(projectId: nil), SharedSDK.ProjectMailThreadActionTakeOut(projectId: nil)),
+            (.confirmTakeOut, SharedSDK.ProjectMailThreadActionConfirmTakeOut.shared),
+            (.dismissTakeOut, SharedSDK.ProjectMailThreadActionDismissTakeOut.shared),
+            (.dismissFailure, SharedSDK.ProjectMailThreadActionDismissFailure.shared)
+        ]
+        for (native, kotlin) in actions {
+            XCTAssertEqual(
+                SharedProjectMailThreadScreenModel.action(native) as? NSObject, kotlin as? NSObject, "\(native)"
+            )
+        }
     }
 
     func testConversationEffects() {
@@ -72,6 +151,27 @@ final class SharedProjectMailMappingTests: XCTestCase {
             ),
             .openTask(taskId: "t", spaceId: "s")
         )
+        let bytes = SharedSDK.KotlinByteArray(size: 2)
+        bytes.set(index: 0, value: 4)
+        bytes.set(index: 1, value: 2)
+        let start = MailComposeStart.projectReply(
+            replyTo: SharedMailRef(spaceId: "s", emailId: "e"), mode: .reply, ownThreadId: nil
+        )
+        let effects: [(any SharedSDK.ProjectMailThreadEffect, CoreKit.ProjectMailThreadEffect)] = [
+            (
+                SharedSDK.ProjectMailThreadEffectPreview(filename: "a.pdf", contentType: "a/b", bytes: bytes),
+                .preview(filename: "a.pdf", contentType: "a/b", data: Data([4, 2]))
+            ),
+            (
+                SharedSDK.ProjectMailThreadEffectOpenFile(fileItemId: "f", spaceId: "s"),
+                .openFile(fileItemId: "f", spaceId: "s")
+            ),
+            (SharedSDK.ProjectMailThreadEffectCompose(start: start.shared), .compose(start)),
+            (SharedSDK.ProjectMailThreadEffectOpenOwnThread(threadId: "own"), .openOwnThread(threadId: "own"))
+        ]
+        for (kotlin, native) in effects {
+            XCTAssertEqual(SharedProjectMailThreadScreenModel.effect(kotlin), native)
+        }
     }
 
     func testEveryReasonForMissingTextIsMapped() {
@@ -103,4 +203,13 @@ final class SharedProjectMailMappingTests: XCTestCase {
             .openProjectMail(projectId: "p", spaceId: "s")
         )
     }
+}
+
+// MARK: - Kotlin values
+private func conversationState(phase: SharedSDK.ProjectMailThreadPhase) -> SharedSDK.ProjectMailThreadState {
+    SharedSDK.ProjectMailThreadState(
+        phase: phase, failure: nil, refreshing: false, subject: "", projects: [], addedBy: [], messages: [],
+        tasks: [], canEdit: false, canRemove: false, canReply: false, hasOwn: false, creatingTask: false,
+        takeOutFrom: [], question: nil, takingOut: false, actionFailed: false, sempTarget: nil
+    )
 }

@@ -25,6 +25,8 @@ public final class ScriptedSpaceScreenModelFactory: SpaceScreenModelFactory {
     public var recorder: (@MainActor (String?) -> any RecorderScreenModel)?
     public var transcript: (@MainActor (String) -> any TranscriptScreenModel)?
     public var meeting: (@MainActor (String) -> any MeetingScreenModel)?
+    public var projectMail: (@MainActor (String) -> any ProjectMailScreenModel)?
+    public var projectMailThread: (@MainActor (String) -> any ProjectMailThreadScreenModel)?
 
     // MARK: - Properties
     public let spaceId: String
@@ -83,5 +85,13 @@ public final class ScriptedSpaceScreenModelFactory: SpaceScreenModelFactory {
 
     public func makeMeeting(eventId: String) -> any MeetingScreenModel {
         meeting?(eventId) ?? real.makeMeeting(eventId: eventId)
+    }
+
+    public func makeProjectMail(projectId: String) -> any ProjectMailScreenModel {
+        projectMail?(projectId) ?? real.makeProjectMail(projectId: projectId)
+    }
+
+    public func makeProjectMailThread(threadId: String) -> any ProjectMailThreadScreenModel {
+        projectMailThread?(threadId) ?? real.makeProjectMailThread(threadId: threadId)
     }
 }

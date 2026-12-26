@@ -70,7 +70,8 @@ extension SharedMeetingScreenModel {
             inSpace: state.inSpace,
             readOnly: state.readOnly,
             pageRefused: state.pageRefused,
-            attendance: state.attendance.map(ItemAttendance.init)
+            attendance: state.attendance.map(ItemAttendance.init),
+            showsPeople: state.showsPeople
         )
     }
 

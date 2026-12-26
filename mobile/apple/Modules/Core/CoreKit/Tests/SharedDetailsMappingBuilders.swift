@@ -112,6 +112,19 @@ extension SharedDetailsMappingTests {
         XCTAssertFalse(disabled.on)
     }
 
+    @MainActor
+    func testDetailsMapsTheOwnPeopleToChooseAndTheQuestionBeforeOneIsBrought() {
+        let state = Details.state(
+            detailsState(
+                .content,
+                ownPersonChoices: [SharedSDK.EntityRef(id: "o1", title: "Jana", color: nil)],
+                bring: kotlinBringQuestion
+            )
+        )
+        XCTAssertEqual(state.ownPersonChoices, [EntityRef(id: "o1", title: "Jana", color: nil)])
+        XCTAssertEqual(state.bring, mappedBringQuestion)
+    }
+
     func detailsState(
         _ phase: SharedSDK.ItemDetailsPhase,
         failure: SharedSDK.FailureKind? = nil,
@@ -143,6 +156,8 @@ extension SharedDetailsMappingTests {
         projectChoices: [SharedSDK.ProjectRef] = [],
         projectSearch: String = "",
         personChoices: [SharedSDK.EntityRef] = [],
+        ownPersonChoices: [SharedSDK.EntityRef] = [],
+        bring: SharedSDK.BringQuestion? = nil,
         notice: SharedSDK.Failed? = nil,
         attendance: SharedSDK.ItemAttendance? = nil,
         sentAnswer: SharedSDK.AttendanceReply? = nil,
@@ -208,7 +223,7 @@ extension SharedDetailsMappingTests {
             choices: choices,
             projectChoices: projectChoices,
             projectSearch: projectSearch,
-            personChoices: personChoices, ownPersonChoices: [], bring: nil,
+            personChoices: personChoices, ownPersonChoices: ownPersonChoices, bring: bring,
             notice: notice,
             attendance: attendance,
             repeating: repeating, askingScope: askingScope,

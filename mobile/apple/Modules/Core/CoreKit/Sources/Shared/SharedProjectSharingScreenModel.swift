@@ -73,7 +73,8 @@ extension SharedProjectSharingScreenModel {
             feedLinkCreatedAt: state.feedLinkCreatedAt,
             feedLinkUrl: state.feedLinkUrl,
             working: state.working,
-            writeFailure: state.writeFailure.map(ProjectSharingFailure.init)
+            writeFailure: state.writeFailure.map(ProjectSharingFailure.init),
+            hasEventsInTheWay: state.hasEventsInTheWay
         )
     }
 

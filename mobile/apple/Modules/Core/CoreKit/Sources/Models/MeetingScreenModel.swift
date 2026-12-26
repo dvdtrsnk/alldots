@@ -111,8 +111,8 @@ public struct MeetingState: Equatable, Sendable {
     /// attendees and until it is read.
     public var attendance: ItemAttendance?
 
-    /// Whether the page lists people: of a space only when the event has an attendance or linked people.
-    public var showsPeople: Bool { !inSpace || attendance != nil || !people.isEmpty }
+    /// Whether the page lists people, as the shared ViewModel decides it.
+    public var showsPeople: Bool
 
     public init(
         phase: MeetingPhase = .loading,
@@ -138,7 +138,8 @@ public struct MeetingState: Equatable, Sendable {
         inSpace: Bool = false,
         readOnly: Bool = false,
         pageRefused: Bool = false,
-        attendance: ItemAttendance? = nil
+        attendance: ItemAttendance? = nil,
+        showsPeople: Bool = true
     ) {
         self.phase = phase
         self.failure = failure
@@ -164,6 +165,7 @@ public struct MeetingState: Equatable, Sendable {
         self.readOnly = readOnly
         self.pageRefused = pageRefused
         self.attendance = attendance
+        self.showsPeople = showsPeople
     }
 }
 

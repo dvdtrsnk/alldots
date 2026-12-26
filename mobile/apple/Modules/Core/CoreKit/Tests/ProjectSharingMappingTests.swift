@@ -80,6 +80,17 @@ final class ProjectSharingMappingTests: XCTestCase {
     }
 
     @MainActor
+    func testSharingTakesWhetherEventsAreInTheWayFromTheSharedState() {
+        let cases: [(SharedSDK.ProjectTransferObstacle?, Bool)] = [
+            (nil, false), (.eventsNotSaved, true), (.calendarSignIn, true), (.storageFull, false)
+        ]
+        for (obstacle, expected) in cases {
+            let state = SharedProjectSharingScreenModel.state(sharingState(phase: .shared, obstacle: obstacle))
+            XCTAssertEqual(state.hasEventsInTheWay, expected)
+        }
+    }
+
+    @MainActor
     func testSharingMapsEveryFieldOfTheState() {
         let state = SharedProjectSharingScreenModel.state(
             sharingState(
@@ -190,7 +201,6 @@ final class ProjectSharingMappingTests: XCTestCase {
         XCTAssertEqual(state.obstacleEvents, mapped)
         XCTAssertEqual(state.blockedEvents, mapped)
         XCTAssertTrue(state.hasEventsInTheWay)
-        XCTAssertFalse(ProjectSharingState(obstacle: .storageFull).hasEventsInTheWay)
     }
 
     @MainActor

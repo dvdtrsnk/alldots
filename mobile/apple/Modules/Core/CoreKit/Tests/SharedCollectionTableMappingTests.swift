@@ -35,7 +35,8 @@ final class SharedCollectionTableMappingTests: XCTestCase {
             ], "e1": [:]],
             pictures: ["p1": ItemPicture(propertyKey: "cover", blobId: "b1")],
             sort: ColumnSort(propertyKey: "status", isDescending: true),
-            locks: ["e1": .guestsInvited]
+            locks: ["e1": .guestsInvited],
+            sharedRecords: ["e1": CoreKit.SharedRecord(userId: "u1", displayName: "Eva", mine: true, canRemove: false)]
         ))
     }
 
@@ -137,7 +138,7 @@ private extension SharedCollectionTableMappingTests {
                 SharedSDK.CollectionTableRow(itemId: "p1", cells: [held, derived], picture: picture, calendarLock: nil,
                     sharedRecord: nil),
                 SharedSDK.CollectionTableRow(itemId: "e1", cells: [], picture: nil, calendarLock: .guestsInvited,
-                    sharedRecord: nil)
+                    sharedRecord: SharedSDK.SharedRecord(userId: "u1", displayName: "Eva", mine: true, canRemove: false))
             ],
             sort: SharedSDK.ColumnSort(propertyKey: "status", descending: true)
         )

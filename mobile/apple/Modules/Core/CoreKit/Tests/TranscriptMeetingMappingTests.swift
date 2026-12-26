@@ -27,6 +27,8 @@ final class TranscriptMeetingMappingTests: XCTestCase {
         XCTAssertEqual(state.speakerMenu, "S3")
         XCTAssertEqual(state.candidates, [TranscriptCandidateRow(personId: "p3", name: "Jana", current: true)])
         XCTAssertTrue(state.candidatesLoading)
+        XCTAssertEqual(state.ownCandidates, [TranscriptCandidateRow(personId: "o1", name: "Eva", current: false)])
+        XCTAssertEqual(state.bring, mappedBringQuestion)
         XCTAssertEqual(
             state.player,
             TranscriptPlayer(available: true, failed: false, playing: true, position: 12.5, duration: 100, rate: 1.5)
@@ -170,7 +172,23 @@ final class TranscriptMeetingMappingTests: XCTestCase {
         )
         let state = SharedMeetingScreenModel.state(meetingState(inSpace: true, attendance: attendance))
         XCTAssertEqual(state.attendance, CoreKit.ItemAttendance(organizer: nil, attendees: [], canRespond: true))
-        XCTAssertTrue(state.showsPeople)
+    }
+
+    @MainActor
+    func testMeetingTakesWhetherThePageListsPeopleFromTheSharedState() {
+        let attendance = SharedSDK.ItemAttendance(
+            organizer: nil, attendees: [], canRespond: true, recurring: false, answer: nil,
+            canInvite: false, canRemove: false, invitesByMail: false, changeAsksOccurrence: false
+        )
+        let cases: [(SharedSDK.MeetingState, Bool)] = [
+            (meetingState(people: []), true),
+            (meetingState(inSpace: true, people: []), false),
+            (meetingState(inSpace: true), true),
+            (meetingState(inSpace: true, attendance: attendance, people: []), true)
+        ]
+        for (kotlin, expected) in cases {
+            XCTAssertEqual(SharedMeetingScreenModel.state(kotlin).showsPeople, expected)
+        }
     }
 
     @MainActor
@@ -244,7 +262,8 @@ private func transcriptState() -> SharedSDK.TranscriptState {
         matchCount: 2,
         speakerMenu: "S3",
         candidates: [SharedSDK.TranscriptCandidateRow(personId: "p3", name: "Jana", current: true)],
-        ownCandidates: [], bring: nil,
+        ownCandidates: [SharedSDK.TranscriptCandidateRow(personId: "o1", name: "Eva", current: false)],
+        bring: kotlinBringQuestion,
         candidatesLoading: true,
         player: SharedSDK.TranscriptPlayer(
             available: true, failed: false, playing: true, position: 12.5, duration: 100, rate: 1.5
@@ -288,7 +307,8 @@ private func meetingState(
     inSpace: Bool = false,
     readOnly: Bool = false,
     pageRefused: Bool = false,
-    attendance: SharedSDK.ItemAttendance? = nil
+    attendance: SharedSDK.ItemAttendance? = nil,
+    people: [SharedSDK.MeetingPersonRow] = [SharedSDK.MeetingPersonRow(id: "p1", name: "Petr")]
 ) -> SharedSDK.MeetingState {
     let statuses: [SharedSDK.MeetingTaskStatus] = [.open, .missed, .done, .doneElsewhere, .moved]
     return SharedSDK.MeetingState(
@@ -304,7 +324,7 @@ private func meetingState(
         projectName: "Web",
         projectColor: "#FF9500",
         companyName: "Novak Web",
-        people: [SharedSDK.MeetingPersonRow(id: "p1", name: "Petr")],
+        people: people,
         tasks: statuses.enumerated().map { index, status in
             SharedSDK.MeetingTaskRow(
                 id: "t\(index)",

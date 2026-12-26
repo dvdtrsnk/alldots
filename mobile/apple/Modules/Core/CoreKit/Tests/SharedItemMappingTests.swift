@@ -265,6 +265,31 @@ final class SharedItemMappingTests: XCTestCase {
         )
     }
 
+    @MainActor
+    func testItemMapsTheRecordItsQuestionsAndTheOwnItemsOfThePicker() {
+        let state = SharedItemScreenModel.state(
+            fullState(
+                own: [
+                    SharedSDK.TargetView(id: "o1", databaseKey: "people", title: "Jana", color: nil, path: [],
+                        spaceId: nil, isShared: false)
+                ],
+                sharedRecord: SharedSDK.SharedRecord(userId: "u1", displayName: "Eva", mine: false, canRemove: true),
+                bring: kotlinBringQuestion,
+                question: SharedSDK.RecordTakeOut(projectName: "Cottage", others: true),
+                refusal: .recordLocked
+            )
+        )
+
+        XCTAssertEqual(state.picker?.own, [FieldTarget(id: "o1", databaseKey: "people", title: "Jana", color: nil)])
+        XCTAssertEqual(
+            state.sharedRecord,
+            CoreKit.SharedRecord(userId: "u1", displayName: "Eva", mine: false, canRemove: true)
+        )
+        XCTAssertEqual(state.bring, mappedBringQuestion)
+        XCTAssertEqual(state.question, CoreKit.RecordTakeOut(projectName: "Cottage", others: true))
+        XCTAssertEqual(state.refusal, .recordLocked)
+    }
+
     // MARK: - Effects
     @MainActor
     func testItemMapsEachEffect() {
@@ -326,7 +351,12 @@ private extension SharedItemMappingTests {
         personalLinks: [SharedSDK.PersonalLinkGroup] = [],
         unavailableProjects: [String] = [],
         calendarLock: SharedSDK.EventLock? = nil,
-        returnedPages: [SharedSDK.ReturnedPage] = []
+        returnedPages: [SharedSDK.ReturnedPage] = [],
+        own: [SharedSDK.TargetView] = [],
+        sharedRecord: SharedSDK.SharedRecord? = nil,
+        bring: SharedSDK.BringQuestion? = nil,
+        question: SharedSDK.RecordTakeOut? = nil,
+        refusal: SharedSDK.LockRefusal? = nil
     ) -> SharedSDK.ItemState {
         SharedSDK.ItemState(
             phase: .content,
@@ -361,7 +391,7 @@ private extension SharedItemMappingTests {
                 name: "Company",
                 loading: false,
                 failure: SharedSDK.Failed(kind: nil),
-                candidates: pickerCandidates(), own: []
+                candidates: pickerCandidates(), own: own
             ),
             deletion: SharedSDK.DeletionView(loading: false, failure: nil, impact: impact(), deleting: true),
             project: nil,
@@ -379,7 +409,8 @@ private extension SharedItemMappingTests {
                 offer: nil, working: working, preparing: false, refusal: nil, failure: nil, events: []
             ),
             calendarLock: calendarLock, personalLinks: personalLinks, unavailableProjects: unavailableProjects,
-            sharedRecord: nil, bring: nil, question: nil, refusal: nil, returnedPages: returnedPages
+            sharedRecord: sharedRecord, bring: bring, question: question, refusal: refusal,
+            returnedPages: returnedPages
         )
     }
 

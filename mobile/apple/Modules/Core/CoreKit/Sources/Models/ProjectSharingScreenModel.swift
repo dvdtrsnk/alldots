@@ -67,6 +67,8 @@ public struct ProjectSharingState: Equatable, Sendable {
     public var failedTransfer: ProjectTransferDirection?
     public var obstacle: ProjectTransferObstacle?
     public var obstacleEvents: [BlockingEvent]
+    /// A new try would end the same way for as long as events stand in the way.
+    public var hasEventsInTheWay: Bool
     public var progress: ProjectTransferProgress?
     public var invitees: [ProjectInvitee]
     public var invalidAddress: String?
@@ -107,7 +109,8 @@ public struct ProjectSharingState: Equatable, Sendable {
         feedLinkCreatedAt: String? = nil,
         feedLinkUrl: String? = nil,
         working: Bool = false,
-        writeFailure: ProjectSharingFailure? = nil
+        writeFailure: ProjectSharingFailure? = nil,
+        hasEventsInTheWay: Bool = false
     ) {
         self.phase = phase
         self.failure = failure
@@ -133,12 +136,9 @@ public struct ProjectSharingState: Equatable, Sendable {
         self.feedLinkUrl = feedLinkUrl
         self.working = working
         self.writeFailure = writeFailure
+        self.hasEventsInTheWay = hasEventsInTheWay
     }
 
-    /// A new try would end the same way for as long as events stand in the way.
-    public var hasEventsInTheWay: Bool {
-        obstacle == .eventsNotSaved || obstacle == .calendarSignIn
-    }
 }
 
 public enum ProjectSharingAction: Equatable, Sendable {
