@@ -21,6 +21,8 @@ Repository-Issue: sp-cfcf11ff-9a98-4a28-a40d-3ff5eea00bce
 
 ## Known limits
 
+- A member's own thread without a mailbox that was only in a project of the space stays at no project after the
+  return, and is found by search. The trash rule is for a person who takes a conversation out themselves.
 - A body still missing at the return comes with its snippet; a personal mailbox-less message stores no reason, so a
   content read answers `mailboxUnavailable`. A repeated prepare of a return asks for missing bodies again.
 - A thread gets one `Threads.project` edge. Further projects of the set are not linked back and are counted as

@@ -686,6 +686,36 @@ describe("a return after the owner deleted the conversation", () => {
     ).toBe(1);
   });
 
+  it("leaves a member's thread without a mailbox that was only in the space where it is", async () => {
+    const { world } = owner;
+    const root = await world.run(
+      async () =>
+        (await world.cp.createItem({ databaseId: world.databaseId("projects"), properties: { name: "Theirs" } })).id,
+    );
+    const theirs = await receive(member, { id: "<theirs@x>", day: 13 });
+    await admin.query("UPDATE mail_message_meta SET mailbox_item_id = NULL WHERE tenant_id = $1 AND item_id = $2", [
+      member.tenantId,
+      theirs.emailId,
+    ]);
+    const kept = await shareWithEditor(admin, pool, owner, root, member);
+    await admin.query(
+      `INSERT INTO personal_space_links (tenant_id, database_key, relation_key, item_a_tenant_id, item_a,
+         item_b_tenant_id, item_b) VALUES ($1, 'threads', 'project', $1, $2, $3, $4)`,
+      [member.tenantId, theirs.threadItemId, kept.spaceId, root],
+    );
+
+    await bringBack(root);
+
+    expect(
+      await count(member.tenantId, "personal_space_links WHERE tenant_id = $1 AND item_a = $2", [theirs.threadItemId]),
+    ).toBe(0);
+    expect(
+      await count(member.tenantId, "items WHERE tenant_id = $1 AND id = ANY($2::uuid[]) AND deleted_at IS NULL", [
+        [theirs.emailId, theirs.threadItemId],
+      ]),
+    ).toBe(2);
+  });
+
   it("does not bring back a message the owner moved to the mailbox's Trash from a thread that stays", async () => {
     const { world } = owner;
     const root = await world.run(

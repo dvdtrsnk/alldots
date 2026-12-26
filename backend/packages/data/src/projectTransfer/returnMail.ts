@@ -7,7 +7,6 @@ import { restoreItemWithClient } from "../chokePoint/itemTrash.js";
 import { withTransaction } from "../db/pool.js";
 import { createActionQueueAffinity } from "../scheduler/actions.js";
 import { lockMailThreadMutation } from "../mail/mailThreadMutationGuard.js";
-import { trashUnplacedAtBodyEnd } from "../mail/mailboxlessThreads.js";
 import { touchMailThreads } from "../mail/mailThreadChanges.js";
 import { listThreadsWithKeptMessages, readThreadWithAliases } from "../mail/sharedMail/personalConversation.js";
 import { getSharedMailRuntime, handleShareMailThreadTask } from "../mail/sharedMail/shareMailThreadJob.js";
@@ -423,7 +422,10 @@ export const fetchKeptBodies: TransferStep = {
   },
 };
 
-/** Ends the links other members had to the space, in their own tenants; their mail stays as it is. */
+/**
+ * Ends the links other members had to the space, in their own tenants. Their mail stays as it is, also a thread without
+ * a mailbox that is left with no project: somebody else ended the sharing, so nothing of theirs goes to the trash.
+ */
 export const removeMemberMailLinks: TransferStep = {
   name: "removeMemberMailLinks",
   async run({ pool, transfer }) {
@@ -440,7 +442,6 @@ export const removeMemberMailLinks: TransferStep = {
             const links = await listMailThreadLinks(client, { spaceId });
             const threadItemIds = [...new Set(links.map((link) => link.threadItemId))];
             for (const threadItemId of threadItemIds) await deleteMailThreadLinks(client, { threadItemId, spaceId });
-            trashUnplacedAtBodyEnd(client, threadItemIds);
             const { rows } = await client.query<{ id: string }>(
               "SELECT id FROM mail_threads WHERE tenant_id = app_tenant_default() AND item_id = ANY($1::uuid[])",
               [threadItemIds],
