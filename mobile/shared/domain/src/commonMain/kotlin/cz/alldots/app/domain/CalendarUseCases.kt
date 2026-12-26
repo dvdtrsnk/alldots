@@ -278,7 +278,6 @@ internal fun NewCalendarItem.asEntry(id: String, firstOccurrence: CalendarDay = 
     )
 }
 
-
 /** An entry created without a calendar named is on the one the server puts it on: the default, or that of tasks. */
 fun CalendarEntry.onCalendarOf(calendars: List<CalendarInfo>): CalendarEntry {
     if (calendarId != null) return this

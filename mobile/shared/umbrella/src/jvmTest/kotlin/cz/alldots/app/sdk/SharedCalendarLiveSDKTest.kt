@@ -87,29 +87,33 @@ private class SharedCalendarServer {
         if (unreachable) return json("""{"error":{"code":"unavailable"}}""", HttpStatusCode.ServiceUnavailable)
         val match = FAMILY_PATH.matchEntire(request.path())
         val path = match?.groupValues?.get(1) ?: request.path()
-        val tenant = if (match == null) "own" else "family"
         asked += request.path()
-        val answer = when {
-            path == "/api/auth/session" -> SIGNED_IN
-            path == "/api/spaces" -> FAMILY_LIST
-            path == "/api/shared-projects/places" -> """{"places":[]}"""
-            path == "/api/badge-counts" || path == "/api/notification-preferences" -> "{}"
-            path == "/api/schema" ->
-                """{"tenant":{"timezone":"UTC","today":"$DAY"},"databases":[${databases(tenant)}]}"""
-            path == "/api/databases" -> """{"databases":[${databases(tenant)}]}"""
-            path == "/api/calendar/timeline" -> timeline(tenant)
-            path == "/api/databases/projects-$tenant/query" -> projects(tenant)
-            path == "/api/databases/sleepSettings-$tenant/query" -> SLEEP_OFF
-            path.endsWith("/query") -> NOTHING
-            path == "/api/databases/events-family/items" && request.httpMethod == HttpMethod.Post -> {
-                created += receiveText()
-                return json("""{"id":"made","databaseId":"events-family","version":"1","properties":{}}""",
-                    HttpStatusCode.Created)
-            }
-            // A batch and every other route are as on a server without them.
-            else -> return json("""{"error":{"code":"not_found"}}""", HttpStatusCode.NotFound)
+        if (path == "/api/databases/events-family/items" && request.httpMethod == HttpMethod.Post) {
+            created += receiveText()
+            val made = """{"id":"made","databaseId":"events-family","version":"1","properties":{}}"""
+            return json(made, HttpStatusCode.Created)
         }
-        json(answer)
+        val answer = read(path, if (match == null) "own" else "family")
+        // A batch and every other route are as on a server without them.
+        if (answer == null) {
+            json("""{"error":{"code":"not_found"}}""", HttpStatusCode.NotFound)
+        } else {
+            json(answer)
+        }
+    }
+
+    private fun read(path: String, tenant: String): String? = when {
+        path == "/api/auth/session" -> SIGNED_IN
+        path == "/api/spaces" -> FAMILY_LIST
+        path == "/api/shared-projects/places" -> """{"places":[]}"""
+        path == "/api/badge-counts" || path == "/api/notification-preferences" -> "{}"
+        path == "/api/schema" -> """{"tenant":{"timezone":"UTC","today":"$DAY"},"databases":[${databases(tenant)}]}"""
+        path == "/api/databases" -> """{"databases":[${databases(tenant)}]}"""
+        path == "/api/calendar/timeline" -> timeline(tenant)
+        path == "/api/databases/projects-$tenant/query" -> projects(tenant)
+        path == "/api/databases/sleepSettings-$tenant/query" -> SLEEP_OFF
+        path.endsWith("/query") -> NOTHING
+        else -> null
     }
 
     private fun timeline(tenant: String): String {

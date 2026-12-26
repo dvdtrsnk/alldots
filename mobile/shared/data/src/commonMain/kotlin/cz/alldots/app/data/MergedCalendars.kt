@@ -112,6 +112,7 @@ private val byTime = compareBy<CalendarEntry>({ it.date }, { it.timeFrom != null
  * each side; without the person's zone there the request stays as it is. A space whose timeline names a zone the device
  * does not know is left out as unavailable and takes no write of a schedule.
  */
+@Suppress("LongParameterList") // What both tenants' reads and their colors need.
 class MergedCalendarRepository(
     private val personal: CalendarRepository,
     private val spaces: SpacesRepository,
@@ -298,6 +299,7 @@ class MergedCalendarRepository(
  * converted with those of [zones]; a space whose clock is not known counts as one whose page failed. A space in another
  * zone is asked from the day before on, and what ended before the asked day is left out.
  */
+@Suppress("LongParameterList") // What both tenants' reads and their colors need.
 class MergedCalendarAgendaRepository(
     private val personal: CalendarAgendaRepository,
     private val spaces: SpacesRepository,
@@ -311,7 +313,14 @@ class MergedCalendarAgendaRepository(
     override suspend fun page(from: CalendarDay, cursor: String?): RepositoryResult<CalendarAgendaPage> {
         val cursors = if (cursor == null) null else (decodeCursors(cursor) ?: return invalid())
         val listed = spaces.spaces()
-        if (cursors != null && listed is RepositoryResult.Failure) return listed
+        return if (cursors != null && listed is RepositoryResult.Failure) listed else read(from, cursors, listed)
+    }
+
+    private suspend fun read(
+        from: CalendarDay,
+        cursors: Map<String, String>?,
+        listed: RepositoryResult<List<Space>>,
+    ): RepositoryResult<CalendarAgendaPage> {
         val active = (listed as? RepositoryResult.Content)?.value.orEmpty()
         val asked = active.filter { cursors == null || it.id in cursors }
         val clocks = zones.clocksOf(asked)

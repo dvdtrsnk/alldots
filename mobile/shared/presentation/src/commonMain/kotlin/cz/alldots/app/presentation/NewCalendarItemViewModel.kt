@@ -19,12 +19,12 @@ import cz.alldots.app.domain.ScheduleEditing
 import cz.alldots.app.domain.Tenant
 import cz.alldots.app.domain.spaceId
 import cz.alldots.app.domain.tenant
-import kotlin.uuid.ExperimentalUuidApi
-import kotlin.uuid.Uuid
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
+import kotlin.uuid.ExperimentalUuidApi
+import kotlin.uuid.Uuid
 
 enum class NewItemPhase { LOADING, EDITING, SAVING, FAILED }
 
@@ -305,9 +305,10 @@ private class Placement(val tenant: Tenant, val calendarId: String?, val project
 private fun NewItemAction.Create.placement(state: NewItemState): Placement? {
     val named = calendarId.takeIf { it.isNotEmpty() }
     if (projectId.isEmpty()) return tenantWithoutProject(state.groups)?.let { Placement(it, named) }
-    val project = state.projects.firstOrNull { it.id == projectId } ?: return null
-    val own = named?.takeIf { id -> state.calendars.none { it.id == id && it.space != null } }
-    return Placement(project.tenant, own.takeIf { project.tenant == Tenant.Personal }, project)
+    return state.projects.firstOrNull { it.id == projectId }?.let { project ->
+        val own = named?.takeIf { id -> state.calendars.none { it.id == id && it.space != null } }
+        Placement(project.tenant, own.takeIf { project.tenant == Tenant.Personal }, project)
+    }
 }
 
 /**

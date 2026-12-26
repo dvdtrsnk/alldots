@@ -446,7 +446,8 @@ class MergedCalendarsTest {
             projects = tree
             val listed = assertIs<RepositoryResult.Content<List<CalendarInfo>>>(catalog.calendars()).value.single()
 
-            assertEquals(listOf("house", color, "house"), listOf(listed.spaceName, listed.color, listed.sharedProjectId))
+            val shown = listOf(listed.spaceName, listed.color, listed.sharedProjectId)
+            assertEquals(listOf("house", color, "house"), shown)
         }
 
         spaces.listed = RepositoryResult.Content(listOf(space(SPACE_A, "Family")))
@@ -1063,7 +1064,8 @@ internal class FiftyProjectsServer(dispatcher: CoroutineDispatcher, var shared: 
         }
         path == "/api/shared-projects/places" -> """{"places":[]}"""
         path == "/api/schema" ->
-            """{"databases":[{"databaseId":"calendars","key":"calendars"},{"databaseId":"projects","key":"projects"}]}"""
+            """{"databases":[{"databaseId":"calendars","key":"calendars"},""" +
+                """{"databaseId":"projects","key":"projects"}]}"""
         path == "/api/databases" -> """{"databases":[{"id":"projects","key":"projects"}]}"""
         path == "/api/calendar/timeline" ->
             """{"timezone":"$PRAGUE","today":"$DAY","now":{"date":"$DAY","time":"10:00"},""" +

@@ -5,8 +5,8 @@ import cz.alldots.app.domain.CalendarEntry
 import cz.alldots.app.domain.CalendarEntryKind
 import cz.alldots.app.domain.CalendarInfo
 import cz.alldots.app.domain.ClockTime
-import cz.alldots.app.domain.ScheduleEditing
 import cz.alldots.app.domain.SHARED_EVENT_COLOR
+import cz.alldots.app.domain.ScheduleEditing
 import cz.alldots.app.domain.Tenant
 import cz.alldots.app.domain.layoutTimeline
 
@@ -31,19 +31,21 @@ internal fun monthsOf(year: Int): List<CalendarMonthState> = (1..MONTHS_IN_YEAR)
  * The colour of the calendar an event belongs to; derived entries follow the system calendar of their kind. A task
  * takes the colour of its project, and is grey without one. An event of a space takes the colour of its project,
  * [SHARED_EVENT_COLOR] without one.
-
  */
 internal class CalendarColors(calendars: List<CalendarInfo>) {
     private val byId = calendars.associateBy { it.tenant to it.id }
     private val bySystem = calendars.filter { it.tenant == Tenant.Personal }
         .mapNotNull { calendar -> calendar.systemKey?.let { it to calendar.color } }.toMap()
 
-    fun of(entry: CalendarEntry): String {
-        if (entry.kind == CalendarEntryKind.TASK) return entry.projectColor ?: DEFAULT_COLOR
+    fun of(entry: CalendarEntry): String = when {
+        entry.kind == CalendarEntryKind.TASK -> entry.projectColor ?: DEFAULT_COLOR
         // A shared project's event has the project's color whatever its calendar; a person's own keeps the calendar's.
-        if (entry.kind == CalendarEntryKind.EVENT && entry.tenant is Tenant.Space) {
-            return entry.projectColor ?: SHARED_EVENT_COLOR
-        }
+        entry.kind == CalendarEntryKind.EVENT && entry.tenant is Tenant.Space ->
+            entry.projectColor ?: SHARED_EVENT_COLOR
+        else -> ofCalendar(entry)
+    }
+
+    private fun ofCalendar(entry: CalendarEntry): String {
         val own = entry.calendarId?.let { byId[entry.tenant to it]?.color }
         val system = when (entry.kind) {
             CalendarEntryKind.SLEEP -> bySystem[SYSTEM_SLEEP]

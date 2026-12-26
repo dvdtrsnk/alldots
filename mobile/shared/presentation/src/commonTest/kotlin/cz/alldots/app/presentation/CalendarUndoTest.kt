@@ -1,6 +1,7 @@
 package cz.alldots.app.presentation
 
 import cz.alldots.app.core.ItemKind
+import cz.alldots.app.core.ProjectRef
 import cz.alldots.app.domain.CalendarEntry
 import cz.alldots.app.domain.CalendarEntryKind
 import cz.alldots.app.domain.CalendarRepository
@@ -8,7 +9,6 @@ import cz.alldots.app.domain.CalendarSchedule
 import cz.alldots.app.domain.ClockTime
 import cz.alldots.app.domain.ItemChange
 import cz.alldots.app.domain.ItemTenants
-import cz.alldots.app.core.ProjectRef
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.Schedule
 import cz.alldots.app.domain.Tenant
