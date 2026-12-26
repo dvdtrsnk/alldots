@@ -172,6 +172,9 @@ export function movedItemsHarness() {
     get runtimePool() {
       return runtimePool;
     },
+    get baseUrl() {
+      return baseUrl;
+    },
     newPerson,
     call,
     newProject,

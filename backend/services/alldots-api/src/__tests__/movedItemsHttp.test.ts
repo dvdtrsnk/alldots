@@ -294,6 +294,8 @@ describe("a request whose item moved", () => {
     const transfer = await endShare(harness.runtimePool, owner, project.id);
     await runTransferStrictly(harness.runtimePool, transfer.id);
     await socket.take("spaces");
+    // The socket is told as soon as its user's access to the space ends, and again when it asks for the closed page.
+    expect(await socket.take("doc:moved")).toMatchObject({ docId: moved.id, itemId: project.dig, movedTo: null });
     socket.ask(moved.id, shared.spaceId);
     expect(await socket.take("doc:moved")).toMatchObject({ docId: moved.id, itemId: project.dig, movedTo: null });
     expect(socket.frames.filter((frame) => frame.type === "reset")).toEqual([]);

@@ -202,7 +202,11 @@ export async function createSyncServer(pool: Pool, options: SyncServerOptions): 
   }
 
   function forgetSpace(client: WebSocket, spaceId: string): void {
-    docSync.closeSpaceDocs(client, spaceId);
+    const identity = identityByClient.get(client);
+    const user = identity && { userId: identity.userId, personalTenantId: identity.tenantId };
+    docSync.closeSpaceDocs(client, spaceId, user).catch((err: unknown) => {
+      logger.error({ err }, "Sync server could not say where a closed page went");
+    });
     invalidationCoalescer.discardSpace(client, spaceId);
   }
 

@@ -1,12 +1,20 @@
 // An edge a late request asks for between an item of the user's personal tenant and one of a space: kept as a row of
 // `personal_space_links` in the personal tenant, since no edge crosses tenants.
-import type { Pool } from "pg";
+import type { Pool, PoolClient } from "pg";
 import { z } from "zod";
 import { withTransaction } from "../db/pool.js";
 import { ConflictError } from "../errors.js";
+import { getItemById } from "../chokePoint/itemsStore.js";
+import { loadRelationEdgeContext } from "../chokePoint/relationEdgeContext.js";
 import type { RelationEdge } from "../chokePoint/relationOps.js";
 import { inPlace, personalPlace, type MovedItemUser, type TenantPlace } from "./locateMovedItem.js";
-import { readSystemSchema } from "./systemSchema.js";
+import {
+  deletePersonalSpaceLink,
+  deletePersonalSpaceLinkOfEnds,
+  lockPointerTargets,
+  upsertPersonalSpaceLink,
+} from "./personalSpaceLinksStore.js";
+import { readSystemSchema, type SystemSchema } from "./systemSchema.js";
 
 export interface PointerEdgeRequest {
   /** The item of the request's path, and the tenant that holds it. */
@@ -32,36 +40,119 @@ interface PointerEnds {
 
 const metadataSchema = z.record(z.string(), z.unknown());
 
-async function pointerEnds(pool: Pool, user: MovedItemUser, request: PointerEdgeRequest): Promise<PointerEnds | null> {
-  return inPlace(user, request.subject, () =>
+interface RelationName {
+  databaseKey: string;
+  relationKey: string;
+  side: "a" | "b";
+  definitionId: string;
+}
+
+/** The relation of `propertyKey` as a pointer names it, by the property on its side a. */
+function relationName(schema: SystemSchema, databaseId: string, propertyKey: string): RelationName | null {
+  const databaseKey = [...schema.databases].find(([, id]) => id === databaseId)?.[0];
+  const definition = schema.properties.get(`${databaseKey}.${propertyKey}`)?.definition;
+  if (!definition) return null;
+  const sideA = [...schema.properties].find(
+    ([, property]) => property.definition?.id === definition.id && property.definition.side === "a",
+  );
+  if (!sideA) return null;
+  const [name, property] = sideA;
+  return {
+    databaseKey: name.slice(0, -property.key.length - 1),
+    relationKey: property.key,
+    side: definition.side,
+    definitionId: definition.id,
+  };
+}
+
+async function databaseOf(client: PoolClient, itemId: string): Promise<string | undefined> {
+  const { rows } = await client.query<{ database_id: string }>(
+    "SELECT database_id FROM items WHERE tenant_id = app_tenant_default() AND id = $1",
+    [itemId],
+  );
+  return rows[0]?.database_id;
+}
+
+/** The relation of a database's property and the key of the database at its other side. */
+interface PointableRelation extends RelationName {
+  targetDatabaseKey: string;
+}
+
+function pointableRelation(
+  pool: Pool,
+  user: MovedItemUser,
+  subject: TenantPlace,
+  databaseId: string,
+  propertyKey: string,
+): Promise<PointableRelation | null> {
+  return inPlace(user, subject, () =>
     withTransaction(pool, async (client) => {
       const schema = await readSystemSchema(client);
-      const { rows } = await client.query<{ database_id: string }>(
-        "SELECT database_id FROM items WHERE tenant_id = app_tenant_default() AND id = $1",
-        [request.subjectId],
-      );
-      const databaseKey = [...schema.databases].find(([, id]) => id === rows[0]?.database_id)?.[0];
-      const definition = schema.properties.get(`${databaseKey}.${request.propertyKey}`)?.definition;
-      if (!definition) return null;
-      const sideA = [...schema.properties].find(
-        ([, property]) => property.definition?.id === definition.id && property.definition.side === "a",
-      );
-      if (!sideA) return null;
-      const [name, property] = sideA;
-      const subject = { tenantId: request.subject.tenantId, id: request.subjectId };
-      const target = { tenantId: request.target.tenantId, id: request.targetId };
-      const [a, b] = definition.side === "a" ? [subject, target] : [target, subject];
-      return {
-        databaseKey: name.slice(0, -property.key.length - 1),
-        relationKey: property.key,
-        itemATenantId: a.tenantId,
-        itemA: a.id,
-        itemBTenantId: b.tenantId,
-        itemB: b.id,
-        definitionId: definition.id,
-      };
+      const name = relationName(schema, databaseId, propertyKey);
+      if (!name) return null;
+      const databaseKey = [...schema.databases].find(([, id]) => id === databaseId)?.[0];
+      const property = schema.properties.get(`${databaseKey}.${propertyKey}`);
+      if (!property) return null;
+      const { targetDatabaseId } = await loadRelationEdgeContext(client, property.id);
+      const targetDatabaseKey = [...schema.databases].find(([, id]) => id === targetDatabaseId)?.[0];
+      return targetDatabaseKey === undefined ? null : { ...name, targetDatabaseKey };
     }),
   );
+}
+
+/** Whether the target is a live item of the database the relation leads to, as the tenant that holds it has it. */
+function isTargetOf(
+  pool: Pool,
+  user: MovedItemUser,
+  target: TenantPlace,
+  targetId: string,
+  databaseKey: string,
+): Promise<boolean> {
+  return inPlace(user, target, () =>
+    withTransaction(pool, async (client) => {
+      const databaseId = (await readSystemSchema(client)).databases.get(databaseKey);
+      if (databaseId === undefined) return false;
+      const item = await getItemById(client, databaseId, targetId);
+      return item !== null && item.deletedAt === null;
+    }),
+  );
+}
+
+/** Whether an item of the database can point at `targetId` of another tenant by the property. */
+export async function canPoint(
+  pool: Pool,
+  user: MovedItemUser,
+  subject: TenantPlace,
+  databaseId: string,
+  propertyKey: string,
+  target: TenantPlace,
+  targetId: string,
+): Promise<boolean> {
+  const relation = await pointableRelation(pool, user, subject, databaseId, propertyKey);
+  return relation !== null && (await isTargetOf(pool, user, target, targetId, relation.targetDatabaseKey));
+}
+
+async function pointerEnds(pool: Pool, user: MovedItemUser, request: PointerEdgeRequest): Promise<PointerEnds | null> {
+  const databaseId = await inPlace(user, request.subject, () =>
+    withTransaction(pool, (client) => databaseOf(client, request.subjectId)),
+  );
+  if (databaseId === undefined) return null;
+  const relation = await pointableRelation(pool, user, request.subject, databaseId, request.propertyKey);
+  if (!relation) return null;
+  const { targetDatabaseKey, side, definitionId } = relation;
+  if (!(await isTargetOf(pool, user, request.target, request.targetId, targetDatabaseKey))) return null;
+  const subject = { tenantId: request.subject.tenantId, id: request.subjectId };
+  const target = { tenantId: request.target.tenantId, id: request.targetId };
+  const [a, b] = side === "a" ? [subject, target] : [target, subject];
+  return {
+    databaseKey: relation.databaseKey,
+    relationKey: relation.relationKey,
+    itemATenantId: a.tenantId,
+    itemA: a.id,
+    itemBTenantId: b.tenantId,
+    itemB: b.id,
+    definitionId,
+  };
 }
 
 function toEdge(ends: PointerEnds, id: string, metadata: unknown): RelationEdge {
@@ -74,20 +165,7 @@ function toEdge(ends: PointerEnds, id: string, metadata: unknown): RelationEdge 
   };
 }
 
-/** Whether an item of the database can point at another tenant by the property. */
-export async function canPoint(
-  pool: Pool,
-  user: MovedItemUser,
-  place: TenantPlace,
-  databaseId: string,
-  propertyKey: string,
-): Promise<boolean> {
-  const schema = await inPlace(user, place, () => withTransaction(pool, readSystemSchema));
-  const databaseKey = [...schema.databases].find(([, id]) => id === databaseId)?.[0];
-  return schema.properties.get(`${databaseKey}.${propertyKey}`)?.definition !== undefined;
-}
-
-/** `null` when the subject's database has no such system relation. */
+/** `null` when the relation is no system relation of the subject or the target is not one of its items. */
 export async function writePointerEdge(
   pool: Pool,
   user: MovedItemUser,
@@ -101,25 +179,7 @@ export async function writePointerEdge(
   if (!ends) return null;
   return inPlace(user, personalPlace(user), () =>
     withTransaction(pool, async (client) => {
-      const { rows } = await client.query<{ id: string; metadata: unknown }>(
-        `INSERT INTO personal_space_links
-           (database_key, relation_key, item_a_tenant_id, item_a, item_b_tenant_id, item_b, metadata)
-         VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb)
-         ON CONFLICT (tenant_id, item_a, item_b, database_key, relation_key)
-           DO UPDATE SET metadata = EXCLUDED.metadata
-         RETURNING id, metadata`,
-        [
-          ends.databaseKey,
-          ends.relationKey,
-          ends.itemATenantId,
-          ends.itemA,
-          ends.itemBTenantId,
-          ends.itemB,
-          JSON.stringify(metadata),
-        ],
-      );
-      const written = rows[0];
-      if (!written) throw new Error("A pointer was not written");
+      const written = await upsertPersonalSpaceLink(client, { ...ends, metadata: JSON.stringify(metadata) });
       return toEdge(ends, written.id, written.metadata);
     }),
   );
@@ -135,15 +195,48 @@ export async function removePointerEdge(
   if (!ends) return null;
   return inPlace(user, personalPlace(user), () =>
     withTransaction(pool, async (client) => {
-      const { rows, rowCount } = await client.query<{ id: string; metadata: unknown }>(
-        `DELETE FROM personal_space_links
-          WHERE tenant_id = app_tenant_default() AND item_a = $1 AND item_b = $2 AND database_key = $3
-            AND relation_key = $4
-          RETURNING id, metadata`,
-        [ends.itemA, ends.itemB, ends.databaseKey, ends.relationKey],
-      );
-      const removed = rows[0];
-      return rowCount && removed ? toEdge(ends, removed.id, removed.metadata) : null;
+      const removed = await deletePersonalSpaceLinkOfEnds(client, ends);
+      return removed ? toEdge(ends, removed.id, removed.metadata) : null;
     }),
   );
+}
+
+/** The pointers one relation of an item has, for a write that sets the relation anew. */
+export interface OwnPointers {
+  /** The items they lead to. */
+  readonly targetIds: readonly string[];
+  /** Deletes them, but one that leads to `keptTargetId`. */
+  remove(keptTargetId: string | null): Promise<void>;
+}
+
+export async function readOwnPointers(
+  pool: Pool,
+  user: MovedItemUser,
+  subject: TenantPlace,
+  subjectId: string,
+  propertyKey: string,
+): Promise<OwnPointers> {
+  const none: OwnPointers = { targetIds: [], remove: async () => {} };
+  const databaseId = await inPlace(user, subject, () =>
+    withTransaction(pool, (client) => databaseOf(client, subjectId)),
+  );
+  if (databaseId === undefined) return none;
+  const relation = await pointableRelation(pool, user, subject, databaseId, propertyKey);
+  if (!relation) return none;
+  const end = { ...relation, itemId: subjectId };
+  const read = () =>
+    inPlace(user, personalPlace(user), () => withTransaction(pool, (client) => lockPointerTargets(client, end)));
+  const found = await read();
+  if (found.length === 0) return none;
+  return {
+    targetIds: found.map((pointer) => pointer.itemId),
+    remove: (keptTargetId) =>
+      inPlace(user, personalPlace(user), () =>
+        withTransaction(pool, async (client) => {
+          for (const pointer of await lockPointerTargets(client, end)) {
+            if (pointer.itemId !== keptTargetId) await deletePersonalSpaceLink(client, pointer.id);
+          }
+        }),
+      ),
+  };
 }

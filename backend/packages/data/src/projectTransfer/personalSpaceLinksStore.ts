@@ -117,3 +117,60 @@ export async function deletePersonalSpaceLink(client: PoolClient, id: string): P
   );
   requireAffectedRows(result, "personal_space_links delete");
 }
+
+export interface PointerEnd {
+  databaseKey: string;
+  relationKey: string;
+  /** The side of the relation the item is on. */
+  side: "a" | "b";
+  itemId: string;
+}
+
+/** The pointer of two items by one relation, written again with the metadata given. */
+export async function upsertPersonalSpaceLink(
+  client: PoolClient,
+  link: Omit<PersonalSpaceLinkInput, "id">,
+): Promise<{ id: string; metadata: unknown }> {
+  const { rows } = await client.query<{ id: string; metadata: unknown }>(
+    `INSERT INTO personal_space_links
+       (database_key, relation_key, item_a_tenant_id, item_a, item_b_tenant_id, item_b, metadata)
+     VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb)
+     ON CONFLICT (tenant_id, item_a, item_b, database_key, relation_key)
+       DO UPDATE SET metadata = EXCLUDED.metadata
+     RETURNING id, metadata`,
+    [link.databaseKey, link.relationKey, link.itemATenantId, link.itemA, link.itemBTenantId, link.itemB, link.metadata],
+  );
+  const written = rows[0];
+  if (!written) throw new Error("A pointer was not written");
+  return written;
+}
+
+/** `null` when there is no pointer between the two. */
+export async function deletePersonalSpaceLinkOfEnds(
+  client: PoolClient,
+  link: Pick<PersonalSpaceLinkInput, "databaseKey" | "relationKey" | "itemA" | "itemB">,
+): Promise<{ id: string; metadata: unknown } | null> {
+  const { rows, rowCount } = await client.query<{ id: string; metadata: unknown }>(
+    `DELETE FROM personal_space_links
+      WHERE tenant_id = app_tenant_default() AND item_a = $1 AND item_b = $2 AND database_key = $3
+        AND relation_key = $4
+      RETURNING id, metadata`,
+    [link.itemA, link.itemB, link.databaseKey, link.relationKey],
+  );
+  return rowCount ? (rows[0] ?? null) : null;
+}
+
+/** The items the pointers of one relation of an item lead to, each pointer locked to the end of the transaction. */
+export async function lockPointerTargets(
+  client: PoolClient,
+  end: PointerEnd,
+): Promise<{ id: string; itemId: string }[]> {
+  const [own, other] = end.side === "a" ? ["item_a", "item_b"] : ["item_b", "item_a"];
+  const { rows } = await client.query<{ id: string; item_id: string }>(
+    `SELECT id, ${other} AS item_id FROM personal_space_links
+      WHERE tenant_id = app_tenant_default() AND ${own} = $1 AND database_key = $2 AND relation_key = $3
+      ORDER BY id FOR UPDATE`,
+    [end.itemId, end.databaseKey, end.relationKey],
+  );
+  return rows.map((row) => ({ id: row.id, itemId: row.item_id }));
+}

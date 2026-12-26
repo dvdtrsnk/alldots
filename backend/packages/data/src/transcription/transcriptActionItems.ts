@@ -89,6 +89,22 @@ async function lockLiveTranscript(client: PoolClient, transcriptId: string): Pro
   return transcript && !transcript.deletedAt ? transcript : null;
 }
 
+function actionItemTaskKey(transcriptId: string, actionItemId: number | string): string {
+  return `transcript-action-item:${transcriptId}:${actionItemId}`;
+}
+
+/** The live task made of an action item in the tenant in scope; `null` when there is none. */
+export async function findActionItemTask(
+  client: PoolClient,
+  transcriptId: string,
+  actionItemId: string,
+): Promise<string | null> {
+  const tasks = await getDatabaseByModuleId(client, TASKS_MODULE_ID);
+  const key = actionItemTaskKey(transcriptId, actionItemId);
+  const task = tasks && (await itemsStore.findIdempotentReplay(client, tasks.id, key, { requireLive: true }));
+  return task?.id ?? null;
+}
+
 export interface ActionItemTaskRequest {
   transcriptId: string;
   actionItemId: number;
@@ -122,7 +138,7 @@ export async function createActionItemTask(
   // The seed gives every tenant both.
   if (!tasks || !sourceEvents) throw new Error("The Tasks database or its 'sourceEvents' relation is missing");
   const eventId = await readLiveTranscriptEventId(client, transcript.databaseId, transcript.id);
-  const idempotencyKey = `transcript-action-item:${transcript.id}:${input.actionItemId}`;
+  const idempotencyKey = actionItemTaskKey(transcript.id, input.actionItemId);
   const replayed = await itemsStore.findIdempotentReplay(client, tasks.id, idempotencyKey, { requireLive: true });
   const date = input.date ?? actionItem.due;
   const task = await createItemWithRelationsWithClient(

@@ -134,6 +134,13 @@ export function isPageInsertPath(pathname: string): boolean {
   return PAGE_INSERT_PATH.test(pathname);
 }
 
+async function readInsertBody(req: IncomingMessage): Promise<Record<string, unknown>> {
+  const body = requireJsonObjectBody(await readJsonBody(req, { maxBytes: MAX_INSERT_BODY_BYTES }));
+  const unexpected = Object.keys(body).find((key) => !["placement", "markdown", "blockIds"].includes(key));
+  if (unexpected !== undefined) throw new ValidationError("Unexpected insert field", { field: unexpected });
+  return body;
+}
+
 /**
  * A bespoke listener because it accepts two kinds of caller:
  * - an MCP run credential (resolved by `resolveRunCredentialCaller`, as for `/mcp`), written
@@ -154,13 +161,13 @@ export function createPageInsertRequestListener(
     try {
       // Group 1 of PAGE_INSERT_PATH is not optional.
       const rawItemId = PAGE_INSERT_PATH.exec(url.pathname)?.[1] ?? "";
-      let body: Record<string, unknown> = {};
+      let body: Record<string, unknown> | undefined;
       const insert = (actorId: string, credentialCaller: RunCredentialCaller | null, markdown: unknown) => {
         const input = {
           itemId: assertUuid(rawItemId, "id"),
-          placement: body.placement,
+          placement: body?.placement,
           markdown,
-          blockIds: body.blockIds,
+          blockIds: body?.blockIds,
         };
         return retryingTransientConflicts(() =>
           credentialCaller !== null
@@ -173,28 +180,26 @@ export function createPageInsertRequestListener(
         caller = await resolvePageWriteCaller(pool, req, grantedCapabilities, spaceId);
         const { credentialCaller, userId, run } = caller;
         return run(async () => {
-          body = requireJsonObjectBody(await readJsonBody(req, { maxBytes: MAX_INSERT_BODY_BYTES }));
-          const unexpected = Object.keys(body).find((key) => !["placement", "markdown", "blockIds"].includes(key));
-          if (unexpected !== undefined) throw new ValidationError("Unexpected insert field", { field: unexpected });
+          body = await readInsertBody(req);
           return insert(userId, credentialCaller, body.markdown);
         });
       };
       const inserted = await first().catch(async (error: unknown) => {
         // A run credential gets the refusal: only a session user's own tenants are searched.
         if (caller?.credentialCaller) throw error;
+        // A body that was read and refused is refused wherever its page is.
+        if (req.readableDidRead && body === undefined) throw error;
         return writeMovedPage(
           pool,
           { req, res, spaceId, itemId: rawItemId.toLowerCase() },
           error,
           async () => {
             // A space the user has left refuses before the body is read.
-            if (!req.readableDidRead) {
-              body = requireJsonObjectBody(await readJsonBody(req, { maxBytes: MAX_INSERT_BODY_BYTES }));
-            }
+            body ??= await readInsertBody(req);
             return typeof body.markdown === "string" ? body.markdown : "";
           },
           (actorId, run, translated) =>
-            run(() => insert(actorId, null, translated === "" ? body.markdown : translated)),
+            run(() => insert(actorId, null, translated === "" ? body?.markdown : translated)),
         );
       });
       sendJson(res, 200, inserted);
@@ -306,6 +311,10 @@ export function createPageReplaceRequestListener(
       };
       const replaced = await first().catch(async (error: unknown) => {
         if (caller?.credentialCaller) throw error;
+        // A body that was read and refused is refused wherever its page is.
+        if (req.readableDidRead && markdown === undefined) throw error;
+        // Without a usable precondition the first refusal stands.
+        if (!STRONG_ETAG.test(req.headers["if-match"] ?? "")) throw error;
         expectedEtag = ifMatchEtag(req);
         if (expectedEtag === null) throw error;
         return writeMovedPage(

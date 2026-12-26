@@ -90,7 +90,10 @@
   queue job envelope stamped from the producer's scope, a NOTIFY payload stamped by its
   publisher, an internal-token-authenticated caller cross-checked against a row visible
   in that tenant, an MCP run credential, and a router function resolving an external
-  identifier (a Graph subscription id, a Gmail address) to its tenant. Three claims become a
+  identifier (a Graph subscription id, a Gmail address) to its tenant. So are the tenant that
+  holds an item a session user's request names, among the user's own tenant and the spaces of
+  their active memberships, and the personal tenant of the former owner of a space whose project's
+  return has committed (`adapter/movedItems.ts`, and `doc:moved` on the socket). Three claims become a
   source once a membership read by the server confirms them, and are then not a finding: the
   space id of a space-scoped path, after the session user's active membership in it; the space
   a Semp chat's `space.*` tool names, after the run actor's active `owner` membership; and a
@@ -129,7 +132,7 @@
   ETag/304 check taken before the tenant check. A difference is critical, because it
   tells the caller that the foreign row exists. The one exception is a session user who is a member of the tenant that
   holds the item: a request for an item that moved between their tenants is answered `410 item_moved` or followed
-  there (`adapter/movedItems.ts`).
+  there (`adapter/movedItems.ts`), and a socket using its page is sent `doc:moved`.
 - The SQL-injection finding of `tasks/security.md` item 2 (critical) covers test code, DDL
   and trigger or function bodies. Where a statement cannot take parameters, quote inside
   Postgres (`format('%I')`, `format('%L')`) or pass the value through a table or setting.

@@ -916,7 +916,7 @@ describe("createDocSyncRegistry in a space", () => {
   it("does not subscribe a socket that loses the space while its open is still being checked", async () => {
     const socket = new FakeSocket();
     const opening = registry.handleOpen(socket as unknown as never, spaceId, docId, member);
-    registry.closeSpaceDocs(socket as unknown as never, spaceId);
+    void registry.closeSpaceDocs(socket as unknown as never, spaceId, undefined);
     await opening;
     expect(socket.sent).toHaveLength(0);
 

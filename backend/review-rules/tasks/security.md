@@ -28,7 +28,8 @@ Check for security vulnerabilities:
    tenancy rules in `rules.md`: tenant identity from an untrusted source, a scope-less
    query that reaches other tenants' rows, an unconfined `SECURITY DEFINER` function, a
    response that differs for a foreign id versus a random id, a unique key that is an
-   existence oracle.
+   existence oracle. Following an item that moved between the tenants of the session user is
+   the exception `rules.md` states.
 10. A change that weakens enforcement — critical: a runtime role gaining `BYPASSRLS`,
     superuser or table ownership; RLS disabled, or a tenant policy dropped or loosened,
     on a tenant table; a tenant-classified table reclassified global without the linked
