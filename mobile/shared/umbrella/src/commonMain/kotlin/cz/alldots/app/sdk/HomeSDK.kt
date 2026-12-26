@@ -371,28 +371,28 @@ class HomeSDK(
     private val mergedHabits =
         MergedHabitsRepository(HttpHabitsRepository(auth.api), shared) { HttpHabitsRepository(space(it).api) }
 
-    private val mergedTasks = MergedTaskRepository(work.tasks, shared) { space(it).tasks }
-
-    private val workViewModels = WorkViewModelFactory(
-        mergedTasks,
-        tenantItems,
-        shared.catalog,
-        auth.api.changes,
-        DetailRepositories(work.attendance, mergedHabits),
-        merge(syncChanges.changes(SyncTopic.CALENDAR), syncChanges.changes(SyncTopic.INVITATIONS)),
-        calendarChanges,
-        undo,
-        auth.api.enabledAppModules,
-        lists = mergedTasks,
-        tenants = shared.tenants,
-        me = { (auth.status.value as? SessionStatus.SignedIn)?.session?.user?.id },
-        directoryOf = { space(it).directory },
-        lostSpaces = auth.api.lostSpaces,
-        spaceChanges = syncChanges.changesOfSpaces(SyncTopic.ITEMS),
-        sharing = eventSharing,
-        merges = eventMerges,
-        choices = ProjectChoices(Tenant.Personal, shared.catalog, shared.moves),
-    )
+    private val workViewModels = MergedTaskRepository(work.tasks, shared) { space(it).tasks }.let { tasks ->
+        WorkViewModelFactory(
+            tasks,
+            tenantItems,
+            shared.catalog,
+            auth.api.changes,
+            DetailRepositories(work.attendance, mergedHabits),
+            merge(syncChanges.changes(SyncTopic.CALENDAR), syncChanges.changes(SyncTopic.INVITATIONS)),
+            calendarChanges,
+            undo,
+            auth.api.enabledAppModules,
+            lists = tasks,
+            tenants = shared.tenants,
+            me = { (auth.status.value as? SessionStatus.SignedIn)?.session?.user?.id },
+            directoryOf = { space(it).directory },
+            lostSpaces = auth.api.lostSpaces,
+            spaceChanges = syncChanges.changesOfSpaces(SyncTopic.ITEMS),
+            sharing = eventSharing,
+            merges = eventMerges,
+            choices = ProjectChoices(Tenant.Personal, shared.catalog, shared.moves),
+        )
+    }
 
     /** The Tasks screen. [today] is `yyyy-MM-dd`, asked again whenever the screen groups its tasks. */
     fun tasksViewModel(today: () -> String, start: TasksStart): TasksViewModel =

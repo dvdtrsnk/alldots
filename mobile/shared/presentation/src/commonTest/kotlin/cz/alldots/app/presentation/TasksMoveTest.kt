@@ -152,6 +152,24 @@ class TasksMoveTest : MainDispatcherTest() {
         assertEquals(1, moves.moves.size)
     }
 
+    @Test fun `a waiting move of a task that left the list is reported as not made`() = runTest(dispatcher) {
+        val (first, second) = listOf("a", "b").map { aTask(it, project = OWN_PROJECT) }
+        shared.tasks = listOf(first, second)
+        val vm = tasks()
+        runCurrent()
+        vm.onAction(TasksAction.Batch(listOf("a", "b").map { TasksAction.MoveToProject(it, SHARED_PROJECT.id) }))
+        runCurrent()
+
+        shared.tasks = listOf(first)
+        vm.onAction(TasksAction.Refresh)
+        runCurrent()
+        vm.onAction(TasksAction.ConfirmMove)
+        runCurrent()
+
+        assertEquals(listOf("a"), moves.previews.map { it.first })
+        assertEquals(FailureKind.REJECTED, vm.state.value.notice)
+    }
+
     @Test fun `a refusal and a missing connection are shown and the row stays`() = runTest(dispatcher) {
         val cases = listOf<Pair<RepositoryResult<ItemMoveOutcome<ItemMovePreview>>, ItemMoveView>>(
             RepositoryResult.Content(ItemMoveOutcome.Refused(ItemMoveRefusal.OWNER_REQUIRED))

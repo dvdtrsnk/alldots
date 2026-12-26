@@ -356,7 +356,12 @@ class TasksViewModel internal constructor(
         val flow = moveFlow ?: return
         if (!state.value.move.admits(asked)) return
         generateSequence { moveQueue.removeFirstOrNull() }
-            .firstNotNullOfOrNull { next -> loaded.named(next.taskId)?.let { next to it } }
+            .firstNotNullOfOrNull { next ->
+                val task = loaded.named(next.taskId)
+                // A load since the move was asked took the task off the list: say that it was not moved.
+                if (task == null) update { it.copy(notice = FailureKind.REJECTED) }
+                task?.let { next to it }
+            }
             ?.let { (next, task) -> start(flow, next, task) }
     }
 
