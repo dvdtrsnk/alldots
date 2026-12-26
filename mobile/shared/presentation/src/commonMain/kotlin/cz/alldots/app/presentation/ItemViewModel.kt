@@ -353,13 +353,7 @@ class ItemViewModel internal constructor(
                 writesParent(action.propertyKey) -> moveParent(action.targetId)
                 bringsFirst(action) -> Unit
                 movesToProject(action) -> Unit
-                else -> {
-                val shown = shownTarget(action.propertyKey)
-                val now = RelationTarget(action.targetId, databaseKey = null, title = "", color = null)
-                mutate(action.propertyKey, afterDone = { seenTargets(action.propertyKey, listOf(now)) }) {
-                    picker.target(action.propertyKey, action.targetId, shown)
-                }
-                }
+                else -> addTarget(action)
             }
             is ItemAction.Edit.RemoveTarget ->
                 if (writesParent(action.propertyKey)) {
@@ -371,6 +365,14 @@ class ItemViewModel internal constructor(
                         }
                     }
                 }
+        }
+    }
+
+    private fun addTarget(action: ItemAction.Edit.AddTarget) {
+        val shown = shownTarget(action.propertyKey)
+        val now = RelationTarget(action.targetId, databaseKey = null, title = "", color = null)
+        mutate(action.propertyKey, afterDone = { seenTargets(action.propertyKey, listOf(now)) }) {
+            picker.target(action.propertyKey, action.targetId, shown)
         }
     }
 
