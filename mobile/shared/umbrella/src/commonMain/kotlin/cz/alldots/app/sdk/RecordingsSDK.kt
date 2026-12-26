@@ -16,6 +16,8 @@ import cz.alldots.app.presentation.RecordingsViewModelFactory
 import cz.alldots.app.presentation.TranscriptViewModel
 import kotlinx.coroutines.flow.merge
 
+internal class RecordingDevices(val recorder: AudioRecorder, val seats: PlayerSeats)
+
 /**
  * The recordings list, the recorder, the transcript and the page of an event; [HomeSDK.recordings] hands it out.
  * [recorder] is the device's microphone and [seats] share its speaker.
@@ -38,8 +40,7 @@ class RecordingsSDK internal constructor(private val factory: RecordingsViewMode
         fun create(
             api: AuthenticatedApi,
             details: ItemRepository,
-            recorder: AudioRecorder,
-            seats: PlayerSeats,
+            devices: RecordingDevices,
             shared: SharedContent,
             syncChanges: SyncChanges,
         ): RecordingsSDK {
@@ -50,8 +51,8 @@ class RecordingsSDK internal constructor(private val factory: RecordingsViewMode
                     data.transcripts,
                     data.meetings,
                     details,
-                    recorder,
-                    seats,
+                    devices.recorder,
+                    devices.seats,
                     merge(api.changes.events, syncChanges.changesOfSpaces(SyncTopic.ITEMS)),
                     api.enabledAppModules,
                     api.switchedOffAppModules,

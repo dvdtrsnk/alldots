@@ -20,6 +20,8 @@ import cz.alldots.app.presentation.ProfileViewModel
 import cz.alldots.app.presentation.TrashViewModel
 import kotlinx.coroutines.flow.Flow
 
+internal class AccountSources(val reads: CollectionReads, val shared: SharedContent)
+
 /** The profile and the account screens below it; [HomeSDK.account] hands it out. */
 class AccountSDK internal constructor(private val factory: AccountViewModelFactory) {
 
@@ -40,16 +42,15 @@ class AccountSDK internal constructor(private val factory: AccountViewModelFacto
         fun create(
             api: AuthenticatedApi,
             auth: AuthRepository,
-            reads: CollectionReads,
+            sources: AccountSources,
             offline: OfflineStatusSource,
-            shared: SharedContent,
             sharedChanges: Flow<Unit>,
         ): AccountSDK = AccountSDK(
             AccountViewModelFactory(
                 account = HttpAccountRepository(api),
                 notifications = HttpAccountNotificationRepository(api),
                 usage = HttpAccountUsageRepository(api),
-                trash = MergedTrashRepository(HttpAccountTrashRepository(api, reads), shared),
+                trash = MergedTrashRepository(HttpAccountTrashRepository(api, sources.reads), sources.shared),
                 auth = auth,
                 appModules = HttpAppModulesRepository(api),
                 changes = api.changes.events,

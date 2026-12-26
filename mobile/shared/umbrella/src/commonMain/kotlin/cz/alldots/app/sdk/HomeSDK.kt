@@ -275,9 +275,8 @@ class HomeSDK(
     val account: AccountSDK = AccountSDK.create(
         auth.api,
         auth,
-        collectionReads,
+        AccountSources(collectionReads, shared),
         offline ?: NoOfflineStatus,
-        shared,
         syncChanges.changesOfSpaces(SyncTopic.ITEMS),
     )
 
@@ -546,8 +545,7 @@ class HomeSDK(
     val recordings: RecordingsSDK = RecordingsSDK.create(
         auth.api,
         work.details,
-        recorder,
-        playerSeats,
+        RecordingDevices(recorder, playerSeats),
         shared,
         syncChanges,
     )
