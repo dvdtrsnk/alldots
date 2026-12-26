@@ -193,10 +193,13 @@ class ScriptedTenants(offline: OfflineLayer? = null) {
                         put("timezone", "UTC")
                         put("name", "space of ${project.name}")
                         put("locale", "en")
-                        put("project", buildJsonObject {
-                            put("id", project.id)
-                            put("name", project.name)
-                        })
+                        put(
+                            "project",
+                            buildJsonObject {
+                                put("id", project.id)
+                                put("name", project.name)
+                            }
+                        )
                     },
                 )
             }
@@ -221,21 +224,27 @@ class ScriptedTenants(offline: OfflineLayer? = null) {
     private fun copies() = buildJsonObject {
         putJsonArray("copies") {
             copies.forEach { (space, original, copy) ->
-                add(buildJsonObject {
-                    put("spaceId", space)
-                    put("originalId", original)
-                    put("copyId", copy)
-                })
+                add(
+                    buildJsonObject {
+                        put("spaceId", space)
+                        put("originalId", original)
+                        put("copyId", copy)
+                    }
+                )
             }
         }
     }
 
     private fun databases(tenant: String) = buildJsonObject {
         putJsonArray("databases") {
-            DATABASES.forEach { key -> add(buildJsonObject {
-                put("id", databaseId(tenant, key))
-                put("key", key)
-            }) }
+            DATABASES.forEach { key ->
+                add(
+                    buildJsonObject {
+                        put("id", databaseId(tenant, key))
+                        put("key", key)
+                    }
+                )
+            }
         }
     }
 

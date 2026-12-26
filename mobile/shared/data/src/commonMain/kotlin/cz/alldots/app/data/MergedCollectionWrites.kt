@@ -80,7 +80,7 @@ class MergedCollectionWrites(
         if (tenant == own || key == null) return RepositoryResult.Content(database)
         return schemaOf(tenant).then { schema ->
             schema.database(key)?.let { RepositoryResult.Content(it) }
-            ?: RepositoryResult.Failure(FailureKind.NOT_FOUND)
+                ?: RepositoryResult.Failure(FailureKind.NOT_FOUND)
         }
     }
 

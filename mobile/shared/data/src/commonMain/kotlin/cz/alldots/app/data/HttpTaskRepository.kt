@@ -25,8 +25,8 @@ internal class HttpTaskRepository(
     override suspend fun tasks(scope: TaskScope, assignee: String?): RepositoryResult<List<WorkItem>> =
         items.databaseId(WorkKeys.TASKS).then { database ->
             items.queryAll(database, taskListQuery(scope, assignee)).map { found ->
-            found.map { it.toWorkItem(ItemKind.TASK) }
-        }
+                found.map { it.toWorkItem(ItemKind.TASK) }
+            }
         }
 
     override suspend fun create(task: NewTask): RepositoryResult<WorkItem> =
