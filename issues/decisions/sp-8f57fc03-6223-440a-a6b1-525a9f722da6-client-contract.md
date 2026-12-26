@@ -12,7 +12,8 @@ and no client says the word.
 ## 1. The sharing of a project
 
 Server: sp-5ba81059-535d-4c56-b30e-f5b11f5880d3. The path takes the id of any project the person can read, in the personal tenant or in a
-space, at `/api/projects/...` without a space in the path.
+space, at `/api/projects/...` without a space in the path. A project that a space made by hand holds has no sharing: every route here
+answers `404 not_found`, also to a person who can read it.
 
 ### The state
 
@@ -35,7 +36,8 @@ space, at `/api/projects/...` without a space in the path.
   `failure` is `null` except in `failed`. In `none` the role is `owner`.
 - `failed` with `share`: the project is as it was before, and a new `POST` tries again. `failed` with `return`: the project is still
   shared, and a new `POST .../end` tries again.
-- `failure.reason` is `null` when nothing but a new try helps. With `eventsNotSaved` and `calendarSignIn` a new try would end the same way, and
+- `failure.reason` is `null` when nothing but a new try helps. One case is not told apart: an event already in its calendar whose later
+  change waits for a sign-in (one that only its calendar changes, or a change of guests) ends the share as `no_progress` with the reason `null`. With `eventsNotSaved` and `calendarSignIn` a new try would end the same way, and
   `failure.events` names what stands in the way, as in the preview below. Both are read anew for each answer, so once the person has dealt with every
   event the reason is `null` and a new try can work. `storageFull`: the server has no room for a copy of the files now; `events` is `[]`.
   A failed `share` has any of the three, a failed `return` `calendarSignIn` or `storageFull`; its events are items of the space.
@@ -92,7 +94,7 @@ account) are `null` when there is none. An app built before sp-82e201e5-b328-4b0
 understand and shows its ordinary failure. `databaseKey` is a system database's key and `databaseName` is `null`; for a database the
 person made it is the other way round; `staysYours.links` never holds `threads` or `emails`. `mailThreads` are conversations, copied whole and followed later. `lockedEvents` are the events among `shared.events` of which only
 their calendar changes name, date and times, time zone, place, description, link, repetition, calendar, guests, trash and restore (section 8). `copied` people and companies go with every value and their notes; `copied.healthRecords` are the records linked to the project or a subproject, shown whole and followed later (sp-09838d58-02a7-4449-ae5b-3ebc3f79698d). `staysYours.links` counts a health record only when it is linked to something in the project and not to a project itself. `connectedCalendarEvents` are the events among `shared.events` that stay in the owner's Google or
-other connected calendar. Subprojects are always counted in `shared`, but for those already shared on their own: sharing has no choice of parts.
+other connected calendar, without those still waiting to be saved there. Subprojects are always counted in `shared`, but for those already shared on their own: sharing has no choice of parts.
 
 ### Subprojects
 

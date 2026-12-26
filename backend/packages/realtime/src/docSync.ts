@@ -60,8 +60,11 @@ export interface DocSyncRegistry {
   ): Promise<void>;
   handleClose(ws: WebSocket, docId: string): void;
   handleSocketClosed(ws: WebSocket): void;
-  /** Closes the socket's documents of one space, as when its user's membership ends. */
-  closeSpaceDocs(ws: WebSocket, spaceId: string): void;
+  /**
+   * Closes the socket's documents of one space, as when its user's membership ends, and tells `user` where a page whose
+   * item left the space is now.
+   */
+  closeSpaceDocs(ws: WebSocket, spaceId: string, user: MovedItemUser | undefined): Promise<void>;
   /**
    * `tenantId` is the socket's personal tenant and `actingUserId` its verified user; the document writes of the frame
    * are attributed to it. A document the socket opened in a space is used as the member `memberOf` names, or not at
@@ -337,13 +340,13 @@ export function createDocSyncRegistry(pool: Pool): DocSyncRegistry {
       openDocsByClient.delete(ws);
     },
 
-    closeSpaceDocs(ws, spaceId) {
+    async closeSpaceDocs(ws, spaceId, user) {
       for (const [docId, tenantId] of [...(openingSpaceDocsByClient.get(ws) ?? [])]) {
         if (tenantId === spaceId) openingSpaceDocsByClient.get(ws)?.delete(docId);
       }
-      for (const [docId, tenantId] of [...(openDocsByClient.get(ws) ?? [])]) {
-        if (tenantId === spaceId) unsubscribe(ws, docId);
-      }
+      const closed = [...(openDocsByClient.get(ws) ?? [])].filter(([, tenantId]) => tenantId === spaceId);
+      for (const [docId] of closed) unsubscribe(ws, docId);
+      for (const [docId] of closed) await tellMoved(ws, user, spaceId, docId);
     },
 
     async handleBinaryFrame(ws, tenantId, docId, payload, actingUserId, memberOf) {
@@ -397,6 +400,8 @@ export function createDocSyncRegistry(pool: Pool): DocSyncRegistry {
           });
           if (!answer) {
             unsubscribe(ws, docId);
+            const user = actingUserId === undefined ? undefined : { userId: actingUserId, personalTenantId: tenantId };
+            await tellMoved(ws, user, subscribed, docId);
             return;
           }
           sendFrame(ws, docId, answer.value);
