@@ -4,6 +4,7 @@ import cz.alldots.app.core.FailureKind
 import cz.alldots.app.core.ProjectRef
 import cz.alldots.app.core.SpaceRole
 import cz.alldots.app.domain.CloseSubprojects
+import cz.alldots.app.domain.CollectionDatabase
 import cz.alldots.app.domain.CollectionItem
 import cz.alldots.app.domain.CollectionPage
 import cz.alldots.app.domain.FieldValue
@@ -13,6 +14,7 @@ import cz.alldots.app.domain.PersonalLinks
 import cz.alldots.app.domain.PersonalLinksRepository
 import cz.alldots.app.domain.ProjectContext
 import cz.alldots.app.domain.ProjectMoveOutcome
+import cz.alldots.app.domain.PropertyKind
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.SpaceAccess
 import cz.alldots.app.domain.Tenant
@@ -42,6 +44,11 @@ private class SectionCase(
     val takes: Boolean,
     val flat: Boolean = false,
     val access: SpaceAccess? = null,
+    /** The projects the server holds besides the parent, and those the list's filter matches. */
+    val others: List<CollectionItem>? = null,
+    val matched: List<CollectionItem>? = null,
+    val board: Boolean = false,
+    val database: CollectionDatabase = sectionedProjects,
 )
 
 /** What a person who only reads a shared project still places, and how a list of several tenants moves and opens. */
@@ -60,6 +67,7 @@ class SharedPlaceViewerTest : ProjectSectionsTestBase() {
     }
 
     private val viewer = SpaceAccess { SpaceRole.VIEWER }
+    private val editor = SpaceAccess { SpaceRole.EDITOR }
 
     private fun TestScope.openShared(
         access: SpaceAccess? = null,
@@ -90,29 +98,62 @@ class SharedPlaceViewerTest : ProjectSectionsTestBase() {
         vm.close()
     }
 
-    @Test fun `a row takes another section exactly when a move to it writes`() {
+    private fun sectionCases(): List<SectionCase> {
         val derived = otherProject.copy(origins = mapOf("tags" to ValueOrigin(ValueKind.DERIVED, emptyList(), null)))
-        val cases = listOf(
+        return listOf(
             SectionCase("an own project", otherProject, takes = true),
             SectionCase("an own subproject", childProject, takes = true),
             SectionCase("a shared root only read", readOnlyRoot(), takes = true),
             SectionCase("a read-only subproject in the tree", readOnlySubproject(), takes = false),
             SectionCase("a shared root in a flat list", readOnlyRoot(), takes = true, flat = true),
             SectionCase("a read-only subproject in a flat list", readOnlySubproject(), takes = true, flat = true),
+            SectionCase("an editor's subproject", childProject.copy(tenant = SPACE), takes = true, access = editor),
+            SectionCase(
+                "a read-only subproject whose parent is not loaded",
+                readOnlySubproject(),
+                takes = true,
+                others = emptyList(),
+            ),
+            SectionCase(
+                "a dimmed project",
+                parentProject,
+                takes = false,
+                others = listOf(childProject),
+                matched = listOf(childProject),
+            ),
+            SectionCase("a board", otherProject, takes = false, board = true),
+            SectionCase(
+                "an item of another database in a list only read",
+                otherProject,
+                takes = false,
+                access = viewer,
+                database = sectionedProjects.copy(id = peopleDb.id, key = peopleDb.key),
+            ),
             SectionCase("a derived area", derived, takes = false),
             SectionCase("an own project of a space only read", otherProject, takes = false, access = viewer),
             SectionCase("a shared root of a space only read", readOnlyRoot(), takes = true, access = viewer),
         )
-        for (case in cases) {
+    }
+
+    @Test fun `a row takes another section exactly when a move to it writes`() {
+        for (case in sectionCases()) {
             runTest(dispatcher) {
                 fake.updates.clear()
                 fake.projectMoves.clear()
-                all = listOf(parentProject, case.item).distinctBy { it.id }
-                matching = all
-                val vm = openShared(case.access, if (case.flat) FLAT else WHOLE)
-                assertEquals(case.flat, vm.state.value.sections.all { it.tree.isEmpty() }, case.name)
+                database = case.database
+                all = (case.others ?: listOf(parentProject)).plus(case.item).distinctBy { it.id }
+                matching = case.matched ?: all
+                val target = when {
+                    case.flat -> FLAT
+                    else -> CollectionTarget.Whole(case.database.key, null)
+                }
+                val vm = openShared(case.access, target)
+                if (case.board) vm.onAction(CollectionAction.SelectLayout(CollectionLayout.BOARD))
+                runCurrent()
 
-                val row = vm.state.value.sections.flatMap { it.rows }.first { it.id == case.item.id }
+                val sections = vm.state.value.sections
+                val row = sections.flatMap { it.tree.map { nested -> nested.row } + it.rows }
+                    .first { it.id == case.item.id }
                 vm.moveToSection(case.item.id, "", "b")
                 runCurrent()
 
@@ -124,11 +165,19 @@ class SharedPlaceViewerTest : ProjectSectionsTestBase() {
     }
 
     @Test fun `rows shown before the person can only read stop taking another section`() = runTest(dispatcher) {
-        for (target in listOf(WHOLE, FLAT)) {
+        val gallery = sectionedProjects.copy(
+            properties = sectionedProjects.properties +
+                filesDb.properties.first { it.kind == PropertyKind.FILE || it.kind == PropertyKind.IMAGE },
+        )
+        for ((target, layout) in listOf(WHOLE to null, FLAT to null, WHOLE to CollectionLayout.GALLERY)) {
+            database = if (layout == null) sectionedProjects else gallery
             all = listOf(otherProject)
             matching = all
             val access = SpaceAccess { SpaceRole.EDITOR }
             val vm = openShared(access, target)
+            if (layout != null) vm.onAction(CollectionAction.SelectLayout(layout))
+            runCurrent()
+            assertEquals(layout ?: CollectionLayout.LIST, vm.state.value.layout)
             val before = vm.state.value.sections.flatMap { it.rows }.single().takesNewSection
 
             access.writeRefused()
@@ -136,7 +185,7 @@ class SharedPlaceViewerTest : ProjectSectionsTestBase() {
 
             val rows = vm.state.value.sections.flatMap { it.rows + it.tree.map { row -> row.row } }
             assertTrue(before)
-            assertTrue(rows.none { it.takesNewSection }, target.toString())
+            assertTrue(rows.none { it.takesNewSection }, "$target $layout")
             vm.close()
         }
     }

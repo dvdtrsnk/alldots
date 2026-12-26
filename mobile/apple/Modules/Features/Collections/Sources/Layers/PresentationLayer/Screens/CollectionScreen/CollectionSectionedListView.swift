@@ -90,7 +90,7 @@ private extension CollectionSectionedListView {
             }
         }
         .contentShape(Rectangle())
-        .sectionDropDestination(section, isEnabled: controls.canEdit, send: dropped)
+        .sectionDropDestination(section, send: dropped)
     }
 
     @ViewBuilder

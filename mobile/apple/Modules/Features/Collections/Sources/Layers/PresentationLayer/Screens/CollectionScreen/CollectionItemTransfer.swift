@@ -22,6 +22,10 @@ struct CollectionItemTransfer: Codable, Equatable, Transferable {
     /// drop on the very section it was dragged from asks for something too. A var so that the memberwise initializer
     /// can leave it out for a row that is no project.
     var hasParent: Bool = false
+    /// Whether a drop on a project or on the top level may give the row another parent.
+    var takesNewParent: Bool = true
+    /// Whether a drop on a section writes something for the row.
+    var takesNewSection: Bool = true
 
     // MARK: - Transferable
     static var transferRepresentation: some TransferRepresentation {
@@ -34,16 +38,29 @@ struct CollectionItemTransfer: Codable, Equatable, Transferable {
 extension CollectionItemTransfer {
 
     init(_ row: CollectionRow, in section: CollectionSection) {
-        self.init(id: row.id, title: row.title, section: section.key)
+        self.init(
+            id: row.id,
+            title: row.title,
+            section: section.key,
+            takesNewParent: row.takesNewParent,
+            takesNewSection: row.takesNewSection
+        )
     }
 
     /// What dropping `items` on `section` asks for: a move of each item that came from another section, and of each
     /// project that lies under another one, which leaves it whichever section it came from.
     static func moves(_ items: [CollectionItemTransfer], to section: CollectionSection) -> [CollectionAction] {
         items
-            .filter { $0.section != section.key || $0.hasParent }
+            .filter { $0.takesNewSection && ($0.section != section.key || $0.hasParent) }
             .map { .moveToSection(itemId: $0.id, fromSection: $0.section, toSection: section.key) }
     }
+}
+
+// MARK: - Lifting
+extension CollectionRow {
+
+    /// Whether a drag of this row of the project tree can ask for something: a new parent or another section.
+    var isLiftable: Bool { takesNewParent || takesNewSection }
 }
 
 // MARK: - Projects in sections
@@ -51,7 +68,8 @@ extension CollectionItemTransfer {
 
     /// A project of the all-projects list as its `section` draws it, which also carries whether it lies under another.
     init(_ project: ProjectTreeRow, in section: CollectionSection) {
-        self.init(id: project.id, title: project.row.title, section: section.key, hasParent: project.hasParent)
+        self.init(project.row, in: section)
+        hasParent = project.hasParent
     }
 
     /// The drag of `project`, reported to `began` as the system reads what it carries, which is when the drag is
@@ -67,11 +85,11 @@ extension CollectionItemTransfer {
 
     /// What dropping `items` on the project `parentId` asks for: each project put under it.
     static func moves(_ items: [CollectionItemTransfer], under parentId: String) -> [CollectionAction] {
-        items.map { .tree(.move(projectId: $0.id, parentId: parentId)) }
+        items.filter(\.takesNewParent).map { .tree(.move(projectId: $0.id, parentId: parentId)) }
     }
 
     /// What dropping `items` on the top level asks for: each project's parent cleared.
     static func movesToTopLevel(_ items: [CollectionItemTransfer]) -> [CollectionAction] {
-        items.map { .tree(.clearParent(projectId: $0.id)) }
+        items.filter(\.takesNewParent).map { .tree(.clearParent(projectId: $0.id)) }
     }
 }

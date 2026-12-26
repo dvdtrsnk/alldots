@@ -75,6 +75,19 @@ final class CollectionViewModelTests: XCTestCase {
     }
 
     @MainActor
+    func testADropOnASectionSendsNothingForARowThatTakesNoOtherSection() {
+        let row = CollectionRow(
+            id: "p1", title: "Alpha", group: nil, date: nil, subtitle: [], fileType: nil, rating: nil,
+            takesNewParent: true, takesNewSection: false
+        )
+        let client = CollectionSection(kind: .option, key: "client", label: "Client", color: nil, rows: [])
+        let unsorted = CollectionSection(kind: .unsorted, key: "", label: "", color: nil, rows: [row])
+
+        XCTAssertTrue(row.isLiftable)
+        XCTAssertEqual(CollectionItemTransfer.moves([CollectionItemTransfer(row, in: unsorted)], to: client), [])
+    }
+
+    @MainActor
     func testADraggedRowCarriesItsIdTitleAndTheSectionItLeaves() {
         let row = CollectionRow(
             id: "p1", title: "Alpha", group: nil, date: nil, subtitle: [], fileType: nil, rating: nil

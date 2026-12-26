@@ -39,7 +39,7 @@ struct ProjectTreeRowView: View {
             disclosure
             CollectionRowView(row: row.row, appearance: appearance, showsStatus: true) { open(row.row) }
                 .buttonStyle(.plain)
-                .projectDraggable(row, in: section, isEnabled: row.row.takesNewParent) { dragged.projectId = row.id }
+                .projectDraggable(row, in: section, isEnabled: row.row.isLiftable) { dragged.projectId = row.id }
                 .contextMenu { moveActions }
                 .accessibilityActions { moveActions }
                 .accessibilityValue(Text(level))
