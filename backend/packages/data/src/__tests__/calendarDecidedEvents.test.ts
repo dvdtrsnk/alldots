@@ -5,7 +5,7 @@ import type { Pool } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { CORE_TASK_NAMES } from "@alldots/queue";
 import { runAsSystem, runInTenant } from "@alldots/shared";
-import { getEventCalendarFacts, nextLock } from "../calendar/eventCalendarFactsStore.js";
+import { getEventCalendarFacts, getMeetingSequence, nextLock } from "../calendar/eventCalendarFactsStore.js";
 import { createChokePoint } from "../chokePoint/chokePoint.js";
 import { withCalendarLocks } from "../calendar/calendarLockRead.js";
 import {
@@ -248,6 +248,27 @@ describe("how a lock changes", () => {
     await kit.settle(world, [world.a]);
 
     expect(await lockOf(world, eventId)).toBeNull();
+  });
+
+  it("keeps the series' SEQUENCE when the guest of one day locks it", async () => {
+    const weekly = { recurrenceRule: "FREQ=WEEKLY;BYDAY=TH" };
+    const world = await kit.newWorld();
+    const seriesId = await kit.attachRemote(world, world.a, meeting({ sequence: 3 }, weekly));
+    await kit.settle(world, [world.a]);
+    world.a.fake.putEvent(
+      "work",
+      remoteEvent(
+        "meeting-day",
+        { name: "Planning", date: "2027-01-14", recurrenceId: "2027-01-14T10:00" },
+        { organizer: ME, attendees: [GUEST], seriesRemoteId: "meeting", icalUid: "meeting@provider.example" },
+      ),
+    );
+    await kit.settle(world, [world.a]);
+
+    const sequence = await kit.as(world, world.a, () =>
+      withTransaction(pool, (client) => getMeetingSequence(client, seriesId)),
+    );
+    expect(sequence).toBe(3);
   });
 
   it("is a series' for a guest of one day alone, until that day has none", async () => {
