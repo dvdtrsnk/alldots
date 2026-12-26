@@ -263,7 +263,9 @@ same generic catalog.
   space (`labelled` in `syncServer.ts`) and never read from a message. `doc:ack` of an update to a space's document
   carries it too. `doc:open` of a space is `{ "type": "doc:open", "docId", "spaceId" }`.
 - `spaces` tells a user's sockets that their list of shared projects changed, and with it that everything is to be
-  read again. It follows every membership signal (a sharing, an acceptance, a removal, a change of role, an end) and
+  read again. It follows every membership signal (a sharing, an acceptance, a removal, a change of role, an end; and, to
+  the invited account alone, an invitation that is made, renewed, revoked, declined or whose space stops being
+  active) and
   stands for the live message `{ "type": "reset" }` of `publishSyncReset`, which no client sees.
 - `doc:moved` (`docId`, `itemId`, `movedTo`) answers a socket that uses a page whose item is now in another tenant of
   its user; the page there has a document of its own, which the client asks for by the item.
