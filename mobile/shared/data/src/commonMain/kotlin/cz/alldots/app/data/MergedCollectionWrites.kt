@@ -8,6 +8,7 @@ import cz.alldots.app.domain.CollectionDatabase
 import cz.alldots.app.domain.CollectionItem
 import cz.alldots.app.domain.CollectionProperty
 import cz.alldots.app.domain.CollectionQuery
+import cz.alldots.app.domain.CollectionReads
 import cz.alldots.app.domain.CollectionSchema
 import cz.alldots.app.domain.CollectionWrites
 import cz.alldots.app.domain.FieldValue
@@ -28,6 +29,28 @@ import cz.alldots.app.domain.then
 
 private const val PINNED_KEY = "pinned"
 private const val PINNED_ORDER_KEY = "pinnedOrder"
+
+/**
+ * The relation of the personal schema that says from the target's side what [propertyKey] of the item [itemId] of a
+ * space says, for a link of that item with a personal one, which is written at the personal item.
+ */
+internal suspend fun personalInverse(
+    space: CollectionReads,
+    own: CollectionReads,
+    itemId: String,
+    propertyKey: String,
+): String? {
+    val theirs = (space.schema() as? RepositoryResult.Content)?.value ?: return null
+    val personal = (own.schema() as? RepositoryResult.Content)?.value ?: return null
+    val item = (space.item(itemId, emptyList()) as? RepositoryResult.Content)?.value ?: return null
+    val source = theirs.databaseById(item.databaseId) ?: return null
+    val targetKey = source.property(propertyKey)?.takeIf { it.kind == PropertyKind.RELATION }
+        ?.targetDatabaseId?.let(theirs::databaseById)?.key ?: return null
+    val sourceId = source.key?.let(personal::database)?.id ?: return null
+    val back = personal.database(targetKey)?.properties.orEmpty()
+        .filter { it.kind == PropertyKind.RELATION && it.targetDatabaseId == sourceId }
+    return (back.firstOrNull { it.key in CONTEXT_RELATIONS } ?: back.firstOrNull())?.key
+}
 
 /**
  * The writes of a screen of [own] where the person shares projects. Every write of an item goes to the tenant that
@@ -271,6 +294,7 @@ class MergedCollectionWrites(
         val back = personal.database(targetKey)?.properties.orEmpty()
             .filter { it.kind == PropertyKind.RELATION && it.targetDatabaseId == sourceId }
         return (back.firstOrNull { it.key in CONTEXT_RELATIONS } ?: back.firstOrNull())?.key
+
     }
 
     override suspend fun unlinkValue(itemId: String, propertyKey: String): RepositoryResult<Unit> =

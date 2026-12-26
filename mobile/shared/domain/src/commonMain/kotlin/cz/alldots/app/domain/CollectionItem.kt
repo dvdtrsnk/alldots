@@ -1,6 +1,7 @@
 package cz.alldots.app.domain
 
 import cz.alldots.app.core.EventLock
+import cz.alldots.app.core.SharedRecord
 
 /**
  * An item another item points at. [databaseKey] is `null` for a database a person created. [path] is, for a project
@@ -70,6 +71,8 @@ data class CollectionItem(
     val readOnly: Boolean = false,
     /** Why the calendar of an event of a space keeps this person from changing [CALENDAR_DECIDED_KEYS] of it. */
     val calendarLock: EventLock? = null,
+    /** Set for a copy of a health record in a shared project and for a file or subpage of one. */
+    val sharedRecord: SharedRecord? = null,
 )
 
 /** One collection connected to an item, with the filter that selects exactly the connected items. */

@@ -378,8 +378,12 @@ class OfflineLayer internal constructor(
         if (spaces.isNotEmpty()) state.signal()
     }
 
-    /** Deletes what the device kept of the mail of the space [space] that the server says [gone] may name. */
+    /**
+     * Deletes what the device kept of the mail and of the health records of the space [space] that the server says
+     * [gone] may name.
+     */
     internal suspend fun dropMail(account: String, space: String, gone: MailGone) {
+        store.purgeRecords(account, space, gone)
         store.purgeMail(account, space, gone)
     }
 
@@ -571,8 +575,10 @@ private class KeptReads(
             // Asked before the kind: a moved item is not one to answer from what is kept.
             response.status == NOT_FOUND_STATUS || response.itemMoved() != null -> {
                 // Before the answer itself is forgotten: it may tell what else is of the same conversation.
-                mailGoneByNotFound(key)?.takeIf { response.status == NOT_FOUND_STATUS }
-                    ?.let { (space, gone) -> store.purgeMail(account, space, gone) }
+                if (response.status == NOT_FOUND_STATUS) {
+                    itemGoneByNotFound(key)?.let { (space, gone) -> store.purgeRecords(account, space, gone) }
+                    mailGoneByNotFound(key)?.let { (space, gone) -> store.purgeMail(account, space, gone) }
+                }
                 store.answers.forget(account, key)
                 state.locked { state.freshness.forgot(account, key) }
                 state.reached()
