@@ -7,7 +7,7 @@ import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import type { PoolClient } from "pg";
 import { CORE_TASK_NAMES } from "@alldots/queue";
-import { insertActiveSpaceEventBinding } from "../../calendar/calendarBindingStore.js";
+import { insertActiveSpaceEventBinding, putCalendarAddresses } from "../../calendar/calendarBindingStore.js";
 import {
   exceptionDatesWith,
   namesStart,
@@ -398,8 +398,8 @@ async function bindInSpace({ client, transfer }: TransferHalf, taken: readonly T
       writable: kind.writable,
       privateDetails: false,
       merged: false,
-      calendarAddresses: kind.calendarAddresses,
     });
+    await putCalendarAddresses(client, transfer.ownerUserId, kind.calendarItemId, kind.calendarAddresses);
     // A locked series sends nothing at the move: not to a mirror, and nothing its guests would be told of. A push that
     // was given up stays shown on the source.
     const locked = kind.facts !== null;
@@ -477,7 +477,14 @@ export const eventsPart: TransferPart = {
           item_series_id: { holds: ["item"], never: "names the series the day's item names, which keeps its id" },
         },
       },
-      event_binding_calendar_addresses: { class: "rebuilt", columns: { binding_id: "row", addresses: [] } },
+      member_calendar_addresses: {
+        class: "rebuilt",
+        columns: {
+          user_id: "user",
+          calendar_item_id: { holds: ["item"], never: "a calendar never moves" },
+          addresses: [],
+        },
+      },
       event_calendar_facts: {
         class: "rebuilt",
         columns: { event_id: "item", organizer: [], attendees: [] },

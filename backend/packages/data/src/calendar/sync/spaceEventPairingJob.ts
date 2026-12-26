@@ -97,6 +97,7 @@ import { baseSnapshotSchema } from "./calendarSyncSchemas.js";
 import { hasUnsentSeriesPush } from "./eventPushStore.js";
 import { hasWaitingInvitationRespond } from "./invitationRespondJob.js";
 import { heldBackSnapshot } from "./remoteEventPatch.js";
+import { storeCalendarAddresses } from "./memberCalendarAddresses.js";
 import { copyRoleOf, lockInvitationOfEvent, calendarAddressesOf } from "./syncedInvitations.js";
 
 const payloadSchema = z.union([z.strictObject({ eventId: z.uuid() }), z.strictObject({ userId: z.uuid() })]);
@@ -516,7 +517,6 @@ async function pairCopies(
       eventId: target.eventId,
       userId,
       role: copy.role,
-      calendarAddresses: copy.calendarAddresses,
       calendarItemId: copy.calendarItemId,
       writable: copy.writable,
       // Only an attach asks the member whether the space gets their description and link. A copy that becomes the source
@@ -571,6 +571,7 @@ export async function pairMember(
   );
   if (planned.length === 0) return false;
   if (!(await writeMemberValues(pool, spaceId, target.eventId, member, planned))) return false;
+  await storeCalendarAddresses(pool, spaceId, member.userId, planned);
   return inPersonalTenantOf(pool, member.userId, (client) =>
     pairCopies(client, { spaceId, userId: member.userId, target, source, merged, beforePairing }, planned),
   );

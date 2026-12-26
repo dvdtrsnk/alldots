@@ -54,6 +54,7 @@ import { exceptionDaysOf, fieldsOf } from "./boundEventCopy.js";
 import { asMergeBase, dayBaseOf, ownSeriesFieldsOn } from "./boundEventDay.js";
 import { CALENDAR_SYNC_ADAPTERS } from "./adapters/index.js";
 import { lastFieldsOf } from "./boundEventPatch.js";
+import { readSeriesCopyFacts } from "./boundEventPassStates.js";
 import { applyBoundChangeInSpace, seriesRemoteIdOf, type BoundSpaceOutcome } from "./boundEventSync.js";
 import { followsSeriesCancelled } from "./boundEventMove.js";
 import { readOpenSyncRecords } from "./boundEventOpenRecords.js";
@@ -916,15 +917,21 @@ async function takeRemoteVersion(
   const { plan, remote, merge } = result;
   const { state, endpoint } = plan;
   // A rule the provider changed takes no day away that the calendar has an exception of.
-  const exceptionDays = await inPersonalTenantOf(context.pool, context.target.userId, async (client) =>
-    exceptionDaysOf(state, await listBoundEventRemoteStates(client, [state.calendarItemId])),
+  // The merge stores the provider's version, which no pass reads again, so it restates the facts too.
+  const { exceptionDays, calendarFacts } = await inPersonalTenantOf(
+    context.pool,
+    context.target.userId,
+    async (client) => ({
+      exceptionDays: exceptionDaysOf(state, await listBoundEventRemoteStates(client, [state.calendarItemId])),
+      calendarFacts: await readSeriesCopyFacts(client, plan.ids, state, remote),
+    }),
   );
   let applied: BoundSpaceOutcome;
   try {
     applied = await applyBoundChangeInSpace(
       context.pool,
       { kind: "update", live: { row: state, binding: sourceBindingOf(context) }, event: remote },
-      { mergeOfRevision: context.revision, exceptionDays, takesWaiting: merge.overwritten.length > 0 },
+      { mergeOfRevision: context.revision, exceptionDays, calendarFacts, takesWaiting: merge.overwritten.length > 0 },
     );
   } catch (error) {
     if (!(error instanceof ValidationError)) throw error;

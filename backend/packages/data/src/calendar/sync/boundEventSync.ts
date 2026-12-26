@@ -837,9 +837,17 @@ async function writeInSpace(
   }
   const current = await getSpaceEventBindingById(client, binding.spaceId, binding.bindingId, { lock: "share" });
   if (current?.state !== "active" || current.userId !== binding.userId) return { kind: "ended" };
+  const isSource = isSourceRole(current.role);
+  if (isSource && options.calendarFacts != null && change.kind !== "cancel") {
+    await restateEventCalendarFacts(
+      client,
+      binding.masterEventId,
+      options.calendarFacts,
+      current.role === "sourceOfTruth",
+    );
+  }
   // The day is in another project of its owner: no calendar's exception of it is offered to the space.
   if (await isDayElsewhere(client, binding.masterEventId, change)) return HELD_BACK;
-  const isSource = isSourceRole(current.role);
   const facts = await getEventCalendarFacts(client, binding.masterEventId);
   // A locked Event takes only its source and a believed calendar; the switch opens it to nobody.
   const followsCopy =
@@ -852,14 +860,6 @@ async function writeInSpace(
         );
   const mayWrite =
     membership.role !== "viewer" && (isSource || (followsCopy && (await isSameEvent(client, events.id, binding))));
-  if (isSource && options.calendarFacts != null && change.kind !== "cancel") {
-    await restateEventCalendarFacts(
-      client,
-      binding.masterEventId,
-      options.calendarFacts,
-      current.role === "sourceOfTruth",
-    );
-  }
   // The setting of the binding as it is held here: it changes when the source moves to the member's other copy.
   const live = { row, binding: { ...binding, privateDetails: current.privateDetails } };
   const writer: BoundWriter = { events, source, current, isSource, mayWrite };

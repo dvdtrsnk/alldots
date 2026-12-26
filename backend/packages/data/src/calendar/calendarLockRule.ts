@@ -7,9 +7,9 @@ import type { CalendarLock } from "./eventCalendarFactsStore.js";
  * Event's source names. False while the facts name none.
  */
 export const organizersCalendarSql = (binding: string): string =>
-  `EXISTS (SELECT 1 FROM event_binding_calendar_addresses c
-            WHERE c.tenant_id = ${binding}.tenant_id AND c.binding_id = ${binding}.id
-              AND lower(f.organizer->>'email') = ANY(c.addresses))`;
+  `EXISTS (SELECT 1 FROM member_calendar_addresses c
+            WHERE c.tenant_id = ${binding}.tenant_id AND c.user_id = ${binding}.user_id
+              AND c.calendar_item_id = ${binding}.calendar_item_id AND lower(f.organizer->>'email') = ANY(c.addresses))`;
 
 /**
  * Whether what such a copy says is taken into the Event: only a writable `observer`, of a meeting with an organizer only

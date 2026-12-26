@@ -403,25 +403,27 @@ export async function takeUpBoundStates(
 }
 
 /**
- * What the member's copy says of the meeting with the change applied: of a series, who the master says, locked by the
- * master or by any day the calendar has of its own. `null` when the calendar is of no account or has no master.
+ * What the member's copy says of the meeting with `event` as its version of `row` or of a new exception of it: of a series,
+ * who the master says, locked by the master or by any day the calendar has of its own. `null` when the calendar is of no
+ * account or has no master.
  */
 export async function readSeriesCopyFacts(
   client: PoolClient,
   ids: CalendarSyncIds,
-  pass: PreparedPass,
   row: BoundRemoteEvent,
   event: RemoteEvent,
+  isDeleted: (state: BoundRemoteEvent) => boolean = () => false,
 ): Promise<EventCalendarFacts | null> {
   const masterRemoteId = seriesRemoteIdOf(row) ?? row.remoteId;
   const others = (await listBoundEventRemoteStates(client, [row.calendarItemId])).filter(
     (state) =>
-      state.remoteId !== row.remoteId &&
-      !isDeletedIn(pass, state) &&
+      // A new exception comes with the state of its series.
+      state.remoteId !== event.remoteId &&
+      !isDeleted(state) &&
       (state.remoteId === masterRemoteId || seriesRemoteIdOf(state) === masterRemoteId),
   );
   const master = others.find((state) => state.remoteId === masterRemoteId);
-  if (master === undefined && row.remoteId !== masterRemoteId) return null;
+  if (master === undefined && event.remoteId !== masterRemoteId) return null;
   const days = others.filter((state) => state !== master).flatMap(storedEvent);
   const meetings = master === undefined ? [event, ...days] : [...storedEvent(master), event, ...days];
   const copies: EventCalendarFacts[] = [];

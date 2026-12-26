@@ -118,6 +118,7 @@ import {
   withSeriesDetails,
   withStoredDetails,
 } from "./remoteEventPatch.js";
+import { storeCalendarAddresses } from "./memberCalendarAddresses.js";
 import { invitationOf, calendarAddressesOf } from "./syncedInvitations.js";
 import {
   boundStateKey,
@@ -436,6 +437,11 @@ async function pairOne(
   // The records are the space's, which the member's transaction cannot read. One written after this names a version the
   // pairing does not know, so a later move compares nothing, keeps the space's values and tells the member.
   const openRecords = await readOwnSourceRecords(pool, match, userId);
+  const calendarAddresses = await withTransaction(pool, (client) =>
+    calendarAddressesOf(client, input.ids, target.calendarItemId),
+  );
+  const { calendarItemId } = target;
+  await storeCalendarAddresses(pool, match.spaceId, userId, [{ calendarItemId, calendarAddresses }]);
   return withTransaction(pool, async (client) => {
     const entered = await enterClaimedStep(client, input, passId);
     if ("kind" in entered) return entered;
@@ -453,7 +459,6 @@ async function pairOne(
       writable: !target.calendar.readOnly,
       privateDetails: true,
       merged: match.merged,
-      calendarAddresses: await calendarAddressesOf(client, input.ids, target.calendarItemId),
     });
     const states = await listBoundEventRemoteStates(client, [target.calendarItemId]);
     const others = states.filter(
@@ -718,7 +723,7 @@ async function applyUnlessRefused(
     change.kind === "cancel"
       ? null
       : await inPersonalTenantOf(pool, binding.userId, (client) =>
-          readSeriesCopyFacts(client, ids, pass, row, change.event),
+          readSeriesCopyFacts(client, ids, row, change.event, (state) => isDeletedIn(pass, state)),
         );
   try {
     return await applyBoundChangeWithMove(pool, change, {

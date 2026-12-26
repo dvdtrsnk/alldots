@@ -128,10 +128,10 @@ tenant_memberships (tenant_id, user_id)`, next to the single-column key to `user
   (`calendar/eventCalendarFactsStore.ts`). `event_days_elsewhere` is a tenant table of a space (`tenant_id`,
   `series_id`, `day`, `item_series_id`, `item_day`), deleted with the series: the days of a series whose items are in
   another project of the owner, and the series and day each item names,
-  which a split of the series leaves; it names neither the item nor the project. `event_binding_calendar_addresses` is a
-  tenant table of a space (`tenant_id`,
-  `binding_id`, `addresses`): the addresses that make the calendar of a binding's copy somebody's own, deleted when the
-  binding ends. `shared_companion_events` is a tenant table of the owner's personal
+  which a split of the series leaves; it names neither the item nor the project. `member_calendar_addresses` is a
+  tenant table of a space (`tenant_id`, `user_id`, `calendar_item_id`, `addresses`): the addresses that make a member's
+  calendar somebody's own, deleted when the membership ends. `shared_companion_events` is a tenant table of the owner's
+  personal
   tenant (`tenant_id`, `companion_key`, `space_tenant_id`, `space_event_id`, `shown`): the companion of a subscribed
   event that moved into a space. `space_tenant_id` and `space_event_id` have no key.
 - `event_merge_proposals` is a tenant table of the member's personal tenant (`id`, `tenant_id`, `event_item_id`,

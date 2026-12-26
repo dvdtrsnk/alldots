@@ -51,6 +51,7 @@ import {
   getSourceOfTruthBinding,
   getSpaceEventBindingById,
   insertActiveSpaceEventBinding,
+  putCalendarAddresses,
   lockActiveEventBindings,
   setBindingPrivateDetails,
   type SpaceEventBinding,
@@ -764,11 +765,11 @@ async function writeSpaceEvents(
     userId,
     role: "sourceOfTruth",
     calendarItemId: plan.calendarItemId,
-    calendarAddresses: plan.calendarAddresses,
     writable: true,
     privateDetails,
     merged: false,
   });
+  await putCalendarAddresses(client, attach.userId, plan.calendarItemId, plan.calendarAddresses);
   // The job goes on to pair the members itself.
   if (request !== null) await enqueueCalendarSpaceEventPairing(client, spaceId, { eventId: master.spaceEventId });
   return { eventId: master.spaceEventId, bindingId: binding.id, privateDetails, writes };

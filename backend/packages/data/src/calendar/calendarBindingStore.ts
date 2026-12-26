@@ -116,24 +116,28 @@ export async function getActiveAnsweringBinding(
   return rows[0] === undefined ? null : bindingOf(bindingRow.parse(rows[0]));
 }
 
-async function insertCalendarAddresses(
+/**
+ * Records the addresses of the calendar of a member's copy, which says whether it is an organizer's own. The caller's
+ * transaction runs in the space.
+ */
+export async function putCalendarAddresses(
   client: PoolClient,
-  spaceId: string,
-  bindingId: string,
+  userId: string,
+  calendarItemId: string,
   addresses: readonly string[],
 ): Promise<void> {
-  if (addresses.length === 0) return;
-  // The space's row, also of a binding a pass inserts from the member's personal transaction.
-  const { rows } = await client.query<{ tenant: string | null }>(
-    "SELECT current_setting('app.tenant_id', true) AS tenant",
-  );
-  await client.query("SELECT set_config('app.tenant_id', $1, true)", [spaceId]);
   const result = await client.query(
-    "INSERT INTO event_binding_calendar_addresses (tenant_id, binding_id, addresses) VALUES ($1, $2, $3)",
-    [spaceId, bindingId, addresses],
+    `INSERT INTO member_calendar_addresses (user_id, calendar_item_id, addresses) VALUES ($1, $2, $3)
+       ON CONFLICT (tenant_id, user_id, calendar_item_id) DO UPDATE SET addresses = EXCLUDED.addresses`,
+    [userId, calendarItemId, addresses],
   );
   requireAffectedRows(result, "the addresses of the copy's calendar");
-  await client.query("SELECT set_config('app.tenant_id', $1, true)", [rows[0]?.tenant ?? ""]);
+}
+
+/** Deletes what the space holds of the calendars of a member who leaves it; the caller's transaction runs in the space. */
+export async function deleteCalendarAddressesOfMember(client: PoolClient, userId: string): Promise<number> {
+  const result = await client.query("DELETE FROM member_calendar_addresses WHERE user_id = $1", [userId]);
+  return result.rowCount ?? 0;
 }
 
 /** Whether the calendar of the binding's copy is the own calendar of `organizer`, an address; never of none. */
@@ -145,8 +149,10 @@ export async function liesInOrganizersCalendar(
 ): Promise<boolean> {
   if (organizer === null) return false;
   const { rows } = await client.query(
-    `SELECT 1 FROM event_binding_calendar_addresses
-      WHERE tenant_id = $1 AND binding_id = $2 AND $3 = ANY(addresses)`,
+    `SELECT 1 FROM space_event_bindings b
+       JOIN member_calendar_addresses c
+         ON c.tenant_id = b.tenant_id AND c.user_id = b.user_id AND c.calendar_item_id = b.calendar_item_id
+      WHERE b.tenant_id = $1 AND b.id = $2 AND b.state = 'active' AND $3 = ANY(c.addresses)`,
     [spaceId, bindingId, organizer.toLowerCase()],
   );
   return rows.length > 0;
@@ -393,8 +399,6 @@ export interface NewSpaceEventBinding {
   writable: boolean;
   privateDetails: boolean;
   merged: boolean;
-  /** `calendarAddressesOf` the copy's calendar. */
-  calendarAddresses?: readonly string[];
 }
 
 /**
@@ -425,7 +429,6 @@ export async function insertActiveSpaceEventBinding(
   );
   if (inserted.rows[0] !== undefined) {
     const binding = bindingOf(bindingRow.parse(inserted.rows[0]));
-    await insertCalendarAddresses(client, input.spaceId, binding.id, input.calendarAddresses ?? []);
     return { ...binding, inserted: true };
   }
   const { rows } = await client.query<Record<string, unknown>>(

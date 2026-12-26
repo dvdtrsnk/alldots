@@ -81,12 +81,11 @@ async function disconnect(person: Person): Promise<void> {
 
 /** What a binding knows of its copy's calendar, which the fake accounts, all of one address, cannot differ in. */
 const setCalendarAddresses = (world: BoundWorld, person: Person, addresses: string[]) =>
-  admin.query(
-    `UPDATE event_binding_calendar_addresses SET addresses = $3
-      WHERE tenant_id = $1 AND binding_id IN
-        (SELECT id FROM space_event_bindings WHERE tenant_id = $1 AND user_id = $2 AND state = 'active')`,
-    [world.space, person.userId, addresses],
-  );
+  admin.query("UPDATE member_calendar_addresses SET addresses = $3 WHERE tenant_id = $1 AND user_id = $2", [
+    world.space,
+    person.userId,
+    addresses,
+  ]);
 
 const attendanceOf = async (world: BoundWorld, person: Person, eventId: string) =>
   (
@@ -348,6 +347,11 @@ describe("whose calendar is the organizer's", () => {
     await kit.settle(world, [world.b]);
 
     expect(await kit.active(world, eventId)).toEqual([expected]);
+    const kept = await admin.query("SELECT 1 FROM member_calendar_addresses WHERE tenant_id = $1 AND user_id = $2", [
+      world.space,
+      world.a.userId,
+    ]);
+    expect(kept.rows).toEqual([]);
   });
 });
 
@@ -405,6 +409,19 @@ describe("how a lock changes", () => {
     kit.as(world, world.a, () =>
       withTransaction(pool, async (client) => (await getEventCalendarFacts(client, eventId))?.lock ?? null),
     );
+  const weekly = { recurrenceRule: "FREQ=WEEKLY;BYDAY=TH" };
+  const day = (etag: string, attendees: (typeof GUEST)[]) =>
+    remoteEvent(
+      "meeting-day",
+      {
+        name: "Planning",
+        date: "2027-01-14",
+        timeFrom: "11:00",
+        timeZone: "Europe/Prague",
+        recurrenceId: "2027-01-14T10:00",
+      },
+      { etag, organizer: ME, attendees, seriesRemoteId: "meeting", icalUid: "meeting@provider.example" },
+    );
 
   it("is lifted by the sync of the source that finds the last guest gone", async () => {
     const { world, eventId } = await guestMeeting();
@@ -415,21 +432,8 @@ describe("how a lock changes", () => {
   });
 
   it("is a series' for a guest of one day alone, until that day has none", async () => {
-    const weekly = { recurrenceRule: "FREQ=WEEKLY;BYDAY=TH" };
     const world = await kit.newWorld();
     const seriesId = await kit.attachRemote(world, world.a, meeting({}, weekly));
-    const day = (etag: string, attendees: (typeof GUEST)[]) =>
-      remoteEvent(
-        "meeting-day",
-        {
-          name: "Planning",
-          date: "2027-01-14",
-          timeFrom: "11:00",
-          timeZone: "Europe/Prague",
-          recurrenceId: "2027-01-14T10:00",
-        },
-        { etag, organizer: ME, attendees, seriesRemoteId: "meeting", icalUid: "meeting@provider.example" },
-      );
     world.a.fake.putEvent("work", day('"day-1"', [GUEST]));
     await kit.settle(world, [world.a]);
     expect(await lockOf(world, seriesId)).toBe("guestsInvited");
@@ -441,6 +445,51 @@ describe("how a lock changes", () => {
     world.a.fake.putEvent("work", day('"day-2"', []));
     await kit.settle(world, [world.a]);
     expect(await lockOf(world, seriesId)).toBeNull();
+  });
+
+  it("stays a series' when the source brings a day of its own without guests", async () => {
+    const world = await kit.newWorld();
+    const seriesId = await kit.attachRemote(world, world.a, meeting({}, weekly));
+    world.a.fake.putEvent("work", meeting({ etag: '"meeting-2"', organizer: ME, attendees: [GUEST] }, weekly));
+    await kit.settle(world, [world.a]);
+
+    world.a.fake.putEvent("work", day('"day-1"', []));
+    await kit.settle(world, [world.a]);
+
+    expect(await lockOf(world, seriesId)).toBe("guestsInvited");
+  });
+
+  it("is a series' for a guest of a day that is in another project", async () => {
+    const world = await kit.newWorld();
+    const seriesId = await kit.attachRemote(world, world.a, meeting({}, weekly));
+    // What the move of a project leaves of such a day.
+    await admin.query(
+      `INSERT INTO event_days_elsewhere (tenant_id, series_id, day, item_series_id, item_day)
+       VALUES ($1, $2, '2027-01-14', $2, '2027-01-14')`,
+      [world.space, seriesId],
+    );
+
+    world.a.fake.putEvent("work", day('"day-1"', [GUEST]));
+    await kit.settle(world, [world.a]);
+
+    expect(await lockOf(world, seriesId)).toBe("guestsInvited");
+  });
+
+  it.each([
+    ["the first guest", [], [GUEST], "guestsInvited"],
+    ["the last guest gone", [GUEST], [], null],
+  ] as const)("is restated by a push that merges %s", async (_what, before, after, expected) => {
+    const world = await kit.newWorld();
+    const eventId = await kit.attachRemote(world, world.a, meeting());
+    world.a.fake.putEvent("work", meeting({ etag: '"meeting-2"', organizer: ME, attendees: [...before] }));
+    await kit.settle(world, [world.a]);
+    await kit.edit(world, world.a, eventId, { name: "Renamed" });
+    world.a.fake.putEvent("work", meeting({ etag: '"meeting-3"', organizer: ME, attendees: [...after] }));
+
+    await kit.push(world, world.a, eventId);
+
+    expect(world.a.fake.event("work", "meeting").fields.name).toBe("Renamed");
+    expect(await lockOf(world, eventId)).toBe(expected);
   });
 });
 

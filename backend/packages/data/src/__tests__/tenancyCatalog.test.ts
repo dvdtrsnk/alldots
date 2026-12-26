@@ -115,7 +115,7 @@ const TENANT_TABLES = [
   "bound_event_sync_records",
   "event_calendar_facts",
   "event_days_elsewhere",
-  "event_binding_calendar_addresses",
+  "member_calendar_addresses",
   "shared_companion_events",
   "calendar_event_push_state",
   "calendar_push_channels",
