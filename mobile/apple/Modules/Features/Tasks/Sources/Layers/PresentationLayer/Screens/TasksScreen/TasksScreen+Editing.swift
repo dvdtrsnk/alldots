@@ -16,7 +16,7 @@ extension TasksScreen {
 
     /// A member who can only read has no card to edit: their tap on a task opens its Podrobnosti.
     func beginEditing(_ row: TaskRow) {
-        guard !controls.tapOpensDetails else { return viewModel.send(.openDetails(taskId: row.id)) }
+        guard !controls(of: row).tapOpensDetails else { return viewModel.send(.openDetails(taskId: row.id)) }
         commit()
         session = EditSession(target: .existing(row), draft: TaskDraft(row: row))
         focus = .title

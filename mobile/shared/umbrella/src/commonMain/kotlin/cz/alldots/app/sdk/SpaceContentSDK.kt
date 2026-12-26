@@ -113,7 +113,7 @@ class SpaceContentSDK internal constructor(
     /** The search of the space, which the personal overview's search merges with its own. */
     internal val search = SearchEverything(HttpSearchRepository(api))
 
-    /** The space's tasks and the repository their changes go through, which the personal Today tab lists and changes. */
+    /** The repositories a task of the space is created and changed through from the person's own list and sheet. */
     internal val tasks: TaskRepository = work.tasks
     internal val items: ItemRepository = work.details
 
