@@ -37,6 +37,7 @@ import cz.alldots.app.domain.holding
 import cz.alldots.app.domain.isInDayOf
 import cz.alldots.app.domain.movesToAnotherTenant
 import cz.alldots.app.domain.pathMatches
+import cz.alldots.app.domain.projectsOf
 import cz.alldots.app.domain.spaceId
 import cz.alldots.app.domain.tenant
 import cz.alldots.app.domain.then
@@ -842,7 +843,7 @@ class ItemDetailsViewModel internal constructor(
         if (across == null || space == null) return (across?.catalog ?: dependencies.catalog).projects()
         return across.catalog.projectTree().then { tree ->
             handMadeSpace = tree.ids.none { tree.node(it)?.tenant == space }
-            (if (handMadeSpace) dependencies.catalog else across.catalog).projects()
+            (if (handMadeSpace) dependencies.catalog else across.catalog).projectsOf(tree, space)
         }
     }
 

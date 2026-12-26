@@ -1,5 +1,6 @@
 package cz.alldots.app.domain
 
+import cz.alldots.app.core.FailureKind
 import cz.alldots.app.core.ProjectRef
 
 /** The deepest a project tree may grow, a top-level project being level 1; the server's guard refuses a deeper one. */
@@ -40,6 +41,10 @@ data class ProjectNode(
 /** The tenant the project lives in. */
 val ProjectRef.tenant: Tenant get() = tenantOf(spaceId)
 
+/** A space whose projects were not read is not known to hold none, so nothing is offered for it. */
+suspend fun CatalogRepository.projectsOf(tree: ProjectTree, space: Tenant): RepositoryResult<List<ProjectRef>> =
+    if (space in tree.unread) RepositoryResult.Failure(FailureKind.UNAVAILABLE) else projects()
+
 /**
  * Whether choosing [projectId] (`null` for none) for an item of the tenant [from] that is in [currentProjectId] takes
  * the item to another tenant, which leaving a shared project for none does too. [chosen] is the project [projectId]
@@ -63,6 +68,8 @@ class ProjectTree private constructor(
     private val nodes: Map<String, ProjectNode>,
     private val parents: Map<String, String>,
     private val children: Map<String, List<String>>,
+    /** The shared tenants whose projects could not be read, so none of theirs is in the tree. */
+    val unread: Set<Tenant>,
 ) {
     /** The ids of the top-level projects. */
     val roots: List<String> = nodes.keys.filter { it !in parents }
@@ -129,7 +136,7 @@ class ProjectTree private constructor(
 
     companion object {
         /** The tree of [projects]; a project listed twice counts once, as its first entry says. */
-        fun of(projects: List<ProjectNode>): ProjectTree {
+        fun of(projects: List<ProjectNode>, unread: Set<Tenant> = emptySet()): ProjectTree {
             val nodes = LinkedHashMap<String, ProjectNode>()
             projects.forEach { if (it.id !in nodes) nodes[it.id] = it }
             val parents = HashMap<String, String>()
@@ -141,7 +148,7 @@ class ProjectTree private constructor(
             }
             val children = LinkedHashMap<String, MutableList<String>>()
             nodes.keys.forEach { id -> parents[id]?.let { children.getOrPut(it, ::mutableListOf).add(id) } }
-            return ProjectTree(nodes, parents, children)
+            return ProjectTree(nodes, parents, children, unread)
         }
 
         /** Whether walking up from [from] along [parents] meets [target]; [parents] holds no cycle. */

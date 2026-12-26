@@ -352,4 +352,23 @@ class TasksSharedProjectsTest : MainDispatcherTest() {
             assertEquals(read + 2, superseding)
             assertEquals(TasksPhase.CONTENT, vm.state.value.phase)
         }
+
+    @Test fun `a load that supersedes the first one shows its failure as the screen`() = runTest(dispatcher) {
+        val gate = CompletableDeferred<Unit>()
+        val failing = object : TaskLists {
+            override suspend fun list(scope: TaskScope): RepositoryResult<TaskList> {
+                gate.await()
+                return RepositoryResult.Failure(FailureKind.UNAVAILABLE)
+            }
+        }
+        val vm = fake.factory(lists = failing, lostSpaces = lost).tasksViewModel({ WORK_TODAY }, TasksStart())
+        runCurrent()
+
+        lost.tryEmit("s1")
+        runCurrent()
+        gate.complete(Unit)
+        runCurrent()
+
+        assertEquals(TasksPhase.ERROR, vm.state.value.phase)
+    }
 }

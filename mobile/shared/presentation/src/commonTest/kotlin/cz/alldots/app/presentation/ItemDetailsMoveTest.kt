@@ -9,6 +9,7 @@ import cz.alldots.app.domain.ItemChange
 import cz.alldots.app.domain.ItemMoveOutcome
 import cz.alldots.app.domain.ItemMovePreview
 import cz.alldots.app.domain.ItemTenants
+import cz.alldots.app.domain.ProjectTree
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.SeriesPlace
 import cz.alldots.app.domain.Tenant
@@ -328,5 +329,22 @@ class ItemDetailsMoveTest : MainDispatcherTest() {
         runCurrent()
 
         assertEquals(listOf<Pair<String, String?>>("t" to null), moves.previews)
+    }
+
+    @Test fun `a shared space whose projects were not read offers nothing and moves nothing`() = runTest(dispatcher) {
+        fake.projectTreeAnswer =
+            RepositoryResult.Content(ProjectTree.of(emptyList(), unread = setOf(Tenant.Space("s1"))))
+        fake.onLoad = { _, _ -> RepositoryResult.Content(aTask("t", project = SHARED_PROJECT).inSpace()) }
+        val vm = fake.factory(choices = ProjectChoices(Tenant.Space("s1"), fake.catalog, moves))
+            .itemDetailsViewModel(ItemKind.TASK, "t")
+        runCurrent()
+
+        vm.onAction(ItemDetailsAction.SelectProject(null))
+        runCurrent()
+
+        assertEquals(ChoicesPhase.ERROR, vm.state.value.choices)
+        assertEquals(Failed(FailureKind.UNAVAILABLE), vm.state.value.notice)
+        assertTrue(moves.previews.isEmpty())
+        assertTrue(fake.updates.isEmpty())
     }
 }
