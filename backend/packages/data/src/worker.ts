@@ -93,6 +93,7 @@ import { handleSempSpaceHandoffReportTask } from "./semp/sempSpaceHandoffReport.
 import { handleAgentRunEventsRetentionTask } from "./agentRuns/agentRunEventsRetention.js";
 import { handleQueueFailedJobsPruneTask } from "./observability/queueFailedJobsPrune.js";
 import { handleTenantExportExpirySweepTask, handleTenantExportTask } from "./tenancy/tenantExportJob.js";
+import { handleSyncSharedCopiesOfMemberTask, handleSyncSharedCopyTask } from "./projectTransfer/syncSharedCopy.js";
 import { handleProjectTransferSweepTask, handleProjectTransferTask } from "./projectTransfer/transferJob.js";
 import { handleTenantPurgeTask, type TenantPurgeDirs } from "./tenancy/tenantPurgeJob.js";
 import type { AppleTokenRevoker } from "./auth/appleTokenRevocation.js";
@@ -465,6 +466,13 @@ export function createCoreTaskList(
     // Works in two tenants, both read from the transfer's row, so it is a system task.
     [CORE_TASK_NAMES.PROJECT_TRANSFER]: async (payload) => {
       await handleProjectTransferTask(pool, { transferId: requireStringPayloadField(payload, "transferId") });
+    },
+    // Both work in the personal tenant of an original and, the first, in the space of its copy too.
+    [CORE_TASK_NAMES.SYNC_SHARED_COPY]: async (payload) => {
+      await handleSyncSharedCopyTask(pool, payload);
+    },
+    [CORE_TASK_NAMES.SYNC_SHARED_COPIES_OF_MEMBER]: async (payload) => {
+      await handleSyncSharedCopiesOfMemberTask(pool, payload);
     },
     [CORE_TASK_NAMES.PROJECT_TRANSFER_SWEEP]: async () => {
       await handleProjectTransferSweepTask(pool);

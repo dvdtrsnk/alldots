@@ -3,18 +3,18 @@ schemaVersion: 1
 id: "sp-cfcf11ff-9a98-4a28-a40d-3ff5eea00bce"
 title: "[shared-spaces-11 13/13] Take a project’s mail along and bring it back"
 kind: "implementation"
-state: "open"
-stateReason: null
+state: "closed"
+stateReason: "completed"
 labels: ["spec:approved"]
 parent: "sp-5c245428-a287-4510-a69a-8b09b356ad28"
 assignees: []
 milestone: null
 createdAt: "2026-12-25T12:10:07.592Z"
-updatedAt: "2026-12-26T10:03:00.668Z"
-closedAt: null
+updatedAt: "2026-12-26T10:27:07.073Z"
+closedAt: "2026-12-26T10:27:07.073Z"
 source: null
 approval: {"specSha256":"4ef4f6f07aec5e9039a4a5d2b372e3a1c7fd0c8befc5d3123aa009fece582a3b","source":"repository","actor":"claude-delegated-by-david","at":"2026-12-26T10:03:00.668Z"}
-resolution: null
+resolution: {"pullRequests":[],"commit":"2b20c85d2218d2ba01a25f332a734022ddd8c669","at":"2026-12-26T10:27:07.073Z"}
 ---
 **Blocked by:** sp-80e30530-0b02-4807-9faf-954a102c7921, sp-20cf1b6b-a500-4791-b4bb-f03bd0b4b200, sp-b76a935d-a98e-49ac-8805-76eccab2315e, sp-934e82ab-8cce-41ce-bf16-b8a050c7ed08
 ## Context

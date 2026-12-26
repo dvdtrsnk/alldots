@@ -9,7 +9,10 @@ import { TRANSFER_PARTS } from "./transferParts.js";
 const libraryImage = { holds: ["blob"], never: "the library never moves" } as const satisfies ColumnClass;
 const mailItem = { holds: ["item"], never: "mail never moves" } as const satisfies ColumnClass;
 
-/** Tables of the tenant or its owner alone: mail, credentials, settings, the Inbox, the library, exports. */
+/**
+ * Tables of the tenant or its owner alone: mail, credentials, settings, the Inbox, the library, exports. A share moves
+ * no mail row; the return takes the mail a space keeps itself (`returnMail.ts`).
+ */
 const STAYING: PartClasses = {
   tables: {
     app_preferences: { class: "stays", columns: { user_id: "user" } },
@@ -138,7 +141,7 @@ const STAYING: PartClasses = {
       columns: { id: "row", notification_id: "row", push_subscription_id: "row" },
       keys: { push_deliveries_pkey: "rowStays", push_deliveries_pair_idx: "rowStays" },
     },
-    // Rows of a space alone: a personal tenant, whose project moves, has none.
+    // Rows of a space alone: a share finds none, and the return erases them.
     shared_mail_messages: { class: "stays", columns: { email_id: "row", user_id: [], source_email_id: [] } },
     shared_mail_sources: {
       class: "stays",

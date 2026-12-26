@@ -9,6 +9,11 @@ import {
   prepareRecurrenceCommand,
   projectRecurrenceApproval,
 } from "./tasks/taskRecurrenceOwner.js";
+import {
+  sharedCopyEdgeChangedHook,
+  sharedCopyItemRestoreHook,
+  sharedCopyItemUpdateHook,
+} from "./projectTransfer/sharedCopyHooks.js";
 import { inboxTypeLockWriteHook, inboxTypeLockChangedHook } from "./inbox/inboxTypeLockHook.js";
 import { inboxTypeEdgeChangedHook } from "./inbox/inboxTypeEdgeHook.js";
 import { prepareProjectWrite, projectWriteTransform } from "./projects/projectWriteTransform.js";
@@ -263,6 +268,11 @@ import {
   taskSeriesItemRestorePreLockHook,
 } from "./tasks/taskSeriesTrash.js";
 import { threadValueEdgeDeleteHook, threadValueEdgeWriteHook } from "./mail/threadValueEdges.js";
+import {
+  mailboxlessProjectPurgePreLockHook,
+  mailboxlessThreadEdgeDeleteHook,
+  mailboxlessThreadRestoreHook,
+} from "./mail/mailboxlessThreads.js";
 import { transcriptSpeakerEdgeWriteHook } from "./transcription/transcriptionSpeakerEdges.js";
 import { transcriptProblemDeleteHook } from "./transcription/transcriptProblemDeleteHook.js";
 import { transcriptSpeakerSuggestionEdgeChangedHook } from "./transcription/transcriptSpeakerSuggestion.js";
@@ -455,6 +465,7 @@ const itemPurgePreLockHooks: readonly (readonly [string, ItemPurgePreLockHook])[
   [PROJECTS_MODULE_ID, projectSpaceRootPreLockHook],
   // What a purged project or parent task held in a project space gets the root, once the purge removed its edges.
   [PROJECTS_MODULE_ID, projectSpaceProjectPurgePreLockHook],
+  [PROJECTS_MODULE_ID, mailboxlessProjectPurgePreLockHook],
   [TASKS_MODULE_ID, taskTreeItemPurgePreLockHook],
   // Under the lock of the task tree.
   [TASKS_MODULE_ID, projectSpaceTaskPurgePreLockHook],
@@ -515,6 +526,7 @@ const itemCreateHooks: readonly ItemCreateHook[] = [
 
 /** After the row update. */
 const itemUpdateHooks: readonly ItemUpdateHook[] = [
+  sharedCopyItemUpdateHook,
   // A user's or agent's change of an Event in a read-only account calendar is refused before any other rule runs.
   accountCalendarEventUpdateHook,
   // Another member's change of a space Event bound to its member's calendar is refused unless the member allows it.
@@ -628,6 +640,7 @@ const itemDeleteHooks: readonly ItemDeleteHook[] = [
 
 /** Per restored row of the cascade; a restore sends no invitation. */
 const itemRestoreHooks: readonly ItemRestoreHook[] = [
+  sharedCopyItemRestoreHook,
   // A space's MCP server is restored by its owner or the system alone.
   mcpServerItemTrashHook,
   // Another member's restore of a bound space Event is refused unless the member allows it.
@@ -644,6 +657,7 @@ const itemRestoreHooks: readonly ItemRestoreHook[] = [
   // A restored mailbox without a sync state gets a default one; its folders and messages of its deletion epoch
   // return.
   mailboxItemRestoreHook,
+  mailboxlessThreadRestoreHook,
   mailThreadChangeItemRestoreHook,
   // Restore brings back the subpages of the item's deletion epoch.
   hostItemRestoreHook,
@@ -700,6 +714,7 @@ const relationEdgeWriteHooks: readonly RelationEdgeWriteHook[] = [
 
 const relationEdgeDeleteHooks: readonly RelationEdgeDeleteHook[] = [
   threadValueEdgeDeleteHook,
+  mailboxlessThreadEdgeDeleteHook,
   inboxTypeEdgeDeleteHook,
   inboxSourceEdgeDeleteHook,
   // A user's or agent's move of an Event out of a read-only account calendar.
@@ -711,6 +726,7 @@ const relationEdgeDeleteHooks: readonly RelationEdgeDeleteHook[] = [
 ];
 
 const relationEdgeChangedHooks: readonly RelationEdgeChangedHook[] = [
+  sharedCopyEdgeChangedHook,
   itemSearchEdgeChangedHook,
   inboxTypeLockChangedHook,
   // Removing a `Files.events` edge ends the file's company link. Must precede `linkRuleEdgeHook`: it reads the

@@ -387,7 +387,9 @@ async function moveMailThread(
   return withTransaction(pool, async (client) => {
     const threadId = await resolveMailThreadForAction(client, requested.data);
     const copies = await listMailThreadMoveCopies(client, threadId);
-    if (copies.length === 0) throw new NotFoundError("Thread not found");
+    // A thread whose messages have no mailbox has no copy to move, and is there all the same.
+    if (copies.length === 0 && (await listMailThreadActionMessages(client, threadId)).messages.length === 0)
+      throw new NotFoundError("Thread not found");
     const plans = await planMailThreadMoves(client, select(copies));
     const moved = await applyMailThreadMoves(client, plans);
     announceMailThreadChanged(client, threadId);

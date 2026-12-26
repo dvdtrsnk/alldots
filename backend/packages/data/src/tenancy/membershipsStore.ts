@@ -5,6 +5,7 @@ import { assertKnownValue } from "../dbRowValidation.js";
 import { ForbiddenError, NotFoundError } from "../errors.js";
 import { PUBLISH_MEMBERSHIP_SIGNAL_SQL } from "./membershipSignal.js";
 import { endMemberSpaceEventBindings } from "../calendar/calendarBindingStore.js";
+import { queueCopiesOfReturningMember } from "../projectTransfer/sharedCopyQueue.js";
 import { deleteMemberCalendarFeed } from "./spaceCalendarFeedsStore.js";
 
 export type MembershipRole = "owner" | "editor" | "viewer";
@@ -315,6 +316,7 @@ export async function setMembershipRole(
     ),
     "membership role change",
   );
+  if (role !== "viewer") await queueCopiesOfReturningMember(client, spaceId, userId);
 }
 
 /**
@@ -366,6 +368,7 @@ export async function activateMembership(
      SELECT ${PUBLISH_MEMBERSHIP_SIGNAL_SQL} FROM changed`,
     [spaceId, userId, role],
   );
+  await queueCopiesOfReturningMember(client, spaceId, userId);
 }
 
 /** Every membership of the space, in every state, with the member's account name and address. */

@@ -304,6 +304,7 @@ const EXPECTED_RUNTIME_EXPORTS = [
   "bindMailAgentRemoteSearch",
   "bindMailboxServiceLiveSyncStop",
   "bootstrapFirstAccount",
+  "bringIntoSharedProject",
   "buildAgentRunStepPage",
   "buildDestructiveApprovalDescription",
   "buildFilterProperties",
