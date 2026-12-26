@@ -576,11 +576,15 @@ private fun isCatalogKey(key: String): Boolean {
 /**
  * The ids of the shared spaces the device keeps something of for an account, in `<account>/spaces.json`, so what a
  * space the person lost left on the device is found without reading every kept file; with them the root project of
- * each space the list of spaces named one for, which tells where a space that is not listed any more went. A file that
+ * each space the list of spaces named one for, which tells where a space that is not listed any more went, and that
+ * project's name, to tell of its loss with. A file that
  * does not match the account or version, or cannot be decoded, reads as none.
  */
 internal class KeptSpaces(private val store: OfflineStore) {
     private var held: KeptSpacesFile? = null
+
+    // The names of forgotten spaces, for the other windows of the process, which learn of the same loss later.
+    private val forgottenNames = mutableMapOf<String, String>()
 
     /** The spaces [account] keeps something of. */
     suspend fun of(account: String): Set<String> =
@@ -590,12 +594,16 @@ internal class KeptSpaces(private val store: OfflineStore) {
     suspend fun project(account: String, space: String): String? =
         store.using(account, keeping = false) { load(account).projects[space] }
 
-    /** Records the root project of each space of [projects]. */
-    suspend fun noteProjects(account: String, projects: Map<String, String>) {
+    /** The name of the root project of [space], if the list of spaces named it, also after [forget]. */
+    suspend fun projectName(account: String, space: String): String? =
+        store.using(account, keeping = false) { load(account).projectNames[space] ?: forgottenNames[space] }
+
+    /** Records the root project of each space of [projects], with its name of [names]. */
+    suspend fun noteProjects(account: String, projects: Map<String, String>, names: Map<String, String>) {
         store.using(account, keeping = true) {
             val file = load(account)
-            val next = file.projects + projects
-            if (next != file.projects) write(account, file.copy(projects = next))
+            val next = file.copy(projects = file.projects + projects, projectNames = file.projectNames + names)
+            if (next != file) write(account, next)
         }
     }
 
@@ -608,14 +616,23 @@ internal class KeptSpaces(private val store: OfflineStore) {
     /** Records that nothing is kept for [space] any more; called with the store's lock held. */
     fun forget(account: String, space: String) {
         val file = load(account)
-        if (space in file.ids || space in file.projects) {
-            write(account, file.copy(ids = file.ids - space, projects = file.projects - space))
+        file.projectNames[space]?.let { forgottenNames[space] = it }
+        if (space in file.ids || space in file.projects || space in file.projectNames) {
+            write(
+                account,
+                file.copy(
+                    ids = file.ids - space,
+                    projects = file.projects - space,
+                    projectNames = file.projectNames - space,
+                ),
+            )
         }
     }
 
     /** Forgets what is held in memory; called by the store, with its lock held, when the account changes or ends. */
     fun reset() {
         held = null
+        forgottenNames.clear()
     }
 
     private fun load(account: String): KeptSpacesFile {
@@ -640,6 +657,7 @@ private data class KeptSpacesFile(
     val account: String,
     val ids: List<String> = emptyList(),
     val projects: Map<String, String> = emptyMap(),
+    val projectNames: Map<String, String> = emptyMap(),
 )
 
 @Serializable

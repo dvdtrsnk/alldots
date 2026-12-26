@@ -17,6 +17,24 @@ Question: Which files outside its list does 12/08 change, and in which tenant do
 - ````` `Overview*.kt`, `Search*.kt`, `SpaceReadOnly.kt`, and their tests ````` became ````` `Overview*.kt`, `Search*.kt`, `SpaceReadOnly.kt`, `ItemMoveFlow.kt`, and their tests; `CalendarSpacesTest.kt` (its search answers two ids) `````
 - ````` `SharedItemMappingTests.swift`, `ProjectKotlinBuilders.swift` ````` became ````` `SharedItemMappingTests.swift`, `ProjectKotlinBuilders.swift`, `SharedProjectsMappingTests.swift` (new) `````
 
+## Files that the limits on size made, and the database ids of a space offline (2026-12-26)
+
+Question: thr_vwcbq2t99n needs seven more files. Are they part of 12/08? The controller agreed. Read at `6420d42e2` and in the worktree of thr_vwcbq2t99n.
+
+- **`MergedCollectionReads` is split** into `MergedPages.kt`, `MergedFacets.kt` and `TenantSelections.kt` (chosen). *One file with suppressed size rules* is rejected: the linter's limits hold for new code. What the class does stays as the Task says.
+- **Three files of CoreKit models** (chosen): the row of a list, the delete confirmation and the personal links. The first two only move. *A raised limit of SwiftLint* is rejected for the same reason.
+- **`ItemsApi.databaseId`** answers from the kept schema of a space (chosen). The merged lists read a space's ids from there, so its databases may never have been read on their own, and a write made offline would find no id. *Reading the databases of every space beforehand* is rejected: it costs one request per space for something the device has. The personal tenant is left as it is.
+- **`SharedSearchScreenModel.swift`** was missing in the list too: it maps the new field of a search result.
+- sp-095075f8-d646-4718-a275-e72b19a0fec9 names `MergedCollectionReads`; its Touches are whole directories and cover the new files. No other open record names a file that moved.
+
+### Exact changes of 2026-12-26
+
+`issues/items/sp-384c97b9-5b1b-4a67-97d8-55cfd9709af0.md`:
+
+- ````` `databaseId` answers from the kept `GET /api/schema` of the tenant; without one it reads as today. ````` became ````` `databaseId` answers from the kept `GET /api/schema` of the tenant; without one it reads as today. `ItemsApi.databaseId` (`X/ItemsApi.kt`) does the same for a space, after the ids it knows and before it reads the databases, so a write made offline finds the id; for the personal tenant it stays as it is. `````
+- ````` - shared/data: `MergedCollectionReads.kt`, `MergedCollectionWrites.kt`, ````` became ````` - shared/data: `MergedCollectionReads.kt`, `MergedPages.kt`, `MergedFacets.kt` and `TenantSelections.kt` (new; parts of `MergedCollectionReads`, split for the limits on size), `ItemsApi.kt` (`databaseId` of a space), `MergedCollectionWrites.kt`, `````
+- ````` the models of step 10, `Shared/Shared{Collection,Item,Overview}ScreenModel.swift`, ````` became ````` the models of step 10, `Models/CollectionRowModel.swift`, `Models/ItemDeletionModels.swift` and `Models/PersonalLinkModels.swift` (new; types moved out of the models of step 10, or added by it, for the limit on a file's length), `Shared/Shared{Collection,Item,Overview,Search}ScreenModel.swift`, `````
+
 ## Actor and model
 
-Actor: claude-delegated-by-david, in thr_i2njp3g943 for the controller thr_47nas5ebvw. Model: claude-opus-5-6. Date: 2026-12-25.
+Actor: claude-delegated-by-david, in thr_i2njp3g943 for the controller thr_47nas5ebvw. Model: claude-opus-5-6. Date: 2026-12-25, *Files that the limits on size made, and the database ids of a space offline* 2026-12-26.
