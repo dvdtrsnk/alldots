@@ -51,6 +51,7 @@ import {
 import { sanitizeMailHtml } from "./mail/htmlSanitize.js";
 import { EMAILS_MODULE_ID, MAILBOXES_MODULE_ID, THREADS_MODULE_ID } from "./seed/emailModuleKeys.js";
 import {
+  keptMailEdgeDeleteHook,
   keptMailEdgeWriteHook,
   keptMailItemCreateHook,
   keptMailItemPreLockHook,
@@ -765,6 +766,7 @@ for (const hook of relationEdgeBeforeLinkBreakHooks) registerRelationEdgeBeforeL
 // The mail a space keeps is written by `mail/sharedMail/` alone.
 registerItemCreateHook(keptMailItemCreateHook);
 registerRelationEdgeWriteHook(keptMailEdgeWriteHook);
+registerRelationEdgeDeleteHook(keptMailEdgeDeleteHook);
 for (const moduleId of [EMAILS_MODULE_ID, THREADS_MODULE_ID]) {
   registerItemDeletePreLockHook(moduleId, keptMailItemPreLockHook);
   registerItemRestorePreLockHook(moduleId, keptMailItemPreLockHook);

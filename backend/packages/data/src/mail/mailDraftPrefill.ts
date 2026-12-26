@@ -160,16 +160,6 @@ function quoteLines(text: string): string[] {
   return text === "" ? [] : text.split("\n").map((line) => `> ${line}`);
 }
 
-/**
- * Computes what a reply, reply-all or forward of a received message starts with. 404 for an unknown mailbox or
- * source or an Emails item with no `mail_message_meta` row (a draft); 400 for a mailbox without an address or a time
- * zone Luxon cannot read.
- *
- * - `reply` goes to Reply-To, else the sender; `replyAll` adds To and Cc minus the mailbox's own addresses and
- *   duplicates; `forward` has no recipients. Cc and Bcc are always empty.
- * - Subject gets `Re: ` / `Fwd: ` unless it already starts with it (any case).
- * - A reply sets `inReplyTo` and `references`; a forward sets neither and keeps the source's thread id.
- */
 /** The source of a draft made from a message of the tenant's own mail. */
 interface PrefillSource extends ReplySource {
   threadId: string | null;
@@ -196,6 +186,16 @@ async function readOwnSource(client: PoolClient, ids: MailModuleIds, itemId: str
   };
 }
 
+/**
+ * Computes what a reply, reply-all or forward of a received message starts with. 404 for an unknown mailbox or
+ * source or an Emails item with no `mail_message_meta` row (a draft); 400 for a mailbox without an address or a time
+ * zone Luxon cannot read.
+ *
+ * - `reply` goes to Reply-To, else the sender; `replyAll` adds To and Cc minus the mailbox's own addresses and
+ *   duplicates; `forward` has no recipients. Cc and Bcc are always empty.
+ * - Subject gets `Re: ` / `Fwd: ` unless it already starts with it (any case).
+ * - A reply sets `inReplyTo` and `references`; a forward sets neither and keeps the source's thread id.
+ */
 async function computeDraftPrefill(client: PoolClient, input: DraftPrefillInput): Promise<DraftPrefill> {
   const ids = await resolveMailModuleIds(client);
   const mailbox = await getItemById(client, ids.mailboxesDatabaseId, input.mailboxItemId);

@@ -158,7 +158,9 @@ tenant_memberships (tenant_id, user_id)`, next to the single-column key to `user
   values the copy was made with (`base`), a copied file or subpage, or the inline database that moved and the hidden database its trashed rows
   stay in. A parked row is a row, or a part of one, that the space has no place for (`table_name`, `parked_row`), kept
   for the way back. A create key names the item it made and the space the item is in now. An id of the space has no
-  key, because it is a row of another tenant. Only `projectTransfer/` writes them, each through its own store.
+  key, because it is a row of another tenant. Each is written through its own store of
+  `projectTransfer/`, by it alone, but for the pointers with `database_key` `threads` and `relation_key` `project`:
+  `mail/` writes those for the threads added to a shared project.
 - An operation that writes in two tenants, as the attach of an Event, the hand-off of a task and the confirmation of an
   Inbox card into a space do, uses transactions in the person's personal tenant and in the space, each in its own scope,
   never one transaction over both. There is one exception: the move of a project between its owner's personal tenant and

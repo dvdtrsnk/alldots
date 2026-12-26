@@ -519,8 +519,9 @@ existing iCloud or generic mailbox; its mail, folders and threads stay.
   item and no edge; the search text is
   subject, sender, snippet and attachment filenames. A Gmail or Graph index message records no attachment: a
   `format=metadata` fetch lists no parts, and a Graph attachment list per message would cost a request per
-  message of the backfill. A row has a blob or a provider
-  part (`mail_attachments_stored_or_located_check`).
+  message of the backfill. A row of a mailbox message has a blob or a
+  provider part (`mail_attachments_stored_or_located_check`); an attachment of kept mail that was not copied has
+  neither.
 - Readers of `mail_attachments` treat a NULL `blob_id` as bytes not stored: the thread detail answers each message's
   `contentState` and `preview`, and each attachment's `attachmentId` and `stored` (`blobId`, `fileItemId` NULL); the
   removal impact counts only stored attachments as kept; a Semp attachment reference has no blob; calendar parts
@@ -863,7 +864,7 @@ internals proven against the real library by its unit test; an upgrade must re-p
   membership, so a link its user is not shown moves too.
 - The Threads domain hook (`mail/threadValueEdges.ts`) reserves every Threads endpoint of any relation mutation
   (UUID order, `FOR UPDATE` or the value-link NOWAIT wrapper), rechecks liveness, and enforces at most one
-  project/company per thread. All production writes incident on Threads go through these owners.
+  project/company per thread (but a kept thread of a space, see _Mail of a shared project_). All production writes incident on Threads go through these owners.
 - Edges of `Threads.company`/`project` stamp the thread's list row, which publishes its `mailThread` invalidation
   after commit (Thread list changes).
 - Failed-SMTP-claim cleanup removes an emptied thread by soft-deleting its Threads item, then the row.
@@ -913,14 +914,15 @@ changed since (`mail/mailThreadChanges.ts`, hooks in `mail/mailThreadChangeHooks
 - A project view is a subtree view. `projectId` matches a thread whose `Threads.project` edge reaches that project or,
   unless `includeSubprojects=false` (`true` when absent, strictly `true` or `false`, else 400), any live project below
   it, to ten levels; the delta takes the same filters, so a list and its changes agree on the scope, and the other
-  filters apply on top. A subproject's view is not widened upward. A thread has one project, so no thread is listed
-  twice. `GET /api/mail/threads/facets` has no project id: its `includeSubprojects` decides whether each visible thread
+  filters apply on top. A subproject's view is not widened upward. A thread of a personal tenant has one project, and no
+  thread is listed twice. `GET /api/mail/threads/facets` has no project id: its `includeSubprojects` decides whether each visible thread
   counts for its project alone or also for every live ancestor of it, so a parent whose subprojects hold threads
   shows a count by default; a trashed project, and everything below it, counts for no ancestor. The totals do not
   change.
 - `spaceId` and `spaceProjectId` name one project of a space (_Mail of a shared project_): the view holds the threads
   linked to exactly that project, without its subprojects, and every other filter applies on top. One without the other,
-  or the pair together with `projectId`, is 400. The view of a space the user does not actively own is empty.
+  or the pair together with `projectId`, is 400. The view of a space the user is no active member of, or that is not `active`, is
+  empty.
 - The cursor is `{ epoch, step }` of the tenant's `mail_thread_change_counters` row. A transaction that changes a
   list row records the thread (`touchMailThreads`, or `touchAllMailThreads` for a change of every row) in a
   transaction-local set; its pre-commit flush (`runBeforeCommitOnce`) increments the counter row by one step and
@@ -951,9 +953,9 @@ changed since (`mail/mailThreadChanges.ts`, hooks in `mail/mailThreadChangeHooks
   open lists would not know to ask; a stamped thread publishes its own invalidation, which costs one per thread of the
   moved subtree, and more than `MAIL_THREAD_CHANGES_LIMIT` threads answer `reset: true`.
 - Not stamped: the `links` value-link states of a row change without an edge change only (the mobile list does not
-  read them); a row's `spaceProject` appearing or disappearing because the ownership of its space moved or the space was
-  deleted, which is no change of the user's personal tenant, so a client that keeps a list has to read it again when its
-  spaces change. `mail_thread_changes` keeps one row per thread ever stamped, deleted ones included.
+  read them); a row's `spaceProjects` and `spaceProject` changing because the user's membership of the space ended or began again,
+  or the space stopped being `active`, which is no change of the user's personal tenant, so a client that keeps a list
+  has to read it again when its spaces change. `mail_thread_changes` keeps one row per thread ever stamped, deleted ones included.
 
 ### Mail of a shared project
 
@@ -961,7 +963,9 @@ changed since (`mail/mailThreadChanges.ts`, hooks in `mail/mailThreadChangeHooks
   seed has the Threads and Emails databases (system-owned); the kept conversation is a `mail_threads` row with its
   Threads item, one `mail_message_meta` row (no mailbox, no provider id, no delivered-to address, `arrival` `backfill`)
   and Emails item per message, and `mail_attachments` rows. `mail/sharedMail/` holds everything about it and is its only
-  writer: a generic write of a kept item, or of its edges, is refused (`shared_mail_read_only`).
+  writer: a generic write of a kept item, or of its project and company edges, is refused (`shared_mail_read_only`).
+  A kept thread has one `Threads.project` edge for each distinct project of its live sources, so it is in each of those
+  projects; the one-project rule of the Threads hook holds for every other write.
 - Never copied: Bcc (also in raw headers), drafts, messages only in Junk, Trash or Drafts, read and flag state, folders,
   labels, the mailbox, project signals, the Semp summary and personal links.
 - `shared_mail_sources` (space tenant) records who added what: kept thread, user, their source thread, project, when
@@ -988,8 +992,10 @@ changed since (`mail/mailThreadChanges.ts`, hooks in `mail/mailThreadChangeHooks
   never makes a source: with the source removed or missing, the user no owner or editor any more, or the space not
   active, nothing is added. A message the provider deleted stays. A personal merge moves the links and the sources to the
   surviving thread and folds a source held twice.
-- Taking out: `DELETE /api/mail/threads/:threadId/space-project?spaceId=&projectId=` (personal, the adder) and, for an
-  owner or editor of the space, `DELETE /api/mail/threads/:threadId/project?projectId=` in the space form. The same
+- Taking out: `DELETE /api/mail/threads/:threadId/space-project?spaceId=&projectId=` (personal; without both parameters every
+  link of the thread) takes out what the caller added while they are an owner or editor. A viewer is 403
+  `space_read_only`; for a space they are no member of any more only the link is deleted and the kept mail stays. An
+  owner or editor of the space has `DELETE /api/mail/threads/:threadId/project?projectId=` in the space form. The same
   transaction that sets `removed_at` erases every message no other member's live source holds, with the last source the
   whole thread, past the trash: items, metadata, bodies, search rows, edges and unreferenced blobs, whose files the
   committed `sharedMailBytes` job deletes until they are gone. The change log tells the devices. `sharedMailSettle`

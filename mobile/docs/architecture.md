@@ -1347,7 +1347,7 @@ disappear with the ownership of a space. `MailThreadsState.fromCache` is `true` 
 refresh keeps the kept rows and raises `actionFailed`. Searches are not kept, and writes stay server calls.
 
 A person who owns a space can link threads of their own mail to its projects
-(`docs/architecture/domain-mail-and-inbox.md`, *Links to a space project*). The server answers a link as ids only, so
+(`docs/architecture/domain-mail-and-inbox.md`, *Mail of a shared project*). The server answers a link as ids only, so
 `MailSpaceSharing` (`shared/domain`) reads the owned spaces, the open projects of the chosen one and the names of a
 linked project from the membership list and the space's own project list, which the offline set keeps like every read of
 a space; the open thread reads them again when the device learns something new. A thread shows the link as

@@ -5,6 +5,7 @@ import type { PoolClient } from "pg";
 import { deleteBlobIfUnreferenced } from "../../blobs/blobsStore.js";
 import { EMAILS_MODULE_ID, THREADS_MODULE_ID } from "../../seed/emailModuleKeys.js";
 import { touchMailThreads } from "../mailThreadChanges.js";
+import { listThreadEmailIds } from "./personalConversation.js";
 import { enqueueSharedMailBytes, enqueueSharedMailSettle } from "./sharedMailQueue.js";
 import {
   deleteRemovedSharedMailSource,
@@ -16,14 +17,6 @@ import {
 } from "./sharedMailStore.js";
 import { asSharedMailWriter } from "./sharedMailWriter.js";
 import { eraseItem, lockKeptMail, requireSpaceDatabaseId, syncKeptThreadProjects } from "./spaceThreads.js";
-
-async function listThreadEmailIds(client: PoolClient, threadId: string): Promise<string[]> {
-  const { rows } = await client.query<{ item_id: string }>(
-    "SELECT item_id FROM mail_message_meta WHERE tenant_id = app_tenant_default() AND thread_id = $1",
-    [threadId],
-  );
-  return rows.map((row) => row.item_id);
-}
 
 async function eraseMessages(client: PoolClient, emailIds: readonly string[]): Promise<void> {
   const { rows } = await client.query<{ blob_id: string }>(

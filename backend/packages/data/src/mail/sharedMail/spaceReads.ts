@@ -1,5 +1,6 @@
 // What the members of a space read of its kept mail. The thread and message reads are the personal ones without what
 // belongs to a mailbox: account, folders, read and flag state. Nothing here asks a provider.
+import { z } from "zod";
 import type { Pool, PoolClient } from "pg";
 import { currentTenantScope } from "@alldots/shared";
 import { withTransaction } from "../../db/pool.js";
@@ -35,9 +36,9 @@ export function spaceRequest(): SpaceRequest | null {
 }
 
 export async function listSpaceMailThreads(pool: Pool, url: URL) {
-  const projectId = url.searchParams.get("projectId");
-  if (projectId === null || !/^[0-9a-f-]{36}$/i.test(projectId))
-    throw new ValidationError("'projectId' is required", { field: "projectId" });
+  const parsed = z.uuid().safeParse(url.searchParams.get("projectId"));
+  if (!parsed.success) throw new ValidationError("'projectId' is required", { field: "projectId" });
+  const projectId = parsed.data;
   const rawCursor = url.searchParams.get("cursor");
   const cursor = rawCursor === null ? null : parseMailThreadListCursor(rawCursor);
   const limit = 50;

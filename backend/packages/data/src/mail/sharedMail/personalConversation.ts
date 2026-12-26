@@ -76,6 +76,14 @@ export function identityOf(message: SourceMessage) {
   return { messageId: message.messageId, senderAddress: message.envelope.from?.address ?? null, date: message.date };
 }
 
+export async function listThreadEmailIds(client: PoolClient, threadId: string): Promise<string[]> {
+  const { rows } = await client.query<{ item_id: string }>(
+    "SELECT item_id FROM mail_message_meta WHERE tenant_id = app_tenant_default() AND thread_id = $1",
+    [threadId],
+  );
+  return rows.map((row) => row.item_id);
+}
+
 /**
  * The messages of the thread that may be kept, oldest first. A message is left out while it is an unsent draft, and
  * when each folder that holds it is Junk, Trash or Drafts; a message in no folder is one.

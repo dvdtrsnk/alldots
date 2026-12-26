@@ -27,10 +27,12 @@ import { fillKeptMessage, insertKeptMessage, keptAttachment, type KeptAttachment
 import {
   identityOf,
   listKeptSourceMessages,
+  listThreadEmailIds,
   readThreadWithAliases,
   type SourceAttachment,
   type SourceMessage,
 } from "./personalConversation.js";
+import { logger } from "../logger.js";
 import {
   addSharedMailContribution,
   listSharedMailSources,
@@ -332,17 +334,35 @@ async function fillOne(run: Run, emailId: string, source: SourceMessage): Promis
   }
 }
 
-async function fillMissing(run: Run, messages: readonly SourceMessage[]): Promise<boolean> {
+/** `threadEmailIds` are all messages of the personal thread, also those that may no longer be copied. */
+async function fillMissing(
+  run: Run,
+  messages: readonly SourceMessage[],
+  threadEmailIds: readonly string[],
+): Promise<boolean> {
   const byId = new Map(messages.map((message) => [message.emailId, message]));
   const unfilled = await run.space(() =>
     withTransaction(run.pool, (client) => listUnfilledContributions(client, run.userId, [...byId.keys()])),
+  );
+  await run.space(() =>
+    withTransaction(run.pool, async (client) => {
+      const gone = threadEmailIds.filter((id) => !byId.has(id));
+      const filling = new Set(unfilled.map((contribution) => contribution.emailId));
+      for (const { emailId } of await listUnfilledContributions(client, run.userId, gone)) {
+        if (filling.has(emailId)) continue;
+        await asSharedMailWriter(() =>
+          setSharedMailContentError(client, { emailId, userId: run.userId }, "messageNotFound"),
+        );
+      }
+    }),
   );
   let complete = true;
   for (let i = 0; i < unfilled.length; i += PROVIDER_READS_AT_ONCE) {
     const results = await Promise.allSettled(
       unfilled.slice(i, i + PROVIDER_READS_AT_ONCE).map(async ({ emailId, sourceEmailId }) => {
         const source = byId.get(sourceEmailId);
-        return source === undefined || fillOne(run, emailId, source);
+        if (!source) throw new Error("A contribution was listed for a message that was not asked for");
+        return fillOne(run, emailId, source);
       }),
     );
     for (const result of results) {
@@ -393,11 +413,14 @@ export async function handleShareMailThreadTask(
     for (let i = 0; i < messages.length; i += MESSAGES_PER_TRANSACTION) {
       if (!(await copyBatch(run, messages.slice(i, i + MESSAGES_PER_TRANSACTION)))) return;
     }
-    complete = await fillMissing(run, messages);
+    const threadEmailIds = await withTransaction(pool, (client) => listThreadEmailIds(client, thread.threadId));
+    complete = await fillMissing(run, messages, threadEmailIds);
   } catch (error) {
     // The member left, or became a viewer, while the job ran.
-    if (!mayKeepMail(await readKeeperRole(pool, spaceId, userId))) return;
-    throw error;
+    if (mayKeepMail(await readKeeperRole(pool, spaceId, userId))) throw error;
+    const errorName = error instanceof Error ? error.name : typeof error;
+    logger.warn({ spaceId, threadId, errorName }, "Shared mail copy stopped: the member can no longer keep mail");
+    return;
   }
   if (!complete) throw new SharedMailContentMissingError();
 }

@@ -33,6 +33,7 @@ import {
 } from "../mailDraftRouteHandlers.js";
 import { sendMailDraft } from "../mailDraftSend.js";
 import { createMailThreadGetUserTool } from "../mailAgentTools.js";
+import { createMailThreadTaskCreateRouteHandler } from "../mailThreadTaskRouteHandlers.js";
 import { mailGlobalSearchGroup } from "../mailGlobalSearchGroup.js";
 import { reassignThread } from "../mailMessageMetaStore.js";
 import { createMailThreadProjectRemoveRouteHandler } from "../mailThreadRoutes.js";
@@ -94,6 +95,19 @@ async function joinSpace(role: "editor" | "viewer"): Promise<Member> {
     withTransaction(pool, (client) => activateMembership(client, spaceId, member.userId, role)),
   );
   return member;
+}
+
+/** The queued `shareMailThread` payloads, which are taken off the queue. */
+async function takeShareJobs(): Promise<unknown[]> {
+  const { rows } = await admin.query<{ payload: { payload?: unknown } }>(
+    `SELECT j.payload FROM graphile_worker._private_jobs j JOIN graphile_worker._private_tasks t ON t.id = j.task_id
+      WHERE t.identifier = 'shareMailThread'`,
+  );
+  await admin.query(
+    `DELETE FROM graphile_worker._private_jobs j USING graphile_worker._private_tasks t
+      WHERE t.id = j.task_id AND t.identifier = 'shareMailThread'`,
+  );
+  return rows.map((row) => row.payload.payload);
 }
 
 const inMember = <T>(member: Member, fn: () => Promise<T>): Promise<T> => runInTenant(member.tenantId, fn);
@@ -253,6 +267,7 @@ async function spaceRows(): Promise<string[]> {
     "shared_mail_messages",
   ];
   const found: string[] = [];
+  // `table` is one of the literals above.
   for (const table of tables) {
     const { rows } = await admin.query<{ row: string }>(
       `SELECT t::text AS row FROM ${table} t WHERE t.tenant_id = $1`,
@@ -843,11 +858,12 @@ describe("the mail of a shared project", () => {
 
   it("shows the snippet and why while the account is switched off, and the text after", async () => {
     const threadId = await conversation();
-    const pausedAt = (value: string) =>
-      admin.query(`UPDATE mail_account_sync_state SET sync_paused_at = ${value} WHERE tenant_id = $1`, [
-        editor.tenantId,
-      ]);
-    await pausedAt("now()");
+    const pause = (paused: boolean) =>
+      admin.query(
+        "UPDATE mail_account_sync_state SET sync_paused_at = CASE WHEN $2 THEN now() END WHERE tenant_id = $1",
+        [editor.tenantId, paused],
+      );
+    await pause(true);
     await share(editor, threadId);
     await expect(runShare(editor, threadId)).rejects.toThrow();
     const missing = (await threadDetail(owner)).messages[1];
@@ -857,7 +873,7 @@ describe("the mail of a shared project", () => {
       reason: "mailboxUnavailable",
     });
 
-    await pausedAt("NULL");
+    await pause(false);
     await runShare(editor, threadId);
     expect(await inSpaceAs(owner, () => readSpaceMailContent(pool, missing.emailId, false))).toMatchObject({
       contentState: "full",
@@ -948,5 +964,150 @@ describe("the mail of a shared project", () => {
     expect(dates).toContain(new Date(header ?? "").toISOString());
     expect(sent.threadId).toBe(threadId);
     expect(raw).toContain("In-Reply-To: <1@x.test>");
+  });
+
+  async function keptItem(moduleId: "emails" | "threads"): Promise<{ id: string; databaseId: string }> {
+    const { rows } = await admin.query<{ id: string; databaseId: string }>(
+      `SELECT i.id, i.database_id AS "databaseId" FROM items i
+         JOIN databases d ON d.tenant_id = i.tenant_id AND d.id = i.database_id
+        WHERE i.tenant_id = $1 AND d.owner_module_id = $2 LIMIT 1`,
+      [spaceId, moduleId],
+    );
+    if (!rows[0]) throw new Error(`No kept item of ${moduleId}`);
+    return rows[0];
+  }
+
+  it("refuses every write of kept mail by anybody but its writer", async () => {
+    await shared();
+    const [email, thread] = [await keptItem("emails"), await keptItem("threads")];
+    const refused = { code: "shared_mail_read_only" };
+
+    await inSpaceAs(owner, async () => {
+      const chokePoint = createChokePoint(pool);
+      const target = async (moduleId: string) => {
+        const database = await withTransaction(pool, (client) => getDatabaseByModuleId(client, moduleId));
+        if (!database) throw new Error(`No database of ${moduleId}`);
+        const item = await chokePoint.createItem({ databaseId: database.id, properties: { name: "Other" } });
+        return item.id;
+      };
+      for (const kept of [email, thread]) {
+        await expect(chokePoint.createItem({ databaseId: kept.databaseId, properties: {} })).rejects.toMatchObject(
+          refused,
+        );
+        await expect(chokePoint.softDeleteItem(kept.databaseId, kept.id)).rejects.toMatchObject(refused);
+        await expect(chokePoint.restoreItem(kept.databaseId, kept.id)).rejects.toMatchObject(refused);
+      }
+      const relation = async (key: string) => {
+        const property = await chokePoint.getPropertyByKey(thread.databaseId, key);
+        if (!property) throw new Error(`Threads.${key} is not seeded`);
+        return property.id;
+      };
+      const [projects, companies] = [await relation("project"), await relation("company")];
+      const edge = { callerItemId: thread.id };
+      await expect(
+        chokePoint.createRelation({ ...edge, relationPropertyId: companies, targetItemId: await target("companies") }),
+      ).rejects.toMatchObject(refused);
+      await expect(
+        chokePoint.deleteRelation({ ...edge, relationPropertyId: projects, targetItemId: project }),
+      ).rejects.toMatchObject(refused);
+    });
+
+    expect((await listThreads(owner)).threads).toHaveLength(1);
+  });
+
+  it("makes a task of the thread in the thread's project", async () => {
+    await shared();
+    const [thread] = (await listThreads(owner)).threads;
+    const created = await inSpaceAs(owner, () =>
+      createMailThreadTaskCreateRouteHandler(
+        pool,
+        {},
+      )({
+        params: { threadId: thread?.threadId ?? "" },
+        body: { name: "Call them" },
+        identity: { user: { id: owner.userId, locale: "en" } },
+      }),
+    );
+
+    const { rows } = await admin.query(
+      `SELECT 1 FROM item_relations
+        WHERE tenant_id = $1 AND $2 IN (item_a, item_b) AND $3 IN (item_a, item_b)`,
+      [spaceId, created.body.id, project],
+    );
+    expect(rows).toHaveLength(1);
+  });
+
+  it("takes out the named project's copy alone, and needs both names", async () => {
+    const threadId = await shared();
+    const other = await runInTenant(spaceId, async () => {
+      const database = await withTransaction(pool, (client) => getDatabaseByModuleId(client, "projects"));
+      if (!database) throw new Error("No Projects database");
+      const item = await createChokePoint(pool).createItem({ databaseId: database.id, properties: { name: "House" } });
+      return item.id;
+    });
+    await share(editor, threadId, other);
+    await runShare(editor, threadId);
+    const clear = (query: string) =>
+      inMember(editor, () =>
+        createMailThreadSpaceProjectClearRouteHandler(pool)({
+          params: { threadId },
+          req: { url: `/x?${query}` },
+          identity: { user: { id: editor.userId } },
+        }),
+      );
+    const threadsOf = async (projectId: string) =>
+      (await inSpaceAs(owner, () => listSpaceMailThreads(pool, new URL(`http://x/?projectId=${projectId}`)))).threads
+        .length;
+
+    await expect(clear(`spaceId=${spaceId}`)).rejects.toMatchObject({ code: "validation_failed" });
+    await expect(clear(`projectId=${other}`)).rejects.toMatchObject({ code: "validation_failed" });
+    await clear(`spaceId=${spaceId}&projectId=${project}`);
+
+    expect([await threadsOf(project), await threadsOf(other)]).toEqual([0, 1]);
+    await expect(threadsOf("-".repeat(36))).rejects.toMatchObject({ code: "validation_failed" });
+  });
+
+  it("queues the copy when a linked thread gets a message", async () => {
+    const threadId = await shared();
+    await takeShareJobs();
+
+    await receive(editor, { id: "<4@x.test>", day: 4, refs: ["<1@x.test>"] });
+
+    expect(await takeShareJobs()).toContainEqual({ spaceId, threadId });
+  });
+
+  it("states that the message is gone when its text can no longer be fetched", async () => {
+    providerBody = () => Promise.reject(new Error("Provider is down"));
+    const { threadId } = await receive(editor, { id: "<g@x.test>", day: 1, index: true });
+    await share(editor, threadId);
+    await expect(runShare(editor, threadId)).rejects.toThrow();
+    await admin.query(
+      `UPDATE items SET properties = jsonb_set(properties, '{specialPurpose}', '"trash"')
+        WHERE tenant_id = $1 AND properties->>'specialPurpose' = 'inbox'`,
+      [editor.tenantId],
+    );
+
+    await runShare(editor, threadId);
+
+    const [kept] = (await threadDetail(owner)).messages;
+    if (!kept) throw new Error("No message");
+    expect(await inSpaceAs(owner, () => readSpaceMailContent(pool, kept.emailId, false))).toMatchObject({
+      contentState: "remote",
+      reason: "messageNotFound",
+    });
+  });
+
+  it("leaves a mailbox attachment with neither bytes nor a provider part out of the database", async () => {
+    const { threadId } = await receive(editor, { id: "<f@x.test>", day: 1, file: true });
+    await share(editor, threadId);
+    await runShare(editor, threadId);
+    const clear = (tenantId: string) =>
+      admin.query("UPDATE mail_attachments SET blob_id = NULL, provider_part = NULL WHERE tenant_id = $1", [tenantId]);
+
+    await expect(clear(editor.tenantId)).rejects.toMatchObject({
+      code: "23514",
+      constraint: "mail_attachments_stored_or_located_check",
+    });
+    await expect(clear(spaceId)).resolves.toMatchObject({ rowCount: 1 });
   });
 });

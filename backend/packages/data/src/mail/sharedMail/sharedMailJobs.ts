@@ -8,10 +8,11 @@ import { withTransaction } from "../../db/pool.js";
 import { deleteMailThreadLinks } from "../../projectTransfer/personalSpaceLinksStore.js";
 import { getUserTenantBinding } from "../../tenancy/tenantsStore.js";
 import type { BlobStorageWriter } from "../blobStorage.js";
+import { logger } from "../logger.js";
 import { announceMailThreadChanged } from "../mailThreadActions.js";
 import { lockMailThreadMutation } from "../mailThreadMutationGuard.js";
 import { readThreadWithAliases } from "./personalConversation.js";
-import { deleteRemovedSharedMailSource, listSharedMailSources } from "./sharedMailStore.js";
+import { deleteRemovedSharedMailSource, listSharedMailSources, type SharedMailSource } from "./sharedMailStore.js";
 import { lockKeptMail } from "./spaceThreads.js";
 
 export async function handleSharedMailSettleTask(pool: Pool): Promise<void> {
@@ -21,34 +22,47 @@ export async function handleSharedMailSettleTask(pool: Pool): Promise<void> {
   const removed = (
     await withTransaction(pool, (client) => listSharedMailSources(client, { includeRemoved: true }))
   ).filter((source) => source.removedAt !== null);
+  // A link that cannot be deleted keeps its source for the retry and holds back no other member's.
+  const failures: unknown[] = [];
   for (const source of removed) {
-    const removedAt = source.removedAt;
-    if (removedAt === null) continue;
-    const binding = await getUserTenantBinding(pool, source.userId);
-    // The tenant of a deleted account goes with its links.
-    if (binding !== null && binding.status !== "deleting") {
-      await runDetachedAsSystem("shared-project-mail", () =>
-        runInTenant(binding.tenantId, () =>
-          withTransaction(pool, async (client) => {
-            await lockMailThreadMutation(client);
-            const thread = await readThreadWithAliases(client, source.sourceThreadId);
-            if (thread === null) return;
-            const deleted = await deleteMailThreadLinks(client, {
-              threadItemId: thread.itemId,
-              spaceId,
-              projectId: source.projectId,
-              askedNotAfter: removedAt,
-            });
-            if (deleted) announceMailThreadChanged(client, thread.threadId);
-          }),
-        ),
-      );
+    try {
+      await settleSource(pool, spaceId, source);
+    } catch (error) {
+      const errorName = error instanceof Error ? error.name : typeof error;
+      logger.warn({ spaceId, userId: source.userId, errorName }, "A removed shared mail source was not settled");
+      failures.push(error);
     }
-    await withTransaction(pool, async (client) => {
-      await lockKeptMail(client);
-      await deleteRemovedSharedMailSource(client, source);
-    });
   }
+  if (failures.length > 0) throw failures[0];
+}
+
+async function settleSource(pool: Pool, spaceId: string, source: SharedMailSource): Promise<void> {
+  const removedAt = source.removedAt;
+  if (removedAt === null) return;
+  const binding = await getUserTenantBinding(pool, source.userId);
+  // The tenant of a deleted account goes with its links.
+  if (binding !== null && binding.status !== "deleting") {
+    await runDetachedAsSystem("shared-project-mail", () =>
+      runInTenant(binding.tenantId, () =>
+        withTransaction(pool, async (client) => {
+          await lockMailThreadMutation(client);
+          const thread = await readThreadWithAliases(client, source.sourceThreadId);
+          if (thread === null) return;
+          const deleted = await deleteMailThreadLinks(client, {
+            threadItemId: thread.itemId,
+            spaceId,
+            projectId: source.projectId,
+            askedNotAfter: removedAt,
+          });
+          if (deleted) announceMailThreadChanged(client, thread.threadId);
+        }),
+      ),
+    );
+  }
+  await withTransaction(pool, async (client) => {
+    await lockKeptMail(client);
+    await deleteRemovedSharedMailSource(client, source);
+  });
 }
 
 const bytesPayloadSchema = z.object({ storageKeys: z.array(z.string().min(1).max(1024)) });

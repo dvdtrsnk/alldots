@@ -42,19 +42,25 @@ function findUnmatchedRoutes(
     .map(({ method, path }) => ({ method, path }));
 }
 
-/** Routes whose `space` differs from that of every matching `surface: "api"` entry. */
+/**
+ * Routes whose `space` differs from that of a `surface: "api"` entry they answer. An entry is answered by the first
+ * declared route that matches it, so a static route is not also held against a later `:param` one.
+ */
 function findSpaceDisagreements(
   definitions: readonly MountedRoute[],
   matrix: readonly RouteMatrixEntry[],
 ): MountedRoute[] {
+  const answering = (candidate: RouteMatrixEntry): MountedRoute | undefined =>
+    definitions.find(
+      (definition) =>
+        definition.method === candidate.method &&
+        pathPatternToRegExp(definition.path).test(candidate.path.split("?")[0]!),
+    );
   const apiEntries = matrix.filter((candidate) => candidate.surface === "api");
   return definitions
-    .filter((definition) => {
-      const pattern = pathPatternToRegExp(definition.path);
-      return apiEntries
-        .filter((candidate) => candidate.method === definition.method && pattern.test(candidate.path.split("?")[0]!))
-        .some((candidate) => candidate.space !== definition.space);
-    })
+    .filter((definition) =>
+      apiEntries.some((candidate) => answering(candidate) === definition && candidate.space !== definition.space),
+    )
     .map(({ method, path, space }) => ({ method, path, space }));
 }
 
@@ -89,6 +95,18 @@ describe("findSpaceDisagreements", () => {
     );
 
     expect(found.length > 0).toBe(disagrees);
+  });
+
+  it("holds an entry only against the first declared route that matches it", () => {
+    const found = findSpaceDisagreements(
+      [
+        { method: "GET", path: "/api/x/static", space: undefined },
+        { method: "GET", path: "/api/x/:id", space: "read" },
+      ],
+      [entry("GET", "/api/x/static"), entry("GET", "/api/x/1", "api", "read")],
+    );
+
+    expect(found).toEqual([]);
   });
 });
 
