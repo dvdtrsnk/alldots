@@ -660,8 +660,9 @@ export async function replayApprovedGenericOperation(
       },
     );
     // The result is what the project that asked would have been given without the approval.
+    // The delete returns `null` when the row left the database after the check.
     const shown =
-      operation === "item.patch" || operation === "item.delete"
+      result !== null && (operation === "item.patch" || operation === "item.delete")
         ? await itemShownTo(client, actor.agentProjectItemId, result as ItemRow)
         : result;
     const outcome = await markApprovalRequestExecutionSucceeded(client, locked.id, shown);

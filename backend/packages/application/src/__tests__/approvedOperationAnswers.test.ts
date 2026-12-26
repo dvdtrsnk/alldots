@@ -5,6 +5,7 @@ import {
   ApprovalRequiredError,
   createAgentRun,
   createChokePoint,
+  conflictResourceShownTo,
   createViewTypeRegistry,
   decideAndEnqueueApprovalRequest,
   getApprovalRequest,
@@ -194,5 +195,27 @@ describe("the result of an approved operation", () => {
         error: { details: { currentResource: { item: { computed: { [rollup.key]: expected } } } } },
       });
     }),
+  );
+
+  it.each([{ grant: false }, { grant: true }])(
+    "leaves out a conflict row of a database the project may not read (grant: $grant)",
+    ({ grant }) =>
+      inTenantZero(async () => {
+        const item = await caseItem();
+        const actor = await agent(grant);
+        const [own, diagnosis] = await Promise.all([cp.findItem(item.id), cp.findItem(diagnosisId)]);
+        const shown = await withTransaction(pool, (client) =>
+          conflictResourceShownTo(client, actor.agentProjectItemId!, {
+            item: own,
+            caller: diagnosis,
+            target: own,
+            key: "records",
+          }),
+        );
+        const hidden = { computed: { [rollup.key]: grant ? 1 : HIDDEN_ROLLUP } };
+        expect(shown).toMatchObject({ item: hidden, target: hidden, key: "records" });
+        if (grant) expect(shown).toMatchObject({ caller: { id: diagnosisId } });
+        else expect(shown).not.toHaveProperty("caller");
+      }),
   );
 });
