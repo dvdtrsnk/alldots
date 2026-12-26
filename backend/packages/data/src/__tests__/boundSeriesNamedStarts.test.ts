@@ -6,6 +6,7 @@ import { runAsSystem, runInTenant } from "@alldots/shared";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { z } from "zod";
 import type { RemoteEventFields } from "../calendar/sync/adapter.js";
+import { createChokePoint } from "../chokePoint/chokePoint.js";
 import { withKnownFields } from "../calendar/sync/remoteEventPatch.js";
 import { parseCalendarResource, updateResource } from "../calendar/sync/adapters/caldav/caldavIcal.js";
 import { keptRecurrenceLines } from "../calendar/sync/adapters/google/googleCalendarMapping.js";
@@ -354,22 +355,24 @@ describe("a cancelled extra date on a day that the rule has too, and the series 
 
   it.each(
     PLACES.flatMap((p) => [
-      { ...p, cancelled: true },
-      { ...p, cancelled: false },
+      { ...p, cancelled: true, to: "10:00" },
+      { ...p, cancelled: false, to: "10:00" },
+      // The extra date's own time, so its entry would come to name the regular occurrence.
+      { ...p, cancelled: true, to: "15:00" },
     ]),
   )(
-    "$place: the regular occurrence of the day stays, the extra date cancelled: $cancelled (false: CONTROL)",
-    async ({ place, cancelled }) => {
+    "$place: the regular occurrence of the day stays at $to, the extra date cancelled: $cancelled (false: CONTROL)",
+    async ({ place, cancelled, to }) => {
       await withSeries(place, { vevents: [[...WEEKLY, EXTRA, ...(cancelled ? [EXCLUSION] : [])]] }, async (s) => {
         expect(await shownOn(s, place, DAY)).toEqual([`${DAY} 09:00`]);
-        await s.edit(s.seriesId, { timeFrom: "10:00", timeTo: "10:30" });
+        await s.edit(s.seriesId, { timeFrom: to, timeTo: plusHalf(to) });
         await send(s, s.seriesId);
         await s.pass();
         const end = {
           shown: await shownOn(s, place, DAY),
-          regularExcluded: linesOf(s.vevents()[0], "EXDATE").some((line) => line.includes("20261209T100000")),
+          regularExcluded: linesOf(s.vevents()[0], "EXDATE").some((line) => line.includes(`20261209T${wall(to)}`)),
         };
-        expect(end).toMatchObject({ shown: [`${DAY} 10:00`], regularExcluded: false });
+        expect(end).toMatchObject({ shown: [`${DAY} ${to}`], regularExcluded: false });
       });
     },
   );
@@ -468,13 +471,14 @@ describe("neighbouring cases of named starts", () => {
   );
 
   it.each([
-    { what: "an extra date at 15:00", start: "15:00", shown: ["09:00"] },
-    { what: "CONTROL: its own occurrence at 10:00", start: "10:00", shown: [] },
-  ])("a member whose copy starts at 10:00 takes off $what", async ({ start, shown }) => {
+    { what: "an extra date at 15:00", start: "15:00", shown: ["09:00"], list: [`${DAY}T15:00`] },
+    { what: "an entry at 9:00, where the space's series starts", start: "09:00", shown: ["09:00"], list: null },
+    { what: "CONTROL: its own occurrence at 10:00", start: "10:00", shown: [], list: [`${DAY}T09:00`] },
+  ])("a member whose copy starts at 10:00 takes off $what", async ({ start, shown, list }) => {
     const world = await worlds.newWorld();
     const { a, b, owner } = world;
     const own = { icalUid: CALDAV_SERIES_ID };
-    await worlds.attachRemote(world, b, weekly("weekly", {}, own));
+    const seriesId = await worlds.attachRemote(world, b, weekly("weekly", {}, own));
     const times = { timeFrom: "10:00", timeTo: "10:30" };
     a.fake.putEvent("work", weekly("copy", times, own));
     await worlds.pass(a);
@@ -483,7 +487,89 @@ describe("neighbouring cases of named starts", () => {
     await worlds.pass(a);
     const end = (await worlds.timeline(world, owner, DAY, DAY)).map(({ timeFrom }) => timeFrom);
     expect(end).toEqual(shown);
+    expect((await worlds.stored(seriesId)).properties.exceptionDates ?? null).toEqual(list);
   });
+
+  it("the source moves to another calendar, the time changed here and there: the extra date keeps its start", async () => {
+    const world = await worlds.newWorld();
+    const { a, b, owner } = world;
+    const own = { icalUid: CALDAV_SERIES_ID };
+    await worlds.writeThrough(world, a, true);
+    await worlds.writeThrough(world, b, true);
+    const seriesId = await worlds.attachRemote(world, a, weekly("weekly", {}, own));
+    // Another member's calendar changes the time in the space, which queues no push.
+    b.fake.putEvent("work", weekly("copy-b", {}, own));
+    await worlds.pass(b);
+    b.fake.putEvent("work", weekly("copy-b", { timeFrom: "14:00", timeTo: "14:30" }, own));
+    await worlds.pass(b);
+    expect((await worlds.stored(seriesId)).properties.timeFrom).toBe("14:00");
+
+    const moved = { timeFrom: "11:00", timeTo: "11:30", exceptionDates: [`${DAY}T15:00`] };
+    a.fake.putEvent("other", weekly("copy", moved, own));
+    a.fake.deleteEvent("work", "weekly");
+    await worlds.pass(a);
+
+    const end = {
+      shown: (await worlds.timeline(world, owner, DAY, DAY)).map(({ timeFrom }) => timeFrom),
+      list: (await worlds.stored(seriesId)).properties.exceptionDates,
+    };
+    expect(end).toEqual({ shown: ["14:00"], list: [`${DAY}T15:00`] });
+  });
+
+  it.each(PLACES)(
+    "$place: the provider gives the series another zone while a change waits: its list stands as it reads",
+    async ({ place }) => {
+      await withSeries(place, { vevents: [[...WEEKLY, `EXDATE;${at(DAY, "090000")}`]] }, async (s) => {
+        await s.edit(s.seriesId, { name: "Planning" });
+        const london = (time: string) => `TZID=Europe/London:${time}`;
+        s.put([
+          "SUMMARY:Weekly",
+          `DTSTART;${london("20261202T080000")}`,
+          `DTEND;${london("20261202T083000")}`,
+          "RRULE:FREQ=WEEKLY;BYDAY=WE",
+          `RDATE;${london("20261216T140000")}`,
+          `EXDATE;${london("20261209T080000")}`,
+          `EXDATE;${london("20261216T140000")}`,
+          "LOCATION:Room A",
+        ]);
+        await send(s, s.seriesId);
+        await s.pass();
+        const end = {
+          list: (await s.properties(s.seriesId)).exceptionDates,
+          excluded: (await shownOn(s, place, DAY)).length,
+          regular: (await shownOn(s, place, "2026-12-16")).length,
+        };
+        expect(end).toEqual({ list: [`${DAY}T08:00`, "2026-12-16T14:00"], excluded: 0, regular: 1 });
+      });
+    },
+  );
+
+  it.each(PLACES)(
+    "$place: the entry of the day a clock change skips the series' time hides it under a rule set here",
+    async ({ place }) => {
+      const vevent = [
+        "SUMMARY:Weekly",
+        "DTSTART;TZID=Europe/Prague:20270321T023000",
+        "DTEND;TZID=Europe/Prague:20270321T030000",
+        "RRULE:FREQ=WEEKLY;BYDAY=SU",
+      ];
+      await withSeries(place, { vevents: [vevent] }, async (s) => {
+        await s.edit(s.seriesId, { recurrence: { kind: "weekdays", days: ["sun", "mon"] } });
+        await send(s, s.seriesId);
+        await s.pass();
+        // The provider names the skipped day by the time the clocks show instead.
+        const lines = (s.vevents()[0] ?? []).filter((line) => !/^(UID|DTSTAMP)/.test(line));
+        s.put([...lines, `EXDATE;${at("2027-03-28", "033000")}`]);
+        await s.pass();
+        expect((await s.properties(s.seriesId)).exceptionDates).toEqual(["2027-03-28T03:30"]);
+        const end = {
+          skipped: (await shownOn(s, place, "2027-03-28")).length,
+          next: (await shownOn(s, place, "2027-04-04")).length,
+        };
+        expect(end).toEqual({ skipped: 0, next: 1 });
+      });
+    },
+  );
 
   it("a series whose details are hidden moves to 10:00: the exclusion of its extra date stays at 15:00", () => {
     const fieldsAt = (timeFrom: string) => weekly("x", { timeFrom, timeTo: null }).fields;
@@ -565,12 +651,17 @@ describe("neighbouring cases of named starts", () => {
     {
       what: "wed, thu at 10:00",
       patch: { ...WITH_THURSDAY, timeFrom: "10:00", timeTo: "10:30" },
-      kept: "T090000,20261211T100000",
+      kept: ["EXDATE;TZID=Europe/Prague:20261211T090000,20261211T100000"],
+    },
+    {
+      what: "wed, thu as whole days",
+      patch: { ...WITH_THURSDAY, timeFrom: null, timeTo: null },
+      kept: ["EXDATE;VALUE=DATE:20261211"],
     },
     {
       what: "CONTROL: fri, which has the day itself",
       patch: { recurrence: { kind: "weekdays", days: ["wed", "fri"] } },
-      kept: null,
+      kept: [],
     },
   ])("a cancelled day of a second rule, another first rule: $what", async ({ patch, kept }) => {
     const vevent = [...WEEKLY, "RRULE:FREQ=WEEKLY;BYDAY=FR", `EXDATE;${at("2026-12-11", "090000")}`];
@@ -578,9 +669,7 @@ describe("neighbouring cases of named starts", () => {
       await s.edit(s.seriesId, patch);
       await send(s, s.seriesId);
       const lines = linesOf(s.vevents()[0], "DTSTART", "RRULE", "EXDATE");
-      expect(lines.filter((line) => line.startsWith("EXDATE"))).toEqual(
-        kept === null ? [] : [`EXDATE;TZID=Europe/Prague:20261211${kept}`],
-      );
+      expect(lines.filter((line) => line.startsWith("EXDATE"))).toEqual(kept);
     });
   });
 
@@ -608,10 +697,10 @@ describe("neighbouring cases of named starts", () => {
         const end = {
           cancelled: (await s.properties(dayId)).cancelled === true,
           shown: await shownOn(s, "space", DAY),
-          list: (await s.properties(s.seriesId)).exceptionDates,
+          list: (await s.properties(s.seriesId)).exceptionDates ?? null,
           provider: b.fake.event("work", "copy").fields.exceptionDates,
         };
-        expect(end).toMatchObject({ cancelled: false, shown: [`${DAY} 09:00`] });
+        expect(end).toEqual({ cancelled: false, shown: [`${DAY} 09:00`], list: null, provider: null });
       });
     },
   );
@@ -702,4 +791,70 @@ it.each([
   } finally {
     await c.close();
   }
+});
+
+describe("a trashed extra date on a day whose regular occurrence has a live item", () => {
+  const exception = (name: string, start: string, from: string, to: string): string[] => [
+    `SUMMARY:${name}`,
+    `RECURRENCE-ID;${at(DAY, start)}`,
+    `DTSTART;${at(DAY, from)}`,
+    `DTEND;${at(DAY, to)}`,
+  ];
+  const VEVENTS = {
+    vevents: [
+      [...WEEKLY, `RDATE;${at(DAY, "150000")}`],
+      exception("Nine", "090000", "090000", "093000"),
+      exception("Extra", "150000", "160000", "163000"),
+    ],
+  };
+  const EXCLUDED = [`EXDATE;${at(DAY, "150000")}`];
+
+  const extraItem = async (tenantId: string): Promise<string> => {
+    const { rows } = await admin.query(
+      "SELECT id FROM items WHERE tenant_id = $1 AND properties->>'recurrenceId' = $2",
+      [tenantId, `${DAY}T15:00`],
+    );
+    return z.object({ id: z.uuid() }).parse(rows[0]).id;
+  };
+
+  it("its purge lists 15:00 and leaves 9:00 in the space and the calendar", async () => {
+    await withSeries("space", VEVENTS, async (s) => {
+      const { space } = s.bound;
+      const extraId = await extraItem(space);
+      await s.trash(extraId);
+      await runInTenant(space, () =>
+        createChokePoint(pool).purgeExpiredTrashSubtree(extraId, new Date("2100-01-01T00:00:00Z")),
+      );
+      expect((await s.properties(s.seriesId)).exceptionDates).toEqual([`${DAY}T15:00`]);
+
+      await s.edit(s.seriesId, { name: "Standup" });
+      await send(s, s.seriesId);
+      await s.pass();
+
+      expect(await shownOn(s, "space", DAY)).toEqual([`${DAY} 09:00`]);
+      expect(linesOf(s.vevents()[0], "EXDATE")).toEqual(EXCLUDED);
+    });
+  });
+
+  it("the attach of its series lists 15:00 and leaves 9:00 in the space and the calendar", async () => {
+    await withSeries("personal", VEVENTS, async (s) => {
+      const { bound, worlds: attached } = s;
+      const { a, b, space } = bound;
+      await s.trash(await extraItem(a.tenantId));
+
+      await attached.writeThrough(bound, a, true);
+      const seriesId = await attached.attach(bound, a, s.seriesId);
+      expect((await attached.stored(seriesId)).properties.exceptionDates).toEqual([`${DAY}T15:00`]);
+
+      await attached.edit(bound, b, seriesId, { name: "Standup" });
+      await runInTenant(space, () =>
+        handleCalendarBoundEventPushTask(pool, { eventItemId: seriesId }, { adapters: s.adapters }),
+      );
+      await s.pass();
+
+      const shown = await attached.timeline(bound, bound.owner, DAY, DAY);
+      expect(shown.map(({ timeFrom }) => timeFrom)).toEqual(["09:00"]);
+      expect(linesOf(s.vevents()[0], "EXDATE")).toEqual(EXCLUDED);
+    });
+  });
 });

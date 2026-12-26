@@ -24,6 +24,7 @@ import { readTime } from "./eventTime.js";
 import { isCalendarDate } from "./eventValidationHook.js";
 import {
   dayOfStart,
+  EVENT_CANCELLED_PROPERTY_KEY,
   EVENT_EXCEPTION_DATES_PROPERTY_KEY,
   EVENT_RECURRENCE_ID_PROPERTY_KEY,
   formatLocalStart,
@@ -297,7 +298,7 @@ export const cancelledOccurrencePurgeHook: ItemPurgeHook = async ({ client, data
 
 /**
  * Whether a live occurrence item of the series stands for `start`: the regular one of its day, or for an extra date the
- * very start it names.
+ * very start it names. With `shownOnly` a cancelled item does not count.
  */
 export async function hasLiveOccurrenceAt(
   client: PoolClient,
@@ -305,6 +306,7 @@ export async function hasLiveOccurrenceAt(
   seriesId: string,
   series: Record<string, unknown>,
   start: LocalStart,
+  { shownOnly = false }: { shownOnly?: boolean } = {},
 ): Promise<boolean> {
   const { rows } = await client.query<{ properties: Record<string, unknown> }>(
     `SELECT properties FROM items
@@ -312,7 +314,10 @@ export async function hasLiveOccurrenceAt(
         AND coalesce(properties->>'occurrenceDate', left(properties->>'recurrenceId', 10)) = $3`,
     [eventsDatabaseId, seriesId, dayOfStart(start), EVENT_SERIES_ID_PROPERTY_KEY],
   );
-  return rows.some(({ properties }) => standsFor(properties, series, start));
+  return rows.some(
+    ({ properties }) =>
+      !(shownOnly && properties[EVENT_CANCELLED_PROPERTY_KEY] === true) && standsFor(properties, series, start),
+  );
 }
 
 /**

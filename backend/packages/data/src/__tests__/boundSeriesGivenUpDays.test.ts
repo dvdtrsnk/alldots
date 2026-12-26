@@ -1,11 +1,13 @@
 import "../domainWriteHooks.js";
+import { AsyncResource } from "node:async_hooks";
 import type { Pool } from "pg";
 import { runAsSystem, runInTenant } from "@alldots/shared";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { CalendarSyncWriteUnsupportedError } from "../calendar/sync/adapter.js";
 import { keptRecurrenceLines } from "../calendar/sync/adapters/google/googleCalendarMapping.js";
 import { handleCalendarBoundEventPushTask } from "../calendar/sync/boundEventPushJob.js";
 import { handleCalendarAccountSyncTask } from "../calendar/sync/calendarAccountSyncJob.js";
+import { MAX_EVENT_PUSH_ATTEMPTS } from "../calendar/sync/eventPushJob.js";
 import { leaveSpace } from "../tenancy/spaceMembers.js";
 import { boundEventWorlds, exceptionOf, weekly } from "../testSupport/boundEventWorld.js";
 import {
@@ -18,11 +20,32 @@ import {
 } from "../testSupport/calDavSeries.js";
 import { syncHttpCalendarAccount, useCalendarHttpProviders } from "../testSupport/calendarHttpProviders.js";
 import { GoogleSeriesProvider } from "../testSupport/googleSeriesProvider.js";
+import { holdTransaction } from "../testSupport/heldTransaction.js";
+import { waitForBackendBlockedBy } from "../testSupport/lockWaits.js";
 import { pinServerDay } from "../testSupport/pinServerDay.js";
 import { createRuntimeRolePool, getTestPool, resetDatabase } from "../testSupport/testDb.js";
 
 // When a day that a bound series leaves out is on its list, and that a day that is back stays. "CONTROL" cases show that
 // the set-up works.
+
+const mocks = vi.hoisted((): { stopsAfterDay: boolean } => ({ stopsAfterDay: false }));
+
+vi.mock("../calendar/sync/boundEventSync.js", async (importOriginal) => {
+  const original = await importOriginal<typeof import("../calendar/sync/boundEventSync.js")>();
+  return {
+    ...original,
+    // Ends the pass once the space's transaction that took a day's exception committed.
+    applyBoundChangeInSpace: async (...args: Parameters<typeof original.applyBoundChangeInSpace>) => {
+      const outcome = await original.applyBoundChangeInSpace(...args);
+      const [, { kind, live }] = args;
+      if (mocks.stopsAfterDay && kind !== "cancel" && original.seriesRemoteIdOf(live.row) !== null) {
+        mocks.stopsAfterDay = false;
+        throw new Error("The process ended");
+      }
+      return outcome;
+    },
+  };
+});
 
 pinServerDay("2026-12-01");
 
@@ -80,9 +103,9 @@ async function restoredDay(s: Series, how: How, { sent }: { sent: boolean }): Pr
 }
 
 /** `a` leaves, and `b`'s copy, which has every day, is the source. */
-async function handOver(s: Series): Promise<void> {
+async function handOver(s: Series, fields = {}): Promise<void> {
   const { a, b, space } = s.bound;
-  b.fake.putEvent("work", copy());
+  b.fake.putEvent("work", copy(fields));
   await worlds.pass(b);
   await runAsSystem("test", () => leaveSpace(pool, space, a.userId));
   await worlds.pass(b);
@@ -183,6 +206,36 @@ describe("a day the space restored leaves the list of the series", () => {
   );
 });
 
+describe("a restored day and a copy that had followed", () => {
+  it("it sets the day back as it becomes the source, then takes off another day: the day stays", async () => {
+    await withSeries("space", {}, async (s) => {
+      const { a, b, space } = s.bound;
+      const dayId = await restoredDay(s, "LOSS", { sent: true });
+      await s.worlds.writeThrough(s.bound, b, true);
+      b.fake.putEvent("work", copy());
+      await worlds.pass(b);
+      // The item is there already, so the exception itself brings nothing; its later change does.
+      b.fake.putEvent("work", exceptionOf("copy", DAY, { timeFrom: "11:00", timeTo: "11:30" }));
+      await worlds.pass(b);
+      b.fake.putEvent("work", exceptionOf("copy", DAY, { timeFrom: "14:00", timeTo: "14:30" }));
+      await worlds.pass(b);
+      expect(await shownOn(s, DAY)).toEqual([`${DAY} 14:00`]);
+      await runAsSystem("test", () => leaveSpace(pool, space, a.userId));
+      b.fake.deleteEvent("work", exceptionOf("copy", DAY).remoteId);
+      await worlds.pass(b);
+      expect(await shownOn(s, DAY)).toEqual([`${DAY} 09:00`]);
+      b.fake.putEvent("work", copy({ exceptionDates: [`${NEXT}T09:00`] }));
+      await worlds.pass(b);
+      const end = {
+        cancelled: (await s.properties(dayId)).cancelled === true,
+        shown: await shownOn(s, DAY),
+        other: await shownOn(s, NEXT),
+      };
+      expect(end).toEqual({ cancelled: false, shown: [`${DAY} 09:00`], other: [] });
+    });
+  });
+});
+
 describe("a day trashed and restored in the member's own calendar", () => {
   it.each([{ how: "LOSS" }, { how: "CONTROL" }])(
     "$how: the series is shared after that: a later source's calendar keeps the day",
@@ -214,9 +267,12 @@ describe("a day trashed and restored in the member's own calendar", () => {
 });
 
 describe("a pass of the calendar that was told of a restored day", () => {
-  it("a pass of the same calendar, whose resource still excludes the day, does not bring the entry back", async () => {
+  it.each([
+    { restore: "was sent", sent: true },
+    { restore: "waits", sent: false },
+  ])("the resource still excludes it while the restore $restore: no entry comes back", async ({ sent }) => {
     await withSeries("space", {}, async (s) => {
-      await restoredDay(s, "LOSS", { sent: true });
+      await restoredDay(s, "LOSS", { sent });
       const vevents = s.vevents();
       expect(linesOf(vevents[0], "EXDATE")).toHaveLength(1);
       s.put(
@@ -232,6 +288,89 @@ describe("a pass of the calendar that was told of a restored day", () => {
         list: null,
         shown: [`${DAY} 09:00`],
       });
+    });
+  });
+
+  /** `a`'s series with an exception of the day, which `a` may write through. */
+  async function withException() {
+    const world = await worlds.newWorld();
+    const { a, owner } = world;
+    await worlds.writeThrough(world, a, true);
+    const seriesId = await worlds.attachRemote(world, a, weekly("weekly"), { others: [exceptionOf("weekly", DAY)] });
+    const read = async () => ({
+      list: await listOf(seriesId),
+      shown: (await worlds.timeline(world, owner, DAY, DAY)).map(({ timeFrom }) => timeFrom),
+    });
+    return { a, read };
+  }
+
+  it("an exclusion added for a day the calendar has an exception of does not come", async () => {
+    const { a, read } = await withException();
+    a.fake.putEvent("work", weekly("weekly", { exceptionDates: [START] }));
+    await worlds.pass(a);
+    expect(await read()).toEqual({ list: null, shown: ["10:00"] });
+  });
+
+  it("stopped between its two transactions, it leaves list and item as one, and the next pass repeats it", async () => {
+    const { a, read } = await withException();
+    a.fake.putEvent("work", weekly("weekly", { exceptionDates: [START] }));
+    a.fake.putEvent("work", exceptionOf("weekly", DAY, { timeFrom: "11:00", timeTo: "11:30" }));
+    mocks.stopsAfterDay = true;
+    await expect(worlds.pass(a)).rejects.toThrow();
+    expect(mocks.stopsAfterDay).toBe(false);
+    expect(await read()).toEqual({ list: null, shown: ["11:00"] });
+    await worlds.pass(a);
+    expect(await read()).toEqual({ list: null, shown: ["11:00"] });
+  });
+});
+
+describe("a day restored while a push is under way", () => {
+  it("the trash of the day is at the provider: the series' list does not get it", async () => {
+    const world = await worlds.newWorld();
+    const { a, owner } = world;
+    await worlds.writeThrough(world, a, true);
+    const seriesId = await worlds.attachRemote(world, a, weekly("weekly"));
+    const { item } = await worlds.openOccurrence(world, a, seriesId, DAY);
+    await worlds.trash(world, a, item.id);
+    const restore = AsyncResource.bind(() => runAsSystem("test", () => worlds.restore(world, a, item.id)));
+    a.fake.beforeNextPutAnswer = async () => void (await restore());
+
+    await worlds.push(world, a, item.id);
+
+    expect(await listOf(seriesId)).toBeNull();
+    expect(await worlds.push(world, a, item.id)).toMatchObject({ kind: "sent" });
+    expect(await listOf(seriesId)).toBeNull();
+    const shown = (await worlds.timeline(world, owner, DAY, DAY)).map(({ timeFrom }) => timeFrom);
+    expect(shown).toEqual(["09:00"]);
+  });
+
+  it("a push of the series that had read the list is run again, and the new source does not exclude it", async () => {
+    await withSeries("space", {}, async (s) => {
+      const { b } = s.bound;
+      const dayId = await restoredDay(s, "CONTROL", { sent: false });
+      await s.trash(dayId);
+      await s.push(dayId);
+      await handOver(s);
+      await s.edit(s.seriesId, { name: "Planning" });
+      expect(await listOf(s.seriesId)).toEqual([START]);
+      // The push waits for this lock after it read the series and before it compares the list.
+      const held = await holdTransaction(
+        (fn) => runInTenant(b.tenantId, fn),
+        pool,
+        (client) => client.query("LOCK TABLE bound_event_remote_state IN ACCESS EXCLUSIVE MODE"),
+      );
+      const pushed = worlds.push(s.bound, b, s.seriesId);
+      try {
+        await waitForBackendBlockedBy(admin, held.pid);
+        await s.restore(dayId);
+      } finally {
+        held.release();
+      }
+      await held.done;
+      expect(await pushed).toEqual({ kind: "superseded" });
+      expect(await worlds.push(s.bound, b, s.seriesId)).toMatchObject({ kind: "sent" });
+      const { name, exceptionDates } = b.fake.event("work", "copy").fields;
+      expect({ name, exceptionDates }).toEqual({ name: "Planning", exceptionDates: null });
     });
   });
 });
@@ -561,23 +700,53 @@ describe("the series gets another start time around the restore of a day", () =>
   );
 });
 
-it("an exception of the provider's own is trashed, the series moves, the day is restored", async () => {
-  await withSeries("space", { vevents: [WEEKLY, movedDay(DAY)] }, async (s) => {
-    const [item] = await s.worlds.occurrencesOf(s.seriesId);
-    if (item === undefined) throw new Error("no item");
-    await s.trash(item.id);
-    await s.push(item.id);
-    await s.pass();
-    await s.edit(s.seriesId, TEN);
-    await s.push(s.seriesId);
-    await s.restore(item.id);
-    for (let round = 0; round < 3 && (await s.push(item.id)).kind === "waiting"; round += 1) await s.pass();
-    await s.pass();
-    const list = await listOf(s.seriesId);
-    const later = await excludedLater(s.bound, s.seriesId, TEN);
-    expect({ list, later }).toEqual({ list: null, later: null });
-  });
-});
+it.each([{ then: "is sent" }, { then: "is refused" }, { then: "is not sent before the source changes" }])(
+  "an exception of the provider's own is trashed, the series moves, and the restore $then",
+  async ({ then }) => {
+    await withSeries("space", { vevents: [WEEKLY, movedDay(DAY)] }, async (s) => {
+      const [item] = await s.worlds.occurrencesOf(s.seriesId);
+      if (item === undefined) throw new Error("no item");
+      await s.trash(item.id);
+      await s.push(item.id);
+      await s.pass();
+      await s.edit(s.seriesId, TEN);
+      await s.push(s.seriesId);
+      await s.restore(item.id);
+      const { b } = s.bound;
+      if (then === "is not sent before the source changes") {
+        await handOver(s, TEN);
+        for (let round = 0; round < 3 && (await worlds.push(s.bound, b, item.id))?.kind === "waiting"; round += 1) {
+          await worlds.pass(b);
+        }
+        await s.edit(s.seriesId, { name: "Planning" });
+        expect(await worlds.push(s.bound, b, s.seriesId)).toMatchObject({ kind: "sent" });
+        const { exceptionDates } = b.fake.event("work", "copy").fields;
+        expect({ list: await listOf(s.seriesId), later: exceptionDates }).toEqual({ list: null, later: null });
+        return;
+      }
+      if (then === "is refused") {
+        // The CalDAV server takes no write that has the override of the day, until the push gives up.
+        s.server.refusedText = "RECURRENCE-ID";
+        for (let attempt = 1; attempt < MAX_EVENT_PUSH_ATTEMPTS; attempt += 1) {
+          await expect(s.push(item.id)).rejects.toThrow("403");
+        }
+        expect(await s.push(item.id)).toMatchObject({ kind: "failed" });
+        s.server.refusedText = null;
+      } else {
+        let result = await s.push(item.id);
+        for (let round = 0; round < 3 && result.kind === "waiting"; round += 1) {
+          await s.pass();
+          result = await s.push(item.id);
+        }
+        expect(result.kind).toBe("sent");
+      }
+      await s.pass();
+      const list = await listOf(s.seriesId);
+      const later = await excludedLater(s.bound, s.seriesId, TEN);
+      expect({ list, later }).toEqual({ list: null, later: null });
+    });
+  },
+);
 
 describe("an extra date at 15:00 of a day of the rule is trashed and restored", () => {
   const extra = movedDay(DAY).map((line) => line.replace("T090000", "T150000"));

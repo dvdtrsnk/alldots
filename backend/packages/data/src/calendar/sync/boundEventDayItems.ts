@@ -7,6 +7,7 @@ import type { DatabaseRow, ItemRow } from "../../types.js";
 import { type SpaceEventBinding } from "../calendarBindingStore.js";
 import {
   exceptionDatesWithout,
+  hasLiveOccurrenceAt,
   listedStartOf,
   regularDayOf,
   regularStartOf,
@@ -47,10 +48,7 @@ export async function withoutReturnedDays(
   patch: Record<string, unknown>,
   { sourceBindingId, exceptionDays }: { sourceBindingId: string; exceptionDays: ReadonlySet<string> | undefined },
 ): Promise<Record<string, unknown>> {
-  const next = readExceptionDates(patch[EVENT_EXCEPTION_DATES_PROPERTY_KEY]);
-  const held = readExceptionDates(series.properties[EVENT_EXCEPTION_DATES_PROPERTY_KEY]) ?? [];
-  const added = (next ?? []).filter((entry) => !held.includes(entry));
-  if (next === null || added.length === 0) return patch;
+  if (addedStarts(series, patch).length === 0) return patch;
   const written = { ...series.properties, ...patch };
   const restored = await listUnsettledRestores(
     client,
@@ -63,6 +61,45 @@ export async function withoutReturnedDays(
     const start = item === null ? null : listedStartOf(item.properties, written);
     if (start !== null) blocked.push(start);
   }
+  return withoutAdded(series, patch, blocked);
+}
+
+/**
+ * `patch`, a write of a following copy's version of the series, without the entries it adds for occurrences the space
+ * shows: an item that is live and not cancelled has its start not given up.
+ */
+export async function withoutShownDays(
+  client: PoolClient,
+  eventsDatabaseId: string,
+  series: ItemRow,
+  patch: Record<string, unknown>,
+): Promise<Record<string, unknown>> {
+  const written = { ...series.properties, ...patch };
+  const blocked: LocalStart[] = [];
+  for (const start of addedStarts(series, patch)) {
+    const isShown = await hasLiveOccurrenceAt(client, eventsDatabaseId, series.id, written, start, { shownOnly: true });
+    if (isShown) blocked.push(start);
+  }
+  return blocked.length === 0 ? patch : withoutAdded(series, patch, blocked);
+}
+
+/** The entries of `patch`'s list that the series does not hold. */
+function addedStarts(series: ItemRow, patch: Record<string, unknown>): LocalStart[] {
+  const held = readExceptionDates(series.properties[EVENT_EXCEPTION_DATES_PROPERTY_KEY]) ?? [];
+  const next = readExceptionDates(patch[EVENT_EXCEPTION_DATES_PROPERTY_KEY]) ?? [];
+  return next.filter((entry) => !held.includes(entry));
+}
+
+/** `patch` without those of the entries it adds that name one of `blocked`. */
+function withoutAdded(
+  series: ItemRow,
+  patch: Record<string, unknown>,
+  blocked: readonly LocalStart[],
+): Record<string, unknown> {
+  const next = readExceptionDates(patch[EVENT_EXCEPTION_DATES_PROPERTY_KEY]) ?? [];
+  const held = readExceptionDates(series.properties[EVENT_EXCEPTION_DATES_PROPERTY_KEY]) ?? [];
+  const written = { ...series.properties, ...patch };
+  const added = addedStarts(series, patch);
   let kept: LocalStart[] | null = added;
   for (const start of blocked) {
     kept = exceptionDatesWithout({ ...written, [EVENT_EXCEPTION_DATES_PROPERTY_KEY]: kept }, start);

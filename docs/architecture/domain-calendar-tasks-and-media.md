@@ -202,7 +202,7 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
   (*Writing a bound Event through*). It is not sent to an account calendar's provider.
 - The same readers leave out the days that the `exceptionDates` of a series with `recurrence` name, where an entry names one start: a bare day, or a start at the series' own time, stands for the regular occurrence of its
   day in the series' zone, and one at another time (an extra date, a day of a further `RRULE`) takes no regular occurrence
-  along. An entry is on the list only while the start is given up. Such a series has the list
+  along. An entry is on the list only while the start is given up, so the version of a following copy adds none for an occurrence that has a live item which is not cancelled. Such a series has the list
   from its provider, the push of a cancelled occurrence, an attach, a split or the purge of a cancelled occurrence.
   A list holds at most 1000 entries; days added to a full one push out the oldest (`withinExceptionDatesLimit`).
 - `seriesId` and `occurrenceDate` are system-owned (owner process `calendar`); only

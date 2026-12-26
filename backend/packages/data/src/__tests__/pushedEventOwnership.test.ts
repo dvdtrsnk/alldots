@@ -6,6 +6,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { z } from "zod";
 import { createEventInCalendar } from "../calendar/defaultCalendarCreateHook.js";
 import type { CalendarSyncAdapter } from "../calendar/sync/adapter.js";
+import { handleCalendarAccountSyncTask } from "../calendar/sync/calendarAccountSyncJob.js";
 import { handleCalendarEventPushTask } from "../calendar/sync/eventPushJob.js";
 import { createChokePoint } from "../chokePoint/chokePoint.js";
 import { getDatabaseByModuleId } from "../chokePoint/databasesStore.js";
@@ -17,7 +18,8 @@ import {
   runQueuedMergeProposalJobs,
   runQueuedPairingJobs,
 } from "../testSupport/accountCalendarFixture.js";
-import { boundEventWorlds, type BoundWorld, type Person } from "../testSupport/boundEventWorld.js";
+import { boundEventWorlds, exceptionOf, type BoundWorld, type Person } from "../testSupport/boundEventWorld.js";
+import { inviteGuestByEmail } from "../testSupport/eventGuestFixture.js";
 import { writePageTextBlocks } from "../testSupport/pageFixtures.js";
 import { createRuntimeRolePool, getTestPool, resetDatabase } from "../testSupport/testDb.js";
 
@@ -125,7 +127,16 @@ async function personal(person: Person) {
 
 describe("an own event moved while a pass reads it before the push stored it", () => {
   /** `b` keeps an own event with the UID of the space's, for its page has a text, and moves it to `other`. */
-  async function movedCopy({ byProviderMove, passBetween }: { byProviderMove: boolean; passBetween: boolean }) {
+  async function movedCopy({
+    byProviderMove,
+    passBetween,
+    isInSpace = true,
+  }: {
+    byProviderMove: boolean;
+    passBetween: boolean;
+    /** Whether the space has the event too, and the copy stays the member's own for its page text. */
+    isInSpace?: boolean;
+  }) {
     const world = await worlds.newWorld();
     const { a, b } = world;
     await worlds.writeThrough(world, a, true);
@@ -134,9 +145,12 @@ describe("an own event moved while a pass reads it before the push stored it", (
     await worlds.pass(b);
     const own = await personal(b);
     const copyId = await own.idOf(UID);
-    await runInTenant(b.tenantId, () => writePageTextBlocks(pool, copyId, ["Ask about the budget"]));
-    const eventId = await worlds.attachRemote(world, a, lunch("lunch"));
-    await runQueuedPairingJobs(admin, pool, world.space);
+    let eventId = "";
+    if (isInSpace) {
+      await runInTenant(b.tenantId, () => writePageTextBlocks(pool, copyId, ["Ask about the budget"]));
+      eventId = await worlds.attachRemote(world, a, lunch("lunch"));
+      await runQueuedPairingJobs(admin, pool, world.space);
+    }
     await own.moveTo(copyId, "work", "other");
     const pass = AsyncResource.bind(() => detached(() => worlds.pass(b)));
     const adapter = b.fake.adapter();
@@ -172,6 +186,16 @@ describe("an own event moved while a pass reads it before the push stored it", (
 
       expect(await own.states(copyId)).toBe(1);
       expect((await active(world, eventId)).filter((binding) => binding.startsWith("b"))).toEqual([]);
+      expect(await worlds.personalEventCount(world.b, "Lunch")).toBe(1);
+    },
+  );
+
+  it.each(WAYS.filter(({ passBetween }) => passBetween))(
+    "stays one Event when the pass made a personal one of it (provider's move: $byProviderMove)",
+    async (way) => {
+      const { world, own, copyId } = await movedCopy({ ...way, isInSpace: false });
+
+      expect(await own.states(copyId)).toBe(1);
       expect(await worlds.personalEventCount(world.b, "Lunch")).toBe(1);
     },
   );
@@ -238,9 +262,20 @@ describe("an own event created while a pass reads it before the push stored it",
     expect(await worlds.personalEventCount(world.b, "Lunch")).toBe(0);
   });
 
-  it("stays the member's own when it has a page text", async () => {
+  it.each([
+    {
+      what: "a page text",
+      give: ({ b }: BoundWorld, itemId: string) =>
+        runInTenant(b.tenantId, () => writePageTextBlocks(pool, itemId, ["Ask about the budget"])),
+    },
+    {
+      what: "a guest",
+      give: ({ b }: BoundWorld, itemId: string) =>
+        worlds.inTenant(b.tenantId, (client) => inviteGuestByEmail(client, itemId)),
+    },
+  ])("stays the member's own when it has $what", async ({ give }) => {
     const { world, own, itemId, eventId } = await created();
-    await runInTenant(world.b.tenantId, () => writePageTextBlocks(pool, itemId, ["Ask about the budget"]));
+    await give(world, itemId);
 
     await own.push(itemId);
     await looked(world);
@@ -288,4 +323,76 @@ describe("an own event created while a pass reads it before the push stored it",
     expect(await own.states(itemId)).toBe(1);
     expect(await worlds.personalEventCount(world.b, "Lunch")).toBe(1);
   });
+
+  it.each([{ isPassRunning: false }, { isPassRunning: true }])(
+    "has one owner as a series, and its exception is read again (the pass still runs at the store: $isPassRunning)",
+    async ({ isPassRunning }) => {
+      const world = await worlds.newWorld();
+      const { a, b } = world;
+      await worlds.writeThrough(world, a, true);
+      await worlds.writeThrough(world, b, true);
+      await worlds.pass(b);
+      const series = lunch("lunch");
+      const eventId = await worlds.attachRemote(world, a, {
+        ...series,
+        fields: { ...series.fields, recurrenceRule: "FREQ=WEEKLY;BYDAY=TH" },
+      });
+      await runQueuedPairingJobs(admin, pool, world.space);
+      const own = await personal(b);
+      const itemId = await own.create({
+        name: "Lunch",
+        date: "2026-12-10",
+        timeFrom: "12:00",
+        timeTo: "13:00",
+        recurrence: { kind: "weekdays", days: ["thu"] },
+      });
+      b.fake.assignIcalUid = () => UID;
+      let applied = () => {};
+      const hasApplied = new Promise<void>((resolve) => (applied = resolve));
+      let finish = () => {};
+      const mayFinish = new Promise<void>((resolve) => (finish = resolve));
+      let running: Promise<unknown> = Promise.resolve();
+      const pass = AsyncResource.bind(() =>
+        runInTenant(b.tenantId, () =>
+          handleCalendarAccountSyncTask(
+            pool,
+            { accountItemId: b.accountId },
+            {
+              adapters: b.fake.registry(),
+              afterBatch: async () => {
+                applied();
+                if (isPassRunning) await mayFinish;
+              },
+            },
+          ),
+        ),
+      );
+      b.fake.beforeNextPutAnswer = async (ref) => {
+        const day = { name: "Lunch", date: "2026-12-17", timeFrom: "15:00", timeTo: "16:00" };
+        b.fake.putEvent(
+          "work",
+          exceptionOf(ref.remoteId, "2026-12-17", { ...day, recurrenceId: "2026-12-17T12:00" }, { icalUid: UID }),
+        );
+        // A new Event of the member's own, so the pass has a batch after it took the series and the exception.
+        b.fake.putEvent("work", remoteEvent("dentist", { name: "Dentist", date: "2026-12-11" }));
+        running = pass();
+        await (isPassRunning ? hasApplied : running);
+      };
+
+      expect(await own.push(itemId)).toEqual({ kind: "sent", operation: "create" });
+      finish();
+      expect(await running).toMatchObject({ kind: isPassRunning ? "superseded" : "applied" });
+      await worlds.pass(b);
+
+      expect((await active(world, eventId)).filter((binding) => binding.startsWith("b"))).toEqual([]);
+      expect(await worlds.boundStates(b)).toEqual([]);
+      expect(await own.states(itemId)).toBe(1);
+      const { rows } = await admin.query<{ time: string }>(
+        `SELECT properties->>'timeFrom' AS time FROM items
+          WHERE tenant_id = $1 AND deleted_at IS NULL AND properties->>'seriesId' = $2`,
+        [b.tenantId, itemId],
+      );
+      expect(rows).toEqual([{ time: "15:00" }]);
+    },
+  );
 });

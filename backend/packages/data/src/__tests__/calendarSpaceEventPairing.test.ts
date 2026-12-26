@@ -8,6 +8,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { z } from "zod";
 import { hashPassword } from "../auth/passwordHash.js";
 import { createUser } from "../auth/usersStore.js";
+import { createMaterializeEventOccurrenceRouteHandler } from "../calendar/eventOccurrenceRouteHandlers.js";
 import { attachEventToSpace } from "../calendar/calendarBinding.js";
 import {
   getSourceOfTruthBinding,
@@ -1173,15 +1174,25 @@ describe("the alert and travel time of a paired copy", () => {
       series: { alertMinutes: 60, travelMinutes: 45 },
       day: { alertMinutes: 10 },
       expected: { series: { alertMinutes: 60, travelMinutes: 45 }, first: { alertMinutes: 10 }, second: {} },
+      following: { alertMinutes: 60, travelMinutes: 45 },
     },
     {
       what: "removed",
       series: { alertMinutes: null, travelMinutes: null },
       day: { alertMinutes: null },
       expected: { series: {}, first: {}, second: {} },
+      following: {},
     },
-  ])("follow a copy whose alert and travel time are $what before the retry", async ({ series, day, expected }) => {
+  ])("follow a copy whose alert and travel time are $what before the retry", async (row) => {
+    const { series, day, expected, following } = row;
     const { world, ids, read } = await reminderWorld();
+    // A day of the space's series that the copy has no exception of, so it follows the series.
+    const { item } = await runInSpace(world.space, { userId: world.b.userId, role: "editor" }, () =>
+      createMaterializeEventOccurrenceRouteHandler(pool)({
+        params: { seriesId: ids.series, date: "2026-12-23" },
+        identity: { user: { id: world.b.userId } },
+      }),
+    );
     const copyId = await personalEventId(world.b, "weekly-b");
     const dayId = await personalEventId(world.b, "weekly-b-0");
     betweenTheTransactions(async () => {
@@ -1202,6 +1213,7 @@ describe("the alert and travel time of a paired copy", () => {
 
     expect(await boundRows(world.b)).toHaveLength(3);
     expect(await read()).toEqual(expected);
+    expect(await remindersOf(world.b.userId, item.id)).toEqual(following);
   });
 
   it.each(["series", "first"] as const)(
