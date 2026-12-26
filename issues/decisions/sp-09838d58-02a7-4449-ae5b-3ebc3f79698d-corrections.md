@@ -85,6 +85,28 @@ Exact changes in `issues/items/sp-09838d58-02a7-4449-ae5b-3ebc3f79698d.md`:
 - ````` A leave, a new invitation and a new consent before the job of the leave runs: only the project of the new consent shows the record. ````` became ````` A leave, a new invitation and a new consent before the job of the leave runs: only the project of the new consent shows the record. The same consent while that job runs: the job reads the person's tenant before the consent and writes the space after it; afterwards the person's row names the project of the consent and the copy is in the space. `````
 - ````` the step and the request make one that shows nothing; the job ends. ````` became ````` the step and the request make one that shows nothing. The job makes none and ends; only when the person is no member of an active space it draws a `revision` there, and in a transaction of the personal tenant deletes the person's row of the record and its links to this space if the row has a lower one. `````
 
+## The settle step queues the jobs that make the copies (2026-12-26)
+
+Question: does the settle step make the copies itself? The record said so, in the words of step 3 and as one of the runs of step 4; the branch makes the rows of the space there and queues the jobs. Asked by the controller, on a proposal of the implementer. Read in the branch of 11/14 at `4bf7019bf` (`lifecycle.ts`, `follow.ts`, `queue/src/graphileLogger.ts`).
+
+- **The step makes the rows and queues the jobs** (chosen). Copying the files of a record can take long and can fail, and a job is repeated on its own. *The three transactions inside the step* is rejected: one record whose file cannot be read would hold up the whole sharing. *Queue the jobs without the rows* is rejected: a job makes no row, so it would end at once, and a removal or a leave would have nothing to be written on.
+- What has to stay does, and the record names what it left unsaid: the copy is written in one transaction after the bytes of all its files, the job reads the person's row itself and writes only while the `revision` is the one it read, and a job that fails is logged.
+- **What a member sees for a moment**: the project is shared and a record is not there yet. This is accepted; it was so before, between the invitations and the step.
+
+This replaces what earlier sections of this file say of the step making copies or running the three transactions.
+
+Exact changes (line breaks inside a quote are written as `⏎`) in `issues/items/sp-09838d58-02a7-4449-ae5b-3ebc3f79698d.md`:
+
+- ````` The settle step `shareProjectHealthRecords`, after the invitations, makes the copies, 50 per run, repeatable. ````` became ````` The settle step `shareProjectHealthRecords`, after the invitations, makes the rows of the space and queues the jobs that make the copies (step 4), 50 per transaction, repeatable. The sharing does not wait for those jobs. `````
+- ````` - **One transaction per tenant**, the same three in the step, the job, the request of step 3 and what follows a removal:⏎ ````` became ````` - **One transaction per tenant**, the same three in the job, the request of step 3 and what follows a removal. The settle step runs none of them: it reads the person's rows in the personal tenant, then in the space makes each missing row, which shows nothing, and queues the job of each record, which runs the three:⏎ `````
+- ````` When there is no row, the step and the request make one that shows nothing. The job makes none and ends; ````` became ````` When there is no row, the request makes one that shows nothing. The job makes none and ends; `````
+- ````` and then leaves it to the job.⏎ ````` became ````` and then leaves it to the job. The copy is written in this one transaction, and only when the bytes of all its files are on the disk: when some are missing they are copied first, under the keys reserved for them, and the run starts over. So nobody sees a part of a record.⏎- A run that fails is repeated by the queue and holds up neither the sharing nor another record. Each failed attempt, the last one too, is logged at error level (`Queue job failed`) with ids, the number of the attempt and the name of the error only, never a value of the record. When the job gave up, the record has no copy, or the one it had, until something queues the job again, as the next change of the original does.⏎ `````
+- ````` and a task of the project is shared: an editor and a viewer read all of it, ````` became ````` and a task of the project is shared: once the job of the record has run, an editor and a viewer read all of it, `````
+
+`issues/items/sp-929bcb78-87d6-4d43-9da6-a271f6aca09d.md`, which describes the same step for a project that is moved in:
+
+- ````` and the settle step makes the copies. ````` became ````` and the settle step makes the rows of the space and queues the jobs that make the copies. `````
+
 ## Actor and model
 
-Actor: claude-delegated-by-david, in thr_i2njp3g943 for the controller thr_47nas5ebvw. Model: claude-opus-5-6. Date: 2026-12-25, *One transaction per tenant, and what a stop leaves*, *Who delivers an attached health record*, *What the settle step serves, and bytes that outlive their rows* and *A consent given while the job of a leave runs* 2026-12-26.
+Actor: claude-delegated-by-david, in thr_i2njp3g943 for the controller thr_47nas5ebvw. Model: claude-opus-5-6. Date: 2026-12-25, *One transaction per tenant, and what a stop leaves*, *Who delivers an attached health record*, *What the settle step serves, and bytes that outlive their rows*, *A consent given while the job of a leave runs* and *The settle step queues the jobs that make the copies* 2026-12-26.
