@@ -120,11 +120,9 @@ async function sharingOfShared(
   // The project is back with its owner; the space only waits to be removed.
   if (last.state === "settling" || last.state === "done") return { ...answer, state: "none", spaceId: null };
   if (last.state !== "failed") return { ...answer, state: "shared" };
-  const failure = failureOf(last, await readReturnEventsInTheWay(pool, userId, place.spaceId));
-  // The held deletions are in the calendars of the member the return is for: an owner who took over is told no more
-  // than the reason the transfer ended with.
-  const tookOver = last.ownerUserId !== userId && failure.errorCode === "calendar_sign_in_required";
-  return { ...answer, state: "failed", failure: tookOver ? { ...failure, reason: "calendarSignIn" } : failure };
+  // Read from the asking user's own bindings: an owner who took over is told none of the former owner's Events.
+  const blocked = await readReturnEventsInTheWay(pool, userId, place.spaceId);
+  return { ...answer, state: "failed", failure: failureOf(last, blocked) };
 }
 
 const progressOf = (transfer: ProjectTransfer) => ({ bytesDone: transfer.bytesDone, bytesTotal: transfer.bytesTotal });

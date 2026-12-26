@@ -440,7 +440,7 @@ by hand and one that a disabled app module hides.
   last transfer of the project or of its space. A subproject of a shared project answers the state of its root. A member
   who is not the owner is answered `shared` until the project is gone. The reason and the Events of a `failed` state are
   read anew for each answer; the Events of a failed return and their accounts are told only to the member the return is
-  for, another owner is told the reason alone. A return that is `settling` or `done` answers `none`.
+  for, another owner is told none of them. A return that is `settling` or `done` answers `none`.
 - `GET /api/projects/:id/sharing/preview` answers what a share would move, copy and leave behind, or why the project
   cannot be shared now, counted from the set the move forms. It is for the owner, and changes nothing. It counts nothing
   that a disabled app module hides, and names a subproject shared on its own only to a member of its space.

@@ -665,7 +665,7 @@ describe("events that stand in the way of sharing", () => {
     expect(taken.answered).toMatchObject({
       role: "owner",
       state: "failed",
-      failure: { reason: "calendarSignIn", events: [] },
+      failure: { reason: null, events: [] },
     });
     expect(taken.sent).toContain(editor.tenantId);
     expect(taken.sent).not.toContain(owner.tenantId);
@@ -674,10 +674,9 @@ describe("events that stand in the way of sharing", () => {
     expect(former.sent).not.toContain(editor.tenantId);
 
     await setAccount("ok");
-    // The new owner is not told more than how the return ended.
     expect(await sharing(editor, projectId)).toMatchObject({
       state: "failed",
-      failure: { reason: "calendarSignIn", events: [] },
+      failure: { reason: null, events: [] },
     });
   });
 
