@@ -10,11 +10,15 @@ import { getDocByItemId } from "../docs/docsStore.js";
 import { createSubpageWithClient } from "../docs/pageOperations.js";
 import { purgeTrashedSubtreeWithClient } from "../chokePoint/itemTrash.js";
 import { recomputePersonLastContact } from "../people/lastContact.js";
+import { updateItemWithClient } from "../chokePoint/itemWrites.js";
+import { PEOPLE_MODULE_ID } from "../seed/tenDatabaseKeys.js";
 import {
   handleSyncSharedCopiesOfMemberTask,
   handleSyncSharedCopyTask,
   bringIntoSharedProject,
 } from "../projectTransfer/syncSharedCopy.js";
+import { personalPlace } from "../projectTransfer/locateMovedItem.js";
+import { readRequestTranslation } from "../projectTransfer/translateRequest.js";
 import { createFullProject, PRIVATE_TEXTS, type FullProject } from "../testSupport/projectMoveFixtures.js";
 import {
   asEditor,
@@ -445,6 +449,29 @@ describe("a copy of a person or company follows its original", () => {
     expect((await properties(owner.tenantId, person())).lastContact).toEqual(before);
   });
 
+  it("takes a later last contact of the original and keeps it over an earlier one", async () => {
+    const lastContact = (date: string) =>
+      owner.world.run(() =>
+        withTransaction(pool, (client) =>
+          updateItemWithClient(
+            client,
+            { databaseId: owner.world.databaseId("people"), itemId: person(), propertiesPatch: { lastContact: date } },
+            { allowedSystemKeys: ["lastContact"], systemOwnerProcess: PEOPLE_MODULE_ID },
+          ),
+        ),
+      );
+    await lastContact("2030-05-06");
+    await drain();
+    expect((await properties(shared.spaceId, copy)).lastContact).toBe("2030-05-06");
+    await asEditor(shared, () => recomputePersonLastContact(pool, copy));
+    expect((await properties(shared.spaceId, copy)).lastContact).toBe("2030-05-06");
+
+    await lastContact("2029-01-01");
+    await drain();
+    await asEditor(shared, () => recomputePersonLastContact(pool, copy));
+    expect((await properties(shared.spaceId, copy)).lastContact).toBe("2030-05-06");
+  });
+
   it("copies nothing else of the original", async () => {
     for (const secret of Object.values(PRIVATE_TEXTS)) {
       expect({ secret, inSpace: await spaceHolds(secret) }).toEqual({ secret, inSpace: false });
@@ -502,6 +529,31 @@ describe("a person an editor brings into the project", () => {
     await expect(bring(editor.userId, editor.tenantId, itemId())).rejects.toThrow(error);
   });
 
+  it("refuses, not answers the copy, when the role is lost while the copy is being looked up", async () => {
+    await bring(editor.userId, editor.tenantId, mine);
+    const changeRole = (role: "editor" | "viewer") =>
+      runInTenant(shared.spaceId, () =>
+        withTransaction(pool, (client) => setMembershipRole(client, shared.spaceId, editor.userId, role)),
+      );
+    // Holds the lock of the personal tenant's copy rows, so the request waits past its first role check.
+    const holder = await adminPool.connect();
+    let asked: Promise<unknown>;
+    try {
+      await holder.query("SELECT pg_advisory_lock(hashtextextended('sharedCopyRows:' || $1::text, 0))", [
+        editor.tenantId,
+      ]);
+      asked = expect(bring(editor.userId, editor.tenantId, mine)).rejects.toMatchObject({ code: "space_read_only" });
+      await expect.poll(() => count("pg_locks WHERE locktype = 'advisory' AND NOT granted", [])).toBeGreaterThan(0);
+      await changeRole("viewer");
+    } finally {
+      await holder.query("SELECT pg_advisory_unlock_all()");
+      holder.release();
+    }
+    await asked;
+    await changeRole("editor");
+    await drain();
+  });
+
   it("brings the person anew with their company and subpage after the copies were purged", async () => {
     const { pages } = await editor.world.run(() =>
       withTransaction(pool, (client) =>
@@ -519,6 +571,12 @@ describe("a person an editor brings into the project", () => {
       await asEditor(shared, () => space.cp.softDeleteItem(space.databaseId(databaseKey), itemId));
       await space.transaction((client) => purgeTrashedSubtreeWithClient(client, itemId, new Date(Date.now() + 60_000)));
     }
+
+    // A late request that names the original is not sent to a copy that is no longer there.
+    const user = { userId: editor.userId, personalTenantId: editor.tenantId };
+    const inSpace = { tenantId: shared.spaceId, member: { userId: editor.userId, role: "editor" as const } };
+    const { ids } = await readRequestTranslation(pool, user, { place: personalPlace(user) }, inSpace);
+    expect(ids.has(mine)).toBe(false);
 
     const again = await bring(editor.userId, editor.tenantId, mine);
     if (!("copy" in again)) throw new Error("Nothing was copied");

@@ -486,5 +486,21 @@ describe("the rules of following a moved item", () => {
       owner.tenantId,
     ]);
     expect(pointers.rows).toHaveLength(0);
+
+    // With the copy gone from the space, the link is kept as a pointer to the original.
+    const trashed = await call(owner, "DELETE", `${space}/api/items/${copy.itemId}`);
+    expect(trashed.status).toBe(200);
+    const later = await call(owner, "POST", `${space}/api/databases/${tasks}/items`, {
+      properties: { name: "Write to the friend" },
+      relations: [
+        { propertyKey: "project", targetItemIds: [project.id] },
+        { propertyKey: "people", targetItemIds: [friend.id] },
+      ],
+    });
+    expect(later.status).toBe(201);
+    const kept = await harness.adminPool.query("SELECT 1 FROM personal_space_links WHERE tenant_id = $1", [
+      owner.tenantId,
+    ]);
+    expect(kept.rows).toHaveLength(1);
   });
 });
