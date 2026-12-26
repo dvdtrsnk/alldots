@@ -33,11 +33,11 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 @OptIn(ExperimentalCoroutinesApi::class)
-class ItemDetailsViewModelTest : MainDispatcherTest() {
-    private val fake = FakeWork()
-    private val karel = EntityRef("u1", "Karel")
+abstract class ItemDetailsViewModelFixture : MainDispatcherTest() {
+    protected val fake = FakeWork()
+    protected val karel = EntityRef("u1", "Karel")
 
-    private val invoice = aTask("t1", from = "14:00", project = WORK_PROJECT, flagged = true).copy(
+    protected val invoice = aTask("t1", from = "14:00", project = WORK_PROJECT, flagged = true).copy(
         title = "Odeslat fakturu",
         description = "Za září",
         schedule = Schedule(WORK_TODAY, "14:00", "15:30"),
@@ -48,7 +48,7 @@ class ItemDetailsViewModelTest : MainDispatcherTest() {
         projectLink = ValueLink(LinkState.INHERITED, "Schůzka"),
         peopleLink = ValueLink(LinkState.BROKEN, "Schůzka", brokenBySemp = true),
     )
-    private val meeting = invoice.copy(
+    protected val meeting = invoice.copy(
         kind = ItemKind.EVENT,
         id = "e1",
         place = "Kancelář",
@@ -56,12 +56,16 @@ class ItemDetailsViewModelTest : MainDispatcherTest() {
         status = TaskStatus.NOT_DONE,
     )
 
-    private fun task(item: WorkItem = invoice) {
+    protected fun task(item: WorkItem = invoice) {
         fake.onLoad = { _, _ -> RepositoryResult.Content(item) }
     }
 
-    private fun sheet(kind: ItemKind = ItemKind.TASK, id: String = "t1") = fake.factory().itemDetailsViewModel(kind, id)
+    protected fun sheet(kind: ItemKind = ItemKind.TASK, id: String = "t1") = fake.factory().itemDetailsViewModel(kind, id)
 
+}
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class ItemDetailsViewModelTest : ItemDetailsViewModelFixture() {
     @Test fun `a task is shown with everything it has`() = runTest(dispatcher) {
         task()
         val vm = sheet()
@@ -588,6 +592,10 @@ class ItemDetailsViewModelTest : MainDispatcherTest() {
         vm.close()
     }
 
+}
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class ItemDetailsSeriesViewModelTest : ItemDetailsViewModelFixture() {
     @Test fun `only an occurrence of a repeating event is repeating`() = runTest(dispatcher) {
         val place = SeriesPlace("s1", WORK_TODAY)
         val cases = listOf(

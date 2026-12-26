@@ -22,25 +22,29 @@ import kotlin.test.assertTrue
 private const val DIARY = "Morning **note**\n\n- [ ] Boots\n\n1. one\n1. two\n\n[Trip](alldots://page/jv1)"
 
 @OptIn(ExperimentalCoroutinesApi::class)
-class JournalViewModelTest : MainDispatcherTest() {
-    private val repository = FakeJournalRepository()
+abstract class JournalViewModelFixture : MainDispatcherTest() {
+    protected val repository = FakeJournalRepository()
     private val attachments = FakeAttachmentFiles()
 
-    private fun factory(changes: Flow<Unit> = emptyFlow()) =
+    protected fun factory(changes: Flow<Unit> = emptyFlow()) =
         JournalViewModelFactory(repository, UnusedInboxCaptures, UnusedInboxItems, attachments, changes)
 
-    private fun viewModel(day: String = "2026-10-16") = factory().journalViewModel(day)
+    protected fun viewModel(day: String = "2026-10-16") = factory().journalViewModel(day)
 
-    private fun TestScope.loaded(day: String = "2026-10-16"): JournalViewModel =
+    protected fun TestScope.loaded(day: String = "2026-10-16"): JournalViewModel =
         viewModel(day).also { runCurrent() }
 
     /** How many times the period [key] was read, its neighbours read in the background aside. */
-    private fun reads(key: String = "2026-10-16") = repository.periodCalls.count { it.key == key }
+    protected fun reads(key: String = "2026-10-16") = repository.periodCalls.count { it.key == key }
 
-    private fun withDiary() {
+    protected fun withDiary() {
         repository.onPeriod = { content(periodPage(it, markdown = DIARY, itemId = "item-day")) }
     }
 
+}
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class JournalViewModelTest : JournalViewModelFixture() {
     @Test fun `starts loading on the given day with the axis around it`() = runTest(dispatcher) {
         val vm = viewModel("2026-10-14")
         val state = vm.state.value
@@ -652,6 +656,10 @@ class JournalViewModelTest : MainDispatcherTest() {
         assertEquals(1, reads())
     }
 
+}
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class JournalChangesViewModelTest : JournalViewModelFixture() {
     @Test fun `a write elsewhere in the window reads the period again but keeps the page and the axis`() =
         runTest(dispatcher) {
             val changes = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
