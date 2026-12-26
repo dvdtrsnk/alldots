@@ -61,17 +61,18 @@ export const shareProjectHealthRecords: TransferStep = {
     );
     // Most projects have no record, and the space is not entered for them.
     for (let from = 0; from < rows.length; from += SETTLE_BATCH) {
-      const shared = await inOwnTransaction(pool, spaceTenantId, async (client) => {
-        if ((await lockSharing(client, spaceTenantId, ownerUserId)) === null) return false;
+      await inOwnTransaction(pool, spaceTenantId, async (client) => {
+        // The step is not done while a shown record has no row, so it fails and is run again.
+        if ((await lockSharing(client, spaceTenantId, ownerUserId)) === null) {
+          throw new Error(`The space ${spaceTenantId} takes no health record of its project's owner`);
+        }
         await hold(client);
         for (const row of rows.slice(from, from + SETTLE_BATCH)) {
           const record = { userId: ownerUserId, sourceItemId: row.originalId };
           await store.insertRecord(client, { itemId: row.copyId, ...record });
           await queueInOwnerTenant(client, spaceTenantId, record);
         }
-        return true;
       });
-      if (!shared) return;
       await progress();
     }
   },

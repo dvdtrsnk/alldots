@@ -14,6 +14,7 @@ import { assertAgentDatabaseAccess } from "../agentGrants/agentDatabaseAccess.js
 import { setAgentDatabaseGrant } from "../agentGrants/agentDatabaseGrantsAdminStore.js";
 import { sensitiveSourceDatabaseIds } from "../agentGrants/inheritedSensitivity.js";
 import { createBlob, tenantBlobStorageKey } from "../blobs/blobsStore.js";
+import { ingestUploadedBlob, ingestUploadedFileWithTransaction } from "../blobs/fileUploadStore.js";
 import { insertValueLink } from "../chokePoint/valueLinksStore.js";
 import { LocalFsBlobStorageWriter } from "../mail/blobStorage.js";
 import { withTransaction } from "../db/pool.js";
@@ -907,6 +908,106 @@ const takeOffProject = (scene: Scene, projectId: string) =>
     });
   });
 
+/** A PDF by its first bytes, so that every upload route takes it. */
+const SCAN = "%PDF-1.7 scan of the knee";
+
+describe("the bytes of a shown record's file", () => {
+  let scene: Scene;
+  let blobId: string;
+  beforeAll(async () => {
+    scene = await newScene();
+    await bytesIn(scene.owner, scene.record, SCAN, "application/pdf");
+    await drain();
+    const { rows } = await adminPool.query<{ blob_id: string }>(
+      `SELECT i.properties -> 'file' ->> 'blobId' AS blob_id FROM items i
+        WHERE i.tenant_id = $1 AND i.properties ->> 'name' = $2`,
+      [scene.shared.spaceId, SCAN],
+    );
+    blobId = rows[0]!.blob_id;
+  });
+
+  const upload = (afterFile = vi.fn(() => Promise.resolve())) =>
+    ingestUploadedFileWithTransaction(
+      pool,
+      {
+        filesDatabaseId: scene.space.databaseId("files"),
+        filename: "again.pdf",
+        contentType: "application/pdf",
+        source: Readable.from([Buffer.from(SCAN)]),
+        storageKeyPrefix: "files",
+        maxBytes: 1000,
+        storage: files,
+      },
+      afterFile,
+    );
+  const uploadBlob = () =>
+    ingestUploadedBlob(pool, {
+      mimeType: "application/pdf",
+      source: Readable.from([Buffer.from(SCAN)]),
+      maxBytes: 1000,
+      storage: files,
+    });
+  const onDisk = async () =>
+    (await readdir(storageRoot, { recursive: true, withFileTypes: true }))
+      .filter((entry) => entry.isFile())
+      .map((entry) => entry.name)
+      .sort();
+
+  /** A file of the project's own, without bytes. */
+  const ownFile = () =>
+    asEditor(scene.shared, () =>
+      scene.space.cp.createItem({ databaseId: scene.space.databaseId("files"), properties: { name: "own" } }),
+    );
+
+  it.each<[string, () => Promise<unknown>]>([
+    ["a file or recording upload", () => upload()],
+    ["a blob upload", () => uploadBlob()],
+    [
+      "a new file item that names the blob",
+      () =>
+        scene.space.cp.createItem({
+          databaseId: scene.space.databaseId("files"),
+          properties: { name: "taken", file: { blobId } },
+        }),
+    ],
+    [
+      "a file of the project's own that is given the blob",
+      async () => {
+        const own = await ownFile();
+        return scene.space.cp.updateItem({
+          databaseId: scene.space.databaseId("files"),
+          itemId: own.id,
+          propertiesPatch: { file: { blobId } },
+        });
+      },
+    ],
+  ] satisfies [string, () => Promise<unknown>][])("are not taken up by %s of a member", async (_name, take) => {
+    await clearQueue(adminPool);
+    const bytes = await onDisk();
+    await expect(asEditor(scene.shared, take)).rejects.toMatchObject({ code: "health_record_locked" });
+    const { rows } = await adminPool.query<{ n: number }>(
+      "SELECT count(*)::int AS n FROM items WHERE tenant_id = $1 AND properties -> 'file' ->> 'blobId' = $2",
+      [scene.shared.spaceId, blobId],
+    );
+    expect(rows[0]!.n).toBe(1);
+    expect((await queuedJobs(adminPool)).map((job) => job.task)).not.toContain(CORE_TASK_NAMES.TRANSCRIPTION_CREATE);
+    expect(await onDisk()).toEqual(bytes);
+  });
+
+  it("queue nothing for a recording upload, which stops before its follow-up", async () => {
+    const afterFile = vi.fn(() => Promise.resolve());
+    await expect(asEditor(scene.shared, () => upload(afterFile))).rejects.toMatchObject({
+      code: "health_record_locked",
+    });
+    expect(afterFile).not.toHaveBeenCalled();
+  });
+
+  it("are the person's own to upload where the record is theirs", async () => {
+    const uploaded = await scene.owner.world.run(() => uploadBlob());
+    expect(uploaded.created).toBe(false);
+  });
+});
+
 describe("what the members read and cannot write", () => {
   let scene: Scene;
   let viewer: ShareOwner;
@@ -1617,6 +1718,16 @@ describe("the settle step", () => {
     expect(await queuedJobs(adminPool)).toContainEqual(
       expect.objectContaining({ task: CORE_TASK_NAMES.SYNC_SHARED_COPY, tenantId: personalTenantId }),
     );
+  });
+});
+
+describe("the settle step in a space that is not active", () => {
+  it("fails rather than leave a shown record without its row", async () => {
+    const { settle, again, spaceId } = await movedWithoutHealthStep();
+    await settle();
+    await setTestTenantStatus(adminPool, spaceId, "suspended");
+    await expect(again()).rejects.toThrow("takes no health record");
+    await clearQueue(adminPool);
   });
 });
 

@@ -586,6 +586,9 @@ nobody edits. Everything of it is in `projectTransfer/sharedHealthRecords/`, the
   with `403 health_record_locked`, unless the module's writer set `alldots.health_copy_writer` for its transaction; an
   owner or editor may link a record to a task and take it off a project. A copy is written past the domain hooks, so
   nothing is transcribed and no rule fires.
+- The bytes of a copy are the copy's alone to the members: an upload that would be matched to them by content hash, a
+  recording included, and a value of another item that would name their blob are `403 health_record_locked`, and the
+  transcription job ends without reading a file of a copy. The same bytes in the person's own tenant are untouched.
 - **Following.** `syncSharedCopy` compares the whole and replaces the copy's pages. It goes on while the person is a
   member, also a viewer. In a space that is not active a run adds nothing.
 - **One transaction per tenant**, the same for the job, the request that brings a record in and what follows the person's

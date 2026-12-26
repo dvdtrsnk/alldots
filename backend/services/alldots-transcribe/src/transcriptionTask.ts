@@ -259,6 +259,9 @@ async function runCreateStep({
 }: TranscriptionSourceContext): Promise<string | null> {
   return withTransaction(pool, async (client) => {
     const source = await lockItemById(client, filesDatabaseId, fileItemId);
+    // A recording shown with a health record is never sent to a provider from the shared project.
+    const copy = await client.query<{ copy: boolean }>("SELECT is_health_copy($1::uuid) AS copy", [fileItemId]);
+    if (copy.rows[0]?.copy) return null;
     if (source && Object.hasOwn(source.computed, TRANSCRIPTION_CREATE_COMPUTED_KEY))
       return requireTranscriptId(source, fileItemId);
     const transcripts = await getDatabaseByModuleId(client, TRANSCRIPTS_MODULE_ID);

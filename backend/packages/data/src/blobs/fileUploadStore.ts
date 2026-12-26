@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { Readable } from "node:stream";
 import type { Pool, PoolClient } from "pg";
 import {
+  healthRecordLockedError,
   isCommitOutcomeUnknown,
   markManagedTransactionRollbackOnly,
   runAfterCommit,
@@ -54,6 +55,12 @@ async function deleteBytesOfFailedUpload(
       "Failed to delete upload bytes after a failed transaction",
     );
   }
+}
+
+/** An upload of the bytes of a shown health record's file would be matched to the copy, which nobody writes. */
+async function refuseBytesOfHealthCopy(client: PoolClient, blobId: string): Promise<void> {
+  const { rows } = await client.query<{ copy: boolean }>("SELECT is_health_copy_blob($1::text) AS copy", [blobId]);
+  if (rows[0]?.copy) throw healthRecordLockedError();
 }
 
 export interface IngestUploadedFileInput {
@@ -133,6 +140,7 @@ export async function ingestUploadedFileWithTransaction<T>(
       });
       // Dedup hit: the streamed bytes are a duplicate; delete them only after commit.
       if (blob.storageKey !== storageKey) {
+        await refuseBytesOfHealthCopy(client, blob.id);
         runAfterCommit(client, () => {
           void input.storage.delete(storageKey).catch((err) => {
             logger.error(
@@ -242,6 +250,7 @@ export async function ingestUploadedBlob(
       }
       await recordDetectedBlobMimeType(client, blob.id, detectedMimeType);
       if (blob.storageKey === storageKey) return { blob, created: true };
+      await refuseBytesOfHealthCopy(client, blob.id);
       // Dedup hit: delete the duplicate bytes after commit.
       runAfterCommit(client, () => {
         void input.storage.delete(storageKey).catch((err) => {

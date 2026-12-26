@@ -6050,6 +6050,14 @@ CREATE FUNCTION public.is_health_copy(candidate text) RETURNS boolean
     RETURN CASE WHEN candidate ~ '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'
                 THEN public.is_health_copy(candidate::uuid) ELSE false END;
 
+-- Whether a file of a copy names the blob. Nothing else may take the blob up: it would outlive the copy.
+CREATE FUNCTION public.is_health_copy_blob(candidate text) RETURNS boolean
+    LANGUAGE sql STABLE
+    RETURN EXISTS (SELECT 1 FROM public.shared_health_record_items p
+                     JOIN public.items i ON i.tenant_id = p.tenant_id AND i.id = p.item_id
+                    CROSS JOIN LATERAL jsonb_each(i.properties) v
+                    WHERE p.tenant_id = public.app_tenant_default() AND lower(v.value ->> 'blobId') = lower(candidate));
+
 CREATE FUNCTION public.refuse_health_copy_write() RETURNS void
     LANGUAGE plpgsql
     AS $$
@@ -6068,7 +6076,9 @@ BEGIN
   IF TG_OP = 'INSERT' THEN
     IF EXISTS (SELECT 1 FROM public.databases d JOIN public.tenants t ON t.id = d.tenant_id
                 WHERE d.id = NEW.database_id AND d.system AND d.owner_module_id = 'healthRecords' AND t.kind = 'space')
-       OR public.is_health_copy(NEW.properties ->> 'parentItemId') THEN
+       OR public.is_health_copy(NEW.properties ->> 'parentItemId')
+       OR EXISTS (SELECT 1 FROM jsonb_each(NEW.properties) v
+                   WHERE v.value ->> 'blobId' IS NOT NULL AND public.is_health_copy_blob(v.value ->> 'blobId')) THEN
       PERFORM public.refuse_health_copy_write();
     END IF;
     RETURN NEW;
@@ -6079,7 +6089,10 @@ BEGIN
   END IF;
   -- A rollup recompute changes `computed` alone, which holds nothing of the original.
   IF (NEW.properties, NEW.database_id, NEW.deleted_at) IS DISTINCT FROM (OLD.properties, OLD.database_id, OLD.deleted_at) THEN
-    IF public.is_health_copy(OLD.id) OR public.is_health_copy(NEW.properties ->> 'parentItemId') THEN
+    IF public.is_health_copy(OLD.id) OR public.is_health_copy(NEW.properties ->> 'parentItemId')
+       OR EXISTS (SELECT 1 FROM jsonb_each(NEW.properties) v
+                   WHERE v.value ->> 'blobId' IS DISTINCT FROM OLD.properties -> v.key ->> 'blobId'
+                     AND public.is_health_copy_blob(v.value ->> 'blobId')) THEN
       PERFORM public.refuse_health_copy_write();
     END IF;
   END IF;
