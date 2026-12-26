@@ -1,4 +1,3 @@
-import { isDeepStrictEqual } from "node:util";
 // The calendar sync of an Event bound to a space (`calendarBinding.ts`, `boundEventPairing.ts`): which of a member's
 // bound remote states still have an active binding, what a provider's change, new exception or deletion does to the
 // space Event as the binding's member, and how a lost account or calendar ends its bindings. A binding applies content
@@ -8,6 +7,7 @@ import { isDeepStrictEqual } from "node:util";
 // its state and writes nothing. A provider's change never writes over a member's change that waits for its push to the
 // Event's source of truth: the push brings both sides together. The space side runs in the space's scope, one
 // transaction per change; the member's tenant side (the stored snapshot) is the apply's own transaction.
+import { isDeepStrictEqual } from "node:util";
 import type { Pool, PoolClient } from "pg";
 import { runDetachedAsSystem, runInSpace } from "@alldots/shared";
 import { getDatabaseByModuleId } from "../../chokePoint/databasesStore.js";
@@ -438,7 +438,7 @@ async function takeException(
       const day = { item: item.properties, series, privateDetails, chosen };
       const itemWhenLeft = localEventFields(item.properties, await getSystemTimezone(client), true);
       const merged = { base: mergeBaseOfDay(event, base, held, day), itemWhenLeft };
-      const left = await whileWaiting(merged, { item, source, privateDetails, sourceVersionOf });
+      const left = await whileWaiting(client, merged, { item, source, privateDetails, sourceVersionOf });
       if (bringsSomething(event.fields, left)) return { ...applied, left };
     }
     if (followsSeries && !(mayWrite && isSecondCopy)) return HELD_BACK;
@@ -891,7 +891,9 @@ async function applyChange(
       // A change that waited for its push as the item was trashed is chosen later than a copy's that follows.
       const waited = { item: trashed, source, privateDetails: binding.privateDetails, sourceVersionOf };
       const isFirst = !isSource && itemWhenLeftOf(row) === null;
-      return { ...applied, left: isFirst ? await whileWaiting(found, waited) : found };
+      const left = isFirst ? await whileWaiting(client, found, waited) : found;
+      // As of a live item, a version of a copy that follows with nothing left to bring or to tell is stored as known.
+      return isSource || bringsSomething(change.event.fields, left) ? { ...applied, left } : applied;
     }
     return !isSource &&
       isException &&
@@ -909,7 +911,7 @@ async function applyChange(
     const left =
       known !== null
         ? found
-        : await whileWaiting(found, { item, source, privateDetails: binding.privateDetails, sourceVersionOf });
+        : await whileWaiting(client, found, { item, source, privateDetails: binding.privateDetails, sourceVersionOf });
     // A version with nothing left to bring or to tell is stored as known.
     return bringsSomething(change.event.fields, left) ? { ...applied, left } : applied;
   }

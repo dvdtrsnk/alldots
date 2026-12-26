@@ -835,7 +835,8 @@ function addKeptOverride(parts: ResourceParts, kept: string, fields: RemoteEvent
   if (!Array.isArray(jcal) || jcal[0] !== "vevent") throw new CalendarResourceUnreadableError();
   const override = new ICAL.Component(jcal);
   override.updatePropertyWithValue("uid", parts.uid);
-  override.removeAllProperties("status");
+  const status: unknown = override.getFirstPropertyValue("status");
+  if (typeof status === "string" && status.toUpperCase() === "CANCELLED") override.removeAllProperties("status");
   writeTimes(override, fields);
   writeRecurrence(override, fields);
   parts.root.addSubcomponent(override);

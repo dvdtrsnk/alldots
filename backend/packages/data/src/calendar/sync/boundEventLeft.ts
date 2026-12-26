@@ -18,7 +18,7 @@ import { trashedOccurrenceIds } from "./boundEventOccurrences.js";
 import { comparedBaseOf } from "./boundEventPatch.js";
 import { seriesRemoteIdOf, type BoundChange } from "./boundEventSync.js";
 import type { SourceVersionRead } from "./boundEventSyncTypes.js";
-import { listPersonFields } from "./boundEventPushStore.js";
+import { isBoundEventPushSent, listPersonFields } from "./boundEventPushStore.js";
 import type { BoundRemoteEvent } from "./calendarSyncStore.js";
 import { changedEventFields } from "./eventMerge.js";
 import { itemWhenLeftOf, localEventFields, waitedOf, type LeftVersion } from "./remoteEventPatch.js";
@@ -44,8 +44,12 @@ export function waitedMark(row: BoundRemoteEvent): Pick<LeftVersion, "waited"> {
   return waited === null ? {} : { waited };
 }
 
-/** `left`, a version left because a change of the item waits, with what that change had changed. */
+/**
+ * `left`, a version left because a change of the item waits, with what that change had changed. Nothing waits once the
+ * trash of the item reached the source's calendar, so then nothing is noted.
+ */
 export async function whileWaiting(
+  client: PoolClient,
   left: LeftVersion,
   {
     item,
@@ -61,6 +65,7 @@ export async function whileWaiting(
 ): Promise<LeftVersion> {
   const { base, itemWhenLeft } = left;
   if (itemWhenLeft === null || source === null) return left;
+  if (item.deletedAt !== null && (await isBoundEventPushSent(client, item.id, source.id))) return left;
   const stored = (await sourceVersionOf?.(source, item)) ?? null;
   const isPrivate = privateDetails || source.privateDetails;
   return { ...left, waited: waitedFields({ item: itemWhenLeft, source: stored, base, privateDetails: isPrivate }) };
@@ -68,7 +73,7 @@ export async function whileWaiting(
 
 /** Whether the version has something to write once the item is free, or something to tell its member. */
 export function bringsSomething(version: RemoteEventFields, { base, itemWhenLeft, waited }: LeftVersion): boolean {
-  if (itemWhenLeft === null || waited === undefined) return true;
+  if (itemWhenLeft === null) return true;
   const { fields, isKept } = withoutChosenSince(version, { base, itemWhenLeft, now: itemWhenLeft, waited });
   // A value the item has already is none to bring, as one of a detail first seen is.
   const toWrite = new Set(changedEventFields(itemWhenLeft, fields));
@@ -115,6 +120,6 @@ export async function leftOfTrashedDay(
     base: mergeBaseOfDay(event, base, held, inSpace),
     itemWhenLeft: localEventFields(item.properties, await getSystemTimezone(client), true),
   };
-  const left = await whileWaiting(found, { item, ...waiting });
+  const left = await whileWaiting(client, found, { item, ...waiting });
   return { itemId, left: bringsSomething(event.fields, left) ? left : null };
 }

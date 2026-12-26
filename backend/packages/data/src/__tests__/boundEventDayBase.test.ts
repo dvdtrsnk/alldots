@@ -33,9 +33,9 @@ import { createRuntimeRolePool, getTestPool, resetDatabase } from "../testSuppor
 interface Hooks {
   /** Between the space's transaction of an exception that no item is joined to and the member's. */
   afterCreate: (() => Promise<unknown>) | null;
-  /** Ends a pass once it has left a version to a merge, before it makes the move again. */
   /** Whether `afterCreate` runs after a change of any kind. */
   anyKind: boolean;
+  /** Ends a pass once it has left a version to a merge, before it makes the move again. */
   stopBeforeRepeat: boolean;
   hasLeftVersion: boolean;
 }

@@ -71,7 +71,7 @@ import {
   markSeriesRead,
 } from "./boundEventPushStore.js";
 import type { ItemRow } from "../../types.js";
-import { besideOf, lastFieldsOf } from "./boundEventPatch.js";
+import { besideOf } from "./boundEventPatch.js";
 import { boundDayOf, seriesFieldsOnDay } from "./boundEventOverwritten.js";
 import {
   leftBehindSnapshot,
@@ -697,12 +697,9 @@ async function releaseSeries(
 }
 
 /**
- * What the space made of the change; `null` when an Event rule refused a value of it, which skips that change alone.
- * Its stored state stays, so a later full fetch, or the provider's next change of the event, offers the value again.
- */
-/**
  * The stored version of the source's copy of the item, read in the tenant of the source's member: that of its own state,
- * or for a day without one what the stored series gives the day. `null` when that member has none.
+ * or for a day without a settled one what the stored series gives the day. A version that is left there is one the space
+ * never had, and is not read. `null` when that member has none.
  */
 async function readSourceVersion(
   pool: Pool,
@@ -713,14 +710,18 @@ async function readSourceVersion(
   if (userId === null || calendarItemId === null) return null;
   return inPersonalTenantOf(pool, userId, async (client) => {
     const own = await getBoundEventRemoteStateOfSpaceEvent(client, spaceId, item.id, calendarItemId);
-    if (own !== null) return lastFieldsOf(own);
+    if (own !== null && dayBaseOf(own) === null) return baseFieldsOf(snapshotFields(own.baseSnapshot));
     const day = item.id === masterEventId ? null : boundDayOf(item.properties);
     if (day === null) return null;
     const series = await getBoundEventRemoteStateOfSpaceEvent(client, spaceId, masterEventId, calendarItemId);
-    return series === null ? null : seriesFieldsOnDay(lastFieldsOf(series), day);
+    return series === null ? null : seriesFieldsOnDay(baseFieldsOf(snapshotFields(series.baseSnapshot)), day);
   });
 }
 
+/**
+ * What the space made of the change; `null` when an Event rule refused a value of it, which skips that change alone.
+ * Its stored state stays, so a later full fetch, or the provider's next change of the event, offers the value again.
+ */
 async function applyUnlessRefused(
   pool: Pool,
   { ids }: CalendarSyncApplyInput,
@@ -1011,7 +1012,9 @@ export async function applyBoundOperation(
   if (outcome.kind === "applied" && outcome.resumePush === true && outcome.spaceEventId !== null) {
     if (outcome.readsFirst === true) {
       const etag = change.kind === "cancel" ? row.etag : change.event.etag;
-      const stored = { calendarItemId: target.calendarItemId, remoteId: row.remoteId, etag };
+      // The state of a new exception is stored under its own id, not that of its series.
+      const remoteId = change.kind === "cancel" ? row.remoteId : change.event.remoteId;
+      const stored = { calendarItemId: target.calendarItemId, remoteId, etag };
       const untold = await inClaimedStep(pool, input, passId, (client) => forgetBoundEventEtag(client, stored));
       if (untold !== null) return untold;
     }

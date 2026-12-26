@@ -395,7 +395,8 @@ async function createDay(
 /**
  * Writes what the restore takes from the kept version into the item of the space, as the calendar sync, and then stores
  * in the member's tenant that the item has it, before the provider is asked: from then on what the space holds is what
- * goes out, and the notice of a value one of the two lost is written with it. `null` when the push goes on.
+ * goes out, and the notice of a value one of the two lost is written with it. Answers how the push ended, or the fields it
+ * goes on with.
  */
 async function restoreInSpace(
   context: PushContext,

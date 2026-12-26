@@ -1002,7 +1002,9 @@ GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.blobs TO alldots_side;
 -- source admits, which reaches no provider and only ends the Event's bindings. It has no foreign key: binding rows are
 -- deleted only with their space. `person_fields`, of an occurrence item: the fields whose value a person wrote last (a
 -- text's key, or `schedule` for the date, the times and the zone), never a value. A row that has only these, for an item
--- no change of which a provider needs, has the status `none`.
+-- no change of which a provider needs, has the status `none`. `restore_ended`: the change that restores a day ended
+-- `failed` or `conflict`, which the reason of the end in `last_error_code` no longer says; the next intent turns it back
+-- into that code.
 CREATE TABLE public.bound_event_push_state (
     tenant_id uuid DEFAULT public.app_tenant_default() NOT NULL,
     event_item_id uuid NOT NULL,

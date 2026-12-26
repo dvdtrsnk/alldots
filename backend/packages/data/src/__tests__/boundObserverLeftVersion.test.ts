@@ -2,6 +2,7 @@ import "../domainWriteHooks.js";
 import type { Pool } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { z } from "zod";
+import { takenOver } from "../calendar/sync/boundEventCopy.js";
 import { remoteEvent } from "../testSupport/accountCalendarFixture.js";
 import { boundEventWorlds, exceptionOf, weekly } from "../testSupport/boundEventWorld.js";
 import { pinServerDay } from "../testSupport/pinServerDay.js";
@@ -199,4 +200,37 @@ it.each(
   const items = await worlds.occurrencesOf(seriesId);
   expect(items.map(({ id }) => id)).toEqual([day.id]);
   expect(items[0]?.properties).toMatchObject({ place: "Clinic", timeFrom: "10:00" });
+});
+
+it("keeps a version of the source that the space never had out of an editor's state", async () => {
+  const t = await sharedWithCopy("single Event");
+  const { a, b } = t.world;
+  await t.edit({ name: "Planning" });
+  await t.trash();
+  a.fake.putEvent("work", lunch("source", { name: "Never in the space" }));
+  await worlds.pass(a);
+  await t.change({ place: "Clinic" });
+
+  const { rows } = await admin.query("SELECT base_snapshot FROM bound_event_remote_state WHERE tenant_id = $1", [
+    b.tenantId,
+  ]);
+  expect(JSON.stringify(rows)).toContain("Clinic");
+  expect(JSON.stringify(rows)).not.toContain("Never in the space");
+});
+
+it("keeps what waited on a left version that another event takes over", () => {
+  const waited = { groups: ["name"], source: null };
+  const state = {
+    calendarItemId: "calendar",
+    remoteId: "former",
+    href: null,
+    etag: null,
+    baseSnapshot: { fields: {}, itemWhenLeft: {}, waited },
+    spaceTenantId: "space",
+    spaceEventId: "event",
+    nonce: "",
+  };
+  const event = lunch("taken");
+
+  expect(takenOver(state, event).baseSnapshot).toMatchObject({ itemWhenLeft: {}, waited });
 });

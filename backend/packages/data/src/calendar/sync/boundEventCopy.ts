@@ -320,7 +320,7 @@ export function ownSeriesDay({ boundOperations }: PassChanges, series: BoundRemo
  * day no pass has settled keeps its base and is still held back, or not offered yet, when it was.
  */
 export function takenOver({ goneSince: _former, ...row }: BoundRemoteEvent, event: RemoteEvent): BoundRemoteEvent {
-  const { fields, detailsHidden, awaitsMerge, pairedCopy, dayBase, heldBack, unoffered, itemWhenLeft } =
+  const { fields, detailsHidden, awaitsMerge, pairedCopy, dayBase, heldBack, unoffered, itemWhenLeft, waited } =
     row.baseSnapshot;
   return {
     ...row,
@@ -338,6 +338,7 @@ export function takenOver({ goneSince: _former, ...row }: BoundRemoteEvent, even
       ...(heldBack === true ? { heldBack } : {}),
       ...(unoffered === true ? { unoffered } : {}),
       ...(itemWhenLeft === undefined ? {} : { itemWhenLeft }),
+      ...(waited === undefined ? {} : { waited }),
     },
   };
 }

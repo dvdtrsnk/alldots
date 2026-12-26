@@ -182,6 +182,30 @@ describe("a version of the source after the push of the space's change ended", (
     expect((await worlds.stored(itemId)).properties.place).toBe("Roof");
   });
 
+  it("is read for a new exception of a day whose first push ended", async () => {
+    const world = await worlds.newWorld();
+    const { a, owner } = world;
+    await worlds.writeThrough(world, a, true);
+    const seriesId = await worlds.attachRemote(world, a, weekly("weekly", {}, OWN));
+    const itemId = (await worlds.openOccurrence(world, owner, seriesId, DAY)).item.id;
+    await worlds.edit(world, owner, itemId, { place: "Roof" });
+    let kind = "waiting";
+    for (let round = 0; round < 4 && kind === "waiting"; round += 1) {
+      a.fake.failNextWrite = new CalendarSyncWriteUnsupportedError("refused");
+      ({ kind } = await worlds.push(world, a, itemId));
+      if (kind === "waiting") await worlds.pass(a);
+    }
+    a.fake.failNextWrite = null;
+    expect(kind).toBe("failed");
+
+    a.fake.putEvent("work", exceptionOf("weekly", DAY, { place: "Garden" }, OWN));
+    await worlds.pass(a);
+    await worlds.push(world, a, itemId);
+
+    expect((await worlds.stored(itemId)).properties.place).toBe("Garden");
+    expect(a.fake.event("work", `weekly-${DAY}`).fields.place).toBe("Garden");
+  });
+
   it("is read although the calendar takes no write any more", async () => {
     const { world, itemId, put } = await shared("Event");
     const { a, owner } = world;
@@ -240,7 +264,6 @@ describe("the version of a day that an Event rule refuses", () => {
       moveSeries,
       move,
       pass: () => worlds.pass(second),
-      push: () => worlds.push(world, second, itemId),
       /** The pushes that a pass makes wait or queues again, each followed by a pass. */
       settle: async () => {
         for (let round = 0; round < 4; round += 1) {
