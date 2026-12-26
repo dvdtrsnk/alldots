@@ -479,6 +479,52 @@ describe("a copy of a person or company follows its original", () => {
   });
 });
 
+// Which id a request is read with, by the state of the original and of its copy:
+//   original × copy        | original named to the space | copy named to the owner's tenant
+//   live × live            | the copy                    | the original
+//   any other of the nine  | unchanged                   | unchanged
+// An unchanged id is then handled as that item is: a trashed one as a trashed one, a purged one as unknown.
+describe("a request names a copy or its original", () => {
+  type State = "live" | "trashed" | "purged";
+  const states: readonly State[] = ["live", "trashed", "purged"];
+  const cases = states.flatMap((original) => states.map((copy) => ({ original, copy })));
+
+  const olderThanNow = () => new Date(Date.now() + 60_000);
+
+  async function leave(who: "original" | "copy", itemId: string, state: State): Promise<void> {
+    if (state === "live") return;
+    if (who === "copy") {
+      await asEditor(shared, () => space.cp.softDeleteItem(space.databaseId("people"), itemId));
+      if (state === "purged") {
+        await space.transaction((client) => purgeTrashedSubtreeWithClient(client, itemId, olderThanNow()));
+      }
+      return;
+    }
+    await owner.world.run(() => owner.world.cp.softDeleteItem(owner.world.databaseId("people"), itemId));
+    if (state === "purged") {
+      await owner.world.run(() =>
+        withTransaction(pool, (client) => purgeTrashedSubtreeWithClient(client, itemId, olderThanNow())),
+      );
+    }
+  }
+
+  it.each(cases)("original $original, copy $copy", async ({ original, copy }) => {
+    const originalId = await newPerson(owner, { name: `${original} ${copy}` });
+    const copyId = await ownerBrings(project.projects.root, originalId);
+    await leave("original", originalId, original);
+    await leave("copy", copyId, copy);
+
+    const user = { userId: owner.userId, personalTenantId: owner.tenantId };
+    const ownTenant = personalPlace(user);
+    const inSpace = { tenantId: shared.spaceId, member: { userId: owner.userId, role: "owner" as const } };
+    const toSpace = await readRequestTranslation(pool, user, { place: ownTenant }, inSpace);
+    const toOwner = await readRequestTranslation(pool, user, { place: inSpace }, ownTenant);
+    const both = original === "live" && copy === "live";
+    expect(toSpace.ids.get(originalId)).toBe(both ? copyId : undefined);
+    expect(toOwner.ids.get(copyId)).toBe(both ? originalId : undefined);
+  });
+});
+
 describe("a person an editor brings into the project", () => {
   let editor: ShareOwner;
   let mine: string;
@@ -584,6 +630,16 @@ describe("a person an editor brings into the project", () => {
     const subpage = await copyOf(editor.tenantId, pages[0]?.pageItemId ?? "");
     expect(await properties(shared.spaceId, subpage)).toMatchObject({ parentItemId: again.copy.itemId });
     expect(await copyOf(editor.tenantId, firm)).not.toBe(firmCopy);
+  });
+
+  it("answers a copy in the trash and makes no second one", async () => {
+    const copy = await copyOf(editor.tenantId, mine);
+    await asEditor(shared, () => space.cp.softDeleteItem(space.databaseId("people"), copy));
+    await expect(bring(editor.userId, editor.tenantId, mine)).resolves.toEqual({
+      copy: { spaceId: shared.spaceId, itemId: copy },
+    });
+    expect(await copyOf(editor.tenantId, mine)).toBe(copy);
+    await asEditor(shared, () => space.cp.restoreItem(space.databaseId("people"), copy));
   });
 
   it("refuses a viewer, and follows the person once they may write again", async () => {

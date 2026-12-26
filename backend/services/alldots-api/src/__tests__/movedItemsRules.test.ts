@@ -2,7 +2,12 @@ import { randomUUID } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import { runAsSystem, runInTenant } from "@alldots/shared";
-import { endShare, purgeDeletedTenants, shareWithEditor } from "@alldots/data/testSupport/projectReturnFixtures";
+import {
+  endShare,
+  purgeDeletedTenants,
+  purgeTrashedItem,
+  shareWithEditor,
+} from "@alldots/data/testSupport/projectReturnFixtures";
 import { runTransferStrictly, type ShareOwner } from "@alldots/data/testSupport/projectTransferFixtures";
 import { changeSpaceMemberRole, mintMcpRunCredential, removeSpaceMember, withTransaction } from "@alldots/data";
 import { FOLLOWING_ROUTES } from "../adapter/movedItems.js";
@@ -502,5 +507,79 @@ describe("the rules of following a moved item", () => {
       owner.tenantId,
     ]);
     expect(kept.rows).toHaveLength(1);
+  });
+
+  // What a create links to when it names one end of a copy, by the state of the two:
+  //   named    | both ends live | other end trashed or purged  | named end trashed or purged
+  //   original | the copy       | the person's link to it      | refused
+  //   copy     | the original   | the person's link to it      | refused
+  const createCases = (["original", "copy"] as const).flatMap((named) =>
+    [
+      { original: "live", copy: "live" },
+      { original: "live", copy: "trashed" },
+      { original: "live", copy: "purged" },
+      { original: "trashed", copy: "live" },
+      { original: "purged", copy: "live" },
+    ].map((states) => ({ named, ...states })),
+  );
+
+  it.each(createCases)("creates with the $named named: original $original, copy $copy", async (states) => {
+    const owner = await newPerson();
+    const project = await newProject(owner);
+    const shared = await share(owner, project.id);
+    const { world } = owner;
+    const friend = await world.run(() =>
+      world.cp.createItem({ databaseId: world.databaseId("people"), properties: { name: "Friend" } }),
+    );
+    const brought = await call(owner, "POST", `/api/shared-projects/${project.id}/copies`, { itemId: friend.id });
+    const { copy } = z.object({ copy: z.object({ itemId: z.string() }) }).parse(brought.body);
+    const space = `/api/spaces/${shared.spaceId}`;
+    const ends = [
+      { state: states.original, path: `/api/items/${friend.id}`, tenantId: owner.tenantId, id: friend.id },
+      { state: states.copy, path: `${space}/api/items/${copy.itemId}`, tenantId: shared.spaceId, id: copy.itemId },
+    ];
+    for (const end of ends) {
+      if (end.state === "live") continue;
+      expect((await call(owner, "DELETE", end.path)).status).toBe(200);
+      if (end.state === "trashed") continue;
+      await runInTenant(end.tenantId, () => purgeTrashedItem(harness.runtimePool, end.id), owner.userId);
+    }
+
+    // The original is named from the space, the copy from the owner's own tenant.
+    const named = states.named === "original" ? friend.id : copy.itemId;
+    const namedState = states.named === "original" ? states.original : states.copy;
+    const tenant = states.named === "original" ? space : "";
+    const listed = schemaBody.parse((await call(owner, "GET", `${tenant}/api/databases`)).body).databases;
+    const tasks = listed.find((database) => database.key === "tasks")?.id;
+    const made = await call(owner, "POST", `${tenant}/api/databases/${tasks}/items`, {
+      properties: { name: "Ring" },
+      relations: [
+        ...(states.named === "original" ? [{ propertyKey: "project", targetItemIds: [project.id] }] : []),
+        { propertyKey: "people", targetItemIds: [named] },
+      ],
+    });
+    const pointers = await harness.adminPool.query<{ item_a: string; item_b: string }>(
+      "SELECT item_a, item_b FROM personal_space_links WHERE tenant_id = $1",
+      [owner.tenantId],
+    );
+    const pointed = pointers.rows.flatMap((row) => [row.item_a, row.item_b]);
+    if (namedState !== "live") {
+      expect(made.status).toBeGreaterThanOrEqual(400);
+      expect(pointed).toHaveLength(0);
+      return;
+    }
+    expect(made.status).toBe(201);
+    const task = z.object({ id: z.string() }).parse(made.body).id;
+    if (states.original === "live" && states.copy === "live") {
+      const other = states.named === "original" ? copy.itemId : friend.id;
+      const { rows } = await harness.adminPool.query(
+        "SELECT 1 FROM item_relations WHERE $1 IN (item_a, item_b) AND $2 IN (item_a, item_b)",
+        [task, other],
+      );
+      expect(rows).toHaveLength(1);
+      expect(pointed).toHaveLength(0);
+    } else {
+      expect(pointed).toContain(named);
+    }
   });
 });

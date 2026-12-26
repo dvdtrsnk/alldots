@@ -176,7 +176,7 @@ export type BringIntoProjectResult =
 
 /**
  * Copies a person or company of the caller's own into a shared project, complete, and answers the copy there is when
- * there is one. `NotFoundError` for a project the user has no place in or an item that is not theirs,
+ * there is one, in the trash too. `NotFoundError` for a project the user has no place in or an item that is not theirs,
  * `space_read_only` for a viewer.
  */
 export async function bringIntoSharedProject(

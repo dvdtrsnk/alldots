@@ -201,8 +201,8 @@ Order inside the caller's transaction:
 - The optimistic-concurrency token is `items.version` (a `bigint`, sent as a decimal string
   `version` on every item read and write result). Every write that advances `updated_at`
   (`updateItemProperties`, the property-migration rewrites) increments it in the same statement;
-  `computed` writes, trash, restore and the derived `lastContact` of a person (`keepVersion`, which only
-  `people/lastContact.ts` passes) leave both unchanged. `ifVersion` is compared with the
+  `computed` writes, trash, restore and the derived `lastContact` of a person (`keepVersion`, which
+  `people/lastContact.ts` passes, and the sync of shared copies for a change of that date alone) leave both unchanged. `ifVersion` is compared with the
   locked row's `version`, never with a timestamp: two writes in one transaction-start millisecond
   still get distinct versions.
 - Three more writes take an optional expectation and check it in their own transaction, after the row lock of the item;
