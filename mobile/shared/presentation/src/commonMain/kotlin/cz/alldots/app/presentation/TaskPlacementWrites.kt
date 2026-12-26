@@ -122,3 +122,5 @@ internal fun WorkItem.parentWrite(parent: EntityRef?): TaskWrite? = when {
         undoKind = UndoKind.MOVE_TASK,
     ) { it.copy(parent = parent) }
 }
+
+internal fun List<WorkItem>.named(taskId: String): WorkItem? = firstOrNull { it.id == taskId }

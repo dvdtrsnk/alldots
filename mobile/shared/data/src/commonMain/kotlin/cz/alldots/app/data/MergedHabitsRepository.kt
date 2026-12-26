@@ -31,7 +31,8 @@ class MergedHabitsRepository(
             is RepositoryResult.Failure -> own
             is RepositoryResult.Content -> {
                 val theirs = tenants.drop(1).flatMap { tenant ->
-                    (read[tenant] as? RepositoryResult.Content)?.value?.habits.orEmpty().map { it.copy(tenant = tenant) }
+                    val habits = (read[tenant] as? RepositoryResult.Content)?.value?.habits.orEmpty()
+                    habits.map { it.copy(tenant = tenant) }
                 }
                 val held = theirs.mapTo(mutableSetOf()) { it.seriesId }
                 val habits = own.value.habits.filterNot { it.seriesId in held } + theirs.distinctBy { it.seriesId }

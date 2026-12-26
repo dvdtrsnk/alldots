@@ -32,11 +32,11 @@ import cz.alldots.app.domain.SpaceAccess
 import cz.alldots.app.domain.SpaceDirectory
 import cz.alldots.app.domain.Tenant
 import cz.alldots.app.domain.WorkItem
-import cz.alldots.app.domain.spaceId
-import cz.alldots.app.domain.tenant
 import cz.alldots.app.domain.holding
 import cz.alldots.app.domain.isInDayOf
 import cz.alldots.app.domain.pathMatches
+import cz.alldots.app.domain.spaceId
+import cz.alldots.app.domain.tenant
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -790,7 +790,7 @@ class ItemDetailsViewModel internal constructor(
      */
     private fun chooseProjects(action: ItemDetailsAction) {
         if (action is ItemDetailsAction.SearchProjects) {
-            update { it.searching(action.text, choices?.projects.orEmpty().writable()) }
+            update { it.searching(action.text, choices?.projects.orEmpty().filterNot { it.readOnly }) }
             return
         }
         if (choicesJob?.isActive == true || choices != null) return
@@ -828,7 +828,7 @@ class ItemDetailsViewModel internal constructor(
                     choicesFailed -> ChoicesPhase.ERROR
                     else -> previous.choices
                 },
-                projectChoices = picked?.projects.orEmpty().writable().matching(previous.projectSearch),
+                projectChoices = picked?.projects.orEmpty().filterNot { it.readOnly }.matching(previous.projectSearch),
                 personChoices = picked?.people.orEmpty(),
                 attendance = meeting?.shown,
                 sentAnswer = meeting?.sentReply,
@@ -865,8 +865,6 @@ class ItemDetailsViewModel internal constructor(
 }
 
 /** The projects whose path holds [search], ignoring case; every project for a blank search. */
-private fun List<ProjectRef>.writable(): List<ProjectRef> = filterNot { it.readOnly }
-
 private fun List<ProjectRef>.matching(search: String): List<ProjectRef> = filter { it.path.pathMatches(search) }
 
 /** The sheet with the project picker narrowed to [search] over [projects]. */

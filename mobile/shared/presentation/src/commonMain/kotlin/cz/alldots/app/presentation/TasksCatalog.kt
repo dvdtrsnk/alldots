@@ -11,9 +11,9 @@ import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.TaskFilter
 import cz.alldots.app.domain.TaskSections
 import cz.alldots.app.domain.WorkItem
+import cz.alldots.app.domain.foldForSearch
 import cz.alldots.app.domain.isInDayOf
 import cz.alldots.app.domain.spaceId
-import cz.alldots.app.domain.foldForSearch
 import kotlinx.coroutines.CancellationException
 
 /** The projects the filter sheet offers, and every project as the tree that says what lies below each. */
@@ -28,7 +28,7 @@ internal class TasksCatalog(val projects: List<ProjectRef> = emptyList(), val tr
         task.tenant.spaceId in viewerSpaces || task.project?.let { tree?.node(it.id)?.readOnly } == true
 }
 
-/** [this] after a filter action; any other action leaves it as it is. */
+/** [this] after a filter action or a dismissed notice; any other action leaves it as it is. */
 internal fun TasksState.after(action: TasksAction): TasksState = when (action) {
     TasksAction.ToggleHideDone -> copy(hideDone = !hideDone)
     is TasksAction.SetProject -> copy(projectId = action.projectId)
@@ -39,6 +39,7 @@ internal fun TasksState.after(action: TasksAction): TasksState = when (action) {
     TasksAction.ClearFilters ->
         copy(projectId = null, flaggedOnly = false, habitsOnly = false, assignedToMeOnly = false)
     is TasksAction.Search -> copy(search = action.text.trim())
+    TasksAction.DismissNotice -> copy(notice = null)
     else -> this
 }
 
@@ -82,18 +83,10 @@ internal fun TasksState.shaped(
         .filter { it.items.isNotEmpty() || it.kind == TaskSectionKind.TODAY }
         .map { section ->
             val rows = section.items.nestedForDisplay().map { (task, depth) ->
-                val viewers = catalog.readsOnly(task)
-                task.toRow(day, projectId, ownColors).copy(
-                    spaceId = task.tenant.spaceId,
-                    readOnly = viewers,
-                    canDelete = !viewers,
-                    projectShared = task.project?.let { catalog.tree?.node(it.id)?.shared } == true,
-                    assignees = names[task.tenant.spaceId]?.views(task.assignees).orEmpty(),
-                    habit = task.series?.seriesId in habitSeries,
-                    depth = depth,
+                val row = task.toRow(day, projectId, ownColors)
+                row.shownIn(catalog, names, habitSeries, task, depth).copy(
                     parentTrail = if (depth == 0) trailOf(task, byId) else emptyList(),
                     hasSubtasks = task.id in parentIds,
-                    canOutdent = task.parent != null && !viewers,
                 )
             }
             val nesting = rows.map { row -> row.copy(nestTargets = nestTargets(row.id, rows, loaded, byId)) }
@@ -103,18 +96,8 @@ internal fun TasksState.shaped(
     return copy(
         groups = groups,
         openCount = matching.count { !it.isClosed },
-        projectOptions = (catalog.projects + chosenOutsideCatalog(catalog, loaded)).map { project ->
-            val narrowed = filter.copy(projectId = project.id)
-            TaskFilterOption(
-                project.id,
-                project.title,
-                project.color,
-                count(narrowed),
-                project.ancestors,
-                project.spaceId,
-                project.isShared,
-            )
-        },
+        projectOptions = (catalog.projects + chosenOutsideCatalog(catalog, loaded))
+            .map { it.option(count(filter.copy(projectId = it.id))) },
         projectAllCount = count(filter.copy(projectId = null)),
         matchesNothing = (filter.isActive || mineOnly || needle.isNotEmpty()) && matching.isEmpty(),
         offersAssignedToMe = offersMine,
@@ -122,6 +105,30 @@ internal fun TasksState.shaped(
         newTaskDate = tab.newTaskDate(today),
     )
 }
+
+/** [this] row with what its [task] shows among the tasks of every tenant: its space, rights, people and habit. */
+private fun TaskRow.shownIn(
+    catalog: TasksCatalog,
+    names: Map<String, MemberNames>,
+    habitSeries: Set<String>,
+    task: WorkItem,
+    depth: Int,
+): TaskRow {
+    val viewers = catalog.readsOnly(task)
+    return copy(
+        spaceId = task.tenant.spaceId,
+        readOnly = viewers,
+        canDelete = !viewers,
+        projectShared = task.project?.let { catalog.tree?.node(it.id)?.shared } == true,
+        assignees = names[task.tenant.spaceId]?.views(task.assignees).orEmpty(),
+        habit = task.series?.seriesId in habitSeries,
+        depth = depth,
+        canOutdent = task.parent != null && !viewers,
+    )
+}
+
+private fun ProjectRef.option(count: Int): TaskFilterOption =
+    TaskFilterOption(id, title, color, count, ancestors, spaceId, isShared)
 
 /** The tasks [tab] lists of [this] for [me]: on Today and Planned those in their day, else all of them. */
 internal fun List<WorkItem>.inViewOf(tab: TasksTab, me: String?): List<WorkItem> =

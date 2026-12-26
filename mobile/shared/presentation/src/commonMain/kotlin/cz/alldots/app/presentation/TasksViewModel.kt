@@ -198,13 +198,12 @@ class TasksViewModel internal constructor(
         }
 
     override fun onAction(action: TasksAction) {
-        if (isClosed) return
-        if (readOnly && action.writes()) return
+        if (isClosed || drops(action)) return
         when (action) {
             is TasksAction.SelectTab -> selectTab(action.tab)
             TasksAction.ToggleHideDone, is TasksAction.SetProject, is TasksAction.SetFlaggedOnly,
             is TasksAction.SetHabitsOnly, is TasksAction.SetIncludeSubprojects, TasksAction.ClearFilters,
-            is TasksAction.Search, is TasksAction.SetAssignedToMeOnly,
+            is TasksAction.Search, is TasksAction.SetAssignedToMeOnly, TasksAction.DismissNotice,
             -> update { shaped(it.after(action)) }
             TasksAction.Retry -> load(Load.SCREEN)
             TasksAction.Refresh -> load(Load.QUIET)
@@ -213,23 +212,35 @@ class TasksViewModel internal constructor(
             is TasksAction.IndentTask, is TasksAction.OutdentTask, is TasksAction.MoveTask,
             is TasksAction.MoveTasks, is TasksAction.Batch, is TasksAction.SetAssignees,
             -> change(action)
-            TasksAction.ConfirmMove -> moveFlow?.confirm()
-            TasksAction.DismissMove -> {
-                moveQueue.clear()
-                moveFlow?.dismiss()
-            }
+            TasksAction.ConfirmMove -> confirmMove()
+            TasksAction.DismissMove -> dismissMove()
             is TasksAction.DeleteTask -> trash(listOf(action.taskId))
             is TasksAction.DeleteTasks -> trash(action.taskIds)
             is TasksAction.Add -> add(action)
-            is TasksAction.OpenDetails -> viewModelScope.launch {
-                // The details show what the person just changed once the writes asked for before are answered.
-                writes.withLock { }
-                ensureActive()
-                val tenant = loaded.named(action.taskId)?.tenant ?: dependencies.tenants.of(action.taskId)
-                emit(TasksEffect.OpenDetails(action.taskId, tenant.spaceId))
-            }
-            TasksAction.DismissNotice -> update { it.copy(notice = null) }
+            is TasksAction.OpenDetails -> openDetails(action.taskId)
         }
+    }
+
+    private fun openDetails(taskId: String) {
+        viewModelScope.launch {
+            // The details show what the person just changed once the writes asked for before are answered.
+            writes.withLock { }
+            ensureActive()
+            val tenant = loaded.named(taskId)?.tenant ?: dependencies.tenants.of(taskId)
+            emit(TasksEffect.OpenDetails(taskId, tenant.spaceId))
+        }
+    }
+
+    /** Whether the person can only read and [action] writes. */
+    private fun drops(action: TasksAction): Boolean = readOnly && action.writes()
+
+    private fun confirmMove() {
+        moveFlow?.confirm()
+    }
+
+    private fun dismissMove() {
+        moveQueue.clear()
+        moveFlow?.dismiss()
     }
 
     /** Shows [tab]; the list of the tasks assigned to the person belongs to a space only. */
@@ -342,10 +353,16 @@ class TasksViewModel internal constructor(
      */
     private fun nextMove(asked: Boolean) {
         val flow = moveFlow ?: return
-        val view = state.value.move
-        if (view.working || view.offer != null || (!asked && view != ItemMoveView())) return
-        val next = moveQueue.removeFirstOrNull() ?: return
-        val task = loaded.named(next.taskId) ?: return nextMove(asked)
+        if (!state.value.move.admits(asked)) return
+        generateSequence { moveQueue.removeFirstOrNull() }
+            .firstNotNullOfOrNull { next -> loaded.named(next.taskId)?.let { next to it } }
+            ?.let { (next, task) -> start(flow, next, task) }
+    }
+
+    private fun ItemMoveView.admits(asked: Boolean): Boolean =
+        !working && offer == null && (asked || this == ItemMoveView())
+
+    private fun start(flow: ItemMoveFlow, next: PendingMove, task: WorkItem) {
         if (next.project?.readOnly == true) {
             flow.refuse(ItemMoveRefusal.READ_ONLY)
         } else {
@@ -369,22 +386,25 @@ class TasksViewModel internal constructor(
         else -> task.also { defaulted -= task.id }
     }
 
+    /** A shared space outside [asked] with an assignee nobody named, and the assignees of its tasks. */
+    private fun unnamed(asked: Set<String>): Map.Entry<String?, List<List<String>>>? =
+        loaded.filter { it.assignees.isNotEmpty() }
+            .groupBy({ it.tenant.spaceId }, { it.assignees })
+            .entries.firstOrNull { (spaceId, assigned) ->
+                spaceId != null && spaceId !in asked && names[spaceId]?.names(assigned.flatten()) != true
+            }
+
     /** Reads the members of the shared spaces that have an assignee nobody named yet, one space after the other. */
     private fun readNames() {
         if (namesJob?.isActive == true) return
         namesJob = viewModelScope.launch {
             val asked = mutableSetOf<String>()
             while (true) {
-                val next = loaded.filter { it.assignees.isNotEmpty() }
-                    .groupBy({ it.tenant.spaceId }, { it.assignees })
-                    .entries.firstOrNull { (spaceId, assigned) ->
-                        spaceId != null && spaceId !in asked && names[spaceId]?.names(assigned.flatten()) != true
-                    } ?: break
+                val next = unnamed(asked) ?: break
                 val spaceId = checkNotNull(next.key)
                 asked += spaceId
-                val directory = dependencies.directoryOf(spaceId) ?: continue
                 val read = try {
-                    directory.namesFor(next.value.flatten(), names[spaceId])
+                    dependencies.directoryOf(spaceId)?.namesFor(next.value.flatten(), names[spaceId])
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (_: Exception) {

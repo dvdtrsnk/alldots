@@ -173,7 +173,7 @@ final class SharedTasksMappingTests: XCTestCase {
                 canDelete: true,
                 canIndent: false,
                 nestTargets: [],
-                canOutdent: false
+                canOutdent: false, projectShared: false, assignees: []
             )
         }
         let map = { (fromSubproject: Bool) in
@@ -226,7 +226,7 @@ final class SharedTasksMappingTests: XCTestCase {
     func testATaskRowMadeWithoutTheSharedValuesHasNoSpaceMarkOrPeople() {
         let row = CoreKit.TaskRow(
             id: "t1", title: "Water", done: false, flagged: false, date: nil, timeFrom: nil, timeTo: nil,
-            movedFrom: nil, projectTitle: nil, repeat: .none, overdue: false, missed: false
+            movedFrom: nil, projectTitle: nil, repeats: .never, overdue: false, missed: false
         )
         XCTAssertNil(row.spaceId)
         XCTAssertFalse(row.projectShared)

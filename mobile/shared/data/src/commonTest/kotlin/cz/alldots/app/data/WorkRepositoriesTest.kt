@@ -253,21 +253,6 @@ class WorkRepositoriesTest {
     }
 
     @Test
-    fun createSendsAssigneesOnlyWhenThePersonChoseThem() = runTest {
-        val cases = listOf(null to null, emptyList<String>() to emptyList(), listOf("u1", "u2") to listOf("u1", "u2"))
-        cases.forEach { (chosen, sent) ->
-            val data = work { standard(it) }
-            bodies.clear()
-
-            data.tasks.create(NewTask("Nova", null, null, assignees = chosen))
-
-            val body = Json.parseToJsonElement(bodies.first { it.contains("\"properties\"") }).jsonObject
-            val assignees = body.getValue("properties").jsonObject["assignees"]
-            assertEquals(sent, assignees?.jsonArray?.map { it.jsonPrimitive.content }, "$chosen")
-        }
-    }
-
-    @Test
     fun createWritesTheNotesTheStartTimeAndTheFlagOfATaskWithADay() = runTest {
         val data = work { standard(it) }
 

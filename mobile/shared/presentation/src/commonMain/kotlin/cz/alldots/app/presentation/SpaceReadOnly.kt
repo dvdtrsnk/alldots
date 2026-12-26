@@ -84,8 +84,7 @@ private fun ItemDetailsAction.allowedWhenReadOnly(): Boolean = when (this) {
     is ItemDetailsAction.ApplyScope,
     ItemDetailsAction.CancelScope,
     -> true
-    ItemDetailsAction.Delete,
-    ItemDetailsAction.DeleteFollowing,
+    ItemDetailsAction.Delete, ItemDetailsAction.DeleteFollowing,
     is ItemDetailsAction.Invite,
     is ItemDetailsAction.RemoveAttendee,
     is ItemDetailsAction.LoadShareProjects,

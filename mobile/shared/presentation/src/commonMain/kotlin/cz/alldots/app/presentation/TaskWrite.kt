@@ -104,8 +104,6 @@ internal fun TasksAction.taskWrite(
     -> null
 }
 
-internal fun List<WorkItem>.named(taskId: String): WorkItem? = firstOrNull { it.id == taskId }
-
 private fun WorkItem.toggleDoneWrite(): TaskWrite {
     val done = finishesOnTick
     return TaskWrite(

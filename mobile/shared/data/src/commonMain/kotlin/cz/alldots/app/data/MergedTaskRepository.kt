@@ -91,7 +91,9 @@ class MergedTaskRepository(
                         val items = found.getOrPut(page.tenant, ::mutableListOf)
                         items += decoded.value.items
                         val next = decoded.value.nextCursor?.takeIf { items.size < ItemsApi.MAX_ITEMS }
-                        if (next == null) results[page.tenant] = RepositoryResult.Content(items.take(ItemsApi.MAX_ITEMS))
+                        if (next == null) {
+                            results[page.tenant] = RepositoryResult.Content(items.take(ItemsApi.MAX_ITEMS))
+                        }
                         next?.let { page.copy(cursor = it) }
                     }
                 }

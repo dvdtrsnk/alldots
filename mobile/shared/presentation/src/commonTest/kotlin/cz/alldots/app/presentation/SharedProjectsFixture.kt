@@ -1,7 +1,6 @@
 package cz.alldots.app.presentation
 
 import cz.alldots.app.core.ProjectRef
-import cz.alldots.app.core.SpaceRole
 import cz.alldots.app.domain.ProjectNode
 import cz.alldots.app.domain.ProjectTree
 import cz.alldots.app.domain.RepositoryResult
@@ -32,7 +31,8 @@ private fun ProjectRef.node() = ProjectNode(
 /** The merged task list and catalog of a person with [projects]; [tasks] is what every tab of the list holds. */
 class SharedProjectsFixture(
     private val fake: FakeWork,
-    projects: List<ProjectRef> = listOf(OWN_PROJECT, SHARED_PROJECT, SHARED_SUBPROJECT, OTHER_SHARED, READ_ONLY_PROJECT),
+    projects: List<ProjectRef> =
+        listOf(OWN_PROJECT, SHARED_PROJECT, SHARED_SUBPROJECT, OTHER_SHARED, READ_ONLY_PROJECT),
 ) {
     var tasks: List<WorkItem> = emptyList()
     var unavailable: List<String> = emptyList()

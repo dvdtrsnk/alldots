@@ -16,8 +16,6 @@ import cz.alldots.app.core.SessionStorage
 import cz.alldots.app.core.UnavailableAudioPlayer
 import cz.alldots.app.core.UnavailableAudioRecorder
 import cz.alldots.app.core.UnavailableDeviceAlarms
-import cz.alldots.app.data.MergedTaskRepository
-import cz.alldots.app.data.MergedHabitsRepository
 import cz.alldots.app.data.ApiClient
 import cz.alldots.app.data.FileInboxAttachmentFiles
 import cz.alldots.app.data.FileMailThreadListCache
@@ -36,12 +34,13 @@ import cz.alldots.app.data.HttpPushRepository
 import cz.alldots.app.data.HttpSearchRepository
 import cz.alldots.app.data.HttpSpacesRepository
 import cz.alldots.app.data.InMemoryPlaceholderRepository
+import cz.alldots.app.data.MergedHabitsRepository
+import cz.alldots.app.data.MergedTaskRepository
 import cz.alldots.app.data.OfflineLayer
 import cz.alldots.app.data.OfflineWarmup
 import cz.alldots.app.data.SharedContent
 import cz.alldots.app.data.SyncSocket
 import cz.alldots.app.data.WorkData
-import cz.alldots.app.domain.NamedEventMerges
 import cz.alldots.app.domain.CalendarChanges
 import cz.alldots.app.domain.EventMergeRepository
 import cz.alldots.app.domain.EventSharing
@@ -55,6 +54,7 @@ import cz.alldots.app.domain.LoadPlaceholderItems
 import cz.alldots.app.domain.MailSpaceSharing
 import cz.alldots.app.domain.MailThreadListCache
 import cz.alldots.app.domain.MailThreadQuery
+import cz.alldots.app.domain.NamedEventMerges
 import cz.alldots.app.domain.NoMailThreadListCache
 import cz.alldots.app.domain.NoOfflineStatus
 import cz.alldots.app.domain.RepositoryResult

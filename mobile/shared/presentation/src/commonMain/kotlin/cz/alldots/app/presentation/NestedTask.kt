@@ -47,8 +47,8 @@ internal fun nestTargets(
     loaded: List<WorkItem>,
     byId: Map<String, WorkItem>,
 ): List<String> {
-    val task = byId[taskId]?.takeIf { it.canJoinTaskTree } ?: return emptyList()
-    if (rows.any { it.id == taskId && it.readOnly }) return emptyList()
+    val changeable = rows.none { it.id == taskId && it.readOnly }
+    val task = byId[taskId]?.takeIf { changeable && it.canJoinTaskTree } ?: return emptyList()
     val moving = loaded.withDescendantsOf(taskId).mapTo(mutableSetOf()) { it.id }
     return rows.filterNot { it.readOnly }.map { it.id }.filter { id ->
         id !in moving && byId[id]?.let { it.canJoinTaskTree && it.tenant == task.tenant } == true

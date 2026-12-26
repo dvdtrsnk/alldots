@@ -61,7 +61,8 @@ class MergedTaskRepositoryTest {
     private suspend fun list(content: SharedContent = shared): TaskList =
         assertIs<RepositoryResult.Content<TaskList>>(repository(content).list(TaskScope.TODAY)).value
 
-    private fun queries() = recorder.requests.indices.filter { recorder.requests[it].url.encodedPath.endsWith("/query") }
+    private fun queries() =
+        recorder.requests.indices.filter { recorder.requests[it].url.encodedPath.endsWith("/query") }
 
     @Test fun `every tenant is asked with the body the warm-up sends`() = runTest {
         list()

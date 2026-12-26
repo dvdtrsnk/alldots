@@ -20,9 +20,12 @@ import kotlin.test.assertTrue
 @OptIn(ExperimentalCoroutinesApi::class)
 class ItemDetailsMoveTest : MainDispatcherTest() {
     private val fake = FakeWork()
-    private val shared = SharedProjectsFixture(fake)
     private val moves = FakeMoves()
     private val effects = mutableListOf<ItemDetailsEffect>()
+
+    init {
+        SharedProjectsFixture(fake)
+    }
 
     private fun TestScope.open(item: WorkItem, own: Tenant): ItemDetailsViewModel {
         fake.onLoad = { _, _ -> RepositoryResult.Content(item) }
@@ -81,7 +84,8 @@ class ItemDetailsMoveTest : MainDispatcherTest() {
     }
 
     @Test fun `an event of a series moves the whole series`() = runTest(dispatcher) {
-        val occurrence = aTask("e1", project = OWN_PROJECT).copy(kind = ItemKind.EVENT, series = SeriesPlace("series", WORK_TODAY))
+        val occurrence = aTask("e1", project = OWN_PROJECT)
+            .copy(kind = ItemKind.EVENT, series = SeriesPlace("series", WORK_TODAY))
         val vm = open(occurrence, Tenant.Personal)
 
         vm.onAction(ItemDetailsAction.SelectProject(SHARED_PROJECT.id))
