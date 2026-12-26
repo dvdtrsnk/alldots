@@ -413,6 +413,20 @@ class SharedPlaceViewerTest : ProjectSectionsTestBase() {
         vm.onAction(CollectionAction.Table.Delete(listOf("p2", "p1")))
         runCurrent()
         assertEquals(listOf("delete:p1"), fake.calls.filter { it.startsWith("delete:") })
+        assertEquals(Failed(FailureKind.REJECTED), vm.state.value.writeFailure)
+        vm.close()
+    }
+
+    @Test fun `a changed section keeps the projects not read named`() = runTest(dispatcher) {
+        val vm = openShared()
+        fake.queryAnswer = { _, _ -> RepositoryResult.Content(CollectionPage(everyone, null, listOf("Shed"))) }
+        vm.onAction(CollectionAction.Refresh)
+        runCurrent()
+
+        vm.onAction(CollectionAction.EditSection("a", " Home ", null, null))
+        runCurrent()
+
+        assertEquals(listOf("Shed"), vm.state.value.unavailableProjects)
         vm.close()
     }
 

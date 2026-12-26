@@ -44,9 +44,13 @@ class SearchCalendarTest {
         tasks: List<SearchResult> = emptyList(),
     ) = KindSearch(SearchGroupType.EVENT to events, SearchGroupType.TASK to tasks)
 
-    private suspend fun answer(personal: SearchRepository, team: SearchRepository) = SearchCalendar(
-        SearchEverywhere(SearchEverything(personal)) { listOf(SpaceSearch(TEAM, SearchEverything(team))) },
-        SpaceZones({ RepositoryResult.Content(listOf(TEAM)) }) {
+    private suspend fun answer(
+        personal: SearchRepository,
+        team: SearchRepository,
+        space: Space = TEAM,
+    ) = SearchCalendar(
+        SearchEverywhere(SearchEverything(personal)) { listOf(SpaceSearch(space, SearchEverything(team))) },
+        SpaceZones({ RepositoryResult.Content(listOf(space)) }) {
             zoneReads += 1
             zone
         },
@@ -118,12 +122,22 @@ class SearchCalendarTest {
         }
     }
 
-    @Test fun `an entry found in two tenants is listed once and the space's entry is named by its project`() = runTest {
+    @Test fun `an entry found in two tenants is listed once`() = runTest {
         val answer = content(
             found(events = listOf(dated("same"), dated("mine"))),
             found(events = listOf(dated("same"), dated("theirs"))),
         )
 
         assertEquals(listOf("mine", "same", "theirs"), answer.entries.map { it.id }.sorted())
+    }
+
+    @Test fun `a shared project that fails for one kind is named by its project`() = runTest {
+        val shared = TEAM.copy(project = SpaceProject("shed", "Shed"))
+        val eventsOnly = KindSearch(SearchGroupType.EVENT to listOf(dated("review")))
+
+        val answer = answer(found(), eventsOnly, shared)
+
+        val read = assertIs<RepositoryResult.Content<CalendarSearchAnswer>>(answer).value
+        assertEquals(mapOf(TEAM.id to "Shed"), read.unavailableSpaces)
     }
 }

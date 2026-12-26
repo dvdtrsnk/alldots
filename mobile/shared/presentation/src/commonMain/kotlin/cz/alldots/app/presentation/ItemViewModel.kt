@@ -367,7 +367,9 @@ class ItemViewModel internal constructor(
         val shown = shownTarget(PROJECT_PARENT_KEY)
         val target = parentId?.let { RelationTarget(it, databaseKey = null, title = "", color = null) }
         val moved: (Any?) -> Unit = { outcome ->
-            if (outcome is ProjectMoveOutcome) {
+            // Nothing is asked about a parent the person has chosen another one over since.
+            val superseded = outcome != ProjectMoveOutcome.Moved && waiting.choosesTarget(PROJECT_PARENT_KEY)
+            if (outcome is ProjectMoveOutcome && !superseded) {
                 project.moved(outcome, current.item, state.value.header?.title.orEmpty()) {
                     seenTargets(PROJECT_PARENT_KEY, listOfNotNull(target))
                 }

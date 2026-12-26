@@ -360,6 +360,20 @@ class SharedMergeEdgeTest {
         assertEquals("$MINE-events", rows.getValue("events").databaseId)
     }
 
+    @Test fun `a shared project that does not answer adds nothing to the related counts`() = runTest {
+        val server = ScriptedTenants().apply {
+            projects = listOf(Shared("s1", "root"))
+            copies = listOf(Triple("s1", "p", "p-copy"))
+            related[MINE] = mapOf("tasks" to 1)
+            failingRequests += "s1 GET /api/items/p-copy/related"
+        }
+        val reads = server.reads()
+
+        val rows = reads.related("p", includeSubprojects = false).content()
+
+        assertEquals(listOf("tasks" to 1), rows.map { it.databaseKey to it.count })
+    }
+
     @Test fun `only a shared project's screen needs the person's schema`() =
         runTest {
             val server = ScriptedTenants().apply {

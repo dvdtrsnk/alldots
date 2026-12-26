@@ -601,6 +601,7 @@ class MergedCollectionReads(
         else -> RepositoryResult.Content(emptyMap())
     }
 
+    /** [rows] with what the shared projects have; one that does not answer adds nothing and empties nothing. */
     @Suppress("CyclomaticComplexMethod", "ReturnCount") // One branch per case.
     private suspend fun relatedOfAll(
         itemId: String,

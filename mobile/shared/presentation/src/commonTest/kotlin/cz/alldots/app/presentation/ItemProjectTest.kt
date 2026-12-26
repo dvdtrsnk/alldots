@@ -555,6 +555,29 @@ class ItemProjectTest : MainDispatcherTest() {
         assertTrue(moves.calls.isEmpty())
     }
 
+    @Test fun `an older parent write asks nothing once another parent is chosen`() = runTest(dispatcher) {
+        val held = CompletableDeferred<Unit>()
+        val vm = openToMove(ProjectMoveOutcome.Moved)
+        var asked = 0
+        fake.moveProjectAnswer = {
+            asked += 1
+            if (asked > 1) RepositoryResult.Content(ProjectMoveOutcome.Moved)
+            else held.await().let { RepositoryResult.Content(sharedParent) }
+        }
+
+        vm.onAction(ItemAction.Edit.AddTarget("parent", "a"))
+        runCurrent()
+        vm.onAction(ItemAction.Edit.AddTarget("parent", "e"))
+        // The read after the older write fails, so the newer choice is dropped before its turn.
+        fake.itemAnswer = { failure(FailureKind.UNAVAILABLE) }
+        held.complete(Unit)
+        runCurrent()
+
+        assertEquals(ItemMoveView(), vm.state.value.move)
+        assertTrue(moves.calls.isEmpty())
+        vm.close()
+    }
+
     @Test fun `a parent written where the project is asks nothing`() = runTest(dispatcher) {
         val vm = openToMove(ProjectMoveOutcome.Moved)
 

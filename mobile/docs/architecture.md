@@ -1651,7 +1651,7 @@ can and answers a failure.
   list of everything, searched or filtered ones included, a copy is always left out; in a list related to an item or
   selected by a relation's filter, it is left out only when its original is in the list.
   A shared project that does not answer adds nothing to the counts of facets, and the list names it in
-  `unavailableProjects`. A personal read that the counting on the device needs and that fails leaves the server's counts
+  `unavailableProjects`; it adds nothing to the related counts of an item either. A personal read that the counting on the device needs and that fails leaves the server's counts
   as they are, for every facet of the request.
 
 What a write of a screen does where the person shares projects:
