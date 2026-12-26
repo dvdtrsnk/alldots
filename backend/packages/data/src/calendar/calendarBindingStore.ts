@@ -1,6 +1,8 @@
 // `space_event_bindings`: which member's calendar copy follows which space Event, and as what. A global table of ids,
 // roles, flags and states; this module is its only writer. The provider identity of the bound Event is in the member's
 // `bound_event_remote_state` (`sync/calendarSyncStore.ts`).
+import { currentTenantScope } from "@alldots/shared";
+import { enqueuePairingOfSpace } from "./sync/calendarAccountSyncEnqueue.js";
 import { organizersCalendarSql } from "./calendarLockRule.js";
 import type { Pool, PoolClient } from "pg";
 import { z } from "zod";
@@ -134,9 +136,22 @@ export async function putCalendarAddresses(
   requireAffectedRows(result, "the addresses of the copy's calendar");
 }
 
-/** Deletes what the space holds of the calendars of a member who leaves it; the caller's transaction runs in the space. */
-export async function deleteCalendarAddressesOfMember(client: PoolClient, userId: string): Promise<number> {
-  const result = await client.query("DELETE FROM member_calendar_addresses WHERE user_id = $1", [userId]);
+/**
+ * Deletes what the space holds of the calendars of a user who is no `active` member of it; the caller's transaction runs
+ * in the space.
+ */
+export async function deleteCalendarAddressesOfFormerMember(
+  client: PoolClient,
+  spaceId: string,
+  userId: string,
+): Promise<number> {
+  const result = await client.query(
+    `DELETE FROM member_calendar_addresses c
+      WHERE c.tenant_id = $1 AND c.user_id = $2
+        AND NOT EXISTS (SELECT 1 FROM tenant_memberships m
+                         WHERE m.tenant_id = c.tenant_id AND m.user_id = c.user_id AND m.state = 'active')`,
+    [spaceId, userId],
+  );
   return result.rowCount ?? 0;
 }
 
@@ -584,9 +599,13 @@ export async function listEventsWithSuccessor(
  * candidate. A `mirror` it has becomes an observer first. A successor of the same member as the latest ended source
  * that is not `merged` takes over its `private_details`. Any other gets them true: only the member who shared an Event
  * chose to share their details, and they chose it for that event, not for one merged into it. The caller holds
- * `lockSourceRows`.
+ * `lockSourceRows`, in the space's scope: from any other the tenant tables that the choice reads show nothing.
  */
 async function promoteSuccessor(client: PoolClient, spaceId: string, eventId: string): Promise<void> {
+  const scope = currentTenantScope();
+  if (scope?.kind !== "tenant" || scope.tenantId !== spaceId) {
+    throw new Error("The successor of a source is chosen in the space's scope");
+  }
   const { rows } = await client.query<Record<string, unknown>>(
     `SELECT c.id, c.is_source_of_truth FROM (${CANDIDATES}) c
       ORDER BY NOT c.is_source_of_truth, c.role <> 'observer', c.created_at, c.id
@@ -626,7 +645,7 @@ async function promoteSuccessor(client: PoolClient, spaceId: string, eventId: st
 
 /**
  * The late takeover: gives an Event that lost its source of truth the successor that qualifies by now
- * (`promoteSuccessor`). The caller has checked, in this transaction, that the Event is live and not cancelled.
+ * (`promoteSuccessor`). The caller has checked, in this transaction, that the Event has not ended.
  */
 export async function takeOverEndedSource(client: PoolClient, spaceId: string, eventId: string): Promise<void> {
   await lockSourceRows(client, spaceId, [eventId]);
@@ -682,9 +701,9 @@ export async function endEventSource(
 }
 
 /**
- * Ends the active bindings that `ending` selects. Where that ends an Event's `sourceOfTruth` binding, the Event's
- * successor takes over (`promoteSuccessor`); an `attendee` binding never does, and with no successor the Event keeps
- * no source. First the `sourceOfTruth` rows are held of every Event with an active binding of the member (or of the
+ * Ends the active bindings that `ending` selects. Where that ends an Event's source binding, a job of the space is
+ * queued that chooses the successor in the space's scope (`takeOverSpaceEventSource`); the caller may be in another.
+ * First the `sourceOfTruth` rows are held of every Event with an active binding of the member (or of the
  * keys), whatever its role, so also where an ending of sources only ends nothing: a takeover may be making such an
  * observer the source, and is waited for, so the source it made is ended here. Returns how many bindings ended. Call
  * it inside the transaction of the change that causes the ending.
@@ -711,12 +730,12 @@ async function endBindingsWithHandover(client: PoolClient, spaceId: string, endi
     .filter((row) => row.role === "sourceOfTruth" || row.role === "mirror")
     .map((row) => eventIdRow.parse(row).event_id)
     .sort();
-  for (const eventId of lostSource) await promoteSuccessor(client, spaceId, eventId);
+  for (const eventId of lostSource) await enqueuePairingOfSpace(client, spaceId, { eventId });
   return ended.rowCount ?? 0;
 }
 
 /**
- * Ends the member's active source bindings (`sourceOfTruth`, `mirror`) and hands each to its Event's successor; zero rows is
+ * Ends the member's active source bindings (`sourceOfTruth`, `mirror`), each to be handed over; zero rows is
  * valid, the member may have attached nothing. Returns how many ended.
  */
 export function endMemberSourceBindings(client: PoolClient, spaceId: string, userId: string): Promise<number> {
@@ -724,7 +743,7 @@ export function endMemberSourceBindings(client: PoolClient, spaceId: string, use
 }
 
 /**
- * Ends every active binding of the member in the space and hands each `sourceOfTruth` to its Event's successor; zero
+ * Ends every active binding of the member in the space, each source to be handed over; zero
  * rows is valid, the member may hold none. Returns how many ended.
  */
 export function endMemberSpaceEventBindings(client: PoolClient, spaceId: string, userId: string): Promise<number> {
@@ -732,7 +751,7 @@ export function endMemberSpaceEventBindings(client: PoolClient, spaceId: string,
 }
 
 /**
- * Ends the user's active bindings, handing each `sourceOfTruth` to its Event's successor, and leaves all their bindings
+ * Ends the user's active bindings, each source to be handed over, and leaves all their bindings
  * ended and without a member, so the purge of their account can delete the user. Returns how many rows changed.
  */
 export async function detachUserFromSpaceEventBindings(
@@ -843,8 +862,7 @@ export async function endBindingsOfSpace(
 
 /**
  * Ends the member's active bindings of `keys`: the account the Event was bound to is gone or no longer lists its
- * calendar. A key of another member, or already ended, changes nothing; a `sourceOfTruth` binding goes to its Event's
- * successor. The spaces are taken in id order. Returns how many ended.
+ * calendar. A key of another member, or already ended, changes nothing; a source binding is to be handed over. The spaces are taken in id order. Returns how many ended.
  */
 export async function endMemberBindings(
   client: PoolClient,

@@ -1591,10 +1591,17 @@ describe("deleting spaces and the accounts of their members", () => {
       const member = await newMember();
       const spaceId = await newSpace(owner, "Family");
       await join_(spaceId, member);
+      await adminPool.query(
+        "INSERT INTO member_calendar_addresses (tenant_id, user_id, calendar_item_id, addresses) VALUES ($1, $2, $3, $4)",
+        [spaceId, member.userId, randomUUID(), ["member@example.test"]],
+      );
 
       await replayTenantDeletions(pool, [member.tenantId]);
       await purge();
 
+      expect(
+        await scalar("SELECT count(*) AS n FROM member_calendar_addresses WHERE user_id = $1", [member.userId]),
+      ).toBe(0);
       expect(await membershipOf(spaceId, member)).toBeUndefined();
       expect(await statusOf(spaceId)).toBe("active");
       expect(await userExists(member)).toBe(false);
@@ -1611,6 +1618,8 @@ describe("deleting spaces and the accounts of their members", () => {
     );
     // Deleted with the member: notifications, notification_preferences, app_preferences, member_property_values,
     // semp_problems, mail_oauth_states (cascade), space_calendar_feeds (when the membership ends).
+    // Deleted by the space's job after the membership ends, and at the latest with its row (cascade):
+    // member_calendar_addresses.
     // Detached and kept, ended: space_event_bindings.user_id.
     // Named after the space's owner: agent_runs.actor_user_id, project_agent_guidance.owner_user_id,
     // space_invitations.invited_by. Cleared: approval_requests.decided_by, agent_guidance_drift_findings.resolved_by.
@@ -1625,6 +1634,7 @@ describe("deleting spaces and the accounts of their members", () => {
       "items.created_by",
       "items.last_edited_by",
       "mail_oauth_states.user_id",
+      "member_calendar_addresses.user_id",
       "member_property_values.user_id",
       "notification_preferences.user_id",
       "notifications.user_id",

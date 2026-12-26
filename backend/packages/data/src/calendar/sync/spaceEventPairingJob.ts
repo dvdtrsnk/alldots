@@ -7,7 +7,9 @@
 // for it (`calendarSourceTakeover.ts`).
 //
 // Before it pairs anyone, `{ eventId }` finishes or undoes the attach a request left half done
-// (`settleSpaceEventAttach`), so no copy is paired with an Event whose source has no provider event behind it.
+// (`settleSpaceEventAttach`), so no copy is paired with an Event whose source has no provider event behind it, and hands
+// over a source that ended: the ending only queues this job, for its transaction may run outside the space. So does the
+// end of a membership with `{ userId }`, which deletes the addresses of the former member's calendars.
 //
 // Each member is handled in sequence, in three transactions: the member's personal tenant plans the pairing, the space
 // takes the member's answer to an invitation as their `response` on the Event and the alert and travel time of the copies
@@ -57,6 +59,7 @@ import { inPersonalTenantOf } from "../../tenancy/userTenants.js";
 import {
   insertActiveSpaceEventBinding,
   listActiveMemberBindings,
+  deleteCalendarAddressesOfFormerMember,
   isSourceRole,
   listEventBindings,
   listEventIdsToPairFor,
@@ -593,7 +596,14 @@ export async function handleCalendarSpaceEventPairingTask(pool: Pool, payload: u
   const scope = currentTenantScope();
   if (scope?.kind !== "tenant") throw new Error("The space event pairing runs in the scope of a space");
   const spaceId = scope.tenantId;
-  if ("eventId" in input) await settleSpaceEventAttach(pool, spaceId, input.eventId);
+  if ("eventId" in input) {
+    await settleSpaceEventAttach(pool, spaceId, input.eventId);
+    // Also with nobody to pair, or an Event in the trash: an ending of the source leaves its successor to this job.
+    await takeOverSpaceEventSource(pool, spaceId, input.eventId);
+  }
+  if ("userId" in input) {
+    await withTransaction(pool, (client) => deleteCalendarAddressesOfFormerMember(client, spaceId, input.userId));
+  }
   const work = await withTransaction(pool, (client) => readWork(client, spaceId, input));
   let spaceName: string | undefined;
   for (const { event, members } of work) {

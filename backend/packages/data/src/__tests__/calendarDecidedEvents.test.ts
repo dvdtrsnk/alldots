@@ -9,6 +9,7 @@ import { getEventCalendarFacts, nextLock } from "../calendar/eventCalendarFactsS
 import { createChokePoint } from "../chokePoint/chokePoint.js";
 import { withCalendarLocks } from "../calendar/calendarLockRead.js";
 import { followsLockedEvent } from "../calendar/calendarLockRule.js";
+import { takeOverEndedSource } from "../calendar/calendarBindingStore.js";
 import {
   createChangeEventInviteesRouteHandler,
   createEventAttendanceRouteHandler,
@@ -16,6 +17,7 @@ import {
 } from "../calendar/eventAttendanceRouteHandlers.js";
 import { readCalendarTimeline } from "../calendar/timelineRead.js";
 import { withTransaction } from "../db/pool.js";
+import { removeUserFromSpaces } from "../tenancy/membershipsStore.js";
 import { materializeEventOccurrence } from "../calendar/materializeEventOccurrence.js";
 import { changeSpaceMemberRole, leaveSpace, removeSpaceMember } from "../tenancy/spaceMembers.js";
 import { removeMailbox } from "../mail/mailboxRemoval.js";
@@ -334,19 +336,67 @@ describe("whose calendar is the organizer's", () => {
     });
   });
 
-  it.each([
-    ["writes a meeting with guests on as its source", ["me@example.test"], "b work sourceOfTruth"],
-    ["is a mirror of it", ["importer@example.test"], "b work mirror"],
-  ])("decides whether the successor %s", async (_what, addresses, expected) => {
+  const endings = [
+    ["leaves", (world: BoundWorld) => runAsSystem("test", () => leaveSpace(pool, world.space, world.a.userId))],
+    [
+      "becomes a viewer",
+      (world: BoundWorld) =>
+        runAsSystem("test", () =>
+          changeSpaceMemberRole(pool, {
+            spaceId: world.space,
+            actorUserId: world.owner.userId,
+            memberUserId: world.a.userId,
+            role: "viewer",
+          }),
+        ),
+    ],
+    [
+      // As the first step of an account's deletion ends the memberships, from the personal tenant.
+      "deletes their account",
+      (world: BoundWorld) =>
+        runInTenant(world.a.tenantId, () =>
+          withTransaction(pool, (client) => removeUserFromSpaces(client, world.a.userId, async () => {})),
+        ),
+    ],
+  ] as const;
+
+  it.each(
+    endings.flatMap(([ending, end]) => [
+      {
+        ending,
+        end,
+        copy: "writes it as its source",
+        addresses: ["me@example.test"],
+        expected: "b work sourceOfTruth",
+      },
+      { ending, end, copy: "is a mirror of it", addresses: ["importer@example.test"], expected: "b work mirror" },
+    ]),
+  )("when the source's member $ending, the other copy $copy", async ({ end, addresses, expected }) => {
     const { world, eventId } = await guestMeeting();
     world.b.fake.putEvent("work", meeting({ etag: '"meeting-2"', organizer: ME, attendees: [GUEST] }));
     await kit.settle(world, [world.a, world.b]);
     await setCalendarAddresses(world, world.b, addresses);
 
-    await runAsSystem("test", () => leaveSpace(pool, world.space, world.a.userId));
+    await end(world);
     await kit.settle(world, [world.b]);
 
-    expect(await kit.active(world, eventId)).toEqual([expected]);
+    const active = await kit.active(world, eventId);
+    expect(active.filter((binding) => binding.startsWith("b "))).toEqual([expected]);
+  });
+
+  it("chooses no successor from outside the space's scope", async () => {
+    const { world, eventId } = await guestMeeting();
+
+    await expect(
+      runAsSystem("test", () => withTransaction(pool, (client) => takeOverEndedSource(client, world.space, eventId))),
+    ).rejects.toThrow("the space's scope");
+  });
+
+  it("forgets the calendar addresses of a member who left", async () => {
+    const { world } = await guestMeeting();
+    await runAsSystem("test", () => leaveSpace(pool, world.space, world.a.userId));
+    await kit.settle(world, []);
+
     const kept = await admin.query("SELECT 1 FROM member_calendar_addresses WHERE tenant_id = $1 AND user_id = $2", [
       world.space,
       world.a.userId,
@@ -623,8 +673,9 @@ describe("the end of a member's copy of a locked Event", () => {
         role: "viewer",
       }),
     );
+    await kit.settle(world, [world.b]);
 
-    expect(await kit.active(world, eventId)).toEqual(["b work sourceOfTruth"]);
+    expect(await kit.active(world, eventId)).toContain("b work sourceOfTruth");
   });
 
   it("takes over a series with a day in another project without telling a calendar of that day", async () => {

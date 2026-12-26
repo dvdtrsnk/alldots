@@ -130,7 +130,8 @@ tenant_memberships (tenant_id, user_id)`, next to the single-column key to `user
   another project of the owner, and the series and day each item names,
   which a split of the series leaves; it names neither the item nor the project. `member_calendar_addresses` is a
   tenant table of a space (`tenant_id`, `user_id`, `calendar_item_id`, `addresses`): the addresses that make a member's
-  calendar somebody's own, deleted when the membership ends. `shared_companion_events` is a tenant table of the owner's
+  calendar somebody's own, deleted by a job of the space after the membership ends. `shared_companion_events` is a
+  tenant table of the owner's
   personal
   tenant (`tenant_id`, `companion_key`, `space_tenant_id`, `space_event_id`, `shown`): the companion of a subscribed
   event that moved into a space. `space_tenant_id` and `space_event_id` have no key.

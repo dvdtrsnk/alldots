@@ -103,6 +103,10 @@ export async function listEventCalendarFacts(
   );
 }
 
+/**
+ * `null` is an open Event, for which no row is stored. From outside the space's scope every row is hidden and reads the
+ * same, so whoever decides on the answer has to run in that scope.
+ */
 export async function getEventCalendarFacts(client: PoolClient, eventId: string): Promise<EventCalendarFacts | null> {
   return (await listEventCalendarFacts(client, [eventId])).get(eventId) ?? null;
 }

@@ -1,3 +1,4 @@
+import { runDetachedAsSystem, runInTenant } from "@alldots/shared";
 import type { PoolClient } from "pg";
 import { CORE_TASK_NAMES, enqueueJob } from "@alldots/queue";
 import { getTenantUserId } from "../../auth/usersStore.js";
@@ -138,7 +139,7 @@ export function calendarSpaceEventPairingJobKey(spaceId: string, target: SpaceEv
 
 /**
  * Called in the space's scope, in the transaction that recorded what the job reads: the space Event's `sourceOfTruth`
- * binding or its end, the Event's restore or return, or the member's active membership. `{ eventId }` pairs the
+ * binding or its end, the Event's restore or return, or the member's membership or its end. `{ eventId }` pairs the
  * members' copies of one space Event, `{ userId }` one member's copies of every space Event.
  */
 export async function enqueueCalendarSpaceEventPairing(
@@ -150,6 +151,17 @@ export async function enqueueCalendarSpaceEventPairing(
     jobKey: calendarSpaceEventPairingJobKey(spaceId, target),
     maxAttempts: 5,
   });
+}
+
+/** `enqueueCalendarSpaceEventPairing` as a job of the space, from a transaction of any scope. */
+export async function enqueuePairingOfSpace(
+  client: Queryable,
+  spaceId: string,
+  target: SpaceEventPairingTarget,
+): Promise<void> {
+  await runDetachedAsSystem("calendar-space-event-pairing", () =>
+    runInTenant(spaceId, () => enqueueCalendarSpaceEventPairing(client, spaceId, target)),
+  );
 }
 
 export function calendarBoundEventReplyJobKey(eventItemId: string, userId: string): string {

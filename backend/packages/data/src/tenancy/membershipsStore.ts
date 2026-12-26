@@ -1,9 +1,10 @@
+import { enqueuePairingOfSpace } from "../calendar/sync/calendarAccountSyncEnqueue.js";
 import type { Pool, PoolClient } from "pg";
 import { requireAffectedRows } from "../db/pool.js";
 import { assertKnownValue } from "../dbRowValidation.js";
 import { ForbiddenError, NotFoundError } from "../errors.js";
 import { PUBLISH_MEMBERSHIP_SIGNAL_SQL } from "./membershipSignal.js";
-import { deleteCalendarAddressesOfMember, endMemberSpaceEventBindings } from "../calendar/calendarBindingStore.js";
+import { endMemberSpaceEventBindings } from "../calendar/calendarBindingStore.js";
 import { deleteMemberCalendarFeed } from "./spaceCalendarFeedsStore.js";
 
 export type MembershipRole = "owner" | "editor" | "viewer";
@@ -339,7 +340,8 @@ export async function endMembership(
   );
   await deleteMemberCalendarFeed(client, spaceId, userId);
   await endMemberSpaceEventBindings(client, spaceId, userId);
-  await deleteCalendarAddressesOfMember(client, userId);
+  // The space's own job deletes the addresses of the member's calendars: this transaction may run in another tenant.
+  await enqueuePairingOfSpace(client, spaceId, { userId });
 }
 
 /**

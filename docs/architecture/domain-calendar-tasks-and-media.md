@@ -568,9 +568,10 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
     The facts go with the sharing.
     **The organizer's own calendar.** The addresses of a member's calendar (the account's, and the calendar's own id
     at the provider) are in `member_calendar_addresses`, a tenant table of the space keyed by member and calendar. A
-    transaction of the space writes them before or with the binding of a copy, and they are
-    deleted when the member leaves. They are read for an active binding only, and a calendar without them is nobody's
-    own. A copy lies in the organizer's calendar when the organizer the facts name is one of them,
+    transaction of the space writes them before or with the binding of a copy, and the space deletes them after the
+    member leaves. They are read for an active binding only, and a calendar without them is nobody's
+    own. The end of a membership queues the pairing job of the member (`{ userId }`), which deletes theirs. A copy lies
+    in the organizer's calendar when the organizer the facts name is one of them,
     asked whenever it matters: never the organizer a copy names itself, and never of none.
     A locked Event takes a provider change from its source and from a `writable` `observer` with the Event's UID, for
     `organizedByOthers` and
@@ -629,7 +630,9 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
     successor of the same member that is not `merged` takes the
     ended binding's `private_details`; a `merged` one and another member's keep them true. The description and link the
     space has stay there in every case. With no such binding the Event has none until one qualifies (below): it stays a space Event and nothing is written to a
-    provider for it. The ending and the handover run in the transaction of the change that causes the ending. A
+    provider for it. The ending runs in the transaction of the change that causes it, whatever its scope, and queues the
+    pairing job of the Event (`{ eventId }`) with it; the successor is chosen only in the space's scope, by that job or
+    a later takeover, so the Event has no source until then. A
     member's sync pass sets `writable` on the member's active bindings of each calendar it lists to match that
     calendar's `readOnly`, for the rows that differ, so a calendar that became read-only at the provider is not
     chosen. After a handover the binding's sync, the write guard (with
@@ -754,10 +757,12 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
       meanwhile does not come back. A copy of another member that was merged with another UID is proposed again instead
       of paired.
   - **Late takeover** (`calendar/calendarSourceTakeover.ts`). A binding that qualifies only after the source ended
-    takes over too: when a live, not `cancelled` Event has an ended source binding and no active one, or a `mirror`, the
+    takes over too: when a live, not `cancelled` Event, or one whose trash waits for its push, has an ended source
+    binding and no active one, or a `mirror`, the
     oldest `observer` binding that qualifies as above becomes `sourceOfTruth`, with the `private_details` of the latest
     ended one when that is the same member's and the successor is not `merged`, and true otherwise. An Event that was
-    never attached gets none. It runs in a transaction of the space after the pairing job
+    never attached gets none. It runs in a transaction of the space at the start of the pairing job of an Event, after
+    that job
     handled a member, whether or not it paired a copy (so the retry of a failed run makes it), after the merge
     proposals' job handled a copy it found by its UID (its retry no longer finds one it paired, so a takeover that
     failed is left to the pass below), after an accepted merge proposal, after a member became an `editor` or the owner,
@@ -773,7 +778,7 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
     through*). The members' next passes give their copies back, but for one that brings a cancelled Event back (*The
     return of a cancelled Event*). A pass that finds the Event ended after it bound the copy itself leaves the copy to
     the next pass, which looks it up again. An accept the ending overtook has succeeded all the same.
-  - **One Event at a time.** An ending with its handover and a takeover each hold the Event's source rows,
+  - **One Event at a time.** An ending and a takeover each hold the Event's source rows,
     ended ones included, `FOR UPDATE` until they commit, so the second of two sees what the first committed. Before it
     changes a row, an ending holds them for every Event with an active binding of the member (or of the lost calendar),
     whatever its role: a change of role to `viewer` ends no `observer` binding, but a takeover may be making one the
