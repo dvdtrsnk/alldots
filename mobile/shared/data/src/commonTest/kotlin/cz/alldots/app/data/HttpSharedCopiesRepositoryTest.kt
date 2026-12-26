@@ -1,13 +1,18 @@
 package cz.alldots.app.data
 
 import cz.alldots.app.core.FailureKind
+import cz.alldots.app.core.StoredSession
 import cz.alldots.app.domain.CopyPreview
 import cz.alldots.app.domain.ItemAddress
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.Tenant
+import io.ktor.http.HttpMethod
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class HttpSharedCopiesRepositoryTest {
@@ -77,4 +82,42 @@ class HttpSharedCopiesRepositoryTest {
             server.requests.filter { " DELETE " in it },
         )
     }
+    @Test fun `taking out purges the copy only after the server accepts the relation removal`() = runTest {
+        for (personal in listOf(false, true)) {
+            for (fails in listOf(false, true)) {
+                val store = OfflineStore(newTestDirectory(), StandardTestDispatcher(testScheduler))
+                val layer = OfflineLayer(store, backgroundScope)
+                val server = ScriptedTenants(layer).apply {
+                    copies = listOf(Triple("s1", "original", "copy"))
+                    if (fails) failingRequests += "DELETE /api/items/"
+                }
+                val repository = HttpSharedCopiesRepository(
+                    api = server::apiOf, reads = { HttpCollectionReads(server.apiOf(it)) },
+                    writes = server.shared::writesOf, copies = server.shared.copies, tenants = server.shared.tenants,
+                )
+                val account = accountKey(StoredSession("https://s.example", "tok"))
+                val key = ApiRequest(HttpMethod.Get, "/api/items/copy", space = "s1").key()
+                store.answers.keep(account, key, KeptAnswer(200, """{"id":"copy","sharedRecord":{}}""", null))
+                val item = if (personal) ItemAddress("original", Tenant.Personal) else ItemAddress("copy", Tenant.Space("s1"))
+
+                val result = repository.takeOut(item, "s1", "projects", "root", item.itemId)
+
+                if (fails) {
+                    assertTrue(result is RepositoryResult.Failure)
+                    assertNotNull(store.answers.answer(account, key))
+                } else {
+                    assertTrue(result is RepositoryResult.Content)
+                    assertNull(store.answers.answer(account, key))
+                }
+            }
+        }
+    }
+
+    @Test fun `a take out that is offline fails without queuing a write`() = runTest {
+        server.unreachable = true
+        val result = repository.takeOut(ItemAddress("f1", Tenant.Space("s1")), "s1", "projects", "root", "f1")
+        assertTrue(result is RepositoryResult.Failure)
+        assertTrue(server.requests.none { " DELETE " in it })
+    }
+
 }
