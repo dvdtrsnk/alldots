@@ -2,10 +2,11 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
 
-const script = resolve(".github/scripts/integration-durations.mjs");
+const script = fileURLToPath(new URL("./integration-durations.mjs", import.meta.url));
 const stamp = "2026-12-26T14:04:37.0134299Z";
 const line = (name, time) =>
   `${stamp}  \u001b[32m✓\u001b[39m packages/data/src/${name}.test.ts (2 tests | 1 skipped) ${time}ms\n`;
@@ -42,7 +43,10 @@ test("refreshes tier files from coloured logs and accepts stdin or files", (t) =
     line("a", 10) +
     shard(2, 1) +
     line("b", 50) +
-    `${stamp} stderr packages/data/src/no.test.ts > test 9ms\n`;
+    `${stamp}  ✓ packages/data/src/no.test.ts > single test 9ms\n` +
+    `${stamp} stderr | packages/data/src/no.test.ts > a test\n` +
+    `${stamp}  ❯ packages/data/src/c.test.ts (1 failed) 99ms\n` +
+    `${stamp}  ↓ packages/data/src/d.test.ts (1 skipped)\n`;
   const file = join(root, "log");
   writeFileSync(file, logs);
   const result = run(root, "", [file]);
@@ -58,23 +62,43 @@ test("refreshes tier files from coloured logs and accepts stdin or files", (t) =
   assert.equal(run(root, logs).status, 0);
   assert.equal(readFileSync(target, "utf8"), actual);
 });
-test("accepts a stopped shard without a summary", (t) => {
+test("accepts a stopped shard with unfinished files", (t) => {
   const { root, target } = fixture(t);
-  const result = run(root, shard(1, 1) + line("a", 10) + `${stamp} vitest --shard=2/2\n`);
+  const result = run(root, shard(1, 1) + line("a", 10) + `${stamp} vitest --shard=2/2\n` + line("b", 50));
   assert.equal(result.status, 0, result.stderr);
-  assert.equal(JSON.parse(readFileSync(target)).__missing, undefined);
+  assert.deepEqual(JSON.parse(readFileSync(target, "utf8")), {
+    "packages/data/src/a.test.ts": 10,
+    "packages/data/src/b.test.ts": 50,
+    "packages/data/src/c.test.ts": 30,
+    "packages/data/src/d.test.ts": 30,
+  });
+  assert.match(result.stdout, /kept: 1; median: 1/);
 });
-test("refuses invalid logs without changing the list", (t) => {
-  for (const logs of [
-    "no results",
-    shard(1, 2) + line("a", 10) + line("a", 20),
-    shard(1, 2) + line("a", 10) + shard(2, 0),
-  ]) {
+test("refuses invalid logs and old durations without writing", (t) => {
+  const cases = [
+    { logs: "no results", message: /No passed files/ },
+    { logs: shard(1, 2) + line("a", 10) + line("a", 20), message: /passed twice/ },
+    { logs: shard(1, 1) + line("a", 10), message: /Missing shard/ },
+    {
+      logs:
+        shard(1, 1) + line("a", 10) + `${stamp} vitest --shard=2/2\n${stamp} Test Files 1 failed (1)\n` + line("b", 50),
+      message: /Shard 2 passed file count/,
+    },
+    {
+      logs: shard(1, 2) + line("a", 10) + `${stamp} vitest --shard=2/2\n` + line("b", 50),
+      message: /Shard 1 passed file count/,
+    },
+    { logs: shard(1, 1) + line("a", 10) + shard(2, 0), old: '{"bad":"value"}', message: /invalid duration for bad/ },
+    { logs: shard(1, 1) + line("a", 10) + shard(2, 0), old: "[]", message: /expected an object/ },
+    { logs: shard(1, 1) + line("outside", 10) + shard(2, 0), old: "{}", message: /No durations available for median/ },
+  ];
+  for (const { logs, old, message } of cases) {
     const { root, target } = fixture(t);
+    if (old) writeFileSync(target, old);
     const before = readFileSync(target, "utf8");
     const result = run(root, logs);
     assert.equal(result.status, 1);
-    assert.ok(result.stderr);
+    assert.match(result.stderr, message);
     assert.equal(readFileSync(target, "utf8"), before);
   }
 });

@@ -9,9 +9,8 @@ const log = (args.length ? args.map((file) => readFileSync(file, "utf8")).join("
   "",
 );
 const measured = new Map();
-const shards = new Set();
-let summaries = 0;
-let passed = 0;
+const shards = new Map();
+let current;
 let shardCount = 0;
 function refuse(message) {
   console.error(message);
@@ -19,13 +18,19 @@ function refuse(message) {
 }
 for (const line of log.split(/\r?\n/)) {
   for (const match of line.matchAll(/--shard=(\d+)\/(\d+)/g)) {
-    shards.add(`${match[1]}/${match[2]}`);
-    shardCount = Number(match[2]);
+    const index = Number(match[1]);
+    const count = Number(match[2]);
+    if ((shardCount && shardCount !== count) || index < 1 || index > count) refuse("Invalid shard identifier");
+    shardCount = count;
+    if (!shards.has(index)) shards.set(index, { files: 0, summary: undefined });
+    current = shards.get(index);
   }
-  const summary = line.match(/\bTest Files\s+(?:(?:\d+\s+\w+\s*\|\s*)*)(\d+) passed\b/);
+  const summary = line.match(/\bTest Files\s+(.+)/);
   if (summary) {
-    summaries++;
-    passed += Number(summary[1]);
+    if (current) {
+      if (current.summary !== undefined) refuse("Duplicate shard summary");
+      current.summary = Number(summary[1].match(/\b(\d+) passed\b/)?.[1] ?? 0);
+    }
   }
   const match = line.match(
     /^\d{4}-\d\d-\d\dT\S+Z\s+✓\s+((?:packages|services)\/\S+\.test\.ts)\s+\([^\n]*\)\s+(\d+)ms\s*$/,
@@ -33,12 +38,21 @@ for (const line of log.split(/\r?\n/)) {
   if (match) {
     if (measured.has(match[1])) refuse(`File passed twice: ${match[1]}`);
     measured.set(match[1], Number(match[2]));
+    if (current) current.files++;
   }
 }
 if (!measured.size) refuse("No passed files found");
-if (shards.size && summaries === shards.size && passed !== measured.size)
-  refuse(`Passed file count differs from summaries: ${measured.size} versus ${passed}`);
+if (shardCount && shards.size !== shardCount) refuse(`Missing shard logs: found ${shards.size} of ${shardCount}`);
+for (const [index, shard] of shards) {
+  if (shard.summary !== undefined && shard.summary !== shard.files)
+    refuse(`Shard ${index} passed file count differs from summary: ${shard.files} versus ${shard.summary}`);
+}
 const old = JSON.parse(readFileSync(target, "utf8"));
+if (typeof old !== "object" || old === null || Array.isArray(old)) refuse(`${target}: expected an object`);
+for (const [file, value] of Object.entries(old)) {
+  if (typeof value !== "number" || !Number.isFinite(value) || value <= 0)
+    refuse(`${target}: invalid duration for ${file}`);
+}
 const files = [];
 function walk(dir) {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
@@ -67,6 +81,7 @@ const known = files
   .filter((value) => value !== undefined)
   .sort((a, b) => a - b);
 const median = known[Math.floor(known.length / 2)];
+if (median === undefined) refuse("No durations available for median");
 let kept = 0,
   filled = 0,
   used = 0;
