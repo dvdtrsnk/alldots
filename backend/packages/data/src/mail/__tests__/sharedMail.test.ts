@@ -1136,6 +1136,37 @@ describe("the mail of a shared project", () => {
     expect(rows).toHaveLength(1);
   });
 
+  it("makes a task without a project for a thread that is in several projects", async () => {
+    const threadId = await shared();
+    const other = await runInTenant(spaceId, async () => {
+      const database = await withTransaction(pool, (client) => getDatabaseByModuleId(client, "projects"));
+      if (!database) throw new Error("No Projects database");
+      const item = await createChokePoint(pool).createItem({ databaseId: database.id, properties: { name: "House" } });
+      return item.id;
+    });
+    await share(editor, threadId, other);
+    await runShare(editor, threadId);
+    const [thread] = (await listThreads(owner)).threads;
+
+    const created = await inSpaceAs(owner, () =>
+      createMailThreadTaskCreateRouteHandler(
+        pool,
+        {},
+      )({
+        params: { threadId: thread?.threadId ?? "" },
+        body: { name: "Call them" },
+        identity: { user: { id: owner.userId, locale: "en" } },
+      }),
+    );
+
+    const { rows } = await admin.query(
+      `SELECT 1 FROM item_relations
+        WHERE tenant_id = $1 AND $2 IN (item_a, item_b) AND (item_a = ANY($3::uuid[]) OR item_b = ANY($3::uuid[]))`,
+      [spaceId, created.body.id, [project, other]],
+    );
+    expect(rows).toEqual([]);
+  });
+
   it("takes out the named project's copy alone, and needs both names", async () => {
     const threadId = await shared();
     const other = await runInTenant(spaceId, async () => {

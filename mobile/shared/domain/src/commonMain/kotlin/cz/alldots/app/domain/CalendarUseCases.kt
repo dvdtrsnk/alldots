@@ -27,7 +27,8 @@ private const val SYSTEM_BIRTHDAYS = "birthdays"
 
 /**
  * Sleep nights, the traces of carried-over tasks and a space's birthdays carry no calendar of their own: those of any
- * tenant follow the personal system calendars Sleep, Tasks and Birthdays, so hiding those hides them too.
+ * tenant follow the personal system calendars Sleep, Tasks and Birthdays, so hiding those hides them too. The tasks of
+ * a space follow the personal calendar Tasks as well.
  */
 private fun CalendarWindow.withoutHidden(): CalendarWindow {
     val hidden = calendars.filter { it.hidden }
@@ -36,7 +37,9 @@ private fun CalendarWindow.withoutHidden(): CalendarWindow {
     val shown = timeline.entries.filter { entry ->
         val byCalendar = entry.calendarId == null || (entry.tenant to entry.calendarId) !in hiddenIds
         val bySleep = entry.kind != CalendarEntryKind.SLEEP || SYSTEM_SLEEP !in hiddenKeys
-        val byTasks = entry.kind != CalendarEntryKind.TRACE || SYSTEM_TASKS !in hiddenKeys
+        val followsTasks = entry.kind == CalendarEntryKind.TRACE ||
+            (entry.kind == CalendarEntryKind.TASK && entry.tenant is Tenant.Space)
+        val byTasks = !followsTasks || SYSTEM_TASKS !in hiddenKeys
         val byBirthdays = entry.kind != CalendarEntryKind.BIRTHDAY || SYSTEM_BIRTHDAYS !in hiddenKeys
         byCalendar && bySleep && byTasks && byBirthdays
     }
@@ -216,11 +219,12 @@ sealed interface NewCalendarItemOutcome {
 
 /**
  * Creates a new event or task after the checks that need no server: a title and a schedule that fits its kind. The
- * calendar is told of it at once.
+ * calendar is told of it at once, unless it is a task given to others than [me].
  */
 class CreateCalendarItem(
     private val repository: CalendarRepository,
     private val changes: CalendarChanges? = null,
+    private val me: () -> String? = { null },
 ) {
     suspend operator fun invoke(draft: NewCalendarItem): RepositoryResult<NewCalendarItemOutcome> {
         val kindFits = draft.kind == CalendarEntryKind.EVENT || draft.kind == CalendarEntryKind.TASK
@@ -237,7 +241,9 @@ class CreateCalendarItem(
         return when (val created = repository.create(trimmed)) {
             is RepositoryResult.Failure -> created
             is RepositoryResult.Content -> {
-                changes?.created(trimmed.asEntry(created.value, repository.firstOccurrenceOf(trimmed)))
+                if (trimmed.kind != CalendarEntryKind.TASK || !isForOthersOnly(trimmed.assignees, me())) {
+                    changes?.created(trimmed.asEntry(created.value, repository.firstOccurrenceOf(trimmed)))
+                }
                 RepositoryResult.Content(NewCalendarItemOutcome.Created(created.value))
             }
         }
@@ -271,6 +277,7 @@ internal fun NewCalendarItem.asEntry(id: String, firstOccurrence: CalendarDay = 
         occurrenceDate = firstOccurrence.takeIf { repeats },
         alertMinutes = alertMinutes,
         travelMinutes = travelMinutes,
+        projectColor = projectColor,
     )
 }
 
