@@ -108,6 +108,40 @@ class SharedMergeFailureTest {
         assertEquals(emptyList(), lost)
     }
 
+    @Test fun `answers that arrive after their session ended tell the next account nothing`() = runTest {
+        val server = ScriptedTenants().apply {
+            projects = listOf(Shared("s1", "root", name = "Garden"))
+            add("s1", row("root"))
+        }
+        val reads = server.reads()
+        val database = server.database(reads, "projects")
+        server.api.spaces.refresh()
+        val lost = mutableListOf<String>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { server.api.spaces.lost.toList(lost) }
+        // Nothing is answered after the sign-out, so only the answer on its way could tell of an item.
+        // Asked for each request, a batched one too.
+        server.failingBody = { request, _ ->
+            if (request.startsWith("s1 POST")) {
+                server.signIn("other")
+                server.unreachable = true
+            }
+            false
+        }
+
+        reads.query(database, CollectionQuery())
+
+        assertEquals(Tenant.Personal, server.shared.tenants.of("root"))
+
+        server.failingBody = { _, _ -> false }
+        server.unreachable = false
+        server.signIn("third")
+        server.beforeAnswer = { if (it == "$MINE GET /api/spaces") server.signIn("fourth") }
+
+        assertNull(server.api.spaces.refresh())
+        assertNull(server.api.spaces.active)
+        assertEquals(emptyList(), lost)
+    }
+
     @Test fun `counting the facets of projects reads the list of a shared project once`() = runTest {
         val server = ScriptedTenants().apply {
             projects = listOf(Shared("s1", "root", areas = listOf("work")))

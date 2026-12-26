@@ -406,8 +406,11 @@ class AuthenticatedApi(
             request.bodyContentType,
             request.requestTimeoutMillis,
         )
-        noteMoves(request, response)
-        if (response is ApiResponse.Failure) refusedOrGone(response, request.space)
+        // What an answer tells once its session has ended is nothing to the one that followed.
+        if (session == storage.load()) {
+            noteMoves(request, response)
+            if (response is ApiResponse.Failure) refusedOrGone(response, request.space)
+        }
         return response
     }
 

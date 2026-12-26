@@ -173,6 +173,8 @@ internal class SpaceMembership(private val api: AuthenticatedApi) {
             val unnamed = (before + kept + listOfNotNull(unlisted)) - listed
             // Asked before the list is kept: a caller that goes away here leaves everything as it was.
             val fates = unnamed.map { it to api.fateOf(account, it, requestTimeoutMillis) }
+            // An answer that outlived its session tells nothing of the one that followed.
+            if (api.session() != session) return@withLock null
             // No reader asks a space again that the kept list does not name, so nobody would find the loss once more if
             // a caller that goes away stopped the rest.
             withContext(NonCancellable) {

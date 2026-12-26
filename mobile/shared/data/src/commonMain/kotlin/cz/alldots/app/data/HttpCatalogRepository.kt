@@ -3,6 +3,7 @@ package cz.alldots.app.data
 import cz.alldots.app.core.EntityRef
 import cz.alldots.app.core.ProjectRef
 import cz.alldots.app.core.SpaceRole
+import cz.alldots.app.core.StoredSession
 import cz.alldots.app.domain.CLOSED_PROJECT_STATUSES
 import cz.alldots.app.domain.CatalogRepository
 import cz.alldots.app.domain.CollectionReads
@@ -76,14 +77,20 @@ internal class MergedCatalogRepository(
     private class AllNodes(val nodes: List<ProjectNode>, val unread: Set<Tenant>)
 
     /** The nodes of the shared tenants before the personal ones: of a project in two answers the shared one counts. */
-    private suspend fun allNodes(): RepositoryResult<AllNodes> = shared.sharedProjects().then { nodesWith(it) }
+    private suspend fun allNodes(): RepositoryResult<AllNodes> {
+        val asked = tenants.asking()
+        return shared.sharedProjects().then { nodesWith(it, asked) }
+    }
 
-    private suspend fun nodesWith(projects: List<SharedProject>): RepositoryResult<AllNodes> {
+    private suspend fun nodesWith(
+        projects: List<SharedProject>,
+        asked: StoredSession?,
+    ): RepositoryResult<AllNodes> {
         val spaces = projects.map { Tenant.Space(it.space.id) }.distinct()
         val epochs = spaces.associateWith { reads.epochOf(it) }
         val read = readProjects(listOf<Tenant>(Tenant.Personal) + spaces)
         return read.getValue(Tenant.Personal).map { own ->
-            tenants.learn(own.map { it.id }, Tenant.Personal)
+            tenants.learn(own.map { it.id }, Tenant.Personal, asked)
             val areaColors = areaColorsFor(projects)
             // A space may be lost while another tenant is still read: nothing of it is told or handed on.
             val kept = projects.filter {
@@ -93,7 +100,7 @@ internal class MergedCatalogRepository(
             val theirs = kept.flatMap { project ->
                 val tenant = Tenant.Space(project.space.id)
                 val found = (read.getValue(tenant) as? RepositoryResult.Content)?.value.orEmpty()
-                tenants.learn(found.map { it.id }, tenant)
+                tenants.learn(found.map { it.id }, tenant, asked)
                 project.nodesOf(found, areaColors)
             }
             val answered = kept.map { Tenant.Space(it.space.id) }

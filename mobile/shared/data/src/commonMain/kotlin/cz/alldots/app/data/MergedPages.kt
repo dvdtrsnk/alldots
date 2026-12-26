@@ -221,6 +221,7 @@ internal class MergedPages(
         asRead: Boolean = false,
     ): RepositoryResult<Pages> {
         val readable = sources.filter { it.databaseId.isNotEmpty() }
+        val asked = shared.tenants.asking()
         val answers = shared.reads.send(
             readable.map { source ->
                 val cursor = positions[source.tenant.key()]?.cursor
@@ -240,7 +241,7 @@ internal class MergedPages(
                     val read = page.value.items.map {
                         it.toDomain(database).copy(databaseId = database.id, tenant = source.tenant)
                     }
-                    shared.tenants.learn(read.map { it.id }, source.tenant)
+                    shared.tenants.learn(read.map { it.id }, source.tenant, asked)
                     items[source.tenant] = read
                     page.value.nextCursor?.let { next[source.tenant] = it }
                 }
