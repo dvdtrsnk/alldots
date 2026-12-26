@@ -1,0 +1,271 @@
+import { randomUUID } from "node:crypto";
+import { beforeAll, describe, expect, it, vi } from "vitest";
+import { writePointerEdge } from "@alldots/data";
+import { shareWithEditor } from "@alldots/data/testSupport/projectReturnFixtures";
+import { movedItemsHarness, type Person } from "./movedItemsHarness.js";
+
+// The writes of a pointer a late relation write makes, in every order they can meet.
+
+vi.mock("@alldots/data", async (importOriginal) => {
+  const original = await importOriginal<typeof import("@alldots/data")>();
+  return { ...original, writePointerEdge: vi.fn(original.writePointerEdge) };
+});
+
+// Each case shares two projects before it starts.
+describe("the pointer of a late relation write", { timeout: 180_000 }, () => {
+  const harness = movedItemsHarness();
+  const { newPerson, call, newProject } = harness;
+  let write: typeof writePointerEdge;
+  beforeAll(async () => {
+    write = (await vi.importActual<typeof import("@alldots/data")>("@alldots/data")).writePointerEdge;
+  });
+
+  const share = (owner: Person, projectId: string) =>
+    shareWithEditor(harness.adminPool, harness.runtimePool, owner, projectId);
+
+  /** The items the pointers of `itemId` lead to, and those its own edges lead to. */
+  async function linksOf(owner: Person, itemId: string) {
+    const other = async (table: string) =>
+      (
+        await harness.adminPool.query<{ id: string }>(
+          `SELECT CASE WHEN item_a = $2 THEN item_b ELSE item_a END AS id FROM ${table}
+            WHERE tenant_id = $1 AND $2 IN (item_a, item_b) ORDER BY 1`,
+          [owner.tenantId, itemId],
+        )
+      ).rows.map((row) => row.id);
+    return { edges: await other("item_relations"), pointers: await other("personal_space_links") };
+  }
+
+  /** A task of the owner in the project `home`, and two other projects that have moved to spaces of their own. */
+  async function world() {
+    const owner = await newPerson();
+    const [home, third, first, second] = [
+      await newProject(owner),
+      await newProject(owner),
+      await newProject(owner),
+      await newProject(owner),
+    ];
+    const task = await owner.world.newLinkedItem("tasks", "project", home.id, { name: "Call" });
+    await share(owner, first.id);
+    const { spaceId } = await share(owner, second.id);
+    const secondPlace = { tenantId: spaceId, member: { userId: owner.userId, role: "owner" as const } };
+    const relation = `/api/items/${task}/relations/project`;
+    const set = (targetItemId: string | null, expectedTargetItemId?: string | null) =>
+      call(owner, "PUT", relation, {
+        targetItemId,
+        ...(expectedTargetItemId === undefined ? {} : { expectedTargetItemId }),
+      });
+    /** An edge inside the personal tenant, by the route that leaves pointers alone. */
+    const link = (projectId: string) => call(owner, "PUT", `${relation}/${projectId}`, {});
+    const unlink = (projectId: string) => call(owner, "DELETE", `${relation}/${projectId}`);
+    const links = () => linksOf(owner, task);
+    return {
+      secondPlace,
+      owner,
+      task,
+      set,
+      link,
+      unlink,
+      links,
+      home: home.id,
+      third: third.id,
+      first: first.id,
+      second: second.id,
+    };
+  }
+
+  it("replaces the edge, then the pointer, and repeats without a second one", async () => {
+    const { set, links, home, first, second } = await world();
+    expect((await set(first, home)).status).toBe(200);
+    expect(await links()).toEqual({ edges: [], pointers: [first] });
+    expect((await set(first, home)).status).toBe(200);
+    expect(await links()).toEqual({ edges: [], pointers: [first] });
+    expect((await set(second, first)).status).toBe(200);
+    expect(await links()).toEqual({ edges: [], pointers: [second] });
+    expect((await set(null, second)).status).toBe(200);
+    expect(await links()).toEqual({ edges: [], pointers: [] });
+  });
+
+  it("takes back its own pointer alone when the clear is refused", async () => {
+    const { set, link, unlink, links, secondPlace, home, third, first, second } = await world();
+    vi.mocked(writePointerEdge).mockImplementationOnce(async (pool, user, request, metadata) => {
+      const written = await write(pool, user, request, metadata);
+      // Meanwhile the relation was set anew, and another request wrote a pointer of its own.
+      await write(pool, user, { ...request, targetId: second, target: secondPlace }, {});
+      await unlink(home);
+      await link(third);
+      return written;
+    });
+
+    expect((await set(first, home)).status).toBe(409);
+    expect(await links()).toEqual({ edges: [third], pointers: [second] });
+  });
+
+  it("leaves the edge when the target vanishes before the pointer is written", async () => {
+    const { set, links, home, first } = await world();
+    vi.mocked(writePointerEdge).mockResolvedValueOnce(null);
+
+    const answer = await set(first, home);
+
+    expect(answer.status).toBeGreaterThanOrEqual(400);
+    expect(answer.status).toBeLessThan(500);
+    expect(await links()).toEqual({ edges: [home], pointers: [] });
+  });
+
+  it("shows the old edge alone when stopped between the writes, and the repeat finishes", async () => {
+    const { owner, task, set, link, links, home, first } = await world();
+    expect((await set(first, home)).status).toBe(200);
+    await link(home);
+    expect(await links()).toEqual({ edges: [home], pointers: [first] });
+    const read = await call(owner, "GET", `/api/items/${task}`);
+    expect(JSON.stringify(read.body)).not.toContain(first);
+
+    expect((await set(first, home)).status).toBe(200);
+    expect(await links()).toEqual({ edges: [], pointers: [first] });
+  });
+
+  it.each([
+    ["no pointer", false, "moved"],
+    ["a pointer", true, "moved"],
+    ["a pointer, clearing", true, "nothing"],
+    ["a pointer, setting a project at home", true, "home"],
+  ] as const)("refuses a stale precondition with %s", async (_label, pointed, asked) => {
+    const { set, links, home, third, first, second } = await world();
+    if (pointed) expect((await set(first, home)).status).toBe(200);
+    const before = await links();
+
+    const target = { moved: second, nothing: null, home }[asked];
+    expect((await set(target, third)).status).toBe(409);
+    expect(await links()).toEqual(before);
+  });
+
+  it("replaces an edge and a pointer when the pointer meets the precondition, the edge first", async () => {
+    const { set, link, links, home, third, first } = await world();
+    expect((await set(first, home)).status).toBe(200);
+    await link(third);
+
+    expect((await set(home, first)).status).toBe(200);
+    expect(await links()).toEqual({ edges: [home], pointers: [] });
+  });
+
+  it("keeps a pointer and no edge when two late writes meet", async () => {
+    const { set, links, first, second } = await world();
+
+    const answers = await Promise.all([set(first), set(second)]);
+
+    expect(answers.map((answer) => answer.status)).toEqual([200, 200]);
+    const after = await links();
+    expect(after.edges).toEqual([]);
+    expect(after.pointers.length).toBeGreaterThan(0);
+  });
+
+  it("takes an id in capitals for the same id, at every entry", async () => {
+    const { owner, task, links, home, first, second } = await world();
+    const upper = (id: string) => id.toUpperCase();
+    const relation = `/api/items/${upper(task)}/relations/project`;
+
+    expect(
+      (await call(owner, "PUT", relation, { targetItemId: upper(first), expectedTargetItemId: upper(home) })).status,
+    ).toBe(200);
+    expect((await call(owner, "PUT", relation, { targetItemId: upper(first) })).status).toBe(200);
+    expect((await call(owner, "DELETE", `${relation}/${upper(first)}`)).status).toBe(200);
+    expect((await call(owner, "PUT", `${relation}/${upper(second)}`, {})).status).toBe(200);
+    expect(await links()).toEqual({ edges: [], pointers: [second] });
+
+    const tasks = (await call(owner, "GET", `/api/items/${task}`)).body as { databaseId: string };
+    const made = await call(owner, "POST", `/api/databases/${upper(tasks.databaseId)}/items`, {
+      properties: { name: "Plan" },
+      relations: [
+        { propertyKey: "people", targetItemIds: [] },
+        { propertyKey: "subtasks", targetItemIds: [] },
+      ],
+    });
+    expect(made.status).toBe(201);
+    for (const path of [`/api/items/${upper(first)}`, `/api/items/${upper(first)}/page.md`]) {
+      expect([path, (await call(owner, "GET", path)).status]).toEqual([path, 410]);
+    }
+    expect((await call(owner, "GET", `/api/transcripts?projectId=${upper(first)}`)).status).toBe(410);
+    const insert = { placement: "end", markdown: "x" };
+    expect(await call(owner, "POST", `/api/items/${upper(first)}/page/insert`, insert)).toMatchObject({ status: 200 });
+    const patch = await call(owner, "PATCH", `/api/items/${upper(first)}`, {
+      properties: { name: "x" },
+      ifVersion: "1",
+    });
+    expect(patch.space).not.toBeNull();
+  });
+
+  it("refuses a create whose target leaves before its pointer is written, and keeps no item", async () => {
+    const { owner, task, first } = await world();
+    const tasks = (await call(owner, "GET", `/api/items/${task}`)).body as { databaseId: string };
+    const count = async () =>
+      (
+        await harness.adminPool.query<{ n: string }>(
+          "SELECT count(*) AS n FROM items WHERE tenant_id = $1 AND database_id = $2 AND deleted_at IS NULL",
+          [owner.tenantId, tasks.databaseId],
+        )
+      ).rows[0]?.n;
+    const before = await count();
+    const dig = (
+      await harness.adminPool.query<{ id: string }>(
+        `SELECT i.id FROM items i JOIN item_relations r ON r.tenant_id = i.tenant_id AND $1 IN (r.item_a, r.item_b)
+           AND i.id IN (r.item_a, r.item_b) AND i.id <> $1 LIMIT 1`,
+        [first],
+      )
+    ).rows[0]?.id;
+    if (!dig) throw new Error("The moved project has no task");
+    vi.mocked(writePointerEdge).mockResolvedValueOnce(null);
+
+    const answer = await call(owner, "POST", `/api/databases/${tasks.databaseId}/items`, {
+      properties: { name: "Plan" },
+      relations: [{ propertyKey: "subtasks", targetItemIds: [dig] }],
+    });
+
+    expect(answer).toMatchObject({ status: 400, body: { error: { code: "validation_failed" } } });
+    expect(await count()).toBe(before);
+  });
+
+  it("answers an id inside a longer string as it answers one of nothing", async () => {
+    const { owner, task, home, first } = await world();
+    const item = (id: string) => `/api/items/${id}`;
+    const relation = `${item(task)}/relations/project`;
+    const create = (await call(owner, "GET", item(task))).body;
+    const tasks = (create as { databaseId: string }).databaseId;
+    const requests: [string, (id: string) => [string, string, unknown]][] = [
+      ["a path id", (id) => ["PATCH", item(id), { properties: { name: "x" }, ifVersion: "1" }]],
+      ["a path id with personal values", (id) => ["PUT", `${item(id)}/personal`, { values: { manualOrder: 1 } }]],
+      ["a subject path id", (id) => ["PUT", `${item(id)}/relations/project`, { targetItemId: home }]],
+      ["a target path id", (id) => ["PUT", `${relation}/${id}`, {}]],
+      ["a removed target path id", (id) => ["DELETE", `${relation}/${id}`, undefined]],
+      ["a target in the body", (id) => ["PUT", relation, { targetItemId: id }]],
+      ["a precondition", (id) => ["PUT", relation, { targetItemId: home, expectedTargetItemId: id }]],
+      [
+        "a target of a create",
+        (id) => [
+          "POST",
+          `/api/databases/${tasks}/items`,
+          { relations: [{ propertyKey: "project", targetItemIds: [id] }] },
+        ],
+      ],
+      ["a query", (id) => ["GET", `/api/transcripts?projectId=${id}`, undefined]],
+      [
+        "a filter value",
+        (id) => [
+          "POST",
+          `/api/databases/${tasks}/query`,
+          { filters: { op: "and", conditions: [{ propertyKey: "project", operator: "contains", value: [id] }] } },
+        ],
+      ],
+      ["a restored id", (id) => ["POST", "/api/trash/restore", { itemIds: [id] }]],
+    ];
+    for (const [label, request] of requests) {
+      const told = async (id: string) => {
+        const [method, path, body] = request(`x${id}`);
+        const answer = await call(owner, method, path, body);
+        return { status: answer.status, space: answer.space };
+      };
+      const answer = await told(first);
+      expect([label, answer]).toEqual([label, await told(randomUUID())]);
+      expect([label, answer.status < 500]).toEqual([label, true]);
+    }
+  });
+});

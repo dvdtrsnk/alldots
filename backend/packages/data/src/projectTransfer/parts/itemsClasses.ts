@@ -290,6 +290,7 @@ export const ITEMS_CLASSES: PartClasses = {
     [CORE_TASK_NAMES.TASK_HOST_EVENT_ENDED]: "requeued",
     [CORE_TASK_NAMES.JOURNAL_INBOX_RECOMPUTE]: "stays",
     [CORE_TASK_NAMES.REMINDERS_RESYNC]: "none",
+    [CORE_TASK_NAMES.FORMER_MEMBER_UNASSIGN]: "none",
     [CORE_TASK_NAMES.ITEM_TRASH_PURGE_SWEEP]: "none",
     // Run in the personal tenant of an original, which is copied and stays.
     [CORE_TASK_NAMES.SYNC_SHARED_COPY]: "stays",

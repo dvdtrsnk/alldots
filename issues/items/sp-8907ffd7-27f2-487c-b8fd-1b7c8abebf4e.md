@@ -10,10 +10,10 @@ parent: "sp-2b40b0a0-dc8f-4aaf-884c-81d7e0258d2b"
 assignees: []
 milestone: null
 createdAt: "2026-12-25T09:07:21.653Z"
-updatedAt: "2026-12-25T14:23:06.980Z"
+updatedAt: "2026-12-26T03:08:56.299Z"
 closedAt: null
 source: null
-approval: {"specSha256":"89b6ae593eb4a1d62cb80487bf0e49a7c29a6b97f4450fbbd39679a6fd0ebe9c","source":"repository","actor":"claude-delegated-by-david","at":"2026-12-25T14:23:06.980Z"}
+approval: {"specSha256":"eca1a2b19fcbe7b1a9a57e4df23b0c683d36507a30b74762d2077727a0e2dd67","source":"repository","actor":"claude-delegated-by-david","at":"2026-12-26T03:08:56.299Z"}
 resolution: null
 ---
 **Blocked by:** sp-5ba81059-535d-4c56-b30e-f5b11f5880d3, sp-20cf1b6b-a500-4791-b4bb-f03bd0b4b200
@@ -38,25 +38,27 @@ Tenant table `shared_project_places` of a personal tenant: `space_tenant_id`, `p
 
 - `GET /api/projects/:projectId/personal-links`, with `?subprojects=true`, answers the person's own links to the project and to its content, grouped by database and item as `GET /api/items/:id/related` does, from their personal tenant only. `threadId` of the contract is `null`. A health record that is shown to everybody at this project (`shown_project_ids` of its row in `project_transfer_copies`, sp-09838d58-02a7-4449-ae5b-3ebc3f79698d) is left out there, and only there: the project lists it for everybody.
 - A relation read of a personal item (`include=relations`, the page of a diary entry, a mail thread, a health record) lists the target in a shared project with `spaceId` beside its id. A title is not read across tenants; the client has it.
-- `PUT` and `DELETE` of such a relation accept a target in a project the person is an active member of, and write or delete the row. The rules of the relation (one or many) hold over edges and rows together.
+- `PUT` and `DELETE` of such a relation accept a target in a project the person is an active member of, and write or delete the row. The rules of the relation (one or many) hold over edges and rows together. A relation read lists the rows from here on, so where the edge of a personal item and the row that replaces it, or the other way round, both lie in the personal tenant, one transaction writes both; the two writes of sp-80e30530-0b02-4807-9faf-954a102c7921 stay for an edge in a space.
 - `journal/journalEventLinks.ts` keeps links of a diary page to events of shared projects as rows.
 - A link between a mail thread and a shared project is no personal link: sp-20cf1b6b-a500-4791-b4bb-f03bd0b4b200 makes the thread the project's, for every member. The answers of this section leave threads and mail out, and `PUT` or `DELETE` of `Threads.project` with a target in a space is refused with `409 item_link_elsewhere`; the thread's own route is the way.
 
 ### 3. Copies
 
-People, companies, files used elsewhere too and health records exist twice while a project is shared: the owner's original and the copy in the project (`project_transfer_copies`). `GET /api/shared-projects/copies` answers the pairs of the person's own personal tenant, for active memberships and originals that are not in the trash: `{ "copies": [{ "spaceId", "kind": "person | company | file | healthRecord", "originalId", "copyId" }] }` (contract, section 4). A client leaves the copy out where it shows the original, and finds what hangs on the copy from the original. An invited person gets an empty list, and the former owner keeps theirs after a handover while they are a member.
+People, companies, files used elsewhere too and health records exist twice while a project is shared: the owner's original and the copy in the project (`project_transfer_copies`). `GET /api/shared-projects/copies` answers the pairs of the person's own personal tenant, for active memberships and originals that are not in the trash: `{ "copies": [{ "spaceId", "kind": "person | company | file | healthRecord", "originalId", "copyId" }] }` (contract, section 4). A client leaves the copy out where it shows the original, and finds what hangs on the copy from the original. An invited person gets the pairs of what they brought into the project themselves (none otherwise), and the former owner keeps theirs after a handover while they are a member.
 
 ### 4. Documents
 
-`docs/architecture/tenancy-and-security.md` (the two tables, the routes).
+`docs/architecture/tenancy-and-security.md` (the two tables, the routes), `docs/architecture/data-model-and-writes.md` (where the areas and the parent of a shared project are kept, the ids without a key).
 
 ## Touches
 
 - backend/packages/data/src/db/migrations/0001_baseline.sql (`shared_project_places`)
-- backend/packages/data/src/projects/sharedProjectPlacesStore.ts (new), backend/packages/data/src/projectTransfer/{personalSpaceLinksStore,returnMove,parts/items}.ts
-- backend/packages/data/src/chokePoint/{relationOps,relationExpansion,relatedOps}.ts, backend/packages/data/src/journal/journalEventLinks.ts
-- backend/packages/data/src/tenancy/spaceExportTables.ts, backend/services/alldots-api/src/ (`sharedProjectsHandler.ts`, `routeMatrix/`, `__tests__/`)
-- docs/architecture/tenancy-and-security.md
+- backend/packages/data/src/projects/{sharedProjectPlacesStore,sharedProjectPlacesHooks,sharedProjectViews}.ts (new), backend/packages/data/src/projectTransfer/{personalSpaceLinksStore,pointerEdges,restorePlaces,restoreParked,returnMove,parts/items,parts/itemsClasses,parts/edges}.ts (`restorePlaces.ts` is new)
+- backend/packages/data/src/chokePoint/{relationOps,relationExpansion,relationPointerValues,propertyOptionRemoval}.ts (`relationPointerValues.ts` is new), backend/packages/data/src/journal/journalEventLinks.ts
+- backend/packages/data/src/{domainWriteHooks,index}.ts, backend/packages/data/package.json (exports), backend/packages/data/src/__tests__/
+- backend/packages/data/src/tenancy/{spaceExportTables,tenantPurgeJob}.ts, backend/packages/shared/src/genericOperations/rows.ts (the target with a `spaceId`)
+- backend/services/alldots-api/src/ (`sharedProjectsHandler.ts`, `adapter/movedItems.ts`, `routeMatrix/`, `__tests__/`)
+- docs/architecture/{tenancy-and-security,data-model-and-writes}.md
 
 ## Scope
 
@@ -71,11 +73,12 @@ People, companies, files used elsewhere too and health records exist twice while
 ## Acceptance criteria
 
 - After a share of a project with two areas and a parent, and with one subproject in another area and one in none, the owner's rows say exactly that; after the return each project has the values its row had then, and a subproject made meanwhile has those of the project above it.
-- `GET /api/shared-projects/copies` lists a person, a company and a file used elsewhere for the owner, none for an invited person or a stranger, none whose original is in the trash, and nothing after the return.
+- `GET /api/shared-projects/copies` lists a person, a company and a file used elsewhere for the owner, for an invited person only what they brought in themselves and before that nothing, none for a stranger, none whose original is in the trash, and nothing after the return.
 - A parent for a subproject of the shared project is refused.
 - An invited person sets areas and a parent of their own; neither the owner nor the space's rows show it.
 - The owner lists the diary entries of a shared project and of its subprojects, and a health record linked to a task only, with the counts from before the sharing, and no mail; an invited person gets an empty list, then adds a diary entry of their own and sees only that.
 - A new link of a diary entry to a shared project is an edge after the return.
+- A relation of a personal item that holds one item is set from a personal target to one in a shared project and back: every read answers exactly one target, also when a write fails half way.
 - A person who is no member can neither link nor learn whether the project exists.
 
 ## Execution

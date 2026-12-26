@@ -50,6 +50,17 @@ final class LostSpacesBridgeTests: XCTestCase {
         )
     }
 
+    func testTheNameOfALostProjectIsTheOneTheModelKnowsElseNone() throws {
+        let shared = try XCTUnwrap(isolatedFactory().makeLostSpaces() as? SharedLostSpaces)
+        let scripted = ScriptedLostSpaces()
+        scripted.projectNames = ["s1": "Home"]
+
+        // Nothing is lost without a session.
+        XCTAssertNil(shared.projectName(of: "s1"))
+        XCTAssertEqual(scripted.projectName(of: "s1"), "Home")
+        XCTAssertNil(scripted.projectName(of: "s2"))
+    }
+
     func testAScriptedMoveReachesEveryObserverAndAFinishEndsBothKindsOfStream() async {
         let lost = ScriptedLostSpaces()
         let item = MovedItem(itemId: "i1", from: "s1", to: nil, everything: false)
