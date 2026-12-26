@@ -19,7 +19,8 @@ export async function insertDaysElsewhere(
   days: readonly string[],
 ): Promise<void> {
   await client.query(
-    `INSERT INTO event_days_elsewhere (series_id, day) SELECT $1, day FROM unnest($2::text[]) AS day
+    `INSERT INTO event_days_elsewhere (series_id, day, item_series_id, item_day)
+     SELECT $1, day, $1, day FROM unnest($2::text[]) AS day
        ON CONFLICT (tenant_id, series_id, day) DO NOTHING`,
     [seriesId, days],
   );
@@ -34,28 +35,35 @@ export async function moveDaysElsewhere(
   delta: number,
 ): Promise<number> {
   const result = await client.query(
-    `WITH moved AS (DELETE FROM event_days_elsewhere WHERE series_id = $1 AND day >= $3 RETURNING day)
-     INSERT INTO event_days_elsewhere (series_id, day)
-     SELECT $2, to_char(moved.day::date + $4::integer, 'YYYY-MM-DD') FROM moved`,
+    `WITH moved AS (
+       DELETE FROM event_days_elsewhere WHERE series_id = $1 AND day >= $3 RETURNING day, item_series_id, item_day
+     )
+     INSERT INTO event_days_elsewhere (series_id, day, item_series_id, item_day)
+     SELECT $2, to_char(moved.day::date + $4::integer, 'YYYY-MM-DD'), item_series_id, item_day FROM moved`,
     [seriesId, newSeriesId, fromDay, delta],
   );
   return result.rowCount ?? 0;
 }
 
-/** Deletes the marks of the series and returns them by series. */
-export async function takeDaysElsewhere(
-  client: PoolClient,
-  seriesIds: readonly string[],
-): Promise<Map<string, Set<string>>> {
+/** A day of another project: the series and day that leave it out, and those its item names. */
+export interface DayElsewhere {
+  seriesId: string;
+  day: string;
+  itemSeriesId: string;
+  itemDay: string;
+}
+
+const markSchema = z.object({ series_id: z.uuid(), day: z.string(), item_series_id: z.uuid(), item_day: z.string() });
+
+/** Deletes the marks of the series and returns them. */
+export async function takeDaysElsewhere(client: PoolClient, seriesIds: readonly string[]): Promise<DayElsewhere[]> {
   const { rows } = await client.query<Record<string, unknown>>(
-    "DELETE FROM event_days_elsewhere WHERE series_id = ANY($1::uuid[]) RETURNING series_id, day",
+    `DELETE FROM event_days_elsewhere WHERE series_id = ANY($1::uuid[])
+     RETURNING series_id, day, item_series_id, item_day`,
     [seriesIds],
   );
-  const taken = new Map<string, Set<string>>();
-  for (const row of rows) {
-    const { series_id: seriesId, day } = z.object({ series_id: z.uuid(), day: z.string() }).parse(row);
-    const days = taken.get(seriesId) ?? new Set<string>();
-    taken.set(seriesId, days.add(day));
-  }
-  return taken;
+  return rows.map((row) => {
+    const mark = markSchema.parse(row);
+    return { seriesId: mark.series_id, day: mark.day, itemSeriesId: mark.item_series_id, itemDay: mark.item_day };
+  });
 }

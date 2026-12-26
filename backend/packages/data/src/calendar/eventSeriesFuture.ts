@@ -296,7 +296,7 @@ function newSeriesProperties(
 }
 
 /** The occurrence stands for the new series' day `delta` days later and moves with it. */
-function repointPatch(occurrence: OccurrenceRow, newSeriesId: string, delta: number): Record<string, unknown> {
+export function repointPatch(occurrence: OccurrenceRow, newSeriesId: string, delta: number): Record<string, unknown> {
   const patch: Record<string, unknown> = { [EVENT_SERIES_ID_PROPERTY_KEY]: newSeriesId };
   if (delta === 0) return patch;
   for (const key of [EVENT_OCCURRENCE_DATE_PROPERTY_KEY, "date", "endDate"] as const) {
@@ -310,7 +310,7 @@ function repointPatch(occurrence: OccurrenceRow, newSeriesId: string, delta: num
  * The original start an occurrence names, moved to the day it now stands for; `null` when there is nothing to move. Only
  * an occurrence stored while its series followed a member's calendar names one.
  */
-function movedOriginalStart(occurrence: OccurrenceRow, delta: number): string | null {
+export function movedOriginalStart(occurrence: OccurrenceRow, delta: number): string | null {
   const start = occurrence.properties[EVENT_RECURRENCE_ID_PROPERTY_KEY];
   return delta === 0 || typeof start !== "string" ? null : shiftStart(start, delta);
 }

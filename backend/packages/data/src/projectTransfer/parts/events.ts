@@ -186,7 +186,7 @@ async function readLeftOutDays(client: PoolClient, { master, days, kind }: Moved
       ) ?? [];
     cancels = exceptionDatesWith(master.properties, cancelled).some((start) => !namesStart(sent, start));
   }
-  return { exceptionDates, cancels, daysElsewhere: kind.kind === "bound" ? elsewhere : [] };
+  return { exceptionDates, cancels, daysElsewhere: elsewhere };
 }
 
 async function takeEvents(
@@ -464,7 +464,14 @@ export const eventsPart: TransferPart = {
           space_event_id: { holds: ["item"], never: "names an event of a space" },
         },
       },
-      event_days_elsewhere: { class: "rebuilt", columns: { series_id: "item" } },
+      event_days_elsewhere: {
+        class: "rebuilt",
+        columns: {
+          series_id: "item",
+          item_series_id: { holds: ["item"], never: "names the series the day's item names, which keeps its id" },
+        },
+      },
+      event_binding_calendar_addresses: { class: "rebuilt", columns: { binding_id: "row", addresses: [] } },
       event_calendar_facts: {
         class: "rebuilt",
         columns: { event_id: "item", organizer: [], attendees: [] },

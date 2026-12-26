@@ -397,6 +397,12 @@ describe("a split of a series before a day that is in another project", () => {
     ]);
     expect((await propertiesOf(spaceId, item.id))?.exceptionDates).toEqual(["2027-01-21T08:00"]);
     expect(fake.writes.slice(writtenBefore).filter(({ kind }) => kind !== "get")).toEqual([]);
+
+    await bringBack(owner, moved.projectId);
+
+    // Once: the item stands for the new series' day, and no entry is left that would hide it.
+    expect(await propertiesOf(owner.tenantId, moved.day)).toMatchObject({ seriesId: item.id, date: "2027-01-21" });
+    expect((await propertiesOf(owner.tenantId, item.id))?.exceptionDates ?? []).toEqual([]);
   });
 });
 

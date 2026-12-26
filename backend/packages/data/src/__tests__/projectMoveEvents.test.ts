@@ -600,6 +600,11 @@ describe("a day of a series that has another project", () => {
 
     expect([...(await itemsOf(owner.tenantId, [series, day])).keys()]).toEqual([day]);
     expect((await itemsOf(share.spaceTenantId, [series])).get(series)?.exceptionDates).toEqual(["2027-01-13T08:00"]);
+
+    await bringBack(owner, shared);
+
+    expect((await itemsOf(owner.tenantId, [series])).get(series)?.exceptionDates ?? []).toEqual([]);
+    expect((await itemsOf(owner.tenantId, [day])).get(day)?.seriesId).toBe(series);
   });
 });
 

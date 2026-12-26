@@ -3867,11 +3867,14 @@ GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.event_calendar_facts TO alldot
 -- ----------------------------------------------------------------------------------------------------
 
 -- The days of a space series whose items are in another project of its owner: each is on the series' exceptionDates,
--- and no calendar is told of that entry.
+-- and no calendar is told of that entry. item_series_id and item_day are what the day's item names, which a split of
+-- the series leaves as it is.
 CREATE TABLE public.event_days_elsewhere (
     tenant_id uuid DEFAULT public.app_tenant_default() NOT NULL,
     series_id uuid NOT NULL,
     day text NOT NULL,
+    item_series_id uuid NOT NULL,
+    item_day text NOT NULL,
     CONSTRAINT event_days_elsewhere_day_check CHECK ((day ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'::text))
 );
 
