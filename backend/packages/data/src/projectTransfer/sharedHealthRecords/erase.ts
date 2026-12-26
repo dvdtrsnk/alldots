@@ -20,17 +20,9 @@ export interface ErasedBytes {
   storageKeys: string[];
 }
 
-/** Nothing else names the bytes, so the job is repeated for months and not only for the queue's default few days. */
-const BYTE_DELETION_ATTEMPTS = 1000;
-
 export async function enqueueByteDeletion(client: PoolClient, bytes: ErasedBytes): Promise<void> {
   if (bytes.storageKeys.length === 0) return;
-  await enqueueJob(
-    client,
-    CORE_TASK_NAMES.DELETE_SHARED_HEALTH_BYTES,
-    { ...bytes },
-    { maxAttempts: BYTE_DELETION_ATTEMPTS },
-  );
+  await enqueueJob(client, CORE_TASK_NAMES.DELETE_SHARED_HEALTH_BYTES, { ...bytes });
 }
 
 /**

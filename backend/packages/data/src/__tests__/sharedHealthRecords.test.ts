@@ -7,7 +7,7 @@ import { Readable } from "node:stream";
 import { deleteBlocks, getBlocksMap, readPageBlocks } from "@alldots/block-model";
 import { CORE_TASK_NAMES } from "@alldots/queue";
 import { runAsSystem, runInSpace, runInTenant, runMemberlessContentWork } from "@alldots/shared";
-import { escapeIdentifier, type Pool } from "pg";
+import { escapeIdentifier, type Pool, type PoolClient } from "pg";
 import * as Y from "yjs";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { assertAgentDatabaseAccess } from "../agentGrants/agentDatabaseAccess.js";
@@ -54,7 +54,13 @@ import { logger } from "../tenancy/logger.js";
 import { handleTenantPurgeTask } from "../tenancy/tenantPurgeJob.js";
 import { failingStatement, runningAfterCommit, stoppingAfterCommit } from "../testSupport/lostConnection.js";
 import { shareProjectHealthRecords, removeOwnRecordLink } from "../projectTransfer/sharedHealthRecords/lifecycle.js";
-import { TRANSFER_STEPS, type TransferStep, type TransferSteps } from "../projectTransfer/transferSteps.js";
+import {
+  TRANSFER_STEPS,
+  type TransferRun,
+  type TransferStep,
+  type TransferSteps,
+} from "../projectTransfer/transferSteps.js";
+import { addShownProjects, lockShownRows } from "../projectTransfer/sharedHealthRecords/store.js";
 import { createRuntimeRolePool, getTestPool, resetDatabase } from "../testSupport/testDb.js";
 import { deleteAccountAsAdmin } from "../tenancy/deleteAccount.js";
 import { activateMembership, endMembership } from "../tenancy/membershipsStore.js";
@@ -510,6 +516,29 @@ describe("no copy stays", () => {
       [scene.shared.spaceId, scene.owner.tenantId],
     ]);
     expect(rows).toEqual([]);
+    await expect(spaceBytes(scene)).rejects.toMatchObject({ code: "ENOENT" });
+  });
+
+  it("when the job of an earlier removal gave up, with the purge of the space that follows", async () => {
+    const scene = await newScene();
+    await takeOffProject(scene, scene.root);
+    // The job of the bytes is gone from the queue, as after its last attempt.
+    await clearQueue(adminPool);
+    expect(await spaceBytes(scene)).toHaveLength(1);
+    await runInTenant(scene.shared.spaceId, () =>
+      withTransaction(pool, (client) =>
+        endMembership(client, scene.shared.spaceId, scene.shared.editor.userId, "left"),
+      ),
+    );
+    await runAsSystem("test account erasure", () =>
+      deleteAccountAsAdmin(pool, { actorUserId: scene.shared.editor.userId, targetUserId: scene.owner.userId }),
+    );
+    for (let run = 0; run < 2; run += 1) {
+      await handleTenantPurgeTask(pool, {
+        files: process.env.FILES_STORAGE_DIR!,
+        mailAttachments: process.env.MAIL_ATTACHMENTS_DIR!,
+      });
+    }
     await expect(spaceBytes(scene)).rejects.toMatchObject({ code: "ENOENT" });
   });
 
@@ -1277,20 +1306,17 @@ describe("what an erasure leaves to the queue and to other modules", () => {
     }
   }
 
-  it("keeps the job that deletes the bytes until it succeeds", async () => {
+  it("keeps the job that deletes the bytes when an attempt fails", async () => {
     const scene = await newScene();
     await takeOffProject(scene, scene.root);
-    const { rows } = await adminPool.query<{ max_attempts: number; payload: unknown }>(
-      `SELECT job.max_attempts, job.payload -> 'payload' AS payload
-         FROM graphile_worker._private_jobs job JOIN graphile_worker._private_tasks task ON task.id = job.task_id
-        WHERE task.identifier = $1 AND job.payload ->> 'tenantId' = $2`,
-      [CORE_TASK_NAMES.DELETE_SHARED_HEALTH_BYTES, scene.shared.spaceId],
+    const job = (await queuedJobs(adminPool)).find(
+      (queued) =>
+        queued.task === CORE_TASK_NAMES.DELETE_SHARED_HEALTH_BYTES && queued.tenantId === scene.shared.spaceId,
     );
-    expect(rows.map((row) => row.max_attempts)).toEqual([1000]);
     const disk = new UnavailableDisk(process.env.FILES_STORAGE_DIR!);
     await expect(
       runInTenant(scene.shared.spaceId, () =>
-        handleDeleteSharedHealthBytesTask(pool, rows[0]!.payload, { files: disk, mailAttachments: disk }),
+        handleDeleteSharedHealthBytesTask(pool, job?.payload, { files: disk, mailAttachments: disk }),
       ),
     ).rejects.toThrow("The disk is unavailable");
     expect(await spaceBytes(scene)).toHaveLength(1);
@@ -1514,6 +1540,8 @@ describe("two connections, each stopped between its transactions", () => {
 async function movedWithoutHealthStep() {
   const owner = await newShareOwner(adminPool, pool);
   const root = await owner.world.newProject({ name: "Unsettled" });
+  const sub = await owner.world.newProject({ name: "Unsettled part" });
+  await owner.world.setParent(sub, root);
   const record = await item(owner, "healthRecords", { name: "Unsettled record" });
   await owner.world.link("healthRecords", "projects", record, root);
   const transfer = await prepareShare(adminPool, pool, owner, root);
@@ -1537,16 +1565,18 @@ async function movedWithoutHealthStep() {
       originalId: record,
       projectId: root,
     });
+  let taken: TransferRun | undefined;
   const settle = (between?: () => Promise<void>) =>
     runTransfer(
       pool,
       transfer.id,
-      stepped((run) =>
-        shareProjectHealthRecords.run(
+      stepped((run) => {
+        taken = run;
+        return shareProjectHealthRecords.run(
           // The first transaction of the step reads the person's rows.
           between ? { ...run, pool: runningAfterCommit(run.pool, 1, between) } : run,
-        ),
-      ),
+        );
+      }),
     );
   const bring = () =>
     bringIntoSharedProject(pool, owner.tenantId, {
@@ -1555,7 +1585,27 @@ async function movedWithoutHealthStep() {
       itemId: record,
       dryRun: false,
     });
-  return { spaceId: transfer.spaceTenantId, personalTenantId: owner.tenantId, remove, settle, bring };
+  /** The step once more, as for a project that is moved in later. */
+  const again = () => shareProjectHealthRecords.run({ ...taken!, hold: async () => {}, progress: async () => {} });
+  const inOwnerTenant = <T>(work: (client: PoolClient) => Promise<T>) =>
+    owner.world.run(() => withTransaction(pool, work));
+  const addRow = (spaceTenantId: string, projectId: string) =>
+    inOwnerTenant((client) => addShownProjects(client, spaceTenantId, record, [projectId]));
+  const rowOf = (spaceTenantId: string) =>
+    inOwnerTenant((client) => lockShownRows(client, { spaceTenantId, originalId: record }));
+  return {
+    spaceId: transfer.spaceTenantId,
+    personalTenantId: owner.tenantId,
+    record,
+    root,
+    sub,
+    remove,
+    settle,
+    again,
+    addRow,
+    rowOf,
+    bring,
+  };
 }
 
 describe("the settle step", () => {
@@ -1567,6 +1617,30 @@ describe("the settle step", () => {
     expect(await queuedJobs(adminPool)).toContainEqual(
       expect.objectContaining({ task: CORE_TASK_NAMES.SYNC_SHARED_COPY, tenantId: personalTenantId }),
     );
+  });
+});
+
+describe("rows written in two calls, for two projects of one space", () => {
+  it("leave each record there once with an edge to each project, and another space's row alone", async () => {
+    const { settle, again, addRow, rowOf, spaceId, record, root, sub } = await movedWithoutHealthStep();
+    const otherSpace = randomUUID();
+    await addRow(otherSpace, root);
+    const untouched = await rowOf(otherSpace);
+    await settle();
+    await drain();
+    await addRow(spaceId, sub);
+    await again();
+    await drain();
+    const { rows } = await adminPool.query<{ copy: string; project: string }>(
+      `SELECT r.item_id AS copy, p.id AS project FROM shared_health_records r
+         JOIN item_relations e ON e.tenant_id = r.tenant_id AND r.item_id IN (e.item_a, e.item_b)
+         JOIN items p ON p.tenant_id = r.tenant_id AND p.id IN (e.item_a, e.item_b) AND p.id <> r.item_id
+        WHERE r.tenant_id = $1 AND r.source_item_id = $2 AND p.id = ANY($3::uuid[])`,
+      [spaceId, record, [root, sub]],
+    );
+    expect(new Set(rows.map((row) => row.copy)).size).toBe(1);
+    expect(rows.map((row) => row.project).sort()).toEqual([root, sub].sort());
+    expect(await rowOf(otherSpace)).toEqual(untouched);
   });
 });
 
