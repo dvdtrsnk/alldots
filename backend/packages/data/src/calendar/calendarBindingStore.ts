@@ -95,8 +95,8 @@ export async function getEventSource(
 
 /**
  * The binding a member answers a space Event through: their oldest active `attendee` one, else their `mirror`, else,
- * of a locked Event, their `observer`; `null` when they hold none. Whether its account may answer is the provider
- * copy's to say.
+ * of a locked Event, their `observer`; `null` when they hold none, and for the member of the `sourceOfTruth`, who
+ * answers in their own calendar. Whether its account may answer is the provider copy's to say.
  */
 export async function getActiveAnsweringBinding(
   client: Pool | PoolClient,
@@ -111,6 +111,9 @@ export async function getActiveAnsweringBinding(
         AND (role IN ('attendee', 'mirror') OR role = 'observer' AND EXISTS (
           SELECT 1 FROM event_calendar_facts f
            WHERE f.tenant_id = b.tenant_id AND f.event_id = b.event_id AND f.lock IS NOT NULL))
+        AND NOT EXISTS (SELECT 1 FROM space_event_bindings s
+                         WHERE s.tenant_id = b.tenant_id AND s.event_id = b.event_id AND s.user_id = b.user_id
+                           AND s.state = 'active' AND s.role = 'sourceOfTruth')
       ORDER BY (role <> 'attendee'), (role <> 'mirror'), created_at, id
       LIMIT 1`,
     [spaceId, eventId, userId],

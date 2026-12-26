@@ -950,12 +950,12 @@ describe("a meeting somebody else organizes", () => {
     expect(await attendanceOf(world, world.b, eventId)).toMatchObject({ canRespond: true });
   });
 
-  it("is answered by the source's member through a second copy that names them", async () => {
+  it("is not answered by the source's member through a second copy that names them", async () => {
     const { world, eventId } = await guestMeeting();
     world.a.fake.putEvent("other", meeting({ etag: '"copy"', organizer: boss, attendees: [ME] }));
     await kit.settle(world, [world.a]);
 
-    expect(await attendanceOf(world, world.a, eventId)).toMatchObject({ canRespond: true });
+    expect(await attendanceOf(world, world.a, eventId)).toMatchObject({ canRespond: false });
   });
 
   it("takes no version from another invited member's copy, however late its SEQUENCE", async () => {

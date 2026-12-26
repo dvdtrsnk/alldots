@@ -566,7 +566,8 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
   takeover, `GET .../bindings` and the guard of a locked Event, for whether there is one to hand over or to leave the
   trash to the space's owner) asks `getEventSource`, which finds either. The **answering binding** of a member is their
   oldest active `attendee` binding of the Event, else their `mirror`, else, of a locked Event,
-  their `observer` (`getActiveAnsweringBinding`).
+  their `observer`; the member of the
+  `sourceOfTruth` has none and answers in their own calendar (`getActiveAnsweringBinding`).
   - **What the calendar decides** (`event_calendar_facts`, `calendar/eventCalendarFactsStore.ts`). An Event without a
     row is open. `lock` is `organizedByOthers` when the source's account is only an attendee, else `readOnlyCalendar`
     for a read-only calendar, else `guestsInvited` with a guest besides the account. The move and the sync of the source
