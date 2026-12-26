@@ -354,29 +354,40 @@ describe("what else comes back", () => {
   });
 });
 
-describe("a return that leaves content no part can bring back", () => {
-  const contents: [string, (space: SpaceWorld) => Promise<unknown>][] = [
-    ["an event", (space) => addTo(space, "events", { date: "2027-02-01" })],
-    ["a transcript", (space) => addTo(space, "transcripts")],
+const addHeld = (
+  space: SpaceWorld,
+  moduleId: string,
+  properties: Record<string, unknown> = {},
+): Promise<{ id: string }> =>
+  space.cp.createItem({ databaseId: space.databaseId(moduleId), properties: { name: "Held", ...properties } });
+
+describe("a return of what the space made itself", () => {
+  const contents: [string, string, Record<string, unknown>][] = [
+    ["an event", "events", { date: "2027-02-01" }],
+    ["a transcript", "transcripts", {}],
   ];
-  const addTo = (space: SpaceWorld, moduleId: string, properties: Record<string, unknown> = {}): Promise<unknown> =>
-    space.cp.createItem({ databaseId: space.databaseId(moduleId), properties: { name: "Held", ...properties } });
 
-  it.each(contents)("fails for %s and changes neither tenant", async (_name, add) => {
+  it.each(contents)("brings %s made in the space to the owner", async (_name, moduleId, properties) => {
     const space = await spaceWorld(pool, shared);
-    await asEditor(shared, () => add(space));
+    const { id: heldId } = await asEditor(shared, () => addHeld(space, moduleId, properties));
     const transfer = await endShare(pool, owner, projectId);
-    const before = [await snapshotTenant(adminPool, owner.tenantId), await snapshotTenant(adminPool, shared.spaceId)];
 
-    await runTransfer(pool, transfer.id);
+    await runTransferStrictly(pool, transfer.id);
 
-    expect(await transfersOf(adminPool, projectId)).toMatchObject([
-      { state: "done" },
-      { state: "failed", error_code: "project_not_shareable" },
-    ]);
-    expect(await tenantStatus(adminPool, shared.spaceId)).toBe("active");
-    expect([...differenceOf(before[0]!, await snapshotTenant(adminPool, owner.tenantId)).keys()]).toEqual([]);
-    expect([...differenceOf(before[1]!, await snapshotTenant(adminPool, shared.spaceId)).keys()]).toEqual([]);
+    expect(await itemRows(owner.tenantId, heldId)).toEqual([{ trashed: false }]);
+    expect(await itemRows(shared.spaceId, heldId)).toEqual([]);
+  });
+});
+
+describe("a return of a space with an agent's server", () => {
+  it("leaves the server to end with the space", async () => {
+    const space = await spaceWorld(pool, shared);
+    const { id: serverId } = await asEditor(shared, () => addHeld(space, "mcpServers"));
+    const transfer = await endShare(pool, owner, projectId);
+
+    await runTransferStrictly(pool, transfer.id);
+
+    expect(await itemRows(owner.tenantId, serverId)).toEqual([]);
   });
 });
 

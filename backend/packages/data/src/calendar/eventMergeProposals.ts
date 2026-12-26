@@ -451,6 +451,17 @@ export async function decideProposal(
   await resolveNotificationsBySource(client, { sourceTable: MERGE_PROPOSAL_SOURCE_TABLE, sourceId: proposalId });
 }
 
+/** Ends the proposals about personal Events that leave the tenant, with their notifications. */
+export async function deleteProposalsOfEvents(client: PoolClient, eventItemIds: readonly string[]): Promise<void> {
+  const { rows } = await client.query<{ id: string }>(
+    "DELETE FROM event_merge_proposals WHERE event_item_id = ANY($1::uuid[]) RETURNING id",
+    [eventItemIds],
+  );
+  for (const { id } of rows) {
+    await resolveNotificationsBySource(client, { sourceTable: MERGE_PROPOSAL_SOURCE_TABLE, sourceId: id });
+  }
+}
+
 /** What the member sees of an open proposal: the space and its Event by name. */
 export interface MergeProposalView {
   id: string;

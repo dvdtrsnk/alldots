@@ -99,7 +99,7 @@ export async function moveSpaceBack({ pool, transfer, hold }: Pick<TransferRun, 
     readHalf: async (half) => {
       await hold(half.client);
       await lockTrashPurge(half.client);
-      const content = await takeSpaceContent(half.client, half.transfer.ownerUserId);
+      const content = await takeSpaceContent(half);
       await publishSyncReset(half.client);
       if (first) await endSpace(half);
       return content;
@@ -188,6 +188,7 @@ async function bringContent(half: TransferHalf, content: SpaceContent, first: bo
   const hosted = tasksOfHostEdges(target, [...others, ...pointers]);
   await enqueueMovedTaskJobs(client, { itemIds: [...arrivingIds, ...hosted] }, hosted);
   await insertThreadProjectEdges(client, spaceTenantId, threads, unrestored);
+  for (const bring of content.partReturns) await bring(half, ids);
   await settleReturnedValueLinks(client, parked.links);
   const trashAfter = transfer.trashAfter === true;
   await bringAgent(
