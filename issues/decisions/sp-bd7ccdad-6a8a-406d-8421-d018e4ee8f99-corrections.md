@@ -34,6 +34,24 @@ Exact changes in `issues/items/sp-bd7ccdad-6a8a-406d-8421-d018e4ee8f99.md`:
 - ````` Of these only `HomeSDK.kt`, `SpaceContentSDK.kt` and `docs/architecture.md` are touched by ````` became ````` Of these only `HomeSDK.kt`, `SpaceContentSDK.kt`, `scripts/architecture-policy.json` and `docs/architecture.md` are touched by `````
 - ````` too, in other properties and paragraphs. `TenantReads.kt` ````` became ````` too, in other properties, entries and paragraphs. `TenantReads.kt` `````
 
+## The files of the trash and of the diary (2026-12-26)
+
+Question: which files and members do steps 6 and 7 need beyond the record? Asked by thr_bid8g3mkck; the controller accepted. Read at `6fb5bdf7c`.
+
+- **One mapping of a row of the trash for both repositories** (chosen), `internal` in `HttpAccountTrashRepository.kt`. *A copy in `MergedTrashRepository.kt`* is rejected: two mappings of one answer drift apart. The schema may be unread, so that a shared tenant's things are listed without the name of their database and not left out.
+- **`sharedCount()` and `unavailableProjects` on the repository, with defaults** (chosen): the count of the profile and the notice of the page do not depend on the page that was read last, and the personal repository stays as it is. *A second interface* is rejected: the factory would carry the same object twice.
+- `unavailableProjects` of the diary is in `JournalState.kt`, where the period and its content are. `ProfileViewModelTest.kt` is named too, since step 7 changes what it tests.
+
+Exact changes in `issues/items/sp-bd7ccdad-6a8a-406d-8421-d018e4ee8f99.md`:
+
+- ````` `P/JournalContentState.kt`: the event's `spaceId`, the page's `unavailableProjects`. ````` became ````` `P/JournalContentState.kt`: the event's `spaceId`; `P/JournalState.kt`: `unavailableProjects` of the shown period and of `JournalPeriodContent`. `````
+- ````` `AccountTrashPage` gets `val unavailableProjects: List<String> = emptyList()`.⏎ ````` became ````` `AccountTrashPage` gets `val unavailableProjects: List<String> = emptyList()`.⏎- `AccountTrashRepository` also gets `val unavailableProjects: List<String> get() = emptyList()` and `suspend fun sharedCount(): Int = 0`, which `ProfileViewModel` adds to the count.⏎ `````
+- ````` tests `SempApprovalUseCasesTest.kt`, `SempProjectAgentModelsTest.kt` ````` became ````` tests `SempApprovalUseCasesTest.kt`, `SempProjectAgentModelsTest.kt`, `SempUseCasesTest.kt` (its fake repository needs `answerProposal`) `````
+- ````` `Journal{Action,ViewModel,ContentState,Mapping}.kt` ````` became ````` `Journal{Action,ViewModel,State,ContentState,Mapping}.kt` `````
+- ````` `MergedJournalRepositoryTest.kt` (new)⏎ ````` became ````` `MergedJournalRepositoryTest.kt` (new), `PersonScreensFixture.kt` (new)⏎ `````
+- ````` shared/data `MergedTrashRepository.kt` (new), shared/presentation ````` became ````` shared/data `MergedTrashRepository.kt` (new) and `HttpAccountTrashRepository.kt` (its mapping of a row and of the status of a restore becomes `internal` for it, and takes a schema that could not be read), shared/presentation `````
+- ````` tests `MergedTrashRepositoryTest.kt` (new), `TrashViewModelTest.kt`, ````` became ````` tests `MergedTrashRepositoryTest.kt` (new), `TrashViewModelTest.kt`, `ProfileViewModelTest.kt`, `AccountUnusedRepositories.kt` (its factory takes a trash repository), `````
+
 ## Actor and model
 
-Actor: claude-delegated-by-david, in thr_i2njp3g943 for the controller thr_47nas5ebvw. Model: claude-opus-5-6. Date: 2026-12-25.
+Actor: claude-delegated-by-david, in thr_i2njp3g943 for the controller thr_47nas5ebvw. Model: claude-opus-5-6. Date: 2026-12-25, *The files of the trash and of the diary* 2026-12-26.
