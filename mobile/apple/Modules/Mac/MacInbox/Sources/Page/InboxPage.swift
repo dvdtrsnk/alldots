@@ -66,7 +66,7 @@ struct InboxPage: View {
             }
             .observing(desk.day) { effect in
                 switch effect {
-                case .openItem(let itemId, let databaseKey):
+                case .openItem(let itemId, let databaseKey, _):
                     navigator.follow(.item(id: itemId, databaseKey: databaseKey), plain: .peek)
                 case .openEvent, .openInbox: break
                 }

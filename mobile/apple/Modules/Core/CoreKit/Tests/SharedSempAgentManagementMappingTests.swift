@@ -114,7 +114,9 @@ final class SharedSempAgentManagementMappingTests: XCTestCase {
             partialFailure: true,
             changeFailed: false,
             hasUnsavedInstructions: true,
-            refusedInstructions: [:]
+            refusedInstructions: [:],
+            proposed: SharedSDK.SempProposedText(text: "# Plan", savedByName: "Eva"),
+            answeringProposal: true
         )
 
         let state = SharedSempProjectAgentScreenModel.state(kotlin)
@@ -123,6 +125,8 @@ final class SharedSempAgentManagementMappingTests: XCTestCase {
         XCTAssertEqual([state.partialFailure, state.changeFailed], [true, false])
         XCTAssertEqual(state.saveState, .failed)
         XCTAssertFalse(state.canAnswerFinding)
+        XCTAssertEqual(state.proposed, CoreKit.SempProposedText(text: "# Plan", savedByName: "Eva"))
+        XCTAssertTrue(state.answeringProposal)
         XCTAssertEqual(state.servers.first?.connection, CoreKit.SempServerConnection(url: nil, sync: .ok))
         XCTAssertEqual(state.choice, CoreKit.SempServerChoice(phase: .loading))
         XCTAssertEqual(state.databases, [CoreKit.SempDatabaseRow(id: "d1", name: "Tasks", access: .read)])
@@ -156,7 +160,8 @@ final class SharedSempAgentManagementMappingTests: XCTestCase {
                 partialFailure: false,
                 changeFailed: false,
                 hasUnsavedInstructions: false,
-                refusedInstructions: [:]
+                refusedInstructions: [:],
+                proposed: nil, answeringProposal: false
             )
 
             XCTAssertEqual(SharedSempProjectAgentScreenModel.state(kotlin).canAnswerFinding, answerable)
