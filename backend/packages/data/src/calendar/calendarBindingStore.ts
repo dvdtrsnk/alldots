@@ -84,12 +84,10 @@ export async function getEventSource(
   client: Pool | PoolClient,
   spaceId: string,
   eventId: string,
-  options: { lock?: "share" } = {},
 ): Promise<SpaceEventBinding | null> {
   const { rows } = await client.query<Record<string, unknown>>(
     `SELECT ${BINDING_COLUMNS} FROM space_event_bindings
-      WHERE tenant_id = $1 AND event_id = $2 AND state = 'active' AND role IN ${SOURCE_ROLES_SQL}
-     ${options.lock === "share" ? "FOR SHARE" : ""}`,
+      WHERE tenant_id = $1 AND event_id = $2 AND state = 'active' AND role IN ${SOURCE_ROLES_SQL}`,
     [spaceId, eventId],
   );
   return rows[0] === undefined ? null : bindingOf(bindingRow.parse(rows[0]));

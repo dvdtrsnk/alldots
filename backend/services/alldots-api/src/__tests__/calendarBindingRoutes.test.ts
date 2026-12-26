@@ -24,6 +24,8 @@ import {
   type SpaceInvitationMailer,
 } from "@alldots/data";
 import { createDispatcher } from "../app.js";
+import { ROUTE_MATRIX } from "../routeMatrix.js";
+import { EXAMPLE_ID } from "../routeMatrix/exampleId.js";
 
 // Attaching an Event of an account calendar to a space and reading its binding, through the real dispatcher on a
 // runtime role pool.
@@ -324,6 +326,8 @@ describe("calendar binding routes", () => {
       expect(await inList(call(reader, "POST", `${space}/views/${views[0]!.id}/query`, {}))).toBe(lock);
       const timeline = `${space}/calendar/timeline?from=2026-11-26&to=2026-11-26&shape=compact`;
       expect(await inList(call(reader, "GET", timeline))).toBe(lock);
+      const agenda = `${space}/calendar/agenda?from=2026-11-26&direction=forward`;
+      expect(await inList(call(reader, "GET", agenda))).toBe(lock);
     }
 
     expect((await call(member, "DELETE", `${space}/items/${eventId}`)).status).toBeLessThan(300);
@@ -337,6 +341,83 @@ describe("calendar binding routes", () => {
       const listedTrash = trash.parse(await read(call(reader, "GET", `${space}/trash/items`)));
       expect(listedTrash.items.find((entry) => entry.item.id === eventId)?.item.calendarLock).toBe(lock);
     }
+  });
+
+  it("names every read of a space as one that carries calendarLock or one that answers no Event item", () => {
+    // Each of these is asked above.
+    const carriesLock = [
+      "GET /api/items/:id",
+      "POST /api/databases/:id/query",
+      "POST /api/views/:id/query",
+      "GET /api/trash/items",
+      "GET /api/calendar/timeline",
+      "GET /api/calendar/agenda",
+    ];
+    const exempt = {
+      definitionsAndSettings: [
+        "GET /api/schema",
+        "GET /api/databases",
+        "GET /api/databases/:id",
+        "GET /api/databases/:id/properties",
+        "GET /api/properties",
+        "GET /api/properties/:id",
+        "GET /api/views",
+        "GET /api/views/:id",
+        "GET /api/trash/databases",
+        "GET /api/calendar/feed-link",
+        "GET /api/calendar/write-through",
+        "GET /api/projects/:id/database-grants",
+        "GET /api/projects/:id/mcp-grants",
+        "GET /api/projects/:id/heartbeats",
+        "GET /api/projects/:id/agent-guidance",
+        "GET /api/projects/:id/agent-guidance/drift",
+        "GET /api/mcp-servers",
+      ],
+      // Hits, edges, counts and pointers a client opens with one of the reads above.
+      referencesToItems: [
+        "GET /api/search",
+        "GET /api/items/:id/relations",
+        "GET /api/items/:id/related",
+        "GET /api/items/:id/delete-impact",
+        "POST /api/databases/:id/facets",
+        "GET /api/sync/changes",
+        "GET /api/calendar/reminders",
+        "GET /api/calendar/calendars/:id/cancellation-impact",
+      ],
+      contentOfOneItem: [
+        "GET /api/items/:id/page",
+        "GET /api/items/:id/page.md",
+        "GET /api/items/:id/page/changes",
+        "GET /api/blobs/:id",
+        "GET /api/calendar/events/:id/attendance",
+        "GET /api/events/:id/bindings",
+      ],
+      otherRecords: [
+        "GET /api/events/:id/tasks",
+        "GET /api/events/:id/transcript-action-items",
+        "GET /api/transcripts",
+        "GET /api/transcripts/:id",
+        "GET /api/transcripts/:id/speakers",
+        "GET /api/transcripts/:id/speaker-candidates",
+        "GET /api/transcript-summaries",
+        "GET /api/mail/threads",
+        "GET /api/mail/threads/:id",
+        "GET /api/mail/messages/:id/content",
+        "GET /api/approval-requests",
+        "GET /api/approval-requests/:id",
+        "GET /api/approval-requests/count",
+        "GET /api/agent-runs",
+        "GET /api/agent-runs/:id",
+        "GET /api/agent-runs/:id/steps",
+        "GET /api/account/exports",
+        "GET /api/account/exports/:id/download",
+      ],
+    };
+    const reads = ROUTE_MATRIX.filter(
+      (route) => route.space !== undefined && (route.method === "GET" || /\/(query|facets)$/.test(route.path)),
+    ).map((route) => `${route.method} ${route.path.split("?")[0]!.replaceAll(EXAMPLE_ID, ":id")}`);
+
+    expect([...carriesLock, ...Object.values(exempt).flat()].sort()).toEqual(reads.sort());
   });
 
   it("lists every binding of the Event and answers the source of truth's details and switch", async () => {
