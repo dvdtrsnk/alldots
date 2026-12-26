@@ -23,7 +23,7 @@ import { lockActiveMembership, type MembershipRole } from "../../tenancy/members
 import { adoptBlobs, type SourceBlob } from "../blobReferences.js";
 import { withSpaceOptions } from "../copyRecord.js";
 import { listCopies } from "../copiesStore.js";
-import { deleteDoc, insertDoc } from "../pageDocs.js";
+import { deleteDoc, enqueuePageText, insertDoc } from "../pageDocs.js";
 import { deleteRecordProjectLinks, insertPersonalSpaceLinkIfAbsent } from "../personalSpaceLinksStore.js";
 import { readSystemSchema, requireDatabaseId, requireDefinition, type SystemSchema } from "../systemSchema.js";
 import { transferStorages, type TransferStorages } from "../transferStorage.js";
@@ -659,6 +659,7 @@ async function writePage(
     lastEditedByUser: null,
     content,
   });
+  enqueuePageText(client, itemId);
   changed.any = true;
 }
 

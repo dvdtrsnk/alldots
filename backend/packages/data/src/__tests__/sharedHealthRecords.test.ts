@@ -29,6 +29,7 @@ import { getItemById } from "../chokePoint/itemsStore.js";
 import { expandItemRelations } from "../chokePoint/relationExpansion.js";
 import type { CollectionMetadataResolver } from "../manifest/collectionMetadata.js";
 import { readSyncChangesSince } from "../sync/syncChangeLog.js";
+import { handleItemSearchPageTextTask } from "../search/pageTextJob.js";
 import { createSubpageWithClient } from "../docs/pageOperations.js";
 import { removePointerEdge, writePointerEdge } from "../projectTransfer/pointerEdges.js";
 import {
@@ -140,6 +141,7 @@ const HEALTH_JOBS = new Map<string, (pool: Pool, payload: unknown) => Promise<vo
   [CORE_TASK_NAMES.SYNC_SHARED_COPY, handleSyncSharedCopyTask],
   [CORE_TASK_NAMES.DELETE_SHARED_HEALTH_BYTES, handleDeleteSharedHealthBytesTask],
   [CORE_TASK_NAMES.ERASE_SHARED_HEALTH_OF_ACCOUNT, handleEraseSharedHealthOfAccountTask],
+  [CORE_TASK_NAMES.ITEM_SEARCH_PAGE_TEXT, handleItemSearchPageTextTask],
 ]);
 
 /** Runs the jobs that follow originals, erase copies and delete bytes, as the worker does, until none is left. */
@@ -1396,6 +1398,42 @@ describe("a sync that runs while the copy is ended", () => {
     await drain();
     expect(await idsIn(scene.shared.spaceId, made)).toBe(0);
     expect(await idsIn(scene.owner.tenantId, [scene.record, scene.file, scene.subpage])).toBe(3);
+  });
+});
+
+describe("the words of a copy's pages", () => {
+  /** The health records and subpages an editor of the space finds by the word. */
+  async function found(scene: Scene, q: string): Promise<string[]> {
+    const { rows } = await adminPool.query<{ id: string }>(
+      "SELECT id FROM databases WHERE tenant_id = $1 AND system AND owner_module_id = ANY($2::text[])",
+      [scene.shared.spaceId, ["healthRecords", "pages"]],
+    );
+    const hits: string[] = [];
+    for (const { id } of rows) {
+      const page = await asEditor(scene.shared, () => scene.space.cp.queryDatabaseItems(id, { q, limit: 20 }));
+      hits.push(...page.items.map((hit) => hit.id));
+    }
+    return hits;
+  }
+
+  it("find it, also after a change of the notes, until it is erased", async () => {
+    const scene = await newScene();
+    const { rows } = await adminPool.query<{ item_id: string }>(
+      "SELECT item_id FROM shared_health_record_items WHERE tenant_id = $1 AND source_item_id = $2",
+      [scene.shared.spaceId, scene.subpage],
+    );
+    const subpage = rows[0]!.item_id;
+    expect(await found(scene, "leg")).toContain(scene.copy);
+    expect(await found(scene, "Monday")).toContain(subpage);
+
+    await scene.owner.world.run(() => writePageTextBlocks(pool, scene.record, ["Rest the shoulder"]));
+    await drain();
+    expect(await found(scene, "shoulder")).toContain(scene.copy);
+
+    await takeOffProject(scene, scene.root);
+    await drain();
+    expect(await found(scene, "shoulder")).toEqual([]);
+    expect(await found(scene, "Monday")).toEqual([]);
   });
 });
 
