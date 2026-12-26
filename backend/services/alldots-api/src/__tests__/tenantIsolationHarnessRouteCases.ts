@@ -5263,6 +5263,16 @@ export const ROUTE_CASES: Record<string, RouteCase> = {
         POST(`/api/spaces/${id}/invitations/${invitationId}/revoke`),
       );
     }),
+  // B names a project of a space of A's and an item of A's own: the answer of unknown ids, and neither gets a row.
+  "bring a person or company into a shared project": () =>
+    leavesAUnchanged(async () => {
+      const { spaceId, projectId } = await spaceWithProject(a.member);
+      const before = await contentCounts(a.tenantId, spaceId);
+      await expectForeign404(b.member, [projectId, a.itemId], ([project, itemId]) =>
+        POST(`/api/shared-projects/${project}/copies`, { itemId }),
+      );
+      expect(await contentCounts(a.tenantId, spaceId)).toEqual(before);
+    }),
   "list space members": () =>
     leavesSpaceOfAUnchanged(async (space) => {
       await expectForeign404(b.member, [space.id], ([id]) => GET(`/api/spaces/${id}/members`));

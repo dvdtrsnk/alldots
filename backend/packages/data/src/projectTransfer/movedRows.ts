@@ -17,6 +17,7 @@ export type MovedTable =
   | "value_links"
   | "value_link_sources"
   | "agent_database_grants"
+  | "item_search_index"
   | "view_items"
   | "item_origins"
   | "project_mail_signals"
@@ -29,7 +30,11 @@ export type MovedTable =
   | "doc_snapshot_history"
   | "recording_requests"
   | "transcript_action_item_states"
-  | "item_automation";
+  | "item_automation"
+  | "mail_threads"
+  | "mail_message_meta"
+  | "mail_attachments"
+  | "mail_thread_aliases";
 
 const MAX_BATCH_ROWS = 1_000;
 const MAX_BATCH_CHARACTERS = 8_000_000;

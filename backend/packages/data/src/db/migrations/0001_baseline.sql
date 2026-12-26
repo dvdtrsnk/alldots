@@ -3170,7 +3170,9 @@ GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.project_mcp_grants TO alldots_
 -- What the move of a project copied instead of moving. A `person` and a `company` stay in the personal tenant
 -- (`original_id`) and have a copy in the space (`copy_id`). A `database` moved into the space (`original_id`) and has a
 -- copy of its columns in the personal tenant (`copy_id`) that holds its trashed rows. `base` holds the values the copy of
--- a person or company was made with, by which a member's change is told from the owner's.
+-- a person or company was last taken from the original with, by which a member's change is told from the owner's.
+-- `offer` holds what is being written into the space, recorded before the write and emptied once it is confirmed: a row
+-- of a person or company without a `base` is a copy that may not be there yet.
 CREATE TABLE public.project_transfer_copies (
     tenant_id uuid DEFAULT public.app_tenant_default() NOT NULL,
     space_tenant_id uuid NOT NULL,
@@ -3178,8 +3180,10 @@ CREATE TABLE public.project_transfer_copies (
     original_id uuid NOT NULL,
     copy_id uuid NOT NULL,
     base jsonb,
+    offer jsonb,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
-    CONSTRAINT project_transfer_copies_base_check CHECK (((base IS NULL) = (kind = ANY (ARRAY['database'::text, 'page'::text]))) AND ((base IS NULL) OR (jsonb_typeof(base) = 'object'::text))),
+    CONSTRAINT project_transfer_copies_base_check CHECK ((CASE WHEN (kind = ANY (ARRAY['database'::text, 'page'::text])) THEN (base IS NULL) ELSE ((base IS NOT NULL) OR ((kind = ANY (ARRAY['person'::text, 'company'::text])) AND (offer IS NOT NULL))) END) AND ((base IS NULL) OR (jsonb_typeof(base) = 'object'::text))),
+    CONSTRAINT project_transfer_copies_offer_check CHECK ((offer IS NULL) OR ((kind = ANY (ARRAY['person'::text, 'company'::text, 'page'::text])) AND (jsonb_typeof(offer) = 'object'::text))),
     CONSTRAINT project_transfer_copies_kind_check CHECK ((kind = ANY (ARRAY['person'::text, 'company'::text, 'database'::text, 'file'::text, 'page'::text])))
 );
 
