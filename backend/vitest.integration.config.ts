@@ -25,8 +25,8 @@ function integrationWorkers(): number {
   return Math.max(1, Math.min(6, Math.floor(availableParallelism() / 2)));
 }
 /**
- * Measured milliseconds per integration file, keyed by its path under `backend/`. Rewrite it from a JSON report with
- * `node scripts/update-integration-durations.mjs <report.json>` when files are added or their run time shifts.
+ * Measured milliseconds per integration file, keyed by its path under `backend/`. Rewrite it from CI logs with
+ * `node .github/scripts/integration-durations.mjs <log>…` when files are added or their run time shifts.
  */
 const durationsFile = fileURLToPath(
   new URL("./packages/data/src/testSupport/integrationFileDurations.json", import.meta.url),
