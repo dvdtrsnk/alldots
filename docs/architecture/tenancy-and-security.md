@@ -644,8 +644,8 @@ A request names a space through the space-scoped path `/api/spaces/<id>/api/<res
   path.
 - **Edge check.** After authentication and before the body is read, `resolveSpaceIdentity` reads the session user's
   `active` membership in the named tenant, which must be an `active` tenant of kind `space`. A user without one (not a
-  member, removed, left), a personal tenant and an unknown id are one 404 `not_found` with one body (only a write, a read
-  of a moved item or a page of the former owner of a space whose project came back is served instead, see
+  member, removed, left), a personal tenant and an unknown id are one 404 `not_found` with one body (some requests of the former
+  owner of a space whose project came back are served instead, see
   [Request handling](edges-io-and-errors.md#request-handling)). A `viewer` on a
   `write` route is refused 403 `space_read_only`, and an editor or a viewer on an `owner` route 403
   `space_owner_required`. The handler then runs in `runInSpace`, whose scope carries the acting

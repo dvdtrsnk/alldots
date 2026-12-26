@@ -458,6 +458,28 @@ describe("a late write to what moved", () => {
     expect(await pointersOf(owner.tenantId, task.id)).toHaveLength(1);
   });
 
+  it("says where an item is that the stored filter of a queried view names", async () => {
+    const owner = await newPerson();
+    const project = await newProject(owner);
+    const filter = { type: "relation_contains", property: "project", value: project.id };
+    const made = await call(owner, "POST", `/api/databases/${owner.world.databaseId("tasks")}/views`, {
+      name: "Of the garden",
+      type: "table",
+      config: { filter },
+    });
+    const view = `/api/views/${itemBody.pick({ id: true }).parse(made.body).id}/query`;
+    expect((await call(owner, "POST", view, {})).status).toBe(200);
+    const { spaceId } = await share(owner, project.id);
+
+    expect(await call(owner, "POST", view, {})).toMatchObject({
+      status: 410,
+      body: { error: { code: "item_moved", details: { itemId: project.id, spaceId } } },
+    });
+    // A filter the request sends takes the stored one's place.
+    const other = { type: "is_not_empty", property: "name" };
+    expect((await call(owner, "POST", view, { filter: other })).status).toBe(200);
+  });
+
   it("says a column the return renamed by its new key, wherever a late write names one", async () => {
     const owner = await newPerson();
     const project = await newProject(owner);

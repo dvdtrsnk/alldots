@@ -223,6 +223,7 @@ const PATCH_ROUTE = "PATCH /api/items/:id";
 const PERSONAL_ROUTE = "PUT /api/items/:id/personal";
 const HOST_PUT_ROUTE = "PUT /api/tasks/:id/host-events/:eventId";
 const COMPLETE_ROUTE = "PUT /api/tasks/:id/completed-in-event/:eventId";
+const VIEW_QUERY_ROUTE = "POST /api/views/:id/query";
 const SERIES_ROUTE = "PATCH /api/tasks/series/:seriesId";
 /** The fields of a series' template that each member of a space sets for themselves, on the series' task. */
 const SERIES_PERSONAL_FIELDS: ReadonlySet<string> = new Set(["notifications", "alarm"]);
@@ -343,12 +344,28 @@ function queryIds(req: IncomingMessage): string[] {
   return wholeIds(values.flatMap((value) => value.split(",")));
 }
 
+/** The ids of the filter a view's query reads from the view: the one it has stored, when the request sends none. */
+async function storedFilterIds(pool: Pool, request: FollowedRequest, tenantId: string): Promise<string[]> {
+  const viewId = request.params.id;
+  if (request.route !== VIEW_QUERY_ROUTE || !viewId || !uuid.safeParse(viewId).success) return [];
+  if (isRecord(request.body) && request.body.filter !== undefined) return [];
+  const user = userOf(request.session);
+  const place = (await listPlaces(pool, user)).find((candidate) => candidate.tenantId === tenantId);
+  if (!place) return [];
+  const view = await inPlace(user, place, () => createChokePoint(pool).getView(viewId));
+  return wholeIds(view?.config.filter);
+}
+
 /** Refuses a read whose query or filter names an item that another tenant of the user holds. */
 async function assertFilterNotMoved(pool: Pool, request: FollowedRequest, tenantId: string): Promise<void> {
   if (request.req.method !== "GET" && !FILTERED_READS.has(request.route)) return;
   // A query that names a space itself, as a mail view of a shared project, asks about that space.
   if (new URL(request.req.url ?? "/", "http://localhost").searchParams.has("spaceId")) return;
-  const named = [...wholeIds(request.body), ...queryIds(request.req)];
+  const named = [
+    ...wholeIds(request.body),
+    ...queryIds(request.req),
+    ...(await storedFilterIds(pool, request, tenantId)),
+  ];
   if (named.length === 0) return;
   const moved = await locateMovedItems(pool, userOf(request.session), tenantId, named);
   const [first] = moved;

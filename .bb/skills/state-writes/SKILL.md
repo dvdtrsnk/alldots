@@ -248,7 +248,7 @@ injection without the invariant written down.
       only a source on the "Trusted tenant sources" list supplies it.
 - [ ] No write sets `tenant_id` explicitly; the column default stamps it.
 - [ ] Existence and uniqueness checks are per tenant, and another tenant's id
-      gets the same outcome as a missing id.
+      gets the same outcome as a missing id, except as §5 says.
 - [ ] Cross-tenant system work runs inside each tenant in turn, not as one
       query over all tenants.
 - [ ] Every read that decides a write runs in the write's transaction with a
