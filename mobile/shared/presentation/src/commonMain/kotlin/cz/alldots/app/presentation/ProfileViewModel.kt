@@ -7,10 +7,12 @@ import cz.alldots.app.domain.AccountSummary
 import cz.alldots.app.domain.AuthRepository
 import cz.alldots.app.domain.NoOfflineStatus
 import cz.alldots.app.domain.OfflineStatusSource
+import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.RequestPasswordReset
 import cz.alldots.app.domain.SessionStatus
 import cz.alldots.app.domain.SignOut
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -39,8 +41,13 @@ class ProfileViewModel internal constructor(
     private val signOut: SignOut,
     changes: Flow<Unit> = emptyFlow(),
     offline: OfflineStatusSource = NoOfflineStatus,
+    /** How many deleted items the shared projects hold, which the row of the trash counts in. */
+    private val sharedDeleted: suspend () -> Int = { 0 },
 ) : ScreenViewModel<ProfileState, ProfileAction, ProfileEffect>(identity(auth)) {
     private var loadJob: Job? = null
+
+    /** The count of the shared tenants as last read, shown until the next read of it ends. */
+    private var sharedTrash = 0
 
     init {
         reloadOnChanges(changes) { load(quietly = true) }
@@ -70,14 +77,22 @@ class ProfileViewModel internal constructor(
         val keepShown = quietly && state.value.phase == ProfilePhase.CONTENT
         if (!keepShown) update { it.copy(phase = ProfilePhase.LOADING, failure = null) }
         loadJob = viewModelScope.launch {
+            val count = async { answer { RepositoryResult.Content(sharedDeleted()) } }
             val result = answer { account.summary() }
             ensureActive()
             update {
                 when (result) {
-                    is Answer.Done -> it.copy(phase = ProfilePhase.CONTENT, figures = result.value.toFigures())
+                    is Answer.Done ->
+                        it.copy(phase = ProfilePhase.CONTENT, figures = result.value.toFigures(sharedTrash))
                     is Answer.Rejected ->
                         if (keepShown) it else it.copy(phase = ProfilePhase.ERROR, failure = result.kind)
                 }
+            }
+            val counted = count.await()
+            ensureActive()
+            if (result is Answer.Done && counted is Answer.Done) {
+                sharedTrash = counted.value
+                update { it.copy(figures = result.value.toFigures(sharedTrash)) }
             }
         }
     }
@@ -124,11 +139,11 @@ private fun identity(auth: AuthRepository): ProfileState {
     )
 }
 
-private fun AccountSummary.toFigures() = ProfileFigures(
+private fun AccountSummary.toFigures(sharedTrash: Int) = ProfileFigures(
     activeSessions = activeSessions,
     mailAccountCount = mailAccountCount,
     mailAccountsNeedingReauth = mailAccountsNeedingReauth,
-    trashCount = trashItems + trashDatabases,
+    trashCount = trashItems + trashDatabases + sharedTrash,
     problemCount = problemCount,
     aiCostMonthUsd = aiCostMonthUsd,
 )

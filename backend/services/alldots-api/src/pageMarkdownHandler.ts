@@ -9,7 +9,7 @@ import {
 } from "@alldots/data";
 import type { GenericOperationGateway } from "@alldots/application";
 import { runInTenant, type CapabilityId, type GenericApplicationPort } from "@alldots/shared";
-import { refuseMovedPage, writeMovedPage } from "./adapter/movedItems.js";
+import { refuseMovedPage, writeMovedPage } from "./adapter/movedPages.js";
 import { openRequestScope, type RequestScope } from "./adapter/requestScope.js";
 import { dispatchGenericOperation, restActor } from "./adapter/genericBinding.js";
 import { statusForError, toErrorResponseBody } from "./adapter/errorContract.js";

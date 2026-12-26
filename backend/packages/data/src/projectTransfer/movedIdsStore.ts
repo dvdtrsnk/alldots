@@ -9,6 +9,7 @@ export const MOVED_ID_KINDS = [
   "item",
   "file",
   "document",
+  "blob",
   "optionKey",
   "propertyKey",
 ] as const;

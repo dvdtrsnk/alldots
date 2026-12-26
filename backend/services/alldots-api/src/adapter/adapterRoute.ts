@@ -6,6 +6,7 @@ import {
   ChokePointError,
   describeModuleToolFailure,
   ForbiddenError,
+  isEndedProjectSpace,
   NotFoundError,
   RateLimitedError,
   resolveSpaceIdentity,
@@ -21,10 +22,10 @@ import {
   answerFromEndedSpace,
   enteringRequest,
   answerBeforeRoute,
-  settlingPointers,
   type FollowedRequest,
   type RouteAnswer,
 } from "./movedItems.js";
+import { settlingPointers } from "./movedPointers.js";
 import { databaseErrorResponse, toErrorResponseBody, statusForError } from "./errorContract.js";
 import { toItemEnvelopeWithBlobs } from "./itemEnvelope.js";
 import { logger } from "../logger.js";
@@ -195,6 +196,8 @@ export function createAdapterRequestListener(
           spaceId === undefined ? undefined : await resolveSpaceIdentity(pool, sessionIdentity, spaceId, options.space);
       } catch (error) {
         if (!(error instanceof NotFoundError) || spaceId === undefined) throw error;
+        // Only the former owner's request is read: anybody else's is refused whatever its body holds.
+        if (!(await isEndedProjectSpace(pool, sessionIdentity.user.id, spaceId))) throw error;
         const request = followed(await readRequest());
         const answer = request && (await answerFromEndedSpace(pool, request, spaceId, execute));
         if (!answer) throw error;

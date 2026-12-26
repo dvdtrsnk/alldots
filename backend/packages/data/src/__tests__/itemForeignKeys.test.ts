@@ -52,6 +52,17 @@ interface ItemKey {
 
 const KEYS: ItemKey[] = [
   {
+    table: "shared_mail_messages",
+    column: "email_id",
+    behaviour: "cascade",
+    insert: (c, id, s) =>
+      c.query("INSERT INTO shared_mail_messages (email_id, user_id, source_email_id) VALUES ($1, $2, $3)", [
+        id,
+        s.userId,
+        randomUUID(),
+      ]),
+  },
+  {
     table: "agent_database_grants",
     column: "project_item_id",
     behaviour: "cascade",

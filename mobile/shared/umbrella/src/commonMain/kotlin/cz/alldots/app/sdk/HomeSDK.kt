@@ -34,6 +34,8 @@ import cz.alldots.app.data.HttpPushRepository
 import cz.alldots.app.data.HttpSearchRepository
 import cz.alldots.app.data.HttpSpacesRepository
 import cz.alldots.app.data.InMemoryPlaceholderRepository
+import cz.alldots.app.data.MergedHabitsRepository
+import cz.alldots.app.data.MergedTaskRepository
 import cz.alldots.app.data.OfflineLayer
 import cz.alldots.app.data.OfflineWarmup
 import cz.alldots.app.data.SharedContent
@@ -52,6 +54,7 @@ import cz.alldots.app.domain.LoadPlaceholderItems
 import cz.alldots.app.domain.MailSpaceSharing
 import cz.alldots.app.domain.MailThreadListCache
 import cz.alldots.app.domain.MailThreadQuery
+import cz.alldots.app.domain.NamedEventMerges
 import cz.alldots.app.domain.NoMailThreadListCache
 import cz.alldots.app.domain.NoOfflineStatus
 import cz.alldots.app.domain.RepositoryResult
@@ -62,7 +65,6 @@ import cz.alldots.app.domain.ServerEnvironments
 import cz.alldots.app.domain.SessionStatus
 import cz.alldots.app.domain.SpaceSearch
 import cz.alldots.app.domain.SpaceSearches
-import cz.alldots.app.domain.SpaceTodayTasks
 import cz.alldots.app.domain.SpaceZones
 import cz.alldots.app.domain.SyncChanges
 import cz.alldots.app.domain.SyncMailThreadList
@@ -90,6 +92,7 @@ import cz.alldots.app.presentation.LoginViewModel
 import cz.alldots.app.presentation.OverviewViewModel
 import cz.alldots.app.presentation.OverviewViewModelFactory
 import cz.alldots.app.presentation.PlayerSeats
+import cz.alldots.app.presentation.ProjectChoices
 import cz.alldots.app.presentation.SearchViewModel
 import cz.alldots.app.presentation.SessionViewModel
 import cz.alldots.app.presentation.SettingsViewModel
@@ -228,7 +231,14 @@ class HomeSDK(
     )
 
     /** The profile and the account screens below it. */
-    val account: AccountSDK = AccountSDK.create(auth.api, auth, collectionReads, offline ?: NoOfflineStatus)
+    val account: AccountSDK = AccountSDK.create(
+        auth.api,
+        auth,
+        collectionReads,
+        offline ?: NoOfflineStatus,
+        shared,
+        syncChanges.changesOfSpaces(SyncTopic.ITEMS),
+    )
 
     /** The shared spaces of the person: the list with its invitations, and the settings of one space. */
     val spaces: SpacesSDK = SpacesSDK.create(auth.api)
@@ -317,7 +327,7 @@ class HomeSDK(
                 inboxRepository,
                 inboxRepository,
                 attachmentFiles,
-                InboxSpaces(spacesRepository, HttpInboxSpaceRepository(auth.api)) { spaceId -> space(spaceId).catalog },
+                InboxSpaces(shared.sharedProjects, HttpInboxSpaceRepository(auth.api), shared.tenants),
                 auth.api.changes.events,
                 auth.api.lostSpaces,
             ),
@@ -355,29 +365,34 @@ class HomeSDK(
         null
     }
     internal val eventMerges: EventMergeRepository? =
-        if (offersSpaces) HttpEventMergeRepository(auth.api) else null
+        if (offersSpaces) NamedEventMerges(HttpEventMergeRepository(auth.api), shared.sharedProjects) else null
 
-    private val workViewModels = WorkViewModelFactory(
-        work.tasks,
-        work.details,
-        work.catalog,
-        auth.api.changes,
-        DetailRepositories(work.attendance, HttpHabitsRepository(auth.api)),
-        merge(syncChanges.changes(SyncTopic.CALENDAR), syncChanges.changes(SyncTopic.INVITATIONS)),
-        calendarChanges,
-        undo,
-        auth.api.enabledAppModules,
-        spaces = SpaceTodayTasks(
-            spacesRepository,
-            { spaceId -> space(spaceId).tasks },
-            { spaceId -> space(spaceId).items },
-            { (auth.status.value as? SessionStatus.SignedIn)?.session?.user?.id },
-        ),
-        lostSpaces = auth.api.lostSpaces,
-        spaceChanges = syncChanges.changesOfSpaces(SyncTopic.ITEMS),
-        sharing = eventSharing,
-        merges = eventMerges,
-    )
+    // The habits of the person's own tenant and of every shared project.
+    private val mergedHabits =
+        MergedHabitsRepository(HttpHabitsRepository(auth.api), shared) { HttpHabitsRepository(space(it).api) }
+
+    private val workViewModels = MergedTaskRepository(work.tasks, shared) { space(it).tasks }.let { tasks ->
+        WorkViewModelFactory(
+            tasks,
+            tenantItems,
+            shared.catalog,
+            auth.api.changes,
+            DetailRepositories(work.attendance, mergedHabits),
+            merge(syncChanges.changes(SyncTopic.CALENDAR), syncChanges.changes(SyncTopic.INVITATIONS)),
+            calendarChanges,
+            undo,
+            auth.api.enabledAppModules,
+            lists = tasks,
+            tenants = shared.tenants,
+            me = { (auth.status.value as? SessionStatus.SignedIn)?.session?.user?.id },
+            directoryOf = { space(it).directory },
+            lostSpaces = auth.api.lostSpaces,
+            spaceChanges = syncChanges.changesOfSpaces(SyncTopic.ITEMS),
+            sharing = eventSharing,
+            merges = eventMerges,
+            choices = ProjectChoices(Tenant.Personal, shared.catalog, shared.moves),
+        )
+    }
 
     /** The Tasks screen. [today] is `yyyy-MM-dd`, asked again whenever the screen groups its tasks. */
     fun tasksViewModel(today: () -> String, start: TasksStart): TasksViewModel =
@@ -396,7 +411,7 @@ class HomeSDK(
         syncChanges,
         threadLists,
         undo,
-        MailSpaceSharing(spacesRepository, HttpMailSpaceRepository(auth.api)) { spaceId -> space(spaceId).catalog },
+        MailSpaceSharing(shared.sharedProjects, HttpMailSpaceRepository(auth.api), shared.catalog),
     )
 
     /** The mail signals of a project: which people, domains and keywords mark its threads. */
@@ -425,7 +440,7 @@ class HomeSDK(
     val serverEnvironment: ServerEnvironmentSDK = ServerEnvironmentSDK(viewModels)
 
     /** The diary. */
-    val journal: JournalSDK = JournalSDK(auth.api, attachmentFiles)
+    val journal: JournalSDK = JournalSDK(auth.api, attachmentFiles, shared, spaceZones, syncChanges)
 
     /** The note editor of pages, Journal periods and texts kept elsewhere. */
     val noteEditor: NoteEditorSDK = NoteEditorSDK(auth.api, pageChanges, undo)
@@ -450,26 +465,41 @@ class HomeSDK(
         auth.api,
         syncChanges,
         calendarChanges,
-        work.details,
+        tenantItems,
         undo,
         spacesRepository,
         spaceZones,
         searchEverywhere,
         { spaceId -> space(spaceId).calendars },
         auth.api.lostSpaces,
-    )
+        shared,
+    ) { (auth.status.value as? SessionStatus.SignedIn)?.session?.user?.id }
 
     /** The assistant: the chat and its history, the status of Semp, runs, approvals, a project's agent and the bubble. */
-    val semp: SempSDK = SempSDK(auth.api, syncChanges, spacesRepository, { spaceId -> space(spaceId).approvals })
+    val semp: SempSDK = SempSDK(
+        auth.api,
+        syncChanges,
+        spacesRepository,
+        { spaceId -> space(spaceId).approvals },
+        shared,
+        { spaceId -> space(spaceId).api },
+    )
 
     /** The habits: the series the person tracks, with their streaks and days. */
-    val habits: HabitsSDK = HabitsSDK(auth.api)
+    val habits: HabitsSDK = HabitsSDK(auth.api, mergedHabits, syncChanges)
 
     /** App blocking: its settings and the pause before opening another app. */
     val appBlocking: AppBlockingSDK = AppBlockingSDK(auth.api)
 
     /** The recordings, the recorder, the transcript and the page of an event. */
-    val recordings: RecordingsSDK = RecordingsSDK.create(auth.api, work.details, recorder, playerSeats)
+    val recordings: RecordingsSDK = RecordingsSDK.create(
+        auth.api,
+        work.details,
+        recorder,
+        playerSeats,
+        shared,
+        syncChanges,
+    )
 }
 
 /** The screens of the generic collection engine; [HomeSDK.collections] hands it out. */

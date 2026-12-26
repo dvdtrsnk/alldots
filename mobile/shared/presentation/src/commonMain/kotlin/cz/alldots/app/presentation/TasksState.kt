@@ -53,7 +53,7 @@ data class TaskRow(
     val spaceId: String? = null,
     /** The member can only read the space the task is in: the row offers no change. */
     val readOnly: Boolean = false,
-    /** The task can be deleted from the list it is shown in; a task of a space is deleted in its space only. */
+    /** The task can be deleted from the list it is shown in; a viewer of its tenant cannot. */
     val canDelete: Boolean = true,
     /** The task can become a subtask of the task shown above it on its level. */
     val canIndent: Boolean = false,
@@ -61,23 +61,16 @@ data class TaskRow(
     val nestTargets: List<String> = emptyList(),
     /** The task is a subtask and can move one level up. */
     val canOutdent: Boolean = false,
+    /** The row's project is the root of a shared one. */
+    val projectShared: Boolean = false,
+    /** Who a task of a shared project is assigned to, as far as the members list named them. */
+    val assignees: List<MemberView> = emptyList(),
 )
 
 /** A task just moved to the trash, which the person can still bring back, the first of [count] deleted together. */
 data class DeletedTask(val id: String, val title: String, val count: Int = 1)
 
 data class TaskGroup(val kind: TaskSectionKind, val rows: List<TaskRow>)
-
-/**
- * The tasks of today that a shared space holds in the member's day, in the order the space's query answered; the Today
- * tab lists one group below the personal ones for each space. [readOnly] is a viewer, whose rows do not change.
- */
-data class SpaceTaskGroup(
-    val spaceId: String,
-    val spaceName: String,
-    val readOnly: Boolean,
-    val rows: List<TaskRow>,
-)
 
 /**
  * One choice of the filter sheet and the number of tasks it leaves. [ancestors] are the names above the project, the
@@ -89,6 +82,9 @@ data class TaskFilterOption(
     val color: String?,
     val count: Int,
     val ancestors: List<String> = emptyList(),
+    /** The shared space the project lives in; `null` for the person's own tenant. */
+    val spaceId: String? = null,
+    val isShared: Boolean = false,
 )
 
 /**
@@ -97,8 +93,7 @@ data class TaskFilterOption(
  * leaves, grouped by day, and [matchesNothing] says a filter or the [search] text hid every task. [switching] is a
  * tab whose tasks are still on their way, while the list shows the ones it had. [newTaskDate] is the day a task added
  * here starts on (`null` is no day). [saving] is a task being created or changed that the server has not answered
- * yet. [spaceGroups] list the tasks of the spaces the person is in, [unavailableSpaces] the spaces that did not
- * answer. [notice] is a failed write; the list shows what the server holds again. [deleted] is the task deleted last,
+ * yet. [notice] is a failed write; the list shows what the server holds again. [deleted] is the task deleted last,
  * offered back for a moment.
  */
 data class TasksState(
@@ -117,10 +112,6 @@ data class TasksState(
     val newTaskDate: String? = null,
     val saving: Boolean = false,
     val groups: List<TaskGroup> = emptyList(),
-    /** The Today tab's tasks of each shared space, below [groups]; empty on every other tab. */
-    val spaceGroups: List<SpaceTaskGroup> = emptyList(),
-    /** The names of the spaces whose tasks could not be read; the list shows the others and says so. */
-    val unavailableSpaces: List<String> = emptyList(),
     val openCount: Int = 0,
     val projectOptions: List<TaskFilterOption> = emptyList(),
     val projectAllCount: Int = 0,
@@ -132,6 +123,15 @@ data class TasksState(
     val inSpace: Boolean = false,
     /** The member can only read: the list offers no create, edit, delete or reorder. */
     val readOnly: Boolean = false,
+    /** The signed-in person. */
+    val me: String? = null,
+    /** The names of the shared projects whose tasks could not be read and so are not listed. */
+    val unavailableProjects: List<String> = emptyList(),
+    val assignedToMeOnly: Boolean = false,
+    /** Whether there is a shared project, and so a filter to the tasks assigned to the person. */
+    val offersAssignedToMe: Boolean = false,
+    /** The move of a task to a project of another tenant. */
+    val move: ItemMoveView = ItemMoveView(),
 ) {
-    val filterActive: Boolean get() = projectId != null || flaggedOnly || habitsOnly
+    val filterActive: Boolean get() = projectId != null || flaggedOnly || habitsOnly || assignedToMeOnly
 }

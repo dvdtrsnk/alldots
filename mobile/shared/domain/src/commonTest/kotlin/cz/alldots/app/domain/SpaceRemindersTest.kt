@@ -5,6 +5,7 @@ import cz.alldots.app.core.AccountProblemsLevel
 import cz.alldots.app.core.FailureKind
 import cz.alldots.app.core.SearchGroupType
 import cz.alldots.app.core.SpaceRole
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.test.runTest
 import kotlinx.datetime.Instant
 import kotlin.test.Test
@@ -150,6 +151,65 @@ class SpaceRemindersTest {
         )
 
         for (case in cases) assertEquals(unavailable, case(NOW, TODAY))
+    }
+
+    @Test
+    fun anItemTheKeptPersonalAnswerStillHoldsIsPlannedAsTheSpaceHasIt() = runTest {
+        val loaded = load(
+            window(spaceEvent("moved", "own")),
+            FAMILY to RepositoryResult.Content(window(spaceEvent("moved", "shared", at = "12:00"))),
+        )
+
+        val planned = loaded.planned()
+
+        assertEquals(listOf("s1" to "2026-10-16T09:30:00Z"), planned.map { it.spaceId to "${it.fireAt}" })
+    }
+
+    @Test
+    fun aTaskThatIsShownWithoutItsNotificationsPlansNothing() = runTest {
+        val silent = spaceTask("somebody-elses").copy(notifications = false, alarm = false)
+        val loaded = load(window(), FAMILY to RepositoryResult.Content(window(silent)))
+
+        assertEquals(emptyList(), loaded.planned())
+    }
+
+    @Test
+    fun theWindowsOfAllTenantsAreReadSideBySideAndTogetherOnlyBesideASpace() = runTest {
+        for (spaces in listOf(listOf(FAMILY, CLUB), emptyList())) {
+            // The windows of October and November of every tenant.
+            val expected = (spaces.size + 1) * 2
+            var asked = 0
+            val all = CompletableDeferred<Unit>()
+            fun gated(): CalendarRepository = object : CalendarRepository by RecordingCalendarRepository(window()) {
+                override suspend fun window(from: CalendarDay, to: CalendarDay): RepositoryResult<CalendarWindow> {
+                    asked += 1
+                    if (asked == expected) all.complete(Unit)
+                    all.await()
+                    return RepositoryResult.Content(window())
+                }
+            }
+            var together = 0
+            val calendars = object : SpaceReminderCalendars {
+                override suspend fun active() =
+                    RepositoryResult.Content(spaces.map { SpaceReminderCalendar(it, gated()) })
+
+                override suspend fun <T> together(reads: suspend () -> T): T {
+                    together += 1
+                    return reads()
+                }
+            }
+            val sleep = RecordingSleepRepository(
+                overviewResult = RepositoryResult.Content(
+                    SleepOverview(sampleSettings().copy(enabled = false), emptyList(), null),
+                ),
+            )
+
+            val plan = LoadDeviceReminders(gated(), sleep, StoredPrefs, calendars)(NOW, TODAY)
+
+            assertIs<RepositoryResult.Content<List<UpcomingReminder>>>(plan)
+            assertEquals(expected, asked)
+            assertEquals(if (spaces.isEmpty()) 0 else 1, together)
+        }
     }
 }
 

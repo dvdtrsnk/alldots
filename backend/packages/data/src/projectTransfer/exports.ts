@@ -25,6 +25,9 @@ export {
   type OwnPointers,
   removePointerEdge,
   writePointerEdge,
+  listPointerRivals,
+  runRefusingPointerRivals,
+  removePointers,
   type PointerEdgeRequest,
 } from "./pointerEdges.js";
 export { readReturnedPages, type ReturnedPageSummary } from "./returnedPagesStore.js";
@@ -34,3 +37,6 @@ export { MovedCreateError } from "./movedCreateKeysStore.js";
 export { listStoredResponses, runWithAdoptedResponses } from "../idempotency/idempotentResponsesStore.js";
 export { bringIntoSharedProject } from "./syncSharedCopy.js";
 export { findActionItemTask } from "../transcription/transcriptActionItems.js";
+export { readTaskHostEvents } from "../tasks/taskHostEventRouteHandlers.js";
+export { completeTaskInMovedEvent } from "../tasks/completeInMovedEvent.js";
+export { renameColumns } from "./renamedColumns.js";

@@ -1,8 +1,10 @@
 // A change of a bound space Event that the member's calendar overwrote or deleted before its push reached it: what of it
 // is lost, and the notification that tells the member of the calendar. The push job and the sync pass tell it alike.
+import { randomUUID } from "node:crypto";
 import type { PoolClient } from "pg";
 import { getTenantUserId } from "../../auth/usersStore.js";
-import { writeNotification } from "../../notifications/notify.js";
+import { writeNotification, type BodyListEntry } from "../../notifications/notify.js";
+import { getSystemTimezone } from "../../systemSettings.js";
 import { assertValidTimezone } from "../../timezone.js";
 import type { ItemRow } from "../../types.js";
 import { copiedEndDate } from "../duplicateCalendarItem.js";
@@ -15,11 +17,16 @@ import {
   EVENT_EXCEPTION_DATES_PROPERTY_KEY,
   EVENT_RECURRENCE_ID_PROPERTY_KEY,
   EVENT_RECURRENCE_RULE_PROPERTY_KEY,
+  exclusionsAt,
   formatLocalStart,
+  isRegularEntry,
   readEventTimeZone,
+  readExceptionDates,
+  withinExceptionDatesLimit,
   type LocalStart,
 } from "../syncedEventFields.js";
 import type { RemoteEventFields } from "./adapter.js";
+import { replacedValues, type ReplacedValue } from "./boundEventDay.js";
 import { PRIVATE_DETAIL_KEYS } from "./boundEventPushHooks.js";
 import { accountCalendarName } from "./calendarChangeNotifications.js";
 import {
@@ -56,6 +63,62 @@ export interface OverwrittenChange {
   version: string;
 }
 
+/** The values of the space that a member's version replaced, which the member is told. */
+export interface ReplacedNotice {
+  eventItemId: string;
+  name: string | null;
+  values: ReplacedValue[];
+}
+
+/** What a member's version is about to write into an item of the space. */
+export interface VersionWrite {
+  item: ItemRow;
+  patch: Record<string, unknown>;
+  /** The series item of an exception, `null` of a series or single Event. */
+  series: Record<string, unknown> | null;
+  /** The version the member's change was made on. */
+  madeOn: RemoteEventFields;
+  spaceZone: string;
+  /** The values a sync of this copy brought into the item. */
+  brought?: Partial<RemoteEventFields> | null;
+}
+
+/** What the write `write` takes from the item and its member is to be told, `null` when it takes nothing. */
+export function replacedBy({ item, patch, series, madeOn, spaceZone, brought }: VersionWrite): ReplacedNotice | null {
+  const isOverride = item.properties[EVENT_SERIES_ID_PROPERTY_KEY] !== undefined;
+  const before = localEventFields(item.properties, spaceZone, isOverride);
+  const after = localEventFields({ ...item.properties, ...patch }, spaceZone, isOverride);
+  if (before === null || after === null) return null;
+  const day = boundDayOf(item.properties);
+  const own = series === null || day === null ? null : localEventFields(series, spaceZone, false);
+  // A timed version without a zone is in the item's.
+  const zoned = madeOn.timeFrom === null ? madeOn : { ...madeOn, timeZone: madeOn.timeZone ?? before.timeZone };
+  const given = own === null || day === null ? null : seriesFieldsOnDay(own, day);
+  const values = replacedValues({ before, after, madeOn: zoned, given, brought: brought ?? null });
+  return values.length === 0 ? null : { eventItemId: item.id, name: after.name, values };
+}
+
+/** The `replaced` of an outcome for the write `write`, which is about to be made in this transaction. */
+export async function replacedIn(
+  client: PoolClient,
+  write: Omit<VersionWrite, "spaceZone">,
+): Promise<{ replaced?: ReplacedNotice[] }> {
+  const notice = replacedBy({ ...write, spaceZone: await getSystemTimezone(client) });
+  return notice === null ? {} : { replaced: [notice] };
+}
+
+const WEEKDAY_KEYS = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"] as const;
+
+function bodyEntryOf(replaced: ReplacedValue): BodyListEntry {
+  if (replaced.kind === "text") return { key: "calendarChange.value.text", params: { value: replaced.value } };
+  if (replaced.kind === "rule") return { key: "calendarChange.value.rule", params: { value: replaced.value } };
+  const weekday = WEEKDAY_KEYS[new Date(`${replaced.date}T00:00:00Z`).getUTCDay()];
+  const paramKeys = { day: `calendarChange.weekday.${weekday}` };
+  return replaced.time === null
+    ? { key: "calendarChange.value.allDay", paramKeys }
+    : { key: "calendarChange.value.timed", params: { time: replaced.time }, paramKeys };
+}
+
 /** The calendar of the source's member that a change was for. */
 export interface OverwritingCalendar {
   ids: CalendarSyncIds;
@@ -81,9 +144,29 @@ export function boundEventFields(target: PushedSpaceEvent, state: BoundRemoteEve
   if (target.privateDetails) {
     for (const key of PRIVATE_DETAIL_KEYS) assignBaseField(fields, base, key);
   }
-  if (isOverride && fields.recurrenceId === null) fields.recurrenceId = base.recurrenceId;
+  // An exception is written under the start it has, whatever the item names.
+  if (isOverride && base.recurrenceId !== null) fields.recurrenceId = base.recurrenceId;
   if (fields.timeFrom === null && readEventTimeZone(item.properties) === null) fields.timeZone = base.timeZone;
+  if (!isOverride) fields.exceptionDates = withKeptExclusions(fields, base);
   return withoutDerivedEnd(fields, base);
+}
+
+/**
+ * The series' `exceptionDates` as they are sent: with the regular entries this copy has and the list lacks, whose days
+ * came back in the space. Only the push of such a day lifts its exclusion at the provider. A rule that replaces the
+ * copy's has none of them.
+ */
+function withKeptExclusions(fields: RemoteEventFields, base: RemoteEventFields): LocalStart[] | null {
+  if (base.recurrenceRule !== fields.recurrenceRule) return fields.exceptionDates;
+  const listed = fields.exceptionDates ?? [];
+  const listedDays = new Set(
+    listed.filter((entry) => isRegularEntry(entry, fields.timeFrom, fields.timeZone)).map(dayOfStart),
+  );
+  const lacking = (base.exceptionDates ?? []).filter(
+    (entry) => isRegularEntry(entry, base.timeFrom, base.timeZone) && !listedDays.has(dayOfStart(entry)),
+  );
+  const kept = exclusionsAt(lacking, base.timeFrom, fields.timeFrom, fields.timeZone);
+  return kept === null ? fields.exceptionDates : withinExceptionDatesLimit([...new Set([...listed, ...kept])]);
 }
 
 function assignBaseField(fields: RemoteEventFields, base: RemoteEventFields, key: string): void {
@@ -100,12 +183,26 @@ export function boundDayOf(occurrence: Record<string, unknown>): string | null {
 
 /**
  * The original start of an occurrence item in the series the calendar holds as `state`: its day at the time that series
- * starts. The start the item names can be that of the series in the calendar that was the source before.
+ * starts, for the start the item names can be that of the series in the calendar that was the source before. An extra
+ * date keeps the start the item names: the calendar's series or the space's `exceptionDates` excludes exactly that one.
  */
-export function boundStartOf(occurrence: Record<string, unknown>, state: BoundRemoteEvent): LocalStart | null {
+export function boundStartOf(
+  occurrence: Record<string, unknown>,
+  state: BoundRemoteEvent,
+  series: Readonly<Record<string, unknown>>,
+): LocalStart | null {
   const day = boundDayOf(occurrence);
   if (day === null) return null;
-  return formatLocalStart({ date: day, time: textOf(snapshotFields(state.baseSnapshot).timeFrom) });
+  const base = baseFieldsOf(snapshotFields(state.baseSnapshot));
+  const regular = formatLocalStart({ date: day, time: base.timeFrom });
+  const named = textOf(occurrence[EVENT_RECURRENCE_ID_PROPERTY_KEY]);
+  if (named === null || typeof occurrence[EVENT_OCCURRENCE_DATE_PROPERTY_KEY] === "string") return regular;
+  if (isRegularEntry(named, base.timeFrom, base.timeZone)) return regular;
+  const excluded = [
+    ...(base.exceptionDates ?? []),
+    ...(readExceptionDates(series[EVENT_EXCEPTION_DATES_PROPERTY_KEY]) ?? []),
+  ];
+  return excluded.includes(named) ? named : regular;
 }
 
 /** What the series with `fields` gives `day`. */
@@ -123,16 +220,20 @@ export interface BoundDayFields {
 /**
  * The fields of an occurrence item the provider has no exception for, as an exception of the series the calendar holds
  * as `state` would have them, beside those its space series gives the day. What the member keeps for themselves is the
- * snapshot's in both, so it is never a difference; for a restored day it is what was kept when its trash deleted the
- * exception, if anything was. `null` without a readable date.
+ * snapshot's in both, so it is never a difference; for a restored day it is that of `kept`, the version its trash
+ * deleted, if one was kept. `null` without a readable date.
  */
-export function boundDayFields(event: PushedSpaceEvent, state: BoundRemoteEvent): BoundDayFields | null {
+export function boundDayFields(
+  event: PushedSpaceEvent,
+  state: BoundRemoteEvent,
+  kept: RemoteEventFields | null = null,
+): BoundDayFields | null {
   const { item, series } = event;
-  const start = boundStartOf(item.properties, state);
+  const start = series === null ? null : boundStartOf(item.properties, state, series.properties);
   if (series === null || start === null) return null;
   const day = dayOfStart(start);
-  const kept = event.restoresDay ? state.keptDays?.[day] : undefined;
-  const onDay = { ...seriesFieldsOnDay(baseFieldsOf(snapshotFields(state.baseSnapshot)), day), ...kept };
+  const own = kept === null ? {} : { description: kept.description, url: kept.url, alertMinutes: kept.alertMinutes };
+  const onDay = { ...seriesFieldsOnDay(baseFieldsOf(snapshotFields(state.baseSnapshot)), day), ...own };
   const given: Record<string, unknown> = {
     ...series.properties,
     date: day,
@@ -207,15 +308,35 @@ export function isLossTold(event: PushedSpaceEvent, state: BoundRemoteEvent): bo
 export async function settleDeletedChanges(
   client: PoolClient,
   calendar: OverwritingCalendar,
-  { lost = [], overwritten = [] }: { lost?: readonly PushedSpaceEvent[]; overwritten?: readonly OverwrittenChange[] },
+  {
+    lost = [],
+    overwritten = [],
+    replaced = [],
+  }: {
+    lost?: readonly PushedSpaceEvent[];
+    overwritten?: readonly OverwrittenChange[];
+    replaced?: readonly ReplacedNotice[];
+  },
   read: StoredRead,
 ): Promise<void> {
+  await notifyReplaced(client, calendar, replaced);
   for (const event of lost) await tellCancelledChange(client, calendar, event, read);
   for (const { calendarItemId, eventItemId, name, version } of overwritten) {
     // The other calendar may be of another account of the member.
     const accountItemId = await getAccountOfCalendar(client, calendar.ids, calendarItemId);
     if (accountItemId === null) continue;
     await notifyOverwritten(client, { ...calendar, calendarItemId, accountItemId }, eventItemId, name, version);
+  }
+}
+
+/** Tells the member what their versions replaced. A new name each, as a state without an ETag names no version. */
+export async function notifyReplaced(
+  client: PoolClient,
+  calendar: OverwritingCalendar,
+  replaced: readonly ReplacedNotice[],
+): Promise<void> {
+  for (const { eventItemId, name, values } of replaced) {
+    await notifyOverwritten(client, calendar, eventItemId, name, `replaced:${randomUUID()}`, values);
   }
 }
 
@@ -226,6 +347,7 @@ export async function notifyOverwritten(
   eventItemId: string,
   eventName: string | null,
   transitionInstance: string,
+  values: readonly ReplacedValue[] = [],
 ): Promise<void> {
   const userId = await getTenantUserId(client);
   if (userId === null) {
@@ -236,8 +358,9 @@ export async function notifyOverwritten(
     userId,
     kind: "calendar_change_overwritten",
     titleParams: { calendar: await accountCalendarName(client, { ids, calendarItemId, accountItemId }) },
-    bodyKey: "calendarChange.overwritten",
+    bodyKey: values.length === 0 ? "calendarChange.overwritten" : "calendarChange.replaced",
     bodyParams: { event: eventName === null ? null : Array.from(eventName).slice(0, 120).join("") },
+    ...(values.length === 0 ? {} : { bodyListParams: { values: values.map(bodyEntryOf) } }),
     linkHref: null,
     sourceTable: "items",
     sourceId: eventItemId,

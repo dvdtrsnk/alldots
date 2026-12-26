@@ -60,7 +60,7 @@ const RESET_MESSAGE_TYPE = "reset";
 /**
  * Logs that every device of the tenant in scope has to read everything again, for a change of so many rows that naming
  * each would help nobody: a catch-up that reads the logged message answers `reset`. The sync server passes the message
- * itself on to no socket, so a connected device learns of it at its next catch-up.
+ * itself on to no socket; every socket that follows the tenant gets the frame `spaces` in its place.
  */
 export async function publishSyncReset(client: PoolClient): Promise<void> {
   await publishWithChangeLog(client, REALTIME_CHANNEL, JSON.stringify({ type: RESET_MESSAGE_TYPE }), {

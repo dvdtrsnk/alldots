@@ -38,6 +38,7 @@ import { moveBetweenOwnTenants, type TransferHalf } from "./moveBetweenOwnTenant
 import { insertRows } from "./movedRows.js";
 import { deleteMovedCreateKeys } from "./movedCreateKeysStore.js";
 import { deleteParkedRows, insertParkedRows } from "./parkedRowsStore.js";
+import { bringAgent } from "./parts/agentReturn.js";
 import { enqueueRollups } from "./parts/items.js";
 import { enqueueMovedTaskJobs } from "./parts/series.js";
 import { replaceIds } from "./parts/viewConfigTransfer.js";
@@ -45,12 +46,7 @@ import { restoreParked, Unrestored } from "./restoreParked.js";
 import { bringPages } from "./returnPages.js";
 import { COMPANIES_PROPERTY_KEY, insertReturnedValues } from "./returnedValuesStore.js";
 import { settleReturnedValueLinks } from "./returnValueLinks.js";
-import {
-  insertReturnedEdges,
-  insertThreadProjectEdges,
-  readPointerEdges,
-  readThreadProjectEdges,
-} from "./returnEdges.js";
+import { insertReturnedEdges, readPointerEdges } from "./returnEdges.js";
 import { addReturnedOptions, insertReturnedSchema, takeBackTrashedRows, type OptionKeys } from "./returnSchema.js";
 import { takeSpaceContent, type ReturnedEdge, type ReturnedItem, type SpaceContent } from "./returnTake.js";
 import {
@@ -198,21 +194,31 @@ async function bringContent(half: TransferHalf, content: SpaceContent, first: bo
   await settleProposalsOfReturnedProject(client, spaceTenantId);
 
   const pointers = await readPointerEdges(client, spaceTenantId, transfer.personalTenantId, folded, unrestored);
-  const threads = await readThreadProjectEdges(client, spaceTenantId, target);
   await deleteMovedCreateKeys(client, spaceTenantId);
   await enqueueRollups(client);
 
   // Last, but for what follows from the edges: the cardinality trigger locks each relation of the owner until the commit.
   const { own, touching } = sortEdges(content, target, ids, new Set(arrivingIds), unrestored);
   const others = [...touching, ...parked.edges];
-  const linked = await insertReturnedEdges(client, { own, touching: others, pointers }, unrestored);
+  const linked = await insertReturnedEdges(
+    client,
+    { own, touching: others, pointers },
+    transfer.projectItemId,
+    unrestored,
+  );
   await rememberLinkedCompanies(client, target, linked, persons, transfer.projectItemId);
   // A task that is in an event again takes its day from it.
   const hosted = tasksOfHostEdges(target, [...others, ...pointers]);
   await enqueueMovedTaskJobs(client, { itemIds: [...arrivingIds, ...hosted] }, hosted);
-  await insertThreadProjectEdges(client, spaceTenantId, threads, unrestored);
   for (const bring of content.partReturns) await bring(half, ids);
   await settleReturnedValueLinks(client, parked.links);
+  const trashAfter = transfer.trashAfter === true;
+  await bringAgent(
+    client,
+    content.agent,
+    { spaceTenantId, ownerUserId, trashAfter, itemIds: arrivingIds, systemIds },
+    unrestored,
+  );
   if (first && transfer.trashAfter) await trashProject(client, target, transfer.projectItemId);
 
   await recordUnrestored(client, transfer.id, unrestored.counts);
@@ -220,7 +226,7 @@ async function bringContent(half: TransferHalf, content: SpaceContent, first: bo
   // A device that still talks to the space names these.
   await keepMovedIds(client, spaceTenantId, [
     ...renamedColumns,
-    ...movedIds(content, target, { systemIds, folded, documents, hiddenDatabases, renamedOptions: options }),
+    ...movedIds(content, target, { systemIds, folded, documents, hiddenDatabases, blobIds, renamedOptions: options }),
   ]);
   await deleteCopies(client, spaceTenantId);
 }
@@ -237,6 +243,8 @@ function movedIds(
     documents: ReadonlyMap<string, string>;
     /** Hidden copies by original database. */
     hiddenDatabases: ReadonlyMap<string, string>;
+    /** The owner's blob by the space's. */
+    blobIds: ReadonlyMap<string, string>;
     renamedOptions: OptionKeys;
   },
 ): MovedId[] {
@@ -271,6 +279,7 @@ function movedIds(
     ...[...moved.folded].map(([copy, original]) => id(files.has(copy) ? "file" : "item", copy, original)),
     ...[...moved.hiddenDatabases].map(([original, hidden]) => id("database", hidden, original)),
     ...content.pages.map((page) => id("document", page.docId, moved.documents.get(page.itemId) ?? page.itemId)),
+    ...[...moved.blobIds].map(([oldId, newId]) => id("blob", oldId, newId)),
   ];
 }
 

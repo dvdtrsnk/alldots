@@ -305,7 +305,7 @@ export { seedTenDatabasesInTransaction, type TenDatabases } from "./seed/seedTen
 export { manifest as systemDatabasesModuleManifest } from "./seed/systemDatabasesModuleManifest.js";
 export * from "./systemSettings.js";
 export * from "./calendarTime.js";
-export { createCoreTaskList, createApiCoreTaskList, CORE_CRONTAB } from "./worker.js";
+export { createCoreTaskList, createApiCoreTaskList, CORE_CRONTAB, setSharedMailRuntime } from "./worker.js";
 export { createAgentTaskList, noopAgentQueueTask, type AgentQueueTaskHandler } from "./agentWorker.js";
 export {
   mergeModuleTaskListForAffinity,
@@ -858,11 +858,7 @@ export { filterRecognitionCandidates, RECOGNITION_TARGETS } from "./inbox/inboxR
 export { createMailContactsRouteHandler } from "./mail/mailContactsRoute.js";
 export { MailAttachmentTooLargeError, MailDraftAlreadySentError, MailDraftNotEditableError } from "./mail/draft.js";
 export * from "./mail/mailDraftRouteHandlers.js";
-export {
-  createMailThreadDetailRouteHandler,
-  createMailThreadListRouteHandler,
-  createMailThreadReadRouteHandler,
-} from "./mail/mailThreadRoutes.js";
+export * from "./mail/mailThreadRoutes.js";
 export * from "./mail/mailThreadSpaceProjectRoutes.js";
 export * from "./mail/mailThreadSpaceCopyRoutes.js";
 
