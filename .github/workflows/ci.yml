@@ -265,11 +265,7 @@ jobs:
 
   # Every shard has its own ephemeral PostgreSQL. The required integration job
   # below remains the fan-in gate and succeeds only when every shard passes.
-  # The accumulated backend suite exceeded the old nine-minute test budget in
-  # two observed runners on PR2054; six shards then divided the suite, ten did after
-  # shards 1, 3 and 4 reached the thirty-minute budget on PR2062, and fourteen divide it
-  # now that shard 6 reached it on PR2067 with ten. Each keeps
-  # a finite thirty-minute test budget, independent of the ffmpeg/build budgets.
+  # Eighteen shards keep each test step well inside its thirty-minute budget.
   # The job allows 13 minutes for ffmpeg, 5 for build, 30 for tests and 2 for setup.
   integration-shard:
     needs: changes
@@ -279,7 +275,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18]
     steps:
       - uses: actions/checkout@v4
 
@@ -347,14 +343,14 @@ jobs:
       # The ephemeral PostgreSQL is created for this shard and removed after it by
       # `packages/data/src/testSupport/globalSetup.ts` (an embedded server, no service
       # container and no external database).
-      - name: Backend — test:integration (shard ${{ matrix.shard }}/14)
+      - name: Backend — test:integration (shard ${{ matrix.shard }}/18)
         timeout-minutes: 30
         working-directory: backend
         # Two workers on the two-core runner: the files mostly wait on Postgres, and each worker has its own
         # database (`testSupport/workerDatabase.ts`).
         env:
           ALLDOTS_TEST_WORKERS: "2"
-        run: pnpm run test:integration --shard=${{ matrix.shard }}/14
+        run: pnpm run test:integration --shard=${{ matrix.shard }}/18
 
   # Exists so the required context keeps the name `integration` while the work runs in
   # the `integration-shard` matrix above; renaming it is a branch-protection contract
@@ -362,7 +358,7 @@ jobs:
   # shard fails or is cancelled, so the context turns red instead of being skipped. It is
   # green when every shard succeeded, or when the shards were skipped because area
   # detection succeeded and found no backend change on a pull request.
-  # required-check integration develop,main - fan-in over the `integration-shard` matrix: the backend integration tier as three vitest shards, each against its own ephemeral PostgreSQL
+  # required-check integration develop,main - fan-in over the `integration-shard` matrix: the backend integration tier as vitest shards, each against its own ephemeral PostgreSQL
   integration:
     needs: [changes, integration-shard]
     if: ${{ always() }}
