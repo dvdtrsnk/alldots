@@ -2,8 +2,8 @@ import CoreKit
 import DesignSystem
 import SwiftUI
 
-/// What a linked thread makes in its space: the button that opens the sheet of a new task, and the task made last,
-/// which it offers to open there.
+/// What a linked thread makes in its projects: a button for each usable link that opens the sheet of a new task there,
+/// and the task made last, which it offers to open.
 struct MailSpaceTaskSection: View {
 
     // MARK: - Dependencies
@@ -12,7 +12,7 @@ struct MailSpaceTaskSection: View {
 
     // MARK: - Body
     var body: some View {
-        if offersTask || state.madeTask != nil {
+        if !targets.isEmpty || state.madeTask != nil {
             VStack(alignment: .leading, spacing: Theme.Spacing.small) {
                 Text("mail.space.tasks", bundle: .module)
                     .font(.title3.weight(.bold))
@@ -20,8 +20,10 @@ struct MailSpaceTaskSection: View {
                     .accessibilityAddTraits(.isHeader)
                 VStack(spacing: 0) {
                     if let task = state.madeTask { row(task) }
-                    if state.madeTask != nil, offersTask { Divider().padding(.leading, 50) }
-                    if offersTask { addButton }
+                    ForEach(targets, id: \.project) { link in
+                        if state.madeTask != nil || link != targets.first { Divider().padding(.leading, 50) }
+                        addButton(link)
+                    }
                 }
                 .background(Theme.Colors.card, in: RoundedRectangle(cornerRadius: Theme.Radius.card))
             }
@@ -32,7 +34,7 @@ struct MailSpaceTaskSection: View {
 // MARK: - Subviews
 private extension MailSpaceTaskSection {
 
-    var offersTask: Bool { state.link?.usable == true }
+    var targets: [MailSpaceProjectView] { state.links.filter(\.usable) }
 
     func row(_ task: MailSpaceMadeTask) -> some View {
         Button { send(.open(.inSpace(task.item))) } label: {
@@ -52,11 +54,14 @@ private extension MailSpaceTaskSection {
         .accessibilityIdentifier(MailIdentifiers.spaceTaskMade)
     }
 
-    var addButton: some View {
-        Button { send(.space(.openTaskForm)) } label: {
+    func addButton(_ link: MailSpaceProjectView) -> some View {
+        Button { send(.space(.openTaskForm(link.project))) } label: {
             HStack {
                 Image(systemName: "plus")
-                Text(state.creatingTask ? "mail.space.task.creating" : "mail.space.task.add", bundle: .module)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(state.creatingTask ? "mail.space.task.creating" : "mail.space.task.add", bundle: .module)
+                    Text(verbatim: link.title).font(.footnote).foregroundStyle(Theme.Colors.secondaryText)
+                }
                 Spacer(minLength: 0)
             }
             .padding(Theme.Spacing.medium)
