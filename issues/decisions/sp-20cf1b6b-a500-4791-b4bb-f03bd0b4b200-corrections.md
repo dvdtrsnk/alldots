@@ -141,7 +141,7 @@ Question: is every failed read of a content retried by the queue, and which proj
 
 Exact changes in `issues/items/sp-20cf1b6b-a500-4791-b4bb-f03bd0b4b200.md`:
 
-- ````` It is tried again with the queue's delays, and once more after each successful sync of that account while something is missing. ````` became ````` It is tried again with the queue's delays, and once more after each successful sync of that account while something is missing. Two reasons are no cause for a retry by the queue: after `messageNotFound` and `attachmentTooLarge` the job ends, and a message that is gone is asked for again only after a later sync. `````
+- ````` It is tried again with the queue's delays, and once more after each successful sync of that account while something is missing. ````` became ````` It is tried again with the queue's delays, and once more after each successful sync of that account while something is missing. Two reasons are no cause for a retry by the queue: a job whose only failures are `messageNotFound` and `attachmentTooLarge` ends, and a message that is gone is asked for again by the job that a later sync queues. A retry that another failure causes asks for every message whose text is still missing, the gone one too. `````
 - ````` as today for an owner or editor: a task of the thread's project in the space, linked to the thread | ````` became ````` as today for an owner or editor: a task in the space, linked to the thread, with the thread's project when the thread is in exactly one; for a thread in several projects the task is made without a project, because nothing says which one is meant | `````
 
 ## Actor and model
