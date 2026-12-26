@@ -10,8 +10,11 @@ import { runAsSystem, runInSpace, runInTenant, runMemberlessContentWork } from "
 import { escapeIdentifier, type Pool, type PoolClient } from "pg";
 import * as Y from "yjs";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { logger as queueLogger } from "../../../queue/src/logger.js";
-import { assertAgentDatabaseAccess } from "../agentGrants/agentDatabaseAccess.js";
+import {
+  assertAgentDatabaseAccess,
+  assertReaderDatabaseAccess,
+  type DatabaseReader,
+} from "../agentGrants/agentDatabaseAccess.js";
 import { setAgentDatabaseGrant } from "../agentGrants/agentDatabaseGrantsAdminStore.js";
 import { sensitiveSourceDatabaseIds } from "../agentGrants/inheritedSensitivity.js";
 import { createBlob, tenantBlobStorageKey } from "../blobs/blobsStore.js";
@@ -73,6 +76,20 @@ import { deleteAccountAsAdmin } from "../tenancy/deleteAccount.js";
 import { activateMembership, endMembership } from "../tenancy/membershipsStore.js";
 import { handleTenantExportTask } from "../tenancy/tenantExportJob.js";
 import { requestTenantExport } from "../tenancy/tenantExportsStore.js";
+
+/** Every logger the process made, by name, so a test can watch the queue's, which its package keeps to itself. */
+const loggers = vi.hoisted(() => new Map<string, { error: (...args: unknown[]) => void }>());
+vi.mock("@alldots/shared", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@alldots/shared")>();
+  return {
+    ...actual,
+    createLogger(name: string) {
+      const made = actual.createLogger(name);
+      loggers.set(name, made);
+      return made;
+    },
+  };
+});
 
 const PLANTED = {
   otherRecord: "PLANTED second record",
@@ -903,6 +920,7 @@ describe("who else gets a copy", () => {
   it("logs the job that gave up and the purge that failed, and erases with the next purge", async () => {
     const { spaces, remove, editorBytes } = await inTwoSpaces();
     await remove();
+    const queueLogger = loggers.get("queue")!;
     const jobFailures = vi.spyOn(queueLogger, "error");
     const purgeFailures = vi.spyOn(logger, "error");
     const failing = failingStatement(pool, "DELETE FROM shared_health_records");
@@ -1451,7 +1469,7 @@ describe("what reaches nobody outside the reading of a copy", () => {
   });
 
   // An external client is not judged by what a file is linked to, and no path of a space takes its credential.
-  it.each([
+  it.each<[string, (scene: Scene) => DatabaseReader, boolean]>([
     ["the project's agent, as which its heartbeats and rules run", (scene: Scene) => scene.root, true],
     ["a run of any other project, as a Semp", () => randomUUID(), true],
     ["an external client on /mcp", () => ({ externalClient: true }) as const, false],
@@ -1463,12 +1481,14 @@ describe("what reaches nobody outside the reading of a copy", () => {
       await expect(
         asEditor(scene.shared, () =>
           withTransaction(pool, (client) =>
-            assertAgentDatabaseAccess(client, {
-              agentProjectItemId: reader(scene),
-              databaseId: scene.space.databaseId(databaseKey),
-              access: "read",
+            assertReaderDatabaseAccess(
+              client,
+              reader(scene),
+              scene.space.databaseId(databaseKey),
+              "read",
+              undefined,
               itemId,
-            }),
+            ),
           ),
         ),
       ).rejects.toMatchObject({ status: 403 });
