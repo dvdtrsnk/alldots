@@ -396,7 +396,6 @@ class ItemViewModel internal constructor(
         val parent = writesParent(propertyKey)
         if (parent || choosesProject(propertyKey, picker.found(targetId)?.databaseKey)) moveFlow?.dismiss()
     }
-
     /**
      * The person's own targets the shared project has no copy of, for a relation to people, companies or health
      * records on an item of a space; a member who only reads is offered none.
