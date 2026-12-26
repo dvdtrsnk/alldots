@@ -3,7 +3,10 @@
 import type { Pool, PoolClient } from "pg";
 import { z } from "zod";
 import { runDetachedAsSystem, runInTenant } from "@alldots/shared";
-import { listClosedAppModuleDatabaseIds } from "../appModules/closedAppModuleDatabases.js";
+import {
+  appModuleSatelliteHiddenSql,
+  listClosedAppModuleDatabaseIds,
+} from "../appModules/closedAppModuleDatabases.js";
 import { inSharedSpace } from "../calendar/sharedEventMailSpace.js";
 import { getDatabaseByModuleId } from "../chokePoint/databasesStore.js";
 import { getPropertyByKey } from "../chokePoint/propertiesStore.js";
@@ -14,7 +17,11 @@ import { PROJECTS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
 import { listActiveSpaceMemberships, lockActiveMembership } from "../tenancy/membershipsStore.js";
 import { getSpaceProjectItemId } from "../tenancy/spaceProfilesStore.js";
 import { getProjectTreeDefinitionId, listProjectAncestorIds, projectSubtreeIdsSql } from "./projectTree.js";
-import { listSharedProjectPlaces, type SharedProjectPlace } from "./sharedProjectPlacesStore.js";
+import {
+  listSharedProjectPlaces,
+  upsertSharedProjectPlace,
+  type SharedProjectPlace,
+} from "./sharedProjectPlacesStore.js";
 
 export interface SharedProjectPerson {
   userId: string;
@@ -59,12 +66,14 @@ function inPersonalTenant<T>(
   return runInTenant(person.personalTenantId, () => withTransaction(pool, work), person.userId);
 }
 
-/** Which of `ids` are live projects of the tenant in scope. */
+const NOT_SATELLITE = `NOT ${appModuleSatelliteHiddenSql({ itemId: "i.id", databaseId: "i.database_id" })}`;
+
+/** Which of `ids` are live projects of the tenant in scope, those of a disabled app module left out. */
 async function liveProjects(client: PoolClient, ids: readonly string[]): Promise<Set<string>> {
   const { rows } = await client.query<{ id: string }>(
     `SELECT i.id FROM items i JOIN databases d ON d.tenant_id = i.tenant_id AND d.id = i.database_id
       WHERE i.tenant_id = app_tenant_default() AND i.id = ANY($1::uuid[]) AND i.deleted_at IS NULL
-        AND d.system AND d.owner_module_id = $2`,
+        AND d.system AND d.owner_module_id = $2 AND ${NOT_SATELLITE}`,
     [ids, PROJECTS_MODULE_ID],
   );
   return new Set(rows.map((row) => row.id));
@@ -208,38 +217,18 @@ export async function setSharedProjectPlace(
     const own = new Map(rows.map((row) => [row.projectId, row]));
     // A new row starts with what the project shows until now, so a field left out stays.
     const inherited = found.chain.map((id) => own.get(id)).find((row) => row !== undefined)?.areas ?? [];
-    const { rows: written } = await client.query(
-      `INSERT INTO shared_project_places (space_tenant_id, project_item_id, areas, parent_project_id)
-       VALUES ($1, $2, coalesce($3::text[], $4::text[]), $5)
-       ON CONFLICT (tenant_id, project_item_id) DO UPDATE
-          SET space_tenant_id = EXCLUDED.space_tenant_id,
-              areas = coalesce($3::text[], shared_project_places.areas),
-              parent_project_id = CASE WHEN $6 THEN EXCLUDED.parent_project_id
-                                       ELSE shared_project_places.parent_project_id END,
-              updated_at = now()
-       RETURNING space_tenant_id, project_item_id, areas, parent_project_id`,
-      [found.spaceId, projectId, areas ?? null, inherited, parent ?? null, parent !== undefined],
-    );
-    const row = placeAnswer.parse(written[0]);
-    const [place] = await withLiveParents(client, [
-      {
-        spaceId: row.space_tenant_id,
-        projectId: row.project_item_id,
-        areas: row.areas,
-        parentProjectId: row.parent_project_id,
-      },
-    ]);
+    const written = await upsertSharedProjectPlace(client, {
+      spaceId: found.spaceId,
+      projectId,
+      areas,
+      inheritedAreas: inherited,
+      parentProjectId: parent,
+    });
+    const [place] = await withLiveParents(client, [written]);
     if (!place) throw new Error("A place was not written");
     return place;
   });
 }
-
-const placeAnswer = z.object({
-  space_tenant_id: z.uuid(),
-  project_item_id: z.uuid(),
-  areas: z.array(z.string()),
-  parent_project_id: z.uuid().nullable(),
-});
 
 const copyRow = z.object({
   space_tenant_id: z.uuid(),
@@ -252,13 +241,15 @@ const copyRow = z.object({
 export async function listOwnSharedCopies(pool: Pool, person: SharedProjectPerson): Promise<SharedProjectCopy[]> {
   const spaces = await activeSpaces(pool, person.userId);
   return inPersonalTenant(pool, person, async (client) => {
+    const closed = await listClosedAppModuleDatabaseIds(client, { lock: "" });
     const { rows } = await client.query(
       `SELECT c.space_tenant_id, c.kind, c.original_id, c.copy_id
          FROM project_transfer_copies c
-         JOIN items original ON original.tenant_id = c.tenant_id AND original.id = c.original_id
-           AND original.deleted_at IS NULL
+         JOIN items i ON i.tenant_id = c.tenant_id AND i.id = c.original_id AND i.deleted_at IS NULL
         WHERE c.tenant_id = app_tenant_default() AND c.kind IN ('person', 'company', 'file', 'healthRecord')
+          AND i.database_id <> ALL($1::uuid[]) AND ${NOT_SATELLITE}
         ORDER BY c.space_tenant_id, c.original_id`,
+      [[...closed]],
     );
     return rows
       .map((row) => copyRow.parse(row))
@@ -272,13 +263,16 @@ export async function listOwnSharedCopies(pool: Pool, person: SharedProjectPerso
   });
 }
 
-/** What belongs to the projects in the space: they, what is linked to one of them, and the subtasks of their tasks. */
+/**
+ * What belongs to the projects in the space: they, what is linked to one of them, the subtasks of their tasks, what is
+ * linked to one of those tasks, and the rows of the inline databases of all of these.
+ */
 async function listProjectContent(client: PoolClient, projectIds: readonly string[]): Promise<string[]> {
   const projects = await getDatabaseByModuleId(client, PROJECTS_MODULE_ID);
   const tasks = await getDatabaseByModuleId(client, "tasks");
   const subtasks = tasks && (await getPropertyByKey(client, tasks.id, "subtasks"));
   const { rows } = await client.query<{ id: string }>(
-    `WITH RECURSIVE content (id) AS (
+    `WITH RECURSIVE linked (id) AS (
        SELECT unnest($1::uuid[])
        UNION
        SELECT other.id FROM item_relations edge
@@ -287,15 +281,30 @@ async function listProjectContent(client: PoolClient, projectIds: readonly strin
         WHERE edge.tenant_id = app_tenant_default() AND other.database_id <> $2
           AND (edge.item_a = ANY($1::uuid[]) OR edge.item_b = ANY($1::uuid[]))
      ), tree (id) AS (
-       SELECT id FROM content
+       SELECT id FROM linked
        UNION
        SELECT edge.item_b FROM tree
          JOIN item_relations edge ON edge.tenant_id = app_tenant_default() AND edge.item_a = tree.id
          JOIN relation_definitions definition ON definition.tenant_id = edge.tenant_id
            AND definition.id = edge.relation_definition_id AND definition.property_id_a = $3
+     ), reached (id) AS (
+       SELECT id FROM tree
+       UNION
+       SELECT other.id FROM tree
+         JOIN items task ON task.tenant_id = app_tenant_default() AND task.id = tree.id AND task.database_id = $4
+         JOIN item_relations edge ON edge.tenant_id = task.tenant_id AND (edge.item_a = task.id OR edge.item_b = task.id)
+         JOIN items other ON other.tenant_id = task.tenant_id
+           AND other.id = CASE WHEN edge.item_a = task.id THEN edge.item_b ELSE edge.item_a END
+        WHERE other.database_id <> $2 AND other.database_id <> $4
+     ), content (id) AS (
+       SELECT id FROM reached
+       UNION
+       SELECT row_item.id FROM content
+         JOIN databases owned ON owned.tenant_id = app_tenant_default() AND owned.parent_item_id = content.id
+         JOIN items row_item ON row_item.tenant_id = owned.tenant_id AND row_item.database_id = owned.id
      )
-     SELECT id FROM tree`,
-    [projectIds, projects?.id ?? null, subtasks?.id ?? null],
+     SELECT id FROM content`,
+    [projectIds, projects?.id ?? null, subtasks?.id ?? null, tasks?.id ?? null],
   );
   return rows.map((row) => row.id);
 }
@@ -354,6 +363,7 @@ export async function listPersonalProjectLinks(
            LEFT JOIN properties title ON title.tenant_id = d.tenant_id AND title.database_id = d.id
              AND title.type = 'title'
           WHERE NOT (d.system AND d.owner_module_id = ANY($3::text[])) AND d.id <> ALL($4::uuid[])
+            AND ${NOT_SATELLITE}
             AND NOT EXISTS (SELECT 1 FROM project_transfer_copies shown
                   WHERE shown.tenant_id = app_tenant_default() AND shown.space_tenant_id = $1
                     AND shown.kind = 'healthRecord' AND shown.original_id = i.id

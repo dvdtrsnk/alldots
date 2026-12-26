@@ -14,8 +14,11 @@ import {
 import {
   asEditor,
   endShare,
+  purgeSpaceTrash,
+  runQueuedSharedProjectJobs,
   shareWithEditor,
   spaceWorld,
+  writeDiaryLinks,
   type SharedProject,
 } from "@alldots/data/testSupport/projectReturnFixtures";
 import { createFullProject } from "@alldots/data/testSupport/projectMoveFixtures";
@@ -314,5 +317,182 @@ describe("a shared project in a person's own list", () => {
       relations: { project: [{ id: rows[0]?.target, spaceId: expect.any(String) }] },
     });
     expect(await seenBy({ externalClient: true })).toMatchObject({ relations: { project: [] } });
+  });
+
+  const targetsOf = async (who: Person, item: string) => {
+    const resolver = await createCollectionMetadataResolver(await loadFullModuleRegistry());
+    const found = await who.world.run(() =>
+      who.world.cp.getItem(
+        who.world.databaseId("tasks"),
+        item,
+        { relations: { project: [] }, resolver },
+        PERSON_READER,
+      ),
+    );
+    return found;
+  };
+  const holds = (target: string) => ({ relations: { project: [{ id: target }] } });
+  const setProject = (who: Person, item: string, body: Record<string, unknown>) =>
+    harness.call(who, "PUT", `/api/items/${item}/relations/project`, body);
+
+  /** Runs `work` while every insert into the table fails. */
+  async function whileInsertsFail(table: "item_relations" | "personal_space_links", work: () => Promise<void>) {
+    await harness.adminPool.query(
+      "CREATE FUNCTION fail_insert() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN RAISE EXCEPTION ''injected''; END'",
+    );
+    try {
+      await harness.adminPool.query(
+        table === "item_relations"
+          ? "CREATE TRIGGER zz_fail_insert BEFORE INSERT ON item_relations FOR EACH ROW EXECUTE FUNCTION fail_insert()"
+          : "CREATE TRIGGER zz_fail_insert BEFORE INSERT ON personal_space_links FOR EACH ROW EXECUTE FUNCTION fail_insert()",
+      );
+      await work();
+    } finally {
+      await harness.adminPool.query("DROP FUNCTION fail_insert() CASCADE");
+    }
+  }
+
+  it("moves a single value between an own and a shared project in one write", async () => {
+    const { owner, project } = await shared();
+    const task = await make(owner, "tasks", { name: "Mine" });
+    const own = await make(owner, "projects", { name: "Own" });
+    const set = async (target: string) => (await setProject(owner, task, { targetItemId: target })).status;
+
+    expect(await set(own)).toBe(200);
+    await whileInsertsFail("personal_space_links", async () => {
+      expect(await set(project.id)).toBe(500);
+    });
+    expect(await targetsOf(owner, task)).toMatchObject(holds(own));
+    expect(await set(project.id)).toBe(200);
+    expect(await targetsOf(owner, task)).toMatchObject(holds(project.id));
+
+    await whileInsertsFail("item_relations", async () => {
+      expect(await set(own)).toBe(500);
+    });
+    expect(await targetsOf(owner, task)).toMatchObject(holds(project.id));
+    const stale = await setProject(owner, task, { targetItemId: own, expectedTargetItemId: null });
+    expect(stale.status).toBe(409);
+    expect(await targetsOf(owner, task)).toMatchObject(holds(project.id));
+    expect(await set(own)).toBe(200);
+    expect(await targetsOf(owner, task)).toMatchObject(holds(own));
+
+    const record = await make(owner, "healthRecords", { name: "Checkup" });
+    const many = await harness.call(owner, "PUT", `/api/items/${record}/relations/projects`, {
+      targetItemId: project.id,
+    });
+    expect(many.status).toBe(400);
+  });
+
+  it("does not let the value of a lost membership hold a single-valued relation", async () => {
+    const { owner, editor, project, spaceId } = await shared();
+    const task = await make(editor, "tasks", { name: "Theirs" });
+    const own = await make(editor, "projects", { name: "Own" });
+    expect((await setProject(editor, task, { targetItemId: project.id })).status).toBe(200);
+    const removal = `/api/spaces/${spaceId}/members/${editor.userId}/remove`;
+    expect((await harness.call(owner, "POST", removal)).status).toBe(200);
+
+    expect((await harness.call(editor, "PUT", `/api/items/${task}/relations/project/${own}`, {})).status).toBe(200);
+    const { rows } = await harness.adminPool.query(
+      "SELECT 1 FROM personal_space_links WHERE tenant_id = $1 AND item_b = $2",
+      [editor.tenantId, task],
+    );
+    expect(rows).toEqual([]);
+    expect(await targetsOf(editor, task)).toMatchObject(holds(own));
+  });
+
+  const runJobs = (who: Person) => runQueuedSharedProjectJobs(harness.adminPool, harness.runtimePool, who.tenantId);
+  const rowsOf = async (who: Person) => {
+    const { rows } = await harness.adminPool.query<{ project: string; areas: string[] }>(
+      "SELECT project_item_id AS project, areas FROM shared_project_places WHERE tenant_id = $1",
+      [who.tenantId],
+    );
+    return rows;
+  };
+
+  it("takes a member's places away with a purged project and with the membership", async () => {
+    const { owner, editor, project, child, spaceId } = await shared();
+    for (const id of [project.id, child]) {
+      const put = await harness.call(editor, "PUT", `/api/shared-projects/${id}/place`, { areas: [] });
+      expect(put.status).toBe(200);
+    }
+    const share = { spaceId, editor };
+    const space = await spaceWorld(harness.runtimePool, share);
+    await asEditor(share, () => space.cp.softDeleteItem(space.databaseId("projects"), child));
+    await purgeSpaceTrash(harness.runtimePool, spaceId);
+    await runJobs(editor);
+    expect((await rowsOf(editor)).map((row) => row.project)).toEqual([project.id]);
+
+    const removal = `/api/spaces/${spaceId}/members/${editor.userId}/remove`;
+    expect((await harness.call(owner, "POST", removal)).status).toBe(200);
+    await runJobs(editor);
+    expect(await rowsOf(editor)).toEqual([]);
+    expect(await rowsOf(owner)).not.toEqual([]);
+  });
+
+  it("takes a removed area out of the places", async () => {
+    const { owner, project, areas } = await shared();
+    const { world } = owner;
+    const property = await world.run(() => world.cp.getPropertyByKey(world.projectsDatabaseId, "tags"));
+    const [removed, kept] = areas;
+    if (!property || !removed) throw new Error("Projects has no areas");
+
+    await world.run(() => world.cp.removePropertyOption(property.id, removed));
+
+    expect((await rowsOf(owner)).find((row) => row.project === project.id)?.areas).toEqual([kept]);
+  });
+
+  it("keeps diary links to events of a shared project as rows, which no route of the person writes", async () => {
+    const { owner, editor, spaceId } = await shared();
+    const share = { spaceId, editor };
+    const space = await spaceWorld(harness.runtimePool, share);
+    const event = await asEditor(share, () =>
+      space.cp.createItem({ databaseId: space.databaseId("events"), properties: { name: "Standup", date: "2027-02-01" } }),
+    );
+    const pointersOf = async (who: Person, entry: string) => {
+      const { rows } = await harness.adminPool.query<{ target: string }>(
+        `SELECT CASE WHEN item_a = $2 THEN item_b ELSE item_a END AS target FROM personal_space_links
+          WHERE tenant_id = $1 AND (item_a = $2 OR item_b = $2)`,
+        [who.tenantId, entry],
+      );
+      return rows.map((row) => row.target);
+    };
+    const link = async (who: Person, entry: string, ids: string[]) => {
+      await who.world.run(() => writeDiaryLinks(harness.runtimePool, entry, ids));
+      await runJobs(who);
+    };
+
+    const entry = await diaryDay(owner, "2027-01-07");
+    await link(owner, entry, [event.id]);
+    expect(await pointersOf(owner, entry)).toEqual([event.id]);
+    for (const method of ["PUT", "DELETE"]) {
+      const refused = await harness.call(owner, method, `/api/items/${entry}/relations/events/${event.id}`, {});
+      expect(refused.status).toBe(403);
+    }
+    expect(await pointersOf(owner, entry)).toEqual([event.id]);
+    await link(owner, entry, []);
+    expect(await pointersOf(owner, entry)).toEqual([]);
+
+    const stranger = await harness.newPerson();
+    const strangerEntry = await diaryDay(stranger, "2027-01-08");
+    await link(stranger, strangerEntry, [event.id]);
+    expect(await pointersOf(stranger, strangerEntry)).toEqual([]);
+  });
+
+  it("makes no item when one of its links into a shared project cannot be held", async () => {
+    const { owner, project, child } = await shared();
+    const tasks = owner.world.databaseId("tasks");
+    const count = async () => {
+      const { rows } = await harness.adminPool.query("SELECT 1 FROM items WHERE database_id = $1", [tasks]);
+      return rows.length;
+    };
+    const before = await count();
+
+    const answer = await harness.call(owner, "POST", `/api/databases/${tasks}/items`, {
+      properties: { name: "Two homes" },
+      relations: [{ propertyKey: "project", targetItemIds: [project.id, child] }],
+    });
+
+    expect(answer.status).toBeGreaterThanOrEqual(400);
+    expect(await count()).toBe(before);
   });
 });

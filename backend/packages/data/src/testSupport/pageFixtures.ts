@@ -1,9 +1,10 @@
 import { randomUUID } from "node:crypto";
-import { writeBlock } from "@alldots/block-model";
+import { parseMarkdown, writeBlock } from "@alldots/block-model";
 import type { Pool, PoolClient } from "pg";
 import { withTransaction } from "../db/pool.js";
 import { mutateDoc, mutateDocWithClient } from "../docs/docPersistence.js";
 import { getOrCreateDoc } from "../docs/docsStore.js";
+import { identifyBlocks } from "../docs/pageMarkdown.js";
 
 /**
  * Appends one text block per entry through the block model writer and the production doc write path, so the
@@ -32,4 +33,17 @@ export async function appendPageText(client: PoolClient, itemId: string, text: s
   await mutateDocWithClient(client, doc.id, "user", (ydoc) =>
     writeBlock(ydoc, { id: randomUUID(), type: "text", text }),
   );
+}
+
+/** Appends the blocks of the markdown as the editor writes them, item links of other tenants included. */
+export async function writePageMarkdownBlocks(pool: Pool, itemId: string, markdown: string): Promise<void> {
+  const doc = await withTransaction(pool, (client) => getOrCreateDoc(client, itemId, "page"));
+  const parsed = parseMarkdown(markdown);
+  const blocks = identifyBlocks(
+    parsed,
+    parsed.map(() => randomUUID()),
+  );
+  await mutateDoc(pool, doc.id, "user", (ydoc) => {
+    for (const block of blocks) writeBlock(ydoc, block);
+  });
 }

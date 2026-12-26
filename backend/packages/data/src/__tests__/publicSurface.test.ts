@@ -315,7 +315,7 @@ const EXPECTED_RUNTIME_EXPORTS = [
   "buildSpeakerSuggestionCheckpoint",
   "buildTargetCatalog",
   "calendarModuleManifest",
-  "canPoint",
+  "assertCanPointFromNewItem",
   "changeAccountRole",
   "changePassword",
   "changeSpaceMemberRole",

@@ -199,7 +199,12 @@ event_item_id, space_tenant_id, space_event_id)`: an offer to merge a personal E
   shared project itself, `parent_project_id` (a live project of their own). `GET /api/shared-projects/places` and
   `PUT /api/shared-projects/:projectId/place` read and write it for active memberships only. The move writes the
   owner's rows and the return gives them back; a project without a row gets the areas of the nearest one above it
-  that has one. A row goes with the membership and with its project, and a removed area option leaves it.
+  that has one. A removed area option leaves it. A row goes with its membership and project: ending membership or
+  purging the project queues `forgetSharedProjectPlaces` in the member's personal tenant. The job checks that a later
+  membership or project with the same id does not keep the row.
+- A diary page removes the pointers of links it no longer has with its other links. A new link to an item the tenant
+  does not hold is looked up by `linkJournalSharedEvents`, which reads the person's spaces separately and writes the
+  pointers in the personal tenant.
 - A personal item names a target in a shared project by a pointer. A read of its relations lists it with `spaceId`, and
   relation writes follow the rules over edges and pointers together; `Threads.project` refuses a target in a space with
   `409 item_link_elsewhere`. `GET /api/projects/:projectId/personal-links` answers the person's own links to a shared
