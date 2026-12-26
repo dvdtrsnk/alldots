@@ -193,6 +193,7 @@ final class ProjectSharingMappingTests: XCTestCase {
         XCTAssertFalse(ProjectSharingState(obstacle: .storageFull).hasEventsInTheWay)
     }
 
+    @MainActor
     func testSharingActionsMapToTheirKotlinActions() throws {
         typealias Model = SharedProjectSharingScreenModel
         XCTAssertTrue(Model.action(.retry) is SharedSDK.ProjectSharingActionRetry)
