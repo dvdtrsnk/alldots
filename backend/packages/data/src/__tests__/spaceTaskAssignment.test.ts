@@ -10,6 +10,7 @@ import { createCoreTaskList } from "../worker.js";
 import { runAsSystem, runDetachedAsSystem, runInSpace, runInTenant } from "@alldots/shared";
 import { createUser } from "../auth/usersStore.js";
 import { duplicateCalendarItem } from "../calendar/duplicateCalendarItem.js";
+import { createCalendarTimelineRouteHandler } from "../calendar/timelineRouteHandler.js";
 import { createChokePoint, type ChokePoint } from "../chokePoint/chokePoint.js";
 import { getDatabaseByModuleId } from "../chokePoint/databasesStore.js";
 import { createItemWithRelationsWithClient } from "../chokePoint/itemCreateWithRelations.js";
@@ -505,32 +506,128 @@ it("ends the membership of a member who leaves while a write that names them hol
 });
 
 describe("the job that unassigns a deleted account", () => {
-  it("runs after the deletion committed, also once more", async () => {
-    const space = await newSpace();
-    const id = await create(space, { name: "Held" });
+  const titlesOfDay = async (space: Space, userId: string): Promise<string[]> => {
+    const { body } = await runInSpace(space.id, { userId, role: "editor" }, () =>
+      createCalendarTimelineRouteHandler(pool)({ req: { url: `/api/calendar/timeline?from=${DAY}&to=${DAY}` } }),
+    );
+    const { items } = z.object({ items: z.array(z.looseObject({ kind: z.string(), title: z.string() })) }).parse(body);
+    return items.filter((entry) => entry.kind === "task").map((entry) => entry.title);
+  };
 
-    await deleteEditor(space);
-    // A process that stops here has stored the job with the end of the membership.
-    expect((await stored(id)).assignees).toEqual([space.editor]);
-    await runUnassignJobs();
+  const versionsOf = async (ids: string[]) =>
+    (await adminPool.query("SELECT id, version FROM items WHERE id = ANY($1::uuid[]) ORDER BY id", [ids])).rows;
+
+  it.each([
+    ["a deletion", deleteEditor],
+    ["a replayed ledger", (space: Space) => replayEditor(space)],
+  ])("runs once for each space after %s committed", async (_what, end) => {
+    const first = await newSpace();
+    const second = await newSpace();
     await runAsSystem("test", () =>
-      withTransaction(pool, (client) => enqueueFormerMemberUnassign(client, space.id, space.editor)),
+      withTransaction(pool, (client) => activateMembership(client, second.id, first.editor, "editor")),
+    );
+    const spaces = [first, { ...second, editor: first.editor }];
+    const made: { space: Space; alone: string; together: string; finished: string }[] = [];
+    for (const space of spaces) {
+      made.push({
+        space,
+        alone: await create(space, { name: "Alone", date: DAY }),
+        together: await create(space, { name: "Together", date: DAY, assignees: [space.editor, space.owner] }),
+        finished: await create(space, { name: "Finished", date: DAY, status: "done" }),
+      });
+    }
+
+    await end(first);
+
+    const { rows: queued } = await adminPool.query<{ tenant: string }>(
+      `SELECT p.payload ->> 'tenantId' AS tenant FROM graphile_worker.jobs j
+         JOIN graphile_worker._private_jobs p ON p.id = j.id WHERE j.task_identifier = $1`,
+      [CORE_TASK_NAMES.FORMER_MEMBER_UNASSIGN],
+    );
+    expect(queued.map((job) => job.tenant).sort()).toEqual([first.id, second.id].sort());
+    for (const { space, alone } of made) {
+      expect((await stored(alone)).assignees).toEqual([first.editor]);
+      expect(await titlesOfDay(space, space.other)).not.toContain("Alone");
+    }
+
+    await runUnassignJobs();
+
+    for (const { alone, together, finished, space } of made) {
+      expect((await stored(alone)).assignees).toEqual([]);
+      expect((await stored(together)).assignees).toEqual([space.owner]);
+      expect((await stored(finished)).assignees).toEqual([first.editor]);
+    }
+    const ids = made.flatMap(({ alone, together, finished }) => [alone, together, finished]);
+    const versions = await versionsOf(ids);
+    await runAsSystem("test", () =>
+      withTransaction(pool, async (client) => {
+        for (const { space } of made) await enqueueFormerMemberUnassign(client, space.id, first.editor);
+      }),
     );
     await runUnassignJobs();
-
-    expect((await stored(id)).assignees).toEqual([]);
+    expect(await versionsOf(ids)).toEqual(versions);
   });
 
   it("is queued once by a ledger that is replayed twice", async () => {
     const space = await newSpace();
-    const id = await create(space, { name: "Held" });
-
     await replayEditor(space);
     await replayEditor(space, "alreadyDeleting");
     expect(await queuedUnassignJobs()).toBe(1);
     await runUnassignJobs();
+  });
 
-    expect((await stored(id)).assignees).toEqual([]);
+  it("leaves a task that was given to somebody else before it ran", async () => {
+    const space = await newSpace();
+    const id = await create(space, { name: "Passed on" });
+    await deleteEditor(space);
+    await runInTenant(space.id, () =>
+      chokePoint.updateItem({ databaseId: space.tasks, itemId: id, propertiesPatch: { assignees: [space.other] } }),
+    );
+
+    await runUnassignJobs();
+
+    expect((await stored(id)).assignees).toEqual([space.other]);
+  });
+
+  it.each([
+    [
+      "the owner of a space with another member",
+      async (space: Space) => {
+        await expect(
+          runAsSystem("test", () =>
+            deleteAccountAsAdmin(pool, { actorUserId: space.editor, targetUserId: space.owner }),
+          ),
+        ).rejects.toMatchObject({ code: "space_ownership_pending" });
+        return space.owner;
+      },
+    ],
+    [
+      "the last admin",
+      async (space: Space) => {
+        await adminPool.query("UPDATE users SET role = 'admin' WHERE id = $1", [space.editor]);
+        const { rows } = await adminPool.query<{ tenant_id: string }>("SELECT tenant_id FROM users WHERE id = $1", [
+          space.editor,
+        ]);
+        const result = await replayTenantDeletions(
+          pool,
+          rows.map((row) => row.tenant_id),
+        );
+        expect(result.refused.map((refusal) => refusal.reason)).toEqual(["lastAdmin"]);
+        await adminPool.query("UPDATE users SET role = 'member' WHERE id = $1", [space.editor]);
+        return space.editor;
+      },
+    ],
+  ])("is not queued by the refused deletion of %s", async (_who, refuse) => {
+    const space = await newSpace();
+
+    const userId = await refuse(space);
+
+    expect(await queuedUnassignJobs()).toBe(0);
+    const { rows } = await adminPool.query<{ state: string }>(
+      "SELECT state FROM tenant_memberships WHERE tenant_id = $1 AND user_id = $2",
+      [space.id, userId],
+    );
+    expect(rows).toEqual([{ state: "active" }]);
   });
 
   it("ends without writing when the space is being deleted", async () => {
