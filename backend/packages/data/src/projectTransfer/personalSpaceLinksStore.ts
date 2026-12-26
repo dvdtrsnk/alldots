@@ -357,8 +357,8 @@ export async function listMailThreadLinks(
 }
 
 /**
- * The thread links to `spaceId` a move of a project cut from `Threads.project` edges whose add has not finished:
- * those no request asked for, and those asked for that are still `pending`. In order of thread and project, after
+ * The thread links to `spaceId` that have no finished add: those no request asked for, which is what a move of a
+ * project cut from a `Threads.project` edge, and those whose add is still `pending`. In order of thread and project, after
  * `after`.
  */
 export async function listUnaddedMailThreadPointers(
@@ -370,7 +370,7 @@ export async function listUnaddedMailThreadPointers(
     `SELECT item_a, item_b, metadata ? 'pending' AS pending FROM personal_space_links
       WHERE tenant_id = app_tenant_default() AND database_key = 'threads' AND relation_key = 'project'
         AND item_a_tenant_id = tenant_id AND item_b_tenant_id = $1
-        AND (metadata->>'askedAt' IS NULL OR metadata ?& ARRAY['pointer', 'pending'])
+        AND (metadata->>'askedAt' IS NULL OR metadata ? 'pending')
         AND ($2::uuid IS NULL OR (item_a, item_b) > ($2, $3::uuid))
       ORDER BY item_a, item_b LIMIT $4`,
     [spaceId, page.after?.threadItemId ?? null, page.after?.projectId ?? null, page.limit],

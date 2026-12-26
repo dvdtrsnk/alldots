@@ -1016,11 +1016,11 @@ changed since (`mail/mailThreadChanges.ts`, hooks in `mail/mailThreadChangeHooks
 - A member who leaves or becomes a viewer keeps what they added in the space and adds nothing new. Account erasure takes
   every source of the user out first. A space that ends without returning a project takes all of it.
 - **Sharing a project takes its conversations along.** The set is every live thread with a `Threads.project` edge to a
-  project of the set and a message that may be kept (`listProjectMailThreadIds`, the count a preview shows). The move
+  project of the set and a message that may be kept (`listProjectMailThreadIds`). The move
   touches no mail row: the edge becomes the thread's link to the space. The settle step `shareProjectMail`
   (`projectTransfer/shareMail.ts`) then adds each such thread as the owner, 50 at a time, through the same add a member
   makes, and gives the kept thread the edges to the tasks and files the owner's thread reaches. A link no request asked
-  for (no `metadata.askedAt`), or a move's pointer whose add is pending, is the step's work list, so a repeated run
+  for (no `metadata.askedAt`), or whose add is pending, is the step's work list, so a repeated run
   adds nothing twice and finishes an add that stopped.
 - **The return takes the mail back** (`projectTransfer/returnMail.ts`), in the transaction of the move, after asking the
   adders' providers once more for bodies never read (`fetchKeptBodies`, at most two minutes in all):

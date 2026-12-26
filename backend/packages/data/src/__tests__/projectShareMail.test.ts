@@ -87,7 +87,7 @@ let linked: Awaited<ReturnType<typeof receive>>;
 let filed: Awaited<ReturnType<typeof receive>>;
 let task: string;
 let file: string;
-let preview: number;
+let conversations: number;
 let ownerInbox: Awaited<ReturnType<typeof list>>;
 
 beforeAll(async () => {
@@ -128,7 +128,7 @@ beforeAll(async () => {
       );
     }),
   );
-  preview = await runInTenant(owner.tenantId, () =>
+  conversations = await runInTenant(owner.tenantId, () =>
     withTransaction(pool, async (client) => (await listProjectMailThreadIds(client, [project])).length),
   );
   ownerInbox = await list(owner);
@@ -141,11 +141,11 @@ afterAll(async () => {
 });
 
 describe("sharing a project with conversations", () => {
-  it("gives the space both conversations once, as many as the preview counts", async () => {
+  it("gives the space both conversations once, as many as the set holds", async () => {
     const threads = await spaceThreads();
 
-    expect(preview).toBe(2);
-    expect(threads.threads).toHaveLength(preview);
+    expect(conversations).toBe(2);
+    expect(threads.threads).toHaveLength(conversations);
   });
 
   it("leads from the task and to the file of the space", async () => {
@@ -227,14 +227,15 @@ describe("sharing a project with conversations", () => {
   });
 
   it.each([
-    ["before the source was opened", false],
-    ["before the link was confirmed", true],
-  ])("finishes an add it had stopped %s, and gives each conversation once", async (_name, opened) => {
+    ["of a move's pointer, stopped before the source was opened", false, { pointer: true }],
+    ["of a move's pointer, stopped before the link was confirmed", true, { pointer: true }],
+    ["asked for without a move, stopped before the source was opened", false, {}],
+  ])("finishes an add %s, and gives each conversation once", async (_name, opened, pointer) => {
     await admin.query(
       `UPDATE personal_space_links
-          SET metadata = jsonb_build_object('pointer', true, 'pending', true, 'askedAt', now())
+          SET metadata = $3::jsonb || jsonb_build_object('pending', true, 'askedAt', now())
         WHERE tenant_id = $1 AND item_a = $2 AND relation_key = 'project'`,
-      [owner.tenantId, linked.threadItemId],
+      [owner.tenantId, linked.threadItemId, JSON.stringify(pointer)],
     );
     if (!opened) {
       await admin.query("DELETE FROM shared_mail_sources WHERE tenant_id = $1 AND source_thread_id = $2", [
@@ -243,11 +244,12 @@ describe("sharing a project with conversations", () => {
       ]);
     }
     await runShareStep();
-    await copyConversations(admin, pool);
 
-    expect((await spaceThreads()).threads).toHaveLength(2);
-    expect(await count(shared.spaceId, "shared_mail_sources WHERE tenant_id = $1")).toBe(2);
+    // Before any queued job runs: the step itself finishes the add.
     expect(await count(owner.tenantId, "personal_space_links WHERE tenant_id = $1 AND metadata ? 'pending'")).toBe(0);
+    expect(await count(shared.spaceId, "shared_mail_sources WHERE tenant_id = $1")).toBe(2);
+    await copyConversations(admin, pool);
+    expect((await spaceThreads()).threads).toHaveLength(2);
   });
 });
 
@@ -322,6 +324,11 @@ describe("returning a project with conversations", () => {
       searchItemGroups(pool, { q: "Garden", scope: ["mail"], perGroupLimit: 20, humanActor: true }),
     );
     expect(JSON.stringify(found)).toContain(third!.threadId);
+    const unreadOnes = await runInTenant(owner.tenantId, () =>
+      searchItemGroups(pool, { q: "Garden is:unread", scope: ["mail"], perGroupLimit: 20, humanActor: true }),
+    );
+    expect(JSON.stringify(unreadOnes)).toContain(linked.threadId);
+    expect(JSON.stringify(unreadOnes)).not.toContain(third!.threadId);
   });
 
   it.each([
