@@ -8,6 +8,8 @@ import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.websocket.DefaultWebSocketServerSession
 import io.ktor.websocket.Frame
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -135,8 +137,45 @@ internal class SyncSocketMovedTest : SyncSocketHarness() {
         second.frame(SPACES_FRAME)
 
         assertEquals(SPACE_A, withTimeout(WAIT_MILLIS) { second.gone.receive() })
+        assertEquals("S", second.window.socket.goneProjectName(SPACE_A))
         assertNull(withTimeoutOrNull(QUIET_MILLIS) { second.moved.receive() })
         second.window.socket.stop()
+    }
+
+    @Test fun `a loss found after a restart still names the project, and none for a space made by hand`() =
+        runBlocking<Unit> {
+            startServer(SPACE_A, SPACE_B)
+            server.spaceProjects.remove(SPACE_B)
+            val directory = newTestDirectory()
+            val before = offlineWindow(directory = directory)
+            before.api.spaces.refresh()
+            // Something kept of each space, by which a later start still knows of it.
+            listOf(SPACE_A, SPACE_B).forEach { before.layer.pages.read(PAGE_ITEM, it) }
+
+            server.spaces = emptyList()
+            val restarted = offlineWindow(directory = directory)
+            val gone = Channel<Pair<String, String?>>(Channel.UNLIMITED)
+            scope.launch(Dispatchers.Unconfined, CoroutineStart.UNDISPATCHED) {
+                restarted.socket.goneSpaces.collect { gone.send(it to restarted.socket.goneProjectName(it)) }
+            }
+            restarted.api.spaces.refresh()
+
+            val told = List(2) { withTimeout(WAIT_MILLIS) { gone.receive() } }.toMap()
+            assertEquals(mapOf(SPACE_A to "S", SPACE_B to null), told)
+        }
+
+    @Test fun `a second window still names a project the first one already forgot`() = runBlocking<Unit> {
+        startServer(SPACE_A)
+        val first = offlineWindow()
+        val second = AuthenticatedApi(ApiClient(), storage, offline = first.layer) {}
+        first.api.spaces.refresh()
+        second.spaces.refresh()
+
+        server.spaces = emptyList()
+        first.api.spaces.refresh()
+        second.spaces.refresh()
+
+        assertEquals("S", second.goneProjectName(SPACE_A))
     }
 
     @Test fun `a list that fails after the frame is read again until it succeeds`() = runBlocking<Unit> {

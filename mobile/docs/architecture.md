@@ -68,7 +68,7 @@ sequences for flows).
 Every target names its `AlldotsProject.Platform`: `.iOS` (iPhone and iPad, iOS
 27.0; the helpers' default) for the `Alldots` app, the features and NoteEditor,
 `.mac` (macOS 26.0) for the `AlldotsMac` app and `Modules/Mac/*`, and `.all` for
-CoreKit, DesignSystem and Dependencies. All are arm64 only
+CoreKit, DesignSystem, Dependencies and ItemMoves. All are arm64 only
 (`ARCHS` from `ProjectConfiguration.architectures`, which the Swift packages in
 `apple/Tuist/Package.swift` use too), Swift 6 with complete strict concurrency, and
 the configurations Debug and Release
@@ -79,25 +79,36 @@ CoreKit           -> SharedSDK (search path and -framework; built by its "Build 
 DesignSystem      -> (nothing)
 Dependencies      -> CoreKit, FactoryKit
 NoteEditor        -> CoreKit, DesignSystem
-<X>Feature        -> CoreKit, DesignSystem   (Account, Auth, Calendar, Collections, Mail, Overview,
-                                              Recordings, Semp, Sharing, Sleep, Spaces)
-InboxFeature, JournalFeature, TasksFeature -> CoreKit, DesignSystem, NoteEditor
+ItemMoves         -> CoreKit, DesignSystem
+<X>Feature        -> CoreKit, DesignSystem   (Account, Auth, Calendar, Habits, Mail, Overview, Semp,
+                                              Sharing, Sleep, Spaces)
+RecordingsFeature -> CoreKit, DesignSystem, ItemMoves
+CollectionsFeature, TasksFeature -> CoreKit, DesignSystem, ItemMoves, NoteEditor
+InboxFeature, JournalFeature -> CoreKit, DesignSystem, NoteEditor
 NotesFeature      -> CoreKit, NoteEditor
 MacKit            -> CoreKit, DesignSystem
-MacShell, MacNotes, MacSettings, MacSharing, MacMail, MacCalendar, MacSemp, MacHabits, MacSleep -> CoreKit, DesignSystem, MacKit
-MacInbox, MacJournal, MacTasks, MacCollections, MacRecordings -> CoreKit, DesignSystem, MacKit, MacNotes
+MacShell, MacNotes, MacSettings, MacSharing, MacMail, MacSemp, MacHabits, MacSleep -> CoreKit, DesignSystem, MacKit
+MacCalendar       -> CoreKit, DesignSystem, ItemMoves, MacKit
+MacInbox, MacJournal -> CoreKit, DesignSystem, MacKit, MacNotes
+MacTasks, MacCollections, MacRecordings -> CoreKit, DesignSystem, ItemMoves, MacKit, MacNotes
 AlldotsMac (the Mac app) -> CoreKit, Dependencies, DesignSystem, every Mac module
 Alldots (the app) -> CoreKit, Dependencies, DesignSystem, the sixteen feature modules, NavigatorUI
 
 CoreKitTests          -> CoreKit (its import of SharedSDK links the framework through autolinking)
 DesignSystemTests     -> DesignSystem
 NoteEditorTests       -> NoteEditor, CoreKit
+ItemMovesTests        -> ItemMoves, CoreKit
 <X>FeatureTests       -> <X>Feature, CoreKit   (one per feature module)
 AlldotsTests          -> Alldots, CoreKit, DesignSystem, OverviewFeature, SempFeature, NavigatorUI
 Mac<X>Tests           -> Mac<X>, CoreKit, MacKit   (MacInboxTests also MacNotes)
 AlldotsMacTests       -> AlldotsMac, CoreKit, MacKit, MacRecordings, MacShell
 AlldotsUITests        -> Alldots (the app under test; it imports none of its modules)
 ```
+
+`ItemMoves` words the question before a move from the shared `ItemMoveView` and offers it as `itemMoveQuestion`, an
+alert of which only the buttons confirm or dismiss. DesignSystem's `holdsScreen(_:)` is how a view with unsent text marks
+the `ScreenHold` of its environment; without one it does nothing, and a later screen that covers the view does not
+release the mark.
 
 `AlldotsUITests` finds elements by the identifiers the app and the features
 declare, so its sources are `Projects/App/UITests/**` plus ten files it
@@ -898,7 +909,7 @@ find the elements by these values.
 | Kotlin common tests | `shared/*/src/commonTest` (`shared/core` has none) | `sharedJvmTest` on the JVM; `sharedAppleTest` natively on macOS, and with `-Pmobile.iosSimulatorId=<UDID>` also on that iOS simulator | the use cases, the in-memory repository, every ViewModel branch (content, empty, expected and unexpected failure, retry, not found, effects, `close()` cancelling work, a superseded or closed load that answers late never publishing, clearing the owning `ViewModelStore` without `close()`), `ScreenViewModel` effect buffering, `HomeSDK` |
 | Android unit tests | `android/app/src/test`, `android/core/ui/src/test`, `android/feature/*/src/test` | `androidUnitTest` | the `SceneNavigation` queue and its saved state, including the values it drops; command encoding; `CollectEffects` delivery on a simulated main looper; router effect mapping; failure messages |
 | Android instrumented tests | `android/app/src/androidTest/kotlin/cz/alldots/app/` (`SmokeFlowTest`, `HomeStackTest`, `LaunchIntentTest`) | `connectedDebugAndroidTest` on a device | the app on the real SDK: list, detail and back; a detail over another item's detail; ids such as `"null"`; Settings, About with the version, and Done; a Home command right after recreation with Settings selected; every item id reaching its detail entry unchanged; a launch with extras named like the saved keys, with Navigation's deep-link extras to the detail (without arguments, with a `String` or an `Int` `itemId`, without the `itemId`, as `deepLinkExtras`, in a `FLAG_ACTIVITY_NEW_TASK` launch) or with a data URI, and a new intent with deep-link extras and a data URI delivered to the running activity with `FLAG_ACTIVITY_SINGLE_TOP`, each showing the Home list without a detail or a crash, with the activity handing none of it on (`LaunchIntentTest`, which reads the graph and destination ids from the real Home graph) |
-| Swift unit tests | `apple/Modules/Core/*/Tests`, `apple/Modules/Features/*/Tests`, `apple/Projects/App/Tests` | the `Alldots` scheme's test action, on an iOS simulator; `CoreKitTests` and `DesignSystemTests` also in the `AlldotsMac` scheme on macOS | `CoreKitTests`: every mapping branch of the bridges over Kotlin values (`SharedMappingTests`), the bridges over the real Kotlin ViewModels (`SharedScreenModelTests`), and `EffectQueue`; `DesignSystemTests` and `NoteEditorTests`: the shared components and the note editor; one `<Feature>FeatureTests` bundle per module under `Modules/Features` (`AccountFeatureTests` to `TasksFeatureTests`): the feature ViewModels over `ScriptedScreenModel`, failure messages and the screens' own logic; `AlldotsTests`: the routers and `NavigationContext` over a `StackSpy` and over a real root `Navigator` (`NavigationTests` and the per-area navigation tests), the real `AppScene` in a window, where each tab's router pushes onto its own stack and presents its sheets (`AppSceneNavigationTests`), and a closed scene releasing its composition (`SceneLifetimeTests`) |
+| Swift unit tests | `apple/Modules/Core/*/Tests`, `apple/Modules/Features/*/Tests`, `apple/Projects/App/Tests` | the `Alldots` scheme's test action, on an iOS simulator; `CoreKitTests`, `DesignSystemTests` and `ItemMovesTests` also in the `AlldotsMac` scheme on macOS | `CoreKitTests`: every mapping branch of the bridges over Kotlin values (`SharedMappingTests`), the bridges over the real Kotlin ViewModels (`SharedScreenModelTests`), and `EffectQueue`; `DesignSystemTests` and `NoteEditorTests`: the shared components and the note editor; one `<Feature>FeatureTests` bundle per module under `Modules/Features` (`AccountFeatureTests` to `TasksFeatureTests`): the feature ViewModels over `ScriptedScreenModel`, failure messages and the screens' own logic; `AlldotsTests`: the routers and `NavigationContext` over a `StackSpy` and over a real root `Navigator` (`NavigationTests` and the per-area navigation tests), the real `AppScene` in a window, where each tab's router pushes onto its own stack and presents its sheets (`AppSceneNavigationTests`), and a closed scene releasing its composition (`SceneLifetimeTests`) |
 | Swift unit tests of the Mac app | `apple/Modules/Mac/*/Tests`, `apple/Projects/MacApp/Tests` | the `AlldotsMac` scheme's test action, on macOS through `scripts/mac-tests` | one `<Name>Tests` bundle per module (`MacKitTests`, `MacShellTests`, `MacNotesTests`, `MacSettingsTests`, …): the pages over `ScriptedScreenModelFactory`, the shell, the note editor and their own logic; `AlldotsMacTests`: the windows, the menu, the navigation and the entitlements of the app |
 | Apple UI tests | `apple/Projects/App/UITests` (`SmokeFlowTests`) | the `AlldotsUITests` scheme's test action, on an iOS simulator only, against the test server `check-changed.mjs` and `verify` start | the installed app driven by XCUITest through the test identifiers above, as Android's `SmokeFlowTest` does: list to detail (the title of the tapped row) and Back, then another detail that shows its content; Settings, the About sheet with the version and build, and Done; each tab keeping its own stack across a tab switch |
 
@@ -944,7 +955,7 @@ is the one `Project.swift` declares.
 
 The iPhone and iPad app (`Projects/App`, `Modules/Features/*`, `NoteEditor`) and the
 [Mac app](#the-mac-app) (`Projects/MacApp`, `Modules/Mac/*`) are two apps with the same
-name and bundle id. CoreKit, DesignSystem and Dependencies build for both. The
+name and bundle id. CoreKit, DesignSystem, Dependencies and ItemMoves build for both. The
 targets of the iPhone app build for iOS only: an `#if os(macOS)` branch still in one of
 them is compiled by no target. These are the larger places where the core modules
 differ between the two platforms or where an app does something only its platform has:
@@ -1164,7 +1175,13 @@ audio the blob URL of the same tenant. `RecordingsState.readOnly`, `TranscriptSt
 follow the member's `SpaceAccess`; the recorder and the transcript drop their writes for a viewer, whose screens show no
 recorder and no editing control. The Apple space overview always has its Recordings row (a space's Transcripts is on from
 its provisioning), the destinations `.recordings` and `.transcript` carry the space, and a space's transcript names its
-event without opening it.
+event without opening it. In an app with the screens of shared projects the person's own list of recordings
+(`MergedRecordingsRepository`) holds those of every shared project too, newest first and at most 100. A shared project
+that cannot be read is left out and named in `RecordingsState.unavailableProjects`, one without Transcripts unnamed, and
+a row names its space. The list is polled only in the tenants that have a recording in process. A recording of an event
+and an upload stay the person's. `TranscriptViewModel` can give a transcript, the person's own or a space's, a project
+(`TranscriptProjectFlow` over `SharedContent.catalog` and `SharedContent.moves`), offered to a member who writes, among
+the projects they may write to, and a move that changes who sees it asks first; no app screen offers the choice.
 
 An event of a space opens in the event sheet as a personal one does, with its Podrobnosti and its page, both over the
 space's models. `SpaceRoutes` serves the three routes of the page (`POST /api/events/pages/:ref`, the event's tasks and
@@ -1182,6 +1199,12 @@ to the tenant's zone, which it asks the schema for (`EventClock`), and the serve
 of them waits in the queue, `QueuedWriteProjection` shows it in the kept event, in the event's zone as the server will
 store it. `ItemDetailsState.timezone` names the space's zone unless the person's is known to be the same, and the Apple
 sheet then says "Times are in <zone>" under the schedule of an item with a start time.
+
+The day of the diary also holds the events of the shared projects, on the person's clock
+(`MergedJournalRepository`, over each project's calendar timeline, one day more on each side for a space of another
+clock). A shared project that cannot be read is named in `JournalState.unavailableProjects`, and an event and an Inbox
+target name their space. Weeks, months, quarters, years, the diary's notes, birthdays and the Inbox are the person's own,
+and nothing of the diary is written to a shared project.
 
 The page of a project's agent (`SempProjectAgentViewModel`) and the page of a run (`SempRunViewModel`) work over the
 person's own tenant and over a space; `SpaceContentSDK.projectAgentViewModel` and `runViewModel` build them over the
@@ -1230,7 +1253,9 @@ followed by a window as `docs/adr/2026-12-23-mobile-a-window-that-follows-change
 `SempApprovalTenants` (`shared/domain`) names the tenants, and `ListSempApprovals`, `CountSempApprovals`,
 `FindSempApproval`, `GetSempApproval` and `DecideSempApproval` read and write them through one `SempApprovalRepository`
 each. The list is newest first with one cursor per tenant; a space that fails is left out and named
-(`SempApprovalsState.unavailableSpaces`), a personal failure fails the list. The number on the bubble and in the chats
+(`SempApprovalsState.unavailableSpaces`), a personal failure fails the list. A space that holds a project is named by
+the project in the rows and in that list. The first page of several tenants goes out in one request
+(`SempApprovalReads`). The number on the bubble and in the chats
 list is the sum over the tenants, without a space whose count failed. `SempApprovalFlow` decides a request and polls it
 in its own tenant, always at the server: a decision goes out last (above), after the changes that wait on the device,
 and is not queued itself, and the polls do not read kept answers. When those changes cannot go out or the server cannot

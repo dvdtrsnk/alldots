@@ -116,6 +116,9 @@ class SyncSocket internal constructor(
     /** The id of each space the person lost, not one whose project came back to them. */
     val goneSpaces: Flow<String> get() = api.goneSpaces
 
+    /** The name of the project of a space of [goneSpaces] ([AuthenticatedApi.goneProjectName]). */
+    fun goneProjectName(space: String): String? = api.goneProjectName(space)
+
     private val tenants = SyncTenants(api, changes, offline, appModulesReadTimeoutMillis)
 
     /** Connects, and stays connected until [stop]; does nothing while it already runs. */

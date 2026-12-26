@@ -10,7 +10,7 @@
   lease or closes it twice; an effect lost or delivered twice; a feature owning
   navigation state; cancellation shown as an error; a task that keeps working
   after its screen is gone; code that does not compile for every platform its file
-  builds for (both for CoreKit, DesignSystem, Dependencies and the `Projects/App` files
+  builds for (both for CoreKit, DesignSystem, Dependencies, ItemMoves and the `Projects/App` files
   the Mac app compiles too); a
   `review-rules/` rule or task weakened or dropped without the Task asking for
   it, a scope pattern that drops or cannot match the files it intends, or a

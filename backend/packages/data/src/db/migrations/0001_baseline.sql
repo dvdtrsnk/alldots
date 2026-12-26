@@ -664,7 +664,7 @@ ALTER TABLE ONLY public.agent_guidance_drift_findings
     ADD CONSTRAINT agent_guidance_drift_findings_pkey PRIMARY KEY (id);
 
 ALTER TABLE ONLY public.agent_guidance_drift_findings
-    ADD CONSTRAINT agent_guidance_drift_findings_project_item_id_fingerprint_key UNIQUE (project_item_id, fingerprint);
+    ADD CONSTRAINT agent_guidance_drift_findings_tenant_project_fingerprint_key UNIQUE (tenant_id, project_item_id, fingerprint);
 
 GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.agent_guidance_drift_findings TO alldots_side;
 
@@ -2990,13 +2990,18 @@ CREATE TABLE public.project_agent_guidance (
     owner_user_id uuid NOT NULL,
     markdown text NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
-    tenant_id uuid DEFAULT public.app_tenant_default() NOT NULL
+    tenant_id uuid DEFAULT public.app_tenant_default() NOT NULL,
+    updated_by uuid,
+    proposed_markdown text,
+    proposed_version timestamp with time zone,
+    proposed_by_name text,
+    CONSTRAINT project_agent_guidance_proposed_check CHECK (((proposed_markdown IS NULL) = (proposed_version IS NULL)))
 );
 
 COMMENT ON TABLE public.project_agent_guidance IS 'alldots:tenancy=tenant';
 
 ALTER TABLE ONLY public.project_agent_guidance
-    ADD CONSTRAINT project_agent_guidance_pkey PRIMARY KEY (project_item_id);
+    ADD CONSTRAINT project_agent_guidance_pkey PRIMARY KEY (tenant_id, project_item_id);
 
 CREATE INDEX project_agent_guidance_owner_user_id_idx ON public.project_agent_guidance USING btree (owner_user_id);
 
@@ -3009,7 +3014,8 @@ GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.project_agent_guidance TO alld
 CREATE TABLE public.project_agent_guidance_versions (
     tenant_id uuid DEFAULT public.app_tenant_default() NOT NULL,
     project_item_id uuid NOT NULL,
-    last_version timestamp with time zone
+    last_version timestamp with time zone,
+    cleared_by uuid
 );
 
 COMMENT ON TABLE public.project_agent_guidance_versions IS 'alldots:tenancy=tenant';
@@ -3037,6 +3043,10 @@ CREATE TABLE public.project_heartbeats (
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     tenant_id uuid DEFAULT public.app_tenant_default() NOT NULL,
     origin text DEFAULT 'system'::text NOT NULL,
+    updated_by uuid,
+    review_required boolean DEFAULT false NOT NULL,
+    transferred_to uuid,
+    carried_outcome jsonb,
     CONSTRAINT project_heartbeats_origin_check CHECK ((origin = ANY (ARRAY['user'::text, 'system'::text])))
 );
 
@@ -3047,7 +3057,7 @@ ALTER TABLE ONLY public.project_heartbeats
 
 CREATE INDEX project_heartbeats_due_idx ON public.project_heartbeats USING btree (next_fire_at) WHERE (enabled AND (next_fire_at IS NOT NULL));
 
-CREATE UNIQUE INDEX project_heartbeats_guidance_drift_unique ON public.project_heartbeats USING btree (project_item_id, action_id) WHERE (action_id = 'core.agentGuidanceDrift'::text);
+CREATE UNIQUE INDEX project_heartbeats_guidance_drift_unique ON public.project_heartbeats USING btree (tenant_id, project_item_id, action_id) WHERE (action_id = 'core.agentGuidanceDrift'::text);
 
 CREATE INDEX project_heartbeats_on_item_event_idx ON public.project_heartbeats USING btree (((rule ->> 'databaseId'::text)), ((rule ->> 'event'::text))) WHERE (enabled AND ((rule ->> 'kind'::text) = 'onItemEvent'::text));
 
@@ -3122,7 +3132,7 @@ CREATE TABLE public.project_mcp_grants (
 COMMENT ON TABLE public.project_mcp_grants IS 'alldots:tenancy=tenant';
 
 ALTER TABLE ONLY public.project_mcp_grants
-    ADD CONSTRAINT project_mcp_grants_pkey PRIMARY KEY (project_item_id, mcp_tool_registration_id);
+    ADD CONSTRAINT project_mcp_grants_pkey PRIMARY KEY (tenant_id, project_item_id, mcp_tool_registration_id);
 
 CREATE INDEX project_mcp_grants_tool_registration_idx ON public.project_mcp_grants USING btree (mcp_tool_registration_id);
 
