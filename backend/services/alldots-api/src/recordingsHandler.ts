@@ -17,7 +17,7 @@ import {
   type BlobStorageWriter,
 } from "@alldots/data";
 import { openRequestScope } from "./adapter/requestScope.js";
-import { uploadFromEndedSpace, writeMovedPage } from "./adapter/movedItems.js";
+import { uploadFromEndedSpace, writeMovedPage } from "./adapter/movedPages.js";
 import { optionalHeader, requireHeader } from "./adapter/requestValidation.js";
 import { statusForError, toErrorResponseBody } from "./adapter/errorContract.js";
 import { sendJson } from "./adapter/http.js";

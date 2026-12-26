@@ -186,9 +186,8 @@ another's.
   verified internal caller, an MCP run credential, a router function). Never
   from a request body, query string, path segment, caller-settable header, job
   payload field or model output, and never derived from a row you happened to read.
-  What a request may claim, and which membership or record has to be read before the claim counts, is in that list
-  too, with two sources that come from no claim of a tenant: the tenant of the user's own that holds what a session
-  user's request names, and a committed return in `project_transfers`.
+  That list says what a request may claim, what has to be read before the claim counts, and which sources come from
+  no claim.
 - Run the write inside `runInTenant(tenantId, fn)` or, for work that belongs to
   no tenant, `runAsSystem(reason, fn)` (`backend/packages/shared/src/tenantScope.ts`).
   Wrap the entry point itself: every handler branch, a `start()` that installs
@@ -199,10 +198,10 @@ another's.
 - Let the `tenant_id` column default stamp the row; do not pass it. RLS
   `WITH CHECK` refuses a row for another tenant anyway.
 - Existence and uniqueness checks are per tenant, and stores and routes handle
-  another tenant's id exactly like a missing id. The one exception is at the edge:
-  `adapter/movedItems.ts` may follow a session user's request into a tenant of
-  their own that holds what it names, or answer `410 item_moved`
-  (`edges-io-and-errors.md`, "Request handling").
+  another tenant's id exactly like a missing id. The only exceptions are the
+  answers for a moved item to a session user that
+  `docs/architecture/edges-io-and-errors.md` describes ("Request handling", and
+  `doc:moved` among the frames).
 - Cross-tenant system work runs tenant by tenant, each tenant's work inside
   that tenant — never as one query over every tenant.
 

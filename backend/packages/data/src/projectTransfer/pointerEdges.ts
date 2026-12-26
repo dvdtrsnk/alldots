@@ -272,8 +272,11 @@ export interface OwnPointers {
   readonly targetIds: readonly string[];
   /** The live item the relation's edge in the subject's own tenant leads to. */
   readonly edgeTargetId: string | null;
-  /** Deletes those of `targetIds`, but one that leads to `keptTargetId`. A pointer written since stays. */
-  remove(keptTargetId: string | null): Promise<void>;
+  /**
+   * Deletes those of `targetIds`, but one that leads to `keptTargetId`, or with `onlyTargetId` that one alone. A
+   * pointer written since stays.
+   */
+  remove(keptTargetId: string | null, onlyTargetId?: string): Promise<void>;
 }
 
 export async function readOwnPointers(
@@ -302,11 +305,12 @@ export async function readOwnPointers(
   return {
     targetIds: [...seen],
     edgeTargetId,
-    remove: (keptTargetId) =>
+    remove: (keptTargetId, onlyTargetId) =>
       inPlace(user, personalPlace(user), () =>
         withTransaction(pool, async (client) => {
           for (const pointer of await lockPointerTargets(client, end)) {
-            if (seen.has(pointer.itemId) && pointer.itemId !== keptTargetId)
+            const named = onlyTargetId === undefined || pointer.itemId === onlyTargetId;
+            if (seen.has(pointer.itemId) && pointer.itemId !== keptTargetId && named)
               await deletePersonalSpaceLink(client, pointer.id);
           }
         }),

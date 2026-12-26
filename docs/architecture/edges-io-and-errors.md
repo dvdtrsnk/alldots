@@ -71,8 +71,8 @@ provides these, so no route reimplements them:
 A request can arrive after its item moved between the user's personal tenant and a space, with the ids and at the
 address it was made with. Only a session user's request is looked for (a run credential, a job, `/mcp`, a feed and a
 voice session get the plain 404), and only among the user's personal tenant and the spaces they are an active member of
-(`locateMovedItems`). It happens in one place (`adapter/movedItems.ts`), which the adapter and the page and upload
-listeners call: after a route refused because something is not there (`not_found`, `validation_failed` or a
+(`locateMovedItems`). It happens in one place (`adapter/movedItems.ts`, and `adapter/movedPages.ts` for the page and
+upload listeners): after a route refused because something is not there (`not_found`, `validation_failed` or a
 foreign-key violation), and, for a read whose filter or query names an item, before the route runs, since it would
 answer an empty list. An item of a disabled app module is not looked for.
 

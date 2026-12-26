@@ -970,6 +970,7 @@ const EXPECTED_RUNTIME_EXPORTS = [
   "readSpeakerSuggestionContext",
   "readSpeakerSuggestionSource",
   "readSyncChangesSince",
+  "readTaskHostEvents",
   "readTranscriptCardRecomputeSnapshot",
   "readerOfWriter",
   "reassignAgentRunActor",

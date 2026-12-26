@@ -14,7 +14,7 @@ import {
   resolveUploadAttachTarget,
   type BlobStorageWriter,
 } from "@alldots/data";
-import { uploadFromEndedSpace, writeMovedPage } from "./adapter/movedItems.js";
+import { uploadFromEndedSpace, writeMovedPage } from "./adapter/movedPages.js";
 import { openRequestScope } from "./adapter/requestScope.js";
 import { optionalHeader, requireHeader } from "./adapter/requestValidation.js";
 import { toItemEnvelopeWithBlobs } from "./adapter/itemEnvelope.js";

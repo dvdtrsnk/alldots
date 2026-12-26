@@ -25,7 +25,9 @@ import {
   MovedCreateError,
   personalPlace,
   projectPersonalValues,
+  readEventTasks,
   readOwnPointers,
+  readTaskHostEvents,
   readRequestTranslation,
   removePointerEdge,
   resolveSpaceIdentity,
@@ -42,8 +44,6 @@ import {
   type TenantPlace,
   type TranslationSource,
 } from "@alldots/data";
-import { authenticateRequest } from "../authHandler.js";
-import { authenticateSpaceSession } from "./requestScope.js";
 import { toItemEnvelopeWithBlobs } from "./itemEnvelope.js";
 import { toRelationEnvelope } from "./relationEnvelope.js";
 import { logger } from "../logger.js";
@@ -222,6 +222,10 @@ const CREATE_ROUTE = "POST /api/databases/:id/items";
 const ACTION_ITEM_TASK_ROUTE = "POST /api/transcripts/:id/action-items/:actionItemId/task";
 const PATCH_ROUTE = "PATCH /api/items/:id";
 const PERSONAL_ROUTE = "PUT /api/items/:id/personal";
+const HOST_PUT_ROUTE = "PUT /api/tasks/:id/host-events/:eventId";
+const HOST_DELETE_ROUTE = "DELETE /api/tasks/:id/host-events/:eventId";
+const HOST_CLEAR_ROUTE = "DELETE /api/tasks/:id/host-events";
+const COMPLETE_ROUTE = "PUT /api/tasks/:id/completed-in-event/:eventId";
 const SERIES_ROUTE = "PATCH /api/tasks/series/:seriesId";
 /** The fields of a series' template that each member of a space sets for themselves, on the series' task. */
 const SERIES_PERSONAL_FIELDS: ReadonlySet<string> = new Set(["notifications", "alarm"]);
@@ -238,12 +242,6 @@ export const FILTERED_READS: ReadonlySet<string> = new Set([
 ]);
 
 const uuid = z.uuid();
-const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi;
-
-function uuidsIn(value: unknown): string[] {
-  const text = typeof value === "string" ? value : (JSON.stringify(value) ?? "");
-  return (text.match(UUID) ?? []).map((id) => id.toLowerCase());
-}
 
 /** The strings of a request's value that are ids as a whole; an id inside a longer string names nothing. */
 function wholeIds(value: unknown): string[] {
@@ -324,12 +322,12 @@ export type ExecuteRoute = (
   body: unknown,
 ) => Promise<RouteAnswer>;
 
-function userOf(session: AuthenticatedIdentity): MovedItemUser {
+export function userOf(session: AuthenticatedIdentity): MovedItemUser {
   return { userId: session.user.id, personalTenantId: session.tenantId };
 }
 
 /** The errors by which a route says that something the request names is not there. */
-function isRefusal(error: unknown): boolean {
+export function isRefusal(error: unknown): boolean {
   if (error instanceof ChokePointError) return error.code === "not_found" || error.code === "validation_failed";
   return error instanceof Error && "code" in error && error.code === "23503";
 }
@@ -548,7 +546,16 @@ async function follow(
   const run = async (): Promise<RouteAnswer> => {
     const settled = settlingPointers(pool, request, execute);
     if (adapted.personalOnly === undefined) return withPersonal(await settled(space, params, body));
-    return { status: 200, body: await writePersonal(pool, user, target, adapted.personalOnly, adapted.personal) };
+    // No shared write checks the precondition, so the personal one does.
+    const version = z
+      .string()
+      .optional()
+      .safeParse(isRecord(body) ? body.ifVersion : undefined);
+    if (!version.success) throw new ValidationError("'ifVersion' must be a string", { field: "ifVersion" });
+    return {
+      status: 200,
+      body: await writePersonal(pool, user, target, adapted.personalOnly, adapted.personal, version.data),
+    };
   };
   const made = await actionItemTaskMadeThere(pool, request, user, source);
   if (made !== null) {
@@ -662,9 +669,10 @@ async function writePersonal(
   place: TenantPlace,
   itemId: string,
   values: Record<string, unknown>,
+  ifVersion?: string,
 ): Promise<unknown> {
   return inPlace(user, place, async () =>
-    toItemEnvelopeWithBlobs(pool, await writeOwnPersonalValues(pool, itemId, values, user.userId)),
+    toItemEnvelopeWithBlobs(pool, await writeOwnPersonalValues(pool, itemId, values, user.userId, ifVersion)),
   );
 }
 
@@ -695,15 +703,22 @@ const setBodySchema = z.strictObject({ targetItemId: uuid, expectedTargetItemId:
 // A pointer takes no metadata: the rules an edge's metadata is checked by need both of its ends in one tenant.
 const putBodySchema = z.strictObject({ metadata: z.strictObject({}).optional() });
 
-/** The link a relation write asks for, or `null` when the request is none a pointer can stand for. */
 /** A link from a space's item to the member's own, which only the owner of the shared project may make. */
 function isAnothersLink(subject: TenantPlace, target: TenantPlace): boolean {
   return subject.member !== null && !target.member && subject.member.role !== "owner";
 }
 
+/** The link a relation write asks for, or `null` when the request is none a pointer can stand for. */
 function linkAsked(request: FollowedRequest) {
   const { id: subjectId, propertyKey, targetItemId } = request.params;
-  if (!uuid.safeParse(subjectId).success || !subjectId || !propertyKey) return null;
+  if (!uuid.safeParse(subjectId).success || !subjectId) return null;
+  if (request.route === HOST_PUT_ROUTE || request.route === COMPLETE_ROUTE) {
+    const { eventId } = request.params;
+    if (!eventId || !uuid.safeParse(eventId).success) return null;
+    const key = request.route === HOST_PUT_ROUTE ? "hostEvents" : "completedInEvent";
+    return { subjectId, propertyKey: key, targetId: eventId, expected: undefined };
+  }
+  if (!propertyKey) return null;
   if (request.route === SET_ROUTE) {
     const body = setBodySchema.safeParse(request.body);
     if (!body.success) return null;
@@ -758,6 +773,8 @@ async function linkElsewhere(
   const databaseId = await databaseOfItem(pool, user, subjectPlace, subjectId);
   if (databaseId === undefined) return null;
   if (!(await canPoint(pool, user, subjectPlace, databaseId, propertyKey, targetPlace, targetId))) return null;
+  if (request.route === HOST_PUT_ROUTE) return putHostEventPointer(pool, user, pointer);
+  if (request.route === COMPLETE_ROUTE) return completeElsewhere(pool, request, databaseId, pointer);
   if (request.route === SET_ROUTE) return setPointer(pool, request, pointer, expected, execute);
   // Adding replaces nothing, as for an edge.
   const full = () =>
@@ -770,6 +787,51 @@ async function linkElsewhere(
     if (single && held.some((other) => other.itemId !== targetId)) throw full();
   });
   return edge ? { status: 200, body: toRelationEnvelope(edge) } : null;
+}
+
+/** A task put into an Event that left: a pointer with the time it was added, and the events the task still has. */
+async function putHostEventPointer(pool: Pool, user: MovedItemUser, pointer: PointerEdgeRequest) {
+  const edge = await writePointerEdge(pool, user, pointer, { addedAt: new Date().toISOString() });
+  if (!edge) return null;
+  const body = await inPlace(user, pointer.subject, () =>
+    withTransaction(pool, (client) => readTaskHostEvents(client, pointer.subjectId)),
+  );
+  return { status: 200, body };
+}
+
+const closingBodySchema = z.strictObject({ status: z.enum(["done", "wontDo"]).optional() });
+
+/**
+ * A task closed in an Event that left, which the task was put into: the task is closed where it is and a pointer says
+ * in which Event. Answers that Event's tasks. `null` when the task was not put into it by a pointer.
+ */
+async function completeElsewhere(
+  pool: Pool,
+  request: FollowedRequest,
+  databaseId: string,
+  pointer: PointerEdgeRequest,
+): Promise<RouteAnswer | null> {
+  const user = userOf(request.session);
+  const { subject, subjectId, target, targetId, propertyKey } = pointer;
+  const body = closingBodySchema.safeParse(request.body ?? {});
+  if (!body.success) return null;
+  const hosts = await readOwnPointers(pool, user, subject, subjectId, "hostEvents");
+  if (!hosts.targetIds.includes(targetId)) return null;
+  if (await isHeldByEdge(pool, user, subject, databaseId, subjectId, propertyKey)) return null;
+  const before = await readOwnPointers(pool, user, subject, subjectId, propertyKey);
+  // The status first: a refused one leaves no pointer.
+  await inPlace(user, subject, () =>
+    createChokePoint(pool).updateItem(
+      { databaseId, itemId: subjectId, propertiesPatch: { status: body.data.status ?? "done" } },
+      user.userId,
+      user.userId,
+      { writerKind: "user" },
+    ),
+  );
+  if (!(await writePointerEdge(pool, user, pointer, {}))) return null;
+  await before.remove(targetId);
+  const tasks = await inPlace(user, target, () => withTransaction(pool, (client) => readEventTasks(client, targetId)));
+  return tasks === null ? null : { status: 200, body: tasks };
 }
 
 /**
@@ -852,6 +914,9 @@ function unexpectedTarget(): ConflictError {
  * the relation removes it, and a precondition that names where it led holds. Any other route runs as it is.
  */
 export function settlingPointers(pool: Pool, request: FollowedRequest, execute: ExecuteRoute): ExecuteRoute {
+  if (request.route === HOST_DELETE_ROUTE || request.route === HOST_CLEAR_ROUTE) {
+    return removingHostEventPointers(pool, request, execute);
+  }
   if (request.route !== SET_ROUTE) return execute;
   return async (space, params, body) => {
     const subjectId = params.id;
@@ -875,6 +940,22 @@ export function settlingPointers(pool: Pool, request: FollowedRequest, execute: 
       expected === undefined ? body : { ...body, expectedTargetItemId: heldByEdge(pointers, expected) },
     );
     if (answer.status < 300) await pointers.remove(targetId);
+    return answer;
+  };
+}
+
+/** A route that takes a task out of events also deletes the pointers that say it is in them. */
+function removingHostEventPointers(pool: Pool, request: FollowedRequest, execute: ExecuteRoute): ExecuteRoute {
+  return async (space, params, body) => {
+    const { id, eventId } = params;
+    if (!id || !uuid.safeParse(id).success) return execute(space, params, body);
+    const user = userOf(request.session);
+    const subject: TenantPlace = space
+      ? { tenantId: space.identity.tenantId, member: space.member }
+      : personalPlace(user);
+    const pointers = await readOwnPointers(pool, user, subject, id, "hostEvents");
+    const answer = await execute(space, params, body);
+    if (answer.status < 300) await pointers.remove(null, eventId);
     return answer;
   };
 }
@@ -959,98 +1040,4 @@ async function createWithPointers(
     }
   }
   return answer;
-}
-
-/**
- * Runs an upload that names no item, refused with `error` for the space of a project that has come back to the user,
- * in their personal tenant.
- */
-export async function uploadFromEndedSpace(
-  pool: Pool,
-  page: Omit<PageRequest, "itemId">,
-  error: unknown,
-  upload: (userId: string) => Promise<void>,
-): Promise<void> {
-  if (!isRefusal(error) || page.spaceId === undefined) throw error;
-  const user = userOf(await authenticateSpaceSession(pool, page.req));
-  if (!(await isEndedProjectSpace(pool, user.userId, page.spaceId))) throw error;
-  page.res.setHeader(SPACE_HEADER, "personal");
-  await inPlace(user, personalPlace(user), () => upload(user.userId));
-}
-
-/** A request for the page of one item, by a session user. */
-export interface PageRequest {
-  req: IncomingMessage;
-  res: ServerResponse;
-  spaceId: string | undefined;
-  itemId: string;
-}
-
-/** Where the page's item lives when the tenant the request names does not have it. */
-async function movedPage(pool: Pool, page: PageRequest) {
-  // A malformed id was refused as such and names nothing to look for.
-  if (!uuid.safeParse(page.itemId).success) return null;
-  const itemId = page.itemId.toLowerCase();
-  // In the space form a run credential is no session and stays the unknown-space 404.
-  const session = await (page.spaceId === undefined
-    ? authenticateRequest(pool, page.req)
-    : authenticateSpaceSession(pool, page.req));
-  const user = userOf(session);
-  const places = await listPlaces(pool, user);
-  const requested = places.find((place) => place.tenantId === (page.spaceId ?? session.tenantId));
-  if (requested) {
-    const target = (await locateMovedItems(pool, user, requested.tenantId, [itemId])).get(itemId);
-    return { session, user, requested, source: { place: requested }, target };
-  }
-  if (page.spaceId === undefined || !(await isEndedProjectSpace(pool, user.userId, page.spaceId))) return null;
-  const personal = personalPlace(user);
-  const onward = (await locateMovedItems(pool, user, personal.tenantId, [itemId])).get(itemId);
-  const home = onward ?? ((await itemsHeldIn(pool, user, personal, [itemId])).size > 0 ? personal : undefined);
-  return { session, user, requested: undefined, source: { endedSpaceId: page.spaceId }, target: home };
-}
-
-/** Throws where the item of a page that could not be read has gone, or `error` when nothing explains it. */
-export async function refuseMovedPage(pool: Pool, page: PageRequest, error: unknown): Promise<never> {
-  if (!isRefusal(error)) throw error;
-  const moved = await movedPage(pool, page);
-  if (moved?.target) throw new ItemMovedError(page.itemId, moved.target);
-  throw error;
-}
-
-/**
- * Runs a refused page write again where its item is, or, when the item is where the request says, with the links of
- * `markdown` to people, companies and files turned into the copies that tenant has.
- */
-export async function writeMovedPage<T>(
-  pool: Pool,
-  page: PageRequest,
-  error: unknown,
-  /** Reads the request's text, only once something of the user's explains the refusal. */
-  readMarkdown: () => Promise<string>,
-  /** `work` runs as `userId` in the tenant the page is in. */
-  write: (userId: string, work: <R>(run: () => Promise<R>) => Promise<R>, markdown: string) => Promise<T>,
-): Promise<T> {
-  if (!isRefusal(error)) throw error;
-  const moved = await movedPage(pool, page);
-  if (!moved) throw error;
-  const { session, user, requested, source, target } = moved;
-  const subjectPlace = target ?? requested;
-  if (!subjectPlace) throw error;
-  const markdown = await readMarkdown();
-
-  let translated = markdown;
-  if (!target) {
-    const named = await locateMovedItems(pool, user, subjectPlace.tenantId, uuidsIn(markdown));
-    for (const place of new Set(named.values())) {
-      const { ids } = await readRequestTranslation(pool, user, { place }, subjectPlace);
-      translated = translateText(translated, ids);
-    }
-    if (translated === markdown) throw error;
-  }
-  page.res.setHeader(SPACE_HEADER, subjectPlace.member ? subjectPlace.tenantId : "personal");
-  if (subjectPlace.member) await resolveSpaceIdentity(pool, session, subjectPlace.tenantId, "write");
-  if (target) {
-    translated = translateText(markdown, (await readRequestTranslation(pool, user, source, target)).ids);
-  }
-  return write(user.userId, (run) => inPlace(user, subjectPlace, run), translated);
 }

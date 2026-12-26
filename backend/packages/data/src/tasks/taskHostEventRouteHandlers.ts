@@ -108,6 +108,13 @@ async function hostEventsBody(
   };
 }
 
+/** The task's host events as the routes that change them answer them. */
+export async function readTaskHostEvents(client: PoolClient, taskId: string): Promise<TaskHostEventsBody> {
+  const tasks = await getDatabaseByModuleId(client, TASKS_MODULE_ID);
+  if (!tasks) throw new NotFoundError(`Task ${taskId} not found`);
+  return hostEventsBody(client, await hostEventsRelation(client, tasks.id), taskId);
+}
+
 /**
  * The server clock, or one millisecond past the latest stored `addedAt` when the clock is not past it. The
  * caller holds the task row lock, so no concurrent call writes an edge of this task in between.

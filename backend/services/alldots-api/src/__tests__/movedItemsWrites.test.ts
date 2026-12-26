@@ -323,6 +323,70 @@ describe("a late write to what moved", () => {
     });
   });
 
+  it.each([
+    ["in the space", true],
+    ["in the personal tenant", false],
+  ])("refuses a stale version of a write of personal values alone %s", async (_label, shared) => {
+    const owner = await newPerson();
+    const project = await newProject(owner);
+    if (shared) await share(owner, project.id);
+    const patch = (ifVersion: string) =>
+      call(owner, "PATCH", `/api/items/${project.dig}`, { properties: { manualOrder: 3 }, ifVersion });
+
+    expect(await patch("0")).toMatchObject({ status: 409, body: { error: { code: "version_conflict" } } });
+    if (shared) expect((await patch(project.versions.dig)).status).toBe(200);
+  });
+
+  /** A task of the owner outside any project, and an event of a project that is then shared. */
+  async function taskAndMovedEvent() {
+    const owner = await newPerson();
+    const project = await newProject(owner);
+    const event = await owner.world.newLinkedItem("events", "project", project.id, {
+      name: "Meet the gardener",
+      date: "2027-01-10",
+    });
+    const task = await newTask(owner);
+    const shared = await share(owner, project.id);
+    const pointers = async () =>
+      (
+        await harness.adminPool.query<{ relation_key: string }>(
+          "SELECT relation_key FROM personal_space_links WHERE tenant_id = $1 AND $2 IN (item_a, item_b) ORDER BY 1",
+          [owner.tenantId, task.id],
+        )
+      ).rows.map((row) => row.relation_key);
+    return { owner, event, task: task.id, spaceId: shared.spaceId, pointers };
+  }
+
+  it.each([
+    ["that event", (event: string) => `/host-events/${event}`],
+    ["all events", () => "/host-events"],
+  ])("keeps a late link of a task to a moved event as a pointer, removed with %s", async (_label, removal) => {
+    const { owner, event, task, pointers } = await taskAndMovedEvent();
+
+    expect(await call(owner, "PUT", `/api/tasks/${task}/host-events/${event}`)).toMatchObject({
+      status: 200,
+      body: { taskId: task, hostEvents: [] },
+    });
+    expect(await pointers()).toEqual(["hostEvents"]);
+
+    expect((await call(owner, "DELETE", `/api/tasks/${task}${removal(event)}`, {})).status).toBe(200);
+    expect(await pointers()).toEqual([]);
+  });
+
+  it("closes a task in a moved event it was put into", async () => {
+    const { owner, event, task, pointers } = await taskAndMovedEvent();
+    const complete = () => call(owner, "PUT", `/api/tasks/${task}/completed-in-event/${event}`, {});
+
+    expect(await complete()).toMatchObject({ status: 404, body: { error: { code: "not_found" } } });
+    await call(owner, "PUT", `/api/tasks/${task}/host-events/${event}`);
+    expect((await complete()).status).toBe(200);
+
+    // A pointer is named by the property on the relation's first side, the Event's here.
+    expect(await pointers()).toEqual(["completedTasks", "hostEvents"]);
+    const read = await call(owner, "GET", `/api/items/${task}`);
+    expect(read.body).toMatchObject({ properties: { status: "done" } });
+  });
+
   it("follows an upload that attaches to a moved item", async () => {
     const owner = await newPerson();
     const project = await newProject(owner);
