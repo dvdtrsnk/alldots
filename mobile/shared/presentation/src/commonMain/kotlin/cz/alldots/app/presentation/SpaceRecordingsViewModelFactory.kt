@@ -1,8 +1,8 @@
 package cz.alldots.app.presentation
 
-import cz.alldots.app.domain.EventAttendanceRepository
 import cz.alldots.app.core.AudioRecorder
 import cz.alldots.app.domain.CatalogRepository
+import cz.alldots.app.domain.EventAttendanceRepository
 import cz.alldots.app.domain.ItemMoveRepository
 import cz.alldots.app.domain.ItemRepository
 import cz.alldots.app.domain.MeetingRepository

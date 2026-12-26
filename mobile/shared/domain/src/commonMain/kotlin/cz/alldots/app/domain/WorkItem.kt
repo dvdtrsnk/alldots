@@ -1,7 +1,7 @@
 package cz.alldots.app.domain
 
-import cz.alldots.app.core.EventLock
 import cz.alldots.app.core.EntityRef
+import cz.alldots.app.core.EventLock
 import cz.alldots.app.core.EventResponse
 import cz.alldots.app.core.ItemKind
 import cz.alldots.app.core.LinkedValue

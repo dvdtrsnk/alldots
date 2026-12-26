@@ -168,11 +168,7 @@ class ItemDetailsViewModel internal constructor(
     private val saving: Boolean
         get() = pendingWrites > 0 || habit?.saving == true || subtasks?.saving == true || meeting?.saving == true
 
-    /** The refusals of bound events in the space that this sheet shows no message for: from before it, or shown. */
-    private var seenRefusals = dependencies.access?.bindingRefusals?.value.orEmpty()
-
-    /** [seenRefusals] of the writes refused because the event's calendar decides. */
-    private var seenLocks = dependencies.access?.lockRefusals?.value.orEmpty()
+    private val refusals = SheetRefusals(dependencies.access, ::masterId)
 
     /** The change waiting for the answer to [ItemDetailsState.askingScope]. */
     private var scoped: SheetChange? = null
@@ -632,7 +628,7 @@ class ItemDetailsViewModel internal constructor(
             try {
                 // The answer is applied before the next write starts, so the next write names the version of this one.
                 writes.inTurn {
-                    val refusals = bindingRefusals()
+                    val before = refusals.count()
                     val latest = item ?: current
                     // A split moves the later occurrences by as far as the change moves this one, so it is measured
                     // from the occurrence as it was before the change, under the identity the writes before it left.
@@ -663,7 +659,7 @@ class ItemDetailsViewModel internal constructor(
                             made.shown?.let { notMade[change] = notMade[it] ?: it }
                             habit?.repeatFailed()
                             update { it.copy(saving = saving) }
-                            failed(result.kind, refusals)
+                            failed(result.kind, before)
                             load(silent = true)
                         }
                     }
@@ -758,7 +754,7 @@ class ItemDetailsViewModel internal constructor(
         revision += 1
         update { it.copy(saving = true) }
         viewModelScope.launch {
-            val refusals = bindingRefusals()
+            val before = refusals.count()
             val result = try {
                 operation(current)
             } catch (cancelled: CancellationException) {
@@ -776,7 +772,7 @@ class ItemDetailsViewModel internal constructor(
                     emit(ItemDetailsEffect.Deleted)
                 }
                 is RepositoryResult.Failure -> {
-                    failed(result.kind, refusals)
+                    failed(result.kind, before)
                     // A write refused while the deletion was on its way left the reading to it.
                     if (pendingWrites == 0) load(silent = true) else calendarBinding?.load()
                 }
@@ -787,45 +783,26 @@ class ItemDetailsViewModel internal constructor(
     /** The event a calendar binding and a merge proposal name: the series of an occurrence, else the event itself. */
     private fun masterId(): String = item?.let { it.series?.seriesId ?: it.id } ?: itemId
 
-    /**
-     * How many writes of the member's the server refused so far because the event of the sheet is bound or its calendar
-     * decides about it.
-     */
-    private fun bindingRefusals(): Int = dependencies.access?.let {
-        (it.bindingRefusals.value[masterId()] ?: 0) + (it.lockRefusals.value[masterId()] ?: 0)
-    } ?: 0
-
-    /**
-     * Shows the message of a write the server refused because the event of the sheet is synced with another member's
-     * calendar, once for each refusal since the sheet opened: one of a write that waited in the queue comes after the
-     * sheet took its change for written. It leaves the rest of the space writable.
-     */
+    /** Shows that a write was refused because the event is synced with another member's calendar. */
     private fun showBindingRefusal() {
-        val refusals = dependencies.access?.bindingRefusals?.value ?: return
-        val event = masterId()
-        if (refusals[event] == seenRefusals[event]) return
-        seenRefusals = refusals
-        update { it.copy(bindingRefused = true) }
+        if (refusals.takeBinding()) update { it.copy(bindingRefused = true) }
     }
 
     /**
      * Shows why a write failed: the message of [showBindingRefusal] when the server refused it for the binding (a
-     * refusal counted since [refusals]), else the notice of its failure.
+     * refusal counted since [before]), else the notice of its failure.
      */
-    private fun failed(kind: FailureKind, refusals: Int) {
-        if (bindingRefusals() == refusals) return update { it.copy(notice = Failed(kind)) }
+    private fun failed(kind: FailureKind, before: Int) {
+        if (refusals.count() == before) return update { it.copy(notice = Failed(kind)) }
         showBindingRefusal()
         showLockRefusal()
     }
 
     /** [showBindingRefusal] of a write refused because the event's calendar decides; whether there was a new one. */
     private fun showLockRefusal(): Boolean {
-        val refusals = dependencies.access?.lockRefusals?.value ?: return false
-        val event = masterId()
-        if (refusals[event] == seenLocks[event]) return false
-        seenLocks = refusals
-        update { it.copy(refusal = LockRefusal.EVENT_LOCKED) }
-        return true
+        val refused = refusals.takeLock()
+        if (refused) update { it.copy(refusal = LockRefusal.EVENT_LOCKED) }
+        return refused
     }
 
     /**

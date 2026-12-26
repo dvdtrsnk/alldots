@@ -1,18 +1,18 @@
 package cz.alldots.app.data
 
-import cz.alldots.app.domain.SortSpec
-import cz.alldots.app.domain.CollectionDatabase
-import cz.alldots.app.core.ItemKind
 import cz.alldots.app.core.EventLock
 import cz.alldots.app.core.FailureKind
+import cz.alldots.app.core.ItemKind
 import cz.alldots.app.domain.CalendarChanges
 import cz.alldots.app.domain.CalendarDay
 import cz.alldots.app.domain.CalendarEdit
 import cz.alldots.app.domain.CalendarInfo
 import cz.alldots.app.domain.CalendarKind
 import cz.alldots.app.domain.CalendarWindow
+import cz.alldots.app.domain.CollectionDatabase
 import cz.alldots.app.domain.EditCalendars
 import cz.alldots.app.domain.RepositoryResult
+import cz.alldots.app.domain.SortSpec
 import cz.alldots.app.domain.Tenant
 import io.ktor.client.engine.mock.respond
 import io.ktor.http.HttpMethod
@@ -51,7 +51,8 @@ private const val TIMELINE =
     """{"timezone":"UTC","today":"2026-12-21","now":{"date":"2026-12-21","time":"09:30"},"from":"2026-12-21",""" +
         """"to":"2026-12-27","items":[{"kind":"event","id":"ev1","title":"Dinner","date":"2026-12-22",""" +
         """"timeFrom":"18:00","timeTo":"19:00","effectiveTo":"19:00","allDay":false,"calendarId":"cal-s",""" +
-        """"readOnly":false,"version":"3","calendarLock":"organizedByOthers"},{"kind":"task","id":"t1","title":"Shop","date":"2026-12-22",""" +
+        """"readOnly":false,"version":"3","calendarLock":"organizedByOthers"},""" +
+        """{"kind":"task","id":"t1","title":"Shop","date":"2026-12-22",""" +
         """"allDay":true,"calendarId":null,"status":"notDone","readOnly":false,"version":"4"}]}"""
 
 private const val CALENDARS =

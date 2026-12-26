@@ -1,12 +1,12 @@
 package cz.alldots.app.presentation
 
-import cz.alldots.app.domain.EventAttendanceRepository
-import cz.alldots.app.domain.EventAttendance
 import androidx.lifecycle.viewModelScope
 import cz.alldots.app.core.AppModuleKey
 import cz.alldots.app.core.FailureKind
 import cz.alldots.app.core.ItemKind
 import cz.alldots.app.core.MeetingTaskStatus
+import cz.alldots.app.domain.EventAttendance
+import cz.alldots.app.domain.EventAttendanceRepository
 import cz.alldots.app.domain.ItemRepository
 import cz.alldots.app.domain.MeetingRepository
 import cz.alldots.app.domain.MeetingSuggestion
