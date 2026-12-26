@@ -51,7 +51,10 @@ internal data class MailThreadFetches(
     val images: Map<String, MailImagesFetch> = emptyMap(),
 )
 
-private fun MailAttachment.toItem(save: MailAttachmentSave?, copy: MailAttachmentCopy?): MailAttachmentItem {
+private fun MailAttachment.toItem(
+    save: MailAttachmentSave?,
+    copies: Map<MailSpaceProjectRef, MailAttachmentCopy>,
+): MailAttachmentItem {
     val failed = save as? MailAttachmentSave.Failed
     return MailAttachmentItem(
         attachmentId = attachmentId,
@@ -68,7 +71,7 @@ private fun MailAttachment.toItem(save: MailAttachmentSave?, copy: MailAttachmen
         },
         saveFailure = failed?.failure,
         saveUnavailable = failed?.unavailable,
-        spaceCopy = copy ?: MailAttachmentCopy(),
+        spaceCopies = copies,
     )
 }
 
@@ -91,7 +94,7 @@ internal fun MailMessage.isRemote() = contentState == MailContentState.REMOTE
 private fun MailMessage.toItem(
     expanded: Boolean,
     fetches: MailThreadFetches,
-    spaceProject: MailSpaceProject?,
+    spaceProjects: List<MailSpaceProject>,
 ): MailMessageItem {
     val fetched = if (isRemote()) fetches.bodies[emailId] else null
     val failed = fetched as? MailBodyFetch.Failed
@@ -125,8 +128,10 @@ private fun MailMessage.toItem(
         bodyFailure = failed?.failure,
         bodyUnavailable = failed?.unavailable,
         attachments = attachments.map {
-            val copy = spaceProject?.let { project -> fetches.copies[MailAttachmentCopyKey(it.attachmentId, project)] }
-            it.toItem(fetches.saves[it.attachmentId], copy)
+            val copies = spaceProjects.mapNotNull { project ->
+                fetches.copies[MailAttachmentCopyKey(it.attachmentId, project)]?.let { copy -> project.toRef() to copy }
+            }
+            it.toItem(fetches.saves[it.attachmentId], copies.toMap())
         },
         expanded = expanded,
         ccNames = cc.map { it.label() },
@@ -137,4 +142,4 @@ private fun MailMessage.toItem(
 
 /** The messages as the screen shows them, open or closed, with what it fetched and saved laid over them. */
 internal fun MailThreadDetail.messageItems(expanded: Set<String>, fetches: MailThreadFetches): List<MailMessageItem> =
-    shownMessages().map { it.toItem(it.emailId in expanded, fetches, spaceProject) }
+    shownMessages().map { it.toItem(it.emailId in expanded, fetches, spaceProjects) }

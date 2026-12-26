@@ -24,8 +24,10 @@ import {
   listOwnedSpaces,
   removeUserFromSpaces,
 } from "./membershipsStore.js";
+import { publishPendingInvitationsChanged } from "./spaceInvitations.js";
 import { transitionTenantStatus } from "./tenantsStore.js";
 import { publishTenantDeactivated } from "./tenantStatusSignal.js";
+import { enqueueFormerMemberUnassign } from "../tasks/unassignFormerMember.js";
 
 /**
  * Wrong or stale password, or lockout, on account deletion or `changePassword`. Not a 401, so a typo does
@@ -90,6 +92,8 @@ export async function beginTenantDeletion(client: PoolClient, tenantId: string):
     isSpace ? ["provisioning", "active", "suspended"] : ["active", "suspended"],
     "deleting",
   );
+  // A space that is no longer active is offered to nobody.
+  if (isSpace) await publishPendingInvitationsChanged(client, tenantId);
   const { rows } = await client.query<{ id: string }>("SELECT id FROM users WHERE tenant_id = $1 ORDER BY id", [
     tenantId,
   ]);
@@ -178,7 +182,9 @@ async function attemptAccountDeletion(
       const pending = owned.filter((space) => space.hasOtherActiveMembers);
       if (pending.length > 0) throw new SpaceOwnershipPendingError(pending.map((space) => space.spaceId));
       if (owned.length > 0) return owned.map((space) => space.spaceId);
-      const stillOwned = await removeUserFromSpaces(client, deletion.userId);
+      const stillOwned = await removeUserFromSpaces(client, deletion.userId, (spaceId) =>
+        enqueueFormerMemberUnassign(client, spaceId, deletion.userId),
+      );
       if (stillOwned.length > 0) throw new SpaceOwnershipPendingError(stillOwned);
       await cancelTransfers(client, transferIds);
       await beginTenantDeletion(client, locked.tenantId);

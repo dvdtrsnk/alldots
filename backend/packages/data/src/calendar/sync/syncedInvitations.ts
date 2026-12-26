@@ -24,7 +24,7 @@ import { CALENDAR_MODULE_ID } from "../calendarModuleId.js";
 import { lockInvitationOfUid, notifyInvitation } from "../invitationRows.js";
 import { logger } from "../logger.js";
 import { factsOfCopy, type EventCalendarFacts } from "../eventCalendarFactsStore.js";
-import type { RemoteEvent, RemoteParticipant } from "./adapter.js";
+import type { RemoteEvent } from "./adapter.js";
 import { getAccountOfCalendar, getCalendarRemoteState, type CalendarSyncIds } from "./calendarSyncStore.js";
 
 const CALENDAR_RELATION_CONTEXT: SystemRelationWriteContext = { ownerProcess: CALENDAR_MODULE_ID };
@@ -155,16 +155,13 @@ async function copyAddresses(
   return remoteId?.includes("@") ? [...own, normalizeEmailAddress(remoteId)] : own;
 }
 
-/** The meeting's organizer address when the copy's calendar is that organizer's own, else `null`. */
-export async function ownOrganizerOf(
+/** The addresses that make the copy's calendar somebody's own; none when the calendar is of no account. */
+export async function calendarAddressesOf(
   client: PoolClient,
   ids: CalendarSyncIds,
   calendarItemId: string,
-  organizer: RemoteParticipant | null,
-): Promise<string | null> {
-  if (organizer?.email == null) return null;
-  const email = normalizeEmailAddress(organizer.email);
-  return (await copyAddresses(client, ids, calendarItemId))?.includes(email) ? email : null;
+): Promise<string[]> {
+  return (await copyAddresses(client, ids, calendarItemId)) ?? [];
 }
 
 /** What the copy in the calendar says of the meeting; `null` when the calendar is of no account. */

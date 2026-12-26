@@ -1,9 +1,13 @@
 package cz.alldots.app.presentation
 
+import cz.alldots.app.core.FailureKind
 import cz.alldots.app.domain.CloseSubprojects
+import cz.alldots.app.domain.CollectionItem
 import cz.alldots.app.domain.CollectionWrites
 import cz.alldots.app.domain.ItemDetail
+import cz.alldots.app.domain.PROJECT_PARENT_KEY
 import cz.alldots.app.domain.PROJECT_STATUS_KEY
+import cz.alldots.app.domain.ProjectMoveOutcome
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
@@ -21,6 +25,7 @@ internal class ItemProjectFlow(
     private val itemId: String,
     private val detail: () -> ItemDetail?,
     private val reload: () -> Unit,
+    private val moveFlow: ItemMoveFlow? = null,
 ) {
     private val closeSubprojects = CloseSubprojects(writes)
     private var job: Job? = null
@@ -35,6 +40,21 @@ internal class ItemProjectFlow(
             ItemAction.Project.CloseSubprojects -> close()
             ItemAction.Project.DismissCloseOffer ->
                 host.update { it.copy(project = it.project?.copy(closeOffer = null)) }
+        }
+    }
+
+    /**
+     * What a write of the parent of this project came to, [item] titled [title]; [done] runs once it is moved. A move
+     * that sharing refuses or asks about goes on as a move between tenants.
+     */
+    fun moved(outcome: ProjectMoveOutcome, item: CollectionItem, title: String, done: () -> Unit) {
+        when (outcome) {
+            ProjectMoveOutcome.Moved -> done()
+            is ProjectMoveOutcome.Refused -> host.update {
+                it.copy(writeFailure = ItemWriteFailure(PROJECT_PARENT_KEY, FailureKind.REJECTED))
+            }
+            is ProjectMoveOutcome.NeedsItemMove, is ProjectMoveOutcome.RefusedBySharing ->
+                moveFlow?.takeOver(item, title, outcome)
         }
     }
 

@@ -28,8 +28,21 @@ fun SempGuidance.rebased(from: SempGuidance, onto: SempGuidance): SempGuidanceRe
     return SempGuidanceRebase(moved, lost)
 }
 
-/** The guidance with the version it was read at; [updatedAt] is `null` when the project has none yet. */
-data class SempGuidanceDocument(val guidance: SempGuidance, val updatedAt: String?)
+/**
+ * The instructions others left for the agent of a project that was shared, waiting to be accepted or discarded;
+ * [text] is one Markdown text with the headings the server composes.
+ */
+data class SempProposedGuidance(val text: String, val version: Int, val savedByName: String?)
+
+/**
+ * The guidance with the version it was read at; [updatedAt] is `null` when the project has none yet. [proposed] is
+ * what waits for the person, `null` when nothing does.
+ */
+data class SempGuidanceDocument(
+    val guidance: SempGuidance,
+    val updatedAt: String?,
+    val proposed: SempProposedGuidance? = null,
+)
 
 enum class SempDriftKind { PERMISSION, BEHAVIOR }
 
@@ -77,6 +90,9 @@ interface SempProjectAgentRepository {
         guidance: SempGuidance,
         expectedUpdatedAt: String?,
     ): RepositoryResult<SempGuidanceSave>
+
+    /** Accepts or discards what is proposed and answers the instructions as they are then. */
+    suspend fun answerProposal(projectId: String, accept: Boolean): RepositoryResult<SempGuidanceDocument>
 
     suspend fun drift(projectId: String): RepositoryResult<SempDrift>
 

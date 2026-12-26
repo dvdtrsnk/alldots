@@ -154,11 +154,20 @@ export function withPairedCopy(snapshot: Record<string, unknown>, pairedCopy: Pa
 
 /**
  * The snapshot as the provider's version alone, which is what another version is compared with: without the record of the
- * other copy and without the marks of an unsettled day (`withDayBase`), of a restored one (`withSentRestore`) and of one
- * that is not offered yet (`unofferedSnapshot`).
+ * other copy and without the marks of an unsettled day (`withDayBase`), of a restored one (`withSentRestore`), of one
+ * that is not offered yet (`unofferedSnapshot`) and of the version a rule of the space refused (`noteRefusedVersion`).
  */
 export function withoutPairedCopy(marked: Record<string, unknown>): Record<string, unknown> {
-  const { pairedCopy: _record, dayBase: _named, sentRestore: _restored, unoffered: _new, ...snapshot } = marked;
+  const {
+    pairedCopy: _record,
+    dayBase: _named,
+    sentRestore: _restored,
+    unoffered: _new,
+    itemWhenLeft: _left,
+    waited: _waited,
+    refused: _refused,
+    ...snapshot
+  } = marked;
   return snapshot;
 }
 
@@ -311,7 +320,8 @@ export function ownSeriesDay({ boundOperations }: PassChanges, series: BoundRemo
  * day no pass has settled keeps its base and is still held back, or not offered yet, when it was.
  */
 export function takenOver({ goneSince: _former, ...row }: BoundRemoteEvent, event: RemoteEvent): BoundRemoteEvent {
-  const { fields, detailsHidden, awaitsMerge, pairedCopy, dayBase, heldBack, unoffered } = row.baseSnapshot;
+  const { fields, detailsHidden, awaitsMerge, pairedCopy, dayBase, heldBack, unoffered, itemWhenLeft, waited } =
+    row.baseSnapshot;
   return {
     ...row,
     remoteId: event.remoteId,
@@ -327,6 +337,8 @@ export function takenOver({ goneSince: _former, ...row }: BoundRemoteEvent, even
       ...(dayBase === undefined ? {} : { dayBase }),
       ...(heldBack === true ? { heldBack } : {}),
       ...(unoffered === true ? { unoffered } : {}),
+      ...(itemWhenLeft === undefined ? {} : { itemWhenLeft }),
+      ...(waited === undefined ? {} : { waited }),
     },
   };
 }

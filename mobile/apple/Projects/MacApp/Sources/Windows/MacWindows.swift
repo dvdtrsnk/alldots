@@ -253,6 +253,7 @@ private extension MacWindows {
         model.openSettings = { [weak self] page in self?.openSettings(page) }
         model.openWindow = { [weak self] model in self?.open(model) }
         model.closeWindow = { [weak window = main.window] in window?.performClose(nil) }
+        model.nativeWindow = { [weak window = main.window] in window }
         main.observation = model.objectWillChange
             // The model sends before it changed.
             .receive(on: DispatchQueue.main)

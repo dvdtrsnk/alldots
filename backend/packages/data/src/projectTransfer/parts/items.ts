@@ -1,6 +1,7 @@
 // The part `items`: the projects and tasks of a shared project with their edges, series, options, personal values and
 // value links, the rows and the schema of its inline databases, and the copies of its people and companies.
 import type { PoolClient } from "pg";
+import { z } from "zod";
 import { enqueueRollupBackfill } from "../../rollup/recompute.js";
 import {
   COMPANIES_MODULE_ID,
@@ -8,13 +9,16 @@ import {
   PEOPLE_MODULE_ID,
   PROJECTS_MODULE_ID,
 } from "../../seed/tenDatabaseKeys.js";
-import { insertCopies } from "../copiesStore.js";
+import { LAST_CONTACT_FLOOR_KEY, LAST_CONTACT_PROPERTY_KEY } from "../../people/lastContactKeys.js";
+import { insertCopies, saveCopyBase } from "../copiesStore.js";
+import { COMPANY_EDGES_KEY } from "../copyRecordKeys.js";
 import { assertUnreferenced, insertRows, requireRowCount, takeRows } from "../movedRows.js";
 import { keepMovedCreateKeys } from "../movedCreateKeysStore.js";
 import type { TransferHalf } from "../moveBetweenOwnTenants.js";
 import { insertParkedRows, parkTakenRows, takePrivateNotes } from "../parkedRowsStore.js";
 import type { ProjectSet } from "../projectSet.js";
 import { readPreparedBlobs } from "../transferBlobsStore.js";
+import { readWithheldValues, withoutWithheld } from "../returnedValuesStore.js";
 import { DATABASE_KEY_SQL, mapSystemIds, requireDatabaseId, type SystemSchema } from "../systemSchema.js";
 import { insertEdges, placeTasks, readEdgesOfCopies, takeEdges } from "./edges.js";
 import { insertInlineSchema, insertViews, readInlineSchema, takeInlineSchema, takeViews } from "./inlineDatabases.js";
@@ -25,6 +29,8 @@ import { insertValueLinks, takeValueLinks } from "./valueLinks.js";
 
 /** The names of a person's areas: never told to a space, and given back with the project. */
 const AREAS_KEY = "tags";
+
+const propertiesSchema = z.record(z.string(), z.unknown());
 
 export const itemsPart: TransferPart = {
   name: "items",
@@ -49,6 +55,7 @@ async function takeItems(half: TransferHalf, set: ProjectSet, target: SystemSche
   const inline = await readInlineSchema(client, set.databaseIds, new Set(systemIds.keys()));
   const edges = await takeEdges(half, set, inline, ids, new Set(copies.keys()));
   const copiedEdges = await readEdgesOfCopies(client, set, ids);
+  await recordCompanyEdges(half, set, copies, copiedEdges);
   const links = await takeValueLinks(half, set);
   await keepMovedCreateKeys(client, set.itemIds, transfer.spaceTenantId);
   const createKeys = await takeRows(client, "idempotency_keys", "x.item_id = ANY($1::uuid[])", [set.itemIds]);
@@ -189,7 +196,7 @@ async function readUsedOptions(
         AND (i.properties -> p.key = option.value -> 'key' OR i.properties -> p.key @> jsonb_build_array(option.value -> 'key'))`,
     [
       set.itemIds,
-      // As they were read for the copies: nothing locks the originals.
+      // As the copies were made, which is less than an original holds.
       [...copies.values()].map((copy) => copy.databaseKey),
       [...copies.values()].map((copy) => copy.properties),
       PROJECTS_MODULE_ID,
@@ -236,6 +243,40 @@ async function readPersonalValues(client: PoolClient, set: ProjectSet, target: S
     const property = target.properties.get(`${row.database_key}.${row.key}`);
     return property ? [{ itemId: row.item_id, propertyId: property.id, value: row.value }] : [];
   });
+}
+
+/** The edges made between copied people and companies, kept with each person's base: an unlink removes those only. */
+async function recordCompanyEdges(
+  { client, transfer }: TransferHalf,
+  set: ProjectSet,
+  copies: ReadonlyMap<string, CopiedItem>,
+  edges: readonly { id: string; itemA: string; itemB: string }[],
+): Promise<void> {
+  const originalsOfCompanies = new Map(
+    set.companyIds.flatMap((id) => {
+      const copy = copies.get(id);
+      return copy ? [[copy.id, id] as const] : [];
+    }),
+  );
+  for (const personId of set.personIds) {
+    const person = copies.get(personId);
+    if (!person || personId === set.selfPersonId) continue;
+    const made = Object.fromEntries(
+      edges.flatMap((edge) => {
+        const company =
+          edge.itemA === person.id
+            ? originalsOfCompanies.get(edge.itemB)
+            : edge.itemB === person.id
+              ? originalsOfCompanies.get(edge.itemA)
+              : undefined;
+        return company === undefined ? [] : [[company, edge.id] as const];
+      }),
+    );
+    await saveCopyBase(client, transfer.spaceTenantId, personId, {
+      ...z.record(z.string(), z.unknown()).parse(JSON.parse(person.properties)),
+      [COMPANY_EDGES_KEY]: made,
+    });
+  }
 }
 
 const PRIVATE_NOTE_KEY = "privateNote";
@@ -342,6 +383,7 @@ interface CopiedItem {
  * the name.
  */
 async function readCopies({ client, transfer }: TransferHalf, set: ProjectSet): Promise<Map<string, CopiedItem>> {
+  const originalIds = [...set.personIds, ...set.companyIds, ...set.fileCopyIds];
   const copies = new Map<string, CopiedItem>();
   const prepared = await readPreparedBlobs(client, transfer.id);
   const newBlobIds = [...prepared.values()].map((blob) => [blob.oldBlobId, blob.newBlobId] as const);
@@ -352,17 +394,29 @@ async function readCopies({ client, transfer }: TransferHalf, set: ProjectSet): 
   ] as const) {
     const { rows } = await client.query<{ id: string; properties: string }>(
       `SELECT id, (CASE WHEN id = $2 THEN jsonb_build_object('name', properties -> 'name') ELSE properties END)::text AS properties
-         FROM items WHERE tenant_id = app_tenant_default() AND id = ANY($1::uuid[])`,
+         FROM items WHERE tenant_id = app_tenant_default() AND id = ANY($1::uuid[])
+        ORDER BY id FOR UPDATE`,
       [originals, set.selfPersonId],
     );
+    // Read once the rows are locked, so it matches them.
+    const withheld = await readWithheldValues(client, set.rootItemId, originalIds);
+    const made = rows.map((row) => {
+      // Else the row's own text, whose numbers no parse rounds.
+      const left = withheld.get(row.id);
+      if (!left) return row;
+      return {
+        id: row.id,
+        properties: JSON.stringify(withoutWithheld(propertiesSchema.parse(JSON.parse(row.properties)), left)),
+      };
+    });
     const ids = await insertCopies(
       client,
       transfer.spaceTenantId,
       kind,
       // The return compares a file copy with what the space was given, which names the space's blobs.
-      rows.map((row) => ({ id: row.id, base: kind === "file" ? withIds(row.properties, newBlobIds) : row.properties })),
+      made.map((row) => ({ id: row.id, base: kind === "file" ? withIds(row.properties, newBlobIds) : row.properties })),
     );
-    for (const row of rows) {
+    for (const row of made) {
       const id = ids.get(row.id);
       if (id !== undefined) copies.set(row.id, { id, databaseKey, properties: row.properties });
     }
@@ -383,11 +437,22 @@ async function insertCopiedItems(
 ): Promise<void> {
   if (copies.length === 0) return;
   const result = await client.query(
-    `INSERT INTO items (id, database_id, properties, created_by, last_edited_by)
-     SELECT copy.id, d.id, copy.properties::jsonb, $4, $4
+    `INSERT INTO items (id, database_id, properties, computed, created_by, last_edited_by)
+     SELECT copy.id, d.id, copy.properties::jsonb,
+            CASE WHEN copy.database_key = $5 AND copy.properties::jsonb ->> $6 IS NOT NULL
+                 THEN jsonb_build_object($7::text, copy.properties::jsonb -> $6) ELSE '{}' END,
+            $4, $4
        FROM unnest($1::uuid[], $2::text[], $3::text[]) AS copy (id, database_key, properties)
        JOIN databases d ON d.tenant_id = app_tenant_default() AND d.system AND ${DATABASE_KEY_SQL} = copy.database_key`,
-    [copies.map((c) => c.id), copies.map((c) => c.databaseKey), copies.map((c) => c.properties), ownerUserId],
+    [
+      copies.map((c) => c.id),
+      copies.map((c) => c.databaseKey),
+      copies.map((c) => c.properties),
+      ownerUserId,
+      PEOPLE_MODULE_ID,
+      LAST_CONTACT_PROPERTY_KEY,
+      LAST_CONTACT_FLOOR_KEY,
+    ],
   );
   requireRowCount(result, copies.length, "the insert of copied items");
 }

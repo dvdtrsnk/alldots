@@ -17,6 +17,7 @@ import {
   type BlobStorageWriter,
 } from "@alldots/data";
 import { openRequestScope } from "./adapter/requestScope.js";
+import { runFromEndedSpace, writeMovedPage } from "./adapter/movedPages.js";
 import { optionalHeader, requireHeader } from "./adapter/requestValidation.js";
 import { statusForError, toErrorResponseBody } from "./adapter/errorContract.js";
 import { sendJson } from "./adapter/http.js";
@@ -32,8 +33,7 @@ export function createRecordingsRequestListener(
   async function handle(req: IncomingMessage, res: ServerResponse, spaceId: string | undefined): Promise<void> {
     let streaming = false;
     try {
-      const { run } = await openRequestScope(pool, req, spaceId, "write");
-      await run(async () => {
+      const upload = async () => {
         const contentType = requireHeader(req, "Content-Type");
         if (!/^(audio|video)\/[a-z0-9!#$&^_.+-]+(?:\s*;.*)?$/i.test(contentType))
           throw new ValidationError("Invalid content type", { field: "Content-Type" });
@@ -102,7 +102,27 @@ export function createRecordingsRequestListener(
           created: uploaded.result.created,
           ...uploaded.value,
         });
-      });
+      };
+      try {
+        const { run } = await openRequestScope(pool, req, spaceId, "write");
+        await run(upload);
+      } catch (error) {
+        // The Event is looked up before the body is read, so a refusal for it left the bytes to send again.
+        const eventId = z.uuid().safeParse(req.headers["x-event-id"]);
+        if (req.readableDidRead) throw error;
+        if (req.headers["x-event-id"] === undefined) {
+          await runFromEndedSpace(pool, { req, res, spaceId }, error, upload);
+          return;
+        }
+        if (!eventId.success) throw error;
+        await writeMovedPage(
+          pool,
+          { req, res, spaceId, itemId: eventId.data.toLowerCase() },
+          error,
+          async () => "",
+          (_userId, work) => work(upload),
+        );
+      }
     } catch (error) {
       if (!streaming) res.shouldKeepAlive = false;
       if (error instanceof MaxBytesExceededError) {

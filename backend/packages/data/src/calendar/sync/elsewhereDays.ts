@@ -83,10 +83,9 @@ export async function seriesOf(
   const bound = await boundMasterOf(client, seriesId, calendarItemId);
   if (bound === null) return null;
   const fields = baseFieldsOf(snapshotFields(bound.baseSnapshot));
+  // The fields are named as the properties are, so the whole content is here to compare a day's change with.
   const properties = {
-    date: fields.date,
-    timeFrom: fields.timeFrom,
-    timeZone: fields.timeZone,
+    ...fields,
     [EVENT_RECURRENCE_RULE_PROPERTY_KEY]: fields.recurrenceRule,
     [EVENT_EXCEPTION_DATES_PROPERTY_KEY]: fields.exceptionDates,
   };

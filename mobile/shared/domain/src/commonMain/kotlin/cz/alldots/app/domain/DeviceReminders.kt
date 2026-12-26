@@ -1,6 +1,9 @@
 package cz.alldots.app.domain
 
 import cz.alldots.app.core.FailureKind
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.datetime.IllegalTimeZoneException
 import kotlinx.datetime.Instant
 import kotlinx.datetime.LocalDateTime
@@ -237,6 +240,8 @@ private fun wallClock(day: CalendarDay, time: ClockTime): LocalDateTime {
     return LocalDateTime(date.year, date.month, date.day, clock.hour, clock.minute)
 }
 
+private typealias SpaceRead = Pair<Space, RepositoryResult<List<CalendarWindow>>>
+
 /** The calendar of one shared space the person is an active member of, which the device plans reminders from too. */
 class SpaceReminderCalendar(val space: Space, val calendar: CalendarRepository)
 
@@ -245,6 +250,9 @@ fun interface SpaceReminderCalendars {
     /** A spaces list that cannot be read fails, so the reminders already planned for spaces are not dropped. */
     suspend fun active(): RepositoryResult<List<SpaceReminderCalendar>>
 
+    /** Runs [reads] of the calendars, the personal one among them, the way the tenants are best read together. */
+    suspend fun <T> together(reads: suspend () -> T): T = reads()
+
     companion object {
         val None = SpaceReminderCalendars { RepositoryResult.Content(emptyList()) }
     }
@@ -252,7 +260,7 @@ fun interface SpaceReminderCalendars {
 
 /**
  * Reads what the device plans its reminders from, all of it from what the device keeps when it has no connection,
- * and plans them ([PlanDeviceReminders]) from the moment it is given, with the device's day. The calendar of the
+ * the calendars of all tenants side by side, and plans them ([PlanDeviceReminders]) from the moment it is given, with the device's day. The calendar of the
  * personal tenant and that of each active space are read in the windows the calendar screen loads, from the day before
  * the device's day through the last day whose events can still remind within the horizon; a space's windows hold the
  * items in the member's day with the member's own values, and its entries and calendars keep the space apart from the
@@ -266,12 +274,44 @@ class LoadDeviceReminders(
 ) {
     suspend operator fun invoke(now: Instant, today: CalendarDay): RepositoryResult<List<UpcomingReminder>> =
         preferences.load().then { prefs ->
-            readWindows(calendar, today).then { windows ->
-                readSpaces(today).then { ofSpaces ->
-                    sleepSources(today).then { sleep -> plan(now, prefs, windows, ofSpaces, sleep) }
-                }
+            readTenants(today).then { (windows, ofSpaces) ->
+                sleepSources(today).then { sleep -> plan(now, prefs, windows, ofSpaces, sleep) }
             }
         }
+
+    /**
+     * The windows of the personal tenant and of each space, all read side by side. A failed personal read is told
+     * before a failed spaces list or a failed read of a space.
+     */
+    private suspend fun readTenants(today: CalendarDay): RepositoryResult<TenantWindows> {
+        val active = spaces.active()
+        val asked = (active as? RepositoryResult.Content)?.value.orEmpty()
+        val reads: suspend () -> Pair<RepositoryResult<List<CalendarWindow>>, List<SpaceRead>> = {
+            coroutineScope {
+                val personal = async { readWindows(calendar, today) }
+                val ofSpaces = asked.map { space -> async { space.space to readWindows(space.calendar, today) } }
+                personal.await() to ofSpaces.awaitAll()
+            }
+        }
+        val (personal, ofSpaces) = if (asked.isEmpty()) reads() else spaces.together(reads)
+        return personal.then { windows ->
+            active.then {
+                val read = mutableListOf<Pair<Space, List<CalendarWindow>>>()
+                for ((space, spaceWindows) in ofSpaces) {
+                    when (spaceWindows) {
+                        is RepositoryResult.Failure -> return@then spaceWindows
+                        is RepositoryResult.Content -> read += space to spaceWindows.value
+                    }
+                }
+                RepositoryResult.Content(TenantWindows(windows, read))
+            }
+        }
+    }
+
+    private data class TenantWindows(
+        val personal: List<CalendarWindow>,
+        val ofSpaces: List<Pair<Space, List<CalendarWindow>>>,
+    )
 
     private fun plan(
         now: Instant,
@@ -287,9 +327,11 @@ class LoadDeviceReminders(
         val all = windows + ofSpaces.flatMap { it.second }
         val sources = ReminderSources(
             zone = zone,
-            entries = windows.flatMap { it.timeline.entries } + ofSpaces.flatMap { (space, spaceWindows) ->
+            // The spaces first: of two entries with one id the first is planned, and a kept personal answer can still
+            // hold an item that a space has now.
+            entries = ofSpaces.flatMap { (space, spaceWindows) ->
                 spaceWindows.flatMap { it.timeline.entries }.map { it.copy(tenant = Tenant.Space(space.id)) }
-            },
+            } + windows.flatMap { it.timeline.entries },
             mutedCalendars = all.flatMap { it.calendars }.filterNot { it.notify }.map { it.id }.toSet(),
             eventsAndTasks = prefs.reminders,
             sleep = sleep,
@@ -301,30 +343,15 @@ class LoadDeviceReminders(
     /** The zone the first of [this] names, `null` when there is none or it is not a zone. */
     private fun List<CalendarWindow>.zone(): TimeZone? = firstOrNull()?.timeline?.timezone?.let(::zoneOf)
 
-    private suspend fun readSpaces(today: CalendarDay): RepositoryResult<List<Pair<Space, List<CalendarWindow>>>> =
-        spaces.active().then { active ->
-            val read = mutableListOf<Pair<Space, List<CalendarWindow>>>()
-            for (space in active) {
-                when (val windows = readWindows(space.calendar, today)) {
-                    is RepositoryResult.Failure -> return@then windows
-                    is RepositoryResult.Content -> read += space.space to windows.value
-                }
-            }
-            RepositoryResult.Content(read)
-        }
-
+    /** The windows of one tenant, read side by side; the first of them that failed fails the tenant. */
     private suspend fun readWindows(
         source: CalendarRepository,
         today: CalendarDay,
-    ): RepositoryResult<List<CalendarWindow>> {
-        val windows = mutableListOf<CalendarWindow>()
-        for ((from, to) in windows(today)) {
-            when (val read = source.window(from, to)) {
-                is RepositoryResult.Failure -> return read
-                is RepositoryResult.Content -> windows += read.value
-            }
-        }
-        return RepositoryResult.Content(windows)
+    ): RepositoryResult<List<CalendarWindow>> = coroutineScope {
+        val reads = windows(today).map { (from, to) -> async { source.window(from, to) } }.awaitAll()
+        val failure = reads.firstOrNull { it is RepositoryResult.Failure } as? RepositoryResult.Failure
+        val windows = reads.filterIsInstance<RepositoryResult.Content<CalendarWindow>>().map { it.value }
+        failure ?: RepositoryResult.Content(windows)
     }
 
     /** The calendar windows of every month from the day before [today] to the last day an event can remind from. */

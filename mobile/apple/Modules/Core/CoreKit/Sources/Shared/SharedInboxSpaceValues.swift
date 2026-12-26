@@ -5,13 +5,11 @@ extension CoreKit.InboxDestination {
 
     init(_ destination: SharedSDK.InboxDestinationState) {
         self.init(
-            target: destination.target.map {
-                CoreKit.InboxSpaceTarget(
-                    spaceId: $0.spaceId,
-                    spaceName: $0.spaceName,
-                    project: CoreKit.ProjectRef($0.project)
-                )
-            },
+            target: CoreKit.InboxSpaceTarget(
+                spaceId: destination.target.spaceId,
+                spaceName: destination.target.spaceName,
+                project: CoreKit.ProjectRef(destination.target.project)
+            ),
             omitted: destination.omitted,
             omitsUnnamed: destination.omitsUnnamed,
             shared: destination.shared.map(CoreKit.InboxSharedContent.init)
@@ -42,21 +40,6 @@ extension CoreKit.InboxSharedValue {
 
     init(_ value: SharedSDK.InboxSharedValue) {
         self.init(key: value.key, label: value.label, content: CoreKit.FieldContent(value.content))
-    }
-}
-
-// MARK: - Choice
-extension CoreKit.InboxDestinationPicker {
-
-    @MainActor
-    init(_ picker: SharedSDK.InboxDestinationPicker) {
-        self.init(
-            cardId: picker.cardId,
-            spaces: picker.spaces.map(CoreKit.ShareSpace.init),
-            spaceId: picker.spaceId,
-            projects: picker.projects.map(CoreKit.ProjectRef.init),
-            projectsPhase: SharedItemDetailsScreenModel.choices(picker.projectsPhase)
-        )
     }
 }
 

@@ -242,4 +242,19 @@ class CollectionCloseOffersTest : ProjectSectionsTestBase() {
         assertEquals(Failed(FailureKind.UNAVAILABLE), vm.state.value.writeFailure)
         vm.close()
     }
+
+    @Test fun `the offer leaves out the projects the person only reads`() = runTest(dispatcher) {
+        val read = treeProject("p5", "Read", parentId = "p1").copy(readOnly = true)
+        for ((below, offer) in listOf(listOf(childProject, read) to CloseOffer("done", 1), listOf(read) to null)) {
+            all = listOf(parentProject) + below
+            matching = all
+            val vm = openWritable()
+
+            vm.setStatus("done", "p1")
+            runCurrent()
+
+            assertEquals(offer, vm.state.value.closeOffer)
+            vm.close()
+        }
+    }
 }

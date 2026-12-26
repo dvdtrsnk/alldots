@@ -79,8 +79,8 @@ final class MacSidebarInvitationsTests: MacShellViewTestCase {
         shell.accept("1", in: window)
         try await wait { model.actions == [.accept(invitationId: "1")] }
         model.emit(.openProject(projectId: "p1", spaceId: "s", name: "Cottage"))
-        try await wait { window.sharing?.id == "p1" }
-        XCTAssertNil(other.sharing)
+        try await wait { window.current.destination == .project(id: "p1", spaceId: "s") }
+        XCTAssertNotEqual(other.current.destination, .project(id: "p1", spaceId: "s"))
     }
 
     func testARefusedAnswerIsToldOnceHoweverManyWindowsThereAre() async throws {

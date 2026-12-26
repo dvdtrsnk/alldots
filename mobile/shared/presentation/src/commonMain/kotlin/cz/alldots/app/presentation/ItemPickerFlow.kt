@@ -6,6 +6,7 @@ import cz.alldots.app.domain.CollectionProperty
 import cz.alldots.app.domain.CollectionWrites
 import cz.alldots.app.domain.FindRelationTargets
 import cz.alldots.app.domain.PropertyKind
+import cz.alldots.app.domain.RelationTarget
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.ShownTarget
 import cz.alldots.app.domain.holdsSeveral
@@ -30,6 +31,11 @@ internal class ItemPickerFlow(
     private var property: CollectionProperty? = null
     private var job: Job? = null
 
+    /** The targets the last search offered, which tell the tenant of the one chosen. */
+    private var offered: List<RelationTarget> = emptyList()
+
+    fun found(targetId: String): RelationTarget? = offered.firstOrNull { it.id == targetId }
+
     fun handle(action: ItemAction.Picker) {
         when (action) {
             is ItemAction.Picker.Open -> database()?.property(action.propertyKey)?.let { open(it, "") }
@@ -49,6 +55,7 @@ internal class ItemPickerFlow(
         job = host.scope.launch {
             val answered = answer { find(target, text) }
             ensureActive()
+            if (answered is Answer.Done) offered = answered.value
             host.update { state ->
                 val picker = state.picker ?: return@update state
                 when (answered) {
@@ -58,9 +65,7 @@ internal class ItemPickerFlow(
                         picker = picker.copy(
                             loading = false,
                             failure = null,
-                            candidates = answered.value.map {
-                                TargetView(it.id, it.databaseKey, it.title, it.color, it.path)
-                            },
+                            candidates = answered.value.map { it.toView() },
                         ),
                     )
                 }

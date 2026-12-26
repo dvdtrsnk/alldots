@@ -46,7 +46,15 @@ class SempProjectAgentViewModel internal constructor(
 
     private val host = FlowHost(viewModelScope, { state.value }, ::update, ::emit)
     private val writes = WriteCount()
-    private val instructions = SempAgentGuidanceFlow(projectId, cases.edit, host, writes) { mayEdit }
+    private val instructions = SempAgentGuidanceFlow(
+        projectId,
+        cases.edit,
+        host,
+        writes,
+        mayEdit = { mayEdit },
+        inSpace = access != null,
+        read = { cases.load.guidance(projectId) },
+    )
     private val tasks = SempAgentTasksFlow(projectId, cases.tasks, host, writes) { mayEdit }
     private val tools = SempAgentToolsFlow(projectId, cases, host, writes) { mayManage }
 
@@ -83,6 +91,8 @@ class SempProjectAgentViewModel internal constructor(
         when (action) {
             is SempProjectAgentAction.SaveSection -> instructions.save(action.section, action.from, action.text)
             SempProjectAgentAction.RetrySave -> instructions.retry()
+            SempProjectAgentAction.AcceptProposal -> instructions.answerProposal(accept = true)
+            SempProjectAgentAction.DiscardProposal -> instructions.answerProposal(accept = false)
             is SempProjectAgentAction.ResolveDrift -> instructions.resolve(action.answer)
             is SempProjectAgentAction.SetTask -> tasks.setEnabled(action.taskId, action.enabled)
             is SempProjectAgentAction.RunTask -> tasks.run(action.taskId)

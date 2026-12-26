@@ -46,6 +46,9 @@ internal object OfflineRoutes {
         "/api/spaces",
         "/api/spaces/[^/]+/members",
         "/api/space-invitations",
+        "/api/shared-projects/places",
+        "/api/shared-projects/copies",
+        "/api/projects/[^/]+/personal-links",
     ).map(::route)
 
     private val keptPosts: List<Regex> = listOf(
@@ -167,6 +170,13 @@ internal enum class QueuedRoute(
     ),
     PULL_FROM_EVENTS(HttpMethod.Delete, "/api/tasks/[^/]+/host-events", "DELETE /api/tasks/:id/host-events"),
     TASK_DAY_TIME(HttpMethod.Put, "/api/tasks/[^/]+/day-time/[^/]+", "PUT /api/tasks/:id/day-time/:day"),
+    SHARED_PLACE(
+        HttpMethod.Put,
+        "/api/shared-projects/[^/]+/place",
+        "PUT /api/shared-projects/:id/place",
+        shownAtOnce = true,
+        change = ChangeKind.CHANGED,
+    ),
     INVITATION_ANSWER(
         HttpMethod.Post,
         "/api/calendar/invitations/[^/]+/respond",

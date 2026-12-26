@@ -1,43 +1,51 @@
-// The part `agent` of a shared project. Until instructions, heartbeats and grants of tools can cross, a project that has
-// any, or an agent at work, is refused. Its finished runs are the owner's history and stay.
+// The part `agent` of a shared project: its instructions move, its heartbeats are copied, its grants of tools wait with
+// its owner and what is running or waiting for an approval ends. Its finished runs are the owner's history and stay.
+import { randomUUID } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
+import type { PoolClient } from "pg";
 import { CORE_TASK_NAMES } from "@alldots/queue";
-import { MCP_SERVERS_MODULE_ID } from "../../seed/mcpModuleKeys.js";
-import { finds, holdsItemsOf, refusingPart, SPACE_SEEDED_AT_SQL, type ColumnClass } from "./part.js";
+import { projectAgentGuidanceVersionStore } from "../../projectAgentGuidanceVersionStore.js";
+import { resolveProblem } from "../../semp/sempProblemsStore.js";
+import type { TransferHalf } from "../moveBetweenOwnTenants.js";
+import { insertParkedRows, parkTakenRows } from "../parkedRowsStore.js";
+import type { ProjectSet } from "../projectSet.js";
+import { mapSystemIds, readSystemSchema, type SystemSchema } from "../systemSchema.js";
+import { NotPreparedError } from "../transferStorage.js";
+import { insertHeartbeats, lockHeartbeats, type MovedHeartbeat } from "./agentHeartbeats.js";
+import { pointNotificationsToSpace, resolveDriftNotifications } from "./agentNotifications.js";
+import { closeApprovals, closeRuns, listWorkingRuns, takeDueTimes } from "./agentStops.js";
+import type { ColumnClass, PartInsert, TransferPart } from "./part.js";
+import { replaceIds } from "./viewConfigTransfer.js";
+import { requireAffectedRows } from "../../db/pool.js";
 
 const HISTORY = "names the item for the owner's history";
 
+/** How long after its start a sharing waits for a working run of the project before it closes the run. */
+const RUN_WAIT_MS = 10 * 60 * 1000;
+
 const historyItem = { holds: ["item"], never: HISTORY } as const satisfies ColumnClass;
 
-/** Rows that name the project without a foreign key or lose it by `SET NULL`: deleting the project would not stop at them. */
-const CONTENT_TABLES = [
-  "project_agent_guidance",
-  "project_agent_guidance_versions",
-  "project_heartbeats",
-  "project_mcp_grants",
-  "agent_guidance_drift_findings",
-  "semp_problems",
-] as const;
-
-export const agentPart = refusingPart(
-  "agent",
-  {
+export const agentPart: TransferPart = {
+  name: "agent",
+  classes: {
     tables: {
       project_agent_guidance: {
-        class: "refused",
+        class: "moves",
         columns: {
           project_item_id: { holds: ["item"], writer: "projectAgentGuidanceStore.ts#upsert" },
           owner_user_id: "user",
+          updated_by: { holds: ["user"], never: "a person is the same in both tenants" },
         },
-        keys: { project_agent_guidance_pkey: "part" },
       },
       project_agent_guidance_versions: {
-        class: "refused",
+        class: "copied",
         columns: {
           project_item_id: { holds: ["item"], writer: "projectAgentGuidanceVersionStore.ts#lock" },
+          cleared_by: { holds: ["user"], never: "a person is the same in both tenants" },
         },
       },
       project_heartbeats: {
-        class: "refused",
+        class: "copied",
         columns: {
           id: "row",
           project_item_id: { holds: ["item"], writer: "scheduler/schedulerStore.ts#createHeartbeat" },
@@ -46,24 +54,29 @@ export const agentPart = refusingPart(
             holds: ["database", "property", "item"],
             writer: "scheduler/schedulerStore.ts#createHeartbeat",
           },
+          updated_by: { holds: ["user"], never: "a person is the same in both tenants" },
+          transferred_to: { holds: ["row"], writer: "projectTransfer/parts/agent.ts#takeHeartbeats" },
+          carried_outcome: [],
         },
-        keys: { project_heartbeats_pkey: "part", project_heartbeats_guidance_drift_unique: "part" },
+        keys: { project_heartbeats_pkey: "part" },
       },
       heartbeat_occurrences: {
-        class: "refused",
+        class: "stays",
         columns: { id: "row", heartbeat_id: "row", rule_snapshot: { holds: ["database"], never: HISTORY } },
-        keys: { heartbeat_occurrences_pkey: "part", heartbeat_occurrences_heartbeat_id_scheduled_for_key: "part" },
+        keys: {
+          heartbeat_occurrences_pkey: "rowStays",
+          heartbeat_occurrences_heartbeat_id_scheduled_for_key: "rowStays",
+        },
       },
       project_mcp_grants: {
-        class: "refused",
+        class: "parked",
         columns: {
           project_item_id: { holds: ["item"], writer: "mcp/mcpGrantsAdminStore.ts#setProjectMcpGrant" },
           mcp_tool_registration_id: "row",
         },
-        keys: { project_mcp_grants_pkey: "part" },
       },
       agent_guidance_drift_findings: {
-        class: "refused",
+        class: "stays",
         columns: {
           id: "row",
           project_item_id: {
@@ -73,13 +86,10 @@ export const agentPart = refusingPart(
           payload: [],
           resolved_by: "user",
         },
-        keys: {
-          agent_guidance_drift_findings_pkey: "part",
-          agent_guidance_drift_findings_project_item_id_fingerprint_key: "part",
-        },
+        keys: { agent_guidance_drift_findings_pkey: "rowStays" },
       },
       semp_problems: {
-        class: "refused",
+        class: "stays",
         columns: {
           id: "row",
           user_id: "user",
@@ -129,9 +139,9 @@ export const agentPart = refusingPart(
         columns: {
           id: "row",
           agent_run_id: "row",
-          payload: { holds: ["item"], never: "the execution finds no item and ends as a conflict" },
+          payload: { holds: ["item"], never: HISTORY },
           decided_by: "user",
-          resource_snapshot: { holds: ["item"], never: "the execution finds no item and ends as a conflict" },
+          resource_snapshot: { holds: ["item"], never: HISTORY },
           execution_result_jsonb: [],
           description: { holds: ["item"], never: HISTORY },
           database_ids: { holds: ["database"], never: HISTORY },
@@ -205,48 +215,176 @@ export const agentPart = refusingPart(
       [CORE_TASK_NAMES.AI_BUDGET_RESET]: "none",
     },
   },
-  async (client, { itemIds }) => {
-    for (const table of CONTENT_TABLES) {
-      // The table name comes from the constant list above.
-      const sql = `SELECT 1 FROM ${table} WHERE tenant_id = app_tenant_default() AND project_item_id = ANY($1::uuid[])`;
-      if (await finds(client, sql, [itemIds])) return true;
+  related: () => Promise.resolve([]),
+  take: takeAgent,
+};
+
+async function takeAgent(half: TransferHalf, set: ProjectSet, target: SystemSchema): Promise<PartInsert> {
+  const { client, transfer } = half;
+  const heartbeats = await lockHeartbeats(client, set.itemIds);
+  const heartbeatIds = heartbeats.map((heartbeat) => heartbeat.id);
+  const runs = { projectItemIds: set.itemIds, heartbeatIds };
+
+  const working = await listWorkingRuns(client, runs);
+  if (working.length > 0 && Date.now() - transfer.createdAt.getTime() < RUN_WAIT_MS) {
+    throw new NotPreparedError("an agent run of the project is working");
+  }
+  await closeRuns(client, working);
+  await closeApprovals(client, runs);
+  await resolveProjectProblems(client, set.itemIds);
+  await resolveDriftNotifications(client, set.itemIds);
+  await pointNotificationsToSpace(client, {
+    ownerUserId: transfer.ownerUserId,
+    itemIds: set.itemIds,
+    spaceTenantId: transfer.spaceTenantId,
+  });
+  await parkTakenRows(
+    client,
+    transfer.spaceTenantId,
+    "project_mcp_grants",
+    "project_item_id",
+    "x.project_item_id = ANY($1::uuid[])",
+    [set.itemIds],
+  );
+  const guidance = await takeGuidance(client, transfer.spaceTenantId, set.itemIds);
+  const copies = await takeHeartbeats(half, heartbeats, mapSystemIds(await readSystemSchema(client), target));
+
+  return async ({ client: space }) => {
+    for (const row of guidance) {
+      await space.query(`INSERT INTO project_agent_guidance_versions (project_item_id, last_version) VALUES ($1, $2)`, [
+        row.project_item_id,
+        row.updated_at,
+      ]);
+      await space.query(
+        `INSERT INTO project_agent_guidance (project_item_id, owner_user_id, markdown, updated_at, updated_by)
+         VALUES ($1, $2, $3, $4, $5)`,
+        [row.project_item_id, row.owner_user_id, row.markdown, row.updated_at, row.updated_by],
+      );
     }
-    return (
-      (await finds(
-        client,
-        `SELECT 1 FROM agent_runs WHERE tenant_id = app_tenant_default() AND project_item_id = ANY($1::uuid[]) AND status = 'running'`,
-        [itemIds],
-      )) ||
-      (await finds(
-        client,
-        `SELECT 1 FROM items WHERE tenant_id = app_tenant_default() AND id = ANY($1::uuid[])
-            AND btrim(coalesce(properties ->> 'agents', '')) <> ''`,
-        [itemIds],
-      ))
+    await insertHeartbeats(space, copies);
+  };
+}
+
+async function resolveProjectProblems(client: PoolClient, projectItemIds: readonly string[]): Promise<void> {
+  const { rows } = await client.query<{ dedupe_key: string }>(
+    `SELECT dedupe_key FROM semp_problems
+      WHERE tenant_id = app_tenant_default() AND project_item_id = ANY($1::uuid[]) AND resolved_at IS NULL`,
+    [projectItemIds],
+  );
+  for (const problem of rows) {
+    await resolveProblem(client, { dedupeKey: problem.dedupe_key, resolutionKind: "sourceDeleted" });
+  }
+}
+
+interface MovedGuidance {
+  project_item_id: string;
+  owner_user_id: string;
+  markdown: string;
+  updated_at: Date;
+  updated_by: string | null;
+}
+
+/**
+ * Takes the instructions under a new version and parks what they were. A row that holds only a proposed text has
+ * nothing to move: it is parked and the space gets none.
+ */
+async function takeGuidance(
+  client: PoolClient,
+  spaceTenantId: string,
+  projectItemIds: readonly string[],
+): Promise<MovedGuidance[]> {
+  const { rows } = await client.query<
+    MovedGuidance & { proposed_markdown: string | null; proposed_by_name: string | null }
+  >(
+    `SELECT project_item_id, owner_user_id, markdown, updated_at, updated_by, proposed_markdown, proposed_by_name
+       FROM project_agent_guidance
+      WHERE tenant_id = app_tenant_default() AND project_item_id = ANY($1::uuid[])
+      ORDER BY project_item_id FOR UPDATE`,
+    [projectItemIds],
+  );
+  const moved: MovedGuidance[] = [];
+  for (const { proposed_markdown, proposed_by_name, ...row } of rows) {
+    await insertParkedRows(client, spaceTenantId, "project_agent_guidance", [
+      {
+        itemId: row.project_item_id,
+        row: JSON.stringify({
+          project_item_id: row.project_item_id,
+          markdown: row.markdown,
+          proposed_markdown,
+          proposed_by_name,
+        }),
+      },
+    ]);
+    await projectAgentGuidanceVersionStore.lock(client, row.project_item_id);
+    const version = await projectAgentGuidanceVersionStore.next(client, row.project_item_id, row.updated_at);
+    requireAffectedRows(
+      await client.query(
+        "DELETE FROM project_agent_guidance WHERE tenant_id = app_tenant_default() AND project_item_id = $1",
+        [row.project_item_id],
+      ),
+      "moved instructions",
     );
-  },
-  async (client, schema) => {
-    // The seed of a space has heartbeats of its own.
-    const made = [
-      "project_agent_guidance",
-      "project_agent_guidance_versions",
-      "project_mcp_grants",
-      "agent_guidance_drift_findings",
-      `project_heartbeats WHERE tenant_id = app_tenant_default() AND created_at IS DISTINCT FROM ${SPACE_SEEDED_AT_SQL}`,
-    ];
-    for (const from of made) {
-      // The sources are the constants of the list above.
-      const sql = `SELECT 1 FROM ${from.includes(" WHERE ") ? from : `${from} WHERE tenant_id = app_tenant_default()`}`;
-      if (await finds(client, sql, [])) return true;
-    }
-    return (
-      (await holdsItemsOf(client, schema, MCP_SERVERS_MODULE_ID)) ||
-      (await finds(
-        client,
-        `SELECT 1 FROM items WHERE tenant_id = app_tenant_default() AND btrim(coalesce(properties ->> 'agents', '')) <> ''
-            AND created_at IS DISTINCT FROM ${SPACE_SEEDED_AT_SQL}`,
-        [],
-      ))
+    if (row.markdown !== "") moved.push({ ...row, updated_at: version });
+  }
+  return moved;
+}
+
+/** Switches the originals off and returns the space's copies, which carry their state, rule and due time. */
+async function takeHeartbeats(
+  { client, transfer }: TransferHalf,
+  heartbeats: readonly MovedHeartbeat[],
+  systemIds: ReadonlyMap<string, string>,
+): Promise<MovedHeartbeat[]> {
+  const due = await takeDueTimes(
+    client,
+    heartbeats.map((heartbeat) => heartbeat.id),
+  );
+  const copies: MovedHeartbeat[] = [];
+  for (const original of heartbeats) {
+    const copy: MovedHeartbeat = {
+      ...original,
+      id: randomUUID(),
+      rule: mapIds(original.rule, systemIds),
+      action_config: mapIds(original.action_config, systemIds),
+      next_fire_at: original.enabled ? (due.get(original.id) ?? original.next_fire_at) : null,
+      // How the owner's runs ended stays with the owner.
+      last_error: null,
+      carried_outcome: null,
+    };
+    requireAffectedRows(
+      await client.query(
+        `UPDATE project_heartbeats SET transferred_to = $2, enabled = false, next_fire_at = NULL
+        WHERE tenant_id = app_tenant_default() AND id = $1`,
+        [original.id, copy.id],
+      ),
+      "original heartbeat",
     );
-  },
-);
+    await insertParkedRows(client, transfer.spaceTenantId, "project_heartbeats", [
+      {
+        itemId: original.project_item_id,
+        row: JSON.stringify({
+          id: copy.id,
+          project_item_id: copy.project_item_id,
+          enabled: original.enabled,
+          made: madeAs(copy),
+        }),
+      },
+    ]);
+    copies.push(copy);
+  }
+  return copies;
+}
+
+export function mapIds(value: Record<string, unknown>, ids: ReadonlyMap<string, string>): Record<string, unknown> {
+  return Object.fromEntries(Object.entries(value).map(([key, entry]) => [key, replaceIds(entry, ids)]));
+}
+
+/** What of a heartbeat a person can change. */
+function madeAs(heartbeat: MovedHeartbeat): Record<string, unknown> {
+  const { name, rule, action_config, enabled } = heartbeat;
+  return { name, rule, action_config, enabled };
+}
+
+export function isAsMade(heartbeat: MovedHeartbeat, made: Record<string, unknown>): boolean {
+  return isDeepStrictEqual(madeAs(heartbeat), made);
+}

@@ -36,7 +36,7 @@ final class ItemPictureLoader {
     // MARK: - Methods
     func kept(_ held: HeldPicture) -> CGImage? { images.object(forKey: held.picture.blobId as NSString) }
 
-    func image(of held: HeldPicture, models: any ScreenModelFactory) async -> CGImage? {
+    func image(of held: HeldPicture, models: any ContentScreenModelFactory) async -> CGImage? {
         if let kept = kept(held) { return kept }
         await enter()
         defer { leave() }
@@ -95,7 +95,7 @@ struct ItemPictureView<Placeholder: View>: View {
     // MARK: - Dependencies
     let picture: HeldPicture?
     @ViewBuilder let placeholder: Placeholder
-    @Environment(\.screenModels)
+    @Environment(\.contentModels)
     private var models
     @State private var image: CGImage?
 

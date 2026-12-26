@@ -479,7 +479,7 @@ describe("changes of the guests in the space", () => {
 
   it("locks the Event for every member but the one who invited", async () => {
     const lockOf = (actor: Actor) =>
-      inSpace(spaceId, actor, () => listCalendarLocks(pool, actor.userId, [sent.eventId]));
+      inSpace(spaceId, actor, () => listCalendarLocks(pool, spaceId, actor.userId, [sent.eventId]));
     expect(await lockOf(asOwner())).toEqual(new Map());
     expect(await lockOf(asMember())).toEqual(new Map([[sent.eventId, "guestsInvited"]]));
 
@@ -558,9 +558,9 @@ describe("changes of the guests in the space", () => {
       createEventAttendanceRouteHandler(pool)({ params: { id: sent.eventId }, identity: identity(viewer) }),
     );
     expect(read.body).toMatchObject({ canInvite: false, canRemove: false });
-    expect(await inSpace(spaceId, viewer, () => listCalendarLocks(pool, viewer.userId, [sent.eventId]))).toEqual(
-      new Map([[sent.eventId, "guestsInvited"]]),
-    );
+    expect(
+      await inSpace(spaceId, viewer, () => listCalendarLocks(pool, spaceId, viewer.userId, [sent.eventId])),
+    ).toEqual(new Map([[sent.eventId, "guestsInvited"]]));
     await hand(heir.userId, owner.userId);
   });
 
@@ -728,7 +728,7 @@ describe("the deletion of the inviter's account", () => {
     ).rejects.toMatchObject({ code: "calendar_event_locked" });
     expect(
       await inSpace(spaceId, { userId: heir.userId, role: "owner" }, () =>
-        listCalendarLocks(pool, heir.userId, [meeting.eventId]),
+        listCalendarLocks(pool, spaceId, heir.userId, [meeting.eventId]),
       ),
     ).toEqual(new Map([[meeting.eventId, "guestsInvited"]]));
     await edit(spaceId, { userId: heir.userId, role: "owner" }, meeting.eventId, { type: "meeting" });

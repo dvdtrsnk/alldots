@@ -763,6 +763,7 @@ describe("what changes while the source member moves the event to another of the
         a.fake.putEvent("other", aSingleEvent("copy", THEIRS));
         await worlds.pass(a);
         await runAsSystem("test", () => leaveSpace(pool, space, b.userId));
+        await runQueuedPairingJobs(admin, pool, space);
         expect(await worlds.active(world, eventId)).toEqual(["a work sourceOfTruth", "a other observer"]);
         move(world, []);
         await meet(world, way, eventId);
@@ -1010,11 +1011,11 @@ describe("what changes while the source member moves the event to another of the
     );
 
     it.each([
-      { what: "both copies have an exception of", others: [exceptionOf("weekly", DAY)] },
-      { what: "only the new copy has an exception of", others: [] },
+      { what: "both copies have an exception of", others: [exceptionOf("weekly", DAY)], notices: 1 },
+      { what: "only the new copy has an exception of", others: [], notices: 0 },
     ])(
       "sends a waiting change of a day $what over a value a sync brought after the new copy got the exception",
-      async ({ others }) => {
+      async ({ others, notices }) => {
         const { world, eventId: seriesId } = await shared(weekly("weekly", {}, WEEKLY), { others });
         const itemId = others.length > 0 ? (await dayItem(seriesId, DAY)).id : await openDay(world, seriesId, DAY);
         for (const event of COPY) world.a.fake.putEvent("other", event);
@@ -1033,7 +1034,7 @@ describe("what changes while the source member moves the event to another of the
 
         expect(await inSpace(itemId)).toEqual({ ...before, ...OURS });
         expect(atProvider(world, `moved-${DAY}`)).toEqual({ ...before, ...OURS });
-        expect(await noticesOf(itemId)).toEqual([]);
+        expect(await noticesOf(itemId)).toHaveLength(notices);
       },
     );
 
@@ -1185,6 +1186,7 @@ describe("what changes while the source member moves the event to another of the
     await worlds.pass(world.a);
     expect(await worlds.personalEventCount(world.a, "Copy")).toBe(0);
     await runAsSystem("test", () => leaveSpace(pool, world.space, world.a.userId));
+    await runQueuedPairingJobs(admin, pool, world.space);
     await worlds.pass(world.a);
 
     expect(await worlds.boundStates(world.a)).toEqual([]);
@@ -1384,7 +1386,7 @@ describe("a day of the series trashed after the provider changed it, before a pa
     expect(z.array(z.object({ id: z.uuid() })).parse(rows)).toEqual([{ id: item.id }]);
   });
 
-  it("comes to the space from a second copy whose member's source gave way to another member's", async () => {
+  it("comes to the trashed day, once it is restored, from a second copy whose member's source gave way", async () => {
     const world = await worlds.newWorld();
     const { a, b } = world;
     const seriesId = await worlds.attachRemote(world, a, weekly("weekly", {}, WEEKLY));
@@ -1407,10 +1409,18 @@ describe("a day of the series trashed after the provider changed it, before a pa
     a.fake.putEvent("other", exceptionOf("second", DAY, THEIRS, WEEKLY));
     await worlds.pass(a);
 
+    expect(await worlds.occurrencesOf(seriesId)).toEqual([]);
+
+    await worlds.restore(world, b, item.id);
+    for (let round = 0; round < 3; round += 1) {
+      await worlds.push(world, b, item.id);
+      await worlds.pass(b);
+      await worlds.pass(a);
+    }
+
     const [day, ...others] = await worlds.occurrencesOf(seriesId);
     expect(others).toEqual([]);
-    expect(day).toMatchObject({ properties: THEIRS });
-    expect(day?.id).not.toBe(item.id);
+    expect(day).toMatchObject({ id: item.id, properties: THEIRS });
   });
 });
 
@@ -1552,6 +1562,7 @@ describe("the details of a copy first seen hidden, once they are seen after the 
     const { world, eventId } = await renamedBeside("b", "work", { name: "Lunch", place: null });
     expect((await worlds.stored(eventId)).properties.place ?? null).toBeNull();
     await runAsSystem("test", () => leaveSpace(pool, world.space, world.a.userId));
+    await runQueuedPairingJobs(admin, pool, world.space);
     expect(await sourceOf(world, eventId)).toEqual(["b work sourceOfTruth active"]);
 
     world.b.fake.putEvent("work", lunch("copy", TEXT, "seen"));
@@ -1566,6 +1577,7 @@ describe("the details of a copy first seen hidden, once they are seen after the 
   it("leave a waiting title that the push of the new source merges with them, and count as seen after it", async () => {
     const { world, eventId } = await renamedBeside("b", "work");
     await runAsSystem("test", () => leaveSpace(pool, world.space, world.a.userId));
+    await runQueuedPairingJobs(admin, pool, world.space);
     await worlds.edit(world, world.b, eventId, { name: "Ours again" });
 
     world.b.fake.putEvent("work", lunch("copy", TEXT, "seen"));
@@ -1587,6 +1599,7 @@ describe("the details of a copy first seen hidden, once they are seen after the 
     async ({ changed }) => {
       const { world, eventId } = await renamedBeside("b", "work");
       await runAsSystem("test", () => leaveSpace(pool, world.space, world.a.userId));
+      await runQueuedPairingJobs(admin, pool, world.space);
       await worlds.edit(world, world.b, eventId, { name: "Ours again" });
       if (changed) {
         const moved = hiddenEvent(lunch("copy", { ...TEXT, timeTo: "14:00" }));
@@ -1742,6 +1755,7 @@ describe("the details of a copy first seen hidden, once they are seen after the 
       await worlds.pass(world.b);
       await worlds.writeThrough(world, world.b, true);
       await runAsSystem("test", () => leaveSpace(pool, world.space, world.a.userId));
+      await runQueuedPairingJobs(admin, pool, world.space);
       expect(await sourceOf(world, seriesId)).toEqual(["b work sourceOfTruth active"]);
       expect((await worlds.stored(seriesId)).properties).toMatchObject({ exceptionDates: at(OWN_DAY) });
 

@@ -1,7 +1,8 @@
 import "../domainWriteHooks.js";
+import { AsyncResource } from "node:async_hooks";
 import type { Pool, PoolClient } from "pg";
 import { runDetachedAsSystem, runInTenant } from "@alldots/shared";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import {
   CalendarSyncWriteUnsupportedError,
@@ -9,22 +10,48 @@ import {
   type CalendarSyncAdapterRegistry,
   type RemoteEvent,
 } from "../calendar/sync/adapter.js";
+import { getKeptDay } from "../calendar/sync/boundEventKeptDayStore.js";
 import { handleCalendarBoundEventPushTask } from "../calendar/sync/boundEventPushJob.js";
 import {
   getBoundEventRemoteStateOfSpaceEvent,
   insertBoundEventRemoteState,
-  keepBoundSeriesDay,
 } from "../calendar/sync/calendarSyncStore.js";
 import { hiddenEvent, remoteEvent } from "../testSupport/accountCalendarFixture.js";
-import { boundEventWorlds, exceptionOf, weekly, type BoundWorld } from "../testSupport/boundEventWorld.js";
+import { boundEventWorlds, exceptionOf, keptDays, weekly, type BoundWorld } from "../testSupport/boundEventWorld.js";
 import { linesOf, movedDay, syncedCalDavSeries, WEEKLY } from "../testSupport/calDavSeries.js";
 import { actWhileParked } from "../testSupport/lockWaitFixtures.js";
+import { recordingStorage } from "../testSupport/mailAttachmentFixtures.js";
 import { pinServerDay } from "../testSupport/pinServerDay.js";
 import { createRuntimeRolePool, getTestPool, resetDatabase } from "../testSupport/testDb.js";
+import { purgeExpiredTrash } from "../trash/purgeExpiredTrash.js";
 
 // What the source's member has for themselves on one day of a bound series (its description, link and alert) through the
 // trash of the day in the space and its restore: the trash keeps it with the state of the series in the member's tenant,
 // and the exception that the restore makes gets it back.
+
+/** Ends the restore in the member's transaction after the space has the merged values, which rolls that back. */
+const STOP = vi.hoisted(() => ({ isBeforeRowStored: false }));
+/** Runs once after a push has read what a trash kept. */
+const KEPT = vi.hoisted(() => ({ afterRead: null as (() => Promise<unknown>) | null }));
+vi.mock("../calendar/sync/boundEventKeptDayStore.js", async (importOriginal) => {
+  const original = await importOriginal<typeof import("../calendar/sync/boundEventKeptDayStore.js")>();
+  return {
+    ...original,
+    getKeptDay: async (...args: Parameters<typeof original.getKeptDay>) => {
+      const row = await original.getKeptDay(...args);
+      const act = KEPT.afterRead;
+      KEPT.afterRead = null;
+      await act?.();
+      return row;
+    },
+    storeRestoredDay: async (...args: Parameters<typeof original.storeRestoredDay>) => {
+      const stored = await original.storeRestoredDay(...args);
+      if (!STOP.isBeforeRowStored) return stored;
+      STOP.isBeforeRowStored = false;
+      throw new Error("stopped");
+    },
+  };
+});
 
 pinServerDay("2026-12-01");
 
@@ -43,6 +70,11 @@ beforeAll(async () => {
   await resetDatabase(admin);
   pool = await createRuntimeRolePool(admin, "alldots_data");
   worlds = boundEventWorlds(admin, pool);
+});
+
+afterEach(() => {
+  STOP.isBeforeRowStored = false;
+  KEPT.afterRead = null;
 });
 
 afterAll(async () => {
@@ -140,18 +172,18 @@ async function trashAndStop(at: Stage): Promise<void> {
   excludeDay(at);
 }
 
-const keptRow = z.object({ kept_days: z.record(z.string(), z.unknown()), etag: z.string().nullable() });
+const stateRow = z.object({ etag: z.string().nullable() });
 
-/** The state of `a`'s series. */
-async function seriesState({ world, seriesId }: Stage) {
+/** The ETag of the state of `a`'s series. */
+async function seriesEtag({ world, seriesId }: Stage) {
   const { rows } = await admin.query(
-    "SELECT kept_days, etag FROM bound_event_remote_state WHERE tenant_id = $1 AND space_event_id = $2",
+    "SELECT etag FROM bound_event_remote_state WHERE tenant_id = $1 AND space_event_id = $2",
     [world.a.tenantId, seriesId],
   );
-  return keptRow.parse(rows[0]);
+  return stateRow.parse(rows[0]).etag;
 }
 
-const kept = async (at: Stage) => (await seriesState(at)).kept_days;
+const kept = (at: Stage) => keptDays(admin, at.world.a.tenantId);
 
 const tableRow = z.object({ name: z.string() });
 
@@ -184,7 +216,7 @@ describe("a day trashed in the space and restored", () => {
     await trashAndSend(at);
     expect(dayOf(at)).toBeUndefined();
     expect(await kept(at)).toEqual({ [DAY]: OWN });
-    expect(await tablesWith(at.world.a.tenantId, ["Dentist", "day.example"])).toEqual(["bound_event_remote_state"]);
+    expect(await tablesWith(at.world.a.tenantId, ["Dentist", "day.example"])).toEqual(["bound_event_kept_days"]);
     await restoreAndSend(at);
     await pass(at);
 
@@ -200,6 +232,59 @@ describe("a day trashed in the space and restored", () => {
     const { properties } = await worlds.stored(at.itemId);
     expect(properties.alertMinutes ?? null).toBeNull();
     expect(await push(at)).toEqual({ kind: "nothing" });
+  });
+
+  it.each([
+    { how: "the series moved to another calendar of the account", to: "calendar", component: "what it had" },
+    { how: "the calendar of the series is gone at the provider", to: "gone", component: "what it had" },
+    { how: "the series moved to a calendar of another account", to: "account", component: null },
+  ] as const)("has the member's own values again after $how", async ({ to, component }) => {
+    const uid = { icalUid: "weekly@provider.example" };
+    const at = await stage({
+      series: weekly("weekly", SERIES, uid),
+      day: exceptionOf("weekly", DAY, OWN, uid),
+    });
+    const { a, space } = at.world;
+    await trash(at);
+    const trashed = await pushWith(at, (adapter) => ({
+      getEvent: async (...args) => {
+        const event = await adapter.getEvent(...args);
+        return event === null ? null : { ...event, component: "what it had" };
+      },
+    }));
+    expect(trashed).toEqual({ kind: "sent", operation: "delete" });
+    excludeDay(at);
+    const holder = to === "account" ? await worlds.secondAccount(a, "second") : a;
+    const calendar = to === "account" ? "second" : "other";
+    holder.fake.putEvent(calendar, weekly("copy", { ...SERIES, exceptionDates: [START] }, uid));
+    await worlds.pass(holder);
+    if (to === "gone") a.fake.removeCalendar("work");
+    else a.fake.deleteEvent("work", "weekly");
+    await worlds.pass(a);
+    await restore(at);
+    const written: (string | null | undefined)[] = [];
+    const adapter = holder.fake.adapter();
+    const adapters: CalendarSyncAdapterRegistry = {
+      imap: () => ({
+        ...adapter,
+        putEvent: async (remote, input, signal) => {
+          written.push(input.component);
+          return adapter.putEvent(remote, input, signal);
+        },
+      }),
+    };
+    for (let run = 0; run < 4; run += 1) {
+      const { kind } = await runInTenant(space, () =>
+        handleCalendarBoundEventPushTask(pool, { eventItemId: at.itemId }, { adapters }),
+      );
+      if (kind !== "superseded" && kind !== "waiting") break;
+      await worlds.pass(holder);
+    }
+
+    const day = holder.fake.events(calendar).find(({ fields }) => fields.recurrenceId !== null)?.fields;
+    expect(day).toMatchObject({ ...OWN, timeFrom: "10:00", recurrenceId: START });
+    expect(written).toEqual([component]);
+    expect(await keptDays(admin, holder.tenantId)).toEqual({});
   });
 
   it("with shared details, has the member's own alert and the description and link of the item", async () => {
@@ -319,6 +404,175 @@ describe("a day trashed in the space and restored", () => {
   });
 });
 
+const toldRow = z.object({ n: z.number() });
+
+/** How often `a` was told that a value was lost. */
+async function toldA({ world }: Stage): Promise<number> {
+  const { rows } = await admin.query(
+    "SELECT count(*)::int AS n FROM notifications WHERE tenant_id = $1 AND kind = 'calendar_change_overwritten'",
+    [world.a.tenantId],
+  );
+  return toldRow.parse(rows[0]).n;
+}
+
+const itemOf = async ({ itemId }: Stage) => (await worlds.stored(itemId)).properties;
+
+/** A push that stops at the write of the provider, before or after the provider has it. */
+function stoppedAtProvider(at: Stage, { isWritten }: { isWritten: boolean }) {
+  return pushWith(at, (adapter) => ({
+    putEvent: async (...args) => {
+      if (isWritten) await adapter.putEvent(...args);
+      throw new Error("stopped");
+    },
+  }));
+}
+
+/** The member gives the day another time after the last pass, and before the trash of the day is sent. */
+async function changedUnread(fields: Parameters<typeof exceptionOf>[2]): Promise<Stage> {
+  const at = await stage({ privateDetails: false });
+  changeDay(at, { ...OWN, ...fields });
+  return at;
+}
+
+describe("a restore that merges the version a trash kept", () => {
+  it.each([{ sent: false }, { sent: true }])(
+    "has the newer version of the exception, the trash sent before it: $sent",
+    async ({ sent }) => {
+      const at = await changedUnread({ timeFrom: "16:00", timeTo: "16:30" });
+      await trash(at);
+      if (sent) expect(await push(at)).toEqual({ kind: "sent", operation: "delete" });
+
+      await restoreAndSend(at);
+      await pass(at);
+
+      expect(dayOf(at)).toMatchObject({ ...OWN, timeFrom: "16:00" });
+      expect(await itemOf(at)).toMatchObject({ timeFrom: "16:00" });
+      expect(await toldA(at)).toBe(0);
+    },
+  );
+
+  /** The space gives the day a place, then the member another one, and only the trash is sent. */
+  async function bothMoved(): Promise<Stage> {
+    const at = await changedUnread({});
+    await pass(at);
+    await worlds.edit(at.world, at.world.b, at.itemId, { place: "Room B" });
+    changeDay(at, { ...OWN, place: "Clinic" });
+    await trashAndSend(at);
+    await restore(at);
+    return at;
+  }
+
+  it.each([
+    { what: "in one run", stop: null, setBack: false, place: "Clinic" },
+    { what: "stopped after the item was written", stop: "item", setBack: false, place: "Clinic" },
+    { what: "stopped before the provider was written", stop: "row", setBack: false, place: "Clinic" },
+    { what: "stopped after the provider was written", stop: "provider", setBack: false, place: "Clinic" },
+    { what: "stopped, and the space sets its place back", stop: "row", setBack: true, place: "Room B" },
+    { what: "stopped after the item was written, its place set back", stop: "item", setBack: true, place: "Room B" },
+  ])("tells once that the member's value won, $what", async ({ stop, setBack, place }) => {
+    const at = await bothMoved();
+    if (stop === "item") {
+      STOP.isBeforeRowStored = true;
+      await expect(push(at)).rejects.toThrow("stopped");
+    }
+    if (stop === "row" || stop === "provider") {
+      await expect(stoppedAtProvider(at, { isWritten: stop === "provider" })).rejects.toThrow("stopped");
+    }
+    if (setBack) await worlds.edit(at.world, at.world.b, at.itemId, { place: "Room B" });
+
+    for (let run = 0; run < 4; run += 1) {
+      const { kind } = await push(at);
+      if (kind !== "superseded" && kind !== "waiting") break;
+      await pass(at);
+    }
+    await pass(at);
+
+    expect(dayOf(at)).toMatchObject({ ...OWN, place });
+    expect(await itemOf(at)).toMatchObject({ place });
+    expect(await toldA(at)).toBe(1);
+    expect(await kept(at)).toEqual({});
+  });
+
+  it("leaves what the space chose after the restore, and tells that the member's value was not taken", async () => {
+    const at = await changedUnread({ name: "Dentist" });
+    await trashAndSend(at);
+    await restore(at);
+    await worlds.edit(at.world, at.world.b, at.itemId, { name: "Retro" });
+
+    expect(await push(at)).toEqual({ kind: "sent", operation: "update" });
+
+    expect(dayOf(at)).toMatchObject({ ...OWN, name: "Retro" });
+    expect(await itemOf(at)).toMatchObject({ name: "Retro" });
+    expect(await toldA(at)).toBe(1);
+  });
+
+  it("does not take the member's value over what the space chose when the day is trashed and restored again", async () => {
+    const at = await changedUnread({ place: "Clinic" });
+    await trashAndSend(at);
+    await restore(at);
+    await worlds.edit(at.world, at.world.b, at.itemId, { place: "Roof" });
+    await expect(stoppedAtProvider(at, { isWritten: false })).rejects.toThrow("stopped");
+    await trash(at);
+    await push(at);
+
+    await restoreAndSend(at);
+
+    expect(dayOf(at)).toMatchObject({ ...OWN, place: "Roof" });
+    expect(await itemOf(at)).toMatchObject({ place: "Roof" });
+    expect(await toldA(at)).toBe(1);
+  });
+
+  it("writes nothing over a day that is trashed again while the restore runs, which the next restore has", async () => {
+    const at = await changedUnread({ name: "Dentist" });
+    await trashAndSend(at);
+    await restore(at);
+    // Outside the tenant of the push that reads the kept version.
+    KEPT.afterRead = AsyncResource.bind(() => trash(at));
+
+    expect(await push(at)).toEqual({ kind: "superseded" });
+
+    expect(dayOf(at)).toBeUndefined();
+    expect(await push(at)).toEqual({ kind: "sent", operation: "delete" });
+    await restoreAndSend(at);
+    expect(dayOf(at)).toMatchObject({ ...OWN, name: "Dentist" });
+    expect(await itemOf(at)).toMatchObject({ name: "Dentist" });
+  });
+
+  it("ends failed when a rule of the space refuses the kept version, which stays kept", async () => {
+    const at = await changedUnread({ timeFrom: "17:00", timeTo: "16:00" });
+    await trashAndSend(at);
+    await restore(at);
+
+    expect(await push(at)).toEqual({ kind: "failed", code: "invalidEvent" });
+
+    expect(dayOf(at)).toBeUndefined();
+    expect(Object.keys(await kept(at))).toEqual([DAY]);
+    expect(await itemOf(at)).toMatchObject({ timeFrom: "10:00" });
+  });
+
+  it("goes with the purge of the trash once it is old, in the tenant of its member alone", async () => {
+    const at = await stage();
+    const other = await stage();
+    await trashAndSend(at);
+    await trashAndSend(other);
+    const { a } = at.world;
+    const storage = recordingStorage();
+    const keptAged = (days: number) =>
+      admin.query("UPDATE bound_event_kept_days SET kept_at = $1", [new Date(Date.now() - days * 86_400_000)]);
+    const purge = () => runInTenant(a.tenantId, () => purgeExpiredTrash(pool, storage));
+
+    await keptAged(29);
+    await purge();
+    expect(await kept(at)).toEqual({ [DAY]: OWN });
+
+    await keptAged(31);
+    await purge();
+
+    expect(await kept(at)).toEqual({});
+    expect(await kept(other)).toEqual({ [DAY]: OWN });
+  });
+});
+
 describe("what a trash kept of a day", () => {
   it("stays when the provider refuses the restore, and the next restore has it", async () => {
     const at = await stage();
@@ -337,7 +591,7 @@ describe("what a trash kept of a day", () => {
     expect(await kept(at)).toEqual({});
   });
 
-  it("is not for another change of the day than its restore", async () => {
+  it("is for the restore still when the day is changed after that one ended", async () => {
     const at = await stage();
     await trash(at);
     await push(at);
@@ -345,14 +599,29 @@ describe("what a trash kept of a day", () => {
     at.world.a.fake.failNextWrite = new CalendarSyncWriteUnsupportedError("no such day");
     expect(await push(at)).toEqual({ kind: "failed", code: "unsupported" });
     await worlds.edit(at.world, at.world.b, at.itemId, { place: "Room B" });
-    // An item that a provider's exception made waits for one pass before its day is written as a new one.
-    await push(at);
-    await pass(at);
 
     expect(await push(at)).toEqual({ kind: "sent", operation: "update" });
 
-    expect(dayOf(at)).toMatchObject({ ...SERIES, place: "Room B" });
+    expect(dayOf(at)).toMatchObject({ ...OWN, place: "Room B" });
     expect(await kept(at)).toEqual({});
+  });
+
+  it("is told once when the restore ended and the series is then deleted at the provider", async () => {
+    const at = await stage();
+    await trashAndSend(at);
+    await restore(at);
+    at.world.a.fake.failNextWrite = new CalendarSyncWriteUnsupportedError("no such day");
+    expect(await push(at)).toEqual({ kind: "failed", code: "unsupported" });
+
+    at.world.a.fake.deleteEvent("work", "weekly");
+    // The first pass holds the deletion, the second one applies it.
+    await pass(at);
+    await pass(at);
+    await push(at);
+    await pass(at);
+    await push(at);
+
+    expect(await toldA(at)).toBe(1);
   });
 
   it("is forgotten when the member set the day back to its series and it is trashed again", async () => {
@@ -453,15 +722,14 @@ describe("what a trash kept of a day", () => {
     expect(await worlds.push(world, world.a, seriesId)).toEqual({ kind: "sent", operation: "update" });
 
     expect(await kept(at)).toEqual({ [DAY]: OWN });
-    const { etag } = await seriesState(at);
+    const etag = await seriesEtag(at);
     expect(etag).toBe(world.a.fake.event("work", "weekly").etag);
   });
 
-  it("leaves the series to the next pass when the pass read its state before", async () => {
+  it("stays when a pass that read the series before the trash of the day stores what it read", async () => {
     const at = await stage();
     const { world, seriesId } = at;
     await trash(at);
-    const before = await seriesState(at);
     world.a.fake.putEvent("work", weekly("weekly", { ...SERIES, place: "Room C" }));
     const { parkedSeen, parked, outcome } = await actWhileParked(
       admin,
@@ -472,10 +740,6 @@ describe("what a trash kept of a day", () => {
     );
     expect({ parkedSeen, parked: parked.status }).toEqual({ parkedSeen: true, parked: "fulfilled" });
     expect(outcome).toEqual({ status: "fulfilled", value: { kind: "sent", operation: "delete" } });
-    expect(await seriesState(at)).toEqual({ etag: before.etag, kept_days: { [DAY]: OWN } });
-
-    await pass(at);
-
     expect((await worlds.stored(seriesId)).properties.place).toBe("Room C");
     expect(await kept(at)).toEqual({ [DAY]: OWN });
   });
@@ -495,8 +759,9 @@ describe("what a trash kept of a day", () => {
     expect(dayOf(at)).toMatchObject(OWN);
   });
 
-  it("stays when the state of the same Event is stored again, and goes with that of another Event", async () => {
+  it("stays when the state of its series is stored again, and is of no other Event", async () => {
     const at = await stage();
+    await trashInConflict(at);
     const { a, space } = at.world;
     const { rows } = await admin.query(
       "SELECT calendar_item_id AS id FROM bound_event_remote_state WHERE tenant_id = $1 AND space_event_id = $2",
@@ -504,16 +769,14 @@ describe("what a trash kept of a day", () => {
     );
     const calendarItemId = z.object({ id: z.uuid() }).parse(rows[0]).id;
     await worlds.inTenant(a.tenantId, async (client) => {
-      const stateOf = (eventId: string) => getBoundEventRemoteStateOfSpaceEvent(client, space, eventId, calendarItemId);
-      const read = await stateOf(at.seriesId);
+      const read = await getBoundEventRemoteStateOfSpaceEvent(client, space, at.seriesId, calendarItemId);
       if (read === null) throw new Error("The series has no state");
-      await keepBoundSeriesDay(client, read, DAY, OWN, { onlyIfMissing: false });
-
-      await insertBoundEventRemoteState(client, read);
-      expect((await stateOf(at.seriesId))?.keptDays).toEqual({ [DAY]: OWN });
 
       await insertBoundEventRemoteState(client, { ...read, spaceEventId: at.itemId });
-      expect((await stateOf(at.itemId))?.keptDays).toBeUndefined();
+
+      const keptOf = (spaceEventId: string) => getKeptDay(client, { spaceTenantId: space, spaceEventId, day: DAY });
+      expect(await keptOf(at.seriesId)).not.toBeNull();
+      expect(await keptOf(at.itemId)).toBeNull();
     });
   });
 });
@@ -545,13 +808,7 @@ describe("on a CalDAV server", () => {
   }
   type Series = Awaited<ReturnType<typeof bound>>;
 
-  const keptOf = async (s: Series) => {
-    const { rows } = await admin.query(
-      "SELECT kept_days, etag FROM bound_event_remote_state WHERE tenant_id = $1 AND space_event_id = $2",
-      [s.bound.a.tenantId, s.seriesId],
-    );
-    return keptRow.parse(rows[0]).kept_days;
-  };
+  const keptOf = (s: Series) => keptDays(admin, s.bound.a.tenantId);
 
   /** Raw SQL: the state of a server that sends no ETag; the test server always does. */
   const dropEtag = (s: Series, id: string) =>
@@ -569,6 +826,35 @@ describe("on a CalDAV server", () => {
     }
     throw new Error("The restore was not sent");
   }
+
+  it("the restored day keeps the guests, HTML and attachment it had, also after the next change in the space", async () => {
+    const own = [
+      "X-ALT-DESC;FMTTYPE=text/html:<b>Bring the plan</b>",
+      "ATTACH:https://files.example/plan.pdf",
+      "ORGANIZER:mailto:me@example.test",
+      "ATTENDEE;CN=Guest;PARTSTAT=ACCEPTED:mailto:guest@example.test",
+    ];
+    const s = await syncedCalDavSeries(admin, pool, "space", { vevents: [WEEKLY, movedDay(DAY, ...own)] });
+    try {
+      await admin.query("UPDATE space_event_bindings SET private_details = true WHERE tenant_id = $1", [s.bound.space]);
+      const id = await s.open(DAY);
+      const had = () => linesOf(s.day(DAY), "X-ALT-DESC", "ATTACH", "ORGANIZER", "ATTENDEE");
+      await s.trash(id);
+      expect(await s.push(id)).toEqual({ kind: "sent", operation: "delete" });
+      await s.pass();
+
+      await restoreDay(s, id);
+
+      expect(had()).toEqual(own);
+      await s.edit(id, { place: "Roof" });
+      await s.push(id);
+      expect(linesOf(s.day(DAY), "LOCATION")).toEqual(["LOCATION:Roof"]);
+      expect(had()).toEqual(own);
+      expect(await tablesWith(s.bound.space, ["Bring the plan", "plan.pdf", "guest@example.test"])).toEqual([]);
+    } finally {
+      await s.close();
+    }
+  });
 
   it.each([{ hasEtag: true }, { hasEtag: false }])(
     "the restored day has the newer text of the trash, with an ETag in its state $hasEtag",

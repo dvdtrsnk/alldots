@@ -21,6 +21,13 @@ internal class WaitingEdits {
 
     val isEmpty: Boolean get() = edits.isEmpty()
 
+    /** Whether an edit that gives or takes a target of [propertyKey] waits. */
+    fun choosesTarget(propertyKey: String): Boolean = edits.any {
+        val edit = it.edit
+        (edit is ItemAction.Edit.AddTarget && edit.propertyKey == propertyKey) ||
+            (edit is ItemAction.Edit.RemoveTarget && edit.propertyKey == propertyKey)
+    }
+
     /** Keeps [edit], made while the item was shown with the values [shown], over what own edits wrote since. */
     fun add(edit: ItemAction.Edit, shown: Map<String, FieldValue?>?) {
         edits += WaitingEdit(edit, shown?.plus(own))

@@ -51,7 +51,8 @@ function saysGone(status: number): boolean {
 function statusFailure(status: number): Error {
   if (status === 401) return new CalendarSyncReauthorizationRequiredError("The CalDAV server refused the login");
   if (status === 429) return new CalendarSyncProviderError("rateLimited", "The CalDAV server is rate limiting");
-  if (status >= 500) return new CalendarSyncProviderError("providerUnavailable", "The CalDAV server failed");
+  if (status === 408 || status === 423 || status >= 500)
+    return new CalendarSyncProviderError("providerUnavailable", "The CalDAV server failed");
   return invalidResponse(`The CalDAV server answered ${status}`);
 }
 

@@ -109,7 +109,7 @@ export async function setProjectMcpGrant(client: Queryable, input: SetProjectMcp
        )
        INSERT INTO project_mcp_grants (project_item_id, mcp_tool_registration_id, granted)
        SELECT $1, id, $3 FROM visible_registration
-       ON CONFLICT (project_item_id, mcp_tool_registration_id) DO UPDATE
+       ON CONFLICT (tenant_id, project_item_id, mcp_tool_registration_id) DO UPDATE
          SET granted = EXCLUDED.granted, updated_at = now()
        RETURNING *`,
     [input.projectItemId, input.mcpToolRegistrationId, input.granted],

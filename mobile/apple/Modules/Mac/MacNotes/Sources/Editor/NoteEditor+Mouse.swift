@@ -152,7 +152,7 @@ extension NoteEditor {
     /// Opens a link of the note: an item or a page of Alldots in the app, a web or a mail address with the system.
     func openLink(_ address: String?) {
         guard let address, let url = URL(string: address) else { return }
-        if let destination = NoteLink.destination(url) {
+        if let destination = NoteLink.destination(url, in: options.spaceId) {
             navigator.follow(destination)
         } else if url.isOpenable {
             openURL(url)

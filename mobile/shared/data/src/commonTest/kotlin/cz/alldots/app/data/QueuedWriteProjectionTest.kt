@@ -280,6 +280,23 @@ class QueuedWriteProjectionTest {
         assertEquals(JsonPrimitive(true), task["allDay"])
     }
 
+    @Test fun `a task made offline for others only joins no calendar`() {
+        val timeline = okAnswer("""{"items":[]}""")
+        listOf("""["eva"]""" to false, """["eva","me"]""" to true, "[]" to true).forEach { (assignees, joins) ->
+            val theirs = JsonObject(
+                made + ("properties" to parsed("""{"name":"Pay","date":"2026-11-23","assignees":$assignees}""")),
+            )
+            val context = ProjectionContext(
+                mapOf("events" to EVENTS_DB, "tasks" to TASKS_DB), PROJECTION_DAY, emptyMap(), mapOf("n1" to theirs),
+                me = "me",
+            )
+
+            val items = project(timelineRead(), timeline, create, context = context).json().items()
+
+            assertEquals(joins, items.isNotEmpty(), assignees)
+        }
+    }
+
     @Test fun `an item of another database joins no timeline`() {
         val createNote = pending(QueuedRoute.CREATE_ITEM, HttpMethod.Post, "/api/databases/db-notes/items", "{}", "n1")
         val timeline = okAnswer("""{"items":[]}""")

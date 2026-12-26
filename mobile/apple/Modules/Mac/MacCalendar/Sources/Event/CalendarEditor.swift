@@ -31,7 +31,7 @@ final class CalendarEditor: ObservableObject, Identifiable {
                  .deleteFollowing, .answerAttendance, .invite, .removeAttendee, .loadSubtasks, .addSubtask,
                  .toggleSubtask, .openPerson, .setAssignees, .setResponse, .setPrivateNote, .setInMyDay,
                  .loadShareProjects, .shareToSpace, .dismissShareRefusal, .acceptMerge, .dismissMerge,
-                 .dismissMergeRefusal:
+                 .dismissMergeRefusal, .confirmMove, .dismissMove:
                 return nil
             }
         }
@@ -275,7 +275,7 @@ extension CalendarEditor {
     private func handle(_ effect: ItemDetailsEffect) {
         switch effect {
         // An event that is in a space is not in this calendar any more, and the Mac has no page of a space.
-        case .deleted, .sharedToSpace:
+        case .deleted, .sharedToSpace, .moved:
             // An editor that is only kept for its last write has nothing on screen to close.
             guard !isClosed else { return }
             board?.isOpen = false

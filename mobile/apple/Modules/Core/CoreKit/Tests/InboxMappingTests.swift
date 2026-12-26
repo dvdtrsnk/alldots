@@ -51,7 +51,6 @@ final class InboxMappingTests: XCTestCase {
             content.result,
             InboxResult(label: "Task", databaseKey: "tasks", itemId: "t1", spaceId: "s1", spaceName: "Family")
         )
-        XCTAssertNil(content.destinations)
         XCTAssertEqual(content.kept, ["Plan"])
         XCTAssertEqual(content.changedItem, "Call")
         XCTAssertEqual(content.problem, .decision)
@@ -128,7 +127,9 @@ final class InboxMappingTests: XCTestCase {
                 disabled: true,
                 suggested: true,
                 none: false,
-                isNew: true
+                isNew: true,
+                spaceId: "s1",
+                isShared: true
             )
         )
     }
@@ -225,7 +226,6 @@ final class InboxMappingTests: XCTestCase {
         let show = SharedInboxScreenModel.action(.show(cardId: "b"))
         XCTAssertEqual((show as? SharedSDK.InboxActionShow)?.cardId, "b")
         XCTAssertTrue(SharedInboxScreenModel.action(.dismissKept) is SharedSDK.InboxActionDismissKept)
-        XCTAssertTrue(SharedInboxScreenModel.action(.closeDestinations) is SharedSDK.InboxActionCloseDestinations)
         let reset = SharedInboxScreenModel.action(.reset(cardId: "a"))
         XCTAssertEqual((reset as? SharedSDK.InboxActionReset)?.cardId, "a")
         let recompute = SharedInboxScreenModel.action(.recompute(cardId: "a"))

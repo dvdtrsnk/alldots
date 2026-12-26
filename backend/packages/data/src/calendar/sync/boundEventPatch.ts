@@ -7,10 +7,20 @@ import { EVENT_OCCURRENCE_DATE_PROPERTY_KEY } from "../eventOccurrenceId.js";
 import { resetPatch } from "../occurrenceReset.js";
 import { dayOfStart, EVENT_CANCELLED_PROPERTY_KEY, EVENT_RECURRENCE_ID_PROPERTY_KEY } from "../syncedEventFields.js";
 import type { RemoteEvent, RemoteEventFields } from "./adapter.js";
-import { isPlainDay, takenFields, type DayBase, type DayInSpace, type DayVersion } from "./boundEventDay.js";
+import {
+  asMergeBase,
+  dayBaseOf,
+  fieldsOfDayBase,
+  isPlainDay,
+  takenFields,
+  type DayBase,
+  type DayInSpace,
+  type DayVersion,
+} from "./boundEventDay.js";
 import { DAY_FIELDS, keysOf, type DayField } from "./boundEventDayFields.js";
 import type { BoundRemoteEvent } from "./calendarSyncStore.js";
 import {
+  awaitsMerge,
   DETAIL_FIELD_KEYS,
   boundProviderChanges,
   baseFieldsOf,
@@ -152,6 +162,16 @@ export function besideOf(day: DayInSpace): "series" | "content" {
 /** The fields of the version stored last. The snapshot of one that is left to a merge has those it is merged against. */
 export function lastFieldsOf(row: Pick<BoundRemoteEvent, "baseSnapshot">): RemoteEventFields {
   return providedVersion(row)?.fields ?? baseFieldsOf(snapshotFields(row.baseSnapshot));
+}
+
+/**
+ * What the next version `version` of a state is compared with to tell what the member changed: the merge base of one
+ * that waits for its merge, the base of a day that is not settled, else the stored version.
+ */
+export function comparedBaseOf(state: Pick<BoundRemoteEvent, "baseSnapshot">, version: RemoteEventFields) {
+  if (awaitsMerge(state)) return baseFieldsOf(snapshotFields(state.baseSnapshot));
+  const dayBase = dayBaseOf(state);
+  return dayBase === null ? lastFieldsOf(state) : asMergeBase(fieldsOfDayBase(dayBase), version);
 }
 
 /** An exception's item that becomes an occurrence of the series on `day` again. */

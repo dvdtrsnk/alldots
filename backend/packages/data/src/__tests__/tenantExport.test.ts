@@ -5,7 +5,6 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { Readable } from "node:stream";
-import { inflateRawSync } from "node:zlib";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { escapeIdentifier, type Pool, type PoolClient, type QueryResult } from "pg";
 import { z } from "zod";
@@ -60,6 +59,7 @@ import {
   markTenantExportRunning,
   requestTenantExport,
 } from "../tenancy/tenantExportsStore.js";
+import { readZip } from "../testSupport/readZip.js";
 import { actWhileHeld } from "../testSupport/lockWaitFixtures.js";
 import {
   createRuntimeRolePool,
@@ -85,31 +85,6 @@ interface SeededTenant {
   blobIds: string[];
   mailBlobId: string;
   blobContents: string[];
-}
-
-/** Uses the central directory, which carries sizes even when the local header defers them to a data descriptor (yazl). */
-function readZip(archive: Buffer): Map<string, Buffer> {
-  const eocd = archive.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06]));
-  if (eocd < 0) throw new Error("no end-of-central-directory record");
-  const entryCount = archive.readUInt16LE(eocd + 10);
-  let offset = archive.readUInt32LE(eocd + 16);
-  const entries = new Map<string, Buffer>();
-  for (let i = 0; i < entryCount; i += 1) {
-    if (archive.readUInt32LE(offset) !== 0x02014b50) throw new Error("bad central directory entry");
-    const method = archive.readUInt16LE(offset + 10);
-    const compressedSize = archive.readUInt32LE(offset + 20);
-    const nameLength = archive.readUInt16LE(offset + 28);
-    const extraLength = archive.readUInt16LE(offset + 30);
-    const commentLength = archive.readUInt16LE(offset + 32);
-    const localOffset = archive.readUInt32LE(offset + 42);
-    const name = archive.toString("utf8", offset + 46, offset + 46 + nameLength);
-    const dataStart =
-      localOffset + 30 + archive.readUInt16LE(localOffset + 26) + archive.readUInt16LE(localOffset + 28);
-    const raw = archive.subarray(dataStart, dataStart + compressedSize);
-    entries.set(name, method === 8 ? inflateRawSync(raw) : Buffer.from(raw));
-    offset += 46 + nameLength + extraLength + commentLength;
-  }
-  return entries;
 }
 
 const manifestSchema = z.object({
@@ -1184,6 +1159,13 @@ describe("tenant data export (issue #1043)", () => {
         );
       }
 
+      // Only the pairing of a member's Events writes the column.
+      const marked = await adminPool.query(
+        "UPDATE member_property_values SET copied_from = gen_random_uuid() WHERE tenant_id = $1 AND user_id = $2",
+        [space.id, owner.userId],
+      );
+      expect(marked.rowCount).toBeGreaterThan(0);
+
       const { heartbeatId, runId } = await runInTenant(space.id, () =>
         withTransaction(pool, async (client) => {
           const heartbeat = await createHeartbeat(client, {
@@ -1339,6 +1321,7 @@ describe("tenant data export (issue #1043)", () => {
       const values = linesOf("member_property_values");
       expect(values.map((row) => row.value)).toEqual(expect.arrayContaining(Object.values(ownValues)));
       expect(values.map((row) => row.user_id)).toEqual(values.map(() => owner.userId));
+      for (const row of values) expect(row).not.toHaveProperty("copied_from");
 
       const server = linesOf("items").find((row) => row.id === mcpServerItemId);
       expect(server?.properties).toMatchObject({ name: "Tools", active: true });

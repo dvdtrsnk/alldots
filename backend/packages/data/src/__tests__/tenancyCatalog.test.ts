@@ -75,7 +75,8 @@ const TENANT_TABLES = [
   "mail_thread_aliases",
   "mail_thread_change_counters",
   "mail_thread_changes",
-  "mail_thread_space_links",
+  "shared_mail_messages",
+  "shared_mail_sources",
   "mail_message_meta",
   "mail_attachments",
   "mail_message_content_cache",
@@ -111,10 +112,12 @@ const TENANT_TABLES = [
   "event_remote_state",
   "calendar_account_sync_state",
   "bound_event_push_state",
+  "bound_event_kept_days",
   "bound_event_remote_state",
   "bound_event_sync_records",
   "event_calendar_facts",
   "event_days_elsewhere",
+  "member_calendar_addresses",
   "shared_companion_events",
   "shared_event_mail",
   "calendar_event_push_state",
@@ -123,8 +126,13 @@ const TENANT_TABLES = [
   "member_property_values",
   "sync_changes",
   "moved_create_keys",
+  "moved_ids",
   "personal_space_links",
+  "project_returned_pages",
+  "project_returned_values",
   "project_transfer_copies",
+  "shared_health_record_items",
+  "shared_health_records",
   "project_transfer_parked_rows",
   "project_transfer_blobs",
   "project_transfer_pages",
@@ -688,7 +696,7 @@ describe("tenancy classification catalog", () => {
           AND c.relnamespace = 'public'::regnamespace AND NOT c.relispartition
         ORDER BY k.conname`,
     );
-    expect(twins).toHaveLength(47);
+    expect(twins).toHaveLength(48);
     expect(twins).toContainEqual({
       table_name: "agent_guidance_drift_findings",
       constraint_name: "agent_guidance_drift_findings_resolved_by_tenant_fkey",

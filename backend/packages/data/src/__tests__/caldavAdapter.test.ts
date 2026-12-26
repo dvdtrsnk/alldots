@@ -1137,6 +1137,62 @@ describe("CalDAV adapter against a fake server", () => {
       );
     });
 
+    /** The VEVENT a day had in another resource, in another zone, with what the sync does not model. */
+    const HAD = [
+      "BEGIN:VEVENT",
+      "UID:another-uid",
+      "DTSTAMP:20261101T080000Z",
+      "SUMMARY:Review",
+      "RECURRENCE-ID;TZID=America/New_York:20261125T030000",
+      "DTSTART;TZID=America/New_York:20261125T030000",
+      "DTEND;TZID=America/New_York:20261125T031500",
+      "X-ALT-DESC;FMTTYPE=text/html:<b>Bring the plan</b>",
+      "ATTACH:https://files.example/plan.pdf",
+      "ATTENDEE;CN=Guest:mailto:guest@example.test",
+      "END:VEVENT",
+    ];
+    const HAD_ALONE = HAD.slice(7, -1);
+
+    async function writeDayItHad(refusedText: string | null) {
+      const { caldav, work, series, dayFields } = await review(REVIEW);
+      server.refusedText = refusedText;
+      const fields = dayFields("2026-11-25", { name: "Retro" });
+      const written = await caldav.putEvent(
+        work,
+        { ref: null, fields, seriesRef: series, base: series.fields, component: lines(...HAD) },
+        signal(),
+      );
+      const [, override = []] = vevents();
+      return { override, fields, read: await caldav.getEvent(work, written, options()) };
+    }
+
+    it("writes a new override from the one the day had, under the UID and in the zone of its resource", async () => {
+      const { override, fields, read } = await writeDayItHad(null);
+
+      expect(override).toEqual(expect.arrayContaining(["UID:standup-uid", ...HAD_ALONE]));
+      expect(override).toContain("DTSTART;TZID=Europe/Prague:20261125T090000");
+      expect(override).toContain("RECURRENCE-ID;TZID=Europe/Prague:20261125T090000");
+      expect(override).not.toEqual(expect.arrayContaining(GUESTS.slice(0, 1)));
+      expect(read?.fields).toEqual(fields);
+      expect(read?.component).toContain("ATTACH:https://files.example/plan.pdf");
+    });
+
+    it("writes nothing of a day when the server does not take the object for now", async () => {
+      server.refusedStatus = 423;
+
+      await expect(writeDayItHad("X-ALT-DESC")).rejects.toMatchObject({ code: "providerUnavailable" });
+
+      expect(vevents()).toHaveLength(1);
+    });
+
+    it("writes the day from its series when the server refuses what the day had", async () => {
+      const { override, fields, read } = await writeDayItHad("X-ALT-DESC");
+
+      expect(override).toEqual(expect.arrayContaining(GUESTS));
+      for (const line of HAD_ALONE) expect(override).not.toContain(line);
+      expect(read?.fields).toEqual(fields);
+    });
+
     it("writes a bare override into a resource without the series", async () => {
       server.putResource(
         "work",

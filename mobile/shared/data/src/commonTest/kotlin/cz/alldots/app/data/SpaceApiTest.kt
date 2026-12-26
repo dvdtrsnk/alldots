@@ -5,8 +5,10 @@ import cz.alldots.app.core.InMemorySessionStorage
 import cz.alldots.app.core.StoredSession
 import cz.alldots.app.domain.CalendarChanges
 import cz.alldots.app.domain.CalendarDay
+import cz.alldots.app.domain.ItemTenants
 import cz.alldots.app.domain.LoadDeviceReminders
 import cz.alldots.app.domain.PageContent
+import cz.alldots.app.domain.ProjectTree
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.Space
 import cz.alldots.app.domain.SpaceReminderCalendar
@@ -340,7 +342,7 @@ class SpaceApiTest {
             suspend fun listedNow() = (spaces.spaces() as? RepositoryResult.Content)?.value?.map { it.id }
             val zones = SpaceZones(spaces::spaces, HttpCollectionReads(api)::refreshSchema)
             val personal = HttpCalendarRepository(api, CalendarChanges())
-            val calendar = MergedCalendarRepository(personal, spaces, zones) { space ->
+            val spaceOf = { space: String ->
                 val inSpace = api.inSpace(space)
                 SpaceCalendars(
                     HttpCalendarRepository(inSpace, CalendarChanges()),
@@ -348,6 +350,9 @@ class SpaceApiTest {
                     HttpCalendarCatalogRepository(inSpace, CalendarChanges()),
                 )
             }
+            val noProjects = suspend { RepositoryResult.Content(ProjectTree.of(emptyList())) }
+            val calendar =
+                MergedCalendarRepository(personal, spaces, zones, spaceOf, noProjects, api, ItemTenants())
             suspend fun entries(): Set<String>? {
                 val window = calendar.window(CalendarDay(2026, 12, 1), CalendarDay(2026, 12, 31))
                 return (window as? RepositoryResult.Content)?.value?.timeline?.entries?.map { it.id }?.toSet()

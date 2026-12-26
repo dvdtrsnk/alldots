@@ -42,15 +42,16 @@ enum MailIdentifiers {
     static let replyAll = "mail.thread.replyAll"
     static let forward = "mail.thread.forward"
 
-    /// The project of a space the thread is linked to, with the menu that opens, changes and removes the link.
+    /// A project of a space the thread is linked to, with the menu that opens it and removes the link.
     static let spaceLink = "mail.thread.space.link"
     static let spaceLinkAdd = "mail.thread.space.link.add"
     static let spaceLinkOpen = "mail.thread.space.link.open"
-    static let spaceLinkChange = "mail.thread.space.link.change"
+    /// The project the server suggests, which a tap asks to add.
+    static let spaceLinkSuggestion = "mail.thread.space.link.suggestion"
     static let spaceLinkRemove = "mail.thread.space.link.remove"
     static let spacePicker = "mail.thread.space.picker"
     static let spacePickerClose = "mail.thread.space.picker.close"
-    static let spacePickerSpace = "mail.thread.space.picker.space"
+    static let spacePickerRetry = "mail.thread.space.picker.retry"
     /// Followed by the project id.
     static let spacePickerProjectPrefix = "mail.thread.space.picker.project."
     static let spaceFailure = "mail.thread.space.failure"

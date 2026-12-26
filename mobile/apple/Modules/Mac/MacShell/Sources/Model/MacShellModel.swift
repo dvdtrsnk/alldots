@@ -24,14 +24,23 @@ public final class MacShellModel: ObservableObject {
     /// Ends the session of this Mac.
     let signOut: @MainActor () -> Void
     private let present: MacProjectEdits.Present
+    private let moves: MacMoves
 
     // MARK: - Properties
+    /// The projects of each shared space, as far as the app has seen them: the tasks and mail pages of a project
+    /// name no tenant.
+    private(set) var sharedProjects: [String: Set<String>] = [:]
+    /// The window that moved a project last, which alone asks about the move.
+    private(set) weak var movingWindow: MacWindowModel?
+    private var windows: [WeakWindow] = []
     private var observations: [Task<Void, Never>] = []
     private var refusals: AnyCancellable?
     private var colors: AnyCancellable?
     private var answerRefusals: AnyCancellable?
     /// The window an invitation was last accepted in, which opens its project.
     private weak var accepting: MacWindowModel?
+
+    private struct WeakWindow { weak var window: MacWindowModel? }
 
     // MARK: - Init
     public convenience init(
@@ -68,6 +77,7 @@ public final class MacShellModel: ObservableObject {
         // The columns of the table say what the status of a project may be.
         projects.send(.table(.show))
         projectEdits = MacProjectEdits(models: pages.models)
+        moves = MacMoves(lostSpaces: pages.models.makeLostSpaces())
         observations = [
             Task { [overview] in await overview.observe() },
             Task { [projects] in await projects.observe() },
@@ -82,6 +92,7 @@ public final class MacShellModel: ObservableObject {
                 }
             }
         ]
+        moves.follow(self)
     }
 
     /// Tells why a move of a project or the answer to an invitation was refused, once whichever window asked for it.
@@ -104,8 +115,9 @@ public final class MacShellModel: ObservableObject {
             }
         colors = overview.$state.combineLatest(projects.$state)
             .receive(on: DispatchQueue.main)
-            .sink { overview, projects in
+            .sink { [weak self] overview, projects in
                 MainActor.assumeIsolated {
+                    self?.rememberShared(overview, projects)
                     Self.rememberTitles(overview, projects)
                     MacProjectColors.shared.remember(Self.colors(overview, projects))
                 }
@@ -139,6 +151,7 @@ public final class MacShellModel: ObservableObject {
 
     isolated deinit {
         observations.forEach { $0.cancel() }
+        moves.end()
         projectEdits.end()
     }
 
@@ -178,7 +191,34 @@ public final class MacShellModel: ObservableObject {
     }
 
     /// Forgets what the shell kept of the person who signed out.
-    public func forgetPerson() { recents.clear() }
+    public func forgetPerson() {
+        recents.clear()
+        MacOwnDepartures.shared.clear()
+    }
+
+    // MARK: - Windows
+    /// Every window of the person hears here of what moved or was lost.
+    func register(_ window: MacWindowModel) {
+        windows.removeAll { $0.window == nil }
+        windows.append(WeakWindow(window: window))
+    }
+
+    var openWindows: [MacWindowModel] { windows.compactMap(\.window) }
+
+    // MARK: - Shared projects
+    func remember(sharedProject id: String, in spaceId: String) {
+        sharedProjects[spaceId, default: []].insert(id)
+    }
+
+    /// The projects of the space, which is forgotten: it is lost.
+    func forget(space spaceId: String) -> Set<String> { sharedProjects.removeValue(forKey: spaceId) ?? [] }
+
+    /// To be called before a project is moved from `window`, which then asks about a move to another tenant. The
+    /// question of another window, which may be closed, is taken back first.
+    func asksMove(in window: MacWindowModel) {
+        if movingWindow !== window { projects.send(.dismissMove) }
+        movingWindow = window
+    }
 
     /// The status property of the projects, with its choices; nil until the projects are read.
     var projectStatus: CollectionColumn? {
@@ -195,14 +235,14 @@ public final class MacShellModel: ObservableObject {
             return MacPageHint(title: recent.title, icon: recent.icon)
         }
         switch destination {
-        case .collectionItem(let id, _):
+        case .collectionItem(let id, _, _):
             if let project = content?.projects.first(where: { $0.id == id }) {
                 return MacPageHint(title: project.name, icon: .project(color: project.color))
             }
             return CollectionTitleHints.itemTitle(id: id).map {
                 MacPageHint(title: $0, icon: MacProjectColors.shared.icon(for: destination))
             }
-        case .collection(.whole(_, let databaseId?, _)):
+        case .collection(.whole(_, let databaseId?, _), _):
             guard let found = content?.collections.first(where: { $0.databaseId == databaseId }) else { return nil }
             return MacPageHint(title: found.name, icon: .collection(found))
         case .start, .inbox, .journal, .calendar, .invitations, .tasks, .item, .meeting, .collection, .note, .mail,
@@ -214,6 +254,20 @@ public final class MacShellModel: ObservableObject {
 
 // MARK: - Colors
 private extension MacShellModel {
+
+    /// The shared projects of the pinned ones and of those in the tree. None is forgotten here: the list may be read
+    /// again before the app hears that a space is lost.
+    func rememberShared(_ overview: OverviewState, _ projects: CollectionState) {
+        if case .content(let content) = overview {
+            for project in content.projects {
+                if let spaceId = project.spaceId { remember(sharedProject: project.id, in: spaceId) }
+            }
+        }
+        let rows = projects.sections.flatMap { $0.tree.isEmpty ? $0.rows : $0.tree.map(\.row) }
+        for row in rows {
+            if let spaceId = row.spaceId { remember(sharedProject: row.id, in: spaceId) }
+        }
+    }
 
     /// The names of the projects, for the path above a page restored before the page of its project was seen.
     static func rememberTitles(_ overview: OverviewState, _ projects: CollectionState) {

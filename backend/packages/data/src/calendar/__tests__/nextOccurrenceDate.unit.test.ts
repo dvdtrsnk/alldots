@@ -97,7 +97,7 @@ describe("computeNextOccurrenceDateFromRule, the days of a series that is not st
     {
       title: "its last day it does not exclude once it has ended",
       on: "2026-11-30",
-      excluded: ["2026-10-21", "2026-10-20T08:00"],
+      excluded: ["2026-10-21", "2026-10-20T09:00"],
       day: "2026-10-19",
     },
     {

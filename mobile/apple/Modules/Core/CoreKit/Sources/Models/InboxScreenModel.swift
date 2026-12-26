@@ -58,8 +58,6 @@ public struct InboxContent: Equatable, Sendable {
     public var picker: InboxPicker?
     /// The attachment of a card's source the person opened, while it is made ready, shown or failed.
     public var attachment: AttachmentPreview?
-    /// The choice of a card's destination that is open.
-    public var destinations: InboxDestinationPicker?
     /// The names of the items that the last Undo of a confirmation into a space left in the space.
     public var kept: [String]
     /// Next to the problem `.undo`: the item of a space whose change by a member refused the Undo.
@@ -77,7 +75,6 @@ public struct InboxContent: Equatable, Sendable {
         problemFailure: FailureKind? = nil,
         picker: InboxPicker? = nil,
         attachment: AttachmentPreview? = nil,
-        destinations: InboxDestinationPicker? = nil,
         kept: [String] = [],
         changedItem: String? = nil
     ) {
@@ -92,7 +89,6 @@ public struct InboxContent: Equatable, Sendable {
         self.problemFailure = problemFailure
         self.picker = picker
         self.attachment = attachment
-        self.destinations = destinations
         self.kept = kept
         self.changedItem = changedItem
     }
@@ -118,13 +114,6 @@ public enum InboxAction: Equatable, Sendable {
     case toggle(cardId: String, key: String, choiceId: String)
     case openPicker(cardId: String, key: String)
     case closePicker
-    /// Opens the choice of where a card goes: the personal tenant, or a project of a space the person owns.
-    case openDestinations(cardId: String)
-    /// Picks a space of the open choice, whose projects are then read; nil sends the card to the personal tenant.
-    case pickSpace(String?)
-    /// Sends the card into this project of the picked space.
-    case pickProject(String)
-    case closeDestinations
     case setSecret(cardId: String, text: String)
     case approve
     case reject

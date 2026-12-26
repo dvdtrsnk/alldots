@@ -21,12 +21,21 @@ import { createActionQueueAffinity } from "../../scheduler/actions.js";
 import { getSystemTimezone } from "../../systemSettings.js";
 import { assertValidTimezone } from "../../timezone.js";
 import type { ItemRow } from "../../types.js";
-import { exceptionDatesWith, occurrenceDayOf, originalStartOf } from "../cancelledOccurrences.js";
+import {
+  cancelledStartOf,
+  exceptionDatesWithStart,
+  occurrenceDayOf,
+  originalStartOf,
+} from "../cancelledOccurrences.js";
 import { EVENT_SERIES_ID_PROPERTY_KEY } from "../eventOccurrenceId.js";
 import { readSyncedEventSeries } from "../eventSeries.js";
 import { logger } from "../logger.js";
 import { changesDays, hasOccurrenceAt } from "../occurrenceReset.js";
-import { clearsRecurrenceReplacedByProviderRule, SYNCED_EVENT_PROPERTY_KEYS } from "../syncedEventFields.js";
+import {
+  clearsRecurrenceReplacedByProviderRule,
+  SYNCED_EVENT_PROPERTY_KEYS,
+  type LocalStart,
+} from "../syncedEventFields.js";
 import {
   EVENT_EXCEPTION_DATES_PROPERTY_KEY,
   EVENT_RECURRENCE_ID_PROPERTY_KEY,
@@ -68,7 +77,6 @@ import {
 } from "./remoteEventPatch.js";
 import {
   deleteEventRemoteStates,
-  findEventByRemoteId,
   getEventAccountCalendar,
   getEventRemoteState,
   updateBoundEventRemoteState,
@@ -78,6 +86,7 @@ import {
   type CalendarSyncIds,
   type StoredRemoteEvent as StoredRemoteEventRow,
 } from "./calendarSyncStore.js";
+import { keepRestoredDay, storeOwnedEvent } from "./eventPushStates.js";
 import {
   claimEventPush,
   getEventPushState,
@@ -179,7 +188,7 @@ type Plan =
       fields: RemoteEventFields;
       icalUid: string | null;
     }
-  | { kind: "cancelOccurrence"; endpoint: Endpoint; series: Series; day: string; fields: RemoteEventFields }
+  | { kind: "cancelOccurrence"; endpoint: Endpoint; series: Series; start: LocalStart; fields: RemoteEventFields }
   /**
    * The provider took the day of a changed occurrence off the series, or the series away, while the change waited:
    * `overwritten` are the fields it changed, `version` that of the series here. `restored`: the change is the restore
@@ -448,8 +457,9 @@ async function planPush(
         ? localEventFields(series.item.properties, tenantZone, false)
         : baseFieldsOf(snapshotFields(bound.baseSnapshot));
     if (endpoint === null || fields === null) return { kind: "nothing" };
-    const exceptionDates = exceptionDatesWith(series.item.properties, [day]);
-    return { kind: "cancelOccurrence", endpoint, series: series.series, day, fields: { ...fields, exceptionDates } };
+    const start = cancelledStartOf(item.properties, series.item.properties) ?? day;
+    const exceptionDates = exceptionDatesWithStart(series.item.properties, start);
+    return { kind: "cancelOccurrence", endpoint, series: series.series, start, fields: { ...fields, exceptionDates } };
   }
 
   const fields = localEventFields(item.properties, tenantZone, seriesId !== null);
@@ -723,22 +733,7 @@ async function createRemote(
   const seriesRemoteId = series === null ? null : series.stored.remoteId;
   let taken = false;
   await storeResult(context, endpoint.account.accountItemId, async (client) => {
-    const duplicate = await findEventByRemoteId(client, endpoint.calendarItemId, ref.remoteId);
-    if (duplicate !== null && duplicate !== context.eventItemId) {
-      // Another Event here holds the provider's Event. Only one the sync made for it (a pass that read the provider
-      // between the write and this store), which no change here has touched since, is this Event twice.
-      await lockItemById(client, context.ids.eventsDatabaseId, duplicate);
-      if ((await getEventPushState(client, duplicate)) !== null) {
-        taken = true;
-        return "conflict";
-      }
-      await deleteEventRemoteStates(client, [duplicate]);
-      await itemDeleteWithClient(client, context.ids.eventsDatabaseId, duplicate, {
-        queueAffinity: createActionQueueAffinity(),
-        writer: CALENDAR_SYNC_WRITER,
-      });
-    }
-    await upsertEventRemoteState(client, {
+    taken = !(await storeOwnedEvent(client, context, endpoint.account.accountItemId, {
       eventItemId: context.eventItemId,
       calendarItemId: endpoint.calendarItemId,
       remoteId: ref.remoteId,
@@ -746,7 +741,11 @@ async function createRemote(
       etag: ref.etag,
       // The UID the provider holds: what a copy of the Event in another account is found by.
       baseSnapshot: snapshotOf({ fields, seriesRemoteId, organizer: null, attendees: [], icalUid: ref.icalUid }),
-    });
+    }));
+    if (taken) return "conflict";
+    if (series !== null && isRestoredDayCode(context.lastErrorCode)) {
+      await keepRestoredDay(client, context, series.eventItemId, fields.recurrenceId);
+    }
     return "sent";
   });
   if (taken) {
@@ -967,7 +966,7 @@ function pushedTo({ ids, eventItemId }: PushContext, { calendarItemId, account }
  */
 async function cancelOccurrence(
   context: PushContext,
-  { endpoint, series, day, fields: local }: Extract<Plan, { kind: "cancelOccurrence" }>,
+  { endpoint, series, start, fields: local }: Extract<Plan, { kind: "cancelOccurrence" }>,
 ): Promise<CalendarEventPushResult> {
   const adapter = await adapterFor(context, endpoint);
   const base = baseFieldsOf(snapshotFields(series.stored.baseSnapshot));
@@ -975,7 +974,7 @@ async function cancelOccurrence(
   if (await isSeenAnew(adapter, endpoint.remote, series.stored, context)) return waitForSeries(context, endpoint);
   // A change of the series here would replace details that nobody has seen.
   const fields = hasUnseenDetails(series.stored)
-    ? { ...base, exceptionDates: exceptionDatesWith({ ...base }, [day]) }
+    ? { ...base, exceptionDates: exceptionDatesWithStart({ ...base }, start) }
     : local;
   let ref: RemoteEventRef;
   try {
@@ -999,7 +998,7 @@ async function cancelOccurrence(
       {
         databaseId: context.ids.eventsDatabaseId,
         itemId: series.eventItemId,
-        propertiesPatch: { [EVENT_EXCEPTION_DATES_PROPERTY_KEY]: exceptionDatesWith(row.properties, [day]) },
+        propertiesPatch: { [EVENT_EXCEPTION_DATES_PROPERTY_KEY]: exceptionDatesWithStart(row.properties, start) },
       },
       {
         writer: CALENDAR_SYNC_WRITER,
@@ -1035,17 +1034,19 @@ async function moveRemote(
   if (sameAccount && adapter.moveEvent) {
     const moved = await adapter.moveEvent(from.remote, to.remote, refOf(stored), context.signal);
     const movedStored: StoredRemoteEvent = { ...stored, remoteId: moved.remoteId, href: moved.href, etag: moved.etag };
+    let taken = false;
     await storeResult(context, from.account.accountItemId, async (client) => {
-      await upsertEventRemoteState(client, {
+      taken = !(await storeOwnedEvent(client, context, to.account.accountItemId, {
         eventItemId: context.eventItemId,
         calendarItemId: to.calendarItemId,
         remoteId: moved.remoteId,
         href: moved.href,
         etag: moved.etag,
         baseSnapshot: stored.baseSnapshot,
-      });
-      return null;
+      }));
+      return taken ? "conflict" : null;
     });
+    if (taken) return { kind: "conflict" };
     return updateRemote(context, to, movedStored, fields, "move");
   }
   // The new event would have none of the details that nobody has seen, and a series no rule.

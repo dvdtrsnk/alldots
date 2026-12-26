@@ -2,6 +2,7 @@
 // an Event queues a cancellation for every invitation, unless a calendar binding takes the Event over. Both queue in the
 // write's transaction. Restoring sends nothing. An Event of a space whose guests were invited by mail carries no
 // invitations on its edges: the same writes queue a job that reads them from the inviter's tenant.
+import { currentTenantScope } from "@alldots/shared";
 import type { PoolClient } from "pg";
 import type { ItemDeleteHook, ItemUpdateHook } from "../chokePoint/hooks.js";
 import { getPropertyByKey } from "../chokePoint/propertiesStore.js";
@@ -22,8 +23,9 @@ function isEventsDatabase(database: DatabaseRow): boolean {
   return database.system && database.ownerModuleId === EVENTS_MODULE_ID;
 }
 
-/** Whether the Event is a meeting of the space in scope whose guests were invited by mail; no other tenant has facts. */
+/** Whether the Event is a meeting of the space in scope whose guests were invited by mail; no other scope has facts. */
 async function hasSharedMailGuests(client: PoolClient, eventId: string): Promise<boolean> {
+  if (currentTenantScope()?.kind !== "tenant") return false;
   return (await getMailFacts(client, eventId)).invitedBy !== null;
 }
 

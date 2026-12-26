@@ -9,8 +9,6 @@ import cz.alldots.app.domain.SpacesRepository
 import cz.alldots.app.domain.map
 import io.ktor.http.HttpMethod
 import io.ktor.http.encodeURLPathPart
-import kotlinx.coroutines.async
-import kotlinx.coroutines.coroutineScope
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonPrimitive
@@ -40,19 +38,24 @@ internal class HttpSharedProjectsRepository(
     private val api: AuthenticatedApi,
     private val spaces: SpacesRepository,
 ) : SharedProjectsRepository {
-    override suspend fun sharedProjects(): RepositoryResult<List<SharedProject>> = coroutineScope {
-        val places = async { api.send(HttpMethod.Get, "/api/shared-projects/places").decodeEveryField<PlacesDto>() }
-        val listed = spaces.spaces()
-        val read = (places.await() as? RepositoryResult.Content)?.value?.places.orEmpty()
-        val rows = read.groupBy { it.spaceId }
-        listed.map { found ->
-            found.mapNotNull { space ->
+    @Suppress("ReturnCount") // Each early return is a case with nothing more to do.
+    override suspend fun sharedProjects(): RepositoryResult<List<SharedProject>> {
+        val listed = when (val read = spaces.spaces()) {
+            is RepositoryResult.Failure -> return read
+            is RepositoryResult.Content -> read.value
+        }
+        // The places are of shared projects alone, so a person without one asks for none.
+        if (listed.none { it.project != null }) return RepositoryResult.Content(emptyList())
+        val places = api.send(HttpMethod.Get, "/api/shared-projects/places").decodeEveryField<PlacesDto>()
+        val rows = (places as? RepositoryResult.Content)?.value?.places.orEmpty().groupBy { it.spaceId }
+        return RepositoryResult.Content(
+            listed.mapNotNull { space ->
                 space.project?.let { project ->
                     val own = rows[space.id].orEmpty().associate { it.projectId to it.toPlace() }
                     SharedProject(space, project.id, project.name, own)
                 }
-            }
-        }
+            },
+        )
     }
 
     override suspend fun setPlace(projectId: String, change: PlaceChange): RepositoryResult<SharedProjectPlace> {

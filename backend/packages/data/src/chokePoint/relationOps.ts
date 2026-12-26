@@ -63,6 +63,8 @@ export interface CreateRelationInput {
   targetItemId: string;
   metadata?: Record<string, unknown>;
   actingUserId?: string;
+  /** The id of the edge `createRelationIfAbsentWithClient` inserts for the system writer; others get a new one. */
+  edgeId?: string;
 }
 
 export interface CreateRelationOptions {
@@ -469,6 +471,7 @@ export async function createRelationIfAbsentWithClient(
   );
   return runRelationMutation(client, edgeContext, context, input, true, hooks, async () => {
     const inserted = await relationsStore.insertItemRelationIfAbsent(client, {
+      id: writer.writerKind === "system" ? input.edgeId : undefined,
       relationDefinitionId: edgeContext.reldef.id,
       itemA,
       itemB,

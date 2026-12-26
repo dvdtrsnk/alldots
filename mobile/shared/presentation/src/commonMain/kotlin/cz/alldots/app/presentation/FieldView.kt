@@ -18,6 +18,8 @@ data class TargetView(
     val title: String,
     val color: String?,
     val path: List<String> = emptyList(),
+    val spaceId: String? = null,
+    val isShared: Boolean = false,
 )
 
 /** What a property holds, ready to draw; nothing in it is display text the app has to translate. */

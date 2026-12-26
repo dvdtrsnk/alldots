@@ -1,5 +1,5 @@
 import type { Item, ItemRelationTarget } from "@alldots/shared";
-import type { Pool } from "pg";
+import type { Pool, PoolClient } from "pg";
 import { loadBlobMetadataForItems, withTransaction } from "@alldots/data";
 import type { ItemBlobMetadata, ItemRow, ItemValueLinks } from "@alldots/data";
 
@@ -20,6 +20,7 @@ export interface ItemEnvelope {
   createdBy: string | null;
   lastEditedBy: string | null;
   fromInbox?: boolean;
+  sharedRecord?: Item["sharedRecord"];
   /** Present only when the read asked for `include=links`. */
   links?: ItemValueLinks;
   /**
@@ -54,25 +55,31 @@ export function toItemEnvelope(
     lastEditedBy: item.lastEditedBy,
     ...(item.fromInbox === undefined ? {} : { fromInbox: item.fromInbox }),
     ...(item.links === undefined ? {} : { links: item.links }),
+    ...(item.sharedRecord === undefined ? {} : { sharedRecord: item.sharedRecord }),
     ...(item.derived === undefined ? {} : { derived: item.derived }),
     ...(item.automation === undefined ? {} : { automation: item.automation }),
   };
 }
 
-/**
- * One blob lookup for all items, never one per item. Must run inside the caller's tenant scope;
- * keeps the order of `items`.
- */
-export async function toItemEnvelopes(
-  pool: Pool,
+/** The envelopes with their blob metadata, read on `client`; one lookup for all items, never one per item. */
+export async function toItemEnvelopesOn(
+  client: PoolClient,
   items: readonly (ItemRow & { links?: ItemValueLinks; derived?: Item["derived"]; automation?: Item["automation"] })[],
 ): Promise<ItemEnvelope[]> {
   const envelopes = items.map(toItemEnvelope);
-  const metadata = await withTransaction(pool, (client) => loadBlobMetadataForItems(client, envelopes));
+  const metadata = await loadBlobMetadataForItems(client, envelopes);
   return envelopes.map((envelope) => {
     const blobs = metadata.get(envelope.id);
     return blobs === undefined ? envelope : { ...envelope, blobs };
   });
+}
+
+/** Must run inside the caller's tenant scope; keeps the order of `items`. */
+export async function toItemEnvelopes(
+  pool: Pool,
+  items: readonly (ItemRow & { links?: ItemValueLinks; derived?: Item["derived"]; automation?: Item["automation"] })[],
+): Promise<ItemEnvelope[]> {
+  return withTransaction(pool, (client) => toItemEnvelopesOn(client, items));
 }
 
 export async function toItemEnvelopeWithBlobs(

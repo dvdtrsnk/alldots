@@ -66,7 +66,6 @@ extension SharedInboxScreenModel {
             problemFailure: state.problemFailure.map(FailureKind.init),
             picker: state.picker.map(picker),
             attachment: state.attachment.map(AttachmentPreview.init),
-            destinations: state.destinations.map { InboxDestinationPicker($0) },
             kept: state.kept,
             changedItem: state.changedItem
         )
@@ -110,10 +109,6 @@ extension InboxAction {
         case .dismissResult: SharedSDK.InboxActionDismissResult.shared
         case .dismissProblem: SharedSDK.InboxActionDismissProblem.shared
         case .dismissKept: SharedSDK.InboxActionDismissKept.shared
-        case .openDestinations(let cardId): SharedSDK.InboxActionOpenDestinations(cardId: cardId)
-        case .pickSpace(let spaceId): SharedSDK.InboxActionPickSpace(spaceId: spaceId)
-        case .pickProject(let projectId): SharedSDK.InboxActionPickProject(projectId: projectId)
-        case .closeDestinations: SharedSDK.InboxActionCloseDestinations.shared
         case .reset(let cardId): SharedSDK.InboxActionReset(cardId: cardId)
         case .recompute(let cardId): SharedSDK.InboxActionRecompute(cardId: cardId)
         case .openAttachment(let cardId, let attachmentId):
@@ -204,7 +199,9 @@ extension SharedInboxScreenModel {
             disabled: choice.disabled,
             suggested: choice.suggested,
             none: choice.none,
-            isNew: choice.isNew
+            isNew: choice.isNew,
+            spaceId: choice.spaceId,
+            isShared: choice.isShared
         )
     }
 

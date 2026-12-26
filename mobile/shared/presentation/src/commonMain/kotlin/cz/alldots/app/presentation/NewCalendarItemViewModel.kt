@@ -2,6 +2,7 @@ package cz.alldots.app.presentation
 
 import androidx.lifecycle.viewModelScope
 import cz.alldots.app.core.FailureKind
+import cz.alldots.app.core.ProjectRef
 import cz.alldots.app.domain.CalendarCatalogRepository
 import cz.alldots.app.domain.CalendarDay
 import cz.alldots.app.domain.CalendarEntryKind
@@ -13,10 +14,17 @@ import cz.alldots.app.domain.ClockTime
 import cz.alldots.app.domain.CreateCalendarItem
 import cz.alldots.app.domain.NewCalendarItem
 import cz.alldots.app.domain.NewCalendarItemOutcome
+import cz.alldots.app.domain.NewItemChoice
+import cz.alldots.app.domain.NewItemPlacement
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.ScheduleEditing
 import cz.alldots.app.domain.Tenant
+import cz.alldots.app.domain.place
+import cz.alldots.app.domain.spaceId
+import cz.alldots.app.domain.takingNewItems
+import cz.alldots.app.domain.tenant
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlin.uuid.ExperimentalUuidApi
@@ -83,8 +91,9 @@ data class NewItemCalendarGroup(val account: NewItemAccount?, val calendars: Lis
 /**
  * The new item sheet. [groups] are the calendars a new event can be put on, by where they come from: the own ones
  * first, then the writable ones of each internet account in the order the list names them, then the calendar of each
- * space the member may add to; no group is empty. [calendars] are the same calendars in one list, and [spaces] the
- * spaces a new task can be put in. [defaultDay] is the day the sheet was opened for.
+ * space without a shared project the member may add to; no group is empty. [calendars] are the same calendars in one
+ * list, and [spaces] the spaces a new task can be put in. [projects] are the projects a new item can be put in, shared
+ * ones too, but none the member only reads. [defaultDay] is the day the sheet was opened for.
  * [failure] explains [NewItemPhase.FAILED]: [FailureKind.REJECTED] is a form the rules refused before the server was
  * asked (no title, an end before the start). The server refusing a form the rules let through says nothing about what
  * to change, so it is an unexpected failure (`null`).
@@ -94,6 +103,9 @@ data class NewItemState(
     val failure: FailureKind?,
     val groups: List<NewItemCalendarGroup>,
     val defaultDay: String,
+    val projects: List<ProjectRef> = emptyList(),
+    /** The user id of the person, whom a task of a shared project goes to without a choice. */
+    val me: String? = null,
 ) {
     val calendars: List<NewItemCalendar>
         get() = groups.flatMap { it.calendars }
@@ -105,9 +117,10 @@ data class NewItemState(
 sealed interface NewItemAction {
     /**
      * Creates the item. [startMinutes] and [endMinutes] are times of day and are read only when [timed]; the end only
-     * when [hasEnd]. [place] and [calendarId] apply to an event; an empty [calendarId] is the default calendar. An
-     * event is created in the tenant of its calendar; a task in the space [spaceId], or in the person's own tasks when
-     * it is empty.
+     * when [hasEnd]. [place] and [calendarId] apply to an event; an empty [calendarId] is the default calendar.
+     * [projectId] is the project of the new item and decides its tenant: with one of a shared tenant [calendarId] and
+     * [spaceId] are not read. Without a project an event is created in the tenant of its calendar, and a task in the
+     * space [spaceId], or in the person's own tasks when it is empty.
      * [endDay] is the last day of an event that lasts several days, empty for one that ends on [day]. [url],
      * [alertMinutes] (minutes before the start) and [travelMinutes] belong to an event, [flagged] to a task; `null`
      * is no alert or no travel time. [repeatEnd] is the last day a repeating event occurs on, empty for no end.
@@ -131,6 +144,9 @@ sealed interface NewItemAction {
         val flagged: Boolean = false,
         val repeatEnd: String = "",
         val spaceId: String = "",
+        val projectId: String = "",
+        /** Who a task of a shared project is given to; `null` without a choice. */
+        val assignees: List<String>? = null,
     ) : NewItemAction
 
     /** The person changed a field: an earlier failure no longer applies. */
@@ -138,8 +154,8 @@ sealed interface NewItemAction {
 }
 
 sealed interface NewItemEffect {
-    /** The item exists; the sheet closes. */
-    data class Created(val itemId: String) : NewItemEffect
+    /** The item exists, in the space [spaceId] or in the person's own tenant; the sheet closes. */
+    data class Created(val itemId: String, val spaceId: String? = null) : NewItemEffect
 }
 
 /**
@@ -150,14 +166,15 @@ sealed interface NewItemEffect {
  * Each submission carries a key the server creates at most one item for. The same form handed over again after a
  * failure keeps its key, so a retry after a lost answer cannot add the item twice; an edit or a different form starts
  * a new submission. A created item stays in [NewItemPhase.SAVING] while the sheet closes, so no further create runs
- * on this ViewModel. An item created in a space registers no undo, which the undo center writes in the personal tenant
- * only.
+ * on this ViewModel.
  */
 class NewCalendarItemViewModel internal constructor(
     day: String,
     private val catalog: CalendarCatalogRepository,
     private val create: CreateCalendarItem,
     private val undo: CalendarUndo? = null,
+    private val projects: suspend () -> RepositoryResult<List<ProjectRef>> = { RepositoryResult.Content(emptyList()) },
+    private val me: () -> String? = { null },
 ) : ScreenViewModel<NewItemState, NewItemAction, NewItemEffect>(
     NewItemState(NewItemPhase.LOADING, null, emptyList(), day),
 ) {
@@ -186,18 +203,22 @@ class NewCalendarItemViewModel internal constructor(
     private fun loadCalendars() {
         job?.cancel()
         job = viewModelScope.launch {
+            val offered = async { guarded { projects() } }
             val result = guarded { catalog.calendars() }
+            val found = (offered.await() as? RepositoryResult.Content)?.value.orEmpty().takingNewItems()
             ensureActive()
             update {
                 when (result) {
                     is RepositoryResult.Content -> it.copy(
                         phase = NewItemPhase.EDITING,
-                        groups = newItemGroups(result.value.filter { it.takesNewEvents }),
+                        groups = newItemGroups(
+                            result.value.filter { it.takesNewEvents && it.sharedProjectId == null },
+                        ),
                     )
                     // The form still works without the list: the server puts the event on the default calendar.
                     is RepositoryResult.Failure -> it.copy(phase = NewItemPhase.EDITING)
                     null -> it.copy(phase = NewItemPhase.EDITING)
-                }
+                }.copy(projects = found, me = me())
             }
         }
     }
@@ -205,8 +226,17 @@ class NewCalendarItemViewModel internal constructor(
     private fun save(action: NewItemAction.Create) {
         val key = submission?.takeIf { it.first == action }?.second ?: newSubmissionKey()
         submission = action to key
-        val tenant = action.tenant(state.value.groups)
-        val draft = tenant?.let { action.toDraft(key, it) }
+        val choice = NewItemChoice(
+            kind = action.kind.toDomain(),
+            projectId = action.projectId,
+            calendarId = action.calendarId,
+            spaceId = action.spaceId,
+            assignees = action.assignees,
+        )
+        val calendarSpaces = state.value.calendars
+            .mapNotNull { calendar -> calendar.space?.let { calendar.id to it.id } }
+            .toMap()
+        val draft = choice.place(state.value.projects, calendarSpaces)?.let { action.toDraft(key, it) }
         if (draft == null) {
             update { it.copy(phase = NewItemPhase.FAILED, failure = FailureKind.REJECTED) }
             return
@@ -219,10 +249,8 @@ class NewCalendarItemViewModel internal constructor(
             when (result) {
                 is RepositoryResult.Content -> when (val outcome = result.value) {
                     is NewCalendarItemOutcome.Created -> {
-                        if (draft.tenant == Tenant.Personal) {
-                            undo?.created(action.kind, outcome.itemId, action.repeat != NewItemRepeat.NEVER)
-                        }
-                        emit(NewItemEffect.Created(outcome.itemId))
+                        undo?.created(action.kind, outcome.itemId, action.repeat != NewItemRepeat.NEVER)
+                        emit(NewItemEffect.Created(outcome.itemId, draft.tenant.spaceId))
                     }
                     NewCalendarItemOutcome.BreaksRules ->
                         update { it.copy(phase = NewItemPhase.FAILED, failure = FailureKind.REJECTED) }
@@ -286,31 +314,13 @@ private fun newItemGroups(calendars: List<CalendarInfo>): List<NewItemCalendarGr
     return listOfNotNull(NewItemCalendarGroup(null, own).takeIf { own.isNotEmpty() }) + byAccount + bySpace
 }
 
-/**
- * The tenant [this] creates its item in: the space of an event's calendar, or the space a task names; the personal
- * tenant otherwise. `null` for a task that names a space the member cannot add to.
- */
-private fun NewItemAction.Create.tenant(groups: List<NewItemCalendarGroup>): Tenant? {
-    val calendars = groups.flatMap { it.calendars }
-    val space = if (kind == NewItemKind.EVENT) {
-        calendars.firstOrNull { it.id == calendarId }?.space
-    } else {
-        calendars.firstNotNullOfOrNull { it.space?.takeIf { space -> space.id == spaceId } }
-    }
-    return when {
-        space != null -> Tenant.Space(space.id)
-        kind == NewItemKind.TASK && spaceId.isNotEmpty() -> null
-        else -> Tenant.Personal
-    }
-}
-
 private fun String.comparable(): String = trim().lowercase()
 
 @OptIn(ExperimentalUuidApi::class)
 private fun newSubmissionKey(): String = Uuid.random().toString()
 
 /** The item the form describes as the submission [submissionKey], or `null` for a schedule that cannot be one. */
-private fun NewItemAction.Create.toDraft(submissionKey: String, tenant: Tenant): NewCalendarItem? {
+private fun NewItemAction.Create.toDraft(submissionKey: String, placement: NewItemPlacement): NewCalendarItem? {
     val isEvent = kind == NewItemKind.EVENT
     val schedule = schedule(isEvent)
     val ends = isEvent && repeat != NewItemRepeat.NEVER && repeatEnd.isNotEmpty()
@@ -323,7 +333,7 @@ private fun NewItemAction.Create.toDraft(submissionKey: String, tenant: Tenant):
         title = title,
         schedule = schedule,
         place = place.takeIf { it.isNotBlank() },
-        calendarId = calendarId.takeIf { it.isNotEmpty() },
+        calendarId = placement.calendarId,
         notes = notes,
         url = url.takeIf { isEvent },
         alertMinutes = alertMinutes.takeIf { isEvent },
@@ -332,7 +342,10 @@ private fun NewItemAction.Create.toDraft(submissionKey: String, tenant: Tenant):
         flagged = flagged && !isEvent,
         submissionKey = submissionKey,
         repeatEnd = seriesEnd,
-        tenant = tenant,
+        tenant = placement.tenant,
+        projectId = placement.project?.id,
+        projectColor = placement.project?.color,
+        assignees = placement.assignees,
     )
 }
 

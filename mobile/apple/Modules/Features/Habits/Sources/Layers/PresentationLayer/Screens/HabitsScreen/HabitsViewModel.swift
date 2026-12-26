@@ -62,7 +62,7 @@ private extension HabitsViewModel {
 
     func route(_ effect: HabitsEffect) {
         switch effect {
-        case .showTask(let itemId): openedTask = itemId
+        case .showTask(let itemId, _): openedTask = itemId
         case .close: isFinished = true
         }
     }

@@ -46,7 +46,7 @@ private extension SempStatusViewModel {
         switch effect {
         case .openChat(let threadId, let messageId): router.showChat(threadId: threadId, messageId: messageId)
         case .openThread(let threadId): router.showThread(threadId: threadId, title: nil)
-        case .openProject(let projectId): router.showProject(projectId: projectId)
+        case .openProject(let projectId, _): router.showProject(projectId: projectId)
         case .openMailbox(let mailboxId): router.showMailbox(mailboxId: mailboxId)
         }
     }

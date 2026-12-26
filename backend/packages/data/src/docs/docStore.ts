@@ -46,7 +46,8 @@ import { schemaCodec, withIdempotentTransaction } from "../idempotency/idempoten
 
 const pageRefSchema = z.object({ pageItemId: z.string(), docId: z.string(), blockId: z.string() });
 const subpageCodec = schemaCodec(z.object({ pages: z.array(pageRefSchema) }));
-const duplicateCodec = schemaCodec(pageRefSchema);
+// A duplicate of a returned page has no block.
+const duplicateCodec = schemaCodec(pageRefSchema.extend({ blockId: z.string().nullable() }));
 
 function assertKind(doc: DocRow, expected: DocKind): void {
   if (doc.kind !== expected) {

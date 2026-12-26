@@ -49,7 +49,12 @@ interface ReplyContext {
  * source of the draft's own mailbox, since another mailbox's id names a conversation this one does not have.
  */
 async function replyContextOf(client: PoolClient, draft: MailDraft): Promise<ReplyContext> {
-  if ((draft.mode !== "reply" && draft.mode !== "replyAll") || draft.sourceEmailItemId === null) return {};
+  if (draft.mode !== "reply" && draft.mode !== "replyAll") return {};
+  // An answer to the mail of a space has its source in another tenant: the draft row holds its headers.
+  if (draft.replyTo !== null && draft.inReplyTo !== null) {
+    return { inReplyTo: draft.inReplyTo, references: draft.references };
+  }
+  if (draft.sourceEmailItemId === null) return {};
   const source = await getMailMessageMetaByItemId(client, draft.sourceEmailItemId);
   if (source === null) return {};
   return {

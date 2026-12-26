@@ -5,10 +5,12 @@ import cz.alldots.app.core.ItemMoveAudience
 import cz.alldots.app.core.ItemMoveRefusal
 import cz.alldots.app.core.ProjectRef
 import cz.alldots.app.core.ProjectSharingContents
+import cz.alldots.app.domain.CollectionItem
 import cz.alldots.app.domain.ItemMoveOutcome
 import cz.alldots.app.domain.ItemMovePreview
 import cz.alldots.app.domain.ItemMoveRepository
 import cz.alldots.app.domain.ItemMoveResult
+import cz.alldots.app.domain.ProjectMoveOutcome
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.Tenant
 import cz.alldots.app.domain.tenant
@@ -61,6 +63,9 @@ internal class ItemMoveFlow(
     private var previewOut = false
     private var previewing: Job? = null
 
+    /** Whether a move was sent and is not answered, so the item is on its way out of its tenant. */
+    val sent: Boolean get() = view.working && !previewOut
+
     /** Moves [itemId] of the tenant [from] into [project], or with `null` to the personal tenant without one. */
     fun request(itemId: String, title: String, from: Tenant, project: ProjectRef?) {
         if (view.working) return
@@ -85,7 +90,7 @@ internal class ItemMoveFlow(
 
     /** Shows why the screen itself does not move the item; a move that was sent is left to its answer. */
     fun refuse(refusal: ItemMoveRefusal) {
-        if (view.working && !previewOut) return
+        if (sent) return
         drop()
         update(ItemMoveView(refusal = refusal))
     }
@@ -99,9 +104,9 @@ internal class ItemMoveFlow(
 
     /** Takes down the offer and what is shown; the answer of a move that was sent is still shown when it comes. */
     fun dismiss() {
-        val sent = view.working && !previewOut
+        val out = sent
         drop()
-        update(ItemMoveView(working = sent))
+        update(ItemMoveView(working = out))
     }
 
     private fun drop() {
@@ -154,5 +159,14 @@ internal class ItemMoveFlow(
     private fun update(next: ItemMoveView) {
         view = next
         show(next)
+    }
+}
+
+/** Goes on with a move of the project [item] that the write of its parent did not make. */
+internal fun ItemMoveFlow.takeOver(item: CollectionItem, title: String, outcome: ProjectMoveOutcome) {
+    when (outcome) {
+        is ProjectMoveOutcome.NeedsItemMove -> request(item.id, title, item.tenant, outcome.to)
+        is ProjectMoveOutcome.RefusedBySharing -> refuse(outcome.refusal)
+        ProjectMoveOutcome.Moved, is ProjectMoveOutcome.Refused -> Unit
     }
 }

@@ -18,11 +18,7 @@ class HttpSearchRepository internal constructor(private val items: ItemsApi) : S
         scope: SearchGroupType?,
         perGroupLimit: Int,
     ): RepositoryResult<List<SearchGroup>> {
-        val parameters = listOfNotNull(
-            "q" to query,
-            scope?.let { "scope" to it.wireName },
-            "perGroupLimit" to perGroupLimit.toString(),
-        )
+        val parameters = searchParameters(query, scope, perGroupLimit)
         return when (val answer = items.send(HttpMethod.Get, "/api/search", parameters).decode<SearchResponseDto>()) {
             is RepositoryResult.Failure -> answer
             is RepositoryResult.Content -> RepositoryResult.Content(answer.value.groups.mapNotNull { it.toDomain() })
@@ -30,9 +26,16 @@ class HttpSearchRepository internal constructor(private val items: ItemsApi) : S
     }
 }
 
-private val SearchGroupType.wireName: String get() = name.lowercase()
+/** The query parameters of `GET /api/search`. */
+internal fun searchParameters(query: String, scope: SearchGroupType?, perGroupLimit: Int) = listOfNotNull(
+    "q" to query,
+    scope?.let { "scope" to it.wireName },
+    "perGroupLimit" to perGroupLimit.toString(),
+)
 
-private fun SearchGroupDto.toDomain(): SearchGroup? {
+internal val SearchGroupType.wireName: String get() = name.lowercase()
+
+internal fun SearchGroupDto.toDomain(): SearchGroup? {
     val groupType = SearchGroupType.entries.firstOrNull { it.wireName == type } ?: return null
     return SearchGroup(groupType, total, items.map { it.toDomain() })
 }

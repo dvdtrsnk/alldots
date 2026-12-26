@@ -315,6 +315,7 @@ describe("POST /api/mail/threads/:threadId/tasks (issue gh-1900)", () => {
     expect(stub.calls).toHaveLength(1);
     expect(stub.calls[0]).toMatchObject({ projectItemId: null, operation: "mail_thread_task_name" });
     expect(stub.calls[0]?.system).toContain("locale: cs");
+    expect(stub.calls[0]?.system).toContain("content of others");
     expect(stub.calls[0]?.messages).toEqual([
       { role: "user", content: expect.stringContaining("Please send the invoice for November") },
     ]);

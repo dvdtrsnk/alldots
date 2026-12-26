@@ -1,5 +1,6 @@
 package cz.alldots.app.domain
 
+import cz.alldots.app.core.StoredSession
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
@@ -29,5 +30,25 @@ class ItemTenantsTest {
             listOf(Tenant.Personal, Tenant.Personal, Tenant.Space("b"), Tenant.Personal),
             listOf("a1", "a2", "b1", "p1").map { tenants.of(it) },
         )
+    }
+
+    @Test fun `an answer of a session that ended tells nothing to the next one`() {
+        var session = StoredSession("https://s.example", "first")
+        val tenants = ItemTenants { session }
+        val asked = tenants.asking()
+        session = StoredSession("https://s.example", "second")
+
+        tenants.learn(listOf("late"), Tenant.Space("a"), asked)
+
+        assertEquals(Tenant.Personal, tenants.of("late"))
+    }
+
+    @Test fun `a session that changes while items are learned leaves them to the one read`() {
+        val sessions = ArrayDeque(listOf("first", "second", "second"))
+        val tenants = ItemTenants { StoredSession("https://s.example", sessions.removeFirst()) }
+
+        tenants.learn(listOf("i"), Tenant.Space("a"))
+
+        assertEquals(Tenant.Personal, tenants.of("i"))
     }
 }

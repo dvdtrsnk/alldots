@@ -36,7 +36,9 @@ extension FieldTarget {
             databaseKey: target.databaseKey,
             title: target.title,
             color: target.color,
-            path: target.path
+            path: target.path,
+            spaceId: target.spaceId,
+            isShared: target.isShared
         )
     }
 }

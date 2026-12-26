@@ -8,7 +8,7 @@ import { runInTenant } from "@alldots/shared";
 import { filenameFromStorageKey } from "../blobs/blobMetadata.js";
 import { openBlobFromRoots, primaryRootForBlob } from "../blobs/openBlobFromRoots.js";
 import { withTransaction } from "../db/pool.js";
-import { listBlobReferences, readSourceBlobs, type SourceBlob } from "./blobReferences.js";
+import { listBlobReferences, listMailBlobIds, readSourceBlobs, type SourceBlob } from "./blobReferences.js";
 import {
   deleteTransferBlob,
   insertAttempt,
@@ -32,7 +32,10 @@ interface LocatedBlob extends SourceBlob {
 
 async function readBlobsOfItems(client: PoolClient, itemIds: readonly string[]): Promise<LocatedBlob[]> {
   const references = await listBlobReferences(client, itemIds);
-  const blobs = await readSourceBlobs(client, [...new Set(references.map((reference) => reference.blobId))]);
+  const mail = await listMailBlobIds(client, itemIds);
+  const blobs = await readSourceBlobs(client, [
+    ...new Set([...references.map((reference) => reference.blobId), ...mail]),
+  ]);
   const located: LocatedBlob[] = [];
   for (const blob of blobs) located.push({ ...blob, primary: await primaryRootForBlob(client, blob.id) });
   return located;

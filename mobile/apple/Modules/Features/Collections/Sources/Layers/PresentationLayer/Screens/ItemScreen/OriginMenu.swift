@@ -29,6 +29,7 @@ struct OriginBadge: View {
         .buttonStyle(.plain)
         .accessibilityLabel(Text(accessibilityKey, bundle: .module))
         .accessibilityIdentifier(CollectionsIdentifiers.originPrefix + field.propertyKey)
+        .preference(key: RowSheetShownKey.self, value: isOpen)
         .popover(isPresented: $isOpen) {
             OriginMenu(
                 field: field,

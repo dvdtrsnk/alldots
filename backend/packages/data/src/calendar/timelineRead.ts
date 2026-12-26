@@ -12,7 +12,7 @@ import {
   parseOccurrenceId,
   SUBSCRIBED_EVENT_KEY_PROPERTY_KEY,
 } from "./eventOccurrenceId.js";
-import { listCalendarLocks, readsCalendarLocks } from "./calendarLockRead.js";
+import { listCalendarLocks, calendarLocksSpace } from "./calendarLockRead.js";
 import { isEventSeriesRow } from "./eventSeries.js";
 import { readTime } from "./eventTime.js";
 import { isCalendarDate } from "./eventValidationHook.js";
@@ -620,12 +620,13 @@ interface CalendarTimelineInput {
 
 /** In a space, each Event entry carries `calendarLock`, `null` when the reader may change it. */
 async function markCalendarLocks(client: PoolClient, items: CalendarTimelineEntry[]): Promise<CalendarTimelineEntry[]> {
-  if (!readsCalendarLocks()) return items;
+  const spaceId = calendarLocksSpace();
+  if (spaceId === null) return items;
   const userId = currentActingUserId();
   if (userId == null) return items;
   const itemIdOf = (id: string): string => parseOccurrenceId(id)?.seriesId ?? id;
   const events = items.filter((item) => item.kind === "event");
-  const locks = await listCalendarLocks(client, userId, [...new Set(events.map((item) => itemIdOf(item.id)))]);
+  const locks = await listCalendarLocks(client, spaceId, userId, [...new Set(events.map((item) => itemIdOf(item.id)))]);
   return items.map((item) =>
     item.kind === "event" ? { ...item, calendarLock: locks.get(itemIdOf(item.id)) ?? null } : item,
   );

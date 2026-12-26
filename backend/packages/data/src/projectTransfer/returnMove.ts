@@ -1,5 +1,6 @@
 // The move of a shared project back from its space into its owner's personal tenant, and the search work after it. The
 // lock order is the one of docs/architecture/transactions-and-side-effects.md.
+import { ensurePagesDatabase, PAGES_MODULE_ID } from "../docs/pagesDatabase.js";
 import { isDeepStrictEqual } from "node:util";
 import type { PoolClient } from "pg";
 import { z } from "zod";
@@ -13,6 +14,7 @@ import { ConflictError } from "../errors.js";
 import { parseAddressListProperty } from "../mail/addressListParsing.js";
 import { reindexPersonEmailsWithClaims } from "../mail/personEmailIndexStore.js";
 import { settleProposalsOfReturnedProject } from "../inbox/proposalReferenceInvalidation.js";
+import { EMAILS_MODULE_ID } from "../seed/emailModuleKeys.js";
 import { enqueueTenantSearchReindex } from "../search/itemSearchFanout.js";
 import { CALENDARS_MODULE_ID } from "../seed/calendarsKeys.js";
 import { PEOPLE_MODULE_ID, PROJECTS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
@@ -21,26 +23,46 @@ import { beginTenantDeletion } from "../tenancy/deleteAccount.js";
 import { endMembership, lockAllSpaceMemberships } from "../tenancy/membershipsStore.js";
 import { deleteBlobIfUnreferenced } from "../blobs/blobsStore.js";
 import { adoptBlobs, restorePreparations, rewriteBlobReferences } from "./blobReferences.js";
-import { deleteCopies, listCopies, listCopyBases } from "./copiesStore.js";
-import { foldCopies, type CopyToFold, type FoldedCopies } from "./foldCopies.js";
+import { deleteCopies, listCopies, listCopyValues, type CopyValues } from "./copiesStore.js";
+import { keepMovedIds, type MovedId, type MovedIdKind } from "./movedIdsStore.js";
+import {
+  createReturnedPages,
+  foldCopies,
+  noteDifferences,
+  planReturnedPages,
+  type CopyToFold,
+  type FoldedCopies,
+  type ReturnedPagePlan,
+} from "./foldCopies.js";
 import { logger } from "./logger.js";
 import { moveBetweenOwnTenants, type TransferHalf } from "./moveBetweenOwnTenants.js";
 import { insertRows } from "./movedRows.js";
 import { deleteMovedCreateKeys } from "./movedCreateKeysStore.js";
 import { deleteParkedRows, insertParkedRows } from "./parkedRowsStore.js";
+import { bringAgent } from "./parts/agentReturn.js";
 import { enqueueRollups } from "./parts/items.js";
 import { enqueueMovedTaskJobs } from "./parts/series.js";
 import { replaceIds } from "./parts/viewConfigTransfer.js";
 import { restoreParked, Unrestored } from "./restoreParked.js";
 import { bringPages } from "./returnPages.js";
+import { COMPANIES_PROPERTY_KEY, insertReturnedValues } from "./returnedValuesStore.js";
 import { settleReturnedValueLinks } from "./returnValueLinks.js";
+import { insertReturnedEdges, readPointerEdges } from "./returnEdges.js";
 import {
-  insertReturnedEdges,
-  insertThreadProjectEdges,
-  readPointerEdges,
-  readThreadProjectEdges,
-} from "./returnEdges.js";
+  foldedThreadIds,
+  insertKeptMail,
+  linkKeptThreads,
+  planKeptMail,
+  type KeptMailPlan,
+  settleOwnThreadLinks,
+  withoutKeptMailEdges,
+} from "./returnMail.js";
 import { addReturnedOptions, insertReturnedSchema, takeBackTrashedRows, type OptionKeys } from "./returnSchema.js";
+import {
+  endSharedHealthRecords,
+  handBackHealthRecords,
+  type EndedHealthRecords,
+} from "./sharedHealthRecords/lifecycle.js";
 import { takeSpaceContent, type ReturnedEdge, type ReturnedItem, type SpaceContent } from "./returnTake.js";
 import {
   mapSystemIds,
@@ -94,17 +116,21 @@ export async function moveSpaceBack({ pool, transfer, hold }: Pick<TransferRun, 
   );
   if (unknown.length > 0) throw new Error(`The move of a project does not know: ${unknown.join(", ")}`);
   const first = transfer.state === "preparing";
+  let health: EndedHealthRecords | null = null;
   return moveBetweenOwnTenants(pool, transfer.id, {
     readHalf: async (half) => {
       await hold(half.client);
       await lockTrashPurge(half.client);
+      // Before the content leaves: no copy of a health record comes to the owner.
+      health = await endSharedHealthRecords(half.client, half.transfer.ownerUserId);
       const content = await takeSpaceContent(half);
       await publishSyncReset(half.client);
       if (first) await endSpace(half);
       return content;
     },
     writeHalf: async (half, content) => {
-      await bringContent(half, content, first);
+      if (!health) throw new Error("The read half of a move did not run");
+      await bringContent(half, content, health, first);
       const { client, transfer: moving } = half;
       await publishSyncReset(client);
       await enqueueRemindersResync(client, moving.personalTenantId);
@@ -125,75 +151,181 @@ async function endSpace({ client, transfer }: TransferHalf): Promise<void> {
   await beginTenantDeletion(client, transfer.spaceTenantId);
 }
 
-async function bringContent(half: TransferHalf, content: SpaceContent, first: boolean): Promise<void> {
+async function bringContent(
+  half: TransferHalf,
+  content: SpaceContent,
+  health: EndedHealthRecords,
+  first: boolean,
+): Promise<void> {
   const { client, transfer } = half;
   const { ownerUserId, spaceTenantId } = transfer;
+  // A member's subpage needs the owner's Pages database, which a tenant gets with its first subpage.
+  const spacePages = content.schema.databases.get(PAGES_MODULE_ID);
+  if (content.items.some((item) => item.database_id === spacePages)) await ensurePagesDatabase(client);
   const target = await readSystemSchema(client);
   const unrestored = new Unrestored();
   const systemIds = mapSystemIds(content.schema, target);
   await mapCalendarProjects(client, content.calendarProjectIds, systemIds);
 
   const options = await addReturnedOptions(client, content, target);
-  await insertReturnedSchema(client, content, systemIds);
-  await takeBackTrashedRows(client, await listCopies(client, spaceTenantId, "database"));
+  const renamedColumns = await insertReturnedSchema(client, content, systemIds);
+  const hiddenDatabases = await listCopies(client, spaceTenantId, "database");
+  await takeBackTrashedRows(client, hiddenDatabases);
 
   const preparedBlobs = await readPreparedBlobs(client, transfer.id);
-  const blobIds = await adoptBlobs(client, content.blobs, preparedBlobs);
+  const mail = await planKeptMail(client, content, ownerUserId);
+  const blobIds = await adoptBlobs(client, blobsThatArrive(content, mail), preparedBlobs);
   const items = prepareItems(withBlobs(content, blobIds), target, options, ownerUserId);
-  const {
-    originals: folded,
-    addressed,
-    originalsOfPages,
-  } = await foldReturnedCopies(client, spaceTenantId, items, content, transfer.projectItemId);
+  const fold = await foldReturnedCopies(client, spaceTenantId, items, content, transfer.projectItemId);
+  const { originals: folded, addressed, originalsOfPages, plans, dropped, differences, persons } = fold;
+  for (const [copy, original] of mail.folded) folded.set(copy, original);
   const ids = new Map([...systemIds, ...folded]);
-  const arriving = items.filter((item) => !folded.has(item.id));
+  const arriving = items.filter((item) => !folded.has(item.id) && !dropped.has(item.id));
   const arrivingIds = arriving.map((item) => item.id);
   await insertItems(client, arriving, systemIds, ownerUserId);
-  await repointSubpages(client, arrivingIds, folded);
+  await createReturnedPages(client, plans, { title: projectNameOf(content, transfer.projectItemId), ownerUserId });
+  const returnedPages = new Map(plans.map((plan) => [plan.copyId, plan.pageId]));
+  await repointSubpages(client, arrivingIds, new Map([...folded, ...returnedPages]));
   const arrives = new Set(arrivingIds);
+  await insertKeptMail(client, content.mail, mail, blobIds, requireDatabaseId(target, EMAILS_MODULE_ID));
   await restorePreparations(client, new Map([...content.preparations].filter(([itemId]) => arrives.has(itemId))));
   await rewriteBlobReferences(
     client,
     content.blobReferences.filter((reference) => arrives.has(reference.itemId)),
     blobIds,
   );
+  const writtenRoots = plans.filter((plan) => plan.written);
+  const documents = new Map(writtenRoots.map((plan) => [plan.copyId, plan.pageId]));
   await bringPages(client, {
     pages: content.pages,
     taken: content.docs,
     folded,
+    returnedPages: documents,
+    leftBehind: new Set([...dropped, ...fold.copies.filter((copyId) => !documents.has(copyId))]),
     originalsOfPages,
     arrivingIds,
     prepared: await readPreparedPages(client, transfer.id),
     ownerUserId,
   });
-  await parkPrivateNotes(client, spaceTenantId, items);
+  await noteDifferences(client, plans, differences);
+  await parkPrivateNotes(
+    client,
+    spaceTenantId,
+    items.filter((item) => folded.has(item.id) || !dropped.has(item.id)),
+  );
   await indexEmailsOfPeople(client, target, [...arrivingIds, ...addressed]);
-  await insertRest(client, content, ids, folded);
+  await insertRest(client, content, ids, folded, new Set([...dropped].filter((id) => !folded.has(id))));
   await releaseUnusedBlobs(client, transfer.id, preparedBlobs);
   if (first) await dropOriginalsOfPurgedItems(client, spaceTenantId);
   const parked = await restoreParked(client, { spaceTenantId, ids, arrivingIds }, unrestored);
   await settleProposalsOfReturnedProject(client, spaceTenantId);
 
+  // Before the pointers become edges: a task linked to a copy is linked to its original again.
+  await handBackHealthRecords(client, spaceTenantId, transfer.personalTenantId, health);
+  const droppedLinks = await settleOwnThreadLinks(client, spaceTenantId, content, mail, target, transfer);
+  for (let i = 0; i < droppedLinks; i += 1) unrestored.add("pointers");
   const pointers = await readPointerEdges(client, spaceTenantId, transfer.personalTenantId, folded, unrestored);
-  const threads = await readThreadProjectEdges(client, spaceTenantId, target);
   await deleteMovedCreateKeys(client, spaceTenantId);
   await enqueueRollups(client);
 
   // Last, but for what follows from the edges: the cardinality trigger locks each relation of the owner until the commit.
-  const { own, touching } = sortEdges(content, target, ids, new Set(arrivingIds), unrestored);
+  const { own, touching } = sortEdges(
+    { ...content, edges: withoutKeptMailEdges(content.edges, mail, content.schema) },
+    target,
+    ids,
+    new Set(arrivingIds),
+    unrestored,
+  );
   const others = [...touching, ...parked.edges];
-  await insertReturnedEdges(client, { own, touching: others, pointers }, unrestored);
+  const linked = await insertReturnedEdges(
+    client,
+    { own, touching: others, pointers },
+    transfer.projectItemId,
+    unrestored,
+  );
+  await rememberLinkedCompanies(client, target, linked, persons, transfer.projectItemId);
   // A task that is in an event again takes its day from it.
   const hosted = tasksOfHostEdges(target, [...others, ...pointers]);
   await enqueueMovedTaskJobs(client, { itemIds: [...arrivingIds, ...hosted] }, hosted);
-  await insertThreadProjectEdges(client, spaceTenantId, threads, unrestored);
   for (const bring of content.partReturns) await bring(half, ids);
+  await linkKeptThreads(client, content, mail, target, transfer.projectItemId);
   await settleReturnedValueLinks(client, parked.links);
+  const trashAfter = transfer.trashAfter === true;
+  await bringAgent(
+    client,
+    content.agent,
+    { spaceTenantId, ownerUserId, trashAfter, itemIds: arrivingIds, systemIds },
+    unrestored,
+  );
   if (first && transfer.trashAfter) await trashProject(client, target, transfer.projectItemId);
 
   await recordUnrestored(client, transfer.id, unrestored.counts);
   await deleteParkedRows(client, spaceTenantId);
+  // A device that still talks to the space names these.
+  await keepMovedIds(client, spaceTenantId, [
+    ...renamedColumns,
+    ...movedIds(content, target, { systemIds, folded, documents, hiddenDatabases, blobIds, renamedOptions: options }),
+    ...health.owners.map((owner): MovedId => ({
+      kind: owner.file ? "file" : "item",
+      scope: "",
+      oldId: owner.copyId,
+      newId: owner.originalId,
+    })),
+    ...foldedThreadIds(mail).map(([oldId, newId]): MovedId => ({ kind: "item", scope: "", oldId, newId })),
+  ]);
   await deleteCopies(client, spaceTenantId);
+}
+
+/** Everything the space named that the owner's tenant names otherwise, but for the keys of columns. */
+function movedIds(
+  content: SpaceContent,
+  target: SystemSchema,
+  moved: {
+    systemIds: ReadonlyMap<string, string>;
+    /** Originals by copy. */
+    folded: ReadonlyMap<string, string>;
+    /** Returned pages by the copy whose document they took. */
+    documents: ReadonlyMap<string, string>;
+    /** Hidden copies by original database. */
+    hiddenDatabases: ReadonlyMap<string, string>;
+    /** The owner's blob by the space's. */
+    blobIds: ReadonlyMap<string, string>;
+    renamedOptions: OptionKeys;
+  },
+): MovedId[] {
+  const id = (kind: MovedIdKind, oldId: string, newId: string): MovedId => ({ kind, scope: "", oldId, newId });
+  const databases = new Set(content.schema.databases.values());
+  const properties = new Set([...content.schema.properties.values()].map((property) => property.id));
+  const definitions = new Set(
+    [...content.schema.properties.values()].flatMap((property) => property.definition?.id ?? []),
+  );
+  const files = new Set(content.blobReferences.map((reference) => reference.itemId));
+  const system = [...moved.systemIds].map(([oldId, newId]) =>
+    id(
+      databases.has(oldId)
+        ? "database"
+        : properties.has(oldId)
+          ? "property"
+          : definitions.has(oldId)
+            ? "relationDefinition"
+            : "item",
+      oldId,
+      newId,
+    ),
+  );
+  const options = [...moved.renamedOptions].flatMap(([name, keys]) => {
+    const property = content.schema.properties.get(name);
+    if (!property || !target.properties.has(name)) return [];
+    return [...keys].map(([oldId, newId]): MovedId => ({ kind: "optionKey", scope: property.id, oldId, newId }));
+  });
+  return [
+    ...system,
+    ...options,
+    ...[...moved.folded].map(([copy, original]) => id(files.has(copy) ? "file" : "item", copy, original)),
+    ...[...moved.hiddenDatabases].map(([original, hidden]) => id("database", hidden, original)),
+    ...content.pages.map((page) => id("document", page.docId, moved.documents.get(page.itemId) ?? page.itemId)),
+    ...[...moved.blobIds].map(([oldId, newId]) => id("blob", oldId, newId)),
+  ];
 }
 
 /** The space's system project of the calendar stays behind; what hangs on it goes to the owner's own. */
@@ -209,6 +341,16 @@ async function mapCalendarProjects(
   );
   const own = rows[0];
   if (own) for (const id of spaceProjects) ids.set(id, own.id);
+}
+
+/** The blobs of the space but those only a message names that the owner has already. */
+function blobsThatArrive(content: SpaceContent, mail: KeptMailPlan): SpaceContent["blobs"] {
+  const named = new Set(content.blobReferences.map((reference) => reference.blobId));
+  const folded = new Set<string>();
+  for (const { messageItemId, blobId } of content.mail.attachments) {
+    if (blobId !== null) (mail.folded.has(messageItemId) ? folded : named).add(blobId);
+  }
+  return content.blobs.filter((blob) => named.has(blob.id) || !folded.has(blob.id));
 }
 
 /** The content with each item naming the owner's blobs. */
@@ -321,38 +463,74 @@ function renamedValue(value: unknown, renamed: ReadonlyMap<string, string>): unk
   return Array.isArray(value) ? value.map((entry: unknown) => one(entry)) : one(value);
 }
 
-/** Folds the copies among the returned items into their originals; returns the originals by copy. */
+function projectNameOf(content: SpaceContent, projectItemId: string): string {
+  const name = z.string().safeParse(content.items.find((item) => item.id === projectItemId)?.properties.name);
+  return name.success ? name.data : "";
+}
+
+interface ReturnedFold extends FoldedCopies {
+  originalsOfPages: Map<string, string>;
+  /** The copies of people and companies that folded. */
+  copies: string[];
+  /** The originals of people among them. */
+  persons: Set<string>;
+  plans: ReturnedPagePlan[];
+  dropped: Set<string>;
+}
+
+/**
+ * Folds the copies of people, companies and files among the returned items into their originals; `originals` lists them
+ * and the subpage copies that stay behind, by copy.
+ */
 async function foldReturnedCopies(
   client: PoolClient,
   spaceTenantId: string,
   items: readonly PreparedItem[],
   content: SpaceContent,
   projectItemId: string,
-): Promise<FoldedCopies & { originalsOfPages: Map<string, string> }> {
+): Promise<ReturnedFold> {
   const originals = new Map<string, string>();
-  for (const kind of ["person", "company"] as const) {
-    for (const [original, copy] of await listCopies(client, spaceTenantId, kind)) originals.set(copy, original);
+  const people = await listCopies(client, spaceTenantId, "person");
+  for (const [original, copy] of [...people, ...(await listCopies(client, spaceTenantId, "company"))]) {
+    originals.set(copy, original);
   }
-  const bases = await listCopyBases(client, spaceTenantId);
+  const made = await listCopyValues(client, spaceTenantId);
   const copies: CopyToFold[] = items.flatMap((item) => {
     const originalId = originals.get(item.id);
     if (originalId === undefined) return [];
-    const base = bases.get(item.id);
-    if (!base) throw new Error("A copy of a person or company has no values it was made with");
+    const taken = made.get(item.id);
+    if (!taken) throw new Error("A copy of a person or company has no values it was made with");
     const values = { ...item.properties, ...item.set };
     for (const key of item.removed) delete values[key];
-    // Only what a member changed: what the copy still has as it was made says nothing about the original.
+    // Only what a member changed: what the copy still has as it was taken, or got from an offer whose confirmation is
+    // still to come, says nothing about the original.
     for (const key of Object.keys(values)) {
       // Read before the way back renames an option; the owner's personal values are not in `properties`.
-      if (key in item.properties && isDeepStrictEqual(item.properties[key], base[key])) delete values[key];
+      // The offer is in the owner's words, `values` after the way back renamed an option.
+      const asTaken = key in item.properties && isDeepStrictEqual(item.properties[key], taken.base?.[key]);
+      const asOffered = taken.offer !== null && key in taken.offer && isDeepStrictEqual(values[key], taken.offer[key]);
+      if (asTaken || asOffered) delete values[key];
     }
     return [{ copyId: item.id, originalId, values }];
   });
-  const name = z.string().safeParse(content.items.find((item) => item.id === projectItemId)?.properties.name);
-  const folded = await foldCopies(client, copies, name.success ? name.data : "");
+  const folded = await foldCopies(client, copies, projectItemId);
+  const records = new Map(folded.originals);
 
-  // A copied subpage is its document, which is appended to the original; a copied file folds only as it was copied.
-  const originalsOfPages = await originalsStillThere(client, await listCopies(client, spaceTenantId, "page"), items);
+  const pageCopies = await listCopies(client, spaceTenantId, "page");
+  const { pages: plans, dropped } = planReturnedPages({
+    items,
+    folded: records,
+    differences: folded.differences,
+    written: new Set(content.pages.filter((page) => page.written).map((page) => page.itemId)),
+    pageCopies: new Set(pageCopies.values()),
+  });
+
+  // A subpage copy that stays behind is its original to whoever names it; a copied file folds only as it was copied.
+  const originalsOfPages = await originalsStillThere(
+    client,
+    new Map([...pageCopies].filter(([, copy]) => dropped.has(copy))),
+    items,
+  );
   const files = await originalsStillThere(client, await listCopies(client, spaceTenantId, "file"), items);
   // As the space holds them, before the blobs were renamed for this tenant.
   const written = new Map(content.items.map((item) => [item.id, item.properties]));
@@ -360,10 +538,34 @@ async function foldReturnedCopies(
     const file = files.get(item.id);
     if (file === undefined) continue;
     const properties = written.get(item.id) ?? item.properties;
-    if (isAsCopied(properties, item.removed, bases.get(item.id))) folded.originals.set(item.id, file);
+    if (isAsCopied(properties, item.removed, made.get(item.id))) folded.originals.set(item.id, file);
   }
   for (const [copy, original] of originalsOfPages) folded.originals.set(copy, original);
-  return { ...folded, originalsOfPages };
+  const persons = new Set([...people.keys()].filter((original) => [...records.values()].includes(original)));
+  return { ...folded, originalsOfPages, copies: [...records.keys()], persons, plans, dropped };
+}
+
+/** The companies the fold linked to the owner's people, which a copy for another project leaves out. */
+async function rememberLinkedCompanies(
+  client: PoolClient,
+  target: SystemSchema,
+  linked: readonly ReturnedEdge[],
+  persons: ReadonlySet<string>,
+  projectId: string,
+): Promise<void> {
+  const property = target.properties.get(`${PEOPLE_MODULE_ID}.${COMPANIES_PROPERTY_KEY}`);
+  const definition = property?.definition;
+  if (!property || !definition) throw new Error("The owner has no companies of a person");
+  await insertReturnedValues(
+    client,
+    projectId,
+    linked
+      .filter((edge) => edge.definitionId === definition.id)
+      .map((edge) => (definition.side === "a" ? [edge.itemA, edge.itemB] : [edge.itemB, edge.itemA]))
+      .flatMap(([itemId, companyId]) =>
+        itemId !== undefined && persons.has(itemId) ? [{ itemId, propertyId: property.id, value: companyId }] : [],
+      ),
+  );
 }
 
 /** Of the copies among `items`, those whose original the owner still has; returns the originals by copy. */
@@ -387,14 +589,15 @@ async function originalsStillThere(
 function isAsCopied(
   written: Readonly<Record<string, unknown>>,
   removed: readonly string[],
-  base: Readonly<Record<string, unknown>> | undefined,
+  copy: CopyValues | undefined,
 ): boolean {
+  const base = copy?.base;
   if (!base) throw new Error("A copy of a file has no values it was made with");
   const values: Record<string, unknown> = { ...written };
   for (const key of removed) delete values[key];
-  const made = { ...base };
-  for (const key of [...SPACE_ONLY_KEYS, PRIVATE_NOTE_KEY]) delete made[key];
-  return isDeepStrictEqual(values, made);
+  const copied = { ...base };
+  for (const key of [...SPACE_ONLY_KEYS, PRIVATE_NOTE_KEY]) delete copied[key];
+  return isDeepStrictEqual(values, copied);
 }
 
 async function insertItems(
@@ -480,13 +683,15 @@ const itemIdRowSchema = z.object({ item_id: z.uuid() });
 const linkRowSchema = z.object({ id: z.uuid(), item_id: z.uuid() });
 const sourceRowSchema = z.object({ link_id: z.uuid() });
 
-/** Views, series, create keys, value links, grants and provenance of the returned items. */
+/** Views, series, create keys, value links, grants and provenance of the returned items; `gone` name none of them. */
 async function insertRest(
   client: PoolClient,
   content: SpaceContent,
   ids: ReadonlyMap<string, string>,
   folded: ReadonlyMap<string, string>,
+  gone: ReadonlySet<string>,
 ): Promise<void> {
+  const named = (rows: readonly string[]): string[] => rows.filter((row) => ![...gone].some((id) => row.includes(id)));
   const map = JSON.stringify(Object.fromEntries(ids));
   const toOriginal = (row: string): string => {
     let next = row;
@@ -512,13 +717,13 @@ async function insertRest(
     },
     [map, JSON.stringify(configs)],
   );
-  await insertRows(client, "view_items", content.viewItems.map(toOriginal), {}, [], "skip");
+  await insertRows(client, "view_items", named(content.viewItems.map(toOriginal)), {}, [], "skip");
   await insertRows(client, "task_recurrence", content.series);
   await insertRows(client, "project_kept_dates", content.keptDates);
   await insertRows(
     client,
     "idempotency_keys",
-    content.createKeys.map(toOriginal),
+    named(content.createKeys.map(toOriginal)),
     { database_id: "coalesce(($2::jsonb ->> x.database_id::text)::uuid, x.database_id)" },
     [map],
     "skip",
@@ -526,7 +731,7 @@ async function insertRest(
 
   // The values of a folded copy are read from its original again.
   const links = content.valueLinks.map((row) => ({ row, link: linkRowSchema.parse(JSON.parse(row)) }));
-  const kept = links.filter(({ link }) => !folded.has(link.item_id));
+  const kept = links.filter(({ link }) => !folded.has(link.item_id) && !gone.has(link.item_id));
   const keptLinks = new Set(kept.map(({ link }) => link.id));
   await insertRows(
     client,
@@ -554,7 +759,7 @@ async function insertRest(
   await insertRows(
     client,
     "item_origins",
-    content.origins.filter((row) => !folded.has(itemIdRowSchema.parse(JSON.parse(row)).item_id)),
+    named(content.origins).filter((row) => !folded.has(itemIdRowSchema.parse(JSON.parse(row)).item_id)),
     {},
     [],
     "skip",

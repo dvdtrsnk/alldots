@@ -3,6 +3,7 @@ package cz.alldots.app.presentation
 import androidx.lifecycle.viewModelScope
 import cz.alldots.app.core.FailureKind
 import cz.alldots.app.core.MailRefusal
+import cz.alldots.app.core.MailSpaceRefusal
 import cz.alldots.app.domain.MailContentRepository
 import cz.alldots.app.domain.MailDraft
 import cz.alldots.app.domain.MailDraftRepository
@@ -39,13 +40,14 @@ import kotlinx.coroutines.withContext
  * [MailThreadAction.LoadBody], by opening the message again or by a reload of the thread. Each message and each
  * attachment save keeps its own state, so one slow provider fetch holds up nothing else.
  *
- * A person who owns a space can link the thread to a project there and make a task or copy an attachment into it
- * ([MailThreadSpaceFlow], [MailThreadFetchFlow]). The thread and the owned spaces are read again after each of these
- * that the server carried out or gave a [cz.alldots.app.core.MailSpaceRefusal], and after every link that failed: a
- * task and a copy name the link that is shown, which the server refuses when it has another one, so until a read
- * answers neither is sent ([throughLink]). A space the person lost ([lostSpaces]) takes the link with it, and [changes]
- * of what the device keeps read the owned spaces and the names of the link again. Each of [mailChanges] reads the
- * thread itself again, quietly.
+ * A person who owns or edits a shared project can add the thread to several of them, each after a confirmation, and
+ * make a task or copy an attachment into one it is linked to ([MailThreadSpaceFlow], [MailThreadFetchFlow]). The thread
+ * and the shared projects the person may edit are read again after each of these that the server carried out or gave a
+ * [cz.alldots.app.core.MailSpaceRefusal], and after every link that failed: a task and a copy name a shown link, which
+ * the server refuses when the thread has it no longer, so until a read answers neither is sent ([throughLink]). A space
+ * the person lost ([lostSpaces]) takes its own links, suggestion and question with it, and [changes] of what the device
+ * keeps read the shared projects and the names of the links again. Each of [mailChanges] reads the thread itself again,
+ * quietly.
  */
 @Suppress("TooManyFunctions") // The one owner of the thread: each way it changes is a function.
 @OptIn(FlowPreview::class)
@@ -73,7 +75,7 @@ class MailThreadViewModel internal constructor(
     /** What the person asked for while the link was unsure, for the next read of the thread to run ([throughLink]). */
     private var waiting = emptyList<Waiting>()
 
-    private class Waiting(val link: MailSpaceProject?, val forTask: Boolean, val run: () -> Unit)
+    private class Waiting(val project: MailSpaceProject, val forTask: Boolean, val run: () -> Unit)
 
     private val host =
         FlowHost<MailThreadState, MailThreadEffect>(viewModelScope, { state.value }, { update(it) }, { emit(it) })
@@ -82,8 +84,8 @@ class MailThreadViewModel internal constructor(
         host,
         threadId,
         sharing,
-        link = { detail?.spaceProject },
-        linked = ::linked,
+        thread = { detail },
+        wrote = ::wrote,
         reread = { unsure ->
             linkUnsure = linkUnsure || unsure
             reread()
@@ -122,11 +124,14 @@ class MailThreadViewModel internal constructor(
             )
             is MailThreadAction.ToggleMessage -> toggleMessage(action.emailId)
             is MailThreadAction.Fetch -> fetching.onAction(action)
-            is MailThreadAction.CopyAttachment -> throughLink(
-                Waiting(detail?.spaceProject, forTask = false) {
-                    fetching.copyAttachment(action.emailId, action.attachmentId)
-                },
-            )
+            is MailThreadAction.CopyAttachment -> {
+                val project = action.project.toDomain()
+                throughLink(
+                    Waiting(project, forTask = false) {
+                        fetching.copyAttachment(action.emailId, action.attachmentId, project)
+                    },
+                )
+            }
             is MailThreadAction.Space -> handle(action.action)
             MailThreadAction.ToggleFlag -> toggleFlag()
             is MailThreadAction.PutAway -> putAway(action)
@@ -195,40 +200,57 @@ class MailThreadViewModel internal constructor(
         val shown = drafting.show(sempDraft)
         val open = expanded ?: loaded.defaultExpanded()
         expanded = open
-        space.show(loaded.spaceProject)
+        space.show(loaded.spaceProjects, awaitsTask = waiting.any { it.forTask })
         update { loaded.toState(open, fetching.fetches, shown?.toSempDraft(), it) }
         open.forEach(fetching::fetchBody)
         // Opening a thread reads it; when the server refuses, the thread stays unread, which the list shows.
         if (loaded.unread && marksRead) viewModelScope.launch { mailWrite { mail.setRead(threadId, read = true) } }
     }
 
-    /** The server wrote [link] as the thread's link, which is shown at once and read again with the thread. */
-    private fun linked(link: MailSpaceProject?) {
-        detail = detail?.copy(spaceProject = link)
+    /**
+     * The server wrote a link to [project], or took it away: that is shown at once and read again with the thread,
+     * which alone says what the other links are now.
+     */
+    private fun wrote(project: MailSpaceProject, linked: Boolean) {
+        detail = detail?.let { shown ->
+            val others = shown.spaceProjects - project
+            shown.copy(spaceProjects = if (linked) others + project else others)
+        }
         linkUnsure = false
-        space.show(link)
+        space.show(detail?.spaceProjects.orEmpty())
         fetching.linkChanged()
         reread()
     }
 
-    /** Writing a link or closing the form of a task takes back what still [waiting] was asked for through it. */
+    /** Taking a link away or closing the form of a task takes back what still [waiting] was asked for through it. */
     private fun handle(action: MailThreadSpaceAction) {
         when (action) {
-            MailThreadSpaceAction.OpenTaskForm, is MailThreadSpaceAction.CreateTask ->
-                return throughLink(Waiting(detail?.spaceProject, forTask = true) { space.handle(action) })
-            is MailThreadSpaceAction.Link, MailThreadSpaceAction.Unlink -> waiting = emptyList()
-            MailThreadSpaceAction.CloseTaskForm -> waiting = waiting.filterNot { it.forTask }
-            MailThreadSpaceAction.OpenPicker, is MailThreadSpaceAction.ChooseSpace,
-            MailThreadSpaceAction.ClosePicker,
-            -> Unit
+            is MailThreadSpaceAction.OpenTaskForm ->
+                throughLink(Waiting(action.project.toDomain(), forTask = true) { space.handle(action) })
+            is MailThreadSpaceAction.CreateTask -> createTask(action)
+            is MailThreadSpaceAction.Unlink -> {
+                waiting = waiting.filterNot { it.project == action.project.toDomain() }
+                space.handle(action)
+            }
+            MailThreadSpaceAction.CloseTaskForm -> {
+                waiting = waiting.filterNot { it.forTask }
+                space.handle(action)
+            }
+            MailThreadSpaceAction.OpenPicker, MailThreadSpaceAction.RetryProjects, is MailThreadSpaceAction.Link,
+            MailThreadSpaceAction.ConfirmLink, MailThreadSpaceAction.DismissLink, MailThreadSpaceAction.ClosePicker,
+            -> space.handle(action)
         }
-        space.handle(action)
+    }
+
+    private fun createTask(action: MailThreadSpaceAction.CreateTask) {
+        val project = state.value.space.taskForm?.project?.project?.toDomain() ?: return
+        throughLink(Waiting(project, forTask = true) { space.handle(action) })
     }
 
     /**
-     * Runs [asked], a task or a copy, which names the link that is shown, once the server is known to have that one:
-     * not while a link is written, and after one that failed only when a read of the thread answers the link that is
-     * shown ([runWaiting]). Of what is asked for the task only the last one waits.
+     * Runs [asked], a task or a copy, which names a link that is shown, once the server is known to have that one:
+     * not while a link is written, and after one that failed only when a read of the thread still answers that link
+     * ([runWaiting]). Of what is asked for the task only the last one waits.
      */
     private fun throughLink(asked: Waiting) {
         when {
@@ -241,25 +263,34 @@ class MailThreadViewModel internal constructor(
         }
     }
 
-    /** Runs what waited for the read that just answered, as far as the link is still the one it was asked for. */
+    /** Runs what waited for the read that just answered; what was asked through a link that is gone is refused. */
     private fun runWaiting() {
-        val due = waiting.filter { it.link == detail?.spaceProject }
+        val (due, gone) = waiting.partition { it.project in detail?.spaceProjects.orEmpty() }
         waiting = emptyList()
         due.forEach { it.run() }
+        if (gone.isNotEmpty()) {
+            val refusal = MailSpaceFailure(FailureKind.REJECTED, refusal = MailSpaceRefusal.LINK_CHANGED)
+            if (gone.any { it.forTask }) space.refuseTask(refusal) else space.failed(refusal)
+        }
     }
 
-    /** Takes the lost space [spaceId] off the screen; a read on its way may still answer with its link. */
+    /** Takes the lost space [spaceId] off the screen; a read on its way may still answer with its links. */
     private fun dropSpace(spaceId: String) {
+        val had = detail?.spaceProjects.orEmpty().any { it.spaceId == spaceId }
+        detail = detail?.let { shown ->
+            shown.copy(
+                spaceProjects = shown.spaceProjects.filterNot { it.spaceId == spaceId },
+                suggestedProject = shown.suggestedProject?.takeIf { it.spaceId != spaceId },
+            )
+        }
         space.drop(spaceId)
-        val linked = detail?.spaceProject?.spaceId == spaceId
-        if (linked) {
-            detail = detail?.copy(spaceProject = null)
-            space.show(null)
+        if (had) {
+            space.show(detail?.spaceProjects.orEmpty())
             fetching.linkChanged()
         }
         val isFirst = state.value.phase != MailThreadPhase.CONTENT
         // The person did not ask for this read: what came to a thread they have open meanwhile stays unread.
-        if (linked || loadJob?.isActive == true) load(showWait = isFirst, marksRead = isFirst)
+        if (had || loadJob?.isActive == true) load(showWait = isFirst, marksRead = isFirst)
     }
 
     private fun open(target: MailThreadTarget) {

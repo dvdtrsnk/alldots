@@ -1,6 +1,7 @@
 package cz.alldots.app.presentation
 
 import cz.alldots.app.domain.InboxOutcome
+import cz.alldots.app.domain.SharedProject
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 
@@ -27,7 +28,7 @@ internal class InboxResultFlow(private val context: InboxFlowContext) {
             // The server had confirmed the card into a space before this approval.
             if (found?.spaceId != null) model.wentIntoSpace(cardId)
             if (found != null && isLast() && !context.host.state.busy) {
-                context.render { it.copy(result = found.toResult(model.spaces)) }
+                context.render { it.copy(result = found.toResult(model.owned)) }
             }
         }
     }
@@ -39,11 +40,11 @@ internal class InboxResultFlow(private val context: InboxFlowContext) {
     }
 }
 
-/** What the notice after an approval shows; [spaces] name the space it went into. */
-internal fun InboxOutcome.toResult(spaces: List<ShareSpace>) = InboxResultState(
+/** What the notice after an approval shows; [owned] name the shared project it went into. */
+internal fun InboxOutcome.toResult(owned: List<SharedProject>) = InboxResultState(
     label = label,
     databaseKey = databaseKey,
     itemId = itemId,
     spaceId = spaceId,
-    spaceName = spaces.firstOrNull { it.id == spaceId }?.name,
+    spaceName = owned.firstOrNull { it.space.id == spaceId }?.name,
 )

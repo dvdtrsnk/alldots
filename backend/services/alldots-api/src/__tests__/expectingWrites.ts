@@ -24,6 +24,8 @@ export const versionConflictBody = z
               version: z.string(),
               createdBy: z.string().nullable(),
               lastEditedBy: z.string().nullable(),
+              // An item of a space says whether it is a copy of a health record.
+              sharedRecord: z.null().optional(),
             }),
           })
           .strict(),

@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { Pool } from "pg";
+import { z } from "zod";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { runInTenant } from "@alldots/shared";
 import { withTransaction } from "../db/pool.js";
@@ -157,7 +158,9 @@ describe("what arrives in the space", () => {
       expect(without(row, "computed", "database_id", "properties")).toEqual(rest);
       expect(row.computed).toEqual({});
       expect(row.database_id).toBe(databaseInSpace(databaseId));
-      expect(row.properties).toEqual(without(properties as Row, ...(left[row.id as string] ?? [])));
+      // A moved task is its owner's, so that it stays in their day and in no invited member's.
+      const assigned = databaseId === source.databases.get("tasks") ? { assignees: [owner.userId] } : {};
+      expect(row.properties).toEqual({ ...without(properties as Row, ...(left[row.id as string] ?? [])), ...assigned });
     }
   });
 
@@ -287,7 +290,11 @@ describe("what arrives in the space", () => {
     const copies = byId(changes(spaceChanges, "items").added);
     const kept = rowsOf(ownerAfter, "project_transfer_copies").filter((row) => row.kind !== "database");
     expect(kept).toHaveLength(4);
-    for (const row of kept) expect(row.base).toEqual(copies.get(row.copy_id)?.properties);
+    for (const row of kept) {
+      // Beside the values, a person's row names the edge to each company that came with the original.
+      const { companyEdges: _edges, ...values } = z.record(z.string(), z.unknown()).parse(row.base);
+      expect(values).toEqual(copies.get(row.copy_id)?.properties);
+    }
   });
 
   it("writes in no table beyond these", () => {
@@ -377,7 +384,7 @@ describe("the edges", () => {
       expect.arrayContaining([
         ["journal.project", own(staying.diary), shared(projects.root)],
         ["threads.project", own(staying.mailThread), shared(projects.root)],
-        ["healthRecords.projects", own(staying.healthRecord), shared(projects.root)],
+        ["tasks.healthRecords", shared(tasks.task), own(staying.healthRecord)],
         ["tasks.subtasks", shared(tasks.task), own(tasks.foreignSubtask)],
         ["projects.subprojects", shared(projects.root), own(projects.trashedSub)],
         ["projects.subprojects", own(projects.parent), shared(projects.root)],

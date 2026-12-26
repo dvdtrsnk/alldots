@@ -18,6 +18,7 @@ import { EVENTS_MODULE_ID, PEOPLE_MODULE_ID } from "../seed/tenDatabaseKeys.js";
 import { currentTenantScope } from "@alldots/shared";
 import { inPersonalTenantOf } from "../tenancy/userTenants.js";
 import { assertBoundEventWritable } from "./boundEventWriteGuard.js";
+import { outsideSpaceScope } from "./calendarSpaceScope.js";
 import { getEventCalendarFacts, listMailGuestPersonIds } from "./eventCalendarFactsStore.js";
 import {
   enqueueEventInvitation,
@@ -402,7 +403,9 @@ export async function assertGuestsUntouched(
   eventId: string,
   change: { removed: readonly { personId: string; emails: readonly string[] }[]; invites: boolean },
 ): Promise<void> {
-  const facts = await getEventCalendarFacts(client, eventId);
+  const scope = currentTenantScope();
+  if (scope?.kind !== "tenant") throw outsideSpaceScope();
+  const facts = await getEventCalendarFacts(client, scope.tenantId, eventId);
   const addresses = new Set(facts?.attendees.map((attendee) => attendee.email));
   const people = await listMailGuestPersonIds(client, eventId);
   const isGuest = ({ personId, emails }: { personId: string; emails: readonly string[] }) =>

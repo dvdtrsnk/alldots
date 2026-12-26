@@ -86,21 +86,29 @@ final class AppComposition: ObservableObject {
         AppOverviewRouter(context: navigation, tab: tab, space: space)
     }
 
-    /// Closes the screens of each space the person loses, until the surrounding task ends with the scene: the person
-    /// left it, was removed from it or it was deleted.
+    /// Closes the screens of each project the person loses, and has the screens of each item that moved follow it,
+    /// until the surrounding task ends with the scene, which also ends the waits for abandoned deletions.
     func watchLostSpaces() async {
         let lost = models.makeLostSpaces()
+        await withTaskGroup(of: Void.self) { group in
+            group.addTask { await self.closeScreens(lostFrom: lost) }
+            group.addTask { await self.followMoves(of: lost) }
+        }
+        navigation.endAbandonedDeletions()
+    }
+
+    private func closeScreens(lostFrom lost: any LostSpacesModel) async {
         for await id in lost.ids() {
             sempChat.closeSpace(id)
-            navigation.closeSpace(id)
+            navigation.closeSpace(id, name: lost.projectName(of: id))
         }
     }
 
-    /// The model of the personal overview, whose rows of spaces the router reads the name of the space it opens from.
-    func makePersonalOverview() -> any OverviewScreenModel {
-        let model = models.makeOverview()
-        overviewRouter.follow(model)
-        return model
+    private func followMoves(of lost: any LostSpacesModel) async {
+        for await item in lost.moved() {
+            navigation.moved.record(item)
+            sempChat.move(item)
+        }
     }
 
     // MARK: - Semp

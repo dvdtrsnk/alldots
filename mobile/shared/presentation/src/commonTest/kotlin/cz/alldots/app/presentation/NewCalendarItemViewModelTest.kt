@@ -2,6 +2,7 @@ package cz.alldots.app.presentation
 
 import androidx.lifecycle.ViewModelStore
 import cz.alldots.app.core.FailureKind
+import cz.alldots.app.core.ProjectRef
 import cz.alldots.app.domain.CalendarCatalogRepository
 import cz.alldots.app.domain.CalendarInfo
 import cz.alldots.app.domain.CalendarKind
@@ -15,6 +16,7 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNotEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -23,6 +25,14 @@ class NewCalendarItemViewModelTest : MainDispatcherTest() {
     private val repository = FakeCalendarRepository()
     private val catalog = FakeCatalogRepository()
 
+    private var projects: RepositoryResult<List<ProjectRef>> = RepositoryResult.Content(
+        listOf(
+            ProjectRef("garden", "Garden", "#34C759"),
+            ProjectRef("house", "House", "#FF3B30", spaceId = "s1", isShared = true),
+            ProjectRef("board", "Board", spaceId = "s2", isShared = true, readOnly = true),
+        ),
+    )
+
     private fun viewModel(source: CalendarCatalogRepository = catalog) =
         CalendarViewModelFactory(
             repository,
@@ -30,6 +40,8 @@ class NewCalendarItemViewModelTest : MainDispatcherTest() {
             FakeInvitationRepository(),
             repository.changes,
             ScriptedInternetAccountRepository(),
+            projects = { projects },
+            me = { "me" },
         ).newCalendarItemViewModel("2026-10-17")
 
     private fun TestScope.loaded(): NewCalendarItemViewModel = viewModel().also { runCurrent() }
@@ -201,7 +213,7 @@ class NewCalendarItemViewModelTest : MainDispatcherTest() {
             other.close()
         }
 
-    @Test fun `an item created in the person's own tenant can be undone and one created in a space cannot`() =
+    @Test fun `an item can be undone whether it was created in the person's own tenant or in a space`() =
         runTest(dispatcher) {
             catalog.calendars += spaceCalendar("shared-a", "s1", "Family")
             val work = FakeWork()
@@ -220,12 +232,12 @@ class NewCalendarItemViewModelTest : MainDispatcherTest() {
             val inSpace = factory.newCalendarItemViewModel("2026-10-17").also { runCurrent() }
             inSpace.onAction(event(calendarId = "shared-a"))
             runCurrent()
-            assertEquals(emptyList(), recorded)
+            assertEquals(listOf(UndoKind.ADD_ITEM), recorded)
 
             val personal = factory.newCalendarItemViewModel("2026-10-17").also { runCurrent() }
             personal.onAction(event())
             runCurrent()
-            assertEquals(listOf(UndoKind.ADD_ITEM), recorded)
+            assertEquals(listOf(UndoKind.ADD_ITEM, UndoKind.ADD_ITEM), recorded)
             inSpace.close()
             personal.close()
         }
@@ -406,6 +418,158 @@ class NewCalendarItemViewModelTest : MainDispatcherTest() {
         vm.onAction(event())
         runCurrent()
         assertTrue(repository.calls.none { it.startsWith("create") })
+    }
+
+    @Test fun `the projects offered are those the person may write to in the order of the catalog`() =
+        runTest(dispatcher) {
+            val state = loaded().also { it.close() }.state.value
+
+            assertEquals(listOf("garden", "house"), state.projects.map { it.id })
+        }
+
+    @Test fun `projects that cannot be read leave a working form`() = runTest(dispatcher) {
+        projects = RepositoryResult.Failure(FailureKind.UNAVAILABLE)
+        val vm = loaded()
+        val effects = effectsOf(vm)
+
+        assertEquals(NewItemPhase.EDITING, vm.state.value.phase)
+        assertTrue(vm.state.value.projects.isEmpty())
+        vm.onAction(event())
+        runCurrent()
+
+        assertEquals(listOf(NewItemEffect.Created("new1")), effects)
+        vm.close()
+    }
+
+    @Test fun `no calendar of a shared project is offered and one of a space made by hand stays`() =
+        runTest(dispatcher) {
+            catalog.calendars += listOf(
+                spaceCalendar("of-house", "s1", "House").copy(sharedProjectId = "house"),
+                spaceCalendar("by-hand", "s3", "Team"),
+            )
+
+            val state = loaded().also { it.close() }.state.value
+
+            assertEquals(listOf("personal", "work", "by-hand"), state.calendars.map { it.id })
+            assertEquals(listOf(NewItemSpace("s3", "Team")), state.spaces)
+        }
+
+    @Test fun `the project alone decides where an item is created and on which calendar`() = runTest(dispatcher) {
+        catalog.calendars += spaceCalendar("by-hand", "s3", "Team")
+        data class Row(
+            val project: String,
+            val calendar: String,
+            val tenant: Tenant,
+            val sent: String?,
+            val space: String?,
+            val spaceName: String = "",
+        )
+        listOf(
+            Row("", "work", Tenant.Personal, "work", null),
+            Row("", "by-hand", Tenant.Space("s3"), "by-hand", "s3"),
+            Row("garden", "work", Tenant.Personal, "work", null),
+            Row("garden", "", Tenant.Personal, null, null),
+            Row("garden", "by-hand", Tenant.Personal, null, null),
+            Row("house", "work", Tenant.Space("s1"), null, "s1", spaceName = "s3"),
+        ).forEach { row ->
+            NewItemKind.entries.forEach { kind ->
+                val vm = loaded()
+                val effects = effectsOf(vm)
+
+                vm.onAction(
+                    event(calendarId = row.calendar)
+                        .copy(kind = kind, projectId = row.project, spaceId = row.spaceName),
+                )
+                runCurrent()
+
+                val draft = checkNotNull(repository.lastDraft)
+                // Without a project a task goes by the space it names, not by the calendar.
+                val byCalendarOnly = row.project.isEmpty() && kind == NewItemKind.TASK
+                val tenant = if (byCalendarOnly) Tenant.Personal else row.tenant
+                assertEquals(tenant, draft.tenant, "$row $kind")
+                assertEquals(row.sent, draft.calendarId.takeUnless { byCalendarOnly && row.sent == null }, "$row $kind")
+                assertEquals(row.project.ifEmpty { null }, draft.projectId, "$row $kind")
+                val space = (tenant as? Tenant.Space)?.id
+                assertEquals(listOf<NewItemEffect>(NewItemEffect.Created("new1", space)), effects, "$row $kind")
+                vm.close()
+            }
+        }
+    }
+
+    @Test fun `a draft of a project has its colour`() = runTest(dispatcher) {
+        val vm = loaded()
+
+        vm.onAction(event().copy(projectId = "house"))
+        runCurrent()
+
+        assertEquals("#FF3B30", repository.lastDraft?.projectColor)
+        vm.close()
+    }
+
+    @Test fun `a project that is not offered sends nothing`() = runTest(dispatcher) {
+        listOf("board", "unknown").forEach { project ->
+            val vm = loaded()
+
+            vm.onAction(event().copy(projectId = project))
+            runCurrent()
+
+            assertEquals(NewItemPhase.FAILED, vm.state.value.phase, project)
+            assertEquals(FailureKind.REJECTED, vm.state.value.failure, project)
+            assertNull(repository.lastDraft, project)
+            vm.close()
+        }
+    }
+
+    @Test fun `the same form keeps its key and another project makes a new one`() = runTest(dispatcher) {
+        repository.writeResult = RepositoryResult.Failure(FailureKind.UNAVAILABLE)
+        val vm = loaded()
+        fun keyOf(project: String): String {
+            vm.onAction(event().copy(projectId = project))
+            runCurrent()
+            return checkNotNull(repository.lastDraft).submissionKey
+        }
+
+        val first = keyOf("house")
+        assertEquals(first, keyOf("house"))
+        assertNotEquals(first, keyOf("garden"))
+        vm.close()
+    }
+
+    @Test fun `only a chosen assignee of a task of a shared project is sent`() = runTest(dispatcher) {
+        data class Row(val kind: NewItemKind, val project: String, val chosen: List<String>?, val sent: List<String>?)
+        listOf(
+            Row(NewItemKind.TASK, "house", null, null),
+            Row(NewItemKind.TASK, "house", listOf("me", "eva"), listOf("me", "eva")),
+            Row(NewItemKind.TASK, "house", emptyList(), emptyList()),
+            Row(NewItemKind.EVENT, "house", listOf("eva"), null),
+            Row(NewItemKind.TASK, "garden", listOf("eva"), null),
+            Row(NewItemKind.TASK, "", listOf("eva"), null),
+        ).forEach { row ->
+            val vm = loaded()
+            assertEquals("me", vm.state.value.me)
+
+            vm.onAction(event().copy(kind = row.kind, projectId = row.project, assignees = row.chosen))
+            runCurrent()
+
+            assertEquals(row.sent, checkNotNull(repository.lastDraft).assignees, "$row")
+            vm.close()
+        }
+    }
+
+    @Test fun `a task made for others only is not shown in the calendar before the next read`() = runTest(dispatcher) {
+        val shown = mutableListOf<String>()
+        backgroundScope.launch { repository.changes.created.collect { shown += it.title } }
+        listOf("theirs" to listOf("eva"), "shared" to listOf("eva", "me"), "nobody's" to emptyList())
+            .forEach { (title, assignees) ->
+                val vm = loaded()
+
+                vm.onAction(event(title).copy(kind = NewItemKind.TASK, projectId = "house", assignees = assignees))
+                runCurrent()
+
+                vm.close()
+            }
+
+        assertEquals(listOf("shared", "nobody's"), shown)
     }
 
     private fun own(id: String, name: String) = calendarInfo(id).copy(name = name)

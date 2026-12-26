@@ -8,9 +8,10 @@ import cz.alldots.app.domain.CollectionProperty
 import cz.alldots.app.domain.FieldValue
 import cz.alldots.app.domain.PropertyKind
 import cz.alldots.app.domain.PropertyOption
+import cz.alldots.app.domain.RelationTarget
 import cz.alldots.app.domain.ValueKind
 import cz.alldots.app.domain.ValueOrigin
-import cz.alldots.app.domain.canWrite
+import cz.alldots.app.domain.spaceId
 
 internal fun CollectionProperty.fieldKind(): FieldKind? = when (kind) {
     PropertyKind.TEXT -> FieldKind.TEXT
@@ -51,7 +52,7 @@ internal fun contentOf(
     }
     is FieldValue.Targets ->
         if (value.targets.isEmpty()) FieldContent.Empty
-        else FieldContent.Targets(value.targets.map { TargetView(it.id, it.databaseKey, it.title, it.color) })
+        else FieldContent.Targets(value.targets.map { it.toView() })
     is FieldValue.Members ->
         names?.views(value.userIds).orEmpty().let { if (it.isEmpty()) FieldContent.Empty else FieldContent.Members(it) }
     is FieldValue.File ->
@@ -105,7 +106,10 @@ internal fun CollectionItem.fieldViews(
             kind = kind,
             content = content,
             options = property.optionViews(),
-            editable = canWrite(property, readOnly),
+            editable = writableOn(database, property, readOnly),
             origin = origin,
         )
     }
+
+internal fun RelationTarget.toView(): TargetView =
+    TargetView(id, databaseKey, title, color, path, tenant.spaceId, shared)

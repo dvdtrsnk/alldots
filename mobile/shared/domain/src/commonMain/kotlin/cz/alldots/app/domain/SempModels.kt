@@ -104,6 +104,8 @@ data class SempChange(
     val label: String?,
     val databaseKey: String?,
     val active: Boolean,
+    /** Where the item is, `null` when the server named no space. */
+    val tenant: Tenant? = null,
 )
 
 /** Why a reply is incomplete or failed, as the server's closed codes; [message] is the server's text. */
@@ -153,8 +155,16 @@ data class SempMessage(
 /** A page of messages, newest first; [nextCursor] continues towards older messages. */
 data class SempMessagesPage(val rows: List<SempMessage>, val nextCursor: String?)
 
-/** An object a message is about, named the way the server's `context` takes it. */
-data class SempRefInput(val kind: SempRefKind, val id: String, val databaseId: String?)
+/**
+ * An object a message is about, named the way the server's `context` takes it. [tenant] is where an item was when it
+ * was given to the chat; mail and runs are the person's own.
+ */
+data class SempRefInput(
+    val kind: SempRefKind,
+    val id: String,
+    val databaseId: String?,
+    val tenant: Tenant = Tenant.Personal,
+)
 
 /**
  * A message to send: into [threadId], or into a new chat; with [subjectInboxItemId] into the thread of that Inbox

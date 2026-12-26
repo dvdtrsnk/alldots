@@ -46,7 +46,11 @@ the companies of a person. The database People of a space gets the property `ema
 records, files, the other people of a company) stays the owner's and leaves no trace in the copy. The original stays, and the owner's side keeps the map.
 
 - While it is shared, a change of the original goes into the copy, field by field, unless a member changed that field; the notes page goes the same one way
-  (sp-0c5ac93c-91d3-4c5e-9e59-8a625947d97c). A change of the copy never reaches the original meanwhile.
+  (sp-0c5ac93c-91d3-4c5e-9e59-8a625947d97c). A change of the copy never reaches the original meanwhile. When the owner deletes a block in which a member wrote,
+  the member's text stays in the copy as a block of its own, because the owner does not see it and neither side would notice the loss.
+- That work uses one transaction per tenant, with what is about to be written recorded in the owner's tenant first (`offer`). Rejected: one transaction over both
+  tenants. The member may be an editor in somebody else's space, the exception for the move of a project covers one person's tenants only, and nothing is lost without
+  it: a stop is finished from the record, and the end of a sharing reads the record too.
 - When the sharing ends, what members changed folds into the original: it fills what is empty there. A value that differs, and the notes page when somebody
   wrote on it, come to a page of their own at the original. People added while the project was shared become the owner's own.
 - *What a returned project leaves* never goes on into another project by itself. That page has the project's name, holds the notes as the project had them with what the members

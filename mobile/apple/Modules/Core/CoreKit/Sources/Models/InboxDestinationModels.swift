@@ -1,6 +1,6 @@
 import Foundation
 
-/// The space and its project a card goes into.
+/// The shared project a card goes into; `spaceName` is the name of the shared project.
 public struct InboxSpaceTarget: Equatable, Sendable {
 
     public let spaceId: String
@@ -59,18 +59,18 @@ public struct InboxSharedContent: Equatable, Sendable {
     }
 }
 
-/// Where a card that may go into a space goes: into `target`, or into the personal tenant when it is nil. `omitted`
-/// names the values of the card that would stay behind; `omitsUnnamed` is `true` when some of them have no name.
-/// `shared` is nil without a `target` and when the card shows everything the members will read.
+/// Where a card that goes into a shared project goes. `omitted` names the values of the card that would stay behind;
+/// `omitsUnnamed` is `true` when some of them have no name. `shared` is nil when the card shows everything the members
+/// will read.
 public struct InboxDestination: Equatable, Sendable {
 
-    public let target: InboxSpaceTarget?
+    public let target: InboxSpaceTarget
     public let omitted: [String]
     public let omitsUnnamed: Bool
     public let shared: InboxSharedContent?
 
     public init(
-        target: InboxSpaceTarget? = nil,
+        target: InboxSpaceTarget,
         omitted: [String] = [],
         omitsUnnamed: Bool = false,
         shared: InboxSharedContent? = nil
@@ -99,29 +99,4 @@ public enum InboxSpaceRefusal: CaseIterable, Equatable, Sendable {
     case projectHasCompany
     /// The card changed meanwhile.
     case cardChanged
-}
-
-/// The choice of the destination of the card `cardId`: the spaces the person owns, the one being picked, nil before one
-/// is, and its open projects.
-public struct InboxDestinationPicker: Equatable, Sendable {
-
-    public let cardId: String
-    public let spaces: [ShareSpace]
-    public let spaceId: String?
-    public let projects: [ProjectRef]
-    public let projectsPhase: ChoicesPhase
-
-    public init(
-        cardId: String,
-        spaces: [ShareSpace],
-        spaceId: String? = nil,
-        projects: [ProjectRef] = [],
-        projectsPhase: ChoicesPhase = .idle
-    ) {
-        self.cardId = cardId
-        self.spaces = spaces
-        self.spaceId = spaceId
-        self.projects = projects
-        self.projectsPhase = projectsPhase
-    }
 }

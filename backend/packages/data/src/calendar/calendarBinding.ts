@@ -51,12 +51,13 @@ import {
   getSourceOfTruthBinding,
   getSpaceEventBindingById,
   insertActiveSpaceEventBinding,
+  putCalendarAddresses,
   lockActiveEventBindings,
   setBindingPrivateDetails,
   type SpaceEventBinding,
 } from "./calendarBindingStore.js";
 import { takeOverSpaceEventSource } from "./calendarSourceTakeover.js";
-import { exceptionDatesWith, namesStart, readCancelledDays } from "./cancelledOccurrences.js";
+import { listedDaysOfSeries, namesStart, readCancelledStarts } from "./cancelledOccurrences.js";
 import { EVENT_SERIES_ID_PROPERTY_KEY, parseOccurrenceId } from "./eventOccurrenceId.js";
 import { EVENT_RECURRENCE_END_PROPERTY_KEY, EVENT_RECURRENCE_PROPERTY_KEY } from "./eventRecurrenceRule.js";
 import { logger } from "./logger.js";
@@ -84,12 +85,13 @@ import {
 import { getEventPushState } from "./sync/eventPushStore.js";
 import { baseSnapshotSchema } from "./sync/calendarSyncSchemas.js";
 import { snapshotFields } from "./sync/remoteEventPatch.js";
-import { copyRoleOf, ownOrganizerOf } from "./sync/syncedInvitations.js";
+import { copyRoleOf, calendarAddressesOf } from "./sync/syncedInvitations.js";
 import {
   EVENT_CANCELLED_PROPERTY_KEY,
   EVENT_EXCEPTION_DATES_PROPERTY_KEY,
   EVENT_TIME_ZONE_PROPERTY_KEY,
   readExceptionDates,
+  type LocalStart,
   SYNCED_EVENT_PROPERTY_KEYS,
 } from "./syncedEventFields.js";
 
@@ -161,15 +163,15 @@ interface PlannedEvent {
 interface AttachPlan {
   /** The account calendar all the Events are in. */
   calendarItemId: string;
-  /** The meeting's organizer address when that calendar is the organizer's own, else `null`. */
-  ownOrganizer: string | null;
+  /** The addresses the space holds of that calendar, which say whether it is an organizer's own. */
+  calendarAddresses: string[];
   master: PlannedEvent;
   /** The series' live exceptions, by id. */
   exceptions: PlannedEvent[];
   /** The live occurrence items that hold nothing of their own (`readSeriesDays`), by id: removed, never bound. */
   plainDays: ItemRow[];
-  /** The days the member cancelled, whose trashed items stay behind (`readCancelledDays`). */
-  cancelledDays: string[];
+  /** The starts the member cancelled, whose trashed items stay behind (`readCancelledStarts`). */
+  cancelledStarts: string[];
   /** Whether a change of the Event's guests is on its way to the provider, which refuses the attach. */
   guestsChange: boolean;
 }
@@ -283,15 +285,14 @@ async function readAttachPlan(client: PoolClient, ids: CalendarSyncIds, masterId
     throw new EventNotAttachableError("invitation");
   }
   if (await hasLinkedContent(client, ids, item.id, days)) throw new EventNotAttachableError("linkedContent");
-  const cancelledDays = await readCancelledDays(client, ids.eventsDatabaseId, item);
-  const { organizer } = baseSnapshotSchema.parse(remote.baseSnapshot);
+  const cancelledStarts = await readCancelledStarts(client, ids.eventsDatabaseId, item);
   return {
     calendarItemId: remote.calendarItemId,
-    ownOrganizer: await ownOrganizerOf(client, ids, remote.calendarItemId, organizer),
+    calendarAddresses: await calendarAddressesOf(client, ids, remote.calendarItemId),
     master,
     exceptions,
     plainDays: days.plainDays,
-    cancelledDays,
+    cancelledStarts,
     guestsChange: await hasWaitingAttendeesChange(client, item.id),
   };
 }
@@ -345,21 +346,25 @@ function spaceEventContent(
   return { properties, personalValues };
 }
 
-/** The content of the series master or single Event: a day the member cancelled is an exception date of the space's. */
-function spaceMasterContent({ master, cancelledDays }: AttachPlan, privateDetails: boolean): SpaceEventContent {
-  const content = spaceEventContent(master, null, privateDetails);
-  if (cancelledDays.length === 0) return content;
-  const exceptionDates = exceptionDatesWith(master.item.properties, cancelledDays);
-  return {
-    ...content,
-    properties: { ...content.properties, [EVENT_EXCEPTION_DATES_PROPERTY_KEY]: exceptionDates },
-  };
+function spaceExceptionDates({ master, cancelledStarts, exceptions, plainDays }: AttachPlan): LocalStart[] {
+  const live = [...exceptions.map((day) => day.item), ...plainDays].map((item) => item.properties);
+  return listedDaysOfSeries(master.item.properties, cancelledStarts, live);
+}
+
+/** The content of the series master or single Event, with the days the space's series leaves out. */
+function spaceMasterContent(plan: AttachPlan, privateDetails: boolean): SpaceEventContent {
+  const content = spaceEventContent(plan.master, null, privateDetails);
+  const listed = spaceExceptionDates(plan);
+  const stored = readExceptionDates(plan.master.item.properties[EVENT_EXCEPTION_DATES_PROPERTY_KEY]) ?? [];
+  if (isDeepStrictEqual(listed, stored)) return content;
+  const exceptionDates = listed.length === 0 ? null : listed;
+  return { ...content, properties: { ...content.properties, [EVENT_EXCEPTION_DATES_PROPERTY_KEY]: exceptionDates } };
 }
 
 /** Whether the provider's version the last sync or push stored misses a day the space's series leaves out. */
-function hasUnsentCancellation({ master, cancelledDays }: AttachPlan): boolean {
-  const sent = readExceptionDates(snapshotFields(master.baseSnapshot).exceptionDates) ?? [];
-  return exceptionDatesWith(master.item.properties, cancelledDays).some((start) => !namesStart(sent, start));
+function hasUnsentCancellation(plan: AttachPlan): boolean {
+  const sent = readExceptionDates(snapshotFields(plan.master.baseSnapshot).exceptionDates) ?? [];
+  return spaceExceptionDates(plan).some((start) => !namesStart(sent, start));
 }
 
 interface SpaceWrite {
@@ -765,11 +770,11 @@ async function writeSpaceEvents(
     userId,
     role: "sourceOfTruth",
     calendarItemId: plan.calendarItemId,
-    ownOrganizer: plan.ownOrganizer,
     writable: true,
     privateDetails,
     merged: false,
   });
+  await putCalendarAddresses(client, attach.userId, plan.calendarItemId, plan.calendarAddresses);
   // The job goes on to pair the members itself.
   if (request !== null) await enqueueCalendarSpaceEventPairing(client, spaceId, { eventId: master.spaceEventId });
   return { eventId: master.spaceEventId, bindingId: binding.id, privateDetails, writes };
@@ -835,8 +840,8 @@ async function moveToSpace(
   )
     throw attachOutdated();
   // Cancelling an occurrence takes the series row first, which is held here.
-  const cancelledDays = await readCancelledDays(client, ids.eventsDatabaseId, plan.master.item);
-  if (!isDeepStrictEqual(cancelledDays, plan.cancelledDays)) throw attachOutdated();
+  const cancelledStarts = await readCancelledStarts(client, ids.eventsDatabaseId, plan.master.item);
+  if (!isDeepStrictEqual(cancelledStarts, plan.cancelledStarts)) throw attachOutdated();
   const binding = await getSpaceEventBindingById(client, spaceId, bindingId, { lock: "share" });
   if (binding?.state !== "active" || binding.role !== "sourceOfTruth" || binding.userId !== userId) {
     throw attachOutdated();

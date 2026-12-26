@@ -106,6 +106,10 @@ public enum ItemDetailsAction: Equatable, Sendable {
     case dismissMerge(proposalId: String)
     /// Closes the message of the merge state's refusal.
     case dismissMergeRefusal
+    /// Moves the item the shown offer is about to the other tenant.
+    case confirmMove
+    /// Takes down what is shown of a move.
+    case dismissMove
 }
 
 public enum ItemDetailsEffect: Equatable, Sendable {
@@ -116,4 +120,6 @@ public enum ItemDetailsEffect: Equatable, Sendable {
     case showPerson(personId: String)
     /// The personal event moved or was merged into the space, where it is the event `eventId`: the sheet closes.
     case sharedToSpace(spaceId: String, eventId: String)
+    /// The item is in another tenant now, `spaceId` `nil` for the personal one: the sheet is replaced.
+    case moved(itemId: String, spaceId: String?)
 }

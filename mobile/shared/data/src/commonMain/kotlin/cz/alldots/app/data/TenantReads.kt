@@ -30,10 +30,18 @@ internal class TenantReads(private val api: (Tenant) -> AuthenticatedApi) {
     private val itemApis = AtomicReference<Map<Tenant, Pair<Int, ItemsApi>>>(emptyMap())
 
     /**
-     * Sends [requests] side by side and answers them in their order. The answer of a space the device lost while its
-     * request was out is a failure, so nothing of a lost space is handed on.
+     * Sends [requests] side by side and answers them in their order; where a space is asked too, those a batch takes
+     * go out together ([batched]). The answer of a space the device lost while its request was out is a failure, so
+     * nothing of a lost space is handed on.
      */
-    suspend fun send(requests: List<TenantRequest>): List<ApiResponse> = coroutineScope {
+    suspend fun send(requests: List<TenantRequest>): List<ApiResponse> =
+        if (requests.all { it.tenant == Tenant.Personal }) {
+            sideBySide(requests)
+        } else {
+            api(Tenant.Personal).batched { sideBySide(requests) }
+        }
+
+    private suspend fun sideBySide(requests: List<TenantRequest>): List<ApiResponse> = coroutineScope {
         requests.map { request -> async { send(request) } }.awaitAll()
     }
 
@@ -51,8 +59,12 @@ internal class TenantReads(private val api: (Tenant) -> AuthenticatedApi) {
     /** How many times the device lost the space of [tenant]; `0` for the personal one. */
     fun epochOf(tenant: Tenant): Int = api(tenant).epochOf(tenant)
 
-    /** The id of the system database [key] of [tenant], remembered for the session. */
-    suspend fun databaseId(tenant: Tenant, key: String): RepositoryResult<String> = itemsOf(tenant).databaseId(key)
+    /**
+     * The id of the system database [key] of [tenant], as its kept schema names it, else read and remembered for the
+     * session.
+     */
+    suspend fun databaseId(tenant: Tenant, key: String): RepositoryResult<String> =
+        api(tenant).keptDatabaseId(key)?.let { RepositoryResult.Content(it) } ?: itemsOf(tenant).databaseId(key)
 
     private fun itemsOf(tenant: Tenant): ItemsApi {
         val tenantApi = api(tenant)

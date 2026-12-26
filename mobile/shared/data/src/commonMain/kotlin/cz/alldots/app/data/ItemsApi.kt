@@ -41,8 +41,12 @@ internal class ItemsApi(private val api: AuthenticatedApi) {
     }
 
     /** The id of the system database with [key], looking the databases up once when it is not known yet. */
+    @Suppress("ReturnCount") // Each early return is a case with nothing more to do.
     suspend fun databaseId(key: String): RepositoryResult<String> {
         known()?.get(key)?.let { return RepositoryResult.Content(it) }
+        // The lists of several tenants read a space's ids from its kept schema, so its databases may never have been
+        // read, and a write made offline has nothing else to go by.
+        if (api.spaceId != null) api.keptDatabaseId(key)?.let { return RepositoryResult.Content(it) }
         val failure = (databases() as? RepositoryResult.Failure)?.kind
         val id = known()?.get(key)
         return when {

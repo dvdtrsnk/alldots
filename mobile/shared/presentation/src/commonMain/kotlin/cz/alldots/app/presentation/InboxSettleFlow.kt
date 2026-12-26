@@ -37,7 +37,7 @@ internal class InboxSettleFlow(private val context: InboxFlowContext) {
         model.handled += 1
         context.render {
             val told = if (it.problem == InboxProblem.DECISION) it.copy(problem = null, problemFailure = null) else it
-            told.copy(result = outcome?.toResult(model.spaces))
+            told.copy(result = outcome?.toResult(model.owned))
         }
     }
 }

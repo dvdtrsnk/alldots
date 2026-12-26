@@ -11,6 +11,7 @@ import {
   type ResolvedHumanModuleAgentTool,
   type ResolvedModuleAgentTool,
 } from "../../agentTools/moduleAgentTools.js";
+import { createPatchAppModulesRouteHandler } from "../../appModules/appModulesRoutes.js";
 import { createUser } from "../../auth/usersStore.js";
 import { createChokePoint, type ChokePoint } from "../../chokePoint/chokePoint.js";
 import {
@@ -26,6 +27,8 @@ import { handleApprovalRequestExecuteTask } from "../../mcp/approvalRequestExecu
 import { getApprovalRequest, type ApprovalRequest } from "../../mcp/approvalRequestsStore.js";
 import { createModuleToolApprovalRequest } from "../../mcp/moduleToolApprovalRequest.js";
 import { CALENDARS_MODULE_ID } from "../../seed/calendarsKeys.js";
+import { INVITATIONS_MODULE_ID } from "../../seed/invitationsKeys.js";
+import { MOVIES_MODULE_ID } from "../../seed/libraryModuleKeys.js";
 import { seedSystem } from "../../seed/seedSystem.js";
 import { EVENTS_MODULE_ID, PROJECTS_MODULE_ID, TASKS_MODULE_ID } from "../../seed/tenDatabaseKeys.js";
 import { createRuntimeRolePool, createTestTenant, getTestPool, resetDatabase } from "../../testSupport/testDb.js";
@@ -662,6 +665,52 @@ describe("calendar agent tools (issue gh-1957)", () => {
       if (!found) throw new Error(`Tool ${name} is not offered to a session`);
       return runInTenant(tenant.id, () => found.invoke(args));
     }
+
+    it(`${RESPOND} hides a rollup over a switched-off app module from a run and a session, and shows it once on`, async () => {
+      const rollupKey = "shownProbeCount";
+      await runInTenant(home.id, async () => {
+        const databases = await cp.listDatabases();
+        const invitations = databases.find((row) => row.ownerModuleId === INVITATIONS_MODULE_ID);
+        const movies = databases.find((row) => row.ownerModuleId === MOVIES_MODULE_ID);
+        if (!invitations || !movies) throw new Error("A system database is missing");
+        // The schema of Invitations is locked; the test pool unlocks it so a rollup over Movies can be added.
+        await admin.query("UPDATE databases SET schema_locked = false WHERE id = $1", [invitations.id]);
+        await cp.createRelationProperty({
+          sourceDatabaseId: invitations.id,
+          key: "shownProbe",
+          name: "Shown probe",
+          targetDatabaseId: movies.id,
+          cardinality: "many_to_many",
+        });
+        await cp.createProperty({
+          databaseId: invitations.id,
+          key: rollupKey,
+          name: "Shown probe count",
+          type: "rollup",
+          config: { relationPropertyKey: "shownProbe", aggregation: "count" },
+        });
+      });
+      const answered = z.object({ computed: z.record(z.string(), z.unknown()) });
+      const computedOf = async (call: (args: unknown) => Promise<{ result: string }>): Promise<unknown> => {
+        const answer = await call({ invitationId: await invitation(home), response: "declined" });
+        return answered.parse(JSON.parse(answer.result)).computed[rollupKey];
+      };
+      const asRun = async (args: unknown) => {
+        const run = await tool(home, RESPOND);
+        return runInTenant(home.id, () => run.invoke(args));
+      };
+      const asSession = (args: unknown) => sessionCall(home, RESPOND, args);
+
+      for (const call of [asRun, asSession]) {
+        expect(await computedOf(call)).toEqual({ value: null, hidden: true });
+      }
+      await runInTenant(home.id, () =>
+        createPatchAppModulesRouteHandler(runtime)({ body: { modules: { movies: true } } }),
+      );
+      for (const call of [asRun, asSession]) {
+        expect(await computedOf(call)).not.toEqual({ value: null, hidden: true });
+      }
+    });
 
     async function requestCount(tenant: Tenant): Promise<number> {
       const { rows } = await admin.query("SELECT count(*)::int AS n FROM approval_requests WHERE tenant_id = $1", [

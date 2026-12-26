@@ -69,5 +69,8 @@ internal fun MailThreadDetailDto.toDomain() = MailThreadDetail(
     companyLink = links.company.toMailLink(),
     messages = messages.map { it.toDomain() },
     tasks = tasks.map { it.toDomain() },
-    spaceProject = spaceProject?.let { MailSpaceProject(it.spaceId, it.projectId) },
+    spaceProjects = (spaceProjects ?: listOfNotNull(spaceProject)).map { it.toDomain() },
+    suggestedProject = suggestedProject?.toDomain(),
 )
+
+private fun MailSpaceProjectDto.toDomain() = MailSpaceProject(spaceId, projectId)

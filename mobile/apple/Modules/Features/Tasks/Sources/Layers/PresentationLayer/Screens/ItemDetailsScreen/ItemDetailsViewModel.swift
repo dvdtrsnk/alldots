@@ -163,6 +163,7 @@ private extension ItemDetailsViewModel {
         case .deleted: deleted = true
         case .showPerson(let personId): router?.showPerson(personId: personId)
         case .sharedToSpace(let spaceId, let eventId): router?.showSharedEvent(spaceId: spaceId, eventId: eventId)
+        case .moved: break
         }
     }
 }

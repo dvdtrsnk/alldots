@@ -91,13 +91,19 @@ final class SharedJournalActionMappingTests: XCTestCase {
 
     func testEffectsMapEveryCase() {
         XCTAssertEqual(
-            SharedJournalScreenModel.effect(SharedSDK.JournalEffectOpenEvent(id: "e")),
+            SharedJournalScreenModel.effect(SharedSDK.JournalEffectOpenEvent(id: "e", spaceId: nil)),
             .openEvent(id: "e")
+        )
+        XCTAssertEqual(
+            SharedJournalScreenModel.effect(SharedSDK.JournalEffectOpenEvent(id: "e", spaceId: "s1")),
+            .openEvent(id: "e", spaceId: "s1")
         )
         XCTAssertEqual(SharedJournalScreenModel.effect(SharedSDK.JournalEffectOpenInbox.shared), .openInbox)
         XCTAssertEqual(
-            SharedJournalScreenModel.effect(SharedSDK.JournalEffectOpenItem(itemId: "t1", databaseKey: nil)),
-            .openItem(itemId: "t1", databaseKey: nil)
+            SharedJournalScreenModel.effect(
+                SharedSDK.JournalEffectOpenItem(itemId: "t1", databaseKey: nil, spaceId: "s1")
+            ),
+            .openItem(itemId: "t1", databaseKey: nil, spaceId: "s1")
         )
     }
 

@@ -6,6 +6,7 @@ import cz.alldots.app.core.StoredSession
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.SempProblemAction
 import cz.alldots.app.domain.SempProblemSeverity
+import cz.alldots.app.domain.Tenant
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
 import io.ktor.client.request.HttpRequestData
@@ -48,6 +49,20 @@ class HttpSempStatusRepositoryTest {
             respond(body, status, headersOf(HttpHeaders.ContentType, "application/json"))
         }
         return HttpSempStatusRepository(AuthenticatedApi(ApiClient(engine), storage) {})
+    }
+
+    @Test
+    fun `an action that opens a project names the space the server does`() = runTest {
+        fun action(id: String, space: String) = """{"kind":"openProject","target":"$id"$space}"""
+        val actions = listOf(action("a", ""","spaceId":"s1""""), action("b", ""","spaceId":null"""), action("c", ""))
+        val body = STATUS_BODY.replace("""{"kind":"openProject","target":"pr-1"}""", actions.joinToString(","))
+
+        val report = (repository(body).report() as RepositoryResult.Content).value
+
+        assertEquals(
+            listOf(Tenant.Space("s1"), null, null),
+            report.problems.flatMap { it.actions }.filterIsInstance<SempProblemAction.OpenProject>().map { it.tenant },
+        )
     }
 
     @Test

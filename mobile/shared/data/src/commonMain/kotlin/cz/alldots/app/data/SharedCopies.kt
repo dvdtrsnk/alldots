@@ -1,0 +1,46 @@
+package cz.alldots.app.data
+
+import cz.alldots.app.domain.RepositoryResult
+import cz.alldots.app.domain.Tenant
+import io.ktor.http.HttpMethod
+import kotlinx.serialization.Serializable
+import kotlin.concurrent.atomics.ExperimentalAtomicApi
+
+/** `GET /api/shared-projects/copies`: which items of a shared project are copies of the person's own. */
+@Serializable
+private data class CopiesDto(val copies: List<CopyDto>)
+
+@Serializable
+internal data class CopyDto(val spaceId: String, val originalId: String, val copyId: String)
+
+/** The copies the person's own people, companies, files and health records have in shared projects. */
+internal class CopyList(val copies: List<CopyDto> = emptyList()) {
+    val isEmpty: Boolean get() = copies.isEmpty()
+
+    private val originals: Map<String, String> = copies.associate { it.copyId to it.originalId }
+
+    fun originalOf(copyId: String): String? = originals[copyId]
+
+    /** The copies of [originalId], by the space each is in. */
+    fun of(originalId: String): Map<String, String> =
+        copies.filter { it.originalId == originalId }.associate { it.spaceId to it.copyId }
+}
+
+/**
+ * Reads the copies over the personal [api] when a list asks for them anew, and keeps what was read for the rest of the
+ * list's reads. A read that fails answers what an earlier one read, and nothing where there is none: a list rather
+ * shows an item twice than misses it.
+ */
+internal class SharedCopies(private val api: AuthenticatedApi, private val states: TenantStates) {
+    @OptIn(ExperimentalAtomicApi::class)
+    suspend fun copies(anew: Boolean): CopyList {
+        val state = states.of(Tenant.Personal)
+        val kept = state.copies.load()
+        return kept?.takeUnless { anew } ?: read()?.also(state.copies::store) ?: kept ?: CopyList()
+    }
+
+    private suspend fun read(): CopyList? {
+        val read = api.send(HttpMethod.Get, "/api/shared-projects/copies").decodeEveryField<CopiesDto>()
+        return (read as? RepositoryResult.Content)?.let { CopyList(it.value.copies) }
+    }
+}

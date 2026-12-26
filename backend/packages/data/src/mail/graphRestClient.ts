@@ -52,6 +52,7 @@ interface GraphMessageResource {
   bodyPreview?: string;
   body?: { contentType: string; content: string };
   receivedDateTime?: string;
+  sentDateTime?: string;
   internetMessageHeaders?: { name: string; value: string }[];
   hasAttachments?: boolean;
   isRead?: boolean;
@@ -231,6 +232,10 @@ export async function toGraphMessageContent(
   };
 }
 
+function graphDate(value: string | undefined): Date | undefined {
+  return value ? new Date(value) : undefined;
+}
+
 /** A message as a delta page lists it: envelope, threading and delivery headers and flags, no body. */
 export function toGraphMessageEnvelope(resource: GraphMessageResource): GraphMessageEnvelope {
   const referencesHeader = header(resource, "References");
@@ -250,7 +255,9 @@ export function toGraphMessageEnvelope(resource: GraphMessageResource): GraphMes
       bcc: toEnvelopeAddressList(resource.bccRecipients),
       ...(replyTo.length > 0 ? { replyTo } : {}),
     },
-    date: resource.receivedDateTime ? new Date(resource.receivedDateTime) : undefined,
+    // The `Date` header, as the other providers store it.
+    date: graphDate(resource.sentDateTime ?? resource.receivedDateTime),
+    receivedAt: graphDate(resource.receivedDateTime),
     deliveredToHeaders: headerValues(resource, "Delivered-To"),
     xOriginalTo: headerValues(resource, "X-Original-To")[0] ?? null,
     envelopeTo: headerValues(resource, "Envelope-To")[0] ?? null,
@@ -564,7 +571,7 @@ export class GraphRestClient implements GraphMailClient {
       ["@odata.deltaLink"]?: string;
     }>(
       url ??
-        `${BASE_URL}/messages/delta?$select=internetMessageId,subject,from,toRecipients,ccRecipients,bccRecipients,replyTo,bodyPreview,receivedDateTime,parentFolderId,internetMessageHeaders,hasAttachments,isRead,flag`,
+        `${BASE_URL}/messages/delta?$select=internetMessageId,subject,from,toRecipients,ccRecipients,bccRecipients,replyTo,bodyPreview,receivedDateTime,sentDateTime,parentFolderId,internetMessageHeaders,hasAttachments,isRead,flag`,
       410,
       `${GRAPH_IMMUTABLE_ID_PREFERENCE}, odata.maxpagesize=${GRAPH_DELTA_PAGE_SIZE}`,
     );

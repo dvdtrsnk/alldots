@@ -234,6 +234,20 @@ extension SceneWindow {
     }
 #endif
 
+#if !os(macOS)
+    extension SceneWindow {
+        /// The text field of the window whose text is `text`, however deep it lies.
+        func textField(reading text: String) -> UITextField? {
+            var views: [UIView] = window.map { [$0] } ?? []
+            while let view = views.popLast() {
+                if let field = view as? UITextField, field.text == text { return field }
+                views += view.subviews
+            }
+            return nil
+        }
+    }
+#endif
+
 /// Whether the shown view appeared.
 @MainActor
 private final class Appearance {

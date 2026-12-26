@@ -16,6 +16,7 @@ import cz.alldots.app.domain.SempStepStatus
 import cz.alldots.app.domain.SempThread
 import cz.alldots.app.domain.SempThreadKind
 import cz.alldots.app.domain.SempTimeline
+import cz.alldots.app.domain.spaceId
 import kotlinx.datetime.Instant
 import kotlin.time.Duration.Companion.seconds
 
@@ -215,6 +216,7 @@ private fun SempChange.toCard() = SempChangeCard(
     },
     label = label,
     active = active,
+    spaceId = tenant?.spaceId,
 )
 
 private fun SempContextRef.toChip() = SempChip(

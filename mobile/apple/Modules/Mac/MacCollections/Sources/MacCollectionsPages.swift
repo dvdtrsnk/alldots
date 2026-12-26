@@ -7,10 +7,13 @@ public enum MacCollectionsPages: MacAreaPages {
 
     public static func view(for destination: MacDestination, models: any ScreenModelFactory) -> AnyView? {
         switch destination {
-        case .collection(let target):
-            AnyView(MacCollectionPage(target: target, models: models))
-        case .collectionItem(let id, let databaseKey):
-            AnyView(MacItemPage(itemId: id, databaseKey: databaseKey, models: models))
+        case .collection(let target, let spaceId):
+            AnyView(MacCollectionPage(target: target, models: models.content(in: spaceId), sharing: models))
+        case .collectionItem(let id, let databaseKey, let spaceId):
+            AnyView(MacItemPage(
+                itemId: id, databaseKey: databaseKey, spaceId: spaceId, models: models.content(in: spaceId),
+                sharing: models
+            ))
         case .start, .inbox, .journal, .calendar, .invitations, .tasks, .item, .meeting, .note, .mail, .mailThread,
              .mailCompose, .projectMailSignals, .semp, .projectAgent, .habits, .habit, .sleep, .recordings, .transcript,
              .trash, .settings, .pending: nil
@@ -18,7 +21,7 @@ public enum MacCollectionsPages: MacAreaPages {
     }
 
     public static func quickCreate(_ what: MacQuickCreate, models: any ScreenModelFactory) -> AnyView? {
-        guard case .project(let parentId) = what else { return nil }
-        return AnyView(NewProjectPanel(parentId: parentId, models: models))
+        guard case .project(let parentId, let spaceId) = what else { return nil }
+        return AnyView(NewProjectPanel(parentId: parentId, models: models.content(in: spaceId)))
     }
 }

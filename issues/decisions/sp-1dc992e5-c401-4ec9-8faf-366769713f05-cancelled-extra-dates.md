@@ -40,6 +40,8 @@ On CalDAV what the app holds is the same with B2 as now in each of the 366 steps
 attempt broke hold on `b0a2e2fa7` and with B2. With B2 pass the tests of the CalDAV adapter, `boundEventKeptDays`, `occurrenceReset`, `boundCalendarWriteThrough`, `calendarEventPush`, `boundEventOverwrittenPush`, `boundEventCalendarMove`, `boundEventSeriesFuture`,
 `boundEventOccurrences`, `calendarPushReadsProvider`, `boundSeriesTakeover`, `calDavUnfinishedPass` and `calendarUnsentCopies`, unchanged. Of the Google adapter's three cases change, by the read that now comes first.
 
+> **Changed on 2026-12-25 by `sp-a57149da-b13d-4b9a-ba3e-1d40825664dc`.** The row NAME-1, NAME-2 no longer holds: after a new start time the regular occurrence of the day stays, and the exclusion of the extra date keeps its own start. This is the first half of A, the renaming of only the exclusions at the former start; the reading of the provider's lines and B2 stay as decided here.
+
 ## Decision and reason
 
 B2.
@@ -56,6 +58,8 @@ Two flows are worse than now on a CalDAV server, and are named as limits because
 - A series is moved to exactly the start of a live extra date, on a day it excludes itself, and away again. That extra date is lost.
 - An extra date with a version of its own is trashed in the personal calendar, the series gets another start time or rule, and the day is restored after that. The resource has the restored version as an override, with its text and time, but the date it belongs to is not in the list any more. In a space
   the restored day is an override of the regular occurrence, now and with B2.
+
+> **Changed on 2026-12-25 by `sp-a57149da-b13d-4b9a-ba3e-1d40825664dc`.** The last sentence no longer holds. In a space the restored extra date is written under its own start; as an override of the regular occurrence it took the regular meeting of that day out of the source's calendar.
 
 An independent reader checked the record, the decision and the raw results. From this come the condition that the Event's list does not name the date any more, the rule for a further `RRULE` of an Event without a rule, and the wider limit for a change between timed and all-day.
 

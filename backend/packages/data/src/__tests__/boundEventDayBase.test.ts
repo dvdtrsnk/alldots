@@ -1,4 +1,5 @@
 import "../domainWriteHooks.js";
+import { runQueuedPairingJobs } from "../testSupport/accountCalendarFixture.js";
 import type { Pool } from "pg";
 import { runAsSystem, runDetachedAsSystem, runInTenant } from "@alldots/shared";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
@@ -33,11 +34,18 @@ import { createRuntimeRolePool, getTestPool, resetDatabase } from "../testSuppor
 interface Hooks {
   /** Between the space's transaction of an exception that no item is joined to and the member's. */
   afterCreate: (() => Promise<unknown>) | null;
+  /** Whether `afterCreate` runs after a change of any kind. */
+  anyKind: boolean;
   /** Ends a pass once it has left a version to a merge, before it makes the move again. */
   stopBeforeRepeat: boolean;
   hasLeftVersion: boolean;
 }
-const HOOKS = vi.hoisted((): Hooks => ({ afterCreate: null, stopBeforeRepeat: false, hasLeftVersion: false }));
+const HOOKS = vi.hoisted((): Hooks => ({
+  afterCreate: null,
+  anyKind: false,
+  stopBeforeRepeat: false,
+  hasLeftVersion: false,
+}));
 vi.mock("../calendar/sync/boundEventSync.js", async (importOriginal) => {
   const original = await importOriginal<typeof import("../calendar/sync/boundEventSync.js")>();
   return {
@@ -50,7 +58,7 @@ vi.mock("../calendar/sync/boundEventSync.js", async (importOriginal) => {
       const change: BoundChange = args[1];
       const outcome = await original.applyBoundChangeInSpace(...args);
       const { afterCreate } = HOOKS;
-      if (change.kind === "create" && afterCreate !== null) {
+      if ((change.kind === "create" || HOOKS.anyKind) && afterCreate !== null) {
         HOOKS.afterCreate = null;
         await afterCreate();
       }
@@ -89,7 +97,7 @@ beforeAll(async () => {
   copies = boundDayCopies(admin, pool, worlds);
 });
 afterEach(async () => {
-  Object.assign(HOOKS, { afterCreate: null, stopBeforeRepeat: false, hasLeftVersion: false });
+  Object.assign(HOOKS, { afterCreate: null, anyKind: false, stopBeforeRepeat: false, hasLeftVersion: false });
   await closeServer?.();
   closeServer = null;
 });
@@ -130,6 +138,7 @@ describe("what the member changed of a day that the space has nothing of its own
     const third = await t.thirdCopy(weekly("third", {}, SHARED_UID), exceptionOf("third", DAY, AT_THREE, SHARED_UID));
     t.holder.fake.removeCalendar("second");
     await t.pass();
+    await runQueuedPairingJobs(admin, pool, t.world.space);
     await worlds.pass(third);
     expect(await t.shown()).toEqual(["15:00 Weekly"]);
 
@@ -268,7 +277,8 @@ describe("what the space gave the day itself", () => {
     await t.move(AT_FOUR);
 
     expect(await t.shown()).toEqual(["16:00 Board"]);
-    expect(await t.told()).toBe(0);
+    // The former source's day had a time of its own, which the new source's copy never had.
+    expect(await t.told()).toBe(isSetBack ? 0 : 1);
   });
 
   it.each([
@@ -400,8 +410,9 @@ describe("a day the space trashed, with the trash sent to the first source", () 
     await t.trash(id);
     expect(await t.pushToFirst(id)).toBe("sent");
     await t.move(AT_FOUR);
-    expect(await t.states()).toMatchObject([{ own: true, held: true }]);
-    if (isRace) HOOKS.afterCreate = () => runDetachedAsSystem("test", t.takeOver);
+    // The version is left for the space, under the trashed item of the day.
+    expect(await t.states()).toMatchObject([{ own: false, held: false }]);
+    if (isRace) Object.assign(HOOKS, { anyKind: true, afterCreate: () => runDetachedAsSystem("test", t.takeOver) });
     else await t.takeOver();
     await t.pass();
     await t.pass();
@@ -500,7 +511,8 @@ describe("a title the space gave a day that the member then sets back in the sou
       expect(t.atProvider()).toEqual({ name: "Retro", timeFrom: "15:00", place: "Room A" });
       await t.pass();
     } else {
-      expect(await t.shown()).toEqual(["09:00 Retro"]);
+      // A time that was left while the title waited is taken once no change keeps it out.
+      expect(await t.shown()).toEqual([`${sentTo === "none" || sentTo === "nothing" ? "15:00" : "09:00"} Retro`]);
     }
     t.setBack();
     await t.pass();
@@ -517,6 +529,7 @@ describe("a title the space gave a day that the member then sets back in the sou
     const seriesId = await worlds.attachRemote(world, a, weekly("weekly", {}, SHARED_UID));
     a.fake.removeCalendar("work");
     await worlds.pass(a);
+    await runQueuedPairingJobs(admin, pool, world.space);
     const id = (await worlds.openOccurrence(world, owner, seriesId, DAY)).item.id;
     await worlds.edit(world, owner, id, { name: "Retro" });
     const second = await worlds.secondAccount(a, "second");
@@ -602,6 +615,7 @@ describe("a time that a calendar brought to a day, which the member then sets ba
       expect(await t.shown()).toEqual([`${start} Weekly`]);
       b.fake.removeCalendar("work");
       await worlds.pass(b);
+      await runQueuedPairingJobs(admin, pool, t.world.space);
       expect(await sourcesOf(t.world, t.seriesId)).toEqual(["a second"]);
 
       t.setBack();
@@ -671,6 +685,7 @@ describe("a day whose id at a CalDAV server changes as its series moves", () => 
       takeOver: async () => {
         a.fake.removeCalendar("work");
         await worlds.pass(a);
+        await runQueuedPairingJobs(admin, pool, world.space);
         await pass();
       },
     };

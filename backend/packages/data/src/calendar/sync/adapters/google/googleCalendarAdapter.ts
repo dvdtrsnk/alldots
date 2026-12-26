@@ -353,7 +353,7 @@ export class GoogleCalendarAdapter implements CalendarSyncAdapter {
     const written =
       recurrence === undefined
         ? body
-        : { ...body, recurrence: [...recurrence, ...keptRecurrenceLines(existing, recurrence)] };
+        : { ...body, recurrence: [...recurrence, ...keptRecurrenceLines(existing, recurrence, body.start)] };
     return this.writeEvent(calendar, { method: "PATCH", eventId: existing.id, body: written, ifMatch }, signal);
   }
 

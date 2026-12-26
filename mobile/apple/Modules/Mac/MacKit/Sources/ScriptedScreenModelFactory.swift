@@ -65,6 +65,8 @@ public final class ScriptedScreenModelFactory: ScreenModelFactory {
     public var meeting: (@MainActor (String) -> any MeetingScreenModel)?
     public var projectSharing: (@MainActor (String) -> any ProjectSharingScreenModel)?
     public var projectInvitations: (@MainActor () -> any ProjectInvitationsScreenModel)?
+    public var space: (@MainActor (String) -> any SpaceScreenModelFactory)?
+    public var lostSpaces: (@MainActor () -> any LostSpacesModel)?
 
     // MARK: - Properties
     /// Every call of `startLiveUpdates()` (`true`) and `stopLiveUpdates()` (`false`), in order.
@@ -303,7 +305,6 @@ public final class ScriptedScreenModelFactory: ScreenModelFactory {
 }
 
 // MARK: - Shared spaces
-/// The Mac app has no screens of the shared spaces, so no test scripts these.
 extension ScriptedScreenModelFactory {
 
     public func makeSpaces() -> any SpacesScreenModel { real.makeSpaces() }
@@ -312,9 +313,11 @@ extension ScriptedScreenModelFactory {
         real.makeSpaceSettings(spaceId: spaceId)
     }
 
-    public func makeSpace(spaceId: String) -> any SpaceScreenModelFactory { real.makeSpace(spaceId: spaceId) }
+    public func makeSpace(spaceId: String) -> any SpaceScreenModelFactory {
+        space?(spaceId) ?? real.makeSpace(spaceId: spaceId)
+    }
 
-    public func makeLostSpaces() -> any LostSpacesModel { real.makeLostSpaces() }
+    public func makeLostSpaces() -> any LostSpacesModel { lostSpaces?() ?? real.makeLostSpaces() }
 }
 
 // MARK: - Sharing

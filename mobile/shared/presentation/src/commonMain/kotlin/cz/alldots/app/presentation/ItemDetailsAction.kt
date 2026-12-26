@@ -193,6 +193,12 @@ sealed interface ItemDetailsAction {
 
     /** Closes the message of [ItemDetailsState.mergeRefusal]. */
     data object DismissMergeRefusal : ItemDetailsAction
+
+    /** Moves the item the shown offer is about to the other tenant. */
+    data object ConfirmMove : ItemDetailsAction
+
+    /** Takes down what is shown of a move. */
+    data object DismissMove : ItemDetailsAction
 }
 
 sealed interface ItemDetailsEffect {
@@ -207,4 +213,7 @@ sealed interface ItemDetailsEffect {
      * closes.
      */
     data class SharedToSpace(val spaceId: String, val eventId: String) : ItemDetailsEffect
+
+    /** The item [itemId] is in another tenant now, [spaceId] `null` for the personal one: the sheet is replaced. */
+    data class Moved(val itemId: String, val spaceId: String?) : ItemDetailsEffect
 }

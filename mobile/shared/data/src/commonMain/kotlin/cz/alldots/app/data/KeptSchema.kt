@@ -11,6 +11,12 @@ internal suspend fun OfflineStore.keptSchema(account: String, space: String?): J
     answers.answer(account, ApiRequest(HttpMethod.Get, SCHEMA_PATH, space = space).key())
         ?.let { parseJsonObject(it.body) }
 
+/** The id of the system database [key] of the tenant of this api in its kept schema, or `null`. */
+internal suspend fun AuthenticatedApi.keptDatabaseId(key: String): String? {
+    val session = session() ?: return null
+    return offline?.store?.keptSchema(accountKey(session), spaceId)?.databases()?.get(key)
+}
+
 /**
  * The id the tenant [to] has for the database [databaseId] of the tenant [from], found by its key in the kept schema of
  * both; `null` when either does not tell.

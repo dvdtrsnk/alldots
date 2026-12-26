@@ -8,10 +8,14 @@ import {
   readExceptionDates,
 } from "../../calendar/syncedEventFields.js";
 import { baseFieldsOf, snapshotFields } from "../../calendar/sync/remoteEventPatch.js";
-import { takeDaysElsewhere } from "../../calendar/eventDaysElsewhereStore.js";
+import { occurrenceDayOf } from "../../calendar/cancelledOccurrences.js";
+import { takeDaysElsewhere, type DayElsewhere } from "../../calendar/eventDaysElsewhereStore.js";
+import { movedOriginalStart, repointPatch } from "../../calendar/eventSeriesFuture.js";
 import { randomUUID } from "node:crypto";
+import { logger } from "../../calendar/logger.js";
 import type { PoolClient } from "pg";
 import { endBindingsOfSpace } from "../../calendar/calendarBindingStore.js";
+import { EVENT_RECURRENCE_ID_PROPERTY_KEY } from "../../calendar/syncedEventKeys.js";
 import { isOwnCalendar } from "../../calendar/calendarRowHooks.js";
 import { deleteEventCalendarFacts } from "../../calendar/eventCalendarFactsStore.js";
 import { EVENT_SERIES_ID_PROPERTY_KEY, SUBSCRIBED_EVENT_KEY_PROPERTY_KEY } from "../../calendar/eventOccurrenceId.js";
@@ -107,7 +111,7 @@ async function bringEventsBack(
   events: readonly ReturnedEvent[],
   bindings: ReadonlyMap<string, OwnBinding>,
   pushes: readonly TakenBoundEventPush[],
-  daysElsewhere: ReadonlyMap<string, ReadonlySet<string>>,
+  daysElsewhere: readonly DayElsewhere[],
 ): Promise<void> {
   const ids = await resolveCalendarSyncIds(client);
   if (ids === null) throw new Error("The tenant has no calendar databases");
@@ -117,17 +121,53 @@ async function bringEventsBack(
   const followed = await followAgain(client, events, bindings, states);
   await placeInCalendars(client, ids, events, followed);
   await restoreCompanionKeys(client, transfer.spaceTenantId);
+  await followSplits(client, ids, daysElsewhere);
   await restoreDaysElsewhere(client, daysElsewhere, states);
   await handOverPushes(client, events, bindings, pushes);
+}
+
+/** The item of a day whose series was split in the space names the series and day that have it now. */
+async function followSplits(
+  client: PoolClient,
+  ids: CalendarSyncIds,
+  daysElsewhere: readonly DayElsewhere[],
+): Promise<void> {
+  for (const { seriesId, day, itemSeriesId, itemDay } of daysElsewhere) {
+    if (seriesId === itemSeriesId) continue;
+    const { rows } = await client.query<{ id: string; properties: Record<string, unknown> }>(
+      `SELECT id, properties FROM items
+        WHERE tenant_id = app_tenant_default() AND database_id = $1 AND deleted_at IS NULL AND properties->>$2 = $3
+        FOR UPDATE`,
+      [ids.eventsDatabaseId, EVENT_SERIES_ID_PROPERTY_KEY, itemSeriesId],
+    );
+    const item = rows.find((row) => occurrenceDayOf(row.properties) === itemDay);
+    if (item === undefined) continue;
+    const delta = (Date.parse(day) - Date.parse(itemDay)) / 86_400_000;
+    const originalStart = movedOriginalStart(item, delta);
+    const patch = {
+      ...repointPatch(item, seriesId, delta),
+      ...(originalStart === null ? {} : { [EVENT_RECURRENCE_ID_PROPERTY_KEY]: originalStart }),
+    };
+    const { rowCount } = await client.query(
+      `UPDATE items SET properties = properties || $2::jsonb, version = version + 1, updated_at = now()
+        WHERE tenant_id = app_tenant_default() AND id = $1`,
+      [item.id, JSON.stringify(patch)],
+    );
+    requireRowCount({ rowCount }, 1, "the return of a day of a split series");
+  }
 }
 
 /** A series and its day of another project are together again, unless the provider excludes the day too. */
 async function restoreDaysElsewhere(
   client: PoolClient,
-  daysElsewhere: ReadonlyMap<string, ReadonlySet<string>>,
+  daysElsewhere: readonly DayElsewhere[],
   states: readonly BoundRemoteEvent[],
 ): Promise<void> {
-  for (const [seriesId, days] of daysElsewhere) {
+  const bySeries = new Map<string, Set<string>>();
+  for (const { seriesId, day } of daysElsewhere) {
+    bySeries.set(seriesId, (bySeries.get(seriesId) ?? new Set<string>()).add(day));
+  }
+  for (const [seriesId, days] of bySeries) {
     const excluded = new Set(
       states
         .filter((state) => state.spaceEventId === seriesId)
@@ -151,7 +191,7 @@ async function restoreDaysElsewhere(
 }
 
 /** A companion that moved into the space is the page of its subscribed event again. */
-async function restoreCompanionKeys(client: PoolClient, spaceId: string): Promise<number> {
+async function restoreCompanionKeys(client: PoolClient, spaceId: string): Promise<void> {
   const companions = await takeSharedCompanions(client, spaceId);
   const result = await client.query(
     `UPDATE items SET properties = properties || jsonb_build_object($3::text, c.key)
@@ -159,8 +199,9 @@ async function restoreCompanionKeys(client: PoolClient, spaceId: string): Promis
       WHERE items.tenant_id = app_tenant_default() AND items.id = c.event_id`,
     [companions.map(({ eventId }) => eventId), companions.map(({ key }) => key), SUBSCRIBED_EVENT_KEY_PROPERTY_KEY],
   );
-  // Fewer than were taken when one was purged in the space meanwhile, which gets no key back.
-  return result.rowCount ?? 0;
+  // One purged in the space meanwhile gets no key back.
+  const purged = companions.length - (result.rowCount ?? 0);
+  if (purged > 0) logger.info({ spaceId, purged }, "A companion event was purged before its key was restored");
 }
 
 async function guardOwnAccounts(

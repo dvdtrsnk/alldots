@@ -34,6 +34,15 @@ internal sealed interface SyncFrame {
 
     /** An `invalidate` frame of scope `appModules`: an app module was switched on or off, by any device. */
     data object AppModulesChanged : SyncFrame
+
+    /** A `spaces` frame: the list of the spaces, a role in it or the list of the person's invitations changed. */
+    data object SpacesChanged : SyncFrame
+
+    /**
+     * A `doc:moved` frame: the item [itemId], whose page is open, is in the tenant [movedTo] now; the frame's space, if
+     * it names one, is the tenant it left.
+     */
+    data class DocMoved(val itemId: String, val movedTo: MovedTo) : SyncFrame
 }
 
 /** The databases, by canonical key, whose changes each topic follows. */
@@ -79,7 +88,8 @@ internal fun SyncFrame.topics(databaseKeys: Map<String, String>?): Set<SyncTopic
     is SyncFrame.MailThreadChanged -> setOf(SyncTopic.MAIL_THREADS)
     is SyncFrame.PageChanged, SyncFrame.SummaryChanged -> setOf(SyncTopic.ITEMS)
     SyncFrame.ApprovalsChanged -> setOf(SyncTopic.APPROVALS)
-    SyncFrame.AppModulesChanged -> SyncTopic.entries.toSet()
+    SyncFrame.AppModulesChanged, SyncFrame.SpacesChanged -> SyncTopic.entries.toSet()
+    is SyncFrame.DocMoved -> setOf(SyncTopic.ITEMS)
 }
 
 /** The topics of a change of the database with canonical [key] (`null` for a database without one). */
@@ -120,6 +130,8 @@ private fun frameOf(root: JsonObject): SyncFrame? =
             else -> null
         }
         "notification" -> (root["notification"] as? JsonObject)?.let(::notificationFrame)
+        "spaces" -> SyncFrame.SpacesChanged
+        "doc:moved" -> docMovedFrame(root)
         else -> null
     }
 
@@ -142,6 +154,19 @@ private fun relationFrame(frame: JsonObject): SyncFrame? {
 private fun docFrame(frame: JsonObject): SyncFrame? {
     val itemId = frame.text("itemId") ?: return null
     return if (frame.text("docId") != null) SyncFrame.PageChanged(itemId) else null
+}
+
+private fun docMovedFrame(frame: JsonObject): SyncFrame? {
+    val itemId = frame.text("itemId")
+    val valid = frame.text("docId") != null && itemId != null && "movedTo" in frame
+    if (!valid) return null
+    val target = frame["movedTo"]
+    val space = frame.text("movedTo")
+    return when {
+        target is JsonNull -> SyncFrame.DocMoved(itemId, MovedTo(null))
+        space != null && isServerId(space) -> SyncFrame.DocMoved(itemId, MovedTo(space))
+        else -> null
+    }
 }
 
 private fun notificationFrame(notification: JsonObject): SyncFrame? {

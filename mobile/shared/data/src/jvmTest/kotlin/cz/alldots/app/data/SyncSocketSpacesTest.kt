@@ -34,7 +34,7 @@ private fun noteFrame(spaceId: String?): String {
         """"updatedAt":"2026-11-20T10:00:00.000Z"}"""
 }
 
-internal class SyncSocketSpacesTest : SyncSocketHarness() {
+internal open class SyncSocketSpacesTest : SyncSocketHarness() {
     private val spaceRaises = listOf(SPACE_A, SPACE_B).associateWith { space ->
         SyncTopic.entries.associateWith { Channel<Unit>(Channel.UNLIMITED) }.also { channels ->
             channels.forEach { (topic, channel) ->
@@ -224,4 +224,19 @@ internal class SyncSocketSpacesTest : SyncSocketHarness() {
             assertEquals(setOf(SPACE_A to "", SPACE_B to "21"), spacesAsked(2))
             window.socket.stop()
         }
+}
+
+/** [SyncSocketSpacesTest] against a connect route that fails: every case holds as without the route. */
+internal class SyncSocketSpacesFailingConnectTest : SyncSocketSpacesTest() {
+    override fun breakConnect(server: FakeSyncServer) = server.failConnect()
+}
+
+internal class SyncSocketSpacesUnreadableConnectTest : SyncSocketSpacesTest() {
+    override fun breakConnect(server: FakeSyncServer) = server.garbleConnect()
+}
+
+internal class SyncSocketSpacesUnansweredConnectTest : SyncSocketSpacesTest() {
+    override val connectTimeoutMillis = 500L
+
+    override fun breakConnect(server: FakeSyncServer) = server.stallConnect()
 }

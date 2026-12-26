@@ -43,6 +43,19 @@ final class SettingsPagesLogicTests: XCTestCase {
         XCTAssertEqual(TrashEntry.entries(of: state).map(\.detail), ["Tasks"])
         state.tab = .databases
         XCTAssertEqual(TrashEntry.entries(of: state).map(\.id), ["d"])
+
+        state.items = [TrashItemRow(
+            id: "i", title: "", databaseKey: "tasks", databaseName: "Tasks", deletedAt: "never", daysLeft: 3,
+            projectName: "Chata"
+        )]
+        state.databases = [TrashDatabaseRow(
+            id: "d", name: "Wines", itemCount: 4, archivedAt: "", daysLeft: nil, projectName: "Chata"
+        )]
+        state.tab = .items
+        XCTAssertEqual(TrashEntry.entries(of: state).map(\.detail), ["Tasks · Chata"])
+        state.tab = .databases
+        XCTAssertTrue(TrashEntry.entries(of: state).allSatisfy { $0.detail.hasSuffix(" · Chata") })
+        XCTAssertEqual(TrashEntry.entries(of: state).count, 1)
     }
 
     func testTheArrowsGoIntoTheTrashOfTheSettingsWindowAndBack() {

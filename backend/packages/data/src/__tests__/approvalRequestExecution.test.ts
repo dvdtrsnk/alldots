@@ -34,6 +34,7 @@ import { handleApprovalRequestExecuteTask } from "../mcp/approvalRequestExecutio
 import { createCoreTaskList } from "../worker.js";
 import { createActionRegistry } from "../scheduler/actions.js";
 import { setInvalidationHook, setSempThreadInvalidationHook } from "../realtimeHook.js";
+import { createTestProjectItem } from "../testSupport/projectFixtures.js";
 
 const SEARCH_TOOL: ContractServerTool = {
   name: "search_web",
@@ -113,7 +114,7 @@ async function createGrantedTool(contractServer: McpContractServer) {
     toolSchema: SEARCH_TOOL.inputSchema,
     description: SEARCH_TOOL.description ?? null,
   });
-  const projectItemId = randomUUID();
+  const projectItemId = await createTestProjectItem(pool);
   await withTransaction(pool, (client) =>
     setProjectMcpGrantForAgentPage(client, { projectItemId, mcpToolRegistrationId: registration.id, granted: true }),
   );

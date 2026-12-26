@@ -15,7 +15,8 @@ enum class MailAttachmentSavePhase { IDLE, SAVING, SAVED, FAILED }
 /**
  * A file attached to a message; the project it is stored under follows the thread's until someone changes it.
  * [fileItemId] is the Files item it is saved as, which opens it; without one it can be saved. [saveFailure] and
- * [saveUnavailable] say why the last save failed. [spaceCopy] is its copy into the space the thread is linked to now.
+ * [saveUnavailable] say why the last save failed. [spaceCopies] are its copies into
+ * the projects the thread is linked to, by project; a project without an entry has none.
  */
 data class MailAttachmentItem(
     val attachmentId: String,
@@ -27,7 +28,7 @@ data class MailAttachmentItem(
     val savePhase: MailAttachmentSavePhase,
     val saveFailure: FailureKind?,
     val saveUnavailable: MailContentUnavailable?,
-    val spaceCopy: MailAttachmentCopy,
+    val spaceCopies: Map<MailSpaceProjectRef, MailAttachmentCopy> = emptyMap(),
 )
 
 /**
@@ -168,8 +169,12 @@ sealed interface MailThreadAction {
     /** Saves an attachment of a message into Files. */
     data class SaveAttachment(val emailId: String, val attachmentId: String) : Fetch
 
-    /** Copies an attachment of a message into the space the thread is linked to. */
-    data class CopyAttachment(val emailId: String, val attachmentId: String) : MailThreadAction
+    /** Copies an attachment of a message into [project], one of the shared projects the thread is linked to. */
+    data class CopyAttachment(
+        val emailId: String,
+        val attachmentId: String,
+        val project: MailSpaceProjectRef,
+    ) : MailThreadAction
     data class Space(val action: MailThreadSpaceAction) : MailThreadAction
     data object ToggleFlag : MailThreadAction
 

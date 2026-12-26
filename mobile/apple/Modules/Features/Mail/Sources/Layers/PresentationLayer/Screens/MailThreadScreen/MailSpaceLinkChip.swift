@@ -2,9 +2,9 @@ import CoreKit
 import DesignSystem
 import SwiftUI
 
-/// The project of a space the thread is linked to, as a capsule beside the thread's own project. A tap on it opens the
-/// project in its space, links the thread to another project or removes the link. A thread without a link has a capsule
-/// that offers one, to a person who owns a space.
+/// The shared projects of the thread, as capsules beside the thread's own project: one for each project the thread is
+/// linked to, with a menu that opens the project or removes the link, one that adds the suggested project, and one that
+/// offers the choice to a person who may edit a shared project.
 struct MailSpaceLinkChip: View {
 
     // MARK: - Dependencies
@@ -13,15 +13,25 @@ struct MailSpaceLinkChip: View {
 
     // MARK: - Body
     var body: some View {
-        if let link = state.link {
+        ForEach(state.links, id: \.project) { link in
             Menu { choices(link) } label: { label(link.title, symbol: symbol(link)) }
                 .buttonStyle(.plain)
                 .disabled(state.writingLink)
                 .accessibilityLabel(Text(verbatim: link.accessibilityText))
                 .accessibilityIdentifier(MailIdentifiers.spaceLink)
-        } else if !state.spaces.isEmpty {
+        }
+        if let suggested = state.suggested {
+            let project = suggested.project
+            Button { send(.space(.link(spaceId: project.spaceId, projectId: project.projectId))) } label: {
+                label(suggested.title, symbol: "person.2.badge.plus")
+            }
+            .buttonStyle(.plain)
+            .disabled(state.writingLink)
+            .accessibilityIdentifier(MailIdentifiers.spaceLinkSuggestion)
+        }
+        if state.canLink {
             Button { send(.space(.openPicker)) } label: {
-                label(String(localized: "mail.space.link", bundle: .module), symbol: "person.2.badge.plus")
+                label(String(localized: "mail.space.link", bundle: .module), symbol: "plus")
             }
             .buttonStyle(.plain)
             .disabled(state.writingLink)
@@ -41,13 +51,7 @@ private extension MailSpaceLinkChip {
             }
             .accessibilityIdentifier(MailIdentifiers.spaceLinkOpen)
         }
-        if !state.spaces.isEmpty {
-            Button { send(.space(.openPicker)) } label: {
-                Label { Text("mail.space.change", bundle: .module) } icon: { Image(systemName: "pencil") }
-            }
-            .accessibilityIdentifier(MailIdentifiers.spaceLinkChange)
-        }
-        Button(role: .destructive) { send(.space(.unlink)) } label: {
+        Button(role: .destructive) { send(.space(.unlink(link.project))) } label: {
             Label { Text("mail.space.remove", bundle: .module) } icon: { Image(systemName: "xmark") }
         }
         .accessibilityIdentifier(MailIdentifiers.spaceLinkRemove)

@@ -198,6 +198,18 @@ public struct SempAgentRunRow: Equatable, Identifiable, Sendable {
     }
 }
 
+/// The instructions waiting to be accepted or discarded, as one Markdown text.
+public struct SempProposedText: Equatable, Sendable {
+
+    public let text: String
+    public let savedByName: String?
+
+    public init(text: String, savedByName: String?) {
+        self.text = text
+        self.savedByName = savedByName
+    }
+}
+
 /// The page of a project's agent. `sections` are the instructions as the person wrote them here, saved or not, else as
 /// the server has them. `canEdit` says whether the person may edit the instructions and the automatic tasks and decide
 /// a finding, `canAnswerFinding` whether they can right now, which they cannot while instructions are being saved or
@@ -228,6 +240,10 @@ public struct SempProjectAgentState: Equatable, Sendable {
     public var hasUnsavedInstructions: Bool
     /// The parts written here that newer instructions took the place of; they are kept until the next save.
     public var refusedInstructions: [SempSection: String]
+    /// What others proposed for the instructions; only in the person's own project, while they may edit.
+    public var proposed: SempProposedText?
+    /// While the proposal is being accepted or discarded.
+    public var answeringProposal: Bool
 
     public init(
         phase: SempPhase,
@@ -248,7 +264,9 @@ public struct SempProjectAgentState: Equatable, Sendable {
         partialFailure: Bool = false,
         changeFailed: Bool = false,
         hasUnsavedInstructions: Bool = false,
-        refusedInstructions: [SempSection: String] = [:]
+        refusedInstructions: [SempSection: String] = [:],
+        proposed: SempProposedText? = nil,
+        answeringProposal: Bool = false
     ) {
         self.phase = phase
         self.projectName = projectName
@@ -269,6 +287,8 @@ public struct SempProjectAgentState: Equatable, Sendable {
         self.changeFailed = changeFailed
         self.hasUnsavedInstructions = hasUnsavedInstructions
         self.refusedInstructions = refusedInstructions
+        self.proposed = proposed
+        self.answeringProposal = answeringProposal
     }
 }
 
@@ -309,6 +329,9 @@ public enum SempProjectAgentAction: Equatable, Sendable {
     /// it. A changed `text` gives way when the section holds another one by now.
     case saveSection(SempSection, from: String, text: String)
     case retrySave
+    /// Takes what is proposed as the instructions; it replaces all four parts.
+    case acceptProposal
+    case discardProposal
     case resolveDrift(SempDriftAnswer)
     case setTool(registrationId: String, granted: Bool)
     case setTask(taskId: String, enabled: Bool)

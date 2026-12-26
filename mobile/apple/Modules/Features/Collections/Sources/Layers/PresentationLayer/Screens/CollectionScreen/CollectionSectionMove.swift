@@ -16,17 +16,11 @@ extension View {
     }
 
     /// Takes the rows dropped on this section into it, tinted while a drag is over it.
-    @ViewBuilder
     func sectionDropDestination(
         _ section: CollectionSection,
-        isEnabled: Bool = true,
         send: @escaping (CollectionAction) -> Void
     ) -> some View {
-        if isEnabled {
-            modifier(CollectionSectionDrop(section: section, send: send))
-        } else {
-            self
-        }
+        modifier(CollectionSectionDrop(section: section, send: send))
     }
 }
 

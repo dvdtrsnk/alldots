@@ -177,8 +177,13 @@ describe("bespoke listeners run in the caller's tenant or an explicit system sco
       const firstTenant = recorded.findIndex((scope) => scope?.kind !== "system");
       expect(firstTenant, "expected at least one statement after the session lookup").toBeGreaterThan(0);
       expect(recorded.slice(0, firstTenant).every((scope) => scope?.kind === "system")).toBe(true);
+      // A page route that finds no item looks for one that moved, which reads the caller's memberships as the system.
+      const looksElsewhere = route.path.startsWith("/api/items/") && route.path.includes("/page");
       expect(recorded.slice(firstTenant)).toSatisfy((rest: (TenantScope | undefined)[]) =>
-        rest.every((scope) => scope?.kind === "tenant" && scope.tenantId === tenantId),
+        rest.every(
+          (scope) =>
+            (scope?.kind === "tenant" && scope.tenantId === tenantId) || (looksElsewhere && scope?.kind === "system"),
+        ),
       );
     });
 

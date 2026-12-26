@@ -42,19 +42,25 @@ function findUnmatchedRoutes(
     .map(({ method, path }) => ({ method, path }));
 }
 
-/** Routes whose `space` differs from that of every matching `surface: "api"` entry. */
+/**
+ * Routes whose `space` differs from that of a `surface: "api"` entry they answer. An entry is answered by the first
+ * declared route that matches it, so a static route is not also held against a later `:param` one.
+ */
 function findSpaceDisagreements(
   definitions: readonly MountedRoute[],
   matrix: readonly RouteMatrixEntry[],
 ): MountedRoute[] {
-  const apiEntries = matrix.filter((candidate) => candidate.surface === "api");
+  const patterns = definitions.map((definition) => ({ definition, pattern: pathPatternToRegExp(definition.path) }));
+  const disagreeing = new Set<MountedRoute>();
+  for (const candidate of matrix.filter((entry) => entry.surface === "api")) {
+    const path = candidate.path.split("?")[0]!;
+    const answering = patterns.find(
+      ({ definition, pattern }) => definition.method === candidate.method && pattern.test(path),
+    )?.definition;
+    if (answering && answering.space !== candidate.space) disagreeing.add(answering);
+  }
   return definitions
-    .filter((definition) => {
-      const pattern = pathPatternToRegExp(definition.path);
-      return apiEntries
-        .filter((candidate) => candidate.method === definition.method && pattern.test(candidate.path.split("?")[0]!))
-        .some((candidate) => candidate.space !== definition.space);
-    })
+    .filter((definition) => disagreeing.has(definition))
     .map(({ method, path, space }) => ({ method, path, space }));
 }
 
@@ -89,6 +95,18 @@ describe("findSpaceDisagreements", () => {
     );
 
     expect(found.length > 0).toBe(disagrees);
+  });
+
+  it("holds an entry only against the first declared route that matches it", () => {
+    const found = findSpaceDisagreements(
+      [
+        { method: "GET", path: "/api/x/static", space: undefined },
+        { method: "GET", path: "/api/x/:id", space: "read" },
+      ],
+      [entry("GET", "/api/x/static"), entry("GET", "/api/x/1", "api", "read")],
+    );
+
+    expect(found).toEqual([]);
   });
 });
 

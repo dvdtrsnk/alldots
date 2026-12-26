@@ -10,6 +10,12 @@ interface CollectionReads {
 
     suspend fun refreshSchema(): RepositoryResult<CollectionSchema>
 
+    /**
+     * [database] with the options the reads noted for it since [schema] answered, of the items of other tenants. It
+     * asks the server for nothing.
+     */
+    val withNotedOptions: (CollectionDatabase) -> CollectionDatabase get() = { it }
+
     suspend fun query(database: CollectionDatabase, query: CollectionQuery): RepositoryResult<CollectionPage>
 
     /** The choices of each property in [propertyKeys] under [query]'s filter, each facet ignoring its own selection. */
@@ -31,6 +37,10 @@ interface CollectionReads {
      * project's own items. It changes nothing for any other item.
      */
     suspend fun related(itemId: String, includeSubprojects: Boolean): RepositoryResult<List<RelatedCollection>>
+
+    /** [related], with the shared projects whose part of it is missing. */
+    suspend fun relatedAnswer(itemId: String, includeSubprojects: Boolean): RepositoryResult<RelatedAnswer> =
+        related(itemId, includeSubprojects).map { RelatedAnswer(it) }
 
     /** What deleting the item would reach; it changes nothing. */
     suspend fun deleteImpact(itemId: String): RepositoryResult<DeleteImpact>

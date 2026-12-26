@@ -7,12 +7,12 @@ import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import type { PoolClient } from "pg";
 import { CORE_TASK_NAMES } from "@alldots/queue";
-import { insertActiveSpaceEventBinding } from "../../calendar/calendarBindingStore.js";
+import { insertActiveSpaceEventBinding, putCalendarAddresses } from "../../calendar/calendarBindingStore.js";
 import {
-  exceptionDatesWith,
+  exceptionDatesWithStarts,
   namesStart,
   occurrenceDayOf,
-  readCancelledDays,
+  readCancelledStarts,
 } from "../../calendar/cancelledOccurrences.js";
 import { EVENT_SERIES_ID_PROPERTY_KEY } from "../../calendar/eventOccurrenceId.js";
 import { deleteProposalsOfEvents } from "../../calendar/eventMergeProposals.js";
@@ -174,6 +174,8 @@ interface TakenSeries {
   cancels: boolean;
 }
 
+const isGivenUp = (push: TakenEventPush): boolean => push.status === "conflict" || push.status === "failed";
+
 const text = (value: unknown): string | null => (typeof value === "string" && value !== "" ? value : null);
 
 /**
@@ -183,9 +185,9 @@ const text = (value: unknown): string | null => (typeof value === "string" && va
  */
 async function readLeftOutDays(client: PoolClient, { master, days, kind }: MovedSeries) {
   if (!isEventSeriesRow(master.properties)) return { exceptionDates: null, cancels: false, daysElsewhere: [] };
-  const cancelled = await readCancelledDays(client, master.databaseId, master);
+  const cancelled = await readCancelledStarts(client, master.databaseId, master);
   const elsewhere = await readDaysLeftBehind(client, master, days);
-  const exceptionDates = exceptionDatesWith(master.properties, [...cancelled, ...elsewhere]);
+  const exceptionDates = exceptionDatesWithStarts(master.properties, [...cancelled, ...elsewhere]);
   let cancels = false;
   if (kind.kind === "bound") {
     const remote = await getEventRemoteState(client, master.id);
@@ -194,9 +196,9 @@ async function readLeftOutDays(client: PoolClient, { master, days, kind }: Moved
       readExceptionDates(
         typeof fields === "object" && fields !== null && "exceptionDates" in fields ? fields.exceptionDates : null,
       ) ?? [];
-    cancels = exceptionDatesWith(master.properties, cancelled).some((start) => !namesStart(sent, start));
+    cancels = exceptionDatesWithStarts(master.properties, cancelled).some((start) => !namesStart(sent, start));
   }
-  return { exceptionDates, cancels, daysElsewhere: kind.kind === "bound" ? elsewhere : [] };
+  return { exceptionDates, cancels, daysElsewhere: elsewhere };
 }
 
 async function takeEvents(half: TransferHalf, set: ProjectSet, target: SystemSchema): Promise<PartInsert> {
@@ -245,6 +247,10 @@ async function takeEvents(half: TransferHalf, set: ProjectSet, target: SystemSch
     // A locked series records no change for its source at the move, so what waits has to reach the provider first.
     if (kind.kind === "bound" && kind.facts !== null && pushes.some((push) => push.status === "pending")) {
       throw new NotPreparedError("an event waits to reach its provider");
+    }
+    // A mirror has no push state, so a change that was given up could be shown nowhere in the space.
+    if (kind.kind === "bound" && kind.facts !== null && kind.role === "mirror" && pushes.some(isGivenUp)) {
+      throw projectNotShareable("calendarEvents");
     }
     taken.push({ series: moved, pushes, cancels, daysElsewhere });
   }
@@ -404,10 +410,12 @@ async function bindInSpace({ client, transfer }: TransferHalf, taken: readonly T
       writable: kind.writable,
       privateDetails: false,
       merged: false,
-      ownOrganizer: kind.ownOrganizer,
     });
-    // A locked series sends nothing at the move: not to a mirror, and nothing its guests would be told of.
-    if (kind.facts !== null) {
+    await putCalendarAddresses(client, transfer.ownerUserId, kind.calendarItemId, kind.calendarAddresses);
+    // A locked series sends nothing at the move: not to a mirror, and nothing its guests would be told of. A push that
+    // was given up stays shown on the source.
+    const locked = kind.facts !== null;
+    if (locked && kind.role === "mirror") {
       await enqueueCalendarSpaceEventPairing(client, spaceId, { eventId: masterId });
       continue;
     }
@@ -416,21 +424,21 @@ async function bindInSpace({ client, transfer }: TransferHalf, taken: readonly T
     for (const push of pushes) {
       if (!moving.has(push.eventItemId) || push.status === "sent") continue;
       if (push.eventItemId === masterId) masterPush = push.status;
-      if (push.status === "pending") {
-        await recordBoundEventPushIntent(client, push.eventItemId, "update", binding.id, {
-          restoresDay: isRestoredDayCode(push.lastErrorCode),
-        });
-        await enqueueCalendarBoundEventPush(client, push.eventItemId);
-      } else {
+      if (push.status !== "pending") {
         await insertSettledBoundEventPush(client, push.eventItemId, binding.id, {
           status: push.status,
           errorCode: push.lastErrorCode,
         });
+      } else if (!locked) {
+        await recordBoundEventPushIntent(client, push.eventItemId, "update", binding.id, {
+          restoresDay: isRestoredDayCode(push.lastErrorCode),
+        });
+        await enqueueCalendarBoundEventPush(client, push.eventItemId);
       }
     }
     // A cancellation that waits is sent also beside a push of the series that is held in conflict or failed.
     const cancellationWaits = pushes.some((push) => !moving.has(push.eventItemId) && push.status === "pending");
-    if (cancels && masterPush !== "pending" && (cancellationWaits || masterPush === null)) {
+    if (!locked && cancels && masterPush !== "pending" && (cancellationWaits || masterPush === null)) {
       await recordBoundEventPushIntent(client, masterId, "update", binding.id);
       await enqueueCalendarBoundEventPush(client, masterId);
     }
@@ -458,12 +466,22 @@ export const eventsPart: TransferPart = {
           base_snapshot: [],
           space_tenant_id: { holds: ["tenant"], never: "names the space the event already is in" },
           space_event_id: { holds: ["item"], never: "names an event of a space" },
-          kept_days: [],
+        },
+      },
+      bound_event_kept_days: {
+        class: "refused",
+        columns: {
+          account_item_id: { holds: ["item"], never: "names a calendar account, which never moves" },
+          space_tenant_id: { holds: ["tenant"], never: "names the space of the bound series" },
+          space_event_id: { holds: ["item"], never: "names an event of a space" },
+          kept: [],
+          base: [],
+          trashed: [],
         },
       },
       bound_event_sync_records: {
         class: "refused",
-        columns: { event_item_id: "item", binding_id: [], fingerprint: [] },
+        columns: { event_item_id: "item", binding_id: [], fingerprint: [], replaced_values: [] },
       },
       event_merge_proposals: {
         class: "rebuilt",
@@ -474,7 +492,21 @@ export const eventsPart: TransferPart = {
           space_event_id: { holds: ["item"], never: "names an event of a space" },
         },
       },
-      event_days_elsewhere: { class: "rebuilt", columns: { series_id: "item" } },
+      event_days_elsewhere: {
+        class: "rebuilt",
+        columns: {
+          series_id: "item",
+          item_series_id: { holds: ["item"], never: "names the series the day's item names, which keeps its id" },
+        },
+      },
+      member_calendar_addresses: {
+        class: "rebuilt",
+        columns: {
+          user_id: "user",
+          calendar_item_id: { holds: ["item"], never: "a calendar never moves" },
+          addresses: [],
+        },
+      },
       event_calendar_facts: {
         class: "rebuilt",
         columns: {

@@ -17,7 +17,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
-private const val AT_SPACE = "confirm a v0 s1/p1"
+private const val AT_SPACE = "confirm a v0 s1/g1"
 private const val AT_SERVER = "confirm a v0 null"
 private const val DISCARD_AT_SERVER = "reject a v0"
 private const val PERSONAL = "confirm a null"
@@ -218,8 +218,7 @@ class InboxDecisionStatesTest : InboxSpaceFixture() {
 
     private fun TestScope.decide(vm: InboxViewModel, decision: Decision) {
         if (decision == Decision.PERSONAL) {
-            vm.onAction(InboxAction.OpenDestinations("a"))
-            vm.onAction(InboxAction.PickSpace(null))
+            choosePersonal(vm)
         }
         vm.onAction(if (decision == Decision.DISCARD) InboxAction.Reject else InboxAction.Approve)
         runCurrent()

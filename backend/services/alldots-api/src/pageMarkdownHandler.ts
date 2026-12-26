@@ -9,6 +9,7 @@ import {
 } from "@alldots/data";
 import type { GenericOperationGateway } from "@alldots/application";
 import { runInTenant, type CapabilityId, type GenericApplicationPort } from "@alldots/shared";
+import { refuseMovedPage, writeMovedPage } from "./adapter/movedPages.js";
 import { openRequestScope, type RequestScope } from "./adapter/requestScope.js";
 import { dispatchGenericOperation, restActor } from "./adapter/genericBinding.js";
 import { statusForError, toErrorResponseBody } from "./adapter/errorContract.js";
@@ -42,16 +43,20 @@ export function createPageMarkdownRequestListener(pool: Pool, service: GenericAp
   async function handleRequest(req: IncomingMessage, res: ServerResponse, spaceId: string | undefined): Promise<void> {
     const url = new URL(req.url ?? "/", "http://localhost");
     try {
-      const { identity, run } = await openRequestScope(pool, req, spaceId, "read");
-      const page = await run(async () => {
-        const match = PAGE_MARKDOWN_PATH.exec(url.pathname);
-        // Group 1 of PAGE_MARKDOWN_PATH is not optional.
-        const itemId = assertUuid(match?.[1] ?? "", "id");
-        return dispatchGenericOperation(service, "page.get", restActor(identity.user.id), {
-          itemId,
-          format: "markdown",
-        });
-      });
+      // Group 1 of PAGE_MARKDOWN_PATH is not optional.
+      const rawItemId = PAGE_MARKDOWN_PATH.exec(url.pathname)?.[1] ?? "";
+      const read = async () => {
+        const { identity, run } = await openRequestScope(pool, req, spaceId, "read");
+        return run(async () =>
+          dispatchGenericOperation(service, "page.get", restActor(identity.user.id), {
+            itemId: assertUuid(rawItemId, "id"),
+            format: "markdown",
+          }),
+        );
+      };
+      const page = await read().catch((error: unknown) =>
+        refuseMovedPage(pool, { req, res, spaceId, itemId: rawItemId.toLowerCase() }, error),
+      );
       if (!("markdown" in page)) throw new Error("page.get answered a summary for the markdown format");
       res.writeHead(200, {
         "Content-Type": "text/markdown; charset=utf-8",
@@ -129,6 +134,13 @@ export function isPageInsertPath(pathname: string): boolean {
   return PAGE_INSERT_PATH.test(pathname);
 }
 
+async function readInsertBody(req: IncomingMessage): Promise<Record<string, unknown>> {
+  const body = requireJsonObjectBody(await readJsonBody(req, { maxBytes: MAX_INSERT_BODY_BYTES }));
+  const unexpected = Object.keys(body).find((key) => !["placement", "markdown", "blockIds"].includes(key));
+  if (unexpected !== undefined) throw new ValidationError("Unexpected insert field", { field: unexpected });
+  return body;
+}
+
 /**
  * A bespoke listener because it accepts two kinds of caller:
  * - an MCP run credential (resolved by `resolveRunCredentialCaller`, as for `/mcp`), written
@@ -147,18 +159,47 @@ export function createPageInsertRequestListener(
   async function handleRequest(req: IncomingMessage, res: ServerResponse, spaceId: string | undefined): Promise<void> {
     const url = new URL(req.url ?? "/", "http://localhost");
     try {
-      const { credentialCaller, userId, run } = await resolvePageWriteCaller(pool, req, grantedCapabilities, spaceId);
-      const inserted = await run(async () => {
-        const body = requireJsonObjectBody(await readJsonBody(req, { maxBytes: MAX_INSERT_BODY_BYTES }));
-        const unexpected = Object.keys(body).find((key) => !["placement", "markdown", "blockIds"].includes(key));
-        if (unexpected !== undefined) throw new ValidationError("Unexpected insert field", { field: unexpected });
-        // Group 1 of PAGE_INSERT_PATH is not optional.
-        const itemId = assertUuid(PAGE_INSERT_PATH.exec(url.pathname)?.[1] ?? "", "id");
-        const input = { itemId, placement: body.placement, markdown: body.markdown, blockIds: body.blockIds };
+      // Group 1 of PAGE_INSERT_PATH is not optional.
+      const rawItemId = PAGE_INSERT_PATH.exec(url.pathname)?.[1] ?? "";
+      let body: Record<string, unknown> | undefined;
+      const insert = (actorId: string, credentialCaller: RunCredentialCaller | null, markdown: unknown) => {
+        const input = {
+          itemId: assertUuid(rawItemId, "id"),
+          placement: body?.placement,
+          markdown,
+          blockIds: body?.blockIds,
+        };
         return retryingTransientConflicts(() =>
           credentialCaller !== null
             ? gateway.invoke("page.insert", credentialCaller.actor, credentialCaller.capabilities, input)
-            : dispatchGenericOperation(service, "page.insert", restActor(userId), input),
+            : dispatchGenericOperation(service, "page.insert", restActor(actorId), input),
+        );
+      };
+      let caller: PageWriteCaller | undefined;
+      const first = async () => {
+        caller = await resolvePageWriteCaller(pool, req, grantedCapabilities, spaceId);
+        const { credentialCaller, userId, run } = caller;
+        return run(async () => {
+          body = await readInsertBody(req);
+          return insert(userId, credentialCaller, body.markdown);
+        });
+      };
+      const inserted = await first().catch(async (error: unknown) => {
+        // A run credential gets the refusal: only a session user's own tenants are searched.
+        if (caller?.credentialCaller) throw error;
+        // A body that was read and refused is refused wherever its page is.
+        if (req.readableDidRead && body === undefined) throw error;
+        return writeMovedPage(
+          pool,
+          { req, res, spaceId, itemId: rawItemId.toLowerCase() },
+          error,
+          async () => {
+            // A space the user has left refuses before the body is read.
+            body ??= await readInsertBody(req);
+            return typeof body.markdown === "string" ? body.markdown : "";
+          },
+          (actorId, run, translated) =>
+            run(() => insert(actorId, null, translated === "" ? body?.markdown : translated)),
         );
       });
       sendJson(res, 200, inserted);
@@ -245,22 +286,49 @@ export function createPageReplaceRequestListener(
   async function handleRequest(req: IncomingMessage, res: ServerResponse, spaceId: string | undefined): Promise<void> {
     const url = new URL(req.url ?? "/", "http://localhost");
     try {
-      const { credentialCaller, userId, run } = await resolvePageWriteCaller(pool, req, grantedCapabilities, spaceId);
-      const expectedEtag = ifMatchEtag(req);
-      if (expectedEtag === null) {
-        sendJson(res, 428, { error: { code: "precondition_required" } });
-        return;
-      }
-      const replaced = await run(async () => {
-        // Group 1 of PAGE_MARKDOWN_PATH is not optional.
-        const itemId = assertUuid(PAGE_MARKDOWN_PATH.exec(url.pathname)?.[1] ?? "", "id");
-        const input = { itemId, markdown: await readMarkdownBody(req), expectedEtag };
+      // Group 1 of PAGE_MARKDOWN_PATH is not optional.
+      const rawItemId = PAGE_MARKDOWN_PATH.exec(url.pathname)?.[1] ?? "";
+      let caller: PageWriteCaller | undefined;
+      let markdown: string | undefined;
+      let expectedEtag: string | null = null;
+      const replace = (actorId: string, credentialCaller: RunCredentialCaller | null, text: string) => {
+        const input = { itemId: assertUuid(rawItemId, "id"), markdown: text, expectedEtag };
         return retryingTransientConflicts(() =>
           credentialCaller !== null
             ? gateway.invoke("page.replace", credentialCaller.actor, credentialCaller.capabilities, input)
-            : dispatchGenericOperation(service, "page.replace", restActor(userId), input),
+            : dispatchGenericOperation(service, "page.replace", restActor(actorId), input),
+        );
+      };
+      const first = async () => {
+        caller = await resolvePageWriteCaller(pool, req, grantedCapabilities, spaceId);
+        const { credentialCaller, userId, run } = caller;
+        expectedEtag = ifMatchEtag(req);
+        if (expectedEtag === null) return null;
+        return run(async () => {
+          markdown = await readMarkdownBody(req);
+          return replace(userId, credentialCaller, markdown);
+        });
+      };
+      const replaced = await first().catch(async (error: unknown) => {
+        if (caller?.credentialCaller) throw error;
+        // A body that was read and refused is refused wherever its page is.
+        if (req.readableDidRead && markdown === undefined) throw error;
+        // Without a usable precondition the first refusal stands.
+        if (!STRONG_ETAG.test(req.headers["if-match"] ?? "")) throw error;
+        expectedEtag = ifMatchEtag(req);
+        if (expectedEtag === null) throw error;
+        return writeMovedPage(
+          pool,
+          { req, res, spaceId, itemId: rawItemId.toLowerCase() },
+          error,
+          async () => markdown ?? (await readMarkdownBody(req)),
+          (actorId, run, translated) => run(() => replace(actorId, null, translated)),
         );
       });
+      if (replaced === null) {
+        sendJson(res, 428, { error: { code: "precondition_required" } });
+        return;
+      }
       sendJson(
         res,
         200,

@@ -233,6 +233,8 @@ private class RecordingAgent : SempProjectAgentRepository {
     override suspend fun saveGuidance(projectId: String, guidance: SempGuidance, expectedUpdatedAt: String?) =
         RepositoryResult.Content(SempGuidanceSave.Saved(document))
 
+    override suspend fun answerProposal(projectId: String, accept: Boolean) = RepositoryResult.Content(document)
+
     override suspend fun drift(projectId: String) = RepositoryResult.Content(SempDrift(null, emptyList()))
 
     override suspend fun resolveDrift(

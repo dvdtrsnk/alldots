@@ -128,6 +128,14 @@ export const CORE_TASK_NAMES = {
   PROJECT_TRANSFER: "projectTransfer",
   // Enqueues every unfinished transfer that nobody works on and whose pause is over.
   PROJECT_TRANSFER_SWEEP: "projectTransferSweep",
+  // Brings a shared project's copy of one person or company up to its original; queued by writes of the original.
+  SYNC_SHARED_COPY: "syncSharedCopy",
+  // Queues that for every copy a member brought into a space in which they can write again.
+  SYNC_SHARED_COPIES_OF_MEMBER: "syncSharedCopiesOfMember",
+  // Deletes from disk the bytes of a shared project's copy of a health record that was erased.
+  DELETE_SHARED_HEALTH_BYTES: "deleteSharedHealthBytes",
+  // Erases from a space the health record copies of a member whose account is deleted.
+  ERASE_SHARED_HEALTH_OF_ACCOUNT: "eraseSharedHealthOfAccount",
   // Deletes standalone upload blobs nothing references 24 hours after creation.
   BLOBS_UNREFERENCED_SWEEP: "blobsUnreferencedSweep",
   // Recomputes one person's derived `lastContact`; the sweep queues people whose linked source's date fell in
@@ -149,6 +157,9 @@ export const CORE_TASK_NAMES = {
   // Silent push that makes the phone re-read the reminders feed; job key `reminders-resync:<tenantId>`, 30-second
   // debounce.
   REMINDERS_RESYNC: "remindersResync",
+  // Takes a person whose account is deleted out of the open tasks of a space; job key
+  // `former-member-unassign:<spaceId>:<userId>`.
+  FORMER_MEMBER_UNASSIGN: "formerMemberUnassign",
   // Requests every subscription calendar's feed once per run, with the last consumed feed's validators.
   CALENDAR_SUBSCRIPTION_SWEEP: "calendarSubscriptionSweep",
   // One calendar sync pass of an internet account; job key `calendar-account-sync:<accountItemId>`.
@@ -183,6 +194,13 @@ export const CORE_TASK_NAMES = {
   CALENDAR_PUSH_CHANNELS: "calendarPushChannels",
   // Queues that maintenance for every account that has a push channel or could have one.
   CALENDAR_PUSH_CHANNELS_SWEEP: "calendarPushChannelsSweep",
+  // Brings a space's copy of a thread of the personal tenant up to date; job key `share-mail:<tenant>:<space>:<thread>`.
+  SHARE_MAIL_THREAD: "shareMailThread",
+  SHARE_MAIL_REPLY: "shareMailReply",
+  // Unlinks and deletes the removed sources of a space's kept mail.
+  SHARED_MAIL_SETTLE: "sharedMailSettle",
+  // Deletes files of a space's kept mail that no blob names.
+  SHARED_MAIL_BYTES: "sharedMailBytes",
 } as const;
 export type CoreTaskName = (typeof CORE_TASK_NAMES)[keyof typeof CORE_TASK_NAMES];
 
@@ -241,6 +259,10 @@ export const CORE_TASK_AFFINITY: Record<CoreTaskName, TaskAffinity> = {
   [CORE_TASK_NAMES.TENANT_PURGE]: "api",
   [CORE_TASK_NAMES.PROJECT_TRANSFER]: "api",
   [CORE_TASK_NAMES.PROJECT_TRANSFER_SWEEP]: "api",
+  [CORE_TASK_NAMES.SYNC_SHARED_COPY]: "api",
+  [CORE_TASK_NAMES.SYNC_SHARED_COPIES_OF_MEMBER]: "api",
+  [CORE_TASK_NAMES.DELETE_SHARED_HEALTH_BYTES]: "api",
+  [CORE_TASK_NAMES.ERASE_SHARED_HEALTH_OF_ACCOUNT]: "api",
   [CORE_TASK_NAMES.BLOBS_UNREFERENCED_SWEEP]: "api",
   [CORE_TASK_NAMES.PEOPLE_LAST_CONTACT_RECOMPUTE]: "api",
   [CORE_TASK_NAMES.PEOPLE_LAST_CONTACT_SWEEP]: "api",
@@ -250,6 +272,7 @@ export const CORE_TASK_AFFINITY: Record<CoreTaskName, TaskAffinity> = {
   [CORE_TASK_NAMES.TASK_HOST_EVENT_ENDED]: "api",
   [CORE_TASK_NAMES.AI_BUDGET_RESET]: "api",
   [CORE_TASK_NAMES.REMINDERS_RESYNC]: "api",
+  [CORE_TASK_NAMES.FORMER_MEMBER_UNASSIGN]: "api",
   [CORE_TASK_NAMES.CALENDAR_SUBSCRIPTION_SWEEP]: "api",
   [CORE_TASK_NAMES.CALENDAR_ACCOUNT_SYNC]: "api",
   [CORE_TASK_NAMES.CALENDAR_ACCOUNT_SYNC_SWEEP]: "api",
@@ -263,6 +286,10 @@ export const CORE_TASK_AFFINITY: Record<CoreTaskName, TaskAffinity> = {
   [CORE_TASK_NAMES.CALENDAR_ATTENDEES_CHANGE]: "api",
   [CORE_TASK_NAMES.CALENDAR_PUSH_CHANNELS]: "api",
   [CORE_TASK_NAMES.CALENDAR_PUSH_CHANNELS_SWEEP]: "api",
+  [CORE_TASK_NAMES.SHARE_MAIL_THREAD]: "api",
+  [CORE_TASK_NAMES.SHARE_MAIL_REPLY]: "api",
+  [CORE_TASK_NAMES.SHARED_MAIL_SETTLE]: "api",
+  [CORE_TASK_NAMES.SHARED_MAIL_BYTES]: "api",
 };
 
 /** The closed set of task names the agents runtime may run. */
@@ -331,6 +358,10 @@ export const TASK_TENANCY: Record<CoreTaskName | AgentTaskName, TaskTenancy> = {
   [CORE_TASK_NAMES.TENANT_PURGE]: "system",
   [CORE_TASK_NAMES.PROJECT_TRANSFER]: "system",
   [CORE_TASK_NAMES.PROJECT_TRANSFER_SWEEP]: "system",
+  [CORE_TASK_NAMES.SYNC_SHARED_COPY]: "tenant",
+  [CORE_TASK_NAMES.SYNC_SHARED_COPIES_OF_MEMBER]: "tenant",
+  [CORE_TASK_NAMES.DELETE_SHARED_HEALTH_BYTES]: "tenant",
+  [CORE_TASK_NAMES.ERASE_SHARED_HEALTH_OF_ACCOUNT]: "tenant",
   [CORE_TASK_NAMES.BLOBS_UNREFERENCED_SWEEP]: "system",
   [CORE_TASK_NAMES.PEOPLE_LAST_CONTACT_RECOMPUTE]: "tenant",
   [CORE_TASK_NAMES.PEOPLE_LAST_CONTACT_SWEEP]: "system",
@@ -340,6 +371,7 @@ export const TASK_TENANCY: Record<CoreTaskName | AgentTaskName, TaskTenancy> = {
   [CORE_TASK_NAMES.TASK_HOST_EVENT_ENDED]: "tenant",
   [CORE_TASK_NAMES.AI_BUDGET_RESET]: "tenant",
   [CORE_TASK_NAMES.REMINDERS_RESYNC]: "tenant",
+  [CORE_TASK_NAMES.FORMER_MEMBER_UNASSIGN]: "tenant",
   [CORE_TASK_NAMES.CALENDAR_SUBSCRIPTION_SWEEP]: "system",
   [CORE_TASK_NAMES.CALENDAR_ACCOUNT_SYNC]: "tenant",
   [CORE_TASK_NAMES.CALENDAR_ACCOUNT_SYNC_SWEEP]: "system",
@@ -353,6 +385,10 @@ export const TASK_TENANCY: Record<CoreTaskName | AgentTaskName, TaskTenancy> = {
   [CORE_TASK_NAMES.CALENDAR_ATTENDEES_CHANGE]: "tenant",
   [CORE_TASK_NAMES.CALENDAR_PUSH_CHANNELS]: "tenant",
   [CORE_TASK_NAMES.CALENDAR_PUSH_CHANNELS_SWEEP]: "system",
+  [CORE_TASK_NAMES.SHARE_MAIL_THREAD]: "tenant",
+  [CORE_TASK_NAMES.SHARE_MAIL_REPLY]: "tenant",
+  [CORE_TASK_NAMES.SHARED_MAIL_SETTLE]: "tenant",
+  [CORE_TASK_NAMES.SHARED_MAIL_BYTES]: "tenant",
   [AGENT_TASK_NAMES.HEARTBEAT_FIRE_AGENT]: "tenant",
   [AGENT_TASK_NAMES.AGENT_RUN]: "tenant",
   [AGENT_TASK_NAMES.DELEGATED_AGENT_RUN]: "tenant",

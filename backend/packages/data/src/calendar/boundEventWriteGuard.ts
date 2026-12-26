@@ -61,6 +61,7 @@ import {
   listMailGuestPersonIds,
   type CalendarLock,
 } from "./eventCalendarFactsStore.js";
+import { assertSpaceScope, outsideSpaceScope } from "./calendarSpaceScope.js";
 import { resolveParticipantEdgeEnds } from "./eventParticipantEdgeHook.js";
 import { EVENT_SERIES_ID_PROPERTY_KEY } from "./eventOccurrenceId.js";
 import { EVENT_RECURRENCE_END_PROPERTY_KEY, EVENT_RECURRENCE_PROPERTY_KEY } from "./eventRecurrenceRule.js";
@@ -127,8 +128,12 @@ interface EventLock {
 }
 
 async function readCalendarLock(client: PoolClient, masterId: string): Promise<EventLock | null> {
-  if (currentTenantScope()?.kind !== "tenant") return null;
-  const lock = (await getEventCalendarFacts(client, masterId))?.lock ?? null;
+  const scope = currentTenantScope();
+  // Only work outside the strict scope mode has no scope. A personal tenant holds no facts, so its Events read as open,
+  // and a system scope sees the rows of no space to decide on.
+  if (scope === undefined) return null;
+  if (scope.kind !== "tenant") throw outsideSpaceScope();
+  const lock = (await getEventCalendarFacts(client, scope.tenantId, masterId))?.lock ?? null;
   return lock === null ? null : { lock, invitedBy: (await getMailFacts(client, masterId)).invitedBy };
 }
 
@@ -137,6 +142,7 @@ async function readCalendarLock(client: PoolClient, masterId: string): Promise<E
  * `null` when they have none. Their membership is held `FOR SHARE`, then the Event's source rows.
  */
 async function lockWritersBinding(client: PoolClient, spaceId: string, masterId: string): Promise<string | null> {
+  assertSpaceScope(spaceId);
   const userId = currentActingUserId();
   if (userId == null) return null;
   const membership = await getActiveSpaceMembership(client, spaceId, userId, { lock: "share" });
@@ -330,9 +336,9 @@ export const boundEventUpdatePreLockHook: ItemUpdatePreLockHook = async ({
 }) => {
   if (!isEventsDatabase(database)) return;
   // A save that repeats what the Event holds moves no source.
+  if (!GUARDED_BOUND_EVENT_KEYS.some((key) => key in patch)) return;
   const ownWrite = writerKind !== undefined && writerKind !== "system";
-  const changed = ownWrite ? await listChangedGuardedKeys(client, itemId, patch) : [];
-  if (ownWrite && changed.length === 0) return;
+  if (ownWrite && (await listChangedGuardedKeys(client, itemId, patch)).length === 0) return;
   await prepareBoundWrite(client, itemId, writerKind);
 };
 

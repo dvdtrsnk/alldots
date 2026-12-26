@@ -36,6 +36,13 @@ final class InboxTextTests: XCTestCase {
         XCTAssertEqual(InboxField(key: "x", type: .text, placeholder: "Name").hint, "Name")
     }
 
+    func testTheProjectFieldTheAppAddsReadsProjectInBothLanguages() throws {
+        XCTAssertEqual(InboxField(key: "project", type: .select).title, "Project")
+        let path = try XCTUnwrap(Bundle.module.path(forResource: "cs", ofType: "lproj"))
+        let czech = try XCTUnwrap(Bundle(path: path))
+        XCTAssertEqual(czech.localizedString(forKey: "inbox.field.project", value: nil, table: nil), "Projekt")
+    }
+
     func testAStaticOptionIsLabelledByTheAppAndAServerLabelWins() {
         XCTAssertEqual(InboxChoice(id: "start").title(in: "placement"), "Start")
         XCTAssertEqual(InboxChoice(id: "auto").title(in: "language"), "Detect")

@@ -35,6 +35,7 @@ data class SempChangeCard(
     val change: SempChangeType,
     val label: String?,
     val active: Boolean,
+    val spaceId: String? = null,
 )
 
 enum class SempStepsPhase { NONE, LOADING, READY, ERROR }
@@ -187,7 +188,7 @@ sealed interface SempThreadEffect {
     /** The run [runId] of the space [spaceId], or one of the person's own. */
     data class OpenRun(val runId: String, val messageId: String?, val spaceId: String? = null) : SempThreadEffect
 
-    data class OpenItem(val itemId: String, val databaseKey: String?) : SempThreadEffect
+    data class OpenItem(val itemId: String, val databaseKey: String?, val spaceId: String? = null) : SempThreadEffect
 
     data object OpenApprovals : SempThreadEffect
 

@@ -63,6 +63,40 @@ Exact changes in `issues/items/sp-fff1bb0e-bcbd-42f5-bc48-c5c7236ddf42.md`:
 - ````` - docs/architecture/{domain-calendar-tasks-and-media,tenancy-and-security}.md ````` became ````` - docs/architecture/{domain-calendar-tasks-and-media,tenancy-and-security,data-model-and-writes}.md `````
 - ````` the first has nobody, the second the other member, the third is unchanged. ````` became ````` the first has nobody, the second the other member, the third is unchanged.⏎- A member with these three tasks in each of two spaces deletes their account, and the same by a replay of the deletion ledger: the memberships have ended and the deletion of the account has begun, one job waits for each space with that space as its tenant, and until it ran the tasks still name the person and no other member's timeline has gained one. After it the tasks are as after a leave, in both spaces. A second run of the job changes nothing, no `version` either. A task given to somebody else before it ran keeps them. A space deleted meanwhile lets the job end without an error. A refused deletion (the owner of a space with another member, the last admin) has ended no membership and queued no job. `````
 
+## Which issue adds `requestedByUserId` (2026-12-26)
+
+Question: point 3 above lets `sp-e041f496-0481-4f23-9964-e2b9ced3bb7f` (13/04) add the field and change the default. 11/16 writes the default now. Which of them adds the field? Decided by the controller; read at `ad40f1efe` (11/16).
+
+- **11/16 adds the field and reads it, 13/04 sets it** (chosen). The rule of whose a new task is then stands whole in one file, with its test, and 13/04 changes neither `writerKind.ts` nor `defaultAssignees.ts`. 13/04 comes after 11/16.
+- *13/04 adds and reads it* is rejected: the default would be written so that every chat's task has nobody, and opened again for it.
+- Nothing reads differently until 13/04: no writer names anybody before it.
+
+This replaces the word "new" for `WriterIdentity` in the changes of 13/04 above.
+
+Exact changes in `issues/items/sp-fff1bb0e-bcbd-42f5-bc48-c5c7236ddf42.md`:
+
+- ````` when its approval was given by a person. Its tasks concern everybody until somebody takes them. ````` became ````` when its approval was given by a person. Its tasks concern everybody until somebody takes them.⏎- **Who asked.** The writer takes an optional `requestedByUserId` (new, `WriterIdentity` in `chokePoint/writerKind.ts`), which the default reads before the acting user and before `agentProjectItemId`: the task belongs to that person. Nothing sets it here; sp-e041f496-0481-4f23-9964-e2b9ced3bb7f does. `````
+- ````` - backend/packages/data/src/chokePoint/{itemWrites,itemsStore,hooks,writerKind}.ts (the default is registered, for the choke point knows no domain) ````` became ````` - backend/packages/data/src/chokePoint/{itemWrites,itemsStore,hooks,writerKind}.ts (the default is registered, for the choke point knows no domain; `WriterIdentity.requestedByUserId`) `````
+- ````` - A task made by the project's agent, with and without an approval, by a heartbeat and by a job has nobody. ````` became ````` - A task made by the project's agent, with and without an approval, by a heartbeat and by a job has nobody. One whose agent writer has a `requestedByUserId` belongs to that person. `````
+
+Exact changes in `issues/items/sp-e041f496-0481-4f23-9964-e2b9ced3bb7f.md`:
+
+- ````` `requestedByUserId` (new, optional) of `WriterIdentity` (`chokePoint/writerKind.ts`) and of `AuthenticatedActor`. ````` became ````` `requestedByUserId` of `WriterIdentity` (there since sp-fff1bb0e-bcbd-42f5-bc48-c5c7236ddf42, set by nobody yet) and of `AuthenticatedActor` (new, optional). `````
+- `````   - `tasks/defaultAssignees.ts` gives a new task without the key `assignees` to `requestedByUserId` first; only then does a writer with `agentProjectItemId` mean nobody. ````` became `````   - `tasks/defaultAssignees.ts` already gives a new task without the key `assignees` to `requestedByUserId` first; only then does a writer with `agentProjectItemId` mean nobody. `````
+- ````` backend/packages/data/src/chokePoint/writerKind.ts, backend/packages/data/src/tasks/defaultAssignees.ts, backend/packages/data/src/{calendar ````` became ````` backend/packages/data/src/{calendar `````
+
+## Whom the end of a membership takes off a task (2026-12-26)
+
+Question: section 3 takes "this one person only" out of `assignees`. What about a second former member on the same task, whose own job still waits? Decided by the controller; the code of 11/16 does it (`tasks/carriedAssignees.ts`).
+
+- **They go with the first one, and every active member stays** (chosen). A write of `assignees` may name active members only, so one that kept the second former member would be refused, and the first job could never finish while it waits for the other.
+- *Take out one person only* is rejected for that reason. *Let this write name a former member* is rejected: it would open the rule of the choke point for a name that the next job takes out anyway.
+
+Exact changes in `issues/items/sp-fff1bb0e-bcbd-42f5-bc48-c5c7236ddf42.md`:
+
+- ````` takes out this one person only. ````` became ````` takes out this person, and with them anyone else on that task who is no longer an active member, whom a write may not name; every active member stays. A leave and a removal do the same. `````
+- ````` A task given to somebody else before it ran keeps them. ````` became ````` A task given to somebody else before it ran keeps them. A task that two members with deleted accounts and an active one share keeps the active one alone after the first of the two jobs, and the second changes nothing. `````
+
 ## Actor and model
 
-Actor: claude-delegated-by-david, in thr_i2njp3g943 for the controller thr_47nas5ebvw. Model: claude-opus-5-6. Date: 2026-12-25, *How a deleted account leaves its open tasks* 2026-12-26.
+Actor: claude-delegated-by-david, in thr_i2njp3g943 for the controller thr_47nas5ebvw. Model: claude-opus-5-6. Date: 2026-12-25, the sections after the first *Exact changes* 2026-12-26.

@@ -19,6 +19,9 @@ sealed interface TasksAction {
      * chosen project and the count beside each project of the filter follow it.
      */
     data class SetIncludeSubprojects(val include: Boolean) : TasksAction
+
+    /** Narrows the list to the tasks assigned to the person, or stops to. */
+    data class SetAssignedToMeOnly(val only: Boolean) : TasksAction
     data object ClearFilters : TasksAction
 
     /** Loads the tasks again behind the failure screen. */
@@ -64,6 +67,15 @@ sealed interface TasksAction {
     /** `null` takes the task out of its project. */
     data class MoveToProject(val taskId: String, val projectId: String?) : TasksAction
 
+    /** Assigns a task of a shared project to the members [userIds], to nobody when it is empty. */
+    data class SetAssignees(val taskId: String, val userIds: List<String>) : TasksAction
+
+    /** Moves the task the shown offer is about. */
+    data object ConfirmMove : TasksAction
+
+    /** Takes down what is shown of a move and drops the moves that wait for it. */
+    data object DismissMove : TasksAction
+
     /**
      * The task dragged to the group [section], between the shown tasks [afterTaskId] and [beforeTaskId] (`null` at the
      * group's start or end), or onto the shown task [ontoTaskId], which makes it that task's last subtask. It takes the
@@ -106,6 +118,8 @@ sealed interface TasksAction {
         val projectId: String?,
         val flagged: Boolean,
         val openDetails: Boolean,
+        /** Whom the person assigned the task to; `null` when they did not choose. */
+        val assignees: List<String>? = null,
     ) : TasksAction
     data class OpenDetails(val taskId: String) : TasksAction
     data object DismissNotice : TasksAction

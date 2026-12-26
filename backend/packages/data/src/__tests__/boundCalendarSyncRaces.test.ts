@@ -1084,6 +1084,31 @@ describe("a member's change that waits for its push", () => {
     return { world, eventId };
   }
 
+  it("keeps the source member's own details out of the state of an observer whose change waits", async () => {
+    const world = await worlds.newWorld();
+    const { a, b } = world;
+    await worlds.writeThrough(world, a, true);
+    const own = { description: "source-only text", url: "https://source-only.example", alertMinutes: 25 };
+    const eventId = await worlds.attachRemote(world, a, timed("lunch-a", "Lunch", own, LUNCH), {
+      privateDetails: true,
+    });
+    b.fake.putEvent("work", timed("lunch-b", "Lunch", {}, LUNCH));
+    await worlds.pass(b);
+
+    await worlds.edit(world, a, eventId, TWO);
+    b.fake.putEvent("work", timed("lunch-b", "Lunch", ONE, LUNCH));
+    await worlds.pass(b);
+
+    const { rows } = await admin.query<{ state: string }>(
+      "SELECT base_snapshot::text AS state FROM bound_event_remote_state WHERE tenant_id = $1",
+      [b.tenantId],
+    );
+    const states = rows.map((row) => row.state).join();
+    expect(states).toContain("waited");
+    expect(states).not.toContain("source-only");
+    expect(states).not.toContain('"alertMinutes": 25');
+  });
+
   it("is not replaced by the earlier change an observer's calendar brings", async () => {
     const { world, eventId } = await pairedLunch();
     const { a, b } = world;
@@ -1103,6 +1128,7 @@ describe("a member's change that waits for its push", () => {
     expect(await propertiesOf(eventId)).toMatchObject(TWO);
     expect(a.fake.event("work", "lunch-a").fields).toMatchObject(TWO);
     expect(await queuedPushes(world)).toEqual([]);
+    expect(await overwrittenNotices(eventId)).toBe(0);
   });
 
   describe.each(["pass", "push"] as const)("when the member's %s meets the provider's change first", (first) => {
@@ -1427,7 +1453,7 @@ describe("a member's change that waits for its push", () => {
     expect(a.fake.event("work", "weekly-2026-12-09").fields).toMatchObject(late);
   });
 
-  it("gives the provider's change to a later pass when its push fails for good", async () => {
+  it("leaves the provider's change to the push that failed for good, which merges it", async () => {
     const world = await worlds.newWorld();
     const { a } = world;
     const eventId = await worlds.attachRemote(world, a, timed("lunch", "Lunch"));
@@ -1438,6 +1464,7 @@ describe("a member's change that waits for its push", () => {
     expect(await runQueuedPush(world, a, eventId)).toEqual({ kind: "failed", code: "unsupported" });
 
     await worlds.pass(a);
+    expect(await runQueuedPush(world, a, eventId)).toMatchObject({ kind: "merged" });
 
     expect(a.fake.fetches.at(-1)?.cursor).not.toBeNull();
     expect(await propertiesOf(eventId)).toMatchObject({ place: "Roof", ...ONE });

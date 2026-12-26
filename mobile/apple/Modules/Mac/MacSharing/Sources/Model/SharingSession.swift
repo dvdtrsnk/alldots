@@ -11,6 +11,7 @@ final class SharingSession: ObservableObject {
     typealias Present = MacSharedProjectDeletion.Present
 
     // MARK: - Dependencies
+    private let projectId: String
     let store: ScreenStore<ProjectSharingState, ProjectSharingAction, ProjectSharingEffect>
     private let present: Present
 
@@ -34,9 +35,11 @@ final class SharingSession: ObservableObject {
 
     // MARK: - Init
     init(
+        projectId: String,
         model: any ProjectSharingScreenModel,
         present: @escaping Present = { await $0.present(over: $1) }
     ) {
+        self.projectId = projectId
         store = ScreenStore(model)
         self.present = present
         forwarding = store.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }
@@ -45,7 +48,12 @@ final class SharingSession: ObservableObject {
     // MARK: - Methods
     /// Every action is kept until it is answered: the sheet can be closed at any moment and the write still arrives.
     func send(_ action: ProjectSharingAction) {
-        store.send(action, keepingWhile: { $0.working }, isRefused: { $0.writeFailure != nil })
+        // Also after the sheet was closed: a refused leaving must not keep a later loss of the project silent.
+        store.send(action, keepingWhile: { $0.working }, isRefused: { [projectId] state in
+            let isRefused = state.writeFailure != nil
+            if isRefused { MacOwnDepartures.shared.cancel(projectId) }
+            return isRefused
+        })
     }
 
     func continueSharing() {
@@ -64,7 +72,11 @@ final class SharingSession: ObservableObject {
         return Task {
             guard await present(question.alert, window) else { return }
             switch question {
-            case .end, .leave: askedToGo = true
+            // Ending the sharing keeps the project, so only leaving is a departure.
+            case .end: askedToGo = true
+            case .leave:
+                askedToGo = true
+                MacOwnDepartures.shared.begin(projectId)
             case .remove, .handOver, .revoke, .replaceFeedLink, .revokeFeedLink: break
             }
             send(question.action)
@@ -74,7 +86,10 @@ final class SharingSession: ObservableObject {
     /// Keeps the draft in step with what the server says.
     func follow(_ old: ProjectSharingState, _ new: ProjectSharingState) {
         if !new.projectName.isEmpty { projectName = new.projectName }
-        if new.writeFailure != nil { askedToGo = false }
+        if new.writeFailure != nil {
+            askedToGo = false
+            MacOwnDepartures.shared.cancel(projectId)
+        }
         if new.phase == .none, address.isEmpty, let invitee = new.invitees.first {
             address = invitee.email
             role = invitee.role

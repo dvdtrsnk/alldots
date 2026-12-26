@@ -79,6 +79,7 @@ export function mountRoutes(pool: Pool, routes: readonly RouteDefinition[]): Rou
     const { matcher, paramNames } = compilePath(route.path);
     const listener = createAdapterRequestListener(pool, route.handler, {
       admin: route.admin === true,
+      route: `${route.method} ${route.path}`,
       crossTenant: route.crossTenant === true,
       ...(route.space !== undefined ? { space: route.space } : {}),
       ...(route.maxBodyBytes !== undefined ? { maxBodyBytes: route.maxBodyBytes } : {}),
@@ -93,13 +94,9 @@ export function mountRoutes(pool: Pool, routes: readonly RouteDefinition[]): Rou
 
   return function dispatchRoute(req: IncomingMessage, res: ServerResponse, spaceId?: string): boolean {
     const pathname = pathnameOf(req);
-    const route = compiled.find(
-      (candidate) =>
-        candidate.method === req.method &&
-        candidate.matcher.test(pathname) &&
-        (spaceId === undefined || candidate.space !== undefined),
-    );
-    if (!route) return false;
+    const route = compiled.find((candidate) => candidate.method === req.method && candidate.matcher.test(pathname));
+    // The first declared match answers: a space never falls through to a later route that also matches the path.
+    if (!route || (spaceId !== undefined && route.space === undefined)) return false;
     route.listener(req, res, spaceId);
     return true;
   };

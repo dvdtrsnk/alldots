@@ -25,4 +25,15 @@ final class MacTasksPagesTests: XCTestCase {
         XCTAssertNotNil(MacTasksPages.quickCreate(.task(projectId: "p1"), models: models))
         XCTAssertNil(MacTasksPages.quickCreate(.project(parentId: nil), models: models))
     }
+
+    func testAPageOfATenantHasNoPageYetSoNoPersonalModelIsMade() {
+        let models = ScriptedScreenModelFactory()
+        models.itemDetails = { _, _ in
+            XCTFail("The personal model was asked for an item of a shared project")
+            return ScriptedItemDetailsScreenModel(state: ItemDetailsState())
+        }
+        for kind in [ItemKind.task, .event] {
+            XCTAssertNil(MacTasksPages.view(for: .item(kind: kind, id: "i", spaceId: "s"), models: models))
+        }
+    }
 }

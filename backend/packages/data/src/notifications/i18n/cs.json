@@ -91,5 +91,10 @@
   "calendarChange.weekday.fri": "pá",
   "calendarChange.weekday.sat": "so",
   "calendarChange.weekday.sun": "ne",
-  "calendarChange.overwritten": "Vaši změnu události {event} přepsala změna provedená jinde"
+  "calendarChange.overwritten": "Vaši změnu události {event} přepsala změna provedená jinde",
+  "calendarChange.replaced": "Změna události {event} ve vašem kalendáři nahradila v prostoru: {values}",
+  "calendarChange.value.text": "„{value}“",
+  "calendarChange.value.rule": "{value}",
+  "calendarChange.value.timed": "{day} {time}",
+  "calendarChange.value.allDay": "{day}"
 }

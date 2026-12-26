@@ -10,6 +10,8 @@ import cz.alldots.app.domain.CalendarEntryKind
 import cz.alldots.app.domain.SearchCalendar
 import cz.alldots.app.domain.Tenant
 import cz.alldots.app.domain.agendaDays
+import cz.alldots.app.domain.sharedIds
+import cz.alldots.app.domain.withoutShadowedBy
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
@@ -114,7 +116,9 @@ class CalendarAgendaViewModel internal constructor(
 
     private fun show(page: CalendarAgendaPage) {
         cursor = page.nextCursor
-        entries = entries + page.entries.filter { it.toAgenda() != null }
+        // An item the person's own tenant and a space both answered, on whichever pages, is listed as the space has it.
+        val read = entries + page.entries.filter { it.toAgenda() != null }
+        entries = read.withoutShadowedBy(read.sharedIds())
         unavailable = (unavailable + page.unavailableSpaces).distinct()
         publish {
             it.copy(

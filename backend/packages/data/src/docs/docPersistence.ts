@@ -8,6 +8,7 @@ import type { CreatedBy, DocKind } from "../types.js";
 import { notifyDocUpdate } from "../realtimeHook.js";
 import { resolveDocHistoryRetentionDays, retentionHours } from "./docHistoryConfig.js";
 import { logger } from "./logger.js";
+import { queueCopiesOfWrittenPage } from "../projectTransfer/sharedCopyQueue.js";
 import { assertSweepNotFailedEntirely, type SweepOutcome } from "./sweepOutcome.js";
 import { forEachActiveTenant } from "../tenancy/forEachActiveTenant.js";
 import { enqueueSearchLaneJob } from "../search/searchLaneEnqueue.js";
@@ -156,19 +157,21 @@ async function appendDocUpdateWithClient(
   // Uses the insert's own created_at so the docs row and the update agree on the last edit.
   const docResult = await client.query<{ item_id: string; kind: DocKind }>(
     `UPDATE docs SET last_edited_at = $2::timestamptz, last_edited_by = $3,
-       last_edited_by_user = COALESCE($4::uuid, last_edited_by_user)
+       last_edited_by_user = COALESCE($4::uuid, last_edited_by_user),
+       written_at = CASE WHEN $3 <> 'system' THEN $2::timestamptz ELSE written_at END
      WHERE id = $1 AND item_id IS NOT NULL RETURNING item_id, kind`,
     [docId, created_at, createdBy, currentActingUserId()],
   );
   const doc = docResult.rows[0];
   // A writer that waited while the item left the tenant finds its document detached.
-  if (!doc) throw new NotFoundError(`Doc ${docId} not found`, { docId });
+  if (docResult.rowCount === 0 || !doc) throw new NotFoundError(`Doc ${docId} not found`, { docId });
   await client.query(
     `INSERT INTO doc_history_updates (update_id, doc_id, update, created_by, created_at, expires_at)
      VALUES ($1, $2, $3, $4, $5::timestamptz, $5::timestamptz + make_interval(hours => $6::int))`,
     [id, docId, updateBuffer, createdBy, created_at, retentionHours(retentionDays)],
   );
   if (doc.kind === "page") {
+    await queueCopiesOfWrittenPage(client, doc.item_id);
     // Both jobs exist only if the edit commits; `preserve_run_at` collapses a burst of edits onto the first run time
     // (the default `replace` would push it back for as long as the user types).
     enqueueSearchLaneJob(

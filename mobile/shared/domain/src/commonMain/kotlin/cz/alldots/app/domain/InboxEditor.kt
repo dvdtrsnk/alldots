@@ -60,4 +60,6 @@ data class InboxChoice(
     val disabled: Boolean = false,
     val suggested: Boolean = false,
     val none: Boolean = false,
+    /** The space of a shared project offered as a choice; `null` for a choice of the person's own tenant. */
+    val spaceId: String? = null,
 )

@@ -3,17 +3,17 @@ extension MacDestination {
 
     /// The page of the item `id` of the database `databaseKey`: a task's and an event's details, any other item's
     /// page.
-    public static func item(id: String, databaseKey: String?) -> MacDestination {
+    public static func item(id: String, databaseKey: String?, spaceId: String? = nil) -> MacDestination {
         switch databaseKey {
-        case "tasks": .item(kind: .task, id: id)
-        case "events": .item(kind: .event, id: id)
-        default: .collectionItem(id: id, databaseKey: databaseKey)
+        case "tasks": .item(kind: .task, id: id, spaceId: spaceId)
+        case "events": .item(kind: .event, id: id, spaceId: spaceId)
+        default: .collectionItem(id: id, databaseKey: databaseKey, spaceId: spaceId)
         }
     }
 
     /// The project `id`.
-    public static func project(id: String) -> MacDestination {
-        .collectionItem(id: id, databaseKey: "projects")
+    public static func project(id: String, spaceId: String? = nil) -> MacDestination {
+        .collectionItem(id: id, databaseKey: "projects", spaceId: spaceId)
     }
 
     /// Every project, as the tree.
@@ -29,7 +29,7 @@ extension MacDestination {
     public var naturalDisposition: MacDisposition {
         switch self {
         case .item, .habit: .peek
-        case .collectionItem(_, let databaseKey): Self.pageDatabases.contains(databaseKey) ? .current : .peek
+        case .collectionItem(_, let databaseKey, _): Self.pageDatabases.contains(databaseKey) ? .current : .peek
         case .start, .inbox, .journal, .calendar, .invitations, .tasks, .meeting, .collection, .note, .mail,
              .mailThread, .mailCompose, .projectMailSignals, .semp, .projectAgent, .habits, .sleep, .recordings,
              .transcript, .trash, .settings, .pending: .current

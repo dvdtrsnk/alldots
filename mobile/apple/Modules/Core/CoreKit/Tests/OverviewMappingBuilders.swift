@@ -19,7 +19,7 @@ extension OverviewMappingTests {
             journalType: nil,
             journalPeriod: nil,
             spaceId: "s1",
-            spaceName: "Family"
+            spaceName: "Family", isShared: true
         )
         let state = SharedSearchScreenModel.state(
             searchState(
@@ -31,6 +31,7 @@ extension OverviewMappingTests {
         let mapped = try XCTUnwrap(state.groups.first?.results.first)
         XCTAssertEqual(mapped.spaceId, "s1")
         XCTAssertEqual(mapped.spaceName, "Family")
+        XCTAssertTrue(mapped.isShared)
         XCTAssertEqual(state.unavailableSpaces, ["Team"])
         XCTAssertEqual(SharedSearchScreenModel.state(searchState(.recents)).unavailableSpaces, [])
     }
@@ -65,7 +66,8 @@ extension OverviewMappingTests {
         habitsEnabled: Bool = false,
         appBlockingEnabled: Bool = false,
         spaces: [SharedSDK.OverviewSpaceItem] = [],
-        inSpace: Bool = false
+        inSpace: Bool = false,
+        unavailableProjects: [String] = []
     ) -> SharedSDK.OverviewState {
         SharedSDK.OverviewState(
             phase: phase,
@@ -86,7 +88,7 @@ extension OverviewMappingTests {
             habitsEnabled: habitsEnabled,
             appBlockingEnabled: appBlockingEnabled,
             spaces: spaces,
-            inSpace: inSpace
+            inSpace: inSpace, unavailableProjects: unavailableProjects
         )
     }
 

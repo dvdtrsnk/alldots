@@ -1,4 +1,5 @@
 import CoreKit
+import DesignSystem
 import MacKit
 import SwiftUI
 
@@ -23,6 +24,7 @@ struct ItemTitleField: View {
             .textFieldStyle(.plain)
             .font(isNarrow ? MacTypography.panelTitle : MacTypography.pageTitle)
             .focused($isFocused)
+            .holdsScreen(isFocused)
             .singleLineTitle($draft) { isFocused = false }
             .onEscape(isEnabled: isFocused) {
                 draft = title
@@ -66,6 +68,7 @@ struct NotesField: View {
             .font(MacTypography.reading(scale: scale))
             .lineSpacing(4)
             .focused($isFocused)
+            .holdsScreen(isFocused)
             .disabled(!field.editable)
             .frame(maxWidth: .infinity, minHeight: 120, alignment: .topLeading)
             .contentShape(.rect)

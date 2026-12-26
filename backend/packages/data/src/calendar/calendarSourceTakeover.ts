@@ -70,8 +70,10 @@ async function settleEventSource(client: PoolClient, spaceId: string, eventId: s
     standing = await readStanding();
   }
   if (standing === "live") return false;
+  // The Event can still be restored, so a source it lost goes to its successor as a live one's does.
+  if (standing === "trashPending") await takeOverEndedSource(client, spaceId, eventId);
   // Only the Event's return takes a cancellation back, under the `sourceOfTruth` rows, so it needs no lock of the item.
-  if (standing !== "trashPending") await endSpaceEventBindingsById(client, spaceId, bindingIds);
+  else await endSpaceEventBindingsById(client, spaceId, bindingIds);
   return true;
 }
 
@@ -80,9 +82,9 @@ function inSpace<T>(pool: Pool, spaceId: string, work: (client: PoolClient) => P
 }
 
 /**
- * In a transaction of the space: a live, not cancelled Event that lost its source of truth gets the successor that
- * qualifies (`takeOverEndedSource`), and every active binding ends of an Event that is cancelled, or that is trashed or
- * purged with no push of the trash pending. Anything else is left as it is. Call it from any scope with no transaction
+ * In a transaction of the space: a live, not cancelled Event that lost its source of truth, or one whose trash waits for
+ * its push, gets the successor that qualifies (`takeOverEndedSource`), and every active binding ends of an Event that is
+ * cancelled, or that is trashed or purged with no push of the trash pending. Anything else is left as it is. Call it from any scope with no transaction
  * open.
  */
 export async function takeOverSpaceEventSource(pool: Pool, spaceId: string, eventId: string): Promise<void> {

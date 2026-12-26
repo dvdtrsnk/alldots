@@ -180,6 +180,26 @@ final class SharedDetailsMappingTests: XCTestCase {
 
     // MARK: - Podrobnosti actions and effects
     @MainActor
+    func testDetailsMapsTheReminderOfferAndTheMove() {
+        let plain = Details.state(detailsState(.content))
+        XCTAssertTrue(plain.offersReminder)
+        XCTAssertEqual(plain.move, CoreKit.ItemMoveView())
+        let other = Details.state(detailsState(.content, offersReminder: false, working: true))
+        XCTAssertFalse(other.offersReminder)
+        XCTAssertEqual(other.move, CoreKit.ItemMoveView(working: true))
+        XCTAssertTrue(Details.action(.confirmMove) is SharedSDK.ItemDetailsActionConfirmMove)
+        XCTAssertTrue(Details.action(.dismissMove) is SharedSDK.ItemDetailsActionDismissMove)
+        XCTAssertEqual(
+            Details.effect(SharedSDK.ItemDetailsEffectMoved(itemId: "t1", spaceId: "s1")),
+            .moved(itemId: "t1", spaceId: "s1")
+        )
+        XCTAssertEqual(
+            Details.effect(SharedSDK.ItemDetailsEffectMoved(itemId: "t1", spaceId: nil)),
+            .moved(itemId: "t1", spaceId: nil)
+        )
+    }
+
+    @MainActor
     func testDetailsMapsTheActionsWithoutAnArgument() {
         XCTAssertTrue(Details.action(.retry) is SharedSDK.ItemDetailsActionRetry)
         XCTAssertTrue(Details.action(.dismissNotice) is SharedSDK.ItemDetailsActionDismissNotice)

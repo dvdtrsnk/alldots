@@ -151,8 +151,8 @@ public enum MacQuickCreate: Hashable, Sendable {
     case task(projectId: String? = nil)
     /// An event on `day` (`YYYY-MM-DD`, nil is today) that starts at `startMinutes` of it (MacCalendar).
     case event(day: String? = nil, startMinutes: Int? = nil)
-    /// A project, under `parentId` when one is given (MacCollections).
-    case project(parentId: String? = nil)
+    /// A project, under `parentId` when one is given (MacCollections); `spaceId` is the tenant of the parent.
+    case project(parentId: String? = nil, spaceId: String? = nil)
     /// A capture for the Inbox (MacInbox).
     case capture
     /// A message (MacMail).

@@ -7,7 +7,9 @@
 // for it (`calendarSourceTakeover.ts`).
 //
 // Before it pairs anyone, `{ eventId }` finishes or undoes the attach a request left half done
-// (`settleSpaceEventAttach`), so no copy is paired with an Event whose source has no provider event behind it.
+// (`settleSpaceEventAttach`), so no copy is paired with an Event whose source has no provider event behind it, and hands
+// over a source that ended: the ending only queues this job, for its transaction may run outside the space. So does the
+// end of a membership with `{ userId }`, which deletes the addresses of the former member's calendars.
 //
 // Each member is handled in sequence, in three transactions: the member's personal tenant plans the pairing, the space
 // takes the member's answer to an invitation as their `response` on the Event and the alert and travel time of the copies
@@ -50,7 +52,7 @@ import { withTransaction } from "../../db/pool.js";
 import { hasPageContent } from "../../docs/pageContent.js";
 import { ConflictError, NotFoundError } from "../../errors.js";
 import { resolveNotificationsBySource } from "../../notifications/notificationsStore.js";
-import { listMemberValues } from "../../personalValues/memberPropertyValuesStore.js";
+import { listCopiedMemberValues, listMemberValues } from "../../personalValues/memberPropertyValuesStore.js";
 import { EVENTS_MODULE_ID } from "../../seed/tenDatabaseKeys.js";
 import { getActiveSpaceMembership, listSpaceMembers, type MembershipRole } from "../../tenancy/membershipsStore.js";
 import { getSpaceProfile } from "../../tenancy/spaceProfilesStore.js";
@@ -58,6 +60,7 @@ import { inPersonalTenantOf } from "../../tenancy/userTenants.js";
 import {
   insertActiveSpaceEventBinding,
   listActiveMemberBindings,
+  deleteCalendarAddressesOfFormerMember,
   isSourceRole,
   listEventBindings,
   listEventIdsToPairFor,
@@ -98,7 +101,8 @@ import { baseSnapshotSchema } from "./calendarSyncSchemas.js";
 import { hasUnsentSeriesPush } from "./eventPushStore.js";
 import { hasWaitingInvitationRespond } from "./invitationRespondJob.js";
 import { heldBackSnapshot } from "./remoteEventPatch.js";
-import { copyRoleOf, lockInvitationOfEvent, ownOrganizerOf } from "./syncedInvitations.js";
+import { storeCalendarAddresses } from "./memberCalendarAddresses.js";
+import { copyRoleOf, lockInvitationOfEvent, calendarAddressesOf } from "./syncedInvitations.js";
 
 const payloadSchema = z.union([z.strictObject({ eventId: z.uuid() }), z.strictObject({ userId: z.uuid() })]);
 
@@ -170,7 +174,7 @@ interface PairedException {
 export interface PersonalCopy {
   calendarItemId: string;
   role: Exclude<BindingRole, "sourceOfTruth" | "mirror">;
-  ownOrganizer: string | null;
+  calendarAddresses: string[];
   writable: boolean;
   /**
    * The master or single Event first, then its exceptions in id order, each with the space Event it pairs with. An
@@ -320,7 +324,7 @@ async function judgeCopy(
   if (await hasWaitingAttendeesChange(client, master.id)) return "jobOnItsWay";
   return {
     calendarItemId: state.calendarItemId,
-    ownOrganizer: await ownOrganizerOf(client, ids, state.calendarItemId, snapshot.data.organizer),
+    calendarAddresses: await calendarAddressesOf(client, ids, state.calendarItemId),
     role: await copyRoleOf(client, ids, state.calendarItemId, {
       ...snapshot.data,
       remoteId: state.remoteId,
@@ -365,15 +369,23 @@ function copiesOfUid(target: PairingTarget): CopySource {
   };
 }
 
+/** The reminders the copies give a space Event and, for each value, the personal Event it comes from. */
+interface GivenReminders {
+  values: ReminderValues;
+  from: Partial<Record<keyof ReminderValues, string>>;
+}
+
 /** The reminders the copies give each space Event: of two copies, the first one that has a value. */
-function remindersBySpaceEvent(copies: readonly PersonalCopy[]): Map<string, ReminderValues> {
-  const given = new Map<string, ReminderValues>();
-  for (const { spaceEventId, reminders } of copies.flatMap((copy) => copy.events)) {
-    const earlier = given.get(spaceEventId);
-    given.set(spaceEventId, {
-      alertMinutes: earlier?.alertMinutes ?? reminders.alertMinutes,
-      travelMinutes: earlier?.travelMinutes ?? reminders.travelMinutes,
-    });
+function remindersBySpaceEvent(copies: readonly PersonalCopy[]): Map<string, GivenReminders> {
+  const given = new Map<string, GivenReminders>();
+  for (const { eventItemId, spaceEventId, reminders } of copies.flatMap((copy) => copy.events)) {
+    const earlier = given.get(spaceEventId) ?? { values: { alertMinutes: null, travelMinutes: null }, from: {} };
+    for (const key of REMINDER_KEYS) {
+      if (earlier.values[key] !== null || reminders[key] === null) continue;
+      earlier.values[key] = reminders[key];
+      earlier.from[key] = eventItemId;
+    }
+    given.set(spaceEventId, earlier);
   }
   return given;
 }
@@ -381,11 +393,12 @@ function remindersBySpaceEvent(copies: readonly PersonalCopy[]): Map<string, Rem
 /**
  * Writes what the copies keep for the member as the member's own values in the space, for every role: the answer to an
  * invitation as their `response` on the Event, and the alert and travel time of the Event and its paired exceptions where
- * the member has none. The series is written first, which its live occurrence items follow
+ * the member has none or one that an earlier run of this pairing wrote (`copied_from` names one of these copies' Events),
+ * which then follows the copy, also when the value is gone there. The series is written first, which its live occurrence items follow
  * (`seriesOccurrenceFollowPersonalWriteHook`), then each paired exception gets the value of its copy, an empty one
  * included. The Event and its live occurrence items are locked before the member's values are read, in the order a
- * write of the series takes them, so a value the member sets meanwhile is kept or comes after. With something to
- * write, answers `false` for a member who left or an Event that is gone, and writes nothing.
+ * write of the series takes them, so a value the member sets meanwhile is kept or comes after. With something the
+ * copies keep, answers `false` for a member who left or an Event that is gone, and writes nothing.
  */
 async function writeMemberValues(
   pool: Pool,
@@ -396,40 +409,57 @@ async function writeMemberValues(
 ): Promise<boolean> {
   const [answer] = copies.flatMap((copy) => copy.invitation?.answer ?? []);
   const reminders = remindersBySpaceEvent(copies);
-  const hasReminder = [...reminders.values()].some((values) => REMINDER_KEYS.some((key) => values[key] !== null));
-  if (answer === undefined && !hasReminder) return true;
+  const hasReminder = [...reminders.values()].some(({ values }) => REMINDER_KEYS.some((key) => values[key] !== null));
+  const isEmpty = answer === undefined && !hasReminder;
+  const copied = new Set(copies.flatMap((copy) => copy.events.map(({ eventItemId }) => eventItemId)));
   const write = async (client: PoolClient): Promise<boolean> => {
+    // With nothing kept and nothing an earlier run wrote, no row is locked: a write of the Event is not waited for.
+    if (isEmpty) {
+      const written = await listCopiedMemberValues(client, member.userId, [...reminders.keys()]);
+      if (!written.some((row) => copied.has(row.copiedFrom))) return true;
+    }
     const events = await getDatabaseByModuleId(client, EVENTS_MODULE_ID);
-    if (events === null) return false;
+    if (events === null) return isEmpty;
     await lockItemById(client, events.id, eventId);
-    if ((await readSpaceEvent(client, eventId)) === null) return false;
+    if ((await readSpaceEvent(client, eventId)) === null) return isEmpty;
     const occurrenceIds = await listLiveOccurrenceIds(client, events.id, eventId);
     for (const id of occurrenceIds) await lockItemById(client, events.id, id);
     const properties = (await listPropertiesByDatabase(client, events.id)).filter((property) =>
       REMINDER_KEYS.some((key) => key === property.key),
     );
+    const ids = [...reminders.keys()];
     const own = await listMemberValues(
       client,
       member.userId,
-      [...reminders.keys()],
+      ids,
       properties.map((property) => property.id),
     );
+    const marked = await listCopiedMemberValues(client, member.userId, ids);
     for (const itemId of [eventId, ...occurrenceIds]) {
       const values: Record<string, unknown> =
         itemId === eventId && answer !== undefined ? { [RESPONSE_PROPERTY_KEY]: answer } : {};
+      const copiedFrom: Record<string, string> = {};
       for (const key of REMINDER_KEYS) {
-        const value = reminders.get(itemId)?.[key];
+        const given = reminders.get(itemId);
         const property = properties.find((candidate) => candidate.key === key);
-        // The occurrence items follow only a value the series gets.
-        if (value === undefined || (itemId === eventId && value === null)) continue;
-        if (own.some((row) => row.itemId === itemId && row.propertyId === property?.id)) continue;
+        if (given === undefined || property === undefined) continue;
+        const isRow = (row: { itemId: string; propertyId: string }): boolean =>
+          row.itemId === itemId && row.propertyId === property.id;
+        const mark = marked.find(isRow);
+        const isFromCopy = mark !== undefined && copied.has(mark.copiedFrom);
+        if (!isFromCopy && own.some(isRow)) continue;
+        const value = given.values[key];
+        // The occurrence items follow only a value the series gets; an empty one is written over their followed value.
+        if (value === null && !isFromCopy && (itemId === eventId || !hasReminder)) continue;
         values[key] = value;
+        const from = given.from[key];
+        if (from !== undefined) copiedFrom[key] = from;
       }
       if (Object.keys(values).length === 0) continue;
       await setPersonalValuesWithClient(
         client,
         { itemId, values },
-        { writer: CALENDAR_BINDING_WRITER, actingUserId: member.userId },
+        { writer: CALENDAR_BINDING_WRITER, actingUserId: member.userId, copiedFrom },
       );
     }
     return true;
@@ -440,7 +470,7 @@ async function writeMemberValues(
     );
   } catch (error) {
     // A membership that ended after it was listed leaves nothing to write.
-    if (error instanceof NotFoundError) return false;
+    if (error instanceof NotFoundError) return isEmpty;
     throw error;
   }
 }
@@ -517,7 +547,6 @@ async function pairCopies(
       eventId: target.eventId,
       userId,
       role: copy.role,
-      ownOrganizer: copy.ownOrganizer,
       calendarItemId: copy.calendarItemId,
       writable: copy.writable,
       // Only an attach asks the member whether the space gets their description and link. A copy that becomes the source
@@ -572,6 +601,7 @@ export async function pairMember(
   );
   if (planned.length === 0) return false;
   if (!(await writeMemberValues(pool, spaceId, target.eventId, member, planned))) return false;
+  await storeCalendarAddresses(pool, spaceId, member.userId, planned);
   return inPersonalTenantOf(pool, member.userId, (client) =>
     pairCopies(client, { spaceId, userId: member.userId, target, source, merged, beforePairing }, planned),
   );
@@ -594,7 +624,14 @@ export async function handleCalendarSpaceEventPairingTask(pool: Pool, payload: u
   const scope = currentTenantScope();
   if (scope?.kind !== "tenant") throw new Error("The space event pairing runs in the scope of a space");
   const spaceId = scope.tenantId;
-  if ("eventId" in input) await settleSpaceEventAttach(pool, spaceId, input.eventId);
+  if ("eventId" in input) {
+    await settleSpaceEventAttach(pool, spaceId, input.eventId);
+    // Also with nobody to pair, or an Event in the trash: an ending of the source leaves its successor to this job.
+    await takeOverSpaceEventSource(pool, spaceId, input.eventId);
+  }
+  if ("userId" in input) {
+    await withTransaction(pool, (client) => deleteCalendarAddressesOfFormerMember(client, spaceId, input.userId));
+  }
   const work = await withTransaction(pool, (client) => readWork(client, spaceId, input));
   let spaceName: string | undefined;
   for (const { event, members } of work) {

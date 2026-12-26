@@ -1,3 +1,4 @@
+import { upsertMailThreadLink } from "../projectTransfer/personalSpaceLinksStore.js";
 import { registerGmailMovePreparer, registerGraphMovePreparer } from "../mail/mailMoveProviderAdapters.js";
 import { drainGmailMoves, drainGraphMoves, drainImapMoves } from "../mail/mailMessageMoveSync.js";
 import { GmailRestClient } from "../mail/gmailRestClient.js";
@@ -2098,6 +2099,24 @@ describe("Graph reconcile core", () => {
     },
   );
 
+  tenantIt("goes by when Graph received a message, not by when it was sent, and stores it once", async () => {
+    const params = await reconcileParams();
+    const sent = new Date(Date.now() - 200 * 24 * 60 * 60 * 1000);
+    const graph = fakeGraphClient({
+      fetchDeltaPage: async () => lastPage("link-1", [change("late", { date: sent, receivedAt: new Date() })]),
+    });
+
+    await reconcile(graph, params);
+    await reconcile(graph, params);
+
+    const { rows } = await pool.query<{ content_state: string; date: string }>(
+      `SELECT m.content_state, i.properties ->> 'date' AS date FROM mail_message_meta m
+         JOIN items i ON i.id = m.item_id WHERE i.database_id = $1`,
+      [params.emailsDatabaseId],
+    );
+    expect(rows.map((row) => [row.content_state, new Date(row.date)])).toEqual([["full", sent]]);
+  });
+
   tenantIt(
     "keeps Graph item/reference annotations in the message body without creating placeholder Files rows on repeat reconcile",
     async () => {
@@ -3132,6 +3151,38 @@ describe("mail sync job error handling", () => {
     } finally {
       await rm(root, { recursive: true, force: true });
     }
+  });
+
+  tenantIt("queues the copy of a linked thread with a text still at the provider after a sync", async () => {
+    const [mailbox, other] = [await createSyncMailbox(), await createSyncMailbox()];
+    const build = await ingestFixture();
+    const spaceId = randomUUID();
+    const threadIds: string[] = [];
+    for (const [messageId, mailboxItemId] of [
+      ["<linked@x>", mailbox],
+      ["<elsewhere@x>", other],
+    ] as const) {
+      const input = build(messageId, { mailboxItemId });
+      const emailId = await withTransaction(pool, (client) =>
+        ingestEmailMessage(client, { ...input, contentState: "index", snippet: "snippet", attachments: [] }),
+      );
+      const { threadId } = (await messageMeta(emailId.itemId))!;
+      await withTransaction(pool, async (client) => {
+        const { rows } = await client.query<{ item_id: string }>("SELECT item_id FROM mail_threads WHERE id = $1", [
+          threadId,
+        ]);
+        await upsertMailThreadLink(client, { threadItemId: rows[0]!.item_id, spaceId, projectId: randomUUID() });
+      });
+      threadIds.push(threadId!);
+    }
+
+    await runSync(mailbox, { createImapClient: async () => fakeImap() });
+
+    const { rows } = await pool.query<{ payload: { payload?: unknown } }>(
+      `SELECT j.payload FROM graphile_worker._private_jobs j JOIN graphile_worker._private_tasks t ON t.id = j.task_id
+        WHERE t.identifier = 'shareMailThread'`,
+    );
+    expect(rows.map((row) => row.payload.payload)).toEqual([{ spaceId, threadId: threadIds[0] }]);
   });
 
   tenantIt("sets Mailbox.syncStatus to 'ok' after a completed sync pass", async () => {

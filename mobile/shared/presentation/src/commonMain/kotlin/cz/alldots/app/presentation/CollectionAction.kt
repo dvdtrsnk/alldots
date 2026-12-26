@@ -25,6 +25,11 @@ sealed interface CollectionAction {
     /** Clears the last failed write, the last failed upload and, in the project tree, the last refused move. */
     data object DismissWriteFailure : CollectionAction
 
+    /** Sends the move offered in [CollectionState.move]. */
+    data object ConfirmMove : CollectionAction
+
+    data object DismissMove : CollectionAction
+
     /**
      * Moves the item from the section keyed [from] to the section keyed [to], both sections of the property the list
      * is sectioned by ([CollectionState.sectionsMovable]): the item loses the value [from] and gains the value [to],

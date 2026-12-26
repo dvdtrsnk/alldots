@@ -18,6 +18,7 @@ import {
   type BlobStorageWriter,
 } from "@alldots/data";
 import { openRequestScope } from "./adapter/requestScope.js";
+import { runFromEndedSpace } from "./adapter/movedPages.js";
 import { statusForError, toErrorResponseBody } from "./adapter/errorContract.js";
 import { NO_STORE, sendJson } from "./adapter/http.js";
 import { assertUuid } from "./adapter/requestValidation.js";
@@ -129,16 +130,14 @@ export function createBlobsRequestListener(pool: Pool, options: BlobsRequestList
   async function handleRequest(req: IncomingMessage, res: ServerResponse, spaceId: string | undefined): Promise<void> {
     const url = new URL(req.url ?? "/", "http://localhost");
     try {
-      const { run } = await openRequestScope(pool, req, spaceId, "read");
-
-      await run(async () => {
+      const serve = async (translate: (id: string) => Promise<string>) => {
         const match = BLOB_PATH.exec(url.pathname);
         if (!match) {
           sendJson(res, 404, { error: { code: "not_found" } });
           return;
         }
         // Group 1 of BLOB_PATH is not optional.
-        const blobId = assertUuid(match[1]!, "id");
+        const blobId = await translate(assertUuid(match[1]!, "id"));
 
         // A blob this tenant cannot see never reaches the 304 or 416 answers.
         const download = await resolveDownload(pool, blobId);
@@ -206,7 +205,15 @@ export function createBlobsRequestListener(pool: Pool, options: BlobsRequestList
           logger.error({ ...describeModuleToolFailure(err), blobId }, "Error streaming blob");
           res.destroy();
         });
-      });
+      };
+      let scope: Awaited<ReturnType<typeof openRequestScope>>;
+      try {
+        scope = await openRequestScope(pool, req, spaceId, "read");
+      } catch (error) {
+        await runFromEndedSpace(pool, { req, res, spaceId }, error, (_session, translate) => serve(translate));
+        return;
+      }
+      await scope.run(() => serve((id) => Promise.resolve(id)));
     } catch (err) {
       if (err instanceof ChokePointError) {
         sendJson(res, statusForError(err), toErrorResponseBody(err));

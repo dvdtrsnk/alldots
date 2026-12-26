@@ -52,6 +52,7 @@ import { PROJECT_AGENT_SUMMARY_ROUTES } from "./routeMatrix/projectAgentSummary.
 import { INBOX_ITEMS_ROUTES } from "./routeMatrix/inboxItems.js";
 import { MCP_SERVERS_ROUTES } from "./routeMatrix/mcpServers.js";
 import { APP_MODULES_ROUTES } from "./routeMatrix/appModules.js";
+import { SHARED_PROJECTS_ROUTES } from "./routeMatrix/sharedProjects.js";
 import { SPACES_ROUTES } from "./routeMatrix/spaces.js";
 import { SPACE_MEMBERS_ROUTES } from "./routeMatrix/spaceMembers.js";
 
@@ -163,5 +164,6 @@ export const ROUTE_MATRIX: RouteMatrixEntry[] = [
   ...MCP_SERVERS_ROUTES,
   ...APP_MODULES_ROUTES,
   ...SPACES_ROUTES,
+  ...SHARED_PROJECTS_ROUTES,
   ...SPACE_MEMBERS_ROUTES,
 ];

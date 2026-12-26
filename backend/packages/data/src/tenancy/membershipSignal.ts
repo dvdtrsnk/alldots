@@ -11,6 +11,22 @@ export const MEMBERSHIP_CHANNEL = "alldots_membership";
 export const PUBLISH_MEMBERSHIP_SIGNAL_SQL = `pg_notify('${MEMBERSHIP_CHANNEL}', json_build_object('spaceId', changed.tenant_id, 'userId', changed.user_id)::text)`;
 
 /**
+ * Signals the accounts that have one of `emails` that what the space offers them changed. One statement whether or not
+ * an account has an address, in the caller's transaction, like the signal of a membership write.
+ */
+export async function publishInvitationsChanged(
+  client: PoolClient,
+  spaceId: string,
+  emails: readonly string[],
+): Promise<void> {
+  await client.query(
+    `SELECT ${PUBLISH_MEMBERSHIP_SIGNAL_SQL}
+       FROM (SELECT $1::uuid AS tenant_id, id AS user_id FROM users WHERE email = ANY($2::text[])) changed`,
+    [spaceId, emails],
+  );
+}
+
+/**
  * Signals each active member of the space, for the moment it becomes `active` and so starts to count in their list of
  * spaces. In the caller's transaction, like the signal of a membership write.
  */

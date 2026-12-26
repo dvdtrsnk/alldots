@@ -7,10 +7,11 @@ export { createMailContactsRouteHandler } from "./mailContactsRoute.js";
 export {
   createMailThreadArchiveRouteHandler,
   createMailThreadChangesRouteHandler,
-  createMailThreadDetailRouteHandler,
+  createMailThreadDetailOrSpaceRouteHandler,
   createMailThreadFacetsRouteHandler,
   createMailThreadFlagRouteHandler,
-  createMailThreadListRouteHandler,
+  createMailThreadListOrSpaceRouteHandler,
+  createMailThreadProjectRemoveRouteHandler,
   createMailThreadReadRouteHandler,
   createMailThreadRestoreRouteHandler,
   createMailThreadTrashRouteHandler,
@@ -289,7 +290,8 @@ export const manifest: ModuleManifest = {
       name: "mailThreadList",
       method: "GET",
       path: "/api/mail/threads",
-      handlerExport: "createMailThreadListRouteHandler",
+      handlerExport: "createMailThreadListOrSpaceRouteHandler",
+      space: "read",
       justification: "single-consumer-read",
     },
     {
@@ -321,7 +323,8 @@ export const manifest: ModuleManifest = {
       name: "mailThreadDetail",
       method: "GET",
       path: "/api/mail/threads/:threadId",
-      handlerExport: "createMailThreadDetailRouteHandler",
+      handlerExport: "createMailThreadDetailOrSpaceRouteHandler",
+      space: "read",
       justification: "single-consumer-read",
     },
     {
@@ -336,6 +339,7 @@ export const manifest: ModuleManifest = {
       method: "POST",
       path: "/api/mail/threads/:threadId/tasks",
       handlerExport: "createMailThreadTaskCreateRouteHandler",
+      space: "write",
       // Names the task through the AI gateway outside any transaction, then checks the thread did not change and
       // writes the task, its edge and inherited values in one transaction.
       justification: "transactional-semantics",
@@ -383,6 +387,15 @@ export const manifest: ModuleManifest = {
       path: "/api/mail/threads/:threadId/space-project",
       handlerExport: "createMailThreadSpaceProjectClearRouteHandler",
       justification: "transactional-semantics",
+    },
+    {
+      name: "mailThreadProjectRemove",
+      method: "DELETE",
+      path: "/api/mail/threads/:threadId/project",
+      handlerExport: "createMailThreadProjectRemoveRouteHandler",
+      // Space only: the owner or an editor takes a kept thread out of a project, which erases what only it held.
+      justification: "transactional-semantics",
+      space: "write",
     },
     {
       name: "mailThreadSpaceTaskCreate",
@@ -510,6 +523,7 @@ export const manifest: ModuleManifest = {
       method: "GET",
       path: "/api/mail/messages/:emailId/content",
       handlerExport: "createMailMessageContentRouteHandler",
+      space: "read",
       // Reads one message's body; for an older message it is fetched from the provider and kept in the module's own
       // cache table, no item is written.
       justification: "single-consumer-read",
@@ -519,6 +533,7 @@ export const manifest: ModuleManifest = {
       method: "POST",
       path: "/api/mail/messages/:emailId/attachments/:attachmentId/save",
       handlerExport: "createMailAttachmentSaveRouteHandler",
+      space: "write",
       // Records the fetched bytes on the attachment row and creates the Files item with its Email and Thread edges in
       // one transaction.
       justification: "transactional-semantics",

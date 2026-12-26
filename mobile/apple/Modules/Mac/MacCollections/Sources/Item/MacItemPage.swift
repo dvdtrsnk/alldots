@@ -10,6 +10,7 @@ struct MacItemPage: View {
     // MARK: - Dependencies
     private let itemId: String
     private let databaseKey: String?
+    private let spaceId: String?
     @StateObject private var store: ItemStore
     @Environment(\.macNavigator)
     private var navigator
@@ -26,10 +27,17 @@ struct MacItemPage: View {
     private let sharedDeletion: MacSharedProjectDeletion
 
     // MARK: - Init
-    init(itemId: String, databaseKey: String?, models: any ScreenModelFactory) {
+    /// - Parameters:
+    ///   - models: The models of the tenant of the page.
+    ///   - sharing: The models that tell how a project is shared.
+    init(
+        itemId: String, databaseKey: String?, spaceId: String?, models: any ContentScreenModelFactory,
+        sharing: any ScreenModelFactory
+    ) {
         self.itemId = itemId
         self.databaseKey = databaseKey
-        sharedDeletion = MacSharedProjectDeletion(models: models)
+        self.spaceId = spaceId
+        sharedDeletion = MacSharedProjectDeletion(models: sharing)
         _store = StateObject(wrappedValue: ItemStore(models.makeItem(itemId: itemId, databaseKey: databaseKey)))
     }
 
@@ -62,7 +70,7 @@ private extension MacItemPage {
         case .loading: MacStatusView(.loading)
         case .error: MacStatusView(.failure(state.failure) { store.write(.retry) })
         case .content:
-            if let details = Self.details(itemId: itemId, databaseKey: state.header?.databaseKey) {
+            if let details = Self.details(itemId: itemId, databaseKey: state.header?.databaseKey, spaceId: spaceId) {
                 MacEmbeddedPage(details)
             } else if let header = state.header {
                 ItemReadingPage(isNarrow: isNarrow) {
@@ -137,10 +145,10 @@ extension MacItemPage {
 
     /// The details that a task and an event have instead of an item page. A link in a note names an item without its
     /// database, so only the item itself tells that it is one.
-    static func details(itemId: String, databaseKey: String?) -> MacDestination? {
+    static func details(itemId: String, databaseKey: String?, spaceId: String?) -> MacDestination? {
         switch databaseKey {
-        case DatabaseKey.tasks: .item(kind: .task, id: itemId)
-        case DatabaseKey.events: .item(kind: .event, id: itemId)
+        case DatabaseKey.tasks: .item(kind: .task, id: itemId, spaceId: spaceId)
+        case DatabaseKey.events: .item(kind: .event, id: itemId, spaceId: spaceId)
         default: nil
         }
     }
@@ -205,7 +213,9 @@ private extension MacItemPage {
     func delete() {
         guard isProject else { return store.send(.deletion(.request)) }
         // A page outside a shell is never told that it left.
-        let page = context ?? MacPageContext(destination: .item(id: itemId, databaseKey: databaseKey), placement: .tab)
+        let page = context ?? MacPageContext(
+            destination: .item(id: itemId, databaseKey: databaseKey, spaceId: spaceId), placement: .tab
+        )
         page.deleteProject(
             itemId, title: title ?? "", with: sharedDeletion,
             ordinary: { [store] in store.send(.deletion(.request)) },
@@ -230,7 +240,7 @@ private extension MacItemPage {
 
     func route(_ effect: ItemEffect) {
         switch effect {
-        case .openItem(let id, let databaseKey): navigator.follow(.item(id: id, databaseKey: databaseKey))
+        case .openItem(let id, let databaseKey, _): navigator.follow(.item(id: id, databaseKey: databaseKey))
         case .openCollection(let databaseId, let databaseKey, let filterJson, let relationKey):
             let related = RelatedTarget(
                 itemId: itemId,

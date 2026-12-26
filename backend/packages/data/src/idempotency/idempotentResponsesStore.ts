@@ -1,4 +1,5 @@
 // Stores the first response of a write per Idempotency-Key, so a repeat replays it instead of writing again.
+import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash } from "node:crypto";
 import type { PoolClient } from "pg";
 import { canonicalizeJson, type TenantScope } from "@alldots/shared";
@@ -32,6 +33,33 @@ interface StoredResponseRow {
   request_hash: string;
   status: number;
   body: unknown;
+}
+
+/** A response stored in another tenant for an action that is now asked for in this one. */
+export interface AdoptedResponse extends IdempotentResponse {
+  userId: string;
+  key: string;
+  route: string;
+}
+
+const adoptedResponses = new AsyncLocalStorage<readonly AdoptedResponse[]>();
+
+/**
+ * Runs `work` with `responses` answering for their user, key and route. The request hash is not compared: it names the
+ * ids of the tenant the action first ran in.
+ */
+export function runWithAdoptedResponses<T>(responses: readonly AdoptedResponse[], work: () => T): T {
+  return adoptedResponses.run(responses, work);
+}
+
+/** The live stored responses of one key of a user in the tenant in scope. */
+export async function listStoredResponses(client: PoolClient, userId: string, key: string): Promise<AdoptedResponse[]> {
+  const { rows } = await client.query<{ route: string; status: number; body: unknown }>(
+    `SELECT route, status, body FROM idempotent_responses
+      WHERE tenant_id = app_tenant_default() AND user_id = $1 AND key = $2 AND expires_at > now()`,
+    [userId, key],
+  );
+  return rows.map((row) => ({ userId, key, route: row.route, status: row.status, body: storedBody(row.body) }));
 }
 
 /** A field that is `undefined` counts as left out: a handler names every optional field of its body. */
@@ -79,6 +107,10 @@ export async function findIdempotentResponse(
   request: Pick<IdempotentRequest, "userId" | "key" | "route" | "requestHash">,
 ): Promise<IdempotentResponse | null> {
   const { userId, key, route, requestHash } = request;
+  const adopted = adoptedResponses
+    .getStore()
+    ?.find((response) => response.userId === userId && response.key === key && response.route === route);
+  if (adopted !== undefined) return { status: adopted.status, body: adopted.body };
   const { rows } = await client.query<StoredResponseRow>(
     `SELECT request_hash, status, body FROM idempotent_responses
       WHERE tenant_id = app_tenant_default() AND user_id = $1 AND key = $2 AND route = $3 AND expires_at > now()`,

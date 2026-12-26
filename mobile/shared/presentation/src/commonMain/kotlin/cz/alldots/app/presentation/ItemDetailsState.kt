@@ -182,6 +182,10 @@ data class ItemDetailsState(
      * until it is read, and while the person's zone is known to be the same.
      */
     val timezone: String? = null,
+    /** Whether the person is reminded of the item: not of a task that is not in their day. */
+    val offersReminder: Boolean = true,
+    /** The move of the item to a project of another tenant. */
+    val move: ItemMoveView = ItemMoveView(),
 ) {
     /**
      * A done, skipped or missed occurrence of a repeating task is history: its series is changed from the open one, so

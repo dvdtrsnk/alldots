@@ -1,4 +1,5 @@
 import "../domainWriteHooks.js";
+import { runQueuedPairingJobs } from "../testSupport/accountCalendarFixture.js";
 import type { Pool, PoolClient } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { z } from "zod";
@@ -667,7 +668,7 @@ describe.each(WRITERS)("a change by $who of a day its calendar has no exception 
 
     expect(world.a.fake.event("work", EXCEPTION).fields).toMatchObject({ date: DAY, ...patch, recurrenceId: START });
     expect(world.a.fake.event("work", "weekly").fields.exceptionDates).toEqual([START]);
-    expect((await worlds.stored(seriesId)).properties.exceptionDates).toEqual([START]);
+    expect((await worlds.stored(seriesId)).properties.exceptionDates ?? null).toBeNull();
     expect((await onlyOccurrence(seriesId)).properties).toMatchObject({ recurrenceId: START, occurrenceDate: null });
     expect(await shown(world)).toEqual(["2026-12-02 09:00", "2026-12-09 09:00", "2026-12-16 09:00"]);
     await expectSettled(stage);
@@ -1098,6 +1099,7 @@ describe("one day of a series written to its calendar", () => {
     await worlds.pass(b);
     a.fake.removeCalendar("work");
     await worlds.pass(a);
+    await runQueuedPairingJobs(admin, pool, world.space);
     expect(await worlds.bindings(world, seriesId)).toContainEqual(
       expect.objectContaining({ who: "b", role: "sourceOfTruth", state: "active" }),
     );

@@ -66,7 +66,7 @@ final class ItemSessions: ObservableObject {
 
     // MARK: - Methods
     /// The session of the item `id`, made when there is none.
-    func session(_ id: String, databaseKey: String?, models: (any ScreenModelFactory)?) -> Session? {
+    func session(_ id: String, databaseKey: String?, models: (any ContentScreenModelFactory)?) -> Session? {
         if let session = open.first(where: { $0.id == id }) { return session }
         guard let models else { return nil }
         let session = Session(id: id, store: ItemStore(models.makeItem(itemId: id, databaseKey: databaseKey)))

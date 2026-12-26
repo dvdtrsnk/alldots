@@ -8,7 +8,9 @@
 // (docs/architecture/domain-calendar-tasks-and-media.md#calendar-tools-over-mcp).
 import type { Pool } from "pg";
 import { z } from "zod";
+import { readerOfWriter } from "../agentGrants/agentDatabaseAccess.js";
 import { getAgentRun } from "../agentRuns/agentRunsStore.js";
+import { itemShownTo } from "../chokePoint/writeAnswer.js";
 import { withTransaction } from "../db/pool.js";
 import type { WriterIdentity } from "../chokePoint/writerKind.js";
 import { ChokePointError, ForbiddenError, NotFoundError } from "../errors.js";
@@ -128,7 +130,7 @@ function respondToInvitationWork(
       },
       writer,
     );
-    return item;
+    return withTransaction(pool, (client) => itemShownTo(client, readerOfWriter(writer), item));
   };
 }
 

@@ -5,6 +5,7 @@ import { getTenantKind, getTenantOwnerUserId, holdSpaceOwner } from "../auth/use
 import { writeNotification } from "../notifications/notify.js";
 import { withTransaction, requireSingleRow } from "../db/pool.js";
 import { NotFoundError } from "../errors.js";
+import { holdProjectOfRun } from "../projects/projectHold.js";
 import { AGENT_RUN_ERROR_CODES, type AgentRunErrorCode } from "./agentRunErrorCodes.js";
 import { publishAgentRunInvalidation } from "./agentRunInvalidation.js";
 import { raiseAgentHeartbeatProblem, raiseAgentRunProblem } from "../semp/agentProblems.js";
@@ -152,8 +153,9 @@ async function resolveActorUserId(
 }
 
 export async function createAgentRun(client: Pool | PoolClient, input: CreateAgentRunInput): Promise<AgentRunRow> {
-  // In a space the hold on its owner has to last until the run is inserted, so a bare pool gets one transaction.
-  if (client instanceof Pool && (await getTenantKind(client)) === "space") {
+  // The holds on a project, and on a space's owner, have to last until the run is inserted: a bare pool gets one
+  // transaction.
+  if (client instanceof Pool && (input.projectItemId || (await getTenantKind(client)) === "space")) {
     return withTransaction(client, (c) => createAgentRun(c, input));
   }
   let parent: AgentRunRow | null = null;
@@ -164,6 +166,7 @@ export async function createAgentRun(client: Pool | PoolClient, input: CreateAge
     }
   }
   const actorUserId = await resolveActorUserId(client, parent, input.userId);
+  if (input.projectItemId && !(client instanceof Pool)) await holdProjectOfRun(client, input.projectItemId);
   const threadId = input.threadId === undefined ? (parent?.threadId ?? null) : input.threadId;
   const { rows } = await client.query<AgentRunDbRow>(
     `INSERT INTO agent_runs (project_item_id, parent_run_id, heartbeat_id, retry_of_run_id, attempt, heartbeat_occurrence_id, thread_id, triggered_by, unit, task, actor_user_id, handoff_id)
@@ -198,10 +201,11 @@ export async function createChainedAgentRun(
   client: Pool | PoolClient,
   input: CreateAgentRunInput & { retryOfRunId: string },
 ): Promise<AgentRunRow | null> {
-  if (client instanceof Pool && (await getTenantKind(client)) === "space") {
+  if (client instanceof Pool && (input.projectItemId || (await getTenantKind(client)) === "space")) {
     return withTransaction(client, (c) => createChainedAgentRun(c, input));
   }
   await holdSpaceOwner(client);
+  if (input.projectItemId && !(client instanceof Pool)) await holdProjectOfRun(client, input.projectItemId);
   const { rows } = await client.query<AgentRunDbRow>(
     `INSERT INTO agent_runs (project_item_id, parent_run_id, heartbeat_id, retry_of_run_id, attempt, heartbeat_occurrence_id, thread_id, triggered_by, unit, task, actor_user_id)
      SELECT $2, $3, $4, r.id, $5, $6, $7, $8, $9, $10, r.actor_user_id

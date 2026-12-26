@@ -12,6 +12,7 @@ import type { Pool } from "pg";
 import { toErrorResponseBody, toPublicErrorBody } from "./adapter/errorContract.js";
 import { sendJson } from "./adapter/http.js";
 import { openRequestScope } from "./adapter/requestScope.js";
+import { runFromEndedSpace } from "./adapter/movedPages.js";
 import { logger } from "./logger.js";
 
 /**
@@ -65,9 +66,7 @@ export function createSchemaRequestListener(
         return;
       }
 
-      const { identity, run } = await openRequestScope(pool, req, spaceId, "read");
-
-      await run(async () => {
+      const answer = async (identity: Awaited<ReturnType<typeof openRequestScope>>["identity"]) => {
         if (req.method !== "GET") {
           // RFC 7231 §6.5.5: a 405 response must include an Allow header.
           res.setHeader("Allow", "GET");
@@ -90,7 +89,15 @@ export function createSchemaRequestListener(
             return { ...db, ...(facetBarProperty === undefined ? {} : { facetBarProperty }) };
           }),
         });
-      });
+      };
+      let scope: Awaited<ReturnType<typeof openRequestScope>>;
+      try {
+        scope = await openRequestScope(pool, req, spaceId, "read");
+      } catch (error) {
+        await runFromEndedSpace(pool, { req, res, spaceId }, error, (session) => answer(session));
+        return;
+      }
+      await scope.run(() => answer(scope.identity));
     } catch (err) {
       if (err instanceof ChokePointError) {
         // A refusal in a space has the body every other route of the space form answers.

@@ -17,6 +17,8 @@ import cz.alldots.app.data.HttpSempProjectTaskRepository
 import cz.alldots.app.data.HttpSempRunRepository
 import cz.alldots.app.data.HttpSempSpaceAgentRepository
 import cz.alldots.app.data.HttpSpaceOverviewRepository
+import cz.alldots.app.data.MergedCollectionReads
+import cz.alldots.app.data.MergedCollectionWrites
 import cz.alldots.app.data.RecordingsData
 import cz.alldots.app.data.SharedContent
 import cz.alldots.app.data.SpaceCalendars
@@ -24,6 +26,7 @@ import cz.alldots.app.data.WorkData
 import cz.alldots.app.domain.AuthRepository
 import cz.alldots.app.domain.CalendarChanges
 import cz.alldots.app.domain.CatalogRepository
+import cz.alldots.app.domain.CollectionWrites
 import cz.alldots.app.domain.InMemoryRecentSearches
 import cz.alldots.app.domain.ItemChanges
 import cz.alldots.app.domain.ItemRepository
@@ -48,6 +51,7 @@ import cz.alldots.app.presentation.MemberPickerViewModel
 import cz.alldots.app.presentation.OverviewViewModel
 import cz.alldots.app.presentation.OverviewViewModelFactory
 import cz.alldots.app.presentation.PlayerSeats
+import cz.alldots.app.presentation.ProjectChoices
 import cz.alldots.app.presentation.RecorderViewModel
 import cz.alldots.app.presentation.RecordingsViewModel
 import cz.alldots.app.presentation.SempProjectAgentViewModel
@@ -79,7 +83,8 @@ import kotlinx.coroutines.flow.merge
  * [lost] emits once when the person is no member of the space any more, after the device deleted what it kept of it;
  * the app closes the space's screens on it, those under a screen or a sheet of something else once that is gone.
  */
-@Suppress("LongParameterList") // The composition root hands over each part a space shares with the window.
+// The composition root hands over each part a space shares with the window, and builds each screen of the space.
+@Suppress("LongParameterList", "TooManyFunctions")
 class SpaceContentSDK internal constructor(
     val spaceId: String,
     internal val api: AuthenticatedApi,
@@ -102,7 +107,7 @@ class SpaceContentSDK internal constructor(
     private val access = api.spaceAccess(spaceId)
 
     /** The members of the space, and who of them is signed in. */
-    private val directory = SpaceDirectory(spaceId, spaces) {
+    internal val directory = SpaceDirectory(spaceId, spaces) {
         (auth.status.value as? SessionStatus.SignedIn)?.session?.user?.id
     }
 
@@ -112,7 +117,7 @@ class SpaceContentSDK internal constructor(
     /** The search of the space, which the personal overview's search merges with its own. */
     internal val search = SearchEverything(HttpSearchRepository(api))
 
-    /** The space's tasks and the repository their changes go through, which the personal Today tab lists and changes. */
+    /** The repositories a task of the space is created and changed through from the person's own list and sheet. */
     internal val tasks: TaskRepository = work.tasks
     internal val items: ItemRepository = work.details
 
@@ -143,11 +148,12 @@ class SpaceContentSDK internal constructor(
         ),
         calendarChanges,
         undo,
-        emptyFlow(),
+        api.enabledAppModules,
         access,
         directory,
         bindings = HttpEventBindingRepository(api),
         foreignZone = { zones.foreignZoneOf(spaceId) },
+        choices = ProjectChoices(Tenant.Space(spaceId), shared.catalog, shared.moves),
     )
 
     /**
@@ -160,17 +166,28 @@ class SpaceContentSDK internal constructor(
         HttpCalendarCatalogRepository(api, calendarChanges),
     )
 
+    private val mergedReads = MergedCollectionReads(Tenant.Space(spaceId), reads, shared)
+
+    private val writes = HttpCollectionWrites(api, reads)
+
+    private fun writesOf(tenant: Tenant): CollectionWrites =
+        if (tenant == Tenant.Space(spaceId)) writes else shared.writesOf(tenant)
+
     /** The generic collection screens of the space: any of its databases' items, and one item of it. */
     val collections: CollectionSDK = CollectionSDK(
         CollectionViewModelFactory(
-            reads,
-            HttpCollectionWrites(api, reads),
+            mergedReads,
+            MergedCollectionWrites(Tenant.Space(spaceId), ::writesOf, mergedReads, shared),
             api.changes.events,
             emptyFlow(),
             work.details,
             undo,
             access,
             directory,
+            moves = shared.moves,
+            tenants = shared.tenants,
+            own = Tenant.Space(spaceId),
+            personalLinks = shared.personalLinks,
         ),
     )
 
@@ -188,6 +205,9 @@ class SpaceContentSDK internal constructor(
         playerSeats,
         api.changes.events,
         access,
+        shared.catalog,
+        shared.moves,
+        Tenant.Space(spaceId),
     )
 
     private val agents = SempProjectAgentViewModelFactory(

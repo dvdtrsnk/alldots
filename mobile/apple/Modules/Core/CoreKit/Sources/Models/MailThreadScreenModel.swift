@@ -11,7 +11,8 @@ public enum MailAttachmentSavePhase: Equatable, Sendable {
 
 /// A file attached to a message; the project it is stored under follows the thread's until somebody changes it.
 /// `fileItemId` is the Files item it is saved as, which opens it; without one it can be saved. `saveFailure` and
-/// `saveUnavailable` say why the last save failed. `spaceCopy` is its copy into the space the thread is linked to now.
+/// `saveUnavailable` say why the last save failed. `spaceCopies` are its copies into the projects the thread is linked to,
+/// by project; a project without an entry has none.
 public struct MailAttachmentItem: Equatable, Sendable, Identifiable {
 
     public let attachmentId: String
@@ -23,7 +24,7 @@ public struct MailAttachmentItem: Equatable, Sendable, Identifiable {
     public let savePhase: MailAttachmentSavePhase
     public let saveFailure: FailureKind?
     public let saveUnavailable: MailContentUnavailable?
-    public let spaceCopy: MailAttachmentCopy
+    public let spaceCopies: [MailSpaceProjectRef: MailAttachmentCopy]
 
     public var id: String { attachmentId }
 
@@ -37,7 +38,7 @@ public struct MailAttachmentItem: Equatable, Sendable, Identifiable {
         savePhase: MailAttachmentSavePhase = .idle,
         saveFailure: FailureKind? = nil,
         saveUnavailable: MailContentUnavailable? = nil,
-        spaceCopy: MailAttachmentCopy = MailAttachmentCopy()
+        spaceCopies: [MailSpaceProjectRef: MailAttachmentCopy] = [:]
     ) {
         self.attachmentId = attachmentId
         self.filename = filename
@@ -48,7 +49,7 @@ public struct MailAttachmentItem: Equatable, Sendable, Identifiable {
         self.savePhase = savePhase
         self.saveFailure = saveFailure
         self.saveUnavailable = saveUnavailable
-        self.spaceCopy = spaceCopy
+        self.spaceCopies = spaceCopies
     }
 }
 
@@ -204,8 +205,8 @@ public enum MailThreadPhase: Equatable, Sendable {
 
 /// One thread. `archivedOrTrashed` is true when the toolbar offers to restore it; `actionFailed` says a flag, move,
 /// task, reload or a write of `space` whose sheet is closed did not go through. `sendRefusal` and `actionRefusal` name
-/// the reason the server gave for refusing the send or the flag or move. `space` is the thread's link to a project of
-/// a space with what the person does through it.
+/// the reason the server gave for refusing the send or the flag or move. `space` is the thread's links to shared projects
+/// with what the person does through them.
 public struct MailThreadState: Equatable, Sendable {
 
     public var phase: MailThreadPhase
@@ -325,8 +326,8 @@ public enum MailThreadAction: Equatable, Sendable {
     case markUnread
     /// Saves an attachment of a message into Files.
     case saveAttachment(emailId: String, attachmentId: String)
-    /// Copies an attachment of a message into the space the thread is linked to.
-    case copyAttachment(emailId: String, attachmentId: String)
+    /// Copies an attachment of a message into a project the thread is linked to.
+    case copyAttachment(emailId: String, attachmentId: String, project: MailSpaceProjectRef)
     case space(MailThreadSpaceAction)
     case toggleFlag
     case move(MailThreadMove)

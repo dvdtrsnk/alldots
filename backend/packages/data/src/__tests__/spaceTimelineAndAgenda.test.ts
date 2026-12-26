@@ -215,7 +215,7 @@ describe("the tasks of a member's day in a space", () => {
     const { owner, editor } = await newSpace();
     await createTask(owner, { name: "Mine", date: "2026-12-03", assignees: [owner.userId] });
     await createTask(owner, { name: "Theirs", date: "2026-12-03", assignees: [editor.userId] });
-    await createTask(owner, { name: "Nobody's", date: "2026-12-03" });
+    await createTask(owner, { name: "Nobody's", date: "2026-12-03", assignees: [] });
 
     expect(await dayOf(owner)).toEqual(["Mine"]);
     expect(await dayOf(editor)).toEqual(["Theirs"]);

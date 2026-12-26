@@ -208,7 +208,8 @@ describe("requests in a space", () => {
       expect((await inSpace(space.editor, "POST", `/items/${task.id}/restore`)).status).toBe(200);
 
       const personal = await call(`${baseUrl}/api/items/${task.id}`, space.editor);
-      expect(personal.status).toBe(404);
+      expect(personal.status).toBe(410);
+      expect((await call(`${baseUrl}/api/items/${task.id}`, stranger)).status).toBe(404);
       const query = await inSpace(space.editor, "POST", `/databases/${space.tasksDatabaseId}/query`, {});
       expect(query.status).toBe(200);
     });

@@ -49,6 +49,10 @@ data class InboxChoiceItem(
     val suggested: Boolean,
     val none: Boolean,
     val isNew: Boolean,
+    /** The space of a shared project offered as a choice. */
+    val spaceId: String? = null,
+    /** The root of a shared project, which carries the mark. */
+    val isShared: Boolean = false,
 )
 
 /**
@@ -102,7 +106,7 @@ data class InboxOriginState(
 
 data class InboxApprovalState(val risk: InboxRiskLevel, val operation: String, val reason: String?)
 
-/** The space and its project a card goes into. */
+/** The shared project a card goes into; [spaceName] is the name of the shared project. */
 data class InboxSpaceTarget(val spaceId: String, val spaceName: String, val project: ProjectRef)
 
 /** A value the members of a space will read. [content] is [FieldContent.Empty] for one the app cannot write as text. */
@@ -122,19 +126,19 @@ data class InboxSharedContent(
 )
 
 /**
- * Where a card that may go into a space goes: into [target], or into the personal tenant when it is `null`. [omitted]
- * names the values of the card that would stay behind; [omitsUnnamed] is `true` when some of them have no name.
- * [shared] is `null` without a [target] and when the card shows everything the members will read.
+ * Where a card that goes into a shared project goes. [omitted] names the values of the card that would stay behind;
+ * [omitsUnnamed] is `true` when some of them have no name. [shared] is `null` when the card shows everything the
+ * members will read.
  */
 data class InboxDestinationState(
-    val target: InboxSpaceTarget?,
+    val target: InboxSpaceTarget,
     val omitted: List<String>,
     val omitsUnnamed: Boolean,
     val shared: InboxSharedContent?,
 )
 
 /**
- * One card of the stack. [destination] is `null` for a card that cannot go into a space and for a person who owns none.
+ * One card of the stack. [destination] is `null` for a card that does not go into a shared project.
  * [refusal] says why the last confirmation of the card into a space was refused, until the person chooses a destination
  * or confirms again. [confirming] is `true` while a decision on it, an approval or a discard, waits for the server's
  * own answer; the card cannot be changed then.
@@ -182,18 +186,6 @@ data class InboxPickerState(
 )
 
 /**
- * The choice of the destination of the card [cardId]: the [spaces] the person owns, the one being picked ([spaceId],
- * `null` before one is) and its open [projects].
- */
-data class InboxDestinationPicker(
-    val cardId: String,
-    val spaces: List<ShareSpace>,
-    val spaceId: String?,
-    val projects: List<ProjectRef>,
-    val projectsPhase: ChoicesPhase,
-)
-
-/**
  * The Inbox: the cards that wait for a decision, the top one first. [handled] and [dropped] count what the person
  * decided in this visit, for the summary shown once the stack is empty. [attachment] is the attachment of a card's
  * source the person opened, while it is made ready, shown or failed. [kept] names the items that the last Undo of a
@@ -214,7 +206,6 @@ data class InboxState(
     val problemFailure: FailureKind? = null,
     val picker: InboxPickerState? = null,
     val attachment: AttachmentPreviewState? = null,
-    val destinations: InboxDestinationPicker? = null,
     val kept: List<String> = emptyList(),
     val changedItem: String? = null,
 )

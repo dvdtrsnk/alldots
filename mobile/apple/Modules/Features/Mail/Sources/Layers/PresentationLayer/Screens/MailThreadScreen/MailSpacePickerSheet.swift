@@ -2,9 +2,8 @@ import CoreKit
 import DesignSystem
 import SwiftUI
 
-/// The sheet that links the thread to a project of a space the person owns: the space, then one of its open projects,
-/// each shown by its path. A tap on a project links the thread; the shared ViewModel closes the sheet once the server
-/// wrote the link, and says here why it did not.
+/// The sheet that adds the thread to a shared project the person may edit: the open ones, each shown by its path. A tap
+/// on a project asks the shared ViewModel, which closes the sheet and asks the person to confirm.
 struct MailSpacePickerSheet: View {
 
     // MARK: - Dependencies
@@ -15,7 +14,6 @@ struct MailSpacePickerSheet: View {
     var body: some View {
         NavigationStack {
             Form {
-                spaceSection
                 projectSection
                 if let failure = picker.failure { MailSpaceFailureSection(failure: failure) }
             }
@@ -41,47 +39,33 @@ private extension MailSpacePickerSheet {
     /// The choice, empty while the closed sheet leaves the screen.
     var picker: MailSpacePicker { state.picker ?? MailSpacePicker() }
 
-    var spaceSection: some View {
+    var projectSection: some View {
         Section {
-            Picker(selection: spaceId) {
-                if picker.spaceId == nil {
-                    Text("mail.space.picker.none", bundle: .module).tag(String?.none)
-                }
-                ForEach(state.spaces) { space in Text(verbatim: space.name).tag(String?.some(space.id)) }
-            } label: {
-                Text("mail.space.picker.space", bundle: .module)
+            switch picker.projectsPhase {
+            case .idle, .loading:
+                ProgressView().frame(maxWidth: .infinity)
+            case .failed:
+                Text("mail.space.picker.failed", bundle: .module).foregroundStyle(Theme.Colors.secondaryText)
+                Button { send(.retryProjects) } label: { Text("mail.space.picker.retry", bundle: .module) }
+                    .listRowButton()
+                    .accessibilityIdentifier(MailIdentifiers.spacePickerRetry)
+            case .ready where picker.projects.isEmpty:
+                Text("mail.space.picker.empty", bundle: .module).foregroundStyle(Theme.Colors.secondaryText)
+            case .ready:
+                ForEach(picker.projects) { project in row(project) }
             }
-            .disabled(state.writingLink)
-            .accessibilityIdentifier(MailIdentifiers.spacePickerSpace)
         } footer: {
             Text("mail.space.picker.footer", bundle: .module)
         }
     }
 
-    @ViewBuilder var projectSection: some View {
-        if picker.spaceId != nil {
-            Section {
-                switch picker.projectsPhase {
-                case .idle, .loading:
-                    ProgressView().frame(maxWidth: .infinity)
-                case .failed:
-                    Text("mail.space.picker.failed", bundle: .module).foregroundStyle(Theme.Colors.secondaryText)
-                case .ready where picker.projects.isEmpty:
-                    Text("mail.space.picker.empty", bundle: .module).foregroundStyle(Theme.Colors.secondaryText)
-                case .ready:
-                    ForEach(picker.projects) { project in row(project) }
-                }
-            } header: {
-                Text("mail.space.picker.project", bundle: .module)
-            }
-        }
-    }
-
     func row(_ project: ProjectRef) -> some View {
-        let isLinked = state.link?.project == picker.spaceId.map {
-            MailSpaceProjectRef(spaceId: $0, projectId: project.id)
+        let isLinked = state.links.contains {
+            $0.project.spaceId == project.spaceId && $0.project.projectId == project.id
         }
-        return Button { send(.link(projectId: project.id)) } label: {
+        return Button {
+            if let spaceId = project.spaceId { send(.link(spaceId: spaceId, projectId: project.id)) }
+        } label: {
             HStack {
                 Text(verbatim: ProjectPath.text(project.path)).foregroundStyle(.primary)
                 Spacer(minLength: 0)
@@ -89,14 +73,10 @@ private extension MailSpacePickerSheet {
             }
         }
         .listRowButton()
-        .disabled(state.writingLink)
+        .disabled(state.writingLink || isLinked)
         .accessibilityLabel(Text(verbatim: project.path.joined(separator: ", ")))
         .accessibilityAddTraits(isLinked ? .isSelected : [])
         .accessibilityIdentifier(MailIdentifiers.spacePickerProjectPrefix + project.id)
-    }
-
-    var spaceId: Binding<String?> {
-        Binding(get: { picker.spaceId }, set: { if let id = $0 { send(.chooseSpace(id)) } })
     }
 }
 

@@ -48,7 +48,7 @@ public struct MacShellView: View {
         .overlay { floating }
         // The sheet belongs to the window: the row and the page it was asked from go away when the project moves.
         .sheet(item: $window.sharing) { sharing(of: $0.id) }
-        .background { MacFocusKeeper(isCovered: window.isCovered) }
+        .modifier(MacSharedProjectAlerts(window: window, shell: shell, projects: projects))
         .background {
             MacDiscardQuestion(question: window.discardQuestion) { window.answer($0, letsGo: $1) }
         }
@@ -268,6 +268,10 @@ private extension MacShellView {
                     send: { action in
                         // The parent opens, so that the project does not vanish from the sidebar.
                         if case .move(_, let parentId) = action { preferences.expand(parentId) }
+                        switch action {
+                        case .move, .clearParent: shell.asksMove(in: window)
+                        case .toggleExpanded, .openMovePicker, .searchMovePicker, .closeMovePicker: break
+                        }
                         projects.send(.tree(action))
                     },
                     close: endMove
@@ -354,6 +358,8 @@ struct MacPlaceView: View {
             .environment(\.macNavigator, MacNavigator(window.navigation(of: entry)))
             .environment(\.macPages, pages)
             .environment(\.screenModels, pages.models)
+            .environment(\.contentModels, pages.models.content(in: context.destination.spaceId))
+            .environment(\.screenHold, entry.hold)
             .environment(\.macSempObjects, window.sempObjects)
             .environment(\.macTextScale, preferences.textScale)
             .tint(Theme.Colors.appAccent)

@@ -12,4 +12,10 @@ final class MacSempPagesTests: XCTestCase {
         XCTAssertNotNil(MacSempPages.view(for: .projectAgent(projectId: "p"), models: models))
         XCTAssertNil(MacSempPages.view(for: .habits, models: models))
     }
+
+    func testAPageOfATenantHasNoPageYetAndARunOfOneShowsAPlaceholder() {
+        let models = ScriptedScreenModelFactory()
+        XCTAssertNil(MacSempPages.view(for: .projectAgent(projectId: "p", spaceId: "s"), models: models))
+        XCTAssertNotNil(MacSempPages.view(for: .semp(.run(id: "r", messageId: nil, spaceId: "s")), models: models))
+    }
 }

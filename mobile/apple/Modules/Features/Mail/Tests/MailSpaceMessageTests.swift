@@ -64,6 +64,38 @@ final class MailSpaceMessageTests: XCTestCase {
         XCTAssertEqual(gone.accessibilityText, String(localized: "mail.space.linked.unavailable", bundle: .module))
     }
 
+    // MARK: - Question
+    func testTheQuestionNamesTheProjectAndCountsOnlyWhatWasRead() {
+        let project = MailSpaceProjectView(
+            project: MailSpaceProjectRef(spaceId: "s1", projectId: "p1"),
+            phase: .ready,
+            projectName: "House",
+            spaceName: "Family"
+        )
+        let message = String(localized: "mail.space.confirm.message", bundle: .module)
+        let more = String(localized: "mail.space.confirm.more", bundle: .module)
+        let unread = MailShareQuestion(project: project)
+        XCTAssertTrue(unread.title.contains(project.title))
+        XCTAssertEqual(unread.message, message)
+
+        let texts = MailShareQuestion(
+            project: project,
+            preview: MailSharePreview(messages: 2, attachments: 0, attachmentBytes: 0, attachmentsKnown: true)
+        )
+        XCTAssertEqual(
+            texts.message,
+            message + "\n" + String(localized: "mail.space.confirm.messages \(2)", bundle: .module)
+        )
+
+        let partly = MailShareQuestion(
+            project: project,
+            preview: MailSharePreview(messages: 2, attachments: 1, attachmentBytes: 5_000, attachmentsKnown: false)
+        )
+        XCTAssertTrue(partly.message.contains(MailFormatting.fileSize(5_000)))
+        XCTAssertTrue(partly.message.hasSuffix(more))
+        XCTAssertFalse(partly.message.contains("mail.space."))
+    }
+
     // MARK: - List
     func testAListIsNarrowedByAProjectOfThePersonAndByOneOfASpace() {
         let linked = MailSpaceProjectView(project: MailSpaceProjectRef(spaceId: "s1", projectId: "p1"))

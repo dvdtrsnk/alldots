@@ -123,11 +123,11 @@ extension TasksPage {
         following?.cancel()
         guard cursor.selected.count == 1, let id = cursor.current, rowIds.contains(id) else { return }
         let destination = MacDestination.item(kind: .task, id: id)
-        guard case .item(.task, _)? = navigator.peeked, navigator.peeked != destination else { return }
+        guard case .item(.task, _, _)? = navigator.peeked, navigator.peeked != destination else { return }
         following = Task {
             guard (try? await Task.sleep(for: .milliseconds(120))) != nil else { return }
             // The details were closed or something else was opened there meanwhile.
-            guard case .item(.task, _)? = navigator.peeked else { return }
+            guard case .item(.task, _, _)? = navigator.peeked else { return }
             navigator.open(destination, .peek)
         }
     }
@@ -172,7 +172,7 @@ extension TasksPage {
 
     func deleteNow(_ ids: [String]) {
         deleting = []
-        if case .item(.task, let id)? = navigator.peeked, ids.contains(id) { navigator.closePeek() }
+        if case .item(.task, let id, _)? = navigator.peeked, ids.contains(id) { navigator.closePeek() }
         write(ids.count == 1 ? .delete(taskId: ids[0]) : .deleteAll(taskIds: ids))
     }
 

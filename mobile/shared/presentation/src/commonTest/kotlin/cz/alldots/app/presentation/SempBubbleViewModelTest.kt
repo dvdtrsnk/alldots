@@ -8,6 +8,7 @@ import cz.alldots.app.domain.SempThreadKind
 import cz.alldots.app.domain.SempThreadsPage
 import cz.alldots.app.domain.SyncChanges
 import cz.alldots.app.domain.SyncTopic
+import cz.alldots.app.domain.Tenant
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.toList
@@ -128,6 +129,17 @@ class SempBubbleViewModelTest : MainDispatcherTest() {
 
         assertEquals(SempBubbleToast.ADDED, vm.state.value.toast)
         assertEquals(listOf(SempRefInput(SempRefKind.ITEM, "i1", null)), session.refs())
+        vm.close()
+    }
+
+    @Test fun `an item of a shared project is staged with its tenant`() = runTest(dispatcher) {
+        val vm = bubble()
+        runCurrent()
+
+        vm.onAction(SempBubbleAction.Drop(target(SempTargetKind.TASK).copy(spaceId = "s1")))
+        runCurrent()
+
+        assertEquals(listOf<Tenant>(Tenant.Space("s1")), session.refs().map { it.tenant })
         vm.close()
     }
 

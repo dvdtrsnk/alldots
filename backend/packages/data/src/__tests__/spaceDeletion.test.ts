@@ -74,6 +74,8 @@ import {
 import { handleTenantPurgeTask, replayTenantDeletions, type TenantPurgeDirs } from "../tenancy/tenantPurgeJob.js";
 import { backendPid, waitForBackendBlockedBy } from "../testSupport/lockWaits.js";
 import { createRuntimeRolePool, createTestTenant, getTestPool, resetDatabase } from "../testSupport/testDb.js";
+import { createHeartbeat } from "../scheduler/schedulerStore.js";
+import { projectAgentGuidanceVersionStore } from "../projectAgentGuidanceVersionStore.js";
 
 const PASSWORD = "s3cret-password";
 const IP = "10.1.2.3";
@@ -1123,8 +1125,8 @@ describe("deleting spaces and the accounts of their members", () => {
       const spaceId = await newSpace(formerOwner, "Family");
       await join_(spaceId, editor);
       await join_(spaceId, owner);
-      const inSpace = <T>(fn: (client: PoolClient) => Promise<T>): Promise<T> =>
-        runInTenant(spaceId, () => withTransaction(pool, fn));
+      const inSpace = <T>(fn: (client: PoolClient) => Promise<T>, actorUserId = formerOwner.userId): Promise<T> =>
+        runInTenant(spaceId, () => withTransaction(pool, fn), actorUserId);
       const newProjectWithInstructions = async (): Promise<string> =>
         inSpace(async (client) => {
           const projects = await getDatabaseByModuleId(client, PROJECTS_MODULE_ID);
@@ -1136,6 +1138,14 @@ describe("deleting spaces and the accounts of their members", () => {
             projectItemId: project.id,
             ownerUserId: formerOwner.userId,
             markdown: "Water it",
+          });
+          await createHeartbeat(client, {
+            projectItemId: project.id,
+            name: "Water",
+            rule: { kind: "dailyTime", at: "08:00" },
+            actionId: "core.agentRun",
+            actionConfig: { task: "Water it" },
+            origin: "user",
           });
           return project.id;
         });
@@ -1163,6 +1173,11 @@ describe("deleting spaces and the accounts of their members", () => {
           at,
         });
       });
+      const emptiedProjectId = await newProjectWithInstructions();
+      await inSpace(async (client) => {
+        await projectAgentGuidanceStore.delete(client, emptiedProjectId);
+        await projectAgentGuidanceVersionStore.recordClearing(client, emptiedProjectId, editor.userId);
+      }, editor.userId);
       await asSystem(() =>
         transferSpaceOwnership(pool, { spaceId, actorUserId: formerOwner.userId, newOwnerUserId: owner.userId }),
       );
@@ -1576,10 +1591,17 @@ describe("deleting spaces and the accounts of their members", () => {
       const member = await newMember();
       const spaceId = await newSpace(owner, "Family");
       await join_(spaceId, member);
+      await adminPool.query(
+        "INSERT INTO member_calendar_addresses (tenant_id, user_id, calendar_item_id, addresses) VALUES ($1, $2, $3, $4)",
+        [spaceId, member.userId, randomUUID(), ["member@example.test"]],
+      );
 
       await replayTenantDeletions(pool, [member.tenantId]);
       await purge();
 
+      expect(
+        await scalar("SELECT count(*) AS n FROM member_calendar_addresses WHERE user_id = $1", [member.userId]),
+      ).toBe(0);
       expect(await membershipOf(spaceId, member)).toBeUndefined();
       expect(await statusOf(spaceId)).toBe("active");
       expect(await userExists(member)).toBe(false);
@@ -1595,7 +1617,9 @@ describe("deleting spaces and the accounts of their members", () => {
         ORDER BY 1`,
     );
     // Deleted with the member: notifications, notification_preferences, app_preferences, member_property_values,
-    // semp_problems, mail_oauth_states (cascade), space_calendar_feeds (when the membership ends).
+    // semp_problems, mail_oauth_states, shared_health_records (cascade), space_calendar_feeds (when the membership ends).
+    // Deleted by the space's job after the membership ends, and at the latest with its row (cascade):
+    // member_calendar_addresses.
     // Detached and kept, ended: space_event_bindings.user_id.
     // Named after the space's owner: agent_runs.actor_user_id, project_agent_guidance.owner_user_id,
     // space_invitations.invited_by. Cleared: approval_requests.decided_by, agent_guidance_drift_findings.resolved_by.
@@ -1610,11 +1634,13 @@ describe("deleting spaces and the accounts of their members", () => {
       "items.created_by",
       "items.last_edited_by",
       "mail_oauth_states.user_id",
+      "member_calendar_addresses.user_id",
       "member_property_values.user_id",
       "notification_preferences.user_id",
       "notifications.user_id",
       "project_agent_guidance.owner_user_id",
       "semp_problems.user_id",
+      "shared_health_records.user_id",
       "space_calendar_feeds.user_id",
       "space_event_bindings.user_id",
       "space_invitations.invited_by",
@@ -1628,9 +1654,14 @@ describe("deleting spaces and the accounts of their members", () => {
       "credential_access_log.actor_id", // Cleared.
       "event_calendar_facts.invited_by", // Cleared.
       "idempotent_responses.user_id", // Deleted.
+      "project_agent_guidance.updated_by", // Cleared.
+      "project_agent_guidance_versions.cleared_by", // Cleared.
+      "project_heartbeats.updated_by", // Cleared.
+      "shared_mail_messages.user_id", // Erased with what an erased account added.
+      "shared_mail_sources.user_id", // Erased with what an erased account added.
       "sync_changes.user_id", // Deleted.
     ];
-    /** A writer kind, a module, a process, an item, a time, a flag or the names of fields, never a user. */
+    /** A writer kind, a module, a process, an item, a time, a flag, or a name as text, never a user's id. */
     const NAMES_NO_USER = [
       "agent_runs.triggered_by",
       "approval_requests.requested_at",
@@ -1646,6 +1677,7 @@ describe("deleting spaces and the accounts of their members", () => {
       "mail_account_sync_state.pass_rerun_requested",
       "mail_drafts.created_by",
       "mail_drafts.last_edited_by",
+      "project_agent_guidance.proposed_by_name",
       "properties.owner",
       "properties.owner_process",
       "semp_messages.replaced_by_message_id",

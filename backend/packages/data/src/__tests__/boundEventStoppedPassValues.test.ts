@@ -6,7 +6,12 @@ import { runAsSystem } from "@alldots/shared";
 import type { BoundChange } from "../calendar/sync/boundEventSync.js";
 import { detachUsersFromSpaces } from "../tenancy/spaceMemberErasure.js";
 import { leaveSpace } from "../tenancy/spaceMembers.js";
-import { listingNothing, remoteEvent, runAccountSyncPass } from "../testSupport/accountCalendarFixture.js";
+import {
+  runQueuedPairingJobs,
+  listingNothing,
+  remoteEvent,
+  runAccountSyncPass,
+} from "../testSupport/accountCalendarFixture.js";
 import {
   AT_ELEVEN,
   AT_FOUR,
@@ -368,6 +373,7 @@ describe("an event that goes, or whose member does, after a run that stopped", (
     t.put(THERE);
     await t.stopPass();
     await runAsSystem("test", () => leaveSpace(pool, space, a.userId));
+    await runQueuedPairingJobs(admin, pool, space);
     await t.pass();
 
     expect(await t.place()).toBe("Clinic");

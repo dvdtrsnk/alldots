@@ -88,6 +88,9 @@ export interface AgentGuidanceDriftActionInput {
  * usage groups. The behavior pass runs even when the permission pass failed; the permission error
  * is the one rethrown.
  *
+ * A project with no guidance fails the check as it starts; guidance that is gone once the check runs ends it with
+ * nothing written.
+ *
  * In each pass, two `repeatable read` transactions bracket the non-transactional gateway call. For
  * the permission pass:
  * 1. Read: snapshots the guidance row (`ownerUserId`/`updatedAt`), its markdown, the owner's locale
@@ -143,7 +146,7 @@ export function createAgentGuidanceDriftAction<Tx>(
     await transactions.withTransaction({ isolation: "repeatable_read" }, async (tx) => {
       await references.holdOwner(tx);
       const current = await guidance.loadForUpdate(tx, projectItemId);
-      if (!current) throw new GuidanceMissingError(projectItemId);
+      if (!current) return;
       if (current.ownerUserId !== snapshot.ownerUserId || current.updatedAt !== snapshot.guidanceUpdatedAt) {
         throw new GuidanceChangedError(projectItemId);
       }
@@ -327,7 +330,7 @@ async function runBehaviorPass<Tx>(deps: AgentGuidanceDriftActionDeps<Tx>, proje
   const since = new Date(now.getTime() - BEHAVIOR_DRIFT_WINDOW_DAYS * 24 * 60 * 60 * 1000);
   const snapshot = await deps.transactions.withTransaction({ isolation: "repeatable_read" }, async (tx) => {
     const guidance = await deps.guidance.load(tx, projectItemId);
-    if (!guidance) throw new GuidanceMissingError(projectItemId);
+    if (!guidance) return null;
     const locale = await deps.references.requireUserLocale(tx, guidance.ownerUserId);
     const groups = (await deps.toolCallUsage.listProjectToolCallGroups(tx, projectItemId, since))
       .filter((group) => group.count >= BEHAVIOR_DRIFT_MIN_RUNS)
@@ -337,6 +340,7 @@ async function runBehaviorPass<Tx>(deps: AgentGuidanceDriftActionDeps<Tx>, proje
       }));
     return { guidance, locale, groups, sections: parseProjectAgentGuidanceMarkdown(guidance.markdown) };
   });
+  if (!snapshot) return;
   const byFingerprint = new Map(snapshot.groups.map((group) => [group.fingerprint, group]));
   const reported = new Map<string, { claim: string; suggestedAllowedLine: string; suggestedNotAllowedLine: string }>();
   if (snapshot.groups.length) {
@@ -401,7 +405,7 @@ async function runBehaviorPass<Tx>(deps: AgentGuidanceDriftActionDeps<Tx>, proje
   await deps.transactions.withTransaction({ isolation: "repeatable_read" }, async (tx) => {
     await deps.references.holdOwner(tx);
     const current = await deps.guidance.loadForUpdate(tx, projectItemId);
-    if (!current) throw new GuidanceMissingError(projectItemId);
+    if (!current) return;
     if (current.ownerUserId !== snapshot.guidance.ownerUserId || current.updatedAt !== snapshot.guidance.updatedAt)
       throw new GuidanceChangedError(projectItemId);
     const linkHref = `/projects/${projectItemId}/agent-guidance`;

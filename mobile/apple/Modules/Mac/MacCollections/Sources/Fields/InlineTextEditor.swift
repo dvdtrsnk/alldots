@@ -1,4 +1,5 @@
 import AppKit
+import DesignSystem
 import MacKit
 import SwiftUI
 
@@ -22,6 +23,8 @@ struct InlineTextEditor: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(MacColors.floating, in: .rect(cornerRadius: MacMetrics.Radius.small))
             .keyboardRing()
+            // It exists only while its value is edited.
+            .holdsScreen(true)
     }
 }
 

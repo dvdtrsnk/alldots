@@ -60,8 +60,10 @@ export const mailMessageFlagsItemUpdateHook: ItemUpdateHook = async ({
   if (database.ownerModuleId !== EMAILS_MODULE_ID || skipMailDesiredStateRecording) return;
   if (!Object.entries(propertiesPatch).some(([key, value]) => isMailMessageFlagKey(key) && typeof value === "boolean"))
     return;
-  await recordDesiredMailMessageFlags(client, item.id, propertiesPatch);
   const meta = await getMailMessageMetaByItemId(client, item.id);
+  // A message without a mailbox is held by no provider: its flags are Alldots's alone.
+  if (meta && meta.mailboxItemId === null) return;
+  await recordDesiredMailMessageFlags(client, item.id, propertiesPatch);
   if (meta?.mailboxItemId) await enqueueMailAccountSync(client, meta.mailboxItemId);
 };
 

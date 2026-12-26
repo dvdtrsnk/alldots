@@ -13,6 +13,11 @@ import { getSystemTimezone } from "../systemSettings.js";
 import { forEachActiveTenant } from "./forEachActiveTenant.js";
 import { logger } from "./logger.js";
 import { listSpaceMembers } from "./membershipsStore.js";
+import {
+  propertiesWithoutWithheldOptions,
+  readWithheldCopies,
+  WITHHELD_ROWS,
+} from "../projectTransfer/sharedHealthRecords/exportFilter.js";
 import { SPACE_EXPORT_TABLES } from "./spaceExportTables.js";
 import { getSpaceProfile } from "./spaceProfilesStore.js";
 import {
@@ -51,12 +56,13 @@ export const EXPORT_EXCLUDED_TABLES = [
 ] as const;
 
 /**
- * Columns left out of the rows of an exported table: a secret a webhook is checked against, and what only the server
- * uses of a meeting reached by mail (the UID its mail names is from one person's mailbox).
+ * Columns left out of the rows of an exported table: a secret a webhook is checked against, what no route answers, and
+ * what only the server uses of a meeting reached by mail (the UID its mail names is from one person's mailbox).
  */
 export const EXPORT_EXCLUDED_COLUMNS: Readonly<Record<string, readonly string[]>> = {
   mail_account_sync_state: ["graph_client_state"],
   event_calendar_facts: ["invited_by", "meeting_uid", "mail_revision"],
+  member_property_values: ["copied_from"],
 };
 
 /** Written to `manifest.json`. */
@@ -86,6 +92,8 @@ interface ArchiveContent {
   documents: { name: string; read: () => Promise<unknown> }[];
   tableNames: string[];
   readRows: (tableName: string) => TableRows;
+  /** Of a space: the blobs that no row of the archive names. */
+  withheldBlobIds?: readonly string[];
 }
 
 /** The `SELECT` that yields one `line` per exported row of a table. */
@@ -258,26 +266,39 @@ async function readMembers(client: PoolClient): Promise<unknown> {
 async function spaceContent(client: PoolClient, requestedBy: string): Promise<ArchiveContent> {
   const withheldKeys = JSON.stringify(await withheldKeysByDatabase(client));
   const requesterTables: readonly string[] = SPACE_EXPORT_TABLES.requesterValues;
+  const withheld = await readWithheldCopies(client, requestedBy);
   return {
+    withheldBlobIds: withheld.blobIds,
     documents: [
       { name: "space.json", read: () => readSpace(client) },
       { name: "members.json", read: () => readMembers(client) },
     ],
     tableNames: [...SPACE_EXPORT_TABLES.sharedContent, ...requesterTables].sort(),
     readRows: (tableName) => {
-      const every = everyRow(tableName);
-      if (requesterTables.includes(tableName)) {
-        return { sql: `${every.sql} AND t.user_id = $2`, params: [...every.params, requestedBy] };
-      }
-      if (tableName !== "items") return every;
-      return {
-        sql: `SELECT jsonb_set(to_jsonb(t), '{properties}', t.properties - ARRAY(
-                SELECT jsonb_array_elements_text($1::jsonb -> t.database_id::text)))::text AS line
-                FROM items t WHERE t.tenant_id = app_current_tenant()`,
-        params: [withheldKeys],
-      };
+      const rows = tableRows(tableName);
+      const filter = WITHHELD_ROWS[tableName];
+      if (!filter) return rows;
+      const params = [...rows.params, withheld[filter.of]];
+      return { sql: `${rows.sql} AND ${filter.keeps(`$${params.length}::uuid[]`)}`, params };
     },
   };
+
+  function tableRows(tableName: string): TableRows {
+    const every = everyRow(tableName);
+    if (tableName === "properties") {
+      return propertiesWithoutWithheldOptions(withheld.itemIds, EXPORT_EXCLUDED_COLUMNS[tableName] ?? []);
+    }
+    if (requesterTables.includes(tableName)) {
+      return { sql: `${every.sql} AND t.user_id = $2`, params: [...every.params, requestedBy] };
+    }
+    if (tableName !== "items") return every;
+    return {
+      sql: `SELECT jsonb_set(to_jsonb(t), '{properties}', t.properties - ARRAY(
+                SELECT jsonb_array_elements_text($1::jsonb -> t.database_id::text)))::text AS line
+                FROM items t WHERE t.tenant_id = app_current_tenant()`,
+      params: [withheldKeys],
+    };
+  }
 }
 
 interface ArchiveResult {
@@ -334,7 +355,8 @@ async function writeArchive(
          SELECT b.id, b.storage_key,
                 EXISTS (SELECT 1 FROM mail_attachments m
                          WHERE m.blob_id = b.id AND m.tenant_id = app_current_tenant()) AS in_mail
-           FROM blobs b WHERE b.tenant_id = app_current_tenant() ORDER BY b.id`,
+           FROM blobs b WHERE b.tenant_id = app_current_tenant() AND b.id <> ALL($1::uuid[]) ORDER BY b.id`,
+      [content.withheldBlobIds ?? []],
     );
     for (;;) {
       const { rows } = await client.query<{ id: string; storage_key: string; in_mail: boolean }>(

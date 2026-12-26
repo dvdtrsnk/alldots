@@ -1,6 +1,7 @@
 package cz.alldots.app.presentation
 
 import cz.alldots.app.core.FailureKind
+import cz.alldots.app.core.ProjectRef
 import cz.alldots.app.core.RecordingStatus
 import cz.alldots.app.core.TranscriptActionState
 
@@ -8,8 +9,24 @@ enum class TranscriptPhase { LOADING, CONTENT, ERROR }
 
 enum class TranscriptTab { SUMMARY, TRANSCRIPT }
 
-/** A project, company or person of the transcript; [inherited] is true while it follows the event. */
-data class TranscriptContextItem(val id: String, val name: String, val inherited: Boolean)
+/**
+ * A project, company or person of the transcript; [inherited] is true while it follows the event and [isShared] marks
+ * the root of a shared project.
+ */
+data class TranscriptContextItem(
+    val id: String,
+    val name: String,
+    val inherited: Boolean,
+    val isShared: Boolean = false,
+)
+
+enum class TranscriptProjectsPhase { LOADING, READY, ERROR }
+
+/** The choice of the project of a transcript: the projects the person may write to. */
+data class TranscriptProjectPicker(
+    val projects: List<ProjectRef> = emptyList(),
+    val phase: TranscriptProjectsPhase = TranscriptProjectsPhase.LOADING,
+)
 
 /** One action item of the notes; [busy] while a request about it runs. */
 data class TranscriptActionRow(
@@ -52,7 +69,8 @@ data class TranscriptPlayer(
  * and [writeFailure] is the last one that failed. [refreshing] is true while a [TranscriptAction.Refresh] reads again
  * with the transcript on screen. [readable] is whether there is something to read: the recording is done or some of its
  * words are known, whatever [query] keeps of them. [inSpace] is a transcript of a shared space, and [readOnly] a member
- * of it who can only read.
+ * of it who can only read. While [canSetProject] the person can change the project: [picker] is the open choice and
+ * [move] the move it led to.
  */
 data class TranscriptState(
     val phase: TranscriptPhase = TranscriptPhase.LOADING,
@@ -85,6 +103,9 @@ data class TranscriptState(
     val readable: Boolean = false,
     val inSpace: Boolean = false,
     val readOnly: Boolean = false,
+    val picker: TranscriptProjectPicker? = null,
+    val move: ItemMoveView = ItemMoveView(),
+    val canSetProject: Boolean = false,
 )
 
 sealed interface TranscriptAction {
@@ -128,6 +149,23 @@ sealed interface TranscriptAction {
 
     /** Takes back the task or the following of the action item [itemId]. */
     data class Undo(val itemId: Int) : TranscriptAction
+
+    /** What the person does with the project of the transcript. */
+    sealed interface Project : TranscriptAction {
+        data object OpenPicker : Project
+
+        /** Reads the projects of the open picker again. */
+        data object Retry : Project
+
+        /** Gives the transcript the project [projectId] of the picker, or takes it out of any with `null`. */
+        data class Pick(val projectId: String?) : Project
+
+        data object ClosePicker : Project
+
+        data object ConfirmMove : Project
+
+        data object DismissMove : Project
+    }
 
     data object OpenEvent : TranscriptAction
 

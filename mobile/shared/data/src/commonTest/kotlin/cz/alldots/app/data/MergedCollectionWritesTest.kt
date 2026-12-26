@@ -1,0 +1,268 @@
+package cz.alldots.app.data
+
+import cz.alldots.app.core.FailureKind
+import cz.alldots.app.core.ItemMoveRefusal
+import cz.alldots.app.core.ProjectRef
+import cz.alldots.app.domain.CollectionDatabase
+import cz.alldots.app.domain.CollectionItem
+import cz.alldots.app.domain.CollectionQuery
+import cz.alldots.app.domain.CollectionWrites
+import cz.alldots.app.domain.FieldValue
+import cz.alldots.app.domain.ProjectMoveOutcome
+import cz.alldots.app.domain.RepositoryResult
+import cz.alldots.app.domain.SortSpec
+import cz.alldots.app.domain.Tenant
+import kotlinx.coroutines.test.runTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertIs
+import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
+
+private const val PLACE = "PUT /api/shared-projects/root/place"
+
+class MergedCollectionWritesTest {
+    private class World(val server: ScriptedTenants, val reads: MergedCollectionReads) {
+        val writes: CollectionWrites = MergedCollectionWrites(
+            Tenant.Personal,
+            { server.shared.writesOf(it) },
+            reads,
+            server.shared,
+        )
+        lateinit var projects: CollectionDatabase
+
+        fun sent(): List<Pair<String, String>> =
+            server.bodies.filter { (request, _) -> !request.contains(" GET ") && !request.endsWith("/query") }
+    }
+
+    /** `mine` and `other` are personal; `root` and its subproject `child` are shared in `s1`, `theirs` in `s2`. */
+    private suspend fun world(role: String = "editor"): World {
+        val server = ScriptedTenants().apply {
+            projects = listOf(Shared("s1", "root", role = role), Shared("s2", "theirs"))
+            fun project(id: String, parent: String? = null, vararg values: Pair<String, Any?>) = Scripted(
+                id,
+                "projects",
+                mapOf("name" to id) + values,
+                parent?.let { mapOf("parent" to listOf(Ref(it, "projects"))) }.orEmpty(),
+            )
+            add(MINE, project("mine", null, "pinned" to true, "pinnedOrder" to 4), project("other"))
+            add("s1", project("root", null, "pinned" to true, "pinnedOrder" to 7), project("child", "root"))
+            add("s2", project("theirs"))
+        }
+        val world = World(server, server.reads())
+        world.projects = server.database(world.reads, "projects")
+        world.reads.query(world.projects, CollectionQuery(sort = listOf(SortSpec("name", null, false))))
+        server.bodies.clear()
+        return world
+    }
+
+    private data class Move(
+        val project: String,
+        val to: String?,
+        val outcome: ProjectMoveOutcome,
+        val request: String? = null,
+        val body: String? = null,
+    )
+
+    @Test fun `each move of a project goes where the table says`() = runTest {
+        val moved = ProjectMoveOutcome.Moved
+        fun needs(id: String?, space: String? = null) = ProjectMoveOutcome.NeedsItemMove(
+            id?.let { ProjectRef(it, it, spaceId = space) },
+        )
+        val cases = listOf(
+            Move("mine", "other", moved, "$MINE PUT /api/items/mine/relations/parent", "other"),
+            Move("root", "mine", moved, "$MINE $PLACE", """{"parentProjectId":"mine"}"""),
+            Move("root", null, moved, "$MINE $PLACE", """{"parentProjectId":null}"""),
+            Move("root", "theirs", ProjectMoveOutcome.RefusedBySharing(ItemMoveRefusal.PROJECT_SHARED)),
+            Move("child", "root", moved, "s1 PUT /api/items/child/relations/parent", "root"),
+            Move("mine", "root", needs("root", "s1")),
+            Move("child", null, needs(null)),
+            Move("child", "mine", needs("mine")),
+            Move("child", "theirs", needs("theirs", "s2")),
+        )
+        cases.forEach { case ->
+            val world = world()
+
+            val result = world.writes.moveProject(case.project, case.to, null)
+
+            val outcome = assertIs<RepositoryResult.Content<ProjectMoveOutcome>>(result, "$case").value
+            when (val expected = case.outcome) {
+                is ProjectMoveOutcome.NeedsItemMove -> {
+                    val to = assertIs<ProjectMoveOutcome.NeedsItemMove>(outcome, "$case").to
+                    assertEquals(expected.to?.id to expected.to?.spaceId, to?.id to to?.spaceId, "$case")
+                }
+                else -> assertEquals(expected, outcome, "$case")
+            }
+            val sent = world.sent()
+            if (case.request == null) {
+                assertEquals(emptyList(), sent, "$case")
+            } else {
+                assertEquals(case.request, sent.single().first, "$case")
+                val body = assertNotNull(case.body, "$case names no body")
+                assertTrue(body in sent.single().second, "$case sent ${sent.single().second}")
+            }
+        }
+    }
+
+    @Test fun `an area of a shared project is written as the person's place, its other values in its space`() =
+        runTest {
+            val world = world()
+
+            world.writes.update(
+                world.projects,
+                "root",
+                "1",
+                mapOf("tags" to FieldValue.Choices(listOf("work")), "name" to FieldValue.Text("New")),
+                null,
+            )
+
+            val sent = world.sent()
+            assertEquals(listOf("s1 PATCH /api/items/root", "$MINE $PLACE"), sent.map { it.first })
+            assertEquals("""{"areas":["work"]}""", sent.last().second)
+            assertTrue("tags" !in sent.first().second)
+        }
+
+    @Test fun `clearing the areas of a shared project sends an empty list`() = runTest {
+        val world = world()
+
+        world.writes.update(world.projects, "root", "1", mapOf("tags" to null), null)
+
+        assertEquals(listOf("$MINE $PLACE" to """{"areas":[]}"""), world.sent())
+    }
+
+    @Test fun `a change of areas only answers the item read before it, and writes nothing without one`() = runTest {
+        val areas = mapOf("tags" to FieldValue.Choices(listOf("work")))
+        val read = world()
+
+        val answer = read.writes.update(read.projects, "root", "1", areas, null)
+
+        val item = assertIs<RepositoryResult.Content<CollectionItem>>(answer).value
+        assertEquals(FieldValue.Text("root"), item.values["name"])
+        assertEquals(areas.getValue("tags"), item.values["tags"])
+
+        val unread = world()
+        unread.server.failingRequests += "s1 GET /api/items/root"
+
+        assertIs<RepositoryResult.Failure>(unread.writes.update(unread.projects, "root", "1", areas, null))
+        assertEquals(emptyList(), unread.sent())
+    }
+
+    @Test fun `the areas of a shared project are written over whatever was shown`() = runTest {
+        val world = world()
+        val shown = mapOf("tags" to FieldValue.Choices(listOf("home")))
+
+        val answer = world.writes.update(
+            world.projects,
+            "root",
+            "stale",
+            mapOf("tags" to FieldValue.Choices(listOf("work"))),
+            shown,
+        )
+
+        assertIs<RepositoryResult.Content<CollectionItem>>(answer)
+        assertEquals(listOf("$MINE $PLACE" to """{"areas":["work"]}"""), world.sent())
+    }
+
+    @Test fun `while the shared projects cannot be listed nothing that depends on them is written`() = runTest {
+        val writes: List<suspend World.() -> RepositoryResult<*>> = listOf(
+            { writes.delete("root") },
+            { writes.moveProject("root", "mine", null) },
+            { writes.update(projects, "other", "1", mapOf("pinned" to FieldValue.Flag(true)), null) },
+        )
+        writes.forEachIndexed { index, write ->
+            val server = ScriptedTenants().apply { this.projects = listOf(Shared("s1", "root")) }
+            val world = World(server, server.reads())
+            world.projects = server.database(world.reads, "projects")
+            server.failingRequests += "$MINE GET /api/spaces"
+            server.bodies.clear()
+
+            assertIs<RepositoryResult.Failure>(world.write(), "write $index")
+            assertEquals(emptyList(), world.sent(), "write $index")
+        }
+    }
+
+    @Test fun `a viewer of a shared project still places it and pins it`() = runTest {
+        val world = world(role = "viewer")
+
+        world.writes.update(world.projects, "root", "1", mapOf("tags" to FieldValue.Choices(listOf("home"))), null)
+
+        assertEquals(listOf("$MINE $PLACE"), world.sent().map { it.first })
+    }
+
+    @Test fun `a pin gets the highest order of all tenants plus one`() = runTest {
+        listOf("other", "theirs").forEach { id ->
+            val world = world()
+
+            world.writes.update(world.projects, id, "1", mapOf("pinned" to FieldValue.Flag(true)), null)
+
+            val body = world.sent().joinToString { it.second }
+            assertTrue("8" in body && "pinnedOrder" in body, "$id sent $body")
+        }
+    }
+
+    @Test fun `a pin is refused while a shared project cannot say its order`() = runTest {
+        val world = world()
+        world.server.failing += "s1"
+
+        val pinned = mapOf("pinned" to FieldValue.Flag(true))
+        val result = world.writes.update(world.projects, "other", "1", pinned, null)
+
+        assertEquals(RepositoryResult.Failure(FailureKind.UNAVAILABLE), result)
+        assertEquals(emptyList(), world.sent())
+    }
+
+    @Test fun `a deletion of a shared root sends nothing and its subproject is deleted in the space`() = runTest {
+        val world = world()
+
+        val refused = world.writes.delete("root")
+
+        assertEquals(RepositoryResult.Failure(FailureKind.REJECTED), refused)
+        assertEquals(emptyList(), world.sent())
+        world.writes.delete("child")
+        assertEquals(listOf("s1 DELETE /api/items/child"), world.sent().map { it.first })
+    }
+
+    @Test fun `a write after the project moved goes to its new tenant`() = runTest {
+        val world = world()
+        world.writes.update(world.projects, "child", "1", mapOf("name" to FieldValue.Text("a")), null)
+        assertTrue(world.sent().single().first.startsWith("s1 "))
+        world.server.bodies.clear()
+
+        world.server.shared.tenants.learn(listOf("child"), Tenant.Personal)
+        world.writes.update(world.projects, "child", "1", mapOf("name" to FieldValue.Text("b")), null)
+
+        assertEquals(listOf("$MINE PATCH /api/items/child"), world.sent().map { it.first })
+    }
+
+    @Test fun `a link between a file of a space and a personal project is written at the project`() = runTest {
+        val world = world()
+        world.server.add("s1", Scripted("file", "files", mapOf("name" to "file")))
+        world.server.shared.tenants.learn(listOf("file"), Tenant.Space("s1"))
+        world.server.bodies.clear()
+
+        world.writes.link("file", "projects", "mine")
+        world.writes.unlinkEdge("file", "projects", "mine")
+
+        assertEquals(
+            listOf(
+                "$MINE PUT /api/items/mine/relations/files/file",
+                "$MINE DELETE /api/items/mine/relations/files/file",
+            ),
+            world.sent().map { it.first },
+        )
+    }
+
+    @Test fun `a subproject of a space made by hand loses its parent in that space`() = runTest {
+        val server = ScriptedTenants().apply {
+            projects = listOf(Shared("s1", "root"))
+            add("hand", Scripted("sub", "projects", mapOf("name" to "sub")))
+        }
+        val own = Tenant.Space("hand")
+        val writes = MergedCollectionWrites(own, { server.shared.writesOf(it) }, server.reads(own), server.shared)
+
+        val outcome = writes.moveProject("sub", null, null)
+
+        assertEquals(RepositoryResult.Content(ProjectMoveOutcome.Moved), outcome)
+        assertTrue(server.requests.last().startsWith("hand "), server.requests.toString())
+    }
+}

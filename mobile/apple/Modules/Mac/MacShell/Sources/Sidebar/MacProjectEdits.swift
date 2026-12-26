@@ -39,13 +39,17 @@ final class MacProjectEdits {
     }
 
     /// `shown` is the title the person began to type over, passed when the project has another one by now.
-    func rename(_ id: String, to title: String, over shown: String? = nil) { edit(id, .rename(title, shown: shown)) }
+    func rename(_ id: String, in spaceId: String?, to title: String, over shown: String? = nil) {
+        edit(id, in: spaceId, .rename(title, shown: shown))
+    }
 
-    func setPinned(_ id: String, _ isPinned: Bool) { edit(id, .setFlag(propertyKey: "pinned", isOn: isPinned)) }
+    func setPinned(_ id: String, in spaceId: String?, _ isPinned: Bool) {
+        edit(id, in: spaceId, .setFlag(propertyKey: "pinned", isOn: isPinned))
+    }
 
     /// Sets the status, and for a closed one asks whether to close the active subprojects too.
-    func setStatus(_ id: String, _ key: String) {
-        run(id) { [self] model, window in
+    func setStatus(_ id: String, in spaceId: String?, _ key: String) {
+        run(id, in: spaceId) { [self] model, window in
             let action = ItemAction.edit(.setChoices(propertyKey: "status", keys: [key]))
             guard let offer = await write(action, with: model, over: window)?.project?.closeOffer else { return }
             let message = String(localized: "project.closeOffer.message \(offer.count)", bundle: .module)
@@ -65,13 +69,13 @@ final class MacProjectEdits {
     }
 
     /// Moves the project to the trash after the person confirmed what goes with it.
-    func trash(_ id: String, title: String) {
+    func trash(_ id: String, in spaceId: String?, title: String) {
         let window = NSApp.keyWindow
         track { [self] in
             // A shared project ends for the others; until that is read, no item model is made.
             let shared = MacSharedProjectDeletion(models: models, present: present)
             guard await shared(id, title: title, over: window) == .ordinary else { return }
-            guard let (model, state) = await opened(id, over: window) else { return }
+            guard let (model, state) = await opened(id, in: spaceId, over: window) else { return }
             guard state.phase == .content else { return await tell(state.failure, over: window) }
             model.send(.deletion(.request))
             guard let asked = await reached(of: model, over: window, where: { $0.deletion?.loading == false })?.deletion
@@ -103,12 +107,16 @@ final class MacProjectEdits {
 // MARK: - Running
 private extension MacProjectEdits {
 
-    func edit(_ id: String, _ edit: ItemAction.Edit) {
-        run(id) { [self] model, window in _ = await write(.edit(edit), with: model, over: window) }
+    func edit(_ id: String, in spaceId: String?, _ edit: ItemAction.Edit) {
+        run(id, in: spaceId) { [self] model, window in _ = await write(.edit(edit), with: model, over: window) }
     }
 
-    func run(_ id: String, _ work: @escaping @MainActor (any ItemScreenModel, NSWindow?) async -> Void) {
-        let model = models.makeItem(itemId: id, databaseKey: "projects")
+    func run(
+        _ id: String,
+        in spaceId: String?,
+        _ work: @escaping @MainActor (any ItemScreenModel, NSWindow?) async -> Void
+    ) {
+        let model = models.content(in: spaceId).makeItem(itemId: id, databaseKey: "projects")
         let window = NSApp.keyWindow
         track { [self] in
             guard let state = await reached(of: model, over: window, where: { $0.phase != .loading }) else { return }
@@ -127,8 +135,12 @@ private extension MacProjectEdits {
     }
 
     /// A new item model of the project once it was read; nil when it did not come in time or the edit ended.
-    func opened(_ id: String, over window: NSWindow?) async -> (any ItemScreenModel, ItemState)? {
-        let model = models.makeItem(itemId: id, databaseKey: "projects")
+    func opened(
+        _ id: String,
+        in spaceId: String?,
+        over window: NSWindow?
+    ) async -> (any ItemScreenModel, ItemState)? {
+        let model = models.content(in: spaceId).makeItem(itemId: id, databaseKey: "projects")
         guard let state = await reached(of: model, over: window, where: { $0.phase != .loading }) else { return nil }
         return (model, state)
     }

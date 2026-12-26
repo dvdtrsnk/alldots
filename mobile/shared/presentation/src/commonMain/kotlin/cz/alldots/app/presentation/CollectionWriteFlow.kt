@@ -3,6 +3,8 @@ package cz.alldots.app.presentation
 import cz.alldots.app.core.FailureKind
 import cz.alldots.app.domain.CollectionDatabase
 import cz.alldots.app.domain.CollectionWrites
+import cz.alldots.app.domain.Tenant
+import cz.alldots.app.domain.spaceId
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
@@ -20,6 +22,7 @@ internal class CollectionWriteFlow(
     private val database: () -> CollectionDatabase?,
     private val onUploaded: () -> Unit,
     private val undo: CollectionUndo? = null,
+    private val own: Tenant = Tenant.Personal,
 ) {
     private var job: Job? = null
 
@@ -45,7 +48,7 @@ internal class CollectionWriteFlow(
                 is Answer.Done -> {
                     undo?.created(created.value.id)
                     host.update { it.copy(creating = false) }
-                    host.emit(CollectionEffect.OpenItem(created.value.id, target.key))
+                    host.emit(CollectionEffect.OpenItem(created.value.id, target.key, own.spaceId))
                 }
             }
         }

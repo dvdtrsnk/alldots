@@ -35,8 +35,7 @@ final class InboxViewModelTests: XCTestCase {
             .setFlag(cardId: "a", key: "allDay", value: true),
             .setDate(cardId: "a", key: "date", date: "2026-10-17"), .setTime(cardId: "a", key: "date", time: "09:00"),
             .pick(cardId: "a", key: "project", choiceId: nil), .toggle(cardId: "a", key: "people", choiceId: "p"),
-            .openPicker(cardId: "a", key: "project"), .closePicker, .openDestinations(cardId: "a"),
-            .pickSpace("s1"), .pickSpace(nil), .pickProject("p1"), .closeDestinations, .dismissKept,
+            .openPicker(cardId: "a", key: "project"), .closePicker, .dismissKept,
             .setSecret(cardId: "a", text: "sk"), .approve, .reject,
             .undo, .reset(cardId: "a"), .recompute(cardId: "a"), .openResult, .dismissResult, .dismissProblem,
             .openAttachment(cardId: "a", attachmentId: "f1"), .closeAttachment

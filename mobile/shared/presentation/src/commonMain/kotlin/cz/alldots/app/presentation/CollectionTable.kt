@@ -6,7 +6,6 @@ import cz.alldots.app.domain.CollectionItem
 import cz.alldots.app.domain.CollectionProperty
 import cz.alldots.app.domain.PropertyKind
 import cz.alldots.app.domain.SortSpec
-import cz.alldots.app.domain.canWrite
 import cz.alldots.app.domain.isWritable
 
 /**
@@ -79,7 +78,7 @@ internal fun tableOf(loaded: CollectionLoaded, inputs: Inputs, readOnly: Boolean
         titleKey = title.key,
         titleName = title.name,
         columns = properties.mapNotNull { it.toColumn(readOnly) },
-        rows = items.map { it.rowOf(properties, readOnly) },
+        rows = items.map { it.rowOf(database, properties, readOnly) },
         sort = inputs.column,
     )
 }
@@ -103,17 +102,25 @@ private fun CollectionProperty.toColumn(readOnly: Boolean): CollectionColumn? = 
     )
 }
 
-private fun CollectionItem.rowOf(properties: List<CollectionProperty>, readOnly: Boolean): CollectionTableRow {
-    val cells = properties.map { cellOf(it, readOnly) }
+private fun CollectionItem.rowOf(
+    database: CollectionDatabase,
+    properties: List<CollectionProperty>,
+    readOnly: Boolean,
+): CollectionTableRow {
+    val cells = properties.map { cellOf(database, it, readOnly) }
     return CollectionTableRow(id, cells, pictureAmong { key -> cells.firstOrNull { it.propertyKey == key }?.content })
 }
 
-private fun CollectionItem.cellOf(property: CollectionProperty, readOnly: Boolean): CollectionCell {
+private fun CollectionItem.cellOf(
+    database: CollectionDatabase,
+    property: CollectionProperty,
+    readOnly: Boolean,
+): CollectionCell {
     val origin = origins[property.key]?.toView()
     return CollectionCell(
         propertyKey = property.key,
         content = contentOf(property, values[property.key]),
-        editable = canWrite(property, readOnly),
+        editable = writableOn(database, property, readOnly),
         origin = origin,
     )
 }

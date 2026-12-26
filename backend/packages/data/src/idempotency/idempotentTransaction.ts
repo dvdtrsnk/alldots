@@ -97,6 +97,10 @@ export const storedItemSchema = z.object({
   createdBy: z.string().nullable(),
   lastEditedBy: z.string().nullable(),
   fromInbox: z.boolean().optional(),
+  sharedRecord: z
+    .object({ userId: z.string(), displayName: z.string().nullable(), mine: z.boolean(), canRemove: z.boolean() })
+    .nullable()
+    .optional(),
 });
 
 const storedItemResultSchema = z.object({ item: storedItemSchema });

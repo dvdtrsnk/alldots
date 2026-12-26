@@ -4,6 +4,7 @@ import io.ktor.http.HttpMethod
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
@@ -73,6 +74,7 @@ internal object QueuedAnswers {
         QueuedRoute.NOTIFICATION_PREFERENCES ->
             QueuedSettingsAnswers.preferences(request, read, earlier)
         QueuedRoute.OPTION_UPDATE -> QueuedSettingsAnswers.option(request, read, earlier)
+        QueuedRoute.SHARED_PLACE -> place(request)
         QueuedRoute.PROPOSAL_CONFIRM -> ApiResponse.Success(
             OK_STATUS,
             buildJsonObject {
@@ -114,6 +116,18 @@ internal object QueuedAnswers {
         QueuedRoute.PROPOSAL_RECOMPUTE,
         QueuedRoute.APPROVAL_DECISION,
         -> ApiResponse.Success(OK_STATUS, "{}")
+    }
+
+    /** The place as it was sent; its space is not told by the request, and no caller reads it. */
+    private fun place(request: ApiRequest): ApiResponse.Success {
+        val sent = body(request)
+        val place = buildJsonObject {
+            put("projectId", segment(request.path, ITEM_SEGMENT).orEmpty())
+            put("spaceId", "")
+            put("areas", sent["areas"] ?: JsonNull)
+            put("parentProjectId", sent["parentProjectId"] ?: JsonNull)
+        }
+        return ApiResponse.Success(OK_STATUS, buildJsonObject { put("place", place) }.toString())
     }
 
     private fun created(

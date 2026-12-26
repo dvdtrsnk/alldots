@@ -118,15 +118,14 @@ final class MacWindowsTests: XCTestCase {
         window.close()
     }
 
-    func testANotificationAboutASharedProjectOpensItsSharingOrTheProjects() async throws {
+    func testANotificationAboutASharedProjectOpensItsPageOrTheProjects() async throws {
         let (windows, window) = try await open()
         let model = try XCTUnwrap(windows.active)
         let notifications = try XCTUnwrap(composition).notifications
-        let page = model.current.destination
         notifications.openTarget(.project(id: "p", spaceId: "s1"))
-        XCTAssertEqual(model.sharing?.id, "p")
-        XCTAssertEqual(model.current.destination, page)
-        model.sharing = nil
+        XCTAssertNil(model.sharing)
+        XCTAssertEqual(model.current.destination, .project(id: "p", spaceId: "s1"))
+        XCTAssertEqual(model.snapshot.tabs.first?.pages.last?.destination, .project(id: "p", spaceId: "s1"))
         notifications.openTarget(.projects)
         XCTAssertEqual(model.current.destination, .allProjects)
         window.close()
@@ -151,13 +150,13 @@ final class MacWindowsTests: XCTestCase {
         NSApp.windows.filter { $0.delegate === windows }.forEach { $0.close() }
     }
 
-    func testANotificationAboutAProjectThatStartsTheAppOpensItsSharingOnceThePersonIsThere() async throws {
+    func testANotificationAboutAProjectThatStartsTheAppOpensItsPageOnceThePersonIsThere() async throws {
         let composition = composition(session)
         let windows = MacWindows(composition: composition, defaults: defaults)
         windows.open()
         composition.notifications.openTarget(.project(id: "p", spaceId: "s1"))
         composition.start()
-        try await eventually { windows.active?.sharing?.id == "p" }
+        try await eventually { windows.active?.current.destination == .project(id: "p", spaceId: "s1") }
         NSApp.windows.filter { $0.delegate === windows }.forEach { $0.close() }
     }
 
@@ -301,8 +300,8 @@ extension MacWindowsTests {
         let model = try XCTUnwrap(windows.active)
         let settings = MacSettingsNavigation(windows: windows)
         settings.openSharedProject(id: "p", spaceId: "s1", name: "Cottage")
-        XCTAssertEqual(model.sharing?.id, "p")
-        model.sharing = nil
+        XCTAssertNil(model.sharing)
+        XCTAssertEqual(model.current.destination, .project(id: "p", spaceId: "s1"))
         settings.showSharing(projectId: "q")
         XCTAssertEqual(model.sharing?.id, "q")
         window.close()

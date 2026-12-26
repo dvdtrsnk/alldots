@@ -47,9 +47,6 @@ enum InboxPreviewData {
         ]
     )
 
-    /// A card that may go into a space and stays personal.
-    static let shareable = InboxCard(id: "shareable", type: .task, destination: InboxDestination(omitted: ["People"]))
-
     static let headedForSpace = InboxCard(
         id: "headed",
         type: .task,
@@ -80,16 +77,6 @@ enum InboxPreviewData {
         destination: headedForSpace.destination,
         refusal: .projectUnavailable
     )
-
-    static func destinations(_ phase: ChoicesPhase) -> InboxDestinationPicker {
-        InboxDestinationPicker(
-            cardId: "headed",
-            spaces: [ShareSpace(id: "s1", name: "Family"), ShareSpace(id: "s2", name: "Club")],
-            spaceId: "s1",
-            projects: phase == .ready ? [garden, ProjectRef(id: "p2", title: "Holidays")] : [],
-            projectsPhase: phase
-        )
-    }
 
     private static let garden = ProjectRef(id: "p1", title: "Garden", parentId: "p0", ancestors: ["House"])
 

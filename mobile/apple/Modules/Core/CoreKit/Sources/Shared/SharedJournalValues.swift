@@ -136,7 +136,8 @@ extension JournalEvent {
             place: event.place,
             projectName: event.projectName,
             projectColor: event.projectColor,
-            hasTranscript: event.hasTranscript
+            hasTranscript: event.hasTranscript,
+            spaceId: event.spaceId
         )
     }
 }
@@ -195,7 +196,8 @@ extension JournalPeriodContent {
             quarters: content.quarters.map(JournalQuarter.init),
             events: content.events.map(JournalEvent.init),
             birthdays: content.birthdays.map(JournalBirthday.init),
-            inbox: content.inbox.map(JournalInboxItem.init)
+            inbox: content.inbox.map(JournalInboxItem.init),
+            unavailableProjects: content.unavailableProjects
         )
     }
 }

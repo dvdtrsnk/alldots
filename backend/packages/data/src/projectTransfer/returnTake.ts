@@ -7,14 +7,18 @@ import { PROJECTS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
 import { SYSTEM_SETTINGS_MODULE_ID } from "../systemSettings.js";
 import {
   listBlobReferences,
+  listMailBlobIds,
   readPreparations,
   readSourceBlobs,
   type BlobReference,
   type SourceBlob,
 } from "./blobReferences.js";
 import { assertUnreferenced, takeRows } from "./movedRows.js";
+import { MCP_SERVERS_MODULE_ID } from "../seed/mcpModuleKeys.js";
+import { takeSpaceAgent, type SpaceAgent } from "./parts/agentReturn.js";
 import type { TransferHalf } from "./moveBetweenOwnTenants.js";
 import { projectNotShareable, SPACE_SEEDED_AT_SQL, type PartReturn } from "./parts/part.js";
+import { takeMail, type TakenMail } from "./returnMail.js";
 import { readSpacePages, takeDocs, type SpacePage, type TakenDocs } from "./returnPages.js";
 import { DATABASE_KEY_SQL, readSystemSchema, type SystemSchema } from "./systemSchema.js";
 import { TRANSFER_PARTS } from "./transferParts.js";
@@ -63,6 +67,7 @@ export type StoredResponse = string;
 
 export interface SpaceContent {
   schema: SystemSchema;
+  agent: SpaceAgent;
   items: ReturnedItem[];
   /** The system project of the space's calendar, which stays; the owner has one of their own. */
   calendarProjectIds: readonly string[];
@@ -92,15 +97,20 @@ export interface SpaceContent {
   preparations: ReadonlyMap<string, string>;
   /** What each part that brings its own content back puts into the owner's tenant, once the items are there. */
   partReturns: readonly PartReturn[];
+  mail: TakenMail;
 }
 
-/** Every item of the space but the settings item, the system project and the calendar its seed made. */
+/**
+ * Every item of the space but the settings item, the system project and the calendar its seed made, and its MCP
+ * servers, which end with it.
+ */
 const RETURNED_ITEMS_SQL = `SELECT i.id FROM items i
    JOIN databases d ON d.tenant_id = i.tenant_id AND d.id = i.database_id
   WHERE i.tenant_id = app_tenant_default()
     AND coalesce(${DATABASE_KEY_SQL}, '') <> '${SYSTEM_SETTINGS_MODULE_ID}'
     AND NOT (coalesce(${DATABASE_KEY_SQL}, '') = '${PROJECTS_MODULE_ID}' AND i.properties ->> 'systemActive' IS NOT DISTINCT FROM 'true')
     AND NOT (coalesce(${DATABASE_KEY_SQL}, '') = '${CALENDARS_MODULE_ID}' AND i.created_at = ${SPACE_SEEDED_AT_SQL})
+    AND coalesce(${DATABASE_KEY_SQL}, '') <> '${MCP_SERVERS_MODULE_ID}'
   ORDER BY i.id`;
 
 const ids = (rows: { id: string }[]): string[] => rows.map((row) => row.id);
@@ -137,6 +147,7 @@ export async function takeSpaceContent(half: TransferHalf): Promise<SpaceContent
     "SELECT id FROM items WHERE tenant_id = app_tenant_default() AND id = ANY($1::uuid[]) ORDER BY id FOR UPDATE",
     [itemIds],
   );
+  const agent = await takeSpaceAgent(client, ownerUserId, itemIds);
   // The columns of members' databases, and the columns they added to system databases to point at one of them.
   const propertyIds = await listIds(
     client,
@@ -212,7 +223,10 @@ export async function takeSpaceContent(half: TransferHalf): Promise<SpaceContent
     pages.map((page) => page.docId),
   );
   const blobReferences = await listBlobReferences(client, itemIds);
-  const blobs = await readSourceBlobs(client, [...new Set(blobReferences.map((reference) => reference.blobId))]);
+  const mailBlobs = await listMailBlobIds(client, itemIds);
+  const blobs = await readSourceBlobs(client, [
+    ...new Set([...blobReferences.map((reference) => reference.blobId), ...mailBlobs]),
+  ]);
   const preparations = await readPreparations(client, itemIds);
 
   const partReturns: PartReturn[] = [];
@@ -235,6 +249,8 @@ export async function takeSpaceContent(half: TransferHalf): Promise<SpaceContent
   const origins = await takeWholeRows(client, "item_origins", "item_id", itemIds);
   const signals = await takeWholeRows(client, "project_mail_signals", "project_item_id", itemIds);
 
+  const mail = await takeMail(client);
+
   await deleteWhatReturnsAsNew(client, itemIds);
   await assertUnreferenced(client, "items", itemIds);
   const rows = await takeRows(client, "items", "x.id = ANY($1::uuid[])", all);
@@ -253,6 +269,7 @@ export async function takeSpaceContent(half: TransferHalf): Promise<SpaceContent
   return {
     partReturns,
     schema,
+    agent,
     items: rows.map((row) => ({ ...itemSchema.parse(JSON.parse(row)), row })),
     calendarProjectIds,
     databases,
@@ -290,6 +307,7 @@ export async function takeSpaceContent(half: TransferHalf): Promise<SpaceContent
     blobReferences,
     blobs,
     preparations,
+    mail,
   };
 }
 

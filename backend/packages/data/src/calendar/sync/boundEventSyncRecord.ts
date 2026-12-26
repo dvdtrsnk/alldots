@@ -19,6 +19,7 @@ import {
   withGiven,
   type DayBase,
   type DayVersion,
+  type ReplacedValue,
 } from "./boundEventDay.js";
 import { DAY_FIELDS, keysOf, type DayField } from "./boundEventDayFields.js";
 import { followingSnapshot, pairedCopyOf, withPairedCopy } from "./boundEventCopy.js";
@@ -54,6 +55,8 @@ export interface SyncRecord {
   wasSource: boolean;
   /** The member is still to be told that the change took a value that waited for its push, or gave up one of theirs. */
   isNoticeDue: boolean;
+  /** What the version replaced in the space and the member is still to be told, `null` for nothing. */
+  replaced: ReplacedValue[] | null;
 }
 
 function hmacOf(nonce: string, value: unknown): string {

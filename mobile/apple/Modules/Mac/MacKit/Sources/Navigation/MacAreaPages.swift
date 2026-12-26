@@ -65,6 +65,16 @@ public struct MacPageFactory {
     }
 }
 
+// MARK: - Models of a tenant
+extension ScreenModelFactory {
+
+    /// The screen models over the data of the tenant `spaceId`: these ones for the person's own.
+    public func content(in spaceId: String?) -> any ContentScreenModelFactory {
+        guard let spaceId else { return self }
+        return makeSpace(spaceId: spaceId)
+    }
+}
+
 // MARK: - Environment
 extension EnvironmentValues {
 
@@ -102,8 +112,11 @@ private struct MacEmbeddedPlace: View {
 
     // MARK: - Body
     var body: some View {
-        pages?.view(for: destination)
-            .environment(\.macPageContext, context)
-            .environment(\.macPagePlacement, .embedded)
+        if let pages {
+            (pages.view(for: destination) ?? AnyView(MacPlaceholderPage(destination)))
+                .environment(\.macPageContext, context)
+                .environment(\.macPagePlacement, .embedded)
+                .environment(\.contentModels, pages.models.content(in: destination.spaceId))
+        }
     }
 }

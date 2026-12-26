@@ -38,7 +38,8 @@ final class SharedSempUnsavedMappingTests: XCTestCase {
                 sections: SharedSDK.SempSections(purpose: "p", allowed: "a", notAllowed: "n", general: "g"),
                 saveState: .conflict, finding: nil, inSpace: false, canEdit: true, canManage: true, servers: [],
                 choice: nil, databases: [], form: nil, tasks: [], runs: [], partialFailure: false,
-                changeFailed: false, hasUnsavedInstructions: unsaved, refusedInstructions: refused
+                changeFailed: false, hasUnsavedInstructions: unsaved, refusedInstructions: refused,
+                proposed: nil, answeringProposal: false
             )
         }
         let saved = SharedSempProjectAgentScreenModel.state(state([:], unsaved: false))

@@ -1,5 +1,6 @@
 package cz.alldots.app.data
 
+import cz.alldots.app.core.MailSharePreview
 import cz.alldots.app.core.MailSpaceRefusal
 import cz.alldots.app.domain.MailContentOutcome
 import cz.alldots.app.domain.MailSpaceItemRef
@@ -35,6 +36,24 @@ private val SPACE_REFUSALS = mapOf(
  */
 class HttpMailSpaceRepository(private val api: AuthenticatedApi) : MailSpaceRepository {
 
+    override suspend fun preview(threadId: String, project: MailSpaceProject): RepositoryResult<MailSharePreview> {
+        val body = buildJsonObject {
+            putTarget(project)
+            put("dryRun", true)
+        }
+        return api.send(HttpMethod.Put, linkPath(threadId), body = body.toString(), goesLast = true, readsOnly = true)
+            .naming(project)
+            .decode<MailSharePreviewAnswerDto>()
+            .map { (preview) ->
+                MailSharePreview(
+                    preview.messages,
+                    preview.attachments,
+                    preview.attachmentBytes,
+                    preview.attachmentsKnown,
+                )
+            }
+    }
+
     override suspend fun link(
         threadId: String,
         project: MailSpaceProject,
@@ -45,8 +64,16 @@ class HttpMailSpaceRepository(private val api: AuthenticatedApi) : MailSpaceRepo
             .orRefusal { ignoreBody().map { MailSpaceOutcome.Done(it) } }
     }
 
-    override suspend fun unlink(threadId: String): RepositoryResult<MailSpaceOutcome<Unit>> =
-        api.send(HttpMethod.Delete, linkPath(threadId), goesLast = true)
+    override suspend fun unlink(
+        threadId: String,
+        project: MailSpaceProject,
+    ): RepositoryResult<MailSpaceOutcome<Unit>> =
+        api.send(
+            HttpMethod.Delete,
+            linkPath(threadId),
+            listOf("spaceId" to project.spaceId, PROJECT_FIELD to project.projectId),
+            goesLast = true,
+        ).naming(project)
             .orRefusal { ignoreBody().map { MailSpaceOutcome.Done(it) } }
 
     override suspend fun createTask(

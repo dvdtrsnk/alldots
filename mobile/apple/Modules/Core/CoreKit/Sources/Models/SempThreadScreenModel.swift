@@ -74,6 +74,8 @@ public struct SempChangeCard: Equatable, Identifiable, Sendable {
     public let change: SempChangeType
     public let label: String?
     public let active: Bool
+    /// The space of an item of a shared project.
+    public let spaceId: String?
 
     public init(
         itemId: String,
@@ -82,7 +84,8 @@ public struct SempChangeCard: Equatable, Identifiable, Sendable {
         kind: SempTargetKind,
         change: SempChangeType,
         label: String?,
-        active: Bool
+        active: Bool,
+        spaceId: String? = nil
     ) {
         self.itemId = itemId
         self.databaseId = databaseId
@@ -91,6 +94,7 @@ public struct SempChangeCard: Equatable, Identifiable, Sendable {
         self.change = change
         self.label = label
         self.active = active
+        self.spaceId = spaceId
     }
 }
 
@@ -376,7 +380,7 @@ public enum SempThreadEffect: Equatable, Sendable {
 
     /// A run of the space `spaceId`, or one of the person's own.
     case openRun(runId: String, messageId: String?, spaceId: String?)
-    case openItem(itemId: String, databaseKey: String?)
+    case openItem(itemId: String, databaseKey: String?, spaceId: String? = nil)
     case openApprovals
     case openStatus
     case openHistory

@@ -87,6 +87,7 @@ internal data class SempChangeDto(
     val databaseId: String,
     val change: String,
     val resolved: SempResolvedDto? = null,
+    val spaceId: String? = null,
 )
 
 @Serializable

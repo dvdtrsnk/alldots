@@ -144,9 +144,9 @@ mail names.
   no item for. `calendar/syncedEventFields.ts` refuses
   any other writer naming them (`403 owner_violation`), except the calendar module's own writes: the cleared raw
   rule, the new start time of a series on its `exceptionDates`, the zone and original start of an occurrence item, the
-  zone and `exceptionDates` of a split's new series and, both written as `CALENDAR_BINDING_WRITER`, the original start of
-  an occurrence that a split moves to another day and the day of a purged occurrence item on its series'
-  `exceptionDates`; and except the `timeZone` of an Event that an Inbox card creates in a space of another zone
+  zone and `exceptionDates` of a split's new series and, each written as `CALENDAR_BINDING_WRITER`, the original start of
+  an occurrence that a split moves to another day, the start of a purged occurrence item on its series'
+  `exceptionDates` and the start a restored occurrence item of a space takes off that list; and except the `timeZone` of an Event that an Inbox card creates in a space of another zone
   (`withZoneOfOtherTenant`; *Confirming a card into a space* in `domain-mail-and-inbox.md`). It judges the values for every
   writer (`400 validation_failed`): a valid IANA zone (no fixed offsets), non-blank RRULE text, a list of local starts,
   a local start; a raw rule never next to `recurrence` or on an occurrence item, `recurrenceId` only on one. A local
@@ -206,7 +206,14 @@ mail names.
   route) takes those `assignees` of the series' current task (`task_recurrence.item_id`; in the advance the closed task)
   who are still `active` members, or none (`tasks/carriedAssignees.ts`). The template does not hold them. The memberships
   are held after the items and the `task_recurrence` row. A stored occurrence the series moves onto keeps its own
-  `assignees`, and a duplicate made by hand starts without any: it is a new task that a person assigns.
+  `assignees`. A duplicate made by hand is a new task.
+- In a space a new task without the key `assignees` is assigned to the person who makes it, the acting user of the
+  write (`tasks/defaultAssignees.ts`, a pre-write transform of the Tasks module): at every route, and for who
+  confirms an Inbox card. `[]` and `null` mean nobody and stay. A writer that names who asked for the write
+  (`requestedByUserId`) makes the task theirs. Else a task of a
+  project's agent (a writer with `agentProjectItemId`, also when a person approved the write) or of work without an
+  acting user is assigned to nobody, and an occurrence of a series takes its series' assignees or none. A repeated
+  create with the same key answers the first task as it is. The Tasks of a personal tenant have no `assignees`.
 - Dates and times are wall-clock values (an Event's in its zone) compared as text; a DST change there moves nothing.
 
 ### Event series and occurrences
@@ -226,15 +233,19 @@ mail names.
   occurrence, `nextOccurrenceDate` and the comparison of two series (*Merge proposals*). It is user-owned like the rule it ends, so a user may also set it through the
   generic item routes; in a series bound to a member's calendar the write guard judges it as it judges `recurrence`
   (*Writing a bound Event through*). It is not sent to an account calendar's provider.
-- The same readers leave out the days that the `exceptionDates` of a series with `recurrence` name, compared by day in
-  the series' zone, so a day with a time names its occurrence whatever time the series has. Such a series has the list
-  from its provider, the push of a cancelled occurrence, an attach, a split or the purge of a cancelled occurrence.
+- The same readers leave out the days that the `exceptionDates` of a series with `recurrence` name, where an entry names one start: a bare day, or a start at the series' own time, stands for the regular occurrence of its
+  day in the series' zone, and one at another time (an extra date, a day of a further `RRULE`) takes no regular occurrence
+  along. An Event trashed while it names a regular start of its series keeps that start's day in `occurrenceDate`, so the day is still known after the series gets another start time. An entry is there for a start that is given up, so what a following copy of the series sends adds none for an occurrence
+  that has a live item which is not cancelled; a restore takes its entry off again (below). Such a series has the list
+  from its provider, the push of a cancelled occurrence, an attach, a split, the purge of a cancelled occurrence or the
+  move of a shared project.
   A list holds at most 1000 entries; days added to a full one push out the oldest (`withinExceptionDatesLimit`).
 - `seriesId` and `occurrenceDate` are system-owned (owner process `calendar`); only
   `calendar/materializeEventOccurrence.ts` and the series split (`calendar/eventSeriesFuture.ts`) write them, except
   that the calendar sync and the calendar binding write the `seriesId` of a provider's exception, clear the
   `occurrenceDate` of an item they make one (*The binding's sync*) and write that of an exception the provider set back
-  to its series (below). Materialization copies the series' fields (not invitations) under
+  to its series (below), and the trash of an Event writes it on an item that names a regular start of its series, as does
+  the push that creates a restored exception at its regular start (`keepRestoredDay`). Materialization copies the series' fields (not invitations) under
   `pg_advisory_xact_lock('eventOccurrence:<tenant>:<seriesId>:<date>')` and the series row `FOR NO KEY UPDATE`, and
   creates at most one item per occurrence: a sync that stores a provider's exception holds the series
   row too, so the day's item is looked for again once that row is locked. An occurrence of a series whose `cancelled` is
@@ -243,12 +254,16 @@ mail names.
 - Cancelling an occurrence is trashing its item; readers treat a trashed occurrence item as cancelled. The day of an
   occurrence item is its `occurrenceDate` or, without one, the day of its `recurrenceId`
   (`calendar/cancelledOccurrences.ts`).
-- The purge of a trashed occurrence item puts its day on the `exceptionDates` of its series, whatever kind of rule that
-  has, at the time the series starts then, so the day stays cancelled (`cancelledOccurrencePurgeHook`). It is written in
+- The purge of a trashed occurrence item puts its start on the `exceptionDates` of its series, whatever kind of rule
+  that has, so the start stays cancelled (`cancelledOccurrencePurgeHook`, `cancelledStartOf`): the regular occurrence of
+  its day at the time the series starts then, else exactly the start the item names, so a purged extra date takes no
+  regular occurrence along. An attach, a split and the move of a project list a trashed item's start the same way. It is written in
   the purge's transaction as `CALENDAR_BINDING_WRITER`, which records no push, once the purge pre-lock hook has locked
-  what a write of the series locks first and the series row, before the item's. A day that is on the list already, or that
+  what a write of the series locks first and the series row, before the item's. A start that is on the list already, or that
   a live occurrence item stands for, is not added, and a series that is in the trash or gone gets nothing: when it is
-  restored after that, it shows the day.
+  restored after that, it shows the day. The restore of an occurrence item in a space takes its entry off the list again
+  (`cancelledOccurrenceRestoreHook`). The entry of an item that names another start stays while a calendar is the source,
+  until the push of the restore takes it off.
 - **Members' values of an Event series in a space.** The transaction that stores an occurrence, by materialization or by
   the bound sync for a new exception, copies every member's own values of the series to it (`copyItemMemberValues`)
   except `timelineVisibility`, which a read takes from the series while the occurrence has none. A split copies all of
@@ -266,7 +281,7 @@ mail names.
   write's transaction and as its writer; a field the occurrence changed itself keeps its value, and its day never moves.
   When the provider moves the series to another `timeZone`, an occurrence that still has the series' old `timeFrom`,
   `timeTo` and `timeZone` takes the new three together, and one where any of them differs keeps all three and its
-  `endDate`. A provider holds an item with a remote state, and, while a space series has an active `sourceOfTruth`
+  `endDate`. A provider holds an item with a remote state, and, while a space series has an active source
   binding, an item with a `recurrenceId` and no `occurrenceDate`: the member's remote state is not the space's to read.
   Such an item keeps its values whoever changes the series. An item no provider holds also follows its series out: when
   a provider's change of the rule, the start or the `exceptionDates` leaves the series without its `occurrenceDate`
@@ -296,8 +311,8 @@ mail names.
     starting on `to` (`from` when absent): the series' user fields (as materialization copies them, `endDate` keeping
     the length), edges without invitations and, in a space, each member's own values, the rule moved by `to - from` days
     (each weekday by that many days modulo 7, month dates clamped to 1..31) and `recurrenceEnd` moved alike. Its
-    `exceptionDates` are those of the old series from `from` on, with the days of its trashed occurrence items among
-    them, moved by as many days. The live occurrence items whose day is `from` or later move to it, their
+    `exceptionDates` are those of the old series from `from` on, with the starts of its trashed occurrence items among
+    them, listed as the purge lists them, moved by as many days. The live occurrence items whose day is `from` or later move to it, their
     `occurrenceDate`, `date`, `endDate` and the day of a `recurrenceId` they have from an ended binding by as many days,
     and the old series ends the day before `from`, or is trashed when the new one replaces all of it. The trashed
     occurrence items stay with the old series: one restored later shows on its own day, unless that series is trashed.
@@ -314,7 +329,7 @@ mail names.
   wherever its own days are: in the timeline an item whose `occurrenceDate`, or the day of whose `recurrenceId`, is a
   rule day stands in for that day, for a series with `recurrence` and one with a raw rule alike, as neither starts twice
   a day. The item keeps its day when the series' start time changes. A raw rule compares `exceptionDates` with the exact
-  start, as the providers do, so `exceptionStartTransform` gives every entry the new start time in the write that changes
+  start, as the providers do, so `exceptionStartTransform` gives every regular entry the new start time, while any other keeps its start, in the write that changes
   a series' `timeFrom`, for either kind of rule, unless the calendar sync or the calendar binding writes, which name the
   list themselves.
   An override the provider deletes while its series still has the occurrence is set back to its series
@@ -328,7 +343,8 @@ mail names.
   naming `recurrenceId` (a date-time for a timed series), admitted by the create hook only inside
   `withKeysCopiedFromSeries`, as the copied `cancelled` and what a split's new series takes over are. Such an item has
   its `occurrenceDate` as well and is none the provider holds, until a change that makes it differ from its series, or
-  its restore, was written there as an override: the item of a space then loses its `occurrenceDate`, as one of the
+  its restore, was written there as an override (an item whose day its trash wrote is one the provider holds or held
+  until its restore is sent): the item of a space then loses its `occurrenceDate`, as one of the
   provider's own. A raw-rule date that the rule skips or excludes is `400 validation_failed`.
 - Editing rules (`syncedRecurrenceTransform`): a `recurrence` edit of an Event with a raw rule clears
   `recurrenceRule` and `exceptionDates` in the same write, so the sync serializes the simple rule; edits that do not
@@ -469,8 +485,9 @@ mail names.
   member's `privateNote` instead. A timed Event without a `timeZone` gets the one it is wall clock in: its snapshot's,
   for an exception else its series', else that of the member's personal tenant. Its values are not converted, so the
   rule, `exceptionDates` and `recurrenceId` hold across a change of the clocks. An all-day Event without a zone stays
-  without one. The `exceptionDates` of the space series also name the days of the personal series' trashed occurrence
-  items, which are not copied, at the time the series starts; a plain day is not among them.
+  without one. The `exceptionDates` of the space series also name the starts of the personal series' trashed occurrence
+  items, which are not copied, as the purge lists them (the regular occurrence at the series' own time, else exactly the
+  start the item names); a plain day is not among them.
 - **A UID is attached once per space.** The space step first takes the transaction advisory lock
   `space-event-uid:<space id>:<UID>`, before the bindings and any item, and looks for another live, not cancelled
   series master or single Event with the UID. When there is one, or when another member's calendar became the source of
@@ -494,7 +511,7 @@ mail names.
     then: an item is not removed unless it is as the
     plan read it. The attach then starts
     over with a new plan, with at most three attempts in all.
-  - A repeated space transaction holds the Event's bindings (its `sourceOfTruth` rows, ended ones included, then the
+  - A repeated space transaction holds the Event's bindings (its source rows, ended ones included, then the
     active ones in id order), looks for the bound state again, and locks the items, a series before its occurrences. It
     starts over when the move is done by then or an item is not at the version the attempt read, so it never overwrites a
     change made after the attach was finished. It refreshes the content and gives the member's own values those the
@@ -525,11 +542,10 @@ mail names.
     as after any such ending.
 - The move: each remote state leaves `event_remote_state` for `bound_event_remote_state` (`remote_id`, `remote_href`,
   `etag` and `base_snapshot` as in `event_remote_state`, keyed by `(calendar_item_id, remote_id)` instead of the Event,
-  plus `space_tenant_id`, `space_event_id` and `kept_days`; a tenant table). `kept_days` is an object on the state of a
-  series: by the original day (`YYYY-MM-DD`), the member's own `description`, `url` and `alertMinutes` of an exception
-  that a trash in the space deleted at the provider (*Writing a bound Event through*). It is `{}` on a new state, but for
-  the event that takes the place of a deleted series in the calendar, which gets the kept days with the state. A later
-  store of the same Event's state leaves it as it is, and it goes with the row. A state whose `space_tenant_id` is the
+  plus `space_tenant_id` and `space_event_id`; a tenant table). What a trash of a day in the space keeps of the member's
+  exception is not on the state: it is in `bound_event_kept_days`, a tenant table of the member with one row per space,
+  series Event and original day (*Writing a bound Event through*), which stays when the series moves to another calendar
+  or account of the member, gets new ids, loses its state, or is cancelled and comes back. A state whose `space_tenant_id` is the
   member's own tenant names no space Event of its own, only that of its series, and each pass offers it to the series
   again. It is of an exception whose series is bound anew while the exception's own change has not been applied
   (`bindEventRemoteStates`, `pairOne`), or of one the space does not have as the member does (*A day that is held
@@ -565,30 +581,49 @@ mail names.
   `sourceOfTruth` binding; the move of a shared project makes a `sourceOfTruth` one, or a `mirror` when the account
   only attends or the calendar is read-only. Only a `sourceOfTruth` is written to the provider (*Writing a bound Event
   through*).
-  A `mirror` is a member's copy the Event takes values from and nothing writes to; an Event has at most one active
-  binding of the two roles together. The guard, the push and the binding's switch ask for the `sourceOfTruth`
-  (`getSourceOfTruthBinding`), so they never find a `mirror`, and the database refuses a `bound_event_push_state` row of
-  one. What reads the Event's source (the sync that applies changes, the pairing, the takeover and `GET
-  .../bindings`) asks `getEventSource`, which finds either. The **answering binding** of a member is their oldest
-  active `attendee` binding of the Event, else their `mirror` (`getActiveAnsweringBinding`).
+  A `mirror` is a member's copy the Event takes values from and writes nothing to but that member's answer; an Event has at most one active
+  binding of the two roles together. The guard of an open Event, the push and the binding's switch ask for the
+  `sourceOfTruth` (`getSourceOfTruthBinding`), so they never find a `mirror`, and the database refuses a
+  `bound_event_push_state` row of one. **The source binding** is the
+  `sourceOfTruth` or the `mirror`: where a rule here or below reads whose copy is or was the Event's source (which
+  Events are paired, the takeover, the successor, the locks of the source rows, the cancellation and its return) it
+  means either, and a rule about writing to a provider means the `sourceOfTruth` alone. What reads the Event's source
+  (the sync that applies changes, the pairing, the
+  takeover, `GET .../bindings` and the guard of a locked Event, for whether there is one to hand over or to leave the
+  trash to the space's owner) asks `getEventSource`, which finds either. The **answering binding** of a member is their
+  oldest active `attendee` binding of the Event, else their `mirror`, else, of a locked Event,
+  their `observer`; the member of the
+  `sourceOfTruth` has none and answers in their own calendar (`getActiveAnsweringBinding`).
   - **What the calendar decides** (`event_calendar_facts`, `calendar/eventCalendarFactsStore.ts`). An Event without a
     row is open. `lock` is `organizedByOthers` when the source's account is only an attendee, else `readOnlyCalendar`
     for a read-only calendar, else `guestsInvited` with a guest besides the account. The move and the sync of the source
-    are its writers, the sync of any copy a locked Event takes a change from raises `sequence`, and for a meeting reached by mail the job of its guests and the erasure of an account write too; a sync that finds the first guest, or the last one gone, changes the lock in the transaction that
+    are its writers, and for a meeting reached by mail so are the job of its guests and the erasure of an account;
+    a sync that finds the first guest, or the last one gone, changes the lock in the transaction that
     applies the change. A series has one lock, the strongest its master or any day of its own in that calendar gives, so a
     guest of one day alone locks it until that day has none. A lock outlives its source: `organizedByOthers` stays, `readOnlyCalendar` gives way only to
-    `organizedByOthers`, and `guestsInvited` is lifted when the sync of a `sourceOfTruth` finds the last guest gone.
+    `organizedByOthers`, and `guestsInvited` is lifted when the sync of a `sourceOfTruth` finds the last guest gone; a
+    `mirror` replaces it only by `organizedByOthers`.
     The facts go with the sharing.
-    A locked Event takes a provider change from its source, from a `writable` `observer` that may change it, and from
-    any other copy of the meeting only with a later `SEQUENCE` than the facts hold (`sequence`, the highest one
-    applied); for `organizedByOthers`, an `observer` outside the organizer's calendar takes no part in that.
+    **The organizer's own calendar.** The addresses of a member's calendar (the account's, and the calendar's own id
+    at the provider) are in `member_calendar_addresses`, a tenant table of the space keyed by member and calendar. A
+    transaction of the space writes them before or with the binding of a copy, and the space deletes them after the
+    member leaves. They are read for an active binding only, and a calendar without them is nobody's
+    own. The end of a membership queues the pairing job of the member (`{ userId }`), which deletes theirs. A copy lies
+    in the organizer's calendar when the organizer the facts name is one of them,
+    asked whenever it matters: never the organizer a copy names itself, and never of none.
+    A locked Event takes a provider change from its source and from a `writable` `observer` with the Event's UID, for
+    `organizedByOthers` and
+    `guestsInvited` only one in the organizer's own calendar (`calendar/calendarLockRule.ts`). No other copy writes
+    it, whatever `SEQUENCE` it brings: an attendee's copy, or a file of the invitation that somebody imported, can say
+    anything. So a change of a meeting others organize reaches the space when the source's calendar has it.
   - **A locked Event** (`boundEventWriteGuard.ts`). Name, date, times, zone, place, description, link, repetition,
     calendar, trash, restore and guests may be changed only by a member with an active binding of their own that is the
-    `sourceOfTruth`, or a `writable` `observer` with the Event's UID (for `organizedByOthers`, either one only when its copy lies in
-    the organizer's own calendar); everybody else gets `403 calendar_event_locked` with `details.reason` the lock. The
+    `sourceOfTruth`, or a `writable` `observer` with the Event's UID. For `organizedByOthers` (either one) and for
+    `guestsInvited` (the `observer`) only when the copy lies in
+    the organizer's own calendar; everybody else gets `403 calendar_event_locked` with `details.reason` the lock. The
     switch opens a locked Event to nobody. A qualifying observer's change makes its binding the `sourceOfTruth` in the
-    same transaction, and the former source becomes an `observer` (an `attendee` where others organize the meeting
-    and its copy is not in the organizer's calendar, so its member still answers); while a push waits the write is `409 conflict`. A
+    same transaction, and the former source becomes an `observer`, a `mirror` too, through which its member still
+    answers; while a push waits the write is `409 conflict`. A
     description or link change goes to that member's calendar also while the binding has `private_details`, which
     stays: the push state names what the space wrote (`bound_event_push_state.detail_fields`, per item, so also for a
     day), and only the named one is sent, the other keeps the member's value. A further change through the same binding
@@ -614,14 +649,19 @@ mail names.
     project brought the Event, has `false`, and keeps it when another takes the source; so the description and link of another member's
     copy and of a merged one stay out of the space.
   - **A successor of a locked Event** is, in order: a `writable` `observer` that may change it, as `sourceOfTruth`; any
-    other `observer`; an `attendee`, the last two as `mirror`. A later takeover chooses the same way, and a qualifying
-    observer paired later replaces a `mirror`. The Event keeps its description and link. With nobody left it stays,
-    locked. A copy its calendar deleted while nobody else has one marks the Event cancelled with everything in it.
+    other `observer`; an `attendee`, the last two as `mirror`. So an invitation never becomes a
+    `sourceOfTruth`, nor does an imported file outside the organizer's calendar under `organizedByOthers` or
+    `guestsInvited`; under `readOnlyCalendar` a writable imported copy that is not `merged` may. A later takeover chooses the same way, and a qualifying
+    observer paired later replaces a `mirror`.
+    The Event keeps its description and link. With nobody left it stays, locked. A copy its
+    calendar deleted while nobody else has one marks the Event cancelled with everything in it. Known limits: a `mirror`
+    is believed like any source; a calendar whose provider names no address as its id is the organizer's own only for an
+    account that has the organizer's address; an account is believed about its address.
   - Endings: leaving, removal or an account's deletion end all of the member's active bindings in the space in the
-    transaction that ends the membership; a change of role to `viewer` ends only their `sourceOfTruth` bindings, so
+    transaction that ends the membership; a change of role to `viewer` ends only their source bindings (`sourceOfTruth` and `mirror`), so
     their `observer` and `attendee` bindings stay and write no content; an ownership transfer leaves all of them. The
     purge of a space deletes its rows; the erasure of a deleted account keeps them, ended, with `user_id` null.
-  - **Handover** (`endBindingsWithHandover`, `calendarBindingStore.ts`). When a `sourceOfTruth` binding ends any way
+  - **Handover** (`endBindingsWithHandover`, `calendarBindingStore.ts`). When a source binding (`sourceOfTruth`, `mirror`) ends any way
     other than the cancellation of its Event or the settled push of its trash (a leave, a removal, an account's
     deletion, a change of role to `viewer`, the loss of the account or calendar, the erasure of a purged account, a
     deletion that cancelled nothing because the member has another copy, *A deletion that is held*), the
@@ -631,19 +671,26 @@ mail names.
     successor of the same member that is not `merged` takes the
     ended binding's `private_details`; a `merged` one and another member's keep them true. The description and link the
     space has stay there in every case. With no such binding the Event has none until one qualifies (below): it stays a space Event and nothing is written to a
-    provider for it. The ending and the handover run in the transaction of the change that causes the ending. A
+    provider for it. An ending through `endBindingsWithHandover` runs in the transaction of the change that causes it, whatever
+    its scope, and queues the pairing job of the Event (`{ eventId }`) with it; the successor is chosen only in the
+    space's scope, by that job or a later takeover, so the Event has no source until then. A deletion the sync sees
+    (`endEventSource`) chooses the successor in its own space transaction. A
     member's sync pass sets `writable` on the member's active bindings of each calendar it lists to match that
     calendar's `readOnly`, for the rows that differ, so a calendar that became read-only at the provider is not
     chosen. After a handover the binding's sync, the write guard (with
-    the new member's `calendar_write_through`), the push and a deletion seen through the binding all use the new
-    `sourceOfTruth` binding; the new member is not notified. A change whose push was still waiting is not theirs: it is
+    the new member's `calendar_write_through`) and a deletion seen through the binding use the new source binding, and
+    the push writes through it only when it is the `sourceOfTruth`; the new member is not notified. A change whose push
+    was still waiting is not theirs: it is
     dropped (*Writing a bound Event through*). Trashing the bound Event is no handover: it ends every binding of the
     Event, once its push is settled.
   - **A move between the source member's own calendars** (`moveSourceToOwnCopy`, `calendarBindingStore.ts`). A member
     who moves the event to another calendar of theirs deletes one copy and adds another, which the pass pairs before it
-    applies the deletion. When the deletion of a series master or single Event is seen through the `sourceOfTruth`
-    binding and the same member holds another active, `writable` `observer` binding of the Event, a merged copy
-    included, only the deleted copy's binding ends, and the oldest such binding becomes the `sourceOfTruth`, with
+    applies the deletion. When the deletion of a series master or single Event is seen through the source
+    binding and the same member holds another active, `writable` `observer` binding of the Event (of a locked Event one
+    they may
+    change it through: not `merged`, and unless the lock is `readOnlyCalendar` in the organizer's own calendar; of an
+    open one a merged copy included), only the deleted copy's binding ends, and the oldest such binding becomes the
+    `sourceOfTruth`, with
     `private_details` true when it is `merged` and the ended one's otherwise. The other members' bindings stay. Another
     member's `observer` is never chosen, as that would hide a cancellation. With no such binding the deletion is held
     until the member's other calendars were read (*A deletion that is held*). A member can be the source of several
@@ -673,7 +720,8 @@ mail names.
       instead as in a conflict, the provider winning a field both changed, with one `calendar_change_overwritten`. An
       intent names no fields and its push sends the item as the space has it, so every field the space has another value
       of waits with it, also one that another member's sync wrote. The schedule is one field, and
-      `exceptionDates` merge by day. Of the series or single Event, a title, place, time, rule or shared detail that the
+      `exceptionDates` merge as in *Write-back*: regular entries by day, others by their start. Of the series
+      or single Event, a title, place, time, rule or shared detail that the
       new copy has otherwise than what it was paired with, and the space otherwise than the new copy, stays the space's,
       and the next push writes it over the member's: the transaction that deletes the state of the old copy tells the
       member with one `calendar_change_overwritten`, also when nothing of the copies is compared. When a run stops before
@@ -694,7 +742,7 @@ mail names.
       is not carried over, also when the oldest is deleted next, but for a changed day, which a pass settles once that
       copy is the source.
   - **A deletion that is held** (`calendar/sync/heldDeletions.ts`, `heldDeletionStore.ts`, `boundEventCancellation.ts`).
-    The deletion of a series master or single Event seen through the `sourceOfTruth` binding cancels the Event for
+    The deletion of a series master or single Event seen through the source binding cancels the Event for
     everybody, so it is not taken for a cancellation while the member may have moved the event: when the pass can
     neither replace the copy (`replaceMaster`) nor make another copy of the member's the source, or that copy has a
     change its own pass did not finish, it writes nothing in the space, and the binding stays the source. The member's
@@ -738,10 +786,10 @@ mail names.
     before. No route answers it, and the detachment of an erased user clears it. When a pass pairs a copy of the
     same member that has the Event's UID or the stored one, is in a calendar they can write to and is no invitation, the
     member being an `owner` or `editor`, the Event comes back, whether that copy is the deleted one or another. It must
-    be live, cancelled or without an active source, its latest `sourceOfTruth` binding the one with the record, and no
+    be live, cancelled or without an active source, its latest source binding the one with the record, and no
     other live, not cancelled Event of the space may have one of the UIDs.
     - One transaction of the space takes the cancellation back. It holds the membership `FOR SHARE`, the advisory lock
-      of each UID that an attach takes, the Event's `sourceOfTruth` rows `FOR UPDATE`, then the series before its items.
+      of each UID that an attach takes, the Event's source rows `FOR UPDATE`, then the series before its items.
       It clears `cancelled` on the Event and on each item, also one of a day somebody opened since, but for those that
       were `cancelled` before and those of a day that the copy leaves out or that neither its rule nor the space's has.
       It queues the pairing job for the copies of the other members.
@@ -752,10 +800,12 @@ mail names.
       meanwhile does not come back. A copy of another member that was merged with another UID is proposed again instead
       of paired.
   - **Late takeover** (`calendar/calendarSourceTakeover.ts`). A binding that qualifies only after the source ended
-    takes over too: when a live, not `cancelled` Event has an ended `sourceOfTruth` binding and no active one, the
+    takes over too: when a live, not `cancelled` Event, or one whose trash waits for its push, has an ended source
+    binding and no active one, or a `mirror`, the
     oldest `observer` binding that qualifies as above becomes `sourceOfTruth`, with the `private_details` of the latest
     ended one when that is the same member's and the successor is not `merged`, and true otherwise. An Event that was
-    never attached gets none. It runs in a transaction of the space after the pairing job
+    never attached gets none. It runs in a transaction of the space at the start of the pairing job of an Event, after
+    that job
     handled a member, whether or not it paired a copy (so the retry of a failed run makes it), after the merge
     proposals' job handled a copy it found by its UID (its retry no longer finds one it paired, so a takeover that
     failed is left to the pass below), after an accepted merge proposal, after a member became an `editor` or the owner,
@@ -771,7 +821,7 @@ mail names.
     through*). The members' next passes give their copies back, but for one that brings a cancelled Event back (*The
     return of a cancelled Event*). A pass that finds the Event ended after it bound the copy itself leaves the copy to
     the next pass, which looks it up again. An accept the ending overtook has succeeded all the same.
-  - **One Event at a time.** An ending with its handover and a takeover each hold the Event's `sourceOfTruth` rows,
+  - **One Event at a time.** An ending and a takeover each hold the Event's source rows,
     ended ones included, `FOR UPDATE` until they commit, so the second of two sees what the first committed. Before it
     changes a row, an ending holds them for every Event with an active binding of the member (or of the lost calendar),
     whatever its role: a change of role to `viewer` ends no `observer` binding, but a takeover may be making one the
@@ -780,7 +830,7 @@ mail names.
     then holds the Event's item `FOR SHARE`: the bindings come before the item, as in the sync, the write guard and a
     repeated attach. For an Event that ended it holds the active bindings `FOR UPDATE` in id order before the item, as
     the push that settles a trash does, and a cancelled Event's item not at all: the return of a cancelled Event holds
-    the `sourceOfTruth` rows too. When the Event ended or was restored between those locks, the transaction changes
+    the source rows too. When the Event ended or was restored between those locks, the transaction changes
     nothing and runs again.
   - `GET /api/events/:id/bindings` (space form, `read`; `:id` is an Event, an occurrence item or a virtual occurrence
     id) answers every binding of the Event (the series master for an occurrence), active and ended, as
@@ -795,7 +845,7 @@ mail names.
   an `event_remote_state` nor a bound state (an ended state's restored event included) among the live, not cancelled,
   series masters and single Events of each space of `listActiveSpaceMemberships`, one read per space in the member's own
   scope, through the index on `items.properties->>'icalUid'`. Of the Events of several spaces the one whose active
-  `sourceOfTruth` binding is the member's wins, then a cancelled one that comes back with a copy of theirs (*The return
+  source binding is the member's wins, then a cancelled one that comes back with a copy of theirs (*The return
   of a cancelled Event*), then one of which the member has another active binding, `observer` or `attendee`, through any
   calendar, then any other; the memberships' order decides within each group (`findSpaceEventsByUid`). Of several
   cancelled ones that come back the first is one that got no other copy of the pass, then one whose ended binding was in
@@ -803,7 +853,7 @@ mail names.
   an Event of the UID whose source is a copy of the member's that this pass deletes or whose deletion is held in any
   account, first to one of the same calendar, and no two copies of a pass to one such Event (`matchFor`). So a copy the
   member moves to another of their calendars follows the Event it followed before, unless its UID also stands for an
-  Event the member is the source of, which comes first. An Event whose active `sourceOfTruth` is a copy of the member's
+  Event the member is the source of, which comes first. An Event whose active source binding is a copy of the member's
   with another UID than the Event's is found by the UID that copy has in its stored snapshot too, whichever calendar or
   account of the member it is in, and comes after the Events with that UID the member is the source of and before the
   cancelled ones and those they only follow. The binding such a match makes is `merged`, and the copy writes nothing to
@@ -855,14 +905,14 @@ mail names.
   changed, so a member's personal Event of the same provider event, which existed before the Event was attached or
   before the member joined, is paired by the tenant task `calendarSpaceEventPairing` (affinity `api`), a job of the
   space. `attachEventToSpace` queues `{ eventId }` in its space transaction, and so do the restore of an Event that has
-  or had a `sourceOfTruth` binding, the return of a cancelled Event and a deletion that ends the source's binding only,
+  or had a source binding, the return of a cancelled Event and a deletion that ends the source's binding only,
   each in its own transaction; `acceptSpaceInvitation` queues `{ userId }` in the transaction that makes the membership
   `active`. The job keys name the space and the Event or user (`calendar-space-event-pairing:<space id>:event:<id>` and
   `...:user:<id>`). `{ eventId }` pairs the Event, which must be live, not cancelled, a series master or single Event
-  and have or have had a `sourceOfTruth` binding, for every `active` member, a viewer included, but the one whose
+  and have or have had a source binding, for every `active` member, a viewer included, but the one whose
   binding is the active source; when the source ended with none taking its place, the former source member is paired as
-  well. `{ userId }` pairs for that member every such Event of the space whose active `sourceOfTruth` binding is another
-  member's, and every one whose `sourceOfTruth` binding ended with none taking its place. `{ eventId }` first finishes
+  well. `{ userId }` pairs for that member every such Event of the space whose active source binding is another
+  member's, and every one whose source binding ended with none taking its place. `{ eventId }` first finishes
   or undoes an attach that a request left between its transactions (above).
   - Each member is handled in sequence, in three transactions: the member's personal tenant plans the pairing; the
     space, entered as the member, records the invitation's answer and the copy's alert and travel time; the personal
@@ -883,12 +933,14 @@ mail names.
     exceptions by `recurrenceId`: each exception's state names the occurrence item of the space series that replaces the
     same start, or is held back when that item has only what its series gives the day (*A day that is held back*); a plain
     day pairs with nothing. A retry, or a second job, finds no copy left, and one after a failure
-    between the space and the personal step writes the same `response`, pairs once and
-    leaves the alert and travel time it finds, whatever the copy has by then.
+    between the space and the personal step writes the same `response`, pairs once and leaves the alert and travel time the
+    member set, while a value the failed run wrote follows the copy.
   - The `alertMinutes` and `travelMinutes` of the copy become the member's own values in the space, whatever their role,
     in the transaction that writes their `response` (`writeMemberValues`). It locks the space Event and then its live
     occurrence items before it reads the member's values, and gives a value only to an item where the member had none of
-    that key: the series first, whose value its occurrence items take over (*Event series and occurrences*), then each
+    that key or one that a run of this pairing wrote (`member_property_values.copied_from` names one of the copies' personal
+    Events; every other write clears it, and no route or export answers it), which then follows the copy, also when the
+    value is gone there: the series first, whose value its occurrence items take over (*Event series and occurrences*), then each
     paired exception the value of its own copy, an empty one included. Of two copies, the first with a value counts.
   - A copy stays a personal Event, with its remote state and no binding, when it cannot pair as a whole: the Event or a
     live occurrence item has a `transcript`, `actionItems`, `hostedTasks`, `completedTasks` or `files` edge or content
@@ -987,8 +1039,8 @@ mail names.
     an open proposal `dismissed` and resolves its notification. All three exist in the personal form only.
   - Copies with one UID are one meeting, so they pair (*Pairing a copy that existed before*) also when only one of them
     repeats.
-  - A limit: when a member's copy with the Event's UID and another text takes over from their
-    `sourceOfTruth` binding that was shared with its details (*Handover*), that copy brings its own description and link
+  - A limit: when a member's copy with the Event's UID and another text takes over from their source binding that was
+    shared with its details (*Handover*), that copy brings its own description and link
     into the space: with a move that carries over what the copies differ in (*A move between the source member's own
     calendars*), else each once it changes there and both with a day of a series that is first changed there. A change
     made in the space replaces them at the member's provider. The UID says that it is the event the member shared.
@@ -1009,21 +1061,20 @@ mail names.
   observer's change of only the end or only the zone
   brings the whole schedule of the observer's calendar (*The binding's sync*), since a mix of two schedules stands in no calendar.
   While a member's change of the Event waits for its push to the source's calendar, the change of an observer that may
-  write is not written: its state is stored and the push is queued. In a shared calendar the change is an echo, or the push merges it from the
-  source's calendar; the change of a separate copy is not applied then, unless its state has
-  the base of the day. The role, `writable` and `private_details` are
+  write is left and the push is queued (*A version the space cannot take now*). The role, `writable` and `private_details` are
   read from the binding row as the space transaction locks it, not as the pass classified it. A remote event whose
   SEQUENCE is lower than the SEQUENCE in the binding's stored snapshot is ignored, so the same change arriving through
   several members' syncs writes the space Event once (a value it already holds is not written again) and a stale one
   writes nothing. A new exception of a bound series pairs with the live occurrence item the space has for its day,
   whoever made it: the one of the same `recurrenceId`, else the one whose `occurrenceDate` or `recurrenceId` names that
-  day. The `sourceOfTruth` makes that item the provider's exception (below); any other binding leaves it as it is and
+  day. The source binding makes that item the provider's exception (below); any other binding leaves it as it is and
   stores a state that names it, or holds the exception back (*A day that is held back*).
   Without such an item only a binding that writes creates one, keeping the provider's `icalUid` and SEQUENCE and, with
   `private_details`, with the description and link of the space's series instead of its own; for any
   other binding the exception is held back. The series row is
   locked first, so two members' syncs, or a sync and a member who opens the occurrence, make one item. A deletion seen
-  through the `sourceOfTruth` binding cancels the Event and ends every binding of it (below) once it is decided, and
+  through the source binding cancels the Event and ends every binding of it (below) once it is decided (of a `mirror`,
+  or of a locked Event, only while nobody else has a copy), and
   only the source's binding when the member has another copy they can write to (*A deletion that is held*), unless the
   member moved the event between their own calendars, a new event with its UID takes over the binding (*Pairing at the
   sync*) or the provider set an exception back to its series; one seen through another binding, unless it is taken over
@@ -1043,7 +1094,9 @@ mail names.
     - an item in the trash whose trash waits for its push, for a copy beside the member's own source: the trashed item,
       so that the day goes from both calendars;
     - no live item: it is held back. But a binding that may write makes the item of a new exception (above), and that of
-      one held back unless the space gave the day up (below);
+      one held back unless the space gave the day up (below). Where the day's item is in the trash, a following copy that
+      may write makes none, for a new exception and for a held one in a newer version: its state names the trashed item
+      and leaves the version (*A version the space cannot take now*), or stores it as known when it brings nothing;
     - an item with only what its series gives the day (`hasOnlySeriesContent`): it is held back. But a copy with the
       Event's UID beside the member's own source that may write names the item, since a move of the source compares the
       days of the two copies by their items (`carryExceptions`), although the space does not have the day;
@@ -1059,8 +1112,8 @@ mail names.
       the exception. The state is stored for a merge, as one that meets a waiting change is, so the push of an item that
       is restored before merges the two;
     - finds no live item, and the space's series is in the trash or leaves the day out, or the day's item is in the
-      trash: no item is made and the exception stays held back. The same holds for a copy that may write and still
-      follows;
+      trash: no item is made and the exception stays held back. So does the same held version of a copy that may write
+      and still follows;
     - finds no item of a day the series has: it becomes the space's exception, as a new one does.
   - **The base of a day.** The state of every exception that no pass has settled has the base of the day (`dayBase`,
     `calendar/sync/boundEventDay.ts`), whether it is held back, names an item or waits for a merge. The base is what the
@@ -1137,12 +1190,12 @@ mail names.
   then is left to the next pass too, for which the calendar keeps its cursor: a push that sent a trash deleted them with
   the event. A state that a push stored anew since the pass was prepared is left as it is, because the fetched version
   may be the older one, and the calendar keeps its cursor. The space transaction checks this for a change seen through
-  the `sourceOfTruth` while it holds the Event's row, so the Event keeps its version too. Wherever this section says
+  the source binding while it holds the Event's row, so the Event keeps its version too. Wherever this section says
   that the calendar keeps its cursor, one that has to be fetched in full again is stored without a cursor instead
   (*Apply*, *Final*).
   - The space transaction locks, in this order: the member's own membership; for a new exception, the memberships of the
-    members with values of the series (`lockMembersWithValues`); the membership of the member who holds the
-    `sourceOfTruth`, `FOR SHARE`; the Event's `sourceOfTruth` rows, ended ones included, in the order of
+    members with values of the series (`lockMembersWithValues`); the membership of the member who holds the source
+    binding, `FOR SHARE`; the Event's source rows, ended ones included, in the order of
     `lockSourceRows`, `FOR SHARE`, or `FOR UPDATE` for a deletion; the member's own binding; then the items. An ending
     of the source holds that member's membership and those rows while it waits for its successor's binding, which can be
     the member's own, so no sync waits for them with its binding held. When the locked rows name another source member
@@ -1157,8 +1210,7 @@ mail names.
     `timeTo`) is taken as a whole: when the provider changed one of the four, or `timeZone` to another named zone, all
     four values are the provider's, with the end the Event rules derive when it has none, and with its zone when it
     names one; a missing zone is written only when the provider changed the zone. A personal Event keeps its merge per
-    field. When the provider changed the `exceptionDates`, the rule or the schedule of a series, its list is merged by day
-    with the one the Event holds (`mergeExceptionDates` against the stored snapshot, *Write-back*), through whichever
+    field. When the provider changed the `exceptionDates`, the rule or the schedule of a series, its list is merged with the one the Event holds, regular entries by day and others by their start, (`mergeExceptionDates` against the stored snapshot, *Write-back*), through whichever
     binding the change came: a day cancelled in the space that this provider has not been told of stays cancelled. A rule
     changed at an `observer`'s provider is compared with that provider's last one alone, so it takes no day off the list.
     `alertMinutes` is never written (it is the member's personal value in a space), and with `privateDetails`
@@ -1168,14 +1220,32 @@ mail names.
     series, an observer's too. A change of such an item that waited for its push is lost, and that push tells it. A
     waiting restore, whose day the series may lack, goes on, and the source's pass, and the push that merges the
     series, leaves the item of every day the source's calendar has an exception of, settled or not. A space Event in the
-    trash is not written. An unchanged snapshot writes nothing, and one whose address alone
+    trash is not written: the version is left (below). An unchanged snapshot writes nothing, and one whose address alone
     changed updates only the state. A change an Event rule refuses (`ValidationError`) counts in `skippedEvents`, is
     logged with ids and the refused field, and leaves the stored state as it was; the pass goes on.
   - A change that waits for its push (`bound_event_push_state` `pending`, recorded under the Event's active
     `sourceOfTruth` binding) is not overwritten. A change seen through the `sourceOfTruth` binding leaves the Event and
     the stored state as they are, and the space transaction records the intent as a new revision, which keeps the count
     of its failed attempts, and queues the push, which meets the provider's newer version and merges it. The calendar
-    keeps its cursor, so the next pass fetches the change again and applies it when the push ended without merging it.
+    keeps its cursor, so the next pass fetches the change again.
+  - An `update` whose push ended `failed` or `conflict` counts as waiting when the source sends another version or a
+    deletion, also for the day the series loses, a cancelled Event and a move to the member's own other copy: the
+    change is pending again, the pass removes the state's ETag so that the push reads the provider before it writes,
+    and the push merges and tells as for any waiting change. A calendar that takes no write any more ends it only at
+    the write. A restore that ended stays one (`restore_ended`). A version whose content is the stored one wakes
+    nothing. One a rule of the space refuses is noted on the state by the push that ends `invalidEvent` on it, and the
+    pass applies that content itself from then on, skipping it (`skippedEvents`). For an `observer` an ended push keeps
+    nothing out.
+  - **A version the space cannot take now** is left: of an item in the trash, and of an `observer` that may write an item
+    whose change waits for the source's push. The state keeps its version as the merge base and stores the new one as
+    `provided` without an ETag, and the calendar goes on. A newer version replaces `provided` and keeps the base. The
+    source's push of a restore reads and merges it. An `observer`'s is offered to the space again by every pass of its
+    account until the item is live and no change of it waits, and is then written as any change of theirs. A field the
+    item has another value of than when the version was first left was chosen later: the space's stays, and that member
+    is told once (`calendarChange.overwritten`). So does a field the waiting change had changed: one in which the item
+    differed then from the stored version of the source's copy, read in that member's tenant, unless the item had the
+    value of the `observer`'s own merge base. Nothing is told when the `observer`'s value is one the item has or had
+    then, or the source's stored version had, and a version with nothing left to bring or to tell is stored as known.
     A new address of the event is stored whatever becomes of the change, also when the version there is older or
     refused: a push finds the event nowhere else. An observer's change is described above. The deletion of an exception
     alone waits the same way for the push of a change of its occurrence, which sets it back to its series or cancels it.
@@ -1225,7 +1295,7 @@ mail names.
     of an item trashed since is that item's: the pass stores its state, and the push of the trash deletes it.
   - A new exception of a bound series becomes an occurrence item of the space series (`seriesId`, `recurrenceId`, the
     series' `project` edge, every member's own values of the series) created under the key `calendarBoundSync:<calendar
-    id>:<remote id>`, with a state of its own. When the day has a live item already, the `sourceOfTruth` writes the
+    id>:<remote id>`, with a state of its own. When the day has a live item already, the source binding writes the
     fields the member changed onto it (against the base of the day, *A day that is held back*; a timed exception without
     a zone has its series'; hidden details are none, *Adapters*), `recurrenceId` included, and clears its `cancelled`
     and `occurrenceDate`: the provider wins over a local edit of such a field, `alertMinutes` and private details stay
@@ -1233,7 +1303,7 @@ mail names.
     Without a change of that item that waits, a version that was held back writes to an item with content of its own only
     the fields in which it differs from the stored one (*A day that is held back*).
     When a change of that item waits for its
-    push, the item keeps its content: the `sourceOfTruth` writes only `recurrenceId` and clears `occurrenceDate`, which
+    push, the item keeps its content: the source binding writes only `recurrenceId` and clears `occurrenceDate`, which
     mark an exception the provider holds. The state is stored with what the series gives that day as its snapshot
     (without a zone when the provider names none for a timed exception; hidden details are those of the series' stored
     version), marked `awaitsMerge`, and without an ETag, the
@@ -1243,11 +1313,19 @@ mail names.
     again. A pass stores the state of a new exception before it offers it to the space (`storeNewExceptions`), so one
     that ended before it stored the version leaves a state that the next pass offers as new, and for which the push
     waits (*Writing a bound Event through*).
+  - **A value a member's version replaces is told to that member.** When a sync, a push or a move writes their version
+    into the item, and the item has another value in a shared field than the version their change was made on, they get
+    a `calendar_change_overwritten` in their personal tenant that names those values (`calendarChange.replaced`,
+    `replacedValues`). The fields and their comparison are those of a push, but a schedule with the same instants is no
+    other one; a value the day has only from its series, one a sync of the same copy brought and an empty one are not
+    told. The transaction that stores the state writes the notification. It is the only place that has the whole values;
+    a device message gets the first 500 characters of a body.
   - **The record of a version** (`calendar/sync/boundEventSyncRecord.ts`, `bound_event_sync_records`, a tenant table of
     the space). The space's transaction of a sync, a push or a move ends with one row per item and binding for each
     version it dealt with, but for the deletion of a series master or single Event, also when it had nothing to write: whether the copy was the source, whether the exception was
     gone, whether the member is still to be told of a value that waited or that a move gave up, and an HMAC of a constant and of each shared
-    field, with the `sync_nonce` of the member's state as the key. A copy that follows records only the fields it
+    field, with the `sync_nonce` of the member's state as the key. It also keeps, until the member is told, the former
+    values of the item that the version replaced (above). A copy that follows records only the fields it
     brought. Nothing is recorded of an exception that is held back or left to a merge, of a version whose
     item is in the trash, of private details, of the address or of the ETag, and nothing in the space tells a value it does not have.
     - The member's transaction that stores the version renews the nonce, and the record then says nothing. While its tag
@@ -1271,7 +1349,7 @@ mail names.
     - The export leaves the table out and no route answers it. A record goes with its item and with its binding, and the
       erasure of a member deletes theirs.
   - A deletion of a bound remote event (a provider deletion, a `null` read after a full fetch that did not list it, or a
-    cancellation the adapter reports as a deletion) seen through the `sourceOfTruth` binding, unless it is a move of a
+    cancellation the adapter reports as a deletion) seen through the source binding, unless it is a move of a
     series master or single Event (*A move between the source member's own calendars*) or the same pass brings a new
     event with its UID in that calendar, which takes over the binding (*Pairing at the sync*), once it is decided for a
     series master or single Event (*A deletion that is held*), sets `cancelled` on its space Event and, for a series
@@ -1289,7 +1367,7 @@ mail names.
     `alertMinutes`, `travelMinutes` and the members' own values stay as they are, and with
     `privateDetails` so do `description` and `url`. For a day whose state has its base other rules hold (*A day that is
     held back*).
-  - The deletion of a series master or single Event holds the Event's `sourceOfTruth` rows, ended ones included, `FOR
+  - The deletion of a series master or single Event holds the Event's source rows, ended ones included, `FOR
     UPDATE` after the membership (`lockSourceRows`). A cancellation then locks the Event's other active bindings in id
     order (`lockActiveEventBindings`) before it writes an item, because a member's sync holds its binding while it waits
     for the item.
@@ -1300,7 +1378,7 @@ mail names.
     item, and the return of a cancelled Event on that and its items.
   - The account or calendar going away ends the binding: `stopCalendarAccountSync` (a Mailbox removed or its
     `calendarsEnabled` switched off) and the apply of a pass in which the provider no longer lists a calendar end the
-    active bindings of its bound remote events (of the tenant's own user), handing each `sourceOfTruth` over, and
+    active bindings of its bound remote events (of the tenant's own user), handing each source binding over, and
     delete their states; the account cleanup job does it for the calendar it trashes as well. The space Events stay as
     they are, live and not cancelled, and the cleanup trashes none of them.
 
@@ -1310,8 +1388,7 @@ mail names.
   their own account. The personal-write hook queues the tenant task `calendarBoundEventReply` (affinity `api`, 5
   attempts, key `calendar-bound-event-reply:<item id>:<user id>`, a newer write replacing a queued one) in the
   transaction of a write of `response` by a user or an agent; a write by a system writer (the pairing's carry-over of
-  an invitation's answer, for one), by a member with an `observer` binding only, and by a member with no binding queues
-  nothing. The job runs in the space: it reads the member's current `response` and their answering binding again (an
+  an invitation's answer, for one) and by a member without an answering binding queues nothing. The job runs in the space: it reads the member's current `response` and their answering binding again (an
   empty value, an ended binding or a trashed Event sends nothing), then, in the member's personal tenant, plans from
   the binding's `bound_event_remote_state` of the series master and calls `respondToInvitation` with `accepted`,
   `tentative` or `declined` with no transaction open. An occurrence item is answered as `SeriesOccurrence` with its
@@ -1391,13 +1468,13 @@ mail names.
     calendar sync*, *Partial writes*), so what the space does not hold of the member's event stays as it is.
   - A conflict (the provider's etag moved) merges as a personal Event does, but with the schedule as a whole
     (`mergeBoundEventFields` against the base snapshot): when the provider moved the Event, by the rule of *The
-    binding's sync*, its schedule stands and what the member changed in it counts as overwritten. The `exceptionDates` are
-    merged by day and never count as overwritten. The remote's changes
+    binding's sync*, its schedule stands and what the member changed in it counts as overwritten. The `exceptionDates` are merged, regular entries by day and others by their start, and never count as overwritten. The remote's changes
     the space Event does not hold are written to it as `CALENDAR_SYNC_WRITER` acting for the member, unless the Event
     was changed again since the job read it, when that change's own push merges; the merged result is pushed when it
     still differs from the remote, both are stored with the ETag a personal push stores (*Internet account calendar
     sync*, *Write-back*: the former one while a CalDAV resource holds overrides of the series), and the member gets a
-    `calendar_change_overwritten` notification in their personal tenant when a change of theirs was lost. A provider's
+    `calendar_change_overwritten` notification in their personal tenant when a change of theirs was lost, with the
+    values the item had in the fields both changed. A provider's
     version an Event rule refuses settles the intent as `failed` (`invalidEvent`) at once, with nothing written on
     either side.
   - A provider's version whose details are hidden from the member (*Adapters*) is completed with the stored version
@@ -1456,22 +1533,23 @@ mail names.
     unsupported (`failed`), refused twice as a `conflict`, dropped, or nothing left to delete because an earlier run
     failed after the states were deleted. The other members' remote events are not touched; their next pass finds the
     binding ended and writes their copy as a personal Event again, and so does the source member's when the deletion was
-    given up. The settling transaction locks the Event's bindings (its `sourceOfTruth` rows first, as an ending with its
+    given up. The settling transaction locks the Event's bindings (its source rows first, as an ending with its
     handover does, then the active ones in id order), then the Event `FOR SHARE`, and ends the bindings only when the
     Event is still in the trash and no newer change was recorded.
-  - Trashing an exception deletes its remote event and its state only, and keeps the member's own values of the day first
-    (`kept_days` of the series' state). The push reads the exception at the provider, stores its `description`, `url`
-    and `alertMinutes` in a transaction of its own, and deletes it at the version it read, so a push that stops anywhere
-    has lost none of them. When that version changed in between, the push reads and keeps once more; a second change is a
-    `conflict`. When the provider has no such exception any more, the values of the stored snapshot are kept, unless the
-    day is kept already, and nothing is deleted: a day that the member had set back to its series stays in their
-    calendar. Only a state without an ETag sends the deletion all the same, which takes that day off too: with a stored
-    ETag the provider could refuse it, without one it cannot. Nothing is kept when the state or the version read hides
-    its details. The kept values are read by the push of a restore only and go to that member's provider alone: nothing
-    is written from them to the space, a notification or a log.
+  - Trashing an exception deletes its remote event and its state only, and keeps the member's version of the day first
+    (`bound_event_kept_days`): the provider's version with all its fields, what it is compared with (the base of the day
+    when the space never had the version, else the stored version), the shared fields the item has in the trash, the
+    account, and for CalDAV the text of the exception's `VEVENT`. The push reads the exception at the provider, stores
+    this in a transaction of its own, and deletes the version it read, so a push that stops anywhere has lost nothing.
+    When that version changed in between, the push reads and keeps once more; a second change is a `conflict`. When the
+    provider has no such exception any more, the stored version is kept, unless the day is kept already, and nothing is
+    deleted: a day that the member had set back to its series stays in their calendar. Only a state without an ETag sends
+    the deletion all the same, which takes that day off too: with a stored ETag the provider could refuse it, without one
+    it cannot. Nothing is kept when the state or the version read hides its details. The row is deleted when the day is
+    forgotten, and by the sweep that purges the trash once it is older than `RETENTION_DAYS`.
   - A restore of the Event before its trash is settled keeps the bindings; when the remote event was deleted by then, the
     source's binding stays without one, and nothing is sent for it, until a pairing job for the Event ends it. The
-    restore of a series master or single Event that has or had a `sourceOfTruth` binding queues that job
+    restore of a series master or single Event that has or had a source binding queues that job
     (*Pairing a copy that existed before*); the restore of an occurrence, or of an Event that was never attached, queues
     none. After the bindings ended, the job pairs the copies the members' passes gave back, the former source's
     included, and a member whose first pass after the ending runs after the restore is paired by that pass; the late
@@ -1479,27 +1557,35 @@ mail names.
     Nothing is written to a provider for it, so a remote event the trash deleted is not made again. A copy that had been
     merged with another UID is proposed again and not merged on its own.
   - The restore of an occurrence the member's calendar has no exception of by then is sent as a new exception of its
-    series, whether the item differs from it or not and although the series excludes the day: the day stays on the
-    `exceptionDates`. The intent says so (`restoredDay`, `restoredDayRefused` once refused) through failed attempts,
-    waits and further changes of the item. When the provider's exception is still known here but gone there, its state
+    series, whether the item differs from it or not and although the calendar's series excludes the day. Its entry leaves the
+    space's list at the restore, or, for an item that names another start, with its push, and the calendar's exclusion stays
+    until the push of the day. The intent says so (`restoredDay`, `restoredDayRefused` once refused) through failed attempts,
+    waits and further changes of the item, and `restoredDayRefused` stays when the push ended. When the provider's exception is still known here but gone there, its state
     is deleted and the exception is made again. A provider that cannot bring the day back refuses it, and the push is
-    `failed`. What the member keeps for themselves (`alertMinutes`, and with private details the description and the
-    link) comes from the kept day when there is one. The day is forgotten in the transaction that stores the state of the
-    new exception, and also when the restore ends on what the provider has of the day, an exception or the series' own
-    occurrence; a restore that ends as `failed` or `conflict` leaves it for a later one.
+    `failed`. A restore merges the kept version with the item against the kept base: the
+    item takes the shared fields of the merge first, the row then has the merged ones, and the provider gets the
+    exception last. A field both changed takes the member's value and is told once; one the item has another value of
+    than it had in the trash stays the space's, and the member is told that theirs was not taken. The description, link
+    and alert are the kept ones. A CalDAV exception is made again from the kept text, so guests, an HTML body,
+    attachments and foreign properties stay; without a text, in another account, or when the server refuses it, the day
+    is written from the series. A rule of the space that refuses the merge ends the push `invalidEvent` with the row
+    kept. The day is forgotten in the transaction that stores the state of the new exception, and also when the restore
+    ends on what the provider has of the day. It is also forgotten when the calendar has another exception of the day
+    already: at a `dayConflict`, and when a pass has read one that the space does not have yet, for which the push waits.
   - An occurrence item that has no `bound_event_remote_state` is one the provider has no exception of
     (`boundEventDayPush.ts`). Its push compares it with its series (`boundDayFields`):
     - A live item that equals what the series gives its day, but for the member's own `alertMinutes` and, with private
       details, the description and the link, is settled with nothing sent.
-    - One that differs is written as a new exception of the series at the item's original start, with these values from
-      the snapshot of the series, or for a restore from the day kept with its state. The member's tenant then stores its
+    - One that differs is written as a new exception of the series at the start of its day in this calendar's series, or at its own start for an extra
+      date, with these values from
+      the snapshot of the series, or for a restore from the kept day. The member's tenant then stores its
       state and forgets a kept day, and after that the space clears its
       `occurrenceDate`. A repeat after a stop makes no second exception: it finds the state, or, when that was not
       stored yet, a pass brings the exception first and takes it for the same item.
     - A trashed item becomes an exception date of the series, sent with the fields of the snapshot, so a waiting change
-      of the series keeps its own push. The day is added to the `exceptionDates` of the space series and then to the
-      snapshot, so neither a pass nor a push of the series gives it back.
-      A push that read the series before that is run again. A kept day is forgotten after that write: it was of an
+      of the series keeps its own push. The item's start is added to the `exceptionDates` of the space series, unless the item was restored meanwhile, and then
+      to the snapshot, so neither a pass nor a push of the series gives it back.
+      A push that read the series before that is run again, also after a restore. A kept day is forgotten after that write: it was of an
       exception the day no longer had. When the provider's series excludes the day already, nothing is sent and the kept
       day stays.
     - An item that is `cancelled`, or whose day the space series no longer has, is sent nowhere, but for a restore: its
@@ -1529,7 +1615,8 @@ mail names.
     A change that waits when the member brings the day back at the provider with a new
     exception is merged with that one, and the day is back.
   - Not pushed: participants and replies. The guests of a day stay as the series has them. A day on the `exceptionDates`
-    of the series, one the attach or a purge put there included, goes with the next push of the series.
+    of the series, one the attach or a purge put there included, goes with the next push of the series, and one the calendar excludes and the list lacks stays excluded until the day
+    itself is sent.
 
 ### Events of a shared project
 
@@ -1538,7 +1625,8 @@ The move of a project into its space and back (`data/projectTransfer/`, *Project
 
 - **The set** is the series masters and single Events of the projects in the set, and the live stored days of those
   series that have no project outside it. A day with another project stays with the owner and its day is a skipped date
-  of the series in the space, as a cancelled day is. For a bound series `event_days_elsewhere` marks that date as one no
+  of the series in the space, as a cancelled day is. `event_days_elsewhere` marks that date, which the return takes off
+  the series again, its item naming the series and day that hold it after a split. For a bound series it is a date no
   calendar is told: what is sent to a provider or compared with its version keeps the provider's entry for it, no
   exception of it is offered to the space, a split gives the marks from its day on to the new series, and the day's item
   keeps its own state and push, written as that one day of the series through the bound state. Trashed items stay with
@@ -1548,7 +1636,8 @@ The move of a project into its space and back (`data/projectTransfer/`, *Project
     calendar that has no remote event and no push that is not `sent`. It moves without a binding. One
     whose move out of an account calendar waits to be sent makes the move wait; when that push is given up, the project
     is refused with `calendarEvents`.
-  - *bound*: in an account calendar. It moves and stays bound to that calendar: as `mirror` when the account only
+  - *bound*: in an account calendar. It moves and stays bound to that calendar (a series that would be a `mirror` and
+    has a push in conflict or failed is refused with `calendarEvents`): as `mirror` when the account only
     attends or the calendar is read-only, else as `sourceOfTruth`, with the facts when the meeting is locked.
   - *companion*: the page of a subscribed event. It moves as an Event with the lock `readOnlyCalendar`, and
     `shared_companion_events` lets the feed's import go on refreshing it and keeps the feed's own entry out of the
@@ -1588,7 +1677,9 @@ The move of a project into its space and back (`data/projectTransfer/`, *Project
 ### Subscribed events
 
 - A companion that moved into a space is refreshed there by the feed's import (`sharedCompanionJob.ts`), from the
-  owner's `shared_companion_events`.
+  owner's `shared_companion_events`. When that owner hands the space over or leaves it, a job of their personal
+  tenant deletes their rows of the space: the feed's own entry shows again, and the Event in the space is refreshed no
+  more.
 - A master row stores `recurrenceRule` (RRULE text), `exceptionDates`; an override row stores `recurrenceId`. Rows are
   identified by `(calendar, uid, recurrenceId)`.
 - Series are expanded on read in the subscribed source by the shared `calendar/recurrenceExpansion.ts`; nothing of
@@ -1701,8 +1792,7 @@ comes back from a shared project, which are `returnedRemoteStateStore.ts`'s), of
   again when the calendar shows it. A role or a flag the provider does not name hides nothing. Before a marked Event is
   compared with anything or stored, it is completed (`withStoredDetails`, `remoteEventPatch.ts`): the title, place,
   description, link, participants, the account's own answer, whether guests may invite and a missing UID are those of
-  the stored version, and for a series the answer names no rule of, so are the rule and the `exceptionDates`, moved to
-  the start time of the answer. An answer without a rule names no `exceptionDates`: the adapters leave them out, for a
+  the stored version, and for a series the answer names no rule of, so are the rule and the `exceptionDates`, the regular ones moved to the start time of the answer. An answer without a rule names no `exceptionDates`: the adapters leave them out, for a
   provider may name them in one answer and not in the next. The schedule, the alert and a deletion are the provider's.
   So a hidden detail is never a change of the provider, and a change made here is merged with the stored one. A new
   exception of a known series is completed with the details of the series' stored version, and its new item gets the
@@ -1738,7 +1828,9 @@ comes back from a shared project, which are `returnedRemoteStateStore.ts`'s), of
   `EXDATE` values that can be read. What the other lines say (extra dates, `RDATE`; an `EXRULE`; a further `RRULE`; a line
   of an unknown name; an `EXDATE` value that cannot be read) the app does not show. So before a write with a recurrence
   onto an event Google has, the Google adapter reads the event (a repeated create has read it already) and sends these
-  lines as Google has them after its own (`keptRecurrenceLines`), a further `RRULE` only while the Event has a rule. An
+  lines as Google has them after its own (`keptRecurrenceLines`), a further `RRULE` only while the Event has a rule. What a further rule excludes stays excluded, although the list no
+  longer names it: an `EXDATE` value, and in CalDAV a cancelled override, at whose start the first rule as written has no
+  occurrence and no extra date is, is written again, at the series' new time as well when it was at its former one. An
   extra date whose start an `EXDATE` of the event names stays only while the Event's exclusions name that start too, by
   instant whatever the zones, a day only by a day. It was cancelled, and a write that moves or clears the exclusions, as
   when the series starts at another time, would bring it back. An extra date that Google cancelled as an instance stays.
@@ -1806,9 +1898,10 @@ comes back from a shared project, which are `returnedRemoteStateStore.ts`'s), of
   after the same local Event, which is read and replaced with the fields, live again if it was cancelled. Deleting an
   override cancels the occurrence in its series' resource. A write of the series leaves a cancelled override whose
   start its `exceptionDates` still name as it is and adds no `EXDATE` for that day; it drops one they no longer name,
-  as when the day is back or the series starts at another time. A write of the times or the recurrence of a series keeps
-  the lines the Events model does not hold and the app does not show: `RDATE`, `EXRULE` and, while the Event has a
-  rule, every `RRULE` but the first, which the Event's rule replaces in its place, as it is the one a pass reads. An
+  as when the day is back or the series starts at another time, and writes an `EXDATE` value for its start where a further
+  `RRULE` still excludes it (as for Google, *Write-back*). A write of the times or the recurrence of a series keeps what a
+  further `RRULE` excludes, by an `EXDATE` value or a cancelled override, and the lines the Events model does not hold
+  and the app does not show: `RDATE`, `EXRULE` and, while the Event has a rule, every `RRULE` but the first, which the Event's rule replaces in its place, as it is the one a pass reads. An
   `RDATE` value that the resource excludes, by an `EXDATE` value or a cancelled override, goes when the `exceptionDates`
   written do not name its start, because the write would bring it back; one with a live override stays. Starts are compared
   by instant, and in a series without a zone a floating time only with a floating one. A new override never replaces a
@@ -1888,7 +1981,7 @@ comes back from a shared project, which are `returnedRemoteStateStore.ts`'s), of
   reported as changed; an Event whose `base_snapshot` (fields, series, organizer, attendees, and the iCalendar UID,
   `SEQUENCE` and the account's own answer where the provider reports them) equals the fetched one writes nothing, and
   only its remote state when its href or etag changed; otherwise the fields the provider changed since the snapshot are
-  written and other fields keep local edits. The `exceptionDates` of a series are merged by day with the ones it holds,
+  written and other fields keep local edits. The `exceptionDates` of a series are merged with the ones it holds,
   as in *Write-back*: a day whose cancellation the provider refused is on them once its item was purged. Overrides
   follow their series (`seriesId`, `recurrenceId`). A new override of an occurrence that already has a
   live item here without a remote state (an event page made before the provider had one, or an earlier override set back
@@ -1941,10 +2034,15 @@ comes back from a shared project, which are `returnedRemoteStateStore.ts`'s), of
   timed Event without a zone in the tenant's, a `recurrence` rule as its RRULE; a new override as a change of its
   series' occurrence (`seriesRef`), whose original start is its `recurrenceId` or, without one, its `occurrenceDate` at
   the time the series starts; a cancelled occurrence the provider never had as an override as an exception date
-  of its series, at the time the series starts then; once the provider has it, the day is also added to the
-  `exceptionDates` the stored series holds by then, at the start time it has by then.
+  of its series at its cancelled start (`cancelledStartOf`: the regular occurrence at the series' own time, else exactly
+  the start it names); once the provider has it, that start is also added to the `exceptionDates` the stored series holds
+  by then.
   After a push the sent fields are the new `base_snapshot`, so the next fetch of them is no change; a create stores the
-  UID the provider answered in it. A move to another calendar of the account is the adapter's `moveEvent` (Google) and
+  UID the provider answered in it. A create of a restored exception at its regular start also stores its `occurrenceDate`.
+  A create and a move by `moveEvent` store what they wrote in one transaction under the account's guard, and the personal
+  Event then alone owns the remote event: a personal Event the sync made of it is removed as above, and a binding a pass
+  made of it ends with its handover, with the bound states of the remote event and of its exceptions. When an exception's
+  state went, the calendar loses its cursor, a running pass its claim, and a sync of the account is queued. A move to another calendar of the account is the adapter's `moveEvent` (Google) and
   then the changes, otherwise a
   delete and a create with the Event's remote id as UID; across accounts a delete and a create; a series or an
   override is not moved (`failed`, `moveUnsupported`). A refused conditional write reads the provider's version
@@ -1952,7 +2050,7 @@ comes back from a shared project, which are `returnedRemoteStateStore.ts`'s), of
   where it changed; a field changed on both sides to different values takes the provider's and writes one
   `calendar_change_overwritten` notification (category `calendarChanges`, deduped by the provider's version).
   `exceptionDates` are never such a field: the result is the provider's list with the days added here since the base and
-  without the days removed here since then, each at the merged start time (`mergeExceptionDates`); only when the
+  without the days removed here since then, each regular one at the merged start time (`mergeExceptionDates`); only when the
   provider's rule replaces one changed here, or it ended the series, its list stands alone. The
   merge is applied here as `calendarSync`, then pushed once more; a second refusal is `conflict`. The version read and
   the one written are stored with their ETag, unless `getEvent` marked the series (`hasUnreadOverrides`, *Adapters*): then
@@ -2051,7 +2149,10 @@ comes back from a shared project, which are `returnedRemoteStateStore.ts`'s), of
   server's scheduling to reply; no iTIP e-mail is sent. Success queues a pass. An Event the provider no longer has,
   one without the account as an attendee, or the last failed attempt makes the invitation pending again, while it
   still holds that answer; a refused credential or grant also records the account's status and Semp problem.
-- **Attendance** (`eventAttendanceRouteHandlers.ts`). The provider is the only writer of a synced meeting's
+- **Attendance** (`eventAttendanceRouteHandlers.ts`). This and *Invitees* describe an Event of a person. In a space,
+  attendance is read from the member's own copy when their account attends the meeting, else from
+  `event_calendar_facts`, always with `canInvite` and `canRemove` false; `respond` stores the member's `response`
+  (*An attendee's reply*) and every change of invitees is refused. The provider is the only writer of a synced meeting's
   attendance: it is read from `base_snapshot` at request time, never written as `people` edges (every attendee would
   need a People item, and the sync and the user would both write the user's edges) nor copied into a table of its own
   (a second copy of the snapshot to keep current on every pass), and an occurrence's answer is held only by the
@@ -2291,7 +2392,9 @@ comes back from a shared project, which are `returnedRemoteStateStore.ts`'s), of
   completed while its last live dated host Event has not ended, or by
   `PUT /api/tasks/:id/completed-in-event/:eventId`, which completes it in one of its host Events, ended or not,
   replacing any edge to another Event, in the status write's
-  transaction. A task completed without the edge, from its own row on whatever day, reads `doneElsewhere` with that
+  transaction. A completion in an Event of another tenant is a pointer instead of an edge; the hook writes no edge
+  beside it. Reopening a personal task removes it; a space's task keeps it until its project returns, which drops it.
+  A task completed without the edge, from its own row on whatever day, reads `doneElsewhere` with that
   day in every Event it sits in; a `done` task with neither the edge nor a completion day reads `done` in each
   (`tasks/taskStateInEvent.ts`).
 

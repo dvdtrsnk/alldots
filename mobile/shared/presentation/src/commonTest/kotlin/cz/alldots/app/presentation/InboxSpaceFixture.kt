@@ -2,15 +2,18 @@ package cz.alldots.app.presentation
 
 import cz.alldots.app.core.FailureKind
 import cz.alldots.app.core.InboxSpaceRefusal
+import cz.alldots.app.core.ProjectRef
 import cz.alldots.app.domain.CollectionProperty
 import cz.alldots.app.domain.FieldValue
 import cz.alldots.app.domain.InboxCard
+import cz.alldots.app.domain.InboxChoice
 import cz.alldots.app.domain.InboxCreatedItem
 import cz.alldots.app.domain.InboxCreatedValue
 import cz.alldots.app.domain.InboxSpaceConfirmation
 import cz.alldots.app.domain.InboxSpaceFit
 import cz.alldots.app.domain.InboxSpaces
 import cz.alldots.app.domain.InboxStack
+import cz.alldots.app.domain.ItemTenants
 import cz.alldots.app.domain.PropertyKind
 import cz.alldots.app.domain.PropertyOption
 import cz.alldots.app.domain.RepositoryResult
@@ -24,9 +27,20 @@ import kotlin.test.assertEquals
 @OptIn(ExperimentalCoroutinesApi::class)
 abstract class InboxSpaceFixture : MainDispatcherTest() {
     internal val FIT = InboxSpaceFit(listOf("People", null))
-    internal val HOME = InboxSpaceTarget("s1", "Rodina", GARDEN)
+    /** The shared option of the project field, a subproject of the shared project of [FAMILY]. */
+    internal val PLOT = ProjectRef("g1", "Zahrada", spaceId = "s1")
+    internal val HOME = InboxSpaceTarget("s1", "Rodina", PLOT)
+
+    /** A personal option (the card's own project), shared ones and "none", as the server lists them. */
+    internal val OPTIONS = listOf(
+        InboxChoice("p1", "Project one"),
+        InboxChoice("g0", "Rodina", spaceId = "s1"),
+        InboxChoice("g1", "Zahrada", spaceId = "s1"),
+        InboxChoice("v0", "Theirs", spaceId = "s2"),
+        InboxChoice(null, "", none = true),
+    )
     internal val OFFLINE = RepositoryResult.Failure(FailureKind.UNAVAILABLE)
-    internal val CONFIRM_A = "confirm a v0 s1/p1"
+    internal val CONFIRM_A = "confirm a v0 s1/g1"
 
     internal fun card(id: String = "a", fit: InboxSpaceFit? = FIT) = inboxTaskCard(id).copy(space = fit)
 
@@ -62,8 +76,10 @@ abstract class InboxSpaceFixture : MainDispatcherTest() {
 
     internal fun InboxViewModel.fields() = top().groups.flatMap { it.fields }.map { it.key }
 
-    internal val spaces = FakeSpaces()
-    internal val catalogs = FakeSpaceCatalogs()
+    internal val projects = FakeSharedProjects(
+        listOf(sharedProject(FAMILY, "g0"), sharedProject(TEAM, "v0")),
+    )
+    internal val tenants = ItemTenants()
     internal val decisions = ScriptedInboxSpaceDecisions()
     internal val lost = MutableSharedFlow<String>()
     internal val changes = MutableSharedFlow<Unit>()
@@ -72,18 +88,23 @@ abstract class InboxSpaceFixture : MainDispatcherTest() {
         inbox,
         inbox,
         FakeAttachmentFiles(),
-        InboxSpaces(spaces, decisions, catalogs::of),
+        InboxSpaces(projects, decisions, tenants),
         changes,
         lost,
-    ).inboxViewModel().also { runCurrent() }
+    ).also { inbox.onOptions = { _, _ -> RepositoryResult.Content(OPTIONS) } }
+        .inboxViewModel()
+        .also { runCurrent() }
 
     internal fun TestScope.chooseGarden(vm: InboxViewModel, cardId: String = "a") {
-        vm.onAction(InboxAction.OpenDestinations(cardId))
-        runCurrent()
-        vm.onAction(InboxAction.PickProject(GARDEN.id))
+        vm.onAction(InboxAction.Pick(cardId, "project", PLOT.id))
     }
 
-    /** An open Inbox over [inbox] whose top card `a` goes to [GARDEN]. */
+    /** Takes the destination back by picking the project the card holds itself. */
+    internal fun choosePersonal(vm: InboxViewModel, cardId: String = "a") {
+        vm.onAction(InboxAction.Pick(cardId, "project", "p1"))
+    }
+
+    /** An open Inbox over [inbox] whose top card `a` goes to [PLOT]. */
     internal fun TestScope.headedForGarden(inbox: ScriptedInbox): InboxViewModel = viewModel(inbox).also {
         chooseGarden(it)
         assertEquals(HOME, it.target())

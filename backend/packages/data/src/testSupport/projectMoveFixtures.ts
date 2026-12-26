@@ -224,7 +224,8 @@ export async function createFullProject(pool: Pool, world: ProjectTreeWorld) {
 
   // What stays at the other end of an edge.
   const healthRecord = await item(world.databaseId("healthRecords"), { name: PRIVATE_TEXTS.healthRecord });
-  await world.link("healthRecords", "projects", healthRecord, root);
+  // Linked to a task alone: a record linked to the project itself is shown to the space.
+  await world.link("tasks", "healthRecords", task, healthRecord);
   const mailThread = await inTransaction(async (client) => {
     const { rows } = await client.query<{ id: string }>(
       `INSERT INTO items (database_id, properties)

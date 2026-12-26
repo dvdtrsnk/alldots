@@ -5,6 +5,7 @@ import { ConflictError, NotFoundError, ValidationError } from "../errors.js";
 import { projectAgentGuidanceStore } from "../projectAgentGuidanceStore.js";
 import { requireGuidanceEditor, saveGuidanceSections } from "../projectAgentGuidance/projectAgentGuidanceSections.js";
 import { writeNotification } from "../notifications/notify.js";
+import { holdLiveProject } from "../projects/projectHold.js";
 import { resolveGuidanceDriftProblem } from "../semp/guidanceProblemWriter.js";
 import { agentGuidanceDriftFindingsStore } from "./agentGuidanceDriftFindingsStore.js";
 
@@ -29,6 +30,8 @@ export async function resolveGuidanceDriftFinding(
   const projectId = found.rows[0]?.project_item_id;
   if (!projectId || (await isAppModuleSatellite(tx, projectId)))
     throw new NotFoundError("Guidance drift finding not found");
+  // Before the guidance row: a move of the project takes the two in this order.
+  await holdLiveProject(tx, projectId);
   const guidance = await projectAgentGuidanceStore.loadForUpdate(tx, projectId);
   if (!guidance) throw new NotFoundError("Guidance drift finding not found");
   const sections = parseProjectAgentGuidanceMarkdown(guidance.markdown);
@@ -60,6 +63,7 @@ export async function resolveGuidanceDriftFinding(
       projectItemId: projectId,
       sections: amended,
       expectedUpdatedAt: input.expectedGuidanceUpdatedAt,
+      amends: true,
     });
     if (result.updatedAt === null) throw new Error("Saved guidance disappeared");
     saved = { sections: result.sections, updatedAt: result.updatedAt };

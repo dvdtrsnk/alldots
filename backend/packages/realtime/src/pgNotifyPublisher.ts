@@ -66,7 +66,9 @@ export type RealtimeMessage =
   | { type: "agent_run_event"; agentRunId: string; eventId: string }
   | { type: "notification_created"; userId: string; notificationId: string }
   | { type: "notification_read_state"; userId: string; notificationIds: string[] }
-  | { type: "session_revoked"; sessionId: string };
+  | { type: "session_revoked"; sessionId: string }
+  /** The tenant's devices have to read everything again (`publishSyncReset`). */
+  | { type: "reset" };
 
 /** Postgres caps a NOTIFY payload at ~8000 bytes; these thin messages stay a couple hundred bytes. */
 export async function publishRealtimeMessage(pool: Pool | PoolClient, message: RealtimeMessage): Promise<void> {
@@ -112,6 +114,7 @@ export function changeLogOf(message: RealtimeMessage): { recipientUserId: string
     case "doc_update":
     case "agent_run_event":
     case "session_revoked":
+    case "reset":
       return null;
   }
 }
@@ -378,6 +381,8 @@ export function parseRealtimeMessage(raw: unknown): RealtimeMessage | null {
       }
       return null;
     }
+    case "reset":
+      return { type: "reset" };
     case "session_revoked": {
       if (typeof value.sessionId === "string") {
         return { type: "session_revoked", sessionId: value.sessionId };

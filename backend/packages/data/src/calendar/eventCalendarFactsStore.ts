@@ -3,7 +3,9 @@
 // meeting reached by mail and the erasure of an account.
 import type { PoolClient } from "pg";
 import { z } from "zod";
+import { currentTenantScope } from "@alldots/shared";
 import { normalizeEmailAddress } from "../mail/personEmailIndexStore.js";
+import { assertSpaceScope, outsideSpaceScope } from "./calendarSpaceScope.js";
 import type { RemoteParticipant } from "./sync/adapter.js";
 
 export const CALENDAR_LOCKS = ["organizedByOthers", "readOnlyCalendar", "guestsInvited"] as const;
@@ -72,8 +74,13 @@ export function nextLock(
 ): CalendarLock | null {
   if (stored === "organizedByOthers") return stored;
   if (stored === "readOnlyCalendar") return next === "organizedByOthers" ? next : stored;
-  if (stored === "guestsInvited" && next === null && !isSourceOfTruth) return stored;
+  if (stored === "guestsInvited" && next !== "organizedByOthers" && !isSourceOfTruth) return stored;
   return next;
+}
+
+/** The facts of a mail meeting are read in a tenant's scope: any other sees none and would take the Event for open. */
+function assertTenantScope(): void {
+  if (currentTenantScope()?.kind !== "tenant") throw outsideSpaceScope();
 }
 
 const factsRow = z.object({
@@ -89,11 +96,13 @@ const factsOf = (row: z.infer<typeof factsRow>): EventCalendarFacts => ({
   attendees: row.attendees,
 });
 
-/** The facts of the Events among `eventIds` that have them, by Event, in the space in scope. */
+/** The facts of the Events among `eventIds` of the space that have them, by Event. */
 export async function listEventCalendarFacts(
   client: PoolClient,
+  spaceId: string,
   eventIds: readonly string[],
 ): Promise<Map<string, EventCalendarFacts>> {
+  assertSpaceScope(spaceId);
   if (eventIds.length === 0) return new Map();
   const { rows } = await client.query<Record<string, unknown>>(
     "SELECT event_id, lock, organizer, attendees FROM event_calendar_facts WHERE event_id = ANY($1::uuid[])",
@@ -107,8 +116,13 @@ export async function listEventCalendarFacts(
   );
 }
 
-export async function getEventCalendarFacts(client: PoolClient, eventId: string): Promise<EventCalendarFacts | null> {
-  return (await listEventCalendarFacts(client, [eventId])).get(eventId) ?? null;
+/** `null` is an open Event, for which no row is stored. */
+export async function getEventCalendarFacts(
+  client: PoolClient,
+  spaceId: string,
+  eventId: string,
+): Promise<EventCalendarFacts | null> {
+  return (await listEventCalendarFacts(client, spaceId, [eventId])).get(eventId) ?? null;
 }
 
 export async function putEventCalendarFacts(
@@ -130,35 +144,18 @@ export async function putEventCalendarFacts(
   );
 }
 
-/** The highest `SEQUENCE` of the meeting a provider copy has brought to the Event; `null` before any. */
-export async function getMeetingSequence(client: PoolClient, eventId: string): Promise<number | null> {
-  const { rows } = await client.query<{ sequence: number | null }>(
-    "SELECT sequence FROM event_calendar_facts WHERE event_id = $1",
-    [eventId],
-  );
-  return rows[0]?.sequence ?? null;
-}
-
-/** Keeps the highest `SEQUENCE` a copy brought; an Event without a facts row is open and needs none. */
-export async function recordMeetingSequence(client: PoolClient, eventId: string, sequence: number): Promise<number> {
-  const result = await client.query(
-    "UPDATE event_calendar_facts SET sequence = GREATEST(sequence, $2) WHERE event_id = $1",
-    [eventId, sequence],
-  );
-  return result.rowCount ?? 0;
-}
-
 /**
  * Brings the facts of an Event to what the copy of its source says now. An Event without a row gets one only when that
  * copy locks it. The caller holds the Event's source rows.
  */
 export async function restateEventCalendarFacts(
   client: PoolClient,
+  spaceId: string,
   eventId: string,
   copy: EventCalendarFacts,
   isSourceOfTruth: boolean,
 ): Promise<void> {
-  const stored = await getEventCalendarFacts(client, eventId);
+  const stored = await getEventCalendarFacts(client, spaceId, eventId);
   if (stored === null && copy.lock === null) return;
   const lock = nextLock(stored?.lock ?? null, copy.lock, isSourceOfTruth);
   await putEventCalendarFacts(client, eventId, { ...copy, lock });
@@ -178,6 +175,7 @@ export async function getMailFacts(
   client: PoolClient,
   eventId: string,
 ): Promise<{ invitedBy: string | null; meetingUid: string | null; guestsByMail: boolean }> {
+  assertTenantScope();
   const { rows } = await client.query<Record<string, unknown>>(
     "SELECT invited_by, meeting_uid, mail_revision IS NOT NULL AS guests_by_mail FROM event_calendar_facts WHERE event_id = $1",
     [eventId],
@@ -229,6 +227,7 @@ export async function writeMailAttendees(
 
 /** The people of the space who are guests of a meeting invited by mail, whatever their addresses are now. */
 export async function listMailGuestPersonIds(client: PoolClient, eventId: string): Promise<Set<string>> {
+  assertTenantScope();
   const { rows } = await client.query<Record<string, unknown>>(
     `SELECT guest->>'personId' AS person_id
        FROM event_calendar_facts f, jsonb_array_elements(f.attendees) AS guest
@@ -243,6 +242,7 @@ export async function findMailMeetings(
   client: PoolClient,
   meetingUid: string,
 ): Promise<{ eventId: string; organizerEmail: string | null }[]> {
+  assertTenantScope();
   const { rows } = await client.query<Record<string, unknown>>(
     `SELECT f.event_id, f.organizer->>'email' AS organizer_email FROM event_calendar_facts f
        JOIN items i ON i.tenant_id = f.tenant_id AND i.id = f.event_id AND i.deleted_at IS NULL
@@ -257,10 +257,8 @@ export async function findMailMeetings(
   });
 }
 
-/** Returns how many Events had facts. */
-export async function deleteEventCalendarFacts(client: PoolClient, eventIds: readonly string[]): Promise<number> {
-  const result = await client.query("DELETE FROM event_calendar_facts WHERE event_id = ANY($1::uuid[])", [eventIds]);
-  return result.rowCount ?? 0;
+export async function deleteEventCalendarFacts(client: PoolClient, eventIds: readonly string[]): Promise<void> {
+  await client.query("DELETE FROM event_calendar_facts WHERE event_id = ANY($1::uuid[])", [eventIds]);
 }
 
 /** The account of the person who invited is erased: the meeting stays locked, with nobody who may change its guests. */

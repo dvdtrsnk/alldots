@@ -470,8 +470,11 @@ describe("recordings, transcripts and event pages in a space", () => {
   it("serves nothing of a space's transcripts in the personal form of its members", async () => {
     const { transcriptId } = await newTranscriptWithEvent();
 
-    const response = await fetch(`${baseUrl}/api/transcripts/${transcriptId}`, { headers: space.editor.headers });
+    const asked = async (caller: Caller) =>
+      (await fetch(`${baseUrl}/api/transcripts/${transcriptId}`, { headers: caller.headers })).status;
 
-    expect(response.status).toBe(404);
+    // A member is told where the transcript is; anybody else learns nothing.
+    expect(await asked(space.editor)).toBe(410);
+    expect(await asked(await newCaller())).toBe(404);
   });
 });

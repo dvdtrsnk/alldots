@@ -29,6 +29,8 @@ import {
   getApprovalRequestSourceKind,
   getTenantOwnerUserId,
   holdSpaceOwner,
+  itemShownTo,
+  conflictResourceShownTo,
   isGenericOperationApprovalRequestPayload,
   itemDeleteWithClient,
   markApprovalRequestExecutionSucceeded,
@@ -49,6 +51,7 @@ import {
   type DestructiveOperationCheck,
   type DestructiveResourceProjection,
   type GenericOperationApprovalRequestPayload,
+  type ItemRow,
   type JournalMergeCheck,
   type PageConvertCheck,
   type PageReplaceCheck,
@@ -628,7 +631,14 @@ export async function replayApprovedGenericOperation(
       }
     })();
     if (checked.kind === "conflict") {
-      const outcome = await terminalizeApprovalRequestAsConflict(client, locked.id, checked.details);
+      const outcome = await terminalizeApprovalRequestAsConflict(client, locked.id, {
+        ...checked.details,
+        currentResource: await conflictResourceShownTo(
+          client,
+          lockedPayload.actor.agentProjectItemId,
+          checked.details.currentResource,
+        ),
+      });
       await postApprovalOutcomeMessage(client, locked, "conflict");
       await publishApprovalRequestChange(client, locked);
       return outcome;
@@ -649,7 +659,13 @@ export async function replayApprovedGenericOperation(
         ...(LINK_DEFERRAL_OPERATIONS.includes(operation) ? { approvedRequestId: locked.id } : {}),
       },
     );
-    const outcome = await markApprovalRequestExecutionSucceeded(client, locked.id, result);
+    // The result is what the project that asked would have been given without the approval.
+    // The delete returns `null` when the row left the database after the check.
+    const shown =
+      result !== null && (operation === "item.patch" || operation === "item.delete")
+        ? await itemShownTo(client, actor.agentProjectItemId, result as ItemRow)
+        : result;
+    const outcome = await markApprovalRequestExecutionSucceeded(client, locked.id, shown);
     await postApprovalOutcomeMessage(client, locked, "executed");
     await publishApprovalRequestChange(client, locked);
     return outcome;

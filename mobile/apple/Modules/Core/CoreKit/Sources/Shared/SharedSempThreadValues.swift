@@ -93,7 +93,8 @@ extension SempChangeCard {
             kind: SempTargetKind(card.kind),
             change: SempChangeType(card.change),
             label: card.label,
-            active: card.active
+            active: card.active,
+            spaceId: card.spaceId
         )
     }
 }

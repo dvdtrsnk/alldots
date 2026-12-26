@@ -36,7 +36,7 @@ struct ProjectTopLevelZone: View {
             .background(Theme.Colors.groupedBackground)
             .projectDropDestination(
                 isTargeted: $isTargeted,
-                accepts: { sections.acceptsTopLevel(dragged: dragged.projectId) },
+                accepts: { dragged.mayLandOnTopLevel(of: sections) },
                 moves: CollectionItemTransfer.movesToTopLevel,
                 send: send
             )

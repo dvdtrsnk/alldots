@@ -68,7 +68,7 @@ internal class InboxDecisionFlow(private val context: InboxFlowContext) {
     /** Takes the decision [attempt] at the server, once the changes before it are written. */
     private fun askServer(attempt: InboxConfirming) {
         model.confirming = attempt
-        model.picking = null
+        if (model.picker?.cardId == attempt.cardId) model.picker = null
         context.start()
         context.host.scope.launch {
             model.lock.withLock {
@@ -157,7 +157,7 @@ internal class InboxDecisionFlow(private val context: InboxFlowContext) {
         model.decisions.addLast(InboxDecision(cardId, approved, intoSpace, final = decided.isFinal))
         if (approved) model.handled += 1 else model.dropped += 1
         val shown = decided.outcome?.takeIf { approved }
-        context.ended { it.copy(result = shown?.toResult(model.spaces)) }
+        context.ended { it.copy(result = shown?.toResult(model.owned)) }
     }
 }
 

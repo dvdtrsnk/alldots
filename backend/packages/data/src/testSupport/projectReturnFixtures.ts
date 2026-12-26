@@ -4,6 +4,7 @@ import { join } from "node:path";
 import type { Pool, PoolClient } from "pg";
 import { runAsSystem, runInSpace, runInTenant } from "@alldots/shared";
 import { createChokePoint } from "../chokePoint/chokePoint.js";
+import { purgeTrashedSubtreeWithClient } from "../chokePoint/itemTrash.js";
 import { addViewItem } from "../chokePoint/viewItemsStore.js";
 import { withTransaction } from "../db/pool.js";
 import { startProjectShareEnd } from "../projectTransfer/startProjectShareEnd.js";
@@ -122,6 +123,11 @@ export async function spaceWorld(pool: Pool, shared: SharedProject): Promise<Spa
   };
 }
 
+/** Purges a trashed item of the tenant in scope as the trash job does once its retention is over. */
+export async function purgeTrashedItem(pool: Pool, itemId: string): Promise<void> {
+  await withTransaction(pool, (client) => purgeTrashedSubtreeWithClient(client, itemId, new Date(Date.now() + 60_000)));
+}
+
 export async function purgeDeletedTenants(pool: Pool): Promise<void> {
   const root = await mkdtemp(join(tmpdir(), "alldots-return-purge-"));
   await handleTenantPurgeTask(pool, { files: join(root, "files"), mailAttachments: join(root, "mail") });
@@ -139,4 +145,13 @@ export async function rowCounts(adminPool: Pool, tenantId: string): Promise<Reco
     counts[table] = rows[0]?.n ?? 0;
   }
   return counts;
+}
+
+/** The returned pages of an item of the tenant, in the order they were made. */
+export async function returnedPagesOf(adminPool: Pool, tenantId: string, itemId: string): Promise<string[]> {
+  const { rows } = await adminPool.query<{ page_id: string }>(
+    "SELECT page_id FROM project_returned_pages WHERE tenant_id = $1 AND item_id = $2 ORDER BY created_at, page_id",
+    [tenantId, itemId],
+  );
+  return rows.map((row) => row.page_id);
 }

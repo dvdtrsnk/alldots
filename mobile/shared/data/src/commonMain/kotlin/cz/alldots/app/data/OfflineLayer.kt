@@ -249,7 +249,8 @@ class OfflineLayer internal constructor(
      * change that waits for the server: the queue and the kept note texts of the personal tenant, [withSpaceTexts] those
      * of the spaces too ([OfflineWrites.allSent]). It goes out with every id the device made replaced by the server's. When not all of
      * them reached the server it fails as `allSent` does, without having been sent. Once it was sent the kept answers
-     * are stale even when it failed: the refusal may have changed what it is about, or its answer may have been lost.
+     * are stale even when it failed: the refusal may have changed what it is about, or its answer may have been lost. A
+     * [ApiRequest.readsOnly] one leaves them as they are.
      */
     internal suspend fun sendLast(
         session: StoredSession,
@@ -261,9 +262,9 @@ class OfflineLayer internal constructor(
             is RepositoryResult.Failure -> ApiResponse.Failure(sent.kind, null)
             is RepositoryResult.Content -> transmit(request.resolved(sent.value)).also { response ->
                 if (response is ApiResponse.Success) {
-                    wrote()
+                    if (!request.readsOnly) wrote()
                 } else {
-                    state.locked { state.freshness.wrote() }
+                    if (!request.readsOnly) state.locked { state.freshness.wrote() }
                     observed(response)
                 }
             }

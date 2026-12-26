@@ -3,6 +3,7 @@ package cz.alldots.app.presentation
 import cz.alldots.app.core.AppModuleKey
 import cz.alldots.app.core.FailureKind
 import cz.alldots.app.core.SempTaskRule
+import cz.alldots.app.domain.ItemTenants
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.SempApproval
 import cz.alldots.app.domain.SempApprovalCall
@@ -63,6 +64,7 @@ import cz.alldots.app.domain.SempThreadsQuery
 import cz.alldots.app.domain.SempTickHeader
 import cz.alldots.app.domain.SempToolGrant
 import cz.alldots.app.domain.Space
+import cz.alldots.app.domain.Tenant
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
@@ -147,8 +149,8 @@ fun sempStep(
     approval: SempStepApproval? = null,
 ) = SempStep(status, durationMs, approvalId, approval)
 
-fun sempChange(label: String? = "Send invoice") =
-    SempChange("i1", "d1", SempChangeKind.UPDATED, label, "tasks", active = true)
+fun sempChange(label: String? = "Send invoice", tenant: Tenant? = null) =
+    SempChange("i1", "d1", SempChangeKind.UPDATED, label, "tasks", active = true, tenant = tenant)
 
 fun sempChip(label: String = "Send invoice") = SempContextRef(SempRefKind.ITEM, "i1", "d1", "tasks", label, true)
 
@@ -488,6 +490,11 @@ class FakeSempProjectAgentRepository : SempProjectAgentRepository, SempProjectTa
     var runAnswer: RepositoryResult<SempTaskTrigger> = RepositoryResult.Content(SempTaskTrigger.STARTED)
     val saves = mutableListOf<Pair<SempGuidance, String?>>()
     val resolutions = mutableListOf<Triple<String, SempDriftChoice, String?>>()
+    var proposalAnswer: RepositoryResult<SempGuidanceDocument>? = null
+
+    /** Holds the answer to a proposal until it completes. */
+    var proposalGate: CompletableDeferred<Unit>? = null
+    val proposalAnswers = mutableListOf<Boolean>()
     val grantWrites = mutableListOf<Triple<String, String, Boolean>>()
     val taskWrites = mutableListOf<Pair<String, Boolean>>()
     val ran = mutableListOf<String>()
@@ -521,6 +528,12 @@ class FakeSempProjectAgentRepository : SempProjectAgentRepository, SempProjectTa
         return heldSaves.removeFirstOrNull()?.await() ?: saveAnswer ?: RepositoryResult.Content(
             SempGuidanceSave.Saved(SempGuidanceDocument(guidance, "v${saves.size + 1}")),
         )
+    }
+
+    override suspend fun answerProposal(projectId: String, accept: Boolean): RepositoryResult<SempGuidanceDocument> {
+        proposalAnswers += accept
+        proposalGate?.await()
+        return proposalAnswer ?: guidanceAnswer
     }
 
     override suspend fun drift(projectId: String) = driftAnswer
@@ -609,6 +622,7 @@ fun sempFactory(
     spaces: FakeSempSpaces = FakeSempSpaces(),
     approvalChanges: Flow<Unit> = emptyFlow(),
     now: () -> Instant = { Clock.System.now() },
+    tenants: ItemTenants = ItemTenants(),
 ) = SempViewModelFactory(
     chats,
     status,
@@ -622,6 +636,7 @@ fun sempFactory(
     spaces.lost,
     approvalChanges,
     now,
+    tenants,
 )
 
 /** Makes the page of a project's agent and of a run; [space] for the agent of a space's project. */

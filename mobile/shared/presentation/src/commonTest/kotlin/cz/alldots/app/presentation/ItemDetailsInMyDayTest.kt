@@ -31,6 +31,7 @@ class ItemDetailsInMyDayTest : MainDispatcherTest() {
     @Test fun `the switch shows the day by the rule and the member's own value`() = runTest(dispatcher) {
         val cases = listOf(
             aTask("t1", assignees = listOf("u1")) to true,
+            aTask("t1") to true,
             aTask("t1", assignees = listOf("u2")) to false,
             aTask("t1", assignees = listOf("u2")).copy(timelineVisibility = TimelineVisibility.SHOWN) to true,
             aTask("t1", assignees = listOf("u1")).copy(timelineVisibility = TimelineVisibility.HIDDEN) to false,

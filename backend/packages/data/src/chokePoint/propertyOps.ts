@@ -100,6 +100,22 @@ async function finishOptionWrite(
 }
 
 /**
+ * `propertiesStore.adoptPropertyOption` in the caller's transaction, with the reindex and the schema invalidation of any
+ * option write. Returns the key to store, `null` when the property is full.
+ */
+export async function adoptPropertyOptionWithClient(
+  client: PoolClient,
+  propertyId: string,
+  option: { key: string; label?: string },
+): Promise<string | null> {
+  const written = await propertiesStore.adoptPropertyOption(client, propertyId, option);
+  if (!written?.added) return written?.optionKey ?? null;
+  await enqueuePropertySearchReindex(client, [written.property.databaseId]);
+  runAfterCommit(client, () => notifyInvalidation({ scope: "schema", databaseId: written.property.databaseId }));
+  return written.optionKey;
+}
+
+/**
  * The store write of an option (`write`) for a reader. A label another option already has is `option_label_exists`
  * with that option's key; when that option names a database of a disabled app module the reader is not told it, so the
  * conflict is refused as a write to that option (`assertPropertyOptionAppModuleOpen`: 403 `app_module_disabled`) and the

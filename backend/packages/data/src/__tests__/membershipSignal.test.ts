@@ -11,7 +11,12 @@ import {
   removeUserFromSpaces,
   setMembershipRole,
 } from "../tenancy/membershipsStore.js";
-import { MEMBERSHIP_CHANNEL, parseMembershipSignal, publishSpaceActivated } from "../tenancy/membershipSignal.js";
+import {
+  MEMBERSHIP_CHANNEL,
+  parseMembershipSignal,
+  publishInvitationsChanged,
+  publishSpaceActivated,
+} from "../tenancy/membershipSignal.js";
 import { createTenant } from "../tenancy/tenantsStore.js";
 import { createTestTenant, getTestPool, resetDatabase } from "../testSupport/testDb.js";
 
@@ -120,7 +125,7 @@ describe("membership signal", () => {
       await activateMembership(client, first, member, "editor");
       await activateMembership(client, second, member, "viewer");
     });
-    const signals = await signalsOf((client) => removeUserFromSpaces(client, member));
+    const signals = await signalsOf((client) => removeUserFromSpaces(client, member, async () => {}));
     expect(signals).toHaveLength(2);
     expect(signals).toEqual(
       expect.arrayContaining([
@@ -156,6 +161,16 @@ describe("membership signal", () => {
       await endMembership(client, spaceId, left, "left");
     });
     expect(await signalsOf((client) => publishSpaceActivated(client, spaceId))).toEqual([{ spaceId, userId: owner }]);
+  });
+
+  it("is published for the account of an invited address, and for no address without one", async () => {
+    const spaceId = await newSpace();
+    const userId = await newUser();
+    const { rows } = await adminPool.query<{ email: string }>("SELECT email FROM users WHERE id = $1", [userId]);
+    const emails = [rows[0]?.email ?? "", `${randomUUID()}@example.test`];
+    const publish = (client: PoolClient) => publishInvitationsChanged(client, spaceId, emails);
+    expect(await signalsOf(publish)).toEqual([{ spaceId, userId }]);
+    expect(await signalsOf(publish, "ROLLBACK")).toEqual([]);
   });
 
   it("is not delivered when the transaction rolls back", async () => {

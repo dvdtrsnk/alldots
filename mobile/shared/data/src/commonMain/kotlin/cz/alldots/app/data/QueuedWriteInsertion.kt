@@ -9,6 +9,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonObject
 
 private const val STATUS_NOT_DONE = "notDone"
 
@@ -20,6 +21,7 @@ private val ENTRY_COPIED =
 internal fun entryOf(made: JsonObject, kind: String): JsonObject {
     val properties = made.objectAt("properties") ?: JsonObject(emptyMap())
     val calendar = (made.objectAt("relations")?.get("calendar") as? JsonArray)?.firstOrNull()?.idOf()
+    val project = (made.objectAt("relations")?.get(WorkKeys.PROJECT) as? JsonArray)?.firstOrNull() as? JsonObject
     return buildJsonObject {
         put("kind", kind)
         put("id", made.text("id"))
@@ -28,11 +30,22 @@ internal fun entryOf(made: JsonObject, kind: String): JsonObject {
         properties["timeTo"]?.let { put("effectiveTo", it) }
         put("allDay", properties["timeFrom"] == null || properties["timeFrom"] is JsonNull)
         put("calendarId", calendar)
+        project?.let {
+            putJsonObject("project") {
+                put("id", it.text("id"))
+                put("name", it.text("title"))
+            }
+        }
+
         put("status", properties.text("status") ?: STATUS_NOT_DONE.takeIf { kind == "task" })
         put("readOnly", false)
         put("version", made.text("version"))
     }
 }
+
+/** The user ids the new task [this] is given to, `null` when it names none. */
+internal fun JsonObject.newAssignees(): List<String>? =
+    (objectAt("properties")?.get(WorkKeys.ASSIGNEES) as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.content }
 
 /** Whether [this] reads the first page of `POST /api/databases/[database]/query` (no cursor, no search, not the trash). */
 internal fun ApiRequest.isFirstQueryPage(database: String?): Boolean {

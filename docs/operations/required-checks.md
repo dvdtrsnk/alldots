@@ -30,7 +30,7 @@ the `ci` triggers on both branches, the `promotion-source` check, and this docum
 | `promotion-source` | `ci.yml` — fails a pull request into `main` whose head is not this repository's `develop` | `main` |
 | `ci` | `ci.yml` — repository scans, lint, format, build and the web workspace | `develop`, `main` |
 | `unit` | `ci.yml` — the backend unit tier | `develop`, `main` |
-| `integration` | `ci.yml` — fan-in over the `integration-shard` matrix: the backend integration tier as three vitest shards, each against its own ephemeral PostgreSQL | `develop`, `main` |
+| `integration` | `ci.yml` — fan-in over the `integration-shard` matrix: the backend integration tier as vitest shards, each against its own ephemeral PostgreSQL | `develop`, `main` |
 | `dependency-check` | `ci.yml` — the module-boundary rules | `develop`, `main` |
 | `e2e` | `ci.yml` — the backend e2e scenarios against an ephemeral PostgreSQL | `develop`, `main` |
 | `pi-agent-contract` | `ci.yml` — the pinned pi runtime contract suite and the pi import-path check | `develop`, `main` |

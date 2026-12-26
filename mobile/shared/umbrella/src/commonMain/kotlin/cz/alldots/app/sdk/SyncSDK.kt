@@ -1,8 +1,18 @@
 package cz.alldots.app.sdk
 
 import cz.alldots.app.data.SyncSocket
+import cz.alldots.app.domain.MovedItem
+import cz.alldots.app.domain.Tenant
 import cz.alldots.app.presentation.SyncStatusViewModel
 import cz.alldots.app.presentation.SyncStatusViewModelFactory
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
+
+/**
+ * The item [itemId] is in the tenant [to] now and was in [from], `null` being the person's own. With [everything] the
+ * whole shared project came back: [itemId] is its root project and everything of [from] is in [to].
+ */
+data class MovedItemEvent(val itemId: String, val from: String?, val to: String?, val everything: Boolean)
 
 /**
  * The sync socket of one window and the status of its changes; [HomeSDK.sync] hands it out. Its owner starts the
@@ -22,9 +32,25 @@ class SyncSDK internal constructor(
     /** Closes the socket with a normal close frame; nothing reconnects until the next [start]. */
     fun stop() = socket.stop()
 
+    /** Each item the device learns to be in another tenant, and again each time a read is told so. */
+    val movedItems: Flow<MovedItemEvent> get() = socket.movedItems.map(MovedItem::toEvent)
+
+    /** The id of each space the person lost, not one whose shared project came back to them. */
+    val goneSpaces: Flow<String> get() = socket.goneSpaces
+
+    /** The name of the project of a space of [goneSpaces], `null` when the device keeps none. */
+    fun goneProjectName(spaceId: String): String? = socket.goneProjectName(spaceId)
+
     /**
      * Whether the window is offline and how many of its changes wait or were refused; one new ViewModel per call,
      * which the caller owns. Without a data directory it is always online with nothing waiting.
      */
     fun statusViewModel(): SyncStatusViewModel = statusViewModels.syncStatusViewModel()
+}
+
+private fun MovedItem.toEvent() = MovedItemEvent(itemId, from.spaceId(), to.spaceId(), everything)
+
+private fun Tenant.spaceId(): String? = when (this) {
+    Tenant.Personal -> null
+    is Tenant.Space -> id
 }

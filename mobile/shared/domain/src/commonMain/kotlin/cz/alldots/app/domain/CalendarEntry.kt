@@ -76,7 +76,7 @@ data class CalendarEntry(
     val travelMinutes: Int? = null,
     val notifications: Boolean = false,
     val alarm: Boolean = false,
-    /** The colour (`#RRGGBB`) of the project a task belongs to; `null` for a task without a project or a colour. */
+    /** The colour (`#RRGGBB`) of the project an event or a task belongs to; `null` without a project or a colour. */
     val projectColor: String? = null,
     /** The tenant the entry is stored in; every write and every key of the entry names it. */
     val tenant: Tenant = Tenant.Personal,
@@ -87,7 +87,10 @@ data class CalendarEntry(
      * the schedule sends this one, because [schedule] can be cut at the end of a day.
      */
     val spaceSchedule: CalendarSchedule? = null,
+    /** The id of the project an event or a task belongs to. */
+    val projectId: String? = null,
 ) {
+
     /** Whether a task is done. */
     val isDone: Boolean get() = status == STATUS_DONE
 

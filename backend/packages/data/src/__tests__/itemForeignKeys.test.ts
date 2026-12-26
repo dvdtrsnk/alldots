@@ -52,6 +52,17 @@ interface ItemKey {
 
 const KEYS: ItemKey[] = [
   {
+    table: "shared_mail_messages",
+    column: "email_id",
+    behaviour: "cascade",
+    insert: (c, id, s) =>
+      c.query("INSERT INTO shared_mail_messages (email_id, user_id, source_email_id) VALUES ($1, $2, $3)", [
+        id,
+        s.userId,
+        randomUUID(),
+      ]),
+  },
+  {
     table: "agent_database_grants",
     column: "project_item_id",
     behaviour: "cascade",
@@ -146,7 +157,12 @@ const KEYS: ItemKey[] = [
     table: "event_days_elsewhere",
     column: "series_id",
     behaviour: "cascade",
-    insert: (c, id) => c.query("INSERT INTO event_days_elsewhere (series_id, day) VALUES ($1, '2027-01-04')", [id]),
+    insert: (c, id) =>
+      c.query(
+        `INSERT INTO event_days_elsewhere (series_id, day, item_series_id, item_day)
+         VALUES ($1, '2027-01-04', $1, '2027-01-04')`,
+        [id],
+      ),
   },
   {
     table: "event_merge_proposals",
@@ -382,6 +398,23 @@ const KEYS: ItemKey[] = [
     column: "item_id",
     behaviour: "cascade",
     insert: (c, id) => c.query("INSERT INTO project_kept_dates (item_id, kept_date) VALUES ($1, '{}')", [id]),
+  },
+  {
+    table: "project_returned_pages",
+    column: "page_id",
+    behaviour: "cascade",
+    insert: async (c, id, _s, other) =>
+      c.query("INSERT INTO project_returned_pages (page_id, item_id) VALUES ($1, $2)", [id, await other()]),
+  },
+  {
+    table: "project_returned_values",
+    column: "item_id",
+    behaviour: "cascade",
+    insert: (c, id, s) =>
+      c.query(
+        "INSERT INTO project_returned_values (item_id, property_id, value, project_id) VALUES ($1, $2, 'null', $3)",
+        [id, s.personalPropertyId, randomUUID()],
+      ),
   },
   {
     table: "project_mail_signals",

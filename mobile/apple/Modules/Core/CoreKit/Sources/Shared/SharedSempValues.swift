@@ -127,7 +127,8 @@ extension SempTarget {
             itemId: itemId,
             databaseId: databaseId,
             mailThreadId: mailThreadId,
-            runId: runId
+            runId: runId,
+            spaceId: spaceId
         )
     }
 

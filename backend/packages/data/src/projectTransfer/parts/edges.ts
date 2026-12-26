@@ -12,6 +12,7 @@ import {
   type PersonalSpaceLinkInput,
 } from "../personalSpaceLinksStore.js";
 import type { ProjectSet } from "../projectSet.js";
+import { crossingEdgeSql } from "../returnedValuesStore.js";
 import { TASKS_MODULE_ID } from "../../seed/tenDatabaseKeys.js";
 import { DATABASE_KEY_SQL, requireDatabaseId, requireDefinition, type SystemSchema } from "../systemSchema.js";
 import type { InlineSchema } from "./inlineDatabases.js";
@@ -134,13 +135,15 @@ export async function readEdgesOfCopies(
     item_b: string;
     metadata: string;
   }>(
-    `SELECT relation_definition_id, item_a, item_b, metadata::text AS metadata FROM item_relations
+    `SELECT relation_definition_id, item_a, item_b, metadata::text AS metadata FROM item_relations edge
       WHERE tenant_id = app_tenant_default() AND relation_definition_id = $3
-        AND ((item_a = ANY($1::uuid[]) AND item_b = ANY($2::uuid[])) OR (item_a = ANY($2::uuid[]) AND item_b = ANY($1::uuid[])))`,
+        AND ((item_a = ANY($1::uuid[]) AND item_b = ANY($2::uuid[])) OR (item_a = ANY($2::uuid[]) AND item_b = ANY($1::uuid[])))
+        AND ${crossingEdgeSql("edge", 4)}`,
     [
       set.personIds.filter((id) => id !== set.selfPersonId),
       set.companyIds,
       requireDefinition(set.schema, "people.companies").id,
+      set.rootItemId,
     ],
   );
   const counterpart = (id: string): string => {

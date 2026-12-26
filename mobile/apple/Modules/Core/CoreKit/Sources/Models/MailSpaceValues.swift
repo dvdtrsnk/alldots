@@ -77,38 +77,67 @@ public struct MailSpaceFailure: Equatable, Sendable {
     }
 }
 
-/// The sheet that links the thread to a project: the space being picked, `nil` before one is, and its open projects.
-/// `failure` says why the last link did not go through.
+/// The sheet that links the thread to a shared project: the open projects the person can link. `failure` says why the
+/// last link did not go through.
 public struct MailSpacePicker: Equatable, Sendable {
 
-    public let spaceId: String?
     public let projects: [ProjectRef]
     public let projectsPhase: ChoicesPhase
     public let failure: MailSpaceFailure?
 
     public init(
-        spaceId: String? = nil,
         projects: [ProjectRef] = [],
         projectsPhase: ChoicesPhase = .idle,
         failure: MailSpaceFailure? = nil
     ) {
-        self.spaceId = spaceId
         self.projects = projects
         self.projectsPhase = projectsPhase
         self.failure = failure
     }
 }
 
-/// The sheet that makes a task in the space; it starts with `suggestedName`, the subject of the thread. It stays open
-/// without a link while it has a `failure` to show.
+/// The sheet that makes a task in the linked `project`; it starts with `suggestedName`, the subject of the thread. It
+/// stays open without a link while it has a `failure` to show.
 public struct MailSpaceTaskForm: Equatable, Sendable {
 
+    public let project: MailSpaceProjectView
     public let suggestedName: String
     public let failure: MailSpaceFailure?
 
-    public init(suggestedName: String, failure: MailSpaceFailure? = nil) {
+    public init(project: MailSpaceProjectView, suggestedName: String, failure: MailSpaceFailure? = nil) {
+        self.project = project
         self.suggestedName = suggestedName
         self.failure = failure
+    }
+}
+
+/// What the members of a shared project would see of a conversation added to it. `attachmentsKnown` is false while
+/// older messages were not read, so there may be more attachments than counted.
+public struct MailSharePreview: Equatable, Sendable {
+
+    public let messages: Int
+    public let attachments: Int
+    public let attachmentBytes: Int64
+    public let attachmentsKnown: Bool
+
+    public init(messages: Int, attachments: Int, attachmentBytes: Int64, attachmentsKnown: Bool) {
+        self.messages = messages
+        self.attachments = attachments
+        self.attachmentBytes = attachmentBytes
+        self.attachmentsKnown = attachmentsKnown
+    }
+}
+
+/// Asks before the conversation is added to `project`: all its members will see it. `preview` counts what they will
+/// see, nil until it is read and when it cannot be.
+public struct MailShareQuestion: Equatable, Sendable {
+
+    public let project: MailSpaceProjectView
+    public let preview: MailSharePreview?
+
+    public init(project: MailSpaceProjectView, preview: MailSharePreview? = nil) {
+        self.project = project
+        self.preview = preview
     }
 }
 
@@ -147,15 +176,17 @@ public struct MailSpaceMadeTask: Equatable, Sendable {
     }
 }
 
-/// The thread's side of the spaces the person owns. `spaces` are those spaces, empty for a person who owns none, who is
-/// offered nothing. `link` is the project the thread is linked to. `writingLink` and `creatingTask` are true while the
-/// link is written and while a task is made, also after their sheet was closed. `picker` and `taskForm` are the open
-/// sheets. `failure` says next to `MailThreadState.actionFailed` why a write whose sheet is closed, or that has none,
-/// did not go through.
+/// The thread's side of the shared projects the person may edit. `canLink` is true when there is one, else they are
+/// offered nothing. `links` are the projects the thread is linked to, in the order of the server, and `suggested` one the
+/// server proposes. `writingLink` and `creatingTask` are true while a link is written and while a task is made, also
+/// after their sheet was closed. `picker`, `question` and `taskForm` are what is open. `failure` says next to
+/// `MailThreadState.actionFailed` why a write whose sheet is closed, or that has none, did not go through.
 public struct MailThreadSpaceState: Equatable, Sendable {
 
-    public var spaces: [ShareSpace]
-    public var link: MailSpaceProjectView?
+    public var canLink: Bool
+    public var links: [MailSpaceProjectView]
+    public var suggested: MailSpaceProjectView?
+    public var question: MailShareQuestion?
     public var writingLink: Bool
     public var picker: MailSpacePicker?
     public var creatingTask: Bool
@@ -164,8 +195,10 @@ public struct MailThreadSpaceState: Equatable, Sendable {
     public var failure: MailSpaceFailure?
 
     public init(
-        spaces: [ShareSpace] = [],
-        link: MailSpaceProjectView? = nil,
+        canLink: Bool = false,
+        links: [MailSpaceProjectView] = [],
+        suggested: MailSpaceProjectView? = nil,
+        question: MailShareQuestion? = nil,
         writingLink: Bool = false,
         picker: MailSpacePicker? = nil,
         creatingTask: Bool = false,
@@ -173,8 +206,10 @@ public struct MailThreadSpaceState: Equatable, Sendable {
         madeTask: MailSpaceMadeTask? = nil,
         failure: MailSpaceFailure? = nil
     ) {
-        self.spaces = spaces
-        self.link = link
+        self.canLink = canLink
+        self.links = links
+        self.suggested = suggested
+        self.question = question
         self.writingLink = writingLink
         self.picker = picker
         self.creatingTask = creatingTask
@@ -199,18 +234,23 @@ public struct MailAttachmentCopy: Equatable, Sendable {
     }
 }
 
-/// What the person does with the link of a thread, and the task they make through it.
+/// What the person does with the links of a thread, and the task they make through one.
 public enum MailThreadSpaceAction: Equatable, Sendable {
 
-    /// Opens the choice of a project, at the space the thread is linked to or the only one the person owns.
+    /// Opens the choice of a shared project.
     case openPicker
-    case chooseSpace(String)
-    /// Links the thread to a project of the chosen space, in the place of the link it has.
-    case link(projectId: String)
+    /// Reads the projects of an open choice again.
+    case retryProjects
+    /// Asks whether to add the conversation to the project; nothing is sent that adds it.
+    case link(spaceId: String, projectId: String)
+    /// Adds the conversation to the project that was asked about.
+    case confirmLink
+    case dismissLink
     case closePicker
-    case unlink
-    case openTaskForm
-    /// Makes a task in the linked project; `day` is `yyyy-MM-dd`, `nil` for none. A blank `name` sends nothing.
+    case unlink(MailSpaceProjectRef)
+    case openTaskForm(MailSpaceProjectRef)
+    /// Makes a task in the project of the open form; `day` is `yyyy-MM-dd`, `nil` for none. A blank `name` sends
+    /// nothing.
     case createTask(name: String, day: String?)
     case closeTaskForm
 }

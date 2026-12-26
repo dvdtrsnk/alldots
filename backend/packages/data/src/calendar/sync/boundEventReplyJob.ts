@@ -1,6 +1,7 @@
 // Sends an attendee member's `response` on a space Event through the member's own account (task
 // `calendarBoundEventReply`), queued by `boundEventReplyHooks.ts` in the transaction of the member's write. The job
-// starts in the space: a short transaction reads the member's current `response` and their active `attendee` binding.
+// starts in the space: a short transaction reads the member's current `response` and the binding they answer
+// through (`getActiveAnsweringBinding`).
 // The provider is reached in the member's personal tenant, the only tenant whose scope can open the account's
 // credential: a transaction there plans the call from the binding's `bound_event_remote_state`, and the adapter call
 // runs with no transaction open. A series is answered as a whole, an occurrence item as that occurrence. The stored

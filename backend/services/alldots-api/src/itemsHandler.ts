@@ -162,13 +162,16 @@ export function createItemRoutes(
             : undefined;
           const derived = projection !== undefined ? (projection.get(id) ?? {}) : undefined;
           const automation = includeAutomation ? (await chokePoint.readAutomationForItems([id])).get(id) : undefined;
-          const [detail] = await withCalendarLocks(pool, ctx.identity.user.id, [
-            { ...toItemDetailEnvelope(last, path), ...(await toItemEnvelopeWithBlobs(pool, last)) },
+          const envelope = { ...toItemDetailEnvelope(last, path), ...(await toItemEnvelopeWithBlobs(pool, last)) };
+          const [detail, ...entries] = await withCalendarLocks(pool, ctx.identity.user.id, [
+            envelope,
+            ...(envelope.path ?? []),
           ]);
           return {
             status: 200,
             body: {
               ...detail,
+              path: entries,
               ...(links === undefined ? {} : { links }),
               ...(derived === undefined ? {} : { derived }),
               ...(automation === undefined ? {} : { automation }),

@@ -151,6 +151,7 @@ export const ITEMS_CLASSES: PartClasses = {
         item_id: "item",
         property_id: "property",
         value: { holds: ["option"], never: "a personal property has fixed options" },
+        copied_from: { holds: ["item"], never: "names a personal Event, and the move builds these rows without it" },
       },
     },
     item_origins: {
@@ -208,6 +209,18 @@ export const ITEMS_CLASSES: PartClasses = {
         metadata: [],
       },
     },
+    project_returned_pages: { class: "stays", columns: { page_id: "item", item_id: transferItem } },
+    project_returned_values: {
+      class: "stays",
+      columns: {
+        id: { holds: ["row"], never: "names no item" },
+        item_id: "item",
+        property_id: "row",
+        value: [],
+        project_id: transferItem,
+      },
+      keys: { project_returned_values_pkey: "rowStays" },
+    },
     project_transfer_copies: {
       class: "stays",
       columns: {
@@ -215,6 +228,27 @@ export const ITEMS_CLASSES: PartClasses = {
         original_id: transferCopy,
         copy_id: transferCopy,
         base: { holds: ["option"], never: "names options by key, for comparison alone" },
+        offer: { holds: ["option"], never: "names options by key, for the copy that is being written" },
+        shown_project_ids: transferItem,
+      },
+    },
+    // The copies of health records: written by their own module, and erased before a project goes back.
+    shared_health_records: {
+      class: "stays",
+      columns: {
+        item_id: transferItem,
+        user_id: "user",
+        source_item_id: transferItem,
+        removed_project_ids: transferItem,
+      },
+    },
+    shared_health_record_items: {
+      class: "stays",
+      columns: {
+        item_id: transferItem,
+        record_item_id: transferItem,
+        source_item_id: transferItem,
+        source_blob_id: { holds: ["blob"], never: "names a blob of the tenant the record comes from" },
       },
     },
     project_transfer_parked_rows: {
@@ -263,6 +297,8 @@ export const ITEMS_CLASSES: PartClasses = {
     "processingProposals.spaceConfirm": { holds: ["item", "tenant"], never: "names a project of a space" },
     "processingProposals.splitFromProposalId": { holds: ["item"], never: "an Inbox card never moves" },
   },
+  // The date of the original of a person's copy, which names nothing.
+  computed: { "people.lastContactFloor": [] },
   tasks: {
     [CORE_TASK_NAMES.ITEM_SEARCH_BACKFILL]: "ends",
     [CORE_TASK_NAMES.ITEM_SEARCH_REINDEX_DEPENDENTS]: "requeued",
@@ -275,7 +311,13 @@ export const ITEMS_CLASSES: PartClasses = {
     [CORE_TASK_NAMES.TASK_HOST_EVENT_ENDED]: "requeued",
     [CORE_TASK_NAMES.JOURNAL_INBOX_RECOMPUTE]: "stays",
     [CORE_TASK_NAMES.REMINDERS_RESYNC]: "none",
+    [CORE_TASK_NAMES.FORMER_MEMBER_UNASSIGN]: "none",
     [CORE_TASK_NAMES.ITEM_TRASH_PURGE_SWEEP]: "none",
+    // Run in the personal tenant of an original, which is copied and stays.
+    [CORE_TASK_NAMES.SYNC_SHARED_COPY]: "stays",
+    [CORE_TASK_NAMES.SYNC_SHARED_COPIES_OF_MEMBER]: "none",
+    [CORE_TASK_NAMES.DELETE_SHARED_HEALTH_BYTES]: "none",
+    [CORE_TASK_NAMES.ERASE_SHARED_HEALTH_OF_ACCOUNT]: "none",
     [CORE_TASK_NAMES.PROJECT_TRANSFER]: "none",
     [CORE_TASK_NAMES.PROJECT_TRANSFER_SWEEP]: "none",
   },

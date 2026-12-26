@@ -112,13 +112,13 @@ data class WorkItem(
 }
 
 /**
- * Whether the item of a space is in the day of the member [userId]: their own value of it, else the rule, which holds
- * a task assigned to them and every event.
+ * Whether the item is in the day of the member [userId]: their own value of it, else the rule, which holds every event
+ * and a task assigned to them, with others or alone, or to nobody. An unknown [userId] leaves nothing out.
  */
 fun WorkItem.isInDayOf(userId: String?): Boolean = when (timelineVisibility) {
     TimelineVisibility.SHOWN -> true
     TimelineVisibility.HIDDEN -> false
-    null -> kind == ItemKind.EVENT || (userId != null && userId in assignees)
+    null -> kind == ItemKind.EVENT || assignees.isEmpty() || userId == null || userId in assignees
 }
 
 /** An occurrence's place in its series: the series' id and the rule day (`YYYY-MM-DD`) it stands for. */
@@ -291,4 +291,15 @@ data class NewTask(
     val description: String = "",
     /** The task the new one is a subtask of, `null` for a task at the top. */
     val parentId: String? = null,
+    /** The tenant the task is created in. */
+    val tenant: Tenant = Tenant.Personal,
+    /** Whom the person assigned it to, empty for nobody; `null` when they did not choose. */
+    val assignees: List<String>? = null,
 )
+
+/**
+ * Who a new task of [tenant] is assigned to: whom the person [chosen], else [me] in a shared project and nobody in
+ * the personal tenant.
+ */
+fun assigneesOfNew(chosen: List<String>?, tenant: Tenant, me: String?): List<String> =
+    chosen ?: listOfNotNull(me.takeIf { tenant != Tenant.Personal })

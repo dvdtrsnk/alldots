@@ -88,6 +88,33 @@ final class SharedTasksActionMappingTests: XCTestCase {
     }
 
     @MainActor
+    func testTasksMapsTheActionsOfSharedProjects() throws {
+        let mine = try XCTUnwrap(
+            Tasks.action(.setAssignedToMeOnly(true)) as? SharedSDK.TasksActionSetAssignedToMeOnly
+        )
+        XCTAssertTrue(mine.only)
+        let assign = try XCTUnwrap(
+            Tasks.action(.setAssignees(taskId: "t1", userIds: ["u1", "u2"])) as? SharedSDK.TasksActionSetAssignees
+        )
+        XCTAssertEqual(assign.taskId, "t1")
+        XCTAssertEqual(assign.userIds, ["u1", "u2"])
+        XCTAssertTrue(Tasks.action(.confirmMove) is SharedSDK.TasksActionConfirmMove)
+        XCTAssertTrue(Tasks.action(.dismissMove) is SharedSDK.TasksActionDismissMove)
+        let chosen: [[String]?] = [nil, [], ["u1"]]
+        for assignees in chosen {
+            let add = try XCTUnwrap(
+                Tasks.action(
+                    .add(
+                        title: "Nový", notes: "", date: nil, timeFrom: nil, projectId: "p1", flagged: false,
+                        openDetails: false, assignees: assignees
+                    )
+                ) as? SharedSDK.TasksActionAdd
+            )
+            XCTAssertEqual(add.assignees, assignees)
+        }
+    }
+
+    @MainActor
     func testTasksMapsWhatTheCardOfAGestureShowed() throws {
         let row = TaskRow(
             id: "t1", title: "Plan", notes: "Note", flagged: true, date: "2026-12-24",
@@ -194,7 +221,7 @@ final class SharedTasksActionMappingTests: XCTestCase {
         XCTAssertEqual(Tasks.effect(SharedSDK.TasksEffectAdded.shared), .added)
         let refused = SharedSDK.TasksActionAdd(
             title: "Call", notes: "Ask", date: "2026-12-23", timeFrom: "09:00", projectId: "p1", flagged: true,
-            openDetails: false
+            openDetails: false, assignees: nil
         )
         XCTAssertEqual(
             Tasks.effect(SharedSDK.TasksEffectAddRefused(task: refused)),

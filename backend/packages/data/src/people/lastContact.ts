@@ -1,6 +1,7 @@
 // People's derived `lastContact`: the tenant-zone date of the latest past Event, Email or Transcript a person
 // took part in. A source in a database a disabled app module owns (Transcripts while it is off) counts for nothing.
-// Only `recomputePersonLastContact` writes it (as the `people` owner process); the hooks, the daily sweep and the
+// `recomputePersonLastContact` writes it (as the `people` owner process), and for a shared project's copy of a person so
+// does `projectTransfer/copyRecord.ts`, with the date of the original. The hooks, the daily sweep and the
 // switch of an app module only queue that recompute. The recompute a write queues leaves a trashed person alone; the
 // one the switch of an app module queues writes it too, so the Trash never shows the date of a hidden recording.
 import type { Pool, PoolClient } from "pg";
@@ -19,10 +20,12 @@ import { getSystemTimezone } from "../systemSettings.js";
 import { assertValidTimezone } from "../timezone.js";
 import { tenantLane } from "../tenancy/tenantLane.js";
 import { forEachActiveTenant } from "../tenancy/forEachActiveTenant.js";
+import { LAST_CONTACT_FLOOR_KEY, LAST_CONTACT_PROPERTY_KEY } from "./lastContactKeys.js";
+import { getTenantKind } from "../auth/usersStore.js";
 import { EMAILS_MODULE_ID } from "../seed/emailModuleKeys.js";
 import { EVENTS_MODULE_ID, PEOPLE_MODULE_ID, TRANSCRIPTS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
 
-export const LAST_CONTACT_PROPERTY_KEY = "lastContact";
+export { LAST_CONTACT_PROPERTY_KEY };
 
 const LAST_CONTACT_LANE = "people-last-contact";
 
@@ -297,7 +300,11 @@ export async function recomputePersonLastContact(
     }
     const zone = await readTenantZone(client);
     const latest = await latestContact(client, sources, personId, zone, nowMs);
-    const next = latest?.date ?? null;
+    const floor = person.computed[LAST_CONTACT_FLOOR_KEY];
+    // Only a copy in a space has a floor that counts: in a personal tenant the person is nobody's copy.
+    const least = typeof floor === "string" && (await getTenantKind(client)) === "space" ? floor : null;
+    const derived = latest?.date ?? null;
+    const next = least !== null && (derived === null || derived < least) ? least : derived;
     const stored = person.properties[LAST_CONTACT_PROPERTY_KEY];
     const current = typeof stored === "string" ? stored : null;
     if (next === current) return;

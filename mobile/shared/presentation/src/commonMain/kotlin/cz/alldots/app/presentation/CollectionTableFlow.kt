@@ -6,7 +6,6 @@ import cz.alldots.app.domain.CollectionItem
 import cz.alldots.app.domain.CollectionWrites
 import cz.alldots.app.domain.FieldValue
 import cz.alldots.app.domain.PROJECT_STATUS_KEY
-import cz.alldots.app.domain.canWrite
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -111,7 +110,7 @@ internal class CollectionTableFlow(
         val items = ids.mapNotNull(current::item).map { edited[it.id]?.over(it) ?: it }
         val property = database.property(key)
         val readOnly = host.state.readOnly
-        val writable = items.filter { property != null && it.canWrite(property, readOnly) }
+        val writable = items.filter { property != null && it.writableOn(database, property, readOnly) }
         if (writable.size < items.size) host.update { it.copy(writeFailure = Failed(FailureKind.REJECTED)) }
         val changing = writable.filter { it.values[key] != valueOf(it) }
         val (written, free) = changing.partition { it.id in edited }
@@ -215,7 +214,11 @@ internal class CollectionTableFlow(
 
     private fun delete(ids: List<String>) {
         val current = loaded() ?: return
-        val (busy, items) = ids.mapNotNull(current::item).partition { writing.isWriting(it.id) }
+        // What the person only reads is not theirs to delete.
+        val chosen = ids.mapNotNull(current::item)
+        val own = chosen.filterNot { it.readOnly }
+        if (own.size < chosen.size) host.update { it.copy(writeFailure = Failed(FailureKind.REJECTED)) }
+        val (busy, items) = own.partition { writing.isWriting(it.id) }
         afterWrites(busy, ::delete)
         if (items.isEmpty()) return
         val gone = items.map { it.id }.toSet()

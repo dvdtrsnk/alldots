@@ -1,4 +1,5 @@
 // Who may change the calendar fields of a locked Event of a space, and what a reader is told of it.
+import { lockedChangeSql } from "./calendarLockRule.js";
 import type { Pool, PoolClient } from "pg";
 import { z } from "zod";
 import { currentTenantScope } from "@alldots/shared";
@@ -6,33 +7,26 @@ import { getDatabaseByModuleId } from "../chokePoint/databasesStore.js";
 import { withTransaction } from "../db/pool.js";
 import { EVENTS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
 import { EVENT_SERIES_ID_PROPERTY_KEY } from "./eventOccurrenceId.js";
+import { assertSpaceScope } from "./calendarSpaceScope.js";
 import { CALENDAR_LOCKS, type CalendarLock } from "./eventCalendarFactsStore.js";
 
-/**
- * The rule as SQL over the facts `f` of an Event and a binding `b` of the acting member: their own active binding that
- * is the `sourceOfTruth`, or a writable `observer` of the Event itself, and for a meeting organized by others only one
- * whose calendar is the organizer's own.
- */
-export const ALLOWS_CHANGE_SQL = `b.state = 'active' AND (b.role = 'sourceOfTruth'
-  OR b.role = 'observer' AND b.writable AND NOT b.merged)
-     AND (f.lock <> 'organizedByOthers' OR b.own_organizer = lower(f.organizer->>'email'))`;
+/** `lockedChangeSql` of an active binding `b` of the acting member. */
+export const ALLOWS_CHANGE_SQL = `b.state = 'active' AND ${lockedChangeSql("b")}`;
 
 const lockRow = z.object({ id: z.uuid(), lock: z.enum(CALENDAR_LOCKS) });
 
 /**
- * For a member of the space in scope: the items among `itemIds` whose Event is locked and that they may not change, with
- * the lock; an occurrence item has its series' one. One query for the whole page. Empty outside a space and without a
- * user.
+ * For a member of the space: the items among `itemIds` whose Event is locked and that they may not change, with
+ * the lock; an occurrence item has its series' one. One query for the whole page. Empty without a user.
  */
 export async function listCalendarLocks(
   client: Pool | PoolClient,
+  spaceId: string,
   userId: string | null | undefined,
   itemIds: readonly string[],
 ): Promise<Map<string, CalendarLock>> {
-  const scope = currentTenantScope();
-  if (scope?.kind !== "tenant" || scope.member === undefined || userId == null || itemIds.length === 0) {
-    return new Map();
-  }
+  assertSpaceScope(spaceId);
+  if (userId == null || itemIds.length === 0) return new Map();
   const { rows } = await client.query<Record<string, unknown>>(
     `SELECT i.id, f.lock FROM items i
        JOIN event_calendar_facts f
@@ -49,7 +43,7 @@ export async function listCalendarLocks(
                              WHERE m.tenant_id = $1 AND m.user_id = $3
                                AND m.state = 'active' AND m.role IN ('owner', 'editor'))
               END`,
-    [scope.tenantId, itemIds, userId, EVENT_SERIES_ID_PROPERTY_KEY],
+    [spaceId, itemIds, userId, EVENT_SERIES_ID_PROPERTY_KEY],
   );
   return new Map(
     rows.map((raw) => {
@@ -59,10 +53,10 @@ export async function listCalendarLocks(
   );
 }
 
-/** Whether the scope is a space's, where a read of Events says which the reader may not change. */
-export function readsCalendarLocks(): boolean {
+/** The space in scope, where a read of Events says which the reader may not change; `null` in any other scope. */
+export function calendarLocksSpace(): string | null {
   const scope = currentTenantScope();
-  return scope?.kind === "tenant" && scope.member !== undefined;
+  return scope?.kind === "tenant" && scope.member !== undefined ? scope.tenantId : null;
 }
 
 /**
@@ -74,11 +68,12 @@ export async function withCalendarLocks<T extends { id: string; databaseId: stri
   userId: string,
   items: readonly T[],
 ): Promise<(T & { calendarLock?: CalendarLock | null })[]> {
-  if (!readsCalendarLocks()) return [...items];
+  const spaceId = calendarLocksSpace();
+  if (spaceId === null) return [...items];
   return withTransaction(pool, async (client) => {
     const events = await getDatabaseByModuleId(client, EVENTS_MODULE_ID);
     const eventIds = items.filter((item) => item.databaseId === events?.id).map((item) => item.id);
-    const locks = await listCalendarLocks(client, userId, eventIds);
+    const locks = await listCalendarLocks(client, spaceId, userId, eventIds);
     return items.map((item) =>
       item.databaseId === events?.id ? { ...item, calendarLock: locks.get(item.id) ?? null } : item,
     );

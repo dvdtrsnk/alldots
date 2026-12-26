@@ -68,11 +68,12 @@ tenancy rules list them as the accepted remainder
 The calendar side table `bound_event_remote_state` is a tenant table (row-level security,
 `alldots:tenancy=tenant`) with `SELECT, INSERT, UPDATE, DELETE` granted to `alldots_side`, like
 `event_remote_state`: it holds the provider ids and etags of a calendar Event that was attached to a
-space, the snapshot of its remote event and, on the state of a series, the member's own description, link
-and alert of the days a trash in the space deleted at the provider (`kept_days`), and the calendar sync workers keep
-using it through the side role. Its `sync_nonce` is the key of the HMACs in `bound_event_sync_records`, a tenant table
-of the space with the same grants: what a sync last wrote from a member's copy into the space, readable only with the
-nonce in that member's tenant. The counterpart of the state,
+space and the snapshot of its remote event, and the calendar sync workers keep using it through the side role.
+`bound_event_kept_days`, a tenant table of the member with the same grants, holds what a trash in the space kept of the
+days it deleted at the provider. Its `sync_nonce` is the key of the HMACs in `bound_event_sync_records`, a tenant table
+of the space with the same grants: what a sync last wrote from a member's copy into the space, as HMACs readable only
+with the nonce in that member's tenant, and, until that member is told, the former values of the item that the version
+replaced. The counterpart of the state,
 `space_event_bindings` is an identity table (below) and has no `alldots_side` grant.
 
 ## Identity tables

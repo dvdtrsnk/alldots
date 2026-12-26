@@ -48,7 +48,11 @@ import {
   type MailContentRouteDependencies,
 } from "./mailMessageContent.js";
 import { resolveMergedThreadId } from "./mailMessageMetaStore.js";
-import { readStoredMailThreadSpaceLink, type MailThreadSpaceProject } from "./mailThreadSpaceLinksStore.js";
+import {
+  hasAnyStoredMailThreadSpaceLink,
+  hasStoredMailThreadSpaceLink,
+  type MailThreadSpaceProject,
+} from "./mailThreadSpaceLinksStore.js";
 import { threadTaskBodyFields } from "./mailThreadTaskRouteHandlers.js";
 import { MAX_ATTACHMENT_BYTES } from "./providerTypes.js";
 
@@ -58,22 +62,21 @@ const ONE_SNAPSHOT = { isolation: "repeatable_read" } as const;
 /** The target the person was shown. Lower case, as the database writes the ids it is compared with. */
 const targetBodyFields = { spaceId: z.uuid().toLowerCase(), projectId: z.uuid().toLowerCase() };
 
-/** The thread's link, which must be the `shown` one: it may have been moved, removed or replaced by a merge since. */
+/** The `shown` link, which the thread must have still: it may have been removed or replaced by a merge since. */
 async function requireShownThreadLink(
   client: PoolClient,
   threadId: string | null,
   shown: MailThreadSpaceProject,
 ): Promise<MailThreadSpaceProject> {
-  const link = threadId === null ? null : await readStoredMailThreadSpaceLink(client, threadId);
-  if (link === null)
+  if (threadId === null || !(await hasAnyStoredMailThreadSpaceLink(client, threadId)))
     throw new ConflictError("The thread is not linked to a project of a space", undefined, "mail_thread_not_linked");
-  if (link.spaceId !== shown.spaceId || link.projectId !== shown.projectId)
+  if (!(await hasStoredMailThreadSpaceLink(client, threadId, shown)))
     throw new ConflictError(
       "The thread is linked to another project than the request names",
       undefined,
       "mail_thread_link_changed",
     );
-  return link;
+  return shown;
 }
 
 /** The strict body of a request, 400 on the first field that does not fit, `body` for an unknown one. */

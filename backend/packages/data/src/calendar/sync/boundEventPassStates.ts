@@ -26,7 +26,13 @@ import {
   withCompletedDetails,
   withDayBase,
 } from "./boundEventDay.js";
-import { deletedVersionOf, notifyOverwritten, overwrittenVersionOf } from "./boundEventOverwritten.js";
+import {
+  deletedVersionOf,
+  notifyOverwritten,
+  notifyReplaced,
+  overwrittenVersionOf,
+  type ReplacedNotice,
+} from "./boundEventOverwritten.js";
 import type { SpaceEventMatch } from "./boundEventPairing.js";
 import { lastFieldsOf } from "./boundEventPatch.js";
 import { newState, ownTenantId } from "./boundEventReplacement.js";
@@ -57,6 +63,9 @@ import {
   insertBoundEventRemoteState,
   listBoundEventRemoteStates,
   renewSyncNonces,
+  deleteBoundEventRemoteStates,
+  getBoundEventRemoteStateOfSpaceEvent,
+  newSyncNonce,
 } from "./calendarSyncStore.js";
 import { endGoneMarks } from "./heldDeletionStore.js";
 import {
@@ -167,10 +176,14 @@ export async function tellOpenRecord(
   spaceId: string,
 ): Promise<void> {
   const record = openRecords.get(row.nonce);
-  if (record?.isNoticeDue !== true) return;
-  const version = record.isGone ? deletedVersionOf(row) : overwrittenVersionOf(row);
+  if (record === undefined) return;
   const calendar = { calendarItemId: row.calendarItemId, spaceId, accountItemId, ids };
-  await notifyOverwritten(client, calendar, record.eventItemId, lastFieldsOf(row).name, version);
+  const { name } = lastFieldsOf(row);
+  const { eventItemId, replaced } = record;
+  if (replaced !== null) await notifyReplaced(client, calendar, [{ eventItemId, name, values: replaced }]);
+  if (!record.isNoticeDue) return;
+  const version = record.isGone ? deletedVersionOf(row) : overwrittenVersionOf(row);
+  await notifyOverwritten(client, calendar, eventItemId, name, version);
 }
 
 /**
@@ -403,27 +416,32 @@ export async function takeUpBoundStates(
 }
 
 /**
- * What the member's copy says of the meeting with the change applied: of a series, who the master says, locked by the
- * master or by any day the calendar has of its own. `null` when the calendar is of no account or has no master.
+ * What the member's copy says of the meeting with `event` as its version of `row` or of a new exception of it, `null` for
+ * the exception `row` that the calendar has no more: of a series,
+ * who the master says, locked by the master or by any day the calendar has of its own. `null` when the calendar is of no
+ * account or has no master.
  */
 export async function readSeriesCopyFacts(
   client: PoolClient,
   ids: CalendarSyncIds,
-  pass: PreparedPass,
   row: BoundRemoteEvent,
-  event: RemoteEvent,
+  event: RemoteEvent | null,
+  isDeleted: (state: BoundRemoteEvent) => boolean = () => false,
 ): Promise<EventCalendarFacts | null> {
   const masterRemoteId = seriesRemoteIdOf(row) ?? row.remoteId;
+  const replaced = event?.remoteId ?? row.remoteId;
   const others = (await listBoundEventRemoteStates(client, [row.calendarItemId])).filter(
     (state) =>
-      state.remoteId !== row.remoteId &&
-      !isDeletedIn(pass, state) &&
+      // A new exception comes with the state of its series.
+      state.remoteId !== replaced &&
+      !isDeleted(state) &&
       (state.remoteId === masterRemoteId || seriesRemoteIdOf(state) === masterRemoteId),
   );
   const master = others.find((state) => state.remoteId === masterRemoteId);
-  if (master === undefined && row.remoteId !== masterRemoteId) return null;
+  if (master === undefined && event?.remoteId !== masterRemoteId) return null;
   const days = others.filter((state) => state !== master).flatMap(storedEvent);
-  const meetings = master === undefined ? [event, ...days] : [...storedEvent(master), event, ...days];
+  const given = event === null ? [] : [event];
+  const meetings = master === undefined ? [...given, ...days] : [...storedEvent(master), ...given, ...days];
   const copies: EventCalendarFacts[] = [];
   for (const meeting of meetings) {
     const copy = await readCopyFacts(client, ids, row.calendarItemId, meeting);
@@ -434,4 +452,62 @@ export async function readSeriesCopyFacts(
   if (own === undefined) return null;
   const lock = CALENDAR_LOCKS.find((candidate) => copies.some((copy) => copy.lock === candidate)) ?? null;
   return { ...own, lock };
+}
+
+/** Tells the member the value of theirs that a run which stopped took, and could not tell, once the space has it. */
+export async function tellResumed(
+  client: PoolClient,
+  { accountItemId, ids }: CalendarSyncApplyInput,
+  change: BoundChange,
+  notice: { isNoticeDue: boolean; spaceEventId: string } | null,
+): Promise<void> {
+  if (notice?.isNoticeDue !== true) return;
+  const { row, binding } = change.live;
+  const [name, version] =
+    change.kind === "cancel"
+      ? [lastFieldsOf(row).name, deletedVersionOf(row)]
+      : [change.event.fields.name, overwrittenVersionOf(change.event)];
+  const calendar = { calendarItemId: row.calendarItemId, spaceId: binding.spaceId, accountItemId, ids };
+  await notifyOverwritten(client, calendar, notice.spaceEventId, name, version);
+}
+
+/** What `tellResumed` has to tell of an applied change. */
+export function resumedNotice({ resumed, spaceEventId }: Extract<BoundSpaceOutcome, { kind: "applied" }>) {
+  if (resumed === undefined) return null;
+  return { isNoticeDue: resumed.isNoticeDue, spaceEventId: spaceEventId ?? resumed.change.live.row.spaceEventId };
+}
+
+/** Stores the state in the place of another one the calendar has of the same item of the space. */
+export async function insertInPlace(client: PoolClient, state: BoundRemoteEvent): Promise<void> {
+  const { calendarItemId, spaceTenantId, spaceEventId } = state;
+  const former = await getBoundEventRemoteStateOfSpaceEvent(client, spaceTenantId, spaceEventId, calendarItemId);
+  if (former !== null) await deleteBoundEventRemoteStates(client, calendarItemId, [former.remoteId]);
+  await insertBoundEventRemoteState(client, state);
+}
+
+/**
+ * Stores the state of an exception as the run that stopped would have, joined to the item that this made or found, so that
+ * the push that waits there merges the provider's next version against it. It has no ETag: that push reads the provider.
+ */
+export async function joinStopped(
+  client: PoolClient,
+  input: CalendarSyncApplyInput,
+  change: BoundChange,
+  state: BoundRemoteEvent,
+  { isNoticeDue, replaced }: { isNoticeDue: boolean; replaced: readonly ReplacedNotice[] },
+): Promise<void> {
+  const { calendarItemId, remoteId, spaceEventId } = state;
+  await lockItemForShare(client, input.ids.calendarsDatabaseId, calendarItemId);
+  const [current] = await listBoundEventRemoteStates(client, [calendarItemId], [remoteId]);
+  if (current?.nonce !== state.nonce) return;
+  await tellResumed(client, input, change, { isNoticeDue, spaceEventId });
+  const calendar = {
+    calendarItemId,
+    spaceId: change.live.binding.spaceId,
+    accountItemId: input.accountItemId,
+    ids: input.ids,
+  };
+  await notifyReplaced(client, calendar, replaced);
+  await deleteBoundEventRemoteStates(client, calendarItemId, [remoteId]);
+  await insertInPlace(client, { ...state, etag: null, nonce: newSyncNonce() });
 }

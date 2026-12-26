@@ -166,7 +166,7 @@ one:
   `JournalFeatureTests`, `AlldotsTests`, each from its target's `Tests/`), all
   hosted in the app and run by the `Alldots` scheme on a reserved iOS simulator; those
   of the Mac app (`Modules/Mac/*`, `AlldotsMacTests`) run on the Mac with
-  `mobile/scripts/mac-tests`, as `CoreKitTests` and `DesignSystemTests` also do;
+  `mobile/scripts/mac-tests`, as `CoreKitTests`, `DesignSystemTests` and `ItemMovesTests` also do;
   `NoteEditorTests` run only on the simulator. `CoreKitTests` drive the real Kotlin ViewModels and check
   every mapping branch of the bridges with Kotlin values; the feature tests
   use `ScriptedScreenModel`; `AlldotsTests` show the real `AppScene` in a

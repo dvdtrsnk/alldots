@@ -5,7 +5,7 @@ import { ForbiddenError, NotFoundError } from "../errors.js";
 import { publishProjectAgentInvalidation } from "../projectAgent/projectAgentInvalidation.js";
 import type { HeartbeatRuleKindRegistry } from "./rule.js";
 import {
-  lockHeartbeatForManualFire,
+  lockHeartbeatForWrite,
   setHeartbeatEnabled,
   updateHeartbeatName,
   updateHeartbeatRule,
@@ -53,7 +53,7 @@ export function createSetHeartbeatEnabledRouteHandler(pool: Pool, dependencies: 
     if (rule !== undefined) requireValidRule(rule, ruleKinds);
     const heartbeat = await withTransaction(pool, async (client) => {
       assertMemberMayWrite();
-      let current = requireStored(await lockHeartbeatForManualFire(client, id, null, ruleKinds));
+      let current = requireStored(await lockHeartbeatForWrite(client, id, ruleKinds));
       if (current.origin === "system")
         throw new ForbiddenError("System heartbeat cannot be changed", undefined, "owner_violation");
       if (name !== undefined) current = requireStored(await updateHeartbeatName(client, id, name, ruleKinds));

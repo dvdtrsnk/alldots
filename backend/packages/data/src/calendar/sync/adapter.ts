@@ -103,6 +103,11 @@ export interface RemoteEvent {
    * that they were read, so whoever stores the answer keeps the former one (`mergedEtagOf`).
    */
   hasUnreadOverrides?: true;
+  /**
+   * Only in an answer of `getEvent` for an exception, never stored with it: the provider's own text of the exception,
+   * which `putEvent` takes for a new one. CalDAV alone gives it.
+   */
+  component?: string;
 }
 
 /** An answer to an invitation, as the account's attendee gives it at the provider. */
@@ -172,6 +177,9 @@ export interface PutRemoteEventResult extends RemoteEventRef {
   icalUid?: string | null;
 }
 
+/** The longest `component` an adapter answers with; a longer one is left out. */
+export const MAX_EVENT_COMPONENT_LENGTH = 1_000_000;
+
 const MAX_ICAL_UID_LENGTH = 2048;
 
 /** The UID of a write's answer as a read reports it: `null` for a missing one or one longer than a sync stores. */
@@ -208,6 +216,11 @@ interface RemoteEventContent {
    * only a repeat with the same fields (its `transactionId`).
    */
   createKey?: string | null;
+  /**
+   * For a new override (`seriesRef`): the `component` a `getEvent` once answered for an exception of this occurrence,
+   * whose content beside `fields` the new one keeps. Providers that give no such text ignore it.
+   */
+  component?: string | null;
 }
 
 /**

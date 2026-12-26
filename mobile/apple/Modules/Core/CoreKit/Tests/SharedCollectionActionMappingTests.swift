@@ -100,12 +100,13 @@ final class SharedCollectionActionMappingTests: XCTestCase {
     func testCollectionMapsTheEffect() {
         XCTAssertEqual(
             SharedCollectionScreenModel.effect(
-                SharedSDK.CollectionEffectOpenItem(itemId: "p1", databaseKey: "projects")
+                SharedSDK.CollectionEffectOpenItem(itemId: "p1", databaseKey: "projects", spaceId: nil)
             ),
             .openItem(itemId: "p1", databaseKey: "projects")
         )
         XCTAssertEqual(
-            SharedCollectionScreenModel.effect(SharedSDK.CollectionEffectOpenItem(itemId: "p1", databaseKey: nil)),
+            SharedCollectionScreenModel.effect(SharedSDK.CollectionEffectOpenItem(itemId: "p1", databaseKey: nil,
+                spaceId: nil)),
             .openItem(itemId: "p1", databaseKey: nil)
         )
         XCTAssertEqual(
@@ -175,14 +176,14 @@ final class SharedCollectionActionMappingTests: XCTestCase {
             databaseKey: "companies",
             title: "Novák Web",
             color: "#5856D6",
-            path: []
+            path: [], spaceId: nil, isShared: false
         )
         let nested = SharedSDK.TargetView(
             id: "c",
             databaseKey: "projects",
             title: "Child",
             color: nil,
-            path: ["Parent", "Child"]
+            path: ["Parent", "Child"], spaceId: nil, isShared: false
         )
         XCTAssertEqual(CoreKit.FieldContent(SharedSDK.FieldContentEmpty.shared), .empty)
         XCTAssertEqual(CoreKit.FieldContent(SharedSDK.FieldContentText(text: "x")), .text("x"))

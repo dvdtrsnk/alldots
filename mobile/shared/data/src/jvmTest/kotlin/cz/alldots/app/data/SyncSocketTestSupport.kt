@@ -4,28 +4,34 @@ import cz.alldots.app.core.InMemorySessionStorage
 import cz.alldots.app.core.StoredSession
 import cz.alldots.app.domain.SyncChanges
 import cz.alldots.app.domain.SyncTopic
+import cz.alldots.app.domain.note.PageChanges
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
+import io.ktor.server.application.ApplicationCall
 import io.ktor.server.application.ApplicationCallPipeline
 import io.ktor.server.application.call
 import io.ktor.server.application.install
 import io.ktor.server.cio.CIO
 import io.ktor.server.engine.EmbeddedServer
 import io.ktor.server.engine.embeddedServer
+import io.ktor.server.request.httpMethod
 import io.ktor.server.request.path
+import io.ktor.server.request.receiveText
 import io.ktor.server.response.respond
 import io.ktor.server.response.respondText
 import io.ktor.server.routing.Routing
 import io.ktor.server.routing.get
 import io.ktor.server.routing.patch
 import io.ktor.server.routing.post
+import io.ktor.server.routing.put
 import io.ktor.server.routing.routing
 import io.ktor.server.websocket.DefaultWebSocketServerSession
 import io.ktor.server.websocket.WebSockets
 import io.ktor.server.websocket.webSocket
 import io.ktor.websocket.CloseReason
+import io.ktor.websocket.close
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -34,12 +40,12 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
-import kotlinx.coroutines.withTimeoutOrNull
 import java.net.ServerSocket
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.AfterTest
-import kotlin.test.assertNull
+import kotlin.test.BeforeTest
 
 internal const val WAIT_MILLIS = 10_000L
 
@@ -61,6 +67,7 @@ internal class OfflineWindow(
     val layer: OfflineLayer,
     val api: AuthenticatedApi,
     val socket: SyncSocket,
+    val pages: PageChanges,
 )
 
 /**
@@ -98,7 +105,7 @@ internal class FakeSyncServer(val port: Int) {
     val spaceSchemas = ConcurrentHashMap<String, String>()
 
     /** What `GET /api/spaces/<id>/api/sync/changes` answers for the space, `404` without one. */
-    val spaceChanges = ConcurrentHashMap<String, (since: String?) -> String>()
+    val spaceChanges = ConcurrentHashMap<String, suspend (since: String?) -> String>()
 
     /** Each catch-up of a space: its id and the `since` it was asked for, empty for none. */
     val spaceChangesAsked = Channel<Pair<String, String>>(Channel.UNLIMITED)
@@ -108,6 +115,35 @@ internal class FakeSyncServer(val port: Int) {
 
     /** The reads of the page of [PAGE_ITEM], by the space it was asked in, empty for the personal tenant. */
     val pageReads = ConcurrentHashMap<String, AtomicInteger>()
+    /** Every request but the upgrade of the socket, as `METHOD path`. */
+    val requests = CopyOnWriteArrayList<String>()
+
+    /** What `GET /api/sync/connect` answers for the `since` it was asked for; `404` while it is not set. */
+    @Volatile var connectReply: ((since: String?) -> String)? = null
+
+    /** The status [connectReply] is answered with, and how long the answer takes. */
+    @Volatile var connectStatus: HttpStatusCode = HttpStatusCode.OK
+    @Volatile var connectStallMillis = 0L
+    val connectsAsked = Channel<String>(Channel.UNLIMITED)
+
+    /** The root project of each space that names one, and the member's role in it, `editor` without one. */
+    val spaceProjects = ConcurrentHashMap<String, String>()
+    val spaceRoles = ConcurrentHashMap<String, String>()
+
+    /** The status `GET /api/spaces` answers, the list only for `200`. */
+    @Volatile var spacesStatus: HttpStatusCode = HttpStatusCode.OK
+
+    /** How long a read of an item of a space waits before it is answered. */
+    @Volatile var itemStallMillis = 0L
+
+    /** The spaces whose shared project came back to the person: a read of an item of one of them answers `410`. */
+    val returned = ConcurrentHashMap.newKeySet<String>()
+
+    /** Answers every write of an item and of a page with a server error. */
+    @Volatile var writesDown = false
+
+    /** Each write of an item or a page that was taken, as `METHOD path body`. */
+    val written = CopyOnWriteArrayList<String>()
     private var server: EmbeddedServer<*, *>? = null
 
     fun start() {
@@ -122,7 +158,14 @@ internal class FakeSyncServer(val port: Int) {
                     finish()
                 }
             }
+            intercept(ApplicationCallPipeline.Plugins) {
+                val path = call.request.path()
+                if (path != "/api/sync") requests.add("${call.request.httpMethod.value} $path")
+            }
             routing {
+                connectRoute()
+                writeRoutes("")
+                writeRoutes("/api/spaces/{space}")
                 get("/api/schema") {
                     schemaReads.incrementAndGet()
                     call.respondText(schema, ContentType.Application.Json)
@@ -137,16 +180,7 @@ internal class FakeSyncServer(val port: Int) {
                 patch("/api/app-modules") {
                     call.respondText(appModulesBody(books), ContentType.Application.Json)
                 }
-                get("/api/sync/changes") {
-                    val since = call.request.queryParameters["since"]
-                    changesAsked.send(since.orEmpty())
-                    val answer = syncChanges
-                    if (answer == null) {
-                        call.respond(HttpStatusCode.NotFound)
-                    } else {
-                        call.respondText(answer(since), ContentType.Application.Json)
-                    }
-                }
+                changesRoute()
                 spaceRoutes()
                 post(BOOKS_QUERY) {
                     booksReads.incrementAndGet()
@@ -167,19 +201,67 @@ internal class FakeSyncServer(val port: Int) {
         }.start(wait = false)
     }
 
+    private fun Routing.changesRoute() = get("/api/sync/changes") {
+        val since = call.request.queryParameters["since"]
+        changesAsked.send(since.orEmpty())
+        val answer = syncChanges
+        if (answer == null) {
+            call.respond(HttpStatusCode.NotFound)
+        } else {
+            call.respondText(answer(since), ContentType.Application.Json)
+        }
+    }
+
     private fun Routing.pageRoute(form: String) = get("$form/api/items/$PAGE_ITEM/page.md") {
         pageReads.getOrPut(call.parameters["space"].orEmpty()) { AtomicInteger() }.incrementAndGet()
         call.response.headers.append(HttpHeaders.ETag, "\"v1\"")
         call.respondText("Text")
     }
 
+    private fun Routing.connectRoute() = get("/api/sync/connect") {
+        val since = call.request.queryParameters["since"]
+        connectsAsked.send(since.orEmpty())
+        if (connectStallMillis > 0) delay(connectStallMillis)
+        val answer = connectReply
+        if (answer == null) {
+            call.respond(HttpStatusCode.NotFound)
+        } else {
+            call.respondText(answer(since), ContentType.Application.Json, connectStatus)
+        }
+    }
+
+    private fun Routing.writeRoutes(form: String) {
+        suspend fun ApplicationCall.write(body: String) {
+            if (writesDown) return respond(HttpStatusCode.ServiceUnavailable)
+            written.add("${request.httpMethod.value} ${request.path()} $body")
+            response.headers.append(HttpHeaders.ETag, "\"v2\"")
+            respondText("{}", ContentType.Application.Json)
+        }
+        patch("$form/api/items/{item}") { call.write(call.receiveText()) }
+        put("$form/api/items/$PAGE_ITEM/page.md") { call.write(call.receiveText()) }
+    }
+
+    /** The space as the list and the connect answer of it name it. */
+    fun spaceJson(id: String): String {
+        val project = spaceProjects[id]?.let { ""","project":{"id":"$it","name":"S"}""" }.orEmpty()
+        val role = spaceRoles[id] ?: "editor"
+        return """{"id":"$id","role":"$role","timezone":"UTC","name":"S","locale":"en"$project}"""
+    }
+
     private fun Routing.spaceRoutes() {
+        get("/api/spaces/{space}/api/items/{item}") {
+            val space = call.parameters["space"].orEmpty()
+            if (itemStallMillis > 0) delay(itemStallMillis)
+            if (space !in returned) return@get call.respond(HttpStatusCode.NotFound)
+            val item = "10000000-0000-4000-8000-000000000001"
+            val body = """{"error":{"code":"item_moved","details":{"itemId":"$item","spaceId":null}}}"""
+            call.respondText(body, ContentType.Application.Json, HttpStatusCode.Gone)
+        }
         pageRoute("")
         pageRoute("/api/spaces/{space}")
         get("/api/spaces") {
-            val listed = spaces.joinToString(",") {
-                """{"id":"$it","role":"editor","timezone":"UTC","name":"S","locale":"en"}"""
-            }
+            if (spacesStatus != HttpStatusCode.OK) return@get call.respond(spacesStatus)
+            val listed = spaces.joinToString(",") { spaceJson(it) }
             call.respondText("""{"spaces":[$listed]}""", ContentType.Application.Json)
         }
         get("/api/spaces/{space}/api/schema") {
@@ -222,6 +304,9 @@ internal class FakeSyncServer(val port: Int) {
  * socket raised. [socket] is the window without an offline layer, [offlineWindow] makes one with it.
  */
 internal abstract class SyncSocketHarness {
+    /** How the connect route of the server answers in a test; not set, it answers `404`. */
+    protected open fun breakConnect(server: FakeSyncServer) = Unit
+
     protected val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     protected val server = FakeSyncServer(ServerSocket(0).use { it.localPort })
     protected val storage = InMemorySessionStorage()
@@ -236,6 +321,8 @@ internal abstract class SyncSocketHarness {
         reconnectDelay = { 50L },
         coalesceMillis = 200L,
     )
+
+    @BeforeTest fun breakTheConnectRoute() = breakConnect(server)
 
     init {
         raises.forEach { (topic, channel) -> scope.launch { changes.changes(topic).collect { channel.send(Unit) } } }
@@ -259,15 +346,22 @@ internal abstract class SyncSocketHarness {
         return count
     }
 
-    protected suspend fun connection() = withTimeout(WAIT_MILLIS) { server.connections.receive() }
+    private var lastConnection: DefaultWebSocketServerSession? = null
+
+    protected suspend fun connection() =
+        withTimeout(WAIT_MILLIS) { server.connections.receive() }.also { lastConnection = it }
+
+    /** How long a read of a connect waits in the windows of a test. */
+    protected open val connectTimeoutMillis: Long = APP_MODULES_READ_TIMEOUT_MILLIS
 
     protected fun offlineWindow(
-        readTimeoutMillis: Long = APP_MODULES_READ_TIMEOUT_MILLIS,
+        readTimeoutMillis: Long = connectTimeoutMillis,
         directory: String = newTestDirectory(),
     ): OfflineWindow {
         val store = OfflineStore(directory)
         val layer = OfflineLayer(store, scope)
         val api = AuthenticatedApi(ApiClient(), storage, offline = layer) { rejected += 1 }
+        val pages = PageChanges()
         val socket = SyncSocket(
             api,
             changes,
@@ -275,9 +369,10 @@ internal abstract class SyncSocketHarness {
             { 50L },
             200L,
             layer,
+            pages,
             appModulesReadTimeoutMillis = readTimeoutMillis,
         )
-        return OfflineWindow(store, layer, api, socket)
+        return OfflineWindow(store, layer, api, socket, pages)
     }
 
     protected suspend fun OfflineWindow.readBooks() = api.send(HttpMethod.Post, BOOKS_QUERY, body = "{}")
@@ -287,13 +382,29 @@ internal abstract class SyncSocketHarness {
         return store.answers.answer(accountKey(checkNotNull(storage.load())), key)
     }
 
-    /** The server goes away, [change] happens while it is away, and the window's socket connects again. */
+    /**
+     * The server closes the socket of [connection], [change] happens before the window connects again. The server is
+     * not restarted: a request the client then sends on a connection of the old one gets no answer, and the window
+     * reads everything again as after a time offline.
+     */
     protected suspend fun whileTheSocketIsDown(change: () -> Unit) {
-        server.stop()
-        assertNull(withTimeoutOrNull(QUIET_MILLIS) { server.connections.receive() })
         change()
-        server.start()
+        checkNotNull(lastConnection).close()
         connection()
         everyTopicRaised()
     }
+}
+
+internal fun FakeSyncServer.failConnect() {
+    connectReply = { "{}" }
+    connectStatus = HttpStatusCode.InternalServerError
+}
+
+internal fun FakeSyncServer.garbleConnect() {
+    connectReply = { """{"tenants":[{"tenant":"personal"}]}""" }
+}
+
+internal fun FakeSyncServer.stallConnect() {
+    connectReply = { "{}" }
+    connectStallMillis = 1_500L
 }

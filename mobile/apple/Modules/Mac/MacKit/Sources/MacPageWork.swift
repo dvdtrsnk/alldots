@@ -36,6 +36,9 @@ public final class MacPageWork {
         self.leaves = leaves
     }
 
+    /// Whether a write of a page is on its way.
+    public var isWriting: Bool { writes > 0 }
+
     // MARK: - Methods
     fileprivate func follow(_ editing: MacEditing) {
         editings.removeAll { $0.editing == nil || $0.editing === editing }

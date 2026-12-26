@@ -1,12 +1,16 @@
 package cz.alldots.app.presentation
 
 import cz.alldots.app.core.FailureKind
+import cz.alldots.app.core.ItemMoveAudience
+import cz.alldots.app.core.ItemMoveRefusal
+import cz.alldots.app.core.ProjectRef
 import cz.alldots.app.core.ProjectTreeRefusal
 import cz.alldots.app.domain.PROJECT_TREE_MAX_DEPTH
 import cz.alldots.app.domain.ProjectMoveOutcome
 import cz.alldots.app.domain.RepositoryResult
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
@@ -336,4 +340,81 @@ class CollectionProjectMovesTest : ProjectSectionsTestBase() {
             assertEquals(listOf("p4@0-", "p5@1"), vm.layout().last().second)
             vm.close()
         }
+
+    // A move that leaves the tenant of the project.
+
+    private val moves = FakeItemMoves()
+
+    private fun TestScope.openWithMoves(): CollectionViewModel {
+        serve()
+        val factory = CollectionViewModelFactory(fake, fake, items = work.itemRepository, moves = moves)
+        val vm = factory.collectionViewModel(CollectionTarget.Whole("projects", null))
+        runCurrent()
+        return vm
+    }
+
+    private val sharedParent = ProjectRef("p2", "Child project", spaceId = "space-a")
+
+    @Test fun `a move to another tenant puts the row back and moves only once confirmed`() = runTest(dispatcher) {
+        fake.moveProjectAnswer = { RepositoryResult.Content(ProjectMoveOutcome.NeedsItemMove(sharedParent)) }
+        val vm = openWithMoves()
+
+        vm.move("p4", "p2")
+        runCurrent()
+
+        assertEquals(startLayout, vm.layout())
+        assertEquals(ItemMoveAudience.OTHERS_SEE, vm.state.value.move.offer?.audience)
+        assertEquals(listOf("preview p4 p2"), moves.calls)
+
+        vm.onAction(CollectionAction.ConfirmMove)
+        runCurrent()
+
+        assertEquals(listOf("preview p4 p2", "move p4 p2 Space(id=space-a)"), moves.calls)
+        assertEquals(ItemMoveView(), vm.state.value.move)
+        vm.close()
+    }
+
+    @Test fun `a dismissed move to another tenant writes nothing`() = runTest(dispatcher) {
+        fake.moveProjectAnswer = { RepositoryResult.Content(ProjectMoveOutcome.NeedsItemMove(sharedParent)) }
+        val vm = openWithMoves()
+        vm.move("p4", "p2")
+        runCurrent()
+
+        vm.onAction(CollectionAction.DismissMove)
+        vm.onAction(CollectionAction.ConfirmMove)
+        runCurrent()
+
+        assertEquals(listOf("preview p4 p2"), moves.calls)
+        assertEquals(ItemMoveView(), vm.state.value.move)
+        assertEquals(startLayout, vm.layout())
+        vm.close()
+    }
+
+    @Test fun `clearing a parent that leaves the tenant asks first`() = runTest(dispatcher) {
+        fake.moveProjectAnswer = { RepositoryResult.Content(ProjectMoveOutcome.NeedsItemMove(null)) }
+        val vm = openWithMoves()
+
+        vm.onAction(CollectionAction.Tree.ClearParent("p2"))
+        runCurrent()
+
+        assertEquals(startLayout, vm.layout())
+        assertEquals(listOf("preview p2 null"), moves.calls)
+        assertNull(vm.state.value.move.offer?.projectId)
+        vm.close()
+    }
+
+    @Test fun `each refusal of sharing is shown and nothing is moved`() = runTest(dispatcher) {
+        ItemMoveRefusal.entries.forEach { refusal ->
+            fake.moveProjectAnswer = { RepositoryResult.Content(ProjectMoveOutcome.RefusedBySharing(refusal)) }
+            val vm = openWithMoves()
+
+            vm.move("p4", "p2")
+            runCurrent()
+
+            assertEquals(ItemMoveView(refusal = refusal), vm.state.value.move, "$refusal")
+            assertEquals(startLayout, vm.layout(), "$refusal")
+            vm.close()
+        }
+        assertTrue(moves.calls.isEmpty())
+    }
 }
