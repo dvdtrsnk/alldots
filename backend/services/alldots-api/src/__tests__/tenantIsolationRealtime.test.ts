@@ -990,7 +990,7 @@ const scopeWrites: ScopeWrite[] = [
     from: "a tool grant of the tenant's project",
     rollBack: true,
     write: async (fixture, rollBack) => {
-      const projectItemId = randomUUID();
+      const projectItemId = await runInTenant(fixture.tenantId, () => createTestProjectItem(pool));
       const registration = await runInTenant(fixture.tenantId, () =>
         upsertMcpToolRegistration(pool, { mcpServerItemId: randomUUID(), toolName: "search_web", toolSchema: {} }),
       );
@@ -2271,7 +2271,8 @@ describe("realtime isolation across two tenants", () => {
         [world.spaceId],
       );
       const created = await rest("POST", member.cookie, inSpace(world, `/api/databases/${rows[0]?.id}/items`), {
-        properties: { name: "A task of the space" },
+        // Nobody's, so that the end of the member's membership writes nothing to the task.
+        properties: { name: "A task of the space", assignees: [] },
       });
       expect(created.status).toBe(201);
       const task: unknown = await created.json();
