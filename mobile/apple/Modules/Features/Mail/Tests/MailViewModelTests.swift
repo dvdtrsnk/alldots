@@ -217,6 +217,7 @@ final class MailRouterSpy: MailRouting {
         case .new: calls.append("compose new")
         case .reply(let source, let mailbox, _): calls.append("compose reply \(source) \(mailbox)")
         case .draft(let id): calls.append("compose draft \(id)")
+        case .projectReply(let replyTo, _, _): calls.append("compose project reply \(replyTo.emailId)")
         }
     }
 

@@ -2,8 +2,10 @@ package cz.alldots.app.presentation
 
 import cz.alldots.app.core.FailureKind
 import cz.alldots.app.domain.MailDraft
+import cz.alldots.app.domain.MailDraftReaders
 import cz.alldots.app.domain.MailDraftRepository
 import cz.alldots.app.domain.MailSentDraft
+import cz.alldots.app.domain.MailSpaceProject
 import cz.alldots.app.domain.MailWrite
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.mailAttempt
@@ -21,6 +23,8 @@ internal class MailSempDraftFlow(
     private val host: FlowHost<MailThreadState, MailThreadEffect>,
     private val threadId: String,
     private val drafts: MailDraftRepository,
+    private val readers: MailDraftReaders,
+    private val linked: () -> List<MailSpaceProject>,
     private val reload: () -> Unit,
 ) {
     private var draft: MailDraft? = null
@@ -29,8 +33,19 @@ internal class MailSempDraftFlow(
     private var isGiven = false
 
     /** How often the draft was replaced or written here: what was read before the last time is older than it. */
-    private var changes = 0
+    var changes = 0
+        private set
     private var givenJob: Job? = null
+
+    /**
+     * The names of those who will read [shown] in a conversation linked to [links]. One that cannot be read now stays
+     * as it is shown: the send reads it again.
+     */
+    suspend fun seenIn(shown: MailDraft?, links: List<MailSpaceProject>): List<String> {
+        if (shown == null) return emptyList()
+        val names = mailAttempt { readers.names(shown, links) }
+        return (names as? RepositoryResult.Content)?.value ?: host.state.seenIn
+    }
 
     fun onAction(action: MailThreadAction.Drafting) = when (action) {
         is MailThreadAction.ShowDraft -> showGiven(action.draftId)
@@ -53,9 +68,15 @@ internal class MailSempDraftFlow(
         }
     }
 
-    /** Takes the draft a load of the thread found and answers the one to show. */
-    fun show(loaded: MailDraft?): MailDraft? {
-        if (loaded == draft) return loaded
+    /** The draft that [show] of [loaded] answers. */
+    fun upcoming(loaded: MailDraft?): MailDraft? = if (loaded == null && isGiven) draft else loaded
+
+    /**
+     * Takes the draft a load of the thread found and answers the one to show. It read the draft after [asOf] changes;
+     * one that was replaced or written since is kept.
+     */
+    fun show(loaded: MailDraft?, asOf: Int): MailDraft? {
+        if (asOf != changes || loaded == draft) return draft
         changes += 1
         if (loaded != null || !isGiven) {
             draft = loaded
@@ -78,16 +99,33 @@ internal class MailSempDraftFlow(
             if (given != null && given.isOfferable() && given.threadId == threadId) {
                 draft = given
                 isGiven = true
-                host.update { it.copy(draft = given.toSempDraft()) }
+                val shownAt = changes
+                val names = seenIn(given, linked())
+                ensureActive()
+                // A load of the thread or a write brought another version of it while the readers were read.
+                if (shownAt != changes) return@launch
+                host.update { it.copy(draft = given.toSempDraft(), seenIn = names) }
             } else if ((answer.isGone() || given?.isSent == true) && draft?.id == draftId) {
                 draft = null
                 isGiven = false
-                host.update { it.copy(draft = null) }
+                host.update { it.copy(draft = null, seenIn = emptyList()) }
             }
         }
     }
 
     private fun send(body: String) = changing { current ->
+        val seen = mailAttempt { readers.again(current) }
+        currentCoroutineContext().ensureActive()
+        if (seen !is RepositoryResult.Content) {
+            failed(MailWrite.Failed((seen as? RepositoryResult.Failure)?.kind))
+            return@changing
+        }
+        val isNews = !host.state.seenIn.containsAll(seen.value)
+        host.update { it.copy(seenIn = seen.value) }
+        if (isNews) {
+            host.update { it.copy(sendPhase = MailSendPhase.IDLE) }
+            return@changing
+        }
         val sent: MailWrite<MailSentDraft> = when (val saved = drafts.saveBody(current, body)) {
             is MailWrite.Done -> {
                 draft = saved.value
@@ -101,7 +139,8 @@ internal class MailSempDraftFlow(
                 draft = null
                 isGiven = false
                 val done = MailSendPhase.SENT
-                host.update { it.copy(sendPhase = done, sentFrom = sent.value.mailboxName, draft = null) }
+                val from = sent.value.mailboxName
+                host.update { it.copy(sendPhase = done, sentFrom = from, draft = null, seenIn = emptyList()) }
                 reload()
             }
             is MailWrite.Failed -> failed(sent)

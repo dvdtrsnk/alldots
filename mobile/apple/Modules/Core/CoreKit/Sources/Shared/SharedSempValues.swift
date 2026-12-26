@@ -119,6 +119,19 @@ extension SharedSDK.SempTargetKind {
 // MARK: - SempTarget
 extension SempTarget {
 
+    init(_ target: SharedSDK.SempTarget) {
+        self.init(
+            kind: SempTargetKind(target.kind),
+            title: target.title,
+            meta: target.meta,
+            itemId: target.itemId,
+            databaseId: target.databaseId,
+            mailThreadId: target.mailThreadId,
+            runId: target.runId,
+            spaceId: target.spaceId
+        )
+    }
+
     var shared: SharedSDK.SempTarget {
         SharedSDK.SempTarget(
             kind: kind.shared,

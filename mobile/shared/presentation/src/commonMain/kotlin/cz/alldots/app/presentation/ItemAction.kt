@@ -1,6 +1,19 @@
 package cz.alldots.app.presentation
 
 sealed interface ItemAction {
+    /** Brings what [ItemState.bring] asks about into the shared project and links the copy. */
+    data object ConfirmBring : ItemAction
+
+    /** Writes the person's own link instead, which only they see. */
+    data object LinkOnlyForMe : ItemAction
+
+    data object DismissBring : ItemAction
+
+    /** Takes the health record of [ItemState.question] out of its project for everybody. */
+    data object ConfirmTakeOut : ItemAction
+
+    data object DismissTakeOut : ItemAction
+
     data object Retry : ItemAction
 
     /** Reads the item again over what is on screen, for when the screen appears again. */
@@ -128,10 +141,13 @@ sealed interface ItemAction {
     }
 
     sealed interface Navigate : ItemAction {
-        data class OpenRelated(val databaseId: String) : Navigate
+        data class OpenRelated(val databaseId: String, val projectId: String? = null) : Navigate
         data class OpenTarget(val id: String, val databaseKey: String?) : Navigate
 
         /** Opens an item only the person sees, in their own tenant. */
         data class OpenPersonalLink(val itemId: String, val databaseKey: String?) : Navigate
+
+        /** Opens a page of [ItemState.returnedPages] as a subpage of the notes opens. */
+        data class OpenReturnedPage(val id: String) : Navigate
     }
 }

@@ -2,6 +2,7 @@ package cz.alldots.app.presentation
 
 import androidx.lifecycle.viewModelScope
 import cz.alldots.app.core.AppModuleKey
+import cz.alldots.app.core.EntityRef
 import cz.alldots.app.core.FailureKind
 import cz.alldots.app.core.ItemKind
 import cz.alldots.app.core.ItemMoveRefusal
@@ -36,11 +37,7 @@ import cz.alldots.app.domain.WorkItem
 import cz.alldots.app.domain.holding
 import cz.alldots.app.domain.isInDayOf
 import cz.alldots.app.domain.movesToAnotherTenant
-import cz.alldots.app.domain.pathMatches
-import cz.alldots.app.domain.projectsOf
 import cz.alldots.app.domain.spaceId
-import cz.alldots.app.domain.tenant
-import cz.alldots.app.domain.then
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -53,6 +50,8 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlin.experimental.ExperimentalObjCRefinement
 import kotlin.native.HiddenFromObjC
+
+private const val PEOPLE_RELATION = "people"
 
 /**
  * What the Podrobnosti sheet is made of: one item, the catalogs it picks from, the signal to the open lists, an
@@ -152,11 +151,24 @@ class ItemDetailsViewModel internal constructor(
 ) {
     private var item: WorkItem? = null
     private var choices: Choices? = null
+    private var ownChoices: List<EntityRef> = emptyList()
     private var names: MemberNames? = null
     private var loadJob: Job? = null
-    private var timezone: String? = null
-    private var zoneJob: Job? = null
-    private var choicesJob: Job? = null
+    private val host = FlowHost<ItemDetailsState, ItemDetailsEffect>(
+        viewModelScope, { state.value }, { update(it) }, { emit(it) },
+    )
+    private val zone = ItemDetailsZone(host, dependencies.foreignZone)
+    private val choiceFlow = ItemDetailsChoicesFlow(
+        host, dependencies,
+        ItemDetailsChoiceCallbacks(
+            current = { choices }, ownPeople = ::ownPeople, setOwn = { ownChoices = it },
+            setHandMade = { handMadeSpace = it },
+            finished = { found ->
+                if (found != null) choices = found
+                publish(choicesFailed = found == null)
+            },
+        ),
+    )
     private val writes = ItemDetailsWrites(viewModelScope)
     private var pendingWrites = 0
 
@@ -167,11 +179,15 @@ class ItemDetailsViewModel internal constructor(
     private val saving: Boolean
         get() = pendingWrites > 0 || habit?.saving == true || subtasks?.saving == true || meeting?.saving == true
 
-    /** The refusals of bound events in the space that this sheet shows no message for: from before it, or shown. */
-    private var seenRefusals = dependencies.access?.bindingRefusals?.value.orEmpty()
+    private val refusals = SheetRefusals(dependencies.access, { item.masterId(itemId) })
 
     /** The change waiting for the answer to [ItemDetailsState.askingScope]. */
     private var scoped: SheetChange? = null
+
+    private val bringing =
+        bringFlow(viewModelScope, dependencies.choices, { asked -> update { it.copy(bring = asked) } }) { kind ->
+            update { it.copy(notice = Failed(kind)) }
+        }
 
     /** What the writes left that were answered while later ones waited. */
     private val answered = AnsweredWrites()
@@ -185,8 +201,7 @@ class ItemDetailsViewModel internal constructor(
     /** The number of the repetition shown, and the version of the item that last showed the one before it. */
     private var repeatRevision = 0
     private var earlierRepeatVersion: String? = null
-    // An event of a space has no meeting: its attendance, invitations and participants stay personal.
-    private val meeting: EventAttendanceFlow? = if (kind == ItemKind.EVENT && dependencies.access == null) {
+    private val meeting: EventAttendanceFlow? = if (kind == ItemKind.EVENT) {
         EventAttendanceFlow(
             dependencies.attendance,
             viewModelScope,
@@ -229,7 +244,7 @@ class ItemDetailsViewModel internal constructor(
             ItemMergeFlow(
                 merges,
                 writes,
-                eventId = ::masterId,
+                eventId = { item.masterId(itemId) },
                 changed = { publish() },
                 merged = { event -> leaveFor(event) },
                 failed = { failure -> update { it.copy(notice = Failed(failure)) } },
@@ -242,7 +257,7 @@ class ItemDetailsViewModel internal constructor(
             ItemBindingFlow(
                 bindings,
                 viewModelScope,
-                eventId = ::masterId,
+                eventId = { item.masterId(itemId) },
                 members = { userIds ->
                     names = dependencies.directory?.namesFor(userIds, names) ?: names
                     names?.views(userIds).orEmpty()
@@ -307,7 +322,11 @@ class ItemDetailsViewModel internal constructor(
             update { it }
         }
         dependencies.access?.let { access ->
-            viewModelScope.launch { access.bindingRefusals.collect { showBindingRefusal() } }
+            viewModelScope.launch { access.bindingRefusals.collect { refusals.showBinding(host) } }
+            // The refused change is gone from what the device keeps, and the lock may be new, so both are read again.
+            viewModelScope.launch {
+                access.lockRefusals.collect { if (refusals.showLock(host) && item != null) reread() }
+            }
         }
         followAppModule(dependencies.enabledAppModules, AppModuleKey.HABITS) { enabled ->
             habitsEnabled = enabled
@@ -326,29 +345,35 @@ class ItemDetailsViewModel internal constructor(
                 inSpace = dependencies.access != null,
                 readOnly = readOnly,
                 ownValuesOfSeries = readOnly && item?.isUnstoredOccurrence == true,
-                timezone = timezone,
+                timezone = zone.value,
             )
         }
 
     @Suppress("CyclomaticComplexMethod") // One branch per action.
     override fun onAction(action: ItemDetailsAction) {
-        val locked = readOnly || calendarBinding?.locks(dependencies.directory?.me) == true
-        if (action.ignoredBy(this, locked)) return
+        if (action.ignoredBy(this, readOnly) || (calendarLocked && action.changesCalendar())) return
         when (action) {
             ItemDetailsAction.Retry -> load(silent = false)
-            ItemDetailsAction.DismissNotice -> update { it.copy(notice = null, bindingRefused = false) }
-            ItemDetailsAction.LoadChoices, is ItemDetailsAction.SearchProjects -> chooseProjects(action)
+            ItemDetailsAction.DismissNotice ->
+                update { it.copy(notice = null, bindingRefused = false, refusal = null) }
+            ItemDetailsAction.LoadChoices, is ItemDetailsAction.SearchProjects -> choiceFlow.choose(action)
             ItemDetailsAction.Delete ->
                 if (staying()) delete(undoable = true) { dependencies.items.delete(it.kind, it.id) }
             ItemDetailsAction.DeleteFollowing ->
                 if (staying()) delete(undoable = false) { dependencies.items.deleteFollowing(it) }
             // The change was asked for while the person could still make it: a locked sheet only ends the question.
-            is ItemDetailsAction.ApplyScope -> answerScope(action.scope.takeUnless { locked || !staying() })
+            is ItemDetailsAction.ApplyScope ->
+                answerScope(action.scope.takeUnless { readOnly || calendarLocked || !staying() })
             ItemDetailsAction.CancelScope -> answerScope(null)
             is ItemDetailsAction.AnswerAttendance, is ItemDetailsAction.Invite, is ItemDetailsAction.RemoveAttendee ->
                 meeting?.handle(action)
             is ItemDetailsAction.Subtasks -> subtasks?.handle(action)
             is ItemDetailsAction.OpenPerson -> emit(ItemDetailsEffect.ShowPerson(action.personId))
+            is ItemDetailsAction.TogglePerson ->
+                if (staying() && !bringsPerson(action.personId)) edit(action)
+            ItemDetailsAction.ConfirmBring -> bringing?.confirm()
+            ItemDetailsAction.LinkOnlyForMe -> bringing?.onlyForMe()
+            ItemDetailsAction.DismissBring -> bringing?.dismiss()
             is ItemDetailsAction.LoadShareProjects -> share?.loadProjects(action.spaceId)
             is ItemDetailsAction.ShareToSpace -> share?.share(action.spaceId, action.projectId, action.privateDetails)
             ItemDetailsAction.DismissShareRefusal -> share?.dismissRefusal()
@@ -366,7 +391,7 @@ class ItemDetailsViewModel internal constructor(
             is ItemDetailsAction.SetTimed, is ItemDetailsAction.SetEnded, is ItemDetailsAction.SetTimeFrom,
             is ItemDetailsAction.SetTimeTo, is ItemDetailsAction.SetAllDay, is ItemDetailsAction.SetRepeat,
             is ItemDetailsAction.SetRepeatRule, ItemDetailsAction.SkipOccurrence, is ItemDetailsAction.SetSeriesEnd,
-            is ItemDetailsAction.TogglePerson, is ItemDetailsAction.RemoveFile,
+            is ItemDetailsAction.RemoveFile,
             is ItemDetailsAction.Unlink, is ItemDetailsAction.Relink, is ItemDetailsAction.SetAssignees,
             is ItemDetailsAction.SetStart, is ItemDetailsAction.SetEnd, is ItemDetailsAction.SetAlert,
             is ItemDetailsAction.SetTravel, is ItemDetailsAction.SetUrl, is ItemDetailsAction.SelectCalendar,
@@ -375,6 +400,9 @@ class ItemDetailsViewModel internal constructor(
             is ItemDetailsAction.SelectProject -> if (staying()) selectProject(action)
         }
     }
+
+    /** Whether the fields the calendar holds cannot be changed; never for a task or a personal event. */
+    private val calendarLocked: Boolean get() = calendarBinding?.allowsCalendar == false
 
     /**
      * Whether the event stays where it is. While a share or an accepted merge takes it out of the personal calendar, or
@@ -407,9 +435,9 @@ class ItemDetailsViewModel internal constructor(
     }
 
     private fun selectOnceChosen(action: ItemDetailsAction.SelectProject) {
-        chooseProjects(ItemDetailsAction.LoadChoices)
+        choiceFlow.choose(ItemDetailsAction.LoadChoices)
         viewModelScope.launch {
-            choicesJob?.join()
+            choiceFlow.await()
             if (choices == null) {
                 update { it.copy(notice = Failed(FailureKind.UNAVAILABLE)) }
             } else if (staying()) {
@@ -441,12 +469,55 @@ class ItemDetailsViewModel internal constructor(
 
     private fun showMove(view: ItemMoveView) {
         // The move did not remove the item after all: the read that was ignored is made again.
-        val stayed = view.refusal != null || view.failure != null
-        if (!view.working && stayed && goneWhileMoving) {
+        if (!view.working && view.stayed && goneWhileMoving) {
             goneWhileMoving = false
             reread()
         }
         update { it.copy(move = view) }
+    }
+
+    /** Asks before a person of the person's own is shown to the members of a shared project; `false` for another. */
+    private fun bringsPerson(personId: String): Boolean {
+        val asking = bringing
+        val source = dependencies.choices?.copies
+        val spaceId = dependencies.choices?.own?.spaceId
+        val current = item?.takeIf { shown -> shown.people.none { it.id == personId } }
+        val found = ownChoices.firstOrNull { it.id == personId }
+        if (asking == null || source == null || spaceId == null) return false
+        return if (current == null || found == null) {
+            false
+        } else {
+            asking.ask(
+                BringRequest(
+                    itemId = personId,
+                    name = found.title,
+                    kind = BringKind.PERSON,
+                    spaceId = spaceId,
+                    link = { copy -> addCopy(EntityRef(copy.itemId, found.title), personId) },
+                    onlyForMe = { source.linkOwn(spaceId, current.id, PEOPLE_RELATION, personId) },
+                    finished = { load(silent = true) },
+                ),
+            )
+            true
+        }
+    }
+
+    /** Offers [copy] as a person of the project instead of the original and adds it to the item. */
+    private fun addCopy(copy: EntityRef, originalId: String): RepositoryResult<Unit> {
+        choices = choices?.let { it.copy(people = it.people + copy) }
+        ownChoices = ownChoices.filter { it.id != originalId }
+        publish()
+        edit(ItemDetailsAction.TogglePerson(copy.id))
+        return RepositoryResult.Content(Unit)
+    }
+
+    /** The person's own people with no copy in the shared project, none for a member who only reads. */
+    private suspend fun ownPeople(): List<EntityRef> {
+        val source = dependencies.choices?.copies
+        val spaceId = dependencies.choices?.own?.spaceId
+        if (source == null || spaceId == null || readOnly) return emptyList()
+        return (source.own(spaceId, PEOPLE_RELATION, "") as? RepositoryResult.Content)?.value.orEmpty()
+            .map { EntityRef(it.id, it.title) }
     }
 
     private fun edit(action: ItemDetailsAction) {
@@ -489,29 +560,9 @@ class ItemDetailsViewModel internal constructor(
         }
     }
 
-    /** Reads the zone beside the item, which shows without waiting for it; a failed read keeps what is shown. */
-    private fun readZone() {
-        val read = dependencies.foreignZone ?: return
-        zoneJob?.cancel()
-        zoneJob = viewModelScope.launch {
-            val zone = try {
-                read()
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (_: Exception) {
-                RepositoryResult.Failure(FailureKind.UNAVAILABLE)
-            }
-            ensureActive()
-            if (zone is RepositoryResult.Content) {
-                timezone = zone.value
-                update { it }
-            }
-        }
-    }
-
     private fun load(silent: Boolean) {
         if (left) return
-        readZone()
+        zone.read()
         loadJob?.cancel()
         if (!silent) update { it.copy(phase = ItemDetailsPhase.LOADING, failure = null) }
         val asOf = revision
@@ -551,7 +602,8 @@ class ItemDetailsViewModel internal constructor(
         answered.clear()
         hold(found)
         publish()
-        showBindingRefusal()
+        refusals.showBinding(host)
+        refusals.showLock(host)
         readBeside()
         habit?.refresh()
         subtasks?.refresh()
@@ -571,7 +623,7 @@ class ItemDetailsViewModel internal constructor(
      */
     private fun reread() {
         if (pendingWrites > 0 || left) return
-        readZone()
+        zone.read()
         loadJob?.cancel()
         val asOf = revision
         loadJob = viewModelScope.launch {
@@ -622,14 +674,14 @@ class ItemDetailsViewModel internal constructor(
             try {
                 // The answer is applied before the next write starts, so the next write names the version of this one.
                 writes.inTurn {
-                    val refusals = bindingRefusals()
+                    val before = refusals.count()
                     val latest = item ?: current
                     // A split moves the later occurrences by as far as the change moves this one, so it is measured
                     // from the occurrence as it was before the change, under the identity the writes before it left.
                     val target = if (following) {
                         current.copy(id = latest.id, version = latest.version)
                     } else {
-                        latest.copy(version = shownRepeatVersion(current, made) ?: latest.version)
+                        latest.copy(version = shownRepeatVersion(current, made, answered, itemId) ?: latest.version)
                     }
                     // Only a space compares; a personal split moves the series from where the occurrence is by now.
                     val seen = replacedBy(made, over).takeIf { dependencies.access != null }
@@ -653,7 +705,7 @@ class ItemDetailsViewModel internal constructor(
                             made.shown?.let { notMade[change] = notMade[it] ?: it }
                             habit?.repeatFailed()
                             update { it.copy(saving = saving) }
-                            failed(result.kind, refusals)
+                            refusals.showFailure(host, result.kind, before)
                             load(silent = true)
                         }
                     }
@@ -691,17 +743,6 @@ class ItemDetailsViewModel internal constructor(
         val fresh = if (refused && dependencies.access == null) guardedLoad() else null
         return if (fresh is RepositoryResult.Content) dependencies.items.guardedUpdate(fresh.value, change) else first
     }
-
-    /**
-     * The version of the item that showed the repetition which [made] replaces, when the item repeats otherwise by its
-     * turn: a repetition is compared by the version it is written against. [shown] is the item as it was before [made].
-     */
-    private fun shownRepeatVersion(shown: WorkItem, made: SheetChange): String? =
-        if (made.change is ItemChange.Repeat) {
-            made.repeatVersion ?: shown.version.takeIf { answered.repeatsOtherwise(itemId, shown) }
-        } else {
-            null
-        }
 
     /**
      * Shows [next]; a repetition other than the one shown gets a number of its own, and a change that [next] holds was
@@ -748,7 +789,7 @@ class ItemDetailsViewModel internal constructor(
         revision += 1
         update { it.copy(saving = true) }
         viewModelScope.launch {
-            val refusals = bindingRefusals()
+            val before = refusals.count()
             val result = try {
                 operation(current)
             } catch (cancelled: CancellationException) {
@@ -766,84 +807,11 @@ class ItemDetailsViewModel internal constructor(
                     emit(ItemDetailsEffect.Deleted)
                 }
                 is RepositoryResult.Failure -> {
-                    failed(result.kind, refusals)
+                    refusals.showFailure(host, result.kind, before)
                     // A write refused while the deletion was on its way left the reading to it.
                     if (pendingWrites == 0) load(silent = true) else calendarBinding?.load()
                 }
             }
-        }
-    }
-
-    /** The event a calendar binding and a merge proposal name: the series of an occurrence, else the event itself. */
-    private fun masterId(): String = item?.let { it.series?.seriesId ?: it.id } ?: itemId
-
-    /** How many writes of the member's the server refused so far because the event of the sheet is bound. */
-    private fun bindingRefusals(): Int = dependencies.access?.bindingRefusals?.value?.get(masterId()) ?: 0
-
-    /**
-     * Shows the message of a write the server refused because the event of the sheet is synced with another member's
-     * calendar, once for each refusal since the sheet opened: one of a write that waited in the queue comes after the
-     * sheet took its change for written. It leaves the rest of the space writable.
-     */
-    private fun showBindingRefusal() {
-        val refusals = dependencies.access?.bindingRefusals?.value ?: return
-        val event = masterId()
-        if (refusals[event] == seenRefusals[event]) return
-        seenRefusals = refusals
-        update { it.copy(bindingRefused = true) }
-    }
-
-    /**
-     * Shows why a write failed: the message of [showBindingRefusal] when the server refused it for the binding (a
-     * refusal counted since [refusals]), else the notice of its failure.
-     */
-    private fun failed(kind: FailureKind, refusals: Int) {
-        if (bindingRefusals() != refusals) showBindingRefusal() else update { it.copy(notice = Failed(kind)) }
-    }
-
-    /**
-     * The picker of the sheet: its first request reads the projects and the people it offers, once, and a search
-     * narrows the projects it shows to the ones whose path holds the text.
-     */
-    private fun chooseProjects(action: ItemDetailsAction) {
-        if (action is ItemDetailsAction.SearchProjects) {
-            update { it.searching(action.text, choices?.projects.orEmpty().filterNot { it.readOnly }) }
-            return
-        }
-        if (choicesJob?.isActive == true || choices != null) return
-        update { it.copy(choices = ChoicesPhase.LOADING) }
-        choicesJob = viewModelScope.launch {
-            val found = try {
-                // The people are those of the item's own tenant: in a space they have other ids than in the personal one.
-                val projects = offeredProjects()
-                val people = dependencies.catalog.people()
-                if (projects is RepositoryResult.Content && people is RepositoryResult.Content) {
-                    Choices(projects.value, people.value)
-                } else {
-                    null
-                }
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (_: Exception) {
-                null
-            }
-            ensureActive()
-            if (found != null) choices = found
-            publish(choicesFailed = found == null)
-        }
-    }
-
-    /**
-     * The projects of every tenant; in a space made by hand, its own ones, between which the item only changes its
-     * project. Such a space holds no project of the catalog of every tenant, the closed ones of its tree included.
-     */
-    private suspend fun offeredProjects(): RepositoryResult<List<ProjectRef>> {
-        val across = dependencies.choices
-        val space = across?.own as? Tenant.Space
-        if (across == null || space == null) return (across?.catalog ?: dependencies.catalog).projects()
-        return across.catalog.projectTree().then { tree ->
-            handMadeSpace = tree.ids.none { tree.node(it)?.tenant == space }
-            (if (handMadeSpace) dependencies.catalog else across.catalog).projectsOf(tree, space)
         }
     }
 
@@ -861,6 +829,7 @@ class ItemDetailsViewModel internal constructor(
                 },
                 projectChoices = picked?.projects.orEmpty().filterNot { it.readOnly }.matching(previous.projectSearch),
                 personChoices = picked?.people.orEmpty(),
+                ownPersonChoices = ownChoices,
                 attendance = meeting?.shown,
                 sentAnswer = meeting?.sentReply,
                 canShare = share != null && current.onWritableAccountCalendar,
@@ -877,7 +846,8 @@ class ItemDetailsViewModel internal constructor(
                 bindingEnded = calendarBinding?.ended() == true,
                 responseGoesToCalendar = calendarBinding?.answersThroughCalendar(dependencies.directory?.me) == true,
                 cancelled = current.cancelled,
-                bindingReadOnly = calendarBinding?.locks(dependencies.directory?.me) == true,
+                bindingReadOnly = calendarLocked,
+                calendarLock = calendarBinding?.lock(current.calendarLock),
                 habit = habitsEnabled && habit?.tracked == true,
                 habitSaving = habit?.saving ?: false,
                 canTrackHabit = habitsEnabled && current.kind == ItemKind.TASK,
@@ -894,13 +864,6 @@ class ItemDetailsViewModel internal constructor(
         }
     }
 }
-
-/** The projects whose path holds [search], ignoring case; every project for a blank search. */
-private fun List<ProjectRef>.matching(search: String): List<ProjectRef> = filter { it.path.pathMatches(search) }
-
-/** The sheet with the project picker narrowed to [search] over [projects]. */
-private fun ItemDetailsState.searching(search: String, projects: List<ProjectRef>): ItemDetailsState =
-    copy(projectSearch = search, projectChoices = projects.matching(search))
 
 /**
  * A [change] made in the sheet and the one that sets what the sheet [shown] where it writes, `null` when unknown. For a
@@ -928,6 +891,21 @@ private suspend fun ItemRepository.guardedUpdate(
 } catch (_: Exception) {
     RepositoryResult.Failure(FailureKind.UNAVAILABLE)
 }
+
+private fun shownRepeatVersion(
+    shown: WorkItem,
+    made: SheetChange,
+    answered: AnsweredWrites,
+    itemId: String,
+): String? = if (made.change is ItemChange.Repeat) {
+    made.repeatVersion ?: shown.version.takeIf { answered.repeatsOtherwise(itemId, shown) }
+} else {
+    null
+}
+
+private val ItemMoveView.stayed: Boolean get() = refusal != null || failure != null
+
+private fun WorkItem?.masterId(fallback: String): String = this?.let { it.series?.seriesId ?: it.id } ?: fallback
 
 /** [this] as it looks while the write of [change] is on its way. */
 @Suppress("CyclomaticComplexMethod") // One branch per kind of change.

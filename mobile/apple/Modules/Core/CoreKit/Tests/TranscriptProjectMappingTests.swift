@@ -31,7 +31,9 @@ final class TranscriptProjectMappingTests: XCTestCase {
         XCTAssertNil(closed.picker)
         XCTAssertFalse(closed.canSetProject)
         XCTAssertEqual(closed.move, CoreKit.ItemMoveView())
-        let asking = SharedSDK.ItemMoveView(offer: nil, working: false, preparing: true, refusal: nil, failure: nil)
+        let asking = SharedSDK.ItemMoveView(
+            offer: nil, working: false, preparing: true, refusal: nil, failure: nil, events: []
+        )
         let moving = SharedTranscriptScreenModel.state(state(picker: nil, canSetProject: true, move: asking))
         XCTAssertEqual(moving.move, CoreKit.ItemMoveView(preparing: true))
     }
@@ -63,13 +65,14 @@ final class TranscriptProjectMappingTests: XCTestCase {
             language: nil, status: nil, eventId: nil, eventName: nil,
             project: SharedSDK.TranscriptContextItem(id: "p1", name: "Chata", inherited: false, isShared: true),
             company: nil, people: [], summary: nil, decisions: [], actionItems: [], tab: .summary, query: "",
-            segments: [], matchCount: 0, speakerMenu: nil, candidates: [], candidatesLoading: false,
+            segments: [], matchCount: 0, speakerMenu: nil, candidates: [], ownCandidates: [], bring: nil, candidatesLoading: false,
             player: SharedSDK.TranscriptPlayer(
                 available: false, failed: false, playing: false, position: 0, duration: 0, rate: 1
             ),
             working: false, writeFailure: nil, readable: false, inSpace: false, readOnly: false, picker: picker,
-            move: move
-                ?? SharedSDK.ItemMoveView(offer: nil, working: false, preparing: false, refusal: nil, failure: nil),
+            move: move ?? SharedSDK.ItemMoveView(
+                offer: nil, working: false, preparing: false, refusal: nil, failure: nil, events: []
+            ),
             canSetProject: canSetProject
         )
     }

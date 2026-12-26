@@ -9,7 +9,7 @@ import cz.alldots.app.domain.MailThreadTask
 
 private const val TRASHED = "trashed"
 
-private fun MailAttachmentDto.toDomain() = MailAttachment(
+internal fun MailAttachmentDto.toDomain() = MailAttachment(
     attachmentId = attachmentId,
     filename = filename,
     contentType = contentType,
@@ -42,7 +42,7 @@ private fun MailMessageDto.toDomain() = MailMessage(
     bodyHtml = bodyHtml,
 )
 
-private fun MailTaskDto.toDomain() = MailThreadTask(
+internal fun MailTaskDto.toDomain() = MailThreadTask(
     id = id,
     name = name,
     date = date,

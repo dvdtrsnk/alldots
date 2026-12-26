@@ -82,6 +82,10 @@ private fun CollectionAction.allowedWhenReadOnly(): Boolean = when (this) {
     is CollectionAction.Table -> true
     is CollectionAction.Tree.SearchMovePicker, CollectionAction.Tree.CloseMovePicker -> true
     CollectionAction.ConfirmMove, is CollectionAction.Write, is CollectionAction.SectionChange -> false
+    CollectionAction.ConfirmBring,
+    CollectionAction.LinkOnlyForMe,
+    CollectionAction.DismissBring,
+    -> true
     CollectionAction.Retry,
     CollectionAction.Refresh,
     is CollectionAction.Search,
@@ -105,9 +109,7 @@ internal fun ItemDetailsAction.ignoredBy(screen: ScreenViewModel<*, *, *>, readO
  * travel time, answer and private note, and end the question about a series that was asked before.
  */
 private fun ItemDetailsAction.allowedWhenReadOnly(): Boolean = when (this) {
-    ItemDetailsAction.Retry,
-    ItemDetailsAction.DismissNotice,
-    ItemDetailsAction.LoadChoices,
+    ItemDetailsAction.Retry, ItemDetailsAction.DismissNotice, ItemDetailsAction.LoadChoices,
     is ItemDetailsAction.SearchProjects,
     is ItemDetailsAction.OpenPerson,
     ItemDetailsAction.DismissMove,
@@ -130,8 +132,8 @@ private fun ItemDetailsAction.allowedWhenReadOnly(): Boolean = when (this) {
     ItemDetailsAction.DismissShareRefusal,
     is ItemDetailsAction.AcceptMerge,
     is ItemDetailsAction.DismissMerge,
-    ItemDetailsAction.DismissMergeRefusal,
-    ItemDetailsAction.ConfirmMove,
+    ItemDetailsAction.DismissMergeRefusal, ItemDetailsAction.ConfirmMove, ItemDetailsAction.ConfirmBring,
+    ItemDetailsAction.LinkOnlyForMe, ItemDetailsAction.DismissBring,
     is ItemDetailsAction.SetHabit,
     is ItemDetailsAction.SetTitle,
     ItemDetailsAction.ToggleDone,
@@ -161,5 +163,34 @@ private fun ItemDetailsAction.allowedWhenReadOnly(): Boolean = when (this) {
     is ItemDetailsAction.SetAssignees,
     is ItemDetailsAction.Unlink,
     is ItemDetailsAction.Relink,
+    -> false
+}
+
+/**
+ * Whether this action changes what the calendar of an event holds: its name, days, times, place, description, link,
+ * repetition, calendar, guests or whether it is in the trash.
+ */
+internal fun ItemDetailsAction.changesCalendar(): Boolean = when (this) {
+    ItemDetailsAction.Delete, ItemDetailsAction.DeleteFollowing, is ItemDetailsAction.Invite,
+    is ItemDetailsAction.RemoveAttendee, is ItemDetailsAction.SetTitle, is ItemDetailsAction.SetDescription,
+    is ItemDetailsAction.SetPlace, is ItemDetailsAction.SetUrl, is ItemDetailsAction.SetDate,
+    is ItemDetailsAction.SetStart, is ItemDetailsAction.SetEnd, is ItemDetailsAction.SetTimed,
+    is ItemDetailsAction.SetEnded, is ItemDetailsAction.SetTimeFrom, is ItemDetailsAction.SetTimeTo,
+    is ItemDetailsAction.SetAllDay, is ItemDetailsAction.SetRepeat, is ItemDetailsAction.SetRepeatRule,
+    ItemDetailsAction.SkipOccurrence, is ItemDetailsAction.SetSeriesEnd, is ItemDetailsAction.SelectCalendar,
+    -> true
+    ItemDetailsAction.Retry, ItemDetailsAction.DismissNotice, ItemDetailsAction.LoadChoices,
+    is ItemDetailsAction.SearchProjects, is ItemDetailsAction.OpenPerson, ItemDetailsAction.DismissMove,
+    ItemDetailsAction.LoadSubtasks, is ItemDetailsAction.AnswerAttendance, is ItemDetailsAction.SetReminder,
+    is ItemDetailsAction.SetAlert, is ItemDetailsAction.SetTravel, is ItemDetailsAction.SetResponse,
+    is ItemDetailsAction.SetPrivateNote, is ItemDetailsAction.SetInMyDay, is ItemDetailsAction.ApplyScope,
+    ItemDetailsAction.CancelScope, is ItemDetailsAction.LoadShareProjects, is ItemDetailsAction.ShareToSpace,
+    ItemDetailsAction.DismissShareRefusal, is ItemDetailsAction.AcceptMerge, is ItemDetailsAction.DismissMerge,
+    ItemDetailsAction.DismissMergeRefusal, ItemDetailsAction.ConfirmMove, ItemDetailsAction.ConfirmBring,
+    ItemDetailsAction.LinkOnlyForMe, ItemDetailsAction.DismissBring, is ItemDetailsAction.SetHabit,
+    ItemDetailsAction.ToggleDone, ItemDetailsAction.Skip, is ItemDetailsAction.SetFlagged,
+    is ItemDetailsAction.SelectProject, is ItemDetailsAction.TogglePerson, is ItemDetailsAction.RemoveFile,
+    is ItemDetailsAction.AddSubtask, is ItemDetailsAction.ToggleSubtask, is ItemDetailsAction.SetAssignees,
+    is ItemDetailsAction.Unlink, is ItemDetailsAction.Relink,
     -> false
 }

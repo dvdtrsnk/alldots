@@ -88,6 +88,9 @@ public enum MailComposeStart: Equatable, Hashable, Codable, Sendable {
     /// A reply, reply-all or forward of `sourceEmailId`, sent from the mailbox `mailboxId` that received it.
     case reply(sourceEmailId: String, mailboxId: String, mode: MailReplyMode)
     case draft(draftId: String)
+    /// A reply, reply-all or forward of a message of a shared project's mail; `ownThreadId` is the person's own thread
+    /// when they added the conversation themselves.
+    case projectReply(replyTo: SharedMailRef, mode: MailReplyMode, ownThreadId: String?)
 }
 
 /// The progress of sending a message; `failed` keeps the draft so that sending again is possible.

@@ -96,6 +96,8 @@ internal fun collectionState(
         closeOffer = previous.closeOffer,
         unavailableProjects = loaded.unavailableProjects,
         move = previous.move,
+        refusal = previous.refusal,
+        bring = previous.bring,
     )
 }
 

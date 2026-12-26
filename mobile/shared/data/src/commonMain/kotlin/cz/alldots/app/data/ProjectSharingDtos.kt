@@ -1,5 +1,6 @@
 package cz.alldots.app.data
 
+import cz.alldots.app.core.BlockingEvent
 import cz.alldots.app.core.FailureKind
 import cz.alldots.app.core.ProjectCopiedParts
 import cz.alldots.app.core.ProjectKeptLinks
@@ -7,6 +8,7 @@ import cz.alldots.app.core.ProjectKeptParts
 import cz.alldots.app.core.ProjectSharedApart
 import cz.alldots.app.core.ProjectSharedParts
 import cz.alldots.app.core.ProjectSharingContents
+import cz.alldots.app.core.ProjectTransferObstacle
 import cz.alldots.app.core.ProjectUnsharedParts
 import cz.alldots.app.domain.RepositoryResult
 import kotlinx.serialization.KSerializer
@@ -55,7 +57,18 @@ internal data class ProjectSharingDto(
 internal data class ProjectTransferProgressDto(val bytesDone: Long, val bytesTotal: Long)
 
 @Serializable
-internal data class ProjectTransferFailureDto(val direction: String, val errorCode: String)
+internal data class ProjectTransferFailureDto(
+    val direction: String,
+    val errorCode: String,
+    // A server that does not say why yet leaves both out.
+    val reason: String? = null,
+    val events: List<BlockingEventDto> = emptyList(),
+)
+
+@Serializable
+internal data class BlockingEventDto(val id: String, val name: String?, val date: String?, val account: String?) {
+    fun toEvent() = BlockingEvent(id, name, date, account)
+}
 
 /** `GET /api/projects/:id/sharing/preview`. */
 @Serializable
@@ -66,6 +79,7 @@ internal data class ProjectSharingPreviewDto(
     val projectId: String,
     val blocked: String?,
     val contents: ProjectSharingContentsDto?,
+    val blockedEvents: List<BlockingEventDto> = emptyList(),
 )
 
 /** What a move of a project or an item does with its content. */
@@ -147,3 +161,30 @@ private fun ProjectSharedPartsDto.toParts() = ProjectSharedParts(
     lockedEvents = lockedEvents,
     hasAgentInstructions = hasAgentInstructions,
 )
+
+/** The obstacle a `reason` of the server names; `null` for none and for one the app does not know. */
+internal fun String.toObstacle(): ProjectTransferObstacle? = when (this) {
+    "eventsNotSaved" -> ProjectTransferObstacle.EVENTS_NOT_SAVED
+    "calendarSignIn" -> ProjectTransferObstacle.CALENDAR_SIGN_IN
+    "storageFull" -> ProjectTransferObstacle.STORAGE_FULL
+    else -> null
+}
+
+/** The details of a refusal for events: `409 project_not_shareable` and `409 item_not_shareable`. */
+@Serializable
+private data class BlockingDetailsDto(val reason: String?, val events: List<BlockingEventDto>)
+
+internal data class Blocking(val obstacle: ProjectTransferObstacle, val events: List<BlockingEvent>)
+
+/** The events a refusal names and why they are in the way; `null` for a refusal that is not about events. */
+internal fun ApiResponse.Failure.blocking(): Blocking? {
+    val read = details()?.let {
+        try {
+            SharingJson.decodeFromJsonElement(BlockingDetailsDto.serializer(), it)
+        } catch (_: SerializationException) {
+            null
+        }
+    }
+    val obstacle = read?.reason?.toObstacle()?.takeIf { it != ProjectTransferObstacle.STORAGE_FULL }
+    return obstacle?.let { Blocking(it, read.events.map { event -> event.toEvent() }) }
+}

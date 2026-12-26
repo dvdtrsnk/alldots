@@ -34,7 +34,8 @@ data class MeetingPersonRow(val id: String, val name: String)
  * app module is switched on, which the suggestions, the recordings and the recorder depend on: while it is `false`
  * (also until the window has learned the app modules) neither list is read and both are empty. [refusedTask] is the
  * title of the new task the last change could not add; [writeFailure] alone can also mean that the change was made and
- * only the page could not be read again. [inSpace] is the page of an event of a shared space, which is on for
+ * only the page could not be read again. [attendance] is who the meeting of an event of a shared space invites and how
+ * each answered; `null` outside a space, without attendees and until it is read. [inSpace] is the page of an event of a shared space, which is on for
  * Transcripts, and [readOnly] a member of it who can only read. [pageRefused] is a page the server refused that member:
  * its phase is [MeetingPhase.ERROR], and the event shows only what its Podrobnosti hold. A [MeetingAction.Retry] reads
  * the page again and sets it again when the server still refuses.
@@ -63,7 +64,11 @@ data class MeetingState(
     val inSpace: Boolean = false,
     val readOnly: Boolean = false,
     val pageRefused: Boolean = false,
-)
+    val attendance: ItemAttendance? = null,
+) {
+    /** Whether the page lists people: of a space only when the event has an attendance or linked people. */
+    val showsPeople: Boolean get() = !inSpace || attendance != null || people.isNotEmpty()
+}
 
 sealed interface MeetingAction {
     data object Retry : MeetingAction

@@ -181,6 +181,23 @@ class SpaceAccessTest {
         assertEquals(false, access.readOnly.value)
     }
 
+    @Test fun `a queued write refused because the calendar decides counts for its event in the replay`() = runTest {
+        refusal = "calendar_event_locked"
+        val api = api(offline = true)
+        val access = api.spaceAccess(SPACE_A)
+        val layer = checkNotNull(api.offline)
+        layer.observed(UNANSWERED)
+        api.inSpace(SPACE_A).send(HttpMethod.Put, "/api/items/i1/personal", body = PERSONAL_BODY)
+        runCurrent()
+        assertEquals(emptyMap(), access.lockRefusals.value)
+
+        layer.observed(success())
+
+        assertEquals(mapOf("series-1" to 1), access.lockRefusals.first { it.isNotEmpty() })
+        assertEquals(emptyMap(), access.bindingRefusals.value)
+        assertEquals(false, access.readOnly.value)
+    }
+
     @Test fun `the access of a space the device lost is a new one that can write again`() = runTest {
         roles = mapOf(SPACE_A to "viewer")
         val api = api()

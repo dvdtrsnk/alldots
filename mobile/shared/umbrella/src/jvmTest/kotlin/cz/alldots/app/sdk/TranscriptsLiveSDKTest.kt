@@ -128,7 +128,7 @@ class TranscriptsLiveSDKTest {
         server.stop()
     }
 
-    private fun <T : ScreenViewModel<*, *, *>> T.owned(): T = also { closers += it::close }
+    private fun <T : ScreenViewModel<*, *, *>> T.owned(): T = also { screen -> closers += { screen.closeAndJoin() } }
 
     @Test fun `an appModules frame shows and hides Transcripts on every screen that has them`() = runBlocking<Unit> {
         val sdk = HomeSDK(sessionStorage = storage).also { closers += { it.sync.stop() } }

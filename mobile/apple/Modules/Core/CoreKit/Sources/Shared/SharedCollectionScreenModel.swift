@@ -78,7 +78,9 @@ extension SharedCollectionScreenModel {
             table: state.table.map(table),
             closeOffer: state.closeOffer.map(SharedItemScreenModel.closeOffer),
             unavailableProjects: state.unavailableProjects,
-            move: ItemMoveView(state.move)
+            move: ItemMoveView(state.move),
+            refusal: state.refusal.map(LockRefusal.init),
+            bring: state.bring.map(CoreKit.BringQuestion.init)
         )
     }
 
@@ -97,6 +99,9 @@ extension SharedCollectionScreenModel {
         case .confirmMove: SharedSDK.CollectionActionConfirmMove.shared
         case .dismissMove: SharedSDK.CollectionActionDismissMove.shared
         case .dismissWriteFailure: SharedSDK.CollectionActionDismissWriteFailure.shared
+        case .confirmBring: SharedSDK.CollectionActionConfirmBring.shared
+        case .linkOnlyForMe: SharedSDK.CollectionActionLinkOnlyForMe.shared
+        case .dismissBring: SharedSDK.CollectionActionDismissBring.shared
         case .moveToSection(let itemId, let fromSection, let toSection):
             SharedSDK.CollectionActionMoveToSection(itemId: itemId, from: fromSection, to: toSection)
         case .editSection(let key, let label, let color, let icon):

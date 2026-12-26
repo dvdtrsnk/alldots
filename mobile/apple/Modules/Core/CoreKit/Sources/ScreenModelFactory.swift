@@ -30,6 +30,11 @@ public protocol SpaceScreenModelFactory: ContentScreenModelFactory {
     func makeRecorder(eventId: String?) -> any RecorderScreenModel
     func makeTranscript(transcriptId: String) -> any TranscriptScreenModel
     func makeMeeting(eventId: String) -> any MeetingScreenModel
+
+    /// The conversations in the mail of the space's project `projectId`, and one of them by its thread or its Threads
+    /// item.
+    func makeProjectMail(projectId: String) -> any ProjectMailScreenModel
+    func makeProjectMailThread(threadId: String) -> any ProjectMailThreadScreenModel
 }
 
 /// Creates one new screen model per call. The caller (a screen's ViewModel) owns the result; releasing

@@ -1,11 +1,13 @@
 package cz.alldots.app.presentation
 
 import cz.alldots.app.core.EntityRef
+import cz.alldots.app.core.EventLock
 import cz.alldots.app.core.EventMergeRefusal
 import cz.alldots.app.core.EventResponse
 import cz.alldots.app.core.EventShareRefusal
 import cz.alldots.app.core.FailureKind
 import cz.alldots.app.core.ItemKind
+import cz.alldots.app.core.LockRefusal
 import cz.alldots.app.core.ProjectRef
 import cz.alldots.app.core.RepeatRule
 import cz.alldots.app.core.TaskReminder
@@ -89,6 +91,12 @@ data class ItemDetailsState(
     val projectChoices: List<ProjectRef> = emptyList(),
     val projectSearch: String = "",
     val personChoices: List<EntityRef> = emptyList(),
+    /**
+     * In a shared project, the person's own people that have no copy there; they are listed after [personChoices], and
+     * choosing one asks [bring] first.
+     */
+    val ownPersonChoices: List<EntityRef> = emptyList(),
+    val bring: BringQuestion? = null,
     val notice: Failed? = null,
     val attendance: ItemAttendance? = null,
     /** An occurrence of a repeating event: deleting it asks whether the later occurrences go too. */
@@ -168,15 +176,20 @@ data class ItemDetailsState(
     /** The provider of the calendar deleted or cancelled the event. */
     val cancelled: Boolean = false,
     /**
-     * The event's content is the synced calendar's member's to change: it is synced with another member's calendar,
-     * which does not take the changes of others. The member's own values stay editable.
+     * The fields the calendar holds cannot be edited (name, date, times, time zone, place, description, link,
+     * repetition, calendar, guests, trash and restore): a calendar keeps them from this person, or the event of a space
+     * has not said yet whether one does. Everything else of the sheet stays as the person's role allows.
      */
     val bindingReadOnly: Boolean = false,
+    /** Why the event's calendar decides; `null` for a person whose calendar lets them change the event. */
+    val calendarLock: EventLock? = null,
     /**
      * The server refused a change of the event because it is synced with another member's calendar: the last one, or one
      * made before that waited for the server.
      */
     val bindingRefused: Boolean = false,
+    /** The server refused a change of the event because its calendar decides about it, also one made before. */
+    val refusal: LockRefusal? = null,
     /**
      * The IANA name of the space's zone, in which the days and times of the item are; `null` in the personal tenant,
      * until it is read, and while the person's zone is known to be the same.

@@ -199,6 +199,14 @@ sealed interface ItemDetailsAction {
 
     /** Takes down what is shown of a move. */
     data object DismissMove : ItemDetailsAction
+
+    /** Brings the person of [ItemDetailsState.bring] into the shared project and adds the copy to the item. */
+    data object ConfirmBring : ItemDetailsAction
+
+    /** Writes the person's own link instead, which only they see. */
+    data object LinkOnlyForMe : ItemDetailsAction
+
+    data object DismissBring : ItemDetailsAction
 }
 
 sealed interface ItemDetailsEffect {

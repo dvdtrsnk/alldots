@@ -47,6 +47,8 @@ final class DeviceNotificationsTests: XCTestCase {
             .project(id: "p1", spaceId: "s1")
         )
         XCTAssertEqual(SharedDeviceNotifications.target(SharedSDK.NotificationTargetProjects.shared), .projects)
+        let item = SharedSDK.NotificationTargetItem(itemId: "i1", databaseKey: "events", spaceId: "s1")
+        XCTAssertEqual(SharedDeviceNotifications.target(item), .item(id: "i1", databaseKey: "events", spaceId: "s1"))
     }
 
     @MainActor

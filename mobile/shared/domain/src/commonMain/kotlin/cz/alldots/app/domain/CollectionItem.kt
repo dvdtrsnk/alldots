@@ -1,5 +1,8 @@
 package cz.alldots.app.domain
 
+import cz.alldots.app.core.EventLock
+import cz.alldots.app.core.SharedRecord
+
 /**
  * An item another item points at. [databaseKey] is `null` for a database a person created. [path] is, for a project
  * a picker offers, the names from its top-level project down to it, itself last; it is empty for anything else.
@@ -66,6 +69,10 @@ data class CollectionItem(
     val shared: Boolean = false,
     /** The person can only read it. */
     val readOnly: Boolean = false,
+    /** Why the calendar of an event of a space keeps this person from changing [CALENDAR_DECIDED_KEYS] of it. */
+    val calendarLock: EventLock? = null,
+    /** Set for a copy of a health record in a shared project and for a file or subpage of one. */
+    val sharedRecord: SharedRecord? = null,
 )
 
 /** One collection connected to an item, with the filter that selects exactly the connected items. */
@@ -74,10 +81,14 @@ data class RelatedCollection(
     val databaseId: String,
     val count: Int,
     val filter: FilterTree?,
+    /** Set for the row of the mail of a shared project below a personal one, which stands beside the person's own. */
+    val projectMail: ProjectMailRef? = null,
 )
 
 /** What is connected to an item, and the names of the shared projects that did not answer for it. */
 data class RelatedAnswer(val collections: List<RelatedCollection>, val unavailableProjects: List<String> = emptyList())
+/** The mail of the shared project [projectId] of the space [spaceId], named [projectName]. */
+data class ProjectMailRef(val spaceId: String, val projectId: String, val projectName: String)
 
 /** A page of the item's own document as Markdown with the token a replace passes back. */
 data class PageContent(val markdown: String, val etag: String)

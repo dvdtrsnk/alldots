@@ -7,6 +7,8 @@ import cz.alldots.app.core.ProjectSharingRefusal
 import cz.alldots.app.core.SpaceRole
 import cz.alldots.app.domain.InviteeCheck
 import cz.alldots.app.domain.ProjectSharing
+import cz.alldots.app.domain.ProjectSharingOutcome
+import cz.alldots.app.domain.ProjectSharingPreview
 import cz.alldots.app.domain.ProjectSharingRepository
 import cz.alldots.app.domain.ProjectStart
 import cz.alldots.app.domain.RepositoryResult
@@ -14,6 +16,7 @@ import cz.alldots.app.domain.SpaceOutcome
 import cz.alldots.app.domain.SpacesRepository
 import cz.alldots.app.domain.StartProjectSharing
 import cz.alldots.app.domain.checkInvitees
+import cz.alldots.app.domain.eventsBlock
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
@@ -82,7 +85,9 @@ class ProjectSharingViewModel internal constructor(
             when (action) {
                 ProjectSharingAction.Retry -> load()
                 is ProjectSharingAction.Continue ->
-                    if (current.phase == ProjectSharingPhase.NONE) continueWith(action.invitees)
+                    if (current.phase == ProjectSharingPhase.NONE && !current.hasEventsInTheWay) {
+                        continueWith(action.invitees)
+                    }
                 ProjectSharingAction.Back -> if (current.phase == ProjectSharingPhase.PREVIEW) back()
                 ProjectSharingAction.Confirm ->
                     if (current.phase == ProjectSharingPhase.PREVIEW && current.contents != null) {
@@ -153,7 +158,7 @@ class ProjectSharingViewModel internal constructor(
             is ProjectSharingAction.HandOver -> if (current.manages(action.userId)) {
                 act { writeRow { spaces.transferOwnership(space, action.userId) } }
             }
-            is ProjectSharingAction.End -> act { end(action.trash) }
+            is ProjectSharingAction.End -> if (!current.hasEventsInTheWay) act { end(action.trash) }
             ProjectSharingAction.Retry,
             is ProjectSharingAction.Continue,
             ProjectSharingAction.Back,
@@ -192,14 +197,32 @@ class ProjectSharingViewModel internal constructor(
     /** Reads again without leaving what is shown, which stays until the answer; a failure is not shown. */
     private fun readQuietly() {
         val current = state.value
-        if (current.working || current.phase !in QUIET_PHASES) return
+        val blockedPreview =
+            current.phase == ProjectSharingPhase.PREVIEW && current.blockedEvents.isNotEmpty()
+        when {
+            current.working -> Unit
+            blockedPreview -> previewQuietly()
+            current.phase in QUIET_PHASES -> {
+                job?.cancel()
+                job = viewModelScope.launch {
+                    // A changed event must have reached the server, else the state names the old list again.
+                    val read = reader.read(afterChanges = current.hasEventsInTheWay)
+                    ensureActive()
+                    if (read is ProjectSharingRead.Done) show(read)
+                    if (read is ProjectSharingRead.Gone && shown) gone()
+                    follow()
+                }
+            }
+        }
+    }
+
+    /** Reads a preview blocked by events again behind the one shown; a failure and a refusal leave it. */
+    private fun previewQuietly() {
         job?.cancel()
         job = viewModelScope.launch {
-            val read = reader.read()
+            val asked = sharingAnswer { sharing.preview(projectId) }
             ensureActive()
-            if (read is ProjectSharingRead.Done) show(read)
-            if (read is ProjectSharingRead.Gone && shown) gone()
-            follow()
+            if (asked is SharingAnswer.Done) showPreview(asked.value)
         }
     }
 
@@ -256,7 +279,13 @@ class ProjectSharingViewModel internal constructor(
 
     private fun back() {
         update {
-            it.copy(phase = ProjectSharingPhase.NONE, contents = null, blocked = null, calendarWriteThrough = null)
+            it.copy(
+                phase = ProjectSharingPhase.NONE,
+                contents = null,
+                blocked = null,
+                blockedEvents = emptyList(),
+                calendarWriteThrough = null,
+            )
         }
         readQuietly()
     }
@@ -307,19 +336,22 @@ class ProjectSharingViewModel internal constructor(
         currentCoroutineContext().ensureActive()
         when (asked) {
             is SharingAnswer.Failed -> failed(asked.failure)
-            is SharingAnswer.Done -> {
-                val contents = asked.value.contents.takeIf { asked.value.blocked == null }
-                val connected = contents != null && contents.connectedCalendarEvents > 0
-                update {
-                    it.copy(
-                        phase = ProjectSharingPhase.PREVIEW,
-                        blocked = asked.value.blocked,
-                        contents = contents,
-                        calendarWriteThrough = if (connected) writeThroughChoice ?: true else null,
-                        working = false,
-                    )
-                }
-            }
+            is SharingAnswer.Done -> showPreview(asked.value)
+        }
+    }
+
+    private fun showPreview(preview: ProjectSharingPreview) {
+        val contents = preview.contents.takeIf { preview.blocked == null }
+        val connected = contents != null && contents.connectedCalendarEvents > 0
+        update {
+            it.copy(
+                phase = ProjectSharingPhase.PREVIEW,
+                blocked = preview.blocked,
+                blockedEvents = preview.events,
+                contents = contents,
+                calendarWriteThrough = if (connected) writeThroughChoice ?: true else null,
+                working = false,
+            )
         }
     }
 
@@ -345,11 +377,15 @@ class ProjectSharingViewModel internal constructor(
                 is SharingAnswer.Done ->
                     showAnswer(asked.value, ProjectSharingFailure(null, ProjectSharingRefusal.ALREADY_SHARED))
             }
-            is ProjectStart.Sent -> when (val answered = sharingAnswer { attempt.answer }) {
-                is SharingAnswer.Done -> showAnswer(answered.value, null)
-                is SharingAnswer.Failed ->
-                    lostOr(answered.failure, setOf(ProjectSharingPhase.PREPARING, ProjectSharingPhase.SHARED)) { }
-            }
+            is ProjectStart.Sent -> attempt.answer.refusedForEvents()?.let(::showPreview) ?: sent(attempt)
+        }
+    }
+
+    private suspend fun sent(attempt: ProjectStart.Sent) {
+        when (val answered = sharingAnswer { attempt.answer }) {
+            is SharingAnswer.Done -> showAnswer(answered.value, null)
+            is SharingAnswer.Failed ->
+                lostOr(answered.failure, setOf(ProjectSharingPhase.PREPARING, ProjectSharingPhase.SHARED)) { }
         }
     }
 
@@ -467,6 +503,12 @@ class ProjectSharingViewModel internal constructor(
             }
         }
     }
+}
+
+/** A start refused for events, as the preview that says the same; `null` for every other answer. */
+private fun RepositoryResult<ProjectSharingOutcome<ProjectSharing>>.refusedForEvents(): ProjectSharingPreview? {
+    val refused = (this as? RepositoryResult.Content)?.value as? ProjectSharingOutcome.Refused
+    return refused?.obstacle?.eventsBlock?.let { ProjectSharingPreview(it, contents = null, events = refused.events) }
 }
 
 /** What a write made before is gone with the next one: the address of a new link and the sent invitation. */

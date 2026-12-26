@@ -1,11 +1,14 @@
 package cz.alldots.app.presentation
 
+import cz.alldots.app.core.BlockingEvent
 import cz.alldots.app.core.ProjectInvitee
 import cz.alldots.app.core.ProjectSharingBlock
 import cz.alldots.app.core.ProjectSharingContents
 import cz.alldots.app.core.ProjectTransferDirection
+import cz.alldots.app.core.ProjectTransferObstacle
 import cz.alldots.app.core.ProjectTransferProgress
 import cz.alldots.app.core.SpaceRole
+import cz.alldots.app.domain.eventsBlock
 
 /** [NONE] is a project that is not shared, [PREVIEW] shows what sharing it would do before anything is sent. */
 enum class ProjectSharingPhase { LOADING, ERROR, NONE, PREVIEW, PREPARING, SHARED, ENDING }
@@ -21,9 +24,12 @@ data class ProjectPendingInvitationRow(val id: String, val email: String, val ro
  *
  * [projectName] is the name of the shared project, which is the parent of the asked one when [isPartOfShared]. [role]
  * is the person's role in it. [failedTransfer] says which move failed: a failed share leaves the project as it was
- * ([ProjectSharingPhase.NONE]), a failed return leaves it shared. [progress] is how far a move got. [invitees] are the
+ * ([ProjectSharingPhase.NONE]), a failed return leaves it shared. [obstacle] is why it failed when the server says, and
+ * [obstacleEvents] are the events in the way: while events are ([hasEventsInTheWay]), neither a new share nor a new end
+ * is sent. [progress] is how far a move got. [invitees] are the
  * people of the person's own try to share it, [invalidAddress] the address that was not one. In the preview
- * [contents] says what sharing would do, or [blocked] why it cannot be shared now. [calendarWriteThrough] is the
+ * [contents] says what sharing would do, or [blocked] why it cannot be shared now, with the [blockedEvents] that block
+ * it. [calendarWriteThrough] is the
  * person's switch for other members' changes of events synced with their calendar, `null` when there is nothing to
  * switch. Shared, the screen lists [people] and, for the owner, the [invitations] that wait; [invitationSent] is the
  * one confirmation of an invitation. Every member has their own calendar feed link: [feedLinkActive] says whether they
@@ -38,11 +44,14 @@ data class ProjectSharingState(
     val role: SpaceRole = SpaceRole.OWNER,
     val spaceId: String? = null,
     val failedTransfer: ProjectTransferDirection? = null,
+    val obstacle: ProjectTransferObstacle? = null,
+    val obstacleEvents: List<BlockingEvent> = emptyList(),
     val progress: ProjectTransferProgress? = null,
     val invitees: List<ProjectInvitee> = emptyList(),
     val invalidAddress: String? = null,
     val blocked: ProjectSharingBlock? = null,
     val contents: ProjectSharingContents? = null,
+    val blockedEvents: List<BlockingEvent> = emptyList(),
     val calendarWriteThrough: Boolean? = null,
     val people: List<ProjectPersonRow> = emptyList(),
     val invitations: List<ProjectPendingInvitationRow> = emptyList(),
@@ -52,7 +61,11 @@ data class ProjectSharingState(
     val feedLinkUrl: String? = null,
     val working: Boolean = false,
     val writeFailure: ProjectSharingFailure? = null,
-)
+) {
+    /** A new try would end the same way for as long as events stand in the way. */
+    val hasEventsInTheWay: Boolean
+        get() = obstacle?.eventsBlock != null
+}
 
 sealed interface ProjectSharingAction {
     data object Retry : ProjectSharingAction

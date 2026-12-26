@@ -20,6 +20,8 @@ import kotlin.concurrent.atomics.ExperimentalAtomicApi
 private const val LOST_BUFFER = 16
 private const val FORBIDDEN_STATUS = 403
 private const val BINDING_READ_ONLY_CODE = "calendar_binding_read_only"
+private const val EVENT_LOCKED_CODE = "calendar_event_locked"
+private const val RECORD_LOCKED_CODE = "health_record_locked"
 
 /**
  * Which spaces the signed-in person is an active member of, as the device last read `GET /api/spaces` from the server
@@ -85,8 +87,9 @@ internal class SpaceMembership(private val api: AuthenticatedApi) {
     /**
      * A write of [space] that the server refused as read-only ends what the member may do there, and a request refused
      * because it is the owner's ends what they do as one; a write refused because
-     * its event is bound to another member's calendar is counted for the event the answer names, the series master of
-     * an occurrence, and ends nothing. A space that was lost has no access any more, and a refusal that arrives late
+     * its event is bound to another member's calendar, or because the event's calendar decides about it, is counted for
+     * the event the answer names, the series master of an occurrence, and ends nothing; a write of a copy of a health
+     * record is counted for the space. A space that was lost has no access any more, and a refusal that arrives late
      * does not make a new one.
      */
     fun refused(response: ApiResponse.Failure, space: String?) {
@@ -97,6 +100,9 @@ internal class SpaceMembership(private val api: AuthenticatedApi) {
             SPACE_OWNER_REQUIRED_CODE -> access?.ownerRefused()
             BINDING_READ_ONLY_CODE ->
                 response.detailsText("eventId")?.let { access?.bindingRefused(it) }
+            EVENT_LOCKED_CODE ->
+                response.detailsText("eventId")?.let { access?.lockRefused(it) }
+            RECORD_LOCKED_CODE -> access?.recordRefused()
         }
     }
 

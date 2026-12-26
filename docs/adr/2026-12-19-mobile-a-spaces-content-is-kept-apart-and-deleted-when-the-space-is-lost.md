@@ -21,8 +21,7 @@ change it announced. A space the person leaves, or that is deleted, must not sta
 - **A request carries its tenant.** `ApiRequest` has a `space`, `null` for the personal tenant. Its `path` stays the
   personal form (`/api/...`) and only the request that goes out is `/api/spaces/<spaceId>` + path, so every routing
   decision (the offline set, the queue, the announced writes, the app module tables) is made on the inner path. A
-  family that stays personal (tasks, calendar, mail, the Inbox, Semp, the journal, sleep, habits, the overview) is
-  refused in a space as `NOT_FOUND` without a request.
+  route that stays personal (`SpaceRoutes`) is refused in a space as `NOT_FOUND` without a request.
 - **Keys carry the scope.** The key of a kept answer and of a queued write, the key of a kept page, the cached schema
   and the database ids of `ItemsApi` include the space; a personal key is the key it always was, and so are the
   personal files. A space's files are named with a prefix of its id, so what the device keeps of one space is found
@@ -36,6 +35,13 @@ change it announced. A space the person leaves, or that is deleted, must not sta
   `spaceId` is applied to that space's answers and pages and raises that space's topics (`SyncChanges` keeps a revision
   per tenant and topic); a frame without one is the personal tenant's, as before. A change that names ids concerns the
   personal answers only unless it is of a space.
+- **A space serves its projects' mail, and removed content is deleted.** Of mail, a space serves only the routes of its
+  projects' mail (`SpaceRoutes`, told by method and path); the list, a conversation and a message's content are kept
+  offline for a space only (`OfflineRoutes`), never for the personal tenant. When a sync frame, a catch-up, a `404` or
+  the person's own removal says that mail or a health record may be gone from a space, the kept answers and page texts
+  that name it are deleted by the ids in their keys and bodies (`purgeMail`, `purgeRecords`); a catch-up that cannot
+  tell the changes deletes all of the space's kept mail and records. A new kept read or kind of shared content must be
+  covered by those purges.
 - **A lost space is deleted.** The spaces list is read on each socket connect and whenever a request of a space
   answers `404`. A space the device knows, keeps something of, or was refused by, and that the list does not have, is
   lost: its kept answers, kept pages, cached schema, database ids and catch-up cursor are deleted, its queued writes

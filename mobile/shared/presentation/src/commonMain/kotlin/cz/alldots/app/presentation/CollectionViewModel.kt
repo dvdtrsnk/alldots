@@ -3,24 +3,30 @@ package cz.alldots.app.presentation
 import androidx.lifecycle.viewModelScope
 import cz.alldots.app.core.AppModuleKey
 import cz.alldots.app.core.FailureKind
+import cz.alldots.app.core.LockRefusal
 import cz.alldots.app.domain.CollectionItem
 import cz.alldots.app.domain.CollectionReads
 import cz.alldots.app.domain.CollectionWrites
 import cz.alldots.app.domain.FacetResult
+import cz.alldots.app.domain.HEALTH_RECORDS_KEY
 import cz.alldots.app.domain.ItemMoveRepository
 import cz.alldots.app.domain.ItemTenants
 import cz.alldots.app.domain.OpenCollection
 import cz.alldots.app.domain.OpenedCollection
 import cz.alldots.app.domain.PropertyKind
+import cz.alldots.app.domain.SharedCopiesRepository
 import cz.alldots.app.domain.SpaceAccess
 import cz.alldots.app.domain.Tenant
 import cz.alldots.app.domain.spaceId
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
+
+private const val PROJECTS_RELATION = "projects"
 
 /**
  * One collection of any database: a list, gallery or board of its items, with the quick filters, search, order and
@@ -62,6 +68,7 @@ class CollectionViewModel internal constructor(
     moves: ItemMoveRepository? = null,
     private val tenants: ItemTenants = ItemTenants(),
     private val own: Tenant = Tenant.Personal,
+    choices: ProjectChoices? = null,
 ) : ScreenViewModel<CollectionState, CollectionAction, CollectionEffect>(
     CollectionState(inSpace = access != null, readOnly = access?.readOnly?.value == true),
 ) {
@@ -128,7 +135,13 @@ class CollectionViewModel internal constructor(
         offers,
     )
 
+    private val copies = choices?.copies
+    private val bringing = bringFlow(viewModelScope, choices, { asked -> update { it.copy(bring = asked) } }) { kind ->
+        update { it.copy(writeFailure = Failed(kind)) }
+    }
+
     init {
+        access?.let { followRecordRefusals(it) }
         followReadOnly(access) { only ->
             readOnly = only
             update { it }
@@ -145,12 +158,31 @@ class CollectionViewModel internal constructor(
     }
 
     override val lifelong: (CollectionState) -> CollectionState
-        get() = { state -> state.copy(inSpace = access != null, readOnly = readOnly) }
+        get() = { state ->
+            // Nothing is created among the health records of a space; on the page of a project one is made as the
+            // person's own.
+            val records = own != Tenant.Personal && state.header?.key == HEALTH_RECORDS_KEY
+            val canCreate = state.canCreate && (!records || recordProject() != null)
+            state.copy(inSpace = access != null, readOnly = readOnly, canCreate = canCreate)
+        }
+
+    private fun recordProject(): String? = config.relationFor()?.takeIf { it.first == PROJECTS_RELATION }?.second
+
+    private fun followRecordRefusals(space: SpaceAccess) {
+        viewModelScope.launch {
+            space.recordRefusals.drop(1).collect {
+                update { it.copy(refusal = LockRefusal.RECORD_LOCKED) }
+                query()
+            }
+        }
+    }
 
     @Suppress("CyclomaticComplexMethod") // One branch per case.
     override fun onAction(action: CollectionAction) {
         val placed = action.placedItemId?.let(::shownItem)
         if (action.ignoredBy(this, readOnly, placed)) return
+        // A copy of a health record is not moved between sections.
+        if (placed?.sharedRecord != null) return
         when (action) {
             CollectionAction.Retry -> load()
             CollectionAction.Refresh -> query()
@@ -163,11 +195,14 @@ class CollectionViewModel internal constructor(
             CollectionAction.ConfirmMove -> moveFlow?.confirm()
             CollectionAction.DismissMove -> moveFlow?.dismiss()
             CollectionAction.DismissWriteFailure -> {
-                update { it.copy(writeFailure = null, uploadFailure = null) }
+                update { it.copy(writeFailure = null, uploadFailure = null, refusal = null) }
                 tree.dismissRefusal()
             }
             is CollectionAction.Filter -> filter(action)
-            is CollectionAction.Write -> adding.handle(action)
+            is CollectionAction.Write -> if (!createsOwnRecord(action)) adding.handle(action)
+            CollectionAction.ConfirmBring -> bringing?.confirm()
+            CollectionAction.LinkOnlyForMe -> bringing?.onlyForMe()
+            CollectionAction.DismissBring -> bringing?.dismiss()
             is CollectionAction.SectionChange -> sections.handle(action)
         }
     }
@@ -179,7 +214,79 @@ class CollectionViewModel internal constructor(
     private fun open(id: String) {
         val item = shownItem(id)
         val tenant = item?.tenant ?: tenants.of(id, own)
-        emit(CollectionEffect.OpenItem(id, loaded?.opened?.database?.key, tenant.spaceId))
+        val key = loaded?.opened?.database?.key
+        val source = copies
+        if (source == null || item?.sharedRecord?.mine != true) {
+            return emit(CollectionEffect.OpenItem(id, key, tenant.spaceId))
+        }
+        // The person's own record opens as the original, where it is edited.
+        viewModelScope.launch {
+            val original = source.originalRecord(id)
+            ensureActive()
+            val opened = original?.let { CollectionEffect.OpenItem(it, key) }
+            emit(opened ?: CollectionEffect.OpenItem(id, key, tenant.spaceId))
+        }
+    }
+
+    /**
+     * Makes the new health record of the project of a shared one as the person's own and asks before it is shown
+     * there; `false` for every other write.
+     */
+    private fun createsOwnRecord(action: CollectionAction.Write): Boolean {
+        val asking = bringing
+        val source = copies
+        val spaceId = own.spaceId
+        val projectId = recordProject()
+        val named = (action as? CollectionAction.Write.Create)?.takeIf { state.value.header?.key == HEALTH_RECORDS_KEY }
+        return when {
+            asking == null -> false
+            source == null -> false
+            spaceId == null -> false
+            projectId == null -> false
+            named == null -> false
+            else -> {
+                val title = named.title.trim()
+                if (title.isNotEmpty() && !state.value.creating) {
+                    createOwnRecord(asking, source, spaceId, projectId, title)
+                }
+                true
+            }
+        }
+    }
+
+    private fun createOwnRecord(
+        asking: BringCopyFlow,
+        source: SharedCopiesRepository,
+        spaceId: String,
+        projectId: String,
+        title: String,
+    ) {
+        update { it.copy(creating = true, writeFailure = null) }
+        viewModelScope.launch {
+            val created = answer { source.createRecord(title) }
+            ensureActive()
+            when (created) {
+                is Answer.Rejected -> {
+                    update { it.copy(creating = false, writeFailure = Failed(created.kind)) }
+                    emit(CollectionEffect.CreateRefused)
+                }
+                is Answer.Done -> {
+                    update { it.copy(creating = false) }
+                    val id = created.value.id
+                    asking.ask(
+                        BringRequest(
+                            itemId = id,
+                            name = title,
+                            kind = BringKind.HEALTH_RECORD,
+                            spaceId = spaceId,
+                            projectId = projectId,
+                            onlyForMe = { source.linkOwn(spaceId, projectId, HEALTH_RECORDS_KEY, id) },
+                            finished = { emit(CollectionEffect.OpenItem(id, HEALTH_RECORDS_KEY)) },
+                        ),
+                    )
+                }
+            }
+        }
     }
 
     /** Opens the database and runs the first query; also what a retry after a failure does. */
@@ -190,6 +297,7 @@ class CollectionViewModel internal constructor(
         sections.cancel()
         tree.reset()
         moveFlow?.dismiss()
+        bringing?.dismiss()
         loaded = null
         facets = emptyList()
         // An item or a file on its way to the server goes on.

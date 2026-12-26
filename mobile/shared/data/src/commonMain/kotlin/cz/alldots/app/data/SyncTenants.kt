@@ -41,6 +41,7 @@ internal class SyncTenants(
         val spaces = tenants.mapNotNull { it.space }
         positions.retain(spaces)
         val caught = tenants.associate { it.space to positions.changeOf(it, askedBy) }
+        dropMail(caught)
         offline?.connected(caught.getValue(null).change, spaces.map { caught.getValue(it).change })
         caught.values.forEach { it.applied() }
         databaseKeys.clear()
@@ -59,12 +60,22 @@ internal class SyncTenants(
         positions.retain(spaces)
         val personal = positions.catchUp(null)
         val shared = spaces.map { positions.catchUp(it) }
+        dropMail(spaces.zip(shared).toMap())
         offline?.connected(personal.change, shared.map { it.change })
         (listOf(personal) + shared).forEach { it.applied() }
         databaseKeys.clear()
         (listOf(null) + spaces).forEach { space -> databaseKeys[space] = readDatabaseKeys(space) }
         raiseEveryTopic(spaces)
         return emptyList()
+    }
+
+    /** Drops what the catch-up of each tenant says may be gone of its mail, before the windows are told to read. */
+    private suspend fun dropMail(caught: Map<out String?, Caught>) {
+        val account = positions.account() ?: return
+        caught.forEach { (space, tenant) ->
+            val gone = tenant.mail
+            if (space != null && gone != null) offline?.dropMail(account, space, gone)
+        }
     }
 
     private fun raiseEveryTopic(spaces: List<String>) {

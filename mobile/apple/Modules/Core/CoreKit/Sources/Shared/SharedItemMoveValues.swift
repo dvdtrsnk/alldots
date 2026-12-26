@@ -10,6 +10,8 @@ extension SharedSDK.ItemMoveRefusal {
         case .ownerRequired: .ownerRequired
         case .projectShared: .projectShared
         case .transferRunning: .transferRunning
+        case .eventsNotSaved: .eventsNotSaved
+        case .calendarSignIn: .calendarSignIn
         }
     }
 }
@@ -47,7 +49,8 @@ extension CoreKit.ItemMoveView {
             working: view.working,
             preparing: view.preparing,
             refusal: view.refusal?.refusal,
-            failure: view.failure.map(CoreKit.FailureKind.init)
+            failure: view.failure.map(CoreKit.FailureKind.init),
+            events: view.events.map(CoreKit.BlockingEvent.init)
         )
     }
 }

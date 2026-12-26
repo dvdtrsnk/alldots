@@ -14,6 +14,8 @@ data class RelatedDetail(
     val count: Int,
     val filter: FilterTree?,
     val relationKey: String? = null,
+    /** The row of the mail of a shared project below; [RelatedCollection.projectMail]. */
+    val projectMail: ProjectMailRef? = null,
 )
 
 /**
@@ -73,7 +75,9 @@ class LoadItemDetail(private val reads: CollectionReads) {
                             itemResult.value,
                             database,
                             related.mapNotNull { row ->
-                                schema.databaseById(row.databaseId)?.let { RelatedDetail(it, row.count, row.filter) }
+                                schema.databaseById(row.databaseId)?.let {
+                                    RelatedDetail(it, row.count, row.filter, projectMail = row.projectMail)
+                                }
                             }.withEmptyProjectCollections(database, schema, relatedRead),
                             schema.today,
                             if (database.nestsProjects) {
@@ -101,7 +105,7 @@ class LoadItemDetail(private val reads: CollectionReads) {
     ): List<RelatedDetail> {
         val projects = schema.database(PROJECTS_DATABASE_KEY)
         if (!relatedRead || projects == null || database.id != projects.id) return this
-        val listed = map { it.database.id }.toSet()
+        val listed = filter { it.projectMail == null }.map { it.database.id }.toSet()
         val empty = schema.databases.mapNotNull { other ->
             if (other.id == projects.id || other.id in listed) return@mapNotNull null
             other.properties.firstOrNull { it.kind == PropertyKind.RELATION && it.targetDatabaseId == projects.id }

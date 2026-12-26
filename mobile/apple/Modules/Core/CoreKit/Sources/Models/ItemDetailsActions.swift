@@ -4,6 +4,11 @@ public enum ItemDetailsAction: Equatable, Sendable {
     case dismissNotice
     /// Loads the projects and people a person can pick, once.
     case loadChoices
+    /// Brings what `bring` asks about into the shared project and adds the copy.
+    case confirmBring
+    /// Writes the person's own link instead, which only they see.
+    case linkOnlyForMe
+    case dismissBring
     /// Narrows the projects to pick from to those whose path ("Parent > Child") holds the text, ignoring case.
     case searchProjects(String)
     /// `shown` is what the field showed when typing began, `nil` when it is the title the sheet shows; the same holds

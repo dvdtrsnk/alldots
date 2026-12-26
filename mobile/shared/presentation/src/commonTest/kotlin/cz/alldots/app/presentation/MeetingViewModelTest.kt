@@ -11,6 +11,10 @@ import cz.alldots.app.core.ProjectRef
 import cz.alldots.app.core.RecordingPairing
 import cz.alldots.app.core.RecordingStatus
 import cz.alldots.app.core.SpaceRole
+import cz.alldots.app.domain.AttendanceStatus
+import cz.alldots.app.domain.EventAttendance
+import cz.alldots.app.domain.EventAttendanceRepository
+import cz.alldots.app.domain.EventAttendee
 import cz.alldots.app.domain.ItemChange
 import cz.alldots.app.domain.ItemRepository
 import cz.alldots.app.domain.MeetingRepository
@@ -148,39 +152,42 @@ private class SuggestionTasks(private val write: ScriptedStep<Unit>) : Transcrip
     override suspend fun playback(blobId: String): RepositoryResult<PlaybackSource> = error("not used")
 }
 
+private class Setup(
+    val meeting: ScriptedMeeting,
+    val events: CallScript<WorkItem>,
+    val recordings: CallScript<List<RecordingEntry>>,
+    val tasks: SuggestionTasks,
+    val vm: MeetingViewModel,
+)
+
+private fun setup(
+    meeting: ScriptedMeeting = ScriptedMeeting(),
+    ref: String = "ev-1",
+    events: List<ScriptedStep<WorkItem>> = listOf({ RepositoryResult.Content(EVENT) }),
+    recordings: List<ScriptedStep<List<RecordingEntry>>> =
+        listOf({ RepositoryResult.Content(listOf(recording())) }),
+    enabledAppModules: Flow<Set<AppModuleKey>> = MutableStateFlow(setOf(AppModuleKey.TRANSCRIPTS)),
+    access: SpaceAccess? = null,
+    suggestionWrite: ScriptedStep<Unit> = { RepositoryResult.Content(Unit) },
+    changes: Flow<Unit> = emptyFlow(),
+    attendance: EventAttendanceRepository? = null,
+): Setup {
+    val eventCalls = CallScript(events)
+    val recordingCalls = CallScript(recordings)
+    val tasks = SuggestionTasks(suggestionWrite)
+    val vm =
+        MeetingViewModel(
+            ref, ScriptedEvents(eventCalls), meeting, ScriptedEventRecordings(recordingCalls), tasks,
+            changes = changes,
+            enabledAppModules = enabledAppModules,
+            access = access,
+            attendance = attendance,
+        )
+    return Setup(meeting, eventCalls, recordingCalls, tasks, vm)
+}
+
 @OptIn(ExperimentalCoroutinesApi::class)
 class MeetingViewModelTest : MainDispatcherTest() {
-    private class Setup(
-        val meeting: ScriptedMeeting,
-        val events: CallScript<WorkItem>,
-        val recordings: CallScript<List<RecordingEntry>>,
-        val tasks: SuggestionTasks,
-        val vm: MeetingViewModel,
-    )
-
-    private fun setup(
-        meeting: ScriptedMeeting = ScriptedMeeting(),
-        ref: String = "ev-1",
-        events: List<ScriptedStep<WorkItem>> = listOf({ RepositoryResult.Content(EVENT) }),
-        recordings: List<ScriptedStep<List<RecordingEntry>>> =
-            listOf({ RepositoryResult.Content(listOf(recording())) }),
-        enabledAppModules: Flow<Set<AppModuleKey>> = MutableStateFlow(setOf(AppModuleKey.TRANSCRIPTS)),
-        access: SpaceAccess? = null,
-        suggestionWrite: ScriptedStep<Unit> = { RepositoryResult.Content(Unit) },
-        changes: Flow<Unit> = emptyFlow(),
-    ): Setup {
-        val eventCalls = CallScript(events)
-        val recordingCalls = CallScript(recordings)
-        val tasks = SuggestionTasks(suggestionWrite)
-        val vm =
-            MeetingViewModel(
-                ref, ScriptedEvents(eventCalls), meeting, ScriptedEventRecordings(recordingCalls), tasks,
-                changes = changes,
-                enabledAppModules = enabledAppModules,
-                access = access,
-            )
-        return Setup(meeting, eventCalls, recordingCalls, tasks, vm)
-    }
 
     @Test fun `loads the event with its tasks suggestions recordings people and context`() = runTest(dispatcher) {
         val s = setup()
@@ -649,6 +656,30 @@ class MeetingViewModelTest : MainDispatcherTest() {
         runCurrent()
         assertEquals(listOf("add:ev-1:Call back"), s.meeting.writes)
         s.vm.close()
+    }
+
+    @Test fun `a space's page lists people only for an event with a meeting or linked people`() = runTest(dispatcher) {
+        val work = FakeWork()
+        val alone = listOf<ScriptedStep<WorkItem>>({ RepositoryResult.Content(EVENT.copy(people = emptyList())) })
+        fun page() = setup(
+            events = alone,
+            access = SpaceAccess { SpaceRole.EDITOR },
+            attendance = work.attendanceRepository,
+        ).vm.also { runCurrent() }
+
+        val nobody = page()
+        assertNull(nobody.state.value.attendance)
+        assertFalse(nobody.state.value.showsPeople)
+        nobody.close()
+
+        val guest = EventAttendee("Eva", "eva@alma.cz", AttendanceStatus.ACCEPTED, isSelf = false, personId = "p1")
+        work.onAttendance = {
+            RepositoryResult.Content(EventAttendance(null, listOf(guest), canRespond = false, recurring = false))
+        }
+        val invited = page()
+        assertEquals(listOf("p1"), invited.state.value.attendance?.attendees?.map { it.personId })
+        assertTrue(invited.state.value.showsPeople)
+        invited.close()
     }
 
     @Test fun `the page of an event outside a space is not of one`() = runTest(dispatcher) {

@@ -24,13 +24,42 @@ public enum ProjectSharingRefusal: CaseIterable, Equatable, Sendable {
     case notShared
 }
 
-/// Why a project cannot be shared now.
+/// Why a project cannot be shared now; with `eventsNotSaved` and `calendarSignIn` the preview names the events that
+/// stand in the way.
 public enum ProjectSharingBlock: CaseIterable, Equatable, Sendable {
 
     case transferRunning
     case systemProject
     case partOfShared
     case accountInactive
+    case eventsNotSaved
+    case calendarSignIn
+}
+
+/// What made a move of a project fail: events a connected calendar does not have (`eventsNotSaved`) or cannot save
+/// before the person signs in to its account again (`calendarSignIn`), or no room on the server for a copy of the files
+/// (`storageFull`). While events stand in the way a new try would end the same way.
+public enum ProjectTransferObstacle: CaseIterable, Equatable, Sendable {
+
+    case eventsNotSaved
+    case calendarSignIn
+    case storageFull
+}
+
+/// An event that stands in the way; `date` is its local day and `account` the address of its calendar's account.
+public struct BlockingEvent: Equatable, Sendable {
+
+    public let id: String
+    public let name: String?
+    public let date: String?
+    public let account: String?
+
+    public init(id: String, name: String? = nil, date: String? = nil, account: String? = nil) {
+        self.id = id
+        self.name = name
+        self.date = date
+        self.account = account
+    }
 }
 
 /// Which way a project is being moved: to its shared form (`share`) or back to its owner (`return`).

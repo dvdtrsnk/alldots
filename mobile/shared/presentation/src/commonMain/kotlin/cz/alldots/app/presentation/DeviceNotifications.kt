@@ -81,6 +81,12 @@ sealed interface NotificationTarget {
 
     /** The list of projects. */
     data object Projects : NotificationTarget
+
+    /**
+     * The item [itemId] of the database [databaseKey], which a move that failed left where it was: with a [spaceId]
+     * in that space.
+     */
+    data class Item(val itemId: String, val databaseKey: String, val spaceId: String? = null) : NotificationTarget
 }
 
 /**
@@ -157,7 +163,8 @@ class DeviceNotifications internal constructor(
      * a notification whose link (`link_href`) names an approval request opens that request, one whose link is the
      * page of the project invitations, of a project (with its `id` and `space`) or of the projects opens those, one
      * whose link is the page of the space invitations or of the spaces opens the spaces, and one whose link is the
-     * page of a task opens that task. An event, a task and a request are the ones of the space `space_id` names when
+     * page of a task opens that task, and one whose link is the page of an item (with its `id`, `database` and, in a
+     * shared project, `space`) opens that item. An event, a task and a request are the ones of the space `space_id` names when
      * it names one.
      * `null` for a notification that leads nowhere in particular.
      */
@@ -181,6 +188,7 @@ class DeviceNotifications internal constructor(
             PROJECT_INVITATIONS_PAGE -> NotificationTarget.ProjectInvitations
             PROJECT_PAGE -> projectTarget(href)
             PROJECTS_PAGE -> NotificationTarget.Projects
+            ITEM_PAGE -> itemTarget(href)
             TASK_PAGE -> linkParameter(href, ID)?.let { NotificationTarget.Task(it, spaceId) }
             else -> NotificationTarget.Spaces.takeIf { page in SPACES_PAGES }
         }
@@ -223,9 +231,18 @@ class DeviceNotifications internal constructor(
         const val PROJECT_PAGE = "project"
         const val PROJECTS_PAGE = "projects"
         const val SPACE_PARAMETER = "space"
+        const val ITEM_PAGE = "item"
+        const val DATABASE_PARAMETER = "database"
         const val KIND = "kind"
         const val REMINDERS_RESYNC = "remindersResync"
         const val SLEEP_RESYNC = "sleepResync"
+
+        fun itemTarget(href: String?): NotificationTarget? {
+            val item = linkParameter(href, ID)?.takeIf { it.isNotBlank() }
+            val database = linkParameter(href, DATABASE_PARAMETER)?.takeIf { it.isNotBlank() }
+            val space = linkParameter(href, SPACE_PARAMETER)?.takeIf { it.isNotBlank() }
+            return if (item == null || database == null) null else NotificationTarget.Item(item, database, space)
+        }
 
         /** The `page` of the links of the notifications about membership of a space. */
         val SPACES_PAGES = setOf("space-invitations", "spaces")

@@ -96,6 +96,8 @@ public struct MailMessageItem: Equatable, Sendable, Identifiable {
     public let ccNames: [String]
     public let bodyHtml: String?
     public let remoteImages: MailRemoteImages
+    /// Why a message of a project's mail has no text there; nil for one that has and for personal mail.
+    public let missing: ProjectMailMissing?
 
     public var id: String { emailId }
 
@@ -115,7 +117,8 @@ public struct MailMessageItem: Equatable, Sendable, Identifiable {
         expanded: Bool = false,
         ccNames: [String] = [],
         bodyHtml: String? = nil,
-        remoteImages: MailRemoteImages = .none
+        remoteImages: MailRemoteImages = .none,
+        missing: ProjectMailMissing? = nil
     ) {
         self.emailId = emailId
         self.fromName = fromName
@@ -133,6 +136,7 @@ public struct MailMessageItem: Equatable, Sendable, Identifiable {
         self.ccNames = ccNames
         self.bodyHtml = bodyHtml
         self.remoteImages = remoteImages
+        self.missing = missing
     }
 }
 
@@ -236,6 +240,9 @@ public struct MailThreadState: Equatable, Sendable {
     public var space: MailThreadSpaceState
     /// The drafts of the thread besides `draft`, oldest first.
     public var otherDrafts: [MailThreadDraft]
+    /// The shared projects whose members will read `draft` once it is sent; a send that finds more of them shows them
+    /// and waits to be asked again.
+    public var seenIn: [String]
 
     public init(
         phase: MailThreadPhase = .loading,
@@ -263,7 +270,8 @@ public struct MailThreadState: Equatable, Sendable {
         actionFailed: Bool = false,
         actionRefusal: MailRefusal? = nil,
         space: MailThreadSpaceState = MailThreadSpaceState(),
-        otherDrafts: [MailThreadDraft] = []
+        otherDrafts: [MailThreadDraft] = [],
+        seenIn: [String] = []
     ) {
         self.phase = phase
         self.refreshing = refreshing
@@ -291,6 +299,7 @@ public struct MailThreadState: Equatable, Sendable {
         self.actionRefusal = actionRefusal
         self.space = space
         self.otherDrafts = otherDrafts
+        self.seenIn = seenIn
     }
 }
 

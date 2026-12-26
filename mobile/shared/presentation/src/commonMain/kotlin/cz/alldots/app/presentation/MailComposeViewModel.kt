@@ -6,8 +6,11 @@ import cz.alldots.app.domain.MailAddress
 import cz.alldots.app.domain.MailDraft
 import cz.alldots.app.domain.MailDraftFields
 import cz.alldots.app.domain.MailDraftMode
+import cz.alldots.app.domain.MailDraftReaders
 import cz.alldots.app.domain.MailDraftRepository
+import cz.alldots.app.domain.MailRepository
 import cz.alldots.app.domain.MailSentDraft
+import cz.alldots.app.domain.MailSpaceSharing
 import cz.alldots.app.domain.MailWrite
 import cz.alldots.app.domain.MailboxRepository
 import cz.alldots.app.domain.RepositoryResult
@@ -24,15 +27,24 @@ private const val SUGGESTION_DELAY_MILLIS = 250L
  * a file or is sent; a reply is a draft from the start, because the server writes its recipients, subject and quote. Sending always goes through
  * the draft as the person: update with the text, then send. A draft that was made only for this screen is discarded when
  * the person leaves without sending it; a draft that was already there (Semp's) is left alone.
+ *
+ * A draft that members of a shared project will read says so ([MailComposeState.seenIn]), which is read again before
+ * it is sent.
  */
 class MailComposeViewModel internal constructor(
     private val start: MailComposeStart,
     private val drafts: MailDraftRepository,
     private val mailboxes: MailboxRepository,
+    private val mail: MailRepository,
+    sharing: MailSpaceSharing,
 ) : ScreenViewModel<MailComposeState, MailComposeAction, MailComposeEffect>(MailComposeState()) {
     private var loadJob: Job? = null
     private var suggestJob: Job? = null
     private var saves = 0
+
+    /** How often the person asked to leave, which a send that is still being checked gives way to. */
+    private var leaves = 0
+    private val readers = MailDraftReaders(mail, drafts, sharing)
 
     /** Whether the screen was told to close, which it is once. */
     private var hasLeft = false
@@ -56,7 +68,10 @@ class MailComposeViewModel internal constructor(
             is MailComposeAction.RemoveAttachment -> attaching.remove(action.id)
             is MailComposeAction.SaveDraft -> saveDraft(action)
             is MailComposeAction.Send -> send(action.subject, action.body)
-            MailComposeAction.Discard -> leaving { session.discard() }
+            MailComposeAction.Discard -> {
+                leaves += 1
+                leaving { session.discard() }
+            }
             MailComposeAction.Cancel -> cancel()
         }
     }
@@ -73,17 +88,24 @@ class MailComposeViewModel internal constructor(
         update { MailComposeState() }
         loadJob = viewModelScope.launch {
             val accounts = mailAttempt { mailboxes.mailboxes() }
+            val senders = (accounts as? RepositoryResult.Content)?.value.orEmpty().toSenders()
             val prepared: MailWrite<MailDraft?> = when (accounts) {
-                is RepositoryResult.Content -> session.open(start)
+                is RepositoryResult.Content -> when (val from = mail.replyMailbox(start, senders)) {
+                    is MailWrite.Done -> session.open(start, from.value)
+                    is MailWrite.Failed -> from
+                }
                 is RepositoryResult.Failure -> MailWrite.Failed(accounts.kind)
                 null -> MailWrite.Failed(null)
             }
             ensureActive()
-            val senders = (accounts as? RepositoryResult.Content)?.value.orEmpty().toSenders()
             when (prepared) {
                 is MailWrite.Done -> {
+                    // A read that fails names nobody here; the send reads again and does not go without an answer.
+                    val seen = prepared.value?.let { draft -> mailAttempt { readers.of(draft) } }
+                    ensureActive()
                     val files = attaching.opened(prepared.value)
-                    update { it.ready(senders, prepared.value).copy(attachments = files) }
+                    val names = (seen as? RepositoryResult.Content)?.value.orEmpty()
+                    update { it.ready(senders, prepared.value).copy(attachments = files, seenIn = names) }
                 }
                 is MailWrite.Failed -> update {
                     it.copy(phase = MailComposePhase.ERROR, failure = prepared.failure, refusal = prepared.refusal)
@@ -137,10 +159,26 @@ class MailComposeViewModel internal constructor(
         if (fields == null || !current.canSend()) return
         update { it.copy(sendPhase = MailSendPhase.SENDING, sendFailure = null, sendRefusal = null) }
         val removals = session.failedRemovals
+        val asked = leaves
         viewModelScope.launch {
-            val sent = session.send(fields, removals)
+            val seen = session.draft?.let { draft -> mailAttempt { readers.again(draft) } }
+                ?: RepositoryResult.Content(emptyList())
             ensureActive()
-            update { it.afterSend(sent) }
+            when {
+                leaves != asked -> update { it.copy(sendPhase = MailSendPhase.IDLE) }
+                seen !is RepositoryResult.Content -> {
+                    val kind = (seen as? RepositoryResult.Failure)?.kind
+                    update { it.afterSend(MailWrite.Failed(kind)) }
+                }
+                !state.value.seenIn.containsAll(seen.value) ->
+                    update { it.copy(seenIn = seen.value, sendPhase = MailSendPhase.IDLE) }
+                else -> {
+                    update { it.copy(seenIn = seen.value) }
+                    val sent = session.send(fields, removals)
+                    ensureActive()
+                    update { it.afterSend(sent) }
+                }
+            }
         }
     }
 
@@ -165,6 +203,7 @@ class MailComposeViewModel internal constructor(
      * discard keeps it.
      */
     private fun cancel() {
+        leaves += 1
         val current = state.value
         val hasNothing = session.isKept || current.discardFailed || current.sendPhase == MailSendPhase.SENT
         leaving { hasNothing || session.leave(sending = current.sendPhase == MailSendPhase.SENDING) }

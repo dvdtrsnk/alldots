@@ -178,7 +178,7 @@ class FakeWork(val calendarChanges: CalendarChanges = CalendarChanges()) {
         override suspend fun isTracked(seriesId: String): RepositoryResult<Boolean> = onIsTracked(seriesId)
     }
 
-    private val attendanceRepository = object : EventAttendanceRepository {
+    val attendanceRepository: EventAttendanceRepository = object : EventAttendanceRepository {
         override suspend fun attendance(eventId: String): RepositoryResult<EventAttendance> {
             attendanceReads += eventId
             return onAttendance(eventId)

@@ -246,7 +246,7 @@ class AuthenticatedApi(
      */
     internal suspend fun readFromServer(path: String, requestTimeoutMillis: Long? = null): ApiResponse {
         val stored = storage.load()
-        val session = stored.servedFor(spaceId, path) ?: return refusalOf(stored)
+        val session = stored.servedFor(spaceId, HttpMethod.Get, path) ?: return refusalOf(stored)
         val request = ApiRequest(HttpMethod.Get, path, requestTimeoutMillis = requestTimeoutMillis, space = spaceId)
         val response = transmit(session, request)
         if (response is ApiResponse.Failure && response.status == UNAUTHORIZED_STATUS) onSessionRejected()
@@ -261,8 +261,8 @@ class AuthenticatedApi(
      * never queued and goes out only after every change that waits on the device ([OfflineLayer.sendLast]); with
      * [afterSpaceTexts] the note texts of the spaces are among them, for a write after which the device loses a space.
      * [shown] is what the screen shows where a write of a space writes, for the queue to compare with the server's item;
-     * it is not sent. [readsOnly] is for a `POST` or `PUT` that only asks, which its path does not tell from a write of the
-     * same path: outside the offline set and not queued, it announces nothing and leaves the kept answers as they are.
+     * it is not sent. [readsOnly] is for a `POST` or `PUT` that only asks, or for a read that [goesLast]: it is not
+     * queued, announces nothing and leaves the kept answers as they are.
      */
     suspend fun send(
         method: HttpMethod,
@@ -278,7 +278,7 @@ class AuthenticatedApi(
         readsOnly: Boolean = false,
     ): ApiResponse {
         val stored = storage.load()
-        val session = stored.servedFor(spaceId, path) ?: return refusalOf(stored)
+        val session = stored.servedFor(spaceId, method, path) ?: return refusalOf(stored)
         val request = ApiRequest(
             method, path, query, body, extraHeaders, bodyContentType, requestTimeoutMillis, spaceId, shown, readsOnly,
         )
@@ -287,7 +287,7 @@ class AuthenticatedApi(
         val answered = when {
             layer == null -> transmit(session, request)
             goesLast -> layer.sendLast(session, request, afterSpaceTexts) { transmit(session, it) }
-            queued != null && !OfflineRoutes.keeps(method, path) ->
+            queued != null && !OfflineRoutes.keeps(method, path, spaceId) ->
                 layer.write(session, queued, request) { transmit(session, it) }
             else -> dispatch(session, request)
         }
@@ -307,7 +307,8 @@ class AuthenticatedApi(
         val layer = offline
         return when {
             layer == null -> transmit(session, request)
-            OfflineRoutes.keeps(request.method, request.path) -> layer.read(session, request) { transmit(session, it) }
+            OfflineRoutes.keeps(request.method, request.path, request.space) ->
+                layer.read(session, request) { transmit(session, it) }
             else -> layer.passOn(session, request) { transmit(session, it) }
         }
     }
@@ -443,7 +444,7 @@ class AuthenticatedApi(
     /** Uploads [body] as the raw body of a `POST`; its media type is the `Content-Type` of the request. */
     suspend fun upload(path: String, body: RawBody, extraHeaders: List<Pair<String, String>>): ApiResponse {
         val stored = storage.load()
-        val session = stored.servedFor(spaceId, path) ?: return refusalOf(stored)
+        val session = stored.servedFor(spaceId, HttpMethod.Post, path) ?: return refusalOf(stored)
         val request = ApiRequest(HttpMethod.Post, path, extraHeaders = extraHeaders, space = spaceId)
             .let { offline?.outgoing(session, it) ?: it }
         val response = client.upload(session.serverUrl, request.wirePath, session.token, body, request.extraHeaders)
@@ -456,10 +457,24 @@ class AuthenticatedApi(
         return response
     }
 
+    /** Deletes what is kept of the conversation [threadId] of this space, which the person just took out. */
+    internal suspend fun forgetMail(threadId: String) {
+        val space = spaceId ?: return
+        val account = storage.load()?.let(::accountKey) ?: return
+        offline?.dropMail(account, space, MailGone.Named(setOf(threadId)))
+    }
+
+    /** Deletes what is kept of the health records of this space, one of which the person just took out. */
+    internal suspend fun forgetRecords(itemIds: Set<String>) {
+        val space = spaceId ?: return
+        val account = storage.load()?.let(::accountKey) ?: return
+        offline?.dropMail(account, space, MailGone.Named(itemIds))
+    }
+
     /** Reads the bytes at [path]; [maxBytes] and [requestTimeoutMillis] bound the read ([ApiClient.download]). */
     suspend fun download(path: String, maxBytes: Long? = null, requestTimeoutMillis: Long? = null): ApiBytesResponse {
         val stored = storage.load()
-        val session = stored.servedFor(spaceId, path)
+        val session = stored.servedFor(spaceId, HttpMethod.Get, path)
         if (session == null) {
             val refused = refusalOf(stored)
             return ApiBytesResponse.Failure(refused.kind, refused.status)
@@ -480,7 +495,8 @@ class AuthenticatedApi(
      */
     fun playbackSource(path: String): RepositoryResult<PlaybackSource> {
         val stored = storage.load()
-        val session = stored.servedFor(spaceId, path) ?: return RepositoryResult.Failure(refusalOf(stored).kind)
+        val session = stored.servedFor(spaceId, HttpMethod.Get, path)
+            ?: return RepositoryResult.Failure(refusalOf(stored).kind)
         return RepositoryResult.Content(
             PlaybackSource(session.serverUrl + wirePath(spaceId, path), "Bearer ${session.token}"),
         )
@@ -558,8 +574,8 @@ class AuthenticatedApi(
 }
 
 /** The session [this], unless a request of [path] of the tenant of [spaceId] is not served there: not sent at all. */
-private fun StoredSession?.servedFor(spaceId: String?, path: String): StoredSession? =
-    this?.takeIf { spaceId == null || SpaceRoutes.serves(path) }
+private fun StoredSession?.servedFor(spaceId: String?, method: HttpMethod, path: String): StoredSession? =
+    this?.takeIf { spaceId == null || SpaceRoutes.serves(method, path) }
 
 /** What a request answers that is not sent: unauthorized without a session, else not found, as the server would. */
 private fun refusalOf(stored: StoredSession?): ApiResponse.Failure = if (stored == null) {

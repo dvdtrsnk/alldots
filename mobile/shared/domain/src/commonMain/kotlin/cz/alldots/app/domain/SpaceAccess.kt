@@ -64,6 +64,28 @@ class SpaceAccess(private val role: suspend (fromServer: Boolean) -> SpaceRole?)
 
     /** The server refused a write of the member's because [eventId] is bound to another member's calendar. */
     fun bindingRefused(eventId: String) {
-        mutableBindingRefusals.update { it + (eventId to (it[eventId] ?: 0) + 1) }
+        mutableBindingRefusals.update { it.counting(eventId) }
     }
+
+    private val mutableLockRefusals = MutableStateFlow<Map<String, Int>>(emptyMap())
+
+    /** [bindingRefusals] of the writes refused because the calendar of the event decides about it. */
+    val lockRefusals: StateFlow<Map<String, Int>> = mutableLockRefusals
+
+    /** The server refused a write of the member's because the calendar of [eventId] decides about it. */
+    fun lockRefused(eventId: String) {
+        mutableLockRefusals.update { it.counting(eventId) }
+    }
+
+    private val mutableRecordRefusals = MutableStateFlow(0)
+
+    /** How many writes of the member's the server refused because what they changed is a copy of a health record. */
+    val recordRefusals: StateFlow<Int> = mutableRecordRefusals
+
+    /** The server refused a write of the member's because it changes a copy of a health record. */
+    fun recordRefused() {
+        mutableRecordRefusals.update { it + 1 }
+    }
+
+    private fun Map<String, Int>.counting(eventId: String) = this + (eventId to (this[eventId] ?: 0) + 1)
 }

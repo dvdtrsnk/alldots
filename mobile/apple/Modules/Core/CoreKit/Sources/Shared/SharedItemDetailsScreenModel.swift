@@ -54,8 +54,12 @@ extension SharedItemDetailsScreenModel {
         mapped.responseGoesToCalendar = state.responseGoesToCalendar
         mapped.cancelled = state.cancelled
         mapped.bindingReadOnly = state.bindingReadOnly
+        mapped.calendarLock = state.calendarLock.map(EventLock.init)
         mapped.ownValuesOfSeries = state.ownValuesOfSeries
         mapped.bindingRefused = state.bindingRefused
+        mapped.refusal = state.refusal.map(LockRefusal.init)
+        mapped.ownPersonChoices = state.ownPersonChoices.map(EntityRef.init)
+        mapped.bring = state.bring.map(CoreKit.BringQuestion.init)
         mapped.timezone = state.timezone
         mapped.parent = state.parent.map(EntityRef.init)
         mapped.canHaveSubtasks = state.canHaveSubtasks
@@ -180,6 +184,9 @@ extension ItemDetailsAction {
         switch self {
         case .retry: SharedSDK.ItemDetailsActionRetry.shared
         case .dismissNotice: SharedSDK.ItemDetailsActionDismissNotice.shared
+        case .confirmBring: SharedSDK.ItemDetailsActionConfirmBring.shared
+        case .linkOnlyForMe: SharedSDK.ItemDetailsActionLinkOnlyForMe.shared
+        case .dismissBring: SharedSDK.ItemDetailsActionDismissBring.shared
         case .loadChoices: SharedSDK.ItemDetailsActionLoadChoices.shared
         case .searchProjects(let text): SharedSDK.ItemDetailsActionSearchProjects(text: text)
         case .setTitle(let title, let shown): SharedSDK.ItemDetailsActionSetTitle(title: title, shown: shown)

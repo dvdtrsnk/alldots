@@ -72,6 +72,12 @@ public struct CollectionTable: Equatable, Sendable {
     public let cells: [String: [String: CollectionCell]]
     public let pictures: [String: ItemPicture]
     public let sort: ColumnSort?
+    /// The rows whose event a calendar keeps, by item id: they are not deleted, and the cells the calendar holds are
+    /// not editable.
+    public let locks: [String: EventLock]
+    /// The rows that are copies of health records, by item id: they are not deleted and no cell of them but the tasks
+    /// is edited.
+    public let sharedRecords: [String: SharedRecord]
 
     public init(
         titleKey: String,
@@ -79,7 +85,9 @@ public struct CollectionTable: Equatable, Sendable {
         columns: [CollectionColumn],
         cells: [String: [String: CollectionCell]],
         pictures: [String: ItemPicture] = [:],
-        sort: ColumnSort? = nil
+        sort: ColumnSort? = nil,
+        locks: [String: EventLock] = [:],
+        sharedRecords: [String: SharedRecord] = [:]
     ) {
         self.titleKey = titleKey
         self.titleName = titleName
@@ -87,6 +95,8 @@ public struct CollectionTable: Equatable, Sendable {
         self.cells = cells
         self.pictures = pictures
         self.sort = sort
+        self.locks = locks
+        self.sharedRecords = sharedRecords
     }
 }
 
