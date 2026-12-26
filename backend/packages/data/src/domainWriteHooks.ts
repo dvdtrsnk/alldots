@@ -340,8 +340,9 @@ import { APP_BLOCKING_PAUSES_MODULE_ID, APP_BLOCKING_SETTINGS_MODULE_ID } from "
 
 /** Per owning module, in run order; each transform receives the previous one's output. */
 const itemPreWriteTransforms: readonly (readonly [string, ItemPreWriteTransform, ItemPreWritePreparation])[] = [
-  [TASKS_MODULE_ID, taskPreWriteTransform, prepareTaskProposal],
+  // Before the Tasks transform: once a preparation defers a key, no later one of its module can be prepared.
   [TASKS_MODULE_ID, defaultAssigneesTransform, prepareDefaultAssignees],
+  [TASKS_MODULE_ID, taskPreWriteTransform, prepareTaskProposal],
   [
     BOOKS_MODULE_ID,
     booksPreWriteTransform,
