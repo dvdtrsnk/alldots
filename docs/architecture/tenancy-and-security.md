@@ -583,6 +583,9 @@ Only these sources may supply a tenant identity:
 - the secret of a space's calendar feed link, whose hash selects the link's row and with it the space and the member;
 - a row of `project_transfers` named by the job of a transfer, which gives the owner's personal tenant and the space;
   the move reads it again under the row's lock and checks both against their owner;
+- the space id in the job that refreshes a shown companion event (`calendar/sharedCompanionJob.ts`), stored in a
+  `shared_companion_events` row of the user's own tenant, once that user's `owner` membership in the space has been
+  read, in the space's transaction too;
 - a router function that resolves an external identifier.
 
 A tenant id from a request body, query string, caller-settable header, job payload
@@ -616,7 +619,8 @@ A request names a space through the space-scoped path `/api/spaces/<id>/api/<res
   state and task are `write`; the transcript list, detail, speakers, speaker candidates and summaries are `read`), and
   an event's page (`POST /api/events/pages/:ref`, `read`: a viewer opens the page of a stored Event, and the choke point
   refuses a viewer's materialization of a series occurrence), its tasks and its transcripts' action items (`read`). The
-  habit routes and an event's people, invitations and attendance stay personal. A space project's runs are any
+  habit routes, an event's people and invitations and the change of its invitees stay personal; `GET
+  /api/calendar/events/:id/attendance` and `POST .../attendance/respond` are `read`. A space project's runs are any
   member's to read (`GET /api/agent-runs?projectItemId=` and `GET /api/agent-runs/:id`, `read`); their steps and retry
   (`GET /api/agent-runs/:id/steps`, `POST /api/agent-runs/:id/retry`), the four approval request routes and a project's
   database grants (`GET` and `PATCH /api/projects/:id/database-grants`) are `owner`, as are the space's MCP servers

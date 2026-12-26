@@ -3762,11 +3762,14 @@ GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.space_event_bindings TO alldot
 -- Nothing is pushed to a `mirror`: the push state accepts no such binding, and the settled pushes a binding had while
 -- it was the source go when it becomes a `mirror`.
 CREATE FUNCTION public.refuse_bound_event_push_to_mirror() RETURNS trigger
-    LANGUAGE plpgsql SECURITY DEFINER
+    LANGUAGE plpgsql
     SET search_path TO 'public', 'pg_temp'
     AS $$
 BEGIN
-  IF EXISTS (SELECT 1 FROM space_event_bindings WHERE id = NEW.source_binding_id AND role = 'mirror') THEN
+  IF EXISTS (
+    SELECT 1 FROM space_event_bindings
+     WHERE tenant_id = NEW.tenant_id AND id = NEW.source_binding_id AND role = 'mirror'
+  ) THEN
     RAISE EXCEPTION 'a mirror binding receives no change' USING ERRCODE = 'check_violation';
   END IF;
   RETURN NEW;
@@ -3776,7 +3779,7 @@ $$;
 CREATE TRIGGER bound_event_push_state_mirror_trigger BEFORE INSERT OR UPDATE ON public.bound_event_push_state FOR EACH ROW EXECUTE FUNCTION public.refuse_bound_event_push_to_mirror();
 
 CREATE FUNCTION public.drop_bound_event_pushes_of_mirror() RETURNS trigger
-    LANGUAGE plpgsql SECURITY DEFINER
+    LANGUAGE plpgsql
     SET search_path TO 'public', 'pg_temp'
     AS $$
 BEGIN

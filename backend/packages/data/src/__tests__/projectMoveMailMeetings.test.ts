@@ -499,7 +499,7 @@ describe("changes of the guests in the space", () => {
 
   it("sends an unsent invitation from the mailbox the request names", async () => {
     const [person] = await linkedPeople(unsent.eventId);
-    const [{ invitation }] = (await guestsOf(sent.eventId)) as [{ invitation: { mailboxId: string } }];
+    const { invitation } = (await guestsOf(sent.eventId))[0]!;
     await inSpace(spaceId, asOwner(), () =>
       createInviteEventPersonRouteHandler(pool)({
         params: { id: unsent.eventId, personId: person! },

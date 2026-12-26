@@ -380,9 +380,9 @@ interface SpaceAttendance {
 }
 
 /**
- * The attendance of a space Event that a member's calendar says something about: read through the member's own copy
- * when their account attends it, else from what the source's calendar last gave (`event_calendar_facts`), with nothing
- * to do. `null` for any other Event of a space and for every Event of a personal tenant.
+ * The attendance of a space Event: read through the member's own copy when their account attends it, else from what
+ * the source's calendar last gave (`event_calendar_facts`), with nothing to do; empty when neither says anything.
+ * `null` outside a space.
  */
 async function readSpaceAttendance(pool: Pool, rawId: string, userId: string): Promise<SpaceAttendance | null> {
   const scope = currentTenantScope();
@@ -398,7 +398,6 @@ async function readSpaceAttendance(pool: Pool, rawId: string, userId: string): P
     };
   });
   const { target, facts, inviter, binding } = found;
-  if (facts === null && binding === null) return null;
   const copy =
     binding !== null && (await hasActivePersonalTenant(pool, userId))
       ? await inPersonalTenantScopeOf(pool, userId, () =>
@@ -407,8 +406,7 @@ async function readSpaceAttendance(pool: Pool, rawId: string, userId: string): P
       : null;
   // A copy whose account is no attendee says nothing of the reader: they read what every member reads.
   const own = copy !== null && providerAttends(copy.meeting, copy.ownAddresses) ? copy : null;
-  const meeting = own?.meeting ?? facts;
-  if (meeting === null) return null;
+  const meeting = own?.meeting ?? facts ?? { organizer: null, attendees: [] };
   const listed = await withTransaction(pool, (client) => listedAttendance(client, meeting, own?.ownAddresses ?? []));
   const canRespond = own !== null && listed.organizer !== null && !listed.organizer.isSelf && !own.readOnly;
   return {

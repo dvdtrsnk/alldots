@@ -140,25 +140,27 @@ async function restoreDaysElsewhere(
     );
     const dates = readExceptionDates(rows[0]?.properties[EVENT_EXCEPTION_DATES_PROPERTY_KEY]) ?? [];
     const kept = dates.filter((start) => !days.has(dayOfStart(start)) || excluded.has(dayOfStart(start)));
-    const result = await client.query(
+    const { rowCount } = await client.query(
       `UPDATE items SET properties = properties || jsonb_build_object($2::text, $3::jsonb),
               version = version + 1, updated_at = now()
         WHERE tenant_id = app_tenant_default() AND id = $1`,
       [seriesId, EVENT_EXCEPTION_DATES_PROPERTY_KEY, JSON.stringify(kept)],
     );
-    requireRowCount(result, 1, "the return of a series with a day of another project");
+    requireRowCount({ rowCount }, 1, "the return of a series with a day of another project");
   }
 }
 
 /** A companion that moved into the space is the page of its subscribed event again. */
 async function restoreCompanionKeys(client: PoolClient, spaceId: string): Promise<void> {
   const companions = await takeSharedCompanions(client, spaceId);
-  await client.query(
+  const { rowCount } = await client.query(
     `UPDATE items SET properties = properties || jsonb_build_object($3::text, c.key)
        FROM unnest($1::uuid[], $2::text[]) AS c(event_id, key)
       WHERE items.tenant_id = app_tenant_default() AND items.id = c.event_id`,
     [companions.map(({ eventId }) => eventId), companions.map(({ key }) => key), SUBSCRIBED_EVENT_KEY_PROPERTY_KEY],
   );
+  // A companion purged in the space meanwhile gets no key back.
+  if ((rowCount ?? 0) > companions.length) throw new Error("A companion's key was given to more than one item");
 }
 
 async function guardOwnAccounts(

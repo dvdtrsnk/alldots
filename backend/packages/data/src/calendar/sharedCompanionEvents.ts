@@ -63,9 +63,11 @@ export async function setSharedCompanionShown(
   spaceId: string,
   eventId: string,
   shown: boolean,
-): Promise<void> {
-  await client.query(
+): Promise<boolean> {
+  const result = await client.query(
     "UPDATE shared_companion_events SET shown = $3 WHERE space_tenant_id = $1 AND space_event_id = $2",
     [spaceId, eventId, shown],
   );
+  // No row once the sharing ended.
+  return (result.rowCount ?? 0) > 0;
 }

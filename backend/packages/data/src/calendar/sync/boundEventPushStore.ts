@@ -131,7 +131,6 @@ export async function insertSettledBoundEventPush(
 export interface TakenBoundEventPush {
   eventItemId: string;
   operation: BoundEventPushOperation;
-  sourceBindingId: string | null;
   status: string;
   lastErrorCode: string | null;
   /** A push job holds its lease: what it sends may still reach the provider. */
@@ -142,14 +141,13 @@ export interface TakenBoundEventPush {
 export async function takeBoundEventPushes(client: Queryable): Promise<TakenBoundEventPush[]> {
   const { rows } = await client.query<Record<string, unknown>>(
     `DELETE FROM bound_event_push_state
-     RETURNING event_item_id, operation, source_binding_id, status, last_error_code,
+     RETURNING event_item_id, operation, status, last_error_code,
        coalesce(lease_until > now(), false) AS leased`,
   );
   return rows.map((raw) => {
     const row = eventItemIdRow
       .extend({
         operation: z.enum(BOUND_EVENT_PUSH_OPERATIONS),
-        source_binding_id: z.uuid().nullable(),
         status: z.string(),
         last_error_code: z.string().nullable(),
         leased: z.boolean(),
@@ -158,7 +156,6 @@ export async function takeBoundEventPushes(client: Queryable): Promise<TakenBoun
     return {
       eventItemId: row.event_item_id,
       operation: row.operation,
-      sourceBindingId: row.source_binding_id,
       status: row.status,
       lastErrorCode: row.last_error_code,
       leased: row.leased,
@@ -229,11 +226,6 @@ const waitingPushRow = eventItemIdRow.extend({
   last_error_code: z.string().nullable(),
 });
 
-/**
- * The changes of the series master or single Event `masterEventId` and of its occurrence items, live and trashed, made
- * under the binding, that wait for their push, in id order. Read them with the master's row locked, which a write of an
- * occurrence item takes too.
- */
 export async function hasPendingBoundEventPush(client: Queryable, masterEventId: string): Promise<boolean> {
   const { rows } = await client.query(
     `SELECT 1 FROM bound_event_push_state p
@@ -245,6 +237,11 @@ export async function hasPendingBoundEventPush(client: Queryable, masterEventId:
   return rows.length > 0;
 }
 
+/**
+ * The changes of the series master or single Event `masterEventId` and of its occurrence items, live and trashed, made
+ * under the binding, that wait for their push, in id order. Read them with the master's row locked, which a write of an
+ * occurrence item takes too.
+ */
 export async function listWaitingBoundEventPushes(
   client: Queryable,
   masterEventId: string,

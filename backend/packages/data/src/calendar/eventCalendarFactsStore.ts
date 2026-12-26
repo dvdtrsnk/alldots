@@ -140,11 +140,12 @@ export async function getMeetingSequence(client: PoolClient, eventId: string): P
 }
 
 /** Keeps the highest `SEQUENCE` a copy brought; an Event without a facts row is open and needs none. */
-export async function recordMeetingSequence(client: PoolClient, eventId: string, sequence: number): Promise<void> {
-  await client.query("UPDATE event_calendar_facts SET sequence = GREATEST(sequence, $2) WHERE event_id = $1", [
-    eventId,
-    sequence,
-  ]);
+export async function recordMeetingSequence(client: PoolClient, eventId: string, sequence: number): Promise<number> {
+  const result = await client.query(
+    "UPDATE event_calendar_facts SET sequence = GREATEST(sequence, $2) WHERE event_id = $1",
+    [eventId, sequence],
+  );
+  return result.rowCount ?? 0;
 }
 
 /**
@@ -256,8 +257,10 @@ export async function findMailMeetings(
   });
 }
 
-export async function deleteEventCalendarFacts(client: PoolClient, eventIds: readonly string[]): Promise<void> {
-  await client.query("DELETE FROM event_calendar_facts WHERE event_id = ANY($1::uuid[])", [eventIds]);
+/** Returns how many Events had facts. */
+export async function deleteEventCalendarFacts(client: PoolClient, eventIds: readonly string[]): Promise<number> {
+  const result = await client.query("DELETE FROM event_calendar_facts WHERE event_id = ANY($1::uuid[])", [eventIds]);
+  return result.rowCount ?? 0;
 }
 
 /** The account of the person who invited is erased: the meeting stays locked, with nobody who may change its guests. */

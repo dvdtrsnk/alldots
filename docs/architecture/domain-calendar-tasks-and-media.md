@@ -558,20 +558,26 @@ mail names.
   made for a copy with another UID, by an accepted merge proposal or by the sync for the new copy of a `sourceOfTruth`
   that has one; it does not change while the binding lives, also when an
   event with the Event's UID takes the place of that copy, *Pairing at the sync*), `state` `active` or `ended`. An Event may have several bindings; at most one active binding exists per
-  Event, member and calendar, and at most one active `sourceOfTruth` per Event. The attach and the move of a shared
-  project make the `sourceOfTruth` binding, and only it is written to the provider (*Writing a bound Event through*).
+  Event, member and calendar, and at most one active `sourceOfTruth` per Event. The attach makes a
+  `sourceOfTruth` binding; the move of a shared project makes a `sourceOfTruth` one, or a `mirror` when the account
+  only attends or the calendar is read-only. Only a `sourceOfTruth` is written to the provider (*Writing a bound Event
+  through*).
   A `mirror` is a member's copy the Event takes values from and nothing writes to; an Event has at most one active
   binding of the two roles together. The guard, the push and the binding's switch ask for the `sourceOfTruth`
   (`getSourceOfTruthBinding`), so they never find a `mirror`, and the database refuses a `bound_event_push_state` row of
   one. What reads the Event's source (the sync that applies changes, the pairing, the takeover and `GET
-  .../bindings`) asks `getEventSource`, which finds either.
+  .../bindings`) asks `getEventSource`, which finds either. The **answering binding** of a member is their oldest
+  active `attendee` binding of the Event, else their `mirror` (`getActiveAnsweringBinding`).
   - **What the calendar decides** (`event_calendar_facts`, `calendar/eventCalendarFactsStore.ts`). An Event without a
     row is open. `lock` is `organizedByOthers` when the source's account is only an attendee, else `readOnlyCalendar`
     for a read-only calendar, else `guestsInvited` with a guest besides the account. The move and the sync of the source
     are its writers, and for a meeting reached by mail also the job of its guests and the erasure of an account; a sync that finds the first guest, or the last one gone, changes the lock in the transaction that
-    applies the change. The lock outlives its source and ends with the sharing only.
+    applies the change. A lock outlives its source: `organizedByOthers` stays, `readOnlyCalendar` gives way only to
+    `organizedByOthers`, and `guestsInvited` is lifted when the sync of a `sourceOfTruth` finds the last guest gone.
+    The facts go with the sharing.
     A locked Event takes a provider change from its source, from a `writable` `observer` that may change it, and from
-    any other copy of the meeting only with a later `SEQUENCE` than the facts hold (`sequence`, the highest one applied).
+    any other copy of the meeting only with a later `SEQUENCE` than the facts hold (`sequence`, the highest one
+    applied); for `organizedByOthers`, an `observer` outside the organizer's calendar takes no part in that.
   - **A locked Event** (`boundEventWriteGuard.ts`). Name, date, times, zone, place, description, link, repetition,
     calendar, trash, restore and guests may be changed only by a member with an active binding of their own that is the
     `sourceOfTruth`, or a `writable` `observer` with the Event's UID (for `organizedByOthers`, either one only when its copy lies in
@@ -579,12 +585,13 @@ mail names.
     switch opens a locked Event to nobody. A qualifying observer's change makes its binding the `sourceOfTruth` in the
     same transaction, and the former source becomes an `observer` (an `attendee` where others organize the meeting
     and its copy is not in the organizer's calendar, so its member still answers); while a push waits the write is `409 conflict`. A
-    description or link change clears `private_details` of that binding. A trash without an active source is the
+    description or link change clears `private_details` of that binding, so both then go between the Event and that
+    member's calendar, also the one the change did not touch. A trash without an active source is the
     space owner's. An Event whose guests were invited by mail (`invited_by`) is instead changed and trashed by that user
     alone, while an active owner or editor, whatever bindings others have; once their account is erased and `invited_by`
     is empty, the rule above holds again. Everything else of the Event is as any other Event's. `GET /api/events/:id/bindings` answers
     `canChange` and `lock`; space timeline entries and item reads carry `calendarLock`, `null` when the reader may change
-    it. A member with only an answering binding reads the meeting's attendance from their own state and answers it
+    it (*`GET /api/events/:id/bindings`* below). A member with only an answering binding reads the meeting's attendance from their own state and answers it
     through `response`; others read organizer and attendees from the facts and change nothing.
   - An `observer` binding is a member's calendar copy of the event; its changes apply to the space Event only when the
     calendar is `writable`, the UID of the copy (the series master's for an exception) is the `icalUid` of the space
@@ -595,8 +602,9 @@ mail names.
     `sourceOfTruth`, whose changes apply whatever the UID, but for the description and the link, which stay private. An
     `attendee` binding is a copy of an event someone else organizes (the account is an attendee). Every pairing makes its
     binding with `private_details` true, whatever the source's is: only the member who attached the Event was asked, and
-    only about the event they attached. So `false` stands only on a `sourceOfTruth` binding that is not `merged`, of
-    that member or of the owner whose shared project brought the Event, and the description and link of another member's
+    only about the event they attached. So `false` stands only on a source binding (`sourceOfTruth` or `mirror`) that
+    is not `merged`, of that member or of the owner whose shared project brought the Event, or on the binding through
+    which a member changed the description or link of a locked Event, and the description and link of another member's
     copy and of a merged one stay out of the space.
   - **A successor of a locked Event** is, in order: a `writable` `observer` that may change it, as `sourceOfTruth`; any
     other `observer`; an `attendee`, the last two as `mirror`. A later takeover chooses the same way, and a qualifying
@@ -769,8 +777,10 @@ mail names.
     nothing and runs again.
   - `GET /api/events/:id/bindings` (space form, `read`; `:id` is an Event, an occurrence item or a virtual occurrence
     id) answers every binding of the Event (the series master for an occurrence), active and ended, as
-    `{ bindings: [{ id, role, state, userId }], privateDetails, writeThrough }` to any member. `privateDetails` and
-    `writeThrough` (the switch below) are the active `sourceOfTruth` binding's and false when there is none; an Event
+    `{ bindings: [{ id, role, state, userId }], privateDetails, writeThrough, canChange, lock }` to any member.
+    `privateDetails` is the active source binding's and `writeThrough` (the switch below) the active `sourceOfTruth`
+    binding's, both false when there is none; `lock` is the Event's and `canChange` whether the reader may change its
+    calendar fields, always false for a viewer; an Event
     without bindings answers an empty list, an unknown Event and the personal form 404.
 - **Pairing at the sync** (`calendar/sync/boundEventPairing.ts`, `applyCalendarSync`). A member's sync never creates a
   personal Event for a remote event that is a copy of a space Event of theirs. After the prepare step, with no
@@ -981,7 +991,8 @@ mail names.
     tells what the member had chosen before. The space keeps the description and link it has, and the copy's go neither
     way.
 - **What each binding applies.** The classification of a member's bound states treats a state as live when the tenant's
-  user has an `active` binding of its space Event and calendar. The change of a live state runs as below for the
+  user has an `active` binding of its space Event and calendar. A locked Event's changes are taken as *What the calendar
+  decides* says, without the switch. For an open Event, the change of a live state runs as below for the
   `sourceOfTruth` binding of an `owner` or `editor`, and for their `observer` binding that is `writable`, whose copy has
   the UID of the space Event's master and whose Event has no active source, a source that is the member's own or a
   source whose member's switch *write members' changes to my calendar* is on (`calendar_write_through`, read with the
@@ -1287,13 +1298,13 @@ mail names.
     they are, live and not cancelled, and the cleanup trashes none of them.
 
 - **An attendee's reply** (`calendar/sync/boundEventReplyHooks.ts`, `calendar/sync/boundEventReplyJob.ts`). A member's
-  own `response` on a space Event is stored in `member_property_values` and, for a member who holds an `active`
-  `attendee` binding of the Event (of the series master, for an occurrence item), also sent to their provider through
+  own `response` on a space Event is stored in `member_property_values` and, for a member who holds an answering
+  binding (*Calendar bindings*) of the Event (of the series master, for an occurrence item), also sent to their provider through
   their own account. The personal-write hook queues the tenant task `calendarBoundEventReply` (affinity `api`, 5
   attempts, key `calendar-bound-event-reply:<item id>:<user id>`, a newer write replacing a queued one) in the
   transaction of a write of `response` by a user or an agent; a write by a system writer (the pairing's carry-over of
   an invitation's answer, for one), by a member with an `observer` binding only, and by a member with no binding queues
-  nothing. The job runs in the space: it reads the member's current `response` and their attendee binding again (an
+  nothing. The job runs in the space: it reads the member's current `response` and their answering binding again (an
   empty value, an ended binding or a trashed Event sends nothing), then, in the member's personal tenant, plans from
   the binding's `bound_event_remote_state` of the series master and calls `respondToInvitation` with `accepted`,
   `tentative` or `declined` with no transaction open. An occurrence item is answered as `SeriesOccurrence` with its
@@ -1307,15 +1318,16 @@ mail names.
   the answer so the binding's state follows the provider's version.
 
 - **Writing a bound Event through** (`calendar/boundEventWriteGuard.ts`, `calendar/sync/boundEventPush*.ts`). The
-  member whose calendar is an Event's source of truth decides whether the other members, observers included, may change
+  member whose calendar is the source of truth of an open Event (one without a lock; for a locked one see *A locked
+  Event*) decides whether the other members, observers included, may change
   it, in the app or by a change of their own copy that a sync brings (*What each binding applies*); nothing is written
   to an observer's or attendee's calendar.
   - The switch is `tenant_memberships.calendar_write_through`, default false, reset to false whenever the membership
     becomes active again (a member who left with it on and was re-invited starts with it off). `GET` and `PUT
     /api/calendar/write-through` (space form only, 404 in the personal form; `read` and `write`, so a viewer's `PUT`
     answers `403 space_read_only`) read and set the caller's own switch, body `{ writeThrough }`.
-  - The guard (hooks on update, delete and restore, registered in `domainWriteHooks.ts`) answers `403
-    calendar_binding_read_only` to a write by a member other than the `sourceOfTruth` binding's member while that
+  - The guard (hooks on update, delete and restore, registered in `domainWriteHooks.ts`) answers, for an open
+    Event, `403 calendar_binding_read_only` to a write by a member other than the `sourceOfTruth` binding's member while that
     binding is `active` and that member's switch is off, when it changes one of `name`, `date`, `endDate`, `timeFrom`, `timeTo`, `place`,
     `description`, `url`, `recurrence` or `recurrenceEnd` of the bound Event or of an occurrence item of its series,
     trashes or

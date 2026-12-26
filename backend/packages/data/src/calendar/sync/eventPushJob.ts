@@ -194,7 +194,6 @@ type Plan =
       version: string | null;
     };
 
-/** The series of an override, as the sync stored it. */
 interface PushContext {
   pool: Pool;
   ids: CalendarSyncIds;

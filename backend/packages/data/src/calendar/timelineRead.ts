@@ -618,10 +618,6 @@ interface CalendarTimelineInput {
   maxEntriesPerSeries?: number;
 }
 
-/**
- * `from`..`to` inclusive. Titles collate in the tenant user's language, Czech when there is no user. The caller
- * validates the dates and bounds the range length. Read-only.
- */
 /** In a space, each Event entry carries `calendarLock`, `null` when the reader may change it. */
 async function markCalendarLocks(client: PoolClient, items: CalendarTimelineEntry[]): Promise<CalendarTimelineEntry[]> {
   if (!readsCalendarLocks()) return items;
@@ -635,6 +631,10 @@ async function markCalendarLocks(client: PoolClient, items: CalendarTimelineEntr
   );
 }
 
+/**
+ * `from`..`to` inclusive. Titles collate in the tenant user's language, Czech when there is no user. The caller
+ * validates the dates and bounds the range length. Read-only.
+ */
 export function readCalendarTimeline(
   client: PoolClient,
   input: CalendarTimelineInput & { shape: "full" },

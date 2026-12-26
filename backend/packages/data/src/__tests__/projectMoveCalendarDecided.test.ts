@@ -9,8 +9,10 @@ import { createChokePoint } from "../chokePoint/chokePoint.js";
 import { createItemWithClient } from "../chokePoint/itemWrites.js";
 import { createRespondToEventAttendanceRouteHandler } from "../calendar/eventAttendanceRouteHandlers.js";
 import { CALENDAR_MODULE_ID } from "../calendar/calendarModuleId.js";
+import { createEventInCalendar } from "../calendar/defaultCalendarCreateHook.js";
 import { ensureEventPage } from "../calendar/eventPages.js";
 import { importSubscribedEvents } from "../calendar/subscribedEventsImport.js";
+import { splitEventSeries } from "../calendar/eventSeriesFuture.js";
 import { readCalendarTimeline } from "../calendar/timelineRead.js";
 import { withTransaction } from "../db/pool.js";
 import { CALENDARS_MODULE_ID, SUBSCRIBED_EVENTS_MODULE_ID } from "../seed/calendarsKeys.js";
@@ -33,6 +35,7 @@ import {
   newShareOwner,
   prepareShare,
   queuedJobs,
+  runTransfer,
   runTransferStrictly,
   type ShareOwner,
 } from "../testSupport/projectTransferFixtures.js";
@@ -171,6 +174,65 @@ describe("events a calendar decides about", () => {
   });
 });
 
+/** A weekly series the calendar already has. */
+async function seriesOfTheProvider(owner: ShareOwner, fake: FakeCalendarProvider) {
+  const weekly = { name: "Weekly", date: "2027-01-06", timeFrom: "08:00", recurrenceRule: "FREQ=WEEKLY;BYDAY=WE" };
+  fake.putEvent("work", remoteEvent("weekly", weekly));
+  const accountId = await syncAccountCalendars(pool, owner.tenantId, owner.userId, fake);
+  return { accountId, series: await syncedEventId(admin, owner.tenantId, "weekly") };
+}
+
+/** A weekly series made here in the account calendar, which alone can be split once nothing is bound to it. */
+async function seriesMadeHere(owner: ShareOwner, fake: FakeCalendarProvider) {
+  const accountId = await syncAccountCalendars(pool, owner.tenantId, owner.userId, fake);
+  const calendarId = (
+    await rows("SELECT calendar_item_id FROM calendar_remote_state WHERE tenant_id = $1 AND remote_id = 'work'", [
+      owner.tenantId,
+    ])
+  )[0]!.calendar_item_id as string;
+  const { id } = await runInTenant(owner.tenantId, async () => {
+    const created = await withTransaction(pool, (client) =>
+      createEventInCalendar(
+        client,
+        {
+          properties: {
+            name: "Weekly",
+            date: "2027-01-06",
+            timeFrom: "08:00",
+            recurrence: { kind: "weekdays", days: ["wed"] },
+          },
+        },
+        calendarId,
+        { writer: USER, actingUserId: owner.userId },
+      ),
+    );
+    await handleCalendarEventPushTask(pool, { eventItemId: created.id }, { adapters: fake.registry() });
+    return created;
+  });
+  await runAccountSyncPass(pool, owner.tenantId, accountId, fake);
+  return { accountId, series: id };
+}
+
+/** A moved weekly series of the owner's calendar whose day on `date` is in another project. */
+async function moveSeriesWithDayElsewhere(fake: FakeCalendarProvider, date: string, make = seriesOfTheProvider) {
+  const owner = await newShareOwner(admin, pool);
+  const { accountId, series } = await make(owner, fake);
+  const [projectId, other] = [(await owner.world.newChain(1))[0]!, (await owner.world.newChain(1))[0]!];
+  await owner.world.link("events", "project", series, projectId);
+  const day = await runInTenant(owner.tenantId, () => openSeriesDay(pool, series, date, owner.userId));
+  await admin.query(
+    "DELETE FROM item_relations WHERE tenant_id = $1 AND $2 IN (item_a, item_b) AND $3 IN (item_a, item_b)",
+    [owner.tenantId, day, projectId],
+  );
+  await owner.world.link("events", "project", day, other);
+
+  const spaceId = (await moveAfterTwoFailures(owner, projectId)).spaceTenantId;
+  await runQueuedPairingJobs(admin, pool, spaceId);
+  await runQueuedBoundEventPushes(admin, pool, spaceId, fake.registry());
+  await runAccountSyncPass(pool, owner.tenantId, accountId, fake);
+  return { owner, accountId, spaceId, projectId, series, day };
+}
+
 describe("a day of a bound series that is in another project", () => {
   let owner: ShareOwner;
   const fake = provider();
@@ -184,25 +246,7 @@ describe("a day of a bound series that is in another project", () => {
   const master = () => fake.event("work", "weekly");
 
   beforeAll(async () => {
-    owner = await newShareOwner(admin, pool);
-    const weekly = { name: "Weekly", date: "2027-01-06", timeFrom: "08:00", recurrenceRule: "FREQ=WEEKLY;BYDAY=WE" };
-    fake.putEvent("work", remoteEvent("weekly", weekly));
-    accountId = await syncAccountCalendars(pool, owner.tenantId, owner.userId, fake);
-    const [shared, other] = [(await owner.world.newChain(1))[0]!, (await owner.world.newChain(1))[0]!];
-    projectId = shared;
-    series = await syncedEventId(admin, owner.tenantId, "weekly");
-    await owner.world.link("events", "project", series, shared);
-    day = await runInTenant(owner.tenantId, () => openSeriesDay(pool, series, "2027-01-13", owner.userId));
-    await admin.query(
-      "DELETE FROM item_relations WHERE tenant_id = $1 AND $2 IN (item_a, item_b) AND $3 IN (item_a, item_b)",
-      [owner.tenantId, day, shared],
-    );
-    await owner.world.link("events", "project", day, other);
-
-    spaceId = (await moveAfterTwoFailures(owner, shared)).spaceTenantId;
-    await runQueuedPairingJobs(admin, pool, spaceId);
-    await runQueuedBoundEventPushes(admin, pool, spaceId, fake.registry());
-    await runAccountSyncPass(pool, owner.tenantId, accountId, fake);
+    ({ owner, accountId, spaceId, projectId, series, day } = await moveSeriesWithDayElsewhere(fake, "2027-01-13"));
   });
 
   it("is left out of the series in the space and deleted nowhere", async () => {
@@ -276,6 +320,31 @@ describe("a day of a bound series that is in another project", () => {
   });
 });
 
+describe("a split of a series before a day that is in another project", () => {
+  it("gives the mark to the new series on the shifted day, which no calendar is told", async () => {
+    const fake = provider();
+    const moved = await moveSeriesWithDayElsewhere(fake, "2027-01-20", seriesMadeHere);
+    const { owner, accountId, spaceId, series } = moved;
+    // A series is split only while no calendar is bound to it: the owner's calendar is gone.
+    fake.removeCalendar("work");
+    await runAccountSyncPass(pool, owner.tenantId, accountId, fake);
+    const writtenBefore = fake.writes.length;
+
+    const { item } = await runInSpace(spaceId, { userId: owner.userId, role: "owner" }, () =>
+      withTransaction(pool, (client) =>
+        splitEventSeries(client, { seriesId: series, from: "2027-01-13", to: "2027-01-14", userId: owner.userId }),
+      ),
+    );
+    await runQueuedBoundEventPushes(admin, pool, spaceId, fake.registry());
+
+    expect(await rows("SELECT series_id, day FROM event_days_elsewhere WHERE tenant_id = $1", [spaceId])).toEqual([
+      { series_id: item.id, day: "2027-01-21" },
+    ]);
+    expect((await propertiesOf(spaceId, item.id))?.exceptionDates).toEqual(["2027-01-21T08:00"]);
+    expect(fake.writes.slice(writtenBefore).filter(({ kind }) => kind !== "get")).toEqual([]);
+  });
+});
+
 describe("a day of a series somebody else organizes that is in another project", () => {
   it("is deleted nowhere and written nowhere, through the move, a sync and the return", async () => {
     const fake = provider();
@@ -345,6 +414,49 @@ describe("a moved meeting somebody else organizes", () => {
   });
 });
 
+describe("a meeting the owner answered before the move", () => {
+  it("waits for the answer to be sent and takes it along as the owner's response", async () => {
+    const fake = provider();
+    const owner = await newShareOwner(admin, pool);
+    const invited = { ...ME, status: "needsAction" };
+    fake.putEvent(
+      "work",
+      remoteEvent(
+        "said",
+        { name: "Said", date: "2027-01-07", timeFrom: "10:00" },
+        { organizer: BOSS, attendees: [invited] },
+      ),
+    );
+    await syncAccountCalendars(pool, owner.tenantId, owner.userId, fake);
+    const projectId = (await owner.world.newChain(1))[0]!;
+    const meeting = await syncedEventId(admin, owner.tenantId, "said");
+    await owner.world.link("events", "project", meeting, projectId);
+    await clearQueue(admin);
+    await runInTenant(owner.tenantId, () =>
+      createRespondToEventAttendanceRouteHandler(pool)({
+        params: { id: meeting },
+        body: { response: "accepted" },
+        identity: { user: { id: owner.userId } },
+      }),
+    );
+    const share = await prepareShare(admin, pool, owner, projectId);
+
+    await runTransfer(pool, share.id);
+    expect(await rows("SELECT tenant_id FROM items WHERE id = $1", [meeting])).toEqual([{ tenant_id: owner.tenantId }]);
+    await clearQueue(admin);
+    await letLeaseRunOut(admin, share.id);
+    await runTransferStrictly(pool, share.id);
+
+    expect(
+      await rows("SELECT value FROM member_property_values WHERE tenant_id = $1 AND item_id = $2", [
+        share.spaceTenantId,
+        meeting,
+      ]),
+    ).toEqual([{ value: "accepted" }]);
+    expect(await outboundTasks()).toEqual([]);
+  });
+});
+
 describe("the companion of a subscribed event", () => {
   const townhall = (name: string) =>
     [
@@ -365,6 +477,7 @@ describe("the companion of a subscribed event", () => {
   let spaceId: string;
   let calendarId: string;
   let companion: string;
+  let projectId: string;
 
   const databaseOf = async (tenantId: string, moduleId: string) =>
     (await rows("SELECT id FROM databases WHERE tenant_id = $1 AND owner_module_id = $2", [tenantId, moduleId]))[0]!
@@ -393,7 +506,7 @@ describe("the companion of a subscribed event", () => {
   beforeAll(async () => {
     owner = await newShareOwner(admin, pool);
     const calendars = await databaseOf(owner.tenantId, CALENDARS_MODULE_ID);
-    const projectId = (await owner.world.newChain(1))[0]!;
+    projectId = (await owner.world.newChain(1))[0]!;
     calendarId = (
       await runInTenant(owner.tenantId, () =>
         withTransaction(pool, (client) =>
@@ -439,5 +552,27 @@ describe("the companion of a subscribed event", () => {
 
     expect(await namesIn("owner")).toEqual([]);
     expect(await namesIn("space")).toEqual(["Townhall moved"]);
+  });
+
+  it("gives the owner their feed entry back while the Event is trashed in the space", async () => {
+    const events = await databaseOf(spaceId, "events");
+    const inSpace = (work: () => Promise<unknown>) =>
+      runInSpace(spaceId, { userId: owner.userId, role: "owner" }, work);
+
+    await inSpace(() => createChokePoint(pool).softDeleteItem(events, companion, owner.userId, USER));
+    await runQueuedPairingJobs(admin, pool, spaceId);
+    expect(await namesIn("owner")).toEqual(["Townhall moved"]);
+
+    await inSpace(() => createChokePoint(pool).restoreItem(events, companion, owner.userId, USER));
+    await runQueuedPairingJobs(admin, pool, spaceId);
+    expect(await namesIn("owner")).toEqual([]);
+  });
+
+  it("is the companion of its feed entry again after the return", async () => {
+    await bringBack(owner, projectId);
+
+    expect((await propertiesOf(owner.tenantId, companion))?.subscribedEventKey).toEqual(expect.any(String));
+    expect(await rows("SELECT 1 FROM shared_companion_events WHERE tenant_id = $1", [owner.tenantId])).toEqual([]);
+    expect(await namesIn("owner")).toEqual(["Townhall moved"]);
   });
 });

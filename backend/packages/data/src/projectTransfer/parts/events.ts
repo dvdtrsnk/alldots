@@ -282,12 +282,12 @@ async function takeEvents(half: TransferHalf, set: ProjectSet, target: SystemSch
 
 /** A companion in the space is an ordinary Event: its key stays with the owner, in `shared_companion_events`. */
 async function removeCompanionKeys(client: PoolClient, companions: readonly { eventId: string }[]): Promise<void> {
-  const result = await client.query(
+  const { rowCount } = await client.query(
     `UPDATE items SET properties = properties - $2::text
       WHERE tenant_id = app_tenant_default() AND id = ANY($1::uuid[])`,
     [companions.map(({ eventId }) => eventId), SUBSCRIBED_EVENT_KEY_PROPERTY_KEY],
   );
-  requireRowCount(result, companions.length, "the move of companion events");
+  requireRowCount({ rowCount }, companions.length, "the move of companion events");
 }
 
 async function insertFacts(client: PoolClient, taken: readonly TakenSeries[]): Promise<void> {

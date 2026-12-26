@@ -4,11 +4,17 @@ import "../domainWriteHooks.js";
 import type { Pool } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { runAsSystem, runInTenant } from "@alldots/shared";
-import { createEventAttendanceRouteHandler } from "../calendar/eventAttendanceRouteHandlers.js";
+import { withCalendarLocks } from "../calendar/calendarLockRead.js";
+import {
+  createChangeEventInviteesRouteHandler,
+  createEventAttendanceRouteHandler,
+} from "../calendar/eventAttendanceRouteHandlers.js";
+import { readCalendarTimeline } from "../calendar/timelineRead.js";
 import { withTransaction } from "../db/pool.js";
 import { leaveSpace } from "../tenancy/spaceMembers.js";
 import { remoteEvent, runQueuedBoundEventPushes } from "../testSupport/accountCalendarFixture.js";
 import { boundEventWorlds, type BoundWorld, type Person } from "../testSupport/boundEventWorld.js";
+import { queuedJobs } from "../testSupport/projectTransferFixtures.js";
 import { createRuntimeRolePool, getTestPool, resetDatabase } from "../testSupport/testDb.js";
 
 const ME = { email: "me@example.test", name: null, role: null, status: "needsAction" };
@@ -33,7 +39,10 @@ afterAll(async () => {
 const writesOf = (...people: Person[]) =>
   people.flatMap((person) => person.fake.writes.filter(({ kind }) => kind !== "get").map(({ kind }) => kind));
 
-const meeting = (extra: Parameters<typeof remoteEvent>[2] = {}, fields: { name?: string; timeFrom?: string } = {}) =>
+const meeting = (
+  extra: Parameters<typeof remoteEvent>[2] = {},
+  fields: { name?: string; timeFrom?: string; recurrenceRule?: string } = {},
+) =>
   remoteEvent(
     "meeting",
     { name: "Planning", date: "2027-01-07", timeFrom: "10:00", timeZone: "Europe/Prague", ...fields },
@@ -98,11 +107,59 @@ describe("an Event whose meeting has guests", () => {
     });
   });
 
+  it.each([
+    ["a member without a binding", "b", "calendar_event_locked"],
+    ["the member of the source", "a", "conflict"],
+  ] as const)("takes no change of its guests through the space from %s", async (_who, name, code) => {
+    const person = world[name];
+    await expect(
+      kit.as(world, person, () =>
+        createChangeEventInviteesRouteHandler(pool)({
+          params: { id: eventId },
+          body: { add: [{ email: "new@example.test" }] },
+          identity: { user: { id: person.userId } },
+        }),
+      ),
+    ).rejects.toMatchObject({ code });
+    expect((await queuedJobs(admin)).filter((job) => /Attendees/i.test(job.task))).toEqual([]);
+  });
+
   it("lets the member of the source change it through their own calendar", async () => {
     await kit.edit(world, world.a, eventId, { timeFrom: "09:00" });
     await runQueuedBoundEventPushes(admin, pool, world.space, world.a.fake.registry());
     expect(writesOf(world.a)).toEqual(["put"]);
     expect(writesOf(world.owner, world.b)).toEqual([]);
+  });
+});
+
+describe("the reads of a locked series", () => {
+  let world: BoundWorld;
+  let seriesId: string;
+
+  beforeAll(async () => {
+    world = await kit.newWorld();
+    const weekly = { recurrenceRule: "FREQ=WEEKLY;BYDAY=TH" };
+    seriesId = await kit.attachRemote(world, world.a, meeting({}, weekly));
+    world.a.fake.putEvent("work", meeting({ etag: '"meeting-2"', organizer: ME, attendees: [GUEST] }, weekly));
+    await kit.settle(world, [world.a]);
+  });
+
+  it.each([
+    ["the member who may change it", "a", null],
+    ["another member", "b", "guestsInvited"],
+  ] as const)("carry the lock on the item and on every occurrence for %s", async (_who, name, lock) => {
+    const person = world[name];
+    const { items, occurrences } = await kit.as(world, person, async () => ({
+      items: await withCalendarLocks(pool, person.userId, [{ id: seriesId, databaseId: world.eventsDatabaseId }]),
+      occurrences: await withTransaction(pool, (client) =>
+        readCalendarTimeline(client, { from: "2027-01-07", to: "2027-01-14", shape: "full" }),
+      ),
+    }));
+    expect(items.map((item) => item.calendarLock)).toEqual([lock]);
+    expect(occurrences.items.flatMap((item) => ("calendarLock" in item ? [item.calendarLock] : []))).toEqual([
+      lock,
+      lock,
+    ]);
   });
 });
 
