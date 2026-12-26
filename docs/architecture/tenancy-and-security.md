@@ -194,6 +194,17 @@ event_item_id, space_tenant_id, space_event_id)`: an offer to merge a personal E
   `threads` and `relation_key` `project`, for the threads added to a shared project, and the Tasks process writes and
   removes completion pointers, both through that table's store. The `healthRecord` rows of `project_transfer_copies`
   are written through `sharedHealthRecords/store.ts`.
+- `shared_project_places` is a tenant table of a personal tenant: the person's own place of a project of a shared
+  project (`space_tenant_id`, `project_item_id`), with its `areas` (options of their own `Projects.tags`) and, for the
+  shared project itself, `parent_project_id` (a live project of their own). `GET /api/shared-projects/places` and
+  `PUT /api/shared-projects/:projectId/place` read and write it for active memberships only. The move writes the
+  owner's rows and the return gives them back; a project without a row gets the areas of the nearest one above it
+  that has one. A row goes with the membership and with its project, and a removed area option leaves it.
+- A personal item names a target in a shared project by a pointer. A read of its relations lists it with `spaceId`, and
+  relation writes follow the rules over edges and pointers together; `Threads.project` refuses a target in a space with
+  `409 item_link_elsewhere`. `GET /api/projects/:projectId/personal-links` answers the person's own links to a shared
+  project and its content, and `GET /api/shared-projects/copies` their originals that have a copy there, both from
+  their personal tenant. A project of a space the person is no member of answers as one that does not exist.
 - `project_returned_pages` and `project_returned_values` are tenant tables of a personal tenant that say what returned
   projects left at the owner's people and companies.
 - An operation that writes in two tenants, as the attach of an Event, the hand-off of a task and the confirmation of an
@@ -407,7 +418,8 @@ The move makes the space `deleting`, which answers them as a space that does not
   under the original, named after the project, except a last contact, of which the later date holds. That page also gets
   what was written on the copy's page and subpages; the original's own document is not written. A pointer becomes an edge again, or stays when its other end is in
   another space, its relation has no room or the guard of the task or project tree refuses the edge. Where the pointer
-  set another place for an item the space keeps under its root, the pointer's edge takes the place of the root's. A row that was parked returns when what it names still exists (a grant of a tool only when nothing of
+  set another place for an item the space keeps under its root, the pointer's edge takes the place of the root's. The
+  areas and parent of returned projects come from the owner's places, deleted in the same commit. A row that was parked returns when what it names still exists (a grant of a tool only when nothing of
   its project waits for the owner), a newer row with the same key wins,
   and what does not return is counted by kind in `project_transfers.unrestored_counts`.
   The mail the space keeps comes back with them (_Mail of a shared project_ in `domain-mail-and-inbox.md`).
