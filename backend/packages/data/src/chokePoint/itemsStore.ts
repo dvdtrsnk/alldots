@@ -232,6 +232,25 @@ export async function insertItemWithReplay(
 }
 
 /**
+ * The live `notDone` items of a database whose `assignees` hold `userId`, locked in id order. A row changed by a
+ * transaction this waited for is read as it committed it.
+ */
+export async function lockOpenTasksAssignedTo(
+  client: PoolClient,
+  databaseId: string,
+  userId: string,
+): Promise<{ id: string; assignees: unknown }[]> {
+  const { rows } = await client.query<{ id: string; assignees: unknown }>(
+    `SELECT id, properties -> 'assignees' AS assignees FROM items
+      WHERE database_id = $1 AND deleted_at IS NULL AND properties ->> 'status' = 'notDone'
+        AND properties -> 'assignees' ? $2
+      ORDER BY id FOR NO KEY UPDATE`,
+    [databaseId, userId],
+  );
+  return rows;
+}
+
+/**
  * Erasure of a user from the current tenant's items: clears `created_by` and `last_edited_by` that name them and
  * removes their id from every `member` value, leaving the rest of each row and its `version` as they were. Returns how
  * many rows each statement changed.

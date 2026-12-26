@@ -125,7 +125,8 @@ RLS in [tenancy-and-security.md](tenancy-and-security.md). Paths are relative to
   - The move of a shared project (`data/projectTransfer/`, see *One write path*) takes the rows of every owner over as
     they are, and changes only what names or follows something on the other side: a task whose Event stays gets an empty
     `hiddenUntil` and its own `date` as `effectiveDate`, `sinceTime` loses the Events that stay, and `skipped_dates` of a
-    series gets the days that are on the other side. Every other derived value is computed by the owner's own job, which
+    series gets the days that are on the other side. The move of a share also sets `assignees` of every live moved task
+    to the project's owner (`assignMovedTasks.ts`). Every other derived value is computed by the owner's own job, which
     the move queues in the tenant the row is in.
   - Provider-backed user state (mail flags) converges through desired/current state owned by the
     sync process (see transactions doc, _Provider write-backs_).
@@ -365,7 +366,9 @@ empties the write registries.
   agent or system item create or update that names it reads the ids' membership rows of the tenant `FOR SHARE` in its
   own transaction (`assertMemberValuesActive`) and refuses with 400 `validation_failed` unless each is `active`, so a
   member who leaves or is removed after the check waits for the write and a later write is refused. A value already
-  stored stays when its member leaves or is removed; only the purge of the user's account removes the id
+  stored stays when its member leaves or is removed, except in `assignees` of the open tasks of a space
+  ([tenancy-and-security.md](tenancy-and-security.md), *The end of a membership*); else only the purge of the user's
+  account removes the id
   (`detachUsersFromSpaces`), and it does not reach the values of a deleted property, which stay in `items.properties`.
   The type has no conversion to or from another type, cannot be sorted by and has no facet; a
   filter on it takes `in` (any of the given ids), `is_empty` and `is_not_empty` and refuses every other condition with 400.

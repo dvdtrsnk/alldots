@@ -666,7 +666,8 @@ describe("an occurrence stored while the series stays on another task in a space
     const space = await newSpace();
     const editor = asMember(space, space.editor);
     const viewer = asMember(space, space.viewer);
-    const { id, seriesId } = await startSeries(editor, { name: "Stretch", date: "2026-12-07", timeFrom: "08:00" });
+    const task = { name: "Stretch", date: "2026-12-07", timeFrom: "08:00", assignees: [space.owner.userId] };
+    const { id, seriesId } = await startSeries(editor, task);
     await setPersonal(viewer, id, { notifications: true, alarm: true, timelineVisibility: "shown" });
     const reminder = { notifications: true, alarm: true };
     expect(await tasksOfDay(viewer, "2026-12-09")).toMatchObject([{ timeFrom: "08:00", ...reminder }]);
