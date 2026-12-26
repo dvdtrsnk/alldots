@@ -163,6 +163,24 @@ class MergedCollectionWritesTest {
         assertEquals(listOf("$MINE $PLACE" to """{"areas":["work"]}"""), world.sent())
     }
 
+    @Test fun `while the shared projects cannot be listed nothing that depends on them is written`() = runTest {
+        val writes: List<suspend World.() -> RepositoryResult<*>> = listOf(
+            { writes.delete("root") },
+            { writes.moveProject("root", "mine", null) },
+            { writes.update(projects, "other", "1", mapOf("pinned" to FieldValue.Flag(true)), null) },
+        )
+        writes.forEachIndexed { index, write ->
+            val server = ScriptedTenants().apply { this.projects = listOf(Shared("s1", "root")) }
+            val world = World(server, server.reads())
+            world.projects = server.database(world.reads, "projects")
+            server.failingRequests += "$MINE GET /api/spaces"
+            server.bodies.clear()
+
+            assertIs<RepositoryResult.Failure>(world.write(), "write $index")
+            assertEquals(emptyList(), world.sent(), "write $index")
+        }
+    }
+
     @Test fun `a viewer of a shared project still places it and pins it`() = runTest {
         val world = world(role = "viewer")
 

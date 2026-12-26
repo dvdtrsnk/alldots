@@ -86,7 +86,9 @@ class MergedCollectionWrites(
         over: Map<String, FieldValue?>?,
     ): RepositoryResult<CollectionItem> {
         val tenant = tenantOf(itemId)
-        val projects = when (val read = projectsFor(tenant)) {
+        // A pin needs the order of the shared pins too, so it fails with a list of them that cannot be read.
+        val ordered = database.key == PROJECTS_DATABASE_KEY && pins(changes)
+        val projects = when (val read = if (ordered) shared.listed(tenant) else projectsFor(tenant)) {
             is RepositoryResult.Failure -> return read
             is RepositoryResult.Content -> read.value
         }
@@ -187,7 +189,7 @@ class MergedCollectionWrites(
     ): RepositoryResult<ProjectMoveOutcome> {
         val from = tenantOf(projectId)
         val to = parentId?.let(::tenantOf) ?: Tenant.Personal
-        val projects = when (val read = projectsFor(from)) {
+        val projects = when (val read = shared.listed(from)) {
             is RepositoryResult.Failure -> return read
             is RepositoryResult.Content -> read.value
         }
@@ -278,7 +280,7 @@ class MergedCollectionWrites(
         writesOf(itemId).relinkValue(itemId, propertyKey)
 
     override suspend fun delete(itemId: String): RepositoryResult<Unit> =
-        projectsFor(tenantOf(itemId)).then { projects ->
+        shared.listed(tenantOf(itemId)).then { projects ->
             // A shared project ends in its sharing, not by a deletion of the root.
             if (projects.any { it.id == itemId }) RepositoryResult.Failure(FailureKind.REJECTED)
             else writesOf(itemId).delete(itemId)
