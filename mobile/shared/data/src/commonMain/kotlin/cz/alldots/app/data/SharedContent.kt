@@ -8,6 +8,7 @@ import cz.alldots.app.domain.ItemTenants
 import cz.alldots.app.domain.NoSharedProjects
 import cz.alldots.app.domain.PersonalLinksRepository
 import cz.alldots.app.domain.RepositoryResult
+import cz.alldots.app.domain.ReturnedPagesRepository
 import cz.alldots.app.domain.SharedCopiesRepository
 import cz.alldots.app.domain.SharedProject
 import cz.alldots.app.domain.SharedProjectsRepository
@@ -89,5 +90,6 @@ class SharedContent(
     val sharedCopies: SharedCopiesRepository =
         HttpSharedCopiesRepository(api, ::readsOf, ::writesOf, copies, tenants)
 
+    val returnedPages: ReturnedPagesRepository = HttpReturnedPagesRepository(personal)
     val personalLinks: PersonalLinksRepository = HttpPersonalLinksRepository(personal)
 }

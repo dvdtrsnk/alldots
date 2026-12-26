@@ -74,7 +74,10 @@ extension SharedItemScreenModel {
             sharedRecord: state.sharedRecord.map(CoreKit.SharedRecord.init),
             bring: state.bring.map(CoreKit.BringQuestion.init),
             question: state.question.map(CoreKit.RecordTakeOut.init),
-            refusal: state.refusal.map(LockRefusal.init)
+            refusal: state.refusal.map(LockRefusal.init),
+            returnedPages: state.returnedPages.map {
+                CoreKit.ReturnedPage(id: $0.id, title: $0.title, createdAt: $0.createdAt)
+            }
         )
     }
 
@@ -116,6 +119,7 @@ extension SharedItemScreenModel {
                 relationKey: open.relationKey
             )
         case .openProjectMail(let open): .openProjectMail(projectId: open.projectId, spaceId: open.spaceId)
+        case .openPage(let open): .openPage(pageId: open.pageId, title: open.title)
         case .close: .close
         }
     }
@@ -202,6 +206,7 @@ extension SharedItemScreenModel {
         case .openTarget(let id, let key): SharedSDK.ItemActionNavigateOpenTarget(id: id, databaseKey: key)
         case .openPersonalLink(let itemId, let key):
             SharedSDK.ItemActionNavigateOpenPersonalLink(itemId: itemId, databaseKey: key)
+        case .openReturnedPage(let id): SharedSDK.ItemActionNavigateOpenReturnedPage(id: id)
         }
     }
 }

@@ -15,7 +15,7 @@ extension MacWindows {
         case .project(let id, let spaceId):
             inFront { $0.openSharedProject(id: id, spaceId: spaceId, name: nil) }
         case .projects: show(.allProjects, .current)
-        case .event, .task, .spaces, .approval: break
+        case .event, .task, .spaces, .approval, .item: break
         }
     }
 

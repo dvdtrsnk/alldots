@@ -18,6 +18,7 @@ internal object OfflineRoutes {
         "/api/items/[^/]+",
         "/api/items/[^/]+/related",
         "/api/items/[^/]+/page",
+        "/api/items/[^/]+/returned-pages",
         "/api/calendar/timeline",
         "/api/calendar/agenda",
         "/api/badge-counts",

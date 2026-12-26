@@ -178,12 +178,13 @@ internal data class Blocking(val obstacle: ProjectTransferObstacle, val events: 
 
 /** The events a refusal names and why they are in the way; `null` for a refusal that is not about events. */
 internal fun ApiResponse.Failure.blocking(): Blocking? {
-    val details = details() ?: return null
-    val read = try {
-        SharingJson.decodeFromJsonElement(BlockingDetailsDto.serializer(), details)
-    } catch (_: SerializationException) {
-        return null
+    val read = details()?.let {
+        try {
+            SharingJson.decodeFromJsonElement(BlockingDetailsDto.serializer(), it)
+        } catch (_: SerializationException) {
+            null
+        }
     }
-    val obstacle = read.reason?.toObstacle()?.takeIf { it != ProjectTransferObstacle.STORAGE_FULL } ?: return null
-    return Blocking(obstacle, read.events.map { it.toEvent() })
+    val obstacle = read?.reason?.toObstacle()?.takeIf { it != ProjectTransferObstacle.STORAGE_FULL }
+    return obstacle?.let { Blocking(it, read.events.map { event -> event.toEvent() }) }
 }

@@ -193,7 +193,7 @@ final class SharedItemMappingTests: XCTestCase {
             readOnly: false,
             attribution: nil,
             picture: nil, move: noMove(), calendarLock: nil, personalLinks: [], unavailableProjects: [],
-            sharedRecord: nil, bring: nil, question: nil, refusal: nil
+            sharedRecord: nil, bring: nil, question: nil, refusal: nil, returnedPages: []
         )
         XCTAssertEqual(
             SharedItemScreenModel.state(state).project,
@@ -244,7 +244,7 @@ final class SharedItemMappingTests: XCTestCase {
             readOnly: false,
             attribution: nil,
             picture: nil, move: noMove(), calendarLock: nil, personalLinks: [], unavailableProjects: [],
-            sharedRecord: nil, bring: nil, question: nil, refusal: nil
+            sharedRecord: nil, bring: nil, question: nil, refusal: nil, returnedPages: []
         )
         let mapped = SharedItemScreenModel.state(state)
         XCTAssertEqual(mapped.phase, .error)
@@ -253,6 +253,16 @@ final class SharedItemMappingTests: XCTestCase {
         XCTAssertNil(mapped.choiceFailure)
         XCTAssertEqual(mapped.swatches, [])
         XCTAssertEqual(mapped.page.status, .loading)
+    }
+
+    @MainActor
+    func testItemMapsTheReturnedPages() {
+        let pages = [SharedSDK.ReturnedPage(id: "r", title: "Cottage", createdAt: "2026-12-20T09:00:00.000Z")]
+
+        XCTAssertEqual(
+            SharedItemScreenModel.state(fullState(returnedPages: pages)).returnedPages,
+            [CoreKit.ReturnedPage(id: "r", title: "Cottage", createdAt: "2026-12-20T09:00:00.000Z")]
+        )
     }
 
     // MARK: - Effects
@@ -283,6 +293,10 @@ final class SharedItemMappingTests: XCTestCase {
             effect(bare),
             .openCollection(databaseId: "f", databaseKey: nil, filterJson: nil, relationKey: "projects")
         )
+        XCTAssertEqual(
+            effect(SharedSDK.ItemEffectOpenPage(pageId: "r", title: "Cottage")),
+            .openPage(pageId: "r", title: "Cottage")
+        )
         XCTAssertEqual(effect(SharedSDK.ItemEffectClose.shared), .close)
     }
 }
@@ -311,7 +325,8 @@ private extension SharedItemMappingTests {
         working: Bool = false,
         personalLinks: [SharedSDK.PersonalLinkGroup] = [],
         unavailableProjects: [String] = [],
-        calendarLock: SharedSDK.EventLock? = nil
+        calendarLock: SharedSDK.EventLock? = nil,
+        returnedPages: [SharedSDK.ReturnedPage] = []
     ) -> SharedSDK.ItemState {
         SharedSDK.ItemState(
             phase: .content,
@@ -362,7 +377,7 @@ private extension SharedItemMappingTests {
             picture: SharedSDK.ItemPicture(propertyKey: "cover", blobId: "b1"),
             move: SharedSDK.ItemMoveView(offer: nil, working: working, preparing: false, refusal: nil, failure: nil),
             calendarLock: calendarLock, personalLinks: personalLinks, unavailableProjects: unavailableProjects,
-            sharedRecord: nil, bring: nil, question: nil, refusal: nil
+            sharedRecord: nil, bring: nil, question: nil, refusal: nil, returnedPages: returnedPages
         )
     }
 

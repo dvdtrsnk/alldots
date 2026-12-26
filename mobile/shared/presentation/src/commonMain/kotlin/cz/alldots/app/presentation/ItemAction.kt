@@ -146,5 +146,8 @@ sealed interface ItemAction {
 
         /** Opens an item only the person sees, in their own tenant. */
         data class OpenPersonalLink(val itemId: String, val databaseKey: String?) : Navigate
+
+        /** Opens a page of [ItemState.returnedPages] as a subpage of the notes opens. */
+        data class OpenReturnedPage(val id: String) : Navigate
     }
 }

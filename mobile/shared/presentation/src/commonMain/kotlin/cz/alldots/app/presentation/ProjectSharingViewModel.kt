@@ -198,19 +198,22 @@ class ProjectSharingViewModel internal constructor(
     /** Reads again without leaving what is shown, which stays until the answer; a failure is not shown. */
     private fun readQuietly() {
         val current = state.value
-        if (current.working) return
-        if (current.phase == ProjectSharingPhase.PREVIEW && current.blockedEvents.isNotEmpty()) {
-            return previewQuietly()
-        }
-        if (current.phase !in QUIET_PHASES) return
-        job?.cancel()
-        job = viewModelScope.launch {
-            // An event the person just changed must have reached the server, else it names the old list again.
-            val read = reader.read(afterChanges = current.hasEventsInTheWay)
-            ensureActive()
-            if (read is ProjectSharingRead.Done) show(read)
-            if (read is ProjectSharingRead.Gone && shown) gone()
-            follow()
+        val blockedPreview =
+            current.phase == ProjectSharingPhase.PREVIEW && current.blockedEvents.isNotEmpty()
+        when {
+            current.working -> Unit
+            blockedPreview -> previewQuietly()
+            current.phase in QUIET_PHASES -> {
+                job?.cancel()
+                job = viewModelScope.launch {
+                    // A changed event must have reached the server, else the state names the old list again.
+                    val read = reader.read(afterChanges = current.hasEventsInTheWay)
+                    ensureActive()
+                    if (read is ProjectSharingRead.Done) show(read)
+                    if (read is ProjectSharingRead.Gone && shown) gone()
+                    follow()
+                }
+            }
         }
     }
 
@@ -375,15 +378,15 @@ class ProjectSharingViewModel internal constructor(
                 is SharingAnswer.Done ->
                     showAnswer(asked.value, ProjectSharingFailure(null, ProjectSharingRefusal.ALREADY_SHARED))
             }
-            is ProjectStart.Sent -> {
-                val refused = attempt.answer.refusedForEvents()
-                if (refused != null) return showPreview(refused)
-                when (val answered = sharingAnswer { attempt.answer }) {
-                    is SharingAnswer.Done -> showAnswer(answered.value, null)
-                    is SharingAnswer.Failed ->
-                        lostOr(answered.failure, setOf(ProjectSharingPhase.PREPARING, ProjectSharingPhase.SHARED)) { }
-                }
-            }
+            is ProjectStart.Sent -> attempt.answer.refusedForEvents()?.let(::showPreview) ?: sent(attempt)
+        }
+    }
+
+    private suspend fun sent(attempt: ProjectStart.Sent) {
+        when (val answered = sharingAnswer { attempt.answer }) {
+            is SharingAnswer.Done -> showAnswer(answered.value, null)
+            is SharingAnswer.Failed ->
+                lostOr(answered.failure, setOf(ProjectSharingPhase.PREPARING, ProjectSharingPhase.SHARED)) { }
         }
     }
 

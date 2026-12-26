@@ -10,6 +10,7 @@ import cz.alldots.app.domain.ItemTenants
 import cz.alldots.app.domain.LoadItemDetail
 import cz.alldots.app.domain.OpenCollection
 import cz.alldots.app.domain.PersonalLinksRepository
+import cz.alldots.app.domain.ReturnedPagesRepository
 import cz.alldots.app.domain.SpaceAccess
 import cz.alldots.app.domain.SpaceDirectory
 import cz.alldots.app.domain.Tenant
@@ -40,6 +41,7 @@ class CollectionViewModelFactory(
     private val own: Tenant = Tenant.Personal,
     private val personalLinks: PersonalLinksRepository? = null,
     private val choices: ProjectChoices? = null,
+    private val returnedPages: ReturnedPagesRepository? = null,
 ) {
     private val collectionUndo = if (items != null && undo != null) CollectionUndo(reads, writes, items, undo) else null
 
@@ -81,5 +83,6 @@ class CollectionViewModelFactory(
             own,
             personalLinks,
             choices,
+            returnedPages,
         )
 }

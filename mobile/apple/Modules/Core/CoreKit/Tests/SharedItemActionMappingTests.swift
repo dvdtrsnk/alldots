@@ -145,5 +145,9 @@ final class SharedItemActionMappingTests: XCTestCase {
             action(.navigate(.openTarget(id: "a", databaseKey: "companies"))) as? NSObject,
             SharedSDK.ItemActionNavigateOpenTarget(id: "a", databaseKey: "companies")
         )
+        XCTAssertEqual(
+            action(.navigate(.openReturnedPage(id: "r"))) as? NSObject,
+            SharedSDK.ItemActionNavigateOpenReturnedPage(id: "r")
+        )
     }
 }
