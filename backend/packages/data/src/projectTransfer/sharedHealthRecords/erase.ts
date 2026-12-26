@@ -4,6 +4,11 @@
 import type { PoolClient } from "pg";
 import { CORE_TASK_NAMES, enqueueJob } from "@alldots/queue";
 import { deleteErasedBlob } from "../../blobs/blobsStore.js";
+import {
+  deleteValueLinkSourcesBySourceItem,
+  deleteValueLinksByItemId,
+  deleteValueLinksWithoutSources,
+} from "../../chokePoint/valueLinksStore.js";
 import { publishSyncReset } from "../../sync/syncChangeLog.js";
 import { HEALTH_RECORDS_MODULE_ID } from "../../seed/tenDatabaseKeys.js";
 import { listBlobReferences } from "../blobReferences.js";
@@ -15,9 +20,17 @@ export interface ErasedBytes {
   storageKeys: string[];
 }
 
+/** Nothing else names the bytes, so the job is repeated for months and not only for the queue's default few days. */
+const BYTE_DELETION_ATTEMPTS = 1000;
+
 export async function enqueueByteDeletion(client: PoolClient, bytes: ErasedBytes): Promise<void> {
   if (bytes.storageKeys.length === 0) return;
-  await enqueueJob(client, CORE_TASK_NAMES.DELETE_SHARED_HEALTH_BYTES, { ...bytes });
+  await enqueueJob(
+    client,
+    CORE_TASK_NAMES.DELETE_SHARED_HEALTH_BYTES,
+    { ...bytes },
+    { maxAttempts: BYTE_DELETION_ATTEMPTS },
+  );
 }
 
 /**
@@ -31,13 +44,16 @@ export async function eraseItems(
   if (itemIds.length === 0) return { erased: 0, storageKeys: [] };
   const references = await listBlobReferences(client, itemIds);
   const erased = await asHealthCopyWriter(client, async () => {
+    for (const itemId of itemIds) {
+      const detached = await deleteValueLinkSourcesBySourceItem(client, itemId);
+      await deleteValueLinksWithoutSources(
+        client,
+        detached.map((link) => link.linkId),
+      );
+      await deleteValueLinksByItemId(client, itemId);
+    }
     const deleted = await client.query(
-      `WITH sources AS (
-         DELETE FROM value_link_sources WHERE source_item_id = ANY($1::uuid[]) AND tenant_id = app_tenant_default()
-       ), links AS (
-         DELETE FROM value_links WHERE item_id = ANY($1::uuid[]) AND tenant_id = app_tenant_default()
-       )
-       DELETE FROM items WHERE tenant_id = app_tenant_default() AND id = ANY($1::uuid[])`,
+      "DELETE FROM items WHERE tenant_id = app_tenant_default() AND id = ANY($1::uuid[])",
       [itemIds],
     );
     return deleted.rowCount ?? 0;

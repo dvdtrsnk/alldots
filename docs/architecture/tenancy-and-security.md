@@ -547,7 +547,8 @@ session user's own into a project (`bringIntoSharedProject`; a viewer is answere
 project or item that is not the user's). A member who can write again has their copies of that space queued from their
 own tenant (`syncSharedCopiesOfMember`).
 The copy of a health record is made by the same job and the same route through its own module (see
-[Health records of a shared project](#health-records-of-a-shared-project)).
+[Health records of a shared project](#health-records-of-a-shared-project)). The route asks an `owner` or `editor` for a
+record too; the job follows one for any active member, a viewer's too.
 
 Physical connections open inside `runDetachedAsSystem`. A socket's callbacks run in the async context
 that opened it, so a connection first opened inside a request would otherwise deliver its `LISTEN`
@@ -576,8 +577,9 @@ nobody edits. Everything of it is in `projectTransfer/sharedHealthRecords/`, the
   own removal (`followHealthRecord`): the space names the record and its `revision`; the person's tenant takes the
   removals marked there, unless its row already has that revision, takes the request's consent and reads the original;
   the space, under its tenant row, the membership and the record's row, writes only if the revision is still the one
-  read. Every write of the record's row draws a new one from a sequence, and the step and the request make the row, showing
-  nothing, before they read the person's tenant, so a removal or a leave always has a row to be written on.
+  read. Every write of the record's row draws a new one from a sequence. The request makes the row, showing
+  nothing, before it reads the person's tenant. The settle step reads the person's rows first and then makes the space's
+  rows, so a removal that comes before it makes the row itself.
 - **Erasure** is in the space's transaction that ends the showing, past the trash (items, pages, search rows, edges,
   unreferenced blobs; the bytes by `deleteSharedHealthBytes`): the link removed by either side, the last live project of
   the space gone, the membership ended, the end of the sharing (before the content moves back). An original in the trash

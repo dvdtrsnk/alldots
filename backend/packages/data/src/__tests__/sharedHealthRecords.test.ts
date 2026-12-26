@@ -14,6 +14,7 @@ import { assertAgentDatabaseAccess } from "../agentGrants/agentDatabaseAccess.js
 import { setAgentDatabaseGrant } from "../agentGrants/agentDatabaseGrantsAdminStore.js";
 import { sensitiveSourceDatabaseIds } from "../agentGrants/inheritedSensitivity.js";
 import { createBlob, tenantBlobStorageKey } from "../blobs/blobsStore.js";
+import { insertValueLink } from "../chokePoint/valueLinksStore.js";
 import { LocalFsBlobStorageWriter } from "../mail/blobStorage.js";
 import { withTransaction } from "../db/pool.js";
 import { NotFoundError } from "../errors.js";
@@ -1266,6 +1267,54 @@ describe("what changes around a copy", () => {
     }
     await drain();
     expect(await state()).toEqual(before);
+  });
+});
+
+describe("what an erasure leaves to the queue and to other modules", () => {
+  class UnavailableDisk extends LocalFsBlobStorageWriter {
+    override async delete(): Promise<void> {
+      throw new Error("The disk is unavailable");
+    }
+  }
+
+  it("keeps the job that deletes the bytes until it succeeds", async () => {
+    const scene = await newScene();
+    await takeOffProject(scene, scene.root);
+    const { rows } = await adminPool.query<{ max_attempts: number; payload: unknown }>(
+      `SELECT job.max_attempts, job.payload -> 'payload' AS payload
+         FROM graphile_worker._private_jobs job JOIN graphile_worker._private_tasks task ON task.id = job.task_id
+        WHERE task.identifier = $1 AND job.payload ->> 'tenantId' = $2`,
+      [CORE_TASK_NAMES.DELETE_SHARED_HEALTH_BYTES, scene.shared.spaceId],
+    );
+    expect(rows.map((row) => row.max_attempts)).toEqual([1000]);
+    const disk = new UnavailableDisk(process.env.FILES_STORAGE_DIR!);
+    await expect(
+      runInTenant(scene.shared.spaceId, () =>
+        handleDeleteSharedHealthBytesTask(pool, rows[0]!.payload, { files: disk, mailAttachments: disk }),
+      ),
+    ).rejects.toThrow("The disk is unavailable");
+    expect(await spaceBytes(scene)).toHaveLength(1);
+    await drain();
+    expect(await spaceBytes(scene)).toEqual([]);
+  });
+
+  it("takes the value links that hung on the copy", async () => {
+    const scene = await newScene();
+    await asEditor(scene.shared, () =>
+      withTransaction(pool, (client) =>
+        insertValueLink(client, {
+          itemId: scene.task,
+          propertyKey: "name",
+          ruleKey: "test",
+          sources: [{ kind: "item", sourceItemId: scene.copy, sourcePropertyKey: "name" }],
+        }),
+      ),
+    );
+    await takeOffProject(scene, scene.root);
+    const links = await adminPool.query("SELECT 1 FROM value_links WHERE tenant_id = $1 AND rule_key = 'test'", [
+      scene.shared.spaceId,
+    ]);
+    expect(links.rows).toEqual([]);
   });
 });
 
