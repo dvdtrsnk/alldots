@@ -17,6 +17,16 @@ const answer = z.object({
 describe("GET /api/items/:id/returned-pages", () => {
   const harness = movedItemsHarness();
 
+  async function copyOf(shared: SharedProject, originalId: string): Promise<string> {
+    const { rows } = await harness.adminPool.query<{ copy_id: string }>(
+      "SELECT copy_id FROM project_transfer_copies WHERE space_tenant_id = $1 AND original_id = $2",
+      [shared.spaceId, originalId],
+    );
+    const copy = rows[0]?.copy_id;
+    if (copy === undefined) throw new Error("There is no copy");
+    return copy;
+  }
+
   /** Changes a value of the space's copy of an original, which differs from the original's afterwards. */
   async function changeCopy(
     shared: SharedProject,
@@ -24,12 +34,7 @@ describe("GET /api/items/:id/returned-pages", () => {
     originalId: string,
     patch: Record<string, string>,
   ) {
-    const { rows } = await harness.adminPool.query<{ copy_id: string }>(
-      "SELECT copy_id FROM project_transfer_copies WHERE space_tenant_id = $1 AND original_id = $2",
-      [shared.spaceId, originalId],
-    );
-    const copy = rows[0]?.copy_id;
-    if (copy === undefined) throw new Error("There is no copy");
+    const copy = await copyOf(shared, originalId);
     const space = await spaceWorld(harness.runtimePool, shared);
     await asEditor(shared, () =>
       space.cp.updateItem({ databaseId: space.databaseId(moduleId), itemId: copy, propertiesPatch: patch }),
@@ -72,7 +77,22 @@ describe("GET /api/items/:id/returned-pages", () => {
     expect((await get(owner, path(quiet))).body).toEqual({ pages: [] });
 
     for (const member of [memberA, memberB]) expect((await get(member, path(person))).status).toBe(404);
-    expect((await get(owner, `/api/spaces/${b.spaceId}${path(person)}`)).status).toBe(404);
+    // Asked with the id the space itself knows, so only the route refusing a space answers 404.
+    const inB = await copyOf(b, person);
+    expect((await get(memberB, `/api/spaces/${b.spaceId}${path(inB)}`)).status).toBe(404);
+    expect((await get(owner, `/api/spaces/${b.spaceId}${path(inB)}`)).status).toBe(404);
+    expect((await get(owner, path(person.toUpperCase()))).body).toEqual((await get(owner, path(person))).body);
+
+    // A later return adds its page before the earlier one; a trashed one is not listed.
+    await changeCopy(b, "people", person, { phones: "333" });
+    await runTransferStrictly(harness.runtimePool, (await endShare(harness.runtimePool, owner, projectB)).id);
+    const listed = async () => answer.parse((await get(owner, path(person))).body).pages;
+    const both = await listed();
+    expect(both.map((page) => page.title)).toEqual(["Beta", "Alpha"]);
+    const newest = both[0]?.id;
+    if (newest === undefined) throw new Error("There is no returned page");
+    await harness.call(owner, "DELETE", `/api/items/${newest}`);
+    expect((await listed()).map((page) => page.title)).toEqual(["Alpha"]);
     expect((await get(owner, path("00000000-0000-4000-8000-000000000000"))).status).toBe(404);
 
     // An item of a disabled app module answers like one that does not exist.

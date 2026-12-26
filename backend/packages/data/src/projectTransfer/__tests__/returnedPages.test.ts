@@ -7,6 +7,7 @@ import { withTransaction } from "../../db/pool.js";
 import { handleDocHistoryCleanupTask } from "../../docs/docHistory.js";
 import { mutateDoc } from "../../docs/docPersistence.js";
 import { getDocByItemId } from "../../docs/docsStore.js";
+import { createSubpageWithClient } from "../../docs/pageOperations.js";
 import { sweepOrphanedPages } from "../../docs/pageOrphanSweep.js";
 import { purgeExpiredTrash } from "../../trash/purgeExpiredTrash.js";
 import { writePageTextBlocks } from "../../testSupport/pageFixtures.js";
@@ -189,6 +190,51 @@ describe("a returned page", () => {
         await owner.world.run(() => writePageTextBlocks(pool, world.person, ["Later from the owner"]));
       },
     ],
+    [
+      "a member only changed a value",
+      1,
+      async (_world: TwoProjects, a: ProjectASpace) => {
+        await asEditor(a.shared, () =>
+          a.space.cp.updateItem({
+            databaseId: a.space.databaseId("people"),
+            itemId: a.person,
+            propertiesPatch: { phones: "+420 999 000 111" },
+          }),
+        );
+      },
+    ],
+    [
+      "a member only made an empty subpage",
+      1,
+      async (_world: TwoProjects, a: ProjectASpace) => {
+        await asEditor(a.shared, () =>
+          withTransaction(pool, (client) =>
+            createSubpageWithClient(client, { parent: { itemId: a.person }, title: "Empty" }, "user"),
+          ),
+        );
+      },
+    ],
+    [
+      "a member put the addresses the owner has in another order",
+      0,
+      async (world: TwoProjects, a: ProjectASpace) => {
+        await owner.world.run(() =>
+          owner.world.cp.updateItem({
+            databaseId: owner.world.databaseId("people"),
+            itemId: world.person,
+            propertiesPatch: { emails: "one@green.example, two@green.example" },
+          }),
+        );
+        await drainSyncJobs(adminPool, pool);
+        await asEditor(a.shared, () =>
+          a.space.cp.updateItem({
+            databaseId: a.space.databaseId("people"),
+            itemId: a.person,
+            propertiesPatch: { emails: "two@green.example, one@green.example" },
+          }),
+        );
+      },
+    ],
   ])("is made as %s decides", async (_name, pages, write) => {
     const { world, a } = await sharedPerson();
     await drainSyncJobs(adminPool, pool);
@@ -198,6 +244,54 @@ describe("a returned page", () => {
     await endA(pool, world);
 
     expect(await returnedPagesOf(adminPool, owner.tenantId, world.person)).toHaveLength(pages);
+  });
+
+  it("is not made for an own subpage nobody wrote on, whose copy leaves with the space", async () => {
+    const world = await twoProjects(adminPool, pool, owner);
+    await owner.world.run(() =>
+      withTransaction(pool, (client) =>
+        createSubpageWithClient(client, { parent: { itemId: world.person }, title: "Own" }, "user"),
+      ),
+    );
+    const subpages = async () => {
+      const { rows } = await adminPool.query<{ id: string }>(
+        "SELECT id FROM items WHERE tenant_id = $1 AND properties ->> 'parentItemId' = $2",
+        [owner.tenantId, world.person],
+      );
+      return rows.map((row) => row.id);
+    };
+    const before = await subpages();
+    expect(before).toHaveLength(1);
+    await shareA(adminPool, pool, world);
+    await drainSyncJobs(adminPool, pool);
+
+    await endA(pool, world);
+
+    expect(await returnedPagesOf(adminPool, owner.tenantId, world.person)).toEqual([]);
+    expect(await subpages()).toEqual(before);
+  });
+
+  it("forgets on restore a filled value that left its person in the trash", async () => {
+    const { world } = await returnedPerson();
+    const filled = async () => {
+      const { rows } = await adminPool.query<{ property_id: string; value: string }>(
+        `SELECT v.property_id, v.value #>> '{}' AS value FROM project_returned_values v
+           JOIN properties p ON p.tenant_id = v.tenant_id AND p.id = v.property_id
+          WHERE v.tenant_id = $1 AND v.item_id = $2 AND p.key = 'relationship'`,
+        [owner.tenantId, world.person],
+      );
+      return rows;
+    };
+    const [value] = await filled();
+    if (!value) throw new Error("The return filled no relationship");
+
+    await trash(world.person);
+    // Writes the trashed item directly, past the hooks of an update.
+    await owner.world.run(() => owner.world.cp.removePropertyOption(value.property_id, value.value));
+    expect(await filled()).toEqual([value]);
+    await restore(world.person);
+
+    expect(await filled()).toEqual([]);
   });
 
   it("is left alone by the orphan sweep however old, which trashes an orphan below it", async () => {
@@ -261,9 +355,15 @@ describe("a returned page", () => {
 
     const [page] = await returnedPagesOf(adminPool, owner.tenantId, world.person);
     if (page === undefined) throw new Error("There is no returned page");
-    expect(await deletedAt(page)).toBe(await deletedAt(world.person));
+    const { rows: below } = await adminPool.query<{ id: string }>(
+      "SELECT id FROM items WHERE tenant_id = $1 AND properties ->> 'parentItemId' = $2",
+      [owner.tenantId, page],
+    );
+    expect(below).toHaveLength(1);
+    const tree = [page, ...below.map((row) => row.id)];
+    for (const id of tree) expect(await deletedAt(id)).toBe(await deletedAt(world.person));
     await restore(world.person);
-    expect(await deletedAt(page)).toBeNull();
+    for (const id of tree) expect(await deletedAt(id)).toBeNull();
   });
 
   it.each([

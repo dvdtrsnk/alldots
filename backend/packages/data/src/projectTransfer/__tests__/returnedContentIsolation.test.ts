@@ -247,6 +247,19 @@ describe("what a returned project left at a person, seen from project B", () => 
     const spaceHits = await findStrings(adminPool, again.shared.spaceId, [PLANTED.newCompany, PLANTED.relationship]);
     expect(new Set(spaceHits.map((hit) => hit.text))).toEqual(new Set([PLANTED.newCompany, PLANTED.relationship]));
     expect(await findStrings(adminPool, again.shared.spaceId, ON_RETURNED_PAGES)).toEqual([]);
+    // The copy that follows the original for the same project keeps what that project's return filled.
+    await owner.world.run(() =>
+      owner.world.cp.updateItem({
+        databaseId: owner.world.databaseId("people"),
+        itemId: world.person,
+        propertiesPatch: { name: "Petra Followed" },
+      }),
+    );
+    await drainSyncJobs(adminPool, pool);
+    expect(await properties(again.shared.spaceId, again.person)).toMatchObject({
+      name: "Petra Followed",
+      birthday: PLANTED.birthday,
+    });
 
     const end = await endShare(pool, owner, world.projectA);
     await runTransferStrictly(pool, end.id);
@@ -286,39 +299,153 @@ describe("what a returned project left at a person, seen from project B", () => 
     },
   );
 
-  it("leaves only the returned entries of an address text out of another project", { timeout: 120_000 }, async () => {
-    const owner = await newShareOwner(adminPool, pool);
-    const world = await twoProjects(adminPool, pool, owner);
-    const setEmails = (emails: string) =>
-      owner.world.run(() =>
-        owner.world.cp.updateItem({
-          databaseId: owner.world.databaseId("people"),
-          itemId: world.person,
-          propertiesPatch: { emails },
-        }),
+  it.each([
+    {
+      field: "emails",
+      returned: `${OWNED.email}, ${PLANTED.email}`,
+      own: ["own.second@green.example", "own.third@green.example"],
+    },
+    { field: "phones", returned: PLANTED.phone, own: ["+420 222 333 444", "+420 333 444 555"] },
+  ])(
+    "leaves only the returned entries of $field out of another project",
+    { timeout: 120_000 },
+    async ({ field, returned, own }) => {
+      const owner = await newShareOwner(adminPool, pool);
+      const world = await twoProjects(adminPool, pool, owner);
+      const set = (value: string) =>
+        owner.world.run(() =>
+          owner.world.cp.updateItem({
+            databaseId: owner.world.databaseId("people"),
+            itemId: world.person,
+            propertiesPatch: { [field]: value },
+          }),
+        );
+      // With nothing of the owner's in the field, the return fills it with what the member wrote.
+      await set("");
+      const a = await shareA(adminPool, pool, world);
+      await memberWorksInA(pool, a);
+      await clearQueue(adminPool);
+      await endA(pool, world);
+      expect(await properties(owner.tenantId, world.person)).toMatchObject({ [field]: returned });
+
+      const b = await shareB(adminPool, pool, world);
+      const inB = await copyIn(adminPool, b, world.person);
+      expect(await properties(b.spaceId, inB)).not.toHaveProperty(field);
+
+      const all = [returned, ...own].join("\n");
+      await set(all);
+      await drainSyncJobs(adminPool, pool);
+      expect(await properties(b.spaceId, inB)).toMatchObject({ [field]: own.join("\n") });
+
+      const again = await shareA(adminPool, pool, world);
+      expect(await properties(again.shared.spaceId, again.person)).toMatchObject({ [field]: all });
+    },
+  );
+
+  it(
+    "keeps a returned company off the person while another link brings it to B, and records only what a copy filled",
+    { timeout: 120_000 },
+    async () => {
+      const owner = await newShareOwner(adminPool, pool);
+      const world = await twoProjects(adminPool, pool, owner);
+      const a = await shareA(adminPool, pool, world);
+      await memberWorksInA(pool, a);
+      const added = await asEditor(a.shared, async () => {
+        const people = a.space.databaseId("people");
+        const link = await a.space.cp.getPropertyByKey(people, "companies");
+        if (!link) throw new Error("There is no companies property");
+        const person = await a.space.cp.createItem({ databaseId: people, properties: { name: "Added Member" } });
+        await a.space.cp.createRelation({
+          relationPropertyId: link.id,
+          callerItemId: person.id,
+          targetItemId: a.company,
+        });
+        return person.id;
+      });
+      // No writer of the space sets a last contact by hand.
+      await adminPool.query(
+        `UPDATE items SET properties = properties || '{"lastContact":"2027-01-01"}' WHERE tenant_id = $1 AND id = $2`,
+        [a.shared.spaceId, a.person],
       );
-    // With no address of the owner's, the return fills the field with what the member wrote.
-    await setEmails("");
-    const a = await shareA(adminPool, pool, world);
-    await memberWorksInA(pool, a);
-    await clearQueue(adminPool);
-    await endA(pool, world);
-    const returned = `${OWNED.email}, ${PLANTED.email}`;
-    expect(await properties(owner.tenantId, world.person)).toMatchObject({ emails: returned });
+      await endA(pool, world);
 
-    const b = await shareB(adminPool, pool, world);
-    const inB = await copyIn(adminPool, b, world.person);
-    expect(await properties(b.spaceId, inB)).not.toHaveProperty("emails");
+      expect(await properties(owner.tenantId, world.person)).toMatchObject({ lastContact: "2027-01-01" });
+      const recorded = await adminPool.query(
+        `SELECT 1 FROM project_returned_values v
+           JOIN properties p ON p.tenant_id = v.tenant_id AND p.id = v.property_id
+          WHERE v.tenant_id = $1 AND (p.key = 'lastContact' OR v.item_id = $2)`,
+        [owner.tenantId, added],
+      );
+      expect(recorded.rows).toEqual([]);
 
-    await setEmails(`${returned}, own.second@green.example`);
-    await drainSyncJobs(adminPool, pool);
-    expect(await properties(b.spaceId, inB)).toMatchObject({ emails: "own.second@green.example" });
+      const { rows } = await adminPool.query<{ id: string }>(
+        "SELECT id FROM items WHERE tenant_id = $1 AND properties ->> 'name' = $2",
+        [owner.tenantId, PLANTED.newCompany],
+      );
+      const company = rows[0]?.id;
+      if (company === undefined) throw new Error("The company did not come back");
+      const other = await owner.world.run(() =>
+        owner.world.cp.createItem({ databaseId: owner.world.databaseId("people"), properties: { name: "Quinn" } }),
+      );
+      await owner.world.link("people", "companies", other.id, company);
+      await owner.world.link("projects", "people", world.projectB, other.id);
+      await clearQueue(adminPool);
+      const b = await shareB(adminPool, pool, world);
 
-    const again = await shareA(adminPool, pool, world);
-    expect(await properties(again.shared.spaceId, again.person)).toMatchObject({
-      emails: `${returned}, own.second@green.example`,
-    });
-  });
+      const companyInB = await copyIn(adminPool, b, company);
+      const linked = await adminPool.query<{ other: string }>(
+        `SELECT CASE WHEN item_a = $2 THEN item_b ELSE item_a END AS other FROM item_relations
+          WHERE tenant_id = $1 AND $2 IN (item_a, item_b)`,
+        [b.spaceId, companyInB],
+      );
+      expect(linked.rows).toEqual([{ other: await copyIn(adminPool, b, other.id) }]);
+    },
+  );
+
+  it.each(["linking", "unlinking"] as const)(
+    "makes %s a company wait for whoever reads the person for a copy",
+    { timeout: 120_000 },
+    async (change) => {
+      const owner = await newShareOwner(adminPool, pool);
+      const world = await twoProjects(adminPool, pool, owner);
+      // Only a tenant whose originals are followed locks them.
+      await shareA(adminPool, pool, world);
+      const relation = await owner.world.run(() =>
+        owner.world.cp.getPropertyByKey(owner.world.databaseId("people"), "companies"),
+      );
+      if (!relation) throw new Error("There is no companies property");
+      const ref = { relationPropertyId: relation.id, callerItemId: world.person, targetItemId: world.company };
+      if (change === "linking") await owner.world.run(() => owner.world.cp.deleteRelation(ref));
+
+      const reader = await adminPool.connect();
+      let writing: Promise<unknown> = Promise.resolve();
+      let settled = false;
+      try {
+        await reader.query("BEGIN");
+        // The lock a copy's reader takes, held as long as the test needs.
+        await reader.query("SELECT 1 FROM items WHERE tenant_id = $1 AND id = $2 FOR NO KEY UPDATE", [
+          owner.tenantId,
+          world.person,
+        ]);
+        writing = owner.world
+          .run(async () => {
+            if (change === "linking") await owner.world.cp.createRelation(ref);
+            else await owner.world.cp.deleteRelation(ref);
+          })
+          .finally(() => {
+            settled = true;
+          });
+        while (!settled && (await countBackendsWaitingForLock(adminPool)) === 0) {
+          await new Promise((resolve) => setTimeout(resolve, 20));
+        }
+        expect(settled).toBe(false);
+      } finally {
+        await reader.query("ROLLBACK");
+        reader.release();
+        await writing;
+      }
+    },
+  );
 
   it("lets a company the owner unlinks and links again cross", { timeout: 120_000 }, async () => {
     const { owner, world, b } = await returnedAndSharedWithB("B was shared all the time");
