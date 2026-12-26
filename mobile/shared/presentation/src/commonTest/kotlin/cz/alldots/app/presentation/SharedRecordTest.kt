@@ -1,10 +1,13 @@
 package cz.alldots.app.presentation
 
 import cz.alldots.app.core.FailureKind
+import cz.alldots.app.core.LockRefusal
 import cz.alldots.app.core.SharedRecord
 import cz.alldots.app.core.SpaceRole
 import cz.alldots.app.domain.FieldValue
+import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.Tenant
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
@@ -202,4 +205,122 @@ class SharedRecordTest : MainDispatcherTest() {
                 vm.close()
             }
         }
+
+    private fun recordsOfProject(): BringFixture {
+        val other = Case(SpaceRole.EDITOR, mine = false)
+        return BringFixture().apply {
+            val targets = targets(recordTarget(), target("h-two", "healthRecords", "Cold"))
+            serve(
+                copy(other),
+                copy(other).copy(id = "h-two"),
+                item("p-shared", PROJECTS, "Chata", values = mapOf("healthRecords" to targets)),
+            )
+        }
+    }
+
+    private fun TestScope.takeOut(vm: ItemViewModel, id: String) {
+        vm.onAction(ItemAction.Edit.RemoveTarget("healthRecords", id))
+        runCurrent()
+    }
+
+    private fun taken(id: String) = "takeOut:s1:p-shared:healthRecords:$id:$id"
+
+    @Test fun `removing another record does not cancel a confirmed take out`() = runTest(dispatcher) {
+        val fixture = recordsOfProject()
+        val gate = CompletableDeferred<Unit>()
+        fixture.copies.beforeAnswer = { gate.await() }
+        val vm = screen(fixture, "p-shared", "projects")
+        takeOut(vm, "h-copy")
+        vm.onAction(ItemAction.ConfirmTakeOut)
+        runCurrent()
+
+        takeOut(vm, "h-two")
+        gate.complete(Unit)
+        runCurrent()
+
+        assertEquals(listOf(taken("h-copy")), fixture.copies.answered)
+        vm.close()
+    }
+
+    @Test fun `two records removed one after the other are both asked about`() = runTest(dispatcher) {
+        val fixture = recordsOfProject()
+        val vm = screen(fixture, "p-shared", "projects")
+        val gate = CompletableDeferred<Unit>()
+        val read = fixture.reads.itemAnswer
+        fixture.reads.itemAnswer = { id ->
+            if (id != "p-shared") gate.await()
+            read(id)
+        }
+        takeOut(vm, "h-copy")
+        takeOut(vm, "h-two")
+        gate.complete(Unit)
+        runCurrent()
+
+        repeat(2) {
+            vm.onAction(ItemAction.ConfirmTakeOut)
+            runCurrent()
+        }
+
+        assertEquals(listOf(taken("h-copy"), taken("h-two")), fixture.copies.calls)
+        assertNull(vm.state.value.question)
+        vm.close()
+    }
+
+    @Test fun `a refused take out is told and the record stays`() = runTest(dispatcher) {
+        val fixture = recordsOfProject()
+        fixture.copies.takeOutAnswer = RepositoryResult.Failure(FailureKind.UNAVAILABLE)
+        val vm = screen(fixture, "p-shared", "projects")
+        takeOut(vm, "h-copy")
+
+        vm.onAction(ItemAction.ConfirmTakeOut)
+        runCurrent()
+
+        assertEquals(FailureKind.UNAVAILABLE, vm.state.value.writeFailure?.kind)
+        assertNull(vm.state.value.question)
+        assertEquals(listOf(taken("h-copy")), fixture.copies.calls)
+        assertTrue(fixture.reads.calls.none { it.startsWith("unlink") }, fixture.reads.calls.toString())
+        vm.close()
+    }
+
+    @Test fun `a write refused for a record copy is told and the screens read again`() = runTest(dispatcher) {
+        val fixture = fixture(Case(SpaceRole.EDITOR, mine = false))
+        val vm = screen(fixture, "h-copy", "healthRecords")
+        val list = fixture.factory()
+            .collectionViewModel(CollectionTarget.OfItem("healthRecords", "projects", "p-shared"))
+        runCurrent()
+        fixture.reads.calls.clear()
+        var queries = 0
+        val answer = fixture.reads.queryAnswer
+        fixture.reads.queryAnswer = { database, query ->
+            queries += 1
+            answer(database, query)
+        }
+
+        fixture.access.recordRefused()
+        runCurrent()
+
+        assertEquals(LockRefusal.RECORD_LOCKED, vm.state.value.refusal)
+        assertEquals(LockRefusal.RECORD_LOCKED, list.state.value.refusal)
+        assertTrue(fixture.reads.calls.any { it.startsWith("item:h-copy") }, fixture.reads.calls.toString())
+        assertTrue(queries > 0)
+        vm.close()
+        list.close()
+    }
+
+    @Test fun `a record copy chosen in a table is not deleted`() = runTest(dispatcher) {
+        val fixture = fixture(Case(SpaceRole.EDITOR, mine = false))
+        val list = fixture.factory()
+            .collectionViewModel(CollectionTarget.OfItem("healthRecords", "projects", "p-shared"))
+        runCurrent()
+        list.onAction(CollectionAction.Table.Show)
+        runCurrent()
+        fixture.reads.calls.clear()
+
+        list.onAction(CollectionAction.Table.Delete(listOf("h-copy")))
+        runCurrent()
+
+        assertEquals(LockRefusal.RECORD_LOCKED, list.state.value.refusal)
+        assertEquals(emptyList(), fixture.reads.calls.filter { it.startsWith("delete") || it.startsWith("trash") })
+        list.close()
+    }
 }

@@ -5,8 +5,10 @@ import cz.alldots.app.core.FailureKind
 import cz.alldots.app.core.ItemKind
 import cz.alldots.app.core.SpaceRole
 import cz.alldots.app.domain.CopyPreview
+import cz.alldots.app.domain.ItemAddress
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.Tenant
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
@@ -14,6 +16,7 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -292,4 +295,196 @@ class BringCopyTest : MainDispatcherTest() {
                 vm.close()
             }
         }
+
+    @Test fun `a shared project that cannot be read is not told to be missing`() = runTest(dispatcher) {
+        val fixture = projectPage()
+        fixture.work.projectTreeAnswer = RepositoryResult.Failure(FailureKind.UNAVAILABLE)
+        val vm = screen(fixture, "p-shared", "projects")
+
+        choose(vm, "people", "p-own")
+
+        assertNull(vm.state.value.bring)
+        assertEquals(FailureKind.UNAVAILABLE, vm.state.value.writeFailure?.kind)
+        assertEquals(emptyList(), fixture.copies.calls)
+        vm.close()
+    }
+
+    @Test fun `an own link that fails unexpectedly is told`() = runTest(dispatcher) {
+        val fixture = projectPage()
+        fixture.reads.unitAnswer = { error("boom") }
+        fixture.reads.setRelationAnswer = { error("boom") }
+        val vm = screen(fixture, "p-shared", "projects")
+        choose(vm, "people", "p-own")
+
+        vm.onAction(ItemAction.LinkOnlyForMe)
+        runCurrent()
+
+        assertNotNull(vm.state.value.writeFailure)
+        vm.close()
+    }
+
+    @Test fun `a copy that was refused links nothing and the next confirmation asks for it again`() =
+        runTest(dispatcher) {
+            val fixture = projectPage()
+            fixture.copies.bringAnswer = RepositoryResult.Failure(FailureKind.UNAVAILABLE)
+            val vm = screen(fixture, "p-shared", "projects")
+            choose(vm, "people", "p-own")
+
+            vm.onAction(ItemAction.ConfirmBring)
+            runCurrent()
+            assertEquals(BringPhase.FAILED, vm.state.value.bring?.phase)
+            assertEquals(FailureKind.UNAVAILABLE, vm.state.value.writeFailure?.kind)
+            assertEquals(emptyList(), fixture.writes())
+            fixture.copies.bringAnswer = RepositoryResult.Content(ItemAddress("copy", S1_TENANT))
+            vm.onAction(ItemAction.ConfirmBring)
+            runCurrent()
+
+            assertEquals(2, fixture.copies.calls.count { it.startsWith("bring:") })
+            assertEquals(1, fixture.writes().size)
+            assertNull(vm.state.value.bring)
+            vm.close()
+        }
+
+    private fun TestScope.records(fixture: BringFixture, effects: MutableList<CollectionEffect>): CollectionViewModel {
+        val vm = fixture.factory()
+            .collectionViewModel(CollectionTarget.OfItem("healthRecords", "projects", "p-shared"))
+        backgroundScope.launch { vm.effects.collect { effects += it } }
+        runCurrent()
+        return vm
+    }
+
+    private fun TestScope.create(vm: CollectionViewModel, title: String) {
+        vm.onAction(CollectionAction.Write.Create(title))
+        runCurrent()
+    }
+
+    private fun opened(id: String): CollectionEffect = CollectionEffect.OpenItem(id, "healthRecords")
+
+    @Test fun `an own link on its way is not cancelled by the next question`() = runTest(dispatcher) {
+        val fixture = BringFixture()
+        val gate = CompletableDeferred<Unit>()
+        fixture.copies.beforeAnswer = { if (it.startsWith("linkOwn:")) gate.await() }
+        val effects = mutableListOf<CollectionEffect>()
+        val vm = records(fixture, effects)
+        create(vm, "Fever")
+        vm.onAction(CollectionAction.LinkOnlyForMe)
+        runCurrent()
+
+        create(vm, "Cold")
+        vm.onAction(CollectionAction.DismissBring)
+        gate.complete(Unit)
+        runCurrent()
+
+        assertTrue("linkOwn:p-shared:healthRecords:h-new" in fixture.copies.answered)
+        assertEquals(setOf(opened("h-new"), opened("h-new2")), effects.toSet())
+        vm.close()
+    }
+
+    @Test fun `a question replaced by a newer one still ends`() = runTest(dispatcher) {
+        val fixture = BringFixture()
+        val effects = mutableListOf<CollectionEffect>()
+        val vm = records(fixture, effects)
+        create(vm, "Fever")
+
+        create(vm, "Cold")
+
+        assertEquals("Cold", vm.state.value.bring?.name)
+        assertEquals(listOf(opened("h-new")), effects)
+        vm.close()
+    }
+
+    @Test fun `a question asked while a copy is brought follows it`() = runTest(dispatcher) {
+        val fixture = BringFixture()
+        val gate = CompletableDeferred<Unit>()
+        fixture.copies.beforeAnswer = { if (it.startsWith("bring:")) gate.await() }
+        val effects = mutableListOf<CollectionEffect>()
+        val vm = records(fixture, effects)
+        create(vm, "Fever")
+        vm.onAction(CollectionAction.ConfirmBring)
+        runCurrent()
+
+        create(vm, "Cold")
+        assertEquals("Fever", vm.state.value.bring?.name)
+        gate.complete(Unit)
+        runCurrent()
+
+        assertEquals("Cold", vm.state.value.bring?.name)
+        assertEquals(listOf(opened("h-new")), effects)
+        vm.close()
+    }
+
+    private fun TestScope.transcriptScreen(fixture: BringFixture, transcript: ScriptedTranscript) =
+        TranscriptViewModel("tr-1", transcript, LoggedPlayer(), access = fixture.access, choices = fixture.choices())
+            .also { runCurrent() }
+
+    private fun TestScope.name(vm: TranscriptViewModel, speaker: String) {
+        vm.onAction(TranscriptAction.Speaker.OpenMenu(speaker))
+        runCurrent()
+        vm.onAction(TranscriptAction.Speaker.Assign("p-own"))
+        runCurrent()
+    }
+
+    @Test fun `the voice is named also while another change of the transcript runs`() = runTest(dispatcher) {
+        val gate = CompletableDeferred<Unit>()
+        var held = true
+        val transcript = ScriptedTranscript(
+            write = {
+                if (held) {
+                    held = false
+                    gate.await()
+                }
+                RepositoryResult.Content(Unit)
+            },
+        )
+        val vm = transcriptScreen(BringFixture(), transcript)
+        val speaker = vm.state.value.segments.first().speaker
+        name(vm, speaker)
+        vm.onAction(TranscriptAction.AddTask(vm.state.value.actionItems.first().id))
+        runCurrent()
+
+        vm.onAction(TranscriptAction.ConfirmBring)
+        gate.complete(Unit)
+        runCurrent()
+
+        assertTrue("assign:$speaker:copy" in transcript.writes, transcript.writes.toString())
+        assertNull(vm.state.value.bring)
+        vm.close()
+    }
+
+    @Test fun `a second voice chosen meanwhile does not take the first one's person`() = runTest(dispatcher) {
+        val fixture = BringFixture()
+        val gate = CompletableDeferred<Unit>()
+        fixture.copies.beforeAnswer = { if (it.startsWith("bring:")) gate.await() }
+        val transcript = ScriptedTranscript()
+        val vm = transcriptScreen(fixture, transcript)
+        val (first, second) = vm.state.value.segments.map { it.speaker }.distinct()
+        name(vm, first)
+        vm.onAction(TranscriptAction.ConfirmBring)
+        runCurrent()
+
+        name(vm, second)
+        gate.complete(Unit)
+        runCurrent()
+
+        assertEquals(listOf("assign:$first:copy"), transcript.writes)
+        vm.close()
+    }
+
+    @Test fun `own targets that fail unexpectedly fail the picker`() = runTest(dispatcher) {
+        val fixture = projectPage()
+        fixture.copies.beforeAnswer = { if (it.startsWith("own:")) error("boom") }
+        val vm = screen(fixture, "p-shared", "projects")
+
+        vm.onAction(ItemAction.Picker.Open("people"))
+        runCurrent()
+
+        assertNotNull(vm.state.value.picker?.failure)
+        vm.close()
+
+        val transcript = transcriptScreen(fixture, ScriptedTranscript())
+        transcript.onAction(TranscriptAction.Speaker.OpenMenu(transcript.state.value.segments.first().speaker))
+        runCurrent()
+        assertNotNull(transcript.state.value.writeFailure)
+        transcript.close()
+    }
 }

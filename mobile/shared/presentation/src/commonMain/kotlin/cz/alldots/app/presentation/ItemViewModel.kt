@@ -12,6 +12,7 @@ import cz.alldots.app.domain.CollectionReads
 import cz.alldots.app.domain.CollectionWrites
 import cz.alldots.app.domain.FieldValue
 import cz.alldots.app.domain.FindRelationTargets
+import cz.alldots.app.domain.HEALTH_RECORDS_KEY
 import cz.alldots.app.domain.ItemDetail
 import cz.alldots.app.domain.ItemMoveRepository
 import cz.alldots.app.domain.ItemTenants
@@ -29,7 +30,10 @@ import cz.alldots.app.domain.ShownTarget
 import cz.alldots.app.domain.SpaceAccess
 import cz.alldots.app.domain.SpaceDirectory
 import cz.alldots.app.domain.Tenant
+import cz.alldots.app.domain.broughtKindLinked
+import cz.alldots.app.domain.broughtKindOf
 import cz.alldots.app.domain.choosesProject
+import cz.alldots.app.domain.deleteRefusal
 import cz.alldots.app.domain.movesItemTo
 import cz.alldots.app.domain.nestsProjects
 import cz.alldots.app.domain.spaceId
@@ -179,7 +183,7 @@ class ItemViewModel internal constructor(
             ItemAction.LinkOnlyForMe -> bringing?.onlyForMe()
             ItemAction.DismissBring -> bringing?.dismiss()
             ItemAction.ConfirmTakeOut -> records.confirm()
-            ItemAction.DismissTakeOut -> records.dismiss()
+            ItemAction.DismissTakeOut -> records.dismiss(all = false)
             ItemAction.ConfirmMove -> moveFlow?.confirm()
             ItemAction.DismissMove -> moveFlow?.dismiss()
             ItemAction.Retry -> load(quiet = false)
@@ -193,8 +197,7 @@ class ItemViewModel internal constructor(
             is ItemAction.Picker -> picker.handle(action)
             is ItemAction.Page -> page.handle(action)
             is ItemAction.Preview -> preview.handle(action)
-            // An event its calendar keeps is not deleted.
-            is ItemAction.Deletion -> if (detail?.item?.calendarLock == null) deletion.handle(action)
+            is ItemAction.Deletion -> if (detail?.item?.deleteRefusal == null) deletion.handle(action)
             is ItemAction.Project -> project.handle(action)
             is ItemAction.Navigate -> navigate(action)
         }
@@ -212,7 +215,7 @@ class ItemViewModel internal constructor(
             returned.cancel()
             moveFlow?.dismiss()
             bringing?.dismiss()
-            records.dismiss()
+            records.dismiss(all = true)
             update { ItemState(saving = !waiting.isEmpty, move = it.move) }
         }
         loadJob = viewModelScope.launch {
@@ -415,7 +418,7 @@ class ItemViewModel internal constructor(
         val source = copies
         if (spaceId == null || source == null || readOnly) return emptyList()
         val schema = (reader.schema() as? RepositoryResult.Content)?.value
-        val key = property.targetDatabaseId?.let { schema?.databaseById(it)?.key }?.takeIf { bringKindOf(it) != null }
+        val key = property.targetDatabaseId?.let { schema?.databaseById(it)?.key }?.takeIf { broughtKindOf(it) != null }
         val found = key?.let { source.own(spaceId, it, search) }
         return (found as? RepositoryResult.Content)?.value.orEmpty()
     }
@@ -436,9 +439,7 @@ class ItemViewModel internal constructor(
     private fun ownChosen(current: ItemDetail, action: ItemAction.Edit.AddTarget): BringRequest? {
         val spaceId = current.item.tenant.spaceId
         val found = picker.found(action.targetId)?.takeIf { picker.isOwn(action.targetId) }
-        // A record linked to anything but a project stays the person's own link.
-        val atProject = current.database.key == PROJECTS_DATABASE_KEY
-        val kind = bringKindOf(found?.databaseKey)?.takeIf { it != BringKind.HEALTH_RECORD || atProject }
+        val kind = broughtKindLinked(found?.databaseKey, current.database.key)?.toBringKind()
         if (spaceId == null || found == null || kind == null) return null
         val key = action.propertyKey
         val shown = shownTarget(key)
@@ -463,7 +464,7 @@ class ItemViewModel internal constructor(
 
     /** A shared project picked for the projects of a health record of the person's own. */
     private fun sharedProjectChosen(current: ItemDetail, action: ItemAction.Edit.AddTarget): BringRequest? {
-        val ofOwnRecord = current.database.key == HEALTH_RECORDS && current.item.tenant == Tenant.Personal
+        val ofOwnRecord = current.database.key == HEALTH_RECORDS_KEY && current.item.tenant == Tenant.Personal
         val tenant = picker.found(action.targetId)?.tenant ?: tenants.of(action.targetId)
         val spaceId = tenant.spaceId?.takeIf { ofOwnRecord && choosesProject(action.propertyKey, null) } ?: return null
         return BringRequest(

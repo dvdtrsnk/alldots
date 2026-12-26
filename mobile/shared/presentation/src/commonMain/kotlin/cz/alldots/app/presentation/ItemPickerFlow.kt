@@ -61,15 +61,19 @@ internal class ItemPickerFlow(
         }
         job = host.scope.launch {
             val answered = answer { find(target, text) }
-            val mine = own(target, text)
+            val listed = answer { RepositoryResult.Content(own(target, text)) }
             ensureActive()
             if (answered is Answer.Done) offered = answered.value
+            val mine = (listed as? Answer.Done)?.value.orEmpty()
             offeredOwn = mine
             host.update { state ->
                 val picker = state.picker ?: return@update state
+                val rejected = answered as? Answer.Rejected ?: listed as? Answer.Rejected
+                if (rejected != null) {
+                    return@update state.copy(picker = picker.copy(loading = false, failure = Failed(rejected.kind)))
+                }
                 when (answered) {
-                    is Answer.Rejected ->
-                        state.copy(picker = picker.copy(loading = false, failure = Failed(answered.kind)))
+                    is Answer.Rejected -> state
                     is Answer.Done -> state.copy(
                         picker = picker.copy(
                             loading = false,

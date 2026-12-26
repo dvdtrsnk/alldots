@@ -6,6 +6,7 @@ import cz.alldots.app.core.MailRefusal
 import cz.alldots.app.core.MailSpaceRefusal
 import cz.alldots.app.domain.MailContentRepository
 import cz.alldots.app.domain.MailDraft
+import cz.alldots.app.domain.MailDraftReaders
 import cz.alldots.app.domain.MailDraftRepository
 import cz.alldots.app.domain.MailRepository
 import cz.alldots.app.domain.MailSpaceProject
@@ -83,7 +84,7 @@ class MailThreadViewModel internal constructor(
         host,
         threadId,
         drafts,
-        MailReaders(mail, drafts, sharing),
+        MailDraftReaders(mail, drafts, sharing),
         { detail?.spaceProjects.orEmpty() },
     ) { load(showWait = false) }
     private val space = MailThreadSpaceFlow(
@@ -170,12 +171,13 @@ class MailThreadViewModel internal constructor(
             ensureActive()
             when (result) {
                 is RepositoryResult.Content -> {
+                    val asOf = drafting.changes
                     val sempDraft = result.value.messages.lastOrNull { it.isDraft() }
                         ?.let { drafting.read(it.emailId) }
                     ensureActive()
                     val seenIn = drafting.seenIn(drafting.upcoming(sempDraft), result.value.spaceProjects)
                     ensureActive()
-                    show(result.value, sempDraft, seenIn, marksRead)
+                    show(result.value, sempDraft, asOf, seenIn, marksRead)
                     runWaiting()
                 }
                 is RepositoryResult.Failure -> loadFailed(result.kind, marksRead, silent)
@@ -202,14 +204,22 @@ class MailThreadViewModel internal constructor(
         emit(MailThreadEffect.Close)
     }
 
-    private fun show(loaded: MailThreadDetail, sempDraft: MailDraft?, seenIn: List<String>, marksRead: Boolean) {
+    private fun show(
+        loaded: MailThreadDetail,
+        sempDraft: MailDraft?,
+        asOf: Int,
+        seenIn: List<String>,
+        marksRead: Boolean,
+    ) {
         detail = loaded
         linkUnsure = false
-        val shown = drafting.show(sempDraft)
+        // The readers of a draft that is out of date by now are not those of the one shown.
+        val readers = if (asOf == drafting.changes) seenIn else state.value.seenIn
+        val shown = drafting.show(sempDraft, asOf)
         val open = expanded ?: loaded.defaultExpanded()
         expanded = open
         space.show(loaded.spaceProjects, awaitsTask = waiting.any { it.forTask })
-        update { loaded.toState(open, fetching.fetches, shown?.toSempDraft(), it).copy(seenIn = seenIn) }
+        update { loaded.toState(open, fetching.fetches, shown?.toSempDraft(), it).copy(seenIn = readers) }
         open.forEach(fetching::fetchBody)
         // Opening a thread reads it; when the server refuses, the thread stays unread, which the list shows.
         if (loaded.unread && marksRead) viewModelScope.launch { mailWrite { mail.setRead(threadId, read = true) } }

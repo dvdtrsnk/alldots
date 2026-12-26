@@ -1,5 +1,7 @@
 package cz.alldots.app.presentation
 
+import cz.alldots.app.domain.BroughtKind
+
 /** What of the person's own is asked about before it is brought into a shared project. */
 enum class BringKind { PERSON, COMPANY, HEALTH_RECORD }
 
@@ -25,14 +27,8 @@ data class BringQuestion(
  */
 data class RecordTakeOut(val projectName: String, val others: Boolean)
 
-private const val PEOPLE = "people"
-private const val COMPANIES = "companies"
-internal const val HEALTH_RECORDS = "healthRecords"
-
-/** The databases whose items are brought into a shared project as copies, by their key. */
-internal fun bringKindOf(databaseKey: String?): BringKind? = when (databaseKey) {
-    PEOPLE -> BringKind.PERSON
-    COMPANIES -> BringKind.COMPANY
-    HEALTH_RECORDS -> BringKind.HEALTH_RECORD
-    else -> null
+internal fun BroughtKind.toBringKind(): BringKind = when (this) {
+    BroughtKind.PERSON -> BringKind.PERSON
+    BroughtKind.COMPANY -> BringKind.COMPANY
+    BroughtKind.HEALTH_RECORD -> BringKind.HEALTH_RECORD
 }

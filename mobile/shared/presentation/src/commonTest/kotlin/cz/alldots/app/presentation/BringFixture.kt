@@ -88,11 +88,27 @@ class FakeSharedCopies : SharedCopiesRepository {
     var shownIn: Set<String>? = emptySet()
     val calls = mutableListOf<String>()
 
+    /** The requests of [calls] that came back, which one cancelled on the way never does. */
+    val answered = mutableListOf<String>()
+
+    /** What a request waits for before it is answered. */
+    var beforeAnswer: suspend (String) -> Unit = {}
+    private var records = 0
+
+    private suspend fun asked(call: String) {
+        calls += call
+        beforeAnswer(call)
+        answered += call
+    }
+
     override suspend fun own(
         spaceId: String,
         databaseKey: String,
         search: String,
-    ): RepositoryResult<List<RelationTarget>> = RepositoryResult.Content(ownAnswer[databaseKey].orEmpty())
+    ): RepositoryResult<List<RelationTarget>> {
+        beforeAnswer("own:$databaseKey")
+        return RepositoryResult.Content(ownAnswer[databaseKey].orEmpty())
+    }
 
     override suspend fun preview(projectId: String, itemId: String): RepositoryResult<CopyPreview> {
         calls += "preview:$projectId:$itemId"
@@ -100,7 +116,7 @@ class FakeSharedCopies : SharedCopiesRepository {
     }
 
     override suspend fun bring(projectId: String, itemId: String): RepositoryResult<ItemAddress> {
-        calls += "bring:$projectId:$itemId"
+        asked("bring:$projectId:$itemId")
         return bringAnswer
     }
 
@@ -110,13 +126,15 @@ class FakeSharedCopies : SharedCopiesRepository {
         propertyKey: String,
         targetId: String,
     ): RepositoryResult<Unit> {
-        calls += "linkOwn:$itemId:$propertyKey:$targetId"
+        asked("linkOwn:$itemId:$propertyKey:$targetId")
         return RepositoryResult.Content(Unit)
     }
 
     override suspend fun createRecord(title: String): RepositoryResult<CollectionItem> {
         calls += "createRecord:$title"
-        return RepositoryResult.Content(item("h-new", HEALTH_DB, title, Tenant.Personal))
+        records += 1
+        val id = if (records == 1) "h-new" else "h-new$records"
+        return RepositoryResult.Content(item(id, HEALTH_DB, title, Tenant.Personal))
     }
 
     override suspend fun originalRecord(copyId: String): String? = original
@@ -130,7 +148,7 @@ class FakeSharedCopies : SharedCopiesRepository {
         targetId: String,
         recordId: String,
     ): RepositoryResult<Unit> {
-        calls += "takeOut:$spaceId:${item.itemId}:$propertyKey:$targetId:$recordId"
+        asked("takeOut:$spaceId:${item.itemId}:$propertyKey:$targetId:$recordId")
         return takeOutAnswer
     }
 }

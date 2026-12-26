@@ -6,6 +6,7 @@ import cz.alldots.app.domain.MailAddress
 import cz.alldots.app.domain.MailDraft
 import cz.alldots.app.domain.MailDraftFields
 import cz.alldots.app.domain.MailDraftMode
+import cz.alldots.app.domain.MailDraftReaders
 import cz.alldots.app.domain.MailDraftRepository
 import cz.alldots.app.domain.MailRepository
 import cz.alldots.app.domain.MailSentDraft
@@ -43,7 +44,7 @@ class MailComposeViewModel internal constructor(
 
     /** How often the person asked to leave, which a send that is still being checked gives way to. */
     private var leaves = 0
-    private val readers = MailReaders(mail, drafts, sharing)
+    private val readers = MailDraftReaders(mail, drafts, sharing)
 
     /** Whether the screen was told to close, which it is once. */
     private var hasLeft = false

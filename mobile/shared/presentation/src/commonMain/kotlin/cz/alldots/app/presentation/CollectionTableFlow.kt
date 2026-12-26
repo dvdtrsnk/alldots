@@ -1,12 +1,12 @@
 package cz.alldots.app.presentation
 
 import cz.alldots.app.core.FailureKind
-import cz.alldots.app.core.LockRefusal
 import cz.alldots.app.domain.CollectionDatabase
 import cz.alldots.app.domain.CollectionItem
 import cz.alldots.app.domain.CollectionWrites
 import cz.alldots.app.domain.FieldValue
 import cz.alldots.app.domain.PROJECT_STATUS_KEY
+import cz.alldots.app.domain.deleteRefusal
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -219,11 +219,8 @@ internal class CollectionTableFlow(
         val chosen = ids.mapNotNull(current::item)
         val own = chosen.filterNot { it.readOnly }
         if (own.size < chosen.size) host.update { it.copy(writeFailure = Failed(FailureKind.REJECTED)) }
-        val refusal = when {
-            own.any { it.calendarLock != null } -> LockRefusal.EVENT_LOCKED
-            own.any { it.sharedRecord != null } -> LockRefusal.RECORD_LOCKED
-            else -> null
-        }
+        // A kept event is named before a record copy.
+        val refusal = own.mapNotNull { it.deleteRefusal }.minOrNull()
         val locked = refusal != null
         if (locked) host.update { it.copy(refusal = refusal) }
         val (busy, items) = own.filterNot { locked }.partition { writing.isWriting(it.id) }

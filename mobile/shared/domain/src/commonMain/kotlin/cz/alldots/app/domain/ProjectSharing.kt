@@ -151,3 +151,14 @@ class StartProjectSharing(private val sharing: ProjectSharingRepository) {
         }
     }
 }
+
+/**
+ * Why sharing a project is blocked when events stand in the way of a transfer: a new try ends the same way for as long
+ * as they do. `null` for an obstacle that is not about events.
+ */
+val ProjectTransferObstacle.eventsBlock: ProjectSharingBlock?
+    get() = when (this) {
+        ProjectTransferObstacle.EVENTS_NOT_SAVED -> ProjectSharingBlock.EVENTS_NOT_SAVED
+        ProjectTransferObstacle.CALENDAR_SIGN_IN -> ProjectSharingBlock.CALENDAR_SIGN_IN
+        ProjectTransferObstacle.STORAGE_FULL -> null
+    }

@@ -478,6 +478,17 @@ class MailComposeViewModelTest : MainDispatcherTest() {
             }
         }
 
+    @Test fun `a reply whose own conversation cannot be read is not drafted from another mailbox`() =
+        runTest(dispatcher) {
+            val drafts = ScriptedMailDraftRepository()
+            val mail = ScriptedMailRepository(thread = MailCall(crashes()))
+            val vm = viewModel(fromProject(ownThreadId = "own"), drafts, twoBoxes(), mail)
+            runCurrent()
+            assertEquals(MailComposePhase.ERROR, vm.state.value.phase)
+            assertEquals(0, drafts.prefilled.count)
+            vm.close()
+        }
+
     @Test fun `without a mailbox a reply from a project opens the editor with nothing to send from`() =
         runTest(dispatcher) {
             val drafts = ScriptedMailDraftRepository()

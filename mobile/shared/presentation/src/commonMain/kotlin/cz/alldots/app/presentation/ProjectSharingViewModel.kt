@@ -3,9 +3,7 @@ package cz.alldots.app.presentation
 import androidx.lifecycle.viewModelScope
 import cz.alldots.app.core.FailureKind
 import cz.alldots.app.core.ProjectInvitee
-import cz.alldots.app.core.ProjectSharingBlock
 import cz.alldots.app.core.ProjectSharingRefusal
-import cz.alldots.app.core.ProjectTransferObstacle
 import cz.alldots.app.core.SpaceRole
 import cz.alldots.app.domain.InviteeCheck
 import cz.alldots.app.domain.ProjectSharing
@@ -18,6 +16,7 @@ import cz.alldots.app.domain.SpaceOutcome
 import cz.alldots.app.domain.SpacesRepository
 import cz.alldots.app.domain.StartProjectSharing
 import cz.alldots.app.domain.checkInvitees
+import cz.alldots.app.domain.eventsBlock
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
@@ -509,12 +508,7 @@ class ProjectSharingViewModel internal constructor(
 /** A start refused for events, as the preview that says the same; `null` for every other answer. */
 private fun RepositoryResult<ProjectSharingOutcome<ProjectSharing>>.refusedForEvents(): ProjectSharingPreview? {
     val refused = (this as? RepositoryResult.Content)?.value as? ProjectSharingOutcome.Refused
-    val block = when (refused?.obstacle) {
-        ProjectTransferObstacle.EVENTS_NOT_SAVED -> ProjectSharingBlock.EVENTS_NOT_SAVED
-        ProjectTransferObstacle.CALENDAR_SIGN_IN -> ProjectSharingBlock.CALENDAR_SIGN_IN
-        ProjectTransferObstacle.STORAGE_FULL, null -> null
-    }
-    return block?.let { ProjectSharingPreview(it, contents = null, events = refused?.events.orEmpty()) }
+    return refused?.obstacle?.eventsBlock?.let { ProjectSharingPreview(it, contents = null, events = refused.events) }
 }
 
 /** What a write made before is gone with the next one: the address of a new link and the sent invitation. */

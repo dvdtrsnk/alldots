@@ -7,6 +7,7 @@ import cz.alldots.app.domain.ProjectMailRepository
 import cz.alldots.app.domain.ProjectMailThread
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.mailAttempt
+import cz.alldots.app.domain.replySourceOf
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
@@ -216,7 +217,7 @@ class ProjectMailThreadViewModel internal constructor(
 
     private fun reply(mode: MailReplyMode) {
         val shown = thread ?: return
-        val source = shown.messages.lastOrNull { !it.own } ?: shown.messages.lastOrNull() ?: return
+        val source = replySourceOf(shown.messages) { it.own } ?: return
         val start = MailComposeStart.ProjectReply(SharedMailRef(spaceId, source.emailId), mode, shown.ownThreadId)
         emit(ProjectMailThreadEffect.Compose(start))
     }

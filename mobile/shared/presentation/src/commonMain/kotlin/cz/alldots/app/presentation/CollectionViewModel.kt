@@ -8,6 +8,7 @@ import cz.alldots.app.domain.CollectionItem
 import cz.alldots.app.domain.CollectionReads
 import cz.alldots.app.domain.CollectionWrites
 import cz.alldots.app.domain.FacetResult
+import cz.alldots.app.domain.HEALTH_RECORDS_KEY
 import cz.alldots.app.domain.ItemMoveRepository
 import cz.alldots.app.domain.ItemTenants
 import cz.alldots.app.domain.OpenCollection
@@ -160,7 +161,7 @@ class CollectionViewModel internal constructor(
         get() = { state ->
             // Nothing is created among the health records of a space; on the page of a project one is made as the
             // person's own.
-            val records = own != Tenant.Personal && state.header?.key == HEALTH_RECORDS
+            val records = own != Tenant.Personal && state.header?.key == HEALTH_RECORDS_KEY
             val canCreate = state.canCreate && (!records || recordProject() != null)
             state.copy(inSpace = access != null, readOnly = readOnly, canCreate = canCreate)
         }
@@ -236,7 +237,7 @@ class CollectionViewModel internal constructor(
         val source = copies
         val spaceId = own.spaceId
         val projectId = recordProject()
-        val named = (action as? CollectionAction.Write.Create)?.takeIf { state.value.header?.key == HEALTH_RECORDS }
+        val named = (action as? CollectionAction.Write.Create)?.takeIf { state.value.header?.key == HEALTH_RECORDS_KEY }
         return when {
             asking == null -> false
             source == null -> false
@@ -279,8 +280,8 @@ class CollectionViewModel internal constructor(
                             kind = BringKind.HEALTH_RECORD,
                             spaceId = spaceId,
                             projectId = projectId,
-                            onlyForMe = { source.linkOwn(spaceId, projectId, HEALTH_RECORDS, id) },
-                            finished = { emit(CollectionEffect.OpenItem(id, HEALTH_RECORDS)) },
+                            onlyForMe = { source.linkOwn(spaceId, projectId, HEALTH_RECORDS_KEY, id) },
+                            finished = { emit(CollectionEffect.OpenItem(id, HEALTH_RECORDS_KEY)) },
                         ),
                     )
                 }

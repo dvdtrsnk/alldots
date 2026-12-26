@@ -2,6 +2,7 @@ package cz.alldots.app.presentation
 
 import cz.alldots.app.core.FailureKind
 import cz.alldots.app.domain.MailDraft
+import cz.alldots.app.domain.MailDraftReaders
 import cz.alldots.app.domain.MailDraftRepository
 import cz.alldots.app.domain.MailSentDraft
 import cz.alldots.app.domain.MailSpaceProject
@@ -22,7 +23,7 @@ internal class MailSempDraftFlow(
     private val host: FlowHost<MailThreadState, MailThreadEffect>,
     private val threadId: String,
     private val drafts: MailDraftRepository,
-    private val readers: MailReaders,
+    private val readers: MailDraftReaders,
     private val linked: () -> List<MailSpaceProject>,
     private val reload: () -> Unit,
 ) {
@@ -32,7 +33,8 @@ internal class MailSempDraftFlow(
     private var isGiven = false
 
     /** How often the draft was replaced or written here: what was read before the last time is older than it. */
-    private var changes = 0
+    var changes = 0
+        private set
     private var givenJob: Job? = null
 
     /**
@@ -69,9 +71,12 @@ internal class MailSempDraftFlow(
     /** The draft that [show] of [loaded] answers. */
     fun upcoming(loaded: MailDraft?): MailDraft? = if (loaded == null && isGiven) draft else loaded
 
-    /** Takes the draft a load of the thread found and answers the one to show. */
-    fun show(loaded: MailDraft?): MailDraft? {
-        if (loaded == draft) return loaded
+    /**
+     * Takes the draft a load of the thread found and answers the one to show. It read the draft after [asOf] changes;
+     * one that was replaced or written since is kept.
+     */
+    fun show(loaded: MailDraft?, asOf: Int): MailDraft? {
+        if (asOf != changes || loaded == draft) return draft
         changes += 1
         if (loaded != null || !isGiven) {
             draft = loaded
@@ -94,8 +99,11 @@ internal class MailSempDraftFlow(
             if (given != null && given.isOfferable() && given.threadId == threadId) {
                 draft = given
                 isGiven = true
+                val shownAt = changes
                 val names = seenIn(given, linked())
                 ensureActive()
+                // A load of the thread or a write brought another version of it while the readers were read.
+                if (shownAt != changes) return@launch
                 host.update { it.copy(draft = given.toSempDraft(), seenIn = names) }
             } else if ((answer.isGone() || given?.isSent == true) && draft?.id == draftId) {
                 draft = null

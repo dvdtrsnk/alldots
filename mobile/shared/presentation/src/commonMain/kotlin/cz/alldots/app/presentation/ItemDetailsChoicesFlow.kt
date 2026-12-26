@@ -69,9 +69,10 @@ internal class ItemDetailsChoicesFlow(
     }
 }
 
-/** The projects whose path holds [search], ignoring case; every project for a blank search. */
+/** The projects the person may put an item into: every one but those they only read. */
 internal fun List<ProjectRef>.writable(): List<ProjectRef> = filterNot { it.readOnly }
 
+/** The projects whose path holds [search], ignoring case; every project for a blank search. */
 internal fun List<ProjectRef>.matching(search: String): List<ProjectRef> = filter { it.path.pathMatches(search) }
 
 /** The sheet with the project picker narrowed to [search] over [projects]. */

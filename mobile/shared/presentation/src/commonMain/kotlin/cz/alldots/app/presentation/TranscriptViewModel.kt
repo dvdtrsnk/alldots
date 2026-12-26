@@ -55,8 +55,6 @@ class TranscriptViewModel internal constructor(
         update { it.copy(writeFailure = Failed(kind)) }
     }
 
-    /** The voice that the question of a person brought in is about. */
-    private var bringingSpeaker: String? = null
     private val playback = TranscriptPlayback(player, { state.value.player }, ::changePlayer)
     private val projectFlow = projects?.let { choices ->
         val host = FlowHost(viewModelScope, { state.value }, ::update, ::emit)
@@ -225,7 +223,7 @@ class TranscriptViewModel internal constructor(
         }
         viewModelScope.launch {
             val result = answer { transcripts.candidates(transcriptId) }
-            val own = ownPeople()
+                .let { found -> withOwnPeople(found) }
             ensureActive()
             update { current ->
                 if (current.speakerMenu != speaker) {
@@ -233,8 +231,8 @@ class TranscriptViewModel internal constructor(
                 } else {
                     when (result) {
                         is Answer.Done -> current.copy(
-                            candidates = result.value.toRows(speaker),
-                            ownCandidates = own,
+                            candidates = result.value.first.toRows(speaker),
+                            ownCandidates = result.value.second,
                             candidatesLoading = false,
                         )
                         is Answer.Rejected -> current.copy(
@@ -247,6 +245,13 @@ class TranscriptViewModel internal constructor(
             }
         }
     }
+
+    /** [found] with the person's own people, which fails as a whole when they cannot be listed at all. */
+    private suspend fun <T> withOwnPeople(found: Answer<T>): Answer<Pair<T, List<TranscriptCandidateRow>>> =
+        when (found) {
+            is Answer.Rejected -> found
+            is Answer.Done -> answer { RepositoryResult.Content(found.value to ownPeople()) }
+        }
 
     private fun assign(personId: String?) {
         val speaker = state.value.speakerMenu ?: return
@@ -265,18 +270,17 @@ class TranscriptViewModel internal constructor(
     /** Asks before the person's own person is brought in; the voice is in the transcript, so nothing is for them only. */
     private fun bring(speaker: String, person: TranscriptCandidateRow) {
         val spaceId = choices?.own?.spaceId ?: return
-        bringingSpeaker = speaker
         bringing?.ask(
             BringRequest(
                 itemId = person.personId,
                 name = person.name,
                 kind = BringKind.PERSON,
                 spaceId = spaceId,
+                // Not a [change], which is dropped while another one runs: the question is told what came of it.
                 link = { copy ->
-                    change(itemId = null) {
-                        transcripts.assignSpeaker(transcriptId, bringingSpeaker.orEmpty(), copy.itemId)
-                    }
-                    RepositoryResult.Content(Unit)
+                    val assigned = transcripts.assignSpeaker(transcriptId, speaker, copy.itemId)
+                    if (assigned is RepositoryResult.Content) read(showWait = false)
+                    assigned
                 },
             ),
         )

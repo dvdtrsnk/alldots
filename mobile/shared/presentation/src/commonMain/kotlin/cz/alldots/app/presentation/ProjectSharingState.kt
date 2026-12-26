@@ -8,6 +8,7 @@ import cz.alldots.app.core.ProjectTransferDirection
 import cz.alldots.app.core.ProjectTransferObstacle
 import cz.alldots.app.core.ProjectTransferProgress
 import cz.alldots.app.core.SpaceRole
+import cz.alldots.app.domain.eventsBlock
 
 /** [NONE] is a project that is not shared, [PREVIEW] shows what sharing it would do before anything is sent. */
 enum class ProjectSharingPhase { LOADING, ERROR, NONE, PREVIEW, PREPARING, SHARED, ENDING }
@@ -63,8 +64,7 @@ data class ProjectSharingState(
 ) {
     /** A new try would end the same way for as long as events stand in the way. */
     val hasEventsInTheWay: Boolean
-        get() = obstacle == ProjectTransferObstacle.EVENTS_NOT_SAVED ||
-            obstacle == ProjectTransferObstacle.CALENDAR_SIGN_IN
+        get() = obstacle?.eventsBlock != null
 }
 
 sealed interface ProjectSharingAction {
