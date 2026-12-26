@@ -375,6 +375,44 @@ describe("a meeting with guests whose last push was given up", () => {
   });
 });
 
+describe("a day of another project that the provider's series lost", () => {
+  it("reports nothing overwritten when the waiting change holds what the series holds", async () => {
+    const fake = provider();
+    const { owner, accountId, day } = await moveSeriesWithDayElsewhere(fake, "2027-01-13");
+    const eventsDatabase = (
+      await rows("SELECT id FROM databases WHERE tenant_id = $1 AND owner_module_id = 'events'", [owner.tenantId])
+    )[0]!.id as string;
+    const describeAs = (description: string | null) =>
+      createChokePoint(pool).updateItem(
+        { databaseId: eventsDatabase, itemId: day, propertiesPatch: { description } },
+        owner.userId,
+        owner.userId,
+        USER,
+      );
+    await runInTenant(owner.tenantId, async () => {
+      await describeAs("Draft");
+      await describeAs(null);
+    });
+    const master = fake.event("work", "weekly");
+    fake.putEvent("work", {
+      ...master,
+      etag: '"weekly-lost"',
+      fields: { ...master.fields, exceptionDates: ["2027-01-13T08:00"] },
+    });
+    await runAccountSyncPass(pool, owner.tenantId, accountId, fake);
+
+    await runInTenant(owner.tenantId, () =>
+      handleCalendarEventPushTask(pool, { eventItemId: day }, { adapters: fake.registry() }),
+    );
+
+    expect(
+      await rows("SELECT 1 FROM notifications WHERE tenant_id = $1 AND kind = 'calendar_change_overwritten'", [
+        owner.tenantId,
+      ]),
+    ).toEqual([]);
+  });
+});
+
 describe("a split of a series before a day that is in another project", () => {
   it("gives the mark to the new series on the shifted day, which no calendar is told", async () => {
     const fake = provider();

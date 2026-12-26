@@ -351,6 +351,44 @@ describe("whose calendar is the organizer's", () => {
   });
 });
 
+// What a copy may do to a locked Event, by a sync and by its member's change in the project alike.
+describe("a copy of a locked Event that is no source", () => {
+  const cells = (["organizedByOthers", "readOnlyCalendar", "guestsInvited"] as const).flatMap((lock) =>
+    (["attendee", "observer"] as const).flatMap((role) =>
+      [true, false].flatMap((writable) => [true, false].map((organizers) => ({ lock, role, writable, organizers }))),
+    ),
+  );
+
+  it.each(cells)(
+    "$lock, $role, writable $writable, in the organizer's calendar $organizers",
+    async ({ lock, role, writable, organizers }) => {
+      const { world, eventId } = await guestMeeting();
+      const calendar = writable ? "work" : "feed";
+      world.b.fake.putEvent(calendar, meeting({ etag: '"meeting-2"', organizer: ME, attendees: [GUEST] }));
+      await kit.settle(world, [world.a, world.b]);
+      await admin.query("UPDATE event_calendar_facts SET lock = $2 WHERE event_id = $1", [eventId, lock]);
+      await admin.query(
+        `UPDATE space_event_bindings SET role = $3
+          WHERE tenant_id = $1 AND user_id = $2 AND state = 'active'`,
+        [world.space, world.b.userId, role],
+      );
+      await setCalendarAddresses(world, world.b, organizers ? ["me@example.test"] : ["other@example.test"]);
+      const may = role === "observer" && writable && (lock === "readOnlyCalendar" || organizers);
+
+      world.b.fake.putEvent(
+        calendar,
+        meeting({ etag: '"meeting-3"', sequence: 9, organizer: ME, attendees: [GUEST] }, { timeFrom: "16:00" }),
+      );
+      await kit.settle(world, [world.b]);
+
+      expect((await kit.stored(eventId)).properties.timeFrom === "16:00").toBe(may);
+      const change = kit.edit(world, world.b, eventId, { timeFrom: "08:00" });
+      if (may) await change;
+      else await expect(change).rejects.toMatchObject({ code: "calendar_event_locked" });
+    },
+  );
+});
+
 describe("how a lock changes", () => {
   it.each([
     ["organizedByOthers stays without a guest", "organizedByOthers", null, true, "organizedByOthers"],
@@ -547,10 +585,11 @@ describe("the end of a member's copy of a locked Event", () => {
     world.b.fake.putEvent("work", meeting({ etag: '"meeting-2"' }, weekly));
     await kit.settle(world, [world.a, world.b]);
     // What the move of a project leaves of such a day.
-    await admin.query("INSERT INTO event_days_elsewhere (tenant_id, series_id, day) VALUES ($1, $2, '2027-01-14')", [
-      world.space,
-      seriesId,
-    ]);
+    await admin.query(
+      `INSERT INTO event_days_elsewhere (tenant_id, series_id, day, item_series_id, item_day)
+       VALUES ($1, $2, '2027-01-14', $2, '2027-01-14')`,
+      [world.space, seriesId],
+    );
     await admin.query(
       `UPDATE items SET properties = properties || '{"exceptionDates":["2027-01-14T10:00"]}'
         WHERE tenant_id = $1 AND id = $2`,
