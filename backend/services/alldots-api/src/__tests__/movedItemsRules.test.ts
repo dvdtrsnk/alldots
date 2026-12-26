@@ -264,11 +264,15 @@ describe("the rules of following a moved item", () => {
       body: { id: file, properties: { name: "Plan B" } },
     });
 
-    const ids = z
-      .array(z.object({ kind: z.string(), old_id: z.string() }))
-      .parse(kept)
-      .filter((row) => row.kind !== "optionKey" && row.kind !== "propertyKey")
-      .map((row) => row.old_id);
+    // One id of each kind: every id of a kind is looked up the same way, and there are hundreds.
+    const oneOfEach = new Map(
+      z
+        .array(z.object({ kind: z.string(), old_id: z.string() }))
+        .parse(kept)
+        .filter((row) => row.kind !== "optionKey" && row.kind !== "propertyKey")
+        .map((row) => [row.kind, row.old_id]),
+    );
+    const ids = [...oneOfEach.values()];
     expect(ids.length).toBeGreaterThan(0);
     const stranger = await newPerson();
     for (const caller of [member, stranger]) {

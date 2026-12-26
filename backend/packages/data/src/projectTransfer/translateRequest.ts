@@ -182,7 +182,8 @@ async function bringOptions(
       typeof entry === "string" ? [{ name: `${databaseKey}.${key}`, key: entry }] : [],
     ),
   );
-  if (used.length === 0) return;
+  // A viewer's write of the space's schema would be refused, and so is a value that needs it.
+  if (used.length === 0 || target.member?.role === "viewer") return;
   const sourceSchema = await readSchema(pool, user, source);
   const targetSchema = await readSchema(pool, user, target);
   const readOption = (place: TenantPlace, propertyId: string, key: string) =>

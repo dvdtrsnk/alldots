@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
-import { runInSpace } from "@alldots/shared";
+import { runAsSystem, runInSpace } from "@alldots/shared";
+import { changeSpaceMemberRole } from "@alldots/data";
 import { endShare, shareWithEditor } from "@alldots/data/testSupport/projectReturnFixtures";
 import { runTransferStrictly } from "@alldots/data/testSupport/projectTransferFixtures";
 import { enableAppModulesForTest, setAppModulesForTest } from "@alldots/data/testSupport";
@@ -83,6 +84,64 @@ describe("a late write to what moved", () => {
     expect(answer.status).toBeGreaterThanOrEqual(400);
     expect(answer.status).toBeLessThan(500);
     expect(await pointersOf(owner.tenantId, task.id)).toEqual([]);
+  });
+
+  it("keeps the refusal, with no pointer, of a link that is stale or carries metadata", async () => {
+    const owner = await newPerson();
+    const project = await newProject(owner);
+    const task = await newTask(owner);
+    const other = await newProject(owner);
+    await share(owner, project.id);
+    const relation = `/api/items/${task.id}/relations/project`;
+    // The relation was set anew after the late request saw it.
+    expect((await call(owner, "PUT", relation, { targetItemId: other.id })).status).toBe(200);
+    const stale = await call(owner, "PUT", relation, { targetItemId: project.id, expectedTargetItemId: project.dig });
+    expect(stale.status).toBeGreaterThanOrEqual(400);
+    const noted = await call(owner, "PUT", `${relation}/${project.id}`, { metadata: { note: "x" } });
+    expect(noted.status).toBeGreaterThanOrEqual(400);
+    expect(await pointersOf(owner.tenantId, task.id)).toEqual([]);
+  });
+
+  it("answers a list filtered by its query with where the named project is", async () => {
+    const owner = await newPerson();
+    const project = await newProject(owner);
+    await owner.world.run(() => enableAppModulesForTest(harness.runtimePool, "transcripts"));
+    const shared = await share(owner, project.id);
+    expect(await call(owner, "GET", `/api/transcripts?projectId=${project.id}`)).toMatchObject({
+      status: 410,
+      body: { error: { code: "item_moved", details: { itemId: project.id, spaceId: shared.spaceId } } },
+    });
+  });
+
+  it("adds no option to a shared project's schema for a viewer's late write", async () => {
+    const owner = await newPerson();
+    const member = await newPerson();
+    const project = await newProject(owner);
+    const shared = await shareWithEditor(harness.adminPool, harness.runtimePool, owner, project.id, member);
+    const role = { spaceId: shared.spaceId, actorUserId: owner.userId, memberUserId: member.userId };
+    await runAsSystem("test", () => changeSpaceMemberRole(harness.runtimePool, { ...role, role: "viewer" }));
+    const listed = z.object({
+      properties: z.array(z.object({ id: z.string(), key: z.string(), config: z.unknown().optional() })),
+    });
+    const statusOf = async (person: Person, prefix: string, databaseId: string) => {
+      const answer = await call(person, "GET", `${prefix}/api/databases/${databaseId}/properties`);
+      const status = listed.parse(answer.body).properties.find((property) => property.key === "status");
+      if (!status) throw new Error("A task has no status");
+      return status;
+    };
+    const databases = z
+      .object({ databases: z.array(z.object({ id: z.string(), key: z.string().nullable() })) })
+      .parse((await call(owner, "GET", `/api/spaces/${shared.spaceId}/api/databases`)).body);
+    const spaceTasks = databases.databases.find((database) => database.key === "tasks")?.id;
+    if (!spaceTasks) throw new Error("The space has no tasks");
+    const spaceStatus = () => statusOf(owner, `/api/spaces/${shared.spaceId}`, spaceTasks);
+    const before = (await spaceStatus()).config;
+    const mine = await statusOf(member, "", member.world.databaseId("tasks"));
+    expect((await call(member, "POST", `/api/properties/${mine.id}/options`, { label: "Waiting" })).status).toBe(201);
+
+    await call(member, "PUT", `/api/items/${project.dig}/personal`, { properties: { status: "waiting" } });
+
+    expect((await spaceStatus()).config).toEqual(before);
   });
 
   it("refuses a malformed request for a moved item as it would for any other", async () => {

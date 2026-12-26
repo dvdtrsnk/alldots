@@ -289,6 +289,8 @@ function queryIds(req: IncomingMessage): string[] {
 /** Refuses a read whose query or filter names an item that another tenant of the user holds. */
 async function assertFilterNotMoved(pool: Pool, request: FollowedRequest, tenantId: string): Promise<void> {
   if (request.req.method !== "GET" && !FILTERED_READS.has(request.route)) return;
+  // A query that names a space itself, as a mail view of a shared project, asks about that space.
+  if (new URL(request.req.url ?? "/", "http://localhost").searchParams.has("spaceId")) return;
   const named = [...uuidsIn(request.body), ...queryIds(request.req)];
   if (named.length === 0) return;
   const moved = await locateMovedItems(pool, userOf(request.session), tenantId, named);
@@ -601,7 +603,8 @@ const DELETE_ROUTE = "DELETE /api/items/:id/relations/:propertyKey/:targetItemId
 const uuid = z.uuid();
 /** The bodies the two relation writes take, as their routes check them. */
 const setBodySchema = z.strictObject({ targetItemId: uuid, expectedTargetItemId: uuid.nullish() });
-const putBodySchema = z.strictObject({ metadata: z.record(z.string(), z.unknown()).optional() });
+// A pointer takes no metadata: the rules an edge's metadata is checked by need both of its ends in one tenant.
+const putBodySchema = z.strictObject({ metadata: z.strictObject({}).optional() });
 
 /** The link a relation write asks for, or `null` when the request is none a pointer can stand for. */
 function linkAsked(request: FollowedRequest) {
@@ -611,13 +614,13 @@ function linkAsked(request: FollowedRequest) {
     const body = setBodySchema.safeParse(request.body);
     if (!body.success) return null;
     const { targetItemId: targetId, expectedTargetItemId: expected } = body.data;
-    return { subjectId, propertyKey, targetId, metadata: {}, expected };
+    return { subjectId, propertyKey, targetId, expected };
   }
   if (request.route !== PUT_ROUTE && request.route !== DELETE_ROUTE) return null;
   if (!targetItemId || !uuid.safeParse(targetItemId).success) return null;
   const body = putBodySchema.safeParse(request.body ?? {});
   if (!body.success) return null;
-  return { subjectId, propertyKey, targetId: targetItemId, metadata: body.data.metadata ?? {}, expected: undefined };
+  return { subjectId, propertyKey, targetId: targetItemId, expected: undefined };
 }
 
 /**
@@ -634,7 +637,7 @@ async function linkElsewhere(
   if (request.route === CREATE_ROUTE) return createWithPointers(pool, request, subjectPlace, execute);
   const asked = linkAsked(request);
   if (!asked) return null;
-  const { subjectId, propertyKey, targetId, metadata, expected } = asked;
+  const { subjectId, propertyKey, targetId, expected } = asked;
   const targetPlace = (await locateMovedItems(pool, user, subjectPlace.tenantId, [targetId])).get(targetId);
   if (!targetPlace) return null;
 
@@ -660,6 +663,10 @@ async function linkElsewhere(
   if (databaseId === undefined) return null;
   if (!(await canPoint(pool, user, subjectPlace, databaseId, propertyKey, targetPlace, targetId))) return null;
   if (request.route === SET_ROUTE) {
+    // Refused whole, before the edge the item has is cleared.
+    if (subjectPlace.member && targetPlace.member) {
+      throw new ConflictError("Shared projects cannot be linked", undefined, "item_link_elsewhere");
+    }
     // A single-valued relation set elsewhere loses its edge here, under the precondition the request carries.
     const space = await spaceAccessOf(pool, request, subjectPlace);
     const cleared = await execute(space, request.params, {
@@ -668,7 +675,7 @@ async function linkElsewhere(
     });
     if (cleared.status >= 300) return cleared;
   }
-  const edge = await writePointerEdge(pool, user, pointer, metadata);
+  const edge = await writePointerEdge(pool, user, pointer, {});
   return edge ? { status: 200, body: toRelationEnvelope(edge) } : null;
 }
 
