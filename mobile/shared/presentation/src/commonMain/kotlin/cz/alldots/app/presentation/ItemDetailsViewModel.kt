@@ -458,19 +458,23 @@ class ItemDetailsViewModel internal constructor(
         val spaceId = dependencies.choices?.own?.spaceId
         val current = item?.takeIf { shown -> shown.people.none { it.id == personId } }
         val found = ownChoices.firstOrNull { it.id == personId }
-        if (asking == null || source == null || spaceId == null || current == null || found == null) return false
-        asking.ask(
-            BringRequest(
-                itemId = personId,
-                name = found.title,
-                kind = BringKind.PERSON,
-                spaceId = spaceId,
-                link = { copy -> addCopy(EntityRef(copy.itemId, found.title), personId) },
-                onlyForMe = { source.linkOwn(spaceId, current.id, PEOPLE_RELATION, personId) },
-                finished = { load(silent = true) },
-            ),
-        )
-        return true
+        if (asking == null || source == null || spaceId == null) return false
+        return if (current == null || found == null) {
+            false
+        } else {
+            asking.ask(
+                BringRequest(
+                    itemId = personId,
+                    name = found.title,
+                    kind = BringKind.PERSON,
+                    spaceId = spaceId,
+                    link = { copy -> addCopy(EntityRef(copy.itemId, found.title), personId) },
+                    onlyForMe = { source.linkOwn(spaceId, current.id, PEOPLE_RELATION, personId) },
+                    finished = { load(silent = true) },
+                ),
+            )
+            true
+        }
     }
 
     /** Offers [copy] as a person of the project instead of the original and adds it to the item. */

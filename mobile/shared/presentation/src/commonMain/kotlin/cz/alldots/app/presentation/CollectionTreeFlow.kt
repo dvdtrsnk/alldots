@@ -170,9 +170,8 @@ internal class CollectionTreeFlow(
         val item = context?.item(projectId)
         if (current == null || context == null || item == null) return
         // The parent of a project the person only reads is theirs at the root of a shared one.
-        if ((item.readOnly && !item.shared) ||
-            (parentId != null && parentId !in context.tree) || writing.isWriting(projectId)
-        ) return
+        val restricted = item.readOnly && !item.shared
+        if (restricted || (parentId != null && parentId !in context.tree) || writing.isWriting(projectId)) return
         picker = null
         refusal = null
         if (context.tree.parentOf(projectId) == parentId) reshow() else write(current, context, item, parentId)

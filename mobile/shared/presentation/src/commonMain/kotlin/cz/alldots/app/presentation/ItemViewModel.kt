@@ -478,8 +478,8 @@ class ItemViewModel internal constructor(
      * than its own; `false` for every other choice, which is a link.
      */
     private fun movesToProject(action: ItemAction.Edit.AddTarget): Boolean {
-        val current = detail ?: return false
-        val moves = moveFlow ?: return false
+        val available = detail?.let { item -> moveFlow?.let { item to it } } ?: return false
+        val (current, moves) = available
         val found = picker.found(action.targetId)
         val isProject = found?.databaseKey == PROJECTS_DATABASE_KEY || action.propertyKey in PROJECT_RELATIONS
         return if (current.database.key !in MOVING_DATABASES || !isProject) {
