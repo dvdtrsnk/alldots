@@ -1016,7 +1016,8 @@ changed since (`mail/mailThreadChanges.ts`, hooks in `mail/mailThreadChangeHooks
   touches no mail row: the edge becomes the thread's link to the space. The settle step `shareProjectMail`
   (`projectTransfer/shareMail.ts`) then adds each such thread as the owner, 50 at a time, through the same add a member
   makes, and gives the kept thread the edges to the tasks and files the owner's thread reaches. A link no request asked
-  for (no `metadata.askedAt`) is the step's work list, so a repeated run adds nothing twice.
+  for (no `metadata.askedAt`), or a move's pointer whose add is pending, is the step's work list, so a repeated run
+  adds nothing twice and finishes an add that stopped.
 - **The return takes the mail back** (`projectTransfer/returnMail.ts`), in the transaction of the move, after asking the
   adders' providers once more for bodies never read (`fetchKeptBodies`, at most two minutes in all):
   - A kept conversation the owner added and whose thread still has a message that may be kept folds into that thread:

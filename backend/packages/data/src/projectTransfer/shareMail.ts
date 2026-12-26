@@ -8,16 +8,16 @@ import { createRelationIfAbsentWithClient } from "../chokePoint/relationOps.js";
 import { getRelationDefinitionByPropertyId, listRelationsForItem, otherSide } from "../chokePoint/relationsStore.js";
 import { withTransaction } from "../db/pool.js";
 import { ConflictError, NotFoundError, ValidationError } from "../errors.js";
-import { listThreadsWithKeptMessages } from "../mail/sharedMail/personalConversation.js";
+import { listThreadsWithKeptMessages, readThreadWithAliases } from "../mail/sharedMail/personalConversation.js";
 import { listSharedMailSources } from "../mail/sharedMail/sharedMailStore.js";
 import { inKeptSpace } from "../mail/sharedMail/sharedMailSpace.js";
 import { asSharedMailWriter } from "../mail/sharedMail/sharedMailWriter.js";
 import { lockKeptMail, requireSpaceDatabaseId } from "../mail/sharedMail/spaceThreads.js";
-import { addThreadToSpaceProject } from "../mail/sharedMail/threadSharing.js";
+import { addThreadToSpaceProject, reconcileThreadAdds } from "../mail/sharedMail/threadSharing.js";
 import { EMAILS_MODULE_ID, THREADS_MODULE_ID } from "../seed/emailModuleKeys.js";
 import { listCopies } from "./copiesStore.js";
 import { logger } from "./logger.js";
-import { listUnaskedMailThreadLinks, type MailThreadLink } from "./personalSpaceLinksStore.js";
+import { listUnaddedMailThreadPointers, type MailThreadLink } from "./personalSpaceLinksStore.js";
 import type { TransferRun, TransferStep } from "./transferSteps.js";
 
 const THREADS_PER_BATCH = 50;
@@ -58,10 +58,23 @@ async function readLinkedThreadId(client: PoolClient, link: MailThreadLink): Pro
   return rows[0]?.id ?? null;
 }
 
-/** Adds one linked thread as the owner; a thread with nothing to keep, or a target that is gone, is left out. */
-async function addLinkedThread({ pool, transfer }: TransferRun, link: MailThreadLink): Promise<void> {
+/**
+ * Adds one linked thread as the owner; a thread with nothing to keep, or a target that is gone, is left out. An add
+ * that stopped is finished as the thread's job finishes it, so a take-out made since it was asked for stands.
+ */
+async function addLinkedThread(
+  { pool, transfer }: TransferRun,
+  link: MailThreadLink & { pending: boolean },
+): Promise<void> {
   const threadId = await withTransaction(pool, (client) => readLinkedThreadId(client, link));
   if (threadId === null) return;
+  if (link.pending) {
+    const thread = await withTransaction(pool, (client) => readThreadWithAliases(client, threadId));
+    if (thread === null) return;
+    const { ownerUserId: userId, spaceTenantId: spaceId } = transfer;
+    await reconcileThreadAdds(pool, { userId, spaceId, role: "owner", thread });
+    return;
+  }
   try {
     await addThreadToSpaceProject(pool, {
       userId: transfer.ownerUserId,
@@ -182,8 +195,8 @@ async function linkKeptEdge(
 
 /**
  * Adds every conversation of the project to the space as the owner, through the same add a member makes. A thread the
- * move cut from a project of the set has a link nobody asked for; adding it marks the link, so a repeated run leaves
- * it alone.
+ * move cut from a project of the set has a link nobody asked for; adding it marks the link, so a repeated run takes
+ * up only an add that did not finish.
  */
 export const shareProjectMail: TransferStep = {
   name: "shareProjectMail",
@@ -193,9 +206,10 @@ export const shareProjectMail: TransferStep = {
       let after: MailThreadLink | null = null;
       for (;;) {
         const from: MailThreadLink | null = after;
-        const links: MailThreadLink[] = await withTransaction(pool, async (client) => {
+        const links: (MailThreadLink & { pending: boolean })[] = await withTransaction(pool, async (client) => {
           await hold(client);
-          return listUnaskedMailThreadLinks(client, transfer.spaceTenantId, { after: from, limit: THREADS_PER_BATCH });
+          const page = { after: from, limit: THREADS_PER_BATCH };
+          return listUnaddedMailThreadPointers(client, transfer.spaceTenantId, page);
         });
         for (const link of links) await addLinkedThread(run, link);
         after = links.at(-1) ?? null;

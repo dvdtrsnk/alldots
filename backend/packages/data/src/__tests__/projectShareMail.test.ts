@@ -181,12 +181,22 @@ describe("sharing a project with conversations", () => {
     }
   });
 
-  it("adds each conversation once when the step runs again, also one it had left half-way", async () => {
-    // The state after the space's commit and before the personal one.
-    await admin.query("UPDATE personal_space_links SET metadata = '{}' WHERE tenant_id = $1 AND item_a = $2", [
-      owner.tenantId,
-      linked.threadItemId,
-    ]);
+  it.each([
+    ["before the source was opened", false],
+    ["before the link was confirmed", true],
+  ])("finishes an add it had stopped %s, and gives each conversation once", async (_name, opened) => {
+    await admin.query(
+      `UPDATE personal_space_links
+          SET metadata = jsonb_build_object('pointer', true, 'pending', true, 'askedAt', now())
+        WHERE tenant_id = $1 AND item_a = $2 AND relation_key = 'project'`,
+      [owner.tenantId, linked.threadItemId],
+    );
+    if (!opened) {
+      await admin.query("DELETE FROM shared_mail_sources WHERE tenant_id = $1 AND source_thread_id = $2", [
+        shared.spaceId,
+        linked.threadId,
+      ]);
+    }
     const [transfer] = await transfersOf(admin, project);
     const step = TRANSFER_STEPS.share.settle.find((row) => row.name === "shareProjectMail");
     await step!.run({
@@ -208,6 +218,7 @@ describe("sharing a project with conversations", () => {
 
     expect((await spaceThreads()).threads).toHaveLength(2);
     expect(await count(shared.spaceId, "shared_mail_sources WHERE tenant_id = $1")).toBe(2);
+    expect(await count(owner.tenantId, "personal_space_links WHERE tenant_id = $1 AND metadata ? 'pending'")).toBe(0);
   });
 });
 
@@ -477,6 +488,17 @@ describe("a return after the owner deleted the conversation", () => {
     return { root, received };
   }
 
+  /** Puts the message in the Trash folder of the owner's mailbox instead of its Inbox. */
+  async function moveToMailboxTrash(emailId: string) {
+    const { inbox, trash } = owner.mailbox.folders;
+    await admin.query(
+      `UPDATE item_relations SET item_a = CASE WHEN item_a = $3 THEN $4 ELSE item_a END,
+              item_b = CASE WHEN item_b = $3 THEN $4 ELSE item_b END
+        WHERE tenant_id = $1 AND (item_a, item_b) IN (($2, $3), ($3, $2))`,
+      [owner.tenantId, emailId, inbox, trash],
+    );
+  }
+
   async function bringBack(root: string) {
     const transfer = await endShare(pool, owner, root);
     await runTransferStrictly(pool, transfer.id);
@@ -499,13 +521,7 @@ describe("a return after the owner deleted the conversation", () => {
   it("brings the copy back when the owner moved theirs to the mailbox's Trash", async () => {
     const { world } = owner;
     const { root, received } = await sharedWithOneConversation("Mailbox trash", "<mail-trash@x>");
-    const { inbox, trash } = owner.mailbox.folders;
-    await admin.query(
-      `UPDATE item_relations SET item_a = CASE WHEN item_a = $3 THEN $4 ELSE item_a END,
-              item_b = CASE WHEN item_b = $3 THEN $4 ELSE item_b END
-        WHERE tenant_id = $1 AND (item_a, item_b) IN (($2, $3), ($3, $2))`,
-      [owner.tenantId, received.emailId, inbox, trash],
-    );
+    await moveToMailboxTrash(received.emailId);
 
     await bringBack(root);
     await world.run(() => world.cp.softDeleteItem(world.databaseId("emails"), received.emailId));
@@ -515,6 +531,51 @@ describe("a return after the owner deleted the conversation", () => {
     expect(threads).toHaveLength(1);
     expect(threads[0]).toMatchObject({ messageCount: 1, mailboxes: [] });
     expect(threads[0]!.threadId).not.toBe(received.threadId);
+  });
+
+  it("turns a link whose add is still pending into the thread's project", async () => {
+    const { root } = await sharedWithOneConversation("Pending", "<pending-base@x>");
+    const received = await receive(owner, { id: "<pending@x>", day: 9 });
+    await admin.query(
+      `INSERT INTO personal_space_links (tenant_id, database_key, relation_key, item_a_tenant_id, item_a,
+         item_b_tenant_id, item_b, metadata)
+       SELECT $1, 'threads', 'project', $1, $2, id, $3, jsonb_build_object('pending', true, 'askedAt', now())
+         FROM tenants WHERE id = (SELECT item_b_tenant_id FROM personal_space_links WHERE item_b = $3 LIMIT 1)`,
+      [owner.tenantId, received.threadItemId, root],
+    );
+
+    await bringBack(root);
+
+    const threads = await list(owner, { projectId: root });
+    expect(threads.map((thread) => thread.threadId)).toContain(received.threadId);
+    expect(
+      await count(owner.tenantId, "personal_space_links WHERE tenant_id = $1 AND item_a = $2", [received.threadItemId]),
+    ).toBe(0);
+  });
+
+  it("gives a thread that had nothing to share its project back, without a copy in between", async () => {
+    const { world } = owner;
+    const root = await world.run(
+      async () =>
+        (await world.cp.createItem({ databaseId: world.databaseId("projects"), properties: { name: "Only trash" } }))
+          .id,
+    );
+    const received = await receive(owner, { id: "<aside@x>", day: 10 });
+    await world.link("threads", "project", received.threadItemId, root);
+    await moveToMailboxTrash(received.emailId);
+    const kept = await shareWithEditor(admin, pool, owner, root, member);
+    await copyConversations(admin, pool);
+    expect(await count(kept.spaceId, "mail_threads WHERE tenant_id = $1")).toBe(0);
+
+    await bringBack(root);
+
+    expect(
+      await count(
+        owner.tenantId,
+        "item_relations WHERE tenant_id = $1 AND $2 IN (item_a, item_b) AND $3 IN (item_a, item_b)",
+        [received.threadItemId, root],
+      ),
+    ).toBe(1);
   });
 
   it("takes the owner's thread out of the trash when its messages are live", async () => {

@@ -311,9 +311,9 @@ export async function settleOwnThreadLinks(
       dropped += 1;
     }
   }
-  // When it was asked for means nothing on an edge.
+  // What an add noted on the link means nothing on an edge.
   const { rowCount } = await client.query(
-    `UPDATE personal_space_links SET metadata = metadata - 'askedAt'
+    `UPDATE personal_space_links SET metadata = metadata - 'askedAt' - 'pending' - 'intoThreadId' - 'pointer'
       WHERE tenant_id = app_tenant_default() AND database_key = 'threads' AND relation_key = 'project'
         AND item_b_tenant_id = $1`,
     [spaceTenantId],
