@@ -992,7 +992,7 @@ const scopeWrites: ScopeWrite[] = [
     from: "a tool grant of the tenant's project",
     rollBack: true,
     write: async (fixture, rollBack) => {
-      const projectItemId = randomUUID();
+      const projectItemId = await runInTenant(fixture.tenantId, () => createTestProjectItem(pool));
       const registration = await runInTenant(fixture.tenantId, () =>
         upsertMcpToolRegistration(pool, { mcpServerItemId: randomUUID(), toolName: "search_web", toolSchema: {} }),
       );

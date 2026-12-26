@@ -57,7 +57,8 @@ extension SharedTrashScreenModel {
                     databaseKey: $0.databaseKey,
                     databaseName: $0.databaseName,
                     deletedAt: $0.deletedAt,
-                    daysLeft: Int($0.daysLeft)
+                    daysLeft: Int($0.daysLeft),
+                    projectName: $0.projectName
                 )
             },
             databases: state.databases.map {
@@ -66,7 +67,8 @@ extension SharedTrashScreenModel {
                     name: $0.name,
                     itemCount: Int($0.itemCount),
                     archivedAt: $0.archivedAt,
-                    daysLeft: $0.daysLeft.map { Int(truncating: $0) }
+                    daysLeft: $0.daysLeft.map { Int(truncating: $0) },
+                    projectName: $0.projectName
                 )
             },
             totalItems: Int(state.totalItems),
@@ -75,7 +77,8 @@ extension SharedTrashScreenModel {
             selecting: state.selecting,
             selected: state.selected,
             working: state.working,
-            writeFailure: state.writeFailure.map(Failed.init)
+            writeFailure: state.writeFailure.map(Failed.init),
+            unavailableProjects: state.unavailableProjects
         )
     }
 

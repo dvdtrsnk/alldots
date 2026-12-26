@@ -9,6 +9,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { isDeepStrictEqual } from "node:util";
 import { DateTime } from "luxon";
 import { instantToWallClock, wallClockToInstant } from "../calendarTime.js";
+import { occurrenceDatesInRange } from "../tasks/nextDueDate.js";
 import { z } from "zod";
 import type {
   ItemCreateHook,
@@ -22,7 +23,12 @@ import { EVENTS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
 import { isIanaZoneName } from "../timezone.js";
 import type { DatabaseRow } from "../types.js";
 import { EVENT_SERIES_ID_PROPERTY_KEY } from "./eventOccurrenceId.js";
-import { EVENT_RECURRENCE_END_PROPERTY_KEY, EVENT_RECURRENCE_PROPERTY_KEY } from "./eventRecurrenceRule.js";
+import {
+  EVENT_RECURRENCE_END_PROPERTY_KEY,
+  EVENT_RECURRENCE_PROPERTY_KEY,
+  parseEventRecurrenceRule,
+  type EventRecurrenceRule,
+} from "./eventRecurrenceRule.js";
 import { readTime } from "./eventTime.js";
 import {
   EVENT_CANCELLED_PROPERTY_KEY,
@@ -149,6 +155,49 @@ export function dayOfStart(start: LocalStart): string {
   return start.slice(0, 10);
 }
 
+/** Whether two times of `date` are the same instant in `zone`, the series' own; without one they are compared as text. */
+function isSameTime(date: string, time: string, other: string, zone: string | null): boolean {
+  if (time === other) return true;
+  if (zone === null) return false;
+  return wallClockToInstant(date, time, zone).toMillis() === wallClockToInstant(date, other, zone).toMillis();
+}
+
+/** The time the series with `properties` starts at, `null` for one of whole days. */
+export function seriesTimeOf(properties: Readonly<Record<string, unknown>>): string | null {
+  return readTime(properties.timeFrom ?? null, "timeFrom") ?? null;
+}
+
+/**
+ * Whether an entry of `exceptionDates` stands for the regular day of the series that starts at `from` in `zone`: a bare
+ * day, or a start at that time. Any other names an extra date, a day of a further rule, or one from before the series
+ * got another start time.
+ */
+export function isRegularEntry(entry: LocalStart, from: string | null, zone: string | null): boolean {
+  if (!entry.includes("T")) return true;
+  return from !== null && isSameTime(dayOfStart(entry), entry.slice(11), from, zone);
+}
+
+/**
+ * The entries `starts` of a series that starts at `from` once it starts at `to`: a regular one is its day at the new time,
+ * any other stays at its start. Such a one goes when the series changes between timed and whole days, or starts at that
+ * very time, where it would name the regular day. `null` for none.
+ */
+export function exclusionsAt(
+  starts: readonly LocalStart[],
+  from: string | null,
+  to: string | null,
+  zone: string | null,
+): LocalStart[] | null {
+  const moved = starts.flatMap((entry) => {
+    const date = dayOfStart(entry);
+    if (isRegularEntry(entry, from, zone)) return [formatLocalStart({ date, time: to })];
+    if ((from === null) !== (to === null)) return [];
+    if (to !== null && entry.includes("T") && isSameTime(date, entry.slice(11), to, zone)) return [];
+    return [entry];
+  });
+  return moved.length === 0 ? null : [...new Set(moved)];
+}
+
 /** The days `starts` name, each once and in their order, as starts at `time`; `null` for days alone. */
 export function startsAt(starts: readonly LocalStart[], time: string | null): LocalStart[] {
   return [...new Set(starts.map(dayOfStart))].map((date) => formatLocalStart({ date, time }));
@@ -267,20 +316,13 @@ export const syncedEventItemCreateHook: ItemCreateHook = async ({ database, prop
   assertRowShape(properties);
 };
 
-/** Whether the write moves the start time of the series and gives its `exceptionDates` just that time. */
-function takesNewStartTime(propertiesPatch: Record<string, unknown>, written: Record<string, unknown>): boolean {
-  const starts = readExceptionDates(propertiesPatch[EVENT_EXCEPTION_DATES_PROPERTY_KEY]);
-  const time = readTime(written.timeFrom ?? null, "timeFrom");
-  if (starts === null || time === undefined || !Object.hasOwn(propertiesPatch, "timeFrom")) return false;
-  return isDeepStrictEqual(starts, startsAt(starts, time));
-}
-
 /**
  * Only the calendar sync and the calendar binding name the provider fields on an update, except what the calendar
  * module's transforms add to another writer's: the raw rule and its exceptions cleared together with a `recurrence` edit
  * (`syncedRecurrenceTransform`), and the exceptions at a new start time (`exceptionStartTransform`).
  */
-export const syncedEventItemUpdateHook: ItemUpdateHook = async ({ database, item, propertiesPatch, writer }) => {
+export const syncedEventItemUpdateHook: ItemUpdateHook = async (context) => {
+  const { database, item, propertiesPatch, writer } = context;
   if (!isEventsDatabase(database)) return;
   assertCancelledWriter(propertiesPatch, writer);
   const keys = namedKeys(propertiesPatch);
@@ -292,9 +334,7 @@ export const syncedEventItemUpdateHook: ItemUpdateHook = async ({ database, item
       propertiesPatch[key] === null &&
       (key === EVENT_RECURRENCE_RULE_PROPERTY_KEY || key === EVENT_EXCEPTION_DATES_PROPERTY_KEY);
     const refused = keys.find(
-      (key) =>
-        !isCleared(key) &&
-        !(key === EVENT_EXCEPTION_DATES_PROPERTY_KEY && takesNewStartTime(propertiesPatch, item.properties)),
+      (key) => !isCleared(key) && !(key === EVENT_EXCEPTION_DATES_PROPERTY_KEY && takesDerivedList(context)),
     );
     if (refused !== undefined) throw ownerViolation(refused);
   }
@@ -305,6 +345,55 @@ export const syncedEventItemUpdateHook: ItemUpdateHook = async ({ database, item
 function hasRawRule(properties: Record<string, unknown> | undefined): boolean {
   const rule = properties?.[EVENT_RECURRENCE_RULE_PROPERTY_KEY];
   return rule !== undefined && rule !== null;
+}
+
+/**
+ * The `exceptionDates` a write of `patch` by a person or an agent leaves the stored series with, when the write changes
+ * its rule or start time; `undefined` when it keeps the stored list. A rule replaced by another loses the regular entries
+ * whose day the old rule did not have, which were a further rule's, and a new start time moves the regular ones.
+ */
+function listAfterLocalWrite(
+  stored: Readonly<Record<string, unknown>>,
+  patch: Readonly<Record<string, unknown>>,
+): LocalStart[] | null | undefined {
+  const starts = readExceptionDates(stored[EVENT_EXCEPTION_DATES_PROPERTY_KEY]);
+  if (starts === null || starts.length === 0) return undefined;
+  const from = seriesTimeOf(stored);
+  const zone = readEventTimeZone(stored) ?? null;
+  const own = ownRuleDaysReplaced(stored, patch);
+  const kept = own === null ? starts : starts.filter((entry) => !isRegularEntry(entry, from, zone) || own(entry));
+  const patched = Object.hasOwn(patch, "timeFrom") ? readTime(patch.timeFrom ?? null, "timeFrom") : undefined;
+  const to = patched === undefined ? from : patched;
+  const moved = to === from ? (kept.length === 0 ? null : kept) : exclusionsAt(kept, from, to, zone);
+  return isDeepStrictEqual(moved, starts) ? undefined : moved;
+}
+
+/**
+ * Whether the day of an entry is one the stored own rule had, for a write that replaces that rule with another; `null`
+ * for any other write.
+ */
+function ownRuleDaysReplaced(
+  stored: Readonly<Record<string, unknown>>,
+  patch: Readonly<Record<string, unknown>>,
+): ((entry: LocalStart) => boolean) | null {
+  const former = stored[EVENT_RECURRENCE_PROPERTY_KEY] ?? null;
+  const next = patch[EVENT_RECURRENCE_PROPERTY_KEY] ?? null;
+  const { date } = stored;
+  if (former === null || next === null || isDeepStrictEqual(former, next) || !isCalendarDate(date)) return null;
+  let rule: EventRecurrenceRule;
+  try {
+    rule = parseEventRecurrenceRule(former);
+  } catch (error) {
+    if (error instanceof ValidationError) return null;
+    throw error;
+  }
+  return (entry) => occurrenceDatesInRange(rule, date, dayOfStart(entry), dayOfStart(entry)).length > 0;
+}
+
+/** Whether the write's `exceptionDates` are those its change of the series gives the stored ones. */
+function takesDerivedList({ item, propertiesPatch, previous }: Parameters<ItemUpdateHook>[0]): boolean {
+  const expected = listAfterLocalWrite({ ...item.properties, ...previous }, propertiesPatch);
+  return expected !== undefined && isDeepStrictEqual(propertiesPatch[EVENT_EXCEPTION_DATES_PROPERTY_KEY], expected);
 }
 
 /**
@@ -335,8 +424,12 @@ export function clearsRecurrenceReplacedByProviderRule(
   };
 }
 
-export const syncedRecurrenceTransform: ItemPreWriteTransform = async ({ stored, patch }) =>
-  clearRawRule(stored?.properties, patch);
+export const syncedRecurrenceTransform: ItemPreWriteTransform = async ({ stored, patch }) => {
+  const cleared = clearRawRule(stored?.properties, patch);
+  if (cleared !== patch || stored === null || ownRuleDaysReplaced(stored.properties, patch) === null) return cleared;
+  const list = listAfterLocalWrite(stored.properties, patch);
+  return list === undefined ? patch : { ...patch, [EVENT_EXCEPTION_DATES_PROPERTY_KEY]: list };
+};
 
 export const prepareSyncedRecurrence: ItemPreWritePreparation = async ({ stored, patch }) => ({
   patch: clearRawRule(stored?.properties, patch),
@@ -344,18 +437,15 @@ export const prepareSyncedRecurrence: ItemPreWritePreparation = async ({ stored,
 });
 
 /**
- * A new start time of a series made here (another time, timed to all-day or back) is the new time of its
- * `exceptionDates`, so that a raw rule and the provider, which compare the exact start, keep excluding the days. The
- * calendar sync and the calendar binding write the list themselves.
+ * A new start time of a series made here (another time, timed to all-day or back) is the new time of the regular entries
+ * of its `exceptionDates`, so that a raw rule and the provider, which compare the exact start, keep excluding the days.
+ * The calendar sync and the calendar binding write the list themselves.
  */
 export const exceptionStartTransform: ItemPreWriteTransform = async ({ stored, patch, writer }) => {
   if (stored === null || isProviderFieldWriter(writer) || !Object.hasOwn(patch, "timeFrom")) return patch;
   if (Object.hasOwn(patch, EVENT_EXCEPTION_DATES_PROPERTY_KEY)) return patch;
-  const starts = readExceptionDates(stored.properties[EVENT_EXCEPTION_DATES_PROPERTY_KEY]);
-  const time = readTime(patch.timeFrom ?? null, "timeFrom");
-  if (starts === null || starts.length === 0 || time === undefined) return patch;
-  if (time === (readTime(stored.properties.timeFrom ?? null, "timeFrom") ?? null)) return patch;
-  return { ...patch, [EVENT_EXCEPTION_DATES_PROPERTY_KEY]: startsAt(starts, time) };
+  const list = listAfterLocalWrite(stored.properties, patch);
+  return list === undefined ? patch : { ...patch, [EVENT_EXCEPTION_DATES_PROPERTY_KEY]: list };
 };
 
 /** A prepared proposal names the edited time alone; the write that executes it moves the exceptions stored then. */

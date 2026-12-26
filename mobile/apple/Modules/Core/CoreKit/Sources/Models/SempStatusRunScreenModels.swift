@@ -131,7 +131,7 @@ public enum SempStatusEffect: Equatable, Sendable {
 
     case openChat(threadId: String, messageId: String)
     case openThread(threadId: String)
-    case openProject(projectId: String)
+    case openProject(projectId: String, spaceId: String? = nil)
     case openMailbox(mailboxId: String)
 }
 

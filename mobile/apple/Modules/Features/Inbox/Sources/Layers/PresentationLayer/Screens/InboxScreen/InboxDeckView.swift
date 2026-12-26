@@ -40,11 +40,6 @@ struct InboxDeckView: View {
         .sheet(isPresented: pickerShown) {
             if let picker = content.picker { InboxPickerSheet(picker: picker, card: content.cards.first, send: send) }
         }
-        .sheet(isPresented: destinationsShown) {
-            if let destinations = content.destinations {
-                InboxDestinationSheet(picker: destinations, target: target(of: destinations), send: send)
-            }
-        }
         .inboxAttachmentPreview(content.attachment) { send(.closeAttachment) }
     }
 
@@ -78,18 +73,6 @@ private extension InboxDeckView {
             get: { content.picker != nil },
             set: { shown in if !shown { send(.closePicker) } }
         )
-    }
-
-    var destinationsShown: Binding<Bool> {
-        Binding(
-            get: { content.destinations != nil },
-            set: { shown in if !shown { send(.closeDestinations) } }
-        )
-    }
-
-    /// Where the card of the open choice goes now.
-    func target(of destinations: InboxDestinationPicker) -> InboxSpaceTarget? {
-        content.cards.first { $0.id == destinations.cardId }?.destination?.target
     }
 
     /// A decision first takes what is typed in a field, which leaving the field sends, and then goes out itself.

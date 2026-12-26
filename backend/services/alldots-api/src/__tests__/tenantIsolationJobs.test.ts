@@ -96,6 +96,8 @@ import {
   type MailTransportFactory,
   installQueueSchema,
   startProjectShare,
+  createMailThreadSpaceProjectSetRouteHandler,
+  setSharedMailRuntime,
 } from "@alldots/data";
 import {
   createRuntimeRolePool,
@@ -114,6 +116,7 @@ import {
   upsertMailMessageMeta,
   writePageTextBlocks,
 } from "@alldots/data/testSupport";
+import { seedKeptMail } from "@alldots/data/testSupport/keptMail";
 import {
   attachSyncedEvent,
   FakeCalendarProvider,
@@ -1191,6 +1194,30 @@ async function expectCopyFollowed(payload: Payload): Promise<void> {
   expect(rows).toEqual([{ phones: "1" }]);
 }
 
+/** A space of the tenant's own user with one project. */
+async function ownSpaceWithProject(tenant: Tenant): Promise<{ spaceId: string; projectId: string }> {
+  const spaceId = await createSpace(pool, { ownerUserId: tenant.userId, name: `Space ${randomUUID()}` });
+  const projects = await moduleDatabaseId({ tenantId: spaceId, userId: tenant.userId }, "projects");
+  const project = await inTenant({ tenantId: spaceId, userId: tenant.userId }, () =>
+    chokePoint.createItem({ databaseId: projects, properties: { name: "Kept" } }),
+  );
+  return { spaceId, projectId: project.id };
+}
+
+async function ownMailThread(tenant: Tenant): Promise<{ threadId: string; emailId: string }> {
+  const mailboxItemId = await createMailbox(tenant);
+  return inTenant(tenant, () =>
+    withTransaction(pool, async (client) => {
+      const { itemId, threadItemId } = await ingestMessage(client, mailboxItemId);
+      const { rows } = await client.query<{ id: string }>("SELECT id FROM mail_threads WHERE item_id = $1", [
+        threadItemId,
+      ]);
+      if (!rows[0]) throw new Error("expected the ingested message to have a thread");
+      return { threadId: rows[0].id, emailId: itemId };
+    }),
+  );
+}
+
 const cases: Record<string, TaskCase> = {
   [CORE_TASK_NAMES.SYNC_SHARED_COPY]: {
     tenancy: "tenant",
@@ -1244,6 +1271,83 @@ const cases: Record<string, TaskCase> = {
         ),
       );
       expect(rows[0]?.n).toBe(0);
+    },
+  },
+  [CORE_TASK_NAMES.SHARE_MAIL_THREAD]: {
+    tenancy: "tenant",
+    async seed(tenant) {
+      const target = await ownSpaceWithProject(tenant);
+      const { threadId } = await ownMailThread(tenant);
+      await inTenant(tenant, () =>
+        createMailThreadSpaceProjectSetRouteHandler(pool)({
+          params: { threadId },
+          body: target,
+          identity: { user: { id: tenant.userId } },
+        }),
+      );
+      return { spaceId: target.spaceId, threadId };
+    },
+    async expectDone(_tenant, payload) {
+      const { rows } = await adminPool.query("SELECT 1 FROM mail_message_meta WHERE tenant_id = $1", [
+        str(payload, "spaceId"),
+      ]);
+      expect(rows).toHaveLength(1);
+    },
+  },
+  [CORE_TASK_NAMES.SHARE_MAIL_REPLY]: {
+    tenancy: "tenant",
+    async seed(tenant) {
+      const { spaceId, projectId } = await ownSpaceWithProject(tenant);
+      const kept = await inTenant({ tenantId: spaceId, userId: tenant.userId }, () =>
+        seedKeptMail(pool, { userId: tenant.userId, projectId }),
+      );
+      const answer = await ownMailThread(tenant);
+      return { spaceId, emailId: kept.emailId, draftItemId: answer.emailId };
+    },
+    async expectDone(tenant, payload) {
+      await expectRows(
+        tenant,
+        `SELECT count(*)::int AS links FROM personal_space_links WHERE item_b_tenant_id = $1`,
+        [str(payload, "spaceId")],
+        [{ links: 1 }],
+      );
+    },
+  },
+  [CORE_TASK_NAMES.SHARED_MAIL_SETTLE]: {
+    tenancy: "tenant",
+    async seed(tenant) {
+      const projects = await moduleDatabaseId(tenant, "projects");
+      const project = await inTenant(tenant, () =>
+        chokePoint.createItem({ databaseId: projects, properties: { name: "Kept" } }),
+      );
+      await inTenant(tenant, () => seedKeptMail(pool, { userId: tenant.userId, projectId: project.id }));
+      // Raw SQL: a source a removal left for the job.
+      await adminPool.query("UPDATE shared_mail_sources SET removed_at = now() WHERE tenant_id = $1", [
+        tenant.tenantId,
+      ]);
+      return {};
+    },
+    async expectDone(tenant) {
+      await expectRows(tenant, "SELECT count(*)::int AS sources FROM shared_mail_sources", [], [{ sources: 0 }]);
+    },
+  },
+  [CORE_TASK_NAMES.SHARED_MAIL_BYTES]: {
+    tenancy: "tenant",
+    async seed(tenant) {
+      const storageKey = `${tenant.tenantId}/kept-isolation/${randomUUID()}`;
+      await new LocalFsBlobStorageWriter(process.env.FILES_STORAGE_DIR!).writeStream(
+        storageKey,
+        Readable.from([Buffer.from("kept")]),
+      );
+      return { storageKeys: [storageKey] };
+    },
+    async expectDone(_tenant, payload) {
+      const [key] = payload.storageKeys as string[];
+      await expect(readFile(join(process.env.FILES_STORAGE_DIR!, key!))).rejects.toMatchObject({ code: "ENOENT" });
+    },
+    async expectUntouched(_tenant, payload) {
+      const [key] = payload.storageKeys as string[];
+      await expect(readFile(join(process.env.FILES_STORAGE_DIR!, key!), "utf8")).resolves.toBe("kept");
     },
   },
   [CORE_TASK_NAMES.FORMER_MEMBER_UNASSIGN]: {
@@ -2989,6 +3093,8 @@ describe("background task isolation across two tenants: api runtime", () => {
     setInvitationReplyDelivery({ pool, transports: invitationTransports });
     setThreadProjectTriageRuntime({ pool, gateway: triageGateway });
     setThreadTaskPeopleDelivery({ pool });
+    const keptStorage = new LocalFsBlobStorageWriter(join(blobRoot, "mail"));
+    setSharedMailRuntime({ providers: { attachmentStorage: keptStorage, filesStorage: keptStorage } });
     taskList = await mergeModuleTaskListForAffinity(coreTaskList, moduleRegistry, "api");
     assertTaskListMatchesAffinity(taskList, (await resolveTaskAffinitySets(moduleRegistry)).api, "api");
 
@@ -3006,6 +3112,7 @@ describe("background task isolation across two tenants: api runtime", () => {
     setEventInvitationDelivery(null);
     setInvitationReplyDelivery(null);
     setThreadProjectTriageRuntime(null);
+    setSharedMailRuntime(null);
     setThreadTaskPeopleDelivery(null);
     await pool?.end();
     await adminPool?.end();

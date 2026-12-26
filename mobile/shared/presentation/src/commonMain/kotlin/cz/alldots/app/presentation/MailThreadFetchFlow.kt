@@ -1,6 +1,7 @@
 package cz.alldots.app.presentation
 
 import cz.alldots.app.domain.MailContentRepository
+import cz.alldots.app.domain.MailSpaceProject
 import cz.alldots.app.domain.MailSpaceSharing
 import cz.alldots.app.domain.MailThreadDetail
 import kotlinx.coroutines.ensureActive
@@ -82,13 +83,13 @@ internal class MailThreadFetchFlow(
     }
 
     /**
-     * Copies the attachment [attachmentId] of the shown message [emailId] into the project of a space the thread is
-     * linked to, unless it is being copied there already or the space does not have that project any more.
+     * Copies the attachment [attachmentId] of the shown message [emailId] into [project], which the thread is linked
+     * to, unless it is being copied there already or the space does not have that project any more.
      */
-    fun copyAttachment(emailId: String, attachmentId: String) {
-        val project = detail()?.spaceProject
-        val usable = host.state.space.link?.usable == true
-        if (project == null || !usable || !isShown(emailId, attachmentId)) return
+    fun copyAttachment(emailId: String, attachmentId: String, project: MailSpaceProject) {
+        val linked = project in detail()?.spaceProjects.orEmpty()
+        val usable = host.state.space.links.any { it.project == project.toRef() && it.usable }
+        if (!linked || !usable || !isShown(emailId, attachmentId)) return
         val key = MailAttachmentCopyKey(attachmentId, project)
         if (fetches.copies[key]?.phase == MailAttachmentSavePhase.SAVING) return
         change { it.copy(copies = it.copies + (key to MailAttachmentCopy(MailAttachmentSavePhase.SAVING))) }

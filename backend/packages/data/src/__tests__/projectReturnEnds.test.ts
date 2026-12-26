@@ -9,7 +9,7 @@ import { createChokePoint } from "../chokePoint/chokePoint.js";
 import { withTransaction } from "../db/pool.js";
 import { runIdempotent } from "../idempotency/idempotentResponsesStore.js";
 import { confirmProposalWithClient } from "../inbox/proposalConfirm.js";
-import { setMailThreadSpaceLink } from "../mail/mailThreadSpaceLinksStore.js";
+import { upsertMailThreadLink } from "../projectTransfer/personalSpaceLinksStore.js";
 import { deleteOwnAccount } from "../tenancy/deleteAccount.js";
 import { activateMembership } from "../tenancy/membershipsStore.js";
 import { deleteSpace } from "../tenancy/spaceDeletion.js";
@@ -42,6 +42,7 @@ import {
   transfersOf,
   type ShareOwner,
 } from "../testSupport/projectTransferFixtures.js";
+import { seedKeptMail } from "../testSupport/keptMailFixture.js";
 import { differenceOf, snapshotTenant } from "../testSupport/tenantSnapshot.js";
 import { createRuntimeRolePool, getTestPool, resetDatabase } from "../testSupport/testDb.js";
 
@@ -212,6 +213,29 @@ describe("a return that cannot run yet or at all", () => {
     expect((await endShare(pool, owner, projectId)).id).not.toBe(transfer.id);
   });
 
+  // Without the attachment no other part of the move refuses: the messages alone have to.
+  it.each([true, false])(
+    "is refused while the space keeps mail (with an attachment: %s), which stays with the space",
+    async (attached) => {
+      await asEditor(shared, () => seedKeptMail(pool, { userId: shared.editor.userId, projectId }));
+      if (!attached) {
+        await adminPool.query("DELETE FROM mail_attachments WHERE tenant_id = $1", [shared.spaceId]);
+        await adminPool.query("DELETE FROM blobs WHERE tenant_id = $1", [shared.spaceId]);
+      }
+      const transfer = await endShare(pool, owner, projectId);
+
+      await runTransfer(pool, transfer.id);
+
+      expect(await transfersOf(adminPool, projectId)).toMatchObject([
+        { state: "done" },
+        { state: "failed", error_code: "project_not_shareable" },
+      ]);
+      expect(await tenantStatus(adminPool, shared.spaceId)).toBe("active");
+      const kept = await adminPool.query("SELECT 1 FROM mail_message_meta WHERE tenant_id = $1", [shared.spaceId]);
+      expect(kept.rows).toHaveLength(1);
+    },
+  );
+
   it.each([
     ["while the space is read", (target: Pool) => failingStatement(target, "DELETE FROM item_relations", { times: 1 })],
     ["while the owner is written", (target: Pool) => failingStatement(target, "INSERT INTO items", { times: 1 })],
@@ -259,12 +283,12 @@ describe("what else comes back", () => {
     const thread = await owner.world.run(
       async () => (await owner.world.cp.createItem({ databaseId: threadsId, properties: {} })).id,
     );
-    const linkId = randomUUID();
+    const mailThreadId = randomUUID();
     await runInTenant(owner.tenantId, () =>
       withTransaction(pool, async (client) => {
         // A thread row is made by ingest alone, which needs a mailbox.
-        await client.query("INSERT INTO mail_threads (id, item_id) VALUES ($1, $2)", [linkId, thread]);
-        await setMailThreadSpaceLink(client, linkId, { spaceId: shared.spaceId, projectId });
+        await client.query("INSERT INTO mail_threads (id, item_id) VALUES ($1, $2)", [mailThreadId, thread]);
+        await upsertMailThreadLink(client, { threadItemId: thread, spaceId: shared.spaceId, projectId });
       }),
     );
 
@@ -273,7 +297,7 @@ describe("what else comes back", () => {
     const { rows } = await adminPool.query<{ edges: number; links: number }>(
       `SELECT (SELECT count(*)::int FROM item_relations
                 WHERE tenant_id = $1 AND $2 IN (item_a, item_b) AND $3 IN (item_a, item_b)) AS edges,
-              (SELECT count(*)::int FROM mail_thread_space_links WHERE tenant_id = $1) AS links`,
+              (SELECT count(*)::int FROM personal_space_links WHERE tenant_id = $1 AND item_a = $2) AS links`,
       [owner.tenantId, thread, projectId],
     );
     expect(rows).toEqual([{ edges: 1, links: 0 }]);
@@ -379,22 +403,15 @@ describe("a return of what the space made itself", () => {
   });
 });
 
-describe("a return that leaves content no part can bring back", () => {
-  it("fails for an agent's server and changes neither tenant", async () => {
+describe("a return of a space with an agent's server", () => {
+  it("leaves the server to end with the space", async () => {
     const space = await spaceWorld(pool, shared);
-    await asEditor(shared, () => addHeld(space, "mcpServers"));
+    const { id: serverId } = await asEditor(shared, () => addHeld(space, "mcpServers"));
     const transfer = await endShare(pool, owner, projectId);
-    const before = [await snapshotTenant(adminPool, owner.tenantId), await snapshotTenant(adminPool, shared.spaceId)];
 
-    await runTransfer(pool, transfer.id);
+    await runTransferStrictly(pool, transfer.id);
 
-    expect(await transfersOf(adminPool, projectId)).toMatchObject([
-      { state: "done" },
-      { state: "failed", error_code: "project_not_shareable" },
-    ]);
-    expect(await tenantStatus(adminPool, shared.spaceId)).toBe("active");
-    expect([...differenceOf(before[0]!, await snapshotTenant(adminPool, owner.tenantId)).keys()]).toEqual([]);
-    expect([...differenceOf(before[1]!, await snapshotTenant(adminPool, shared.spaceId)).keys()]).toEqual([]);
+    expect(await itemRows(owner.tenantId, serverId)).toEqual([]);
   });
 });
 

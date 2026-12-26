@@ -29,18 +29,14 @@ import { moveBetweenOwnTenants, type TransferHalf } from "./moveBetweenOwnTenant
 import { insertRows } from "./movedRows.js";
 import { deleteMovedCreateKeys } from "./movedCreateKeysStore.js";
 import { deleteParkedRows, insertParkedRows } from "./parkedRowsStore.js";
+import { bringAgent } from "./parts/agentReturn.js";
 import { enqueueRollups } from "./parts/items.js";
 import { enqueueMovedTaskJobs } from "./parts/series.js";
 import { replaceIds } from "./parts/viewConfigTransfer.js";
 import { restoreParked, Unrestored } from "./restoreParked.js";
 import { bringPages } from "./returnPages.js";
 import { settleReturnedValueLinks } from "./returnValueLinks.js";
-import {
-  insertReturnedEdges,
-  insertThreadProjectEdges,
-  readPointerEdges,
-  readThreadProjectEdges,
-} from "./returnEdges.js";
+import { insertReturnedEdges, readPointerEdges } from "./returnEdges.js";
 import { addReturnedOptions, insertReturnedSchema, takeBackTrashedRows, type OptionKeys } from "./returnSchema.js";
 import {
   endSharedHealthRecords,
@@ -193,20 +189,25 @@ async function bringContent(
   // Before the pointers become edges: a task linked to a copy is linked to its original again.
   await handBackHealthRecords(client, spaceTenantId, transfer.personalTenantId, health);
   const pointers = await readPointerEdges(client, spaceTenantId, transfer.personalTenantId, folded, unrestored);
-  const threads = await readThreadProjectEdges(client, spaceTenantId, target);
   await deleteMovedCreateKeys(client, spaceTenantId);
   await enqueueRollups(client);
 
   // Last, but for what follows from the edges: the cardinality trigger locks each relation of the owner until the commit.
   const { own, touching } = sortEdges(content, target, ids, new Set(arrivingIds), unrestored);
   const others = [...touching, ...parked.edges];
-  await insertReturnedEdges(client, { own, touching: others, pointers }, unrestored);
+  await insertReturnedEdges(client, { own, touching: others, pointers }, transfer.projectItemId, unrestored);
   // A task that is in an event again takes its day from it.
   const hosted = tasksOfHostEdges(target, [...others, ...pointers]);
   await enqueueMovedTaskJobs(client, { itemIds: [...arrivingIds, ...hosted] }, hosted);
-  await insertThreadProjectEdges(client, spaceTenantId, threads, unrestored);
   for (const bring of content.partReturns) await bring(half, ids);
   await settleReturnedValueLinks(client, parked.links);
+  const trashAfter = transfer.trashAfter === true;
+  await bringAgent(
+    client,
+    content.agent,
+    { spaceTenantId, ownerUserId, trashAfter, itemIds: arrivingIds, systemIds },
+    unrestored,
+  );
   if (first && transfer.trashAfter) await trashProject(client, target, transfer.projectItemId);
 
   await recordUnrestored(client, transfer.id, unrestored.counts);
@@ -214,7 +215,7 @@ async function bringContent(
   // A device that still talks to the space names these.
   await keepMovedIds(client, spaceTenantId, [
     ...renamedColumns,
-    ...movedIds(content, target, { systemIds, folded, hiddenDatabases, renamedOptions: options }),
+    ...movedIds(content, target, { systemIds, folded, hiddenDatabases, blobIds, renamedOptions: options }),
     ...health.owners.map((owner): MovedId => ({
       kind: owner.file ? "file" : "item",
       scope: "",
@@ -235,6 +236,8 @@ function movedIds(
     folded: ReadonlyMap<string, string>;
     /** Hidden copies by original database. */
     hiddenDatabases: ReadonlyMap<string, string>;
+    /** The owner's blob by the space's. */
+    blobIds: ReadonlyMap<string, string>;
     renamedOptions: OptionKeys;
   },
 ): MovedId[] {
@@ -269,6 +272,7 @@ function movedIds(
     ...[...moved.folded].map(([copy, original]) => id(files.has(copy) ? "file" : "item", copy, original)),
     ...[...moved.hiddenDatabases].map(([original, hidden]) => id("database", hidden, original)),
     ...content.pages.map((page) => id("document", page.docId, page.itemId)),
+    ...[...moved.blobIds].map(([oldId, newId]) => id("blob", oldId, newId)),
   ];
 }
 

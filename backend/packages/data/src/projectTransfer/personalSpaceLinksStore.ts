@@ -26,7 +26,8 @@ export async function insertPersonalSpaceLinks(
   const result = await client.query(
     `INSERT INTO personal_space_links
        (id, database_key, relation_key, item_a_tenant_id, item_a, item_b_tenant_id, item_b, metadata)
-     SELECT id, database_key, relation_key, item_a_tenant_id, item_a, item_b_tenant_id, item_b, metadata::jsonb
+     SELECT id, database_key, relation_key, item_a_tenant_id, item_a, item_b_tenant_id, item_b,
+            metadata::jsonb - 'askedAt' - 'pending' - 'intoThreadId' - 'pointer'
        FROM unnest($1::uuid[], $2::text[], $3::text[], $4::uuid[], $5::uuid[], $6::uuid[], $7::uuid[], $8::text[])
          AS link (id, database_key, relation_key, item_a_tenant_id, item_a, item_b_tenant_id, item_b, metadata)`,
     [
@@ -110,12 +111,61 @@ export async function setPersonalSpaceLinkEnds(
   requireAffectedRows(result, "personal_space_links ends");
 }
 
+/** The two keys that name a relation: the database of its side A and the property there. */
+export type PointerRelation = Pick<PersonalSpaceLinkInput, "databaseKey" | "relationKey">;
+
+/** The items the pointers of the relation lead to from `itemId`, whichever side of it the item is on. */
+export async function listPointedItems(
+  client: PoolClient,
+  itemId: string,
+  relation: PointerRelation,
+): Promise<string[]> {
+  const { rows } = await client.query<{ other_id: string }>(
+    `SELECT CASE WHEN item_a = $1 THEN item_b ELSE item_a END AS other_id FROM personal_space_links
+      WHERE tenant_id = app_tenant_default() AND (item_a = $1 OR item_b = $1) AND database_key = $2
+        AND relation_key = $3`,
+    [itemId, relation.databaseKey, relation.relationKey],
+  );
+  return rows.map((row) => row.other_id);
+}
+
+/** Deletes the pointers of the relation that `itemId` is an end of and returns how many there were. */
+export async function deletePointersOfItem(
+  client: PoolClient,
+  itemId: string,
+  relation: PointerRelation,
+): Promise<number> {
+  const { rowCount } = await client.query(
+    `DELETE FROM personal_space_links
+      WHERE tenant_id = app_tenant_default() AND (item_a = $1 OR item_b = $1) AND database_key = $2
+        AND relation_key = $3`,
+    [itemId, relation.databaseKey, relation.relationKey],
+  );
+  return rowCount ?? 0;
+}
+
+/** Deletes those of the pointers that are still there and returns how many they were. */
+export async function deletePersonalSpaceLinks(client: PoolClient, ids: readonly string[]): Promise<number> {
+  const { rowCount } = await client.query(
+    "DELETE FROM personal_space_links WHERE tenant_id = app_tenant_default() AND id = ANY($1::uuid[])",
+    [ids],
+  );
+  return rowCount ?? 0;
+}
+
 export async function deletePersonalSpaceLink(client: PoolClient, id: string): Promise<void> {
   const result = await client.query(
     "DELETE FROM personal_space_links WHERE tenant_id = app_tenant_default() AND id = $1",
     [id],
   );
   requireAffectedRows(result, "personal_space_links delete");
+}
+
+type EndColumn = "item_a" | "item_b";
+
+/** The columns of the item on `side` of a relation and of the one on its other side. */
+export function endColumns(side: "a" | "b"): readonly [own: EndColumn, other: EndColumn] {
+  return side === "a" ? ["item_a", "item_b"] : ["item_b", "item_a"];
 }
 
 export interface PointerEnd {
@@ -190,17 +240,189 @@ export async function deletePersonalSpaceLinkOfEnds(
   return rowCount ? (rows[0] ?? null) : null;
 }
 
+/** Holds other writers of one relation's pointers of an item off until the transaction ends, also while it has none. */
+export async function lockPointerEnd(client: PoolClient, end: PointerEnd): Promise<void> {
+  await client.query(
+    "SELECT pg_advisory_xact_lock(hashtextextended('pointerEnd:' || app_tenant_default()::text || ':' || $1, 0))",
+    [`${end.itemId}:${end.databaseKey}:${end.relationKey}`],
+  );
+}
+
 /** The items the pointers of one relation of an item lead to, each pointer locked to the end of the transaction. */
 export async function lockPointerTargets(
   client: PoolClient,
   end: PointerEnd,
+  { lock = true }: { lock?: boolean } = {},
 ): Promise<{ id: string; itemId: string }[]> {
-  const [own, other] = end.side === "a" ? ["item_a", "item_b"] : ["item_b", "item_a"];
+  const [own, other] = endColumns(end.side);
+  // Both column names are literals of `EndColumn`.
   const { rows } = await client.query<{ id: string; item_id: string }>(
     `SELECT id, ${other} AS item_id FROM personal_space_links
       WHERE tenant_id = app_tenant_default() AND ${own} = $1 AND database_key = $2 AND relation_key = $3
-      ORDER BY id FOR UPDATE`,
+      ORDER BY id ${lock ? "FOR UPDATE" : ""}`,
     [end.itemId, end.databaseKey, end.relationKey],
   );
   return rows.map((row) => ({ id: row.id, itemId: row.item_id }));
+}
+
+// A mail thread's link to a project of a space is the pointer of its `Threads.project` edge: `item_a` the thread's item
+// in the tenant in scope, `item_b` the project in the space.
+
+export interface MailThreadLink {
+  threadItemId: string;
+  spaceId: string;
+  projectId: string;
+}
+
+/**
+ * Writes the link of an add that is asked for now (`metadata.askedAt`), so an older removal leaves it, while its place
+ * among the thread's links stays. A row no add had written is the `pointer` a project's move left, and stays marked so.
+ * It is `pending` until the space has the source; `intoThreadId` is the kept thread an
+ * answer joins. `inserted` is `false` when the link was there already.
+ */
+export async function upsertMailThreadLink(
+  client: PoolClient,
+  link: MailThreadLink,
+  intoThreadId?: string,
+): Promise<{ inserted: boolean; askedAt: string }> {
+  const { rows } = await client.query<{ inserted: boolean; asked_at: string }>(
+    `INSERT INTO personal_space_links
+       (database_key, relation_key, item_a_tenant_id, item_a, item_b_tenant_id, item_b, metadata)
+     VALUES ('threads', 'project', app_tenant_default(), $1, $2, $3,
+             jsonb_strip_nulls(jsonb_build_object('askedAt', now(), 'pending', true, 'intoThreadId', $4::uuid)))
+     ON CONFLICT (tenant_id, item_a, item_b, database_key, relation_key) DO UPDATE
+       SET metadata = (personal_space_links.metadata - 'intoThreadId') || EXCLUDED.metadata || CASE
+         WHEN personal_space_links.metadata ? 'pointer' OR NOT personal_space_links.metadata ? 'askedAt'
+         THEN '{"pointer": true}'::jsonb ELSE '{}'::jsonb END
+     RETURNING (xmax = 0) AS inserted, metadata->>'askedAt' AS asked_at`,
+    [link.threadItemId, link.spaceId, link.projectId, intoThreadId ?? null],
+  );
+  const [row] = rows;
+  if (row === undefined) throw new Error("A mail thread link was not written");
+  return { inserted: row.inserted, askedAt: row.asked_at };
+}
+
+/** An add whose source the space may not have yet. */
+export interface PendingMailThreadLink {
+  projectId: string;
+  askedAt: string;
+  intoThreadId?: string;
+}
+
+export async function listPendingMailThreadLinks(
+  client: PoolClient,
+  filter: { threadItemId: string; spaceId: string },
+): Promise<PendingMailThreadLink[]> {
+  const { rows } = await client.query<{ item_b: string; asked_at: string; into_thread_id: string | null }>(
+    `SELECT item_b, metadata->>'askedAt' AS asked_at, metadata->>'intoThreadId' AS into_thread_id
+       FROM personal_space_links
+      WHERE tenant_id = app_tenant_default() AND database_key = 'threads' AND relation_key = 'project'
+        AND item_a_tenant_id = tenant_id AND item_a = $1 AND item_b_tenant_id = $2 AND metadata ? 'pending'
+      ORDER BY created_at, id`,
+    [filter.threadItemId, filter.spaceId],
+  );
+  return rows.map((row) => ({
+    projectId: row.item_b,
+    askedAt: row.asked_at,
+    ...(row.into_thread_id === null ? {} : { intoThreadId: row.into_thread_id }),
+  }));
+}
+
+/** Ends the pending state of the add `askedAt` names; a later one stays pending. `false` when there is no link. */
+export async function confirmMailThreadLink(
+  client: PoolClient,
+  link: MailThreadLink,
+  askedAt: string,
+): Promise<boolean> {
+  const { rowCount } = await client.query(
+    `UPDATE personal_space_links
+        SET metadata = CASE WHEN metadata->>'askedAt' = $4 THEN metadata - 'pending' - 'intoThreadId' ELSE metadata END
+      WHERE tenant_id = app_tenant_default() AND database_key = 'threads' AND relation_key = 'project'
+        AND item_a_tenant_id = tenant_id AND item_a = $1 AND item_b_tenant_id = $2 AND item_b = $3`,
+    [link.threadItemId, link.spaceId, link.projectId, askedAt],
+  );
+  return (rowCount ?? 0) > 0;
+}
+
+export async function listMailThreadLinks(
+  client: PoolClient,
+  filter: { threadItemIds?: readonly string[]; spaceId?: string; projectId?: string },
+): Promise<MailThreadLink[]> {
+  const { rows } = await client.query<{ item_a: string; item_b_tenant_id: string; item_b: string }>(
+    `SELECT item_a, item_b_tenant_id, item_b FROM personal_space_links
+      WHERE tenant_id = app_tenant_default() AND database_key = 'threads' AND relation_key = 'project'
+        AND item_a_tenant_id = tenant_id AND item_b_tenant_id <> tenant_id
+        AND ($1::uuid[] IS NULL OR item_a = ANY($1)) AND ($2::uuid IS NULL OR item_b_tenant_id = $2)
+        AND ($3::uuid IS NULL OR item_b = $3)
+      ORDER BY created_at, id`,
+    [filter.threadItemIds ?? null, filter.spaceId ?? null, filter.projectId ?? null],
+  );
+  return rows.map((row) => ({ threadItemId: row.item_a, spaceId: row.item_b_tenant_id, projectId: row.item_b }));
+}
+
+/**
+ * Ends the add `askedAt` names without a source: its link goes, but the pointer of a move goes back to what it was. A later
+ * ask stays. `false` when no link was deleted.
+ */
+export async function withdrawMailThreadLink(
+  client: PoolClient,
+  link: MailThreadLink,
+  askedAt: string,
+): Promise<boolean> {
+  const pointer = await client.query(
+    `UPDATE personal_space_links SET metadata = metadata - 'askedAt' - 'pending' - 'intoThreadId' - 'pointer'
+      WHERE tenant_id = app_tenant_default() AND database_key = 'threads' AND relation_key = 'project'
+        AND item_a_tenant_id = tenant_id AND item_a = $1 AND item_b_tenant_id = $2 AND item_b = $3
+        AND metadata ? 'pointer' AND metadata->>'askedAt' = $4`,
+    [link.threadItemId, link.spaceId, link.projectId, askedAt],
+  );
+  if (pointer.rowCount !== 0) return false;
+  const { rowCount } = await client.query(
+    `DELETE FROM personal_space_links
+      WHERE tenant_id = app_tenant_default() AND database_key = 'threads' AND relation_key = 'project'
+        AND item_a_tenant_id = tenant_id AND item_a = $1 AND item_b_tenant_id = $2 AND item_b = $3
+        AND NOT metadata ? 'pointer' AND (metadata->>'askedAt')::timestamptz <= $4`,
+    [link.threadItemId, link.spaceId, link.projectId, askedAt],
+  );
+  return (rowCount ?? 0) > 0;
+}
+
+/** `false` when none was deleted. A link no add asked for is older than any `askedNotAfter`. */
+export async function deleteMailThreadLinks(
+  client: PoolClient,
+  filter: { threadItemId: string; spaceId?: string; projectId?: string; askedNotAfter?: string },
+): Promise<boolean> {
+  const { rowCount } = await client.query(
+    `DELETE FROM personal_space_links
+      WHERE tenant_id = app_tenant_default() AND database_key = 'threads' AND relation_key = 'project'
+        AND item_a_tenant_id = tenant_id AND item_b_tenant_id <> tenant_id AND item_a = $1
+        AND ($2::uuid IS NULL OR item_b_tenant_id = $2) AND ($3::uuid IS NULL OR item_b = $3)
+        AND ($4::timestamptz IS NULL OR COALESCE((metadata->>'askedAt')::timestamptz, '-infinity') <= $4)`,
+    [filter.threadItemId, filter.spaceId ?? null, filter.projectId ?? null, filter.askedNotAfter ?? null],
+  );
+  return (rowCount ?? 0) > 0;
+}
+
+/** Gives the links of one thread to another; a link both have stays once. */
+export async function moveMailThreadLinks(client: PoolClient, fromItemId: string, toItemId: string): Promise<void> {
+  // The link keeps when it was asked for, so a removal made before a merge still counts it as older.
+  await client.query(
+    `INSERT INTO personal_space_links
+       (database_key, relation_key, item_a_tenant_id, item_a, item_b_tenant_id, item_b, metadata, created_at)
+     SELECT database_key, relation_key, item_a_tenant_id, $2, item_b_tenant_id, item_b, metadata, created_at
+       FROM personal_space_links
+      WHERE tenant_id = app_tenant_default() AND database_key = 'threads' AND relation_key = 'project'
+        AND item_a_tenant_id = tenant_id AND item_a = $1 AND item_b_tenant_id <> tenant_id
+     ON CONFLICT (tenant_id, item_a, item_b, database_key, relation_key) DO UPDATE
+       SET metadata = CASE
+           WHEN COALESCE((EXCLUDED.metadata->>'askedAt')::timestamptz, '-infinity')
+              > COALESCE((personal_space_links.metadata->>'askedAt')::timestamptz, '-infinity')
+           THEN EXCLUDED.metadata ELSE personal_space_links.metadata END
+         || CASE
+           WHEN EXCLUDED.metadata ? 'pointer' OR personal_space_links.metadata ? 'pointer'
+             OR NOT (EXCLUDED.metadata ? 'askedAt' AND personal_space_links.metadata ? 'askedAt')
+           THEN '{"pointer": true}'::jsonb ELSE '{}'::jsonb END`,
+    [fromItemId, toItemId],
+  );
+  await deleteMailThreadLinks(client, { threadItemId: fromItemId });
 }

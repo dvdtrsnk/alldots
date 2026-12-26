@@ -536,6 +536,10 @@ const SearchMailResultSchema = z
     itemId: canonicalUuid,
     databaseId: canonicalUuid,
     databaseKey: z.string().min(1),
+    /** The RFC `Message-ID` of the message of `itemId`, the same in every tenant that holds it; `null` without one. */
+    messageId: z.string().nullable(),
+    /** In a space only: the reader's own thread of this conversation, `null` when they added none. */
+    mine: canonicalUuid.nullable().optional(),
     ...searchResultFields,
   })
   .strict();

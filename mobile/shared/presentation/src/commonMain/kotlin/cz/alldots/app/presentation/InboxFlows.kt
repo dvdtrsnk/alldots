@@ -37,7 +37,6 @@ internal class InboxFlowContext(
                 canUndo = model.canUndo,
                 handled = model.handled,
                 dropped = model.dropped,
-                destinations = model.destinationPicker(),
             ),
         )
     }

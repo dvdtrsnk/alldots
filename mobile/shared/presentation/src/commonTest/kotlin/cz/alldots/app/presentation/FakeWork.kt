@@ -22,6 +22,7 @@ import cz.alldots.app.domain.HabitsRepository
 import cz.alldots.app.domain.ItemChange
 import cz.alldots.app.domain.ItemChanges
 import cz.alldots.app.domain.ItemRepository
+import cz.alldots.app.domain.ItemTenants
 import cz.alldots.app.domain.NewTask
 import cz.alldots.app.domain.ProjectNode
 import cz.alldots.app.domain.ProjectTree
@@ -30,7 +31,7 @@ import cz.alldots.app.domain.Schedule
 import cz.alldots.app.domain.SeriesPlace
 import cz.alldots.app.domain.SpaceAccess
 import cz.alldots.app.domain.SpaceDirectory
-import cz.alldots.app.domain.SpaceTasks
+import cz.alldots.app.domain.TaskLists
 import cz.alldots.app.domain.TaskRepository
 import cz.alldots.app.domain.TaskScope
 import cz.alldots.app.domain.WorkItem
@@ -216,9 +217,6 @@ class FakeWork(val calendarChanges: CalendarChanges = CalendarChanges()) {
             created += task
             return onCreate(task)
         }
-
-        override suspend fun todayOfMember(userId: String): RepositoryResult<List<WorkItem>> =
-            RepositoryResult.Content(emptyList())
     }
 
     val itemRepository = object : ItemRepository {
@@ -260,6 +258,8 @@ class FakeWork(val calendarChanges: CalendarChanges = CalendarChanges()) {
         }
     }
 
+    val catalog: CatalogRepository get() = catalogRepository
+
     private val catalogRepository = object : CatalogRepository {
         override suspend fun projects(): RepositoryResult<List<ProjectRef>> {
             catalogCalls += 1
@@ -279,13 +279,17 @@ class FakeWork(val calendarChanges: CalendarChanges = CalendarChanges()) {
     fun factory(
         access: SpaceAccess? = null,
         directory: SpaceDirectory? = null,
-        spaces: SpaceTasks? = null,
+        lists: TaskLists? = null,
+        tenants: ItemTenants = ItemTenants(),
+        me: () -> String? = { null },
+        directoryOf: (String) -> SpaceDirectory? = { null },
         lostSpaces: Flow<String> = emptyFlow(),
         spaceChanges: Flow<Unit> = emptyFlow(),
         sharing: EventSharing? = null,
         bindings: EventBindingRepository? = null,
         merges: EventMergeRepository? = null,
         foreignZone: (suspend () -> RepositoryResult<String?>)? = null,
+        choices: ProjectChoices? = null,
     ) = WorkViewModelFactory(
         taskRepository,
         itemRepository,
@@ -298,7 +302,10 @@ class FakeWork(val calendarChanges: CalendarChanges = CalendarChanges()) {
         enabledAppModules,
         access,
         directory,
-        spaces,
+        lists,
+        tenants,
+        me,
+        directoryOf,
         lostSpaces,
         spaceChanges,
         sharing,
@@ -306,6 +313,7 @@ class FakeWork(val calendarChanges: CalendarChanges = CalendarChanges()) {
         merges,
         foreignZone,
         today = { WORK_TODAY },
+        choices = choices,
     )
 }
 

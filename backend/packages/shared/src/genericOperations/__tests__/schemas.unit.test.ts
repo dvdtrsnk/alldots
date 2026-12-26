@@ -1053,10 +1053,13 @@ describe("SearchOutputSchema (issue #1842)", () => {
         { kind: "date", value: "2026-03-04T09:30:00.000000Z" },
       ],
       snippet: "nabídka na nový web",
+      messageId: "<offer@example.test>",
     };
     const parse = (type: string, result: object) =>
       SearchOutputSchema.safeParse({ groups: [{ type, total: 1, items: [result], nextCursor: null }] }).success;
     expect(parse("mail", mailResult)).toBe(true);
+    expect(parse("mail", { ...mailResult, messageId: null })).toBe(true);
+    expect(parse("mail", { ...mailResult, messageId: undefined })).toBe(false);
     // A partial item reference, an empty database key and an unknown key are refused in a mail group.
     expect(parse("mail", { ...mailResult, databaseKey: "" })).toBe(false);
     expect(parse("mail", { ...mailResult, databaseId: undefined })).toBe(false);

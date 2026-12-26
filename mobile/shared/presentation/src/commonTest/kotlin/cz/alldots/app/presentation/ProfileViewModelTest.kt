@@ -5,6 +5,7 @@ import cz.alldots.app.core.FailureKind
 import cz.alldots.app.domain.AccountDevice
 import cz.alldots.app.domain.AccountRepository
 import cz.alldots.app.domain.AccountSummary
+import cz.alldots.app.domain.AccountTrashRepository
 import cz.alldots.app.domain.OfflineStatus
 import cz.alldots.app.domain.OfflineStatusSource
 import cz.alldots.app.domain.RepositoryResult
@@ -162,6 +163,37 @@ class ProfileViewModelTest : MainDispatcherTest() {
             assertEquals(3, vm.state.value.figures?.problemCount)
             vm.close()
         }
+
+    @Test fun `the number of deleted things adds what the shared projects hold`() = runTest(dispatcher) {
+        val trash = object : AccountTrashRepository by AccountUnusedTrash {
+            override suspend fun sharedCount() = 7
+        }
+        val vm = accountFactory(ScriptedProfileAccount(), FakeAuthRepository(initial = signedIn), trash = trash)
+            .profileViewModel()
+        runCurrent()
+
+        assertEquals(FIGURES.trashCount + 7, vm.state.value.figures?.trashCount)
+        vm.close()
+    }
+
+    @Test fun `a change of a shared tenant counts the deleted things again`() = runTest(dispatcher) {
+        val sharedChanges = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+        var deleted = 7
+        val trash = object : AccountTrashRepository by AccountUnusedTrash {
+            override suspend fun sharedCount() = deleted
+        }
+        val auth = FakeAuthRepository(initial = signedIn)
+        val vm = accountFactory(ScriptedProfileAccount(), auth, trash = trash, sharedChanges = sharedChanges)
+            .profileViewModel()
+        runCurrent()
+        deleted = 3
+
+        sharedChanges.emit(Unit)
+        runCurrent()
+
+        assertEquals(FIGURES.trashCount + 3, vm.state.value.figures?.trashCount)
+        vm.close()
+    }
 
     @Test fun `a change of the window reads the figures again and the new trash count replaces the old`() =
         runTest(dispatcher) {

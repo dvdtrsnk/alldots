@@ -39,7 +39,10 @@ export const GRAPH_FULL_MESSAGES_PER_PASS = 50;
 export const GRAPH_INDEX_MESSAGES_PER_PASS = 500;
 
 /** A message as a delta page lists it: envelope, threading and delivery headers and flags, no body. */
-export type GraphMessageEnvelope = Omit<FetchedMessage, "bodyText" | "bodyHtml" | "attachments">;
+export type GraphMessageEnvelope = Omit<FetchedMessage, "bodyText" | "bodyHtml" | "attachments"> & {
+  /** When the mailbox got it, which decides its arrival and content window; `date` is when it was sent. */
+  receivedAt?: Date;
+};
 
 /** The body and attachments of a full message, fetched on their own. */
 export interface GraphMessageContent {
@@ -193,11 +196,12 @@ async function prepareGraphPage(
     const folderItemId = change.parentFolderId ? ctx.folderItemIdByGraphId.get(change.parentFolderId) : undefined;
     const { message } = change;
     if (!folderItemId || !message) continue;
-    const arrival = mailArrivalOf({ reportedNew, date: message.date, connectedAt: ctx.connectedAt });
+    const receivedAt = message.receivedAt ?? message.date;
+    const arrival = mailArrivalOf({ reportedNew, date: receivedAt, connectedAt: ctx.connectedAt });
     let content: IngestedMailContent | null = null;
     if (known.has(message.messageId)) {
       budget.index--;
-    } else if (mailContentStateOf({ arrival, date: message.date, connectedAt: ctx.connectedAt }) === "full") {
+    } else if (mailContentStateOf({ arrival, date: receivedAt, connectedAt: ctx.connectedAt }) === "full") {
       const fetched = await ctx.graph.fetchMessageContent(change.id);
       if (!fetched) continue;
       budget.full--;

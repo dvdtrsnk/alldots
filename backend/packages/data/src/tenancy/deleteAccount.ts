@@ -24,6 +24,7 @@ import {
   listOwnedSpaces,
   removeUserFromSpaces,
 } from "./membershipsStore.js";
+import { publishPendingInvitationsChanged } from "./spaceInvitations.js";
 import { transitionTenantStatus } from "./tenantsStore.js";
 import { publishTenantDeactivated } from "./tenantStatusSignal.js";
 import { enqueueFormerMemberUnassign } from "../tasks/unassignFormerMember.js";
@@ -91,6 +92,8 @@ export async function beginTenantDeletion(client: PoolClient, tenantId: string):
     isSpace ? ["provisioning", "active", "suspended"] : ["active", "suspended"],
     "deleting",
   );
+  // A space that is no longer active is offered to nobody.
+  if (isSpace) await publishPendingInvitationsChanged(client, tenantId);
   const { rows } = await client.query<{ id: string }>("SELECT id FROM users WHERE tenant_id = $1 ORDER BY id", [
     tenantId,
   ]);

@@ -10,6 +10,7 @@ import { clearDocEditorUser } from "../docs/docsStore.js";
 import { deleteUserIdempotentResponses } from "../idempotency/idempotentResponsesStore.js";
 import { deleteUserMemberValues } from "../personalValues/memberPropertyValuesStore.js";
 import { deleteUserProblems } from "../semp/sempProblemsStore.js";
+import { eraseSharedMailOfUsers } from "../mail/sharedMail/eraseSharedMail.js";
 import { deleteUserSyncChanges } from "../sync/syncChangeLog.js";
 import { logger } from "./logger.js";
 import { eraseHealthOfDeletedAccount } from "../projectTransfer/sharedHealthRecords/lifecycle.js";
@@ -65,8 +66,11 @@ async function deleteAssignedNotifications(
  *   deleted;
  * - the `task_assigned` notifications of other members that name the user as the assigner are deleted with their push
  *   deliveries; the assignment stays, and nobody is told;
- * - the user's attribution of items and pages (`created_by`, `last_edited_by`, `last_edited_by_user`) is cleared and
- *   their id is removed from every `member` value, so the content stays;
+ * - the user's attribution of items and pages (`created_by`, `last_edited_by`, `last_edited_by_user`) and of a
+ *   project's instructions and heartbeats (who wrote or emptied them last) is cleared and their id is removed from every
+ *   `member` value, so the content stays;
+ * - the mail the user added to projects is taken out, and what only they had added is erased
+ *   (`mail/sharedMail/eraseSharedMail.ts`);
  * - rows that name the user as the actor or owner of content (agent runs, agent guidance, space invitations) name the
  *   space's active owner instead, and a decision or resolution by the user (approvals, drift findings) and a credential
  *   access of theirs name nobody; the event bindings of the user stay, ended and without a member;
@@ -95,6 +99,7 @@ export async function detachUsersFromSpaces(pool: Pool, userIds: readonly string
         if (rowCount === 0) return;
         const ownerUserId = await getTenantOwnerUserId(client);
         if (ownerUserId === null) throw new Error("A space of a purged user has no active owner");
+        await eraseSharedMailOfUsers(client, memberUserIds);
         for (const userId of memberUserIds) {
           await eraseHealthOfDeletedAccount(client, userId);
           const counts = {
@@ -123,6 +128,21 @@ export async function detachUsersFromSpaces(pool: Pool, userIds: readonly string
               client,
               "UPDATE project_agent_guidance SET owner_user_id = $2 WHERE owner_user_id = $1",
               [userId, ownerUserId],
+            ),
+            guidanceWriters: await affected(
+              client,
+              "UPDATE project_agent_guidance SET updated_by = NULL WHERE updated_by = $1",
+              [userId],
+            ),
+            guidanceClearers: await affected(
+              client,
+              "UPDATE project_agent_guidance_versions SET cleared_by = NULL WHERE cleared_by = $1",
+              [userId],
+            ),
+            heartbeatWriters: await affected(
+              client,
+              "UPDATE project_heartbeats SET updated_by = NULL WHERE updated_by = $1",
+              [userId],
             ),
             approvals: await affected(client, "UPDATE approval_requests SET decided_by = NULL WHERE decided_by = $1", [
               userId,

@@ -4,9 +4,12 @@
   finding. The exceptions are the purge of a whole tenant (`tenantPurge`) and the move
   of a project between its owner's personal tenant and the project's space
   (`packages/data/src/projectTransfer/`), which takes whole rows from one tenant to the
-  other, and the pointer a late relation write across a personal tenant and a space is stored as in
-  `personal_space_links` (`projectTransfer/pointerEdges.ts`), because no edge crosses tenants, and the read-only copies of
-  health records a shared project shows (`projectTransfer/sharedHealthRecords/`), whose writes are no event of anybody
+  other. In `personal_space_links` alone there are further writers, because no edge crosses tenants: of the pointer a
+  late relation write is stored as, `projectTransfer/pointerEdges.ts` and, for a task closed in a moved Event,
+  `tasks/completeInMovedEvent.ts`; of the removal of a task's completion pointer, that file,
+  `tasks/taskCompletedInEventHook.ts` and `tasks/taskHostEventRouteHandlers.ts`; and of the links of mail threads added
+  to a shared project, `mail/`. All go through that table's store. The read-only copies of health records a shared
+  project shows (`projectTransfer/sharedHealthRecords/`) are written there alone, and their writes are no event of anybody
   (`docs/architecture/data-model-and-writes.md`, *One write path*).
  
 - The backend assumes the first version: the schema is `0001_baseline.sql`, edited in
@@ -102,9 +105,10 @@
   a Semp chat's `space.*` tool names, after the run actor's active `owner` membership; and a
   space named in the body of a personal route or stored in a row of the user's own personal
   tenant, after that user's active membership with the role the operation requires (`owner`
-  for the copy of an MCP server, the link of a mail thread, what is made in the space
-  from a linked one and the confirmation of an Inbox card into a space with its settle job
-  and undo, `owner` or `editor` for the attach of an Event), read again in the space's
+  for the copy of an MCP server, what is made in the space from a linked mail thread and the
+  confirmation of an Inbox card into a space with its settle job and undo, `owner` or `editor` for
+  the attach of an Event and for adding a mail thread or taking it out, any member for a `replyTo`
+  draft), read again in the space's
   transaction
   (`docs/architecture/tenancy-and-security.md`, *Trusted tenant sources*).
 - New code that reads or writes a tenant table must run in a scope established from one
@@ -136,7 +140,8 @@
   tells the caller that the foreign row exists. The one exception is a session user who is a member of the tenant that
   holds the item: a request for an item, database, property or view that the asked tenant
   does not hold and another of their tenants does, moved or not, is answered `410 item_moved` or followed
-  there (`adapter/movedItems.ts`), and a socket using its page is sent `doc:moved`.
+  there (`adapter/movedItems.ts`), a link between two of the user's spaces, which no
+  pointer can hold, is refused `409 item_link_elsewhere`, and a socket using its page is sent `doc:moved`.
 - The SQL-injection finding of `tasks/security.md` item 2 (critical) covers test code, DDL
   and trigger or function bodies. Where a statement cannot take parameters, quote inside
   Postgres (`format('%I')`, `format('%L')`) or pass the value through a table or setting.

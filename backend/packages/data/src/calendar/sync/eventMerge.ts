@@ -6,8 +6,10 @@ import {
   dayOfStart,
   EVENT_EXCEPTION_DATES_PROPERTY_KEY,
   EVENT_RECURRENCE_RULE_PROPERTY_KEY,
+  EVENT_TIME_ZONE_PROPERTY_KEY,
+  exclusionsAt,
+  isRegularEntry,
   readExceptionDates,
-  startsAt,
   withinExceptionDatesLimit,
   type LocalStart,
 } from "../syncedEventFields.js";
@@ -33,39 +35,75 @@ export interface EventMerge {
   overwritten: RemoteEventFieldKey[];
 }
 
-function daysOf(exceptionDates: readonly LocalStart[] | null): Set<string> {
-  return new Set((exceptionDates ?? []).map(dayOfStart));
+/** A version of a series as far as its `exceptionDates` are told apart. */
+interface ListedVersion {
+  exceptionDates: readonly LocalStart[] | null;
+  timeFrom: string | null;
+  timeZone: string | null;
+}
+
+/** What an entry is compared by between versions: the day of a regular one, the start of any other. */
+function keyOf(entry: LocalStart, { timeFrom, timeZone }: Omit<ListedVersion, "exceptionDates">): string {
+  return isRegularEntry(entry, timeFrom, timeZone) ? dayOfStart(entry) : entry;
+}
+
+function keysOf(version: ListedVersion): Set<string> {
+  return new Set((version.exceptionDates ?? []).map((entry) => keyOf(entry, version)));
 }
 
 /**
- * The provider's `exceptionDates` with the days the local side added since `base` and without the days it removed since
- * then; a day the provider took off its list stays off. The entries start at `timeFrom`, the merged start time. The
- * provider's list stands alone when its rule replaces one changed here or ends the series, as its days are not the
- * local rule's.
+ * The provider's `exceptionDates` with the entries the local side added since `base` and without those it removed since
+ * then; an entry the provider took off its list stays off. A regular entry is compared by its day and starts at
+ * `timeFrom`, the merged start time; any other is compared by its start. The provider's list stands alone when its rule
+ * replaces one changed here or ends the series, as its entries are not the local rule's.
  */
 export function mergeExceptionDates(
   base: Readonly<Record<string, unknown>>,
-  local: Pick<RemoteEventFields, "exceptionDates" | "recurrenceRule">,
+  local: Pick<RemoteEventFields, "exceptionDates" | "recurrenceRule" | "timeFrom" | "timeZone">,
   remote: RemoteEventFields,
   timeFrom: string | null,
 ): LocalStart[] | null {
   const remoteDates = remote.exceptionDates ?? [];
-  const provided = remote.timeFrom === timeFrom ? remoteDates : startsAt(remoteDates, timeFrom);
+  const zone = remote.timeZone;
+  const provided = remote.timeFrom === timeFrom ? remoteDates : moved(remoteDates, remote.timeFrom, timeFrom, zone);
   const baseRule = base.recurrenceRule ?? null;
   const localRuleIsLost = local.recurrenceRule !== baseRule && local.recurrenceRule !== remote.recurrenceRule;
   if (remote.recurrenceRule !== baseRule && (remote.recurrenceRule === null || localRuleIsLost)) {
-    return provided.length === 0 ? remote.exceptionDates : provided;
+    return emptied(provided, remote.exceptionDates);
   }
-  const baseDays = daysOf(readExceptionDates(base.exceptionDates));
-  const localDays = daysOf(local.exceptionDates);
-  const remoteDays = daysOf(remoteDates);
-  const kept = provided.filter((start) => !baseDays.has(dayOfStart(start)) || localDays.has(dayOfStart(start)));
-  const added = [...localDays].filter((day) => !baseDays.has(day) && !remoteDays.has(day));
+  const baseKeys = keysOf({
+    exceptionDates: readExceptionDates(base.exceptionDates),
+    timeFrom: textOf(base.timeFrom),
+    timeZone: textOf(base.timeZone),
+  });
+  const localKeys = keysOf(local);
+  const remoteKeys = keysOf(remote);
+  const merged = { timeFrom, timeZone: zone };
+  const kept = provided.filter((start) => !baseKeys.has(keyOf(start, merged)) || localKeys.has(keyOf(start, merged)));
+  const added = (local.exceptionDates ?? []).filter((entry) => {
+    const key = keyOf(entry, local);
+    return !baseKeys.has(key) && !remoteKeys.has(key);
+  });
   if (added.length === 0 && kept.length === provided.length) {
-    return provided.length === 0 ? remote.exceptionDates : provided;
+    return emptied(provided, remote.exceptionDates);
   }
-  const merged = withinExceptionDatesLimit([...kept, ...startsAt(added, timeFrom)]);
-  return merged.length === 0 ? null : merged;
+  const result = withinExceptionDatesLimit([...new Set([...kept, ...moved(added, local.timeFrom, timeFrom, zone)])]);
+  return result.length === 0 ? null : result;
+}
+
+/** `provided` as a list: `null` once every entry was dropped, the provider's own value when it named none. */
+function emptied(provided: LocalStart[], given: LocalStart[] | null): LocalStart[] | null {
+  if (provided.length > 0) return provided;
+  return given === null || given.length === 0 ? given : null;
+}
+
+function moved(
+  starts: readonly LocalStart[],
+  from: string | null,
+  to: string | null,
+  zone: string | null,
+): LocalStart[] {
+  return exclusionsAt(starts, from, to, zone) ?? [];
 }
 
 /** What makes a write one of the days a series leaves out, or of the start time they are named by. */
@@ -104,7 +142,12 @@ export function withMergedExceptionDates(
   const held = readExceptionDates(series[EVENT_EXCEPTION_DATES_PROPERTY_KEY]);
   const merged = mergeExceptionDates(
     base,
-    { exceptionDates: held, recurrenceRule: isObserver ? textOf(base.recurrenceRule) : ruleOf(series) },
+    {
+      exceptionDates: held,
+      recurrenceRule: isObserver ? textOf(base.recurrenceRule) : ruleOf(series),
+      timeFrom: textOf(series.timeFrom),
+      timeZone: textOf(series[EVENT_TIME_ZONE_PROPERTY_KEY]),
+    },
     fields,
     textOf(Object.hasOwn(patch, "timeFrom") ? patch.timeFrom : series.timeFrom),
   );

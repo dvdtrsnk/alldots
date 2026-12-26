@@ -151,6 +151,7 @@ export const ITEMS_CLASSES: PartClasses = {
         item_id: "item",
         property_id: "property",
         value: { holds: ["option"], never: "a personal property has fixed options" },
+        copied_from: { holds: ["item"], never: "names a personal Event, and the move builds these rows without it" },
       },
     },
     item_origins: {

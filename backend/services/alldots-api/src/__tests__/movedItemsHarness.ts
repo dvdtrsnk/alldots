@@ -60,12 +60,15 @@ export function movedItemsHarness() {
     adminPool = getTestPool();
     runtimePool = await createRuntimeRolePool(adminPool, "alldots_data");
     await resetDatabase(adminPool);
+    // A transfer copies the files the routes stored, so both read one root.
+    const filesDir = join(tmpdir(), `alldots-test-blobs-${randomUUID()}`);
+    process.env.FILES_STORAGE_DIR = filesDir;
     const dispatch = await createDispatcher(runtimePool, {
       passwordResetMailer: noopMailer,
       appBaseUrl: "http://localhost",
       setupToken: "unused-setup-token",
       moduleRegistry,
-      blobStorage: new LocalFsBlobStorageWriter(join(tmpdir(), `alldots-test-blobs-${randomUUID()}`)),
+      blobStorage: new LocalFsBlobStorageWriter(filesDir),
       maxFileSizeBytes: 10 * 1024 * 1024,
     });
     wireRealtimeHooks(runtimePool);

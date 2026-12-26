@@ -1158,6 +1158,13 @@ describe("tenant data export (issue #1043)", () => {
         );
       }
 
+      // Only the pairing of a member's Events writes the column.
+      const marked = await adminPool.query(
+        "UPDATE member_property_values SET copied_from = gen_random_uuid() WHERE tenant_id = $1 AND user_id = $2",
+        [space.id, owner.userId],
+      );
+      expect(marked.rowCount).toBeGreaterThan(0);
+
       const { heartbeatId, runId } = await runInTenant(space.id, () =>
         withTransaction(pool, async (client) => {
           const heartbeat = await createHeartbeat(client, {
@@ -1299,6 +1306,7 @@ describe("tenant data export (issue #1043)", () => {
       const values = linesOf("member_property_values");
       expect(values.map((row) => row.value)).toEqual(expect.arrayContaining(Object.values(ownValues)));
       expect(values.map((row) => row.user_id)).toEqual(values.map(() => owner.userId));
+      for (const row of values) expect(row).not.toHaveProperty("copied_from");
 
       const server = linesOf("items").find((row) => row.id === mcpServerItemId);
       expect(server?.properties).toMatchObject({ name: "Tools", active: true });
