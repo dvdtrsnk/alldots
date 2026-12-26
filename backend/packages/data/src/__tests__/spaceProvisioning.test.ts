@@ -23,6 +23,7 @@ let dataPool: Pool;
 const SPACE_DATABASES = [
   "calendars",
   "companies",
+  "emails",
   "events",
   "files",
   "mcpServers",
@@ -31,6 +32,7 @@ const SPACE_DATABASES = [
   "subscribedEvents",
   "systemSettings",
   "tasks",
+  "threads",
   "transcripts",
 ];
 
@@ -333,7 +335,7 @@ describe("space provisioning", () => {
       ).toEqual([]);
     });
 
-    it("attaches every heartbeat to the Calendars project and leaves the transcription trigger without an attachments relation", async () => {
+    it("attaches every heartbeat to the Calendars project and tells the transcription trigger the attachments relation", async () => {
       const owner = await newOwner("en");
       const spaceId = await createSpace(dataPool, { ownerUserId: owner.userId, name: "Family" });
 
@@ -349,7 +351,11 @@ describe("space provisioning", () => {
       );
       expect(new Set(heartbeats.rows.map((row) => row.project))).toEqual(new Set(["Calendar"]));
       const trigger = heartbeats.rows.find((row) => row.name === "Files transcription trigger");
-      expect(Object.keys(trigger?.config ?? {}).sort()).toEqual(["eventsRelationPropertyId", "filesDatabaseId"]);
+      expect(Object.keys(trigger?.config ?? {}).sort()).toEqual([
+        "attachmentsRelationPropertyId",
+        "eventsRelationPropertyId",
+        "filesDatabaseId",
+      ]);
     });
 
     it("has no relation or property that reaches Journal, Health records or Mailboxes", async () => {

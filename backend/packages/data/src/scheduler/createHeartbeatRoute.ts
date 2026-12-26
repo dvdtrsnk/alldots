@@ -1,8 +1,8 @@
 import type { Pool } from "pg";
 import { z } from "zod";
-import { lockItemTrashEpoch } from "../chokePoint/itemsStore.js";
 import { assertMemberMayWrite, withTransaction } from "../db/pool.js";
 import { NotFoundError } from "../errors.js";
+import { holdLiveProject } from "../projects/projectHold.js";
 import type { CustomRouteResult, RouteBody, RouteLocale, RouteParams } from "../customRoute.js";
 import { requireUuidParam } from "../customRoute.js";
 import { CORE_AGENT_RUN_ACTION_ID } from "./actions.js";
@@ -36,10 +36,9 @@ export function createCreateHeartbeatRouteHandler(pool: Pool, dependencies: Hear
     const heartbeat = await withTransaction(pool, async (client) => {
       assertMemberMayWrite();
       const project = await findProjectVisibleToPerson(client, projectId);
-      // The share lock makes a concurrent trash of the project wait until the heartbeat is committed.
-      if (!project || (await lockItemTrashEpoch(client, project.databaseId, project.id)) !== null) {
-        throw new NotFoundError("Project not found");
-      }
+      if (!project) throw new NotFoundError("Project not found");
+      // The share lock makes a concurrent trash or move of the project wait until the heartbeat is committed.
+      await holdLiveProject(client, project.id);
       return createHeartbeat(
         client,
         {

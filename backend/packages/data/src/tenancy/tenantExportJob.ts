@@ -50,9 +50,10 @@ export const EXPORT_EXCLUDED_TABLES = [
   "mail_sent_copies",
 ] as const;
 
-/** Columns left out of the rows of an exported table because they hold a secret a webhook is checked against. */
+/** Columns left out of the rows of an exported table: a secret a webhook is checked against, and what no route answers. */
 export const EXPORT_EXCLUDED_COLUMNS: Readonly<Record<string, readonly string[]>> = {
   mail_account_sync_state: ["graph_client_state"],
+  member_property_values: ["copied_from"],
 };
 
 /** Written to `manifest.json`. */

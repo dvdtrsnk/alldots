@@ -48,7 +48,7 @@ private extension NewItemViewModel {
 
     func handle(_ effect: NewItemEffect) {
         switch effect {
-        case .created(let itemId): createdItemId = itemId
+        case .created(let itemId, _): createdItemId = itemId
         }
     }
 }

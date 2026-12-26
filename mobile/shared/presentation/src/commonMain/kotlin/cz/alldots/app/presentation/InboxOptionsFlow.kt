@@ -3,7 +3,6 @@ package cz.alldots.app.presentation
 import cz.alldots.app.domain.InboxCard
 import cz.alldots.app.domain.InboxControl
 import cz.alldots.app.domain.InboxField
-import cz.alldots.app.domain.visibleFields
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 
@@ -30,7 +29,7 @@ internal class InboxOptionsFlow(private val context: InboxFlowContext) {
     fun prefetch() {
         val shown = model.shown?.let(model::card)
         (listOfNotNull(shown) + model.cards.take(PREFETCHED_CARDS)).distinct().forEach { card ->
-            card.visibleFields().mapNotNull { it.optionsSource }.distinct().forEach { source ->
+            model.fieldsOf(card).mapNotNull { it.optionsSource }.distinct().forEach { source ->
                 if (model.choicesKey(card.id, source) !in model.asked) fetch(card, source)
             }
         }
@@ -38,7 +37,7 @@ internal class InboxOptionsFlow(private val context: InboxFlowContext) {
 
     private fun open(cardId: String, key: String) {
         val card = model.editable(cardId)
-        val field = card?.visibleFields()?.firstOrNull { it.key == key }
+        val field = card?.let(model::fieldsOf)?.firstOrNull { it.key == key }
         if (card == null || field == null || !field.opensPicker()) return
         model.picker = InboxPickerRef(cardId, key)
         val source = field.optionsSource
@@ -57,7 +56,10 @@ internal class InboxOptionsFlow(private val context: InboxFlowContext) {
             context.host.scope.ensureActive()
             when (answer) {
                 is Answer.Rejected -> model.failed += key
-                is Answer.Done -> model.choices[key] = answer.value
+                is Answer.Done -> {
+                    model.choices[key] = answer.value
+                    model.adoptProposals()
+                }
             }
             context.render()
         }

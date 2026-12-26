@@ -28,8 +28,8 @@ export const TRANSCRIPTION_REQUEUE_HEARTBEAT = {
 const logger = createLogger("transcription");
 
 /**
- * Relation property ids are stored by the seed, not re-resolved on every fire. A tenant without Emails has no
- * attachments relation, so its trigger omits `attachmentsRelationPropertyId`.
+ * Relation property ids are stored by the seed, not re-resolved on every fire. A trigger without
+ * `attachmentsRelationPropertyId` skips no file as a mail attachment.
  */
 const filesTranscriptionTriggerConfigSchema = z.object({
   filesDatabaseId: z.string().uuid(),

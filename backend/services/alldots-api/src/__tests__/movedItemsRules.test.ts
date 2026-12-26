@@ -184,7 +184,8 @@ describe("the rules of following a moved item", () => {
     const { taskId } = z.object({ taskId: z.string() }).parse(before.body);
     const shared = await share(owner, project.id);
     const space = `/api/spaces/${shared.spaceId}`;
-    expect(await task("", 0)).toMatchObject({ space: shared.spaceId, body: { taskId } });
+    // The task stayed outside the project, so the answer names no other tenant than the asked one.
+    expect(await task("", 0)).toMatchObject({ space: null, body: { taskId } });
 
     const during = await task(space, 1);
     expect(during.status).toBeLessThan(300);
@@ -338,10 +339,19 @@ describe("the rules of following a moved item", () => {
       body: { error: { code: "space_read_only" } },
     });
     await runAsSystem("test", () => removeSpaceMember(harness.runtimePool, role));
-    expect((await rename(member, "", project.dig, "Mine", version)).status).toBe(404);
-    expect((await call(member, "GET", `/api/items/${project.dig}`)).status).toBe(404);
+    expect(await rename(member, "", project.dig, "Mine", version)).toMatchObject({
+      status: 404,
+      body: { error: { code: "not_found" } },
+    });
+    expect(await call(member, "GET", `/api/items/${project.dig}`)).toMatchObject({
+      status: 404,
+      body: { error: { code: "not_found" } },
+    });
     await takeBack(owner, project.id);
-    expect((await rename(member, space, project.dig, "Mine", version)).status).toBe(404);
+    expect(await rename(member, space, project.dig, "Mine", version)).toMatchObject({
+      status: 404,
+      body: { error: { code: "not_found" } },
+    });
   });
 
   it("answers a stranger like for an id that does not exist, on every route that follows", async () => {
@@ -442,7 +452,8 @@ describe("the rules of following a moved item", () => {
         relations: [{ propertyKey: "project", targetItemIds: ["nope"] }],
       }),
     ];
-    expect(refused.map((answer) => answer.status)).toEqual([400, 400, 400]);
+    for (const answer of refused)
+      expect(answer).toMatchObject({ status: 400, body: { error: { code: "validation_failed" } } });
   });
 
   it("keeps a link made offline to a project that was shared since, as an edge after the return", async () => {

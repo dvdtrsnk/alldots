@@ -80,7 +80,7 @@ extension SharedHabitsScreenModel {
 
     static func effect(_ effect: any SharedSDK.HabitsEffect) -> HabitsEffect {
         switch onEnum(of: effect) {
-        case .showTask(let show): .showTask(itemId: show.itemId)
+        case .showTask(let show): .showTask(itemId: show.itemId, spaceId: show.spaceId)
         case .close: .close
         }
     }
@@ -107,7 +107,8 @@ extension HabitRow {
             todayMark: item.todayMark.map(HabitMark.init),
             openDay: item.openDay,
             currentItemId: item.currentItemId,
-            days: item.days.map { HabitDayRow(date: $0.date, mark: HabitMark($0.mark)) }
+            days: item.days.map { HabitDayRow(date: $0.date, mark: HabitMark($0.mark)) },
+            spaceId: item.spaceId
         )
     }
 }

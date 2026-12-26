@@ -18,6 +18,7 @@ import { inboxTypeLockWriteHook, inboxTypeLockChangedHook } from "./inbox/inboxT
 import { inboxTypeEdgeChangedHook } from "./inbox/inboxTypeEdgeHook.js";
 import { prepareProjectWrite, projectWriteTransform } from "./projects/projectWriteTransform.js";
 import { projectPersonalPinHook } from "./projects/projectPersonalPinHook.js";
+import { pointerRivalEdgeWriteHook } from "./projectTransfer/pointerEdges.js";
 import { projectTreeEdgeDeleteHook, projectTreeEdgeWriteHook } from "./projects/projectTreeGuard.js";
 import {
   projectSpaceEdgeChangedHook,
@@ -55,7 +56,13 @@ import {
   mailboxServiceItemUpdatePreLockHook,
 } from "./mail/mailboxServiceHooks.js";
 import { sanitizeMailHtml } from "./mail/htmlSanitize.js";
-import { EMAILS_MODULE_ID, MAILBOXES_MODULE_ID } from "./seed/emailModuleKeys.js";
+import { EMAILS_MODULE_ID, MAILBOXES_MODULE_ID, THREADS_MODULE_ID } from "./seed/emailModuleKeys.js";
+import {
+  keptMailEdgeDeleteHook,
+  keptMailEdgeWriteHook,
+  keptMailItemCreateHook,
+  keptMailItemPreLockHook,
+} from "./mail/sharedMail/sharedMailWriter.js";
 import { registerItemReadProjection, registerSpaceOwnerOnlyProperties } from "./chokePoint/hooks.js";
 import { registerRelatedRowContributor } from "./chokePoint/relatedContributors.js";
 import { personMailThreadsRelatedRow } from "./mail/threadRelatedCount.js";
@@ -126,6 +133,8 @@ import { mailItemPurgeHook } from "./mail/mailPurgeHook.js";
 import {
   cancelledOccurrencePurgeHook,
   cancelledOccurrencePurgePreLockHook,
+  cancelledOccurrenceRestoreHook,
+  trashedRegularDayHook,
   cancelledOccurrenceRestorePreLockHook,
 } from "./calendar/cancelledOccurrences.js";
 import {
@@ -577,6 +586,8 @@ const itemDeleteHooks: readonly ItemDeleteHook[] = [
   // A user's or agent's trash of an Event in a read-only account calendar is refused before any other hook runs.
   accountCalendarEventDeleteHook,
   boundEventDeleteGuard,
+  // The day of a trashed exception is kept while the start it names still tells it.
+  trashedRegularDayHook,
   nextOccurrenceSeriesItemDeleteHook,
   itemSearchDeleteHook,
   // A user's or agent's trash of a Mailboxes item is refused (only the mailbox removal, as the system writer,
@@ -648,6 +659,8 @@ const itemRestoreHooks: readonly ItemRestoreHook[] = [
   remindersResyncRestoreHook,
   // A restored account calendar Event is queued for its provider again.
   eventPushItemRestoreHook,
+  // Before the push of the restore is recorded, the day is off the list of its series.
+  cancelledOccurrenceRestoreHook,
   boundEventPushItemRestoreHook,
   // A Processing proposals card returns to `proposed` when the item it refers to comes back.
   proposalReferenceItemRestoreHook,
@@ -667,6 +680,7 @@ const itemPurgeHooks: readonly ItemPurgeHook[] = [
 ];
 
 const relationEdgeWriteHooks: readonly RelationEdgeWriteHook[] = [
+  pointerRivalEdgeWriteHook,
   transcriptSpeakerEdgeWriteHook,
   threadValueEdgeWriteHook,
   libraryWatchedWithEdgeWriteHook,
@@ -767,6 +781,15 @@ for (const hook of relationEdgeWriteHooks) registerRelationEdgeWriteHook(hook);
 for (const hook of relationEdgeDeleteHooks) registerRelationEdgeDeleteHook(hook);
 for (const hook of relationEdgeChangedHooks) registerRelationEdgeChangedHook(hook);
 for (const hook of relationEdgeBeforeLinkBreakHooks) registerRelationEdgeBeforeLinkBreakHook(hook);
+
+// The mail a space keeps is written by `mail/sharedMail/` alone.
+registerItemCreateHook(keptMailItemCreateHook);
+registerRelationEdgeWriteHook(keptMailEdgeWriteHook);
+registerRelationEdgeDeleteHook(keptMailEdgeDeleteHook);
+for (const moduleId of [EMAILS_MODULE_ID, THREADS_MODULE_ID]) {
+  registerItemDeletePreLockHook(moduleId, keptMailItemPreLockHook);
+  registerItemRestorePreLockHook(moduleId, keptMailItemPreLockHook);
+}
 
 // Module-specific extensions of update, trash and approval: at most one per module.
 registerItemPatchApprovalContribution(TASKS_MODULE_ID, projectRecurrenceApproval);

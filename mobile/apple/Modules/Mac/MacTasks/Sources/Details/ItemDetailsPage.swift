@@ -81,7 +81,7 @@ struct ItemDetailsPage: View {
             .observing(session.store) { effect in
                 switch effect {
                 // An event that went into a space is not the person's own any more, and the Mac has no page of a space.
-                case .deleted, .sharedToSpace:
+                case .deleted, .sharedToSpace, .moved:
                     session.discard()
                     navigator.leave()
                 case .showPerson(let id):

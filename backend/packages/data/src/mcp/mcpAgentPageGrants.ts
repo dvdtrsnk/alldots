@@ -10,6 +10,7 @@ import {
   setProjectMcpGrant,
   type SetProjectMcpGrantInput,
 } from "./mcpGrantsAdminStore.js";
+import { holdLiveProject } from "../projects/projectHold.js";
 import { toManifestLocale } from "../manifest/catalogResolution.js";
 import type { McpConnectionErrorReason } from "./mcpConnectionError.js";
 import {
@@ -97,7 +98,7 @@ export async function listMcpToolGrantsForProject(
        LEFT JOIN project_mcp_grants g ON g.mcp_tool_registration_id = r.id AND g.project_item_id = $2
        LEFT JOIN mcp_server_connection_state c ON c.mcp_server_item_id = r.mcp_server_item_id
       WHERE r.active = true
-      ORDER BY s.properties ->> 'name', r.tool_name`,
+      ORDER BY s.properties ->> 'name', r.tool_name, r.id`,
     [mcpServersDatabase.id, projectItemId],
   );
 
@@ -132,6 +133,7 @@ export async function setProjectMcpGrantForAgentPage(
   client: PoolClient,
   input: SetProjectMcpGrantInput,
 ): Promise<ProjectMcpGrant> {
+  await holdLiveProject(client, input.projectItemId);
   return setProjectMcpGrant(client, input);
 }
 
