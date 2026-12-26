@@ -123,6 +123,23 @@ Exact changes in `issues/items/sp-09838d58-02a7-4449-ae5b-3ebc3f79698d.md`:
 
 - ````` the dry run counts it, and every member reads the record whole. ````` became ````` the dry run counts it, and once the job of the record has run, every member reads the record whole. `````
 
+## A viewer is refused by their role (2026-12-26)
+
+Question: the record gave a viewer who writes to a copy `403 health_record_locked`, like every other member. `docs/architecture/tenancy-and-security.md` (*Edge check*, *Viewers*) refuses a viewer before the item is looked at. Which refusal does a viewer get? Asked by the controller before the merge of PR #2575.
+
+- **`403 space_read_only`, as at any item of the space** (chosen). It is true of the viewer whatever the item is, and nothing is written in either case. *`health_record_locked` for a viewer too* is rejected: the check of the role would have to let a viewer through to the item first, on every write route and in every entry point of the choke point, for another word in the same refusal.
+- It goes by the role alone. The person the record belongs to may have become a viewer since, and then gets the refusal of a viewer too. It also holds for a transcription (step 2) and for a creation in Health records (step 3).
+- The contract for the clients says the same. sp-82e201e5-b328-4b06-bf68-fca4ec89c5d3 only maps `health_record_locked` to a refusal of its own and stays as it is.
+
+Exact changes in `issues/items/sp-09838d58-02a7-4449-ae5b-3ebc3f79698d.md`:
+
+- ````` its files, relations and trash is `403 health_record_locked`, for every member and for the person it belongs to: they change the original. ````` became ````` its files, relations and trash is `403 health_record_locked`, for every member who may write, also for the person it belongs to: they change the original. A viewer gets `403 space_read_only` as everywhere, whoever the record belongs to, and also where steps 2 and 3 name `health_record_locked`: the role is checked before the item is looked at. `````
+- ````` - Every write of an editor, a viewer and the person themselves to the copy, its files, its page over the socket, and a creation in the space's Health records is `403 health_record_locked` and changes nothing; a link ````` became ````` - Every write of an editor and the person themselves (owner or editor) to the copy, its files, its page over the socket, and a creation in the space's Health records is `403 health_record_locked` and changes nothing; a viewer is refused there as at any item of the space, `403 space_read_only`, and changes nothing. A link `````
+
+Exact changes in `issues/decisions/sp-8f57fc03-6223-440a-a6b1-525a9f722da6-client-contract.md`:
+
+- ````` A write is `403 health_record_locked`, a creation in the space's Health records too; an owner ````` became ````` A write is `403 health_record_locked`, a creation in the space's Health records too, and for a viewer both are `403 space_read_only` as at any item; an owner `````
+
 ## Actor and model
 
-Actor: claude-delegated-by-david, in thr_i2njp3g943 for the controller thr_47nas5ebvw. Model: claude-opus-5-6. Date: 2026-12-25, *One transaction per tenant, and what a stop leaves*, *Who delivers an attached health record*, *What the settle step serves, and bytes that outlive their rows*, *A consent given while the job of a leave runs*, *The settle step queues the jobs that make the copies* and *What the log of a failed copy never contains* 2026-12-26.
+Actor: claude-delegated-by-david, in thr_i2njp3g943 for the controller thr_47nas5ebvw. Model: claude-opus-5-6. Date: 2026-12-25, *One transaction per tenant, and what a stop leaves*, *Who delivers an attached health record*, *What the settle step serves, and bytes that outlive their rows*, *A consent given while the job of a leave runs*, *The settle step queues the jobs that make the copies*, *What the log of a failed copy never contains* and *A viewer is refused by their role* 2026-12-26.
