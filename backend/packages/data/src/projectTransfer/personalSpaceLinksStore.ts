@@ -344,6 +344,32 @@ export async function confirmMailThreadLink(
   return (rowCount ?? 0) > 0;
 }
 
+/** The threads' pointers to the space that stand for an edge to a task or a file of it. */
+export async function listThreadContentPointers(
+  client: PoolClient,
+  spaceTenantId: string,
+): Promise<{ key: "tasks" | "attachments"; threadItemId: string; targetId: string }[]> {
+  const { rows } = await client.query<{ relation_key: "tasks" | "attachments"; item_a: string; item_b: string }>(
+    `SELECT relation_key, item_a, item_b FROM personal_space_links
+      WHERE tenant_id = app_tenant_default() AND database_key = 'threads' AND relation_key IN ('tasks', 'attachments')
+        AND item_a_tenant_id = tenant_id AND item_b_tenant_id = $1
+      ORDER BY id`,
+    [spaceTenantId],
+  );
+  return rows.map((row) => ({ key: row.relation_key, threadItemId: row.item_a, targetId: row.item_b }));
+}
+
+/** Drops what an add noted on the project links to the space; it means nothing once the link becomes an edge. */
+export async function clearMailThreadLinkAddState(client: PoolClient, spaceTenantId: string): Promise<number> {
+  const { rowCount } = await client.query(
+    `UPDATE personal_space_links SET metadata = metadata - 'askedAt' - 'pending' - 'intoThreadId' - 'pointer'
+      WHERE tenant_id = app_tenant_default() AND database_key = 'threads' AND relation_key = 'project'
+        AND item_b_tenant_id = $1`,
+    [spaceTenantId],
+  );
+  return rowCount ?? 0;
+}
+
 export async function listMailThreadLinks(
   client: PoolClient,
   filter: { threadItemIds?: readonly string[]; spaceId?: string; projectId?: string },
@@ -358,6 +384,28 @@ export async function listMailThreadLinks(
     [filter.threadItemIds ?? null, filter.spaceId ?? null, filter.projectId ?? null],
   );
   return rows.map((row) => ({ threadItemId: row.item_a, spaceId: row.item_b_tenant_id, projectId: row.item_b }));
+}
+
+/**
+ * The thread links to `spaceId` that have no finished add: those no request asked for, which is what a move of a
+ * project cut from a `Threads.project` edge, and those whose add is still `pending`. In order of thread and project, after
+ * `after`.
+ */
+export async function listUnaddedMailThreadPointers(
+  client: PoolClient,
+  spaceId: string,
+  page: { after: MailThreadLink | null; limit: number },
+): Promise<(MailThreadLink & { pending: boolean })[]> {
+  const { rows } = await client.query<{ item_a: string; item_b: string; pending: boolean }>(
+    `SELECT item_a, item_b, metadata ? 'pending' AS pending FROM personal_space_links
+      WHERE tenant_id = app_tenant_default() AND database_key = 'threads' AND relation_key = 'project'
+        AND item_a_tenant_id = tenant_id AND item_b_tenant_id = $1
+        AND (metadata->>'askedAt' IS NULL OR metadata ? 'pending')
+        AND ($2::uuid IS NULL OR (item_a, item_b) > ($2, $3::uuid))
+      ORDER BY item_a, item_b LIMIT $4`,
+    [spaceId, page.after?.threadItemId ?? null, page.after?.projectId ?? null, page.limit],
+  );
+  return rows.map((row) => ({ threadItemId: row.item_a, spaceId, projectId: row.item_b, pending: row.pending }));
 }
 
 /**

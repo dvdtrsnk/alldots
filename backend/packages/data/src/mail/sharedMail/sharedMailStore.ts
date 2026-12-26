@@ -232,3 +232,38 @@ export async function deleteSharedMailContributions(
   );
   return result.rowCount !== 0;
 }
+
+/**
+ * Deletes every record of the space in scope about who added what, and returns the sources with how many kept messages
+ * stood for one of a member.
+ */
+export async function takeSharedMailRecords(
+  client: PoolClient,
+): Promise<{ sources: SharedMailSource[]; contributions: number }> {
+  const contributions = await client.query("DELETE FROM shared_mail_messages WHERE tenant_id = app_tenant_default()");
+  const sources = await client.query(
+    `DELETE FROM shared_mail_sources WHERE tenant_id = app_tenant_default() RETURNING ${SOURCE_COLUMNS}`,
+  );
+  return {
+    sources: sources.rowCount === 0 ? [] : sources.rows.map(toSource),
+    contributions: contributions.rowCount ?? 0,
+  };
+}
+
+/** The members' conversations of which a kept message has its snippet only. */
+export async function listUnfilledSourceThreads(
+  client: PoolClient,
+): Promise<{ userId: string; sourceThreadId: string }[]> {
+  const { rows } = await client.query(
+    `SELECT DISTINCT s.user_id, src.source_thread_id FROM shared_mail_messages s
+       JOIN mail_message_meta m ON m.tenant_id = s.tenant_id AND m.item_id = s.email_id AND m.content_state = 'index'
+       JOIN shared_mail_sources src ON src.tenant_id = s.tenant_id AND src.thread_id = m.thread_id
+         AND src.user_id = s.user_id AND src.removed_at IS NULL
+      WHERE s.tenant_id = app_tenant_default()
+      ORDER BY s.user_id, src.source_thread_id`,
+  );
+  return rows.map((raw) => {
+    const row = z.object({ user_id: z.uuid(), source_thread_id: z.uuid() }).parse(raw);
+    return { userId: row.user_id, sourceThreadId: row.source_thread_id };
+  });
+}

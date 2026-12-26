@@ -52,6 +52,7 @@ const messageRow = z.object({
   body: z.string(),
   date: z.string().nullable(),
   attachments: z.array(attachmentRow),
+  mailboxless: z.boolean(),
 });
 
 export interface SourceMessage {
@@ -69,6 +70,7 @@ export interface SourceMessage {
   body: string;
   date: string | null;
   attachments: SourceAttachment[];
+  mailboxless: boolean;
 }
 
 /** What makes a message the same one in two mailboxes. */
@@ -84,6 +86,32 @@ export async function listThreadEmailIds(client: PoolClient, threadId: string): 
   return rows.map((row) => row.item_id);
 }
 
+const FOLDER_DEFINITION_CTE = `WITH folder_definition AS (
+       SELECT rd.id, rd.property_id_a = p.id AS email_is_a
+         FROM properties p JOIN relation_definitions rd ON p.id IN (rd.property_id_a, rd.property_id_b)
+        WHERE p.database_id = $2 AND p.key = 'folder'
+     )`;
+
+/** The messages that may be kept, as `m` with its item `i`, in a statement with the CTE above; `$2` is the Emails database. */
+const KEPT_MESSAGES_FROM = `FROM mail_message_meta m
+     JOIN items i ON i.tenant_id = m.tenant_id AND i.id = m.item_id AND i.database_id = $2 AND i.deleted_at IS NULL
+     LEFT JOIN LATERAL (
+       SELECT count(*) AS held,
+         bool_and(COALESCE(folder.properties->>'specialPurpose' IN ('junk', 'trash', 'drafts'), false)) AS only_aside,
+         bool_or(COALESCE(folder.properties->>'specialPurpose' IN ('junk', 'trash', 'drafts'), false)) AS any_aside
+  FROM folder_definition fd
+       JOIN item_relations r ON r.tenant_id = m.tenant_id AND r.relation_definition_id = fd.id
+         AND (CASE WHEN fd.email_is_a THEN r.item_a ELSE r.item_b END) = m.item_id
+       JOIN items folder ON folder.tenant_id = m.tenant_id AND folder.deleted_at IS NULL
+         AND folder.id = CASE WHEN fd.email_is_a THEN r.item_b ELSE r.item_a END
+     ) f ON true
+     LEFT JOIN mail_account_sync_state account ON account.tenant_id = m.tenant_id AND account.item_id = m.mailbox_item_id
+     WHERE m.tenant_id = app_tenant_default()
+       -- A Gmail message in Trash or Junk keeps its labels, which are folders too.
+       AND NOT (f.held > 0 AND CASE WHEN account.sync_mode = 'gmail_api' THEN f.any_aside ELSE f.only_aside END)
+       AND NOT EXISTS (SELECT 1 FROM mail_drafts d
+                        WHERE d.tenant_id = m.tenant_id AND d.email_item_id = m.item_id AND d.sent_at IS NULL)`;
+
 /**
  * The messages of the thread that may be kept, oldest first. A message is left out while it is an unsent draft, and
  * when each folder that holds it is Junk, Trash or Drafts; a message in no folder is one.
@@ -91,13 +119,9 @@ export async function listThreadEmailIds(client: PoolClient, threadId: string): 
 export async function listKeptSourceMessages(client: PoolClient, threadId: string): Promise<SourceMessage[]> {
   const { emailsDatabaseId } = await resolveMailModuleIds(client);
   const { rows } = await client.query(
-    `WITH folder_definition AS (
-       SELECT rd.id, rd.property_id_a = p.id AS email_is_a
-         FROM properties p JOIN relation_definitions rd ON p.id IN (rd.property_id_a, rd.property_id_b)
-        WHERE p.database_id = $2 AND p.key = 'folder'
-     )
+    `${FOLDER_DEFINITION_CTE}
      SELECT m.item_id AS email_id, m.message_id, m.in_reply_to, m."references", m.envelope, m.preview_text,
-       m.content_state, m.message_kind,
+       m.content_state, m.message_kind, m.mailbox_item_id IS NULL AS mailboxless,
        COALESCE(i.properties->>'name', '') AS subject, COALESCE(i.properties->>'sender', '') AS sender,
        COALESCE(i.properties->>'recipients', '') AS recipients, COALESCE(i.properties->>'body', '') AS body,
        NULLIF(i.properties->>'date', '') AS date,
@@ -107,24 +131,8 @@ export async function listKeptSourceMessages(client: PoolClient, threadId: strin
            'providerPart', a.provider_part) ORDER BY a.filename, a.id)
          FROM mail_attachments a LEFT JOIN blobs b ON b.tenant_id = a.tenant_id AND b.id = a.blob_id
         WHERE a.tenant_id = m.tenant_id AND a.message_item_id = m.item_id), '[]'::jsonb) AS attachments
-     FROM mail_message_meta m
-     JOIN items i ON i.tenant_id = m.tenant_id AND i.id = m.item_id AND i.database_id = $2 AND i.deleted_at IS NULL
-     LEFT JOIN LATERAL (
-       SELECT count(*) AS held,
-         bool_and(COALESCE(folder.properties->>'specialPurpose' IN ('junk', 'trash', 'drafts'), false)) AS only_aside,
-         bool_or(COALESCE(folder.properties->>'specialPurpose' IN ('junk', 'trash', 'drafts'), false)) AS any_aside
-       FROM folder_definition fd
-       JOIN item_relations r ON r.tenant_id = m.tenant_id AND r.relation_definition_id = fd.id
-         AND (CASE WHEN fd.email_is_a THEN r.item_a ELSE r.item_b END) = m.item_id
-       JOIN items folder ON folder.tenant_id = m.tenant_id AND folder.deleted_at IS NULL
-         AND folder.id = CASE WHEN fd.email_is_a THEN r.item_b ELSE r.item_a END
-     ) f ON true
-     LEFT JOIN mail_account_sync_state account ON account.tenant_id = m.tenant_id AND account.item_id = m.mailbox_item_id
-     WHERE m.tenant_id = app_tenant_default() AND m.thread_id = $1
-       -- A Gmail message in Trash or Junk keeps its labels, which are folders too.
-       AND NOT (f.held > 0 AND CASE WHEN account.sync_mode = 'gmail_api' THEN f.any_aside ELSE f.only_aside END)
-       AND NOT EXISTS (SELECT 1 FROM mail_drafts d
-                        WHERE d.tenant_id = m.tenant_id AND d.email_item_id = m.item_id AND d.sent_at IS NULL)
+     ${KEPT_MESSAGES_FROM}
+       AND m.thread_id = $1
      ORDER BY NULLIF(i.properties->>'date', '') NULLS FIRST, m.item_id`,
     [threadId, emailsDatabaseId],
   );
@@ -145,8 +153,21 @@ export async function listKeptSourceMessages(client: PoolClient, threadId: strin
       body: row.body,
       date: row.date,
       attachments: row.attachments,
+      mailboxless: row.mailboxless,
     };
   });
+}
+
+/** Of the threads named, those with a message that may be kept. */
+export async function listThreadsWithKeptMessages(client: PoolClient, threadIds: readonly string[]): Promise<string[]> {
+  const { emailsDatabaseId } = await resolveMailModuleIds(client);
+  const { rows } = await client.query<{ thread_id: string }>(
+    `${FOLDER_DEFINITION_CTE}
+     SELECT DISTINCT m.thread_id ${KEPT_MESSAGES_FROM}
+       AND m.thread_id = ANY($1::uuid[])`,
+    [[...threadIds], emailsDatabaseId],
+  );
+  return rows.map((row) => row.thread_id);
 }
 
 /** The live thread of the id or of the one it was merged into, and every id merged into it. */

@@ -145,7 +145,8 @@ event_item_id, space_tenant_id, space_event_id)`: an offer to merge a personal E
   that member, in separate transactions. What crosses is the conversation the member added: the messages with their
   headers but Bcc, bodies and attachments, as copies with blobs of the space. No Bcc, draft, message only in Junk or
   Trash, flag, folder, label, mailbox, credential, signal, summary or personal link crosses. No other member causes a
-  read of the adder's mailbox. Taking a conversation out, or erasing the adder's account, erases every copy no other
+  read of the adder's mailbox, with one exception: when the owner ends the sharing of a project, each member's bodies
+  never read are asked for once more before the space is gone (`fetchKeptBodies`). Taking a conversation out, or erasing the adder's account, erases every copy no other
   member's source holds, past the trash, files included.
 - `project_transfer_blobs` and `project_transfer_pages` are tenant tables of a personal tenant that hold what a
   transfer prepared. The page rows of a share stay until its return, which finds by them the originals of items purged
@@ -377,6 +378,7 @@ The move makes the space `deleting`, which answers them as a space that does not
   set another place for an item the space keeps under its root, the pointer's edge takes the place of the root's. A row that was parked returns when what it names still exists (a grant of a tool only when nothing of
   its project waits for the owner), a newer row with the same key wins,
   and what does not return is counted by kind in `project_transfers.unrestored_counts`.
+  The mail the space keeps comes back with them (*Mail of a shared project* in `domain-mail-and-inbox.md`).
 - **The space is left empty.** The purge of a space whose project went back first checks for an item or a database that
   the seed did not make. When there is one it logs `project_space_not_empty` and purges nothing in that run: it moves
   what is left the same way for an `active` owner, and waits while the account is not active. It also waits, logging
