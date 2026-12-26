@@ -181,22 +181,7 @@ describe("sharing a project with conversations", () => {
     }
   });
 
-  it.each([
-    ["before the source was opened", false],
-    ["before the link was confirmed", true],
-  ])("finishes an add it had stopped %s, and gives each conversation once", async (_name, opened) => {
-    await admin.query(
-      `UPDATE personal_space_links
-          SET metadata = jsonb_build_object('pointer', true, 'pending', true, 'askedAt', now())
-        WHERE tenant_id = $1 AND item_a = $2 AND relation_key = 'project'`,
-      [owner.tenantId, linked.threadItemId],
-    );
-    if (!opened) {
-      await admin.query("DELETE FROM shared_mail_sources WHERE tenant_id = $1 AND source_thread_id = $2", [
-        shared.spaceId,
-        linked.threadId,
-      ]);
-    }
+  async function runShareStep() {
     const [transfer] = await transfersOf(admin, project);
     const step = TRANSFER_STEPS.share.settle.find((row) => row.name === "shareProjectMail");
     await step!.run({
@@ -214,6 +199,41 @@ describe("sharing a project with conversations", () => {
       bytes: async () => {},
       storage: transferStorages(),
     });
+  }
+
+  it("leaves a conversation that was taken out as it is, though its link is not deleted yet", async () => {
+    await admin.query(
+      "UPDATE personal_space_links SET metadata = '{}' WHERE tenant_id = $1 AND item_a = $2 AND relation_key = 'project'",
+      [owner.tenantId, linked.threadItemId],
+    );
+    await admin.query(
+      "UPDATE shared_mail_sources SET removed_at = now() WHERE tenant_id = $1 AND source_thread_id = $2",
+      [shared.spaceId, linked.threadId],
+    );
+
+    await runShareStep();
+
+    expect(await count(shared.spaceId, "shared_mail_sources WHERE tenant_id = $1 AND removed_at IS NULL")).toBe(1);
+    await admin.query("UPDATE shared_mail_sources SET removed_at = NULL WHERE tenant_id = $1", [shared.spaceId]);
+  });
+
+  it.each([
+    ["before the source was opened", false],
+    ["before the link was confirmed", true],
+  ])("finishes an add it had stopped %s, and gives each conversation once", async (_name, opened) => {
+    await admin.query(
+      `UPDATE personal_space_links
+          SET metadata = jsonb_build_object('pointer', true, 'pending', true, 'askedAt', now())
+        WHERE tenant_id = $1 AND item_a = $2 AND relation_key = 'project'`,
+      [owner.tenantId, linked.threadItemId],
+    );
+    if (!opened) {
+      await admin.query("DELETE FROM shared_mail_sources WHERE tenant_id = $1 AND source_thread_id = $2", [
+        shared.spaceId,
+        linked.threadId,
+      ]);
+    }
+    await runShareStep();
     await copyConversations(admin, pool);
 
     expect((await spaceThreads()).threads).toHaveLength(2);
@@ -576,6 +596,27 @@ describe("a return after the owner deleted the conversation", () => {
         [received.threadItemId, root],
       ),
     ).toBe(1);
+  });
+
+  it("does not bring back a message the owner moved to the mailbox's Trash from a thread that stays", async () => {
+    const { world } = owner;
+    const root = await world.run(
+      async () =>
+        (await world.cp.createItem({ databaseId: world.databaseId("projects"), properties: { name: "Partly" } })).id,
+    );
+    const first = await receive(owner, { id: "<stays@x>", day: 11 });
+    const second = await receive(owner, { id: "<binned-one@x>", day: 12, refs: ["<stays@x>"] });
+    expect(second.threadId).toBe(first.threadId);
+    await world.link("threads", "project", first.threadItemId, root);
+    await shareWithEditor(admin, pool, owner, root, member);
+    await copyConversations(admin, pool);
+    await moveToMailboxTrash(second.emailId);
+
+    await bringBack(root);
+
+    expect(
+      await count(owner.tenantId, "mail_message_meta WHERE tenant_id = $1 AND thread_id = $2", [first.threadId]),
+    ).toBe(2);
   });
 
   it("takes the owner's thread out of the trash when its messages are live", async () => {

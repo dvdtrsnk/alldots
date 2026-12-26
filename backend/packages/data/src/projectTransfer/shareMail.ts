@@ -68,19 +68,27 @@ async function addLinkedThread(
 ): Promise<void> {
   const threadId = await withTransaction(pool, (client) => readLinkedThreadId(client, link));
   if (threadId === null) return;
+  const thread = await withTransaction(pool, (client) => readThreadWithAliases(client, threadId));
+  if (thread === null) return;
+  const { ownerUserId: userId, spaceTenantId: spaceId } = transfer;
   if (link.pending) {
-    const thread = await withTransaction(pool, (client) => readThreadWithAliases(client, threadId));
-    if (thread === null) return;
-    const { ownerUserId: userId, spaceTenantId: spaceId } = transfer;
     await reconcileThreadAdds(pool, { userId, spaceId, role: "owner", thread });
     return;
   }
+  // A source that was taken out stays so, also while its link is not deleted yet.
+  const filter = { userId, sourceThreadIds: thread.ids, projectId: link.projectId, includeRemoved: true };
+  const sources = await inKeptSpace(spaceId, userId, "owner", () =>
+    withTransaction(pool, (client) => listSharedMailSources(client, filter)),
+  );
+  if (sources.length > 0) return;
   try {
     await addThreadToSpaceProject(pool, {
       userId: transfer.ownerUserId,
       requestedThreadId: threadId,
       spaceId: transfer.spaceTenantId,
       projectId: link.projectId,
+      // The owner may have taken the thread out since the link was listed.
+      onlyLinked: true,
     });
   } catch (error) {
     const expected =

@@ -9,11 +9,7 @@ import { createActionQueueAffinity } from "../scheduler/actions.js";
 import { lockMailThreadMutation } from "../mail/mailThreadMutationGuard.js";
 import { trashUnplacedAtBodyEnd } from "../mail/mailboxlessThreads.js";
 import { touchMailThreads } from "../mail/mailThreadChanges.js";
-import {
-  listKeptSourceMessages,
-  listThreadsWithKeptMessages,
-  readThreadWithAliases,
-} from "../mail/sharedMail/personalConversation.js";
+import { listThreadsWithKeptMessages, readThreadWithAliases } from "../mail/sharedMail/personalConversation.js";
 import { getSharedMailRuntime, handleShareMailThreadTask } from "../mail/sharedMail/shareMailThreadJob.js";
 import {
   listUnfilledSourceThreads,
@@ -120,15 +116,27 @@ async function readLiveOwnThread(client: PoolClient, sourceThreadId: string): Pr
 const messageKey = (messageId: string, sender: string | null, date: string | null): string =>
   JSON.stringify([messageId, sender, date]);
 
-/** The messages of the threads that may be kept, by what makes a message the same one in two mailboxes. */
+/**
+ * Every message of the threads, one in the trash included, by what makes a message the same one in two mailboxes: what
+ * the owner deleted is not missing, and does not come back.
+ */
 async function readOwnMessages(client: PoolClient, threadIds: readonly string[]): Promise<Map<string, string>> {
-  const own = new Map<string, string>();
-  for (const threadId of threadIds) {
-    for (const message of await listKeptSourceMessages(client, threadId)) {
-      own.set(messageKey(message.messageId, normalized(message.envelope.from?.address), message.date), message.emailId);
-    }
-  }
-  return own;
+  const { rows } = await client.query<{
+    item_id: string;
+    message_id: string;
+    sender: string | null;
+    date: string | null;
+  }>(
+    `SELECT m.item_id, m.message_id, m.envelope->'from'->>'address' AS sender,
+            NULLIF(i.properties->>'date', '') AS date
+       FROM mail_message_meta m
+       JOIN items i ON i.tenant_id = m.tenant_id AND i.id = m.item_id
+      WHERE m.tenant_id = app_tenant_default() AND m.thread_id = ANY($1::uuid[])
+      ORDER BY i.deleted_at IS NULL, m.item_id`,
+    [[...threadIds]],
+  );
+  // Of two that are the same, the live one stands for it.
+  return new Map(rows.map((row) => [messageKey(row.message_id, normalized(row.sender), row.date), row.item_id]));
 }
 
 const dateOf = (items: ReadonlyMap<string, ReturnedItem>, itemId: string): string | null => {

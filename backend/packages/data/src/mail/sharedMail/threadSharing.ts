@@ -189,6 +189,8 @@ interface AskedAdd {
   spaceId: string;
   projectId: string;
   intoThreadId?: string;
+  /** Finishes what a link already says: nothing is added once that link is gone. */
+  onlyLinked?: boolean;
 }
 
 async function readAddedThread(pool: Pool, threadId: string) {
@@ -255,12 +257,16 @@ export async function addThreadToSpaceProject(pool: Pool, add: AskedAdd): Promis
     if (membership === null) throw new NotFoundError("Not found");
     if (membership.role === "viewer") throw spaceReadOnlyError();
     const link = { threadItemId: current.itemId, spaceId, projectId };
+    if (add.onlyLinked) {
+      const filter = { threadItemIds: [current.itemId], spaceId, projectId };
+      if ((await listMailThreadLinks(client, filter)).length === 0) return null;
+    }
     const { inserted, askedAt } = await upsertMailThreadLink(client, link, intoThreadId);
     if (inserted) announceMailThreadChanged(client, current.threadId);
     await enqueueShareMailThread(client, { spaceId, threadId: current.threadId });
     return askedAt;
   });
-  return completeAdd(pool, add, askedAt);
+  return askedAt === null ? null : completeAdd(pool, add, askedAt);
 }
 
 /** An add the space refuses for good: nothing left to share, or no live project to share it to. */
