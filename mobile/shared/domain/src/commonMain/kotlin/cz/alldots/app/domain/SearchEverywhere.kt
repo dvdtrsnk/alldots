@@ -51,7 +51,9 @@ class SearchEverywhere(
             when (val found = own.await()) {
                 is RepositoryResult.Failure -> found
                 is RepositoryResult.Content -> {
-                    val matched = reads.any { (_, read) -> (read as? RepositoryResult.Content)?.value.orEmpty().isNotEmpty() }
+                    val matched = reads.any { (_, read) ->
+                        (read as? RepositoryResult.Content)?.value.orEmpty().isNotEmpty()
+                    }
                     val originals = if (matched) spaces.originals() else emptyMap()
                     RepositoryResult.Content(merged(found.value, reads, originals, scope))
                 }
@@ -83,21 +85,32 @@ class SearchEverywhere(
                 }
             }
             val lists = listOf(ownGroup?.results.orEmpty()) + ofSpaces.map { it.second }
-            val results = mutableListOf<SearchResult>()
-            val seen = mutableSetOf<String>()
-            for (place in 0 until (lists.maxOfOrNull { it.size } ?: 0)) {
-                for (list in lists) {
-                    val result = list.getOrNull(place) ?: continue
-                    val id = result.itemId ?: result.threadId
-                    val copy = result.itemId?.let(originals::get)?.let { it in ownIds } == true
-                    if (copy || (id != null && !seen.add(id))) dropped++ else results += result
-                }
-            }
+            val (results, duplicates) = interleave(lists, originals, ownIds)
+            dropped += duplicates
             val total = (ownGroup?.total ?: 0) +
                 found.sumOf { (_, groups) -> groups.firstOrNull { it.type == type }?.total ?: 0 }
             SearchGroup(type, total - dropped, results.take(searchLimit(scope)))
         }
         return SearchAnswer(groups.filter { it.results.isNotEmpty() }, unavailable)
+    }
+
+    private fun interleave(
+        lists: List<List<SearchResult>>,
+        originals: Map<String, String>,
+        ownIds: Set<String>,
+    ): Pair<List<SearchResult>, Int> {
+        val results = mutableListOf<SearchResult>()
+        val seen = mutableSetOf<String>()
+        var dropped = 0
+        for (place in 0 until (lists.maxOfOrNull { it.size } ?: 0)) {
+            for (list in lists) {
+                val result = list.getOrNull(place) ?: continue
+                val id = result.itemId ?: result.threadId
+                val copy = result.itemId?.let(originals::get)?.let { it in ownIds } == true
+                if (copy || (id != null && !seen.add(id))) dropped++ else results += result
+            }
+        }
+        return results to dropped
     }
 
     private fun SearchResult.of(space: Space): SearchResult = copy(

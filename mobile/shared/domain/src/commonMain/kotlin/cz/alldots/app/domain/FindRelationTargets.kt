@@ -50,7 +50,9 @@ class FindRelationTargets(private val reads: CollectionReads) {
         tree.ids.mapNotNull { id ->
             val project = tree.node(id)?.takeIf { !it.closed && !it.system && !it.readOnly }
                 ?: return@mapNotNull null
-            RelationTarget(id, target.key, project.title, project.color, tree.pathOf(id), project.tenant, project.shared)
+            RelationTarget(
+                id, target.key, project.title, project.color, tree.pathOf(id), project.tenant, project.shared,
+            )
                 .takeIf { it.path.pathMatches(text) }
         }.take(LIMIT)
     }

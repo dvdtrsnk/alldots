@@ -124,14 +124,13 @@ class FakeSharedCopies : SharedCopiesRepository {
     override suspend fun spacesShowing(originalId: String): Set<String> = shownIn
 
     override suspend fun takeOut(
-        tenant: Tenant,
+        item: ItemAddress,
         spaceId: String,
-        itemId: String,
         propertyKey: String,
         targetId: String,
         recordId: String,
     ): RepositoryResult<Unit> {
-        calls += "takeOut:$spaceId:$itemId:$propertyKey:$targetId:$recordId"
+        calls += "takeOut:$spaceId:${item.itemId}:$propertyKey:$targetId:$recordId"
         return takeOutAnswer
     }
 }

@@ -2,6 +2,7 @@ package cz.alldots.app.presentation
 
 import cz.alldots.app.domain.CollectionReads
 import cz.alldots.app.domain.FieldValue
+import cz.alldots.app.domain.ItemAddress
 import cz.alldots.app.domain.ItemDetail
 import cz.alldots.app.domain.RECORD_TASKS_KEY
 import cz.alldots.app.domain.SharedCopiesRepository
@@ -136,9 +137,8 @@ internal class ItemRecordFlow(
         job = scope.launch {
             val removed = answer {
                 source.takeOut(
-                    removal.tenant,
+                    ItemAddress(removal.itemId, removal.tenant),
                     removal.spaceId,
-                    removal.itemId,
                     removal.propertyKey,
                     removal.targetId,
                     removal.recordId,

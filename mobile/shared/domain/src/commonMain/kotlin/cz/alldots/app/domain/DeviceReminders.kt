@@ -350,7 +350,9 @@ class LoadDeviceReminders(
     ): RepositoryResult<List<CalendarWindow>> = coroutineScope {
         val reads = windows(today).map { (from, to) -> async { source.window(from, to) } }.awaitAll()
         val failure = reads.firstOrNull { it is RepositoryResult.Failure } as? RepositoryResult.Failure
-        failure ?: RepositoryResult.Content(reads.filterIsInstance<RepositoryResult.Content<CalendarWindow>>().map { it.value })
+        failure ?: RepositoryResult.Content(
+            reads.filterIsInstance<RepositoryResult.Content<CalendarWindow>>().map { it.value },
+        )
     }
 
     /** The calendar windows of every month from the day before [today] to the last day an event can remind from. */
