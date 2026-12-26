@@ -376,40 +376,40 @@ describe("a meeting with guests whose last push was given up", () => {
 });
 
 describe("a day of another project that the provider's series lost", () => {
-  it("reports nothing overwritten when the waiting change holds what the series holds", async () => {
+  it("names as overwritten only what the waiting change held beside the series' content", async () => {
     const fake = provider();
     const { owner, accountId, day } = await moveSeriesWithDayElsewhere(fake, "2027-01-13");
     const eventsDatabase = (
       await rows("SELECT id FROM databases WHERE tenant_id = $1 AND owner_module_id = 'events'", [owner.tenantId])
     )[0]!.id as string;
-    const describeAs = (description: string | null) =>
+    await runInTenant(owner.tenantId, () =>
       createChokePoint(pool).updateItem(
-        { databaseId: eventsDatabase, itemId: day, propertiesPatch: { description } },
+        { databaseId: eventsDatabase, itemId: day, propertiesPatch: { description: "Mine" } },
         owner.userId,
         owner.userId,
         USER,
-      );
-    await runInTenant(owner.tenantId, async () => {
-      await describeAs("Draft");
-      await describeAs(null);
-    });
+      ),
+    );
+    // The provider refused the write once, because its series had changed.
+    await admin.query(
+      `UPDATE calendar_event_push_state SET last_error_code = 'seriesChanged'
+        WHERE tenant_id = $1 AND event_item_id = $2`,
+      [owner.tenantId, day],
+    );
     const master = fake.event("work", "weekly");
     fake.putEvent("work", {
       ...master,
       etag: '"weekly-lost"',
-      fields: { ...master.fields, exceptionDates: ["2027-01-13T08:00"] },
+      fields: { ...master.fields, recurrenceRule: "FREQ=WEEKLY;BYDAY=TH" },
     });
     await runAccountSyncPass(pool, owner.tenantId, accountId, fake);
 
-    await runInTenant(owner.tenantId, () =>
+    const result = await runInTenant(owner.tenantId, () =>
       handleCalendarEventPushTask(pool, { eventItemId: day }, { adapters: fake.registry() }),
     );
 
-    expect(
-      await rows("SELECT 1 FROM notifications WHERE tenant_id = $1 AND kind = 'calendar_change_overwritten'", [
-        owner.tenantId,
-      ]),
-    ).toEqual([]);
+    // The day has an end that the series lacks, so both are what the change held; the name is the series' own.
+    expect(result).toEqual({ kind: "merged", overwritten: ["timeTo", "description"] });
   });
 });
 
