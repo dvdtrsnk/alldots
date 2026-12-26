@@ -48,7 +48,9 @@ internal fun SheetRefusals.showLock(host: FlowHost<ItemDetailsState, ItemDetails
 }
 
 internal fun SheetRefusals.showFailure(
-    host: FlowHost<ItemDetailsState, ItemDetailsEffect>, kind: FailureKind, before: Int,
+    host: FlowHost<ItemDetailsState, ItemDetailsEffect>,
+    kind: FailureKind,
+    before: Int,
 ) {
     if (count() == before) return host.update { it.copy(notice = Failed(kind)) }
     showBinding(host)

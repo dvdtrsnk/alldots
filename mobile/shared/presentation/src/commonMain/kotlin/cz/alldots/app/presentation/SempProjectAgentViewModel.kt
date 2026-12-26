@@ -47,12 +47,10 @@ class SempProjectAgentViewModel internal constructor(
     private val host = FlowHost(viewModelScope, { state.value }, ::update, ::emit)
     private val writes = WriteCount()
     private val instructions = SempAgentGuidanceFlow(
-        projectId,
-        cases.edit,
+        SempGuidanceSettings(projectId, cases.edit, access != null),
         host,
         writes,
         mayEdit = { mayEdit },
-        inSpace = access != null,
         read = { cases.load.guidance(projectId) },
     )
     private val tasks = SempAgentTasksFlow(projectId, cases.tasks, host, writes) { mayEdit }

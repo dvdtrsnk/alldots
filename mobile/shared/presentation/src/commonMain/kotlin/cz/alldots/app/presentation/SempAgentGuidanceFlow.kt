@@ -13,19 +13,23 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 
+internal class SempGuidanceSettings(
+    val projectId: String,
+    val edit: EditSempProjectAgent,
+    val inSpace: Boolean,
+)
+
 /**
  * The instructions of a project's agent, the finding about them and what others proposed for them. Saving a part,
  * answering the finding and answering the proposal all give the instructions a new version, so one runs at a time: a
  * part left while an answer runs is saved after it, over the version the answer gave. A proposal exists for the
- * person's own project only ([inSpace] has none). [read] reads the instructions as the server has them.
+ * person's own project only (a space has none). [read] reads the instructions as the server has them.
  */
 internal class SempAgentGuidanceFlow(
-    private val projectId: String,
-    private val edit: EditSempProjectAgent,
+    private val settings: SempGuidanceSettings,
     private val host: FlowHost<SempProjectAgentState, SempProjectAgentEffect>,
     private val count: WriteCount,
     private val mayEdit: () -> Boolean,
-    private val inSpace: Boolean,
     private val read: suspend () -> RepositoryResult<SempGuidanceDocument>,
 ) {
     /** The newest version the page knows, which [unsaved] was written over. */
@@ -41,6 +45,8 @@ internal class SempAgentGuidanceFlow(
     private var finding: SempDriftFinding? = null
     private var answeringProposal = false
     private var writing: Job? = null
+    private val display = Display()
+    private val proposals = ProposalReader()
 
     /** What the page shows: the instructions with every part that waits to be saved. */
     private val shown: SempGuidance? get() = unsaved ?: document?.guidance
@@ -70,7 +76,8 @@ internal class SempAgentGuidanceFlow(
     }
 
     /** [state] with the instructions, how their saving stands, and the finding. */
-    fun shownIn(state: SempProjectAgentState): SempProjectAgentState = state.showing(
+    fun shownIn(state: SempProjectAgentState): SempProjectAgentState = display.showing(
+        state,
         when {
             writing?.isActive == true -> SempSaveState.SAVING
             unsaved != null -> SempSaveState.FAILED
@@ -94,9 +101,9 @@ internal class SempAgentGuidanceFlow(
         when {
             !typed.lost -> {
                 unsaved = typed.guidance
-                if (mayEdit()) retry() else host.update { it.showing(SempSaveState.FAILED) }
+                if (mayEdit()) retry() else host.update { display.showing(it, SempSaveState.FAILED) }
             }
-            settled -> host.update { it.showing(SempSaveState.CONFLICT) }
+            settled -> host.update { display.showing(it, SempSaveState.CONFLICT) }
             else -> conflicted = true
         }
     }
@@ -104,7 +111,7 @@ internal class SempAgentGuidanceFlow(
     /** Sends what is not saved, now or once the running write ended. */
     fun retry() {
         if (unsaved == null) return
-        host.update { it.showing(SempSaveState.SAVING) }
+        host.update { display.showing(it, SempSaveState.SAVING) }
         if (writing?.isActive != true) writing = host.scope.launch { sendUnsaved() }
     }
 
@@ -117,22 +124,23 @@ internal class SempAgentGuidanceFlow(
             SempDriftAnswer.DISMISS -> SempDriftChoice.DISMISS
         }
         conflicted = false
-        host.update { it.showing(SempSaveState.SAVING) }
+        host.update { display.showing(it, SempSaveState.SAVING) }
         writing = host.scope.launch {
             send(current, choice)
-            readProposalAgain()
+            proposals.readAgain()
             sendUnsaved()
         }
     }
 
     /** Accepts or discards the proposal, unless typed text waits to be saved or a write runs. */
     fun answerProposal(accept: Boolean) {
-        if (inSpace || !mayEdit() || document?.proposed == null || !settled) return
+        val available = document?.proposed != null && settled
+        if (settings.inSpace || !mayEdit() || !available) return
         conflicted = false
         answeringProposal = true
-        host.update { it.showing(SempSaveState.SAVING) }
+        host.update { display.showing(it, SempSaveState.SAVING) }
         writing = host.scope.launch {
-            val result = guarded { edit.answerProposal(projectId, accept) }
+            val result = guarded { settings.edit.answerProposal(settings.projectId, accept) }
             currentCoroutineContext().ensureActive()
             answeringProposal = false
             count.add()
@@ -140,25 +148,15 @@ internal class SempAgentGuidanceFlow(
             // Text typed meanwhile is saved over the version it was written over and moves onto this one in its answer.
             if (answered != null && unsaved == null) document = answered
             host.update {
-                it.showing(if (unsaved == null && !conflicted) SempSaveState.IDLE else written)
+                display.showing(it, if (unsaved == null && !conflicted) SempSaveState.IDLE else written)
                     .copy(changeFailed = it.changeFailed || answered == null)
             }
             sendUnsaved()
         }
     }
 
-    /** A save's answer says nothing of the proposal, which may still wait: ask while one is shown. */
-    private suspend fun readProposalAgain() {
-        if (document?.proposed == null) return
-        val result = guarded { read() }
-        currentCoroutineContext().ensureActive()
-        val found = (result as? RepositoryResult.Content)?.value ?: return
-        document = document?.copy(proposed = found.proposed)
-        host.update { it.showing(written) }
-    }
-
     private suspend fun send(answered: SempDriftFinding, choice: SempDriftChoice) {
-        val result = guarded { edit.resolveDrift(projectId, answered, choice, document?.updatedAt) }
+        val result = guarded { settings.edit.resolveDrift(settings.projectId, answered, choice, document?.updatedAt) }
         currentCoroutineContext().ensureActive()
         val content = (result as? RepositoryResult.Content)?.value
         if (content is SempGuidanceSave.Saved && finding?.id == answered.id) finding = null
@@ -166,7 +164,7 @@ internal class SempAgentGuidanceFlow(
         content?.let { take(it, sent = null) }
         val nothingToSay = content == null && unsaved == null && !conflicted
         host.update {
-            it.showing(if (nothingToSay) SempSaveState.IDLE else written)
+            display.showing(it, if (nothingToSay) SempSaveState.IDLE else written)
                 .copy(changeFailed = it.changeFailed || content == null)
         }
     }
@@ -176,13 +174,17 @@ internal class SempAgentGuidanceFlow(
         var sending = unsaved
         while (sending != null) {
             val sent: SempGuidance = sending
-            val result = if (mayEdit()) guarded { edit.saveGuidance(projectId, sent, document?.updatedAt) } else null
+            val result = if (mayEdit()) {
+                guarded { settings.edit.saveGuidance(settings.projectId, sent, document?.updatedAt) }
+            } else {
+                null
+            }
             currentCoroutineContext().ensureActive()
             val content = (result as? RepositoryResult.Content)?.value
-                ?: return host.update { it.showing(SempSaveState.FAILED) }
+                ?: return host.update { display.showing(it, SempSaveState.FAILED) }
             take(content, sent)
-            host.update { it.showing(written) }
-            if (content is SempGuidanceSave.Saved) readProposalAgain()
+            host.update { display.showing(it, written) }
+            if (content is SempGuidanceSave.Saved) proposals.readAgain()
             sending = unsaved
         }
     }
@@ -205,20 +207,33 @@ internal class SempAgentGuidanceFlow(
         document = if (content is SempGuidanceSave.Saved) newer.copy(proposed = document?.proposed) else newer
     }
 
-    /** The finding is shown, and so can be answered, only on a page that is loaded. */
-    private fun SempProjectAgentState.showing(saveState: SempSaveState) = copy(
-        sections = shown?.toSections() ?: sections,
-        saveState = saveState,
-        hasUnsavedInstructions = unsaved != null,
-        refusedInstructions = refused,
-        finding = this@SempAgentGuidanceFlow.finding?.takeIf { phase == SempAgentPhase.READY }?.toFinding(),
-        proposed = shownProposal(),
-        answeringProposal = this@SempAgentGuidanceFlow.answeringProposal,
-    )
+    private inner class Display {
+        fun showing(state: SempProjectAgentState, saveState: SempSaveState) = state.copy(
+            sections = shown?.toSections() ?: state.sections,
+            saveState = saveState,
+            hasUnsavedInstructions = unsaved != null,
+            refusedInstructions = refused,
+            finding = finding?.takeIf { state.phase == SempAgentPhase.READY }?.toFinding(),
+            proposed = state.shownProposal(),
+            answeringProposal = answeringProposal,
+        )
 
-    private fun SempProjectAgentState.shownProposal(): SempProposedText? = document?.proposed
-        ?.takeIf { !inSpace && mayEdit() && phase == SempAgentPhase.READY }
-        ?.let { SempProposedText(it.text, it.savedByName) }
+        private fun SempProjectAgentState.shownProposal(): SempProposedText? = document?.proposed
+            ?.takeIf { !settings.inSpace && mayEdit() && phase == SempAgentPhase.READY }
+            ?.let { SempProposedText(it.text, it.savedByName) }
+    }
+
+    private inner class ProposalReader {
+        /** A save's answer says nothing of the proposal, which may still wait: ask while one is shown. */
+        suspend fun readAgain() {
+            if (document?.proposed == null) return
+            val result = guarded { read() }
+            currentCoroutineContext().ensureActive()
+            val found = (result as? RepositoryResult.Content)?.value ?: return
+            document = document?.copy(proposed = found.proposed)
+            host.update { display.showing(it, written) }
+        }
+    }
 }
 
 /** This text of a part as the server keeps it: trimmed, with `\n` at the end of each line. */
