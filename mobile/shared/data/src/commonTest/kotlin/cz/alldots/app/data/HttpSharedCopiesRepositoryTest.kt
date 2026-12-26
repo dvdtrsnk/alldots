@@ -2,6 +2,11 @@ package cz.alldots.app.data
 
 import cz.alldots.app.core.FailureKind
 import cz.alldots.app.core.StoredSession
+import cz.alldots.app.domain.CollectionDatabase
+import cz.alldots.app.domain.CollectionItem
+import cz.alldots.app.domain.CollectionReads
+import cz.alldots.app.domain.CollectionSchema
+import cz.alldots.app.domain.CollectionWrites
 import cz.alldots.app.domain.CopyPreview
 import cz.alldots.app.domain.ItemAddress
 import cz.alldots.app.domain.RepositoryResult
@@ -9,6 +14,7 @@ import cz.alldots.app.domain.Tenant
 import io.ktor.http.HttpMethod
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runTest
+import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
@@ -130,5 +136,49 @@ class HttpSharedCopiesRepositoryTest {
         val result = repository.takeOut(ItemAddress("f1", Tenant.Space("s1")), "s1", "projects", "root", "f1")
         assertTrue(result is RepositoryResult.Failure)
         assertTrue(server.requests.none { " DELETE " in it })
+    }
+    @OptIn(ExperimentalAtomicApi::class)
+    @Test fun `original record and spaces are read from copies`() = runTest {
+        server.shared.states.of(Tenant.Personal).copies.store(
+            CopyList(listOf(CopyDto("s1", "original", "copy", HEALTH_RECORD_KIND))),
+        )
+        assertEquals("original", repository.originalRecord("copy"))
+        assertNull(repository.originalRecord("other"))
+        server.copies = listOf(Triple("s1", "original", "copy"), Triple("s2", "original", "other"))
+        assertEquals(setOf("s1", "s2"), repository.spacesShowing("original"))
+        server.failingRequests += "$MINE GET /api/shared-projects/copies"
+        assertNull(repository.spacesShowing("original"))
+    }
+
+    @Test fun `creating a record requires its database and learns its personal tenant`() = runTest {
+        val reads = HttpCollectionReads(server.apiOf(Tenant.Personal))
+        val item = reads.item("ada", emptyList()).value()
+        var created = 0
+        val writes = object : CollectionWrites by server.shared.writesOf(Tenant.Personal) {
+            override suspend fun create(
+                database: CollectionDatabase,
+                title: String,
+                relation: Pair<String, String>?,
+            ): RepositoryResult<CollectionItem> {
+                created += 1
+                assertEquals("healthRecords", database.key)
+                assertEquals("Record", title)
+                return RepositoryResult.Content(item)
+            }
+        }
+        fun repo(source: CollectionReads) = HttpSharedCopiesRepository(
+            api = server::apiOf, reads = { source }, writes = { writes },
+            copies = server.shared.copies, tenants = server.shared.tenants,
+        )
+        val missing = object : CollectionReads by reads {
+            override suspend fun schema(): RepositoryResult<CollectionSchema> =
+                RepositoryResult.Content(reads.schema().value().copy(databases = emptyList()))
+        }
+        assertEquals(RepositoryResult.Failure(FailureKind.NOT_FOUND), repo(missing).createRecord("Record"))
+        assertEquals(0, created)
+        server.shared.tenants.learn(listOf(item.id), Tenant.Space("s1"))
+        assertEquals(item, repo(reads).createRecord("Record").value())
+        assertEquals(Tenant.Personal, server.shared.tenants.of(item.id, Tenant.Space("s1")))
+        assertEquals(1, created)
     }
 }
