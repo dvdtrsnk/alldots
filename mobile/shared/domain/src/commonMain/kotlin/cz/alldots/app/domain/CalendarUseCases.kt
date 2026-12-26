@@ -241,7 +241,7 @@ class CreateCalendarItem(
         return when (val created = repository.create(trimmed)) {
             is RepositoryResult.Failure -> created
             is RepositoryResult.Content -> {
-                if (!trimmed.assignedElsewhere(me())) {
+                if (trimmed.kind != CalendarEntryKind.TASK || !isForOthersOnly(trimmed.assignees, me())) {
                     changes?.created(trimmed.asEntry(created.value, repository.firstOccurrenceOf(trimmed)))
                 }
                 RepositoryResult.Content(NewCalendarItemOutcome.Created(created.value))

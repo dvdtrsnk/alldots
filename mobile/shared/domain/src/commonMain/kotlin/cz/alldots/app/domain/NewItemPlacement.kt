@@ -58,6 +58,6 @@ private fun NewItemChoice.tenantWithoutProject(calendarSpaces: Map<String, Strin
     }
 }
 
-/** Whether [this] is a new task given to others only, which the calendar of [me] is not answered with. */
-fun NewCalendarItem.assignedElsewhere(me: String?): Boolean =
-    kind == CalendarEntryKind.TASK && me != null && !assignees.isNullOrEmpty() && me !in assignees
+/** Whether a task with [assignees] is given to others only, so the calendar of [me] is not answered with it. */
+fun isForOthersOnly(assignees: List<String>?, me: String?): Boolean =
+    me != null && !assignees.isNullOrEmpty() && me !in assignees

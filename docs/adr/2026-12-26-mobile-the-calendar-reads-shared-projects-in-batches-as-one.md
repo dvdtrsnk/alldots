@@ -10,7 +10,8 @@ superseded-by: null
 
 Narrows `2026-12-19-mobile-the-calendar-merges-a-persons-tenants-on-the-device.md` and
 `2026-12-25-mobile-an-item-is-routed-to-the-tenant-the-reads-named.md`, which stay accepted. This record replaces the
-one request per tenant of the first and who writes `ItemTenants` in the second.
+one request per tenant of the first, its rule that the system calendars hide only the personal tenant's items as far
+as tasks go, and who writes `ItemTenants` in the second.
 
 ## Context
 
@@ -29,11 +30,14 @@ calendar of their own.
   space that holds a project by the project and colour it from the merged project tree.
 - **The shared copy of an item wins.** An item that two tenants answer is shown once, as the shared one has it.
 - **The project decides the tenant of a new item.** The person picks a project, never a calendar of a shared project.
+- **The personal Tasks calendar hides the tasks of every tenant,** a shared project's own among them, since its Tasks
+  calendar is nobody's to see.
 - **The calendar writes `ItemTenants` too.** The merged window and agenda record the tenant of every item read, and a
   create or a duplicate records its new item's tenant before it answers.
 
 ## Consequences
 
-- A further shared project costs no further round trip of a calendar load.
+- The reads of many shared projects share requests. A batch holds at most 60 reads, so more projects take more batches,
+  and a first load reads each tenant's schema on its own.
 - A space made without a project keeps its own name and calendar, and with only such spaces the project tree is not
   read.

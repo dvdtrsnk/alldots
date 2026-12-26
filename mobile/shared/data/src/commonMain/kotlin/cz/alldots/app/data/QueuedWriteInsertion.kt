@@ -43,11 +43,9 @@ internal fun entryOf(made: JsonObject, kind: String): JsonObject {
     }
 }
 
-/** Whether the new task [this] is given to others only, so the calendar of [me] is not answered with it. */
-internal fun JsonObject.assignedElsewhere(me: String?): Boolean {
-    val assignees = objectAt("properties")?.get(WorkKeys.ASSIGNEES) as? JsonArray ?: return false
-    return me != null && assignees.isNotEmpty() && assignees.none { (it as? JsonPrimitive)?.content == me }
-}
+/** The user ids the new task [this] is given to, `null` when it names none. */
+internal fun JsonObject.newAssignees(): List<String>? =
+    (objectAt("properties")?.get(WorkKeys.ASSIGNEES) as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.content }
 
 /** Whether [this] reads the first page of `POST /api/databases/[database]/query` (no cursor, no search, not the trash). */
 internal fun ApiRequest.isFirstQueryPage(database: String?): Boolean {

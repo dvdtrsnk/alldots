@@ -3,6 +3,7 @@ package cz.alldots.app.data
 import cz.alldots.app.core.FailureKind
 import cz.alldots.app.core.TimelineVisibility
 import cz.alldots.app.domain.CalendarDay
+import cz.alldots.app.domain.isForOthersOnly
 import io.ktor.http.HttpMethod
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.JsonArray
@@ -210,7 +211,7 @@ internal object QueuedWriteProjection {
             made == null || root == null -> element
             read.isFirstQueryPage(database) && ItemFilterMatch.matches(query?.get("filter"), made, context.today) ->
                 root.withItem(made, query?.get("sort"))
-            kind != null && !(kind == "task" && made.assignedElsewhere(context.me)) &&
+            kind != null && !(kind == "task" && isForOthersOnly(made.newAssignees(), context.me)) &&
                 read.holdsDay(made.objectAt("properties")?.text("date"), root) ->
                 root.withEntry(entryOf(made, kind))
             else -> root
