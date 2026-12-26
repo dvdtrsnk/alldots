@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import type { Pool } from "pg";
 import { fauxAssistantMessage, fauxProvider, fauxToolCall, type FauxResponseStep } from "@earendil-works/pi-ai";
 import { DelegationRegistry, repairInterruptedRuns } from "@alldots/agent-runtime";
@@ -45,7 +45,12 @@ import {
   resetDatabase,
   storeCredential,
 } from "@alldots/data/testSupport";
-import { backendPid, holdTableWrites, waitForBackendBlockedBy } from "@alldots/data/testSupport/lockWaits";
+import {
+  backendPid,
+  countBackendsWaitingForLock,
+  holdTableWrites,
+  waitForBackendBlockedBy,
+} from "@alldots/data/testSupport/lockWaits";
 import {
   allowLoopbackOutboundForTests,
   startHttpContractServer,
@@ -1085,9 +1090,13 @@ describe("a transfer of the space's ownership while its agent writes", () => {
       );
       await calling.promise;
       transferring = transfer(ownerId, editorId);
-      const transferPid = await waitForBackendBlockedBy(admin, held.pid);
+      await waitForBackendBlockedBy(admin, held.pid);
       transferWaits.resolve();
-      await waitForBackendBlockedBy(admin, transferPid);
+      // The call waits for the transfer, and so may the run's own live delta or event write, which look the same in
+      // Postgres: any number of them beside the transfer will do.
+      await vi.waitFor(async () => expect(await countBackendsWaitingForLock(admin)).toBeGreaterThan(1), {
+        timeout: 20_000,
+      });
     } finally {
       transferWaits.resolve();
       await held.release();
