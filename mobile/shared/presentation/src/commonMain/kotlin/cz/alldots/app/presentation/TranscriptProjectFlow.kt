@@ -25,10 +25,14 @@ internal fun moveChoices(
  * person may write to, and the move of the item does the rest, asking first when others would see it or stop seeing it.
  * [moved] runs once the transcript is in its new project.
  */
+// Each parameter is an independent collaborator or value of the flow.
+@Suppress("LongParameterList")
 internal class TranscriptProjectFlow(
     private val host: FlowHost<TranscriptState, TranscriptEffect>,
     private val transcriptId: String,
-    private val choices: TranscriptProjects,
+    private val from: Tenant,
+    private val catalog: CatalogRepository,
+    moves: ItemMoveRepository,
     moved: () -> Unit,
 ) {
     private var listing: Job? = null
@@ -38,7 +42,7 @@ internal class TranscriptProjectFlow(
 
     private val move = ItemMoveFlow(
         host.scope,
-        choices.moves,
+        moves,
         show = { view -> host.update { it.copy(move = view) } },
         moved = { _, _ -> moved() },
     )
@@ -57,7 +61,7 @@ internal class TranscriptProjectFlow(
         listing?.cancel()
         host.update { it.copy(picker = TranscriptProjectPicker()) }
         listing = host.scope.launch {
-            val result = guarded { choices.catalog.projects() }
+            val result = guarded { catalog.projects() }
             currentCoroutineContext().ensureActive()
             val found = (result as? RepositoryResult.Content)?.value?.filterNot { it.readOnly }
             offered = found.orEmpty()
@@ -86,6 +90,6 @@ internal class TranscriptProjectFlow(
         close()
         val current = host.state.project
         val unchanged = current != null && !current.inherited && current.id == projectId
-        if (!unchanged) move.request(transcriptId, host.state.title, choices.from, project)
+        if (!unchanged) move.request(transcriptId, host.state.title, from, project)
     }
 }

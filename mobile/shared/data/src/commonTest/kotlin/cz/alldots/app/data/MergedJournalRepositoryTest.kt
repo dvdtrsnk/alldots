@@ -15,6 +15,9 @@ import kotlin.test.assertIs
 
 private const val DAY = "2026-12-20"
 private const val TIMELINE = "/api/calendar/timeline"
+private const val AREAS_SCHEMA = """{"tenant":{"today":"$DAY"},"databases":[{"databaseId":"db-projects",
+    "key":"projects","name":"Projects","properties":[{"id":"t","key":"tags","name":"Areas","type":"multi_select",
+    "options":[{"key":"home","label":"Home","color":"#34C759"}]}]}]}"""
 
 private fun event(id: String, from: String? = null, date: String = DAY, endDate: String? = null): String {
     val times = from?.let { ""","timeFrom":"$it"""" } ?: ""","allDay":true"""
@@ -24,11 +27,19 @@ private fun event(id: String, from: String? = null, date: String = DAY, endDate:
 
 class MergedJournalRepositoryTest {
     private var own = emptyList<String>()
+    private var inbox = emptyList<String>()
     private val timelines = mutableMapOf<String, List<String>>()
     private val statuses = mutableMapOf<String, HttpStatusCode>()
 
     private val server = PersonScreensServer { space, path, _ ->
         when {
+            path.endsWith("/api/schema") -> json(AREAS_SCHEMA)
+            path.endsWith("/api/databases") -> json("""{"databases":[{"id":"db-projects","key":"projects"}]}""")
+            path.endsWith("/query") -> json(
+                """{"items":[${space?.let { """{"id":"p-${it.take(4)}","databaseId":"db-projects",
+                    "properties":{"name":"Chata"}}"""
+                }.orEmpty()}],"nextCursor":null}""",
+            )
             space != null -> statuses[space]?.let { failed(it) }
                 ?: json(timeline(space))
             path.startsWith("/api/journal/") -> json(page(path.substringAfterLast('/')))
@@ -41,7 +52,8 @@ class MergedJournalRepositoryTest {
             """"items":[${timelines[space].orEmpty().joinToString(",")}]}"""
 
     private fun page(key: String) =
-        """{"period":"$key","range":{"from":"$DAY","to":"$DAY"},"today":"$DAY","events":[${own.joinToString(",")}]}"""
+        """{"period":"$key","range":{"from":"$DAY","to":"$DAY"},"today":"$DAY",""" +
+            """"events":[${own.joinToString(",")}],"inbox":[${inbox.joinToString(",")}]}"""
 
     private val zones = SpaceZones({ RepositoryResult.Content(emptyList()) }) {
         RepositoryResult.Content(CollectionSchema(DAY, emptyList(), "Europe/Prague"))
@@ -106,5 +118,32 @@ class MergedJournalRepositoryTest {
         assertEquals(emptyList(), server.paths().filterNot { it.startsWith("/api/journal/") })
         day()
         assertEquals(listOf("/api/spaces/$SPACE_A$TIMELINE"), server.paths().filter { it.endsWith(TIMELINE) })
+    }
+
+    @Test fun `an Inbox target is in the space the server names, else where its item is known to be`() = runTest {
+        server.projects = mapOf(SPACE_A to "Chata")
+        server.shared.tenants.learn(listOf("known"), Tenant.Space(SPACE_A))
+        inbox = listOf(
+            """{"id":"1","openTarget":{"itemId":"named","spaceId":"$SPACE_B"}}""",
+            """{"id":"2","openTarget":{"itemId":"known"}}""",
+            """{"id":"3","openTarget":{"itemId":"own"}}""",
+        )
+
+        val tenants = day().inbox.map { it.target?.tenant }
+
+        assertEquals(listOf(Tenant.Space(SPACE_B), Tenant.Space(SPACE_A), Tenant.Personal), tenants)
+        assertEquals(Tenant.Space(SPACE_B), server.shared.tenants.of("named"))
+    }
+
+    @Test fun `a shared event has the colour of the area its project is filed under`() = runTest {
+        server.projects = mapOf(SPACE_A to "Chata")
+        val project = "p-${SPACE_A.take(4)}"
+        server.places = """{"projectId":"$project","spaceId":"$SPACE_A","areas":["home"],"parentProjectId":null}"""
+        timelines[SPACE_A] = listOf(
+            """{"kind":"event","id":"e","title":"e","date":"$DAY","allDay":true,
+                "project":{"id":"$project","name":"Chata"}}""",
+        )
+
+        assertEquals("#34C759", day().events.single().projectColor)
     }
 }

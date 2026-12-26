@@ -37,6 +37,7 @@ class AccountSDK internal constructor(private val factory: AccountViewModelFacto
     fun trashViewModel(): TrashViewModel = factory.trashViewModel()
 
     internal companion object {
+        // Composition wiring of independent dependencies.
         @Suppress("LongParameterList")
         fun create(
             api: AuthenticatedApi,

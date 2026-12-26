@@ -99,6 +99,36 @@ class SempProposedGuidanceTest : MainDispatcherTest() {
         vm.close()
     }
 
+    @Test fun `text typed while the answer runs is saved after it over the version it was written over`() =
+        runTest(dispatcher) {
+            for (accept in listOf(true, false)) {
+                val fake = FakeSempProjectAgentRepository().apply { guidanceAnswer = document(OWN, "v1") }
+                val vm = sempAgentFactory(fake).projectAgentViewModel("p1")
+                runCurrent()
+                val gate = CompletableDeferred<Unit>()
+                fake.proposalGate = gate
+                val after = if (accept) document(TAKEN, "v2", proposed = null) else document(OWN, "v1", proposed = null)
+                fake.proposalAnswer = after
+                fake.saveAnswer = RepositoryResult.Content(
+                    SempGuidanceSave.Saved(SempGuidanceDocument(OWN.copy(purpose = "Typed"), "v3")),
+                )
+
+                vm.onAction(
+                    if (accept) SempProjectAgentAction.AcceptProposal else SempProjectAgentAction.DiscardProposal,
+                )
+                runCurrent()
+                vm.leave(SempSection.PURPOSE, "Typed")
+                runCurrent()
+                gate.complete(Unit)
+                runCurrent()
+
+                assertEquals(listOf<String?>("v1"), fake.saves.map { it.second })
+                assertEquals("Typed", vm.purpose())
+                assertFalse(vm.state.value.hasUnsavedInstructions)
+                vm.close()
+            }
+        }
+
     @Test fun `a failure keeps the proposal and says so`() = runTest(dispatcher) {
         val vm = page()
         fake.proposalAnswer = RepositoryResult.Failure(FailureKind.UNAVAILABLE)

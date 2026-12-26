@@ -3,6 +3,7 @@ package cz.alldots.app.presentation
 import cz.alldots.app.core.FailureKind
 import cz.alldots.app.core.RecordingPairing
 import cz.alldots.app.core.RecordingStatus
+import cz.alldots.app.domain.isProcessing
 
 enum class RecordingsPhase { LOADING, CONTENT, ERROR }
 
@@ -21,8 +22,7 @@ data class RecordingRow(
 ) {
     /** True while the server is still turning the audio into a transcript. */
     val processing: Boolean
-        get() = status == RecordingStatus.RECORDING || status == RecordingStatus.PROCESSING ||
-            pairing == RecordingPairing.PROCESSING
+        get() = isProcessing(status, pairing)
 }
 
 /**

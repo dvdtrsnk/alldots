@@ -1,3 +1,4 @@
+// The file also holds the answer helper of the fake server.
 @file:Suppress("MatchingDeclarationName")
 
 package cz.alldots.app.data
@@ -17,12 +18,13 @@ internal class PersonScreensServer(
 ) {
     var projects: Map<String, String> = emptyMap()
     var zones: Map<String, String> = emptyMap()
+    var places = ""
 
     val recorder = Recorder { request ->
         val path = request.url.encodedPath
         val space = Regex("^/api/spaces/([^/]+)(/api/.*)$").find(path)
         when {
-            path == "/api/shared-projects/places" -> json("""{"places":[]}""")
+            path == "/api/shared-projects/places" -> json("""{"places":[$places]}""")
             path == "/api/spaces" -> json("""{"spaces":[${projects.entries.joinToString(",") { spaceJson(it) }}]}""")
             space != null -> answer(space.groupValues[1], space.groupValues[2], request)
             else -> answer(null, path, request)

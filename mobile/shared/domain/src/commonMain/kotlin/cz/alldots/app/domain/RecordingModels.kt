@@ -23,9 +23,12 @@ data class RecordingEntry(
 )
 
 /** True while the server is still turning the audio into a transcript. */
-val RecordingEntry.processing: Boolean
-    get() = status == RecordingStatus.RECORDING || status == RecordingStatus.PROCESSING ||
+fun isProcessing(status: RecordingStatus?, pairing: RecordingPairing?): Boolean =
+    status == RecordingStatus.RECORDING || status == RecordingStatus.PROCESSING ||
         pairing == RecordingPairing.PROCESSING
+
+val RecordingEntry.processing: Boolean
+    get() = isProcessing(status, pairing)
 
 /** The recordings and the way to make one. */
 interface RecordingsRepository {

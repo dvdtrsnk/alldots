@@ -19,6 +19,7 @@ import kotlinx.coroutines.launch
  * part left while an answer runs is saved after it, over the version the answer gave. A proposal exists for the
  * person's own project only ([inSpace] has none). [read] reads the instructions as the server has them.
  */
+// Every write of the instructions runs through this one queue, with the page's collaborators.
 @Suppress("LongParameterList", "TooManyFunctions")
 internal class SempAgentGuidanceFlow(
     private val projectId: String,

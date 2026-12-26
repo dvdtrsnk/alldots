@@ -178,13 +178,17 @@ extension SharedTranscriptScreenModel {
         )
     }
 
+    // One case for each action of the screen; a helper would need a `default` that hides a new one.
+    // swiftlint:disable:next cyclomatic_complexity
     static func action(_ action: TranscriptAction) -> any SharedSDK.TranscriptAction {
         switch action {
         case .retry: SharedSDK.TranscriptActionRetry.shared
         case .refresh: SharedSDK.TranscriptActionRefresh.shared
         case .selectTab(let tab): SharedSDK.TranscriptActionSelectTab(tab: sharedTab(tab))
         case .search(let query): SharedSDK.TranscriptActionSearch(query: query)
-        case .seek, .togglePlay, .cycleRate: playerAction(action)
+        case .seek(let seconds): SharedSDK.TranscriptActionPlayerSeek(seconds: seconds)
+        case .togglePlay: SharedSDK.TranscriptActionPlayerTogglePlay.shared
+        case .cycleRate: SharedSDK.TranscriptActionPlayerCycleRate.shared
         case .openSpeakerMenu(let speaker): SharedSDK.TranscriptActionSpeakerOpenMenu(speaker: speaker)
         case .closeSpeakerMenu: SharedSDK.TranscriptActionSpeakerCloseMenu.shared
         case .assignSpeaker(let personId): SharedSDK.TranscriptActionSpeakerAssign(personId: personId)
@@ -194,15 +198,6 @@ extension SharedTranscriptScreenModel {
         case .project(let action): projectAction(action)
         case .openEvent: SharedSDK.TranscriptActionOpenEvent.shared
         case .dismissFailure: SharedSDK.TranscriptActionDismissFailure.shared
-        }
-    }
-
-    /// `action` is one of the player's.
-    private static func playerAction(_ action: TranscriptAction) -> any SharedSDK.TranscriptAction {
-        switch action {
-        case .seek(let seconds): SharedSDK.TranscriptActionPlayerSeek(seconds: seconds)
-        case .togglePlay: SharedSDK.TranscriptActionPlayerTogglePlay.shared
-        default: SharedSDK.TranscriptActionPlayerCycleRate.shared
         }
     }
 

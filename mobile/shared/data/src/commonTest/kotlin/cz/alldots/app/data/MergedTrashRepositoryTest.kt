@@ -2,6 +2,7 @@ package cz.alldots.app.data
 
 import cz.alldots.app.core.AccountRestoreStatus
 import cz.alldots.app.domain.AccountRestoreResult
+import cz.alldots.app.domain.AccountTrashDatabase
 import cz.alldots.app.domain.AccountTrashItem
 import cz.alldots.app.domain.AccountTrashPage
 import cz.alldots.app.domain.RepositoryResult
@@ -32,13 +33,24 @@ class MergedTrashRepositoryTest {
     private val trash = mutableMapOf<String?, List<Pair<String, String>>>()
     private val statuses = mutableMapOf<String?, HttpStatusCode>()
     private val restored = mutableMapOf<String?, List<String>>()
+    private val databases = mutableMapOf<String?, List<Pair<String, String>>>()
+    private val withoutSchema = mutableSetOf<String?>()
 
     /** The tenants are asked at once. */
     private val restoredLock = Mutex()
 
     private val server = PersonScreensServer { space, path, request ->
         statuses[space]?.let { failed(it) } ?: when (path) {
-            "/api/schema" -> json("""{"tenant":{},"databases":[]}""")
+            "/api/schema" -> if (space in withoutSchema) {
+                failed()
+            } else {
+                json("""{"tenant":{},"databases":[]}""")
+            }
+            "/api/trash/databases" -> json(
+                """{"databases":[${databases[space].orEmpty().joinToString(",") {
+                    """{"id":"${it.first}","name":"${it.first}","liveItemCount":1,"archivedAt":"${it.second}"}"""
+                }}]}"""
+            )
             "/api/trash/items" -> {
                 val limit = request.url.parameters["limit"]?.toInt() ?: 50
                 val from = request.url.parameters["cursor"]?.toInt() ?: 0
@@ -51,7 +63,7 @@ class MergedTrashRepositoryTest {
             }
             "/api/trash/restore" -> {
                 val ids = Json.parseToJsonElement(request.body.toByteArray().decodeToString())
-                    .jsonObject.getValue("itemIds").jsonArray.map { it.jsonPrimitive.content }
+                    .jsonObject.values.flatMap { list -> list.jsonArray.map { it.jsonPrimitive.content } }
                 restoredLock.withLock { restored[space] = ids }
                 json("""{"results":[${ids.joinToString(",") { """{"id":"$it","status":"restored"}""" }}]}""")
             }
@@ -130,5 +142,82 @@ class MergedTrashRepositoryTest {
 
         assertEquals(2, repository.sharedCount())
         assertEquals(Tenant.Personal, server.shared.tenants.of("b1"))
+    }
+
+    @Test fun `two screens page the trash in turns without repeating a row`() = runTest {
+        threeTenants()
+        val first = page()
+        val second = page()
+
+        val firstNext = page(first.nextCursor)
+        val secondNext = page(second.nextCursor)
+
+        assertEquals(firstNext.items.map { it.id }, secondNext.items.map { it.id })
+        assertEquals(emptySet(), firstNext.items.map { it.id }.toSet().intersect(first.items.map { it.id }.toSet()))
+    }
+
+    @Test fun `a restore that reaches no tenant fails`() = runTest {
+        threeTenants()
+        page()
+        statuses[SPACE_A] = HttpStatusCode.InternalServerError
+
+        assertIs<RepositoryResult.Failure>(repository.restore(listOf("a1"), emptyList()))
+
+        statuses[SPACE_A] = HttpStatusCode.Forbidden
+        val refused = repository.restore(listOf("a1"), emptyList())
+
+        assertEquals(
+            listOf(AccountRestoreResult("a1", AccountRestoreStatus.NOT_FOUND)),
+            assertIs<RepositoryResult.Content<List<AccountRestoreResult>>>(refused).value,
+        )
+    }
+
+    @Test fun `a failed personal restore is told apart where a shared one succeeded`() = runTest {
+        threeTenants()
+        page()
+        statuses[null] = HttpStatusCode.InternalServerError
+
+        val result = repository.restore(listOf("p1", "a1"), emptyList())
+
+        assertEquals(
+            setOf(
+                AccountRestoreResult("p1", AccountRestoreStatus.NOT_FOUND),
+                AccountRestoreResult("a1", AccountRestoreStatus.RESTORED),
+            ),
+            assertIs<RepositoryResult.Content<List<AccountRestoreResult>>>(result).value.toSet(),
+        )
+    }
+
+    @Test fun `deleted databases of every tenant are listed newest first and restored where they are`() = runTest {
+        threeTenants()
+        databases[null] = listOf("own" to "2026-12-01")
+        databases[SPACE_A] = listOf("cottage" to "2026-12-03")
+        statuses[SPACE_B] = HttpStatusCode.NotFound
+
+        val read = assertIs<RepositoryResult.Content<List<AccountTrashDatabase>>>(repository.databases()).value
+        repository.restore(emptyList(), listOf("cottage"))
+
+        assertEquals(listOf("cottage", "own"), read.map { it.id })
+        assertEquals("Chata", read.first().projectName)
+        assertEquals(emptyList(), repository.unavailableProjects)
+        assertEquals(mapOf<String?, List<String>>(SPACE_A to listOf("cottage")), restored)
+
+        statuses[SPACE_B] = HttpStatusCode.InternalServerError
+        repository.databases()
+        assertEquals(listOf("Loď"), repository.unavailableProjects)
+
+        statuses[null] = HttpStatusCode.InternalServerError
+        assertIs<RepositoryResult.Failure>(repository.databases())
+    }
+
+    @Test fun `a shared tenant whose schema cannot be read is named and lists nothing`() = runTest {
+        threeTenants()
+        withoutSchema += SPACE_A
+
+        val read = page()
+
+        assertEquals(listOf("Chata"), read.unavailableProjects)
+        assertEquals(72, read.totalCount)
+        assertEquals(emptyList(), read.items.filter { it.tenant == Tenant.Space(SPACE_A) })
     }
 }

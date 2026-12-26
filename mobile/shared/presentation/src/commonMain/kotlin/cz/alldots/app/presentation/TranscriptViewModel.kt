@@ -28,6 +28,7 @@ import kotlinx.coroutines.launch
  * says so, and a member who can only read changes nothing: no speaker is named, no action item is taken up and the
  * project stays. With [projects] the person can give the transcript another project.
  */
+// The one ViewModel of the transcript page, a function for each kind of its actions.
 @Suppress("TooManyFunctions")
 class TranscriptViewModel internal constructor(
     private val transcriptId: String,
@@ -48,7 +49,8 @@ class TranscriptViewModel internal constructor(
     private var refreshWaits = false
     private val playback = TranscriptPlayback(player, { state.value.player }, ::changePlayer)
     private val projectFlow = projects?.let { choices ->
-        TranscriptProjectFlow(FlowHost(viewModelScope, { state.value }, ::update, ::emit), transcriptId, choices) {
+        val host = FlowHost(viewModelScope, { state.value }, ::update, ::emit)
+        TranscriptProjectFlow(host, transcriptId, choices.from, choices.catalog, choices.moves) {
             read(showWait = false)
         }
     }
@@ -105,6 +107,7 @@ class TranscriptViewModel internal constructor(
         read(showWait = true)
     }
 
+    // One branch for each action of the screen.
     @Suppress("CyclomaticComplexMethod")
     override fun onAction(action: TranscriptAction) {
         if (action.ignoredBy(this, readOnly)) return

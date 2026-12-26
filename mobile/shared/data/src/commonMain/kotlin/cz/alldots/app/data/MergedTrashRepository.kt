@@ -19,6 +19,9 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
 private const val PAGE_SIZE = 50
+/** How many unfinished listings are kept: several screens can page the trash at once. */
+private const val KEPT_LISTINGS = 8
+private const val FORBIDDEN_STATUS = 403
 private const val CURSOR_PREFIX = "merged-"
 
 private val newestItemFirst = compareByDescending<AccountTrashItem> { it.deletedAt }.thenBy { it.id }
@@ -28,6 +31,7 @@ private val newestItemFirst = compareByDescending<AccountTrashItem> { it.deleted
  * project that cannot be read is left out and named; a failed personal read fails. A restore goes to the tenant that
  * holds the id.
  */
+// Listing, restoring and counting share the tenants of the ids read; splitting them would share that state.
 @Suppress("TooManyFunctions")
 class MergedTrashRepository(
     private val personal: AccountTrashRepository,
@@ -45,7 +49,8 @@ class MergedTrashRepository(
         val unavailable: Set<Tenant>,
     )
 
-    private var paging: Paging? = null
+    /** Where each unfinished listing stands, by the cursor it gave, the oldest first. */
+    private val listings = mutableMapOf<String, Paging>()
     private var pages = 0
 
     /** The tenant of each deleted item and database read; what is not here is the person's own. */
@@ -57,12 +62,12 @@ class MergedTrashRepository(
         get() = unnamed
 
     override suspend fun items(cursor: String?): RepositoryResult<AccountTrashPage> {
-        val kept = paging?.takeIf { cursor != null && it.cursor == cursor }
+        val kept = cursor?.let(listings::get)
         val projects = if (kept == null) projects() else kept.projects
         return when {
             kept != null -> page(kept)
             projects.isEmpty() -> {
-                paging = null
+                listings.clear()
                 owners = emptyMap()
                 unnamed = emptyList()
                 personal.items(cursor)
@@ -147,30 +152,54 @@ class MergedTrashRepository(
                     )
                 },
             )
-            val results = mutableListOf<AccountRestoreResult>()
-            var restored = false
-            others.zip(answers).forEach { (tenant, answer) ->
-                when (val read = answer.decode<AccountRestoreDto>()) {
-                    is RepositoryResult.Content -> {
-                        restored = true
-                        results += read.value.results.map { AccountRestoreResult(it.id, it.status.toRestoreStatus()) }
-                    }
-                    is RepositoryResult.Failure -> results += notRestored(of(tenant, itemIds + databaseIds))
+            val theirs = restoredIn(others, answers) { of(it, itemIds + databaseIds) }
+            val mine = own?.await()
+            // A request that restored nothing anywhere is a failure, unless every tenant only refused the member.
+            val failure = mine as? RepositoryResult.Failure ?: theirs.broken
+            if (failure != null && !theirs.restored && mine !is RepositoryResult.Content) {
+                failure
+            } else {
+                val personalResults = when (mine) {
+                    null -> emptyList()
+                    is RepositoryResult.Content -> mine.value
+                    is RepositoryResult.Failure -> notRestored(of(Tenant.Personal, itemIds + databaseIds))
                 }
-            }
-            when (val mine = own?.await()) {
-                null -> RepositoryResult.Content(results)
-                is RepositoryResult.Content -> RepositoryResult.Content(mine.value + results)
-                is RepositoryResult.Failure -> if (restored) {
-                    RepositoryResult.Content(
-                        notRestored(of(Tenant.Personal, itemIds + databaseIds)) + results,
-                    )
-                } else {
-                    mine
-                }
+                RepositoryResult.Content(personalResults + theirs.results)
             }
         }
     }
+
+    /** What the shared tenants answered to a restore; [broken] is a request that failed without being refused. */
+    private class Restored(
+        val results: List<AccountRestoreResult>,
+        val restored: Boolean,
+        val broken: RepositoryResult.Failure?,
+    )
+
+    private fun restoredIn(
+        tenants: List<Tenant>,
+        answers: List<ApiResponse>,
+        idsOf: (Tenant) -> List<String>,
+    ): Restored {
+        val results = mutableListOf<AccountRestoreResult>()
+        var restored = false
+        var broken: RepositoryResult.Failure? = null
+        tenants.zip(answers).forEach { (tenant, answer) ->
+            when (val read = answer.decode<AccountRestoreDto>()) {
+                is RepositoryResult.Content -> {
+                    restored = true
+                    results += read.value.results.map { AccountRestoreResult(it.id, it.status.toRestoreStatus()) }
+                }
+                is RepositoryResult.Failure -> {
+                    if (!answer.isRefusal()) broken = read
+                    results += notRestored(idsOf(tenant))
+                }
+            }
+        }
+        return Restored(results, restored, broken)
+    }
+
+    private fun ApiResponse.isRefusal(): Boolean = (this as? ApiResponse.Failure)?.status == FORBIDDEN_STATUS
 
     private fun notRestored(ids: List<String>) =
         ids.map { AccountRestoreResult(it, AccountRestoreStatus.NOT_FOUND) }
@@ -233,6 +262,10 @@ class MergedTrashRepository(
             }
         }
         val schemas = schemasOf(rows.filterValues { it.items.isNotEmpty() }.keys.toList())
+        // Rows cannot be named without their schema: such a tenant counts as one that cannot be read.
+        val unnamedRows = rows.filter { it.value.items.isNotEmpty() && it.key !in schemas }.keys.toList()
+        unnamedRows.forEach { rows -= it }
+        failed += unnamedRows
         val rests = rows.mapValues { (tenant, dto) ->
             val schema = schemas[tenant]
             val items = dto.items.map {
@@ -264,16 +297,16 @@ class MergedTrashRepository(
                 if (failure != null) return failure
             } else {
                 val (tenant, item) = rests.takeNewest() ?: break
-                // The personal copy of a doubled id is passed over: the item counts as the shared tenant has it.
-                val doubled = tenant == Tenant.Personal &&
-                    rests.any { (other, rest) -> other != Tenant.Personal && rest.held.any { it.id == item.id } }
-                if (!doubled && listed.add(item.id)) items += item
+                if (!rests.holdsAsShared(tenant, item.id) && listed.add(item.id)) items += item
             }
         }
         val more = rests.values.any { it.held.isNotEmpty() || it.next != null }
         val next = if (more) "$CURSOR_PREFIX${++pages}" else null
         owners = owners + items.associate { it.id to it.tenant }
-        paging = next?.let { from.copy(cursor = it, rests = rests, listed = listed, unavailable = unavailable) }
+        if (next != null) {
+            listings[next] = from.copy(cursor = next, rests = rests, listed = listed, unavailable = unavailable)
+            while (listings.size > KEPT_LISTINGS) listings.remove(listings.keys.first())
+        }
         unnamed = from.projects.filterKeys { it in unavailable }.values.toList()
         return RepositoryResult.Content(AccountTrashPage(items, from.total, next, unnamed))
     }
@@ -299,6 +332,11 @@ class MergedTrashRepository(
         }
         return null
     }
+
+    /** Whether the personal copy of [id] is passed over, as a shared tenant holds it and the item counts as theirs. */
+    private fun Map<Tenant, Rest>.holdsAsShared(tenant: Tenant, id: String): Boolean =
+        tenant == Tenant.Personal &&
+            any { (other, rest) -> other != Tenant.Personal && rest.held.any { it.id == id } }
 
     /** Takes the newest item the tenants hold, with its tenant. */
     private fun MutableMap<Tenant, Rest>.takeNewest(): Pair<Tenant, AccountTrashItem>? {

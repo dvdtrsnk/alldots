@@ -1168,9 +1168,9 @@ event without opening it. In an app with the screens of shared projects the pers
 (`MergedRecordingsRepository`) holds those of every shared project too, newest first and at most 100. A shared project
 that cannot be read is left out and named in `RecordingsState.unavailableProjects`, one without Transcripts unnamed, and
 a row names its space. The list is polled only in the tenants that have a recording in process. A recording of an event
-and an upload stay the person's. A transcript, the person's own or a space's, gets its project on its page
+and an upload stay the person's. `TranscriptViewModel` can give a transcript, the person's own or a space's, a project
 (`TranscriptProjectFlow` over `SharedContent.catalog` and `SharedContent.moves`), offered to a member who writes, among
-the projects they may write to. A move that changes who sees it asks first.
+the projects they may write to, and a move that changes who sees it asks first; no app screen offers the choice.
 
 An event of a space opens in the event sheet as a personal one does, with its Podrobnosti and its page, both over the
 space's models. `SpaceRoutes` serves the three routes of the page (`POST /api/events/pages/:ref`, the event's tasks and

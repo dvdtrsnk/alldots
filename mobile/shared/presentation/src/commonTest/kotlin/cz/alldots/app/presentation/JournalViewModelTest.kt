@@ -22,6 +22,7 @@ import kotlin.test.assertTrue
 private const val DIARY = "Morning **note**\n\n- [ ] Boots\n\n1. one\n1. two\n\n[Trip](alldots://page/jv1)"
 
 @OptIn(ExperimentalCoroutinesApi::class)
+// One class keeps the shared fixtures of the diary's ViewModel.
 @Suppress("LargeClass")
 class JournalViewModelTest : MainDispatcherTest() {
     private val repository = FakeJournalRepository()
