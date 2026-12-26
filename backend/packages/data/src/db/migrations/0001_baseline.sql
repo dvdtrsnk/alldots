@@ -4563,7 +4563,7 @@ ALTER TABLE ONLY public.event_binding_calendar_addresses
     ADD CONSTRAINT event_binding_calendar_addresses_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id);
 
 ALTER TABLE ONLY public.event_binding_calendar_addresses
-    ADD CONSTRAINT event_binding_calendar_addresses_binding_id_fkey FOREIGN KEY (tenant_id, binding_id) REFERENCES public.space_event_bindings(tenant_id, id) ON DELETE CASCADE;
+    ADD CONSTRAINT event_binding_calendar_addresses_binding_id_fkey FOREIGN KEY (tenant_id, binding_id) REFERENCES public.space_event_bindings(tenant_id, id) ON UPDATE CASCADE ON DELETE CASCADE;
 
 ALTER TABLE ONLY public.event_calendar_facts
     ADD CONSTRAINT event_calendar_facts_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id);
