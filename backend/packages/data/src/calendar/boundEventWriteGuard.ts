@@ -296,9 +296,9 @@ export const boundEventUpdatePreLockHook: ItemUpdatePreLockHook = async ({
 }) => {
   if (!isEventsDatabase(database)) return;
   // A save that repeats what the Event holds moves no source.
+  if (!GUARDED_BOUND_EVENT_KEYS.some((key) => key in patch)) return;
   const ownWrite = writerKind !== undefined && writerKind !== "system";
-  const changed = ownWrite ? await listChangedGuardedKeys(client, itemId, patch) : [];
-  if (ownWrite && changed.length === 0) return;
+  if (ownWrite && (await listChangedGuardedKeys(client, itemId, patch)).length === 0) return;
   await prepareBoundWrite(client, itemId, writerKind);
 };
 

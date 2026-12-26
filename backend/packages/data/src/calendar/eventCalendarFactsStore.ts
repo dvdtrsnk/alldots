@@ -127,24 +127,6 @@ export async function putEventCalendarFacts(
   );
 }
 
-/** The highest `SEQUENCE` of the meeting a provider copy has brought to the Event; `null` before any. */
-export async function getMeetingSequence(client: PoolClient, eventId: string): Promise<number | null> {
-  const { rows } = await client.query<{ sequence: number | null }>(
-    "SELECT sequence FROM event_calendar_facts WHERE event_id = $1",
-    [eventId],
-  );
-  return rows[0]?.sequence ?? null;
-}
-
-/** Keeps the highest `SEQUENCE` a copy brought; an Event without a facts row is open and needs none. */
-export async function recordMeetingSequence(client: PoolClient, eventId: string, sequence: number): Promise<number> {
-  const result = await client.query(
-    "UPDATE event_calendar_facts SET sequence = GREATEST(sequence, $2) WHERE event_id = $1",
-    [eventId, sequence],
-  );
-  return result.rowCount ?? 0;
-}
-
 /**
  * Brings the facts of an Event to what the copy of its source says now. An Event without a row gets one only when that
  * copy locks it. The caller holds the Event's source rows.

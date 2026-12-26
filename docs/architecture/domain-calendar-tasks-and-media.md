@@ -558,14 +558,15 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
   - **What the calendar decides** (`event_calendar_facts`, `calendar/eventCalendarFactsStore.ts`). An Event without a
     row is open. `lock` is `organizedByOthers` when the source's account is only an attendee, else `readOnlyCalendar`
     for a read-only calendar, else `guestsInvited` with a guest besides the account. The move and the sync of the source
-    are its writers, and the sync of any copy a locked Event takes a change from raises `sequence`; a sync that finds the first guest, or the last one gone, changes the lock in the transaction that
+    are its writers; a sync that finds the first guest, or the last one gone, changes the lock in the transaction that
     applies the change. A series has one lock, the strongest its master or any day of its own in that calendar gives, so a
     guest of one day alone locks it until that day has none. A lock outlives its source: `organizedByOthers` stays, `readOnlyCalendar` gives way only to
     `organizedByOthers`, and `guestsInvited` is lifted when the sync of a `sourceOfTruth` finds the last guest gone.
     The facts go with the sharing.
-    A locked Event takes a provider change from its source, from a `writable` `observer` that may change it, and from
-    any other copy of the meeting only with a later `SEQUENCE` than the facts hold (`sequence`, the highest one
-    applied); for `organizedByOthers`, an `observer` outside the organizer's calendar takes no part in that.
+    A locked Event takes a provider change from its source and from a `writable` `observer` with the Event's UID, for
+    `organizedByOthers` only one in the organizer's own calendar (`calendar/calendarLockRule.ts`). No other copy writes
+    it, whatever `SEQUENCE` it brings: an attendee's copy, or a file of the invitation that somebody imported, can say
+    anything. So a change of a meeting others organize reaches the space when the source's calendar has it.
   - **A locked Event** (`boundEventWriteGuard.ts`). Name, date, times, zone, place, description, link, repetition,
     calendar, trash, restore and guests may be changed only by a member with an active binding of their own that is the
     `sourceOfTruth`, or a `writable` `observer` with the Event's UID (for `organizedByOthers`, either one only when its copy lies in
@@ -600,10 +601,10 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
     observer paired later replaces a `mirror`. The Event keeps its description and link. With nobody left it stays,
     locked. A copy its calendar deleted while nobody else has one marks the Event cancelled with everything in it.
   - Endings: leaving, removal or an account's deletion end all of the member's active bindings in the space in the
-    transaction that ends the membership; a change of role to `viewer` ends only their `sourceOfTruth` bindings, so
+    transaction that ends the membership; a change of role to `viewer` ends only their source bindings (`sourceOfTruth` and `mirror`), so
     their `observer` and `attendee` bindings stay and write no content; an ownership transfer leaves all of them. The
     purge of a space deletes its rows; the erasure of a deleted account keeps them, ended, with `user_id` null.
-  - **Handover** (`endBindingsWithHandover`, `calendarBindingStore.ts`). When a `sourceOfTruth` binding ends any way
+  - **Handover** (`endBindingsWithHandover`, `calendarBindingStore.ts`). When a source binding (`sourceOfTruth`, `mirror`) ends any way
     other than the cancellation of its Event or the settled push of its trash (a leave, a removal, an account's
     deletion, a change of role to `viewer`, the loss of the account or calendar, the erasure of a purged account, a
     deletion that cancelled nothing because the member has another copy, *A deletion that is held*), the

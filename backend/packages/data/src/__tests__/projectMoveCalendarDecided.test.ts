@@ -320,6 +320,61 @@ describe("a day of a bound series that is in another project", () => {
   });
 });
 
+describe("the owner's trash of a day of a bound series that is in another project", () => {
+  it("adds that one exception date at the provider and keeps the series otherwise", async () => {
+    const fake = provider();
+    const { owner, spaceId, series, day } = await moveSeriesWithDayElsewhere(fake, "2027-01-13");
+    const before = structuredClone(fake.event("work", "weekly").fields);
+    const eventsDatabase = (
+      await rows("SELECT id FROM databases WHERE tenant_id = $1 AND owner_module_id = 'events'", [owner.tenantId])
+    )[0]!.id as string;
+
+    await runInTenant(owner.tenantId, async () => {
+      await createChokePoint(pool).softDeleteItem(eventsDatabase, day, owner.userId, USER);
+      await handleCalendarEventPushTask(pool, { eventItemId: day }, { adapters: fake.registry() });
+    });
+
+    expect(fake.event("work", "weekly").fields).toEqual({ ...before, exceptionDates: ["2027-01-13T08:00"] });
+    expect(
+      await rows(
+        `SELECT base_snapshot->'fields'->'exceptionDates' AS dates FROM bound_event_remote_state
+          WHERE tenant_id = $1 AND space_tenant_id = $2 AND space_event_id = $3`,
+        [owner.tenantId, spaceId, series],
+      ),
+    ).toEqual([{ dates: ["2027-01-13T08:00"] }]);
+  });
+});
+
+describe("a meeting with guests whose last push was given up", () => {
+  it("moves and still shows the failure on its source in the space", async () => {
+    const fake = provider();
+    const owner = await newShareOwner(admin, pool);
+    fake.putEvent(
+      "work",
+      remoteEvent(
+        "stuck",
+        { name: "Stuck", date: "2027-01-07", timeFrom: "10:00" },
+        { organizer: ME, attendees: [GUEST] },
+      ),
+    );
+    await syncAccountCalendars(pool, owner.tenantId, owner.userId, fake);
+    const projectId = (await owner.world.newChain(1))[0]!;
+    const meeting = await syncedEventId(admin, owner.tenantId, "stuck");
+    await owner.world.link("events", "project", meeting, projectId);
+    await admin.query(
+      "INSERT INTO calendar_event_push_state (tenant_id, event_item_id, operation, status) VALUES ($1, $2, 'update', 'failed')",
+      [owner.tenantId, meeting],
+    );
+
+    const spaceId = (await moveAfterTwoFailures(owner, projectId)).spaceTenantId;
+
+    expect(await rows("SELECT status FROM bound_event_push_state WHERE tenant_id = $1", [spaceId])).toEqual([
+      { status: "failed" },
+    ]);
+    expect(writesOf(fake)).toEqual([]);
+  });
+});
+
 describe("a split of a series before a day that is in another project", () => {
   it("gives the mark to the new series on the shifted day, which no calendar is told", async () => {
     const fake = provider();

@@ -4,7 +4,7 @@ import type { Pool, PoolClient } from "pg";
 import { runAsSystem, runInTenant } from "@alldots/shared";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { z } from "zod";
-import { endMemberSourceOfTruthBindings } from "../calendar/calendarBindingStore.js";
+import { endMemberSourceBindings } from "../calendar/calendarBindingStore.js";
 import { createMaterializeEventOccurrenceRouteHandler } from "../calendar/eventOccurrenceRouteHandlers.js";
 import { createEndEventSeriesRouteHandler } from "../calendar/eventSeriesRouteHandlers.js";
 import { materializeEventOccurrence } from "../calendar/materializeEventOccurrence.js";
@@ -164,7 +164,7 @@ async function overwrittenNotices(person: Person): Promise<number> {
 
 const endBinding = (world: BoundWorld, person: Person) =>
   runAsSystem("test", () =>
-    withTransaction(pool, (client) => endMemberSourceOfTruthBindings(client, world.space, person.userId)),
+    withTransaction(pool, (client) => endMemberSourceBindings(client, world.space, person.userId)),
   );
 
 const end = (world: BoundWorld, seriesId: string, from: string) =>

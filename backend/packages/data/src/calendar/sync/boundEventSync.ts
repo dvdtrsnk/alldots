@@ -7,7 +7,8 @@
 // its state and writes nothing. A provider's change never writes over a member's change that waits for its push to the
 // Event's source of truth: the push brings both sides together. The space side runs in the space's scope, one
 // transaction per change; the member's tenant side (the stored snapshot) is the apply's own transaction.
-import { isDayElsewhere, isNewerVersion } from "./boundEventVersion.js";
+import { followsLockedEvent } from "../calendarLockRule.js";
+import { isDayElsewhere } from "./boundEventVersion.js";
 import type { Pool, PoolClient } from "pg";
 import { runDetachedAsSystem, runInSpace } from "@alldots/shared";
 import { getDatabaseByModuleId } from "../../chokePoint/databasesStore.js";
@@ -40,7 +41,6 @@ import {
 } from "../calendarBindingStore.js";
 import {
   getEventCalendarFacts,
-  recordMeetingSequence,
   restateEventCalendarFacts,
   type EventCalendarFacts,
 } from "../eventCalendarFactsStore.js";
@@ -840,15 +840,11 @@ async function writeInSpace(
   if (await isDayElsewhere(client, binding.masterEventId, change)) return HELD_BACK;
   const isSource = isSourceRole(current.role);
   const facts = await getEventCalendarFacts(client, binding.masterEventId);
-  const isObserverAdmitted = current.role === "observer" && current.writable;
-  // A locked Event follows its organizer through whichever copy brings the change first; the switch opens it to nobody.
+  // A locked Event takes only its source and a believed calendar; the switch opens it to nobody.
   const followsCopy =
     facts?.lock == null
-      ? admitsMember && isObserverAdmitted
-      : (isObserverAdmitted && (facts.lock !== "organizedByOthers" || current.organizerCalendar)) ||
-        // An observer of a meeting others organize, outside their calendar, holds an import: its versions are its own.
-        ((facts.lock !== "organizedByOthers" || current.role !== "observer") &&
-          (await isNewerVersion(client, events.id, binding.masterEventId, change)));
+      ? admitsMember && current.role === "observer" && current.writable
+      : followsLockedEvent(current, facts.lock);
   const mayWrite =
     membership.role !== "viewer" && (isSource || (followsCopy && (await isSameEvent(client, events.id, binding))));
   if (isSource && options.calendarFacts != null && change.kind !== "cancel") {
@@ -858,9 +854,6 @@ async function writeInSpace(
       options.calendarFacts,
       current.role === "sourceOfTruth",
     );
-  }
-  if (mayWrite && change.kind !== "cancel" && seriesRemoteIdOf(row) === null && change.event.sequence != null) {
-    await recordMeetingSequence(client, binding.masterEventId, change.event.sequence);
   }
   // The setting of the binding as it is held here: it changes when the source moves to the member's other copy.
   const live = { row, binding: { ...binding, privateDetails: current.privateDetails } };

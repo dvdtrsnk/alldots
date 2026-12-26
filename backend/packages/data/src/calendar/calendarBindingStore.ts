@@ -440,22 +440,22 @@ export async function setFollowerRole(
 
 /** Which of a space's active bindings end; the statements below take the conditions from constants only. */
 type Ending =
-  | { kind: "memberSourceOfTruth"; userId: string }
+  | { kind: "memberSource"; userId: string }
   | { kind: "member"; userId: string }
   | { kind: "keys"; userId: string; keys: readonly { eventId: string; calendarItemId: string }[] };
 
 /** The condition on `b` (an active binding of the space, `$1`) that selects the ending bindings, and its parameters from `$2`. */
-function endingCondition(ending: Ending): { condition: string; sourceOfTruthOnly: boolean; params: unknown[] } {
+function endingCondition(ending: Ending): { condition: string; sourceOnly: boolean; params: unknown[] } {
   switch (ending.kind) {
-    case "memberSourceOfTruth":
-      return { condition: "b.user_id = $2", sourceOfTruthOnly: true, params: [ending.userId] };
+    case "memberSource":
+      return { condition: "b.user_id = $2", sourceOnly: true, params: [ending.userId] };
     case "member":
-      return { condition: "b.user_id = $2", sourceOfTruthOnly: false, params: [ending.userId] };
+      return { condition: "b.user_id = $2", sourceOnly: false, params: [ending.userId] };
     case "keys":
       return {
         condition:
           "b.user_id = $2 AND (b.event_id, b.calendar_item_id) IN (SELECT k.event_id, k.calendar_item_id FROM unnest($3::uuid[], $4::uuid[]) AS k(event_id, calendar_item_id))",
-        sourceOfTruthOnly: false,
+        sourceOnly: false,
         params: [ending.userId, ending.keys.map((key) => key.eventId), ending.keys.map((key) => key.calendarItemId)],
       };
   }
@@ -664,7 +664,7 @@ export async function endEventSource(
  * it inside the transaction of the change that causes the ending.
  */
 async function endBindingsWithHandover(client: PoolClient, spaceId: string, ending: Ending): Promise<number> {
-  const { condition, sourceOfTruthOnly, params } = endingCondition(ending);
+  const { condition, sourceOnly, params } = endingCondition(ending);
   const touched = await client.query<Record<string, unknown>>(
     `SELECT DISTINCT b.event_id FROM space_event_bindings b
       WHERE b.tenant_id = $1 AND b.state = 'active' AND ${condition}`,
@@ -677,7 +677,7 @@ async function endBindingsWithHandover(client: PoolClient, spaceId: string, endi
   );
   const ended = await client.query<Record<string, unknown>>(
     `UPDATE space_event_bindings b SET state = 'ended', ended_at = now()
-      WHERE b.tenant_id = $1 AND b.state = 'active' AND ${condition}${sourceOfTruthOnly ? " AND b.role = 'sourceOfTruth'" : ""}
+      WHERE b.tenant_id = $1 AND b.state = 'active' AND ${condition}${sourceOnly ? ` AND b.role IN ${SOURCE_ROLES_SQL}` : ""}
       RETURNING b.event_id, b.role`,
     [spaceId, ...params],
   );
@@ -690,11 +690,11 @@ async function endBindingsWithHandover(client: PoolClient, spaceId: string, endi
 }
 
 /**
- * Ends the member's active `sourceOfTruth` bindings in the space and hands each to its Event's successor; zero rows is
+ * Ends the member's active source bindings (`sourceOfTruth`, `mirror`) and hands each to its Event's successor; zero rows is
  * valid, the member may have attached nothing. Returns how many ended.
  */
-export function endMemberSourceOfTruthBindings(client: PoolClient, spaceId: string, userId: string): Promise<number> {
-  return endBindingsWithHandover(client, spaceId, { kind: "memberSourceOfTruth", userId });
+export function endMemberSourceBindings(client: PoolClient, spaceId: string, userId: string): Promise<number> {
+  return endBindingsWithHandover(client, spaceId, { kind: "memberSource", userId });
 }
 
 /**

@@ -1,6 +1,6 @@
 import type { Pool, PoolClient } from "pg";
 import { runInTenant } from "@alldots/shared";
-import { endMemberSourceOfTruthBindings } from "../calendar/calendarBindingStore.js";
+import { endMemberSourceBindings } from "../calendar/calendarBindingStore.js";
 import { takeOverAfterCommittedChange } from "../calendar/calendarSourceTakeover.js";
 import { retryingTransientConflicts, withTransaction } from "../db/pool.js";
 import { disconnectSpaceMcpServers } from "../mcp/mcpServerSpaceDisconnect.js";
@@ -66,7 +66,7 @@ export async function changeSpaceMemberRole(pool: Pool, action: SpaceMemberActio
     await setMembershipRole(client, action.spaceId, action.memberUserId, role);
     // A viewer changes no shared content, so no event follows their calendar as its source of truth any more; their
     // observer and attendee bindings write nothing and stay.
-    if (role === "viewer") await endMemberSourceOfTruthBindings(client, action.spaceId, action.memberUserId);
+    if (role === "viewer") await endMemberSourceBindings(client, action.spaceId, action.memberUserId);
   });
   await notifyMembershipChange(pool, {
     spaceId: action.spaceId,

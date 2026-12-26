@@ -394,8 +394,10 @@ async function bindInSpace({ client, transfer }: TransferHalf, taken: readonly T
       merged: false,
       organizerCalendar: kind.organizerCalendar,
     });
-    // A locked series sends nothing at the move: not to a mirror, and nothing its guests would be told of.
-    if (kind.facts !== null) {
+    // A locked series sends nothing at the move: not to a mirror, and nothing its guests would be told of. A push that
+    // was given up stays shown on the source, and a mirror has no push state.
+    const locked = kind.facts !== null;
+    if (locked && kind.role === "mirror") {
       await enqueueCalendarSpaceEventPairing(client, spaceId, { eventId: masterId });
       continue;
     }
@@ -404,21 +406,21 @@ async function bindInSpace({ client, transfer }: TransferHalf, taken: readonly T
     for (const push of pushes) {
       if (!moving.has(push.eventItemId) || push.status === "sent") continue;
       if (push.eventItemId === masterId) masterPush = push.status;
-      if (push.status === "pending") {
-        await recordBoundEventPushIntent(client, push.eventItemId, "update", binding.id, {
-          restoresDay: isRestoredDayCode(push.lastErrorCode),
-        });
-        await enqueueCalendarBoundEventPush(client, push.eventItemId);
-      } else {
+      if (push.status !== "pending") {
         await insertSettledBoundEventPush(client, push.eventItemId, binding.id, {
           status: push.status,
           errorCode: push.lastErrorCode,
         });
+      } else if (!locked) {
+        await recordBoundEventPushIntent(client, push.eventItemId, "update", binding.id, {
+          restoresDay: isRestoredDayCode(push.lastErrorCode),
+        });
+        await enqueueCalendarBoundEventPush(client, push.eventItemId);
       }
     }
     // A cancellation that waits is sent also beside a push of the series that is held in conflict or failed.
     const cancellationWaits = pushes.some((push) => !moving.has(push.eventItemId) && push.status === "pending");
-    if (cancels && masterPush !== "pending" && (cancellationWaits || masterPush === null)) {
+    if (!locked && cancels && masterPush !== "pending" && (cancellationWaits || masterPush === null)) {
       await recordBoundEventPushIntent(client, masterId, "update", binding.id);
       await enqueueCalendarBoundEventPush(client, masterId);
     }

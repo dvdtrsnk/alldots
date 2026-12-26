@@ -119,14 +119,13 @@ tenant_memberships (tenant_id, user_id)`, next to the single-column key to `user
   is the meeting organizer's own; `cancellation` holds the UID of the copy whose deletion cancelled the Event
   and the ids of its items that were cancelled before, is answered by no route and is cleared with `user_id`. Only
   `alldots_data` holds a privilege on it. `endMembership` ends the member's active rows in the transaction that ends the
-  membership, a change of role to `viewer` ends their `sourceOfTruth` rows only, the erasure of a deleted account's
+  membership, a change of role to `viewer` ends their `sourceOfTruth` and `mirror` rows only, the erasure of a deleted account's
   membership of a space keeps them, ended, with `user_id` null, and the purge of a space deletes them before it deletes
   the space's memberships.
-- `event_calendar_facts` is a tenant table of a space (`tenant_id`, `event_id`, `lock`, `organizer`, `attendees`, `sequence`) keyed
+- `event_calendar_facts` is a tenant table of a space (`tenant_id`, `event_id`, `lock`, `organizer`, `attendees`) keyed
   by the series master or single Event and deleted with it: why the calendar decides about the Event, and the organizer
   and attendees as the calendar last gave them. Its writers are the move of a project and the sync of the Event's source
-  (`calendar/eventCalendarFactsStore.ts`); `sequence` also rises with the sync of another copy the Event takes a change
-  from. `event_days_elsewhere` is a tenant table of a space (`tenant_id`,
+  (`calendar/eventCalendarFactsStore.ts`). `event_days_elsewhere` is a tenant table of a space (`tenant_id`,
   `series_id`, `day`), deleted with the series: the days of a series whose items are in another project of the owner,
   which names neither the item nor the project. `shared_companion_events` is a tenant table of the owner's personal
   tenant (`tenant_id`, `companion_key`, `space_tenant_id`, `space_event_id`, `shown`): the companion of a subscribed

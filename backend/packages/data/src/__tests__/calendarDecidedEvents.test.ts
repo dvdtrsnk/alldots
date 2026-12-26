@@ -5,9 +5,10 @@ import type { Pool } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { CORE_TASK_NAMES } from "@alldots/queue";
 import { runAsSystem, runInTenant } from "@alldots/shared";
-import { getEventCalendarFacts, getMeetingSequence, nextLock } from "../calendar/eventCalendarFactsStore.js";
+import { getEventCalendarFacts, nextLock } from "../calendar/eventCalendarFactsStore.js";
 import { createChokePoint } from "../chokePoint/chokePoint.js";
 import { withCalendarLocks } from "../calendar/calendarLockRead.js";
+import { followsLockedEvent } from "../calendar/calendarLockRule.js";
 import {
   createChangeEventInviteesRouteHandler,
   createEventAttendanceRouteHandler,
@@ -16,7 +17,10 @@ import {
 import { readCalendarTimeline } from "../calendar/timelineRead.js";
 import { withTransaction } from "../db/pool.js";
 import { materializeEventOccurrence } from "../calendar/materializeEventOccurrence.js";
-import { leaveSpace } from "../tenancy/spaceMembers.js";
+import { changeSpaceMemberRole, leaveSpace, removeSpaceMember } from "../tenancy/spaceMembers.js";
+import { removeMailbox } from "../mail/mailboxRemoval.js";
+import { createActionQueueAffinity } from "../scheduler/actions.js";
+import { handleCalendarAccountCleanupTask } from "../calendar/sync/calendarAccountCleanupJob.js";
 import { remoteEvent, runBoundEventReply, runQueuedBoundEventPushes } from "../testSupport/accountCalendarFixture.js";
 import { boundEventWorlds, type BoundWorld, type Person } from "../testSupport/boundEventWorld.js";
 import { queuedJobs } from "../testSupport/projectTransferFixtures.js";
@@ -61,6 +65,18 @@ async function guestMeeting(): Promise<{ world: BoundWorld; eventId: string }> {
   world.a.fake.putEvent("work", meeting({ etag: '"meeting-2"', organizer: ME, attendees: [GUEST] }));
   await kit.settle(world, [world.a]);
   return { world, eventId };
+}
+
+const removeFromSpace = (world: BoundWorld, person: Person) =>
+  runAsSystem("test", () =>
+    removeSpaceMember(pool, { spaceId: world.space, actorUserId: world.owner.userId, memberUserId: person.userId }),
+  );
+
+async function disconnect(person: Person): Promise<void> {
+  await runInTenant(person.tenantId, () =>
+    removeMailbox(pool, person.accountId, { queueAffinity: createActionQueueAffinity() }),
+  );
+  await runInTenant(person.tenantId, () => handleCalendarAccountCleanupTask(pool, { accountItemId: person.accountId }));
 }
 
 const attendanceOf = async (world: BoundWorld, person: Person, eventId: string) =>
@@ -225,6 +241,44 @@ describe("private details of a locked Event", () => {
   });
 });
 
+describe("which copy that is no source writes a locked Event", () => {
+  it.each([
+    [
+      "an attendee's copy, or an imported invitation that lists its importer",
+      "attendee",
+      true,
+      false,
+      "guestsInvited",
+      false,
+    ],
+    ["an attendee's copy of a meeting others organize", "attendee", true, true, "organizedByOthers", false],
+    ["a writable copy outside the organizer's calendar", "observer", true, false, "organizedByOthers", false],
+    ["a writable copy in the organizer's calendar", "observer", true, true, "organizedByOthers", true],
+    ["a read-only copy in the organizer's calendar", "observer", false, true, "organizedByOthers", false],
+    ["a writable copy of a meeting with guests", "observer", true, false, "guestsInvited", true],
+    ["a read-only copy of a meeting with guests", "observer", false, false, "guestsInvited", false],
+    ["a writable copy of a read-only calendar's event", "observer", true, false, "readOnlyCalendar", true],
+    ["a read-only copy of a read-only calendar's event", "observer", false, false, "readOnlyCalendar", false],
+  ] as const)("%s", (_what, role, writable, organizerCalendar, lock, expected) => {
+    expect(followsLockedEvent({ role, writable, organizerCalendar }, lock)).toBe(expected);
+  });
+
+  it("leaves a meeting with guests as it is when a read-only copy raises its SEQUENCE", async () => {
+    const { world, eventId } = await guestMeeting();
+    world.b.fake.putEvent("feed", meeting({ etag: '"meeting-2"', organizer: ME, attendees: [GUEST] }));
+    await kit.settle(world, [world.a, world.b]);
+    const before = (await kit.stored(eventId)).properties.timeFrom;
+
+    world.b.fake.putEvent(
+      "feed",
+      meeting({ etag: '"meeting-3"', sequence: 9, organizer: ME, attendees: [GUEST] }, { timeFrom: "16:00" }),
+    );
+    await kit.settle(world, [world.b]);
+
+    expect((await kit.stored(eventId)).properties.timeFrom).toBe(before);
+  });
+});
+
 describe("how a lock changes", () => {
   it.each([
     ["organizedByOthers stays without a guest", "organizedByOthers", null, true, "organizedByOthers"],
@@ -248,27 +302,6 @@ describe("how a lock changes", () => {
     await kit.settle(world, [world.a]);
 
     expect(await lockOf(world, eventId)).toBeNull();
-  });
-
-  it("keeps the series' SEQUENCE when the guest of one day locks it", async () => {
-    const weekly = { recurrenceRule: "FREQ=WEEKLY;BYDAY=TH" };
-    const world = await kit.newWorld();
-    const seriesId = await kit.attachRemote(world, world.a, meeting({ sequence: 3 }, weekly));
-    await kit.settle(world, [world.a]);
-    world.a.fake.putEvent(
-      "work",
-      remoteEvent(
-        "meeting-day",
-        { name: "Planning", date: "2027-01-14", recurrenceId: "2027-01-14T10:00" },
-        { organizer: ME, attendees: [GUEST], seriesRemoteId: "meeting", icalUid: "meeting@provider.example" },
-      ),
-    );
-    await kit.settle(world, [world.a]);
-
-    const sequence = await kit.as(world, world.a, () =>
-      withTransaction(pool, (client) => getMeetingSequence(client, seriesId)),
-    );
-    expect(sequence).toBe(3);
   });
 
   it("is a series' for a guest of one day alone, until that day has none", async () => {
@@ -393,6 +426,76 @@ describe("a second copy of the meeting", () => {
   });
 });
 
+describe("the end of a member's copy of a locked Event", () => {
+  it.each([
+    ["the removal of the other member", (world: BoundWorld) => removeFromSpace(world, world.b)],
+    ["the disconnected account of the source", (world: BoundWorld) => disconnect(world.a)],
+  ] as const)("sends nothing to a provider or by mail at %s", async (_what, end) => {
+    const { world } = await guestMeeting();
+    world.b.fake.putEvent("work", meeting({ etag: '"meeting-2"', organizer: ME, attendees: [GUEST] }));
+    await kit.settle(world, [world.a, world.b]);
+    const written = writesOf(world.a).length + writesOf(world.b).length;
+
+    await end(world);
+    await kit.settle(world, [world.b]);
+
+    expect(writesOf(world.a).length + writesOf(world.b).length).toBe(written);
+    expect(
+      (await queuedJobs(admin)).filter(({ task }) =>
+        /InvitationRespond|BoundEventReply|Attendees|mailSend/i.test(task),
+      ),
+    ).toEqual([]);
+  });
+
+  it("hands a mirror's Event to the next copy when its member becomes a viewer", async () => {
+    const { world, eventId } = await guestMeeting();
+    world.b.fake.putEvent("work", meeting({ etag: '"meeting-2"', organizer: ME, attendees: [GUEST] }));
+    await kit.settle(world, [world.a, world.b]);
+    await admin.query("UPDATE space_event_bindings SET role = 'mirror' WHERE tenant_id = $1 AND role = $2", [
+      world.space,
+      "sourceOfTruth",
+    ]);
+
+    await runAsSystem("test", () =>
+      changeSpaceMemberRole(pool, {
+        spaceId: world.space,
+        actorUserId: world.owner.userId,
+        memberUserId: world.a.userId,
+        role: "viewer",
+      }),
+    );
+
+    expect(await kit.active(world, eventId)).toEqual(["b work sourceOfTruth"]);
+  });
+
+  it("takes over a series with a day in another project without telling a calendar of that day", async () => {
+    const weekly = { recurrenceRule: "FREQ=WEEKLY;BYDAY=TH" };
+    const world = await kit.newWorld();
+    const seriesId = await kit.attachRemote(world, world.a, meeting({}, weekly));
+    world.b.fake.putEvent("work", meeting({ etag: '"meeting-2"' }, weekly));
+    await kit.settle(world, [world.a, world.b]);
+    // What the move of a project leaves of such a day.
+    await admin.query("INSERT INTO event_days_elsewhere (tenant_id, series_id, day) VALUES ($1, $2, '2027-01-14')", [
+      world.space,
+      seriesId,
+    ]);
+    await admin.query(
+      `UPDATE items SET properties = properties || '{"exceptionDates":["2027-01-14T10:00"]}'
+        WHERE tenant_id = $1 AND id = $2`,
+      [world.space, seriesId],
+    );
+
+    await runAsSystem("test", () => leaveSpace(pool, world.space, world.a.userId));
+    await kit.settle(world, [world.b]);
+    await kit.edit(world, world.b, seriesId, { name: "Renamed" });
+    await kit.settle(world, [world.b]);
+
+    const master = world.b.fake.event("work", "meeting");
+    expect(master.fields.name).toBe("Renamed");
+    expect(master.fields.exceptionDates ?? []).toEqual([]);
+  });
+});
+
 describe("an Event nobody is left to change", () => {
   it("stays locked with everything in it, and the guests are still read", async () => {
     const { world, eventId } = await guestMeeting();
@@ -438,18 +541,19 @@ describe("a meeting somebody else organizes", () => {
     expect(writesOf(world.a)).toEqual([]);
   });
 
-  it("follows a later SEQUENCE an invited member's copy brings before the source's", async () => {
+  it("takes no version from another invited member's copy, however late its SEQUENCE", async () => {
     const { world, eventId } = await foreignMeeting();
     world.b.fake.putEvent("work", meeting({ etag: '"meeting-2"', organizer: boss, attendees: [ME] }));
     await kit.settle(world, [world.a, world.b]);
+    const before = (await kit.stored(eventId)).properties.timeFrom;
 
     world.b.fake.putEvent(
       "work",
-      meeting({ etag: '"meeting-3"', sequence: 4, organizer: boss, attendees: [ME] }, { timeFrom: "16:00" }),
+      meeting({ etag: '"meeting-3"', sequence: 9, organizer: boss, attendees: [ME] }, { timeFrom: "16:00" }),
     );
     await kit.settle(world, [world.b]);
 
-    expect((await kit.stored(eventId)).properties.timeFrom).toBe("16:00");
+    expect((await kit.stored(eventId)).properties.timeFrom).toBe(before);
   });
 
   it("sends an invited member's answer to one day for that day alone", async () => {

@@ -3807,15 +3807,13 @@ CREATE TRIGGER space_event_bindings_mirror_trigger AFTER UPDATE OF role ON publi
 -- ----------------------------------------------------------------------------------------------------
 
 -- What an Event of a space says about its calendar, by the series master or single Event: why its calendar fields are
--- locked, the organizer and attendees as the calendar last gave them, and the latest SEQUENCE a copy brought. An
--- Event without a row is open.
+-- locked, and the organizer and attendees as the calendar last gave them. An Event without a row is open.
 CREATE TABLE public.event_calendar_facts (
     tenant_id uuid DEFAULT public.app_tenant_default() NOT NULL,
     event_id uuid NOT NULL,
     lock text,
     organizer jsonb,
     attendees jsonb DEFAULT '[]'::jsonb NOT NULL,
-    sequence integer,
     CONSTRAINT event_calendar_facts_lock_check CHECK ((lock = ANY (ARRAY['organizedByOthers'::text, 'readOnlyCalendar'::text, 'guestsInvited'::text]))),
     CONSTRAINT event_calendar_facts_organizer_check CHECK ((jsonb_typeof(organizer) = 'object'::text)),
     CONSTRAINT event_calendar_facts_attendees_check CHECK ((jsonb_typeof(attendees) = 'array'::text))
