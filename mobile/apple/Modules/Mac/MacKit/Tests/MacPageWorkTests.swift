@@ -1,4 +1,5 @@
 import AppKit
+import DesignSystem
 @testable import MacKit
 import SwiftUI
 import XCTest
@@ -110,5 +111,45 @@ final class MacPageWorkTests: XCTestCase {
         let save: () -> Void
 
         var body: some View { VStack { if isShown { Text(verbatim: "Draft").macSavesOnLeaving(save) } } }
+    }
+
+    func testAWriteOnItsWayIsWritingUntilItEnds() async throws {
+        let work = work(leaves: false)
+        XCTAssertFalse(work.isWriting)
+        var isWriting = true
+        work.keep(while: { isWriting })
+        XCTAssertTrue(work.isWriting)
+        isWriting = false
+        for _ in 0..<300 where work.isWriting { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertFalse(work.isWriting)
+    }
+
+    func testAnOpenPopoverHoldsThePageItHangsOn() async throws {
+        let hold = ScreenHold()
+        let popover = OpenPopover()
+        let shown = ShownView(
+            PopoverView(popover: popover).environment(\.screenHold, hold), size: CGSize(width: 300, height: 200)
+        )
+        defer { shown.close() }
+        for (isShown, isHeld) in [(true, true), (false, false)] {
+            popover.isShown = isShown
+            await shown.until { hold.isHeld == isHeld }
+            XCTAssertEqual(hold.isHeld, isHeld)
+        }
+    }
+}
+
+@MainActor
+private final class OpenPopover: ObservableObject {
+
+    @Published var isShown = false
+}
+
+private struct PopoverView: View {
+
+    @ObservedObject var popover: OpenPopover
+
+    var body: some View {
+        Text(verbatim: "Plan").macPopover(isPresented: $popover.isShown) { Text(verbatim: "Edit") }
     }
 }

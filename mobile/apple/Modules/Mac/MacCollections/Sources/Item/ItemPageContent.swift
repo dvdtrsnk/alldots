@@ -15,7 +15,7 @@ struct ItemPageContent: View {
     let commit: (ItemAction.Edit) -> Void
     let openRelated: (RelatedView) -> Void
     let openAgent: () -> Void
-    @Environment(\.screenModels)
+    @Environment(\.contentModels)
     private var models
 
     // MARK: - Body

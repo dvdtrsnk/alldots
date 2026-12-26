@@ -15,7 +15,9 @@ struct MacSharingSheet: View {
 
     // MARK: - Init
     init(projectId: String, models: any ScreenModelFactory) {
-        self.init(session: SharingSession(model: models.makeProjectSharing(projectId: projectId)))
+        self.init(session: SharingSession(
+            projectId: projectId, model: models.makeProjectSharing(projectId: projectId)
+        ))
     }
 
     /// `session` runs once, when SwiftUI creates the state object.
@@ -216,7 +218,9 @@ private struct SheetWindowReader: NSViewRepresentable {
 // MARK: - Preview
 @MainActor
 private func sheetPreview(_ state: ProjectSharingState) -> some View {
-    MacSharingSheet(session: SharingSession(model: ScriptedProjectSharingScreenModel(state: state)))
+    MacSharingSheet(session: SharingSession(
+        projectId: "p", model: ScriptedProjectSharingScreenModel(state: state)
+    ))
 }
 
 private let previewContents = ProjectSharingContents(

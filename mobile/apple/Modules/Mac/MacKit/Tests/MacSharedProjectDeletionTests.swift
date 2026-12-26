@@ -113,4 +113,21 @@ final class MacSharedProjectDeletionTests: XCTestCase {
         for _ in 0..<300 where !holds() { try await Task.sleep(for: .milliseconds(10)) }
         XCTAssertTrue(holds())
     }
+
+    func testLeavingAndEndingWithTheTrashBeginADepartureAndARefusedOneIsCancelled() async throws {
+        for (role, id) in [(SpaceRole.owner, "o"), (.editor, "e")] {
+            let model = ScriptedProjectSharingScreenModel(state: ProjectSharingState(phase: .shared, role: role))
+            _ = await deletion(model)(id, title: "Alldots", over: nil)
+            XCTAssertTrue(MacOwnDepartures.shared.take(id), "\(role)")
+        }
+        let failure = ProjectSharingFailure(kind: .rejected)
+        let refused = ScriptedProjectSharingScreenModel(
+            state: ProjectSharingState(phase: .shared, working: true, writeFailure: failure)
+        )
+        let running = Task { await deletion(refused)("r", title: "Alldots", over: nil) }
+        try await wait { refused.actions == [.end(trash: true)] }
+        refused.publish(ProjectSharingState(phase: .shared, writeFailure: failure))
+        _ = await running.value
+        XCTAssertFalse(MacOwnDepartures.shared.take("r"))
+    }
 }

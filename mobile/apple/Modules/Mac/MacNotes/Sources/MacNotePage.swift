@@ -1,5 +1,6 @@
 import AppKit
 import CoreKit
+import DesignSystem
 import MacKit
 import SwiftUI
 
@@ -9,7 +10,7 @@ struct MacNotePage: View {
     // MARK: - Dependencies
     let itemId: String
     let focusTitle: Bool
-    let models: any ScreenModelFactory
+    let models: any ContentScreenModelFactory
 
     // MARK: - Body
     var body: some View {
@@ -29,6 +30,8 @@ private struct NotePageContent: View {
     let source: NoteEditorSource
     let focusTitle: Bool
     @StateObject private var focus = MacNoteFocus()
+    @Environment(\.macPageContext)
+    private var context
 
     // MARK: - Body
     var body: some View {
@@ -66,8 +69,9 @@ private struct NotePageContent: View {
     }
 
     private var breadcrumb: [MacCrumb] {
-        editor.face.path.dropLast().map { step in
-            let destination = NoteLink.destination(step)
+        let spaceId = context?.destination.spaceId
+        return editor.face.path.dropLast().map { step in
+            let destination = NoteLink.destination(step, in: spaceId)
             let name = step.title.isEmpty ? String(localized: "notes.page.untitled", bundle: .module) : step.title
             return MacCrumb(step.journalPage == nil ? name : destination.kindTitle, destination: destination)
         }
@@ -100,6 +104,7 @@ private struct NotePageHeader: View {
                     .textFieldStyle(.plain)
                     .font(MacTypography.pageTitle)
                     .focused($isTitleFocused)
+                    .holdsScreen(isTitleFocused)
                     .onKeyPress(.return) { leaveTitle() }
                     .onKeyPress(.downArrow) { leaveTitle() }
                     .onKeyPress(.tab) { leaveTitle() }

@@ -18,40 +18,69 @@ final class MacProjectEditsTests: XCTestCase {
     func testARenameNamesTheTitleItWasTypedOver() async throws {
         let model = ScriptedItemScreenModel(state: ready)
         let edits = edits(model)
-        edits.rename("p", to: "New", over: "Old")
+        edits.rename("p", in: nil, to: "New", over: "Old")
         try await wait { model.actions == [.edit(.rename("New", shown: "Old"))] }
     }
 
     func testRenamingAndPinningWriteTheProjectAndTellNothing() async throws {
         let model = ScriptedItemScreenModel(state: ItemState(phase: .loading))
         let edits = edits(model)
-        edits.rename("p", to: "New")
+        edits.rename("p", in: nil, to: "New")
         try await wait { model.observations == 1 }
         XCTAssertEqual(model.actions, [])
         model.publish(ready)
         try await wait { model.actions == [.edit(.rename("New"))] }
-        edits.setPinned("p", true)
+        edits.setPinned("p", in: nil, true)
         try await wait { model.actions.last == .edit(.setFlag(propertyKey: "pinned", isOn: true)) }
         XCTAssertEqual(alerts, [])
     }
 
     func testAWriteAndAProjectThatFailAreTold() async throws {
         let refused = ScriptedItemScreenModel(state: ItemState(phase: .content, writeFailure: failure))
-        edits(refused).rename("p", to: "New")
+        edits(refused).rename("p", in: nil, to: "New")
         try await wait { alerts.count == 1 }
         let unread = ScriptedItemScreenModel(state: ItemState(phase: .error, failure: .notFound))
-        edits(unread).rename("p", to: "New")
+        edits(unread).rename("p", in: nil, to: "New")
         try await wait { alerts.count == 2 }
         let words = [FailureKind.rejected, .notFound].map { Optional($0).macMessage }
         XCTAssertEqual(alerts.map(\.message), words)
         XCTAssertEqual(unread.actions, [])
     }
 
+    func testEveryEditOfARowOfASharedProjectGoesToTheModelOfItsTenant() async throws {
+        let asked = ItemState(
+            phase: .content, deletion: DeletionView(loading: false, failure: nil, impact: nil, deleting: false)
+        )
+        let edited: [(ItemState, (MacProjectEdits) -> Void, ItemAction)] = [
+            (ready, { $0.rename("p", in: "s", to: "New") }, .edit(.rename("New"))),
+            (ready, { $0.setPinned("p", in: "s", true) }, .edit(.setFlag(propertyKey: "pinned", isOn: true))),
+            (ready, { $0.setStatus("p", in: "s", "done") }, .edit(.setChoices(propertyKey: "status", keys: ["done"]))),
+            (asked, { $0.trash("p", in: "s", title: "Alldots") }, .deletion(.request))
+        ]
+        for (state, change, action) in edited {
+            let models = ScriptedScreenModelFactory()
+            let own = ScriptedItemScreenModel(state: state)
+            let shared = ScriptedItemScreenModel(state: state)
+            models.item = { _, _ in own }
+            models.projectSharing = { _ in
+                ScriptedProjectSharingScreenModel(state: ProjectSharingState(phase: .none))
+            }
+            models.space = { spaceId in
+                let space = ScriptedSpaceScreenModelFactory(spaceId)
+                space.item = { _, _ in shared }
+                return space
+            }
+            change(MacProjectEdits(models: models) { _, _ in true })
+            try await wait { shared.actions.first == action }
+            XCTAssertEqual(own.actions, [])
+        }
+    }
+
     // MARK: - Closing
     func testClosingAProjectOffersToCloseTheSubprojectsAndTellsWhenThatFails() async throws {
         let offered = ItemState(phase: .content, project: project(offer: 2))
         let model = ScriptedItemScreenModel(state: offered)
-        edits(model).setStatus("p", "done")
+        edits(model).setStatus("p", in: nil, "done")
         try await wait { model.actions.last == .project(.closeSubprojects) }
         XCTAssertEqual(model.actions.first, .edit(.setChoices(propertyKey: "status", keys: ["done"])))
         try await wait { alerts.count == 1 }
@@ -64,7 +93,7 @@ final class MacProjectEditsTests: XCTestCase {
         let edits = edits(model) {
             model.publish(ItemState(phase: .content, project: self.project(offer: 2, closing: true)))
         }
-        edits.setStatus("p", "done")
+        edits.setStatus("p", in: nil, "done")
         try await wait { model.observations == 1 }
         model.publish(ItemState(phase: .content, project: project(offer: 2), writeFailure: failure))
         try await wait { alerts.count == 2 }
@@ -74,7 +103,7 @@ final class MacProjectEditsTests: XCTestCase {
     func testKeepingTheSubprojectsOpenDismissesTheOffer() async throws {
         isConfirming = false
         let model = ScriptedItemScreenModel(state: ItemState(phase: .content, project: project(offer: 1)))
-        edits(model).setStatus("p", "archived")
+        edits(model).setStatus("p", in: nil, "archived")
         try await wait { model.actions.last == .project(.dismissCloseOffer) }
     }
 
@@ -86,7 +115,7 @@ final class MacProjectEditsTests: XCTestCase {
         for (isConfirming, last) in [(true, ItemAction.deletion(.confirm)), (false, .deletion(.cancel))] {
             self.isConfirming = isConfirming
             let model = ScriptedItemScreenModel(state: asked)
-            edits(model).trash("p", title: "Alldots")
+            edits(model).trash("p", in: nil, title: "Alldots")
             try await wait { model.actions == [.deletion(.request), last] }
         }
         XCTAssertEqual(alerts.map(\.isDestructive), [true, true])
@@ -95,7 +124,7 @@ final class MacProjectEditsTests: XCTestCase {
     func testATrashThatFailsIsToldBeforeAndAfterTheQuestion() async throws {
         let failed = DeletionView(loading: false, failure: .init(kind: .unavailable), impact: nil, deleting: false)
         let model = ScriptedItemScreenModel(state: ItemState(phase: .content, deletion: failed))
-        edits(model).trash("p", title: "Alldots")
+        edits(model).trash("p", in: nil, title: "Alldots")
         try await wait { alerts.count == 1 }
         XCTAssertNil(alerts.first?.confirm)
         XCTAssertEqual(model.actions, [.deletion(.request)])
@@ -106,7 +135,7 @@ final class MacProjectEditsTests: XCTestCase {
             alerts = []
             isConfirming = false
             let model = ScriptedItemScreenModel(state: ready)
-            edits(model, sharing: ProjectSharingState(phase: .shared, role: role)).trash("p", title: "Alldots")
+            edits(model, sharing: ProjectSharingState(phase: .shared, role: role)).trash("p", in: nil, title: "Alldots")
             try await wait { alerts.count == 1 }
             try await Task.sleep(for: .milliseconds(20))
             XCTAssertEqual(model.actions, [])
@@ -118,14 +147,14 @@ final class MacProjectEditsTests: XCTestCase {
             phase: .content, deletion: DeletionView(loading: false, failure: nil, impact: nil, deleting: false)
         )
         let model = ScriptedItemScreenModel(state: asked)
-        edits(model, sharing: ProjectSharingState(phase: .error)).trash("p", title: "Alldots")
+        edits(model, sharing: ProjectSharingState(phase: .error)).trash("p", in: nil, title: "Alldots")
         try await wait { model.actions == [.deletion(.request), .deletion(.confirm)] }
     }
 
     // MARK: - Silence and the end of the session
     func testAWriteAndATrashThatDoNotEndAreTold() async throws {
         let saving = ScriptedItemScreenModel(state: ItemState(phase: .content, saving: true))
-        edits(saving, patience: .milliseconds(20)).rename("p", to: "New")
+        edits(saving, patience: .milliseconds(20)).rename("p", in: nil, to: "New")
         try await wait { alerts.count == 1 }
         let pending = "The server has not answered yet. The change may still go through."
         XCTAssertEqual(alerts.first?.message, pending, "It may be written later, so it did not fail")
@@ -138,7 +167,7 @@ final class MacProjectEditsTests: XCTestCase {
         ] {
             alerts = []
             let model = ScriptedItemScreenModel(state: state)
-            edits(model, patience: .milliseconds(20)).trash("p", title: "Alldots")
+            edits(model, patience: .milliseconds(20)).trash("p", in: nil, title: "Alldots")
             try await wait { alerts.last?.message == message }
             try await wait { model.actions == [.deletion(.request), last] }
         }
@@ -155,7 +184,7 @@ final class MacProjectEditsTests: XCTestCase {
             alerts.append(alert)
             return true
         }
-        edits.rename("p", to: "New")
+        edits.rename("p", in: nil, to: "New")
         try await wait { alerts.count == 1 }
         try await Task.sleep(for: .milliseconds(50))
         XCTAssertNotNil(written, "Letting go of the model would cancel the write")
@@ -168,7 +197,7 @@ final class MacProjectEditsTests: XCTestCase {
     func testTheEndOfTheSessionStopsTheEditsAndTellsNothing() async throws {
         let waiting = ScriptedItemScreenModel(state: ItemState(phase: .loading))
         let edits = edits(waiting)
-        edits.rename("p", to: "New")
+        edits.rename("p", in: nil, to: "New")
         try await wait { waiting.observations == 1 }
         edits.end()
         waiting.publish(ready)
@@ -178,7 +207,7 @@ final class MacProjectEditsTests: XCTestCase {
         let model = ScriptedItemScreenModel(state: asked)
         var asking: MacProjectEdits?
         asking = self.edits(model) { asking?.end() }
-        asking?.trash("p", title: "Alldots")
+        asking?.trash("p", in: nil, title: "Alldots")
         try await wait { alerts.count == 1 }
         try await Task.sleep(for: .milliseconds(50))
         XCTAssertEqual(alerts.map(\.isDestructive), [true])

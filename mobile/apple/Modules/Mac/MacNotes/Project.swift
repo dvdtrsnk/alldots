@@ -12,7 +12,7 @@ let project = Project(
             dependencies: [
                 .project(target: "CoreKit", path: "../../Core/CoreKit"),
                 .project(target: "DesignSystem", path: "../../Core/DesignSystem"),
-                .project(target: "MacKit", path: "../MacKit"),
+                .project(target: "MacKit", path: "../MacKit")
             ],
             resources: ["Resources/**"]
         ),
@@ -22,9 +22,10 @@ let project = Project(
             platform: .mac,
             dependencies: [
                 .project(target: "CoreKit", path: "../../Core/CoreKit"),
-                .project(target: "MacKit", path: "../MacKit"),
+                .project(target: "DesignSystem", path: "../../Core/DesignSystem"),
+                .project(target: "MacKit", path: "../MacKit")
             ]
-        ),
+        )
     ],
     resourceSynthesizers: []
 )

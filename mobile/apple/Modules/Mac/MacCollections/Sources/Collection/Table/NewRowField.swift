@@ -1,3 +1,4 @@
+import DesignSystem
 import MacKit
 import SwiftUI
 
@@ -25,6 +26,7 @@ struct NewRowField: View {
             .textFieldStyle(.plain)
             .font(MacTypography.body)
             .focused($isFocused)
+            .holdsScreen(isFocused)
             .onSubmit(submit)
             .onEscape(isEnabled: isFocused) {
                 name = ""
