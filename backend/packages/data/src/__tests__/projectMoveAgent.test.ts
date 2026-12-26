@@ -7,6 +7,8 @@ import { withTransaction } from "../db/pool.js";
 import { coreAgentRunAction } from "../scheduler/actions.js";
 import { NotFoundError } from "../errors.js";
 import { generatePermissionManifest } from "../manifest/permissionManifest.js";
+import { agentGuidanceDriftFindingsStore } from "../guidanceDrift/agentGuidanceDriftFindingsStore.js";
+import { resolveGuidanceDriftFinding } from "../guidanceDrift/resolveGuidanceDriftFinding.js";
 import { createCreateHeartbeatRouteHandler } from "../scheduler/createHeartbeatRoute.js";
 import { setProjectMcpGrantForAgentPage } from "../mcp/mcpAgentPageGrants.js";
 import { resolveGrantedMcpTool } from "../mcp/mcpToolInvocation.js";
@@ -465,6 +467,61 @@ describe("what another person changed in the space", () => {
       status: 409,
       body: { error: { code: "version_conflict", details: { current: { proposed: null } } } },
     });
+  });
+
+  const resolveFinding = (client: PoolClient, projectId: string) =>
+    (async () => {
+      const { finding } = await agentGuidanceDriftFindingsStore.upsertActive(client, {
+        projectItemId: projectId,
+        fingerprint: randomUUID(),
+        payload: {
+          kind: "behavior",
+          subject: { mcpTool: "search", databaseId: null },
+          claim: "The agent keeps calling search",
+          evidence: { runIds: ["one", "two", "three"], count: 3 },
+          suggestedAllowedLine: "Searching is allowed",
+          suggestedNotAllowedLine: "Do not search",
+          severity: "warning",
+        },
+        seenAt: new Date(),
+      });
+      const current = await loadGuidanceSections(client, projectId);
+      await resolveGuidanceDriftFinding(client, {
+        findingId: finding.id,
+        actorUserId: owner.userId,
+        choice: "allow",
+        expectedGuidanceUpdatedAt: current.updatedAt,
+      });
+    })();
+
+  it("keeps the proposed text when the owner resolves a drift finding", async () => {
+    const project = await changedByEditor();
+    await asOwner(pool, owner, (client) => resolveFinding(client, project.id));
+    expect((await open(project.id)).proposed?.text).toContain(THEIRS);
+    expect((await open(project.id)).sections.allowed).toContain("Searching is allowed");
+  });
+
+  it("still proposes an editor's text the owner added a drift line to in the space", async () => {
+    const { id: projectId } = await newAgentProject();
+    const shared = await share(projectId);
+    await inSpace(shared, async (client) => {
+      const current = await loadGuidanceSections(client, projectId);
+      await saveGuidanceSections(client, {
+        actorUserId: editor.userId,
+        projectItemId: projectId,
+        sections: sections(THEIRS),
+        expectedUpdatedAt: current.updatedAt,
+      });
+    });
+    await runInTenant(
+      shared.spaceId,
+      () => withTransaction(pool, (client) => resolveFinding(client, projectId)),
+      owner.userId,
+    );
+    await comeBack(projectId);
+    const after = await open(projectId);
+    expect(after.sections.purpose).toBe(OWNER_INSTRUCTIONS);
+    expect(after.proposed?.text).toContain(THEIRS);
   });
 
   it.each([

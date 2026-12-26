@@ -59,8 +59,7 @@ RLS in [tenancy-and-security.md](tenancy-and-security.md). Paths are relative to
   they were prepared, rolls back and is repeated after a new preparation.
 - A writer that stores an item's id where no foreign key ties it (a view's configuration, the trail of a task, a new day
   of a series, an Inbox card) holds that item `FOR KEY SHARE` (`itemsStore.holdItems`), so that it waits for a move or a
-  purge of the item and then does not find it. The classes of the move name that writer for each such column. Those of
-  a part that is still refused (`parts/events.ts` and others) name where the hold has to be added when the part is built.
+  purge of the item and then does not find it. The classes of the move name that writer for each such column.
 
 ### Composed from domain modules
 

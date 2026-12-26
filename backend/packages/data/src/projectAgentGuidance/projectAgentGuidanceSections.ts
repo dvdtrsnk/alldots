@@ -16,7 +16,9 @@ import {
   clearGuidanceProposal,
   guidanceReferenceStore,
   loadGuidanceProposal,
+  loadGuidanceWriter,
   projectAgentGuidanceStore,
+  setGuidanceWriter,
 } from "../projectAgentGuidanceStore.js";
 import { projectAgentGuidanceVersionStore } from "../projectAgentGuidanceVersionStore.js";
 import { guidanceDriftHeartbeatStore } from "../guidanceDrift/guidanceDriftHeartbeatStore.js";
@@ -100,6 +102,8 @@ export async function saveGuidanceSections(
     projectItemId: string;
     sections: ProjectAgentGuidanceSections;
     expectedUpdatedAt: string | null;
+    /** A line added to the text: it confirms nothing another person wrote and leaves a proposed text waiting. */
+    amends?: boolean;
   },
 ) {
   await requireProjectOpenToPerson(tx, input.projectItemId);
@@ -143,14 +147,31 @@ export async function saveGuidanceSections(
     }
     return { sections: empty(), updatedAt: null };
   }
+  const unconfirmed = input.amends ? await unconfirmedWriter(tx, input.projectItemId, input.actorUserId) : undefined;
   const saved = await projectAgentGuidanceStore.upsert(tx, {
     projectItemId: input.projectItemId,
     ownerUserId,
     markdown,
   });
-  await clearGuidanceProposal(tx, input.projectItemId);
+  if (unconfirmed !== undefined) await setGuidanceWriter(tx, input.projectItemId, unconfirmed);
+  if (!input.amends) await clearGuidanceProposal(tx, input.projectItemId);
   await guidanceDriftHeartbeatStore.upsertDriftHeartbeat(tx, input.projectItemId);
   return { sections: parseProjectAgentGuidanceMarkdown(saved.markdown), updatedAt: saved.updatedAt };
+}
+
+/**
+ * Who stays the writer of the text once the tenant's owner adds a line to it: another person who wrote it, or nobody
+ * known. `undefined` when the one acting becomes the writer.
+ */
+async function unconfirmedWriter(
+  tx: PoolClient,
+  projectItemId: string,
+  actorUserId: string,
+): Promise<string | null | undefined> {
+  const ownerUserId = await getTenantOwnerUserId(tx);
+  if (actorUserId !== ownerUserId) return undefined;
+  const writer = await loadGuidanceWriter(tx, projectItemId);
+  return writer === ownerUserId ? undefined : writer;
 }
 
 /** The owner's answer to a proposed text: it becomes the project's instructions, or it goes. */

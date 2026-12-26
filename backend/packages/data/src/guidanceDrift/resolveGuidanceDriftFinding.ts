@@ -63,6 +63,7 @@ export async function resolveGuidanceDriftFinding(
       projectItemId: projectId,
       sections: amended,
       expectedUpdatedAt: input.expectedGuidanceUpdatedAt,
+      amends: true,
     });
     if (result.updatedAt === null) throw new Error("Saved guidance disappeared");
     saved = { sections: result.sections, updatedAt: result.updatedAt };

@@ -6,7 +6,7 @@ import type {
   ProjectAgentGuidanceStore,
   TransactionRunner,
 } from "@alldots/shared";
-import { requireSingleRow, withTransaction } from "./db/pool.js";
+import { requireAffectedRows, requireSingleRow, withTransaction } from "./db/pool.js";
 import { NotFoundError } from "./errors.js";
 import { getDatabaseByModuleId } from "./chokePoint/databasesStore.js";
 import { getItemById } from "./chokePoint/itemsStore.js";
@@ -79,6 +79,23 @@ export const projectAgentGuidanceStore: ProjectAgentGuidanceStore<PoolClient> = 
     return mapRow(requireSingleRow(rows, "project_agent_guidance upsert"));
   },
 };
+
+/** Who wrote the instructions last, of a row the caller holds locked. */
+export async function loadGuidanceWriter(tx: PoolClient, projectItemId: string): Promise<string | null> {
+  const { rows } = await tx.query<{ updated_by: string | null }>(
+    "SELECT updated_by FROM project_agent_guidance WHERE project_item_id = $1",
+    [projectItemId],
+  );
+  return requireSingleRow(rows, "project_agent_guidance writer").updated_by;
+}
+
+export async function setGuidanceWriter(tx: PoolClient, projectItemId: string, writer: string | null): Promise<void> {
+  const updated = await tx.query("UPDATE project_agent_guidance SET updated_by = $2 WHERE project_item_id = $1", [
+    projectItemId,
+    writer,
+  ]);
+  requireAffectedRows(updated, "project_agent_guidance writer");
+}
 
 /** A text written by someone else that no agent reads until the owner accepts it as the project's instructions. */
 export interface GuidanceProposal {
