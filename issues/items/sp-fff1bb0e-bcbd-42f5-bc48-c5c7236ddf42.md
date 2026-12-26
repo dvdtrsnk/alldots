@@ -10,10 +10,10 @@ parent: "sp-5c245428-a287-4510-a69a-8b09b356ad28"
 assignees: []
 milestone: null
 createdAt: "2026-12-25T15:59:04.682Z"
-updatedAt: "2026-12-26T00:29:15.469Z"
+updatedAt: "2026-12-26T00:42:54.502Z"
 closedAt: "2026-12-25T21:48:04.310Z"
 source: null
-approval: {"specSha256":"8910015c29c5c33a410a88140bcbb41939ac533422d813060c5978ce4903c672","source":"repository","actor":"claude-delegated-by-david","at":"2026-12-26T00:29:15.469Z"}
+approval: {"specSha256":"bbeb99080fa2c8afd7f80e0023cc4d76788bb7931b85321d50c6e4a0e3f3e9d8","source":"repository","actor":"claude-delegated-by-david","at":"2026-12-26T00:42:54.502Z"}
 resolution: {"pullRequests":[],"commit":"b98fb8a1935d98542301bb7e1aec5d91c74fccf5","at":"2026-12-25T21:48:04.310Z"}
 ---
 **Blocked by:** sp-6ba8b9a9-92b6-4773-9fdb-4be2ed46ddca
@@ -58,7 +58,7 @@ When a membership ends and the space goes on (leave, removal, the deletion of an
 - **A leave and a removal** do it in the transaction that ends the membership, which runs in the space's scope.
 - **The deletion of an account and the replay of the deletion ledger** end the memberships in their one transaction in the scope of the personal tenant, as today (`removeUserFromSpaces`), and touch no item of a space there. For each space whose membership it ended, that transaction queues the job `formerMemberUnassign` (`CORE_TASK_NAMES.FORMER_MEMBER_UNASSIGN`, in the same file; affinity `api`, a `tenant` task of the space, payload `{ userId }`, job key `former-member-unassign:<space id>:<user id>`), so a deletion that is refused queues none. The job does the same as a leave, in a transaction of its own in the space's scope. No transaction covers two tenants.
 - **Trap:** `enqueueJob` takes the job's tenant from the scope, and the scope of this transaction is the personal tenant. That one is `deleting` when the job runs, and a job of a tenant that is not active ends without doing anything. So `enqueueJob` is called on the transaction's client in the space's scope, entered through `runDetachedAsSystem`. Nothing else runs in that scope there: adding a job touches no tenant's rows.
-- The job reads the tasks anew under their locks and takes out this one person only. It has nothing to do when it is repeated, when the task was given to somebody else meanwhile, and when the purge of the account was faster, which takes the id out of every task, the finished ones too. In a space that is being deleted it ends without an error.
+- The job reads the tasks anew under their locks and takes out this person, and with them anyone else on that task who is no longer an active member, whom a write may not name; every active member stays. A leave and a removal do the same. It has nothing to do when it is repeated, when the task was given to somebody else meanwhile, and when the purge of the account was faster, which takes the id out of every task, the finished ones too. In a space that is being deleted it ends without an error.
 - Until the job ran, such a task still names the person and is in nobody's day: nobody sees more than before.
 
 ### 4. Documents
@@ -94,7 +94,7 @@ When a membership ends and the space goes on (leave, removal, the deletion of an
 - In a personal tenant no task gets the key, by the same table.
 - A project with open, finished and repeating tasks, a subtask and a subproject is shared: every one is assigned to the owner alone, the finished ones too, and no notification is written. The timeline of the owner is what it was, past days included, and that of an invited member holds none of them. Ended and shared again by the same owner it is the same; after the end no task has the key.
 - A member with a task of their own, one together with another member and a finished one leaves, and another is removed: the first has nobody, the second the other member, the third is unchanged.
-- A member with these three tasks in each of two spaces deletes their account, and the same by a replay of the deletion ledger: the memberships have ended and the deletion of the account has begun, one job waits for each space with that space as its tenant, and until it ran the tasks still name the person and no other member's timeline has gained one. After it the tasks are as after a leave, in both spaces. A second run of the job changes nothing, no `version` either. A task given to somebody else before it ran keeps them. A space deleted meanwhile lets the job end without an error. A refused deletion (the owner of a space with another member, the last admin) has ended no membership and queued no job.
+- A member with these three tasks in each of two spaces deletes their account, and the same by a replay of the deletion ledger: the memberships have ended and the deletion of the account has begun, one job waits for each space with that space as its tenant, and until it ran the tasks still name the person and no other member's timeline has gained one. After it the tasks are as after a leave, in both spaces. A second run of the job changes nothing, no `version` either. A task given to somebody else before it ran keeps them. A task that two members with deleted accounts and an active one share keeps the active one alone after the first of the two jobs, and the second changes nothing. A space deleted meanwhile lets the job end without an error. A refused deletion (the owner of a space with another member, the last admin) has ended no membership and queued no job.
 - A person who is no member cannot be named, as today.
 
 ## Execution

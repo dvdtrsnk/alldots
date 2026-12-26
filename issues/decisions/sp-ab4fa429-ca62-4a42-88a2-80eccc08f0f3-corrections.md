@@ -33,6 +33,16 @@ Exact changes in `issues/items/sp-ab4fa429-ca62-4a42-88a2-80eccc08f0f3.md`:
 - ````` Of these only `HomeSDK.kt`, `OfferedSpacesLiveSDKTest.kt` and `docs/architecture.md` ````` became ````` Of these only `HomeSDK.kt`, `OfferedSpacesLiveSDKTest.kt`, `CalendarSpacesTest.kt` and `docs/architecture.md` `````
 - ````` the cases on spaces, places and the batch. `D/SearchCalendar.kt` ````` became ````` the cases on spaces, places and the batch; in `CalendarSpacesTest.kt` sp-384c97b9-5b1b-4a67-97d8-55cfd9709af0 changes the ids its search answers. `D/SearchCalendar.kt` `````
 
+## The undo of a tick (2026-12-26)
+
+Question: which file records the undo of a tick of a shared task? Asked by thr_awpmia5s2n; the controller accepted.
+
+- **`CalendarTaskGestures.kt`** (chosen): only `tickInSpace` knows both the task and the event the tap was on. *Find the task again in `CalendarUndo.kt`* is rejected: it no longer knows which of the two the tap was on, so the undo could end up on the event's row.
+
+Exact changes in `issues/items/sp-ab4fa429-ca62-4a42-88a2-80eccc08f0f3.md`:
+
+- ````` - shared/presentation: `CalendarMapping.kt`, `CalendarUndo.kt`, ````` became ````` - shared/presentation: `CalendarMapping.kt`, `CalendarUndo.kt`, `CalendarTaskGestures.kt` (`tickInSpace` records the undo of a tick on the task's own row), `````
+
 ## Actor and model
 
-Actor: claude-delegated-by-david, in thr_i2njp3g943 for the controller thr_47nas5ebvw. Model: claude-opus-5-6. Date: 2026-12-25.
+Actor: claude-delegated-by-david, in thr_i2njp3g943 for the controller thr_47nas5ebvw. Model: claude-opus-5-6. Date: 2026-12-25, *The undo of a tick* 2026-12-26.
