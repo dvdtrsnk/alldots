@@ -174,6 +174,7 @@ export const STAYING_ROUTES: ReadonlySet<string> = new Set([
   "POST /api/account/delete",
   "PATCH /api/account/profile",
   "POST /api/spaces",
+  "POST /api/shared-projects/:projectId/copies",
   "DELETE /api/spaces/:spaceId",
   "PATCH /api/spaces/:spaceId",
   "POST /api/spaces/:spaceId/invitations",
