@@ -6165,7 +6165,8 @@ BEGIN
     RETURN OLD;
   END IF;
   -- A rollup recompute changes `computed` alone, which holds nothing of the original.
-  IF (NEW.properties, NEW.database_id, NEW.deleted_at) IS DISTINCT FROM (OLD.properties, OLD.database_id, OLD.deleted_at) THEN
+  IF (NEW.properties, NEW.database_id, NEW.deleted_at, NEW.version)
+     IS DISTINCT FROM (OLD.properties, OLD.database_id, OLD.deleted_at, OLD.version) THEN
     IF public.is_health_copy(OLD.id) OR public.is_health_copy(NEW.properties ->> 'parentItemId')
        OR EXISTS (SELECT 1 FROM jsonb_each(CASE WHEN jsonb_typeof(NEW.properties) = 'object' THEN NEW.properties ELSE '{}' END) v
                    WHERE v.value ->> 'blobId' IS DISTINCT FROM OLD.properties -> v.key ->> 'blobId'

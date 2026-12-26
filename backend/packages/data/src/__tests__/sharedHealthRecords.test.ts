@@ -366,6 +366,14 @@ describe("a health record of a project that is shared", () => {
           propertiesPatch: { name: "x" },
         }),
     ],
+    [
+      "the values it already has",
+      async (s: Scene) => {
+        const databaseId = s.space.databaseId("healthRecords");
+        const copy = await s.space.cp.getItem(databaseId, s.copy);
+        return s.space.cp.updateItem({ databaseId, itemId: s.copy, propertiesPatch: { name: copy!.properties.name } });
+      },
+    ],
     ["the trash", (s: Scene) => s.space.cp.softDeleteItem(s.space.databaseId("healthRecords"), s.copy)],
     [
       "a record created there",
