@@ -763,6 +763,7 @@ describe("what changes while the source member moves the event to another of the
         a.fake.putEvent("other", aSingleEvent("copy", THEIRS));
         await worlds.pass(a);
         await runAsSystem("test", () => leaveSpace(pool, space, b.userId));
+        await runQueuedPairingJobs(admin, pool, space);
         expect(await worlds.active(world, eventId)).toEqual(["a work sourceOfTruth", "a other observer"]);
         move(world, []);
         await meet(world, way, eventId);
@@ -1185,6 +1186,7 @@ describe("what changes while the source member moves the event to another of the
     await worlds.pass(world.a);
     expect(await worlds.personalEventCount(world.a, "Copy")).toBe(0);
     await runAsSystem("test", () => leaveSpace(pool, world.space, world.a.userId));
+    await runQueuedPairingJobs(admin, pool, world.space);
     await worlds.pass(world.a);
 
     expect(await worlds.boundStates(world.a)).toEqual([]);
@@ -1560,6 +1562,7 @@ describe("the details of a copy first seen hidden, once they are seen after the 
     const { world, eventId } = await renamedBeside("b", "work", { name: "Lunch", place: null });
     expect((await worlds.stored(eventId)).properties.place ?? null).toBeNull();
     await runAsSystem("test", () => leaveSpace(pool, world.space, world.a.userId));
+    await runQueuedPairingJobs(admin, pool, world.space);
     expect(await sourceOf(world, eventId)).toEqual(["b work sourceOfTruth active"]);
 
     world.b.fake.putEvent("work", lunch("copy", TEXT, "seen"));
@@ -1574,6 +1577,7 @@ describe("the details of a copy first seen hidden, once they are seen after the 
   it("leave a waiting title that the push of the new source merges with them, and count as seen after it", async () => {
     const { world, eventId } = await renamedBeside("b", "work");
     await runAsSystem("test", () => leaveSpace(pool, world.space, world.a.userId));
+    await runQueuedPairingJobs(admin, pool, world.space);
     await worlds.edit(world, world.b, eventId, { name: "Ours again" });
 
     world.b.fake.putEvent("work", lunch("copy", TEXT, "seen"));
@@ -1595,6 +1599,7 @@ describe("the details of a copy first seen hidden, once they are seen after the 
     async ({ changed }) => {
       const { world, eventId } = await renamedBeside("b", "work");
       await runAsSystem("test", () => leaveSpace(pool, world.space, world.a.userId));
+      await runQueuedPairingJobs(admin, pool, world.space);
       await worlds.edit(world, world.b, eventId, { name: "Ours again" });
       if (changed) {
         const moved = hiddenEvent(lunch("copy", { ...TEXT, timeTo: "14:00" }));
@@ -1750,6 +1755,7 @@ describe("the details of a copy first seen hidden, once they are seen after the 
       await worlds.pass(world.b);
       await worlds.writeThrough(world, world.b, true);
       await runAsSystem("test", () => leaveSpace(pool, world.space, world.a.userId));
+      await runQueuedPairingJobs(admin, pool, world.space);
       expect(await sourceOf(world, seriesId)).toEqual(["b work sourceOfTruth active"]);
       expect((await worlds.stored(seriesId)).properties).toMatchObject({ exceptionDates: at(OWN_DAY) });
 

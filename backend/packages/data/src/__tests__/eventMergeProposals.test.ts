@@ -1024,7 +1024,10 @@ describe("a look-alike in a calendar through which its member follows the space 
     {
       role: "sourceOfTruth",
       copy: {},
-      become: (world: World) => runAsSystem("test", () => leaveSpace(pool, world.space, world.a.userId)),
+      become: async (world: World) => {
+        await runAsSystem("test", () => leaveSpace(pool, world.space, world.a.userId));
+        await runQueuedPairingJobs(admin, pool, world.space);
+      },
     },
   ])(
     "cannot be accepted once the member follows the event as its $role, and is not listed",
@@ -1820,6 +1823,7 @@ describe("listing, accepting and dismissing a proposal", () => {
   it("makes the accepted copy the source of truth of an event that lost its own", async () => {
     const { world, eventId, proposal } = await worldWithProposal();
     await runAsSystem("test", () => leaveSpace(pool, world.space, world.a.userId));
+    await runQueuedPairingJobs(admin, pool, world.space);
 
     await acceptMergeProposal(pool, world.b.userId, proposal.id);
 

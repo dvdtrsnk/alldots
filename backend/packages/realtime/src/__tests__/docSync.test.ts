@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import * as Y from "yjs";
 import * as encoding from "lib0/encoding";
 import * as decoding from "lib0/decoding";
@@ -905,6 +906,34 @@ describe("createDocSyncRegistry in a space", () => {
 
   afterEach(async () => {
     await runtimePool.end();
+  });
+
+  it("neither stores nor acknowledges an update of the page of a health record's copy", async () => {
+    const socket = new FakeSocket();
+    await registry.handleOpen(socket as unknown as never, spaceId, docId, member);
+    // Only the sharing of a project makes a copy; the row alone is what the database guards the page by.
+    await pool.query(
+      `INSERT INTO shared_health_records (tenant_id, item_id, user_id, source_item_id)
+       SELECT tenant_id, item_id, $2, gen_random_uuid() FROM docs WHERE id = $1`,
+      [docId, member.userId],
+    );
+    const updates = async () => (await pool.query("SELECT 1 FROM doc_updates WHERE doc_id = $1", [docId])).rowCount;
+    const before = await updates();
+    const sent = socket.sent.length;
+    const ydoc = new Y.Doc();
+    ydoc.getText("body").insert(0, "typed by a member");
+
+    await registry.handleBinaryFrame(
+      socket as unknown as never,
+      randomUUID(),
+      docId,
+      Buffer.from(appendClientUpdateId(encodeClientUpdate(Y.encodeStateAsUpdate(ydoc)), "copy")),
+      member.userId,
+      () => member,
+    );
+
+    expect(socket.sent).toHaveLength(sent);
+    expect(await updates()).toBe(before);
   });
 
   it("subscribes a socket whose open finishes while the member still holds the space", async () => {

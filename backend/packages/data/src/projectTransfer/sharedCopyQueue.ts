@@ -1,6 +1,6 @@
-// Queues the work that keeps a shared project's copies of people and companies in step with their originals. The job
-// of one copy runs in the tenant of its original, under one job key per space and original, so a burst of writes is one
-// run. See docs/architecture/data-model-and-writes.md#one-owner-one-writer.
+// Queues the work that keeps a shared project's copies of people, companies and health records in step with their
+// originals. The job of one copy runs in the tenant of its original, under one job key per space and original, so a
+// burst of writes is one run. See docs/architecture/data-model-and-writes.md#one-owner-one-writer.
 import type { PoolClient } from "pg";
 import { CORE_TASK_NAMES, enqueueJob } from "@alldots/queue";
 import { runDetachedAsSystem, runInTenant } from "@alldots/shared";

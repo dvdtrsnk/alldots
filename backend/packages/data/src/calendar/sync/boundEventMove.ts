@@ -9,6 +9,7 @@
 // A day the member changed in the copy while it followed is not lost with that, nor when the copy becomes the source in
 // any other way than a move: its state holds what the member started from (`boundEventDay.ts`), and the first pass that
 // finds the copy to be the source settles it (`settleNamedDay`).
+import { listDaysElsewhere } from "../eventDaysElsewhereStore.js";
 import { EVENT_SERIES_ID_PROPERTY_KEY } from "../eventOccurrenceId.js";
 import { cancelGoneDays } from "./boundEventCancellation.js";
 import { isDeepStrictEqual } from "node:util";
@@ -73,6 +74,7 @@ import {
   recordBoundEventPushIntent,
   type UnsentBoundEventPush,
   type WaitingBoundEventPush,
+  listDetailFields,
 } from "./boundEventPushStore.js";
 import {
   exceptionMarks,
@@ -580,7 +582,9 @@ async function passOnWaitingChanges(move: Move, formerBindingId: string): Promis
       continue;
     }
     waiting.set(eventItemId, push);
-    await recordBoundEventPushIntent(client, eventItemId, push.operation, successor.id);
+    // Read before the record, which starts the fields anew for another binding.
+    const detailFields = [...(await listDetailFields(client, eventItemId))];
+    await recordBoundEventPushIntent(client, eventItemId, push.operation, successor.id, { detailFields });
     await enqueueCalendarBoundEventPush(client, eventItemId);
   }
   return waiting;
@@ -597,8 +601,10 @@ async function pushedEvent(
     item,
     series: isMaster ? null : await getItemById(client, events.id, binding.masterEventId),
     privateDetails: binding.privateDetails,
+    detailFields: await listDetailFields(client, item.id),
     spaceZone,
     restoresDay: push?.restoresDay ?? false,
+    daysElsewhere: await listDaysElsewhere(client, binding.masterEventId),
   };
 }
 

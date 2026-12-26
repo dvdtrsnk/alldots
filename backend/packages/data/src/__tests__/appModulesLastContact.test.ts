@@ -163,7 +163,10 @@ const trashListSchema = z.object({
 /** The stored `lastContact` of a person in the Trash, as `GET /api/trash/items` lists it. */
 async function lastContactInTrash(tenant: string, personId: string): Promise<unknown> {
   const result = await runInTenant(tenant, () =>
-    createTrashItemsRouteHandler(pool)({ req: { url: "/api/trash/items" }, identity: { user: { locale: "en" } } }),
+    createTrashItemsRouteHandler(pool)({
+      req: { url: "/api/trash/items" },
+      identity: { user: { id: "reader", locale: "en" } },
+    }),
   );
   expect(result.status).toBe(200);
   const listed = trashListSchema.parse(JSON.parse(JSON.stringify(result.body))).items;

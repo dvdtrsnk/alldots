@@ -137,6 +137,7 @@ async function mergedSource(
   }
   await merge(world, eventId, copy);
   if (!sharedByMember) await runAsSystem("test", () => leaveSpace(pool, world.space, b.userId));
+  await runQueuedPairingJobs(admin, pool, world.space);
   for (const { remoteId, ...followed } of shared) {
     const seriesRemoteId = followed.seriesRemoteId === null ? null : "followed";
     const id = seriesRemoteId === null ? "followed" : `followed-${remoteId}`;
@@ -841,6 +842,7 @@ describe("the deletion of a merged source whose member has the event elsewhere",
     };
     if (listed === "before") await list();
     await runAsSystem("test", () => leaveSpace(pool, space, b.userId));
+    await runQueuedPairingJobs(admin, pool, space);
     if (listed === "after") await list();
     expect(await activeBindings(world, eventId)).toContain("a other sourceOfTruth merged private");
     a.fake.deleteEvent("other", "copy");

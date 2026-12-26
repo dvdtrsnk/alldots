@@ -106,6 +106,27 @@ final class ProjectTreeDropTests: XCTestCase {
         XCTAssertTrue(sections.acceptsTopLevel(dragged: "missing"))
     }
 
+    @MainActor
+    func testNoParentTargetTakesAProjectThatMayNotGetAnotherParent() {
+        let sections = [Self.section("client", rows)]
+        for takesNewParent in [true, false] {
+            let row = CollectionRow(
+                id: "b", title: "Project b", group: nil, date: nil, subtitle: [], fileType: nil, rating: nil,
+                takesNewParent: takesNewParent
+            )
+            let dragged = DraggedProject()
+            dragged.lift(ProjectTreeRow(
+                row: row, depth: 1, childCount: 0, expanded: false, dimmed: false, hasParent: true, closed: false
+            ))
+
+            XCTAssertEqual(dragged.mayLand(onto: "e", in: rows), takesNewParent)
+            XCTAssertEqual(dragged.mayLandOnTopLevel(of: sections), takesNewParent)
+
+            dragged.forget()
+            XCTAssertTrue(dragged.mayLand(onto: "e", in: rows), "A drag that is not known may land anywhere")
+        }
+    }
+
     func testTheTopLevelHasSomethingToTakeOnlyWhenAProjectLiesUnderAnother() {
         XCTAssertTrue([Self.section("client", rows)].hasNestedProjects)
         let split = [
@@ -180,6 +201,23 @@ final class ProjectTreeDropTests: XCTestCase {
             CollectionItemTransfer(rows[0], in: section),
             CollectionItemTransfer(id: "a", title: "Project a", section: "client", hasParent: false)
         )
+    }
+
+    func testARowWithOneOfTheTwoRightsIsLiftedAndADropOfTheOtherKindSendsNothing() {
+        let client = Self.section("client", [])
+        for (parent, section) in [(true, false), (false, true), (false, false)] {
+            let row = CollectionRow(
+                id: "a", title: "Project a", group: nil, date: nil, subtitle: [], fileType: nil, rating: nil,
+                takesNewParent: parent, takesNewSection: section
+            )
+            let home = CollectionSection(kind: .option, key: "home", label: "Home", color: nil, rows: [row])
+            let dropped = [CollectionItemTransfer(row, in: home)]
+
+            XCTAssertEqual(row.isLiftable, parent || section)
+            XCTAssertEqual(CollectionItemTransfer.moves(dropped, under: "e").count, parent ? 1 : 0)
+            XCTAssertEqual(CollectionItemTransfer.movesToTopLevel(dropped).count, parent ? 1 : 0)
+            XCTAssertEqual(CollectionItemTransfer.moves(dropped, to: client).count, section ? 1 : 0)
+        }
     }
 
     // MARK: - Answering a drag

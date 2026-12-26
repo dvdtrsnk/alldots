@@ -8,6 +8,7 @@ import { keptRecurrenceLines } from "../calendar/sync/adapters/google/googleCale
 import { handleCalendarBoundEventPushTask } from "../calendar/sync/boundEventPushJob.js";
 import { handleCalendarAccountSyncTask } from "../calendar/sync/calendarAccountSyncJob.js";
 import { MAX_EVENT_PUSH_ATTEMPTS } from "../calendar/sync/eventPushJob.js";
+import { runQueuedPairingJobs } from "../testSupport/accountCalendarFixture.js";
 import { leaveSpace } from "../tenancy/spaceMembers.js";
 import { boundEventWorlds, exceptionOf, weekly } from "../testSupport/boundEventWorld.js";
 import {
@@ -108,6 +109,7 @@ async function handOver(s: Series, fields = {}): Promise<void> {
   b.fake.putEvent("work", copy(fields));
   await worlds.pass(b);
   await runAsSystem("test", () => leaveSpace(pool, space, a.userId));
+  await runQueuedPairingJobs(admin, pool, space);
   await worlds.pass(b);
 }
 
@@ -221,6 +223,7 @@ describe("a restored day and a copy that had followed", () => {
       await worlds.pass(b);
       expect(await shownOn(s, DAY)).toEqual([`${DAY} 14:00`]);
       await runAsSystem("test", () => leaveSpace(pool, space, a.userId));
+      await runQueuedPairingJobs(admin, pool, space);
       b.fake.deleteEvent("work", exceptionOf("copy", DAY).remoteId);
       await worlds.pass(b);
       expect(await shownOn(s, DAY)).toEqual([`${DAY} 09:00`]);
@@ -255,6 +258,7 @@ describe("a day trashed and restored in the member's own calendar", () => {
         b.fake.putEvent("work", copy());
         await worlds.pass(b);
         await runAsSystem("test", () => leaveSpace(pool, s.bound.space, a.userId));
+        await runQueuedPairingJobs(admin, pool, s.bound.space);
         await worlds.pass(b);
         await worlds.edit(s.bound, b, seriesId, { name: "Planning" });
         expect(await worlds.push(s.bound, b, seriesId)).toMatchObject({ kind: "sent" });
@@ -500,6 +504,7 @@ async function excludedLater(world: Series["bound"], seriesId: string, fields = 
   b.fake.putEvent("work", copy(fields));
   await worlds.pass(b);
   await runAsSystem("test", () => leaveSpace(pool, space, a.userId));
+  await runQueuedPairingJobs(admin, pool, space);
   await worlds.pass(b);
   await worlds.edit(world, b, seriesId, { name: "Planning" });
   expect(await worlds.push(world, b, seriesId)).toMatchObject({ kind: "sent" });

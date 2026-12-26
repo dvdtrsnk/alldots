@@ -171,7 +171,8 @@ describe("a transfer of files and pages that stops after every transaction", () 
       }
       expect(stop).toBeGreaterThan(5);
     }
-  });
+    // One transfer per transaction there is to stop after, so it grows with every part that joins a transfer.
+  }, 180_000);
 });
 
 describe("a transfer that stops with half a file written", () => {

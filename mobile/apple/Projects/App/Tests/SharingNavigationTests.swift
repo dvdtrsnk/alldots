@@ -53,11 +53,77 @@ final class SharingNavigationTests: XCTestCase {
         context.presentSheet(.projectSharing(projectId: "p1", tab: .overview), from: .overview)
 
         AppSharingRouter(context: context, tab: .overview).closeProject()
-        context.closeSpace("s1")
+        context.closeSpace("s1", name: nil)
 
         XCTAssertEqual(stacks[.overview]?.pushed, [])
         XCTAssertNil(stacks[.overview]?.presented)
         XCTAssertFalse(context.lostSpace.isShown)
+    }
+
+    @MainActor
+    func testADeletionThatEndsAfterTheSheetWasClosedLeavesOnlyTheProjectsOwnPageInFront() {
+        for (top, left) in [(project("p1", space: "s1"), true), (project("p2", space: "s1"), false)] {
+            let context = NavigationContext()
+            let stacks = registerAll(context)
+            context.push(top, in: .overview)
+
+            AppSharingRouter(context: context, tab: .overview, projectId: "p1").closeAbandonedProject()
+
+            XCTAssertEqual(stacks[.overview]?.pushed, left ? [] : [top])
+            guard left else { continue }
+            context.closeSpace("s1", name: nil)
+            XCTAssertFalse(context.lostSpace.isShown, "The page is gone, so the loss raises no notice")
+        }
+    }
+
+    @MainActor
+    func testADeletionThatEndsWhileAnotherSheetIsOverThePageLeavesThePageOnceTheSheetCloses() {
+        let context = NavigationContext()
+        let stacks = registerAll(context)
+        context.push(project("p1", space: "s1"), in: .overview)
+        context.presentSheet(.profile(), from: .overview)
+
+        AppSharingRouter(context: context, tab: .overview, projectId: "p1").closeAbandonedProject()
+
+        XCTAssertEqual(stacks[.overview]?.pushed, [project("p1", space: "s1")])
+        XCTAssertEqual(stacks[.overview]?.presented, .profile())
+
+        stacks[.overview]?.dismissPresented()
+        context.closeLostSpaces()
+
+        XCTAssertEqual(stacks[.overview]?.pushed, [])
+    }
+
+    @MainActor
+    func testASecondDeletionDoesNotForgetTheOneWaitingForItsSheet() {
+        let context = NavigationContext()
+        let stacks = registerAll(context)
+        context.push(project("p1", space: "s1"), in: .overview)
+        context.presentSheet(.profile(), from: .overview)
+        AppSharingRouter(context: context, tab: .overview, projectId: "p1").closeAbandonedProject()
+
+        AppSharingRouter(context: context, tab: .overview, projectId: "p2").closeAbandonedProject()
+        stacks[.overview]?.dismissPresented()
+        context.closeLostSpaces()
+
+        XCTAssertEqual(stacks[.overview]?.pushed, [])
+    }
+
+    @MainActor
+    func testTheWaitForAnAbandonedDeletionEndsWithTheSessionAndWithTheWindow() async throws {
+        for endsSession in [true, false] {
+            var context: NavigationContext? = NavigationContext()
+            var cancelled = false
+            AppSharingRouter(context: try XCTUnwrap(context), projectId: "p1").awaitAbandonedDeletion {
+                try? await Task.sleep(for: .seconds(60))
+                cancelled = Task.isCancelled
+            }
+
+            if endsSession { context?.reset() } else { context = nil }
+            try await eventually { cancelled }
+
+            XCTAssertTrue(cancelled, "session: \(endsSession)")
+        }
     }
 
     @MainActor

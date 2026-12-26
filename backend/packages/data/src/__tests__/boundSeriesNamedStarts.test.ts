@@ -1,5 +1,5 @@
 import "../domainWriteHooks.js";
-import { syncAccountCalendars } from "../testSupport/accountCalendarFixture.js";
+import { runQueuedPairingJobs, syncAccountCalendars } from "../testSupport/accountCalendarFixture.js";
 import { DateTime } from "luxon";
 import type { Pool } from "pg";
 import { runAsSystem, runInSpace, runInTenant } from "@alldots/shared";
@@ -244,7 +244,10 @@ describe("a day trashed and restored in the space, whose source is then another 
     return dayId;
   }
 
-  const leave = (s: Series) => runAsSystem("test", () => leaveSpace(pool, s.bound.space, s.bound.a.userId));
+  async function leave(s: Series): Promise<void> {
+    await runAsSystem("test", () => leaveSpace(pool, s.bound.space, s.bound.a.userId));
+    await runQueuedPairingJobs(admin, pool, s.bound.space);
+  }
   const source = async (s: Series) =>
     (await s.worlds.bindings(s.bound, s.seriesId))
       .filter(({ role, state }) => role === "sourceOfTruth" && state === "active")
@@ -523,6 +526,7 @@ describe("neighbouring cases of named starts", () => {
     a.fake.putEvent("other", weekly("copy", moved, own));
     a.fake.deleteEvent("work", "weekly");
     await worlds.pass(a);
+    await runQueuedPairingJobs(admin, pool, world.space);
 
     const end = {
       shown: (await worlds.timeline(world, owner, DAY, DAY)).map(({ timeFrom }) => timeFrom),
@@ -617,6 +621,7 @@ describe("neighbouring cases of named starts", () => {
       b.fake.putEvent("work", weekly("copy", {}, { icalUid: CALDAV_SERIES_ID }));
       await worlds.pass(b);
       await runAsSystem("test", () => leaveSpace(pool, s.bound.space, s.bound.a.userId));
+      await runQueuedPairingJobs(admin, pool, s.bound.space);
       await worlds.pass(b);
       await s.edit(s.seriesId, { name: "Planning" });
       b.fake.putEvent("work", weekly("copy", { place: "Room Z" }, { icalUid: CALDAV_SERIES_ID }));
@@ -642,6 +647,7 @@ describe("neighbouring cases of named starts", () => {
         await s.push(dayId);
         const accountId = await syncHttpCalendarAccount(pool, b.tenantId, "graph");
         await runAsSystem("test", () => leaveSpace(pool, s.bound.space, s.bound.a.userId));
+        await runQueuedPairingJobs(admin, pool, s.bound.space);
         const pass = () =>
           runInTenant(b.tenantId, () => handleCalendarAccountSyncTask(pool, { accountItemId: accountId }));
         const push = (id: string) =>
@@ -703,6 +709,7 @@ describe("neighbouring cases of named starts", () => {
         b.fake.putEvent("work", weekly("copy", {}, { icalUid: CALDAV_SERIES_ID }));
         await worlds.pass(b);
         await runAsSystem("test", () => leaveSpace(pool, s.bound.space, s.bound.a.userId));
+        await runQueuedPairingJobs(admin, pool, s.bound.space);
         await worlds.pass(b);
         b.fake.putEvent("work", exceptionOf("copy", DAY, { timeFrom: "14:00", timeTo: "14:30" }));
         await worlds.pass(b);
@@ -751,6 +758,7 @@ async function calDavCopy() {
     takeOver: async () => {
       a.fake.removeCalendar("work");
       await worlds.pass(a);
+      await runQueuedPairingJobs(admin, pool, world.space);
     },
     shown: async () =>
       (await worlds.timeline(world, owner, DAY, DAY)).map(
@@ -1082,6 +1090,7 @@ async function localSeriesWithException() {
   expect(exception.properties).toMatchObject({ recurrenceId: `${DAY}T09:00` });
   expect(exception.properties.occurrenceDate).toBeUndefined();
   await runAsSystem("test", () => leaveSpace(pool, world.space, a.userId));
+  await runQueuedPairingJobs(admin, pool, world.space);
   return { world, seriesId, itemId: exception.id };
 }
 
@@ -1346,6 +1355,7 @@ describe("a trashed exception of the provider's, restored", () => {
         b.fake.putEvent("work", weekly("copy", { timeFrom: "10:00", timeTo: "10:30" }, { icalUid: CALDAV_SERIES_ID }));
         await shared.pass(b);
         await runAsSystem("test", () => leaveSpace(pool, space, a.userId));
+        await runQueuedPairingJobs(admin, pool, space);
         await shared.pass(b);
         expect((await shared.active(bound, seriesId)).filter((line) => line.endsWith("sourceOfTruth"))).toEqual([
           "b work sourceOfTruth",

@@ -115,6 +115,10 @@ const TENANT_TABLES = [
   "bound_event_kept_days",
   "bound_event_remote_state",
   "bound_event_sync_records",
+  "event_calendar_facts",
+  "event_days_elsewhere",
+  "member_calendar_addresses",
+  "shared_companion_events",
   "calendar_event_push_state",
   "calendar_push_channels",
   "app_preferences",
@@ -126,6 +130,8 @@ const TENANT_TABLES = [
   "project_returned_pages",
   "project_returned_values",
   "project_transfer_copies",
+  "shared_health_record_items",
+  "shared_health_records",
   "project_transfer_parked_rows",
   "project_transfer_blobs",
   "project_transfer_pages",
@@ -689,7 +695,7 @@ describe("tenancy classification catalog", () => {
           AND c.relnamespace = 'public'::regnamespace AND NOT c.relispartition
         ORDER BY k.conname`,
     );
-    expect(twins).toHaveLength(47);
+    expect(twins).toHaveLength(48);
     expect(twins).toContainEqual({
       table_name: "agent_guidance_drift_findings",
       constraint_name: "agent_guidance_drift_findings_resolved_by_tenant_fkey",

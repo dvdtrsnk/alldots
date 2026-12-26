@@ -1,6 +1,7 @@
 // Sends an attendee member's `response` on a space Event through the member's own account (task
 // `calendarBoundEventReply`), queued by `boundEventReplyHooks.ts` in the transaction of the member's write. The job
-// starts in the space: a short transaction reads the member's current `response` and their active `attendee` binding.
+// starts in the space: a short transaction reads the member's current `response` and the binding they answer
+// through (`getActiveAnsweringBinding`).
 // The provider is reached in the member's personal tenant, the only tenant whose scope can open the account's
 // credential: a transaction there plans the call from the binding's `bound_event_remote_state`, and the adapter call
 // runs with no transaction open. A series is answered as a whole, an occurrence item as that occurrence. The stored
@@ -18,7 +19,7 @@ import { listMemberValues } from "../../personalValues/memberPropertyValuesStore
 import { EVENTS_MODULE_ID } from "../../seed/tenDatabaseKeys.js";
 import { hasActivePersonalTenant, inPersonalTenantScopeOf } from "../../tenancy/userTenants.js";
 import { boundMasterIdOf } from "../boundEventWriteGuard.js";
-import { getActiveAttendeeBinding } from "../calendarBindingStore.js";
+import { getActiveAnsweringBinding } from "../calendarBindingStore.js";
 import { originalStartOf } from "../cancelledOccurrences.js";
 import { logger } from "../logger.js";
 import { readEventTimeZone } from "../syncedEventFields.js";
@@ -75,7 +76,7 @@ function isResponse(value: unknown): value is InvitationResponse {
   return RESPONSES.some((response) => response === value);
 }
 
-/** `null` when there is nothing to send: the Event is gone, the member holds no attendee binding or has no answer. */
+/** `null` when there is nothing to send: the Event is gone, the member holds no binding to answer through or has no answer. */
 async function readTarget(
   client: PoolClient,
   spaceId: string,
@@ -87,7 +88,7 @@ async function readTarget(
   const item = await getItemById(client, events.id, eventItemId);
   if (item === null || item.deletedAt !== null) return null;
   const masterId = boundMasterIdOf(item);
-  const binding = await getActiveAttendeeBinding(client, spaceId, masterId, userId);
+  const binding = await getActiveAnsweringBinding(client, spaceId, masterId, userId);
   const property = await getPropertyByKey(client, events.id, BOUND_EVENT_RESPONSE_PROPERTY_KEY);
   if (binding === null || property === null) return null;
   const [stored] = await listMemberValues(client, userId, [item.id], [property.id]);

@@ -55,7 +55,7 @@ enum AppDestination: Hashable {
     /// The editor of a message, presented as a sheet.
     case mailCompose(MailComposeStart)
     /// The mail signals of a project: which people, domains and keywords mark its threads.
-    case projectMailSignals(projectId: String)
+    case projectMailSignals(projectId: String, tab: AppTab)
     /// The agent of a project, on the stack of `tab`: its instructions, tools, automatic tasks and runs; `space` is the
     /// shared space the project belongs to, nil for a project of the person's own.
     case sempProjectAgent(projectId: String, tab: AppTab, space: String? = nil)

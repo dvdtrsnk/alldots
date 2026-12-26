@@ -21,7 +21,8 @@ import {
   readActiveBinding,
   type ActiveSpaceEventBinding,
 } from "../boundEventWriteGuard.js";
-import { listEventBindings, type SpaceEventBinding } from "../calendarBindingStore.js";
+import { getEventCalendarFacts } from "../eventCalendarFactsStore.js";
+import { isSourceRole, listEventBindings, type SpaceEventBinding } from "../calendarBindingStore.js";
 import { enqueueCalendarBoundEventPush, enqueueCalendarSpaceEventPairing } from "./calendarAccountSyncEnqueue.js";
 import { DAY_FIELDS, keysOf } from "./boundEventDayFields.js";
 import {
@@ -43,7 +44,7 @@ async function recordPush(
   event: ItemRow,
   operation: BoundEventPushOperation,
   sourceBindingId: string | null,
-  options: { restoresDay?: boolean } = {},
+  options: { restoresDay?: boolean; detailFields?: readonly string[] } = {},
 ): Promise<void> {
   await recordBoundEventPushIntent(client, event.id, operation, sourceBindingId, options);
   await enqueueCalendarBoundEventPush(client, event.id);
@@ -58,12 +59,13 @@ async function admittingBinding(
   client: PoolClient,
   event: ItemRow,
   writerKind: WriterKind,
-): Promise<ActiveSpaceEventBinding | null> {
+): Promise<(ActiveSpaceEventBinding & { spaceId: string }) | null> {
   const scope = currentTenantScope();
   const binding = await readActiveBinding(client, boundMasterIdOf(event));
   if (binding === null || scope?.kind !== "tenant") return null;
-  if (writerKind === "system" || currentActingUserId() === binding.userId) return binding;
-  return (await getCalendarWriteThrough(client, scope.tenantId, binding.userId)) ? binding : null;
+  const admitted = { ...binding, spaceId: scope.tenantId };
+  if (writerKind === "system" || currentActingUserId() === binding.userId) return admitted;
+  return (await getCalendarWriteThrough(client, scope.tenantId, binding.userId)) ? admitted : null;
 }
 
 /** The Event's bindings, active and ended; bindings are of a series master or a single Event only. */
@@ -76,7 +78,7 @@ async function bindingsOf(client: PoolClient, eventId: string): Promise<SpaceEve
 async function pairAgain(client: PoolClient, eventId: string): Promise<void> {
   const scope = currentTenantScope();
   if (scope?.kind !== "tenant") return;
-  if (!(await bindingsOf(client, eventId)).some((binding) => binding.role === "sourceOfTruth")) return;
+  if (!(await bindingsOf(client, eventId)).some((binding) => isSourceRole(binding.role))) return;
   await enqueueCalendarSpaceEventPairing(client, scope.tenantId, { eventId });
 }
 
@@ -115,9 +117,12 @@ export const boundEventPushItemUpdateHook: ItemUpdateHook = async ({
   if (changed.length === 0) return;
   const binding = await admittingBinding(client, item, writer.writerKind);
   if (binding === null) return;
-  // A binding with private details sends neither, so a change of only those is stored and goes no further.
-  if (binding.privateDetails && changed.every((key) => PRIVATE_DETAIL_KEYS.includes(key))) return;
-  await recordPush(client, item, "update", binding.id);
+  const details = binding.privateDetails ? changed.filter((key) => PRIVATE_DETAIL_KEYS.includes(key)) : [];
+  const isLocked =
+    details.length > 0 && (await getEventCalendarFacts(client, binding.spaceId, boundMasterIdOf(item)))?.lock != null;
+  // A binding with private details sends neither of an open Event, so a change of only those goes no further.
+  if (details.length === changed.length && !isLocked) return;
+  await recordPush(client, item, "update", binding.id, isLocked ? { detailFields: details } : {});
 };
 
 export const boundEventPushItemDeleteHook: ItemDeleteHook = async ({

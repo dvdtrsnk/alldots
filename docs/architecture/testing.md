@@ -113,8 +113,8 @@ CI splits the tier across `--shard` runners by measured duration, not by file co
 sequencer in `backend/vitest.integration.config.ts` packs files by the milliseconds in
 `testSupport/integrationFileDurations.json` and runs each shard's longest files first. A file
 missing from that list counts as a median one, so a new file needs no entry; when the shards
-drift apart, rewrite the list from a JSON report with
-`node backend/scripts/update-integration-durations.mjs <report.json>`.
+drift apart, save the integration-shard job logs from one completed CI run and run
+`node .github/scripts/integration-durations.mjs <log>…`.
 
 A file is never divided between shards, so one file that runs past a shard's test step limit fails the shard. An
 integration file measured over 600 s on CI is split into files that each run under it, and the new files get the

@@ -1,4 +1,5 @@
 import type { Pool } from "pg";
+import { runQueuedPairingJobs } from "../testSupport/accountCalendarFixture.js";
 import { z } from "zod";
 import { runAsSystem } from "@alldots/shared";
 import { changeSpaceMemberRole, leaveSpace } from "../tenancy/spaceMembers.js";
@@ -131,9 +132,11 @@ export function boundDayCopies(admin: Pool, pool: Pool, worlds: ReturnType<typeo
         if (follower === "second") {
           a.fake.removeCalendar("work");
           await worlds.pass(a);
+          await runQueuedPairingJobs(admin, pool, space);
           return;
         }
         await runAsSystem("test", () => leaveSpace(pool, space, a.userId));
+        await runQueuedPairingJobs(admin, pool, space);
         await runAsSystem("test", () =>
           changeSpaceMemberRole(pool, {
             spaceId: space,

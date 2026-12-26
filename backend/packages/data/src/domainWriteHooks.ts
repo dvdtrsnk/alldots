@@ -15,7 +15,17 @@ import {
   sharedCopyEdgeWriteHook,
   sharedCopyItemRestoreHook,
   sharedCopyItemUpdateHook,
+  sharedCopyItemDeleteHook,
+  sharedCopyItemPurgeHook,
 } from "./projectTransfer/sharedCopyHooks.js";
+import {
+  sharedHealthEdgeChangedHook,
+  sharedHealthItemDeleteHook,
+  sharedHealthItemPurgeHook,
+  sharedHealthItemRestoreHook,
+} from "./projectTransfer/sharedHealthRecords/hooks.js";
+import { eraseRecordsOfMember, queueAccountErasure } from "./projectTransfer/sharedHealthRecords/lifecycle.js";
+import { registerAccountErasureHook, registerMembershipEndHook } from "./tenancy/membershipsStore.js";
 import { inboxTypeLockWriteHook, inboxTypeLockChangedHook } from "./inbox/inboxTypeLockHook.js";
 import { inboxTypeEdgeChangedHook } from "./inbox/inboxTypeEdgeHook.js";
 import { prepareProjectWrite, projectWriteTransform } from "./projects/projectWriteTransform.js";
@@ -187,6 +197,7 @@ import {
   boundEventUpdatePreLockHook,
   eventDeleteApprovalGuard,
 } from "./calendar/boundEventWriteGuard.js";
+import { sharedCompanionDeleteHook, sharedCompanionRestoreHook } from "./calendar/sharedCompanionJob.js";
 import { eventIcalIdentityTransform, prepareEventIcalIdentity } from "./calendar/eventIcalIdentityTransform.js";
 import { nextOccurrenceDateTransform, prepareNextOccurrenceDate } from "./calendar/nextOccurrenceDateTransform.js";
 import {
@@ -202,6 +213,7 @@ import {
 } from "./calendar/nextOccurrenceSeriesHooks.js";
 import { eventValidationItemCreateHook, eventValidationItemUpdateHook } from "./calendar/eventValidationHook.js";
 import { eventRecurrenceItemCreateHook, eventRecurrenceItemUpdateHook } from "./calendar/eventRecurrenceHook.js";
+import { daysElsewhereTransform, prepareDaysElsewhere } from "./calendar/eventDaysElsewhere.js";
 import {
   exceptionStartTransform,
   prepareExceptionStart,
@@ -393,6 +405,8 @@ const itemPreWriteTransforms: readonly (readonly [string, ItemPreWriteTransform,
   [EVENTS_MODULE_ID, syncedRecurrenceTransform, prepareSyncedRecurrence],
   // A new start time of a series is its exceptions' too, in the Event's zone and unless the edit above cleared them.
   [EVENTS_MODULE_ID, exceptionStartTransform, prepareExceptionStart],
+  // A series keeps leaving out its days that are in another project, whatever list a write gives it.
+  [EVENTS_MODULE_ID, daysElsewhereTransform, prepareDaysElsewhere],
   // The next occurrence day of a recurring Event, after the time transform normalized it.
   [EVENTS_MODULE_ID, nextOccurrenceDateTransform, prepareNextOccurrenceDate],
   // A calendar subscription's `subscriptionUrl` is normalized and judged before the row is written.
@@ -598,6 +612,9 @@ const itemDeleteHooks: readonly ItemDeleteHook[] = [
   trashedRegularDayHook,
   nextOccurrenceSeriesItemDeleteHook,
   itemSearchDeleteHook,
+  // Where a copy in a shared project is followed or shown.
+  sharedCopyItemDeleteHook,
+  sharedHealthItemDeleteHook,
   // A user's or agent's trash of a Mailboxes item is refused (only the mailbox removal, as the system writer,
   // trashes it).
   mailboxDeleteHook,
@@ -628,6 +645,7 @@ const itemDeleteHooks: readonly ItemDeleteHook[] = [
   // A trashed account calendar Event is queued for deletion at its provider.
   eventPushItemDeleteHook,
   boundEventPushItemDeleteHook,
+  sharedCompanionDeleteHook,
   transcriptProblemDeleteHook,
   remindersResyncDeleteHook,
   proposalReferenceItemDeleteHook,
@@ -638,6 +656,7 @@ const itemDeleteHooks: readonly ItemDeleteHook[] = [
 /** Per restored row of the cascade; a restore sends no invitation. */
 const itemRestoreHooks: readonly ItemRestoreHook[] = [
   sharedCopyItemRestoreHook,
+  sharedHealthItemRestoreHook,
   // A space's MCP server is restored by its owner or the system alone.
   mcpServerItemTrashHook,
   // Another member's restore of a bound space Event is refused unless the member allows it.
@@ -671,6 +690,7 @@ const itemRestoreHooks: readonly ItemRestoreHook[] = [
   // Before the push of the restore is recorded, the day is off the list of its series.
   cancelledOccurrenceRestoreHook,
   boundEventPushItemRestoreHook,
+  sharedCompanionRestoreHook,
   // A Processing proposals card returns to `proposed` when the item it refers to comes back.
   proposalReferenceItemRestoreHook,
   // A restored project joins the subtrees of its ancestors again.
@@ -686,6 +706,8 @@ const itemPurgeHooks: readonly ItemPurgeHook[] = [
   mailItemPurgeHook,
   // The day of a purged occurrence item stays cancelled on its live series.
   cancelledOccurrencePurgeHook,
+  sharedCopyItemPurgeHook,
+  sharedHealthItemPurgeHook,
 ];
 
 const relationEdgeWriteHooks: readonly RelationEdgeWriteHook[] = [
@@ -725,6 +747,7 @@ const relationEdgeDeleteHooks: readonly RelationEdgeDeleteHook[] = [
 
 const relationEdgeChangedHooks: readonly RelationEdgeChangedHook[] = [
   sharedCopyEdgeChangedHook,
+  sharedHealthEdgeChangedHook,
   itemSearchEdgeChangedHook,
   inboxTypeLockChangedHook,
   // Removing a `Files.events` edge ends the file's company link. Must precede `linkRuleEdgeHook`: it reads the
@@ -787,6 +810,9 @@ for (const hook of itemCreateHooks) registerItemCreateHook(hook);
 for (const hook of itemUpdateHooks) registerItemUpdateHook(hook);
 for (const hook of personalValueWriteHooks) registerPersonalValueWriteHook(hook);
 for (const hook of itemDeleteHooks) registerItemDeleteHook(hook);
+// A member who goes takes the copies of their health records along.
+registerMembershipEndHook(eraseRecordsOfMember);
+registerAccountErasureHook(queueAccountErasure);
 for (const hook of itemRestoreHooks) registerItemRestoreHook(hook);
 for (const hook of itemPurgeHooks) registerItemPurgeHook(hook);
 for (const hook of relationEdgeWriteHooks) registerRelationEdgeWriteHook(hook);

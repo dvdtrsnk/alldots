@@ -2559,7 +2559,7 @@ const SURFACES: Surface[] = [
       list: await read(() =>
         createTrashItemsRouteHandler(dataPool)({
           req: { url: "/api/trash/items" },
-          identity: { user: { locale: "en" } },
+          identity: { user: { id: "reader", locale: "en" } },
         }),
       ),
       account: await read(() => getProfileAccountSummary(dataPool, { userId: world.userId })),

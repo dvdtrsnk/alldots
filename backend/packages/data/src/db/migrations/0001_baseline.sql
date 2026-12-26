@@ -1015,7 +1015,8 @@ GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.blobs TO alldots_side;
 -- in the transaction of the Event's write and by the `calendarBoundEventPush` job, in the space. `source_binding_id` is
 -- the `space_event_bindings` row, the Event's source of truth, that the change was admitted under; `NULL` for a trash no
 -- source admits, which reaches no provider and only ends the Event's bindings. It has no foreign key: binding rows are
--- deleted only with their space. `person_fields`, of an occurrence item: the fields whose value a person wrote last (a
+-- deleted only with their space. `detail_fields`: of a locked Event and a binding with private details, which of
+-- `description` and `url` a change in the space wrote, the only ones of the two the push sends. `person_fields`, of an occurrence item: the fields whose value a person wrote last (a
 -- text's key, or `schedule` for the date, the times and the zone), never a value. A row that has only these, for an item
 -- no change of which a provider needs, has the status `none`. `restore_ended`: the change that restores a day ended
 -- `failed` or `conflict`, which the reason of the end in `last_error_code` no longer says; the next intent turns it back
@@ -1033,6 +1034,7 @@ CREATE TABLE public.bound_event_push_state (
     lease_id uuid,
     lease_until timestamp with time zone,
     person_fields text[] DEFAULT '{}'::text[] NOT NULL,
+    detail_fields text[] DEFAULT '{}'::text[] NOT NULL,
     restore_ended boolean DEFAULT false NOT NULL,
     CONSTRAINT bound_event_push_state_lease_check CHECK (((lease_id IS NULL) = (lease_until IS NULL))),
     CONSTRAINT bound_event_push_state_operation_check CHECK ((operation = ANY (ARRAY['update'::text, 'delete'::text]))),
@@ -3183,11 +3185,14 @@ CREATE TABLE public.project_transfer_copies (
     original_id uuid NOT NULL,
     copy_id uuid NOT NULL,
     base jsonb,
+    shown_project_ids uuid[],
+    revision bigint DEFAULT 0 NOT NULL,
     offer jsonb,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     CONSTRAINT project_transfer_copies_base_check CHECK ((CASE WHEN (kind = ANY (ARRAY['database'::text, 'page'::text])) THEN (base IS NULL) ELSE ((base IS NOT NULL) OR ((kind = ANY (ARRAY['person'::text, 'company'::text])) AND (offer IS NOT NULL))) END) AND ((base IS NULL) OR (jsonb_typeof(base) = 'object'::text))),
     CONSTRAINT project_transfer_copies_offer_check CHECK ((offer IS NULL) OR ((kind = ANY (ARRAY['person'::text, 'company'::text, 'page'::text])) AND (jsonb_typeof(offer) = 'object'::text))),
-    CONSTRAINT project_transfer_copies_kind_check CHECK ((kind = ANY (ARRAY['person'::text, 'company'::text, 'database'::text, 'file'::text, 'page'::text])))
+    CONSTRAINT project_transfer_copies_kind_check CHECK ((kind = ANY (ARRAY['person'::text, 'company'::text, 'database'::text, 'file'::text, 'page'::text, 'healthRecord'::text]))),
+    CONSTRAINT project_transfer_copies_shown_check CHECK (((shown_project_ids IS NOT NULL) = (kind = 'healthRecord'::text)))
 );
 
 COMMENT ON TABLE public.project_transfer_copies IS 'alldots:tenancy=tenant';
@@ -3198,6 +3203,60 @@ ALTER TABLE ONLY public.project_transfer_copies
 CREATE UNIQUE INDEX project_transfer_copies_copy_uq ON public.project_transfer_copies USING btree (tenant_id, copy_id);
 
 GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.project_transfer_copies TO alldots_side;
+
+-- ----------------------------------------------------------------------------------------------------
+-- shared_health_records
+-- ----------------------------------------------------------------------------------------------------
+
+-- The health records a space of a shared project shows as read-only copies. `item_id` is the copy, `user_id` whose
+-- record it is and `source_item_id` the record in that person's own tenant. A row stays while the copy is erased
+-- because the original is in the trash (`suspended_at`) or because it was taken out (`removed_at`, and
+-- `removed_project_ids` of the projects a removal has not reached the person's own tenant yet).
+CREATE SEQUENCE public.shared_health_records_revision_seq;
+
+GRANT SELECT,USAGE ON SEQUENCE public.shared_health_records_revision_seq TO alldots_side;
+
+CREATE TABLE public.shared_health_records (
+    tenant_id uuid DEFAULT public.app_tenant_default() NOT NULL,
+    item_id uuid NOT NULL,
+    user_id uuid NOT NULL,
+    source_item_id uuid NOT NULL,
+    suspended_at timestamp with time zone,
+    removed_at timestamp with time zone,
+    removed_project_ids uuid[] DEFAULT '{}'::uuid[] NOT NULL,
+    revision bigint DEFAULT nextval('public.shared_health_records_revision_seq'::regclass) NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL
+);
+
+COMMENT ON TABLE public.shared_health_records IS 'alldots:tenancy=tenant';
+
+ALTER TABLE ONLY public.shared_health_records
+    ADD CONSTRAINT shared_health_records_pkey PRIMARY KEY (tenant_id, item_id);
+
+CREATE UNIQUE INDEX shared_health_records_source_uq ON public.shared_health_records USING btree (tenant_id, user_id, source_item_id);
+
+GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.shared_health_records TO alldots_side;
+
+-- Every further item a shared health record is made of: its files and subpages. A file of two records has a row for
+-- each. A file's row is written before its bytes are copied, so `storage_key` names whatever a stopped run left.
+CREATE TABLE public.shared_health_record_items (
+    tenant_id uuid DEFAULT public.app_tenant_default() NOT NULL,
+    item_id uuid NOT NULL,
+    record_item_id uuid NOT NULL,
+    source_item_id uuid NOT NULL,
+    source_blob_id uuid,
+    storage_key text,
+    CONSTRAINT shared_health_record_items_blob_check CHECK (((source_blob_id IS NULL) = (storage_key IS NULL)))
+);
+
+COMMENT ON TABLE public.shared_health_record_items IS 'alldots:tenancy=tenant';
+
+ALTER TABLE ONLY public.shared_health_record_items
+    ADD CONSTRAINT shared_health_record_items_pkey PRIMARY KEY (tenant_id, item_id, record_item_id);
+
+CREATE INDEX shared_health_record_items_record_idx ON public.shared_health_record_items USING btree (tenant_id, record_item_id);
+
+GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.shared_health_record_items TO alldots_side;
 
 -- ----------------------------------------------------------------------------------------------------
 -- project_returned_pages
@@ -3888,13 +3947,14 @@ GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.space_calendar_feeds TO alldot
 
 -- Ids, roles, states, flags and the UID in `cancellation` only: a member's calendar Event (`calendar_item_id`, a
 -- calendar of the member's personal tenant) that follows the space Event (the series master of a series). `user_id`
--- is null once that user's account is purged. An Event has at most one active `sourceOfTruth` binding, the one whose
--- provider receives its changes, and one active binding per member and calendar. The provider identity is in the
+-- is null once that user's account is purged. An Event has at most one active binding of the roles `sourceOfTruth`, the
+-- one whose provider receives its changes, and `mirror`, whose copy the Event takes its values from and to which
+-- nothing is written, and one active binding per member and calendar. The provider identity is in the
 -- member's `bound_event_remote_state`. `merged` is true for a binding made by an accepted merge proposal, whose copy
 -- was another event than the space Event, and for one the sync made for a new copy, with the same UID, of a source of
 -- truth that was one, also after another event took the place of that copy. Such a binding never takes over the
--- choice to share the description and link (`private_details`). `cancellation` is set on an ended `sourceOfTruth`
--- binding through which the provider's deletion cancelled the Event: the UID of the deleted copy, by which
+-- choice to share the description and link (`private_details`). `cancellation` is set on an ended `sourceOfTruth` or
+-- `mirror` binding through which the provider's deletion cancelled the Event: the UID of the deleted copy, by which
 -- the member's copy brings the Event back, and the ids of the items that were cancelled before and stay so. It is
 -- cleared with `user_id`.
 CREATE TABLE public.space_event_bindings (
@@ -3911,9 +3971,9 @@ CREATE TABLE public.space_event_bindings (
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     ended_at timestamp with time zone,
     cancellation jsonb,
-    CONSTRAINT space_event_bindings_cancellation_check CHECK (((cancellation IS NULL) OR ((state = 'ended'::text) AND (role = 'sourceOfTruth'::text) AND (user_id IS NOT NULL)))),
+    CONSTRAINT space_event_bindings_cancellation_check CHECK (((cancellation IS NULL) OR ((state = 'ended'::text) AND (role = ANY (ARRAY['sourceOfTruth'::text, 'mirror'::text])) AND (user_id IS NOT NULL)))),
     CONSTRAINT space_event_bindings_ended_check CHECK (((state = 'ended'::text) = (ended_at IS NOT NULL))),
-    CONSTRAINT space_event_bindings_role_check CHECK ((role = ANY (ARRAY['sourceOfTruth'::text, 'observer'::text, 'attendee'::text]))),
+    CONSTRAINT space_event_bindings_role_check CHECK ((role = ANY (ARRAY['sourceOfTruth'::text, 'mirror'::text, 'observer'::text, 'attendee'::text]))),
     CONSTRAINT space_event_bindings_state_check CHECK ((state = ANY (ARRAY['active'::text, 'ended'::text])))
 );
 
@@ -3926,13 +3986,138 @@ CREATE UNIQUE INDEX space_event_bindings_tenant_id_id_uq ON public.space_event_b
 
 CREATE UNIQUE INDEX space_event_bindings_active_uq ON public.space_event_bindings USING btree (tenant_id, event_id, user_id, calendar_item_id) WHERE (state = 'active'::text);
 
-CREATE UNIQUE INDEX space_event_bindings_source_uq ON public.space_event_bindings USING btree (tenant_id, event_id) WHERE ((state = 'active'::text) AND (role = 'sourceOfTruth'::text));
+CREATE UNIQUE INDEX space_event_bindings_source_uq ON public.space_event_bindings USING btree (tenant_id, event_id) WHERE ((state = 'active'::text) AND (role = ANY (ARRAY['sourceOfTruth'::text, 'mirror'::text])));
 
 CREATE INDEX space_event_bindings_event_idx ON public.space_event_bindings USING btree (tenant_id, event_id);
 
 CREATE INDEX space_event_bindings_user_idx ON public.space_event_bindings USING btree (tenant_id, user_id) WHERE (state = 'active'::text);
 
 GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.space_event_bindings TO alldots_data;
+
+-- Nothing is pushed to a `mirror`: the push state accepts no such binding, and the settled pushes a binding had while
+-- it was the source go when it becomes a `mirror`.
+CREATE FUNCTION public.refuse_bound_event_push_to_mirror() RETURNS trigger
+    LANGUAGE plpgsql
+    SET search_path TO 'public', 'pg_temp'
+    AS $$
+BEGIN
+  IF EXISTS (
+    SELECT 1 FROM space_event_bindings
+     WHERE tenant_id = NEW.tenant_id AND id = NEW.source_binding_id AND role = 'mirror'
+  ) THEN
+    RAISE EXCEPTION 'a mirror binding receives no change' USING ERRCODE = 'check_violation';
+  END IF;
+  RETURN NEW;
+END
+$$;
+
+CREATE TRIGGER bound_event_push_state_mirror_trigger BEFORE INSERT OR UPDATE ON public.bound_event_push_state FOR EACH ROW EXECUTE FUNCTION public.refuse_bound_event_push_to_mirror();
+
+CREATE FUNCTION public.drop_bound_event_pushes_of_mirror() RETURNS trigger
+    LANGUAGE plpgsql
+    SET search_path TO 'public', 'pg_temp'
+    AS $$
+BEGIN
+  DELETE FROM bound_event_push_state WHERE tenant_id = NEW.tenant_id AND source_binding_id = NEW.id;
+  RETURN NULL;
+END
+$$;
+
+CREATE TRIGGER space_event_bindings_mirror_trigger AFTER UPDATE OF role ON public.space_event_bindings FOR EACH ROW WHEN ((new.role = 'mirror'::text)) EXECUTE FUNCTION public.drop_bound_event_pushes_of_mirror();
+
+-- The addresses of the account and calendar a member's copy lies in, in the space's tenant: what says whether that
+-- calendar is the organizer's own. No route answers them. `calendar_item_id` is a calendar of the member's personal
+-- tenant.
+CREATE TABLE public.member_calendar_addresses (
+    tenant_id uuid DEFAULT public.app_tenant_default() NOT NULL,
+    user_id uuid NOT NULL,
+    calendar_item_id uuid NOT NULL,
+    addresses text[] NOT NULL
+);
+
+COMMENT ON TABLE public.member_calendar_addresses IS 'alldots:tenancy=tenant';
+
+ALTER TABLE ONLY public.member_calendar_addresses
+    ADD CONSTRAINT member_calendar_addresses_pkey PRIMARY KEY (tenant_id, user_id, calendar_item_id);
+
+ALTER TABLE public.member_calendar_addresses ENABLE ROW LEVEL SECURITY;
+
+CREATE POLICY tenant_isolation ON public.member_calendar_addresses AS RESTRICTIVE USING ((tenant_id = ( SELECT public.app_tenant_default() AS app_tenant_default))) WITH CHECK ((tenant_id = ( SELECT public.app_tenant_default() AS app_tenant_default)));
+
+CREATE POLICY tenant_rows ON public.member_calendar_addresses USING (true) WITH CHECK (true);
+
+GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.member_calendar_addresses TO alldots_side;
+
+-- ----------------------------------------------------------------------------------------------------
+-- event_calendar_facts
+-- ----------------------------------------------------------------------------------------------------
+
+-- What an Event of a space says about its calendar, by the series master or single Event: why its calendar fields are
+-- locked, and the organizer and attendees as the calendar last gave them. An Event without a row is open.
+CREATE TABLE public.event_calendar_facts (
+    tenant_id uuid DEFAULT public.app_tenant_default() NOT NULL,
+    event_id uuid NOT NULL,
+    lock text,
+    organizer jsonb,
+    attendees jsonb DEFAULT '[]'::jsonb NOT NULL,
+    CONSTRAINT event_calendar_facts_lock_check CHECK ((lock = ANY (ARRAY['organizedByOthers'::text, 'readOnlyCalendar'::text, 'guestsInvited'::text]))),
+    CONSTRAINT event_calendar_facts_organizer_check CHECK ((jsonb_typeof(organizer) = 'object'::text)),
+    CONSTRAINT event_calendar_facts_attendees_check CHECK ((jsonb_typeof(attendees) = 'array'::text))
+);
+
+COMMENT ON TABLE public.event_calendar_facts IS 'alldots:tenancy=tenant';
+
+ALTER TABLE ONLY public.event_calendar_facts
+    ADD CONSTRAINT event_calendar_facts_pkey PRIMARY KEY (tenant_id, event_id);
+
+GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.event_calendar_facts TO alldots_side;
+
+-- ----------------------------------------------------------------------------------------------------
+-- event_days_elsewhere
+-- ----------------------------------------------------------------------------------------------------
+
+-- The days of a space series whose items are in another project of its owner: each is on the series' exceptionDates,
+-- and no calendar is told of that entry. item_series_id and item_day are what the day's item names, which a split of
+-- the series leaves as it is.
+CREATE TABLE public.event_days_elsewhere (
+    tenant_id uuid DEFAULT public.app_tenant_default() NOT NULL,
+    series_id uuid NOT NULL,
+    day text NOT NULL,
+    item_series_id uuid NOT NULL,
+    item_day text NOT NULL,
+    CONSTRAINT event_days_elsewhere_day_check CHECK ((day ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'::text))
+);
+
+COMMENT ON TABLE public.event_days_elsewhere IS 'alldots:tenancy=tenant';
+
+ALTER TABLE ONLY public.event_days_elsewhere
+    ADD CONSTRAINT event_days_elsewhere_pkey PRIMARY KEY (tenant_id, series_id, day);
+
+GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.event_days_elsewhere TO alldots_side;
+
+-- ----------------------------------------------------------------------------------------------------
+-- shared_companion_events
+-- ----------------------------------------------------------------------------------------------------
+
+-- A companion of a subscribed event that moved into a space, in its owner's tenant: the companion's key and the Event
+-- of the space. The feed's import refreshes that Event by it, and the owner's timeline leaves the feed's own entry out
+-- while `shown`.
+CREATE TABLE public.shared_companion_events (
+    tenant_id uuid DEFAULT public.app_tenant_default() NOT NULL,
+    companion_key text NOT NULL,
+    space_tenant_id uuid NOT NULL,
+    space_event_id uuid NOT NULL,
+    shown boolean DEFAULT true NOT NULL
+);
+
+COMMENT ON TABLE public.shared_companion_events IS 'alldots:tenancy=tenant';
+
+ALTER TABLE ONLY public.shared_companion_events
+    ADD CONSTRAINT shared_companion_events_pkey PRIMARY KEY (tenant_id, space_tenant_id, space_event_id);
+
+CREATE INDEX shared_companion_events_key_idx ON public.shared_companion_events USING btree (tenant_id, companion_key);
+
+GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.shared_companion_events TO alldots_side;
 
 -- ----------------------------------------------------------------------------------------------------
 -- space_invitations
@@ -4584,6 +4769,21 @@ ALTER TABLE ONLY public.blobs
 ALTER TABLE ONLY public.calendar_account_sync_state
     ADD CONSTRAINT calendar_account_sync_state_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id);
 
+ALTER TABLE ONLY public.member_calendar_addresses
+    ADD CONSTRAINT member_calendar_addresses_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id);
+
+ALTER TABLE ONLY public.member_calendar_addresses
+    ADD CONSTRAINT member_calendar_addresses_membership_fkey FOREIGN KEY (tenant_id, user_id) REFERENCES public.tenant_memberships(tenant_id, user_id) ON DELETE CASCADE;
+
+ALTER TABLE ONLY public.event_calendar_facts
+    ADD CONSTRAINT event_calendar_facts_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id);
+
+ALTER TABLE ONLY public.event_days_elsewhere
+    ADD CONSTRAINT event_days_elsewhere_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id);
+
+ALTER TABLE ONLY public.shared_companion_events
+    ADD CONSTRAINT shared_companion_events_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id);
+
 ALTER TABLE ONLY public.bound_event_push_state
     ADD CONSTRAINT bound_event_push_state_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id);
 
@@ -4839,6 +5039,12 @@ ALTER TABLE ONLY public.member_property_values
 ALTER TABLE ONLY public.member_property_values
     ADD CONSTRAINT member_property_values_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.users(id);
 
+ALTER TABLE ONLY public.shared_health_records
+    ADD CONSTRAINT shared_health_records_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.users(id) ON DELETE CASCADE;
+
+ALTER TABLE ONLY public.shared_health_records
+    ADD CONSTRAINT shared_health_records_user_id_tenant_fkey FOREIGN KEY (tenant_id, user_id) REFERENCES public.tenant_memberships(tenant_id, user_id) ON DELETE CASCADE;
+
 ALTER TABLE ONLY public.member_property_values
     ADD CONSTRAINT member_property_values_property_id_fkey FOREIGN KEY (property_id) REFERENCES public.properties(id) ON DELETE CASCADE;
 
@@ -4922,6 +5128,15 @@ ALTER TABLE ONLY public.project_returned_values
 
 ALTER TABLE ONLY public.project_transfer_copies
     ADD CONSTRAINT project_transfer_copies_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id);
+
+ALTER TABLE ONLY public.shared_health_records
+    ADD CONSTRAINT shared_health_records_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id);
+
+ALTER TABLE ONLY public.shared_health_record_items
+    ADD CONSTRAINT shared_health_record_items_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id);
+
+ALTER TABLE ONLY public.shared_health_record_items
+    ADD CONSTRAINT shared_health_record_items_record_fkey FOREIGN KEY (tenant_id, record_item_id) REFERENCES public.shared_health_records(tenant_id, item_id) ON DELETE CASCADE;
 
 ALTER TABLE ONLY public.project_transfer_blobs
     ADD CONSTRAINT project_transfer_blobs_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id);
@@ -5180,6 +5395,12 @@ ALTER TABLE ONLY public.agent_database_grants
 
 ALTER TABLE ONLY public.calendar_account_sync_state
     ADD CONSTRAINT calendar_account_sync_state_account_item_id_tenant_fkey FOREIGN KEY (tenant_id, account_item_id) REFERENCES public.items(tenant_id, id) ON DELETE CASCADE DEFERRABLE INITIALLY DEFERRED;
+
+ALTER TABLE ONLY public.event_calendar_facts
+    ADD CONSTRAINT event_calendar_facts_event_id_tenant_fkey FOREIGN KEY (tenant_id, event_id) REFERENCES public.items(tenant_id, id) ON DELETE CASCADE DEFERRABLE INITIALLY DEFERRED;
+
+ALTER TABLE ONLY public.event_days_elsewhere
+    ADD CONSTRAINT event_days_elsewhere_series_id_tenant_fkey FOREIGN KEY (tenant_id, series_id) REFERENCES public.items(tenant_id, id) ON DELETE CASCADE DEFERRABLE INITIALLY DEFERRED;
 
 ALTER TABLE ONLY public.bound_event_push_state
     ADD CONSTRAINT bound_event_push_state_event_item_id_tenant_fkey FOREIGN KEY (tenant_id, event_item_id) REFERENCES public.items(tenant_id, id) ON DELETE CASCADE DEFERRABLE INITIALLY DEFERRED;
@@ -5441,6 +5662,24 @@ ALTER TABLE public.blobs ENABLE ROW LEVEL SECURITY;
 CREATE POLICY tenant_isolation ON public.blobs AS RESTRICTIVE USING ((tenant_id = ( SELECT public.app_tenant_default() AS app_tenant_default))) WITH CHECK ((tenant_id = ( SELECT public.app_tenant_default() AS app_tenant_default)));
 
 CREATE POLICY tenant_rows ON public.blobs USING (true) WITH CHECK (true);
+
+ALTER TABLE public.event_calendar_facts ENABLE ROW LEVEL SECURITY;
+
+CREATE POLICY tenant_isolation ON public.event_calendar_facts AS RESTRICTIVE USING ((tenant_id = ( SELECT public.app_tenant_default() AS app_tenant_default))) WITH CHECK ((tenant_id = ( SELECT public.app_tenant_default() AS app_tenant_default)));
+
+CREATE POLICY tenant_rows ON public.event_calendar_facts USING (true) WITH CHECK (true);
+
+ALTER TABLE public.event_days_elsewhere ENABLE ROW LEVEL SECURITY;
+
+CREATE POLICY tenant_isolation ON public.event_days_elsewhere AS RESTRICTIVE USING ((tenant_id = ( SELECT public.app_tenant_default() AS app_tenant_default))) WITH CHECK ((tenant_id = ( SELECT public.app_tenant_default() AS app_tenant_default)));
+
+CREATE POLICY tenant_rows ON public.event_days_elsewhere USING (true) WITH CHECK (true);
+
+ALTER TABLE public.shared_companion_events ENABLE ROW LEVEL SECURITY;
+
+CREATE POLICY tenant_isolation ON public.shared_companion_events AS RESTRICTIVE USING ((tenant_id = ( SELECT public.app_tenant_default() AS app_tenant_default))) WITH CHECK ((tenant_id = ( SELECT public.app_tenant_default() AS app_tenant_default)));
+
+CREATE POLICY tenant_rows ON public.shared_companion_events USING (true) WITH CHECK (true);
 
 ALTER TABLE public.bound_event_push_state ENABLE ROW LEVEL SECURITY;
 
@@ -5940,6 +6179,18 @@ CREATE POLICY tenant_isolation ON public.task_recurrence AS RESTRICTIVE USING ((
 
 CREATE POLICY tenant_rows ON public.task_recurrence USING (true) WITH CHECK (true);
 
+ALTER TABLE public.shared_health_record_items ENABLE ROW LEVEL SECURITY;
+
+CREATE POLICY tenant_isolation ON public.shared_health_record_items AS RESTRICTIVE USING ((tenant_id = ( SELECT public.app_tenant_default() AS app_tenant_default))) WITH CHECK ((tenant_id = ( SELECT public.app_tenant_default() AS app_tenant_default)));
+
+CREATE POLICY tenant_rows ON public.shared_health_record_items USING (true) WITH CHECK (true);
+
+ALTER TABLE public.shared_health_records ENABLE ROW LEVEL SECURITY;
+
+CREATE POLICY tenant_isolation ON public.shared_health_records AS RESTRICTIVE USING ((tenant_id = ( SELECT public.app_tenant_default() AS app_tenant_default))) WITH CHECK ((tenant_id = ( SELECT public.app_tenant_default() AS app_tenant_default)));
+
+CREATE POLICY tenant_rows ON public.shared_health_records USING (true) WITH CHECK (true);
+
 ALTER TABLE public.tenant_app_modules ENABLE ROW LEVEL SECURITY;
 
 CREATE POLICY tenant_isolation ON public.tenant_app_modules AS RESTRICTIVE USING ((tenant_id = ( SELECT public.app_tenant_default() AS app_tenant_default))) WITH CHECK ((tenant_id = ( SELECT public.app_tenant_default() AS app_tenant_default)));
@@ -6019,3 +6270,148 @@ COMMENT ON TABLE schema_migrations IS 'alldots:tenancy=global';
 INSERT INTO tenants (status) VALUES ('active');
 INSERT INTO tenant_ai_budgets (tenant_id, daily_cap_usd, monthly_cap_usd) SELECT id, 50, NULL FROM tenants;
 SELECT activate_czech_hunspell_search();
+
+-- ====================================================================================================
+-- Shared health records
+-- ====================================================================================================
+
+-- Nobody writes a copy of a health record but the module that follows its original, which says so for its own
+-- statements with `alldots.health_copy_writer`. Every other write is SQLSTATE SH001.
+CREATE FUNCTION public.health_copy_writer() RETURNS boolean
+    LANGUAGE sql STABLE
+    RETURN coalesce(current_setting('alldots.health_copy_writer', true), '') = 'on';
+
+CREATE FUNCTION public.is_health_copy(candidate uuid) RETURNS boolean
+    LANGUAGE sql STABLE
+    RETURN EXISTS (SELECT 1 FROM public.shared_health_records r
+                    WHERE r.tenant_id = public.app_tenant_default() AND r.item_id = candidate)
+        OR EXISTS (SELECT 1 FROM public.shared_health_record_items i
+                    WHERE i.tenant_id = public.app_tenant_default() AND i.item_id = candidate);
+
+-- The item a page or a database hangs under, when the text names one.
+CREATE FUNCTION public.is_health_copy(candidate text) RETURNS boolean
+    LANGUAGE sql STABLE
+    RETURN CASE WHEN candidate ~ '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'
+                THEN public.is_health_copy(candidate::uuid) ELSE false END;
+
+-- Whether a file of a copy names the blob. Nothing else may take the blob up: it would outlive the copy.
+CREATE FUNCTION public.is_health_copy_blob(candidate text) RETURNS boolean
+    LANGUAGE sql STABLE
+    RETURN EXISTS (SELECT 1 FROM public.shared_health_record_items p
+                     JOIN public.items i ON i.tenant_id = p.tenant_id AND i.id = p.item_id
+                    CROSS JOIN LATERAL jsonb_each(i.properties) v
+                    WHERE p.tenant_id = public.app_tenant_default() AND lower(v.value ->> 'blobId') = lower(candidate));
+
+CREATE FUNCTION public.refuse_health_copy_write() RETURNS void
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+  RAISE EXCEPTION 'health_record_locked' USING ERRCODE = 'SH001';
+END;
+$$;
+
+CREATE FUNCTION public.guard_health_copy_items() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+  IF public.health_copy_writer() THEN
+    RETURN CASE WHEN TG_OP = 'DELETE' THEN OLD ELSE NEW END;
+  END IF;
+  IF TG_OP = 'INSERT' THEN
+    IF EXISTS (SELECT 1 FROM public.databases d JOIN public.tenants t ON t.id = d.tenant_id
+                WHERE d.id = NEW.database_id AND d.system AND d.owner_module_id = 'healthRecords' AND t.kind = 'space')
+       OR public.is_health_copy(NEW.properties ->> 'parentItemId')
+       OR EXISTS (SELECT 1 FROM jsonb_each(CASE WHEN jsonb_typeof(NEW.properties) = 'object' THEN NEW.properties ELSE '{}' END) v
+                   WHERE v.value ->> 'blobId' IS NOT NULL AND public.is_health_copy_blob(v.value ->> 'blobId')) THEN
+      PERFORM public.refuse_health_copy_write();
+    END IF;
+    RETURN NEW;
+  END IF;
+  IF TG_OP = 'DELETE' THEN
+    IF public.is_health_copy(OLD.id) THEN PERFORM public.refuse_health_copy_write(); END IF;
+    RETURN OLD;
+  END IF;
+  -- A rollup recompute changes `computed` alone, which holds nothing of the original.
+  IF (NEW.properties, NEW.database_id, NEW.deleted_at, NEW.version)
+     IS DISTINCT FROM (OLD.properties, OLD.database_id, OLD.deleted_at, OLD.version) THEN
+    IF public.is_health_copy(OLD.id) OR public.is_health_copy(NEW.properties ->> 'parentItemId')
+       OR EXISTS (SELECT 1 FROM jsonb_each(CASE WHEN jsonb_typeof(NEW.properties) = 'object' THEN NEW.properties ELSE '{}' END) v
+                   WHERE v.value ->> 'blobId' IS DISTINCT FROM OLD.properties -> v.key ->> 'blobId'
+                     AND public.is_health_copy_blob(v.value ->> 'blobId')) THEN
+      PERFORM public.refuse_health_copy_write();
+    END IF;
+  END IF;
+  RETURN NEW;
+END;
+$$;
+
+CREATE TRIGGER items_health_copy_guard BEFORE INSERT OR UPDATE OR DELETE ON public.items FOR EACH ROW EXECUTE FUNCTION public.guard_health_copy_items();
+
+-- A member may link a task of the project to a copy and take that link or the link to a project away again. A cascade
+-- of a deleted item takes its edges along.
+CREATE FUNCTION public.guard_health_copy_edges() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+DECLARE
+  edge public.item_relations := CASE WHEN TG_OP = 'DELETE' THEN OLD ELSE NEW END;
+  other uuid;
+  allowed text[];
+BEGIN
+  IF public.health_copy_writer() OR (TG_OP = 'DELETE' AND pg_trigger_depth() > 1) THEN RETURN edge; END IF;
+  IF NOT public.is_health_copy(edge.item_a) AND NOT public.is_health_copy(edge.item_b) THEN RETURN edge; END IF;
+  SELECT CASE WHEN r.item_id = edge.item_a THEN edge.item_b ELSE edge.item_a END INTO other
+    FROM public.shared_health_records r
+   WHERE r.tenant_id = public.app_tenant_default() AND r.item_id IN (edge.item_a, edge.item_b)
+   LIMIT 1;
+  allowed := CASE WHEN TG_OP = 'DELETE' THEN ARRAY['tasks', 'projects'] ELSE ARRAY['tasks'] END;
+  IF TG_OP = 'UPDATE' OR other IS NULL OR public.is_health_copy(other) OR NOT EXISTS (
+    SELECT 1 FROM public.items i JOIN public.databases d ON d.id = i.database_id
+     WHERE i.id = other AND d.system AND d.owner_module_id = ANY (allowed)
+  ) THEN
+    PERFORM public.refuse_health_copy_write();
+  END IF;
+  RETURN edge;
+END;
+$$;
+
+CREATE TRIGGER item_relations_health_copy_guard BEFORE INSERT OR UPDATE OR DELETE ON public.item_relations FOR EACH ROW EXECUTE FUNCTION public.guard_health_copy_edges();
+
+CREATE FUNCTION public.guard_health_copy_page() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+  IF NOT public.health_copy_writer()
+     AND public.is_health_copy((SELECT d.item_id FROM public.docs d WHERE d.id = NEW.doc_id)) THEN
+    PERFORM public.refuse_health_copy_write();
+  END IF;
+  RETURN NEW;
+END;
+$$;
+
+CREATE TRIGGER doc_updates_health_copy_guard BEFORE INSERT ON public.doc_updates FOR EACH ROW EXECUTE FUNCTION public.guard_health_copy_page();
+
+CREATE FUNCTION public.guard_health_copy_value_link() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+  IF NOT public.health_copy_writer() AND public.is_health_copy(NEW.item_id) THEN
+    PERFORM public.refuse_health_copy_write();
+  END IF;
+  RETURN NEW;
+END;
+$$;
+
+CREATE TRIGGER value_links_health_copy_guard BEFORE INSERT OR UPDATE ON public.value_links FOR EACH ROW EXECUTE FUNCTION public.guard_health_copy_value_link();
+
+CREATE FUNCTION public.guard_health_copy_database() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+  IF NOT public.health_copy_writer() AND public.is_health_copy(NEW.parent_item_id) THEN
+    PERFORM public.refuse_health_copy_write();
+  END IF;
+  RETURN NEW;
+END;
+$$;
+
+CREATE TRIGGER databases_health_copy_guard BEFORE INSERT OR UPDATE OF parent_item_id ON public.databases FOR EACH ROW EXECUTE FUNCTION public.guard_health_copy_database();

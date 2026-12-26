@@ -3,6 +3,7 @@
 // the space with a version the state does not name. The next run reads the provider again and tells by the record what the
 // space has of the copy already. It holds HMACs alone, keyed by the nonce of the member's state, so it says something only
 // while the state still has that nonce, and never to another member. Nothing here reads or writes the database.
+import { asCalendarHasDaysElsewhere } from "../eventDaysElsewhere.js";
 import { createHmac } from "node:crypto";
 import type { ItemRow } from "../../types.js";
 import type { RemoteEventFields } from "./adapter.js";
@@ -29,6 +30,7 @@ import type { Fingerprint } from "./boundEventSyncRecordStore.js";
 import type { BoundRemoteEvent } from "./calendarSyncStore.js";
 import {
   baseFieldsOf,
+  snapshotFields,
   DETAIL_FIELD_KEYS,
   inSeriesZone,
   localEventFields,
@@ -81,6 +83,8 @@ export interface RecordScope {
   spaceZone: string;
   /** Whether the binding keeps the member's description and link out of the space. */
   privateDetails: boolean;
+  /** Of a series: its days that are in another project, which no calendar is told. */
+  daysElsewhere: ReadonlySet<string>;
 }
 
 /** `fields` in the zone they are wall clock in when they name none. */
@@ -177,6 +181,10 @@ function recordedFields(
           scope.spaceZone,
           isOverride,
         );
+  if (held !== null && !isOverride) {
+    const calendarDates = baseFieldsOf(snapshotFields(state.baseSnapshot)).exceptionDates;
+    held.exceptionDates = asCalendarHasDaysElsewhere(held.exceptionDates, calendarDates, scope.daysElsewhere);
+  }
   const versions = [version?.fields, held].flatMap((fields) => fields ?? []);
   const candidates = [...versions, stored].map((fields) => ({ fields, compared: zoned(fields, base, scope) }));
   const merged: Record<string, unknown> = { ...stored };
@@ -281,11 +289,11 @@ export function resumedState(
 
 /** `StoredRead` by the open records of the states, by nonce. */
 export function storedReadOf(openRecords: ReadonlyMap<string, SyncRecord>): StoredRead {
-  return (state, { item, series, spaceZone, privateDetails }) => {
+  return (state, { item, series, spaceZone, privateDetails, daysElsewhere }) => {
     const record = openRecords.get(state.nonce);
     if (record === undefined) return state;
     if (record.isGone) return null;
-    const scope = { series: (series ?? item).properties, spaceZone, privateDetails };
+    const scope = { series: (series ?? item).properties, spaceZone, privateDetails, daysElsewhere };
     const input = { version: null, item, scope, spaceId: state.spaceTenantId, ownDay: null, series: null };
     return resumedState(record, state, input).state;
   };

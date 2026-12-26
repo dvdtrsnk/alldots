@@ -1509,6 +1509,7 @@ describe("a space Event that appears after a sync pass looked for its UID", () =
     let left = false;
     mocks.afterMembershipRead = async () => {
       await runDetachedAsSystem("test", () => leaveSpace(pool, world.space, world.b.userId));
+      await runQueuedPairingJobs(admin, pool, world.space);
       left = true;
     };
 
@@ -2127,6 +2128,7 @@ describe("joining a space whose attached event lost its source of truth", () => 
     await pass(world.b);
     const eventId = await attach(world);
     await runAsSystem("test", () => leaveSpace(pool, world.space, world.a.userId));
+    await runQueuedPairingJobs(admin, pool, world.space);
     await runAsSystem("test", () =>
       withTransaction(pool, (client) => activateMembership(client, world.space, world.b.userId, role)),
     );
@@ -2643,6 +2645,8 @@ describe("an attach the member's request did not finish", () => {
     const eventId = await unfinishedAttach(world);
     await pass(world.b);
     await setRole(world, world.a, "viewer");
+    // The job's first step alone: the job pairs `a`'s copy too, which these repeats come before.
+    await takeOverSpaceEventSource(pool, world.space, eventId);
     expect(await activeBindingsOf(world, eventId)).toEqual([{ who: "b", role: "sourceOfTruth" }]);
     await setRole(world, world.a, "editor");
     return eventId;
@@ -2816,7 +2820,14 @@ describe("an attach the member's request did not finish", () => {
         const held = await holdTransaction(
           (fn) => runInTenant(world.space, fn),
           pool,
-          (client) => client.query("SELECT 1 FROM space_event_bindings WHERE id = $1 FOR UPDATE", [observerId]),
+          // The row each starter waits at: the undo takes every binding, the leave only the source's.
+          (client) =>
+            client.query(
+              first === "undo"
+                ? "SELECT 1 FROM space_event_bindings WHERE id = $1 FOR UPDATE"
+                : "SELECT 1 FROM space_event_bindings WHERE event_id = $1 AND role = 'sourceOfTruth' FOR UPDATE",
+              [first === "undo" ? observerId : eventId],
+            ),
         );
 
         const starter = outcomeOf(first === "undo" ? undo() : leave());
@@ -2831,7 +2842,8 @@ describe("an attach the member's request did not finish", () => {
         await held.done;
 
         expect([await starter, await follower]).toEqual(["committed", "committed"]);
-        // The undo ends what it meets; a leave before it hands the Event to the observer.
+        await runQueuedPairingJobs(admin, pool, world.space);
+        // The undo ends what it meets; a leave before it hands the Event to the observer by the job it queued.
         expect(await activeBindingsOf(world, eventId)).toEqual(
           first === "undo" ? [] : [{ who: "b", role: "sourceOfTruth" }],
         );
@@ -2925,13 +2937,13 @@ describe("an attach whose event or space Event changes between its transactions"
     expect(await attach(world)).toBe(eventId);
 
     expect(handedOver).toBe(true);
-    expect(await activeBindingsOf(world, eventId)).toEqual([{ who: "b", role: "sourceOfTruth" }]);
     expect(
       await count("SELECT count(*)::int AS n FROM bound_event_push_state WHERE tenant_id = $1 AND status <> 'none'", [
         world.space,
       ]),
     ).toBe(0);
     await runQueue(world);
+    expect(await activeBindingsOf(world, eventId)).toEqual([{ who: "b", role: "sourceOfTruth" }]);
     expect(world.b.fake.writes).toEqual([]);
   });
 
@@ -2939,7 +2951,10 @@ describe("an attach whose event or space Event changes between its transactions"
     { what: "becomes a viewer", end: (world: World) => setRole(world, world.a, "viewer"), answer: { status: 403 } },
     {
       what: "leaves the space",
-      end: (world: World) => runAsSystem("test", () => leaveSpace(pool, world.space, world.a.userId)),
+      end: async (world: World) => {
+        await runAsSystem("test", () => leaveSpace(pool, world.space, world.a.userId));
+        await runQueuedPairingJobs(admin, pool, world.space);
+      },
       answer: { status: 404 },
     },
   ])("is refused and leaves the space Event when the member $what", async ({ end, answer }) => {

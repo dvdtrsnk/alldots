@@ -7,7 +7,9 @@
 // for it (`calendarSourceTakeover.ts`).
 //
 // Before it pairs anyone, `{ eventId }` finishes or undoes the attach a request left half done
-// (`settleSpaceEventAttach`), so no copy is paired with an Event whose source has no provider event behind it.
+// (`settleSpaceEventAttach`), so no copy is paired with an Event whose source has no provider event behind it, and hands
+// over a source that ended: the ending only queues this job, for its transaction may run outside the space. So does the
+// end of a membership with `{ userId }`, which deletes the addresses of the former member's calendars.
 //
 // Each member is handled in sequence, in three transactions: the member's personal tenant plans the pairing, the space
 // takes the member's answer to an invitation as their `response` on the Event and the alert and travel time of the copies
@@ -37,6 +39,7 @@
 import { isDeepStrictEqual } from "node:util";
 import type { Pool, PoolClient } from "pg";
 import { z } from "zod";
+import { handleSharedCompanionPayload } from "../sharedCompanionJob.js";
 import { currentTenantScope, runDetachedAsSystem, runInSpace } from "@alldots/shared";
 import { getDatabaseByModuleId } from "../../chokePoint/databasesStore.js";
 import { getItemById, getItemsByIds, lockItemById, lockItemForShare } from "../../chokePoint/itemsStore.js";
@@ -56,6 +59,8 @@ import { inPersonalTenantOf } from "../../tenancy/userTenants.js";
 import {
   insertActiveSpaceEventBinding,
   listActiveMemberBindings,
+  deleteCalendarAddressesOfFormerMember,
+  isSourceRole,
   listEventBindings,
   listEventIdsToPairFor,
   type BindingRole,
@@ -95,7 +100,8 @@ import { baseSnapshotSchema } from "./calendarSyncSchemas.js";
 import { hasUnsentSeriesPush } from "./eventPushStore.js";
 import { hasWaitingInvitationRespond } from "./invitationRespondJob.js";
 import { heldBackSnapshot } from "./remoteEventPatch.js";
-import { copyRoleOf, lockInvitationOfEvent } from "./syncedInvitations.js";
+import { storeCalendarAddresses } from "./memberCalendarAddresses.js";
+import { copyRoleOf, lockInvitationOfEvent, calendarAddressesOf } from "./syncedInvitations.js";
 
 const payloadSchema = z.union([z.strictObject({ eventId: z.uuid() }), z.strictObject({ userId: z.uuid() })]);
 
@@ -166,7 +172,8 @@ interface PairedException {
 /** A copy of the space Event in one account calendar of a member: the Events to pair and what pairs with them. */
 export interface PersonalCopy {
   calendarItemId: string;
-  role: Exclude<BindingRole, "sourceOfTruth">;
+  role: Exclude<BindingRole, "sourceOfTruth" | "mirror">;
+  calendarAddresses: string[];
   writable: boolean;
   /**
    * The master or single Event first, then its exceptions in id order, each with the space Event it pairs with. An
@@ -244,8 +251,8 @@ async function readWork(
   input: z.infer<typeof payloadSchema>,
 ): Promise<PairingWork[]> {
   if ("eventId" in input) {
-    const sources = (await listEventBindings(client, spaceId, input.eventId)).filter(
-      (binding) => binding.role === "sourceOfTruth",
+    const sources = (await listEventBindings(client, spaceId, input.eventId)).filter((binding) =>
+      isSourceRole(binding.role),
     );
     const event = sources.length === 0 ? null : await readSpaceEvent(client, input.eventId);
     if (event === null) return [];
@@ -316,6 +323,7 @@ async function judgeCopy(
   if (await hasWaitingAttendeesChange(client, master.id)) return "jobOnItsWay";
   return {
     calendarItemId: state.calendarItemId,
+    calendarAddresses: await calendarAddressesOf(client, ids, state.calendarItemId),
     role: await copyRoleOf(client, ids, state.calendarItemId, {
       ...snapshot.data,
       remoteId: state.remoteId,
@@ -592,6 +600,7 @@ export async function pairMember(
   );
   if (planned.length === 0) return false;
   if (!(await writeMemberValues(pool, spaceId, target.eventId, member, planned))) return false;
+  await storeCalendarAddresses(pool, spaceId, member.userId, planned);
   return inPersonalTenantOf(pool, member.userId, (client) =>
     pairCopies(client, { spaceId, userId: member.userId, target, source, merged, beforePairing }, planned),
   );
@@ -603,13 +612,24 @@ async function readSpaceName(pool: Pool): Promise<string> {
   return profile.name;
 }
 
-/** Runs in the space's scope as a job of the space. */
+/**
+ * Runs in the space's scope as a job of the space, but for the refresh of a shared companion event, which its owner's
+ * tenant queues.
+ */
 export async function handleCalendarSpaceEventPairingTask(pool: Pool, payload: unknown): Promise<void> {
+  if (await handleSharedCompanionPayload(pool, payload)) return;
   const input = payloadSchema.parse(payload);
   const scope = currentTenantScope();
   if (scope?.kind !== "tenant") throw new Error("The space event pairing runs in the scope of a space");
   const spaceId = scope.tenantId;
-  if ("eventId" in input) await settleSpaceEventAttach(pool, spaceId, input.eventId);
+  if ("eventId" in input) {
+    await settleSpaceEventAttach(pool, spaceId, input.eventId);
+    // Also with nobody to pair, or an Event in the trash: an ending of the source leaves its successor to this job.
+    await takeOverSpaceEventSource(pool, spaceId, input.eventId);
+  }
+  if ("userId" in input) {
+    await withTransaction(pool, (client) => deleteCalendarAddressesOfFormerMember(client, spaceId, input.userId));
+  }
   const work = await withTransaction(pool, (client) => readWork(client, spaceId, input));
   let spaceName: string | undefined;
   for (const { event, members } of work) {

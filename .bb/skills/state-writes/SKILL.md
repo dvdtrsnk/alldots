@@ -24,11 +24,14 @@ against item tables from a service, worker, or script.
 Why: idempotency, `ifVersion` checks, `owner`/`locked` enforcement, event
 emission and audit history all live there; a bypassing write is invisible to them.
 
-Three exceptions: an issue whose explicit Task is to build or extend the
+Four exceptions: an issue whose explicit Task is to build or extend the
 choke-point itself, the purge of a whole tenant (`tenancy-and-security.md`,
-*Account deletion and purge*), and the move of a project between its owner's
-personal tenant and the project's space (`data/projectTransfer/`), whose rules are
-in `docs/architecture/data-model-and-writes.md` (*One write path*). The purge
+*Account deletion and purge*), the move of a project between its owner's
+personal tenant and the project's space (`data/projectTransfer/`), and the writer
+of a shared project's copies of health records
+(`data/projectTransfer/sharedHealthRecords/`). The rules of the last two are in
+`docs/architecture/data-model-and-writes.md` (*One write path*). The writer of the
+copies follows the store rule of §2 for the tables of other modules. The purge
 and the move are exceptions to the store rule of §2 too: the purge erases every
 tenant table itself, because the whole tenant goes, and the parts of the move read,
 delete and insert the rows of other modules, because rows cross unchanged in one

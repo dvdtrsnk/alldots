@@ -1,5 +1,6 @@
 import CoreKit
 import DesignSystem
+import ItemMoves
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -158,6 +159,13 @@ private extension CollectionScreen {
                 Text(FailureKind.message(for: failure.kind))
             }
             .projectTreeDialogs(state.tree, send: viewModel.send)
+            .holdsScreen(isNaming || editedArea != nil || state.filterSheet != nil || searchFocused)
+            .itemMoveQuestion(
+                state.move,
+                isReady: !isShowingSheet,
+                confirm: { viewModel.send(.confirmMove) },
+                dismiss: { viewModel.send(.dismissMove) }
+            )
             .alert(Text("collection.writeFailed", bundle: .module), isPresented: $isUnreadable) {
                 Button(role: .cancel) {} label: { Text("collection.writeFailed.ok", bundle: .module) }
             } message: {
@@ -169,7 +177,7 @@ private extension CollectionScreen {
     func items(_ state: CollectionState) -> some View {
         let appearance = appearance(state)
         if state.phase == .empty && state.sections.allSatisfy({ $0.rows.isEmpty }) && state.layout != .board
-            && !isSearching {
+            && state.unavailableProjects.isEmpty && !isSearching {
             StatusView(.empty(message: Text("collection.empty", bundle: .module), systemImage: "tray"))
         } else {
             switch state.layout {
@@ -179,6 +187,7 @@ private extension CollectionScreen {
                     sections: state.sections,
                     appearance: appearance,
                     hasMore: state.hasMore,
+                    unavailableProjects: state.unavailableProjects,
                     open: open,
                     send: viewModel.send
                 )
@@ -187,6 +196,7 @@ private extension CollectionScreen {
                     sections: state.sections,
                     appearance: appearance,
                     hasMore: state.hasMore,
+                    unavailableProjects: state.unavailableProjects,
                     open: open,
                     send: viewModel.send
                 )
@@ -201,6 +211,7 @@ private extension CollectionScreen {
                 sections: state.sections,
                 appearance: appearance,
                 hasMore: state.hasMore,
+                unavailableProjects: state.unavailableProjects,
                 collapsed: $collapsed,
                 open: open,
                 edit: { editedArea = $0 },
@@ -229,6 +240,9 @@ private extension CollectionScreen {
                     .frame(maxWidth: .infinity)
                     .onAppear { viewModel.send(.loadMore) }
                     .accessibilityIdentifier(CollectionsIdentifiers.loadMore)
+            }
+            if !state.unavailableProjects.isEmpty {
+                Section { UnavailableProjectsRow(names: state.unavailableProjects) }
             }
         }
     }
@@ -295,6 +309,12 @@ private extension CollectionScreen {
 
     var controls: SpaceControls { SpaceControls(viewModel.state) }
 
+    /// Whether a sheet of the screen is shown.
+    var isShowingSheet: Bool {
+        let state = viewModel.state
+        return isNaming || isImporting || editedArea != nil || state.filterSheet != nil || state.tree?.picker != nil
+    }
+
     func expansion(of section: CollectionSection) -> Binding<Bool> {
         Binding(
             get: { !collapsed.contains(section.id) },
@@ -343,8 +363,7 @@ private extension CollectionScreen {
 
     /// The quick filter the collection is narrowed by, shown under the title.
     var selectedQuickFilterLabel: String {
-        let state = viewModel.state
-        return state.quickFilters.first { $0.key == state.selectedQuickFilter }?.label ?? ""
+        viewModel.state.quickFilters.first { $0.key == viewModel.state.selectedQuickFilter }?.label ?? ""
     }
 
     /// The name of the collection, or the one it had when it was last seen while its first read is still out.
@@ -378,5 +397,4 @@ private extension CollectionScreen {
             set: { if !$0 { viewModel.send(.dismissWriteFailure) } }
         )
     }
-
 }
