@@ -69,7 +69,8 @@ extension SharedMailComposeScreenModel {
             attachments: state.attachments.map(attachment),
             savePhase: savePhase(state.savePhase),
             saveFailure: state.saveFailure.map(FailureKind.init),
-            saveRefusal: state.saveRefusal.map(\.refusal)
+            saveRefusal: state.saveRefusal.map(\.refusal),
+            seenIn: state.seenIn
         )
     }
 

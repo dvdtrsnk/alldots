@@ -37,6 +37,13 @@ final class MailComposeAccountMappingTests: XCTestCase {
     }
 
     @MainActor
+    func testComposeMapsWhoWillReadTheMessage() {
+        let read = SharedMailComposeScreenModel.state(composeState(.editing, seenIn: ["Rodina", "Tým"]))
+        XCTAssertEqual(read.seenIn, ["Rodina", "Tým"])
+        XCTAssertEqual(SharedMailComposeScreenModel.state(composeState(.editing)).seenIn, [])
+    }
+
+    @MainActor
     func testComposeMapsEachActionAndEffect() throws {
         XCTAssertTrue(SharedMailComposeScreenModel.action(.retry) is SharedSDK.MailComposeActionRetry)
         XCTAssertTrue(SharedMailComposeScreenModel.action(.cancel) is SharedSDK.MailComposeActionCancel)

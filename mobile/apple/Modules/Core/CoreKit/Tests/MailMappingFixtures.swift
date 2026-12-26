@@ -90,7 +90,8 @@ extension XCTestCase {
         sendFailure: SharedSDK.FailureKind? = nil,
         sendRefusal: SharedSDK.MailRefusal? = nil,
         actionRefusal: SharedSDK.MailRefusal? = nil,
-        space: SharedSDK.MailThreadSpaceState? = nil
+        space: SharedSDK.MailThreadSpaceState? = nil,
+        seenIn: [String] = []
     ) -> SharedSDK.MailThreadState {
         SharedSDK.MailThreadState(
             phase: phase,
@@ -121,7 +122,8 @@ extension XCTestCase {
             space: space ?? threadSpace(),
             otherDrafts: [
                 SharedSDK.MailThreadDraft(id: "d2", date: "2026-10-21T08:00:00Z", toNames: ["Petr"], preview: "Děkuji")
-            ]
+            ],
+            seenIn: seenIn
         )
     }
 
@@ -157,7 +159,8 @@ extension XCTestCase {
         refusal: SharedSDK.MailRefusal? = nil,
         sendRefusal: SharedSDK.MailRefusal? = nil,
         attachments: [SharedSDK.MailComposeAttachment] = [],
-        savePhase: SharedSDK.MailDraftSavePhase = .idle
+        savePhase: SharedSDK.MailDraftSavePhase = .idle,
+        seenIn: [String] = []
     ) -> SharedSDK.MailComposeState {
         SharedSDK.MailComposeState(
             phase: phase,
@@ -180,7 +183,8 @@ extension XCTestCase {
             attachments: attachments,
             savePhase: savePhase,
             saveFailure: .unavailable,
-            saveRefusal: .draftsFolderMissing
+            saveRefusal: .draftsFolderMissing,
+            seenIn: seenIn
         )
     }
 

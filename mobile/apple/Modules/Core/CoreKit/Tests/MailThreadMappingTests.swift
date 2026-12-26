@@ -57,6 +57,13 @@ final class MailThreadMappingTests: XCTestCase {
     }
 
     @MainActor
+    func testThreadMapsWhoWillReadTheReplyOfSemp() {
+        let read = SharedMailThreadScreenModel.state(threadState(.content, seenIn: ["Rodina"]))
+        XCTAssertEqual(read.seenIn, ["Rodina"])
+        XCTAssertEqual(SharedMailThreadScreenModel.state(threadState(.content)).seenIn, [])
+    }
+
+    @MainActor
     func testThreadMapsEveryBodyPhaseWithItsPreviewAndWhyItFailed() {
         let phases: [(SharedSDK.MailBodyPhase, CoreKit.MailBodyPhase)] = [
             (.ready, .ready), (.remote, .remote), (.loading, .loading), (.failed, .failed)

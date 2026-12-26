@@ -240,6 +240,9 @@ public struct MailThreadState: Equatable, Sendable {
     public var space: MailThreadSpaceState
     /// The drafts of the thread besides `draft`, oldest first.
     public var otherDrafts: [MailThreadDraft]
+    /// The shared projects whose members will read `draft` once it is sent; a send that finds more of them shows them
+    /// and waits to be asked again.
+    public var seenIn: [String]
 
     public init(
         phase: MailThreadPhase = .loading,
@@ -267,7 +270,8 @@ public struct MailThreadState: Equatable, Sendable {
         actionFailed: Bool = false,
         actionRefusal: MailRefusal? = nil,
         space: MailThreadSpaceState = MailThreadSpaceState(),
-        otherDrafts: [MailThreadDraft] = []
+        otherDrafts: [MailThreadDraft] = [],
+        seenIn: [String] = []
     ) {
         self.phase = phase
         self.refreshing = refreshing
@@ -295,6 +299,7 @@ public struct MailThreadState: Equatable, Sendable {
         self.actionRefusal = actionRefusal
         self.space = space
         self.otherDrafts = otherDrafts
+        self.seenIn = seenIn
     }
 }
 

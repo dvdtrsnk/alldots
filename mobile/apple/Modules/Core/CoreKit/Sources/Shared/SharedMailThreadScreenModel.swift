@@ -74,7 +74,8 @@ extension SharedMailThreadScreenModel {
             space: MailThreadSpaceState(state.space),
             otherDrafts: state.otherDrafts.map {
                 MailThreadDraft(id: $0.id, date: $0.date, toNames: $0.toNames, preview: $0.preview)
-            }
+            },
+            seenIn: state.seenIn
         )
     }
 
