@@ -3,8 +3,6 @@ import CoreKit
 // MARK: - Links to a space
 extension PreviewMail {
 
-    private static let spaces = [ShareSpace(id: "s1", name: "Rodina"), ShareSpace(id: "s2", name: "Oddíl")]
-
     private static let link = MailSpaceProjectView(
         project: MailSpaceProjectRef(spaceId: "s1", projectId: "p1"),
         phase: .ready,
@@ -12,11 +10,19 @@ extension PreviewMail {
         spaceName: "Rodina"
     )
 
-    static let unlinked = MailThreadSpaceState(spaces: spaces)
+    static let unlinked = MailThreadSpaceState(
+        canLink: true,
+        suggested: MailSpaceProjectView(
+            project: MailSpaceProjectRef(spaceId: "s2", projectId: "p3"),
+            phase: .ready,
+            projectName: "Tábor",
+            spaceName: "Oddíl"
+        )
+    )
 
     static let linked = MailThreadSpaceState(
-        spaces: spaces,
-        link: link,
+        canLink: true,
+        links: [link],
         madeTask: MailSpaceMadeTask(
             item: MailSpaceItem(kind: .task, spaceId: "s1", itemId: "k9"),
             name: "Vybrat logo",
@@ -25,37 +31,35 @@ extension PreviewMail {
     )
 
     static let linkedToAnUnavailableProject = MailThreadSpaceState(
-        spaces: spaces,
-        link: MailSpaceProjectView(project: link.project, phase: .unavailable, usable: false, spaceName: "Rodina")
+        canLink: true,
+        links: [MailSpaceProjectView(project: link.project, phase: .unavailable, usable: false, spaceName: "Rodina")]
     )
 
     static let linking = MailThreadSpaceState(
-        spaces: spaces,
-        link: link,
+        canLink: true,
+        links: [link],
         picker: MailSpacePicker(
-            spaceId: "s1",
             projects: [
-                ProjectRef(id: "p1", title: "Dům"),
-                ProjectRef(id: "p2", title: "Koupelna", parentId: "p1", ancestors: ["Dům"])
+                ProjectRef(id: "p1", title: "Dům", spaceId: "s1", isShared: true),
+                ProjectRef(id: "p2", title: "Koupelna", parentId: "p1", ancestors: ["Dům"], spaceId: "s1")
             ],
             projectsPhase: .ready
         )
     )
 
     static let linkRefused = MailThreadSpaceState(
-        spaces: spaces,
+        canLink: true,
         picker: MailSpacePicker(
-            spaceId: "s2",
-            projects: [ProjectRef(id: "p3", title: "Tábor")],
+            projects: [ProjectRef(id: "p3", title: "Tábor", spaceId: "s2", isShared: true)],
             projectsPhase: .ready,
             failure: MailSpaceFailure(kind: .rejected, refusal: .projectUnavailable)
         )
     )
 
     static let makingATask = MailThreadSpaceState(
-        spaces: spaces,
-        link: link,
-        taskForm: MailSpaceTaskForm(suggestedName: "Re: Nabídka na web")
+        canLink: true,
+        links: [link],
+        taskForm: MailSpaceTaskForm(project: link, suggestedName: "Re: Nabídka na web")
     )
 
     /// The thread linked to a project of a space, whose file was copied there and whose other file was not.
@@ -77,10 +81,10 @@ extension PreviewMail {
                         contentType: "image/svg+xml",
                         byteSize: 1_200_000,
                         project: MailLinkedValue(text: "Web pro klienta", link: nil),
-                        spaceCopy: MailAttachmentCopy(
+                        spaceCopies: [link.project: MailAttachmentCopy(
                             phase: .saved,
                             item: MailSpaceItem(kind: .file, spaceId: "s1", itemId: "f9")
-                        )
+                        )]
                     ),
                     MailAttachmentItem(
                         attachmentId: "a2",
@@ -89,10 +93,10 @@ extension PreviewMail {
                         byteSize: 48_000_000,
                         project: MailLinkedValue(text: "Web pro klienta", link: nil),
                         savePhase: .saving,
-                        spaceCopy: MailAttachmentCopy(
+                        spaceCopies: [link.project: MailAttachmentCopy(
                             phase: .failed,
                             failure: MailSpaceFailure(kind: .unavailable, unavailable: .attachmentTooLarge)
-                        )
+                        )]
                     )
                 ],
                 expanded: true

@@ -25,7 +25,7 @@ struct InboxCardView: View {
                 } else {
                     sectionHeader
                     InboxFieldsView(card: card, focus: focus, send: send)
-                    InboxDestinationView(card: card, send: send)
+                    InboxDestinationView(card: card)
                     footer
                 }
             }
