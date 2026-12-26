@@ -178,7 +178,20 @@ tenant_memberships (tenant_id, user_id)`, next to the single-column key to `user
   that came from the original (`base`), a copied file or subpage, or the inline database that moved and the hidden database its trashed rows
   stay in. A parked row is a row, or a part of one, that the space has no place for (`table_name`, `parked_row`), kept
   for the way back. A create key names the item it made and the space the item is in now. An id of the space has no
-  key, because it is a row of another tenant. Only `projectTransfer/` writes them, each through its own store.
+  key, because it is a row of another tenant. Only `projectTransfer/` writes them, each through its own store, which the
+  relation writes, the diary's event links and the reads of relations of a personal item use too.
+- `shared_project_places` is a tenant table of a personal tenant: the person's own place of a project of a shared
+  project (`space_tenant_id`, `project_item_id`), with its `areas` (options of their own `Projects.tags`) and, for the
+  shared project itself, `parent_project_id` (a live project of their own). `GET /api/shared-projects/places` and
+  `PUT /api/shared-projects/:projectId/place` read and write it for active memberships only. The move writes the
+  owner's rows and the return gives them back, where a project without a row gets the areas of the nearest one above it
+  that has one. A row goes with the membership and with its project, and a removed area option leaves it.
+- A personal item names a target in a shared project by a pointer. A read of its relations lists it with `spaceId`, and
+  `PUT` and `DELETE` of the relation write and delete the pointer under the rules of the relation, over edges and
+  pointers together; `Threads.project` refuses a target in a space with `409 item_link_elsewhere`.
+  `GET /api/projects/:projectId/personal-links` answers the person's own links to a shared project and its content, and
+  `GET /api/shared-projects/copies` their originals that have a copy there, both from their personal tenant. All of
+  these answer a project of a space the person is no member of as one that does not exist.
 - `project_returned_pages` and `project_returned_values` are tenant tables of a personal tenant that say what returned
   projects left at the owner's people and companies.
 - An operation that writes in two tenants, as the attach of an Event, the hand-off of a task and the confirmation of an
@@ -388,7 +401,8 @@ The move makes the space `deleting`, which answers them as a space that does not
   by the values the copy was made with: an empty field is filled, and a value that differs is written to a returned page
   under the original, named after the project, except a last contact, of which the later date holds. That page also gets
   what was written on the copy's page and subpages; the original's own document is not written. A pointer becomes an edge again, or stays when its other end is in
-  another space. A row that was parked returns when what it names still exists, a newer row with the same key wins,
+  another space. The areas and the parent of the returned projects come from the owner's places, which are deleted
+  with the same commit. A row that was parked returns when what it names still exists, a newer row with the same key wins,
   and what does not return is counted by kind in `project_transfers.unrestored_counts`.
   The mail the space keeps comes back with them (*Mail of a shared project* in `domain-mail-and-inbox.md`).
 - **What a copy never takes along.** A copy made for another project gets no returned page or anything under it, and
