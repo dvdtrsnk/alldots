@@ -1384,7 +1384,7 @@ describe("a day of the series trashed after the provider changed it, before a pa
     expect(z.array(z.object({ id: z.uuid() })).parse(rows)).toEqual([{ id: item.id }]);
   });
 
-  it("comes to the space from a second copy whose member's source gave way to another member's", async () => {
+  it("comes to the trashed day, once it is restored, from a second copy whose member's source gave way", async () => {
     const world = await worlds.newWorld();
     const { a, b } = world;
     const seriesId = await worlds.attachRemote(world, a, weekly("weekly", {}, WEEKLY));
@@ -1407,10 +1407,18 @@ describe("a day of the series trashed after the provider changed it, before a pa
     a.fake.putEvent("other", exceptionOf("second", DAY, THEIRS, WEEKLY));
     await worlds.pass(a);
 
+    expect(await worlds.occurrencesOf(seriesId)).toEqual([]);
+
+    await worlds.restore(world, b, item.id);
+    for (let round = 0; round < 3; round += 1) {
+      await worlds.push(world, b, item.id);
+      await worlds.pass(b);
+      await worlds.pass(a);
+    }
+
     const [day, ...others] = await worlds.occurrencesOf(seriesId);
     expect(others).toEqual([]);
-    expect(day).toMatchObject({ properties: THEIRS });
-    expect(day?.id).not.toBe(item.id);
+    expect(day).toMatchObject({ id: item.id, properties: THEIRS });
   });
 });
 
