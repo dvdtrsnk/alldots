@@ -265,12 +265,7 @@ jobs:
 
   # Every shard has its own ephemeral PostgreSQL. The required integration job
   # below remains the fan-in gate and succeeds only when every shard passes.
-  # The accumulated backend suite exceeded the old nine-minute test budget in
-  # two observed runners on PR2054; six shards then divided the suite, ten did after
-  # shards 1, 3 and 4 reached the thirty-minute budget on PR2062, fourteen after
-  # shard 6 reached it on PR2067 with ten, and eighteen divide it since shards 4 and 9
-  # reached it with fourteen on PR2546, PR2554 and PR2598. Each keeps
-  # a finite thirty-minute test budget, independent of the ffmpeg/build budgets.
+  # Eighteen shards keep each test step well inside its thirty-minute budget.
   # The job allows 13 minutes for ffmpeg, 5 for build, 30 for tests and 2 for setup.
   integration-shard:
     needs: changes
@@ -363,7 +358,7 @@ jobs:
   # shard fails or is cancelled, so the context turns red instead of being skipped. It is
   # green when every shard succeeded, or when the shards were skipped because area
   # detection succeeded and found no backend change on a pull request.
-  # required-check integration develop,main - fan-in over the `integration-shard` matrix: the backend integration tier as three vitest shards, each against its own ephemeral PostgreSQL
+  # required-check integration develop,main - fan-in over the `integration-shard` matrix: the backend integration tier as vitest shards, each against its own ephemeral PostgreSQL
   integration:
     needs: [changes, integration-shard]
     if: ${{ always() }}
