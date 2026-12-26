@@ -367,12 +367,22 @@ export const eventsPart: TransferPart = {
           base_snapshot: [],
           space_tenant_id: { holds: ["tenant"], never: "names the space the event already is in" },
           space_event_id: { holds: ["item"], never: "names an event of a space" },
-          kept_days: [],
+        },
+      },
+      bound_event_kept_days: {
+        class: "refused",
+        columns: {
+          account_item_id: { holds: ["item"], never: "names a calendar account, which never moves" },
+          space_tenant_id: { holds: ["tenant"], never: "names the space of the bound series" },
+          space_event_id: { holds: ["item"], never: "names an event of a space" },
+          kept: [],
+          base: [],
+          trashed: [],
         },
       },
       bound_event_sync_records: {
         class: "refused",
-        columns: { event_item_id: "item", binding_id: [], fingerprint: [] },
+        columns: { event_item_id: "item", binding_id: [], fingerprint: [], replaced_values: [] },
       },
       event_merge_proposals: {
         class: "rebuilt",

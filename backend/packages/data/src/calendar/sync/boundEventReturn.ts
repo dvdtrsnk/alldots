@@ -3,6 +3,7 @@
 // (`EventCancellation`), by which the lookup finds the Event and which says what is not taken back here. The space
 // side only: the pass then pairs the copy as an `observer`, and the late takeover makes it the source.
 import type { Pool, PoolClient } from "pg";
+import { seriesItemIds } from "./boundEventOccurrences.js";
 import { getDatabaseByModuleId } from "../../chokePoint/databasesStore.js";
 import { getItemById } from "../../chokePoint/itemsStore.js";
 import { updateItemWithClient } from "../../chokePoint/itemWrites.js";
@@ -27,7 +28,7 @@ import {
   type PairableEvent,
   type SpaceEventMatch,
 } from "./boundEventPairing.js";
-import { inSpaceAsMember, lockLiveItem, seriesItemIds } from "./boundEventSync.js";
+import { inSpaceAsMember, lockLiveItem } from "./boundEventSync.js";
 import { enqueueCalendarSpaceEventPairing } from "./calendarAccountSyncEnqueue.js";
 import { filledText } from "./remoteEventPatch.js";
 

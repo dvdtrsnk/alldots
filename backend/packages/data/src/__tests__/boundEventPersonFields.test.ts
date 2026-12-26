@@ -165,26 +165,33 @@ describe("a value a person chose for the day, when the member's other version co
 });
 
 it.each([
-  { what: "the time of the series", chosen: AT_NINE, timeFrom: "09:00" },
-  { what: "a third time", chosen: AT_ELEVEN, timeFrom: "11:00" },
-])("$what that the source's calendar refused stays when the event moves to the member's other copy", async (row) => {
-  const t = await copies.dayCopy("second", { sourceDay: AT_TEN, isPaired: false });
-  const { a } = t.world;
-  const id = await t.open();
-  t.put(AT_THREE);
-  await t.pass();
-  a.fake.failNextWrite = new CalendarSyncWriteUnsupportedError("The provider cannot store it");
-  await t.edit(id, row.chosen);
-  expect(await t.pushToFirst(id)).toBe("failed");
-  a.fake.deleteEvent("work", "weekly");
-  a.fake.deleteEvent("work", `weekly-${DAY}`);
-  for (let round = 0; round < 2; round += 1) {
-    await worlds.pass(a);
+  { what: "the time of the series", chosen: AT_NINE },
+  { what: "a third time", chosen: AT_ELEVEN },
+])(
+  "$what that the source's calendar refused goes on to the member's other copy, whose time replaces it",
+  async (row) => {
+    const t = await copies.dayCopy("second", { sourceDay: AT_TEN, isPaired: false });
+    const { a } = t.world;
+    const id = await t.open();
+    t.put(AT_THREE);
     await t.pass();
-  }
+    a.fake.failNextWrite = new CalendarSyncWriteUnsupportedError("The provider cannot store it");
+    await t.edit(id, row.chosen);
+    expect(await t.pushToFirst(id)).toBe("failed");
+    a.fake.deleteEvent("work", "weekly");
+    a.fake.deleteEvent("work", `weekly-${DAY}`);
+    for (let round = 0; round < 2; round += 1) {
+      await worlds.pass(a);
+      await t.pass();
+    }
 
-  expect(await t.shown()).toEqual([`${row.timeFrom} Weekly`]);
-});
+    // The change waits for that copy as one that no calendar refused does, and its push tells what it replaced.
+    expect(await t.push(id)).toBe("sent");
+
+    expect(await t.shown()).toEqual(["15:00 Weekly"]);
+    expect(await copies.toldOverwritten(t.world)).toBe(1);
+  },
+);
 
 it("a time a person chose for a day that was in the trash as the copy took over is told once the member's replaces it", async () => {
   const t = await copies.dayCopy("second");

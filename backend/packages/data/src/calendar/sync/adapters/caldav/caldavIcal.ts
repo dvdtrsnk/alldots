@@ -864,21 +864,37 @@ function overrideFor(parts: ResourceParts, recurrenceId: string): ICAL.Component
   return parts.overrides.find((override) => replacedStart(override, parts.zone) === recurrenceId);
 }
 
+/** The text of the override of the occurrence `recurrenceId`, `null` when the resource has none. */
+export function overrideText(text: string, recurrenceId: string): string | null {
+  return overrideFor(editableParts(text), recurrenceId)?.toString() ?? null;
+}
+
 /**
  * The resource with the series (`fields.recurrenceId` null) or the override of that occurrence set to `fields`; an
- * override the resource does not have yet is added as a copy of the master (`addOverride`), also of an occurrence the
- * series excludes, and what is written is no longer cancelled. Returns the text and the remote id of the Event written.
+ * override the resource does not have yet is `kept`, the text `overrideText` once gave of it, or without that a copy of
+ * the master (`addOverride`), also of an occurrence the series excludes, and what is written is no longer cancelled.
+ * Returns the text and the remote id of the Event written.
  */
-export function updateResource(text: string, fields: RemoteEventFields): { text: string; remoteId: string } {
+export function updateResource(
+  text: string,
+  fields: RemoteEventFields,
+  kept: string | null = null,
+): { text: string; remoteId: string } {
   const parts = editableParts(text);
   let component: ICAL.Component | undefined;
   if (fields.recurrenceId === null) {
     component = parts.master ?? undefined;
     if (component === undefined) throw new CalendarResourceUnreadableError();
   } else {
-    component =
-      overrideFor(parts, fields.recurrenceId) ??
-      parts.cancelledOverrides.find((override) => replacedStart(override, parts.zone) === fields.recurrenceId);
+    const cancelled = parts.cancelledOverrides.find(
+      (override) => replacedStart(override, parts.zone) === fields.recurrenceId,
+    );
+    component = overrideFor(parts, fields.recurrenceId);
+    if (component === undefined && kept !== null) {
+      if (cancelled !== undefined) parts.root.removeSubcomponent(cancelled);
+      component = addKeptOverride(parts, kept, fields);
+    }
+    component ??= cancelled;
     if (component === undefined && parts.master !== null) {
       const series = readSeries(parts.master, parts);
       component = addOverride(parts, parts.master, series, fields.recurrenceId);
@@ -943,6 +959,23 @@ function addOverride(
     exceptionDates: null,
     recurrenceId,
   };
+  writeTimes(override, fields);
+  writeRecurrence(override, fields);
+  parts.root.addSubcomponent(override);
+  return override;
+}
+
+/**
+ * Puts `kept`, the override of the occurrence as a resource once held it, back into the resource, with its UID, start,
+ * end and recurrence id written anew from `fields`: it keeps everything else it had, also what the sync does not model.
+ */
+function addKeptOverride(parts: ResourceParts, kept: string, fields: RemoteEventFields): ICAL.Component {
+  const jcal: unknown = ICAL.parse(kept);
+  if (!Array.isArray(jcal) || jcal[0] !== "vevent") throw new CalendarResourceUnreadableError();
+  const override = new ICAL.Component(jcal);
+  override.updatePropertyWithValue("uid", parts.uid);
+  const status: unknown = override.getFirstPropertyValue("status");
+  if (typeof status === "string" && status.toUpperCase() === "CANCELLED") override.removeAllProperties("status");
   writeTimes(override, fields);
   writeRecurrence(override, fields);
   parts.root.addSubcomponent(override);

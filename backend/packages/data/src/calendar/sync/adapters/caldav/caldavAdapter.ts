@@ -6,7 +6,9 @@ import type { OutboundAddressPolicy } from "../../../../net/outboundAddressPolic
 import { logger } from "../../../logger.js";
 import {
   CalendarSyncEventConflictError,
+  CalendarSyncProviderError,
   CalendarSyncWriteUnsupportedError,
+  MAX_EVENT_COMPONENT_LENGTH,
   remoteAddressKey,
   reportedIcalUid,
   type CalendarChanges,
@@ -39,6 +41,7 @@ import { withCalDavSession, type CalDavLogin, type CalDavSession } from "./calda
 import {
   CalendarResourceUnreadableError,
   holdsNoEvent,
+  overrideText,
   parseCalendarResource,
   parseOverrideRemoteId,
   removeOccurrence,
@@ -325,6 +328,40 @@ function answerOf(remoteId: string, href: URL, etag: string | null): PutRemoteEv
 }
 
 /**
+ * The event `event` of the resource `text` with the text of its override, which a new override of the day can be made
+ * of; an event that is no override, and one whose text is longer than a fetch may answer, has none.
+ */
+function withComponent(event: RemoteEvent, text: string): RemoteEvent {
+  const { recurrenceId } = event.fields;
+  if (event.seriesRemoteId === null || recurrenceId === null) return event;
+  let component: string | null;
+  try {
+    component = overrideText(text, recurrenceId);
+  } catch (error) {
+    // The override is written anew from the series then: a value elsewhere in the resource keeps no Event unread.
+    if (!(error instanceof CalendarResourceUnreadableError)) throw error;
+    logger.warn("CalDAV override unreadable; a later restore of the day is written from its series");
+    return event;
+  }
+  return component === null || component.length > MAX_EVENT_COMPONENT_LENGTH ? event : { ...event, component };
+}
+
+/** `replaceResource`, `null` when the server refuses the object itself. */
+async function replaceUnlessRefused(
+  ...args: Parameters<typeof replaceResource>
+): Promise<Awaited<ReturnType<typeof replaceResource>> | null> {
+  try {
+    return await replaceResource(...args);
+  } catch (error) {
+    if (error instanceof CalendarSyncProviderError && error.code === "invalidResponse") {
+      logger.warn({ code: error.code }, "CalDAV server refused the kept override; writing the day from its series");
+      return null;
+    }
+    throw error;
+  }
+}
+
+/**
  * `account.serverSettings` must be set: an `imap` account has its user name there. Every method opens its own session
  * (HTTP clients closed when it settles) under the pass's `signal`.
  */
@@ -377,7 +414,7 @@ export function createCalDavAdapter(
     fetchChanges: (calendar, cursor, { window, signal, known }) =>
       session(signal, (s) => fetchChanges(s, calendar, cursor, { window, known })),
 
-    putEvent: (calendar, { ref: eventRef, fields, icalUid, seriesRef, createKey }, signal) =>
+    putEvent: (calendar, { ref: eventRef, fields, icalUid, seriesRef, createKey, component }, signal) =>
       session(signal, async (s) => {
         const url = calendarUrl(calendar);
         // A new override is written into its series' resource, which then holds it as one more VEVENT.
@@ -408,6 +445,15 @@ export function createCalDavAdapter(
           throw new CalendarSyncEventConflictError();
         }
         if (eventRef === null && fields.recurrenceId !== null) requireNoLiveOverride(current, fields.recurrenceId);
+        if (component) {
+          const { text, remoteId } = edited(() => updateResource(current.text, fields, component));
+          const outcome = await replaceUnlessRefused(s, href, text, current.etag);
+          if (outcome !== null) {
+            if (outcome.kind !== "written") throw new CalendarSyncEventConflictError();
+            return answerOf(remoteId, href, outcome.etag);
+          }
+          // The server does not take the object with what the override had: the day is written from the series.
+        }
         const { text, remoteId } = edited(() => updateResource(current.text, fields));
         const outcome = await replaceResource(s, href, text, current.etag);
         if (outcome.kind !== "written") throw new CalendarSyncEventConflictError();
@@ -423,7 +469,8 @@ export function createCalDavAdapter(
         const event = parsed.events.find(({ remoteId }) => remoteId === ref.remoteId) ?? null;
         // The series comes first; its ETag is the whole resource's, whose overrides the answer does not name.
         const holdsOverrides = event !== null && event.seriesRemoteId === null && parsed.events.length > 1;
-        return holdsOverrides ? { ...event, hasUnreadOverrides: true } : event;
+        if (holdsOverrides) return { ...event, hasUnreadOverrides: true };
+        return event === null ? null : withComponent(event, current.text);
       }),
 
     // The attendee's PARTSTAT written to the resource: a server with scheduling (RFC 6638) sends the organizer the

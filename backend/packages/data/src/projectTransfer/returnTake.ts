@@ -1,6 +1,7 @@
 // The read half of the move back: everything the space holds that its seed did not make leaves the space, live or
 // trashed, whether or not it hangs in the project's tree.
 import type { PoolClient } from "pg";
+import { ConflictError } from "../errors.js";
 import { z } from "zod";
 import { CALENDARS_MODULE_ID } from "../seed/calendarsKeys.js";
 import { PROJECTS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
@@ -125,6 +126,11 @@ async function listIds(client: PoolClient, sql: string, params: unknown[] = []):
 async function assertContentCanReturn(client: PoolClient, schema: SystemSchema): Promise<void> {
   for (const part of TRANSFER_PARTS) {
     if (await part.heldBySpace?.(client, schema)) throw projectNotShareable(part.name);
+  }
+  // The mail members added stays in the space, so the purge of the space would erase it.
+  const mail = await client.query("SELECT 1 FROM mail_threads WHERE tenant_id = app_tenant_default() LIMIT 1");
+  if (mail.rows.length > 0) {
+    throw new ConflictError("The project keeps mail that cannot come back yet", undefined, "project_not_shareable");
   }
 }
 

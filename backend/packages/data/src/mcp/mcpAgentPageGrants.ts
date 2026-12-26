@@ -98,7 +98,7 @@ export async function listMcpToolGrantsForProject(
        LEFT JOIN project_mcp_grants g ON g.mcp_tool_registration_id = r.id AND g.project_item_id = $2
        LEFT JOIN mcp_server_connection_state c ON c.mcp_server_item_id = r.mcp_server_item_id
       WHERE r.active = true
-      ORDER BY s.properties ->> 'name', r.tool_name`,
+      ORDER BY s.properties ->> 'name', r.tool_name, r.id`,
     [mcpServersDatabase.id, projectItemId],
   );
 

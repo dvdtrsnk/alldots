@@ -776,7 +776,12 @@ describe("a push that meets another version at the provider", () => {
 
     expect(await pushState(eventId)).toMatchObject({ status: "failed" });
     expect((await spaceItem(eventId)).properties).toMatchObject({ name: "backwards", ...evening });
-    expect(await boundRows("backwards")).toEqual(states);
+    // The version is not stored, only noted as one the space refuses.
+    const refused = { base_snapshot: expect.objectContaining({ refused: expect.anything() }) };
+    expect(await boundRows("backwards")).toEqual(states.map((state) => ({ ...state, ...refused })));
+    expect(await boundRows("backwards")).toMatchObject(
+      states.map(({ etag, base_snapshot: snapshot }) => ({ etag, base_snapshot: snapshot })),
+    );
     expect(putsOf()).toBe(puts);
     expect(await overwrittenNotices(eventId)).toBe(0);
   });

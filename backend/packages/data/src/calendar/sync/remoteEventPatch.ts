@@ -3,6 +3,7 @@
 // a push sends of an Event. The personal sync and the sync of a
 // bound space Event share them; only the latter, whose Event other members change too, takes an Event's schedule as a
 // whole.
+import type { Waited } from "./boundEventDay.js";
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import { copiedEndDate } from "../duplicateCalendarItem.js";
@@ -210,6 +211,50 @@ export function mergeBaseSnapshot(event: RemoteEvent, mergeBase: RemoteEventFiel
   const fields = event.detailsHidden === true ? withKnownFields(mergeBase, event.fields) : mergeBase;
   const provided = { fields: event.fields, etag: event.etag };
   return { ...snapshotOf({ ...event, fields }), awaitsMerge: true, provided };
+}
+
+/** A version that is left because the space cannot take it now (`leftVersionState`). */
+export interface LeftVersion {
+  /** What the version is compared with to tell what the member changed. */
+  base: RemoteEventFields;
+  /**
+   * The item as it was when a version of this copy was first left, for one that no push merges: a field the item has
+   * another value of by the time the space takes it was chosen later. `null` when the push of the source merges it.
+   */
+  itemWhenLeft: RemoteEventFields | null;
+  /** What a change of the item that waited then had changed; only of a copy that follows. */
+  waited?: Waited;
+}
+
+/**
+ * The state of a version that is left: its merge base in place of the version, which is beside it (`providedVersion`),
+ * without an ETag, so that a push reads the event and merges. A newer version replaces the one beside it.
+ */
+export function leftVersionState(
+  event: RemoteEvent,
+  { base, itemWhenLeft, waited }: LeftVersion,
+  former: Readonly<Record<string, unknown>> = {},
+) {
+  // The record of the other copy stays with the state, which a move of the Event compares by it.
+  const { pairedCopy } = former;
+  const merge = mergeBaseSnapshot(event, base);
+  const snapshot = pairedCopy === undefined ? merge : { ...merge, pairedCopy };
+  if (itemWhenLeft === null) return { etag: null, baseSnapshot: snapshot };
+  return { etag: null, baseSnapshot: { ...snapshot, itemWhenLeft, ...(waited === undefined ? {} : { waited }) } };
+}
+
+const waitedSchema = z.object({ groups: z.array(z.string()), source: remoteEventFieldsSchema.partial().nullable() });
+
+/** `LeftVersion.waited` of a state, `null` for one that has none. */
+export function waitedOf({ baseSnapshot }: { baseSnapshot: Record<string, unknown> }): Waited | null {
+  const { success, data } = waitedSchema.safeParse(baseSnapshot.waited);
+  return success ? data : null;
+}
+
+/** `LeftVersion.itemWhenLeft` of a state that every pass offers to the space again; `null` for any other. */
+export function itemWhenLeftOf({ baseSnapshot }: { baseSnapshot: Record<string, unknown> }): RemoteEventFields | null {
+  const { success, data } = remoteEventFieldsSchema.safeParse(baseSnapshot.itemWhenLeft);
+  return success ? data : null;
 }
 
 const providedSchema = z.object({

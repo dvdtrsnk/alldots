@@ -3,6 +3,8 @@ import { replayApprovedGenericOperation } from "@alldots/application";
 import { runWorker } from "@alldots/queue";
 import {
   CORE_CRONTAB,
+  LocalFsBlobStorageWriter,
+  resolveBlobStorageDir,
   createLibraryMetadataFetcher,
   assertTaskListMatchesAffinity,
   createApiCoreTaskList,
@@ -15,6 +17,7 @@ import {
   setCalendarPushRuntime,
   setInvitationReplyDelivery,
   setThreadProjectTriageRuntime,
+  setSharedMailRuntime,
   setThreadTaskPeopleDelivery,
   installQueueSchema,
   type AppleTokenRevoker,
@@ -22,7 +25,7 @@ import {
 import type { ModuleRegistry } from "@alldots/module-registry";
 import { createApiActionRegistry } from "./actionRegistryComposition.js";
 import { resolveCalendarPushRuntime } from "./calendarPushComposition.js";
-import { createMailSyncAdapters, readOAuthClient } from "./mailSyncAdapters.js";
+import { createMailContentProviders, createMailSyncAdapters, readOAuthClient } from "./mailSyncAdapters.js";
 import { createAiGatewayClientForApi } from "./projectAgentGuidanceComposition.js";
 
 export interface ApiQueueRuntimeOptions {
@@ -52,7 +55,7 @@ export interface ApiQueueRuntime {
  * runner starts and cleared in `stop()`: the calendar invitation and reply senders
  * (`setEventInvitationDelivery`, `setInvitationReplyDelivery`, over the mail transports), the
  * thread project triage (`setThreadProjectTriageRuntime`), the thread task people sync
- * (`setThreadTaskPeopleDelivery`), the Google calendar sync, over the Gmail OAuth client
+ * (`setThreadTaskPeopleDelivery`), the provider reads of the shared mail copy (`setSharedMailRuntime`), the Google calendar sync, over the Gmail OAuth client
  * (`setGoogleCalendarSyncRuntime`), and the Microsoft calendar sync's token refresh
  * (`setGraphCalendarSyncRuntime`, only with the Graph OAuth client configured), and the calendar push channels
  * (`setCalendarPushRuntime`, `resolveCalendarPushRuntime`). The same transports are handed to
@@ -100,6 +103,17 @@ export async function createApiQueueRuntime(
   setInvitationReplyDelivery({ pool, transports: mailTransports });
   setThreadProjectTriageRuntime({ pool, gateway: aiGateway });
   setThreadTaskPeopleDelivery({ pool });
+  setSharedMailRuntime({
+    providers: createMailContentProviders({
+      pool,
+      oauth: {
+        ...("clientId" in gmail ? { gmail } : {}),
+        ...("clientId" in graph ? { msGraph: graph } : {}),
+      },
+      attachmentStorage: new LocalFsBlobStorageWriter(resolveBlobStorageDir("MAIL_ATTACHMENTS_DIR")),
+      filesStorage: new LocalFsBlobStorageWriter(resolveBlobStorageDir("FILES_STORAGE_DIR")),
+    }),
+  });
   setGoogleCalendarSyncRuntime("clientId" in gmail ? { pool, ...gmail } : null);
   setGraphCalendarSyncRuntime("clientId" in graph ? { pool, ...graph } : null);
   setCalendarPushRuntime(resolveCalendarPushRuntime(pool, process.env, { gmail, graph }));
@@ -116,6 +130,7 @@ export async function createApiQueueRuntime(
     setInvitationReplyDelivery(null);
     setThreadProjectTriageRuntime(null);
     setThreadTaskPeopleDelivery(null);
+    setSharedMailRuntime(null);
     setGoogleCalendarSyncRuntime(null);
     setGraphCalendarSyncRuntime(null);
     setCalendarPushRuntime(null);
@@ -130,6 +145,7 @@ export async function createApiQueueRuntime(
         setInvitationReplyDelivery(null);
         setThreadProjectTriageRuntime(null);
         setThreadTaskPeopleDelivery(null);
+        setSharedMailRuntime(null);
         setGoogleCalendarSyncRuntime(null);
         setGraphCalendarSyncRuntime(null);
         setCalendarPushRuntime(null);

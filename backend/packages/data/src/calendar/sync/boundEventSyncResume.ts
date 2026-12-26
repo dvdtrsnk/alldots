@@ -17,6 +17,8 @@ import {
 } from "./boundEventSync.js";
 import { fingerprintOf, resumedState, syncTagOf, type RecordScope, type SyncRecord } from "./boundEventSyncRecord.js";
 import { getSyncRecordByTag, writeSyncRecord } from "./boundEventSyncRecordStore.js";
+import type { ReplacedNotice } from "./boundEventOverwritten.js";
+import { lastFieldsOf } from "./boundEventPatch.js";
 import type { BoundRemoteEvent } from "./calendarSyncStore.js";
 import { baseFieldsOf, comparedFields } from "./remoteEventPatch.js";
 
@@ -27,6 +29,8 @@ export interface BoundWriter {
   current: SpaceEventBinding;
   isSource: boolean;
   mayWrite: boolean;
+  /** Whether the version has nothing that a push which ended has not met, so it wakes none. */
+  wakesNoPush: boolean;
 }
 
 /** A change whose earlier run wrote the space and stopped, by the record it left. */
@@ -89,14 +93,43 @@ export async function recordScopeOf(
   return { series: master?.properties ?? {}, spaceZone: await getSystemTimezone(client), privateDetails };
 }
 
+/** The values that the run which wrote `record` replaced and still has to tell. */
+export function replacedByRecord({ eventItemId, replaced }: SyncRecord, change: BoundChange): ReplacedNotice[] {
+  if (replaced === null) return [];
+  const name = change.kind === "cancel" ? lastFieldsOf(change.live.row).name : change.event.fields.name;
+  return [{ eventItemId, name, values: replaced }];
+}
+
+/** What the push of the change takes from the item, as a notice of the outcome. */
+export function replacedByPush(
+  { replaces = [] }: BoundChangeOptions,
+  outcome: BoundSpaceOutcome,
+  change: BoundChange,
+): ReplacedNotice[] {
+  if (replaces.length === 0 || outcome.kind !== "applied" || outcome.spaceEventId === null) return [];
+  const name = change.kind === "cancel" ? null : change.event.fields.name;
+  return [{ eventItemId: outcome.spaceEventId, name, values: replaces }];
+}
+
+export function withReplaced(outcome: BoundSpaceOutcome, more: ReplacedNotice[]): BoundSpaceOutcome {
+  if (outcome.kind !== "applied" || more.length === 0) return outcome;
+  return { ...outcome, replaced: [...(outcome.replaced ?? []), ...more] };
+}
+
 /** What a run answers that finds the space as the one before it left it. */
 export async function repeatedOutcome(
   client: PoolClient,
   change: BoundChange,
-  { change: resumed, record: { eventItemId, isGone, isNoticeDue } }: ResumedChange,
+  { change: resumed, record }: ResumedChange,
   { source, isSource }: BoundWriter,
 ): Promise<BoundSpaceOutcome> {
-  const applied = { kind: "applied", spaceEventId: eventItemId, resumed: { change: resumed, isNoticeDue } } as const;
+  const { eventItemId, isGone, isNoticeDue } = record;
+  const applied = {
+    kind: "applied",
+    spaceEventId: eventItemId,
+    resumed: { change: resumed, isNoticeDue },
+    replaced: replacedByRecord(record, resumed),
+  } as const satisfies BoundSpaceOutcome;
   if (!isSource) return { ...applied, follows: "stored" };
   // A push of the item waits for the state that names it, or for the end of that.
   const isWaiting = change.kind !== "update" && (await pendingPushTo(client, source, eventItemId)) !== null;
@@ -105,6 +138,14 @@ export async function repeatedOutcome(
     ...(isWaiting ? { resumePush: true } : {}),
     ...(isGone && change.kind === "cancel" && change.isReset ? { reset: "earlier" } : {}),
   };
+}
+
+/** The values the outcome has to tell of the item, `null` for none. */
+function replacedOf({ replaced = [] }: Extract<BoundSpaceOutcome, { kind: "applied" }>, eventItemId: string) {
+  const values = replaced.filter((notice) => notice.eventItemId === eventItemId).flatMap((notice) => notice.values);
+  // A repeated push takes what its earlier run recorded already.
+  const unique = [...new Map(values.map((value) => [JSON.stringify(value), value])).values()];
+  return unique.length === 0 ? null : unique;
 }
 
 /** What the version is compared with to tell what a copy that follows brought; `null` for the source, which settles all. */
@@ -137,7 +178,7 @@ export async function recordChange(
   { state, open, ...options }: BoundChangeOptions & { state: BoundRemoteEvent | undefined; open: SyncRecord | null },
 ): Promise<void> {
   if (outcome.kind !== "applied" || outcome.spaceEventId === null || !mayWrite || state === undefined) return;
-  if (outcome.heldBack === true || outcome.mergeBase !== undefined) return;
+  if (outcome.heldBack === true || outcome.mergeBase !== undefined || outcome.left !== undefined) return;
   const { binding, row } = change.live;
   const isJoined = change.kind === "create" || row.spaceTenantId === binding.spaceId;
   if (!isJoined || (outcome.follows !== undefined && outcome.follows !== "brought")) return;
@@ -151,6 +192,10 @@ export async function recordChange(
     fingerprint: isGone ? {} : fingerprintOf(state, change.event, scope, broughtSince(change, outcome, options, open)),
     isGone,
     wasSource: isSource,
-    isNoticeDue: (options.takesWaiting === true && outcome.reset !== "earlier") || open?.isNoticeDue === true,
+    isNoticeDue:
+      (options.takesWaiting === true && outcome.reset !== "earlier") ||
+      outcome.keptInSpace === true ||
+      open?.isNoticeDue === true,
+    replaced: replacedOf(outcome, outcome.spaceEventId),
   });
 }

@@ -503,7 +503,8 @@ existing iCloud or generic mailbox; its mail, folders and threads stay.
   - Gmail decides by where the pass reaches the message: the live step (`history.list`) by `mailContentStateOf` from
     its metadata (new mail `full`, old mail another client labels or moves `index`), the listing by its phase, which
     Gmail's search decides by the internal date (`full` inside the window, `index` beyond it).
-  - Graph decides by `mailContentStateOf` with `receivedDateTime` as the Date.
+  - Graph decides by `mailContentStateOf` with `receivedDateTime` as the Date. The stored date of a Graph message is
+    `sentDateTime` (the `Date` header, as for the other providers), else `receivedDateTime`.
 - `full`: `Emails.body` (the HTML part, else the text part), `preview_text` from it, every attachment's bytes as a
   blob with a `mail_attachments` row, a Files item and the `Emails.attachments`/`Threads.attachments` edges, attachment
   text folded into the search text (a PDF or DOCX is parsed in a worker thread with its own heap and time limit; a
@@ -518,8 +519,9 @@ existing iCloud or generic mailbox; its mail, folders and threads stay.
   item and no edge; the search text is
   subject, sender, snippet and attachment filenames. A Gmail or Graph index message records no attachment: a
   `format=metadata` fetch lists no parts, and a Graph attachment list per message would cost a request per
-  message of the backfill. A row has a blob or a provider
-  part (`mail_attachments_stored_or_located_check`).
+  message of the backfill. A row of a mailbox message has a blob or a
+  provider part (`mail_attachments_stored_or_located_check`); an attachment of kept mail that was not copied has
+  neither.
 - Readers of `mail_attachments` treat a NULL `blob_id` as bytes not stored: the thread detail answers each message's
   `contentState` and `preview`, and each attachment's `attachmentId` and `stored` (`blobId`, `fileItemId` NULL); the
   removal impact counts only stored attachments as kept; a Semp attachment reference has no blob; calendar parts
@@ -598,8 +600,8 @@ byteSize, stored, blobId, fileItemId }` with `blobId`/`fileItemId` `null` until 
     Concurrent saves queue on the guard and the row, so a second save finds what the first wrote; bytes nothing
     references (a duplicate blob, or a save that lost) are deleted after the transaction.
 - `POST /api/mail/messages/:emailId/attachments/:attachmentId/copy-to-space` (`mail/mailThreadSpaceCopyRoutes.ts`) with
-  `{ spaceId, projectId }` copies an attachment of a thread linked to that project of a space into it (*Links to a space
-  project*) and answers `{ spaceId, fileItemId }`, the Files item of the space. A user action; no agent tool calls it.
+  `{ spaceId, projectId }` copies an attachment of a thread linked to that project of a space into it (*Mail of a
+  shared project*) and answers `{ spaceId, fileItemId }`, the Files item of the space. A user action; no agent tool calls it.
   The attachment, the link, the user's ownership of the space and the project are checked before the bytes are looked
   for. Stored bytes are read from the personal storage. Others are fetched as the save fetches them, with its throttle,
   cap and failures, into the mail attachment storage, copied from there and removed whether the copy succeeds or not, so
@@ -858,12 +860,13 @@ internals proven against the real library by its unit test; an upgrade must re-p
   counterparts. Delete-then-insert so cardinality is checked on the final value; hooks still run.
 - Precedence for `Threads.project`/`company` (`mail/threadMergePrecedence.ts`): own value beats inherited; among
   equals the older `mail_threads.created_at` wins; the link follows the adopted value.
-- The surviving thread keeps one link to a project of a space (`mergeMailThreadSpaceLinks`): the only one of the two, or
-  the older thread's by the same `created_at`, for each merge of two threads. The merge reads no membership, so a link
-  its user is not shown counts too.
+- The surviving thread keeps the links of both to projects of spaces (`mergeMailThreadSpaceLinks`). The merge reads no
+  membership, so a link its user is not shown moves too.
 - The Threads domain hook (`mail/threadValueEdges.ts`) reserves every Threads endpoint of any relation mutation
   (UUID order, `FOR UPDATE` or the value-link NOWAIT wrapper), rechecks liveness, and enforces at most one
-  project/company per thread. All production writes incident on Threads go through these owners.
+  project/company per thread. The one exception is a kept thread of a space, which has one `Threads.project` edge per
+  project of its live sources, written by `mail/sharedMail/` alone (_Mail of a shared project_). All production writes
+  incident on Threads go through these owners.
 - Edges of `Threads.company`/`project` stamp the thread's list row, which publishes its `mailThread` invalidation
   after commit (Thread list changes).
 - Failed-SMTP-claim cleanup removes an emptied thread by soft-deleting its Threads item, then the row.
@@ -913,14 +916,15 @@ changed since (`mail/mailThreadChanges.ts`, hooks in `mail/mailThreadChangeHooks
 - A project view is a subtree view. `projectId` matches a thread whose `Threads.project` edge reaches that project or,
   unless `includeSubprojects=false` (`true` when absent, strictly `true` or `false`, else 400), any live project below
   it, to ten levels; the delta takes the same filters, so a list and its changes agree on the scope, and the other
-  filters apply on top. A subproject's view is not widened upward. A thread has one project, so no thread is listed
-  twice. `GET /api/mail/threads/facets` has no project id: its `includeSubprojects` decides whether each visible thread
+  filters apply on top. A subproject's view is not widened upward. A thread of a personal tenant has one project, and no
+  thread is listed twice. `GET /api/mail/threads/facets` has no project id: its `includeSubprojects` decides whether each visible thread
   counts for its project alone or also for every live ancestor of it, so a parent whose subprojects hold threads
   shows a count by default; a trashed project, and everything below it, counts for no ancestor. The totals do not
   change.
-- `spaceId` and `spaceProjectId` name one project of a space (_Links to a space project_): the view holds the threads
+- `spaceId` and `spaceProjectId` name one project of a space (_Mail of a shared project_): the view holds the threads
   linked to exactly that project, without its subprojects, and every other filter applies on top. One without the other,
-  or the pair together with `projectId`, is 400. The view of a space the user does not actively own is empty.
+  or the pair together with `projectId`, is 400. The view of a space the user is no active member of, or that is not `active`, is
+  empty.
 - The cursor is `{ epoch, step }` of the tenant's `mail_thread_change_counters` row. A transaction that changes a
   list row records the thread (`touchMailThreads`, or `touchAllMailThreads` for a change of every row) in a
   transaction-local set; its pre-commit flush (`runBeforeCommitOnce`) increments the counter row by one step and
@@ -934,7 +938,7 @@ changed since (`mail/mailThreadChanges.ts`, hooks in `mail/mailThreadChangeHooks
   `mail_thread_changes` has no foreign key, so a thread deleted or merged away keeps its row and reads as removed.
 - Who stamps: ingest of a new message; the meta deletes of a removed item (purge, Mail off) and merges (both threads);
   thread actions and every other `announceMailThreadChanged` caller (send, draft retirement, draft writes, a link to a
-  space project set, replaced or removed); an update of an Emails item's `read`, `flagged`, `name` or `date` (flag
+  space project added or removed); an update of an Emails item's `read`, `flagged`, `name` or `date` (flag
   observations of a sync included), and its trash or restore; an edge of an Emails item's `folder` or
   `senderPeople`/`recipientsPeople`, of a Threads item's `project` or `company`, created or deleted (a metadata update
   or a repeated create only on a Sent folder edge, whose UID decides `received`); a project's or company's `name`, trash
@@ -951,59 +955,107 @@ changed since (`mail/mailThreadChanges.ts`, hooks in `mail/mailThreadChangeHooks
   open lists would not know to ask; a stamped thread publishes its own invalidation, which costs one per thread of the
   moved subtree, and more than `MAIL_THREAD_CHANGES_LIMIT` threads answer `reset: true`.
 - Not stamped: the `links` value-link states of a row change without an edge change only (the mobile list does not
-  read them); a row's `spaceProject` appearing or disappearing because the ownership of its space moved or the space was
-  deleted, which is no change of the user's personal tenant, so a client that keeps a list has to read it again when its
-  spaces change. `mail_thread_changes` keeps one row per thread ever stamped, deleted ones included.
+  read them); a row's `spaceProjects` and `spaceProject` changing because the user's membership of the space ended or began again,
+  or the space stopped being `active`, which is no change of the user's personal tenant, so a client that keeps a list
+  has to read it again when its spaces change. `mail_thread_changes` keeps one row per thread ever stamped, deleted ones included.
 
-### Links to a space project
+### Mail of a shared project
 
-- `mail_thread_space_links` holds at most one link per thread: the project of a space it belongs to, set by the owner of
-  that space. The row (`thread_id`, `space_tenant_id`, `project_item_id`, `created_at`) is in the user's personal tenant;
-  the space and the project are ids of another tenant without a key. `mail/mailThreadSpaceLinksStore.ts` is its only
-  writer. No member of the space is told of the link or of the thread.
-- `PUT /api/mail/threads/:threadId/space-project` with `{ spaceId, projectId }` sets the link or replaces it, `DELETE` on
-  the path removes it (`mail/mailThreadSpaceProjectRoutes.ts`); both are personal only, answer `{ threadId,
-  spaceProject }` and may be repeated: a request that changes nothing records no change. A space the user is no active
-  member of is 404, another role than `owner` 403 `space_owner_required`, anything but a live project of the space 400 on
-  `projectId`.
-- The `PUT` checks the project in the space first, entered as its owner, in a transaction that ends before the write. The
-  write is one transaction of the personal tenant: guard and thread resolution, the membership `FOR SHARE`, the link, the
-  stamp of the list row. A transfer of the ownership therefore comes before the link, which is then refused, or waits for
-  its commit. A project trashed between the two transactions is linked, as one trashed later stays linked.
-- The list, its changes and the detail carry `spaceProject: { spaceId, projectId } | null`, ids only: nothing of the
-  space is read for it, so it can name a project that is in the space's trash or gone. The three routes add it to what
-  the shared reads (`listMailThreads`, `getMailThreadDetail`) answer, so the mail tools, `GET /api/mail/search` and the
-  preview of project signals do not carry it.
-- Lifecycle: the link is `null` and matches no filter while the user does not actively own the space or the space is not
-  `active`, and is shown again when they own it again; the row stays meanwhile and `DELETE`, which reads no membership,
-  removes it. A new owner has no link, because the row is the previous owner's. Archive, trash and restore of the thread
-  keep it, a merge keeps one (_Merges and Threads relations_), and it is deleted with its `mail_threads` row. When the
-  sharing of its project ends, the return turns each link into the thread's `Threads.project` edge where there is room,
-  counts the others and deletes every link to that space.
-- The owner makes a task and copies of attachments in the linked project from the thread
+- A mail thread of a personal tenant added to a project of a space is **kept in that space** for its members. The space
+  seed has the Threads and Emails databases (system-owned); the kept conversation is a `mail_threads` row with its
+  Threads item, one `mail_message_meta` row (no mailbox, no provider id, no delivered-to address, `arrival` `backfill`)
+  and Emails item per message, and `mail_attachments` rows. `mail/sharedMail/` holds everything about it and is its only
+  writer: a generic write of a kept item, or of its project and company edges, is refused (`shared_mail_read_only`).
+  A kept thread has one `Threads.project` edge for each distinct project of its live sources, so it is in each of those
+  projects; the one-project rule of the Threads hook holds for every other write.
+- Never copied: Bcc (also in raw headers), drafts, messages only in Junk, Trash or Drafts, read and flag state, folders,
+  labels, the mailbox, project signals, the Semp summary and personal links.
+- `shared_mail_sources` (space tenant) records who added what: kept thread, user, their source thread, project, when
+  removed. `shared_mail_messages` records which member's source message each kept message stands for, and
+  `content_error`. No route shows one member another member's source ids.
+- A source is made or reopened only by an add: `PUT /api/mail/threads/:threadId/space-project` with
+  `{ spaceId, projectId, dryRun? }` (personal only), the `shareMailReply` job, which adds a sent answer's thread the same
+  way, and `shareMailThread` when it finishes such an add. An owner or editor of the space may call it; a viewer is 403
+  `space_read_only`, a user who is no member 404, anything but a live project of the space 400 on `projectId`, a thread
+  with no message to share 409 `mail_thread_not_shareable`. `dryRun` answers `{ preview: { messages, attachments,
+  attachmentBytes, attachmentsKnown } }` and writes nothing. One transaction of the personal tenant writes the link (a
+  row of `personal_space_links`, database `threads`, relation `project`; a thread may have several), marked pending, and
+  queues `shareMailThread`, keyed by space and thread. Then the source is opened in the space and the mark is cleared.
+  It answers `{ threadId, spaceProject, spaceProjects }`, and 409 `mail_thread_link_changed` when a take-out since the
+  add was asked for undid it: a removed source is the memory of that until its link is deleted.
+- The job first makes the two sides agree. A pending link gets its source while the user may keep mail there, and is
+  deleted otherwise, or when the thread or the project cannot be shared. A live source whose link is gone is taken out,
+  unless its user is no member of the space any more. A pointer a project move left behind is never pending.
+- The job runs in the adder's personal tenant and writes in the space as that member, the membership and role read `FOR
+  SHARE` in each transaction. It copies 50 messages per transaction and copies bytes to a blob of the space, checked against the source's size and hash, flushed and renamed, after a check of the free space. A message
+  is the same one as a kept one by Message-ID, sender address and date: it is not copied again, the thread gets a
+  further source, and two kept threads joined by a new message merge; the first copy stands. An `index` message is
+  copied with its snippet, then its body and attachments are read from the adder's provider, outside any transaction,
+  at most three at a time, logged as the adder's access. What cannot be read is recorded in `content_error`
+  (`mailboxUnavailable`, `reauthorizationRequired`, `messageNotFound`, `providerUnreachable`, `attachmentTooLarge`);
+  the job is retried with the queue's delays and queued again after a successful sync of the mailbox while something is
+  missing. `messageNotFound` and `attachmentTooLarge` are not retried by the job that met them; a message that is
+  gone is asked for once more by the job a later sync queues, so one restored from Trash gets its text.
+- A commit that puts a message into a linked thread, or merges threads, queues the job for every linked space. The job
+  makes a source only for a pending link: with the source removed or missing, the user no owner or editor any more, or
+  the space not active, nothing is added. A message the provider deleted stays. A personal merge moves the links and the sources to the
+  surviving thread and folds a source held twice.
+- Taking out: `DELETE /api/mail/threads/:threadId/space-project?spaceId=&projectId=` (personal; without both parameters every
+  link of the thread) takes out what the caller added while they are an owner or editor. A viewer is 403
+  `space_read_only`; for a space they are no member of any more only the link is deleted and the kept mail stays. An
+  owner or editor of the space has `DELETE /api/mail/threads/:threadId/project?projectId=` in the space form. The same
+  transaction that sets `removed_at` erases every message no other member's live source holds, with the last source the
+  whole thread, past the trash: items, metadata, bodies, search rows, edges and unreferenced blobs, whose files the
+  committed `sharedMailBytes` job deletes until they are gone. The change log tells the devices. `sharedMailSettle`
+  then deletes the link in the adder's tenant and the source; a link asked for again after the removal stays.
+- A member who leaves or becomes a viewer keeps what they added in the space and adds nothing new. Account erasure takes
+  every source of the user out first. A space that ends takes all of it.
+- While a space holds kept mail, the return of its project is refused (`project_not_shareable`): the purge of the
+  returned space would erase it. When a project's sharing ends, a thread's link to it becomes the thread's
+  `Threads.project` edge again where there is room, and otherwise stays as a pointer, which no read of mail answers.
+- Reading in the space form (nothing else of mail answers there): `GET /api/mail/threads?projectId=&cursor=` (project
+  and subprojects, newest first), `GET /api/mail/threads/:threadId` (thread id or Threads item id; without account,
+  folders and flags, plus `projects`, `addedBy`, `mine` (the reader's own added thread), `canRemove`, `itemId`,
+  `tasks`), `POST /api/mail/threads/:threadId/tasks` (owner or editor), `GET /api/mail/messages/:emailId/content` (what
+  is stored; otherwise `remote` with the reason; no provider is ever asked), and `POST
+  …/attachments/:attachmentId/save`, which makes a Files item of the thread's projects. Bytes are read over
+  `GET /api/blobs/:id`. Global search, related items and relation reads work for kept mail; a mail search result of a
+  space carries `mine`. Every mail search result, personal or of a space, carries `messageId`: the stored `Message-ID`
+  of the message of its `itemId`, `null` for the ingest's `<no-message-id-…>` stand-ins.
+- `POST /api/mail/drafts` (personal) takes `replyTo: { spaceId, emailId }` from a member: a draft of the member's own
+  mailbox with subject, quoted text and recipients, and `In-Reply-To` for an answer. Every read of the draft answers
+  `replyTo` with `projectIds` while the member can still read the source. When an answer (not a forward) is sent, its
+  thread is added to the same projects for an owner or editor; a viewer's is not.
+- Kept mail is content of other people wherever a model gets it (`mail.thread.get` carries the notice). A new kept
+  message starts no agent, and its addresses, subject and body never become notification text of another member.
+- The list, its changes and the detail of a personal thread carry `spaceProjects: { spaceId, projectId }[]` and
+  `spaceProject`, the first of them or `null`: ids only, nothing of the space is read for them. A link is shown, and
+  matches the list's `spaceId` filter, only while the user is an active member of the space and the space is `active`;
+  the row stays meanwhile.
+- The owner of a space makes a task and copies of attachments in a linked project from their own thread
   (`mail/mailThreadSpaceCopyRoutes.ts`). `POST /api/mail/threads/:threadId/space-tasks` with `{ spaceId, projectId,
   name, date? }` answers 201 `{ spaceId, taskId }`; the copy of an attachment is under *On-demand content and
-  attachments*. Both are personal only and name the space and the project the person was shown, because the link may have
-  been moved on another device or replaced by a merge since. The request goes on only while the stored link names the
-  same two, and the space is entered through that link. What is made is written by the owner, names nothing of the mail,
-  and the personal tenant keeps no reference to it.
+  attachments*. Both are personal only and name the space and the project the person was shown, because the links may
+  have changed on another device or by a merge since. The request goes on only while a stored link names the same two,
+  and the space is entered through that link. What is made is written by the owner, names nothing of the mail, and the
+  personal tenant keeps no reference to it.
   - Refusals, none of which writes anything: 404 for an unknown thread, message or attachment, 409
-    `mail_thread_not_linked` without a link, 409 `mail_thread_link_changed` for a link that names another space or project
-    than the request, 404 for a user who is no active member of the linked space any more, 403
-    `space_owner_required` for one who no longer owns it, 409 `space_project_unavailable` for a project that is trashed,
-    gone or hidden by a disabled app module of the space. A Files item of the same bytes that another request is changing
-    is 409 `upload_attach_conflict`; the copy may be sent again.
+    `mail_thread_not_linked` without a link, 409 `mail_thread_link_changed` when no link names the space and project of
+    the request, 404 for a user who is no active member of the linked space any more, 403 `space_owner_required` for one
+    who does not own it, 409 `space_project_unavailable` for a project that is trashed, gone or hidden by a disabled app
+    module of the space. A Files item of the same bytes that another request is changing is 409
+    `upload_attach_conflict`; the copy may be sent again.
   - The link is read and compared, after the id of a merged thread was resolved, in a transaction of the personal tenant
     that ends before the space is entered as its active owner and before a stored answer is looked up, so a link set or
     removed in between does not change a request that has read it. The transaction that writes in the space holds the
     project's row, so the project cannot be trashed before it commits.
-  - The task route takes an `Idempotency-Key`. Its answer is stored in the space, in the transaction that writes the task,
-    so a repeat finds it also when the first answer was lost. A repeat after the link was
-    moved is refused like any other request that names the old target. The key is the space's and its recorded request
-    contains the project: repeated with another project of the space it is 400, as any changed request, and with another
-    space it makes a task there.
-- The link and `Threads.project` stand side by side: neither is derived from the other. Triage, project signals, link
-  rules, facets, the new-email agent and the mail tools do not read the link.
+  - The task route takes an `Idempotency-Key`. Its answer is stored in the space, in the transaction that writes the
+    task, so a repeat finds it also when the first answer was lost. A repeat after the link was removed is refused like
+    any other request that names that target. The key is the space's and its recorded request contains the project:
+    repeated with another project of the space it is 400, as any changed request, and with another space it makes a task
+    there.
+- Links and `Threads.project` of the personal tenant stand side by side: neither is derived from the other. Triage,
+  project signals, link rules, facets, the new-email agent and the mail tools do not read the links.
 
 ### Inherited values
 
@@ -1020,8 +1072,8 @@ changed since (`mail/mailThreadChanges.ts`, hooks in `mail/mailThreadChangeHooks
   Tasks item, `Threads.tasks` edge, link `taskProjectFromThread`, and an `on` link of rule key `mailThreadTaskPeople`
   with the conversation's people (live People linked as sender/recipient, minus the tenant's own addresses).
   A relink of the people link is refused (`value_link_conflict`). A task made in the project of a space the thread is
-  linked to is written by `mail/mailThreadSpaceCopyRoutes.ts` and has neither the edge nor the links (*Links to a
-  space project*).
+  linked to is written by `mail/mailThreadSpaceCopyRoutes.ts` and has neither the edge nor the links (*Mail of a
+  shared project*).
 - A nameless task is named by gateway operation `mail_thread_task_name`: snapshot at REPEATABLE READ, model
   call outside, write under the guard with the live messages locked `FOR SHARE`; changed set → 409 `conflict`.
 - `mailSyncThreadTaskPeople` (`mail/threadTaskPeople.ts`) adds people who join later: queued by an edge-created
@@ -1512,7 +1564,8 @@ on-demand content and attachment reads and the provider search.
   rows.
 - Send claim: sync state row (share) → Emails item → `mail_drafts` row → mail-thread guard.
 - Merge: thread guard → both Threads items (UUID order) → definition reservations (id order) → edges.
-- Link to a space project: mail-thread guard → the user's membership of the space (share) → `mail_thread_space_links` row.
+- Link to a shared project: mail-thread guard → the user's membership of the space (share) → the thread's `personal_space_links` row. In a
+  space, a write of kept mail: membership (share) → trash purge lock → mail-thread guard → source rows.
 - Task or attachment copy in the linked space: the user's membership (share) → (task) the idempotency key's advisory lock →
   the project's row → the space's switch rows (share) → (copy) blob → Files item → its edges. An upload takes the switch
   rows after the blob; both take them in share mode, and `setAppModules`, which updates them, waits for no blob.

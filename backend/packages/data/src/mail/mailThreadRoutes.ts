@@ -25,6 +25,8 @@ import {
   type MailThreadMoveCopy,
   type MailThreadMoveSelection,
 } from "./mailThreadActions.js";
+import { getSpaceMailThreadDetail, listSpaceMailThreads, spaceRequest } from "./sharedMail/spaceReads.js";
+import { removeKeptThread } from "./sharedMail/threadSharing.js";
 import { readMailThreadFacets, type MailThreadFacets } from "./mailThreadsFacetsStore.js";
 import {
   encodeMailThreadChangesCursor,
@@ -40,7 +42,7 @@ import {
   type MailThreadSpaceProject,
 } from "./mailThreadSpaceLinksStore.js";
 import type { CustomRouteResult, RouteParams, RouteUrl } from "../customRoute.js";
-import { requestUrl } from "../customRoute.js";
+import { requestUrl, requireUuidParam } from "../customRoute.js";
 
 type MailThreadListFilters = NonNullable<Parameters<typeof listMailThreads>[3]>;
 
@@ -98,13 +100,25 @@ function parseSpaceProject(
   return { spaceId, projectId: spaceProjectId };
 }
 
-/** The list's rows with their link to a project of a space the user owns. Leaves the shared list query without it. */
+/** The list's rows with their links to projects of spaces the user is a member of. Leaves the shared list query without it. */
 async function withSpaceProjects<Row extends { threadId: string }>(client: PoolClient, rows: readonly Row[]) {
   const spaceProjects = await readMailThreadSpaceProjects(
     client,
     rows.map((row) => row.threadId),
   );
-  return rows.map((row) => ({ ...row, spaceProject: spaceProjects.get(row.threadId) ?? null }));
+  return rows.map((row) => {
+    const linked = spaceProjects.get(row.threadId) ?? [];
+    return { ...row, spaceProject: linked[0] ?? null, spaceProjects: linked };
+  });
+}
+
+/** The list route: a space lists the mail kept in it, a personal tenant its mailboxes' view. */
+export function createMailThreadListOrSpaceRouteHandler(pool: Pool) {
+  const personal = createMailThreadListRouteHandler(pool);
+  return async (ctx: RouteUrl) => {
+    if (spaceRequest() === null) return personal(ctx);
+    return { status: 200, body: await listSpaceMailThreads(pool, requestUrl(ctx.req)) };
+  };
 }
 
 /**
@@ -193,19 +207,35 @@ export function createMailThreadChangesRouteHandler(pool: Pool) {
 }
 
 /** Remote images are an explicit opt-in: only `true` allows them, anything other than `false` or absent is a 400. */
+function parseMailThreadDetailRequest(ctx: RouteParams & RouteUrl): { threadId: string; allowRemoteImages: boolean } {
+  const threadId = z.uuid().safeParse(ctx.params.threadId);
+  if (!threadId.success) throw new ValidationError("Invalid threadId", { field: "threadId" });
+  const raw = requestUrl(ctx.req).searchParams.get("allowRemoteImages");
+  if (raw !== null && raw !== "true" && raw !== "false")
+    throw new ValidationError("Invalid allowRemoteImages", { field: "allowRemoteImages" });
+  return { threadId: threadId.data, allowRemoteImages: raw === "true" };
+}
+
+/** The detail route: a space reads the mail kept in it, a personal tenant its own thread. */
+export function createMailThreadDetailOrSpaceRouteHandler(pool: Pool) {
+  const personal = createMailThreadDetailRouteHandler(pool);
+  return async (ctx: RouteParams & RouteUrl) => {
+    const member = spaceRequest();
+    if (member === null) return personal(ctx);
+    const { threadId, allowRemoteImages } = parseMailThreadDetailRequest(ctx);
+    return { status: 200, body: await getSpaceMailThreadDetail(pool, member, threadId, allowRemoteImages) };
+  };
+}
+
 export function createMailThreadDetailRouteHandler(pool: Pool) {
   return async (ctx: RouteParams & RouteUrl) => {
-    const threadId = z.uuid().safeParse(ctx.params.threadId);
-    if (!threadId.success) throw new ValidationError("Invalid threadId", { field: "threadId" });
-    const raw = requestUrl(ctx.req).searchParams.get("allowRemoteImages");
-    if (raw !== null && raw !== "true" && raw !== "false")
-      throw new ValidationError("Invalid allowRemoteImages", { field: "allowRemoteImages" });
+    const { threadId, allowRemoteImages } = parseMailThreadDetailRequest(ctx);
     const body = await withTransaction(
       pool,
       async (client) => {
-        const detail = await getMailThreadDetail(client, threadId.data, raw === "true");
-        const spaceProjects = await readMailThreadSpaceProjects(client, [detail.threadId]);
-        return { ...detail, spaceProject: spaceProjects.get(detail.threadId) ?? null };
+        const detail = await getMailThreadDetail(client, threadId, allowRemoteImages);
+        const linked = (await readMailThreadSpaceProjects(client, [detail.threadId])).get(detail.threadId) ?? [];
+        return { ...detail, spaceProject: linked[0] ?? null, spaceProjects: linked };
       },
       { isolation: "repeatable_read" },
     );
@@ -391,4 +421,16 @@ export function createMailThreadTrashRouteHandler(pool: Pool) {
  */
 export function createMailThreadRestoreRouteHandler(pool: Pool) {
   return (ctx: RouteParams) => moveMailThread(pool, ctx.params.threadId, selectMailThreadRestoreMoves);
+}
+
+/** `DELETE /api/mail/threads/:threadId/project?projectId=` in a space: its owner or an editor takes a thread out. */
+export function createMailThreadProjectRemoveRouteHandler(pool: Pool) {
+  return async (ctx: RouteParams & RouteUrl): Promise<CustomRouteResult<{ threadId: string }>> => {
+    if (spaceRequest() === null) throw new NotFoundError("Not found");
+    const id = requireUuidParam(ctx.params, "threadId");
+    const projectId = z.uuid().safeParse(requestUrl(ctx.req).searchParams.get("projectId"));
+    if (!projectId.success) throw new ValidationError("Invalid projectId", { field: "projectId" });
+    const threadId = await removeKeptThread(pool, { threadId: id, projectId: projectId.data });
+    return { status: 200, body: { threadId } };
+  };
 }
