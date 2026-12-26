@@ -534,7 +534,7 @@ describe("the link of a mail thread to a project of a space", () => {
       expect(await listedIds(viewOf(garden))).toEqual([threadId]);
       expect(await listedIds(viewOf(garden), successor)).toEqual([]);
 
-      await asOwner(() => leaveSpace(pool, spaceId, owner.userId));
+      await runAsSystem("test", () => leaveSpace(pool, spaceId, owner.userId));
       expect(await spaceProjectOf(threadId)).toBeNull();
       expect((await list()).threads.map((row) => row.spaceProject)).toEqual([null]);
       expect(await listedIds(viewOf(garden))).toEqual([]);
@@ -548,7 +548,7 @@ describe("the link of a mail thread to a project of a space", () => {
       const since = (await list(viewOf(garden))).changesCursor;
       const successor = await newSpaceMember("editor");
       await transfer(owner, successor);
-      await asOwner(() => leaveSpace(pool, spaceId, owner.userId));
+      await runAsSystem("test", () => leaveSpace(pool, spaceId, owner.userId));
       await unlink(threadId);
       expect(await delta(since, viewOf(garden))).toEqual({ reset: false, threads: [], removed: [threadId] });
     });
@@ -557,7 +557,7 @@ describe("the link of a mail thread to a project of a space", () => {
       const { threadId } = await newThread();
       await link(threadId, garden);
       await transfer(owner, await newSpaceMember("viewer"));
-      await asOwner(() => leaveSpace(pool, spaceId, owner.userId));
+      await runAsSystem("test", () => leaveSpace(pool, spaceId, owner.userId));
 
       expect((await unlink(threadId)).body).toEqual({ threadId, spaceProject: null, spaceProjects: [] });
       expect(await storedLinks()).toEqual([]);
