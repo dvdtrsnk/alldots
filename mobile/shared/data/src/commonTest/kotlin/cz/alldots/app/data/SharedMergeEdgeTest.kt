@@ -361,6 +361,27 @@ class SharedMergeEdgeTest {
         assertEquals("$MINE-events", rows.getValue("events").databaseId)
     }
 
+    @Test fun `a read keeps the parents it read while another read of the same screens runs`() = runTest {
+        val server = ScriptedTenants().apply {
+            projects = listOf(Shared("s1", "root", parent = "above", areas = listOf("work")))
+            add("s1", row("root"), row("child", parent = "root"), row("grandchild", parent = "child"))
+        }
+        val reads = server.reads(Tenant.Space("s1"))
+        var overlapped = false
+        // The other read starts once the first one holds the parents of the space and asks for the root's parent.
+        server.beforeAnswer = { request ->
+            if (!overlapped && request == "$MINE POST /api/databases/$MINE-projects/query") {
+                overlapped = true
+                reads.item("root", listOf("parent")).content()
+            }
+        }
+
+        val item = reads.item("grandchild", listOf("parent")).content()
+
+        assertTrue(overlapped)
+        assertEquals(FieldValue.Choices(listOf("work")), item.values["tags"])
+    }
+
     @Test fun `a shared project that does not answer for the related counts is named`() = runTest {
         listOf(false, true).forEach { undecodable ->
             val server = ScriptedTenants().apply {
@@ -586,14 +607,14 @@ class SharedMergeEdgeTest {
                 launch {
                     repeat(200) { turn ->
                         val state = server.shared.states.of(tenants[turn % tenants.size])
-                        state.parents.change { it + ("$worker-$turn" to null) }
+                        state.relationIds.change { it + ("$worker-$turn" to emptyMap()) }
                         server.shared.states.all().forEach { it.options.load().entries.toList() }
                     }
                 }
             }
         }
 
-        assertEquals(1600, tenants.sumOf { server.shared.states.of(it).parents.load().size })
+        assertEquals(1600, tenants.sumOf { server.shared.states.of(it).relationIds.load().size })
     }
 
     @Test fun `a tenant that fails a page is named and asked again on the next one`() = runTest {

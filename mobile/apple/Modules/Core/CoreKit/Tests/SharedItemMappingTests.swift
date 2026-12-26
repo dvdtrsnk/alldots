@@ -300,7 +300,8 @@ private extension SharedItemMappingTests {
         readOnly: Bool = false,
         attribution: SharedSDK.Attribution? = nil,
         working: Bool = false,
-        personalLinks: [SharedSDK.PersonalLinkGroup] = []
+        personalLinks: [SharedSDK.PersonalLinkGroup] = [],
+        unavailableProjects: [String] = []
     ) -> SharedSDK.ItemState {
         SharedSDK.ItemState(
             phase: .content,
@@ -350,7 +351,7 @@ private extension SharedItemMappingTests {
             picture: SharedSDK.ItemPicture(propertyKey: "cover", blobId: "b1"),
             move: SharedSDK.ItemMoveView(offer: nil, working: working, preparing: false, refusal: nil, failure: nil),
             personalLinks: personalLinks,
-            unavailableProjects: []
+            unavailableProjects: unavailableProjects
         )
     }
 
@@ -385,6 +386,12 @@ private extension SharedItemMappingTests {
 
 // MARK: - Shared projects
 extension SharedItemMappingTests {
+
+    @MainActor
+    func testItemMapsTheSharedProjectsMissingFromItsRelatedCollections() {
+        let state = SharedItemScreenModel.state(fullState(unavailableProjects: ["Garden"]))
+        XCTAssertEqual(state.unavailableProjects, ["Garden"])
+    }
 
     @MainActor
     func testItemMapsTheMoveAndThePersonalLinks() {

@@ -1633,7 +1633,7 @@ so that the areas and the parent of the person are on it. The parent of a shared
 already holds; the others are looked for once for all roots, in the whole list of projects of each tenant that holds
 one. A read of a shared tenant that fails names its project in `unavailableProjects` and leaves the
 rest of the list; a failed personal read fails the list. What the merge remembers of a tenant (its reads and writes,
-copies, parents, options and relation ids) has one owner, `TenantStates`, which drops it when the session is another one
+copies, options and relation ids) has one owner, `TenantStates`, which drops it when the session is another one
 or the space was lost since. The screens and the offline warm-up reach it from several threads, so each of these values
 is immutable and replaced atomically. A closing of subprojects while a shared project cannot be read closes the ones that
 can and answers a failure.

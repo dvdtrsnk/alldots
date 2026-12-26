@@ -79,6 +79,9 @@ class ScriptedTenants(offline: OfflineLayer? = null) {
     /** Requests that fail by what they ask, told by `tenant METHOD path` and the body. */
     var failingBody: (String, String) -> Boolean = { _, _ -> false }
 
+    /** Runs before a request is answered, told by `tenant METHOD path`. */
+    var beforeAnswer: suspend (String) -> Unit = {}
+
     /** No request reaches the server while set. */
     var unreachable = false
 
@@ -156,6 +159,7 @@ class ScriptedTenants(offline: OfflineLayer? = null) {
             }
             return json(buildJsonObject { put("entries", JsonArray(answers)) }.toString())
         }
+        beforeAnswer("$tenant ${request.method.value} $path")
         val (status, answered) = answer(tenant, request.method.value, path, body)
         return json(answered.toString(), status)
     }

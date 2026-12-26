@@ -76,6 +76,15 @@ class ItemProjectTest : MainDispatcherTest() {
             vm.close()
         }
 
+    @Test fun `a project names the shared projects missing from its related collections`() = runTest(dispatcher) {
+        fake.missingProjects = listOf("Garden")
+
+        val vm = open("a")
+
+        assertEquals(listOf("Garden"), vm.state.value.unavailableProjects)
+        vm.close()
+    }
+
     @Test fun `a project tells its own colour or that it has none`() = runTest(dispatcher) {
         everyone = listOf(
             projectItem("a", "Blue project", extra = mapOf("color" to FieldValue.Text("#007AFF"))),

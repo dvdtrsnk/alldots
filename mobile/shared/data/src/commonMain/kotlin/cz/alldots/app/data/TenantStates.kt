@@ -20,9 +20,6 @@ internal class TenantState(api: AuthenticatedApi) {
     /** The copies of the person's own items, kept with the personal tenant. */
     val copies = AtomicReference<CopyList?>(null)
 
-    /** The parent of every project of the tenant read since the last read from the start. */
-    val parents = AtomicReference<Map<String, String?>>(emptyMap())
-
     /** The options of a select property that the space has, by database key and property key. */
     val options = AtomicReference<Map<Pair<String, String>, List<PropertyOption>>>(emptyMap())
 

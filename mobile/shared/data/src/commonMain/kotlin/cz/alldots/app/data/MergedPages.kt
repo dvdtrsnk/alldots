@@ -21,6 +21,15 @@ import kotlinx.serialization.builtins.serializer
 private const val QUERY_ALL_PAGE = 200
 private const val PERSONAL_TENANT = "personal"
 
+/**
+ * What one read knows of the projects above the items it answers: the parent of each project inside the spaces, and the
+ * projects the shared roots stand below, both by id.
+ */
+internal class Parents(
+    val inside: Map<String, String?> = emptyMap(),
+    val targets: Map<String, RelationTarget> = emptyMap(),
+)
+
 /** One tenant a list reads: the request it asks, in its own database. */
 internal class Source(
     val tenant: Tenant,
@@ -52,12 +61,12 @@ internal class MergedPages(
         CollectionDatabase,
         Map<SharedProject, List<CollectionItem>>,
         List<CollectionItem>,
-    ) -> Map<String, RelationTarget>,
+    ) -> Parents,
     private val seen: suspend (
         CollectionDatabase,
         List<CollectionItem>,
         SharedProject?,
-        Map<String, RelationTarget>,
+        Parents,
     ) -> List<CollectionItem>,
 ) {
     /** One page out of several tenants, each asked the same from where it is. */

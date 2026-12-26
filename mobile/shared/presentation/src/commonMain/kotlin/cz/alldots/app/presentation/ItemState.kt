@@ -154,6 +154,9 @@ data class ItemState(
     val move: ItemMoveView = ItemMoveView(),
     /** What the person alone has tied to a project of a space, by collection. */
     val personalLinks: List<PersonalLinkGroup> = emptyList(),
-    /** The shared projects whose part of [related] could not be read. */
+    /**
+     * The shared projects whose part of [related] could not be read. No app draws them; drawing them is left to a later
+     * change.
+     */
     val unavailableProjects: List<String> = emptyList(),
 )

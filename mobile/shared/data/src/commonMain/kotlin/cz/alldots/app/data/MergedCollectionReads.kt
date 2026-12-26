@@ -106,16 +106,12 @@ class MergedCollectionReads(
         },
     )
 
-    /** A read from the start takes nothing over from the parents an earlier one saw. */
-    private fun forgetParents() = shared.states.all().forEach { it.parents.store(emptyMap()) }
-
     @Suppress("ReturnCount") // Each early return is a failure or a case with nothing more to do.
     override suspend fun query(
         database: CollectionDatabase,
         query: CollectionQuery,
     ): RepositoryResult<CollectionPage> {
         val projects = shared.projects(own)
-        if (query.cursor == null) forgetParents()
         // The tenants a list reads can change while it is paged, so its next page follows the kind of its cursor.
         val merged = query.cursor?.let(::isMergedCursor)
         if (merged == false) return readOwn(database, query, projects)
@@ -178,7 +174,7 @@ class MergedCollectionReads(
         database: CollectionDatabase,
         items: List<CollectionItem>,
         project: SharedProject?,
-        parents: Map<String, RelationTarget>,
+        parents: Parents,
     ): List<CollectionItem> {
         if (project == null) return items
         val tenant = Tenant.Space(project.space.id)
@@ -188,12 +184,9 @@ class MergedCollectionReads(
             val records = database.key == HEALTH_RECORDS_KEY
             return items.map { it.copy(readOnly = readOnly || records) }
         }
-        val kept = shared.states.of(tenant).parents
-        val known = kept.load() + items.parentIds()
-        kept.change { it + known }
-        val parent = project.parentId?.let(parents::get)
+        val parent = project.parentId?.let(parents.targets::get)
         val view = SharedProjectView(project)
-        return items.map { view.of(it, known::get, parent) }
+        return items.map { view.of(it, parents.inside::get, parent) }
     }
 
     /** An item may be read without its parent, so only a parent that is there says anything. */
@@ -212,55 +205,50 @@ class MergedCollectionReads(
 
     /**
      * What the projects [answered] by the shared projects need that they do not hold: the parents inside a space that an
-     * area depends on, kept for [seen], and the projects their roots stand below, by their ids. Each is read for all the
-     * shared projects at once; [loaded] are the items already in hand.
+     * area depends on, and the projects their roots stand below. Each is read for all the shared projects at once and
+     * belongs to this read alone; [loaded] are the items already in hand.
      */
     @Suppress("ReturnCount") // Each early return is a case with nothing more to do.
     private suspend fun parentsAround(
         database: CollectionDatabase,
         answered: Map<SharedProject, List<CollectionItem>>,
         loaded: List<CollectionItem>,
-    ): Map<String, RelationTarget> {
-        if (database.key != PROJECTS_DATABASE_KEY) return emptyMap()
-        readParents(database, answered)
+    ): Parents {
+        if (database.key != PROJECTS_DATABASE_KEY) return Parents()
+        val inside = readParents(database, answered)
         val wanted = answered.keys.mapNotNull { it.parentId }.toSet()
         val inHand = loaded.filter { it.id in wanted }.associateBy { it.id }
         val missing = wanted - inHand.keys
         val found = inHand + readProjects(database, missing).filterKeys { it in missing }
-        if (found.isEmpty()) return emptyMap()
+        if (found.isEmpty()) return Parents(inside)
         // Only a parent in a space can be a shared project itself.
         val roots = if (found.values.all { it.tenant == Tenant.Personal }) {
             emptySet()
         } else {
             shared.projects().mapTo(mutableSetOf()) { it.id }
         }
-        return found.mapValues { (_, item) -> parentTarget(database, item, roots) }
+        return Parents(inside, found.mapValues { (_, item) -> parentTarget(database, item, roots) })
     }
 
-    /** Reads whole the projects of each space where an area of its items depends on a project they do not hold. */
+    /**
+     * The parent of each project of the items [answered], by id, after reading whole the projects of each space where an
+     * area of an item depends on a project the items do not hold.
+     */
     private suspend fun readParents(
         database: CollectionDatabase,
         answered: Map<SharedProject, List<CollectionItem>>,
-    ) {
+    ): Map<String, String?> {
+        val held = answered.values.flatten().parentIds()
         val sources = answered.mapNotNull { (project, items) ->
+            if (items.all { resolves(it.id, project, held) }) return@mapNotNull null
             val tenant = Tenant.Space(project.space.id)
-            val known = shared.states.of(tenant).parents.load() + items.parentIds()
-            if (items.all { resolves(it.id, project, known) }) return@mapNotNull null
             databaseIdIn(tenant, database)?.let { id ->
                 Source(tenant, project, id, CollectionQuery(expand = listOf(PROJECT_PARENT_KEY)))
             }
         }
-        if (sources.isEmpty()) return
+        if (sources.isEmpty()) return held
         val all = pages.readAll(sources, database, asRead = true)
-        sources.forEach { source ->
-            val kept = shared.states.of(source.tenant).parents
-            val read = all.items.getValue(source.tenant)
-            val known = kept.load() + answered.getValue(checkNotNull(source.project)).parentIds() +
-                read.associate { it.id to it.parentId() }
-            // A parent the whole list does not hold is no project there, so it is not looked for again.
-            val absent = if (source in all.failed) emptyList() else known.values.filterNotNull() - known.keys
-            kept.change { it + known + absent.associateWith { null } }
-        }
+        return held + all.items.values.flatten().associate { it.id to it.parentId() }
     }
 
     /**
@@ -548,7 +536,6 @@ class MergedCollectionReads(
     @Suppress("ReturnCount") // Each early return is a case with nothing more to do.
     override suspend fun item(itemId: String, expand: List<String>): RepositoryResult<CollectionItem> {
         val projects = shared.projects(own)
-        forgetParents()
         val tenant = shared.tenants.of(itemId, own)
         if (tenant != own) return itemElsewhere(tenant, itemId, expand, projects)
         val read = reads.item(itemId, expand)
