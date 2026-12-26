@@ -71,7 +71,7 @@ describe("the rules of following a moved item", () => {
       `/api/spaces/${first.spaceId}`,
       project.dig,
       "Once",
-      project.versions.dig,
+      await versionOf(owner, `/api/spaces/${second.spaceId}`, project.dig),
     );
     expect(fromFirstSpace).toMatchObject({ status: 200, space: second.spaceId });
     const version = itemBody.parse(fromFirstSpace.body).version;
@@ -191,6 +191,31 @@ describe("the rules of following a moved item", () => {
     const second = z.object({ taskId: z.string() }).parse(during.body).taskId;
     await takeBack(owner, project.id);
     expect(await task(space, 1)).toMatchObject({ space: "personal", body: { taskId: second } });
+  });
+
+  it("answers the repeated task of an action item whose task moved without its transcript", async () => {
+    const owner = await newPerson();
+    const project = await newProject(owner);
+    const { world } = owner;
+    await world.run(() => enableAppModulesForTest(harness.runtimePool, "transcripts"));
+    const transcript = await world.run(() =>
+      createTranscriptRecord(harness.runtimePool, world.databaseId("transcripts"), {
+        name: "Call",
+        meetingNotes: {
+          title: "Call",
+          summary: "",
+          shortSummary: "",
+          decisions: [],
+          actionItems: [{ text: "Order seeds", ownerSpeaker: null, due: null, startsAt: null }],
+        },
+      }),
+    );
+    const task = () => call(owner, "POST", `/api/transcripts/${transcript.id}/action-items/0/task`, {});
+    const { taskId } = z.object({ taskId: z.string() }).parse((await task()).body);
+    await world.link("tasks", "project", taskId, project.id);
+    const shared = await share(owner, project.id);
+
+    expect(await task()).toMatchObject({ status: 200, space: shared.spaceId, body: { taskId } });
   });
 
   it("lands a late write on the option and the person the return renamed or folded", async () => {
@@ -386,7 +411,7 @@ describe("the rules of following a moved item", () => {
     await share(owner, project.id);
     const headers = await runCredential(owner, staying.id);
     const insert = (itemId: string) =>
-      call(owner, "POST", `/api/items/${itemId}/page/insert`, { placement: { at: "end" }, markdown: "x" }, headers);
+      call(owner, "POST", `/api/items/${itemId}/page/insert`, { placement: "end", markdown: "x" }, headers);
     const moved = await insert(project.dig);
     expect(moved.space).toBeNull();
     expect(moved.status).toBe((await insert(randomUUID())).status);

@@ -159,6 +159,71 @@ describe("the pointer of a late relation write", { timeout: 180_000 }, () => {
     expect(after.pointers.length).toBeGreaterThan(0);
   });
 
+  it("takes an id in capitals for the same id, at every entry", async () => {
+    const { owner, task, links, home, first, second } = await world();
+    const upper = (id: string) => id.toUpperCase();
+    const relation = `/api/items/${upper(task)}/relations/project`;
+
+    expect(
+      (await call(owner, "PUT", relation, { targetItemId: upper(first), expectedTargetItemId: upper(home) })).status,
+    ).toBe(200);
+    expect((await call(owner, "PUT", relation, { targetItemId: upper(first) })).status).toBe(200);
+    expect((await call(owner, "DELETE", `${relation}/${upper(first)}`)).status).toBe(200);
+    expect((await call(owner, "PUT", `${relation}/${upper(second)}`, {})).status).toBe(200);
+    expect(await links()).toEqual({ edges: [], pointers: [second] });
+
+    const tasks = (await call(owner, "GET", `/api/items/${task}`)).body as { databaseId: string };
+    const made = await call(owner, "POST", `/api/databases/${upper(tasks.databaseId)}/items`, {
+      properties: { name: "Plan" },
+      relations: [
+        { propertyKey: "people", targetItemIds: [] },
+        { propertyKey: "subtasks", targetItemIds: [] },
+      ],
+    });
+    expect(made.status).toBe(201);
+    for (const path of [`/api/items/${upper(first)}`, `/api/items/${upper(first)}/page.md`]) {
+      expect([path, (await call(owner, "GET", path)).status]).toEqual([path, 410]);
+    }
+    expect((await call(owner, "GET", `/api/transcripts?projectId=${upper(first)}`)).status).toBe(410);
+    const insert = { placement: "end", markdown: "x" };
+    expect(await call(owner, "POST", `/api/items/${upper(first)}/page/insert`, insert)).toMatchObject({ status: 200 });
+    const patch = await call(owner, "PATCH", `/api/items/${upper(first)}`, {
+      properties: { name: "x" },
+      ifVersion: "1",
+    });
+    expect(patch.space).not.toBeNull();
+  });
+
+  it("refuses a create whose target leaves before its pointer is written, and keeps no item", async () => {
+    const { owner, task, first } = await world();
+    const tasks = (await call(owner, "GET", `/api/items/${task}`)).body as { databaseId: string };
+    const count = async () =>
+      (
+        await harness.adminPool.query<{ n: string }>(
+          "SELECT count(*) AS n FROM items WHERE tenant_id = $1 AND database_id = $2 AND deleted_at IS NULL",
+          [owner.tenantId, tasks.databaseId],
+        )
+      ).rows[0]?.n;
+    const before = await count();
+    const dig = (
+      await harness.adminPool.query<{ id: string }>(
+        `SELECT i.id FROM items i JOIN item_relations r ON r.tenant_id = i.tenant_id AND $1 IN (r.item_a, r.item_b)
+           AND i.id IN (r.item_a, r.item_b) AND i.id <> $1 LIMIT 1`,
+        [first],
+      )
+    ).rows[0]?.id;
+    if (!dig) throw new Error("The moved project has no task");
+    vi.mocked(writePointerEdge).mockResolvedValueOnce(null);
+
+    const answer = await call(owner, "POST", `/api/databases/${tasks.databaseId}/items`, {
+      properties: { name: "Plan" },
+      relations: [{ propertyKey: "subtasks", targetItemIds: [dig] }],
+    });
+
+    expect(answer).toMatchObject({ status: 400, body: { error: { code: "validation_failed" } } });
+    expect(await count()).toBe(before);
+  });
+
   it("answers an id inside a longer string as it answers one of nothing", async () => {
     const { owner, task, home, first } = await world();
     const item = (id: string) => `/api/items/${id}`;

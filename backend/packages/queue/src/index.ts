@@ -153,6 +153,9 @@ export const CORE_TASK_NAMES = {
   // Silent push that makes the phone re-read the reminders feed; job key `reminders-resync:<tenantId>`, 30-second
   // debounce.
   REMINDERS_RESYNC: "remindersResync",
+  // Takes a person whose account is deleted out of the open tasks of a space; job key
+  // `former-member-unassign:<spaceId>:<userId>`.
+  FORMER_MEMBER_UNASSIGN: "formerMemberUnassign",
   // Requests every subscription calendar's feed once per run, with the last consumed feed's validators.
   CALENDAR_SUBSCRIPTION_SWEEP: "calendarSubscriptionSweep",
   // One calendar sync pass of an internet account; job key `calendar-account-sync:<accountItemId>`.
@@ -256,6 +259,7 @@ export const CORE_TASK_AFFINITY: Record<CoreTaskName, TaskAffinity> = {
   [CORE_TASK_NAMES.TASK_HOST_EVENT_ENDED]: "api",
   [CORE_TASK_NAMES.AI_BUDGET_RESET]: "api",
   [CORE_TASK_NAMES.REMINDERS_RESYNC]: "api",
+  [CORE_TASK_NAMES.FORMER_MEMBER_UNASSIGN]: "api",
   [CORE_TASK_NAMES.CALENDAR_SUBSCRIPTION_SWEEP]: "api",
   [CORE_TASK_NAMES.CALENDAR_ACCOUNT_SYNC]: "api",
   [CORE_TASK_NAMES.CALENDAR_ACCOUNT_SYNC_SWEEP]: "api",
@@ -348,6 +352,7 @@ export const TASK_TENANCY: Record<CoreTaskName | AgentTaskName, TaskTenancy> = {
   [CORE_TASK_NAMES.TASK_HOST_EVENT_ENDED]: "tenant",
   [CORE_TASK_NAMES.AI_BUDGET_RESET]: "tenant",
   [CORE_TASK_NAMES.REMINDERS_RESYNC]: "tenant",
+  [CORE_TASK_NAMES.FORMER_MEMBER_UNASSIGN]: "tenant",
   [CORE_TASK_NAMES.CALENDAR_SUBSCRIPTION_SWEEP]: "system",
   [CORE_TASK_NAMES.CALENDAR_ACCOUNT_SYNC]: "tenant",
   [CORE_TASK_NAMES.CALENDAR_ACCOUNT_SYNC_SWEEP]: "system",

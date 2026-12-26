@@ -57,7 +57,9 @@ RLS in [tenancy-and-security.md](tenancy-and-security.md). Paths are relative to
     row it did not move.
 - A request that reaches an item after it moved can ask for an edge between a personal tenant and a space. It is written
   as the owner's pointer (`projectTransfer/pointerEdges.ts`), outside the choke point, after the relation and the target
-  database are checked as for an edge. Setting, clearing or deleting the relation replaces or removes the pointer.
+  database are checked as for an edge. A session user's REST set or clear of a
+  single-valued relation (`PUT /api/items/:id/relations/:propertyKey`) replaces or removes its pointer, and a `DELETE`
+  that names the pointer's target removes it; agent tools and `/mcp` leave pointers as they are.
   `personalSpaceLinksStore.ts` holds the SQL of `personal_space_links` for these writes.
 - The files and pages of a project are prepared before the move and only tied to their items in it
   (`prepareBlobs.ts`, `preparePages.ts`). A move that finds a file without a copy, or more than 50 pages changed since
@@ -124,7 +126,8 @@ RLS in [tenancy-and-security.md](tenancy-and-security.md). Paths are relative to
   - The move of a shared project (`data/projectTransfer/`, see _One write path_) takes the rows of every owner over as
     they are, and changes only what names or follows something on the other side: a task whose Event stays gets an empty
     `hiddenUntil` and its own `date` as `effectiveDate`, `sinceTime` loses the Events that stay, and `skipped_dates` of a
-    series gets the days that are on the other side. Every other derived value is computed by the owner's own job, which
+    series gets the days that are on the other side. The move of a share also sets `assignees` of every live moved task
+    to the project's owner (`assignMovedTasks.ts`). Every other derived value is computed by the owner's own job, which
     the move queues in the tenant the row is in.
   - A shared project's copy of a person or company (`data/projectTransfer/syncSharedCopy.ts`) has two writers, divided by
     field: the members of the space, and the job `syncSharedCopy` of the original's owner, as the system writer, for a
@@ -375,7 +378,9 @@ empties the write registries.
   agent or system item create or update that names it reads the ids' membership rows of the tenant `FOR SHARE` in its
   own transaction (`assertMemberValuesActive`) and refuses with 400 `validation_failed` unless each is `active`, so a
   member who leaves or is removed after the check waits for the write and a later write is refused. A value already
-  stored stays when its member leaves or is removed; only the purge of the user's account removes the id
+  stored stays when its member leaves or is removed, except in `assignees` of the open tasks of a space
+  ([tenancy-and-security.md](tenancy-and-security.md), *The end of a membership*); else only the purge of the user's
+  account removes the id
   (`detachUsersFromSpaces`), and it does not reach the values of a deleted property, which stay in `items.properties`.
   The type has no conversion to or from another type, cannot be sorted by and has no facet; a
   filter on it takes `in` (any of the given ids), `is_empty` and `is_not_empty` and refuses every other condition with 400.

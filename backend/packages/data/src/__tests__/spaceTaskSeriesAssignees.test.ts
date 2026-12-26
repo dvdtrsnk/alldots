@@ -326,8 +326,8 @@ describe.each(PATHS)("an occurrence stored by $path", ({ store }) => {
 
     expect(stored).not.toBe(series.id);
     expect((await storedProperties(stored)).assignees).toEqual([space.b.userId]);
-    // The old task still names the member who left.
-    expect((await storedProperties(series.id)).assignees).toEqual([space.c.userId, space.b.userId]);
+    // The first task was open when they left, so it lost the name too.
+    expect((await storedProperties(series.id)).assignees).toEqual([space.b.userId]);
   });
 
   it("has no assignees when every assignee left", async () => {

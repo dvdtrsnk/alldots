@@ -19,6 +19,7 @@ import { authenticateSpaceSession } from "./requestScope.js";
 import {
   answerElsewhere,
   answerFromEndedSpace,
+  enteringRequest,
   answerBeforeRoute,
   settlingPointers,
   type FollowedRequest,
@@ -178,7 +179,14 @@ export function createAdapterRequestListener(
       const followed = (request: { body: unknown; params: Record<string, string> }): FollowedRequest | null =>
         options.route === undefined || options.admin || options.crossTenant
           ? null
-          : { req, res, route: options.route, session: sessionIdentity, access: options.space, ...request };
+          : enteringRequest({
+              req,
+              res,
+              route: options.route,
+              session: sessionIdentity,
+              access: options.space,
+              ...request,
+            });
 
       // The space id is a claim until the membership is read, before the body.
       let spaceAccess;
@@ -200,7 +208,7 @@ export function createAdapterRequestListener(
       let result: RouteAnswer;
       try {
         const early = moved && (await answerBeforeRoute(pool, moved, tenantId, execute));
-        result = early ?? (await settled(spaceAccess, request.params, request.body));
+        result = early ?? (await settled(spaceAccess, moved?.params ?? request.params, moved?.body ?? request.body));
       } catch (error) {
         if (!moved) throw error;
         result = await answerElsewhere(pool, moved, tenantId, error, execute);
