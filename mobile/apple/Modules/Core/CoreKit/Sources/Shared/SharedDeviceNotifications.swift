@@ -209,6 +209,7 @@ extension SharedDeviceNotifications {
         case .projectInvitations: .projectInvitations
         case .project(let project): .project(id: project.projectId, spaceId: project.spaceId)
         case .projects: .projects
+        case .item(let item): .item(id: item.itemId, databaseKey: item.databaseKey, spaceId: item.spaceId)
         case .approval(let approval): .approval(id: approval.approvalId, spaceId: approval.spaceId)
         }
     }

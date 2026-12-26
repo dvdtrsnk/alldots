@@ -108,8 +108,8 @@ private extension ItemViewModel {
                 filterJson: filterJson,
                 relationKey: relationKey
             )
-        // The mail of a shared project has no screen.
-        case .openProjectMail, .close:
+        // Neither the mail of a shared project nor a returned page has a screen.
+        case .openProjectMail, .openPage, .close:
             break
         }
     }

@@ -22,6 +22,7 @@ import cz.alldots.app.domain.PersonalLinksRepository
 import cz.alldots.app.domain.ProjectMoveOutcome
 import cz.alldots.app.domain.RelationTarget
 import cz.alldots.app.domain.RepositoryResult
+import cz.alldots.app.domain.ReturnedPagesRepository
 import cz.alldots.app.domain.ShownTarget
 import cz.alldots.app.domain.SpaceAccess
 import cz.alldots.app.domain.SpaceDirectory
@@ -76,6 +77,7 @@ class ItemViewModel internal constructor(
     private val own: Tenant = Tenant.Personal,
     private val personalLinks: PersonalLinksRepository? = null,
     choices: ProjectChoices? = null,
+    returnedPages: ReturnedPagesRepository? = null,
 ) : ScreenViewModel<ItemState, ItemAction, ItemEffect>(
     ItemState().inSpaceOf(access, access?.readOnly?.value == true),
 ) {
@@ -100,6 +102,7 @@ class ItemViewModel internal constructor(
     private val page = ItemPageFlow(host, reads, writes, itemId)
     private val preview = ItemPreviewFlow(host, reads)
     private val deletion = ItemDeletionFlow(host, reads, writes, itemId, undo)
+    private val returned = ItemReturnedPagesFlow(host, returnedPages, itemId)
     private val moveFlow: ItemMoveFlow? = moves?.let { repository ->
         ItemMoveFlow(viewModelScope, repository, { view -> update { it.copy(move = view) } }) { _, _ ->
             load(quiet = true)
@@ -198,6 +201,7 @@ class ItemViewModel internal constructor(
             unsettled = false
             detail = null
             linksJob?.cancel()
+            returned.cancel()
             moveFlow?.dismiss()
             bringing?.dismiss()
             records.dismiss()
@@ -222,6 +226,7 @@ class ItemViewModel internal constructor(
                     update { itemState(answered.value, it, project.includeSubprojects, readOnly, names) }
                     if (quiet) page.reread() else page.load()
                     loadLinks(answered.value)
+                    returned.load(answered.value)
                     goOn()
                 }
             }
@@ -521,6 +526,7 @@ class ItemViewModel internal constructor(
             is ItemAction.Navigate.OpenPersonalLink ->
                 emit(ItemEffect.OpenItem(action.itemId, action.databaseKey))
             is ItemAction.Navigate.OpenRelated -> openRelated(action)
+            is ItemAction.Navigate.OpenReturnedPage -> returned.open(action.id)
         }
     }
 

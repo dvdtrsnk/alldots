@@ -340,6 +340,8 @@ public struct ItemState: Equatable, Sendable {
     public var question: RecordTakeOut?
     /// The last write the server refused because it changed a copy of a health record.
     public var refusal: LockRefusal?
+    /// The pages ended sharings left at a person or company of the person's own.
+    public var returnedPages: [ReturnedPage]
 
     public init(
         phase: ItemPhase = .loading,
@@ -368,7 +370,8 @@ public struct ItemState: Equatable, Sendable {
         sharedRecord: SharedRecord? = nil,
         bring: BringQuestion? = nil,
         question: RecordTakeOut? = nil,
-        refusal: LockRefusal? = nil
+        refusal: LockRefusal? = nil,
+        returnedPages: [ReturnedPage] = []
     ) {
         self.phase = phase
         self.failure = failure
@@ -397,6 +400,7 @@ public struct ItemState: Equatable, Sendable {
         self.bring = bring
         self.question = question
         self.refusal = refusal
+        self.returnedPages = returnedPages
     }
 }
 
@@ -505,6 +509,8 @@ public enum ItemAction: Equatable, Sendable {
         case openTarget(id: String, databaseKey: String?)
         /// Opens an item only the person sees, in their own tenant.
         case openPersonalLink(itemId: String, databaseKey: String?)
+        /// Opens a page of `returnedPages` as a subpage of the notes opens.
+        case openReturnedPage(id: String)
     }
 }
 
@@ -515,6 +521,8 @@ public enum ItemEffect: Equatable, Sendable {
     case openCollection(databaseId: String, databaseKey: String?, filterJson: String?, relationKey: String?)
     /// Open the conversations in the mail of the shared project `projectId` of the space `spaceId`.
     case openProjectMail(projectId: String, spaceId: String)
+    /// Open the page `pageId`, titled `title`, as a subpage of the item's notes.
+    case openPage(pageId: String, title: String)
     /// The item was deleted; its screen is to be closed.
     case close
 }

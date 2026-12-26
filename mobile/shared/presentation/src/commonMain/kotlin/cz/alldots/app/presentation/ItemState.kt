@@ -3,6 +3,7 @@ package cz.alldots.app.presentation
 import cz.alldots.app.core.EventLock
 import cz.alldots.app.core.FailureKind
 import cz.alldots.app.core.LockRefusal
+import cz.alldots.app.core.ReturnedPage
 import cz.alldots.app.core.SharedRecord
 
 enum class ItemPhase { LOADING, CONTENT, ERROR }
@@ -172,4 +173,6 @@ data class ItemState(
     val question: RecordTakeOut? = null,
     /** The last write the server refused because it changed a copy of a health record. */
     val refusal: LockRefusal? = null,
+    /** The pages ended sharings left at a person or company of the person's own. */
+    val returnedPages: List<ReturnedPage> = emptyList(),
 )

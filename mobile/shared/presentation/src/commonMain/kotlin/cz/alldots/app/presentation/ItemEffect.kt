@@ -19,6 +19,9 @@ sealed interface ItemEffect {
     /** Open the conversations in the mail of the shared project [projectId] of the space [spaceId]. */
     data class OpenProjectMail(val projectId: String, val spaceId: String) : ItemEffect
 
+    /** Open the page [pageId], titled [title], as a subpage of the item's notes. */
+    data class OpenPage(val pageId: String, val title: String) : ItemEffect
+
     /**
      * The item is gone, deleted or hidden because its app module was switched off; its screen is to be closed on its
      * own.

@@ -101,6 +101,8 @@ public enum NotificationTarget: Equatable, Sendable {
     case project(id: String, spaceId: String)
     /// The list of projects.
     case projects
+    /// An item a move that failed left where it was, with a `spaceId` in that space.
+    case item(id: String, databaseKey: String, spaceId: String? = nil)
     /// A request of Semp that waits for approval: a personal one, or with a `spaceId` one of that space.
     case approval(id: String, spaceId: String? = nil)
 }
