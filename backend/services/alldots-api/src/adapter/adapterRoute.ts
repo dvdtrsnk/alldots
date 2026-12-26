@@ -6,6 +6,7 @@ import {
   ChokePointError,
   describeModuleToolFailure,
   ForbiddenError,
+  isEndedProjectSpace,
   NotFoundError,
   RateLimitedError,
   resolveSpaceIdentity,
@@ -195,6 +196,8 @@ export function createAdapterRequestListener(
           spaceId === undefined ? undefined : await resolveSpaceIdentity(pool, sessionIdentity, spaceId, options.space);
       } catch (error) {
         if (!(error instanceof NotFoundError) || spaceId === undefined) throw error;
+        // Only the former owner's request is read: anybody else's is refused whatever its body holds.
+        if (!(await isEndedProjectSpace(pool, sessionIdentity.user.id, spaceId))) throw error;
         const request = followed(await readRequest());
         const answer = request && (await answerFromEndedSpace(pool, request, spaceId, execute));
         if (!answer) throw error;

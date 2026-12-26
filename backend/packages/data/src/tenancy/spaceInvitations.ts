@@ -127,7 +127,6 @@ export async function inviteToSpace(pool: Pool, input: InviteToSpaceInput): Prom
     );
     const { id: invitationId, term } = requireSingleRow(rows, "space invitation");
     await publishInvitationsChanged(client, input.spaceId, [email]);
-    await publishInvitationsChanged(client, input.spaceId, [email]);
 
     const { rows: inviters } = await client.query<{ display_name: string | null; email: string }>(
       "SELECT display_name, email FROM users WHERE id = $1",
@@ -226,7 +225,6 @@ export async function revokeSpaceInvitation(
     );
     if (result.rowCount === 0) throw new NotFoundError("Not found");
     const revoked = requireSingleRow(result.rows, "revoked space invitation");
-    await publishInvitationsChanged(client, action.spaceId, [revoked.email]);
     await publishInvitationsChanged(client, action.spaceId, [revoked.email]);
     runAfterCommit(client, () => resolveRevokedInvitationNotification(pool, action.invitationId, revoked.email));
   });
