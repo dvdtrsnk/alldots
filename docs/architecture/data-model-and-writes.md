@@ -185,8 +185,9 @@ Order inside the caller's transaction:
 - The optimistic-concurrency token is `items.version` (a `bigint`, sent as a decimal string
   `version` on every item read and write result). Every write that advances `updated_at`
   (`updateItemProperties`, the property-migration rewrites) increments it in the same statement;
-  `computed` writes, trash, restore and the derived `lastContact` of a person (`keepVersion`, which only
-  `people/lastContact.ts` passes) leave both unchanged. `ifVersion` is compared with the
+  `computed` writes, trash, restore and the derived `lastContact` of a person (`keepVersion`, which
+  `people/lastContact.ts` passes, as does `trashedRegularDayHook` of `calendar/cancelledOccurrences.ts` for the
+  `occurrenceDate` an Event gets as it is trashed) leave both unchanged. `ifVersion` is compared with the
   locked row's `version`, never with a timestamp: two writes in one transaction-start millisecond
   still get distinct versions.
 - Three more writes take an optional expectation and check it in their own transaction, after the row lock of the item;
@@ -731,11 +732,12 @@ decision and its rejected alternatives are in
 - Trash is a soft delete (`deleted_at`) of the item and its cascade (inline databases owned by it,
   plus module cascade expansions); restore brings back the rows of the same deletion epoch.
   `deletedAtExact` lets a trash join an earlier epoch.
-- The choke point's item update never updates a trashed row. Four writers set a key of a trashed row directly
+- The choke point's item update never updates a trashed row. Five writers set a key of a trashed row directly
   (`setTrashedItemProperty`, no hook): the select option removal and People's `lastContact`, each in its own
   transaction, an ownership transfer of a space, which switches off a trashed MCP server's `active` and clears its
   `connectionConfig` in its own, and the return of a shared project, which takes its space off the results of a trashed
-  Inbox card in the move's.
+  Inbox card in the move's, and the trash of an Event that names a regular start of its series, which writes the start's
+  day as its `occurrenceDate` in the trash's (`calendar/cancelledOccurrences.ts`).
   The move of a shared project also writes item rows with its own statements, trashed ones included, and runs no hook:
   folding a copy fills the empty fields of its original and writes what differs on the original's notes page, and
   restoring parked values sets them on their items.

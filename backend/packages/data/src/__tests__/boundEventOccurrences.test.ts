@@ -668,7 +668,7 @@ describe.each(WRITERS)("a change by $who of a day its calendar has no exception 
 
     expect(world.a.fake.event("work", EXCEPTION).fields).toMatchObject({ date: DAY, ...patch, recurrenceId: START });
     expect(world.a.fake.event("work", "weekly").fields.exceptionDates).toEqual([START]);
-    expect((await worlds.stored(seriesId)).properties.exceptionDates).toEqual([START]);
+    expect((await worlds.stored(seriesId)).properties.exceptionDates ?? null).toBeNull();
     expect((await onlyOccurrence(seriesId)).properties).toMatchObject({ recurrenceId: START, occurrenceDate: null });
     expect(await shown(world)).toEqual(["2026-12-02 09:00", "2026-12-09 09:00", "2026-12-16 09:00"]);
     await expectSettled(stage);

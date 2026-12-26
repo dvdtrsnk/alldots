@@ -127,6 +127,8 @@ import { mailItemPurgeHook } from "./mail/mailPurgeHook.js";
 import {
   cancelledOccurrencePurgeHook,
   cancelledOccurrencePurgePreLockHook,
+  cancelledOccurrenceRestoreHook,
+  trashedRegularDayHook,
   cancelledOccurrenceRestorePreLockHook,
 } from "./calendar/cancelledOccurrences.js";
 import {
@@ -581,6 +583,8 @@ const itemDeleteHooks: readonly ItemDeleteHook[] = [
   // A user's or agent's trash of an Event in a read-only account calendar is refused before any other hook runs.
   accountCalendarEventDeleteHook,
   boundEventDeleteGuard,
+  // The day of a trashed exception is kept while the start it names still tells it.
+  trashedRegularDayHook,
   nextOccurrenceSeriesItemDeleteHook,
   itemSearchDeleteHook,
   // A user's or agent's trash of a Mailboxes item is refused (only the mailbox removal, as the system writer,
@@ -652,6 +656,8 @@ const itemRestoreHooks: readonly ItemRestoreHook[] = [
   remindersResyncRestoreHook,
   // A restored account calendar Event is queued for its provider again.
   eventPushItemRestoreHook,
+  // Before the push of the restore is recorded, the day is off the list of its series.
+  cancelledOccurrenceRestoreHook,
   boundEventPushItemRestoreHook,
   sharedCompanionRestoreHook,
   // A Processing proposals card returns to `proposed` when the item it refers to comes back.

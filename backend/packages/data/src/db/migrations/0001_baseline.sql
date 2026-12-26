@@ -2759,12 +2759,15 @@ CREATE TABLE public.member_property_values (
     item_id uuid NOT NULL,
     property_id uuid NOT NULL,
     value jsonb NOT NULL,
-    updated_at timestamp with time zone DEFAULT now() NOT NULL
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    copied_from uuid
 );
 
 COMMENT ON TABLE public.member_property_values IS 'alldots:tenancy=tenant';
 
 COMMENT ON COLUMN public.member_property_values.value IS 'One member''s value of a personal property of a space item; a member who set none has no row and reads the property''s default.';
+
+COMMENT ON COLUMN public.member_property_values.copied_from IS 'The personal Event, in the member''s own tenant, whose alert or travel time the pairing of a calendar copy wrote here; NULL once anything else wrote the value.';
 
 ALTER TABLE ONLY public.member_property_values
     ADD CONSTRAINT member_property_values_pkey PRIMARY KEY (tenant_id, user_id, item_id, property_id);

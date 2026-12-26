@@ -10,7 +10,6 @@
 import type { Pool, PoolClient } from "pg";
 import { runDetachedAsSystem, runInSpace } from "@alldots/shared";
 import { getDatabaseByModuleId } from "../../chokePoint/databasesStore.js";
-import { runItemUpdatePreLockHooks } from "../../chokePoint/hooks.js";
 import { getItemById, lockItemById } from "../../chokePoint/itemsStore.js";
 import { createItemReportingReplay, updateItemWithClient } from "../../chokePoint/itemWrites.js";
 import { getPropertyByKey } from "../../chokePoint/propertiesStore.js";
@@ -36,13 +35,13 @@ import {
   type MemberBindingKey,
   type SpaceEventBinding,
 } from "../calendarBindingStore.js";
+import { exceptionDatesWithout, writeExceptionDates } from "../cancelledOccurrences.js";
 import { getEventCalendarFacts, restateEventCalendarFacts } from "../eventCalendarFactsStore.js";
 import { followsLockedEvent } from "../calendarLockRule.js";
 import { EventSourceMovedError, lockEventSource } from "./boundEventSourceLock.js";
 import { isDayElsewhere } from "./boundEventVersion.js";
 import { EVENT_SERIES_ID_PROPERTY_KEY } from "../eventOccurrenceId.js";
-import { EVENT_RECURRENCE_END_PROPERTY_KEY, EVENT_RECURRENCE_PROPERTY_KEY } from "../eventRecurrenceRule.js";
-import { changesDays, hasOccurrenceAt, isDayGone } from "../occurrenceReset.js";
+import { changesDays, hasOccurrenceAt } from "../occurrenceReset.js";
 import {
   clearsRecurrenceReplacedByProviderRule,
   dayOfStart,
@@ -50,13 +49,13 @@ import {
   EVENT_RECURRENCE_ID_PROPERTY_KEY,
   EVENT_RECURRENCE_RULE_PROPERTY_KEY,
   SYNCED_EVENT_PROPERTY_KEYS,
+  type LocalStart,
 } from "../syncedEventFields.js";
 import { TIMELINE_VISIBILITY_KEY } from "../timelineVisibilityKeys.js";
 import type { RemoteEvent, RemoteEventFields } from "./adapter.js";
 import {
   deleteBoundEventPush,
   getPendingBoundEventPush,
-  getUnsentBoundEventPush,
   type UnsentBoundEventPush,
   isBoundEventPushSent,
   listPersonFields,
@@ -101,6 +100,15 @@ import {
   resumeChange,
   type BoundWriter,
 } from "./boundEventSyncResume.js";
+import {
+  withoutReturnedDays,
+  takeOffShownDays,
+  giveDayBack,
+  liveItem,
+  lockLiveItem,
+  pendingPushTo,
+  isDayGivenUp,
+} from "./boundEventDayItems.js";
 import { findOccurrenceItemId, trashedOccurrenceIds } from "./boundEventOccurrences.js";
 import { withMergedExceptionDates } from "./eventMerge.js";
 import { deleteBoundEventRemoteStatesOfCalendars, type BoundRemoteEvent } from "./calendarSyncStore.js";
@@ -117,7 +125,6 @@ import {
   itemWhenLeftOf,
   waitedOf,
   localEventFields,
-  REMOTE_EVENT_FIELD_KEYS,
   snapshotFields,
   providedVersion,
 } from "./remoteEventPatch.js";
@@ -330,16 +337,6 @@ const HELD_BACK = { kind: "applied", spaceEventId: null, heldBack: true } as con
 
 const BOUND_SYSTEM_KEYS = [...SYNCED_EVENT_PROPERTY_KEYS, EVENT_SERIES_ID_PROPERTY_KEY] as const;
 
-/** Every key a sync's write of a stored Event may name, for the hooks that lock by the keys of a patch. */
-const ANY_CONTENT_PATCH: Readonly<Record<string, unknown>> = Object.fromEntries(
-  [
-    ...REMOTE_EVENT_FIELD_KEYS,
-    ...CLEARED_BY_EXCEPTION_KEYS,
-    EVENT_RECURRENCE_PROPERTY_KEY,
-    EVENT_RECURRENCE_END_PROPERTY_KEY,
-  ].map((key) => [key, null]),
-);
-
 /**
  * What to write to the space Event for the version `event` of `row`: what the provider changed, its schedule whole and
  * its `exceptionDates` merged with the Event's, that the Event does not hold already.
@@ -361,41 +358,6 @@ export function spacePatch(
   }
   dropHeld(patch, current);
   return patch;
-}
-
-export async function liveItem(client: PoolClient, eventsDatabaseId: string, itemId: string): Promise<ItemRow | null> {
-  const item = await getItemById(client, eventsDatabaseId, itemId);
-  return item === null || item.deletedAt !== null ? null : item;
-}
-
-/**
- * The live Event as it is while the caller's transaction holds its row; `null` when it is gone or trashed. The locks an
- * update of it takes before the row come first, so the write that may follow keeps their order.
- */
-export async function lockLiveItem(client: PoolClient, events: DatabaseRow, itemId: string): Promise<ItemRow | null> {
-  await runItemUpdatePreLockHooks(EVENTS_MODULE_ID, { client, database: events, itemId, patch: ANY_CONTENT_PATCH });
-  const item = await lockItemById(client, events.id, itemId);
-  return item === null || item.deletedAt !== null ? null : item;
-}
-
-/**
- * The change of the Event that waits for its push to `source`, the Event's active source of truth, or an `update` of it
- * whose push ended without reaching the calendar (`isEnded`); the caller holds the Event's row. A change made under an
- * earlier source reaches no calendar any more, so it keeps nothing out.
- */
-export async function pendingPushTo(
-  client: PoolClient,
-  source: SpaceEventBinding | null,
-  itemId: string,
-): Promise<UnsentBoundEventPush | null> {
-  const pending = source === null ? null : await getUnsentBoundEventPush(client, itemId);
-  return pending?.sourceBindingId === source?.id ? pending : null;
-}
-
-/** Whether the space gave up the day of the series, which has no live item: the series leaves it out, or it is trashed. */
-async function isDayGivenUp(client: PoolClient, series: ItemRow, day: string): Promise<boolean> {
-  if (await isDayGone(client, series.properties, day)) return true;
-  return (await trashedOccurrenceIds(client, series.databaseId, series.id, { day, byStart: true })).length > 0;
 }
 
 /**
@@ -898,6 +860,9 @@ async function applyChange(
     const isSecondCopy = !isSource && row.baseSnapshot.pairedCopy !== undefined && source?.userId === binding.userId;
     const writer = { mayWrite, isSource, isSecondCopy, source, wakesNoPush, sourceVersionOf: options.sourceVersionOf };
     const outcome = await createException(client, events, change, writer, options.ownDay ?? null);
+    if (mayWrite && outcome.kind === "applied" && outcome.spaceEventId !== null) {
+      await giveDayBack(client, events.id, binding.masterEventId, outcome.spaceEventId);
+    }
     return isSource || outcome.kind !== "applied" ? outcome : { follows: "stored", isSecondCopy, ...outcome };
   }
   const item = mayWrite ? await lockLiveItem(client, events, row.spaceEventId) : null;
@@ -966,11 +931,15 @@ async function applyChange(
           now,
           waited,
         });
-  const patch =
+  let patch =
     isSource && isException && !isPush && free === null
       ? await settledPatch(client, events.id, change, item.properties)
       : spacePatch(live, free === null ? change.event : { ...change.event, fields: free.fields }, item.properties);
   if (isException && isMerged) patch[EVENT_CANCELLED_PROPERTY_KEY] = null;
+  if (!isException && isSource) {
+    const given = { sourceBindingId: current.id, exceptionDays: options.exceptionDays };
+    patch = await withoutReturnedDays(client, events.id, item, patch, given);
+  }
   // A push tells what it replaced itself.
   const series = isException ? await liveItem(client, events.id, binding.masterEventId) : null;
   const madeOn = comparedBaseOf(row, change.event.fields);
@@ -979,11 +948,13 @@ async function applyChange(
     ? {}
     : await replacedIn(client, { item, patch, series: series?.properties ?? null, madeOn, brought });
   await writeBoundItem(client, events.id, item.id, patch, binding.userId);
+  if (isException) await giveDayBack(client, events.id, binding.masterEventId, item.id);
   if (!isException && changesDays(change.event.fields, snapshotFields(row.baseSnapshot))) {
     // An observer's exception does not take the item over.
     const keptDays = isSource ? options.exceptionDays : undefined;
     await cancelGoneDays(client, events.id, live.binding, { source, keptDays });
   }
+  if (!isException && !isSource) await takeOffShownDays(client, events.id, item);
   const written: BoundSpaceOutcome = { ...applied, ...replaced, ...(isSource ? {} : { follows: "brought" }) };
   return free?.isKept === true ? { ...written, keptInSpace: true } : written;
 }
@@ -1097,14 +1068,24 @@ export async function writeAsSource(
   pool: Pool,
   binding: BoundBinding,
   spaceEventId: string,
-  patchOf: (current: Record<string, unknown>) => Record<string, unknown>,
+  patchOf: (
+    current: Record<string, unknown>,
+    client: PoolClient,
+    eventsDatabaseId: string,
+  ) => Record<string, unknown> | Promise<Record<string, unknown>>,
+  { leavesList }: { leavesList?: { seriesId: string; start: LocalStart } } = {},
 ): Promise<void> {
   await underSource(pool, binding, async (client, events) => {
+    // The series' row before its occurrence item's.
+    const series = leavesList === undefined ? null : await lockLiveItem(client, events, leavesList.seriesId);
     const item = await lockLiveItem(client, events, spaceEventId);
     if (item === null) return;
-    const patch = patchOf(item.properties);
+    const patch = await patchOf(item.properties, client, events.id);
     dropHeld(patch, item.properties);
     await writeBoundItem(client, item.databaseId, item.id, patch, binding.userId);
+    if (series !== null && leavesList !== undefined) {
+      await writeExceptionDates(client, series, exceptionDatesWithout(series.properties, leavesList.start));
+    }
   });
 }
 
