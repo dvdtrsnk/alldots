@@ -36,6 +36,30 @@ final class MacCollectionsPagesTests: XCTestCase {
         XCTAssertNil(MacCollectionsPages.quickCreate(.task(), models: models))
     }
 
+    func testTheMadeProjectOpensInTheTenantItWasMadeIn() async throws {
+        let projects = ScriptedCollectionScreenModel(
+            state: CollectionState(phase: .content),
+            effects: [.openItem(itemId: "n", databaseKey: "projects", spaceId: "s")]
+        )
+        let models = ScriptedScreenModelFactory()
+        models.collection = { _ in projects }
+        let recording = RecordingMacNavigator()
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 500, height: 300), styleMask: .titled, backing: .buffered,
+            defer: false
+        )
+        window.isReleasedWhenClosed = false
+        window.contentView = NSHostingView(
+            rootView: NewProjectPanel(parentId: "p", models: models).environment(\.macNavigator, recording.navigator)
+        )
+        window.orderFrontRegardless()
+        for _ in 0..<300 where recording.calls.count < 2 { try await Task.sleep(for: .milliseconds(10)) }
+
+        XCTAssertEqual(recording.calls, [.endCreate, .open(.project(id: "n", spaceId: "s"), .current)])
+        window.contentView = nil
+        window.close()
+    }
+
     func testAProjectMadeUnderAnotherHangsOnItsParent() {
         XCTAssertEqual(
             NewProjectPanel.target(under: "p1"),
