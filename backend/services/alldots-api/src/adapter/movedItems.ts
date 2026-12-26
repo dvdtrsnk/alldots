@@ -150,6 +150,7 @@ export const STAYING_ROUTES: ReadonlySet<string> = new Set([
   "POST /api/mail/threads/:threadId/restore",
   "PUT /api/mail/threads/:threadId/space-project",
   "DELETE /api/mail/threads/:threadId/space-project",
+  "DELETE /api/mail/threads/:threadId/project",
   "POST /api/mail/threads/:threadId/space-tasks",
   "POST /api/mail/drafts",
   "PATCH /api/mail/drafts/:id",
