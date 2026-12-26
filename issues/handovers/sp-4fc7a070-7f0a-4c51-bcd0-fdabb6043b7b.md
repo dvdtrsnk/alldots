@@ -10,6 +10,8 @@ Repository-Issue: sp-4fc7a070-7f0a-4c51-bcd0-fdabb6043b7b
 - **A lost project** closes its screens and a notice names it. A deletion whose sheet was closed before it ended leaves
   that project's page once it is gone (`AbandonedDeletion`, `SharingRouting.closeAbandonedProject()`), after any sheet
   of something else over the page has closed.
+- **A shared row** carries `takesNewParent` from the shared domain (`CollectionRow`), which decides what a viewer may
+  put under another project.
 - **Lists, overview and project page** show the mark of a shared project, open each row in its tenant, ask before a
   move (`.itemMoveQuestion`), name the projects that did not load and show "Only for you".
 - The overview has no section of shared spaces.
@@ -29,5 +31,7 @@ Repository-Issue: sp-4fc7a070-7f0a-4c51-bcd0-fdabb6043b7b
 - The fields of the meeting and transcript screens do not hold their screen, so text being typed there can be lost
   when their project moves.
 - An exchanged page opens at its top, and can stay blank while its first read is slow.
-- `AbandonedDeletion` can outlive the session that started it.
+- A deletion that ran for more than ten minutes after its sheet closed no longer leaves the page itself; the loss of
+  the project then closes it with the notice.
+- The test server seeds no shared project, so the UI flow of a shared project's line is skipped there.
 - The Swift tests are compiled and not run (owner decision: Apple build-only).

@@ -113,7 +113,7 @@ private extension CollectionSectionedListView {
                     .padding(.horizontal, Theme.Spacing.medium)
                     .frame(minHeight: Theme.Layout.rowHeight)
                     .background(Theme.Colors.card)
-                    .sectionDraggable(row, in: section, isEnabled: row.canMove)
+                    .sectionDraggable(row, in: section, isEnabled: controls.controls(of: row).canEdit)
             }
         }
         .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous))

@@ -91,6 +91,61 @@ final class MovedDestinationTests: XCTestCase {
         window.close()
     }
 
+    @MainActor
+    func testTheTasksOfAProjectInASpaceAreReadWithThePersonsOwnModels() async throws {
+        let (scene, space, window) = try await scene()
+
+        scene.navigation.push(
+            .tasks(TasksStart(tab: .all, projectId: "p1"), tab: .overview, space: "s1"),
+            in: .overview
+        )
+        try await eventually { self.models.ownContentModels.contains("tasks") }
+
+        XCTAssertTrue(models.ownContentModels.contains("tasks"))
+        XCTAssertEqual(space.tasks, [])
+        window.close()
+    }
+
+    @MainActor
+    func testAMoveTheWatchTellsIsRecordedAndEndsTheRunsOfAProjectBackWithItsOwner() async throws {
+        let lost = ScriptedLostSpaces()
+        models.scriptedLostSpaces = lost
+        let (scene, space, window) = try await scene()
+        scene.sempChat.present(.approvals)
+        scene.chatRouter.showRun(runId: "r1", messageId: nil, spaceId: "s1")
+        try await eventually { space.runs == ["r1"] }
+
+        lost.send(MovedItem(itemId: "p1", from: "s1", to: nil, everything: true))
+        try await eventually { scene.sempChat.path.isEmpty }
+
+        XCTAssertEqual(scene.navigation.moved.count, 1)
+        XCTAssertTrue(scene.sempChat.path.isEmpty)
+        window.close()
+    }
+
+    /// A refused page's stack keeps covering the tab; the page made after the event moved takes its place.
+    @MainActor
+    func testAPageMadeAnewAfterARefusalLeavesNoStackCoveringTheTab() async throws {
+        let (scene, first, window) = try await scene()
+        first.meetingState = MeetingState(
+            phase: .error, failure: .unauthorized, inSpace: true, readOnly: true, pageRefused: true
+        )
+        let second = RecordingSpaceModels()
+        models.spaceModels["s2"] = second
+        let tabStack = try XCTUnwrap(scene.navigation.stack(for: .overview))
+        scene.navigation.showDetails(kind: .event, id: "e1", from: .overview, opening: .page, space: "s1")
+        try await eventually { first.itemDetails == ["e1"] && scene.navigation.stack(for: .overview) !== tabStack }
+
+        scene.navigation.moved.record(MovedItem(itemId: "e1", from: "s1", to: "s2", everything: false))
+        try await eventually { second.meetings == ["e1"] }
+        scene.navigation.dismissAllPresented()
+        try await eventually { scene.navigation.stack(for: .overview) === tabStack }
+
+        XCTAssertTrue(scene.navigation.stack(for: .overview) === tabStack)
+        XCTAssertEqual(scene.navigation.layers(of: .overview).count, 1)
+        window.close()
+    }
+
     // MARK: - Helpers
     @MainActor
     private func scene() async throws

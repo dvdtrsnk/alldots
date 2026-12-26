@@ -10,6 +10,8 @@ final class SharingRouterSpy: SharingRouting {
     private(set) var opened: [[String]] = []
     private(set) var closed = 0
     private(set) var abandoned = 0
+    /// How many waits for an abandoned deletion returned.
+    private(set) var ended = 0
 
     // MARK: - Protocol conformance
     func openProject(projectId: String, spaceId: String, name: String) {
@@ -22,6 +24,13 @@ final class SharingRouterSpy: SharingRouting {
 
     func closeAbandonedProject() {
         abandoned += 1
+    }
+
+    func awaitAbandonedDeletion(_ wait: @escaping @MainActor () async -> Void) {
+        Task {
+            await wait()
+            ended += 1
+        }
     }
 }
 

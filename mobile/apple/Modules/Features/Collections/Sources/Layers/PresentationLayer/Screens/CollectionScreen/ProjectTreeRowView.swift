@@ -39,7 +39,7 @@ struct ProjectTreeRowView: View {
             disclosure
             CollectionRowView(row: row.row, appearance: appearance, showsStatus: true) { open(row.row) }
                 .buttonStyle(.plain)
-                .projectDraggable(row, in: section, isEnabled: row.row.canMove) { dragged.projectId = row.id }
+                .projectDraggable(row, in: section, isEnabled: row.row.takesNewParent) { dragged.projectId = row.id }
                 .contextMenu { moveActions }
                 .accessibilityActions { moveActions }
                 .accessibilityValue(Text(level))
@@ -95,7 +95,7 @@ private extension ProjectTreeRowView {
 
     /// The row's menu and, for VoiceOver, its custom actions: the way to move a project without dragging it.
     @ViewBuilder var moveActions: some View {
-        if row.row.canMove { moveButtons }
+        if row.row.takesNewParent { moveButtons }
     }
 
     @ViewBuilder var moveButtons: some View {

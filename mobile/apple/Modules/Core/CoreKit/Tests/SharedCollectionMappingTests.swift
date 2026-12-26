@@ -264,7 +264,7 @@ private extension SharedCollectionMappingTests {
             rating: KotlinInt(int: 4),
             subproject: "Child project",
             subprojectColor: "#AF52DE",
-            color: "#30B0C7", spaceId: nil, isShared: false, readOnly: false
+            color: "#30B0C7", spaceId: nil, isShared: false, readOnly: false, takesNewParent: true
         )
         return SharedSDK.CollectionState(
             phase: .content,
@@ -308,7 +308,8 @@ private extension SharedCollectionMappingTests {
     func treeRow(_ id: String, _ title: String) -> SharedSDK.CollectionRow {
         SharedSDK.CollectionRow(
             id: id, title: title, group: nil, date: nil, subtitle: [], fileType: nil, rating: nil,
-            subproject: nil, subprojectColor: nil, color: nil, spaceId: nil, isShared: false, readOnly: false
+            subproject: nil, subprojectColor: nil, color: nil, spaceId: nil, isShared: false, readOnly: false,
+            takesNewParent: true
         )
     }
 

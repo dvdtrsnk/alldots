@@ -136,6 +136,10 @@ private extension EventSheet {
                     ToolbarItem(placement: .principal) { switcher }
                 }
                 .onAppear {
+                    // A page made anew after a refusal has a stack of its own; the refused one's still covers the tab.
+                    if let pageNavigator, pageNavigator.id != navigator.id {
+                        composition.navigation.uncover(tab, from: pageNavigator)
+                    }
                     pageNavigator = navigator
                     composition.navigation.cover(tab, with: navigator)
                     composition.navigation.showPages(page == .page, of: navigator, in: tab)

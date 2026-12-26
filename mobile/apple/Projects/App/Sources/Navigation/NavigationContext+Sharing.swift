@@ -33,6 +33,15 @@ extension NavigationContext {
         leaveAbandonedProjects()
     }
 
+    func awaitAbandonedDeletion(_ wait: @escaping @MainActor () async -> Void) {
+        abandonedDeletions.append(Task { await wait() })
+    }
+
+    func endAbandonedDeletions() {
+        abandonedDeletions.forEach { $0.cancel() }
+        abandonedDeletions = []
+    }
+
     /// Leaves each project whose leaving waits and can happen now. A page that is no longer on top is let be.
     func leaveAbandonedProjects() {
         guard !isBlocked else { return }

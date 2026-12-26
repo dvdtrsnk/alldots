@@ -44,14 +44,6 @@ struct SpaceControls: Equatable {
     }
 }
 
-// MARK: - Rows
-extension CollectionRow {
-
-    /// Whether the row may be put under another project: also the root of a shared project for its viewer, because
-    /// where it stands is their own.
-    var canMove: Bool { !readOnly || isShared }
-}
-
 // MARK: - Environment
 extension EnvironmentValues {
 

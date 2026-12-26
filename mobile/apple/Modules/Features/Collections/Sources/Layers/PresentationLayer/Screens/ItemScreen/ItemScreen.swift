@@ -302,11 +302,27 @@ extension View {
         holdsScreen(isEditing)
             .onChange(of: isEditing) { _, isEditing in
                 guard !isEditing else { return }
-                if draft.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    draft.wrappedValue = saved
-                } else if draft.wrappedValue != saved {
-                    rename(draft.wrappedValue)
+                switch LeftTitle(draft: draft.wrappedValue, saved: saved) {
+                case .rename: rename(draft.wrappedValue)
+                case .restore: draft.wrappedValue = saved
+                case .keep: break
                 }
             }
+    }
+}
+
+/// What leaving a title field does with its draft.
+enum LeftTitle: Equatable {
+
+    case rename
+    case restore
+    case keep
+
+    init(draft: String, saved: String) {
+        if draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            self = .restore
+        } else {
+            self = draft == saved ? .keep : .rename
+        }
     }
 }

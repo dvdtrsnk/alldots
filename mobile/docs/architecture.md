@@ -482,10 +482,12 @@ stack of the tab that holds a page or a sheet of the space closes its sheets and
 shows its root, and the window shows the Overview tab and the alert that the
 project was deleted or is no longer shared with the person, by its name when the
 app knows it (`LostSpacesModel.projectName(of:)`); while the alert is shown,
-another lost project closes its screens and raises no second one. Neither an own
-leave nor a project that came back to its owner raises it, because
-`LostSpacesModel.ids()` names neither. When it is something else, such as a mail reply the person
-writes, nothing closes yet. The context keeps the lost space until no stack
+another lost project closes its screens and raises no second one. A project that
+came back to its owner raises none, because `LostSpacesModel.ids()` does not name
+it. An own leave is named by it, but the sharing sheet in front is of no shared
+project, and leaving closes the project's page, so the window the person leaves in
+raises none; another window that shows the project does. When what is in front is
+something else, such as a mail reply the person writes, nothing closes yet. The context keeps the lost space until no stack
 holds anything of it, or until `reset()`, and is asked again
 (`closeLostSpaces()`) when the depth or the sheet of a stack changed, or an
 event's sheet switched between its pages, so the stacks close once something of

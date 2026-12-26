@@ -66,19 +66,33 @@ private extension PersonalLinksSection {
         }
     }
 
-    /// The name of the related collection of the same database, else the database's own, else a word for its kind.
     func name(of group: PersonalLinkGroup) -> String {
-        let collection = related.first { $0.databaseKey != nil && $0.databaseKey == group.databaseKey }
-        if let name = collection?.name ?? group.databaseName { return name }
-        return switch group.databaseKey {
-        case DatabaseKey.journal: String(localized: "project.links.journal", bundle: .module)
-        case DatabaseKey.threads: String(localized: "project.links.threads", bundle: .module)
-        case DatabaseKey.healthRecords: String(localized: "project.links.healthRecords", bundle: .module)
-        case DatabaseKey.books: String(localized: "project.links.books", bundle: .module)
-        case DatabaseKey.movies: String(localized: "project.links.movies", bundle: .module)
-        case DatabaseKey.recipes: String(localized: "project.links.recipes", bundle: .module)
-        default: String(localized: "project.links.other", bundle: .module)
+        switch group.heading(among: related) {
+        case .name(let name): name
+        case .word(let key): String(localized: String.LocalizationValue(key), bundle: .module)
         }
+    }
+}
+
+// MARK: - Heading
+extension PersonalLinkGroup {
+
+    /// What a group of personal links is called: a name, or the catalog key of a word.
+    enum Heading: Equatable {
+        case name(String)
+        case word(key: String)
+    }
+
+    /// The name of the related collection of the same database, else the database's own, else a word for its kind.
+    func heading(among related: [RelatedView]) -> Heading {
+        let collection = related.first { $0.databaseKey != nil && $0.databaseKey == databaseKey }
+        if let name = collection?.name ?? databaseName { return .name(name) }
+        let kinds = [
+            DatabaseKey.journal: "journal", DatabaseKey.threads: "threads",
+            DatabaseKey.healthRecords: "healthRecords", DatabaseKey.books: "books",
+            DatabaseKey.movies: "movies", DatabaseKey.recipes: "recipes"
+        ]
+        return .word(key: "project.links." + (databaseKey.flatMap { kinds[$0] } ?? "other"))
     }
 }
 

@@ -11,6 +11,10 @@ public protocol SharingRouting: AnyObject {
     /// The project whose deletion the person asked for is gone, after the sheet was closed: its page, if it is still in
     /// front, is left, and no other page.
     func closeAbandonedProject()
+
+    /// Runs `wait`, which follows a deletion whose sheet was closed, until it returns, and cancels it when the session
+    /// or the window ends.
+    func awaitAbandonedDeletion(_ wait: @escaping @MainActor () async -> Void)
 }
 
 /// A router for previews: it opens nothing.
@@ -23,4 +27,6 @@ final class PreviewSharingRouter: SharingRouting {
     func closeProject() {}
 
     func closeAbandonedProject() {}
+
+    func awaitAbandonedDeletion(_ wait: @escaping @MainActor () async -> Void) {}
 }

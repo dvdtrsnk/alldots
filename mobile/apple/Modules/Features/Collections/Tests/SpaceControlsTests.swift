@@ -31,24 +31,17 @@ final class SpaceControlsTests: XCTestCase {
 
     func testARowOfTheMergedListSaysWhatThePersonMayDoWithIt() {
         let cases = [
-            RowCase(name: "personal", spaceId: nil, shared: false, readOnly: false, edits: true, moves: true),
-            RowCase(name: "root for a viewer", spaceId: "s1", shared: true, readOnly: true, edits: false, moves: true),
-            RowCase(
-                name: "subproject for a viewer", spaceId: "s1", shared: false, readOnly: true, edits: false,
-                moves: false
-            ),
-            RowCase(name: "root for an editor", spaceId: "s1", shared: true, readOnly: false, edits: true, moves: true),
-            RowCase(
-                name: "subproject for an editor", spaceId: "s1", shared: false, readOnly: false, edits: true,
-                moves: true
-            )
+            RowCase(name: "personal", spaceId: nil, shared: false, readOnly: false, edits: true),
+            RowCase(name: "root for a viewer", spaceId: "s1", shared: true, readOnly: true, edits: false),
+            RowCase(name: "subproject for a viewer", spaceId: "s1", shared: false, readOnly: true, edits: false),
+            RowCase(name: "root for an editor", spaceId: "s1", shared: true, readOnly: false, edits: true),
+            RowCase(name: "subproject for an editor", spaceId: "s1", shared: false, readOnly: false, edits: true)
         ]
         for row in cases {
             let item = collectionRow(spaceId: row.spaceId, shared: row.shared, readOnly: row.readOnly)
             let controls = SpaceControls().controls(of: item)
             XCTAssertEqual(controls.canEdit, row.edits, row.name)
             XCTAssertEqual(controls.showsPersonalFeatures, row.spaceId == nil, row.name)
-            XCTAssertEqual(item.canMove, row.moves, row.name)
         }
     }
 
@@ -64,7 +57,6 @@ final class SpaceControlsTests: XCTestCase {
         let shared: Bool
         let readOnly: Bool
         let edits: Bool
-        let moves: Bool
     }
 
     private func collectionRow(spaceId: String? = nil, shared: Bool = false, readOnly: Bool = false) -> CollectionRow {

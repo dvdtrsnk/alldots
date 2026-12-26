@@ -34,4 +34,8 @@ extension AppSharingRouter: SharingRouting {
     func closeAbandonedProject() {
         if let projectId { context.closeProject(projectId, ifInFrontOf: tab) }
     }
+
+    func awaitAbandonedDeletion(_ wait: @escaping @MainActor () async -> Void) {
+        context.awaitAbandonedDeletion(wait)
+    }
 }

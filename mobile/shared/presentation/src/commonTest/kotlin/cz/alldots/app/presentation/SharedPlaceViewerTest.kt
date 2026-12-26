@@ -62,6 +62,16 @@ class SharedPlaceViewerTest : ProjectSectionsTestBase() {
         return vm
     }
 
+    @Test fun `a row says whether it takes a new parent`() = runTest(dispatcher) {
+        sharedList()
+        val vm = openShared()
+
+        val rows = vm.state.value.sections.flatMap { it.rows }.associate { it.id to it.takesNewParent }
+
+        assertEquals(mapOf("p1" to true, "p2" to false, "p4" to true), rows.filterKeys { it in setOf("p1", "p2", "p4") })
+        vm.close()
+    }
+
     @Test fun `a viewer moves a shared root and only that of what they read`() = runTest(dispatcher) {
         sharedList()
         val vm = openShared()

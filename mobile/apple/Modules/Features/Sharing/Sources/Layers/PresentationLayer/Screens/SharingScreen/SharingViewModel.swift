@@ -67,7 +67,8 @@ final class SharingViewModel: ObservableObject {
         )
         if isDeleting {
             isDeleting = false
-            AbandonedDeletion(model: model, router: router).start()
+            let deletion = AbandonedDeletion(model: model, router: router)
+            router.awaitAbandonedDeletion { await deletion.wait() }
         }
     }
 
@@ -199,7 +200,9 @@ private extension SharingViewModel {
         let sentNow = new.invitationSent && new.writeFailure == nil
             && (!old.invitationSent || (old.working && !new.working && pressed == .invite))
         if sharedNow || sentNow { clearDrafts() }
-        if sharedNow || new.writeFailure != nil {
+        // A request that ends with the project still shared did not end its sharing.
+        let stayedShared = old.working && !new.working && new.phase == .shared
+        if sharedNow || stayedShared || new.writeFailure != nil {
             endsByOwnAction = false
             isDeleting = false
         }

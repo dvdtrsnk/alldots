@@ -3,6 +3,7 @@ import CoreKit
 // MARK: - Moves
 extension AppDestination {
 
+    // One exhaustive switch over every destination, so that a new one does not build until it says how it moves.
     // swiftlint:disable cyclomatic_complexity
     /// Where the screen is once `item` is in another tenant; itself when the move does not concern it. The ids of the
     /// databases differ in each tenant, so a collection that moves forgets its database's id.
@@ -67,7 +68,10 @@ extension AppDestination {
         case .details(var target) where target.kind == .event:
             target.space = nil
             return .details(target)
-        default:
+        case .collectionItem, .itemSheet, .notes, .transcript, .sempProjectAgent, .details, .tasks, .collection,
+             .recordings, .space, .sempSpaceRun, .mailList, .projectMailSignals, .pending, .profile, .sleepPlan,
+             .sleepNight, .calendars, .invitations, .projectSharing, .newItem, .inbox, .mailThread, .mailFolders,
+             .mailCompose, .sempStatus, .appBlockingSettings, .habits, .calendarAgenda:
             return self
         }
     }

@@ -34,6 +34,8 @@ final class NavigationContext {
     private var lostSpaces: [String: String?] = [:]
     /// The deleted project each tab is still to leave.
     var abandonedProjects: [AppTab: String] = [:]
+    /// The waits for deletions whose sheets were closed, which end with the session and with the window.
+    var abandonedDeletions: [Task<Void, Never>] = []
 }
 
 // MARK: - Stack registration
@@ -54,6 +56,7 @@ extension NavigationContext {
         waitingRoutes = [:]
         lostSpaces = [:]
         abandonedProjects = [:]
+        endAbandonedDeletions()
         moved.reset()
     }
 
