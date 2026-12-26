@@ -670,6 +670,7 @@ describe("events that stand in the way of sharing", () => {
     expect(taken.sent).toContain(editor.tenantId);
     expect(taken.sent).not.toContain(owner.tenantId);
     const former = await askedBy(owner);
+    expect(former.answered).toMatchObject({ role: "editor", state: "shared", failure: null });
     expect(former.sent).toContain(owner.tenantId);
     expect(former.sent).not.toContain(editor.tenantId);
 
@@ -744,7 +745,16 @@ describe("events that stand in the way of sharing", () => {
     });
     expect(await transfersOf(adminPool, projectId)).toEqual([]);
 
+    await adminPool.query(
+      "UPDATE calendar_event_push_state SET attempts = 3 WHERE tenant_id = $1 AND event_item_id = $2",
+      [owner.tenantId, first],
+    );
     await rename(first, "first changed");
+    const { rows: renamed } = await adminPool.query<{ status: string; attempts: number }>(
+      "SELECT status, attempts FROM calendar_event_push_state WHERE tenant_id = $1 AND event_item_id = $2",
+      [owner.tenantId, first],
+    );
+    expect(renamed).toEqual([{ status: "pending", attempts: 0 }]);
     await runInTenant(owner.tenantId, () => createChokePoint(pool).softDeleteItem(world.databaseId("events"), second));
     const signIn = await preview(owner, projectId);
     expect(signIn.blocked).toBe("calendarSignIn");
@@ -753,7 +763,12 @@ describe("events that stand in the way of sharing", () => {
     await setPush(waiting, "pending");
     expect(await preview(owner, projectId)).toMatchObject({ blocked: null, blockedEvents: [] });
     await request(owner, projectId);
-    for (const id of [first, second, waiting]) await push(id);
+    for (const id of [second, waiting]) await push(id);
+    // The renamed Event is the one push still out.
+    await runTransfer(pool, await transferId(projectId));
+    expect(await sharing(owner, projectId)).toMatchObject({ state: "preparing" });
+    await letLeaseRunOut(adminPool, await transferId(projectId));
+    await push(first);
     await runTransferStrictly(pool, await transferId(projectId));
 
     expect(await sharing(owner, projectId)).toMatchObject({ state: "shared" });
