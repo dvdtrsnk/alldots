@@ -90,6 +90,7 @@ export const FOLLOWING_ROUTES: ReadonlySet<string> = new Set([
   "POST /api/properties/:id/options",
   "PATCH /api/properties/:id/options/:key",
   "DELETE /api/properties/:id/options/:key",
+  "POST /api/databases",
   "POST /api/databases/:id/items",
   "PATCH /api/items/:id",
   "PUT /api/items/:id/personal",
@@ -208,7 +209,6 @@ export const STAYING_ROUTES: ReadonlySet<string> = new Set([
   "PUT /api/admin/accounts/:userId/role",
   "POST /api/admin/invites",
   "POST /api/admin/invites/:id/revoke",
-  "POST /api/databases",
   "POST /api/items/count",
 ]);
 
@@ -481,6 +481,8 @@ function subjectIds(route: string, params: Record<string, string>, body: unknown
         .concat(pathIds(params))
     );
   }
+  // An inline database is put under an item.
+  if (route === "POST /api/databases") return isRecord(body) ? wholeIds(body.parentItemId) : [];
   // A view stays where it is; the item of its item route is the one that moves.
   const [first] = params.itemId === undefined ? pathIds(params) : wholeIds(params.itemId);
   return first === undefined ? wholeIds(body) : [first];
@@ -551,7 +553,6 @@ async function follow(
   }
 }
 
-/** An action whose answer was lost in the tenant it first ran in is answered from there, not done again. */
 /**
  * The task of an action item that stayed where the request knows its transcript, when this is the request that makes
  * it: a task outside the project does not move with its transcript, and no second one is made of the same item.
@@ -569,6 +570,7 @@ async function actionItemTaskMadeThere(
   return inPlace(user, place, () => withTransaction(pool, (client) => findActionItemTask(client, id, actionItemId)));
 }
 
+/** An action whose answer was lost in the tenant it first ran in is answered from there, not done again. */
 async function withStoredResponses(
   pool: Pool,
   request: FollowedRequest,

@@ -135,7 +135,8 @@
   tells the caller that the foreign row exists. The one exception is a session user who is a member of the tenant that
   holds the item: a request for an item, database, property or view that the asked tenant
   does not hold and another of their tenants does, moved or not, is answered `410 item_moved` or followed
-  there (`adapter/movedItems.ts`), and a socket using its page is sent `doc:moved`.
+  there (`adapter/movedItems.ts`), a link between two of the user's spaces, which no
+  pointer can hold, is refused `409 item_link_elsewhere`, and a socket using its page is sent `doc:moved`.
 - The SQL-injection finding of `tasks/security.md` item 2 (critical) covers test code, DDL
   and trigger or function bodies. Where a statement cannot take parameters, quote inside
   Postgres (`format('%I')`, `format('%L')`) or pass the value through a table or setting.

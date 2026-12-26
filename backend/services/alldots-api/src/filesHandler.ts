@@ -134,11 +134,12 @@ export function createFilesRequestListener(pool: Pool, options: FilesRequestList
         await run(() => upload(identity.user.id));
       } catch (error) {
         // The target is resolved before the body is read, so a refusal for it left the bytes to send again.
-        const attach = req.readableDidRead ? null : readAttachHeaders(req);
-        if (!attach) throw error;
+        // Read without its checks, which would replace a refusal that came before the upload read the headers.
+        const attachId = z.uuid().safeParse(req.headers["x-attach-to-item"]);
+        if (req.readableDidRead || !attachId.success) throw error;
         await writeMovedPage(
           pool,
-          { req, res, spaceId, itemId: attach.targetItemId.toLowerCase() },
+          { req, res, spaceId, itemId: attachId.data.toLowerCase() },
           error,
           async () => "",
           (userId, work) => work(() => upload(userId)),

@@ -201,6 +201,33 @@ describe("a late write to what moved", () => {
     });
   });
 
+  it("follows a new inline database and a recording of what moved, and tells a stranger nothing", async () => {
+    const owner = await newPerson();
+    const project = await newProject(owner);
+    const event = await owner.world.newLinkedItem("events", "project", project.id, {
+      name: "Meet the gardener",
+      date: "2027-01-10",
+    });
+    await owner.world.run(() => enableAppModulesForTest(harness.runtimePool, "transcripts"));
+    const shared = await share(owner, project.id);
+    const database = { name: "Beds", parentItemId: project.id };
+    const audio = (eventId: string) => ({
+      "Content-Type": "audio/mp4",
+      "X-Filename": "note.m4a",
+      "X-Event-Id": eventId,
+    });
+
+    const stranger = await newPerson();
+    await stranger.world.run(() => enableAppModulesForTest(harness.runtimePool, "transcripts"));
+    expect((await call(stranger, "POST", "/api/recordings", "audio", audio(event))).status).toBe(404);
+    expect((await call(stranger, "POST", "/api/databases", database)).space).toBeNull();
+    expect(await call(owner, "POST", "/api/databases", database)).toMatchObject({ status: 201, space: shared.spaceId });
+    expect(await call(owner, "POST", "/api/recordings", "audio", audio(event))).toMatchObject({
+      status: 201,
+      space: shared.spaceId,
+    });
+  });
+
   it("follows an upload that attaches to a moved item", async () => {
     const owner = await newPerson();
     const project = await newProject(owner);

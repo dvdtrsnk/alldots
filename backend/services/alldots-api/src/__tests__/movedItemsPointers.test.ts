@@ -25,9 +25,10 @@ describe("the pointer of a late relation write", { timeout: 180_000 }, () => {
 
   /** The items the pointers of `itemId` lead to, and those its own edges lead to. */
   async function linksOf(owner: Person, itemId: string) {
-    const other = async (table: string) =>
+    const other = async (table: "item_relations" | "personal_space_links") =>
       (
         await harness.adminPool.query<{ id: string }>(
+          // The table name comes only from the literal union of the parameter.
           `SELECT CASE WHEN item_a = $2 THEN item_b ELSE item_a END AS id FROM ${table}
             WHERE tenant_id = $1 AND $2 IN (item_a, item_b) ORDER BY 1`,
           [owner.tenantId, itemId],
