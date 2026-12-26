@@ -1,6 +1,6 @@
 # Two corrections of the move of events
 
-Correction of `sp-5ba81059-535d-4c56-b30e-f5b11f5880d3` ([shared-spaces-11 08/09]): one more part of the Task, *Touches*, the documents and two criteria. Found by the gate of epic 10 (sp-67069851-d27d-47bf-bc7d-8823a0b392a8), checked by reading `feature/shared-spaces` at `5afdc4375`, decided by the controller.
+Correction of `sp-5ba81059-535d-4c56-b30e-f5b11f5880d3` ([shared-spaces-11 08/09]): one more part of the Task, *Touches*, the documents and two criteria, and one line on how the preview counts mail threads. Found by the gate of epic 10 (sp-67069851-d27d-47bf-bc7d-8823a0b392a8), checked by reading `feature/shared-spaces` at `5afdc4375`, decided by the controller.
 
 ## Question
 
@@ -18,11 +18,14 @@ The transfer code of epic 11 has two defects: a restored day arrives in the spac
 
 The attach has the right rule for the list already, so the move uses the same function. The personal sync knows a state that waits for its merge, and its push reads the provider's version before it writes; the returned state only has to say that it is one. The cleared cursor covers the versions that no push merges.
 
+The preview counts mail threads with the function the move itself uses, `listProjectMailThreadIds` of sp-cfcf11ff-9a98-4a28-a40d-3ff5eea00bce, so a thread with nothing to copy is not promised.
+
 ## Spec change
 
 The exact old (`-`) and new (`+`) lines of `issues/items/sp-5ba81059-535d-4c56-b30e-f5b11f5880d3.md`, in their order there:
 
 ```diff
++  - mail threads are counted with `listProjectMailThreadIds` of sp-cfcf11ff-9a98-4a28-a40d-3ff5eea00bce (`projectTransfer/shareMail.ts`): only those with a message that is copied;
 +### 5a. Two corrections of the move of events
 +
 +Both are in code that nothing starts before these routes, so they are right before a route serves anything.
