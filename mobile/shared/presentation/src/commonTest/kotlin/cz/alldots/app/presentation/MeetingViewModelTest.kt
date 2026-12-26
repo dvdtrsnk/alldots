@@ -1,5 +1,9 @@
 package cz.alldots.app.presentation
 
+import cz.alldots.app.domain.EventAttendee
+import cz.alldots.app.domain.EventAttendanceRepository
+import cz.alldots.app.domain.EventAttendance
+import cz.alldots.app.domain.AttendanceStatus
 import cz.alldots.app.core.AppModuleKey
 import cz.alldots.app.core.CapturedAudio
 import cz.alldots.app.core.EntityRef
@@ -168,6 +172,7 @@ class MeetingViewModelTest : MainDispatcherTest() {
         access: SpaceAccess? = null,
         suggestionWrite: ScriptedStep<Unit> = { RepositoryResult.Content(Unit) },
         changes: Flow<Unit> = emptyFlow(),
+        attendance: EventAttendanceRepository? = null,
     ): Setup {
         val eventCalls = CallScript(events)
         val recordingCalls = CallScript(recordings)
@@ -178,6 +183,7 @@ class MeetingViewModelTest : MainDispatcherTest() {
                 changes = changes,
                 enabledAppModules = enabledAppModules,
                 access = access,
+                attendance = attendance,
             )
         return Setup(meeting, eventCalls, recordingCalls, tasks, vm)
     }
@@ -649,6 +655,30 @@ class MeetingViewModelTest : MainDispatcherTest() {
         runCurrent()
         assertEquals(listOf("add:ev-1:Call back"), s.meeting.writes)
         s.vm.close()
+    }
+
+    @Test fun `a space's page lists people only for an event with a meeting or linked people`() = runTest(dispatcher) {
+        val work = FakeWork()
+        val alone = listOf<ScriptedStep<WorkItem>>({ RepositoryResult.Content(EVENT.copy(people = emptyList())) })
+        fun page() = setup(
+            events = alone,
+            access = SpaceAccess { SpaceRole.EDITOR },
+            attendance = work.attendanceRepository,
+        ).vm.also { runCurrent() }
+
+        val nobody = page()
+        assertNull(nobody.state.value.attendance)
+        assertFalse(nobody.state.value.showsPeople)
+        nobody.close()
+
+        val guest = EventAttendee("Eva", "eva@alma.cz", AttendanceStatus.ACCEPTED, isSelf = false, personId = "p1")
+        work.onAttendance = {
+            RepositoryResult.Content(EventAttendance(null, listOf(guest), canRespond = false, recurring = false))
+        }
+        val invited = page()
+        assertEquals(listOf("p1"), invited.state.value.attendance?.attendees?.map { it.personId })
+        assertTrue(invited.state.value.showsPeople)
+        invited.close()
     }
 
     @Test fun `the page of an event outside a space is not of one`() = runTest(dispatcher) {
