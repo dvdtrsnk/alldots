@@ -251,6 +251,31 @@ describe("the preview of a share, beyond what the owner may see", () => {
     expect((await preview(owner, root)).contents!.staysYours.trashedItems).toBe(0);
   });
 
+  it("says nothing of the older versions of a page that a disabled app module hides", async () => {
+    const owner = await newShareOwner(adminPool, pool);
+    const { world } = owner;
+    await setAppModulesForTest(pool, owner.tenantId, { transcripts: true });
+    const root = await world.newProject({ name: "Garden" });
+    const walk = await world.newLinkedItem("transcripts", "project", root, { name: "Walk" });
+    const { rows } = await adminPool.query<{ id: string }>(
+      `INSERT INTO docs (tenant_id, item_id) VALUES ($1, $2)
+       ON CONFLICT (tenant_id, item_id) DO UPDATE SET kind = docs.kind RETURNING id`,
+      [owner.tenantId, walk],
+    );
+    for (let i = 0; i < 2; i += 1) {
+      await adminPool.query(
+        `INSERT INTO doc_snapshot_history (tenant_id, doc_id, state, created_by, represented_at)
+         VALUES ($1, $2, '', 'user', now())`,
+        [owner.tenantId, rows[0]!.id],
+      );
+    }
+    expect((await preview(owner, root)).contents!.staysYours.hasOlderPageVersions).toBe(true);
+
+    await setAppModulesForTest(pool, owner.tenantId, { transcripts: false });
+
+    expect((await preview(owner, root)).contents!.staysYours.hasOlderPageVersions).toBe(false);
+  });
+
   it("names a subproject shared on its own only to a member of its space", async () => {
     const owner = await newShareOwner(adminPool, pool);
     const root = await owner.world.newProject({ name: "Garden" });

@@ -474,11 +474,12 @@ written by `tenancy/spaceNotifications.ts` through `writeNotification`:
 | `project_invitation_accepted` | the owner                   | an invitation of a project space is accepted                           | yes  |
 
 Every one is written in the personal tenant of its recipient, never in a space, because the recipient may not be (yet,
-or any longer) an active member of it, and the only space content that leaves the space is its name. Each runs after the
-commit of the change in a transaction of its own, in the recipient's scope, in sequence after the space's
-transaction; a failure is logged with the invitation id, or with the space and user ids, and never changes the answer of
-the change. The exceptions are the two that a transfer's job writes, the invitations of a share and the `space_deleted`
-of an ended sharing: a failure is thrown and the step runs again, for an invitation up to five attempts. A space is named by the name it has in its own scope when the notification is written, and for a deleted space
+or any longer) an active member of it, and the only space content that leaves the space is its name. Each runs in a
+transaction of its own, in the recipient's scope, in sequence after the space's transaction. Those of a change that a
+request makes run after its commit: a failure is logged with the invitation id, or with the space and user ids, and
+never changes the answer of the change. Those that a transfer's job writes, the invitations of a share and the
+`space_deleted` of an ended sharing, are awaited in the job's step: a failure is logged or thrown and the step runs
+again, for an invitation up to five attempts. A space is named by the name it has in its own scope when the notification is written, and for a deleted space
 by the name it had when the owner confirmed. A member who leaves, and the owner acting on themselves, are told
 nothing.
 
@@ -486,7 +487,7 @@ The invitation notification is source `space_invitations` with the invitation id
 resolves the invitee's earlier notification of that invitation and writes a new one, and accepting, declining or
 revoking resolves it. The write locks the invitation row `FOR SHARE` in its own transaction and is skipped when that
 term is no longer the pending one, so an answer or a renewal that commits first leaves nothing to resolve and one
-that comes later waits for the write. Writing and resolving it are not awaited, like the invitation mail, so the inviting and revoking
+that comes later waits for the write. For an invitation made through the routes, writing and resolving it are not awaited, like the invitation mail, so the inviting and revoking
 answers keep the status, body and timing class they have for an address without an account. The other kinds have
 source `tenants` with the space id and a fresh transition each, since no later write of the same change exists to
 deduplicate with.
@@ -1431,7 +1432,8 @@ decides what is pushed is always their own, read in their personal tenant.
   removed from the exported items, because an address can carry a key.
 - The archive (`formatVersion` 1, written with `yazl`) holds `account.json`, `tables/<t>.jsonl`,
   `blobs/<blobId>` and `manifest.json`, which is written last and includes `missingBlobIds`. The archive of a space holds
-  `space.json`, `project.json` for a project space, (name, time zone, locale, creation time) and `members.json` (every membership in every state, with name
+  a document with its name, time zone, locale and creation time, which is `space.json` for a space made by hand and
+  `project.json` for a project space, and `members.json` (every membership in every state, with name
   and address) instead of `account.json`. An archive is stored at `<tenantId>/exports/<exportId>.zip`.
 - On shutdown between entries, the job deletes the partial file, sets the row back to `pending` and
   requeues it. A failure marks the row `failed`. A `ready` export expires after seven days. Then it
