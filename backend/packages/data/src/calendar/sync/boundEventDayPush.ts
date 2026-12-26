@@ -12,7 +12,14 @@ import { withTransaction } from "../../db/pool.js";
 import { ValidationError } from "../../errors.js";
 import { inPersonalTenantOf, inPersonalTenantScopeOf } from "../../tenancy/userTenants.js";
 import type { ItemRow } from "../../types.js";
-import { exceptionDatesWith, namesStart, occurrenceDayOf } from "../cancelledOccurrences.js";
+import {
+  exceptionDatesWithStart,
+  hasLiveOccurrenceAt,
+  isRegularStartOf,
+  namesStart,
+  occurrenceDayOf,
+  regularStartOf,
+} from "../cancelledOccurrences.js";
 import { EVENT_OCCURRENCE_DATE_PROPERTY_KEY } from "../eventOccurrenceId.js";
 import { isDayGone } from "../occurrenceReset.js";
 import {
@@ -113,7 +120,7 @@ export type DayPlan =
   | ({ kind: "dayConflict"; replaces?: KeptDayKey } & DayTarget)
   | ({ kind: "createDay"; fields: RemoteEventFields; start: LocalStart; restored: Restored | null } & DayTarget)
   /** `fields` are the series' with the day excluded, `null` when the calendar has it so already. */
-  | ({ kind: "cancelDay"; day: string; fields: RemoteEventFields | null } & DayTarget);
+  | ({ kind: "cancelDay"; start: LocalStart; isRegular: boolean; fields: RemoteEventFields | null } & DayTarget);
 
 type NoDayPlan = { kind: "nothing" } | { kind: "failed"; code: string };
 
@@ -137,9 +144,14 @@ export async function planDayPush(
   const { item, series, calendarItemId } = target;
   if (series === null || series.deletedAt !== null) return { kind: "nothing" };
   const state = await getBoundEventRemoteStateOfSpaceEvent(client, spaceId, series.id, calendarItemId);
-  const start = state === null ? null : boundStartOf(item.properties, state);
+  const start = state === null ? null : boundStartOf(item.properties, state, series.properties);
   const endpoint = await endpointOf(client, ids, calendarItemId);
   if (state === null || start === null || endpoint === null) return { kind: "nothing" };
+  if (context.restored !== null) {
+    // The space's list has a regular entry at the time the space series starts.
+    const isRegular = isRegularStartOf({ ...baseFieldsOf(snapshotFields(state.baseSnapshot)) }, start);
+    context.restored.start = isRegular ? regularStartOf(series.properties, dayOfStart(start)) : start;
+  }
   const day: DayTarget = { endpoint, ids, series: state };
   const calendar = await getItemById(client, ids.calendarsDatabaseId, calendarItemId);
   const isReadOnly = calendar?.properties.readOnly === true;
@@ -150,14 +162,17 @@ export async function planDayPush(
     if (hasUnseenDetails(state) && base.recurrenceRule === null) {
       return isReadOnly ? { kind: "failed", code: "calendarNotWritable" } : { ...day, kind: "awaitRule" };
     }
-    if (namesStart(base.exceptionDates ?? [], start))
-      return { ...day, kind: "cancelDay", day: cancelled, fields: null };
-    if (await isDayGone(client, { ...base }, cancelled)) return { kind: "nothing" };
+    const isRegular = isRegularStartOf({ ...base }, start);
+    if (namesStart(base.exceptionDates ?? [], start)) {
+      return { ...day, kind: "cancelDay", start, isRegular, fields: null };
+    }
+    // The rule says nothing of an extra date.
+    if (isRegular && (await isDayGone(client, { ...base }, cancelled))) return { kind: "nothing" };
     if (isReadOnly) return { kind: "failed", code: "calendarNotWritable" };
     const held = await heldException(client, day, spaceId, cancelled);
     if (held !== null) return held;
-    const exceptionDates = exceptionDatesWith({ ...base }, [cancelled]);
-    return { ...day, kind: "cancelDay", day: cancelled, fields: { ...base, exceptionDates } };
+    const exceptionDates = exceptionDatesWithStart({ ...base }, start);
+    return { ...day, kind: "cancelDay", start, isRegular, fields: { ...base, exceptionDates } };
   }
 
   const isRestore = isRestoredDayCode(lastErrorCode);
@@ -165,6 +180,7 @@ export async function planDayPush(
   const key = { spaceTenantId: spaceId, spaceEventId: series.id, day: dayOfStart(start) };
   const row = isRestore ? await getKeptDay(client, key) : null;
   const sides = boundDayFields(target, state, row?.kept ?? null);
+
   if (sides === null) return { kind: "failed", code: "invalidEvent" };
   if (!isRestore) {
     if (lostEventFields(sides.unchanged, sides.fields).length === 0) return { kind: "nothing" };
@@ -458,11 +474,19 @@ async function restoreInSpace(
  * of its own, and a restored one is no longer cancelled. Written as the calendar sync, also when a newer change waits.
  */
 export async function markSentDay(context: PushContext, start: LocalStart): Promise<void> {
-  await writeAsSource(context.pool, sourceBindingOf(context), context.eventItemId, () => ({
+  const isRestore = isRestoredDayCode(context.lastErrorCode);
+  const patch = {
     [EVENT_RECURRENCE_ID_PROPERTY_KEY]: start,
     [EVENT_OCCURRENCE_DATE_PROPERTY_KEY]: null,
-    ...(isRestoredDayCode(context.lastErrorCode) ? { [EVENT_CANCELLED_PROPERTY_KEY]: null } : {}),
-  }));
+    ...(isRestore ? { [EVENT_CANCELLED_PROPERTY_KEY]: null } : {}),
+  };
+  const { masterId } = context.target;
+  await writeAsSource(context.pool, sourceBindingOf(context), context.eventItemId, () => patch, {
+    // In the same transaction, so that the day is never live and on the list.
+    ...(isRestore && masterId !== context.eventItemId
+      ? { leavesList: { seriesId: masterId, start: context.restored?.start ?? start } }
+      : {}),
+  });
 }
 
 /**
@@ -475,14 +499,24 @@ async function cancelDay(
   context: PushContext,
   plan: Extract<DayPlan, { kind: "cancelDay" }>,
 ): Promise<CalendarEventPushResult> {
-  const { series, day, fields } = plan;
+  const { series, start, fields } = plan;
+  const day = dayOfStart(start);
   const base = baseFieldsOf(snapshotFields(series.baseSnapshot));
   const ref = fields === null ? null : await putUnlessChanged(context, plan, { ref: refOf(series), fields, base });
   if (ref === "seriesGone") return holdFoundDeletion(context, plan, series);
   if (ref === "changed") return waitForSeries(context, plan);
-  await writeAsSource(context.pool, sourceBindingOf(context), context.target.masterId, (properties) => ({
-    [EVENT_EXCEPTION_DATES_PROPERTY_KEY]: exceptionDatesWith(properties, [day]),
-  }));
+  await writeAsSource(
+    context.pool,
+    sourceBindingOf(context),
+    context.target.masterId,
+    async (properties, client, databaseId) => {
+      // The space's series may start at another time than the calendar's: its regular entry is at its own.
+      const listed = plan.isRegular ? regularStartOf(properties, day) : start;
+      return (await hasLiveOccurrenceAt(client, databaseId, context.target.masterId, properties, listed))
+        ? {}
+        : { [EVENT_EXCEPTION_DATES_PROPERTY_KEY]: exceptionDatesWithStart(properties, listed) };
+    },
+  );
   if (fields === null || ref === null) {
     return settle(context, "sent", null, { kind: "sent", operation: "delete" });
   }

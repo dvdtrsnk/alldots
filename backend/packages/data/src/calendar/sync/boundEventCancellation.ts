@@ -27,10 +27,9 @@ import {
   type BoundChangeOptions,
   type BoundSpaceOutcome,
   type LiveBoundEvent,
-  liveItem,
-  pendingPushTo,
   type BoundBinding,
 } from "./boundEventSync.js";
+import { liveItem, pendingPushTo } from "./boundEventDayItems.js";
 import { enqueueCalendarBoundEventPush, enqueueCalendarSpaceEventPairing } from "./calendarAccountSyncEnqueue.js";
 import { filledText } from "./remoteEventPatch.js";
 
