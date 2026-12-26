@@ -14,8 +14,8 @@ struct FieldEditor: View {
     /// Where a change goes that only the item itself can make: of a choice, a relation or a link to a source.
     let save: (ItemAction.Edit) -> Void
     let commit: (ItemAction.Edit) -> Void
-    let close: () -> Void
     var openRecord: (() -> Void)? = nil
+    let close: () -> Void
 
     // MARK: - Body
     var body: some View {
