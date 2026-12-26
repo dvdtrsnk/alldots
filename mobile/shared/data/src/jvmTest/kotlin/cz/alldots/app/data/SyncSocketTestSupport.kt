@@ -105,7 +105,7 @@ internal class FakeSyncServer(val port: Int) {
     val spaceSchemas = ConcurrentHashMap<String, String>()
 
     /** What `GET /api/spaces/<id>/api/sync/changes` answers for the space, `404` without one. */
-    val spaceChanges = ConcurrentHashMap<String, (since: String?) -> String>()
+    val spaceChanges = ConcurrentHashMap<String, suspend (since: String?) -> String>()
 
     /** Each catch-up of a space: its id and the `since` it was asked for, empty for none. */
     val spaceChangesAsked = Channel<Pair<String, String>>(Channel.UNLIMITED)

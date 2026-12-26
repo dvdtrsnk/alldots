@@ -19,8 +19,9 @@ final class SharedLostSpaces: LostSpacesModel {
     }
 
     func moved() -> AsyncStream<MovedItem> {
-        // Every move matters, so this relay drops nothing. The SDK's own flow keeps the newest 64 that nobody has
-        // taken yet.
+        // Every move matters, so this relay drops nothing it has taken. A move learned before the relay subscribes is
+        // not replayed: the SDK tells it again only when a read is told of it. Its flow keeps the newest 64 that nobody
+        // has taken yet.
         relay(sdk.sync.movedItems, buffering: .unbounded) { Self.value($0) }
     }
 

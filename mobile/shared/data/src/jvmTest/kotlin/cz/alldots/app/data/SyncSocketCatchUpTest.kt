@@ -6,6 +6,7 @@ import io.ktor.server.websocket.DefaultWebSocketServerSession
 import io.ktor.websocket.Frame
 import io.ktor.websocket.close
 import io.ktor.websocket.send
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -278,8 +279,9 @@ internal class SyncSocketConnectTest : SyncSocketHarness() {
             val window = connected()
             assertEquals("", asked())
             server.connectReply = { reply(tenant("personal", "101"), failed(SPACE_A)) }
+            val socketStopped = CompletableDeferred<Unit>()
             server.spaceChanges[SPACE_A] = {
-                Thread.sleep(QUIET_MILLIS)
+                socketStopped.await()
                 """{"cursor":"201","reset":false,"changes":[]}"""
             }
 
@@ -288,6 +290,7 @@ internal class SyncSocketConnectTest : SyncSocketHarness() {
             assertEquals("personal:100,$SPACE_A:200", asked())
             withTimeout(WAIT_MILLIS) { server.spaceChangesAsked.receive() }
             window.socket.stop()
+            socketStopped.complete(Unit)
             window.socket.start()
             connection()
 
