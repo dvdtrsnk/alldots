@@ -2,14 +2,19 @@ package cz.alldots.app.sdk
 
 import cz.alldots.app.core.AudioRecorder
 import cz.alldots.app.data.AuthenticatedApi
+import cz.alldots.app.data.MergedRecordingsRepository
 import cz.alldots.app.data.RecordingsData
+import cz.alldots.app.data.SharedContent
 import cz.alldots.app.domain.ItemRepository
+import cz.alldots.app.domain.SyncChanges
+import cz.alldots.app.domain.SyncTopic
 import cz.alldots.app.presentation.MeetingViewModel
 import cz.alldots.app.presentation.PlayerSeats
 import cz.alldots.app.presentation.RecorderViewModel
 import cz.alldots.app.presentation.RecordingsViewModel
 import cz.alldots.app.presentation.RecordingsViewModelFactory
 import cz.alldots.app.presentation.TranscriptViewModel
+import kotlinx.coroutines.flow.merge
 
 /**
  * The recordings list, the recorder, the transcript and the page of an event; [HomeSDK.recordings] hands it out.
@@ -30,24 +35,30 @@ class RecordingsSDK internal constructor(private val factory: RecordingsViewMode
     fun meetingViewModel(eventId: String): MeetingViewModel = factory.meetingViewModel(eventId)
 
     internal companion object {
+        // Composition wiring of independent dependencies.
+        @Suppress("LongParameterList")
         fun create(
             api: AuthenticatedApi,
             details: ItemRepository,
             recorder: AudioRecorder,
             seats: PlayerSeats,
+            shared: SharedContent,
+            syncChanges: SyncChanges,
         ): RecordingsSDK {
             val data = RecordingsData(api, details)
             return RecordingsSDK(
                 RecordingsViewModelFactory(
-                    data.recordings,
+                    MergedRecordingsRepository(data.recordings, shared),
                     data.transcripts,
                     data.meetings,
                     details,
                     recorder,
                     seats,
-                    api.changes.events,
+                    merge(api.changes.events, syncChanges.changesOfSpaces(SyncTopic.ITEMS)),
                     api.enabledAppModules,
                     api.switchedOffAppModules,
+                    shared.catalog,
+                    shared.moves,
                 ),
             )
         }

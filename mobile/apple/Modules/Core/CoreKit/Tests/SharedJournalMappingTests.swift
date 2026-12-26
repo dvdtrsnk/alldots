@@ -56,11 +56,12 @@ final class SharedJournalMappingTests: XCTestCase {
             quarters: [],
             events: [JournalKotlin.event(allDay: true)],
             birthdays: [SharedSDK.JournalBirthdayState(id: "b1", personName: "Ada")],
-            inbox: []
+            inbox: [],
+            unavailableProjects: ["Loď"]
         )
         let before = SharedSDK.JournalPeriodContent(
             shown: SharedSDK.JournalSelection(kind: .day, start: "2026-10-15"),
-            page: nil, weeks: [], quarters: [], events: [], birthdays: [], inbox: []
+            page: nil, weeks: [], quarters: [], events: [], birthdays: [], inbox: [], unavailableProjects: []
         )
         let state = SharedJournalScreenModel.state(JournalKotlin.state(.content, before: before, after: after))
         XCTAssertEqual(state.after?.shown, CoreKit.JournalSelection(kind: .day, start: "2026-10-17"))
@@ -69,6 +70,19 @@ final class SharedJournalMappingTests: XCTestCase {
         XCTAssertEqual(state.after?.birthdays.map(\.personName), ["Ada"])
         XCTAssertEqual(state.before?.shown, CoreKit.JournalSelection(kind: .day, start: "2026-10-15"))
         XCTAssertNil(state.before?.page)
+        XCTAssertEqual(state.after?.unavailableProjects, ["Loď"])
+    }
+
+    func testStateMapsTheSpaceOfAnEventAndTheProjectsThatWereNotRead() {
+        let state = SharedJournalScreenModel.state(
+            JournalKotlin.state(
+                .content,
+                events: [JournalKotlin.event(spaceId: "s1"), JournalKotlin.event()],
+                unavailableProjects: ["Chata"]
+            )
+        )
+        XCTAssertEqual(state.events.map(\.spaceId), ["s1", nil])
+        XCTAssertEqual(state.unavailableProjects, ["Chata"])
     }
 
     // MARK: - Content
