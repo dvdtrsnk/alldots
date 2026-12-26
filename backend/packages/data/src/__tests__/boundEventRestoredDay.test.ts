@@ -425,4 +425,19 @@ describe("a version of a copy that follows of a day whose item is in the space's
     await worlds.pass(world.b);
     expect(await worlds.exceptionVersions(world.b)).toMatchObject([{ provided: { fields: { place: "Clinic" } } }]);
   });
+
+  it("keeps of the source's version the waiting fields alone", async () => {
+    const { world, id, move } = await followed();
+    const { owner, a, b } = world;
+    await worlds.edit(world, owner, id, { place: "Roof" });
+    a.fake.putEvent("work", exceptionOf("weekly", DAY, { name: "Mine alone" }, OWN));
+    await worlds.pass(a);
+    await worlds.trash(world, owner, id);
+    await move({ place: "Clinic" });
+    const [version] = await worlds.exceptionVersions(b);
+    expect(version).toMatchObject({ waited: { groups: ["place"] } });
+    expect(z.object({ waited: z.object({ source: z.unknown() }) }).parse(version).waited.source).toEqual({
+      place: "Room A",
+    });
+  });
 });

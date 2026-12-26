@@ -443,9 +443,10 @@ export function withoutChosenSince(
     const isWaited = waited?.groups.includes(group[0] ?? "") === true;
     if (!isWaited && !differs(itemWhenLeft, now)) continue;
     Object.assign(taken, Object.fromEntries(group.map((key) => [key, base[key]])));
-    // A value the space has or had while the change waited is nothing the member of the copy changed.
-    const source = waited?.source ?? null;
-    const isHeldBefore = isWaited && (!differs(fields, itemWhenLeft) || (source !== null && !differs(fields, source)));
+    // A value the space has or had while the change waited is nothing the member of the copy changed. The source's
+    // version has the waited fields alone.
+    const isHeldBefore =
+      !differs(fields, itemWhenLeft) || !differs(fields, { ...itemWhenLeft, ...(waited?.source ?? {}) });
     if (differs(fields, now) && !isHeldBefore) isKept = true;
   }
   return { fields: taken, isKept };
@@ -453,11 +454,12 @@ export function withoutChosenSince(
 
 /**
  * What a change that waited for its push had changed when a version of a copy that follows was first left: its fields,
- * by the first key of their group, and the stored version of the source's copy then, `null` when it cannot be told.
+ * by the first key of their group, and what the stored version of the source's copy had in them then, `null` when it
+ * cannot be told.
  */
 export interface Waited {
   groups: readonly string[];
-  source: RemoteEventFields | null;
+  source: Partial<RemoteEventFields> | null;
 }
 
 /**
@@ -481,10 +483,10 @@ export function waitedFields({
       !(privateDetails && group.some((key) => key === "description" || key === "url")) &&
       (source === null || differsIn(group, source, item)) &&
       differsIn(group, item, base),
-  ).map((group) => group[0] ?? "");
-  // It is stored in the state of another member, so it has no private detail.
-  const hidden = privateDetails ? { description: null, url: null } : {};
-  return { groups, source: source === null ? null : { ...source, ...hidden, alertMinutes: null } };
+  );
+  // It is stored in the state of another member, so it has nothing but the fields that waited.
+  const kept = source === null ? null : Object.fromEntries(groups.flat().map((key) => [key, source[key]]));
+  return { groups: groups.map((group) => group[0] ?? ""), source: kept };
 }
 
 /**
