@@ -104,11 +104,11 @@ Mac app is native, not Mac Catalyst, because Kotlin/Native has no Catalyst targe
 | `Dependencies` (`Modules/Core/Dependencies`) | `SceneContainer`, the Factory container of one scene | CoreKit, `FactoryKit` |
 | `NoteEditor` (`Modules/Core/NoteEditor`) | the note editor the Inbox, Journal, Notes and Tasks features use | CoreKit, DesignSystem |
 | `ItemMoves` (`Modules/Core/ItemMoves`) | the question before a move of an item: `ItemMoveText`, `itemMoveQuestion` | CoreKit, DesignSystem |
-| `<Name>Feature` (`Modules/Features/<Name>`: Account, Auth, Calendar, Collections, Inbox, Journal, Mail, Notes, Overview, Recordings, Semp, Sleep, Tasks) | screens, feature ViewModels, routing protocol, identifiers, strings | CoreKit, DesignSystem; NoteEditor for Inbox, Journal, Notes and Tasks |
+| `<Name>Feature` (`Modules/Features/<Name>`: Account, Auth, Calendar, Collections, Inbox, Journal, Mail, Notes, Overview, Recordings, Semp, Sleep, Tasks) | screens, feature ViewModels, routing protocol, identifiers, strings | CoreKit, DesignSystem; NoteEditor for Inbox, Journal, Notes and Tasks; ItemMoves for Collections, Recordings and Tasks |
 | `Alldots` (`Projects/App`) | `AlldotsApp`, `AppScene`, `AppComposition`, navigation, routers | CoreKit, Dependencies, DesignSystem, every feature, `NavigatorUI` |
 
 Test targets (`CoreKitTests`, `DesignSystemTests`, `ItemMovesTests`, `NoteEditorTests`,
-`<Name>FeatureTests`, `AlldotsTests`) depend on the target they test, the feature tests on CoreKit
+`<Name>FeatureTests`, `AlldotsTests`) depend on the target they test, the feature tests and `ItemMovesTests` on CoreKit
 too, and `AlldotsTests` on `NavigatorUI`, because `NavigationTests` and
 `AppSceneNavigationTests` drive the app's real stacks. `CoreKitTests` is the
 only test target that imports `SharedSDK`: `SharedMappingTests` builds Kotlin

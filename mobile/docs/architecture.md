@@ -80,8 +80,8 @@ DesignSystem      -> (nothing)
 Dependencies      -> CoreKit, FactoryKit
 NoteEditor        -> CoreKit, DesignSystem
 ItemMoves         -> CoreKit, DesignSystem
-<X>Feature        -> CoreKit, DesignSystem   (Account, Auth, Calendar, Mail, Overview, Semp, Sharing,
-                                              Sleep, Spaces)
+<X>Feature        -> CoreKit, DesignSystem   (Account, Auth, Calendar, Habits, Mail, Overview, Semp,
+                                              Sharing, Sleep, Spaces)
 RecordingsFeature -> CoreKit, DesignSystem, ItemMoves
 CollectionsFeature, TasksFeature -> CoreKit, DesignSystem, ItemMoves, NoteEditor
 InboxFeature, JournalFeature -> CoreKit, DesignSystem, NoteEditor
@@ -105,10 +105,10 @@ AlldotsMacTests       -> AlldotsMac, CoreKit, MacKit, MacRecordings, MacShell
 AlldotsUITests        -> Alldots (the app under test; it imports none of its modules)
 ```
 
-The question before a move is one alert for every screen that shows the shared `ItemMoveView`: `ItemMoves` words it and
-`itemMoveQuestion` shows it, and of the alert only its buttons confirm or dismiss. A view with text that was not sent
-says so with DesignSystem's `holdsScreen(_:)`, which marks the `ScreenHold` of the environment, where there is one, also
-while a later screen covers the view.
+`ItemMoves` words the question before a move from the shared `ItemMoveView` and offers it as `itemMoveQuestion`, an
+alert of which only the buttons confirm or dismiss. DesignSystem's `holdsScreen(_:)` is how a view with unsent text marks
+the `ScreenHold` of its environment; without one it does nothing, and a later screen that covers the view does not
+release the mark.
 
 `AlldotsUITests` finds elements by the identifiers the app and the features
 declare, so its sources are `Projects/App/UITests/**` plus ten files it

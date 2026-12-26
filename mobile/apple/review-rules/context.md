@@ -61,6 +61,8 @@ same shared ViewModels, so the two apps are expected to behave alike
   enum, `Resources/Localizable.xcstrings` and `Tests/`.
 - `Modules/Core/NoteEditor` — the note editor the Inbox, Journal, Notes and
   Tasks features use.
+- `Modules/Core/ItemMoves` — the wording and the alert of the question before a move of an item
+  (`ItemMoveView`), built for both apps, for features and Mac areas.
 - `Projects/App` — the `Alldots` app target: `AlldotsApp` (one `WindowGroup`),
   `AppScene` (the selected tab in its own `@State`, and the view of every
   `AppDestination`), `SceneTabs` (the tabs of one signed-in session: a
@@ -116,6 +118,7 @@ the larger ones. Among the tests, the shared window helper
 `Projects/App/Tests/Support/SceneWindow.swift` branches on the window type. The
 decisions this platform is held to are
 `docs/adr/2026-12-21-mobile-the-mac-app-is-a-target-of-its-own-over-the-shared-core.md`,
+`docs/adr/2026-12-26-mobile-both-apps-share-the-item-move-question-in-a-core-module.md`,
 `docs/adr/2026-12-24-mobile-the-mac-app-draws-its-control-layer-in-liquid-glass.md`
 (`mobile/docs/mac-design.md` has its surfaces, tokens and checklist),
 `docs/adr/2026-10-24-kotlin-multiplatform-below-native-mobile-ui.md` (CoreKit's sources as the only production

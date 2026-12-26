@@ -46,7 +46,8 @@
 - Only CoreKit's sources import `SharedSDK`, besides `CoreKitTests`, which
   builds Kotlin values to test the bridges' mappings; features, `DesignSystem`,
   `Dependencies` and the app, and their tests, see CoreKit's Swift value types
-  and `ScreenModel` protocols, never a Kotlin type. A feature depends on CoreKit and `DesignSystem` only —
+  and `ScreenModel` protocols, never a Kotlin type. A feature depends only on core modules (CoreKit,
+  `DesignSystem`, `ItemMoves`, `NoteEditor`, as `mobile/scripts/architecture-policy.json` allows each),
   never on another feature or the app. Business outcomes come from the shared
   ViewModels: Swift code formats, renders and handles platform UX, and does not
   re-derive validation, ordering or what a failure means.
