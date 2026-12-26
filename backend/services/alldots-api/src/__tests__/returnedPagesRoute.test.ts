@@ -72,7 +72,7 @@ describe("GET /api/items/:id/returned-pages", () => {
     expect((await get(owner, path(quiet))).body).toEqual({ pages: [] });
 
     for (const member of [memberA, memberB]) expect((await get(member, path(person))).status).toBe(404);
-    expect((await get(owner, `/api/spaces/${b.spaceId}/items/${person}/returned-pages`)).status).toBe(404);
+    expect((await get(owner, `/api/spaces/${b.spaceId}${path(person)}`)).status).toBe(404);
     expect((await get(owner, path("00000000-0000-4000-8000-000000000000"))).status).toBe(404);
 
     // An item of a disabled app module answers like one that does not exist.

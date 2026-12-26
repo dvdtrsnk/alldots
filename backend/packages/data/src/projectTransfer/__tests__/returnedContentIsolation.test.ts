@@ -286,6 +286,40 @@ describe("what a returned project left at a person, seen from project B", () => 
     },
   );
 
+  it("leaves only the returned entries of an address text out of another project", { timeout: 120_000 }, async () => {
+    const owner = await newShareOwner(adminPool, pool);
+    const world = await twoProjects(adminPool, pool, owner);
+    const setEmails = (emails: string) =>
+      owner.world.run(() =>
+        owner.world.cp.updateItem({
+          databaseId: owner.world.databaseId("people"),
+          itemId: world.person,
+          propertiesPatch: { emails },
+        }),
+      );
+    // With no address of the owner's, the return fills the field with what the member wrote.
+    await setEmails("");
+    const a = await shareA(adminPool, pool, world);
+    await memberWorksInA(pool, a);
+    await clearQueue(adminPool);
+    await endA(pool, world);
+    const returned = `${OWNED.email}, ${PLANTED.email}`;
+    expect(await properties(owner.tenantId, world.person)).toMatchObject({ emails: returned });
+
+    const b = await shareB(adminPool, pool, world);
+    const inB = await copyIn(adminPool, b, world.person);
+    expect(await properties(b.spaceId, inB)).not.toHaveProperty("emails");
+
+    await setEmails(`${returned}, own.second@green.example`);
+    await drainSyncJobs(adminPool, pool);
+    expect(await properties(b.spaceId, inB)).toMatchObject({ emails: "own.second@green.example" });
+
+    const again = await shareA(adminPool, pool, world);
+    expect(await properties(again.shared.spaceId, again.person)).toMatchObject({
+      emails: `${returned}, own.second@green.example`,
+    });
+  });
+
   it("lets a company the owner unlinks and links again cross", { timeout: 120_000 }, async () => {
     const { owner, world, b } = await returnedAndSharedWithB("B was shared all the time");
     const { rows } = await adminPool.query<{ id: string }>(

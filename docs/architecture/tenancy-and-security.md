@@ -368,7 +368,7 @@ The move makes the space `deleting`, which answers them as a space that does not
 - **What a copy never takes along.** No copy, whatever project it is made for, takes a returned page or anything under
   it. A copy made for another project also leaves out the values a return filled into a field and the companies it
   linked (`project_returned_values`); a copy for the project they came from gets those values and companies. A value the
-  owner removes and enters anew is theirs and goes to every project.
+  owner removes and enters anew is theirs and goes to every project. `lastContact` is never left out.
 - **The space is left empty.** The purge of a space whose project went back first checks for an item or a database that
   the seed did not make. When there is one it logs `project_space_not_empty` and purges nothing in that run: it moves
   what is left the same way for an `active` owner, and waits while the account is not active. It also waits, logging

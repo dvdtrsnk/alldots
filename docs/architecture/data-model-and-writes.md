@@ -139,7 +139,8 @@ RLS in [tenancy-and-security.md](tenancy-and-security.md). Paths are relative to
     the project is shared. The copy follows while the original is live and its owner writes in the space; a copy in the
     trash is left alone.
   - The return of a shared project writes no document of a person's or company's original and no value the original
-    already has. It fills an empty field or links a company and records that in `project_returned_values`; what differs
+    already has, but a later `lastContact`, which replaces the earlier one and is not recorded. Otherwise it fills an
+    empty field or links a company and records that in `project_returned_values`; what differs
     goes to a returned page (`project_returned_pages`, see _Subpages_). A write of the item or of its company link
     deletes, in its own transaction, the rows whose value or link is gone (`sharedCopyHooks.ts`), and `page.duplicate`
     of a returned page adds the duplicate's row.
@@ -713,8 +714,9 @@ decision and its rejected alternatives are in
   on first use under an advisory lock (`data/docs/pagesDatabase.ts`). Its address is
   `alldots://page/<itemId>`.
 - Its system-owned `parentItemId` (text, not a relation) names the host or parent page. Only the
-  creation owner (`createSubpage`) sets it, and the return of a shared project on the returned pages it makes
-  (`projectTransfer/foldCopies.ts`, `createReturnedPages`); nothing reparents pages. A page is never its own ancestor.
+  creation owner (`createSubpage`) sets it, and `projectTransfer/` where it copies subpages (`parts/pages.ts`,
+  `copyRecord.ts`), makes returned pages (`foldCopies.ts`) and repoints a page under a folded copy to its original
+  (`returnMove.ts`). No user operation reparents a page. A page is never its own ancestor.
 - The `page` block's `text` in the parent document is the title's source of truth; the Pages item's
   `title` is a mirror written by `page.rename` and the debounced `pageTitleMirror` job, both under
   owner process `pages`. Trash, export, search and breadcrumbs read the mirror.
