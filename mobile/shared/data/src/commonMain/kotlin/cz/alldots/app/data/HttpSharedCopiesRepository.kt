@@ -120,18 +120,17 @@ internal class HttpSharedCopiesRepository(
         copies.copies(anew = true).of(originalId).keys
 
     override suspend fun takeOut(
-        tenant: Tenant,
+        item: ItemAddress,
         spaceId: String,
-        itemId: String,
         propertyKey: String,
         targetId: String,
         recordId: String,
     ): RepositoryResult<Unit> {
         // A record of a space is the copy itself; the person's original names its copy there.
-        val copyId = if (tenant.spaceId != null) recordId else copies.copies(anew = false).of(recordId)[spaceId]
-        val edge = "/api/items/${itemId.encodeURLPathPart()}/relations/${propertyKey.encodeURLPathPart()}/" +
+        val copyId = if (item.tenant.spaceId != null) recordId else copies.copies(anew = false).of(recordId)[spaceId]
+        val edge = "/api/items/${item.itemId.encodeURLPathPart()}/relations/${propertyKey.encodeURLPathPart()}/" +
             targetId.encodeURLPathPart()
-        val removed = api(tenant).send(HttpMethod.Delete, edge, goesLast = true).ignoreBody()
+        val removed = api(item.tenant).send(HttpMethod.Delete, edge, goesLast = true).ignoreBody()
         if (removed is RepositoryResult.Content) api(Tenant.Space(spaceId)).forgetRecords(setOfNotNull(copyId))
         return removed
     }

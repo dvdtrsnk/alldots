@@ -112,13 +112,6 @@ internal class SyncPositions(
         return Caught(change, mail) { answer?.let { keep(space, it.cursor, askedBy) } }
     }
 
-    /** What may be gone of the mail of [space]; all of it when the server could not tell the changes. */
-    private fun mailGone(space: String?, unknown: Boolean, changes: List<SyncChangeDto>): MailGone? = when {
-        space == null -> null
-        unknown -> MailGone.All
-        else -> mailGoneOf(changes)
-    }
-
     private fun keep(space: String?, cursor: String, askedBy: String?) {
         if (askedBy == account() && askedBy == cursorsOf) cursors[space] = cursor
     }
@@ -137,4 +130,11 @@ internal class SyncPositions(
         }
         return true
     }
+}
+
+/** What may be gone of the mail of [space]; all of it when the server could not tell the changes. */
+private fun mailGone(space: String?, unknown: Boolean, changes: List<SyncChangeDto>): MailGone? = when {
+    space == null -> null
+    unknown -> MailGone.All
+    else -> mailGoneOf(changes)
 }

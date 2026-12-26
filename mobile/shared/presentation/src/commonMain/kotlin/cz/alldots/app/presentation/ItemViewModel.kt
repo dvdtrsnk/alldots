@@ -15,10 +15,10 @@ import cz.alldots.app.domain.FindRelationTargets
 import cz.alldots.app.domain.ItemDetail
 import cz.alldots.app.domain.ItemMoveRepository
 import cz.alldots.app.domain.ItemTenants
-import cz.alldots.app.domain.PROJECTS_DATABASE_KEY
 import cz.alldots.app.domain.LoadItemDetail
 import cz.alldots.app.domain.LoadProjectContext
 import cz.alldots.app.domain.MoveProject
+import cz.alldots.app.domain.PROJECTS_DATABASE_KEY
 import cz.alldots.app.domain.PROJECT_PARENT_KEY
 import cz.alldots.app.domain.PersonalLinksRepository
 import cz.alldots.app.domain.ProjectMoveOutcome
@@ -123,7 +123,7 @@ class ItemViewModel internal constructor(
     private val bringing = bringFlow(viewModelScope, choices, { asked -> update { it.copy(bring = asked) } }) { kind ->
         update { it.copy(writeFailure = ItemWriteFailure(null, kind)) }
     }
-    private val records = ItemRecordFlow(viewModelScope, host, copies, reads, itemId, ::loadQuietly) { detail }
+    private val records = ItemRecordFlow(host, copies, reads, itemId, ::loadQuietly) { detail }
     private val reader = reads
     private val choiceFlow = ItemChoiceFlow(host, reads, writes, { detail }, ::isBlocked) { key, call ->
         // A choice added is set on the item, which the edits that wait then saw.

@@ -650,11 +650,8 @@ class MergedCollectionReads(
             is RepositoryResult.Failure -> return read
             is RepositoryResult.Content -> read.value
         }
-        val below = if (copies.of(itemId).isEmpty()) {
-            projects.associateBy { Tenant.Space(it.space.id) as Tenant }
-        } else {
-            emptyMap()
-        }
+        val below = if (copies.of(itemId).isEmpty()) projects.associateBy { Tenant.Space(it.space.id) as Tenant }
+        else emptyMap()
         val projectMail = mutableListOf<RelatedCollection>()
         val asked = targets.entries.toList()
         val answers = shared.reads.send(
@@ -678,11 +675,12 @@ class MergedCollectionReads(
                     projects.firstOrNull { Tenant.Space(it.space.id) == target.key }?.let { unavailable += it.name }
                     emptyList()
                 }
-
             }
             val project = below[target.key]
             val mailDatabase = schema.database(THREADS_KEY)
-            val (mail, ordinary) = found.partition { it.databaseKey == THREADS_KEY && project != null && mailDatabase != null }
+            val (mail, ordinary) = found.partition {
+                it.databaseKey == THREADS_KEY && project != null && mailDatabase != null
+            }
             if (project != null && mailDatabase != null) {
                 mail.forEach { row ->
                     val ref = ProjectMailRef(project.space.id, target.value, project.name)
@@ -697,7 +695,8 @@ class MergedCollectionReads(
                 is RepositoryResult.Content -> unavailable += read.value
             }
         }
-        return RepositoryResult.Content(RelatedAnswer(merged.values.toList() + projectMail.sortedBy { it.projectMail?.projectName }, unavailable.toList()))
+        val mail = projectMail.sortedBy { it.projectMail?.projectName }
+        return RepositoryResult.Content(RelatedAnswer(merged.values.toList() + mail, unavailable.toList()))
     }
 
     /**

@@ -578,8 +578,7 @@ private class KeptReads(
             response.status == NOT_FOUND_STATUS || response.itemMoved() != null -> {
                 // Before the answer itself is forgotten: it may tell what else is of the same conversation.
                 if (response.status == NOT_FOUND_STATUS) {
-                    itemGoneByNotFound(key)?.let { (space, gone) -> store.purgeRecords(account, space, gone) }
-                    mailGoneByNotFound(key)?.let { (space, gone) -> store.purgeMail(account, space, gone) }
+                    purgeMissing(account, key)
                 }
                 store.answers.forget(account, key)
                 state.locked { state.freshness.forgot(account, key) }
@@ -595,6 +594,11 @@ private class KeptReads(
                 ReadAnswer(response, sent.acknowledged)
             }
         }
+    }
+
+    private suspend fun purgeMissing(account: String, key: String) {
+        itemGoneByNotFound(key)?.let { (space, gone) -> store.purgeRecords(account, space, gone) }
+        mailGoneByNotFound(key)?.let { (space, gone) -> store.purgeMail(account, space, gone) }
     }
 
     /**

@@ -109,9 +109,7 @@ internal fun ItemDetailsAction.ignoredBy(screen: ScreenViewModel<*, *, *>, readO
  * travel time, answer and private note, and end the question about a series that was asked before.
  */
 private fun ItemDetailsAction.allowedWhenReadOnly(): Boolean = when (this) {
-    ItemDetailsAction.Retry,
-    ItemDetailsAction.DismissNotice,
-    ItemDetailsAction.LoadChoices,
+    ItemDetailsAction.Retry, ItemDetailsAction.DismissNotice, ItemDetailsAction.LoadChoices,
     is ItemDetailsAction.SearchProjects,
     is ItemDetailsAction.OpenPerson,
     ItemDetailsAction.DismissMove,
@@ -134,11 +132,8 @@ private fun ItemDetailsAction.allowedWhenReadOnly(): Boolean = when (this) {
     ItemDetailsAction.DismissShareRefusal,
     is ItemDetailsAction.AcceptMerge,
     is ItemDetailsAction.DismissMerge,
-    ItemDetailsAction.DismissMergeRefusal,
-    ItemDetailsAction.ConfirmMove,
-    ItemDetailsAction.ConfirmBring,
-    ItemDetailsAction.LinkOnlyForMe,
-    ItemDetailsAction.DismissBring,
+    ItemDetailsAction.DismissMergeRefusal, ItemDetailsAction.ConfirmMove, ItemDetailsAction.ConfirmBring,
+    ItemDetailsAction.LinkOnlyForMe, ItemDetailsAction.DismissBring,
     is ItemDetailsAction.SetHabit,
     is ItemDetailsAction.SetTitle,
     ItemDetailsAction.ToggleDone,

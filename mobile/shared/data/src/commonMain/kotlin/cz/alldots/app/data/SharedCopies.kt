@@ -55,10 +55,7 @@ internal class SharedCopies(private val api: AuthenticatedApi, private val state
     fun rememberMade(): (CopyDto) -> Unit {
         val cache = states.of(Tenant.Personal).copies
         return { copy ->
-            while (true) {
-                val current = cache.load() ?: break
-                if (cache.compareAndSet(current, CopyList(current.copies + copy))) break
-            }
+            cache.change { current -> current?.let { CopyList(it.copies + copy) } }
         }
     }
 }

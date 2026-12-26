@@ -237,10 +237,20 @@ class CollectionViewModel internal constructor(
         val spaceId = own.spaceId
         val projectId = recordProject()
         val named = (action as? CollectionAction.Write.Create)?.takeIf { state.value.header?.key == HEALTH_RECORDS }
-        if (asking == null || source == null || spaceId == null || projectId == null || named == null) return false
-        val title = named.title.trim()
-        if (title.isNotEmpty() && !state.value.creating) createOwnRecord(asking, source, spaceId, projectId, title)
-        return true
+        return when {
+            asking == null -> false
+            source == null -> false
+            spaceId == null -> false
+            projectId == null -> false
+            named == null -> false
+            else -> {
+                val title = named.title.trim()
+                if (title.isNotEmpty() && !state.value.creating) {
+                    createOwnRecord(asking, source, spaceId, projectId, title)
+                }
+                true
+            }
+        }
     }
 
     private fun createOwnRecord(

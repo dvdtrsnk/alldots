@@ -294,7 +294,6 @@ class MergedCollectionWrites(
         val back = personal.database(targetKey)?.properties.orEmpty()
             .filter { it.kind == PropertyKind.RELATION && it.targetDatabaseId == sourceId }
         return (back.firstOrNull { it.key in CONTEXT_RELATIONS } ?: back.firstOrNull())?.key
-
     }
 
     override suspend fun unlinkValue(itemId: String, propertyKey: String): RepositoryResult<Unit> =
