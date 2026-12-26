@@ -45,12 +45,7 @@ import {
   resetDatabase,
   storeCredential,
 } from "@alldots/data/testSupport";
-import {
-  backendPid,
-  countBackendsWaitingForLock,
-  holdTableWrites,
-  waitForBackendBlockedBy,
-} from "@alldots/data/testSupport/lockWaits";
+import { backendPid, holdTableWrites, waitForBackendBlockedBy } from "@alldots/data/testSupport/lockWaits";
 import {
   allowLoopbackOutboundForTests,
   startHttpContractServer,
@@ -58,6 +53,7 @@ import {
 } from "@alldots/data/testSupport/mcpContractServers";
 import type { ModuleRegistry } from "@alldots/module-registry";
 import { AGENT_TASK_NAMES, CORE_TASK_NAMES, runOnce } from "@alldots/queue";
+import type * as AlldotsData from "@alldots/data";
 import { createAgentsActionRegistry } from "../actionRegistryComposition.js";
 import { mcpModelToolName } from "../agentSessionComposition.js";
 import { createAgentRunTask, createRunAgentForHeartbeats } from "../agentRunTasks.js";
@@ -65,6 +61,18 @@ import { createInFlightAgentRuns } from "../inFlightAgentRuns.js";
 import type { GatewayModel } from "../modelComposition.js";
 import { createSempMessageTask } from "../sempMessageTask.js";
 import { systemPromptOf } from "./transcriptContext.js";
+
+/** While set, the runtime reads its run through this pool, so that a case knows which backend that read is. */
+const runReads = vi.hoisted((): { pool: Pool | undefined } => ({ pool: undefined }));
+
+vi.mock("@alldots/data", async (importOriginal) => {
+  const actual = await importOriginal<typeof AlldotsData>();
+  return {
+    ...actual,
+    getAgentRun: (...[client, ...rest]: Parameters<typeof actual.getAgentRun>) =>
+      actual.getAgentRun(runReads.pool ?? client, ...rest),
+  };
+});
 
 /**
  * The agent of a space project, run as `alldots-agents` runs it, on the runtime role pool. Only the model is faux.
@@ -1064,6 +1072,15 @@ describe("a transfer of the space's ownership while its agent writes", () => {
     const itemId = await createTask();
     const heartbeat = await createAgentHeartbeat(await createProject());
     await fireAsEditor(heartbeat);
+    const callPool = await createRuntimeRolePool(admin, "alldots_data", { max: 1 });
+    const callPid = await runInTenant(spaceId, async () => {
+      const client = await callPool.connect();
+      try {
+        return await backendPid(client);
+      } finally {
+        client.release();
+      }
+    });
     // The transfer stops at its last write, with the roles and the runs already changed.
     const held = await holdTableWrites(admin, "project_mcp_grants");
     const [calling, transferWaits] = [signal(), signal()];
@@ -1090,17 +1107,27 @@ describe("a transfer of the space's ownership while its agent writes", () => {
       );
       await calling.promise;
       transferring = transfer(ownerId, editorId);
-      await waitForBackendBlockedBy(admin, held.pid);
+      const transferPid = await waitForBackendBlockedBy(admin, held.pid);
+      // The call starts by reading its run. The run's own delta and event writes wait for the transfer too, on other
+      // connections, so the wait is for this one.
+      runReads.pool = callPool;
       transferWaits.resolve();
-      // The call waits for the transfer, and so may the run's own live delta or event write, which look the same in
-      // Postgres: any number of them beside the transfer will do.
-      await vi.waitFor(async () => expect(await countBackendsWaitingForLock(admin)).toBeGreaterThan(1), {
-        timeout: 20_000,
-      });
+      await vi.waitFor(
+        async () => {
+          const { rows } = await admin.query("SELECT 1 WHERE $1::int = ANY(pg_blocking_pids($2))", [
+            transferPid,
+            callPid,
+          ]);
+          expect(rows).toHaveLength(1);
+        },
+        { timeout: 20_000 },
+      );
     } finally {
       transferWaits.resolve();
       await held.release();
       await Promise.all([transferring, working]);
+      runReads.pool = undefined;
+      await callPool.end();
     }
 
     expect(afterCall).toEqual([false, false]);
