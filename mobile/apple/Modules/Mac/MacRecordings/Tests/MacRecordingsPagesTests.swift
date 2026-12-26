@@ -42,4 +42,11 @@ final class MacRecordingsPagesTests: XCTestCase {
         store.skip(-15)
         XCTAssertEqual(model.actions, [.seek(seconds: 60), .seek(seconds: 0), .seek(seconds: 35)])
     }
+
+    func testAPageOfATenantHasNoPageYet() {
+        let models = ScriptedScreenModelFactory()
+        for page in [MacDestination.transcript(recordingId: "r", spaceId: "s"), .meeting(eventId: "e", spaceId: "s")] {
+            XCTAssertNil(MacRecordingsPages.view(for: page, models: models), "\(page)")
+        }
+    }
 }

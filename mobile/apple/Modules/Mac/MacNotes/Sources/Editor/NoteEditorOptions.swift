@@ -13,6 +13,8 @@ struct NoteEditorOptions {
     var offersSubpages = false
     /// The identity of the note, by which copied subpages know the note they came from.
     var noteId = ""
+    /// The tenant of the page the note is on, which its links and subpages are opened in.
+    var spaceId: String?
     /// Whether the note is kept as text by its owner, who saves it.
     var keepsText = false
     /// Whether the note is a part of a page, which stays when the note is gone.

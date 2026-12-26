@@ -52,6 +52,28 @@ public final class MacRecents: ObservableObject {
 
     func page(_ destination: MacDestination) -> Page? { pages.first { $0.destination == destination } }
 
+    /// Replaces and takes out the pages as `change` says; of two that then show the same, the first one stays.
+    func change(_ change: (MacDestination) -> MacPageChange) {
+        var isChanged = false
+        let changed = pages.compactMap { page -> Page? in
+            switch change(page.destination) {
+            case .stays: return page
+            case .becomes(let destination):
+                isChanged = true
+                titles[page.destination] = nil
+                return Page(destination: destination, title: page.title, icon: page.icon)
+            case .goes:
+                isChanged = true
+                titles[page.destination] = nil
+                return nil
+            }
+        }
+        guard isChanged else { return }
+        var listed: Set<MacDestination> = []
+        pages = changed.filter { listed.insert($0.destination).inserted }
+        save()
+    }
+
     func clear() {
         titles = [:]
         pages = []

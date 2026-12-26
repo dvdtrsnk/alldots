@@ -81,6 +81,8 @@ extension NoteEditor {
     }
 
     func focusChanged(_ isFocused: Bool) {
+        // Nothing is sent during a composition of an input method, so it ends with the caret.
+        if !isFocused, textView.hasMarkedText() { textView.unmarkText() }
         self.isFocused = isFocused
         if !isFocused {
             blockSelection = nil

@@ -87,8 +87,8 @@ CollectionsFeature, TasksFeature -> CoreKit, DesignSystem, ItemMoves, NoteEditor
 InboxFeature, JournalFeature -> CoreKit, DesignSystem, NoteEditor
 NotesFeature      -> CoreKit, NoteEditor
 MacKit            -> CoreKit, DesignSystem
-MacShell, MacNotes, MacSettings, MacSharing, MacMail, MacSemp, MacHabits, MacSleep -> CoreKit, DesignSystem, MacKit
-MacCalendar       -> CoreKit, DesignSystem, ItemMoves, MacKit
+MacNotes, MacSettings, MacSharing, MacMail, MacSemp, MacHabits, MacSleep -> CoreKit, DesignSystem, MacKit
+MacShell, MacCalendar -> CoreKit, DesignSystem, ItemMoves, MacKit
 MacInbox, MacJournal -> CoreKit, DesignSystem, MacKit, MacNotes
 MacTasks, MacCollections, MacRecordings -> CoreKit, DesignSystem, ItemMoves, MacKit, MacNotes
 AlldotsMac (the Mac app) -> CoreKit, Dependencies, DesignSystem, every Mac module
@@ -100,7 +100,8 @@ NoteEditorTests       -> NoteEditor, CoreKit
 ItemMovesTests        -> ItemMoves, CoreKit
 <X>FeatureTests       -> <X>Feature, CoreKit   (one per feature module)
 AlldotsTests          -> Alldots, CoreKit, DesignSystem, OverviewFeature, SempFeature, NavigatorUI
-Mac<X>Tests           -> Mac<X>, CoreKit, MacKit   (MacInboxTests also MacNotes)
+Mac<X>Tests           -> Mac<X>, CoreKit, MacKit   (MacInboxTests also MacNotes; MacKitTests, MacShellTests,
+                         MacNotesTests and MacCollectionsTests also DesignSystem)
 AlldotsMacTests       -> AlldotsMac, CoreKit, MacKit, MacRecordings, MacShell
 AlldotsUITests        -> Alldots (the app under test; it imports none of its modules)
 ```
@@ -171,7 +172,10 @@ iPhone and iPad app; the Mac app differs in this:
   was opened from: it goes behind with that page and comes back with it. The three places
   of a window (page, peek, Semp panel) are always in the view and only hide, so no draft
   goes when the window gets narrow. `MacWindows` stores the windows
-  (`MacWindowSnapshot`) and opens them again after a relaunch.
+  (`MacWindowSnapshot`) and opens them again after a relaunch. The shell follows what moved
+  to another tenant and what was lost in all windows and in the pages visited lately
+  (`MacMoves`): a moved page is made anew, in the new tenant, once nothing holds it, and a
+  lost one goes at once. A new field that takes text is therefore marked with `holdsScreen`.
 - A command of the page in front wins over an item of the menu bar with the same
   keys. The commands of a page go with its view (`MacPageContext.removeCommands`), and they
   rest while a panel of the shell, a sheet or another window is in front; ⌘⌫ and ⌘ with an
@@ -190,26 +194,30 @@ iPhone and iPad app; the Mac app differs in this:
   out, and stays when one answers that the person decided to; it tells them when the
   session ended, also when nobody was asked. A sign-out therefore always goes through
   `MacOpenWork.signOut(then:)`, never straight to the session.
-- Tests script single models in `ScriptedScreenModelFactory` and record navigation
-  with `RecordingMacNavigator`.
+- Tests script single models in `ScriptedScreenModelFactory` (those of a shared project
+  through its `space`, what moved and what was lost through its `lostSpaces`) and record
+  navigation with `RecordingMacNavigator`.
 - `MacNotifications` schedules the reminders and sets the Dock badge; the Mac has no
   silent pushes, system alarms, background tasks or App Intents.
-- Of shared projects it has the sharing sheet (`MacSharing`, "Share…" of a project) and
-  the waiting invitations, on top of the sidebar and in the Settings window. The sheet
-  takes a project id alone, and the shared layer finds the tenant; the invitations take
-  none and are answered by their own id. No `MacDestination` names a
-  tenant, so `openSharedProject` of `MacWindowModel` is the one door to a project of
-  another one, for an accepted invitation and a notification, and it shows the sharing
-  sheet. It has no other screen of a shared space, so nothing else of a space may be
-  offered there. CoreKit's `SpacesOffer` passes `offersSpaces = false` to `HomeSDK` and `DevicePushSDK`
-  on macOS, and the shared layer then lists no space to the search, the calendar, the
-  lists, the Inbox and the reminders of the personal tenant (`offeredSpaces`). An
-  effect or a notification that names an item of a space opens nothing: it must never
-  open, or be written, as one of the person's own. What the person's own Inbox and Semp
-  tell of a space is still said in words: that a card was saved into one, what an undo
-  left there, and how work handed off to one ended, whose links open web pages only.
-  The number on the Dock icon is the server's count over all of the person's tenants,
-  as on every device, so it includes requests of a space.
+- Of shared projects it has the sharing sheet (`MacSharing`, "Share…" of a project), the
+  waiting invitations, on top of the sidebar and in the Settings window, the mark and the rights
+  of a shared project in the sidebar, which lists none while no space is offered, and their
+  pages of items, collections and notes. The sheet takes a project id
+  alone, and the shared layer finds the tenant; the invitations take none and are answered
+  by their own id. A `MacDestination` names its tenant (`spaceId`, `nil` for the person's
+  own), and `contentModels` are the models of it. An area without a page for a tenant
+  answers `nil`, and the shell shows a placeholder. A link on a page of a tenant, to a related
+  item, a subproject, a new subproject or the project's agent, names no tenant.
+  `openSharedProject` of `MacWindowModel`, for an accepted
+  invitation and a notification, opens the page of the project. CoreKit's `SpacesOffer`
+  passes `offersSpaces = false` to `HomeSDK` and `DevicePushSDK` on macOS, and the shared
+  layer then merges no space into the search, the calendar, the lists, the Inbox and the
+  reminders of the personal tenant (`offeredSpaces`). A notification that names a task or an
+  event of a space opens nothing. What the person's own Inbox and Semp tell of a
+  space is still said in words: that a card was saved into one, what an undo left there, and
+  how work handed off to one ended, whose links open web pages only. The number on the Dock
+  icon is the server's count over all of the person's tenants, as on every device, so it
+  includes requests of a space.
 - Its sandbox may write a file the person names in a save panel
   (`com.apple.security.files.user-selected.read-write`), because a file of an item is
   saved where the person chooses (`FilePanel` in `MacCollections`). The recording ADR
@@ -560,7 +568,7 @@ process over `HttpPushRepository` (`shared/data`: `POST /api/push-subscriptions`
   `?page=project&id=<project>&space=<space>` (`.Project`, only with both values) or of `?page=projects` (`.Projects`)
   opens on the iPhone and iPad the profile sheet with the waiting invitations, the page of that shared project, or the
   list of all projects, each on the Overview tab over whatever sheet was open; on the Mac `project-invitations` opens
-  the settings page of the invitations, `project` opens the sharing sheet of that project and `projects` the list of
+  the settings page of the invitations, `project` opens the page of that shared project and `projects` the list of
   projects.
   A `link_href` with an `approvalRequestId` is a request of Semp that waits for approval
   (`NotificationTarget.Approval`, with the `space_id` when it belongs to a space): it opens in the Semp chat instead, on

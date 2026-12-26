@@ -140,14 +140,14 @@ export async function insertEdgeWithRoom(client: PoolClient, edge: ReturnedEdge)
 /**
  * Inserts the edges of a returned project. `own` are those between items that just came back, which the space kept
  * consistent; `touching` reach items the owner had all along and go in where there is room. A pointer whose edge is in
- * is deleted; one without room stays as a pointer.
+ * is deleted; one without room stays as a pointer. Returns the `touching` edges that were inserted.
  */
 export async function insertReturnedEdges(
   client: PoolClient,
   edges: { own: readonly ReturnedEdge[]; touching: readonly ReturnedEdge[]; pointers: readonly PointerEdge[] },
   rootId: string,
   unrestored: Unrestored,
-): Promise<void> {
+): Promise<ReturnedEdge[]> {
   // The space puts an item whose place was set elsewhere under its root again, so such a pointer goes first.
   const placedByRoot = edges.own.filter(
     (edge) =>
@@ -161,8 +161,11 @@ export async function insertReturnedEdges(
     client,
     edges.own.filter((edge) => !placedByRoot.includes(edge)),
   );
+  const linked: ReturnedEdge[] = [];
   for (const edge of edges.touching) {
-    if ((await insertEdgeWithRoom(client, edge)) === "refused") unrestored.add("item_relations");
+    const result = await insertEdgeWithRoom(client, edge);
+    if (result === "refused") unrestored.add("item_relations");
+    if (result === "inserted") linked.push(edge);
   }
   for (const pointer of edges.pointers) {
     const refused = !(await treeAllows(client, pointer)) || (await insertEdgeWithRoom(client, pointer)) === "refused";
@@ -173,6 +176,7 @@ export async function insertReturnedEdges(
   for (const edge of placedByRoot) {
     if ((await insertEdgeWithRoom(client, edge)) === "refused") unrestored.add("item_relations");
   }
+  return linked;
 }
 
 /** Whether the guards of the task and project trees let the edge of a pointer in: they run for every writer of one. */

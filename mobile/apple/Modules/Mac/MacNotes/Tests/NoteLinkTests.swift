@@ -9,26 +9,39 @@ import XCTest
 final class NoteLinkTests: XCTestCase {
 
     func testALinkOfAlldotsLeadsToItsPage() throws {
-        let cases: [(String, MacDestination?)] = [
-            ("alldots://items/i1", .item(id: "i1", databaseKey: nil)),
-            ("Alldots://PAGE/p1", .note(itemId: "p1")),
-            ("alldots://settings/x", nil), ("alldots://items/", nil), ("alldots://items", nil),
-            ("https://items/i1", nil)
+        let cases: [(String, String?, MacDestination?)] = [
+            ("alldots://items/i1", nil, .item(id: "i1", databaseKey: nil)),
+            ("Alldots://PAGE/p1", nil, .note(itemId: "p1")),
+            ("alldots://items/i1", "s", .item(id: "i1", databaseKey: nil, spaceId: "s")),
+            ("alldots://page/p1", "s", .note(itemId: "p1", spaceId: "s")),
+            ("alldots://settings/x", nil, nil), ("alldots://items/", nil, nil), ("alldots://items", "s", nil),
+            ("https://items/i1", nil, nil)
         ]
-        for (address, destination) in cases {
-            XCTAssertEqual(NoteLink.destination(try XCTUnwrap(URL(string: address))), destination, address)
+        for (address, spaceId, destination) in cases {
+            let url = try XCTUnwrap(URL(string: address))
+            XCTAssertEqual(NoteLink.destination(url, in: spaceId), destination, address)
         }
     }
 
     func testTheWayToASubpageLeadsToTheDetailsOfItsItem() {
         let day = JournalPageRef(kind: .day, period: "2026-12-22")
-        let cases: [(NoteEditorPathStep, MacDestination)] = [
-            (NoteEditorPathStep(itemId: "t", title: "", databaseKey: "tasks"), .item(kind: .task, id: "t")),
-            (NoteEditorPathStep(itemId: "e", title: "", databaseKey: "events"), .item(kind: .event, id: "e")),
-            (NoteEditorPathStep(itemId: "p", title: "", databaseKey: "pages"), .note(itemId: "p")),
-            (NoteEditorPathStep(itemId: "d", title: "", databaseKey: "journal", journalPage: day), .journal(day))
+        let task = NoteEditorPathStep(itemId: "t", title: "", databaseKey: "tasks")
+        let event = NoteEditorPathStep(itemId: "e", title: "", databaseKey: "events")
+        let page = NoteEditorPathStep(itemId: "p", title: "", databaseKey: "pages")
+        let diary = NoteEditorPathStep(itemId: "d", title: "", databaseKey: "journal", journalPage: day)
+        let cases: [(NoteEditorPathStep, String?, MacDestination)] = [
+            (task, nil, .item(kind: .task, id: "t")),
+            (event, nil, .item(kind: .event, id: "e")),
+            (page, nil, .note(itemId: "p")),
+            (diary, nil, .journal(day)),
+            (task, "s", .item(kind: .task, id: "t", spaceId: "s")),
+            (page, "s", .note(itemId: "p", spaceId: "s")),
+            // The diary is the person's own.
+            (diary, "s", .journal(day))
         ]
-        for (step, destination) in cases { XCTAssertEqual(NoteLink.destination(step), destination, step.itemId) }
+        for (step, spaceId, destination) in cases {
+            XCTAssertEqual(NoteLink.destination(step, in: spaceId), destination, step.itemId)
+        }
     }
 
     func testOnlyAWebAndAMailAddressAreHandedToTheSystem() {

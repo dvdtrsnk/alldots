@@ -1,11 +1,12 @@
 // Daily sweep: a Pages item whose parent's document holds no `page` block for it is trashed through the choke point,
-// so it stays restorable.
+// so it stays restorable. A page a sharing left at a person or company has no block and is left alone.
 import type { Pool, PoolClient } from "pg";
 import { readPageBlocks } from "@alldots/block-model";
 import { getDatabaseByModuleId } from "../chokePoint/databasesStore.js";
 import { getItemsByIds, lockItemById } from "../chokePoint/itemsStore.js";
 import { itemDeleteWithClient } from "../chokePoint/itemTrash.js";
 import { withTransaction } from "../db/pool.js";
+import { notReturnedPageSql } from "../projectTransfer/returnedPagesStore.js";
 import { createActionQueueAffinity } from "../scheduler/actions.js";
 import { forEachActiveTenant } from "../tenancy/forEachActiveTenant.js";
 import { loadDocWithClient } from "./docPersistence.js";
@@ -42,7 +43,7 @@ async function listCandidatePages(
     `SELECT pg.id, pg.properties->>'parentItemId' AS parent_item_id
        FROM items pg
        JOIN docs d ON d.item_id::text = pg.properties->>'parentItemId' AND d.kind = 'page'
-      WHERE pg.database_id = $1 AND pg.deleted_at IS NULL
+      WHERE pg.database_id = $1 AND pg.deleted_at IS NULL AND ${notReturnedPageSql("pg")}
         AND COALESCE(d.last_edited_at, d.created_at) <= now() - make_interval(secs => $2::int)
         AND ($3::text IS NULL OR (pg.properties->>'parentItemId', pg.id) > ($3::text, $4::uuid))
       ORDER BY pg.properties->>'parentItemId', pg.id
@@ -93,7 +94,7 @@ async function orphansOfParent(
 async function trashOrphans(client: PoolClient, pagesDatabaseId: string, pageIds: readonly string[]): Promise<number> {
   const { rows } = await client.query<{ id: string; parent_item_id: string | null }>(
     `SELECT id, properties->>'parentItemId' AS parent_item_id FROM items
-      WHERE database_id = $1 AND id = ANY($2::uuid[]) AND deleted_at IS NULL
+      WHERE database_id = $1 AND id = ANY($2::uuid[]) AND deleted_at IS NULL AND ${notReturnedPageSql("items")}
       ORDER BY id
       FOR NO KEY UPDATE`,
     [pagesDatabaseId, pageIds],

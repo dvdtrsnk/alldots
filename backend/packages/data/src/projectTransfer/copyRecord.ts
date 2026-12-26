@@ -30,6 +30,7 @@ import {
   withdrawCopyOffer,
   type CopyRow,
 } from "./copiesStore.js";
+import { crossingEdgeSql, readWithheldValues, withoutWithheld } from "./returnedValuesStore.js";
 import { encodeDoc, listSubpageTree, presentState, repointPageBlocks } from "./pageDocs.js";
 import { readSystemSchema, requireDatabaseId, type SystemSchema } from "./systemSchema.js";
 
@@ -62,14 +63,15 @@ export interface Original {
 }
 
 /**
- * A live person or company of the tenant in scope; `null` when it is gone, in the trash or neither. `selfPerson` is
- * read by name alone, without companies or notes.
+ * What may cross to the project of `projectId` of a live person or company of the tenant in scope; `null` when it is
+ * gone, in the trash or neither. `selfPerson` is read by name alone, without companies or notes. Its row stays locked,
+ * so no return and no write of it or its links comes between the reads.
  */
-export async function readOriginal(client: PoolClient, id: string): Promise<Original | null> {
+export async function readOriginal(client: PoolClient, id: string, projectId: string | null): Promise<Original | null> {
   const schema = await readSystemSchema(client);
   const { rows } = await client.query<{ database_id: string; properties: Record<string, unknown> }>(
     `SELECT database_id, properties FROM items
-      WHERE tenant_id = app_tenant_default() AND id = $1 AND deleted_at IS NULL`,
+      WHERE tenant_id = app_tenant_default() AND id = $1 AND deleted_at IS NULL FOR NO KEY UPDATE`,
     [id],
   );
   const item = rows[0];
@@ -79,13 +81,14 @@ export async function readOriginal(client: PoolClient, id: string): Promise<Orig
   );
   if (!kind) return null;
   const self = kind === "person" && (await getSelfPersonId(client)) === id;
-  const values = self ? { name: item.properties.name } : item.properties;
+  const withheld = await readWithheldValues(client, projectId, [id]);
+  const values = withoutWithheld(self ? { name: item.properties.name } : item.properties, withheld.get(id));
   return {
     kind,
     id,
     values,
     options: await readOptions(client, item.database_id, COPY_DATABASES[kind], values),
-    companies: kind === "person" && !self ? await readCompanies(client, schema, id) : [],
+    companies: kind === "person" && !self ? await readCompanies(client, schema, id, projectId) : [],
     pages: self ? [] : await readPages(client, id),
   };
 }
@@ -117,6 +120,7 @@ async function readCompanies(
   client: PoolClient,
   schema: SystemSchema,
   personId: string,
+  projectId: string | null,
 ): Promise<Original["companies"]> {
   const definition = schema.properties.get("people.companies")?.definition;
   if (!definition) return [];
@@ -126,8 +130,9 @@ async function readCompanies(
     `SELECT i.id, i.deleted_at IS NULL AS live FROM item_relations edge
        JOIN items i ON i.tenant_id = edge.tenant_id AND i.id = edge.${theirs}
       WHERE edge.tenant_id = app_tenant_default() AND edge.relation_definition_id = $1 AND edge.${mine} = $2
+        AND ${crossingEdgeSql("edge", 3)}
       ORDER BY i.id FOR NO KEY UPDATE OF i`,
-    [definition.id, personId],
+    [definition.id, personId, projectId],
   );
   return rows;
 }
@@ -200,6 +205,8 @@ export type Written = { originalId: string; offer: Record<string, unknown> } & (
 export interface OfferInput {
   spaceTenantId: string;
   originalId: string;
+  /** The project of the space, by which what another project wrote into an original is left out. */
+  projectId: string | null;
   /** Whether an original that has no copy gets one. */
   create: boolean;
   /** Copies that are no longer in the space, whose rows are forgotten so they are made anew. */
@@ -212,13 +219,13 @@ export interface OfferInput {
  * write: the original is gone or in the trash, or it has no copy and is to get none.
  */
 export async function offerCopies(client: PoolClient, input: OfferInput): Promise<CopyPlan | null> {
-  const { spaceTenantId, originalId, gone } = input;
+  const { spaceTenantId, originalId, projectId, gone } = input;
   // Two runs for one original offer one after the other.
   await client.query(
     "SELECT id FROM items WHERE tenant_id = app_tenant_default() AND id = $1 AND deleted_at IS NULL FOR UPDATE",
     [originalId],
   );
-  const original = await readOriginal(client, originalId);
+  const original = await readOriginal(client, originalId, projectId);
   if (!original) return null;
 
   const main = (await lockRows(client, spaceTenantId, [originalId], gone)).get(originalId);
@@ -241,7 +248,7 @@ export async function offerCopies(client: PoolClient, input: OfferInput): Promis
     let record: PlannedRecord | null = null;
     const unconfirmed = row !== undefined && row.offer !== null;
     if (unconfirmed || (!pendingOnly && !row && live && !linked)) {
-      const company = await readOriginal(client, id);
+      const company = await readOriginal(client, id, projectId);
       if (company) {
         const part = { spaceTenantId, original: company, row, pendingOnly: unconfirmed, gone, edges: null };
         record = await planRecord(client, part);
