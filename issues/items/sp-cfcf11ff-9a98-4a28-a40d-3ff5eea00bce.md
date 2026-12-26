@@ -10,10 +10,10 @@ parent: "sp-5c245428-a287-4510-a69a-8b09b356ad28"
 assignees: []
 milestone: null
 createdAt: "2026-12-25T12:10:07.592Z"
-updatedAt: "2026-12-25T18:00:04.650Z"
+updatedAt: "2026-12-26T04:01:38.517Z"
 closedAt: null
 source: null
-approval: {"specSha256":"1a524a4ad72c44a0d8a1273c90c3e4c9e857ebd4c35bf64c190a369cdf9fb3e4","source":"repository","actor":"claude-delegated-by-david","at":"2026-12-25T18:00:04.650Z"}
+approval: {"specSha256":"499f33606c53216417b9ad3ab8930c19683eba4a04ea353861694798e85fb812","source":"repository","actor":"claude-delegated-by-david","at":"2026-12-26T04:01:38.517Z"}
 resolution: null
 ---
 **Blocked by:** sp-80e30530-0b02-4807-9faf-954a102c7921, sp-20cf1b6b-a500-4791-b4bb-f03bd0b4b200, sp-b76a935d-a98e-49ac-8805-76eccab2315e, sp-934e82ab-8cce-41ce-bf16-b8a050c7ed08
@@ -28,7 +28,7 @@ Paths are under `backend/packages/data/src/` unless they start with `backend/` o
 ### 1. Into the space
 
 - The set: every live thread with an edge `Threads.project` to a project of the set. The move makes the pointer it makes for any personal item (sp-6ba8b9a9-92b6-4773-9fdb-4be2ed46ddca); no row of mail crosses in the move itself.
-- The settle step `shareProjectMail`, after the invitations, adds each of these threads through sp-20cf1b6b-a500-4791-b4bb-f03bd0b4b200's `shareMailThread` as the owner, 50 threads per run, repeatable. An edge between the thread and a task, or a file, that moved becomes an edge of the copy.
+- The settle step `shareProjectMail`, after the invitations, adds each of these threads as the owner, in the way of the add of sp-20cf1b6b-a500-4791-b4bb-f03bd0b4b200 (section 2): it marks the pointer pending, and `shareMailThread` opens the source and copies. 50 threads per run, repeatable; a pointer whose source is there or was taken out is not marked again. An edge between the thread and a task, or a file, that moved becomes an edge of the copy.
 - The preview counts them as `shared.mailThreads` with the same query. A project moved in later by sp-929bcb78-87d6-4d43-9da6-a271f6aca09d does the same.
 - A thread assigned to the project between the move and the settle step is found by its pointer; mail triage gives none any more (sp-41f3c6c4-a290-4515-abc1-f8bf775523ed).
 

@@ -102,6 +102,33 @@ sp-e041f496-0481-4f23-9964-e2b9ced3bb7f is blocked by this issue, so between the
 - ````` - An invited member's Semp finds a word ````` became ````` - Kept mail with an instruction in its subject and its body is marked in each way that section 3 lists, one test each: `item.get`, `database.query`, `view.query` and `database.facets`; a search for a word of the body; `relation.list` and `relation.related` of the project and of a person; an `item.patch` of the conversation; `mail.search`; a draft that quotes it, made, changed, read with `item.get` and `database.query`, and attached as a reference, and no longer once it is sent; the transcript of a saved recording; a conversation, a mail, a text attachment, an image and a saved file as references, in the turn that sends them and in a history built again; the prompt of the project's agent. The generic operations and `mail.search` are tested in a member's chat and with the project's agent. `mail.thread.get` has one mark, not two, and an answer from the personal tenant alone has none, unless it holds such a draft.⏎- An invited member's Semp finds a word `````
 - ````` mail/mailAgentTools}.ts, ````` became ````` mail/mailAgentTools,mail/mailDraftRefExpansion,mail/mailDraftsStore}.ts, `````
 
+## An add that stops between its two tenants (2026-12-26)
+
+Question: the add writes in two tenants, so it can stop between them. What is written first, and who finishes it? Asked by thr_i927vn473g; the controller accepted. Read at `55385153e` and in the branch of 13/10 at `5f2b0c456`.
+
+Options:
+
+1. *The source first, then the link* (rejected: after a stop everybody in the project sees a conversation whose owner has no link to it and cannot take it out).
+2. *The link first, and the person asks again after a stop* (rejected: the link says that the conversation is in the project when it is not).
+3. **The link first, marked pending, and the job finishes or withdraws the add** (chosen). The job is queued in the transaction of the link, so it runs also when the request dies.
+
+What follows from it:
+
+- The job may open a source only for a pending link. *For every link without a source* is rejected: the move of a project leaves the same kind of row at each of its threads, and a run for a new message would then share mail that nobody added. sp-cfcf11ff-9a98-4a28-a40d-3ff5eea00bce adds the mail of a moved project on purpose, so its step marks the pointers pending; its record said only that it uses `shareMailThread`, which would now do nothing.
+- A live source without a link is what a take-out in the middle of an add leaves, so the job takes it out. *Also of a person who left* is rejected: section 4 says that what they added stays.
+
+Exact changes of this section (line breaks inside a quote are written as `⏎`):
+
+`issues/items/sp-20cf1b6b-a500-4791-b4bb-f03bd0b4b200.md`:
+
+- ````` Only this request makes a source, or opens a removed one again; the job works for sources that are there and not removed. ````` became ````` Only this request makes a source or opens a removed one again, itself or through the job that finishes an add which stopped after its link was written; otherwise the job works for sources that are there and not removed.⏎- **The link first, then the source.** That transaction marks the link pending. The request then opens the source in the space and clears the mark. For a pending link the job does the same while the person may add there. It deletes the link instead when no source was opened and the person is no owner or editor any more, or when the thread has nothing to copy or the project is not live any more. A source that somebody took out after the add was asked for stays out.⏎- The job opens a source only for a link that an add marked pending, never for the pointer that a project's move left at a thread.⏎- A live source whose person has no link for it any more is taken out by the job as in section 4, but only while that person is a member of the space: what somebody who left had added stays, also without their link. `````
+- ````` It locks the source row first and never makes one: a missing or removed source, ````` became ````` It locks the source row first and makes one only for such an unfinished add: a missing or removed source, `````
+- ````` - An attachment saved as a file of the project stays readable after the take-out; ````` became ````` - An add that stops after its link was written, before the source is opened and in another run before the mark is cleared: the job finishes it, the members read the conversation, and a second run changes nothing. When the person became a viewer before the source was opened, the job deletes the link, and nothing of the conversation is in the space.⏎- A project's move leaves a pointer at a thread that nobody added: a run of `shareMailThread` for that thread opens no source, and no row of it is in the space.⏎- A live source without its person's link is taken out by the next run while the person is a member, and stays after they left.⏎- An attachment saved as a file of the project stays readable after the take-out; `````
+
+`issues/items/sp-cfcf11ff-9a98-4a28-a40d-3ff5eea00bce.md`:
+
+- ````` adds each of these threads through sp-20cf1b6b-a500-4791-b4bb-f03bd0b4b200's `shareMailThread` as the owner, 50 threads per run, repeatable. ````` became ````` adds each of these threads as the owner, in the way of the add of sp-20cf1b6b-a500-4791-b4bb-f03bd0b4b200 (section 2): it marks the pointer pending, and `shareMailThread` opens the source and copies. 50 threads per run, repeatable; a pointer whose source is there or was taken out is not marked again. `````
+
 ## Actor and model
 
-Actor: claude-delegated-by-david, in thr_i2njp3g943 for the controller thr_47nas5ebvw. Model: claude-opus-5-6. Date: 2026-12-25, *Who marks kept mail for a model* 2026-12-26.
+Actor: claude-delegated-by-david, in thr_i2njp3g943 for the controller thr_47nas5ebvw. Model: claude-opus-5-6. Date: 2026-12-25, *Who marks kept mail for a model* and *An add that stops between its two tenants* 2026-12-26.
