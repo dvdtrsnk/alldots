@@ -216,7 +216,7 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
   `calendar/materializeEventOccurrence.ts` and the series split (`calendar/eventSeriesFuture.ts`) write them, except
   that the calendar sync and the calendar binding write the `seriesId` of a provider's exception, clear the
   `occurrenceDate` of an item they make one (*The binding's sync*) and write that of an exception the provider set back
-  to its series (below). Materialization copies the series' fields (not invitations) under
+  to its series (below), and the trash of an Event writes it on an item that names a regular start of its series. Materialization copies the series' fields (not invitations) under
   `pg_advisory_xact_lock('eventOccurrence:<tenant>:<seriesId>:<date>')` and the series row `FOR NO KEY UPDATE`, and
   creates at most one item per occurrence: a sync that stores a provider's exception holds the series
   row too, so the day's item is looked for again once that row is locked. An occurrence of a series whose `cancelled` is
@@ -314,7 +314,8 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
   naming `recurrenceId` (a date-time for a timed series), admitted by the create hook only inside
   `withKeysCopiedFromSeries`, as the copied `cancelled` and what a split's new series takes over are. Such an item has
   its `occurrenceDate` as well and is none the provider holds, until a change that makes it differ from its series, or
-  its restore, was written there as an override: the item of a space then loses its `occurrenceDate`, as one of the
+  its restore, was written there as an override (an item whose day its trash wrote is one the provider holds or held
+  until its restore is sent): the item of a space then loses its `occurrenceDate`, as one of the
   provider's own. A raw-rule date that the rule skips or excludes is `400 validation_failed`.
 - Editing rules (`syncedRecurrenceTransform`): a `recurrence` edit of an Event with a raw rule clears
   `recurrenceRule` and `exceptionDates` in the same write, so the sync serializes the simple rule; edits that do not

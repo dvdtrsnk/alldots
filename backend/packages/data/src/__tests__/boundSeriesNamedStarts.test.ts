@@ -908,3 +908,29 @@ describe("a trashed exception of the provider's, and the series then starts at a
     });
   });
 });
+
+describe("a provider's exception that a pass had trashed, restored in a personal calendar", () => {
+  it("is sent, though it has only what its series gives the day", async () => {
+    const same = [
+      "SUMMARY:Weekly",
+      "LOCATION:Room A",
+      `RECURRENCE-ID;${at(DAY, "090000")}`,
+      `DTSTART;${at(DAY, "090000")}`,
+      `DTEND;${at(DAY, "093000")}`,
+    ];
+    await withSeries("personal", { vevents: [WEEKLY, same] }, async (s) => {
+      const { rows } = await admin.query(
+        "SELECT id FROM items WHERE tenant_id = $1 AND properties->>'recurrenceId' = $2",
+        [s.bound.a.tenantId, `${DAY}T09:00`],
+      );
+      const itemId = z.object({ id: z.uuid() }).parse(rows[0]).id;
+      s.put([...WEEKLY, `EXDATE;${at(DAY, "090000")}`]);
+      await s.pass();
+
+      await s.restore(itemId);
+      await send(s, itemId);
+
+      expect(s.day(DAY)).toBeDefined();
+    });
+  });
+});
