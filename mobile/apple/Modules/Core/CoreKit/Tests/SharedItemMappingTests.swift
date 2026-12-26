@@ -375,7 +375,9 @@ private extension SharedItemMappingTests {
             readOnly: readOnly,
             attribution: attribution,
             picture: SharedSDK.ItemPicture(propertyKey: "cover", blobId: "b1"),
-            move: SharedSDK.ItemMoveView(offer: nil, working: working, preparing: false, refusal: nil, failure: nil),
+            move: SharedSDK.ItemMoveView(
+                offer: nil, working: working, preparing: false, refusal: nil, failure: nil, events: []
+            ),
             calendarLock: calendarLock, personalLinks: personalLinks, unavailableProjects: unavailableProjects,
             sharedRecord: nil, bring: nil, question: nil, refusal: nil, returnedPages: returnedPages
         )

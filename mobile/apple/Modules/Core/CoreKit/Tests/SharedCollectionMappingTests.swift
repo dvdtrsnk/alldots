@@ -307,7 +307,9 @@ private extension SharedCollectionMappingTests {
             table: SharedSDK.CollectionTable(titleKey: "name", titleName: "Name", columns: [], rows: [], sort: nil),
             closeOffer: SharedSDK.CloseOffer(status: "done", count: 2),
             unavailableProjects: unavailableProjects,
-            move: SharedSDK.ItemMoveView(offer: nil, working: working, preparing: false, refusal: nil, failure: nil),
+            move: SharedSDK.ItemMoveView(
+                offer: nil, working: working, preparing: false, refusal: nil, failure: nil, events: []
+            ),
             refusal: nil, bring: nil
         )
     }
