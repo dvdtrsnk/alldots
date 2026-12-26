@@ -26,6 +26,7 @@ import {
   completeTaskInMovedEvent,
   readTaskHostEvents,
   readRequestTranslation,
+  renameColumns,
   removePointerEdge,
   resolveSpaceIdentity,
   runWithAdoptedResponses,
@@ -538,12 +539,16 @@ async function follow(
     space = await resolveSpaceIdentity(pool, request.session, target.tenantId, request.access);
   }
   const translation = await readRequestTranslation(pool, user, source, target);
-  const params = Object.fromEntries(
-    Object.entries(request.params).map(([name, value]) => [name, translateText(value, translation.ids)]),
-  );
+  const { params, body: translated } = await renameColumns(pool, user, target, translation, {
+    route: request.route,
+    params: Object.fromEntries(
+      Object.entries(request.params).map(([name, value]) => [name, translateText(value, translation.ids)]),
+    ),
+    body: translateValue(request.body, translation.ids),
+  });
   translateOptionKey(request, translation, params);
   request.req.url = translateText(request.req.url ?? "/", translation.ids);
-  let body = translateValue(request.body, translation.ids);
+  let body = translated;
   const adapted = await adaptBody(pool, request, source, target, translation, params, body);
   body = adapted.body;
 

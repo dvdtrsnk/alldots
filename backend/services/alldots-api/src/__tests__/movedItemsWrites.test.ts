@@ -458,6 +458,102 @@ describe("a late write to what moved", () => {
     expect(await pointersOf(owner.tenantId, task.id)).toHaveLength(1);
   });
 
+  it("says a column the return renamed by its new key, wherever a late write names one", async () => {
+    const owner = await newPerson();
+    const project = await newProject(owner);
+    const other = await newProject(owner);
+    const { spaceId } = await share(owner, project.id);
+    const space = `/api/spaces/${spaceId}/api`;
+    const { databases } = z
+      .object({ databases: z.array(z.object({ id: z.uuid(), key: z.string().nullable() })) })
+      .parse((await call(owner, "GET", `${space}/databases`)).body);
+    const [tasks, projects] = ["tasks", "projects"].map(
+      (key) => databases.find((database) => database.key === key)?.id,
+    );
+    if (!tasks || !projects) throw new Error("The space has no tasks or projects");
+    await runTransferStrictly(harness.runtimePool, (await endShare(harness.runtimePool, owner, project.id)).id);
+    // As the return records a column whose key the owner had taken: the space's key is `taken`, home's is `project`.
+    await harness.adminPool.query(
+      `INSERT INTO moved_ids (tenant_id, space_tenant_id, kind, scope, old_id, new_id)
+       VALUES ($1, $2, 'propertyKey', $3, 'taken', 'project'), ($1, $2, 'propertyKey', $4, 'higher', 'parent')`,
+      [owner.tenantId, spaceId, tasks, projects],
+    );
+    const item = `${space}/items/${project.dig}/relations/taken`;
+    const linked = async (itemId: string) => (await edgesBetween(owner.tenantId, itemId, other.id)).length;
+
+    const config = {
+      groupBy: "taken",
+      sort: [{ property: "taken", direction: "asc" }],
+      filter: {
+        type: "and",
+        nodes: [
+          { type: "not", node: { type: "relation_is_empty", property: "taken" } },
+          // The second step is a column of the database the first one reaches.
+          { type: "relation_path_contains", path: ["taken", "higher"], value: other.id },
+        ],
+      },
+      propertyOrder: ["taken"],
+      visibility: { taken: false },
+      widths: { taken: 10 },
+    };
+    const renamed = JSON.stringify(config).replaceAll("taken", "project").replaceAll("higher", "parent");
+    const writes: [string, () => Promise<void>][] = [
+      [
+        "a relation set",
+        async () => {
+          expect((await call(owner, "PUT", item, { targetItemId: other.id })).status).toBe(200);
+          expect(await linked(project.dig)).toBe(1);
+        },
+      ],
+      [
+        "a relation removed",
+        async () => {
+          expect((await call(owner, "DELETE", `${item}/${other.id}`)).status).toBe(200);
+          expect(await linked(project.dig)).toBe(0);
+        },
+      ],
+      [
+        "a relation added",
+        async () => {
+          expect((await call(owner, "PUT", `${item}/${other.id}`, {})).status).toBe(200);
+          expect(await linked(project.dig)).toBe(1);
+        },
+      ],
+      [
+        "a relation of a new item",
+        async () => {
+          const made = await call(owner, "POST", `${space}/databases/${tasks}/items`, {
+            properties: { name: "Plan" },
+            relations: [{ propertyKey: "taken", targetItemIds: [other.id] }],
+          });
+          expect(made.status).toBe(201);
+          expect(await linked(itemBody.parse(made.body).id)).toBe(1);
+        },
+      ],
+      [
+        "a view, made and changed",
+        async () => {
+          const view = z.object({ id: z.uuid(), config: z.unknown() });
+          const made = await call(owner, "POST", `${space}/databases/${tasks}/views`, {
+            name: "Mine",
+            type: "table",
+            config,
+          });
+          expect(made.status).toBe(201);
+          const { id, config: stored } = view.parse(made.body);
+          expect(stored).toEqual(JSON.parse(renamed));
+          const changed = await call(owner, "PATCH", `${space}/views/${id}`, { config: { groupBy: "taken" } });
+          expect(changed).toMatchObject({ status: 200, body: { config: { groupBy: "project" } } });
+        },
+      ],
+    ];
+    for (const [label, write] of writes) {
+      await write().catch((error: unknown) => {
+        throw new Error(label, { cause: error });
+      });
+    }
+  });
+
   it("keeps the personal project a space's item was given when the project returns", async () => {
     const owner = await newPerson();
     const project = await newProject(owner);

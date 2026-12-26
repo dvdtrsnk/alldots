@@ -37,3 +37,4 @@ export { listStoredResponses, runWithAdoptedResponses } from "../idempotency/ide
 export { findActionItemTask } from "../transcription/transcriptActionItems.js";
 export { readTaskHostEvents } from "../tasks/taskHostEventRouteHandlers.js";
 export { completeTaskInMovedEvent } from "../tasks/completeInMovedEvent.js";
+export { renameColumns } from "./renamedColumns.js";
