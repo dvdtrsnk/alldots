@@ -304,10 +304,14 @@ private class Placement(val tenant: Tenant, val calendarId: String?, val project
  */
 private fun NewItemAction.Create.placement(state: NewItemState): Placement? {
     val named = calendarId.takeIf { it.isNotEmpty() }
-    if (projectId.isEmpty()) return tenantWithoutProject(state.groups)?.let { Placement(it, named) }
-    val project = state.projects.firstOrNull { it.id == projectId } ?: return null
-    val own = named?.takeIf { id -> state.calendars.none { it.id == id && it.space != null } }
-    return Placement(project.tenant, own.takeIf { project.tenant == Tenant.Personal }, project)
+    return if (projectId.isEmpty()) {
+        tenantWithoutProject(state.groups)?.let { Placement(it, named) }
+    } else {
+        state.projects.firstOrNull { it.id == projectId }?.let { project ->
+            val own = named?.takeIf { id -> state.calendars.none { it.id == id && it.space != null } }
+            Placement(project.tenant, own.takeIf { project.tenant == Tenant.Personal }, project)
+        }
+    }
 }
 
 /**

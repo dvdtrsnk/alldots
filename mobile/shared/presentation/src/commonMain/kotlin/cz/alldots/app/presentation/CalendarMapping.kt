@@ -39,11 +39,15 @@ internal class CalendarColors(calendars: List<CalendarInfo>) {
         .mapNotNull { calendar -> calendar.systemKey?.let { it to calendar.color } }.toMap()
 
     fun of(entry: CalendarEntry): String {
-        if (entry.kind == CalendarEntryKind.TASK) return entry.projectColor ?: DEFAULT_COLOR
-        // A shared project's event has the project's color whatever its calendar; a person's own keeps the calendar's.
-        if (entry.kind == CalendarEntryKind.EVENT && entry.tenant is Tenant.Space) {
-            return entry.projectColor ?: SHARED_EVENT_COLOR
+        return when {
+            entry.kind == CalendarEntryKind.TASK -> entry.projectColor ?: DEFAULT_COLOR
+            entry.kind == CalendarEntryKind.EVENT && entry.tenant is Tenant.Space ->
+                entry.projectColor ?: SHARED_EVENT_COLOR
+            else -> ownColor(entry)
         }
+    }
+
+    private fun ownColor(entry: CalendarEntry): String {
         val own = entry.calendarId?.let { byId[entry.tenant to it]?.color }
         val system = when (entry.kind) {
             CalendarEntryKind.SLEEP -> bySystem[SYSTEM_SLEEP]

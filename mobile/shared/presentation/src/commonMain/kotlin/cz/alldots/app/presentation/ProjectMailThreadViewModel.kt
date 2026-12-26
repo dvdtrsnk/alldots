@@ -222,8 +222,7 @@ class ProjectMailThreadViewModel internal constructor(
     }
 
     private fun askTakeOut(projectId: String?) {
-        val shown = thread ?: return
-        if (readOnly() || !shown.canRemove || state.value.takingOut) return
+        val shown = thread?.takeUnless { readOnly() || !it.canRemove || state.value.takingOut } ?: return
         val projects = state.value.projects
         val project = projects.firstOrNull { it.id == projectId } ?: projects.singleOrNull()
         if (project == null) {
@@ -237,8 +236,7 @@ class ProjectMailThreadViewModel internal constructor(
 
     private fun takeOut() {
         val shown = thread ?: return
-        val question = state.value.question ?: return
-        if (state.value.takingOut) return
+        val question = state.value.question?.takeUnless { state.value.takingOut } ?: return
         update { it.copy(takingOut = true, question = null, actionFailed = false) }
         viewModelScope.launch {
             val result = mailAttempt { mail.takeOut(shown.threadId, question.projectId) }
