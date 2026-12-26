@@ -6154,7 +6154,7 @@ BEGIN
     IF EXISTS (SELECT 1 FROM public.databases d JOIN public.tenants t ON t.id = d.tenant_id
                 WHERE d.id = NEW.database_id AND d.system AND d.owner_module_id = 'healthRecords' AND t.kind = 'space')
        OR public.is_health_copy(NEW.properties ->> 'parentItemId')
-       OR EXISTS (SELECT 1 FROM jsonb_each(NEW.properties) v
+       OR EXISTS (SELECT 1 FROM jsonb_each(CASE WHEN jsonb_typeof(NEW.properties) = 'object' THEN NEW.properties ELSE '{}' END) v
                    WHERE v.value ->> 'blobId' IS NOT NULL AND public.is_health_copy_blob(v.value ->> 'blobId')) THEN
       PERFORM public.refuse_health_copy_write();
     END IF;
@@ -6167,7 +6167,7 @@ BEGIN
   -- A rollup recompute changes `computed` alone, which holds nothing of the original.
   IF (NEW.properties, NEW.database_id, NEW.deleted_at) IS DISTINCT FROM (OLD.properties, OLD.database_id, OLD.deleted_at) THEN
     IF public.is_health_copy(OLD.id) OR public.is_health_copy(NEW.properties ->> 'parentItemId')
-       OR EXISTS (SELECT 1 FROM jsonb_each(NEW.properties) v
+       OR EXISTS (SELECT 1 FROM jsonb_each(CASE WHEN jsonb_typeof(NEW.properties) = 'object' THEN NEW.properties ELSE '{}' END) v
                    WHERE v.value ->> 'blobId' IS DISTINCT FROM OLD.properties -> v.key ->> 'blobId'
                      AND public.is_health_copy_blob(v.value ->> 'blobId')) THEN
       PERFORM public.refuse_health_copy_write();
