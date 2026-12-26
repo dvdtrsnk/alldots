@@ -107,6 +107,12 @@ public struct MeetingState: Equatable, Sendable {
     public var inSpace: Bool
     public var readOnly: Bool
     public var pageRefused: Bool
+    /// Who the meeting of an event of a shared space invites and how each answered; `nil` outside a space, without
+    /// attendees and until it is read.
+    public var attendance: ItemAttendance?
+
+    /// Whether the page lists people: of a space only when the event has an attendance or linked people.
+    public var showsPeople: Bool { !inSpace || attendance != nil || !people.isEmpty }
 
     public init(
         phase: MeetingPhase = .loading,
@@ -131,7 +137,8 @@ public struct MeetingState: Equatable, Sendable {
         refusedTask: String? = nil,
         inSpace: Bool = false,
         readOnly: Bool = false,
-        pageRefused: Bool = false
+        pageRefused: Bool = false,
+        attendance: ItemAttendance? = nil
     ) {
         self.phase = phase
         self.failure = failure
@@ -156,6 +163,7 @@ public struct MeetingState: Equatable, Sendable {
         self.inSpace = inSpace
         self.readOnly = readOnly
         self.pageRefused = pageRefused
+        self.attendance = attendance
     }
 }
 

@@ -221,9 +221,10 @@ public struct ItemState: Equatable, Sendable {
     public var move: ItemMoveView
     /// What only the person has tied to a shared project.
     public var personalLinks: [PersonalLinkGroup]
-    /// The shared projects whose part of `related` could not be read. No app draws them; drawing them is left to a
-    /// later change.
+    /// The shared projects whose part of `related` could not be read.
     public var unavailableProjects: [String]
+    /// Why the event's calendar keeps the person from changing what it holds and from deleting it.
+    public var calendarLock: EventLock?
 
     public init(
         phase: ItemPhase = .loading,
@@ -248,7 +249,8 @@ public struct ItemState: Equatable, Sendable {
         picture: ItemPicture? = nil,
         move: ItemMoveView = ItemMoveView(),
         personalLinks: [PersonalLinkGroup] = [],
-        unavailableProjects: [String] = []
+        unavailableProjects: [String] = [],
+        calendarLock: EventLock? = nil
     ) {
         self.phase = phase
         self.failure = failure
@@ -273,6 +275,7 @@ public struct ItemState: Equatable, Sendable {
         self.move = move
         self.personalLinks = personalLinks
         self.unavailableProjects = unavailableProjects
+        self.calendarLock = calendarLock
     }
 }
 

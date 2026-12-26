@@ -78,7 +78,8 @@ extension SharedCollectionScreenModel {
             table: state.table.map(table),
             closeOffer: state.closeOffer.map(SharedItemScreenModel.closeOffer),
             unavailableProjects: state.unavailableProjects,
-            move: ItemMoveView(state.move)
+            move: ItemMoveView(state.move),
+            refusal: state.refusal.map(LockRefusal.init)
         )
     }
 

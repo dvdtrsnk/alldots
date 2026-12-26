@@ -175,6 +175,8 @@ extension SharedDetailsMappingTests {
         cancelled: Bool = false,
         bindingReadOnly: Bool = false,
         bindingRefused: Bool = false,
+        calendarLock: SharedSDK.EventLock? = nil,
+        refusal: SharedSDK.LockRefusal? = nil,
         timezone: String? = nil,
         offersReminder: Bool = true,
         working: Bool = false
@@ -227,7 +229,8 @@ extension SharedDetailsMappingTests {
             shareProjects: shareProjects, shareProjectsPhase: shareProjectsPhase, sharing: sharing,
             shareRefusal: shareRefusal, mergeProposals: mergeProposals, merging: merging, mergeRefusal: mergeRefusal,
             bindings: bindings, bindingEnded: bindingEnded, responseGoesToCalendar: responseGoesToCalendar,
-            cancelled: cancelled, bindingReadOnly: bindingReadOnly, bindingRefused: bindingRefused, timezone: timezone,
+            cancelled: cancelled, bindingReadOnly: bindingReadOnly, calendarLock: calendarLock,
+            bindingRefused: bindingRefused, refusal: refusal, timezone: timezone,
             offersReminder: offersReminder,
             move: SharedSDK.ItemMoveView(offer: nil, working: working, preparing: false, refusal: nil, failure: nil)
         )

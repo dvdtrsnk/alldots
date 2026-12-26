@@ -16,6 +16,8 @@ extension SharedDetailsMappingTests {
         XCTAssertFalse(none.cancelled)
         XCTAssertFalse(none.bindingReadOnly)
         XCTAssertFalse(none.bindingRefused)
+        XCTAssertNil(none.calendarLock)
+        XCTAssertNil(none.refusal)
 
         let eva = SharedSDK.MemberView(userId: "u3", name: "Eva", former: false)
         let bound = Details.state(detailsState(
@@ -30,7 +32,9 @@ extension SharedDetailsMappingTests {
             responseGoesToCalendar: true,
             cancelled: true,
             bindingReadOnly: true,
-            bindingRefused: true
+            bindingRefused: true,
+            calendarLock: .readOnlyCalendar,
+            refusal: .eventLocked
         ))
         XCTAssertEqual(
             bound.bindings,
@@ -47,6 +51,8 @@ extension SharedDetailsMappingTests {
         XCTAssertTrue(bound.cancelled)
         XCTAssertTrue(bound.bindingReadOnly)
         XCTAssertTrue(bound.bindingRefused)
+        XCTAssertEqual(bound.calendarLock, .readOnlyCalendar)
+        XCTAssertEqual(bound.refusal, .eventLocked)
     }
 
     @MainActor

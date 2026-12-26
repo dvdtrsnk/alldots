@@ -15,7 +15,8 @@ enum CalendarKotlin {
         tasks: [SharedSDK.CalendarEventTask] = [],
         trace: SharedSDK.CalendarTraceOutcome? = nil,
         repeating: Bool = true,
-        spaceId: String? = nil
+        spaceId: String? = nil,
+        calendarLock: SharedSDK.EventLock? = nil
     ) -> SharedSDK.CalendarItem {
         SharedSDK.CalendarItem(
             id: id,
@@ -46,7 +47,8 @@ enum CalendarKotlin {
             timeFrom: start.map { KotlinInt(int: $0) },
             timeTo: end.map { KotlinInt(int: $0) },
             repeating: repeating,
-            spaceId: spaceId
+            spaceId: spaceId,
+            calendarLock: calendarLock
         )
     }
 

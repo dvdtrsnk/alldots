@@ -192,7 +192,7 @@ final class SharedItemMappingTests: XCTestCase {
             ownsSpace: false,
             readOnly: false,
             attribution: nil,
-            picture: nil, move: noMove(), personalLinks: [], unavailableProjects: []
+            picture: nil, move: noMove(), calendarLock: nil, personalLinks: [], unavailableProjects: []
         )
         XCTAssertEqual(
             SharedItemScreenModel.state(state).project,
@@ -211,6 +211,13 @@ final class SharedItemMappingTests: XCTestCase {
             XCTAssertEqual(state.ownsSpace, ownsSpace)
             XCTAssertEqual(state.readOnly, readOnly)
         }
+    }
+
+    @MainActor
+    func testItemMapsTheCalendarLockOfAnEvent() {
+        XCTAssertNil(SharedItemScreenModel.state(fullState()).calendarLock)
+        let locked = SharedItemScreenModel.state(fullState(calendarLock: .organizedByOthers))
+        XCTAssertEqual(locked.calendarLock, .organizedByOthers)
     }
 
     @MainActor
@@ -235,7 +242,7 @@ final class SharedItemMappingTests: XCTestCase {
             ownsSpace: false,
             readOnly: false,
             attribution: nil,
-            picture: nil, move: noMove(), personalLinks: [], unavailableProjects: []
+            picture: nil, move: noMove(), calendarLock: nil, personalLinks: [], unavailableProjects: []
         )
         let mapped = SharedItemScreenModel.state(state)
         XCTAssertEqual(mapped.phase, .error)
@@ -301,7 +308,8 @@ private extension SharedItemMappingTests {
         attribution: SharedSDK.Attribution? = nil,
         working: Bool = false,
         personalLinks: [SharedSDK.PersonalLinkGroup] = [],
-        unavailableProjects: [String] = []
+        unavailableProjects: [String] = [],
+        calendarLock: SharedSDK.EventLock? = nil
     ) -> SharedSDK.ItemState {
         SharedSDK.ItemState(
             phase: .content,
@@ -351,8 +359,7 @@ private extension SharedItemMappingTests {
             attribution: attribution,
             picture: SharedSDK.ItemPicture(propertyKey: "cover", blobId: "b1"),
             move: SharedSDK.ItemMoveView(offer: nil, working: working, preparing: false, refusal: nil, failure: nil),
-            personalLinks: personalLinks,
-            unavailableProjects: unavailableProjects
+            calendarLock: calendarLock, personalLinks: personalLinks, unavailableProjects: unavailableProjects
         )
     }
 

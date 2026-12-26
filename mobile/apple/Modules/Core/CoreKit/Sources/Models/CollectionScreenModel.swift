@@ -212,6 +212,8 @@ public struct CollectionState: Equatable, Sendable {
     public var unavailableProjects: [String]
     /// The move to a project of another tenant that is being asked about or made.
     public var move: ItemMoveView
+    /// Why chosen items were not deleted, until `.dismissWriteFailure`.
+    public var refusal: LockRefusal?
 
     public init(
         phase: CollectionPhase = .loading,
@@ -245,7 +247,8 @@ public struct CollectionState: Equatable, Sendable {
         table: CollectionTable? = nil,
         closeOffer: CloseOffer? = nil,
         unavailableProjects: [String] = [],
-        move: ItemMoveView = ItemMoveView()
+        move: ItemMoveView = ItemMoveView(),
+        refusal: LockRefusal? = nil
     ) {
         self.phase = phase
         self.failure = failure
@@ -279,6 +282,7 @@ public struct CollectionState: Equatable, Sendable {
         self.closeOffer = closeOffer
         self.unavailableProjects = unavailableProjects
         self.move = move
+        self.refusal = refusal
     }
 }
 
