@@ -67,18 +67,24 @@ const RESUMED_PUSH_CODES = [
  * calendar of the member begins them again. `restoresDay`: the
  * write restored an occurrence of a series from the trash; while it waits, the push of a later change of that day is one
  * of the restore too, and a push that waits for its series keeps waiting for it, for another binding's calendar from the
- * start. A restore whose push ended `failed` or `conflict` is one again. Returns the new revision.
+ * start. `detailFields`: the private details the write changed on a locked Event; they add to those of an earlier
+ * change through the same binding that is not `sent`. A restore whose push ended `failed` or `conflict` is one again.
+ * Returns the new revision.
  */
 export async function recordBoundEventPushIntent(
   client: Queryable,
   eventItemId: string,
   operation: BoundEventPushOperation,
   sourceBindingId: string | null,
-  { keepAttempts = false, restoresDay = false }: { keepAttempts?: boolean; restoresDay?: boolean } = {},
+  {
+    keepAttempts = false,
+    restoresDay = false,
+    detailFields = [],
+  }: { keepAttempts?: boolean; restoresDay?: boolean; detailFields?: readonly string[] } = {},
 ): Promise<number> {
   const { rows } = await client.query<{ desired_revision: string }>(
-    `INSERT INTO bound_event_push_state (event_item_id, operation, source_binding_id, last_error_code)
-     VALUES ($1, $2, $3, CASE WHEN $5 THEN $6 END)
+    `INSERT INTO bound_event_push_state (event_item_id, operation, source_binding_id, last_error_code, detail_fields)
+     VALUES ($1, $2, $3, CASE WHEN $5 THEN $6 END, $11::text[])
      ON CONFLICT (tenant_id, event_item_id) DO UPDATE SET
        operation = EXCLUDED.operation, source_binding_id = EXCLUDED.source_binding_id,
        desired_revision = bound_event_push_state.desired_revision + 1,
@@ -101,6 +107,11 @@ export async function recordBoundEventPushIntent(
          WHEN bound_event_push_state.status = 'pending' AND bound_event_push_state.last_error_code = $9
               AND bound_event_push_state.source_binding_id IS NOT DISTINCT FROM EXCLUDED.source_binding_id
            THEN bound_event_push_state.updated_at ELSE now() END,
+       detail_fields = CASE
+         WHEN bound_event_push_state.status <> 'sent'
+              AND bound_event_push_state.source_binding_id IS NOT DISTINCT FROM EXCLUDED.source_binding_id
+           THEN ARRAY(SELECT DISTINCT unnest(bound_event_push_state.detail_fields || EXCLUDED.detail_fields))
+         ELSE EXCLUDED.detail_fields END,
        status = 'pending'
      RETURNING desired_revision`,
     [
@@ -114,6 +125,7 @@ export async function recordBoundEventPushIntent(
       [SERIES_READ_PUSH_CODE, SERIES_HIDDEN_PUSH_CODE],
       SERIES_CHANGED_PUSH_CODE,
       RESTORED_DAY_REFUSED_PUSH_CODE,
+      detailFields,
     ],
   );
   const revision = rows[0]?.desired_revision;
@@ -205,6 +217,7 @@ const cancelledPushRow = eventItemIdRow.extend({
   last_error_code: z.string(),
   calendar_item_id: z.uuid(),
   private_details: z.boolean(),
+  detail_fields: z.array(z.string()),
 });
 
 const pendingPushRow = z.object({
@@ -285,6 +298,17 @@ const waitingPushRow = eventItemIdRow.extend({
   last_error_code: z.string().nullable(),
   restore_ended: z.boolean(),
 });
+
+export async function hasPendingBoundEventPush(client: Queryable, masterEventId: string): Promise<boolean> {
+  const { rows } = await client.query(
+    `SELECT 1 FROM bound_event_push_state p
+       JOIN items i ON i.tenant_id = p.tenant_id AND i.id = p.event_item_id
+      WHERE (i.id::text = $1 OR i.properties->>$2 = $1) AND p.status = 'pending'
+      LIMIT 1`,
+    [masterEventId, EVENT_SERIES_ID_PROPERTY_KEY],
+  );
+  return rows.length > 0;
+}
 
 /**
  * The changes of the series master or single Event `masterEventId` and of its occurrence items, live and trashed, made
@@ -455,7 +479,7 @@ export async function deleteBoundEventPush(client: Queryable, eventItemId: strin
   );
   const kept = await client.query(
     `UPDATE bound_event_push_state
-        SET status = 'none', restore_ended = false, operation = 'update', source_binding_id = NULL, desired_revision = desired_revision + 1,
+        SET status = 'none', restore_ended = false, operation = 'update', source_binding_id = NULL, detail_fields = '{}', desired_revision = desired_revision + 1,
             attempts = 0, last_error_code = NULL, lease_id = NULL, lease_until = NULL, updated_at = now()
       WHERE event_item_id = $1 AND status <> 'none'`,
     [eventItemId],
@@ -464,6 +488,16 @@ export async function deleteBoundEventPush(client: Queryable, eventItemId: strin
 }
 
 const personFieldsRow = z.object({ person_fields: z.array(z.enum(DAY_FIELDS)) });
+
+const detailFieldsRow = z.object({ detail_fields: z.array(z.string()) });
+
+/** The private details the recorded change of the item names. */
+export async function listDetailFields(client: Queryable, eventItemId: string): Promise<Set<string>> {
+  const { rows } = await client.query("SELECT detail_fields FROM bound_event_push_state WHERE event_item_id = $1", [
+    eventItemId,
+  ]);
+  return new Set(rows.flatMap((row) => detailFieldsRow.parse(row).detail_fields));
+}
 
 /**
  * The fields of an occurrence item whose value a person wrote last. A write of the item records them while it holds the
@@ -720,14 +754,14 @@ export async function recordBoundEventPushCancelled(
   client: Queryable,
   eventItemId: string,
   sourceBindingId: string,
-): Promise<{ restoresDay: boolean } | null> {
-  const { rows, rowCount } = await client.query<{ last_error_code: string }>(
+): Promise<{ restoresDay: boolean; detailFields: ReadonlySet<string> } | null> {
+  const { rows, rowCount } = await client.query<{ last_error_code: string; detail_fields: string[] }>(
     `UPDATE bound_event_push_state p
         SET desired_revision = desired_revision + 1, updated_at = now(), status = 'pending', restore_ended = false,
             attempts = CASE WHEN status = 'pending' THEN attempts ELSE 0 END,
             last_error_code = CASE WHEN restore_ended OR last_error_code = ANY($4::text[]) THEN $5 ELSE $3 END
       WHERE event_item_id = $1 AND source_binding_id = $2 AND operation = 'update' AND ${UNSENT_PUSH}
-      RETURNING last_error_code`,
+      RETURNING last_error_code, detail_fields`,
     [
       eventItemId,
       sourceBindingId,
@@ -737,7 +771,9 @@ export async function recordBoundEventPushCancelled(
     ],
   );
   const row = rows[0];
-  return rowCount === 0 || row === undefined ? null : { restoresDay: restoresDay(row.last_error_code) };
+  return rowCount === 0 || row === undefined
+    ? null
+    : { restoresDay: restoresDay(row.last_error_code), detailFields: new Set(row.detail_fields) };
 }
 
 /**
@@ -748,9 +784,17 @@ export async function listCancelledBoundEventPushes(
   client: Queryable,
   userId: string,
   eventItemIds: readonly string[],
-): Promise<{ eventItemId: string; calendarItemId: string; privateDetails: boolean; restoresDay: boolean }[]> {
+): Promise<
+  {
+    eventItemId: string;
+    calendarItemId: string;
+    privateDetails: boolean;
+    detailFields: ReadonlySet<string>;
+    restoresDay: boolean;
+  }[]
+> {
   const { rows } = await client.query<Record<string, unknown>>(
-    `SELECT p.event_item_id, p.last_error_code, b.calendar_item_id, b.private_details
+    `SELECT p.event_item_id, p.last_error_code, p.detail_fields, b.calendar_item_id, b.private_details
        FROM bound_event_push_state p
        JOIN space_event_bindings b ON b.tenant_id = p.tenant_id AND b.id = p.source_binding_id
        JOIN items i ON i.tenant_id = p.tenant_id AND i.id = p.event_item_id
@@ -765,6 +809,7 @@ export async function listCancelledBoundEventPushes(
       eventItemId: row.event_item_id,
       calendarItemId: row.calendar_item_id,
       privateDetails: row.private_details,
+      detailFields: new Set(row.detail_fields),
       restoresDay: restoresDay(row.last_error_code),
     };
   });

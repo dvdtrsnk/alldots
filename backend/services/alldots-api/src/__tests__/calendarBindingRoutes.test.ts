@@ -24,6 +24,8 @@ import {
   type SpaceInvitationMailer,
 } from "@alldots/data";
 import { createDispatcher } from "../app.js";
+import { ROUTE_MATRIX } from "../routeMatrix.js";
+import { EXAMPLE_ID } from "../routeMatrix/exampleId.js";
 
 // Attaching an Event of an account calendar to a space and reading its binding, through the real dispatcher on a
 // runtime role pool.
@@ -58,7 +60,7 @@ interface Caller {
   headers: Record<string, string>;
 }
 
-type Method = "GET" | "POST" | "PUT" | "PATCH";
+type Method = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
 
 describe("calendar binding routes", () => {
   let adminPool: Pool;
@@ -98,7 +100,7 @@ describe("calendar binding routes", () => {
     const fake = new FakeCalendarProvider();
     fake.addCalendar({ remoteId: "work", url: "/cal/work/", name: "Work", color: null, readOnly: false, ctag: null });
     fake.addCalendar({ remoteId: "holidays", url: null, name: "Holidays", color: null, readOnly: true, ctag: null });
-    for (const remoteId of ["lunch", "private", "refused", "hosted", "listed"]) {
+    for (const remoteId of ["lunch", "private", "refused", "hosted", "listed", "locked"]) {
       fake.putEvent(
         "work",
         remoteEvent(remoteId, {
@@ -127,7 +129,17 @@ describe("calendar binding routes", () => {
     }
     fake.putEvent("holidays", remoteEvent("new-year", { name: "New Year", date: "2027-01-01" }));
     await syncAccountCalendars(runtimePool, member.tenantId, member.userId, fake);
-    for (const remoteId of ["lunch", "private", "refused", "hosted", "listed", "weekly", "opened", "new-year"]) {
+    for (const remoteId of [
+      "lunch",
+      "private",
+      "refused",
+      "hosted",
+      "listed",
+      "locked",
+      "weekly",
+      "opened",
+      "new-year",
+    ]) {
       const { rows } = await adminPool.query<{ id: string }>(
         "SELECT event_item_id AS id FROM event_remote_state WHERE tenant_id = $1 AND remote_id = $2",
         [member.tenantId, remoteId],
@@ -281,6 +293,131 @@ describe("calendar binding routes", () => {
     expect(event?.properties.url ?? null).toBeNull();
     const read = await call(member, "GET", `/api/spaces/${spaceId}/api/events/${result.eventId}/bindings`);
     expect(binding.parse(await read.json()).privateDetails).toBe(true);
+  });
+
+  it("answers the reader's calendarLock beside an Event on every read of it", async () => {
+    const { eventId } = attached.parse(await (await attach(member, events.get("locked")!)).json());
+    await adminPool.query(
+      "INSERT INTO event_calendar_facts (tenant_id, event_id, lock) VALUES ($1, $2, 'guestsInvited')",
+      [spaceId, eventId],
+    );
+    const eventsDatabase = await databaseOf(member, spaceId, "events");
+    const { rows: views } = await adminPool.query<{ id: string }>(
+      "SELECT id FROM views WHERE tenant_id = $1 AND database_id = $2 AND type = 'table' LIMIT 1",
+      [spaceId, eventsDatabase],
+    );
+    const locked = z.object({ calendarLock: z.string().nullable() });
+    const listed = z.object({ items: z.array(z.object({ id: z.string(), calendarLock: z.string().nullable() })) });
+    const space = `/api/spaces/${spaceId}/api`;
+    const read = async (response: Promise<Response>): Promise<unknown> => (await response).json();
+    const inList = async (response: Promise<Response>) =>
+      listed.parse(await read(response)).items.find((item) => item.id === eventId)?.calendarLock;
+
+    // The source of the Event may change it; a viewer may change nothing.
+    for (const [reader, lock] of [
+      [member, null],
+      [viewer, "guestsInvited"],
+    ] as const) {
+      expect(locked.parse(await read(call(reader, "GET", `${space}/items/${eventId}`))).calendarLock).toBe(lock);
+      const answered = locked.extend({ path: z.array(z.object({ calendarLock: z.string().nullable().optional() })) });
+      const detail = answered.parse(await read(call(reader, "GET", `${space}/items/${eventId}?include=path`)));
+      expect([detail.calendarLock, detail.path.at(-1)?.calendarLock]).toEqual([lock, lock]);
+      expect(await inList(call(reader, "POST", `${space}/databases/${eventsDatabase}/query`, {}))).toBe(lock);
+      expect(await inList(call(reader, "POST", `${space}/views/${views[0]!.id}/query`, {}))).toBe(lock);
+      const timeline = `${space}/calendar/timeline?from=2026-11-26&to=2026-11-26&shape=compact`;
+      expect(await inList(call(reader, "GET", timeline))).toBe(lock);
+      const agenda = `${space}/calendar/agenda?from=2026-11-26&direction=forward`;
+      expect(await inList(call(reader, "GET", agenda))).toBe(lock);
+    }
+
+    expect((await call(member, "DELETE", `${space}/items/${eventId}`)).status).toBeLessThan(300);
+    const trash = z.object({
+      items: z.array(z.object({ item: z.object({ id: z.string(), calendarLock: z.string().nullable().optional() }) })),
+    });
+    for (const [reader, lock] of [
+      [member, null],
+      [viewer, "guestsInvited"],
+    ] as const) {
+      const listedTrash = trash.parse(await read(call(reader, "GET", `${space}/trash/items`)));
+      expect(listedTrash.items.find((entry) => entry.item.id === eventId)?.item.calendarLock).toBe(lock);
+    }
+  });
+
+  it("names every read of a space as one that carries calendarLock or one that answers no Event item", () => {
+    // Each of these is asked above.
+    const carriesLock = [
+      "GET /api/items/:id",
+      "POST /api/databases/:id/query",
+      "POST /api/views/:id/query",
+      "GET /api/trash/items",
+      "GET /api/calendar/timeline",
+      "GET /api/calendar/agenda",
+    ];
+    const exempt = {
+      definitionsAndSettings: [
+        "GET /api/schema",
+        "GET /api/databases",
+        "GET /api/databases/:id",
+        "GET /api/databases/:id/properties",
+        "GET /api/properties",
+        "GET /api/properties/:id",
+        "GET /api/views",
+        "GET /api/views/:id",
+        "GET /api/trash/databases",
+        "GET /api/calendar/feed-link",
+        "GET /api/calendar/write-through",
+        "GET /api/projects/:id/database-grants",
+        "GET /api/projects/:id/mcp-grants",
+        "GET /api/projects/:id/heartbeats",
+        "GET /api/projects/:id/agent-guidance",
+        "GET /api/projects/:id/agent-guidance/drift",
+        "GET /api/mcp-servers",
+      ],
+      // Hits, edges, counts and pointers a client opens with one of the reads above.
+      referencesToItems: [
+        "GET /api/search",
+        "GET /api/items/:id/relations",
+        "GET /api/items/:id/related",
+        "GET /api/items/:id/delete-impact",
+        "POST /api/databases/:id/facets",
+        "GET /api/sync/changes",
+        "GET /api/calendar/reminders",
+        "GET /api/calendar/calendars/:id/cancellation-impact",
+      ],
+      contentOfOneItem: [
+        "GET /api/items/:id/page",
+        "GET /api/items/:id/page.md",
+        "GET /api/items/:id/page/changes",
+        "GET /api/blobs/:id",
+        "GET /api/calendar/events/:id/attendance",
+        "GET /api/events/:id/bindings",
+      ],
+      otherRecords: [
+        "GET /api/events/:id/tasks",
+        "GET /api/events/:id/transcript-action-items",
+        "GET /api/transcripts",
+        "GET /api/transcripts/:id",
+        "GET /api/transcripts/:id/speakers",
+        "GET /api/transcripts/:id/speaker-candidates",
+        "GET /api/transcript-summaries",
+        "GET /api/mail/threads",
+        "GET /api/mail/threads/:id",
+        "GET /api/mail/messages/:id/content",
+        "GET /api/approval-requests",
+        "GET /api/approval-requests/:id",
+        "GET /api/approval-requests/count",
+        "GET /api/agent-runs",
+        "GET /api/agent-runs/:id",
+        "GET /api/agent-runs/:id/steps",
+        "GET /api/account/exports",
+        "GET /api/account/exports/:id/download",
+      ],
+    };
+    const reads = ROUTE_MATRIX.filter(
+      (route) => route.space !== undefined && (route.method === "GET" || /\/(query|facets)$/.test(route.path)),
+    ).map((route) => `${route.method} ${route.path.split("?")[0]!.replaceAll(EXAMPLE_ID, ":id")}`);
+
+    expect([...carriesLock, ...Object.values(exempt).flat()].sort()).toEqual(reads.sort());
   });
 
   it("lists every binding of the Event and answers the source of truth's details and switch", async () => {

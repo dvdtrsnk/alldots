@@ -41,7 +41,7 @@ async function list(query = "", options: { tenant?: string; locale?: string } = 
   const result = await runInTenant(options.tenant ?? tenantId, () =>
     createTrashItemsRouteHandler(dataPool)({
       req: { url: `/api/trash/items${query}` },
-      identity: { user: { locale: options.locale ?? "en" } },
+      identity: { user: { id: "reader", locale: options.locale ?? "en" } },
     }),
   );
   expect(result.status).toBe(200);

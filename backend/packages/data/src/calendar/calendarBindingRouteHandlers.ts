@@ -15,12 +15,9 @@ import { getDatabaseByModuleId } from "../chokePoint/databasesStore.js";
 import { getItemById } from "../chokePoint/itemsStore.js";
 import { withTransaction } from "../db/pool.js";
 import { EVENTS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
-import {
-  getSourceOfTruthBinding,
-  listEventBindings,
-  type BindingRole,
-  type SpaceEventBinding,
-} from "./calendarBindingStore.js";
+import { getEventSource, listEventBindings, type BindingRole, type SpaceEventBinding } from "./calendarBindingStore.js";
+import { listCalendarLocks } from "./calendarLockRead.js";
+import { getEventCalendarFacts, type CalendarLock } from "./eventCalendarFactsStore.js";
 import { EVENT_SERIES_ID_PROPERTY_KEY, parseOccurrenceId } from "./eventOccurrenceId.js";
 
 const attachBodySchema = z.strictObject({
@@ -83,27 +80,42 @@ export interface EventBindingsBody {
   privateDetails: boolean;
   /** The switch of the active `sourceOfTruth` binding's member; `false` when the Event has none. */
   writeThrough: boolean;
+  /** Whether the reader may change the Event's calendar fields. */
+  canChange: boolean;
+  /** Why the calendar decides about the Event; `null` for an open one. */
+  lock: CalendarLock | null;
 }
 
 /**
  * `GET /api/events/:id/bindings`, in a space only: every binding of the space Event (the series master for an
- * occurrence), with `privateDetails` and the member's switch `writeThrough` of its active `sourceOfTruth` binding. An
- * Event without bindings answers an empty list; the personal form answers 404.
+ * occurrence), with `privateDetails` and the member's switch `writeThrough` of its active `sourceOfTruth` binding, and
+ * what the reader may do: `canChange` and the Event's `lock`. An Event without bindings answers an empty list; the
+ * personal form answers 404.
  */
 export function createEventBindingsRouteHandler(pool: Pool) {
-  return async (ctx: RouteParams): Promise<CustomRouteResult<EventBindingsBody>> => {
+  return async (ctx: RouteParams & RouteUser): Promise<CustomRouteResult<EventBindingsBody>> => {
     const scope = currentTenantScope();
     if (scope?.kind !== "tenant" || scope.member === undefined) throw new NotFoundError("Not found");
     const masterId = await boundMasterIdOfEventParam(pool, ctx.params);
     const bindings = await listEventBindings(pool, scope.tenantId, masterId);
-    const source = await getSourceOfTruthBinding(pool, scope.tenantId, masterId);
-    const writeThrough = source?.userId != null && (await getCalendarWriteThrough(pool, scope.tenantId, source.userId));
+    const source = await getEventSource(pool, scope.tenantId, masterId);
+    // A `mirror` is written to by nobody, so it closes the Event to nobody and has no switch.
+    const writer = source?.role === "sourceOfTruth" ? source : null;
+    const writeThrough = writer?.userId != null && (await getCalendarWriteThrough(pool, scope.tenantId, writer.userId));
+    const { lock, locked } = await withTransaction(pool, async (client) => ({
+      lock: (await getEventCalendarFacts(client, scope.tenantId, masterId))?.lock ?? null,
+      locked: (await listCalendarLocks(client, scope.tenantId, ctx.identity.user.id, [masterId])).has(masterId),
+    }));
+    // An open Event: its own member, or anybody while there is no source or its member's switch is on.
+    const open = writer === null || writer.userId === ctx.identity.user.id || writeThrough;
     return {
       status: 200,
       body: {
         bindings: bindings.map(({ id, role, state, userId }) => ({ id, role, state, userId })),
         privateDetails: source?.privateDetails ?? false,
         writeThrough,
+        canChange: scope.member.role !== "viewer" && (lock === null ? open : !locked),
+        lock,
       },
     };
   };

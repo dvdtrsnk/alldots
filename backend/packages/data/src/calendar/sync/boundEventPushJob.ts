@@ -21,6 +21,7 @@
 // makes: it takes the alert from there, and with private details the other two. Nothing is written from them to the
 // space. An occurrence item the provider
 // holds no override for has no remote state: `boundEventDayPush.ts` compares it with its series and writes the day.
+import { listDaysElsewhere } from "../eventDaysElsewhereStore.js";
 import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import type { Pool, PoolClient } from "pg";
@@ -62,6 +63,7 @@ import {
 import { forgetKeptDay, keepBoundDay, type KeptDayKey } from "./boundEventKeptDayStore.js";
 import { CALENDAR_SYNC_ADAPTERS } from "./adapters/index.js";
 import { comparedBaseOf, lastFieldsOf } from "./boundEventPatch.js";
+import { readSeriesCopyFacts } from "./boundEventPassStates.js";
 import { applyBoundChangeInSpace, seriesRemoteIdOf, type BoundSpaceOutcome } from "./boundEventSync.js";
 import { followsSeriesCancelled } from "./boundEventMove.js";
 import { readOpenSyncRecords } from "./boundEventOpenRecords.js";
@@ -101,6 +103,7 @@ import {
   recordBoundEventPushAttemptFailure,
   recordBoundEventPushWait,
   releaseBoundEventPush,
+  listDetailFields,
   restoresDay,
 } from "./boundEventPushStore.js";
 import { enqueueCalendarBoundEventPush } from "./calendarAccountSyncEnqueue.js";
@@ -287,12 +290,14 @@ async function readTarget(
     series: isSeriesItem(item) ? null : await getItemById(client, item.databaseId, masterId),
     userId: binding.userId,
     privateDetails: binding.privateDetails,
+    detailFields: await listDetailFields(client, item.id),
     masterId,
     bindingId: binding.id,
     calendarItemId: binding.calendarItemId,
     spaceZone: await getSystemTimezone(client),
     isSource: source?.id === binding.id,
     restoresDay: restoresDay(lastErrorCode),
+    daysElsewhere: await listDaysElsewhere(client, masterId),
     record: await getSyncRecord(client, item.id, binding.id),
   };
 }
@@ -804,8 +809,8 @@ function resumedPlan(
   open: SyncRecord,
   version: RemoteEvent | null,
 ): { state: BoundRemoteEvent; fields: RemoteEventFields } | null {
-  const { item, series, spaceZone, privateDetails } = target;
-  const scope = { series: (series ?? item).properties, spaceZone, privateDetails };
+  const { item, series, spaceZone, privateDetails, daysElsewhere } = target;
+  const scope = { series: (series ?? item).properties, spaceZone, privateDetails, daysElsewhere };
   const resumed = resumedState(open, state, { version, item, scope, spaceId, ownDay: null, series: null });
   const fields = boundEventFields(target, resumed.state);
   return fields === null ? null : { state: resumed.state, fields };
@@ -949,8 +954,14 @@ async function takeRemoteVersion(
   const { plan, remote, merge, replaced } = result;
   const { state, endpoint } = plan;
   // A rule the provider changed takes no day away that the calendar has an exception of.
-  const exceptionDays = await inPersonalTenantOf(context.pool, context.target.userId, async (client) =>
-    exceptionDaysOf(state, await listBoundEventRemoteStates(client, [state.calendarItemId])),
+  // The merge stores the provider's version, which no pass reads again, so it restates the facts too.
+  const { exceptionDays, calendarFacts } = await inPersonalTenantOf(
+    context.pool,
+    context.target.userId,
+    async (client) => ({
+      exceptionDays: exceptionDaysOf(state, await listBoundEventRemoteStates(client, [state.calendarItemId])),
+      calendarFacts: await readSeriesCopyFacts(client, plan.ids, state, remote),
+    }),
   );
   let applied: BoundSpaceOutcome;
   try {
@@ -960,6 +971,7 @@ async function takeRemoteVersion(
       {
         mergeOfRevision: context.revision,
         exceptionDays,
+        calendarFacts,
         replaces: replaced,
         takesWaiting: merge.overwritten.length > 0 && replaced.length === 0,
       },

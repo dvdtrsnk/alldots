@@ -7,7 +7,7 @@ import { z } from "zod";
 import { hashPassword } from "../auth/passwordHash.js";
 import { createUser } from "../auth/usersStore.js";
 import { attachEventToSpace } from "../calendar/calendarBinding.js";
-import { endMemberSourceOfTruthBindings } from "../calendar/calendarBindingStore.js";
+import { endMemberSourceBindings } from "../calendar/calendarBindingStore.js";
 import { createEventInCalendar } from "../calendar/defaultCalendarCreateHook.js";
 import { createMaterializeEventOccurrenceRouteHandler } from "../calendar/eventOccurrenceRouteHandlers.js";
 import {
@@ -277,7 +277,7 @@ describe("a series that follows no calendar", () => {
       arrange: async () => {
         const seriesId = await boundSeries("Pottery");
         await runAsSystem("test", () =>
-          withTransaction(pool, (client) => endMemberSourceOfTruthBindings(client, space, member.userId)),
+          withTransaction(pool, (client) => endMemberSourceBindings(client, space, member.userId)),
         );
         expect(await bindingStates(seriesId)).toEqual(["ended"]);
         return seriesId;

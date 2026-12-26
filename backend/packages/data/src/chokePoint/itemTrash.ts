@@ -101,7 +101,12 @@ export async function itemDeleteWithClient(
   const rootDatabase = await assertDatabaseNotArchived(client, databaseId);
   // The owning module's locks come before the first lock on the trashed row.
   if (rootDatabase.ownerModuleId !== null) {
-    await runItemDeletePreLockHooks(rootDatabase.ownerModuleId, { client, database: rootDatabase, itemId });
+    await runItemDeletePreLockHooks(rootDatabase.ownerModuleId, {
+      client,
+      database: rootDatabase,
+      itemId,
+      writerKind: (options.writer ?? SYSTEM_WRITER).writerKind,
+    });
   }
   const before = await itemsStore.lockItemById(client, databaseId, itemId);
   if (!before) return null;
@@ -208,7 +213,12 @@ export async function restoreItemWithClient(
   const rootDatabase = await assertDatabaseNotArchived(client, databaseId);
   // The owning module's locks come before the first lock on the restored row, as on the delete side.
   if (rootDatabase.ownerModuleId !== null) {
-    await runItemRestorePreLockHooks(rootDatabase.ownerModuleId, { client, database: rootDatabase, itemId });
+    await runItemRestorePreLockHooks(rootDatabase.ownerModuleId, {
+      client,
+      database: rootDatabase,
+      itemId,
+      writerKind: (writer ?? SYSTEM_WRITER).writerKind,
+    });
   }
   // Without the lock, two concurrent restores could both see `deletedAt` set and the second would
   // return a spurious 404.

@@ -1,4 +1,5 @@
 import "../domainWriteHooks.js";
+import { runQueuedPairingJobs } from "../testSupport/accountCalendarFixture.js";
 import type { Pool, PoolClient } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { z } from "zod";
@@ -1098,6 +1099,7 @@ describe("one day of a series written to its calendar", () => {
     await worlds.pass(b);
     a.fake.removeCalendar("work");
     await worlds.pass(a);
+    await runQueuedPairingJobs(admin, pool, world.space);
     expect(await worlds.bindings(world, seriesId)).toContainEqual(
       expect.objectContaining({ who: "b", role: "sourceOfTruth", state: "active" }),
     );

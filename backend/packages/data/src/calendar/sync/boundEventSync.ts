@@ -22,20 +22,24 @@ import { NotFoundError } from "../../errors.js";
 import { EVENTS_MODULE_ID } from "../../seed/tenDatabaseKeys.js";
 import { getSystemTimezone } from "../../systemSettings.js";
 import type { DatabaseRow, ItemRow } from "../../types.js";
-import { getActiveSpaceMembership, getCalendarWriteThrough } from "../../tenancy/membershipsStore.js";
+import { getActiveSpaceMembership } from "../../tenancy/membershipsStore.js";
 import { copyItemMemberValues, lockMembersWithValues } from "../../personalValues/memberPropertyValuesStore.js";
 import {
   endMemberBindings,
-  getSourceOfTruthBinding,
+  isSourceRole,
+  liesInOrganizersCalendar,
   getSpaceEventBindingById,
   listActiveMemberBindings,
-  lockSourceRows,
   memberBindingKey,
   type BindingRole,
   type MemberBindingKey,
   type SpaceEventBinding,
 } from "../calendarBindingStore.js";
 import { exceptionDatesWithout, writeExceptionDates } from "../cancelledOccurrences.js";
+import { getEventCalendarFacts, restateEventCalendarFacts } from "../eventCalendarFactsStore.js";
+import { followsLockedEvent } from "../calendarLockRule.js";
+import { EventSourceMovedError, lockEventSource } from "./boundEventSourceLock.js";
+import { isDayElsewhere } from "./boundEventVersion.js";
 import { EVENT_SERIES_ID_PROPERTY_KEY } from "../eventOccurrenceId.js";
 import { changesDays, hasOccurrenceAt } from "../occurrenceReset.js";
 import {
@@ -685,31 +689,6 @@ export async function writeBoundItem(
   );
 }
 
-/** The Event's source of truth went to another member between its read and its lock; the transaction starts over. */
-class EventSourceMovedError extends Error {}
-
-/**
- * Holds what a sync's write of an Event relies on besides the member's own membership, which the caller holds, and
- * binding, and answers the Event's active source of truth and whether it lets the member change the Event: a source of
- * another member's calendar only while that member's switch is on. It holds the membership of the source's member, then
- * the Event's `sourceOfTruth` rows, ended ones included. An ending holds the same two when it waits for its successor,
- * which may be the member's own binding, so that binding is locked only after them.
- */
-async function lockEventSource(
-  client: PoolClient,
-  { spaceId, masterEventId, userId }: BoundBinding,
-  mode: "share" | "update",
-): Promise<{ source: SpaceEventBinding | null; admitsMember: boolean }> {
-  const read = await getSourceOfTruthBinding(client, spaceId, masterEventId);
-  const otherUserId = read?.userId === userId ? null : (read?.userId ?? null);
-  const admitsMember =
-    otherUserId === null || (await getCalendarWriteThrough(client, spaceId, otherUserId, { lock: "share" }));
-  await lockSourceRows(client, spaceId, [masterEventId], mode);
-  const source = await getSourceOfTruthBinding(client, spaceId, masterEventId);
-  if (source !== null && source.userId !== read?.userId) throw new EventSourceMovedError();
-  return { source, admitsMember: source === null || admitsMember };
-}
-
 /** Whether the copy an `observer` binding follows is the space Event itself: it has the UID of the Event's master. */
 async function isSameEvent(client: PoolClient, eventsDatabaseId: string, binding: BoundBinding): Promise<boolean> {
   if (binding.masterUid == null) return false;
@@ -789,14 +768,30 @@ async function writeInSpace(
   }
   const current = await getSpaceEventBindingById(client, binding.spaceId, binding.bindingId, { lock: "share" });
   if (current?.state !== "active" || current.userId !== binding.userId) return { kind: "ended" };
-  const isSource = current.role === "sourceOfTruth";
+  const isSource = isSourceRole(current.role);
+  if (isSource && options.calendarFacts != null) {
+    await restateEventCalendarFacts(
+      client,
+      binding.spaceId,
+      binding.masterEventId,
+      options.calendarFacts,
+      current.role === "sourceOfTruth",
+    );
+  }
+  // The day is in another project of its owner: no calendar's exception of it is offered to the space.
+  if (await isDayElsewhere(client, binding.masterEventId, change)) return HELD_BACK;
+  const facts = await getEventCalendarFacts(client, binding.spaceId, binding.masterEventId);
+  // A locked Event takes only its source and a believed calendar; the switch opens it to nobody.
+  const followsCopy =
+    facts?.lock == null
+      ? admitsMember && current.role === "observer" && current.writable
+      : followsLockedEvent(
+          current,
+          facts.lock,
+          await liesInOrganizersCalendar(client, binding.spaceId, current.id, facts.organizer?.email ?? null),
+        );
   const mayWrite =
-    membership.role !== "viewer" &&
-    (isSource ||
-      (admitsMember &&
-        current.role === "observer" &&
-        current.writable &&
-        (await isSameEvent(client, events.id, binding))));
+    membership.role !== "viewer" && (isSource || (followsCopy && (await isSameEvent(client, events.id, binding))));
   // The setting of the binding as it is held here: it changes when the source moves to the member's other copy.
   const live = { row, binding: { ...binding, privateDetails: current.privateDetails } };
   const writer: BoundWriter = { events, source, current, isSource, mayWrite, wakesNoPush: isAlreadyMet(change) };
@@ -832,7 +827,9 @@ async function applyChange(
   // A push merges against what the state holds, or takes the whole day back, as of any day.
   const isPush = options.mergeOfRevision !== undefined;
   const { sourceVersionOf } = options;
-  if (isSource && change.kind !== "create" && options.settleNamedDay !== undefined && !isPush) {
+  // Settling a day can send it to the source, which only a source of truth takes.
+  const sends = current.role === "sourceOfTruth";
+  if (sends && change.kind !== "create" && options.settleNamedDay !== undefined && !isPush) {
     const known = row.spaceTenantId === binding.spaceId ? dayBaseOf(row) : null;
     const base = known === null ? null : withGiven(known, options.ownDay ?? null);
     if (base !== null) return options.settleNamedDay(client, { events, change, base, source: current });
@@ -1112,6 +1109,6 @@ async function underSource(
     const events = await getDatabaseByModuleId(client, EVENTS_MODULE_ID);
     if (membership === null || events === null) return;
     const { source } = await lockEventSource(client, binding, "share");
-    if (source?.id === binding.bindingId) await work(client, events);
+    if (source?.id === binding.bindingId && source.role === "sourceOfTruth") await work(client, events);
   });
 }

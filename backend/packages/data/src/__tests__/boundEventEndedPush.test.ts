@@ -5,7 +5,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { z } from "zod";
 import { CalendarSyncWriteUnsupportedError } from "../calendar/sync/adapter.js";
 import { handleCalendarBoundEventPushTask } from "../calendar/sync/boundEventPushJob.js";
-import { remoteEvent } from "../testSupport/accountCalendarFixture.js";
+import { remoteEvent, runQueuedPairingJobs } from "../testSupport/accountCalendarFixture.js";
 import { boundEventWorlds, exceptionOf, weekly, type BoundWorld } from "../testSupport/boundEventWorld.js";
 import { pinServerDay } from "../testSupport/pinServerDay.js";
 import { createRuntimeRolePool, getTestPool, resetDatabase } from "../testSupport/testDb.js";
@@ -275,6 +275,7 @@ describe("the version of a day that an Event rule refuses", () => {
       takeOver: async () => {
         a.fake.removeCalendar("work");
         await worlds.pass(a);
+        await runQueuedPairingJobs(admin, pool, world.space);
       },
       edit: (properties: Record<string, unknown>) => worlds.edit(world, owner, itemId, properties),
       atProvider: () => {

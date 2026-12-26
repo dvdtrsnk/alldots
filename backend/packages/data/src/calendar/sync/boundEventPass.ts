@@ -2,6 +2,7 @@
 // pairing of a member's copies of space Events, the changes of bound events applied to the space and stored in the
 // member's tenant, the series a binding that ended gives back to the personal sync, and the pushes that waited for the
 // account. The space side of one change is `boundEventSync.ts`.
+import { listDaysElsewhere } from "../eventDaysElsewhereStore.js";
 import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import type { Pool, PoolClient } from "pg";
@@ -21,6 +22,7 @@ import {
   setFollowerRole,
   type NewSpaceEventBinding,
   type SpaceEventBinding,
+  isSourceRole,
 } from "../calendarBindingStore.js";
 import { logger } from "../logger.js";
 import { hasOccurrenceAt } from "../occurrenceReset.js";
@@ -121,7 +123,8 @@ import {
   withSeriesDetails,
   withStoredDetails,
 } from "./remoteEventPatch.js";
-import { invitationOf } from "./syncedInvitations.js";
+import { storeCalendarAddresses } from "./memberCalendarAddresses.js";
+import { invitationOf, calendarAddressesOf } from "./syncedInvitations.js";
 import {
   boundStateKey,
   deleteReplacedCopy,
@@ -132,6 +135,7 @@ import {
   tellOpenRecord,
   unsettledBaseOf,
   isDeletedIn,
+  readSeriesCopyFacts,
   isNewSeriesVersion,
   leftToMerge,
   ownSourceCopy,
@@ -208,12 +212,16 @@ async function readCancelledChanges(
         if (events === null || cancelled.length === 0) return [];
         const spaceZone = await getSystemTimezone(client);
         const changes: CancelledChange[] = [];
-        for (const { eventItemId, calendarItemId, privateDetails, restoresDay } of cancelled) {
+        for (const { eventItemId, calendarItemId, privateDetails, detailFields, restoresDay } of cancelled) {
           const item = await getItemById(client, events.id, eventItemId);
           if (item === null) continue;
           const masterId = boundMasterIdOf(item);
           const series = masterId === item.id ? null : await getItemById(client, events.id, masterId);
-          changes.push({ calendarItemId, event: { item, series, privateDetails, spaceZone, restoresDay } });
+          const daysElsewhere = await listDaysElsewhere(client, series?.id ?? item.id);
+          changes.push({
+            calendarItemId,
+            event: { item, series, privateDetails, detailFields, spaceZone, restoresDay, daysElsewhere },
+          });
         }
         return changes;
       }),
@@ -440,6 +448,11 @@ async function pairOne(
   // The records are the space's, which the member's transaction cannot read. One written after this names a version the
   // pairing does not know, so a later move compares nothing, keeps the space's values and tells the member.
   const openRecords = await readOwnSourceRecords(pool, match, userId);
+  const calendarAddresses = await withTransaction(pool, (client) =>
+    calendarAddressesOf(client, input.ids, target.calendarItemId),
+  );
+  const { calendarItemId } = target;
+  await storeCalendarAddresses(pool, match.spaceId, userId, [{ calendarItemId, calendarAddresses }]);
   return withTransaction(pool, async (client) => {
     const entered = await enterClaimedStep(client, input, passId);
     if ("kind" in entered) return entered;
@@ -739,8 +752,18 @@ async function applyUnlessRefused(
     const kept = states.filter((state) => !isDeletedIn(pass, state));
     for (const day of exceptionDaysOf(row, kept)) exceptionDays.add(day);
   }
+  // The end of the whole copy says nothing anew of the meeting; the end of one day leaves the rest of the series to.
+  const calendarFacts =
+    change.kind === "cancel" && seriesRemoteIdOf(row) === null
+      ? null
+      : await inPersonalTenantOf(pool, binding.userId, (client) =>
+          readSeriesCopyFacts(client, ids, row, change.kind === "cancel" ? null : change.event, (state) =>
+            isDeletedIn(pass, state),
+          ),
+        );
   try {
     return await applyBoundChangeWithMove(pool, change, {
+      calendarFacts,
       isStoredAnew: () => inPersonalTenantOf(pool, binding.userId, (client) => isStoredAnew(client, change.live)),
       sourceVersionOf: (source, item) => readSourceVersion(pool, binding, source, item),
       decideDeletion: (eventUid) =>
@@ -791,7 +814,7 @@ async function isStoredAnew(client: PoolClient, { row }: LiveBoundEvent): Promis
  */
 async function becameSource(client: PoolClient, { spaceId, bindingId }: BoundBinding): Promise<boolean> {
   const current = await getSpaceEventBindingById(client, spaceId, bindingId, { lock: "share" });
-  return current?.role === "sourceOfTruth" && current.state === "active";
+  return current !== null && isSourceRole(current.role) && current.state === "active";
 }
 
 /**

@@ -682,6 +682,7 @@ export async function updateItemWithClient(
       database,
       itemId: input.itemId,
       patch: input.propertiesPatch,
+      writerKind: writer.writerKind,
     });
   }
   const valueLinksHandoff = options.systemOwnerProcess === VALUE_LINKS_OWNER_PROCESS;

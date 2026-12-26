@@ -1,3 +1,4 @@
+import { withCalendarLocks } from "@alldots/data";
 import type { Pool } from "pg";
 import type { GenericApplicationPort } from "@alldots/shared";
 import type { RouteDefinition } from "./adapter/routeTable.js";
@@ -154,7 +155,9 @@ export function createViewRoutes(service: GenericApplicationPort, pool: Pool): R
           includeCount: body.includeCount,
           q: body.q,
         });
-        return { status: 200, body: await toItemQueryEnvelope(pool, result) };
+        const envelope = await toItemQueryEnvelope(pool, result);
+        const items = await withCalendarLocks(pool, ctx.identity.user.id, envelope.items);
+        return { status: 200, body: { ...envelope, items } };
       },
     },
   ];

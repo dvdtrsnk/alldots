@@ -1,3 +1,4 @@
+import { enqueuePairingOfSpace, enqueueSharedCompanionsLeft } from "../calendar/sync/calendarAccountSyncEnqueue.js";
 import type { Pool, PoolClient } from "pg";
 import { requireAffectedRows } from "../db/pool.js";
 import { assertKnownValue } from "../dbRowValidation.js";
@@ -341,6 +342,9 @@ export async function endMembership(
   );
   await deleteMemberCalendarFeed(client, spaceId, userId);
   await endMemberSpaceEventBindings(client, spaceId, userId);
+  // The space's own job deletes the addresses of the member's calendars: this transaction may run in another tenant.
+  await enqueuePairingOfSpace(client, spaceId, { userId });
+  await enqueueSharedCompanionsLeft(client, spaceId, userId);
 }
 
 /**

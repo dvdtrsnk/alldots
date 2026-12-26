@@ -25,6 +25,7 @@ import { activateMembership } from "../tenancy/membershipsStore.js";
 import { provisionTenant } from "../tenancy/provisionTenant.js";
 import { leaveSpace } from "../tenancy/spaceMembers.js";
 import {
+  runQueuedPairingJobs,
   FakeCalendarProvider,
   hiddenEvent,
   remoteEvent,
@@ -739,12 +740,18 @@ describe("a binding that ends", () => {
   it.each([
     {
       what: "the member left the space",
-      end: (world: World) => runAsSystem("test", () => leaveSpace(pool, world.space, world.member.userId)),
+      end: async (world: World) => {
+        await runAsSystem("test", () => leaveSpace(pool, world.space, world.member.userId));
+        await runQueuedPairingJobs(admin, pool, world.space);
+      },
       change: true,
     },
     {
       what: "the member left and the provider changed nothing",
-      end: (world: World) => runAsSystem("test", () => leaveSpace(pool, world.space, world.member.userId)),
+      end: async (world: World) => {
+        await runAsSystem("test", () => leaveSpace(pool, world.space, world.member.userId));
+        await runQueuedPairingJobs(admin, pool, world.space);
+      },
       change: false,
     },
   ])("brings the remote event back as a personal Event after $what", async ({ end, change }) => {
@@ -765,6 +772,7 @@ describe("a binding that ends", () => {
   it("brings an event whose details are hidden meanwhile back with those of its stored version", async () => {
     const { world } = await bound();
     await runAsSystem("test", () => leaveSpace(pool, world.space, world.member.userId));
+    await runQueuedPairingJobs(admin, pool, world.space);
     world.fake.putEvent("work", hiddenEvent(lunch({ timeTo: "14:00" })));
 
     await pass(world);
@@ -1211,6 +1219,7 @@ describe("an event whose details the calendar hides from the member", () => {
       providers.graphInstances = [instance];
       const pass = await account(world.b, name);
       await runAsSystem("test", () => leaveSpace(pool, world.space, world.a.userId));
+      await runQueuedPairingJobs(admin, pool, world.space);
       expect(await worlds.bindings(world, seriesId)).toMatchObject([
         { who: "a", state: "ended" },
         { who: "b", role: "sourceOfTruth", state: "active" },

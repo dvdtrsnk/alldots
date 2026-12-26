@@ -7,7 +7,7 @@ import { setFollowerRole } from "../calendar/calendarBindingStore.js";
 import { withTransaction } from "../db/pool.js";
 import { CalendarSyncWriteUnsupportedError } from "../calendar/sync/adapter.js";
 import { changeSpaceMemberRole, leaveSpace } from "../tenancy/spaceMembers.js";
-import { remoteEvent } from "../testSupport/accountCalendarFixture.js";
+import { remoteEvent, runQueuedPairingJobs } from "../testSupport/accountCalendarFixture.js";
 import { boundEventWorlds, exceptionOf, weekly, type Person } from "../testSupport/boundEventWorld.js";
 import { pinServerDay } from "../testSupport/pinServerDay.js";
 import { createRuntimeRolePool, getTestPool, resetDatabase } from "../testSupport/testDb.js";
@@ -77,6 +77,7 @@ async function copyOf(kind: "viewer" | "second") {
       if (kind === "second") {
         a.fake.removeCalendar("work");
         await worlds.pass(a);
+        await runQueuedPairingJobs(admin, pool, space);
         return;
       }
       await runAsSystem("test", () => leaveSpace(pool, space, a.userId));

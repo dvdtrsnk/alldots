@@ -15,7 +15,7 @@ import { localEventFields, REMOTE_EVENT_FIELD_KEYS, textOf } from "./remoteEvent
 
 /** What the series gives `day`, as fields that are sent, and `null` for a series that cannot be sent. */
 export function seriesDayFields(
-  series: ItemRow,
+  series: Pick<ItemRow, "properties">,
   day: string,
   tenantZone: string,
   exception: Pick<RemoteEventFields, "recurrenceId" | "exceptionDates">,
@@ -30,7 +30,7 @@ export function seriesDayFields(
 /** What the occurrence, sent as `fields`, changed of the content its series gives the day; everything without a series. */
 export function lostOccurrenceFields(
   fields: RemoteEventFields,
-  series: ItemRow | null,
+  series: Pick<ItemRow, "properties"> | null,
   tenantZone: string,
   { properties }: ItemRow,
 ): RemoteEventFieldKey[] {

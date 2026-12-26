@@ -128,7 +128,6 @@ export {
   createHeartbeatFireAgentTask,
   resolveModuleRuleKinds,
 } from "./scheduler/sweep.js";
-
 export {
   ROLLUP_AGGREGATIONS,
   parseRollupConfig,
@@ -445,7 +444,6 @@ export {
   type GraphNotificationOutcome,
 } from "./mail/graphWebhookNotifications.js";
 export * from "./realtimeHook.js";
-
 export { createDocStore, type DocStore, type DocVersion } from "./docs/docStore.js";
 export type { BlockInput, BlockData } from "./docs/blocks.js";
 export { assertValidBlockInput } from "./docs/assertValidBlockInput.js";
@@ -632,7 +630,7 @@ export * from "./inbox/inboxAttachmentMetadata.js";
 export * from "./inbox/inboxVoiceNote.js";
 export * from "./inbox/attachmentExtraction.js";
 export { proposeRecipe, type RecipeProposalPorts } from "./inbox/recipeExtraction.js";
-export { CALENDAR_MODULE_ID } from "./calendar/calendarModuleId.js";
+export * from "./calendar/calendarSurface.js";
 export { manifest as calendarModuleManifest, createCalendarTimelineTool } from "./calendar/calendarModuleManifest.js";
 export * from "./moduleManifestExports.js";
 export {

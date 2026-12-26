@@ -1,7 +1,8 @@
 import type { Pool, PoolClient } from "pg";
 import { runInTenant } from "@alldots/shared";
-import { endMemberSourceOfTruthBindings } from "../calendar/calendarBindingStore.js";
+import { endMemberSourceBindings } from "../calendar/calendarBindingStore.js";
 import { takeOverAfterCommittedChange } from "../calendar/calendarSourceTakeover.js";
+import { enqueueSharedCompanionsLeft } from "../calendar/sync/calendarAccountSyncEnqueue.js";
 import { retryingTransientConflicts, withTransaction } from "../db/pool.js";
 import { disconnectSpaceMcpServers } from "../mcp/mcpServerSpaceDisconnect.js";
 import { ConflictError, NotFoundError, ValidationError } from "../errors.js";
@@ -66,7 +67,7 @@ export async function changeSpaceMemberRole(pool: Pool, action: SpaceMemberActio
     await setMembershipRole(client, action.spaceId, action.memberUserId, role);
     // A viewer changes no shared content, so no event follows their calendar as its source of truth any more; their
     // observer and attendee bindings write nothing and stay.
-    if (role === "viewer") await endMemberSourceOfTruthBindings(client, action.spaceId, action.memberUserId);
+    if (role === "viewer") await endMemberSourceBindings(client, action.spaceId, action.memberUserId);
   });
   await notifyMembershipChange(pool, {
     spaceId: action.spaceId,
@@ -125,6 +126,7 @@ export async function transferSpaceOwnership(
       // The one-active-owner index admits no second owner, so the previous owner steps down first.
       await setMembershipRole(client, action.spaceId, action.actorUserId, "editor");
       await setMembershipRole(client, action.spaceId, action.newOwnerUserId, "owner");
+      await enqueueSharedCompanionsLeft(client, action.spaceId, action.actorUserId);
       await handOverSpaceAgents(client, { fromUserId: action.actorUserId, toUserId: action.newOwnerUserId });
       await disconnectSpaceMcpServers(client);
       // A request for an export holds its owner's membership, so it committed before the locks above or is refused.

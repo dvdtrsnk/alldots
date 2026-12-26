@@ -1,4 +1,5 @@
 import "../domainWriteHooks.js";
+import { runQueuedPairingJobs } from "../testSupport/accountCalendarFixture.js";
 import type { Pool } from "pg";
 import { runAsSystem, runDetachedAsSystem, runInTenant } from "@alldots/shared";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
@@ -137,6 +138,7 @@ describe("what the member changed of a day that the space has nothing of its own
     const third = await t.thirdCopy(weekly("third", {}, SHARED_UID), exceptionOf("third", DAY, AT_THREE, SHARED_UID));
     t.holder.fake.removeCalendar("second");
     await t.pass();
+    await runQueuedPairingJobs(admin, pool, t.world.space);
     await worlds.pass(third);
     expect(await t.shown()).toEqual(["15:00 Weekly"]);
 
@@ -527,6 +529,7 @@ describe("a title the space gave a day that the member then sets back in the sou
     const seriesId = await worlds.attachRemote(world, a, weekly("weekly", {}, SHARED_UID));
     a.fake.removeCalendar("work");
     await worlds.pass(a);
+    await runQueuedPairingJobs(admin, pool, world.space);
     const id = (await worlds.openOccurrence(world, owner, seriesId, DAY)).item.id;
     await worlds.edit(world, owner, id, { name: "Retro" });
     const second = await worlds.secondAccount(a, "second");
@@ -612,6 +615,7 @@ describe("a time that a calendar brought to a day, which the member then sets ba
       expect(await t.shown()).toEqual([`${start} Weekly`]);
       b.fake.removeCalendar("work");
       await worlds.pass(b);
+      await runQueuedPairingJobs(admin, pool, t.world.space);
       expect(await sourcesOf(t.world, t.seriesId)).toEqual(["a second"]);
 
       t.setBack();
@@ -681,6 +685,7 @@ describe("a day whose id at a CalDAV server changes as its series moves", () => 
       takeOver: async () => {
         a.fake.removeCalendar("work");
         await worlds.pass(a);
+        await runQueuedPairingJobs(admin, pool, world.space);
         await pass();
       },
     };

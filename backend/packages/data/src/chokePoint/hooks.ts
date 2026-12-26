@@ -91,6 +91,8 @@ export interface ItemUpdatePreLockHookContext {
   database: DatabaseRow;
   itemId: string;
   patch: Record<string, unknown>;
+  /** Of the write itself; absent where the hooks run ahead of no write of a caller's own. */
+  writerKind?: WriterKind;
 }
 
 /**
@@ -104,6 +106,8 @@ export interface ItemTrashPreLockHookContext {
   client: PoolClient;
   database: DatabaseRow;
   itemId: string;
+  /** Of the trash or restore itself; absent where the hooks run ahead of no write of a caller's own. */
+  writerKind?: WriterKind;
 }
 
 /**
@@ -333,6 +337,7 @@ export type ItemDeleteApprovalGuard = (
 export interface ItemDeleteApprovalRefusal {
   message: string;
   code: string;
+  details?: Record<string, unknown>;
 }
 const itemDeleteApprovalGuards = new Map<string, ItemDeleteApprovalGuard>();
 /** One per owning module; a second registration is refused. */

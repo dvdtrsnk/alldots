@@ -1,6 +1,8 @@
+import { runDetachedAsSystem, runInTenant } from "@alldots/shared";
 import type { PoolClient } from "pg";
 import { CORE_TASK_NAMES, enqueueJob } from "@alldots/queue";
 import { getTenantUserId } from "../../auth/usersStore.js";
+import { getUserTenantBinding } from "../../tenancy/tenantsStore.js";
 import type { Queryable } from "../../db/pool.js";
 import { listActiveSpaceMemberships } from "../../tenancy/membershipsStore.js";
 
@@ -138,7 +140,7 @@ export function calendarSpaceEventPairingJobKey(spaceId: string, target: SpaceEv
 
 /**
  * Called in the space's scope, in the transaction that recorded what the job reads: the space Event's `sourceOfTruth`
- * binding or its end, the Event's restore or return, or the member's active membership. `{ eventId }` pairs the
+ * binding or its end, the Event's restore or return, or the member's membership or its end. `{ eventId }` pairs the
  * members' copies of one space Event, `{ userId }` one member's copies of every space Event.
  */
 export async function enqueueCalendarSpaceEventPairing(
@@ -150,6 +152,36 @@ export async function enqueueCalendarSpaceEventPairing(
     jobKey: calendarSpaceEventPairingJobKey(spaceId, target),
     maxAttempts: 5,
   });
+}
+
+/** `enqueueCalendarSpaceEventPairing` as a job of the space, from a transaction of any scope. */
+export async function enqueuePairingOfSpace(
+  client: Queryable,
+  spaceId: string,
+  target: SpaceEventPairingTarget,
+): Promise<void> {
+  await runDetachedAsSystem("calendar-space-event-pairing", () =>
+    runInTenant(spaceId, () => enqueueCalendarSpaceEventPairing(client, spaceId, target)),
+  );
+}
+
+/**
+ * Queues, in the user's personal tenant, the clearing of the subscribed companions they keep there for Events of a space
+ * whose feed they refresh no more: they own it no longer, or left it. Nothing for a user without a tenant.
+ */
+export async function enqueueSharedCompanionsLeft(client: PoolClient, spaceId: string, userId: string): Promise<void> {
+  const binding = await getUserTenantBinding(client, userId);
+  if (binding === null) return;
+  await runDetachedAsSystem("shared-companion", () =>
+    runInTenant(binding.tenantId, () =>
+      enqueueJob(
+        client,
+        CORE_TASK_NAMES.CALENDAR_SPACE_EVENT_PAIRING,
+        { companionsLeft: { spaceId } },
+        { jobKey: `shared-companions-left:${binding.tenantId}:${spaceId}`, maxAttempts: 5 },
+      ),
+    ),
+  );
 }
 
 export function calendarBoundEventReplyJobKey(eventItemId: string, userId: string): string {

@@ -3,20 +3,14 @@ import type { Pool } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { CORE_TASK_NAMES } from "@alldots/queue";
 import { runAsSystem, runInTenant } from "@alldots/shared";
-import type { RemoteEvent } from "../calendar/sync/adapter.js";
 import { lockCalendarAccountSync } from "../calendar/sync/calendarAccountSyncGuard.js";
-import { CALENDAR_MODULE_ID } from "../calendar/calendarModuleId.js";
 import { handleCalendarEventPushTask } from "../calendar/sync/eventPushJob.js";
 import { MERGE_PROPOSAL_SOURCE_TABLE } from "../calendar/eventMergeProposals.js";
 import { writeNotification } from "../notifications/notify.js";
-import { ensureEventPage } from "../calendar/eventPages.js";
-import { importSubscribedEvents } from "../calendar/subscribedEventsImport.js";
 import { createChokePoint } from "../chokePoint/chokePoint.js";
-import { createItemWithClient } from "../chokePoint/itemWrites.js";
 import { getPropertyByKey } from "../chokePoint/propertiesStore.js";
 import { createRelationWithClient, deleteRelationWithClient } from "../chokePoint/relationOps.js";
 import { withTransaction } from "../db/pool.js";
-import { CALENDARS_MODULE_ID, SUBSCRIBED_EVENTS_MODULE_ID } from "../seed/calendarsKeys.js";
 import { startProjectShareEnd } from "../projectTransfer/startProjectShareEnd.js";
 import type { ProjectTransfer } from "../projectTransfer/transferStore.js";
 import {
@@ -295,18 +289,6 @@ describe("the events of a shared project", () => {
 });
 
 describe("an event a move cannot take", () => {
-  const guest = { email: "guest@example.test", name: null, role: null, status: null };
-
-  /** An Event of an account calendar of the owner, not yet in a project. */
-  async function syncedMeeting(owner: ShareOwner, extra: Partial<RemoteEvent> = {}, readOnly = false) {
-    const fake = new FakeCalendarProvider();
-    fake.addCalendar({ remoteId: "work", url: "/cal/work/", name: "Work", color: null, readOnly, ctag: null });
-    const fields = { name: "Meeting", date: "2027-01-07", timeFrom: "10:00" };
-    fake.putEvent("work", remoteEvent("meeting", fields, extra));
-    await syncAccountCalendars(pool, owner.tenantId, owner.userId, fake);
-    return syncedEventId(adminPool, owner.tenantId, "meeting");
-  }
-
   const localEvent = async (owner: ShareOwner) =>
     (
       await owner.world.run(() =>
@@ -317,40 +299,8 @@ describe("an event a move cannot take", () => {
       )
     ).id;
 
-  /** The page of an event of a subscribed calendar. */
-  const subscribedPage = (owner: ShareOwner) =>
-    runInTenant(owner.tenantId, () =>
-      withTransaction(pool, async (client) => {
-        const { id: calendarItemId } = await createItemWithClient(
-          client,
-          {
-            databaseId: owner.world.databaseId(CALENDARS_MODULE_ID),
-            properties: { name: "Feed", color: "#8E8E93", kind: "subscription" },
-          },
-          { allowedSystemKeys: ["kind"], systemOwnerProcess: CALENDAR_MODULE_ID },
-        );
-        await importSubscribedEvents(client, {
-          calendarItemId,
-          body: "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Test//EN\r\nBEGIN:VEVENT\r\nUID:feed@example.test\r\nSUMMARY:Lunch\r\nDTSTART:20270107T120000\r\nDTEND:20270107T130000\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n",
-        });
-        const { rows: imported } = await client.query<{ id: string }>(
-          `SELECT i.id FROM items i JOIN databases d ON d.id = i.database_id WHERE d.owner_module_id = $1`,
-          [SUBSCRIBED_EVENTS_MODULE_ID],
-        );
-        return (await ensureEventPage(client, imported[0]!.id, {})).eventId;
-      }),
-    );
-
-  /** Each makes the Event of the project; those of a series also name the other project its day is in. */
+  /** Each makes the Event of the project. */
   const CASES: [string, "calendarEvents" | "mailEvents", (owner: ShareOwner) => Promise<string>][] = [
-    [
-      "a meeting of another organizer",
-      "calendarEvents",
-      (owner) => syncedMeeting(owner, { organizer: { ...guest, email: "boss@example.test" } }),
-    ],
-    ["a meeting with a guest", "calendarEvents", (owner) => syncedMeeting(owner, { attendees: [guest] })],
-    ["an event of a read-only calendar", "calendarEvents", (owner) => syncedMeeting(owner, {}, true)],
-    ["the page of a subscribed event", "calendarEvents", subscribedPage],
     [
       "a guest invited by mail",
       "mailEvents",
@@ -431,35 +381,6 @@ describe("an event on its way out of an account calendar", () => {
     expect(await transfersOf(adminPool, projectId)).toMatchObject([
       { state: "failed", error_code: "project_not_shareable" },
     ]);
-  });
-});
-
-describe("a series of an account calendar with a day in another project", () => {
-  it("refuses the project, so the provider keeps the day", async () => {
-    const owner = await newShareOwner(adminPool, pool);
-    const fake = provider();
-    fake.putEvent(
-      "work",
-      remoteEvent("sync", {
-        name: "Sync",
-        date: "2027-01-06",
-        timeFrom: "08:00",
-        recurrenceRule: "FREQ=WEEKLY;BYDAY=WE",
-      }),
-    );
-    await syncAccountCalendars(pool, owner.tenantId, owner.userId, fake);
-    const [projectId, other] = [(await owner.world.newChain(1))[0]!, (await owner.world.newChain(1))[0]!];
-    const series = await syncedEventId(adminPool, owner.tenantId, "sync");
-    await owner.world.link("events", "project", series, projectId);
-    const day = await runInTenant(owner.tenantId, () => openSeriesDay(pool, series, "2027-01-13", owner.userId));
-    await moveDayToProject(owner, day, projectId, other);
-    const provided = JSON.stringify(fake.events("work"));
-
-    expect(await shareRefusal(owner, projectId)).toMatchObject({
-      cause: { code: "project_not_shareable", details: { part: "calendarEvents" } },
-    });
-    expect([...(await itemsOf(owner.tenantId, [series, day])).keys()].sort()).toEqual([series, day].sort());
-    expect(JSON.stringify(fake.events("work"))).toBe(provided);
   });
 });
 
@@ -679,6 +600,11 @@ describe("a day of a series that has another project", () => {
 
     expect([...(await itemsOf(owner.tenantId, [series, day])).keys()]).toEqual([day]);
     expect((await itemsOf(share.spaceTenantId, [series])).get(series)?.exceptionDates).toEqual(["2027-01-13T08:00"]);
+
+    await bringBack(owner, shared);
+
+    expect((await itemsOf(owner.tenantId, [series])).get(series)?.exceptionDates ?? []).toEqual([]);
+    expect((await itemsOf(owner.tenantId, [day])).get(day)?.seriesId).toBe(series);
   });
 });
 

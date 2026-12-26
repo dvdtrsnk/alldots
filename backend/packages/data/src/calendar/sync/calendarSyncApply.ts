@@ -2,6 +2,7 @@
 // updated or untracked, Events created, updated or trashed by their remote id, then the cursors stored, the account's
 // sync state set to `ok` and the provider's changes notified. Every item write goes through the choke point as
 // `CALENDAR_SYNC_WRITER`.
+import { isOwnDayElsewhere, listOwnDaysElsewhere, masterHasOwnDay } from "./elsewhereDays.js";
 import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import type { Pool, PoolClient } from "pg";
@@ -448,6 +449,8 @@ async function preparePass(
       ),
     ];
     const liveById = new Map(live.map((entry) => [entry.row.remoteId, entry]));
+    const masters = live.map(({ row }) => row).filter((row) => seriesRemoteIdOf(row) === null);
+    const elsewhere = await listOwnDaysElsewhere(client, ids.eventsDatabaseId, masters);
     const personalUpserts: RemoteEvent[] = [];
     const changes: BoundChange[] = [];
     for (const event of upserts) {
@@ -456,6 +459,16 @@ async function preparePass(
       // The series is cancelled in this pass, with its exceptions.
       if (series !== undefined && deleted.has(series.row.remoteId)) continue;
       const isPairedSeries = series !== undefined && pairedCopyOf(series.row) !== null;
+      // A day that stayed with the owner keeps its own sync, and nothing of it goes to the space.
+      const { recurrenceId } = event.fields;
+      if (
+        own === undefined &&
+        series !== undefined &&
+        isOwnDayElsewhere(elsewhere, series.row.spaceEventId, recurrenceId)
+      ) {
+        personalUpserts.push(event);
+        continue;
+      }
       const isNewToSpace = fetched.has(event.remoteId) || leftIds.has(event.remoteId);
       const stored = isNewToSpace ? {} : { isStoredVersion: true as const };
       if (own !== undefined) {
@@ -499,11 +512,14 @@ async function preparePass(
     // An override of a series this pass deletes is skipped.
     itemIds.set(
       target.calendarItemId,
-      new Map(
-        storedEvents
+      new Map([
+        ...masters
+          .filter((row) => masterHasOwnDay(elsewhere, row.spaceEventId))
+          .map((row): [string, string] => [row.remoteId, row.spaceEventId]),
+        ...storedEvents
           .filter((event) => !deleted.has(event.remoteId))
-          .map((event) => [event.remoteId, event.eventItemId]),
-      ),
+          .map((event): [string, string] => [event.remoteId, event.eventItemId]),
+      ]),
     );
     operations.push(...personalDeletions.filter((remoteId) => !resets.has(remoteId)).map(deletionOf));
     for (const event of personalUpserts) {

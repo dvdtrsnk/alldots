@@ -3,6 +3,7 @@
 import type { Pool, PoolClient } from "pg";
 import { lockItemForShare } from "../../chokePoint/itemsStore.js";
 import { runAfterCommit, withTransaction } from "../../db/pool.js";
+import { CALENDAR_LOCKS, type EventCalendarFacts } from "../eventCalendarFactsStore.js";
 import { getSourceOfTruthBinding, type SpaceEventBinding } from "../calendarBindingStore.js";
 import { dayOfStart } from "../syncedEventFields.js";
 import type { RemoteEvent, RemoteEventFields } from "./adapter.js";
@@ -51,8 +52,10 @@ import {
   enterClaimedStep,
   withoutSeries,
 } from "./calendarSyncPass.js";
+import { readCopyFacts } from "./syncedInvitations.js";
 import {
   type BoundRemoteEvent,
+  type CalendarSyncIds,
   clearCalendarCursor,
   completeBoundEventSnapshot,
   deleteBoundEventRemoteStatesOfSeries,
@@ -410,6 +413,45 @@ export async function takeUpBoundStates(
     rows.filter((row) => held.has(seriesRemoteIdOf(row) ?? row.remoteId)).map((row) => row.remoteId),
   );
   return { boundRows, heldIds, isListedLeft };
+}
+
+/**
+ * What the member's copy says of the meeting with `event` as its version of `row` or of a new exception of it, `null` for
+ * the exception `row` that the calendar has no more: of a series,
+ * who the master says, locked by the master or by any day the calendar has of its own. `null` when the calendar is of no
+ * account or has no master.
+ */
+export async function readSeriesCopyFacts(
+  client: PoolClient,
+  ids: CalendarSyncIds,
+  row: BoundRemoteEvent,
+  event: RemoteEvent | null,
+  isDeleted: (state: BoundRemoteEvent) => boolean = () => false,
+): Promise<EventCalendarFacts | null> {
+  const masterRemoteId = seriesRemoteIdOf(row) ?? row.remoteId;
+  const replaced = event?.remoteId ?? row.remoteId;
+  const others = (await listBoundEventRemoteStates(client, [row.calendarItemId])).filter(
+    (state) =>
+      // A new exception comes with the state of its series.
+      state.remoteId !== replaced &&
+      !isDeleted(state) &&
+      (state.remoteId === masterRemoteId || seriesRemoteIdOf(state) === masterRemoteId),
+  );
+  const master = others.find((state) => state.remoteId === masterRemoteId);
+  if (master === undefined && event?.remoteId !== masterRemoteId) return null;
+  const days = others.filter((state) => state !== master).flatMap(storedEvent);
+  const given = event === null ? [] : [event];
+  const meetings = master === undefined ? [...given, ...days] : [...storedEvent(master), ...given, ...days];
+  const copies: EventCalendarFacts[] = [];
+  for (const meeting of meetings) {
+    const copy = await readCopyFacts(client, ids, row.calendarItemId, meeting);
+    if (copy === null) return null;
+    copies.push(copy);
+  }
+  const [own] = copies;
+  if (own === undefined) return null;
+  const lock = CALENDAR_LOCKS.find((candidate) => copies.some((copy) => copy.lock === candidate)) ?? null;
+  return { ...own, lock };
 }
 
 /** Tells the member the value of theirs that a run which stopped took, and could not tell, once the space has it. */

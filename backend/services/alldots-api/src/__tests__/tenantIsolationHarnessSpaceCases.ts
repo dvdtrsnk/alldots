@@ -839,6 +839,24 @@ export const SPACE_CASES: Record<string, SpaceCase> = {
     slots: [],
     build: () => GET("/api/calendar/agenda?from=2026-10-16&direction=forward"),
   },
+  "calendar event attendance": {
+    success: 200,
+    slots: ["eventId"],
+    build: (ids) => GET(`/api/calendar/events/${ids.eventId}/attendance`),
+  },
+  // No member of the Event has a copy of it to answer through.
+  "calendar event attendance respond": {
+    success: 409,
+    slots: ["eventId"],
+    build: (ids) => POST(`/api/calendar/events/${ids.eventId}/attendance/respond`, { response: "accepted" }),
+  },
+  // A space sends no invitation.
+  "calendar event invitees": {
+    success: 409,
+    slots: ["eventId"],
+    build: (ids) =>
+      POST(`/api/calendar/events/${ids.eventId}/attendance/invitees`, { add: [{ email: "new@example.test" }] }),
+  },
   "calendar cancellation impact": {
     success: 200,
     slots: ["calendarId"],

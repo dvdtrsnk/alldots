@@ -51,6 +51,7 @@ import {
   getSourceOfTruthBinding,
   getSpaceEventBindingById,
   insertActiveSpaceEventBinding,
+  putCalendarAddresses,
   lockActiveEventBindings,
   setBindingPrivateDetails,
   type SpaceEventBinding,
@@ -84,7 +85,7 @@ import {
 import { getEventPushState } from "./sync/eventPushStore.js";
 import { baseSnapshotSchema } from "./sync/calendarSyncSchemas.js";
 import { snapshotFields } from "./sync/remoteEventPatch.js";
-import { copyRoleOf } from "./sync/syncedInvitations.js";
+import { copyRoleOf, calendarAddressesOf } from "./sync/syncedInvitations.js";
 import {
   EVENT_CANCELLED_PROPERTY_KEY,
   EVENT_EXCEPTION_DATES_PROPERTY_KEY,
@@ -162,6 +163,8 @@ interface PlannedEvent {
 interface AttachPlan {
   /** The account calendar all the Events are in. */
   calendarItemId: string;
+  /** The meeting's organizer address when that calendar is the organizer's own, else `null`. */
+  calendarAddresses: string[];
   master: PlannedEvent;
   /** The series' live exceptions, by id. */
   exceptions: PlannedEvent[];
@@ -285,6 +288,7 @@ async function readAttachPlan(client: PoolClient, ids: CalendarSyncIds, masterId
   const cancelledStarts = await readCancelledStarts(client, ids.eventsDatabaseId, item);
   return {
     calendarItemId: remote.calendarItemId,
+    calendarAddresses: await calendarAddressesOf(client, ids, remote.calendarItemId),
     master,
     exceptions,
     plainDays: days.plainDays,
@@ -770,6 +774,7 @@ async function writeSpaceEvents(
     privateDetails,
     merged: false,
   });
+  await putCalendarAddresses(client, attach.userId, plan.calendarItemId, plan.calendarAddresses);
   // The job goes on to pair the members itself.
   if (request !== null) await enqueueCalendarSpaceEventPairing(client, spaceId, { eventId: master.spaceEventId });
   return { eventId: master.spaceEventId, bindingId: binding.id, privateDetails, writes };
