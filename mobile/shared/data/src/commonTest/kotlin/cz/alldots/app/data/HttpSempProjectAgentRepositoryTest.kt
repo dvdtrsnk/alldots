@@ -8,6 +8,7 @@ import cz.alldots.app.domain.SempDriftChoice
 import cz.alldots.app.domain.SempDriftKind
 import cz.alldots.app.domain.SempGuidance
 import cz.alldots.app.domain.SempGuidanceSave
+import cz.alldots.app.domain.SempProposedGuidance
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.MockRequestHandleScope
 import io.ktor.client.engine.mock.respond
@@ -63,6 +64,52 @@ class HttpSempProjectAgentRepositoryTest {
         assertEquals("/api/projects/p1/agent-guidance", requests.single().url.encodedPath)
         assertEquals(SempGuidance("Help", "- read", "", "Czech"), document.guidance)
         assertEquals("2026-10-21T08:00:00.000Z", document.updatedAt)
+    }
+
+    @Test
+    fun `what is proposed is read when it is there and nothing otherwise`() = runTest {
+        val proposed = """"proposed":{"text":"# New","version":3,"savedByName":"Eva"},"""
+        listOf(
+            proposed to SempProposedGuidance("# New", 3, "Eva"),
+            """"proposed":null,""" to null,
+            "" to null,
+        ).forEach { (field, expected) ->
+            val repository = repository { json("{$field${GUIDANCE.removePrefix("{")}") }
+
+            val document = (repository.guidance("p1") as RepositoryResult.Content).value
+
+            assertEquals(expected, document.proposed)
+        }
+    }
+
+    @Test
+    fun `an answer to the proposal sends it and reads the instructions afterwards`() = runTest {
+        listOf(
+            Triple(true, """{"proposed":"accept"}""", HttpStatusCode.OK),
+            Triple(false, """{"proposed":"discard"}""", HttpStatusCode.OK),
+            Triple(true, """{"proposed":"accept"}""", HttpStatusCode.Conflict),
+            Triple(true, """{"proposed":"accept"}""", HttpStatusCode.NotFound),
+        ).forEach { (accept, body, status) ->
+            requests.clear()
+            bodies.clear()
+            val repository = repository { request ->
+                if (request.method == HttpMethod.Put) json("{}", status) else json(GUIDANCE)
+            }
+
+            val answered = repository.answerProposal("p1", accept)
+
+            assertEquals("Help", (answered as RepositoryResult.Content).value.guidance.purpose)
+            assertEquals(listOf(HttpMethod.Put, HttpMethod.Get), requests.map { it.method })
+            assertEquals(body, bodies.first())
+        }
+    }
+
+    @Test
+    fun `an answer to the proposal that fails is a failure and reads nothing`() = runTest {
+        val repository = repository { json("{}", HttpStatusCode.InternalServerError) }
+
+        assertIs<RepositoryResult.Failure>(repository.answerProposal("p1", accept = true))
+        assertEquals(listOf(HttpMethod.Put), requests.map { it.method })
     }
 
     @Test

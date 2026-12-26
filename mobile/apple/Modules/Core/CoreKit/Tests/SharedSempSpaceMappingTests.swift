@@ -46,6 +46,28 @@ final class SharedSempSpaceMappingTests: XCTestCase {
         }
     }
 
+    func testWhatOpensAnObjectAndTheObjectGivenToTheChatNameTheirSpace() {
+        XCTAssertEqual(
+            SharedSempStatusScreenModel.effect(
+                SharedSDK.SempStatusEffectOpenProject(projectId: "p1", spaceId: "s1")
+            ),
+            .openProject(projectId: "p1", spaceId: "s1")
+        )
+        XCTAssertEqual(
+            SharedSempThreadScreenModel.effect(
+                SharedSDK.SempThreadEffectOpenItem(itemId: "i1", databaseKey: "tasks", spaceId: "s1")
+            ),
+            .openItem(itemId: "i1", databaseKey: "tasks", spaceId: "s1")
+        )
+        let card = SharedSDK.SempChangeCard(
+            itemId: "i1", databaseId: "d1", databaseKey: nil, kind: .task, change: .created, label: nil,
+            active: true, spaceId: "s1"
+        )
+        XCTAssertEqual(CoreKit.SempChangeCard(card).spaceId, "s1")
+        let target = CoreKit.SempTarget(kind: .task, title: "Call", itemId: "i1", spaceId: "s1")
+        XCTAssertEqual(target.shared.spaceId, "s1")
+    }
+
     func testAHandoffMapsHowItEndedAndWhetherItsRunOpens() {
         let done = SharedSDK.SempHandoffCard(
             state: .done,

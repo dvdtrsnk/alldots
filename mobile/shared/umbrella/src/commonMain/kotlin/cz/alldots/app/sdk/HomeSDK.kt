@@ -228,7 +228,14 @@ class HomeSDK(
     )
 
     /** The profile and the account screens below it. */
-    val account: AccountSDK = AccountSDK.create(auth.api, auth, collectionReads, offline ?: NoOfflineStatus)
+    val account: AccountSDK = AccountSDK.create(
+        auth.api,
+        auth,
+        collectionReads,
+        offline ?: NoOfflineStatus,
+        shared,
+        syncChanges.changesOfSpaces(SyncTopic.ITEMS),
+    )
 
     /** The shared spaces of the person: the list with its invitations, and the settings of one space. */
     val spaces: SpacesSDK = SpacesSDK.create(auth.api)
@@ -425,7 +432,7 @@ class HomeSDK(
     val serverEnvironment: ServerEnvironmentSDK = ServerEnvironmentSDK(viewModels)
 
     /** The diary. */
-    val journal: JournalSDK = JournalSDK(auth.api, attachmentFiles)
+    val journal: JournalSDK = JournalSDK(auth.api, attachmentFiles, shared, spaceZones, syncChanges)
 
     /** The note editor of pages, Journal periods and texts kept elsewhere. */
     val noteEditor: NoteEditorSDK = NoteEditorSDK(auth.api, pageChanges, undo)
@@ -460,7 +467,14 @@ class HomeSDK(
     )
 
     /** The assistant: the chat and its history, the status of Semp, runs, approvals, a project's agent and the bubble. */
-    val semp: SempSDK = SempSDK(auth.api, syncChanges, spacesRepository, { spaceId -> space(spaceId).approvals })
+    val semp: SempSDK = SempSDK(
+        auth.api,
+        syncChanges,
+        spacesRepository,
+        { spaceId -> space(spaceId).approvals },
+        shared,
+        { spaceId -> space(spaceId).api },
+    )
 
     /** The habits: the series the person tracks, with their streaks and days. */
     val habits: HabitsSDK = HabitsSDK(auth.api)
@@ -469,7 +483,14 @@ class HomeSDK(
     val appBlocking: AppBlockingSDK = AppBlockingSDK(auth.api)
 
     /** The recordings, the recorder, the transcript and the page of an event. */
-    val recordings: RecordingsSDK = RecordingsSDK.create(auth.api, work.details, recorder, playerSeats)
+    val recordings: RecordingsSDK = RecordingsSDK.create(
+        auth.api,
+        work.details,
+        recorder,
+        playerSeats,
+        shared,
+        syncChanges,
+    )
 }
 
 /** The screens of the generic collection engine; [HomeSDK.collections] hands it out. */
