@@ -192,6 +192,7 @@ export const STAYING_ROUTES: ReadonlySet<string> = new Set([
   "POST /api/account/delete",
   "PATCH /api/account/profile",
   "POST /api/spaces",
+  "POST /api/shared-projects/:projectId/copies",
   "DELETE /api/spaces/:spaceId",
   "PATCH /api/spaces/:spaceId",
   "POST /api/spaces/:spaceId/invitations",
@@ -881,7 +882,10 @@ async function putHostEventPointer(pool: Pool, user: MovedItemUser, pointer: Poi
 
 const closingBodySchema = z.strictObject({ status: z.enum(["done", "wontDo"]).optional() });
 
-/** A create that links to items elsewhere makes its item without them and then points at them. */
+/**
+ * A create that links to items elsewhere links to their copies where the subject's tenant has them; for the others it
+ * makes its item without them and then points at them.
+ */
 async function createWithPointers(
   pool: Pool,
   request: FollowedRequest,
@@ -902,7 +906,8 @@ async function createWithPointers(
   // A person, company or file the asked tenant has a copy of is linked to the copy, as an edge.
   const copies = new Map<string, string>();
   for (const [targetId, target] of moved) {
-    const copy = (await readRequestTranslation(pool, user, { place: target }, place)).ids.get(targetId);
+    const { ids } = await readRequestTranslation(pool, user, { place: target }, place);
+    const copy = ids.get(targetId.toLowerCase());
     if (copy === undefined) continue;
     copies.set(targetId, copy);
     moved.delete(targetId);

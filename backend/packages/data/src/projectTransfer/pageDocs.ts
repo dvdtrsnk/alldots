@@ -149,16 +149,23 @@ export function encodeDoc(doc: Y.Doc): EncodedState {
  * The present content alone, as another tenant may read it: garbage collection drops every deleted text and keeps the
  * blocks, their ids and what a device merges against. The page's version differs from that of the source.
  */
-export async function presentState(client: PoolClient, docId: string): Promise<EncodedState> {
+export async function presentState(
+  client: PoolClient,
+  docId: string,
+  { marked = true }: { marked?: boolean } = {},
+): Promise<EncodedState> {
   const doc = await loadFullDoc(client, docId, { gc: true });
   try {
     const trashed = doc.getMap<unknown>(TRASHED_PAGES_MAP_NAME);
     for (const pageId of [...trashed.keys()]) trashed.delete(pageId);
-    doc.transact(() => {
-      const transfer = doc.getMap<boolean>(TRANSFER_MAP_NAME);
-      transfer.set("moved", true);
-      transfer.delete("moved");
-    });
+    // Unmarked for a copy that follows the page: a mark of its own would be new to the copy on every run.
+    if (marked) {
+      doc.transact(() => {
+        const transfer = doc.getMap<boolean>(TRANSFER_MAP_NAME);
+        transfer.set("moved", true);
+        transfer.delete("moved");
+      });
+    }
     return encodeDoc(doc);
   } finally {
     doc.destroy();

@@ -142,6 +142,8 @@ export async function lockItemByIdNowait(
 }
 
 export interface InsertItemInput {
+  /** The id the row gets; a new one when absent. */
+  id?: string;
   databaseId: string;
   properties: Record<string, unknown>;
   idempotencyKey?: string;
@@ -167,7 +169,7 @@ export async function insertItemWithReplay(
   input: InsertItemInput,
   resolveCreateProperties?: () => Promise<Record<string, unknown>>,
 ): Promise<InsertItemResult> {
-  const generatedId = randomUUID();
+  const generatedId = input.id ?? randomUUID();
   const itemId: string = generatedId;
 
   if (input.idempotencyKey) {

@@ -1,7 +1,7 @@
 // What a late request says in the words of the tenant its item left, said in the words of the tenant the item is in:
 // ids of system databases, properties, relation definitions and copies, the keys a return gave anew, the values that
 // are personal in a space, and the options a value uses.
-import type { Pool } from "pg";
+import type { Pool, PoolClient } from "pg";
 import { createChokePoint } from "../chokePoint/chokePoint.js";
 import { OptionLabelExistsError } from "../errors.js";
 import { withTransaction } from "../db/pool.js";
@@ -32,17 +32,43 @@ function readSchema(pool: Pool, user: MovedItemUser, place: TenantPlace): Promis
   return inPlace(user, place, () => withTransaction(pool, readSystemSchema));
 }
 
-/** The copies the space of `spaceId` has, by original; only the owner of the project has any. */
-function readCopies(pool: Pool, user: MovedItemUser, spaceId: string): Promise<Map<string, string>> {
-  return inPlace(user, personalPlace(user), () =>
+/** Of the items of the tenant in scope among `ids`, those that are not in the trash. */
+async function listLive(client: PoolClient, ids: readonly string[]): Promise<Set<string>> {
+  const { rows } = await client.query<{ id: string }>(
+    "SELECT id FROM items WHERE tenant_id = app_tenant_default() AND id = ANY($1::uuid[]) AND deleted_at IS NULL",
+    [ids],
+  );
+  return new Set(rows.map((row) => row.id));
+}
+
+/**
+ * The copies a request may be translated by, as pairs of original and copy: what the move copied, or what the user
+ * brought in, with both ends there and out of the trash. An id of any other pair keeps the meaning it has by itself.
+ */
+async function readLiveCopies(pool: Pool, user: MovedItemUser, space: TenantPlace): Promise<[string, string][]> {
+  const pairs = await inPlace(user, personalPlace(user), () =>
     withTransaction(pool, async (client) => {
-      const copies = new Map<string, string>();
+      const copies: [string, string][] = [];
       for (const kind of COPY_KINDS) {
-        for (const [original, copy] of await listCopies(client, spaceId, kind)) copies.set(original, copy);
+        copies.push(...(await listCopies(client, space.tenantId, kind, { confirmed: true })));
       }
-      return copies;
+      const originals = await listLive(
+        client,
+        copies.map(([original]) => original),
+      );
+      return copies.filter(([original]) => originals.has(original));
     }),
   );
+  if (pairs.length === 0) return [];
+  const live = await inPlace(user, space, () =>
+    withTransaction(pool, (client) =>
+      listLive(
+        client,
+        pairs.map(([, copy]) => copy),
+      ),
+    ),
+  );
+  return pairs.filter(([, copy]) => live.has(copy));
 }
 
 interface Words {
@@ -74,7 +100,7 @@ async function toPersonal(pool: Pool, user: MovedItemUser, source: TranslationSo
     await readSchema(pool, user, source.place),
     await readSchema(pool, user, personalPlace(user)),
   );
-  for (const [original, copy] of await readCopies(pool, user, source.place.tenantId)) words.ids.set(copy, original);
+  for (const [original, copy] of await readLiveCopies(pool, user, source.place)) words.ids.set(copy, original);
   return words;
 }
 
@@ -82,7 +108,7 @@ async function toPersonal(pool: Pool, user: MovedItemUser, source: TranslationSo
 async function fromPersonal(pool: Pool, user: MovedItemUser, target: TenantPlace): Promise<Map<string, string>> {
   if (target.member === null) return new Map();
   const ids = mapSystemIds(await readSchema(pool, user, personalPlace(user)), await readSchema(pool, user, target));
-  for (const [original, copy] of await readCopies(pool, user, target.tenantId)) ids.set(original, copy);
+  for (const [original, copy] of await readLiveCopies(pool, user, target)) ids.set(original, copy);
   return ids;
 }
 

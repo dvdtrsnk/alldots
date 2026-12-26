@@ -12,6 +12,7 @@ import { z } from "zod";
 import { getTenantUserLocale } from "../auth/usersStore.js";
 import { toManifestLocale } from "../manifest/catalogResolution.js";
 import { requireRowCount } from "./movedRows.js";
+import { queueCopiesOfWrittenItems } from "./sharedCopyQueue.js";
 
 /** When somebody was last in touch: the later of two dates holds, so neither is a difference to note. */
 const LAST_CONTACT_KEY = "lastContact";
@@ -65,6 +66,8 @@ export async function foldCopies(
         [original.id, JSON.stringify(filled)],
       );
       requireRowCount(result, 1, "the fill of an original");
+      // Another project's copy of this original follows it.
+      await queueCopiesOfWrittenItems(client, [original.id]);
       if ("emails" in filled) addressed.push(original.id);
     }
     if (differing.length > 0) await noteDifference(client, original, projectName, differing);
