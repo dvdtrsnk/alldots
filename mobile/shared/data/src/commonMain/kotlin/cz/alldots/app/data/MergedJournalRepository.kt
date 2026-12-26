@@ -51,7 +51,10 @@ class MergedJournalRepository(
         own.await().map { it.with(others) }
     }
 
-    private class SharedEvents(val events: List<JournalEvent> = emptyList(), val unavailable: List<String> = emptyList())
+    private class SharedEvents(
+    val events: List<JournalEvent> = emptyList(),
+    val unavailable: List<String> = emptyList(),
+)
 
     /** [others] joined into this page, and the Inbox targets given the tenant their item is in. */
     private fun JournalPeriodPage.with(others: SharedEvents): JournalPeriodPage {
