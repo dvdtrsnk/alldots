@@ -235,11 +235,12 @@ describe("a second copy of the meeting", () => {
     expect(await kit.active(world, eventId)).toEqual(["a work sourceOfTruth", "b work observer"]);
   });
 
-  it("is refused to an agent of the member who may change the Event", async () => {
+  it("is refused to an agent run of the member who may change the Event", async () => {
     const { world, eventId } = await guestMeeting();
 
+    // A run has no acting user.
     await expect(
-      kit.as(world, world.a, () =>
+      runInTenant(world.space, () =>
         createChokePoint(pool).updateItem(
           { databaseId: world.eventsDatabaseId, itemId: eventId, propertiesPatch: { timeFrom: "09:00" } },
           undefined,

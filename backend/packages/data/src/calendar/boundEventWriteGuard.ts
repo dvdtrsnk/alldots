@@ -222,8 +222,12 @@ async function prepareBoundWrite(
   if (bindingId === null) return;
   const source = await getEventSource(client, scope.tenantId, masterId);
   if (source?.id === bindingId) return;
-  if (source?.id !== bindingId && (await hasPendingBoundEventPush(client, masterId))) {
-    throw new ConflictError("A change of the event is still on its way to its calendar", { eventId: masterId });
+  if (await hasPendingBoundEventPush(client, masterId)) {
+    throw new ConflictError(
+      "A change of the event is still on its way to its calendar",
+      { eventId: masterId },
+      "conflict",
+    );
   }
   await handOverToWriter(client, scope.tenantId, masterId, bindingId);
 }
