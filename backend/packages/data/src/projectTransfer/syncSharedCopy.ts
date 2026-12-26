@@ -13,7 +13,7 @@ import { PROJECTS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
 import { listActiveSpaceMemberships, type MembershipRole } from "../tenancy/membershipsStore.js";
 import { listFollowedOfSpace, lockCopyRows } from "./copiesStore.js";
 import { COMPANY_EDGES_KEY } from "./copyRecordKeys.js";
-import { confirmCopies, hasNotes, offerCopies, readOriginal, writeCopies, type Original } from "./copyRecord.js";
+import { confirmCopies, hasNotes, offerCopies, readOriginal, writeCopies } from "./copyRecord.js";
 import { enqueueSharedCopySync } from "./sharedCopyQueue.js";
 import { isProjectSpace } from "./transferStore.js";
 
@@ -72,7 +72,8 @@ function inSpace<T>(sharing: Sharing, work: (client: PoolClient) => Promise<T>):
 async function findGoneCopies(sharing: Sharing, originalIds: readonly string[]): Promise<Set<string>> {
   if (originalIds.length === 0) return new Set();
   const rows = await inPersonal(sharing, (client) => lockCopyRows(client, sharing.spaceId, originalIds));
-  const copyIds = [...rows.values()].map((row) => row.copyId);
+  // A copy with an offer may still be on its way into the space.
+  const copyIds = [...rows.values()].filter((row) => row.offer === null).map((row) => row.copyId);
   const found = await inSpace(sharing, async (client) => {
     const { rows: items } = await client.query<{ id: string }>(
       "SELECT id FROM items WHERE tenant_id = app_tenant_default() AND id = ANY($1::uuid[])",
@@ -84,6 +85,9 @@ async function findGoneCopies(sharing: Sharing, originalIds: readonly string[]):
   return new Set(copyIds.filter((id) => !found.result.has(id)));
 }
 
+/** Rounds of one run: finishing what another run offered in between, then taking the present values. */
+const MAX_ROUNDS = 4;
+
 /**
  * Finishes what an earlier run left unconfirmed and then takes the present values. Returns the copy's id; `null` when
  * there is nothing to take it from or into.
@@ -93,27 +97,20 @@ async function syncCopy(
   originalId: string,
   { create, gone }: { create: boolean; gone: ReadonlySet<string> },
 ): Promise<string | null> {
-  let copyId: string | null = null;
-  for (const pendingOnly of [true, false]) {
+  for (let round = 0; round < MAX_ROUNDS; round++) {
     const plan = await inPersonal(sharing, async (client) => {
-      const offered = await offerCopies(client, {
-        spaceTenantId: sharing.spaceId,
-        originalId,
-        pendingOnly,
-        create,
-        gone,
-      });
+      const offered = await offerCopies(client, { spaceTenantId: sharing.spaceId, originalId, create, gone });
       // A request that stops after this is finished by the job.
       if (offered && create) await enqueueSharedCopySync(client, sharing.spaceId, originalId);
       return offered;
     });
-    if (!plan) continue;
+    if (!plan) return null;
     const written = await inSpace(sharing, (client) => writeCopies(client, plan));
     if (!written) return null;
     await inPersonal(sharing, (client) => confirmCopies(client, sharing.spaceId, written.result));
-    copyId = plan.main.copyId;
+    if (plan.fresh) return plan.main.copyId;
   }
-  return copyId;
+  throw new Error("Other runs kept offering the copy of a shared project");
 }
 
 const syncPayloadSchema = z.object({ spaceId: z.uuid(), originalId: z.uuid() }).strict();
@@ -190,10 +187,15 @@ export async function bringIntoSharedProject(
   const sharing: Sharing = { pool, personalTenantId, spaceId, userId: input.userId, role };
   const notFound = () => new NotFoundError("Item not found", { itemId: input.itemId });
 
-  const { original, row } = await inPersonal(sharing, async (client) => {
+  // The subpage rows are read with the copy's row, so that they are those of this copy.
+  const { original, row, subpages } = await inPersonal(sharing, async (client) => {
     const found = await readOriginal(client, input.itemId);
     if (!found) throw notFound();
-    return { original: found, row: (await lockCopyRows(client, spaceId, [found.id])).get(found.id) };
+    const ids = found.pages.slice(1).map((page) => page.itemId);
+    const rows = await lockCopyRows(client, spaceId, [found.id, ...ids]);
+    const own = rows.get(found.id);
+    rows.delete(found.id);
+    return { original: found, row: own, subpages: [...rows.values()] };
   });
   if (input.dryRun) {
     const companies = original.companies.filter((company) => company.live).length;
@@ -205,25 +207,14 @@ export async function bringIntoSharedProject(
     if (!(await findGoneCopies(sharing, [original.id])).has(row.copyId)) {
       return { copy: { spaceId, itemId: row.copyId } };
     }
-    gone = new Set([row.copyId, ...(await goneParts(sharing, original))]);
+    // Made anew: the copied subpages were under the old copy, and a company whose copy was purged too comes again.
+    const companies = original.companies.map((company) => company.id);
+    const parts = subpages.map((subpage) => subpage.copyId);
+    gone = new Set([row.copyId, ...parts, ...(await findGoneCopies(sharing, companies))]);
   }
   const itemId = await syncCopy(sharing, original.id, { create: true, gone });
   if (itemId === null) throw notFound();
   return { copy: { spaceId, itemId } };
-}
-
-/**
- * For a copy made anew after the old one was purged: the copied subpages, which were under the old copy, and the
- * companies whose copies were purged too, so the new copy gets them again. A company copy in the trash is kept.
- */
-async function goneParts(sharing: Sharing, original: Original): Promise<string[]> {
-  const subpages = original.pages.slice(1).map((page) => page.itemId);
-  const rows = await inPersonal(sharing, (client) => lockCopyRows(client, sharing.spaceId, subpages));
-  const companies = await findGoneCopies(
-    sharing,
-    original.companies.map((company) => company.id),
-  );
-  return [...[...rows.values()].map((row) => row.copyId), ...companies];
 }
 
 /** The space of the user whose Projects hold the live project, and their role there. */

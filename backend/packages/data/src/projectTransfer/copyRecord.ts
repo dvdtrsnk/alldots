@@ -188,6 +188,8 @@ export interface PlannedRecord {
 export interface CopyPlan {
   main: PlannedRecord;
   companies: PlannedRecord[];
+  /** Whether it offers the present values of the main record, not only finishes what an earlier run left. */
+  fresh: boolean;
 }
 
 /** What became of one offer in the space: `base` is the row's new one, `withdrawn` a copy that was not made. */
@@ -198,8 +200,6 @@ export type Written = { originalId: string; offer: Record<string, unknown> } & (
 export interface OfferInput {
   spaceTenantId: string;
   originalId: string;
-  /** Only finishes what an earlier run offered and did not confirm; otherwise offers the present values. */
-  pendingOnly: boolean;
   /** Whether an original that has no copy gets one. */
   create: boolean;
   /** Copies that are no longer in the space, whose rows are forgotten so they are made anew. */
@@ -207,11 +207,12 @@ export interface OfferInput {
 }
 
 /**
- * The first transaction of a run, in the tenant of the originals. `null` when there is nothing to write: the original
- * is gone or in the trash, it has no copy and is to get none, or, with `pendingOnly`, nothing was left unconfirmed.
+ * The first transaction of a run, in the tenant of the originals. An offer that is still unconfirmed is never written
+ * over: the plan then only finishes it, and a later one takes the present values. `null` when there is nothing to
+ * write: the original is gone or in the trash, or it has no copy and is to get none.
  */
 export async function offerCopies(client: PoolClient, input: OfferInput): Promise<CopyPlan | null> {
-  const { spaceTenantId, originalId, pendingOnly, gone } = input;
+  const { spaceTenantId, originalId, gone } = input;
   // Two runs for one original offer one after the other.
   await client.query(
     "SELECT id FROM items WHERE tenant_id = app_tenant_default() AND id = $1 AND deleted_at IS NULL FOR UPDATE",
@@ -221,16 +222,14 @@ export async function offerCopies(client: PoolClient, input: OfferInput): Promis
   if (!original) return null;
 
   const main = (await lockRows(client, spaceTenantId, [originalId], gone)).get(originalId);
-  if (!main && (pendingOnly || !input.create)) return null;
+  if (!main && !input.create) return null;
   const offeredEdges = main?.offer ? companyEdgesSchema.parse(main.offer[COMPANY_EDGES_KEY] ?? {}) : {};
   const companyIds = original.companies.map((company) => company.id);
-  if (pendingOnly) companyIds.push(...Object.keys(offeredEdges).filter((id) => !companyIds.includes(id)));
+  companyIds.push(...Object.keys(offeredEdges).filter((id) => !companyIds.includes(id)));
   const rows = await lockRows(client, spaceTenantId, companyIds, gone);
-
-  if (pendingOnly) {
-    const subpages = await lockRows(client, spaceTenantId, subpageIds(original), gone);
-    if (![main, ...rows.values(), ...subpages.values()].some((row) => row?.offer)) return null;
-  }
+  const subpages = await lockRows(client, spaceTenantId, subpageIds(original), gone);
+  const pendingOnly =
+    main !== undefined && [main, ...rows.values(), ...subpages.values()].some((row) => row.offer !== null);
 
   const taken = companyEdgesSchema.parse(main?.base?.[COMPANY_EDGES_KEY] ?? {});
   const companies: PlannedRecord[] = [];
@@ -240,10 +239,15 @@ export async function offerCopies(client: PoolClient, input: OfferInput): Promis
     const live = original.companies.some((company) => company.id === id && company.live);
     const linked = Object.hasOwn(taken, id);
     let record: PlannedRecord | null = null;
-    if (row?.offer || (!pendingOnly && !row && live && !linked)) {
+    const unconfirmed = row !== undefined && row.offer !== null;
+    if (unconfirmed || (!pendingOnly && !row && live && !linked)) {
       const company = await readOriginal(client, id);
       if (company) {
-        record = await planRecord(client, { spaceTenantId, original: company, row, pendingOnly, gone, edges: null });
+        const part = { spaceTenantId, original: company, row, pendingOnly: unconfirmed, gone, edges: null };
+        record = await planRecord(client, part);
+      } else if (row) {
+        // The original is in the trash or gone by now; what was offered of it is still finished.
+        record = { ...existingRecord(id, row), offer: row.offer };
       }
     }
     if (!record && row) record = existingRecord(id, row);
@@ -260,7 +264,7 @@ export async function offerCopies(client: PoolClient, input: OfferInput): Promis
     gone,
     edges: original.kind === "person" ? edges : null,
   });
-  return { main: record, companies };
+  return { main: record, companies, fresh: !pendingOnly };
 }
 
 async function lockRows(
