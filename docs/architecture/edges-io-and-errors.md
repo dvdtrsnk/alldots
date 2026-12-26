@@ -78,18 +78,20 @@ provides these, so no route reimplements them:
 A request can arrive after its item moved between the user's personal tenant and a space, with the ids and at the
 address it was made with. Only a session user's request is looked for (a run credential, a job, `/mcp`, a feed and a
 voice session get the plain 404), and only among the user's personal tenant and the spaces they are an active member of
-(`locateMovedItems`). It happens after a route refused because something is not there (`not_found`,
-`validation_failed` or a foreign-key violation), in one place (`adapter/movedItems.ts`), which the adapter and the page
-listeners call:
+(`locateMovedItems`). It happens in one place (`adapter/movedItems.ts`), which the adapter and the page and upload
+listeners call: after a route refused because something is not there (`not_found`, `validation_failed` or a
+foreign-key violation), and, for a read whose filter or query names an item, before the route runs, since it would
+answer an empty list. An item of a disabled app module is not looked for.
 
 - A read by id, and a query, overview or timeline whose filter names a moved item, answer `410 item_moved` with
-  `{ itemId, spaceId }` (`null`: the personal tenant), never an empty list.
+  `{ itemId, spaceId }` (`null`: the personal tenant), never an empty list. So does a read whose query names it.
 - A write listed in `FOLLOWING_ROUTES` runs once more in the tenant of its subject, the item of its path or the one a
   new item is put under, through the same route, with the role read as for any request there, and answers with
   `X-Alldots-Space`. Databases, properties and relation definitions are translated by key, copied people, companies
   and files to their copies; properties that are personal in a space are written as the member's own, and those a
-  personal tenant lacks are left out. A writing route that names an item is either in that list or in `STAYING_ROUTES`;
-  a test fails for one in neither.
+  personal tenant lacks are left out. Every non-`GET` route is in that list, in `STAYING_ROUTES` or in
+  `FILTERED_READS`; a test fails for one in none. The writes to an inline database, its properties and views follow it
+  by its own id, and a restore from the trash and an upload that attaches to an item follow that item.
 - A link between an item that stayed and one that moved leads to the latter's copy, or becomes a pointer edge; between
   two shared projects it is `409 item_link_elsewhere`.
 - A repeated create whose item left answers that item, and a repeated action whose answer was stored in the tenant the

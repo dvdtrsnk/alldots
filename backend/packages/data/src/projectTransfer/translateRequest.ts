@@ -2,11 +2,12 @@
 // ids of system databases, properties, relation definitions and copies, the keys a return gave anew, the values that
 // are personal in a space, and the options a value uses.
 import type { Pool } from "pg";
+import { createChokePoint } from "../chokePoint/chokePoint.js";
+import { OptionLabelExistsError } from "../errors.js";
 import { withTransaction } from "../db/pool.js";
 import { listCopies } from "./copiesStore.js";
 import { inPlace, personalPlace, type MovedItemUser, type TenantPlace } from "./locateMovedItem.js";
 import { readMovedIds } from "./movedIdsStore.js";
-import { addReturnedOptions } from "./returnSchema.js";
 import { mapSystemIds, readSystemSchema, type SystemSchema } from "./systemSchema.js";
 
 /** Where the request was sent: a tenant that still exists, or the space of a project that has come back. */
@@ -181,30 +182,48 @@ async function bringOptions(
       typeof entry === "string" ? [{ name: `${databaseKey}.${key}`, key: entry }] : [],
     ),
   );
-  if (used.length === 0) return;
+  // A viewer's write of the space's schema would be refused, and so is a value that needs it.
+  if (used.length === 0 || target.member?.role === "viewer") return;
   const sourceSchema = await readSchema(pool, user, source);
-  const options = await inPlace(user, source, () =>
-    withTransaction(pool, async (client) => {
-      const found: { name: string; key: string; label: string | null; option: string }[] = [];
-      for (const { name, key } of used) {
-        const property = sourceSchema.properties.get(name);
-        if (property?.type !== "select" && property?.type !== "multi_select") continue;
-        const { rows } = await client.query<{ label: string | null; option: string }>(
-          `SELECT option.value ->> 'label' AS label, option.value::text AS option
+  const targetSchema = await readSchema(pool, user, target);
+  const readOption = (place: TenantPlace, propertyId: string, key: string) =>
+    inPlace(user, place, () =>
+      withTransaction(pool, async (client) => {
+        const { rows } = await client.query<{ label: string | null; color: string | null; icon: string | null }>(
+          `SELECT option.value ->> 'label' AS label, option.value ->> 'color' AS color, option.value ->> 'icon' AS icon
              FROM properties p CROSS JOIN LATERAL jsonb_array_elements(coalesce(p.config -> 'options', '[]')) option
             WHERE p.tenant_id = app_tenant_default() AND p.id = $1 AND option.value ->> 'key' = $2`,
-          [property.id, key],
+          [propertyId, key],
         );
-        const option = rows[0];
-        if (option) found.push({ name, key, ...option });
+        return rows[0];
+      }),
+    );
+  const renamed = new Map<string, Map<string, string>>();
+  for (const { name, key } of used) {
+    const from = sourceSchema.properties.get(name);
+    const to = targetSchema.properties.get(name);
+    if (!to || (from?.type !== "select" && from?.type !== "multi_select")) continue;
+    const option = await readOption(source, from.id, key);
+    // An option without a label comes from the seed, which the target had too.
+    if (!option || option.label === null) continue;
+    const own = await readOption(target, to.id, key);
+    if (own && (own.label === option.label || own.label === null)) continue;
+    const input = {
+      label: option.label,
+      ...(option.color === null ? {} : { color: option.color }),
+      ...(option.icon === null ? {} : { icon: option.icon }),
+    };
+    const newKey = await inPlace(user, target, async () => {
+      try {
+        return (await createChokePoint(pool).addPropertyOption(to.id, input, user.userId)).key;
+      } catch (error) {
+        // The label is there already, under the key the value takes.
+        if (error instanceof OptionLabelExistsError) return error.details.key;
+        throw error;
       }
-      return found;
-    }),
-  );
-  if (options.length === 0) return;
-  const renamed = await inPlace(user, target, () =>
-    withTransaction(pool, async (client) => addReturnedOptions(client, { options }, await readSystemSchema(client))),
-  );
+    });
+    if (newKey !== key) renamed.set(name, (renamed.get(name) ?? new Map<string, string>()).set(key, newKey));
+  }
   for (const [name, keys] of renamed) {
     const key = name.slice(databaseKey.length + 1);
     const value = values.get(key);
