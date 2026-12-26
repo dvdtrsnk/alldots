@@ -119,10 +119,19 @@ private class GardenServer {
         if (full == "/api/batch-read") return HttpStatusCode.NotFound to "{}"
         asked += "$method $full"
         val inSpace = full.startsWith(GARDEN_PREFIX)
-        return if (inSpace && !shared) HttpStatusCode.NotFound to "{}" else serveAvailable(method, full, body, inSpace)
+        return if (inSpace && !shared) {
+            HttpStatusCode.NotFound to "{}"
+        } else {
+            serveAvailable(method, full, body, inSpace)
+        }
     }
 
-    private fun serveAvailable(method: String, full: String, body: String, inSpace: Boolean): Pair<HttpStatusCode, String> {
+    private fun serveAvailable(
+        method: String,
+        full: String,
+        body: String,
+        inSpace: Boolean,
+    ): Pair<HttpStatusCode, String> {
         val tenant = when {
             inSpace -> "garden"
             full.startsWith(OWN_PREFIX) -> "moved"

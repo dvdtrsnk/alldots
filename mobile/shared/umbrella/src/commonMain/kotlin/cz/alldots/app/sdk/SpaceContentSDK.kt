@@ -53,14 +53,10 @@ import cz.alldots.app.presentation.OverviewViewModel
 import cz.alldots.app.presentation.OverviewViewModelFactory
 import cz.alldots.app.presentation.PlayerSeats
 import cz.alldots.app.presentation.ProjectChoices
-import cz.alldots.app.presentation.ProjectMailThreadViewModel
-import cz.alldots.app.presentation.ProjectMailViewModel
 import cz.alldots.app.presentation.ProjectMailViewModelFactory
 import cz.alldots.app.presentation.RecorderViewModel
 import cz.alldots.app.presentation.RecordingsViewModel
-import cz.alldots.app.presentation.SempProjectAgentViewModel
 import cz.alldots.app.presentation.SempProjectAgentViewModelFactory
-import cz.alldots.app.presentation.SempRunViewModel
 import cz.alldots.app.presentation.SempSpace
 import cz.alldots.app.presentation.SpaceRecordingsViewModelFactory
 import cz.alldots.app.presentation.TasksStart
@@ -102,7 +98,7 @@ class SpaceContentSDK internal constructor(
     playerSeats: PlayerSeats,
     zones: SpaceZones,
     internal val shared: SharedContent,
-) {
+) : SpaceContentScreens() {
     private val reads = HttpCollectionReads(api)
     private val work = WorkData(api)
 
@@ -229,28 +225,15 @@ class SpaceContentSDK internal constructor(
         shared.sharedCopies,
     )
 
-    private val agents = SempProjectAgentViewModelFactory(
+    internal override val agents = SempProjectAgentViewModelFactory(
         HttpSempProjectAgentRepository(api),
         HttpSempProjectTaskRepository(api),
         HttpSempRunRepository(api),
         SempSpace(access, HttpSempSpaceAgentRepository(api, spaceId)),
     )
 
-    private val mailViewModels =
+    internal override val mailViewModels =
         ProjectMailViewModelFactory(spaceId, projectMail, currentUserId, access.readOnly, projectMailChanges, lost)
-
-    /** The conversations in the mail of the project [projectId] of the space and of the projects below it. */
-    fun projectMailViewModel(projectId: String): ProjectMailViewModel = mailViewModels.projectMailViewModel(projectId)
-
-    /** A conversation of the mail of a project, by its thread or by its Threads item; [showsHtml] as in the mail. */
-    fun projectMailThreadViewModel(threadId: String, showsHtml: Boolean = false): ProjectMailThreadViewModel =
-        mailViewModels.projectMailThreadViewModel(threadId, showsHtml)
-
-    /** The agent of the project [projectId] of the space. */
-    fun projectAgentViewModel(projectId: String): SempProjectAgentViewModel = agents.projectAgentViewModel(projectId)
-
-    /** The run [runId] of an agent of the space; [messageId] narrows it to one answer of a chat run. */
-    fun runViewModel(runId: String, messageId: String?): SempRunViewModel = agents.runViewModel(runId, messageId)
 
     /** The overview of the space: its pinned projects and its collections. */
     fun overviewViewModel(): OverviewViewModel = overviewViewModels.overviewViewModel()
