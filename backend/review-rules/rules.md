@@ -96,10 +96,10 @@
   a Semp chat's `space.*` tool names, after the run actor's active `owner` membership; and a
   space named in the body of a personal route or stored in a row of the user's own personal
   tenant, after that user's active membership with the role the operation requires (`owner`
-  for the copy of an MCP server, the link of a mail thread, what is made in the space
-  from a linked one and the confirmation of an Inbox card into a space with its settle job
-  and undo, `owner` or `editor` for the attach of an Event), read again in the space's
-  transaction
+  for the copy of an MCP server, what is made in the space from a linked mail thread and the
+  confirmation of an Inbox card into a space with its settle job and undo, `owner` or `editor` for
+  the attach of an Event and for adding a mail thread or taking it out, any member for a `replyTo`
+  draft), read again in the space's transaction
   (`docs/architecture/tenancy-and-security.md`, *Trusted tenant sources*).
 - New code that reads or writes a tenant table must run in a scope established from one
   of those sources, or as explicit system work under the next rule. New code that relies

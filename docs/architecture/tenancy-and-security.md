@@ -257,7 +257,8 @@ tenant_memberships (tenant_id, user_id)`, next to the single-column key to `user
 
 ### Space provisioning
 
-A space holds Projects, Tasks, People, Files, Events, Companies, Transcripts, Threads and Emails with every relation among them
+A space holds Projects, Tasks, People, Files, Events, Companies, Transcripts, Threads and Emails with every relation among them (but a space's Emails has no `senderPeople` or `recipientsPeople`;
+sender and recipients are text there)
 and none that reaches Journal or Health records; the System settings database and its one item with a `timezone`
 and no `selfPerson` relation; the Calendars database with its default calendar only (no relation to
 Mailboxes) and its Subscribed events database; the heartbeats of task day rollover, file transcription trigger,

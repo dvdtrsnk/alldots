@@ -49,7 +49,7 @@ class ProviderStreamFailure extends Error {
  * `ProviderStreamFailure`, so a storage failure keeps its own identity. A consumer that stops early destroys the source,
  * which leaves an IMAP connection not reusable.
  */
-export function guardProviderStream(source: Readable): Readable {
+function guardProviderStream(source: Readable): Readable {
   const guarded = new Transform({
     transform(chunk: Buffer, _encoding, callback) {
       timer.refresh();

@@ -70,13 +70,18 @@ export async function listSharedMailSources(
 }
 
 /** Inserts the source, or opens a removed one again. */
-export async function openSharedMailSource(client: PoolClient, source: Omit<SharedMailSource, "removedAt">) {
-  await client.query(
+/** Whether it made the source or reopened a removed one; a live one stays as it is. */
+export async function openSharedMailSource(
+  client: PoolClient,
+  source: Omit<SharedMailSource, "removedAt">,
+): Promise<boolean> {
+  const result = await client.query(
     `INSERT INTO shared_mail_sources (thread_id, user_id, source_thread_id, project_item_id) VALUES ($1, $2, $3, $4)
      ON CONFLICT (tenant_id, thread_id, user_id, source_thread_id, project_item_id)
        DO UPDATE SET removed_at = NULL, added_at = now() WHERE shared_mail_sources.removed_at IS NOT NULL`,
     [source.threadId, source.userId, source.sourceThreadId, source.projectId],
   );
+  return result.rowCount === 1;
 }
 
 export async function markSharedMailSourceRemoved(client: PoolClient, source: SharedMailSource): Promise<void> {

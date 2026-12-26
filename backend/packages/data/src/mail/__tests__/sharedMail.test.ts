@@ -1110,4 +1110,21 @@ describe("the mail of a shared project", () => {
     });
     await expect(clear(spaceId)).resolves.toMatchObject({ rowCount: 1 });
   });
+
+  it("leaves no source behind when the link cannot be written", async () => {
+    const threadId = await conversation();
+    await admin.query(
+      `CREATE FUNCTION refuse_link() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'no link'; END $$;
+       CREATE TRIGGER refuse_link BEFORE INSERT ON personal_space_links FOR EACH ROW EXECUTE FUNCTION refuse_link()`,
+    );
+    try {
+      await expect(share(editor, threadId)).rejects.toThrow("no link");
+    } finally {
+      await admin.query("DROP TRIGGER refuse_link ON personal_space_links; DROP FUNCTION refuse_link()");
+    }
+    await runSpaceJobs();
+
+    expect(await mailRows()).toEqual([]);
+  });
+
 });
