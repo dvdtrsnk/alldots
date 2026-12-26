@@ -65,7 +65,8 @@ class LoadItemDetail(private val reads: CollectionReads) {
             when (itemResult) {
                 is RepositoryResult.Failure -> itemResult
                 is RepositoryResult.Content -> {
-                    val database = schema.databaseById(itemResult.value.databaseId)
+                    // Reading the item may have noted options the schema taken before it lacks.
+                    val database = schema.databaseById(itemResult.value.databaseId)?.let(reads.withNotedOptions)
                     if (database == null) RepositoryResult.Failure(FailureKind.INVALID_DATA)
                     else RepositoryResult.Content(
                         ItemDetail(

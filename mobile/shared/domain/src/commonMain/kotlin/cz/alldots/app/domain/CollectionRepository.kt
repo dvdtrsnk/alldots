@@ -10,6 +10,12 @@ interface CollectionReads {
 
     suspend fun refreshSchema(): RepositoryResult<CollectionSchema>
 
+    /**
+     * [database] with the options the reads noted for it since [schema] answered, of the items of other tenants. It
+     * asks the server for nothing.
+     */
+    val withNotedOptions: (CollectionDatabase) -> CollectionDatabase get() = { it }
+
     suspend fun query(database: CollectionDatabase, query: CollectionQuery): RepositoryResult<CollectionPage>
 
     /** The choices of each property in [propertyKeys] under [query]'s filter, each facet ignoring its own selection. */

@@ -87,12 +87,11 @@ class MergedCollectionReads(
                 is RepositoryResult.Content -> areas = schema.withAreasOf(personal.value)
             }
         }
-        val options = shared.states.options()
-        if (options.isEmpty()) return RepositoryResult.Content(areas)
-        return RepositoryResult.Content(
-            areas.copy(databases = areas.databases.map { database -> database.withSpaceOptions(options) }),
-        )
+        return RepositoryResult.Content(areas.copy(databases = areas.databases.map(withNotedOptions)))
     }
+
+    override val withNotedOptions: (CollectionDatabase) -> CollectionDatabase
+        get() = { it.withSpaceOptions(shared.states.options()) }
 
     @Suppress("ReturnCount") // Each early return is a failure or a case with nothing more to do.
     override suspend fun query(

@@ -3,6 +3,8 @@ package cz.alldots.app.data
 import cz.alldots.app.domain.CollectionPage
 import cz.alldots.app.domain.CollectionQuery
 import cz.alldots.app.domain.CollectionScope
+import cz.alldots.app.domain.ItemDetail
+import cz.alldots.app.domain.LoadItemDetail
 import cz.alldots.app.domain.RelatedAnswer
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.SortSpec
@@ -15,6 +17,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
+import kotlin.test.assertNotNull
 import kotlin.test.assertNotSame
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -156,6 +159,21 @@ class SharedMergeFailureTest {
         reads.query(database, CollectionQuery())
 
         assertEquals(Tenant.Personal, server.shared.tenants.of("root"))
+    }
+
+    @Test fun `a page opened before any list names an option only the space has`() = runTest {
+        val server = ScriptedTenants().apply {
+            projects = listOf(Shared("s1", "root", name = "Garden"))
+            add("s1", Scripted("root", "projects", mapOf("name" to "root", "priority" to "urgent")))
+        }
+        val reads = server.reads()
+        server.shared.tenants.learn(listOf("root"), Tenant.Space("s1"))
+
+        val detail = assertIs<RepositoryResult.Content<ItemDetail>>(LoadItemDetail(reads)("root", "projects")).value
+
+        val priority = assertNotNull(detail.database.property("priority"))
+        assertEquals("#007AFF", priority.options.firstOrNull { it.key == "urgent" }?.color)
+        assertEquals(1, server.requests.count { it == "$MINE GET /api/schema" })
     }
 
     @Test fun `counting the facets of projects reads the list of a shared project once`() = runTest {
