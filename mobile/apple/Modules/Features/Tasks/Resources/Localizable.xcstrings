@@ -5889,18 +5889,18 @@
         }
       }
     },
-    "tasks.unavailableSpaces" : {
+    "tasks.unavailableProjects" : {
       "localizations" : {
         "cs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Úkoly těchto prostorů se nezobrazují, protože neodpověděly: %@"
+            "value" : "Úkoly těchto projektů se nezobrazují, protože je nešlo načíst: %@"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Tasks of these spaces are not shown, because they did not answer: %@"
+            "value" : "Tasks of these projects are not shown because they could not be loaded: %@"
           }
         }
       }

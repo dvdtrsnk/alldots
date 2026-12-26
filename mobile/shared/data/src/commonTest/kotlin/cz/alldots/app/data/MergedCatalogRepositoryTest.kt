@@ -212,6 +212,9 @@ class MergedCatalogRepositoryTest {
         failing = setOf(SPACE_A)
 
         assertEquals(listOf("b", "p"), projects().map { it.id })
+        // The tree says which tenant it lacks: that one is not a tenant without projects.
+        val tree = assertIs<RepositoryResult.Content<ProjectTree>>(catalog().projectTree()).value
+        assertEquals(setOf<Tenant>(Tenant.Space(SPACE_A)), tree.unread)
 
         failing = setOf("personal")
         assertIs<RepositoryResult.Failure>(catalog().projects())

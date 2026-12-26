@@ -714,6 +714,8 @@ also owns no database: while it is off the Overview has no Habits row (`Overview
 sheet of a task offers no habit switch and reads no habit (`ItemDetailsState.canTrackHabit`), the Tasks screen marks no
 row and offers no habits filter (`TasksState.habitsEnabled`; a set filter is reset), and an open Habits screen ends
 (`HabitsEffect.Close`, through `finishWhenSwitchedOff`). The habits themselves stay on the server.
+A space serves the habits of its series too, and the sheet of a space reads and marks those under the person's own
+switch.
 App blocking (`AppModuleKey.APP_BLOCKING`, wire key `appBlocking`) is the fourth and also owns no database. It is the
 pause before another app opens, started by a Shortcuts automation the person creates by hand ("App is opened", "Run
 Immediately") around the Apple app's "Pause before opening an app" action. Its settings (`AppBlockingSettingsViewModel`:
@@ -1276,7 +1278,8 @@ of the person's own over it stays until then, as *Apple routing* says of the tab
 A personal event moves into a space from its Podrobnosti sheet
 (`docs/adr/2026-12-21-mobile-a-personal-event-is-shared-into-a-space-from-its-details.md`): `HttpItemRepository` reads
 the event's `calendar` relation with its `kind` and `readOnly`, `ItemDetailsState.canShare` says it is an account
-calendar that takes changes and `shareSpaces` lists the spaces the person owns or edits.
+calendar that takes changes and `shareSpaces` lists the spaces the person owns or edits, without those of a shared
+project.
 `ItemDetailsAction.LoadShareProjects` reads the projects of the picked space through that space's catalog, and
 `ShareToSpace` calls `POST /api/events/<id>/attach-to-space` (`EventSharingRepository`). The request waits for the edits
 of the sheet before it and names the event they left, then goes out last (above); after an edit that failed it is not
@@ -1289,7 +1292,8 @@ sheet makes such a read again, so an event that is gone closes it. The Apple she
 A personal event that looks like an event of one of the person's spaces has a merge proposal, which the Podrobnosti
 sheet offers; nothing merges until the person accepts it. The sheet of a personal event reads
 `GET /api/events/<id>/merge-proposals` (`EventMergeRepository`; the series' id for an occurrence) with every read of its
-item, and `ItemDetailsState.mergeProposals` names the space and its event for each; a failed read keeps what is shown.
+item, and `ItemDetailsState.mergeProposals` names for each the event and its space, or the project where the space is a shared
+project's and the project names can be read (`NamedEventMerges`); a failed read keeps what is shown.
 `AcceptMerge` calls `POST /api/calendar/merge-proposals/<id>/accept`: success announces the change and emits
 `SharedToSpace` with the space event, as sharing does. A `409 event_not_mergeable` sets `mergeRefusal` (`linkedContent`,
 `spaceEventGone` or `notPairable`) and keeps the proposal, a `404` removes it, and a second accept or a dismissal while
@@ -1370,12 +1374,18 @@ goes to the tenant of its calendar) and a new task in a space the form names (`N
 member's personal values of the item are set with
 `PUT /api/items/:id/personal`, never in the create or the series body.
 
-Today, search and the device's reminders follow the same tenants. The Today filter of the tasks tab also queries each
-active space for the tasks of today in the member's day (`todayOfMember`: the Today filter and `timelineVisibility`
-`shown`, or no value and the member among the `assignees`); the rows are kept in `TasksState.spaceGroups`, one group per
-space named by it and below the personal ones, carry their tenant and are written in their space (a viewer's are not
-written; `TaskRow.canDelete` is `false` for them and a delete does nothing); a space that fails is named in
-`unavailableSpaces` and a lost one's rows leave. A space's task or event offers the switch "In my day"
+Today, search and the device's reminders follow the same tenants. The tasks tab of the person shows one list over every
+tenant (`MergedTaskRepository`): the personal tenant and the space of each shared project are asked with the same plain
+query of the scope, which is what the warm-up keeps for offline. Each task carries its `tenant`, an id two tenants
+answer counts once as the space has it, a project whose space fails is named in `TasksState.unavailableProjects`, and a
+space made by hand is not read. Today and Planned then keep what is in the person's day (`WorkItem.isInDayOf`: their own
+`timelineVisibility`, and without one what is assigned to them or to nobody); All keeps every task. A new task of a
+shared project is its maker's unless they chose otherwise (`assigneesOfNew`). Writes follow the item to its tenant, a
+viewer's row takes only a new place in the order, a task goes under a task of its own tenant only, and a lost project's
+rows leave at once. Choosing a project of another tenant for a task or an event, or none for one of a shared project,
+moves it (`ItemMoveFlow`), after the person confirms when the move changes who sees the item. A space made by hand
+is no shared project: its sheet offers its own projects only. The habits of every shared project are read into the one habits
+list too (`MergedHabitsRepository`). A space's task or event offers the switch "In my day"
 (`ItemChange.InMyDay`, `PUT /api/items/:id/personal` with `timelineVisibility`), which a viewer can set. A viewer's own
 values (the reminder and alert, the travel time, the answer, the private note and "In my day") of an occurrence that is
 not stored are written to the item the occurrence reads them from, the series' event or a row of the task series,

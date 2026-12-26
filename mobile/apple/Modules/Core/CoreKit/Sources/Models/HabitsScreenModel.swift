@@ -60,6 +60,8 @@ public struct HabitRow: Equatable, Sendable, Identifiable {
     public let openDay: String?
     public let currentItemId: String?
     public let days: [HabitDayRow]
+    /// The shared space the habit's series lives in; `nil` for the person's own tenant.
+    public let spaceId: String?
 
     public init(
         id: String,
@@ -77,7 +79,8 @@ public struct HabitRow: Equatable, Sendable, Identifiable {
         todayMark: HabitMark?,
         openDay: String?,
         currentItemId: String?,
-        days: [HabitDayRow]
+        days: [HabitDayRow],
+        spaceId: String? = nil
     ) {
         self.id = id
         self.name = name
@@ -95,6 +98,7 @@ public struct HabitRow: Equatable, Sendable, Identifiable {
         self.openDay = openDay
         self.currentItemId = currentItemId
         self.days = days
+        self.spaceId = spaceId
     }
 }
 
@@ -149,7 +153,7 @@ public enum HabitsAction: Equatable, Sendable {
 public enum HabitsEffect: Equatable, Sendable {
 
     /// The task `itemId`, the open occurrence of a habit.
-    case showTask(itemId: String)
+    case showTask(itemId: String, spaceId: String? = nil)
 
     /// The Habits app module was switched off: the screen ends.
     case close
