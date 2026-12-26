@@ -134,6 +134,7 @@ private class SharedRecordServer {
             """{"spaces":[{"id":"$SPACE","role":"editor","timezone":"UTC","name":"S","locale":"en",""" +
                 """"project":{"id":"$PROJECT","name":"Cottage"}}]}"""
         }
+        "/api/schema" -> SCHEMA
         "/api/sync/changes" -> """{"cursor":"1","reset":false,"changes":[]}"""
         "/api/shared-projects/copies" -> """{"copies":[]}"""
         else -> null

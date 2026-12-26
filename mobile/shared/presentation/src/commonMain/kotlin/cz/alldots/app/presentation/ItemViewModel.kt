@@ -15,6 +15,7 @@ import cz.alldots.app.domain.FindRelationTargets
 import cz.alldots.app.domain.ItemDetail
 import cz.alldots.app.domain.ItemMoveRepository
 import cz.alldots.app.domain.ItemTenants
+import cz.alldots.app.domain.PROJECTS_DATABASE_KEY
 import cz.alldots.app.domain.LoadItemDetail
 import cz.alldots.app.domain.LoadProjectContext
 import cz.alldots.app.domain.MoveProject
@@ -464,7 +465,7 @@ class ItemViewModel internal constructor(
     private fun sharedProjectChosen(current: ItemDetail, action: ItemAction.Edit.AddTarget): BringRequest? {
         val ofOwnRecord = current.database.key == HEALTH_RECORDS && current.item.tenant == Tenant.Personal
         val tenant = picker.found(action.targetId)?.tenant ?: tenants.of(action.targetId)
-        val spaceId = tenant.spaceId?.takeIf { ofOwnRecord && action.propertyKey in PROJECT_RELATIONS } ?: return null
+        val spaceId = tenant.spaceId?.takeIf { ofOwnRecord && choosesProject(action.propertyKey, null) } ?: return null
         return BringRequest(
             itemId = itemId,
             name = state.value.header?.title.orEmpty(),

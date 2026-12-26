@@ -51,7 +51,14 @@ internal class SharedCopies(private val api: AuthenticatedApi, private val state
     }
 
     /** Adds a copy just made to the list kept, so that the next read of it need not ask again. */
-    fun made(copy: CopyDto) {
-        last?.let { last = CopyList(it.copies + copy) }
+    @OptIn(ExperimentalAtomicApi::class)
+    fun rememberMade(): (CopyDto) -> Unit {
+        val cache = states.of(Tenant.Personal).copies
+        return { copy ->
+            while (true) {
+                val current = cache.load() ?: break
+                if (cache.compareAndSet(current, CopyList(current.copies + copy))) break
+            }
+        }
     }
 }

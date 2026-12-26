@@ -22,7 +22,6 @@ import cz.alldots.app.domain.ProjectMailRef
 import cz.alldots.app.domain.PropertyKind
 import cz.alldots.app.domain.QUERY_ALL_LIMIT
 import cz.alldots.app.domain.QueryAllItems
-import cz.alldots.app.domain.ProjectMailRef
 import cz.alldots.app.domain.RelatedAnswer
 import cz.alldots.app.domain.RelatedCollection
 import cz.alldots.app.domain.RepositoryResult
