@@ -33,7 +33,7 @@ export const projectAgentGuidanceVersionStore = {
 
   async record(tx: PoolClient, projectItemId: string, version: Date): Promise<void> {
     const result = await tx.query(
-      `UPDATE project_agent_guidance_versions SET last_version = $2
+      `UPDATE project_agent_guidance_versions SET last_version = $2, cleared_by = NULL
        WHERE tenant_id = app_tenant_default() AND project_item_id = $1`,
       [projectItemId, version],
     );
@@ -44,6 +44,16 @@ export const projectAgentGuidanceVersionStore = {
     const version = await this.propose(tx, projectItemId, current);
     await this.record(tx, projectItemId, version);
     return version;
+  },
+
+  /** Who last emptied the instructions, which leaves no row to say it. */
+  async recordClearing(tx: PoolClient, projectItemId: string, userId: string): Promise<void> {
+    const result = await tx.query(
+      `UPDATE project_agent_guidance_versions SET cleared_by = $2
+       WHERE tenant_id = app_tenant_default() AND project_item_id = $1`,
+      [projectItemId, userId],
+    );
+    requireAffectedRows(result, "guidance recorded clearing");
   },
 
   async remember(tx: PoolClient, projectItemId: string, current: Date): Promise<void> {

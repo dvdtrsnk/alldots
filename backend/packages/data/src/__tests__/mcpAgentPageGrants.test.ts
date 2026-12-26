@@ -26,6 +26,16 @@ async function createMcpServerItem(name: string, active: boolean) {
   );
 }
 
+/** A grant is written only to a live project. */
+async function createProject(): Promise<string> {
+  return withTransaction(pool, async (client) => {
+    const projects = await databasesStore.getDatabaseByModuleId(client, "projects");
+    if (!projects) throw new Error("The Projects database was not seeded");
+    const item = await itemsStore.insertItem(client, { databaseId: projects.id, properties: { name: "Garden" } });
+    return item.id;
+  });
+}
+
 describe("listMcpToolGrantsForProject (issue #127)", () => {
   beforeEach(async () => {
     pool ??= getTestPool();
@@ -47,7 +57,7 @@ describe("listMcpToolGrantsForProject (issue #127)", () => {
       toolSchema: { type: "object" },
       description: "Search the web",
     });
-    const projectItemId = randomUUID();
+    const projectItemId = await createProject();
 
     const rows = await withTransaction(pool, (client) => listMcpToolGrantsForProject(client, projectItemId, "cs"));
     expect(rows).toEqual([
@@ -75,7 +85,7 @@ describe("listMcpToolGrantsForProject (issue #127)", () => {
       toolName: "tool",
       toolSchema: {},
     });
-    const projectItemId = randomUUID();
+    const projectItemId = await createProject();
 
     await withTransaction(pool, (client) =>
       setProjectMcpGrantForAgentPage(client, { projectItemId, mcpToolRegistrationId: registration.id, granted: true }),
@@ -160,7 +170,7 @@ describe("effective grants and server state (issue #1455)", () => {
     withTransaction(pool, (client) => listMcpToolGrantsForProject(client, projectItemId, "en"));
 
   it("counts three effective of five active registrations", async () => {
-    const projectItemId = randomUUID();
+    const projectItemId = await createProject();
     const active = await createMcpServerItem("Active", true);
     for (const [name, granted] of [
       ["a", true],
@@ -175,7 +185,7 @@ describe("effective grants and server state (issue #1455)", () => {
   });
 
   it("marks a granted tool of an inactive server offline and not effective", async () => {
-    const projectItemId = randomUUID();
+    const projectItemId = await createProject();
     const inactive = await createMcpServerItem("Inactive", false);
     await register(inactive.id, "tool", projectItemId, true);
     const rows = await list(projectItemId);
@@ -184,7 +194,7 @@ describe("effective grants and server state (issue #1455)", () => {
   });
 
   it("keeps tools of an active server with a failed connection effective, and clears it on success", async () => {
-    const projectItemId = randomUUID();
+    const projectItemId = await createProject();
     const server = await createMcpServerItem("Server", true);
     await register(server.id, "tool", projectItemId, true);
 
@@ -228,7 +238,7 @@ describe("setProjectMcpGrantForAgentPage / reclassifyMcpTool (issue #127)", () =
       toolName: "tool",
       toolSchema: {},
     });
-    const projectItemId = randomUUID();
+    const projectItemId = await createProject();
 
     const grant = await withTransaction(pool, (client) =>
       setProjectMcpGrantForAgentPage(client, { projectItemId, mcpToolRegistrationId: registration.id, granted: true }),
@@ -241,11 +251,30 @@ describe("setProjectMcpGrantForAgentPage / reclassifyMcpTool (issue #127)", () =
     expect(revoked.granted).toBe(false);
   });
 
-  it("propagates NotFoundError when granting an unknown registration id", async () => {
+  it("refuses a grant for a project that does not exist", async () => {
+    const server = await createMcpServerItem("Server", true);
+    const registration = await upsertMcpToolRegistration(pool, {
+      mcpServerItemId: server.id,
+      toolName: "tool",
+      toolSchema: {},
+    });
     await expect(
       withTransaction(pool, (client) =>
         setProjectMcpGrantForAgentPage(client, {
           projectItemId: randomUUID(),
+          mcpToolRegistrationId: registration.id,
+          granted: true,
+        }),
+      ),
+    ).rejects.toThrow("Project not found");
+  });
+
+  it("propagates NotFoundError when granting an unknown registration id", async () => {
+    const projectItemId = await createProject();
+    await expect(
+      withTransaction(pool, (client) =>
+        setProjectMcpGrantForAgentPage(client, {
+          projectItemId,
           mcpToolRegistrationId: randomUUID(),
           granted: true,
         }),

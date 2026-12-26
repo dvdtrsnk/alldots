@@ -22,13 +22,14 @@ import {
 import type { HeartbeatRuleKindRegistry } from "./rule.js";
 import {
   createHeartbeat,
-  lockHeartbeatForManualFire,
+  lockHeartbeatForWrite,
   setHeartbeatEnabled,
   updateHeartbeatName,
   updateHeartbeatRule,
   updateHeartbeatTask,
   type HeartbeatRow,
 } from "./schedulerStore.js";
+import { holdLiveProject } from "../projects/projectHold.js";
 
 /*
  * Approval-gated (`requiresApproval`): a call becomes a `moduleTool` request and the handler runs only after a
@@ -87,7 +88,7 @@ async function lockChangeableHeartbeat(
   heartbeatId: string,
   moduleRuleKinds: HeartbeatRuleKindRegistry,
 ): Promise<HeartbeatRow> {
-  const locked = await lockHeartbeatForManualFire(client, heartbeatId, null, moduleRuleKinds);
+  const locked = await lockHeartbeatForWrite(client, heartbeatId, moduleRuleKinds);
   const inScope = locked ? await findHeartbeatInScope(client, readScope, heartbeatId, moduleRuleKinds) : null;
   return requireChangeable(inScope, heartbeatId);
 }
@@ -128,6 +129,7 @@ export function createHeartbeatCreateTool(
         await requireProjectInRunScope(client, readScope, args.projectItemId);
         requireValidRule(args.rule, moduleRuleKinds);
         await requireProject(client, args.projectItemId);
+        await holdLiveProject(client, args.projectItemId);
         const heartbeat = await createHeartbeat(
           client,
           {

@@ -180,7 +180,14 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
   route) takes those `assignees` of the series' current task (`task_recurrence.item_id`; in the advance the closed task)
   who are still `active` members, or none (`tasks/carriedAssignees.ts`). The template does not hold them. The memberships
   are held after the items and the `task_recurrence` row. A stored occurrence the series moves onto keeps its own
-  `assignees`, and a duplicate made by hand starts without any: it is a new task that a person assigns.
+  `assignees`. A duplicate made by hand is a new task.
+- In a space a new task without the key `assignees` is assigned to the person who makes it, the acting user of the
+  write (`tasks/defaultAssignees.ts`, a pre-write transform of the Tasks module): at every route, and for who
+  confirms an Inbox card. `[]` and `null` mean nobody and stay. A writer that names who asked for the write
+  (`requestedByUserId`) makes the task theirs. Else a task of a
+  project's agent (a writer with `agentProjectItemId`, also when a person approved the write) or of work without an
+  acting user is assigned to nobody, and an occurrence of a series takes its series' assignees or none. A repeated
+  create with the same key answers the first task as it is. The Tasks of a personal tenant have no `assignees`.
 - Dates and times are wall-clock values (an Event's in its zone) compared as text; a DST change there moves nothing.
 
 ### Event series and occurrences
