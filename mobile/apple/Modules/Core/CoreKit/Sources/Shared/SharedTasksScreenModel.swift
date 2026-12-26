@@ -61,8 +61,6 @@ extension SharedTasksScreenModel {
             newTaskDate: state.newTaskDate,
             saving: state.saving,
             groups: state.groups.map(group),
-            spaceGroups: state.spaceGroups.map(spaceGroup),
-            unavailableSpaces: state.unavailableSpaces,
             openCount: Int(state.openCount),
             projectOptions: state.projectOptions.map(option),
             projectAllCount: Int(state.projectAllCount),
@@ -70,7 +68,12 @@ extension SharedTasksScreenModel {
             notice: state.notice.map(FailureKind.init),
             deleted: state.deleted.map { DeletedTask(id: $0.id, title: $0.title, count: Int($0.count)) },
             inSpace: state.inSpace,
-            readOnly: state.readOnly
+            readOnly: state.readOnly,
+            me: state.me,
+            unavailableProjects: state.unavailableProjects,
+            assignedToMeOnly: state.assignedToMeOnly,
+            offersAssignedToMe: state.offersAssignedToMe,
+            move: CoreKit.ItemMoveView(state.move)
         )
     }
 
@@ -114,15 +117,6 @@ extension SharedTasksScreenModel {
         TaskGroup(kind: TaskSectionKind(group.kind), rows: group.rows.map(row))
     }
 
-    private static func spaceGroup(_ group: SharedSDK.SpaceTaskGroup) -> SpaceTaskGroup {
-        SpaceTaskGroup(
-            spaceId: group.spaceId,
-            spaceName: group.spaceName,
-            readOnly: group.readOnly,
-            rows: group.rows.map(row)
-        )
-    }
-
     private static func row(_ row: SharedSDK.TaskRow) -> TaskRow {
         TaskRow(
             id: row.id,
@@ -152,7 +146,9 @@ extension SharedTasksScreenModel {
             canOutdent: row.canOutdent,
             spaceId: row.spaceId,
             readOnly: row.readOnly,
-            canDelete: row.canDelete
+            canDelete: row.canDelete,
+            projectShared: row.projectShared,
+            assignees: row.assignees.map(CoreKit.MemberView.init)
         )
     }
 
@@ -162,7 +158,9 @@ extension SharedTasksScreenModel {
             title: option.title,
             color: option.color,
             count: Int(option.count),
-            ancestors: option.ancestors
+            ancestors: option.ancestors,
+            spaceId: option.spaceId,
+            isShared: option.isShared
         )
     }
 }
@@ -178,6 +176,10 @@ extension TasksAction {
         case .setFlaggedOnly(let flagged): SharedSDK.TasksActionSetFlaggedOnly(flaggedOnly: flagged)
         case .setHabitsOnly(let habits): SharedSDK.TasksActionSetHabitsOnly(habitsOnly: habits)
         case .setIncludeSubprojects(let include): SharedSDK.TasksActionSetIncludeSubprojects(include: include)
+        case .setAssignedToMeOnly(let only): SharedSDK.TasksActionSetAssignedToMeOnly(only: only)
+        case .setAssignees(let id, let userIds): SharedSDK.TasksActionSetAssignees(taskId: id, userIds: userIds)
+        case .confirmMove: SharedSDK.TasksActionConfirmMove.shared
+        case .dismissMove: SharedSDK.TasksActionDismissMove.shared
         case .clearFilters: SharedSDK.TasksActionClearFilters.shared
         case .search(let text): SharedSDK.TasksActionSearch(text: text)
         case .retry: SharedSDK.TasksActionRetry.shared
@@ -212,7 +214,9 @@ extension TasksAction {
                 beforeTaskId: before,
                 ontoTaskId: onto
             )
-        case .add(let title, let notes, let date, let timeFrom, let projectId, let flagged, let openDetails):
+        case .add(
+            let title, let notes, let date, let timeFrom, let projectId, let flagged, let openDetails, let assignees
+        ):
             SharedSDK.TasksActionAdd(
                 title: title,
                 notes: notes,
@@ -220,7 +224,8 @@ extension TasksAction {
                 timeFrom: timeFrom,
                 projectId: projectId,
                 flagged: flagged,
-                openDetails: openDetails
+                openDetails: openDetails,
+                assignees: assignees
             )
         case .openDetails(let id): SharedSDK.TasksActionOpenDetails(taskId: id)
         case .dismissNotice: SharedSDK.TasksActionDismissNotice.shared

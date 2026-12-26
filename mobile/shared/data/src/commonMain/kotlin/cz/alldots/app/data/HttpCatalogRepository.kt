@@ -65,17 +65,20 @@ internal class MergedCatalogRepository(
     private val tenants: ItemTenants,
     private val collections: CollectionReads,
 ) : CatalogRepository {
-    override suspend fun projects(): RepositoryResult<List<ProjectRef>> = allNodes().map { it.pickable() }
+    override suspend fun projects(): RepositoryResult<List<ProjectRef>> = allNodes().map { it.nodes.pickable() }
 
-    override suspend fun projectTree(): RepositoryResult<ProjectTree> = allNodes().map { ProjectTree.of(it) }
+    override suspend fun projectTree(): RepositoryResult<ProjectTree> =
+        allNodes().map { ProjectTree.of(it.nodes, it.unread) }
 
     override suspend fun people(): RepositoryResult<List<EntityRef>> = personal.people()
 
-    /** The nodes of the shared tenants before the personal ones: of a project in two answers the shared one counts. */
-    private suspend fun allNodes(): RepositoryResult<List<ProjectNode>> =
-        shared.sharedProjects().then { nodesWith(it) }
+    /** The [nodes] of every tenant that was read; [unread] are the shared tenants left out. */
+    private class AllNodes(val nodes: List<ProjectNode>, val unread: Set<Tenant>)
 
-    private suspend fun nodesWith(projects: List<SharedProject>): RepositoryResult<List<ProjectNode>> {
+    /** The nodes of the shared tenants before the personal ones: of a project in two answers the shared one counts. */
+    private suspend fun allNodes(): RepositoryResult<AllNodes> = shared.sharedProjects().then { nodesWith(it) }
+
+    private suspend fun nodesWith(projects: List<SharedProject>): RepositoryResult<AllNodes> {
         val spaces = projects.map { Tenant.Space(it.space.id) }.distinct()
         val epochs = spaces.associateWith { reads.epochOf(it) }
         val read = readProjects(listOf<Tenant>(Tenant.Personal) + spaces)
@@ -93,7 +96,9 @@ internal class MergedCatalogRepository(
                 tenants.learn(found.map { it.id }, tenant)
                 project.nodesOf(found, areaColors)
             }
-            theirs + own.map { it.toProjectNode() }
+            val answered = kept.map { Tenant.Space(it.space.id) }
+                .filterTo(mutableSetOf<Tenant>()) { read.getValue(it) is RepositoryResult.Content }
+            AllNodes(theirs + own.map { it.toProjectNode() }, spaces.toSet<Tenant>() - answered)
         }
     }
 
