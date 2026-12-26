@@ -45,6 +45,10 @@ internal class SharedCopies(private val api: AuthenticatedApi, private val state
         return kept?.takeUnless { anew } ?: read()?.also(state.copies::store) ?: kept ?: CopyList()
     }
 
+    /** The copies the server names now; `null` when it cannot be asked. */
+    @OptIn(ExperimentalAtomicApi::class)
+    suspend fun current(): CopyList? = read()?.also(states.of(Tenant.Personal).copies::store)
+
     private suspend fun read(): CopyList? {
         val read = api.send(HttpMethod.Get, "/api/shared-projects/copies").decodeEveryField<CopiesDto>()
         return (read as? RepositoryResult.Content)?.let { CopyList(it.value.copies) }

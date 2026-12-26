@@ -236,6 +236,11 @@ internal class OfflineStore(
         }
     }
 
+    /** What a request of the space [space] that already went out answers is not kept ([clearedOf]). */
+    suspend fun dropAnswersOnTheWay(account: String, space: String) {
+        using(account, keeping = false) { losses[space] = (losses[space] ?: 0) + 1 }
+    }
+
     /** The request key and body of every kept answer of the space [space]. */
     suspend fun answersOf(account: String, space: String): List<Pair<String, String>> =
         using(account, keeping = false) { answers.ofSpace(account, space) }.orEmpty()

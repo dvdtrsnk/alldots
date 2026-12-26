@@ -382,9 +382,10 @@ class OfflineLayer internal constructor(
 
     /**
      * Deletes what the device kept of the mail and of the health records of the space [space] that the server says
-     * [gone] may name.
+     * [gone] may name. An answer of the space still on its way may name it too, so it is not kept.
      */
     internal suspend fun dropMail(account: String, space: String, gone: MailGone) {
+        if (gone != MailGone.Named()) store.dropAnswersOnTheWay(account, space)
         store.purgeRecords(account, space, gone)
         store.purgeMail(account, space, gone)
     }

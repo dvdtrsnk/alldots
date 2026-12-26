@@ -33,7 +33,7 @@ interface SharedCopiesRepository {
     suspend fun originalRecord(copyId: String): String?
 
     /** The spaces that hold a copy of the person's own item [originalId]. */
-    suspend fun spacesShowing(originalId: String): Set<String>
+    suspend fun spacesShowing(originalId: String): Set<String>?
 
     /**
      * Removes the relation [propertyKey] of the item [item] to [targetId], which takes the health

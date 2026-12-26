@@ -279,6 +279,25 @@ class SpaceKeptDataTest : QueueReplayFixture() {
             }
         }
 
+    @Test fun `an answer on its way when something of its space is gone is not kept`() = runTest {
+        val layer = layer()
+        val conversation = ApiRequest(HttpMethod.Get, "/api/mail/threads/t1", space = SPACE_A)
+        val gone = listOf(MailGone.All, MailGone.Named(setOf("t1")))
+        gone.forEach { what ->
+            val answer = CompletableDeferred<Unit>()
+            val read = async {
+                layer.read(QUEUE_SESSION, conversation) { success("{\"threadId\":\"t1\"}").also { answer.await() } }
+            }
+            runCurrent()
+
+            layer.dropMail(account, SPACE_A, what)
+            answer.complete(Unit)
+            read.await()
+
+            assertNull(layer.store.answers.answer(account, conversation.key()), "$what")
+        }
+    }
+
     @Test fun `an answer of a request that went out before its space was lost is not kept`() = runTest {
         val server = TenantServer().apply { put(SPACE_A, "p1", "Plan") }
         val layer = layer().also { it.writes.attach(server) }

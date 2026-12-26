@@ -85,7 +85,7 @@ class FakeSharedCopies : SharedCopiesRepository {
     var bringAnswer: RepositoryResult<ItemAddress> = RepositoryResult.Content(ItemAddress("copy", S1_TENANT))
     var takeOutAnswer: RepositoryResult<Unit> = RepositoryResult.Content(Unit)
     var original: String? = null
-    var shownIn: Set<String> = emptySet()
+    var shownIn: Set<String>? = emptySet()
     val calls = mutableListOf<String>()
 
     override suspend fun own(
@@ -121,7 +121,7 @@ class FakeSharedCopies : SharedCopiesRepository {
 
     override suspend fun originalRecord(copyId: String): String? = original
 
-    override suspend fun spacesShowing(originalId: String): Set<String> = shownIn
+    override suspend fun spacesShowing(originalId: String): Set<String>? = shownIn
 
     override suspend fun takeOut(
         item: ItemAddress,

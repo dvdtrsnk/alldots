@@ -1,5 +1,6 @@
 package cz.alldots.app.presentation
 
+import cz.alldots.app.core.FailureKind
 import cz.alldots.app.domain.CollectionReads
 import cz.alldots.app.domain.FieldValue
 import cz.alldots.app.domain.ItemAddress
@@ -91,10 +92,15 @@ internal class ItemRecordFlow(
                 job = host.scope.launch {
                     val shown = source.spacesShowing(itemId)
                     ensureActive()
-                    if (projectSpace in shown) {
-                        ask(Removal(tenant, projectSpace, itemId, key, targetId, itemId), target.title, others = false)
-                    } else {
-                        write()
+                    when {
+                        // Removing a shown record takes it out for everybody, so it is not queued unasked.
+                        shown == null -> failed(FailureKind.UNAVAILABLE)
+                        projectSpace in shown -> ask(
+                            Removal(tenant, projectSpace, itemId, key, targetId, itemId),
+                            target.title,
+                            others = false,
+                        )
+                        else -> write()
                     }
                 }
             }
@@ -110,8 +116,10 @@ internal class ItemRecordFlow(
         val current = detail() ?: return
         job?.cancel()
         job = host.scope.launch {
-            val record = (answer { reads.item(targetId, emptyList()) } as? Answer.Done)?.value?.sharedRecord
+            val read = answer { reads.item(targetId, emptyList()) }
             ensureActive()
+            if (read is Answer.Rejected) return@launch failed(read.kind)
+            val record = (read as Answer.Done).value.sharedRecord
             when {
                 record == null -> write()
                 record.canRemove -> ask(
@@ -122,6 +130,8 @@ internal class ItemRecordFlow(
             }
         }
     }
+
+    private fun failed(kind: FailureKind?) = host.update { it.copy(writeFailure = ItemWriteFailure(null, kind)) }
 
     private fun ask(removal: Removal, projectName: String, others: Boolean) {
         pending = removal
@@ -145,7 +155,7 @@ internal class ItemRecordFlow(
             ensureActive()
             when (removed) {
                 is Answer.Done -> changed()
-                is Answer.Rejected -> host.update { it.copy(writeFailure = ItemWriteFailure(null, removed.kind)) }
+                is Answer.Rejected -> failed(removed.kind)
             }
         }
     }

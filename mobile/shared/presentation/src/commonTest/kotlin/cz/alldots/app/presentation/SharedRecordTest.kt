@@ -1,5 +1,6 @@
 package cz.alldots.app.presentation
 
+import cz.alldots.app.core.FailureKind
 import cz.alldots.app.core.SharedRecord
 import cz.alldots.app.core.SpaceRole
 import cz.alldots.app.domain.FieldValue
@@ -153,6 +154,29 @@ class SharedRecordTest : MainDispatcherTest() {
                 if (shown) assertEquals(false, vm.state.value.question?.others)
                 vm.close()
             }
+        }
+
+    @Test fun `a shared project is not removed from the original while it cannot be told whether it shows it`() =
+        runTest(dispatcher) {
+            val fixture = BringFixture().apply {
+                serve(
+                    item(
+                        "h-own", HEALTH_DB, "Allergy", Tenant.Personal,
+                        values = mapOf("projects" to targets(project)),
+                    ),
+                )
+                copies.shownIn = null
+            }
+            val vm = fixture.factory(Tenant.Personal).itemViewModel("h-own", "healthRecords")
+            runCurrent()
+
+            vm.onAction(ItemAction.Edit.RemoveTarget("projects", "p-shared"))
+            runCurrent()
+
+            assertNull(vm.state.value.question)
+            assertEquals(FailureKind.UNAVAILABLE, vm.state.value.writeFailure?.kind)
+            assertEquals(false, fixture.reads.calls.any { it.startsWith("unlinkEdge:h-own") })
+            vm.close()
         }
 
     @Test fun `the original opens for the person it belongs to and the copy for everybody else`() =

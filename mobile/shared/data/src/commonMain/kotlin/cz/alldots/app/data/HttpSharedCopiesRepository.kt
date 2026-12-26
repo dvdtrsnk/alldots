@@ -116,8 +116,7 @@ internal class HttpSharedCopiesRepository(
 
     override suspend fun originalRecord(copyId: String): String? = copies.copies(anew = false).recordOriginalOf(copyId)
 
-    override suspend fun spacesShowing(originalId: String): Set<String> =
-        copies.copies(anew = true).of(originalId).keys
+    override suspend fun spacesShowing(originalId: String): Set<String>? = copies.current()?.of(originalId)?.keys
 
     override suspend fun takeOut(
         item: ItemAddress,
