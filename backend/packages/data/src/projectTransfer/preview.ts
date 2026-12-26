@@ -305,7 +305,10 @@ async function readStayingLinks(client: PoolClient, set: ProjectSet, healthRecor
 function countTrashed(client: PoolClient, set: ProjectSet): Promise<number> {
   return count(
     client,
-    `items trashed WHERE trashed.tenant_id = app_tenant_default() AND trashed.deleted_at IS NOT NULL
+    `items trashed JOIN databases d ON d.tenant_id = trashed.tenant_id AND d.id = trashed.database_id
+     WHERE trashed.tenant_id = app_tenant_default() AND trashed.deleted_at IS NOT NULL
+       AND NOT ${databaseClosedSql("d", "")}
+       AND NOT ${appModuleSatelliteHiddenSql({ itemId: "trashed.id", databaseId: "trashed.database_id" })}
        AND (lower(trashed.properties ->> 'parentItemId') = ANY($1::text[])
          OR EXISTS (SELECT 1 FROM item_relations edge WHERE edge.tenant_id = trashed.tenant_id
                       AND ((edge.item_a = trashed.id AND edge.item_b = ANY($1::uuid[]))
@@ -318,6 +321,9 @@ async function hasOlderPageVersions(client: PoolClient, set: ProjectSet): Promis
   const { rows } = await client.query<{ found: boolean }>(
     `SELECT EXISTS (SELECT 1 FROM docs doc
        WHERE doc.tenant_id = app_tenant_default() AND doc.item_id = ANY($1::uuid[])
+         AND EXISTS (SELECT 1 FROM items i JOIN databases d ON d.tenant_id = i.tenant_id AND d.id = i.database_id
+                      WHERE i.tenant_id = doc.tenant_id AND i.id = doc.item_id AND NOT ${databaseClosedSql("d", "")}
+                        AND NOT ${appModuleSatelliteHiddenSql({ itemId: "i.id", databaseId: "i.database_id" })})
          AND (EXISTS (SELECT 1 FROM doc_history_updates u WHERE u.tenant_id = doc.tenant_id AND u.doc_id = doc.id)
            OR (SELECT count(*) FROM doc_snapshot_history h WHERE h.tenant_id = doc.tenant_id AND h.doc_id = doc.id) > 1)) AS found`,
     [set.itemIds],

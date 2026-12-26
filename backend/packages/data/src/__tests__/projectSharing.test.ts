@@ -81,7 +81,10 @@ async function projectWithUnsentEvents(names: readonly string[], elsewhere?: str
   const owner = await newShareOwner(adminPool, pool);
   const fake = new FakeCalendarProvider();
   fake.addCalendar({ remoteId: "work", url: "/cal/work/", name: "Work", color: null, readOnly: false, ctag: null });
-  names.forEach((name, index) => fake.putEvent("work", remoteEvent(name, { name, date: `2027-02-0${index + 1}` })));
+  names.forEach((name, index) => {
+    const recurrence = name === "weekly" ? { recurrenceRule: "FREQ=WEEKLY;BYDAY=MO" } : {};
+    fake.putEvent("work", remoteEvent(name, { name, date: `2027-02-0${index + 1}`, ...recurrence }));
+  });
   const accountId = await syncAccountCalendars(pool, owner.tenantId, owner.userId, fake);
   const projectId = (await owner.world.newChain(1))[0]!;
   const otherId = await owner.world.newProject({ name: "Elsewhere" });
@@ -234,6 +237,20 @@ describe("the preview of a share, beyond what the owner may see", () => {
     expect((await preview(owner, root)).contents!.shared.transcripts).toBe(0);
   });
 
+  it("counts no trashed item that a disabled app module hides", async () => {
+    const owner = await newShareOwner(adminPool, pool);
+    const { world } = owner;
+    await setAppModulesForTest(pool, owner.tenantId, { transcripts: true });
+    const root = await world.newProject({ name: "Garden" });
+    const walk = await world.newLinkedItem("transcripts", "project", root, { name: "Walk" });
+    await world.run(() => createChokePoint(pool).softDeleteItem(world.databaseId("transcripts"), walk));
+    expect((await preview(owner, root)).contents!.staysYours.trashedItems).toBe(1);
+
+    await setAppModulesForTest(pool, owner.tenantId, { transcripts: false });
+
+    expect((await preview(owner, root)).contents!.staysYours.trashedItems).toBe(0);
+  });
+
   it("names a subproject shared on its own only to a member of its space", async () => {
     const owner = await newShareOwner(adminPool, pool);
     const root = await owner.world.newProject({ name: "Garden" });
@@ -348,6 +365,30 @@ describe("events that stand in the way of sharing", () => {
     await project.signIn("waiting");
     expect(await preview(owner, projectId)).toMatchObject({ blocked: null, blockedEvents: [] });
     expect(await request(owner, projectId)).toMatchObject({ state: "preparing", failure: null });
+  });
+
+  it("lists every waiting day of a series of the owner's own calendar", async () => {
+    const project = await projectWithUnsentEvents(["weekly"]);
+    const { owner, projectId, events } = project;
+    const day = await runInTenant(owner.tenantId, () =>
+      openSeriesDay(pool, events.weekly!, "2027-02-08", owner.userId),
+    );
+    await project.waitForSignIn("weekly");
+    await adminPool.query(
+      `INSERT INTO event_remote_state SELECT (jsonb_populate_record(s, jsonb_build_object('event_item_id', $2::text, 'remote_id', s.remote_id || '-day'))).*
+         FROM event_remote_state s WHERE s.event_item_id = $1`,
+      [events.weekly, day],
+    );
+    await adminPool.query(
+      `INSERT INTO calendar_event_push_state (tenant_id, event_item_id, operation, status, last_error_code)
+       VALUES ($1, $2, 'update', 'pending', 'reauthorizationRequired')
+       ON CONFLICT (tenant_id, event_item_id) DO UPDATE SET status = 'pending', last_error_code = 'reauthorizationRequired'`,
+      [owner.tenantId, day],
+    );
+
+    const answer = await preview(owner, projectId);
+
+    expect(listed(answer.blockedEvents).sort()).toEqual([events.weekly!, day].sort());
   });
 
   it("lists a changed day that was moved to another calendar and could not be sent there", async () => {
@@ -578,14 +619,34 @@ describe("events that stand in the way of sharing", () => {
       withTransaction(pool, (client) => activateMembership(client, spaceId, editor.userId, "editor")),
     );
     await transferSpaceOwnership(pool, { spaceId, actorUserId: owner.userId, newOwnerUserId: editor.userId });
-    expect(await sharing(editor, projectId)).toMatchObject({
+    // Which tenants a request of one of them names to the database.
+    const askedBy = async (who: ShareOwner) => {
+      const spy = vi.spyOn(pg.Client.prototype, "query");
+      try {
+        const answered = await sharing(who, projectId);
+        return { answered, sent: JSON.stringify(spy.mock.calls) };
+      } finally {
+        spy.mockRestore();
+      }
+    };
+    const taken = await askedBy(editor);
+    expect(taken.answered).toMatchObject({
       role: "owner",
       state: "failed",
       failure: { reason: "calendarSignIn", events: [] },
     });
+    expect(taken.sent).toContain(editor.tenantId);
+    expect(taken.sent).not.toContain(owner.tenantId);
+    const former = await askedBy(owner);
+    expect(former.sent).toContain(owner.tenantId);
+    expect(former.sent).not.toContain(editor.tenantId);
 
     await setAccount("ok");
-    expect(await sharing(editor, projectId)).toMatchObject({ state: "failed", failure: { reason: null, events: [] } });
+    // The new owner is not told more than how the return ended.
+    expect(await sharing(editor, projectId)).toMatchObject({
+      state: "failed",
+      failure: { reason: "calendarSignIn", events: [] },
+    });
   });
 
   it("shares once every unsaved event is dealt with, and the provider has each as its owner left it", async () => {

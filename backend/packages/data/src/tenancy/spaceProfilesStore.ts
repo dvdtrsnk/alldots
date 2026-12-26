@@ -15,6 +15,12 @@ export interface SpaceProfile {
 
 export const SPACE_NAME_MAX_LENGTH = 120;
 
+/** The name the space of a shared project takes from its project; the empty string for a project without one. */
+export function spaceNameOfProject(projectName: unknown): string {
+  const trimmed = typeof projectName === "string" ? projectName.trim() : "";
+  return [...trimmed].slice(0, SPACE_NAME_MAX_LENGTH).join("").trimEnd();
+}
+
 /** A space as its members see it: the profile, the System settings time zone and the caller's role. */
 export interface SpaceSummary extends SpaceProfile {
   id: string;
@@ -99,16 +105,16 @@ export async function insertSpaceProfileIfAbsent(
 
 /** Names the project the space in scope is the space of, in the transaction the project moves in. */
 export async function setSpaceProject(client: PoolClient, projectItemId: string): Promise<void> {
+  // The space takes the name the project has now: it may have been renamed since the share began.
+  const { rows } = await client.query<{ name: string | null }>(
+    "SELECT properties ->> 'name' AS name FROM items WHERE tenant_id = app_tenant_default() AND id = $1",
+    [projectItemId],
+  );
   requireAffectedRows(
     await client.query(
-      // The space takes the name the project has now: it may have been renamed since the share began.
-      `UPDATE space_profiles SET project_item_id = $1, updated_at = now(),
-         name = coalesce(
-           (SELECT nullif(left(btrim(properties ->> 'name'), $2::int), '') FROM items
-             WHERE tenant_id = app_tenant_default() AND id = $1),
-           name)
+      `UPDATE space_profiles SET project_item_id = $1, updated_at = now(), name = coalesce(nullif($2, ''), name)
         WHERE tenant_id = app_tenant_default() AND project_item_id IS NULL`,
-      [projectItemId, SPACE_NAME_MAX_LENGTH],
+      [projectItemId, spaceNameOfProject(rows[0]?.name)],
     ),
     "space_profiles project",
   );

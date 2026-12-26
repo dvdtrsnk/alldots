@@ -1,5 +1,5 @@
-// The Events that keep a return waiting: those whose deletion at the provider is held while the account of the owner
-// that would decide it needs a new sign-in.
+// The Events that keep a return waiting for one user: those whose deletion at the provider one of that user's bindings
+// holds while its account needs a new sign-in.
 import type { Pool, PoolClient } from "pg";
 import { runInTenant } from "@alldots/shared";
 import { getAccountOfCalendar, resolveCalendarSyncIds } from "../calendar/sync/calendarSyncStore.js";
@@ -8,14 +8,21 @@ import { getItemById, getItemsByIds } from "../chokePoint/itemsStore.js";
 import { withTransaction } from "../db/pool.js";
 import { parseAddressListProperty } from "../mail/addressListParsing.js";
 import { eventsInTheWay, type EventInTheWay, type EventsInTheWay } from "./parts/eventKinds.js";
-import type { ProjectTransfer } from "./transferStore.js";
+import { getUserTenantBinding } from "../tenancy/tenantsStore.js";
 
-export async function readReturnEventsInTheWay(pool: Pool, transfer: ProjectTransfer): Promise<EventsInTheWay | null> {
-  const held = await runInTenant(transfer.personalTenantId, () =>
-    withTransaction(pool, (client) => readHeldOfSignInAccounts(client, transfer.spaceTenantId)),
+/** `spaceId` is a space the user is a member of; no other user's tenant is opened. */
+export async function readReturnEventsInTheWay(
+  pool: Pool,
+  userId: string,
+  spaceId: string,
+): Promise<EventsInTheWay | null> {
+  const binding = await getUserTenantBinding(pool, userId);
+  if (!binding) return null;
+  const held = await runInTenant(binding.tenantId, () =>
+    withTransaction(pool, (client) => readHeldOfSignInAccounts(client, spaceId)),
   );
   if (held.size === 0) return null;
-  const events = await runInTenant(transfer.spaceTenantId, () =>
+  const events = await runInTenant(spaceId, () =>
     withTransaction(pool, (client) => getItemsByIds(client, [...held.keys()])),
   );
   return eventsInTheWay(

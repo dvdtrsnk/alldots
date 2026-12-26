@@ -21,6 +21,11 @@ import { requireDatabaseId, requireDefinition, type SystemSchema } from "../syst
 import { mailUidOf } from "./eventMail.js";
 import type { RefusedKind } from "./part.js";
 
+export interface WaitingPush {
+  eventItemId: string;
+  accountItemId: string;
+}
+
 export type EventKind =
   /** Lives in the database alone: moves without a binding. */
   | { kind: "local" }
@@ -44,10 +49,10 @@ export type EventKind =
   /** The companion of a subscribed event: moves as an ordinary Event that nobody changes. */
   | { kind: "companion"; key: string }
   /**
-   * Waits to reach the provider, or to move there, and is told apart only after that. `eventItemId` is the Event whose
+   * Waits to reach the provider, or to move there, and is told apart only after that. `waiting` are the Events whose
    * push waits.
    */
-  | { kind: "unsent"; eventItemId: string; accountItemId: string }
+  | { kind: "unsent"; waiting: readonly WaitingPush[] }
   /** `eventItemIds` are all the Events that are the reason, the changed days of a series when the days are. */
   | { kind: "refused"; eventItemIds: readonly string[]; accountItemId: string | null; part: RefusedKind };
 
@@ -97,13 +102,13 @@ export async function readEventKind(
     if (push === null || push.status === "sent")
       return localOnly(await mailKind(context, master, events, account.id), master.id);
     return push.status === "pending"
-      ? { kind: "unsent", eventItemId: master.id, accountItemId: account.id }
+      ? { kind: "unsent", waiting: [{ eventItemId: master.id, accountItemId: account.id }] }
       : refused("calendarEvents", master.id, account.id);
   }
   if (remote.calendarItemId !== calendar.id) {
     const push = await getEventPushState(client, master.id);
     return push?.status === "pending"
-      ? { kind: "unsent", eventItemId: master.id, accountItemId: account.id }
+      ? { kind: "unsent", waiting: [{ eventItemId: master.id, accountItemId: account.id }] }
       : refused("calendarEvents", master.id, account.id);
   }
   const states = [remote];
@@ -163,7 +168,7 @@ export async function readEventKind(
  */
 async function ownKind(context: EventKindContext, master: ItemRow, events: readonly ItemRow[]): Promise<EventKind> {
   const { client, ids } = context;
-  let unsent: EventKind | null = null;
+  const waiting: WaitingPush[] = [];
   const held: string[] = [];
   let heldAccountItemId: string | null = null;
   for (const event of events) {
@@ -172,14 +177,14 @@ async function ownKind(context: EventKindContext, master: ItemRow, events: reado
     const push = await getEventPushState(client, event.id);
     const accountItemId = await getAccountOfCalendar(client, ids, remote.calendarItemId);
     if (push?.status === "pending" && accountItemId !== null) {
-      unsent ??= { kind: "unsent", eventItemId: event.id, accountItemId };
+      waiting.push({ eventItemId: event.id, accountItemId });
     } else {
       held.push(event.id);
       heldAccountItemId ??= accountItemId;
     }
   }
   if (held.length > 0) return refused("calendarEvents", held, heldAccountItemId);
-  return unsent ?? mailKind(context, master, events, null);
+  return waiting.length > 0 ? { kind: "unsent", waiting } : mailKind(context, master, events, null);
 }
 
 /** An Event in an account calendar that mail reaches too is not one of the kinds that move. */
@@ -431,14 +436,16 @@ export async function eventsInTheWayOf(
         }
       }
     }
-    if (kind.kind !== "refused" && kind.kind !== "unsent") continue;
-    if (kind.kind === "unsent") {
-      const push = await getEventPushState(client, kind.eventItemId);
-      const code = push?.lastErrorCode;
-      if (!ACCOUNT_PUSH_ERROR_CODES.some((candidate) => candidate === code)) continue;
+    if (kind.kind === "refused") {
+      for (const eventItemId of kind.eventItemIds) await tell(moved, eventItemId, kind.accountItemId, notSaved);
     }
-    if (kind.kind === "unsent") await tell(moved, kind.eventItemId, kind.accountItemId, signIn);
-    else for (const eventItemId of kind.eventItemIds) await tell(moved, eventItemId, kind.accountItemId, notSaved);
+    if (kind.kind !== "unsent") continue;
+    for (const { eventItemId, accountItemId } of kind.waiting) {
+      const code = (await getEventPushState(client, eventItemId))?.lastErrorCode;
+      if (ACCOUNT_PUSH_ERROR_CODES.some((candidate) => candidate === code)) {
+        await tell(moved, eventItemId, accountItemId, signIn);
+      }
+    }
   }
   // The answers that mail brings name one Event of the space by the UID.
   for (const sharing of meetings.values()) {

@@ -100,7 +100,8 @@ async function guardAccounts(client: PoolClient, set: ProjectSet): Promise<void>
   const { series } = await classifyEvents(client, set.schema, set.itemIds);
   const accounts = new Set<string>();
   for (const { master, kind } of series) {
-    if (kind.kind === "bound" || kind.kind === "unsent") accounts.add(kind.accountItemId);
+    if (kind.kind === "bound") accounts.add(kind.accountItemId);
+    if (kind.kind === "unsent") for (const { accountItemId } of kind.waiting) accounts.add(accountItemId);
     if (kind.kind === "mailOrganizer" || kind.kind === "mailGuest") {
       const uid = mailUidOf({ master, kind });
       if (uid !== null) await tryLockMeetingUid(client, uid);

@@ -440,7 +440,7 @@ by hand and one that a disabled app module hides.
   last transfer of the project or of its space. A subproject of a shared project answers the state of its root. A member
   who is not the owner is answered `shared` until the project is gone. The reason and the Events of a `failed` state are
   read anew for each answer; the Events of a failed return and their accounts are told only to the member the return is
-  for. A return that is `settling` or `done` answers `none`.
+  for, another owner is told the reason alone. A return that is `settling` or `done` answers `none`.
 - `GET /api/projects/:id/sharing/preview` answers what a share would move, copy and leave behind, or why the project
   cannot be shared now, counted from the set the move forms. It is for the owner, and changes nothing. It counts nothing
   that a disabled app module hides, and names a subproject shared on its own only to a member of its space.
@@ -450,9 +450,9 @@ by hand and one that a disabled app module hides.
 - `POST /api/projects/:id/sharing/end` takes `{ trash }` and starts the return, for the owner.
 
 The invitations of a share are written with the transfer and told by its first settle step
-(`projectTransfer/sendInvitations.ts`): each is opened and marked with `sent_at`; only an address with an account is
-notified, and mailed when mail delivery is configured. A notification that fails leaves the invitation unmarked and the
-step runs again; a mail that keeps failing is given up after five attempts. A share that fails or is cancelled deletes them. A user starts at most
+(`projectTransfer/sendInvitations.ts`): each is opened, and only an address with an account is notified, and mailed
+when mail delivery is configured. It is marked with `sent_at` once the notification or the mail went out; one that
+keeps failing is given up after five attempts, and an invitation with neither stays unmarked. A share that fails or is cancelled deletes them. A user starts at most
 100 shares a day and writes at most 200 invitations with them (`projectShare`, `projectShareInvite`); a refused request
 counts for nothing. `GET /api/spaces/:spaceId/members` of a project space gives a member who is not the owner the address
 of an active member without a name and no other.
@@ -477,7 +477,8 @@ Every one is written in the personal tenant of its recipient, never in a space, 
 or any longer) an active member of it, and the only space content that leaves the space is its name. Each runs after the
 commit of the change in a transaction of its own, in the recipient's scope, in sequence after the space's
 transaction; a failure is logged with the invitation id, or with the space and user ids, and never changes the answer of
-the change. A space is named by the name it has in its own scope when the notification is written, and for a deleted space
+the change. The exceptions are the two that a transfer's job writes, the invitations of a share and the `space_deleted`
+of an ended sharing: a failure is thrown and the step runs again, for an invitation up to five attempts. A space is named by the name it has in its own scope when the notification is written, and for a deleted space
 by the name it had when the owner confirmed. A member who leaves, and the owner acting on themselves, are told
 nothing.
 
@@ -492,7 +493,7 @@ deduplicate with.
 
 `project_invitation_accepted` has source `space_invitations` with the invitation id. The `space_deleted` of an ended
 sharing is written by the return's settle step with the transfer id as its transition, so a repeated run writes nothing
-more; a failure is thrown and the step runs again.
+more.
 
 ### Deploy-time verification
 
@@ -1411,7 +1412,8 @@ decides what is pushed is always their own, read in their personal tenant.
 - `POST /api/account/exports` inserts a `pending` row and enqueues `tenantExport` (`maxAttempts: 1`)
   in one transaction. At most one export per tenant is pending or running. The routes serve the personal tenant and, for
   its owner alone, a space. The list answers the exports the reader requested. The downloaded file is named
-  `alldots-export-<day>.zip`, that of a space `alldots-space-export-<day>.zip`, without the space's name.
+  `alldots-export-<day>.zip`, that of a space `alldots-space-export-<day>.zip` and that of a project space
+  `alldots-project-export-<day>.zip`, without the space's name.
 - `tenancy/tenantExportJob.ts` exports of a personal tenant every public table commented
   `alldots:tenancy=tenant`, except `EXPORT_EXCLUDED_TABLES`. A new tenant table holding a server-only
   secret must be added to that list in the same change; a server-only secret column of an exported
@@ -1429,7 +1431,7 @@ decides what is pushed is always their own, read in their personal tenant.
   removed from the exported items, because an address can carry a key.
 - The archive (`formatVersion` 1, written with `yazl`) holds `account.json`, `tables/<t>.jsonl`,
   `blobs/<blobId>` and `manifest.json`, which is written last and includes `missingBlobIds`. The archive of a space holds
-  `space.json` (name, time zone, locale, creation time) and `members.json` (every membership in every state, with name
+  `space.json`, `project.json` for a project space, (name, time zone, locale, creation time) and `members.json` (every membership in every state, with name
   and address) instead of `account.json`. An archive is stored at `<tenantId>/exports/<exportId>.zip`.
 - On shutdown between entries, the job deletes the partial file, sets the row back to `pending` and
   requeues it. A failure marks the row `failed`. A `ready` export expires after seven days. Then it

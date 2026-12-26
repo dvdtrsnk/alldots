@@ -11,7 +11,7 @@ import { withTransaction } from "../db/pool.js";
 import { toManifestLocale } from "../manifest/catalogResolution.js";
 import { PROJECTS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
 import { getSystemTimezone } from "../systemSettings.js";
-import { SPACE_NAME_MAX_LENGTH } from "../tenancy/createSpace.js";
+import { spaceNameOfProject } from "../tenancy/spaceProfilesStore.js";
 import { provisionTenant } from "../tenancy/provisionTenant.js";
 import { blobOwnerIds } from "./parts/files.js";
 import { sendShareInvitations, tellRemovedMembers } from "./sendInvitations.js";
@@ -73,8 +73,7 @@ export type TransferSteps = Readonly<Record<TransferDirection, TransferPlan>>;
 
 /** The project's name as the name of its space: trimmed, cut to the limit, and the neutral word when it has none. */
 async function spaceNameOf(projectName: unknown, locale: SupportedLocale): Promise<string> {
-  const trimmed = typeof projectName === "string" ? projectName.trim() : "";
-  const name = [...trimmed].slice(0, SPACE_NAME_MAX_LENGTH).join("").trimEnd();
+  const name = spaceNameOfProject(projectName);
   if (name !== "") return name;
   const catalogs = await loadModuleCatalogs(new URL("../seed/systemDatabasesModuleManifest.js", import.meta.url).href);
   return resolveCatalogLabel(null, catalogs[toManifestLocale(locale)], catalogs.en, "database.projects.name");

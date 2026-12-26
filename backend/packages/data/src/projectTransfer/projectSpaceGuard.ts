@@ -25,8 +25,7 @@ import {
   TASKS_MODULE_ID,
   TRANSCRIPTS_MODULE_ID,
 } from "../seed/tenDatabaseKeys.js";
-import { SPACE_NAME_MAX_LENGTH } from "../tenancy/createSpace.js";
-import { renameSpaceOfProject } from "../tenancy/spaceProfilesStore.js";
+import { renameSpaceOfProject, spaceNameOfProject } from "../tenancy/spaceProfilesStore.js";
 import { getTaskTreeDefinitionId, listTaskDescendantIds } from "../tasks/taskTree.js";
 
 /** Key of the relation property that holds the project of a Task, an Event and a Transcript. */
@@ -112,7 +111,7 @@ export const projectSpaceRootPreLockHook = async ({ client, itemId }: ItemTrashP
 export const projectSpaceNameUpdateHook: ItemUpdateHook = async ({ client, database, item, propertiesPatch }) => {
   if (database.ownerModuleId !== PROJECTS_MODULE_ID || !("name" in propertiesPatch)) return;
   const { name } = item.properties;
-  const shown = typeof name === "string" ? [...name.trim()].slice(0, SPACE_NAME_MAX_LENGTH).join("") : "";
+  const shown = spaceNameOfProject(name);
   if (shown !== "") await renameSpaceOfProject(client, item.id, shown);
 };
 

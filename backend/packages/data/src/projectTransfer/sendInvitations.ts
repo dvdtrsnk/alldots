@@ -49,15 +49,22 @@ export const sendShareInvitations: TransferStep = {
     for (const invitation of held) {
       // Before each invitation, so that a slow mail server cannot let the lease run out under the ones still to mark.
       await run.progress();
+      let notified = false;
+      let mailed = false;
       try {
-        // A notification that fails is thrown: the invitation is not marked and the step runs again.
-        await notifyInvitee(run, invitation);
+        notified = await notifyInvitee(run, invitation);
       } catch (error) {
-        failure ??= error instanceof Error ? error : new Error("Notifying an invitee failed", { cause: error });
-        continue;
+        logger.warn(
+          { transferId: run.transfer.id, invitationId: invitation.id, errorName: errorName(error) },
+          "Could not notify the invitee of a share",
+        );
+        if (run.transfer.attempts < MAIL_ATTEMPTS) {
+          failure ??= error instanceof Error ? error : new Error("Notifying an invitee failed", { cause: error });
+          continue;
+        }
       }
       try {
-        await mailInvitee(run, invitation);
+        mailed = await mailInvitee(run, invitation);
       } catch (error) {
         logger.warn(
           { transferId: run.transfer.id, invitationId: invitation.id, ...describeMailFailure(error) },
@@ -67,10 +74,13 @@ export const sendShareInvitations: TransferStep = {
           failure ??= error instanceof Error ? error : new Error("Sending an invitation failed", { cause: error });
           continue;
         }
-        logger.error(
-          { transferId: run.transfer.id, invitationId: invitation.id, errorName: errorName(error) },
-          "Gave up sending the invitation of a share",
+      }
+      if (!notified && !mailed) {
+        logger.warn(
+          { transferId: run.transfer.id, invitationId: invitation.id },
+          "The invitation of a share stays unsent: neither a notification nor a mail went out",
         );
+        continue;
       }
       await runInTenant(run.transfer.spaceTenantId, () =>
         withTransaction(run.pool, async (client) => {
@@ -105,9 +115,9 @@ const currentTerm = (invitation: HeldInvitation) => (client: PoolClient) =>
   lockPendingTerm(client, invitation.id, invitation.term);
 
 /** Only an address with an account is notified and mailed. */
-async function notifyInvitee({ pool, transfer }: TransferRun, invitation: HeldInvitation): Promise<void> {
+async function notifyInvitee({ pool, transfer }: TransferRun, invitation: HeldInvitation): Promise<boolean> {
   const { invitee } = invitation;
-  if (!invitee) return;
+  if (!invitee) return false;
   await writeSpaceInvitationNotification(
     pool,
     {
@@ -120,11 +130,12 @@ async function notifyInvitee({ pool, transfer }: TransferRun, invitation: HeldIn
     },
     currentTerm(invitation),
   );
+  return true;
 }
 
-async function mailInvitee({ pool, transfer }: TransferRun, invitation: HeldInvitation): Promise<void> {
+async function mailInvitee({ pool, transfer }: TransferRun, invitation: HeldInvitation): Promise<boolean> {
   const { invitee } = invitation;
-  if (!invitee || !delivery || !(await withTransaction(pool, currentTerm(invitation)))) return;
+  if (!invitee || !delivery || !(await withTransaction(pool, currentTerm(invitation)))) return false;
   await sendInvitationMail(pool, delivery.mailer, {
     invitationId: invitation.id,
     spaceId: transfer.spaceTenantId,
@@ -133,6 +144,7 @@ async function mailInvitee({ pool, transfer }: TransferRun, invitation: HeldInvi
     inviterName: invitation.inviterName,
     url: buildSpaceInvitationsUrl(delivery.appBaseUrl),
   });
+  return true;
 }
 
 /** Tells the members the return removed that the project is no longer shared with them. */

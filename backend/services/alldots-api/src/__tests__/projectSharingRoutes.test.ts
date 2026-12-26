@@ -650,6 +650,44 @@ describe("project sharing routes", () => {
     for (const caller of [guest, other]) expect(await titlesOf(caller, "space_invitation")).toHaveLength(1);
   });
 
+  it("leaves an invitation unsent when neither a notification nor a mail went out", async () => {
+    const owner = await newCaller();
+    const guest = await newCaller();
+    const root = await owner.world.newProject({ name: "Garden" });
+    const stranger = `${randomUUID()}@example.test`;
+    beforeMail = async () => {
+      throw new Error("The mail server is away");
+    };
+
+    try {
+      await answer(owner, "POST", `/api/projects/${root}/sharing`, {
+        invitations: [
+          { email: guest.email, role: "editor" },
+          { email: stranger, role: "editor" },
+        ],
+      });
+      await runTransfersOf(root);
+      const [{ id }] = (await transfersOf(adminPool, root)) as [StoredTransfer];
+      for (let attempt = 0; attempt < 5; attempt += 1) {
+        await letLeaseRunOut(adminPool, id);
+        await runTransfersOf(root);
+      }
+    } finally {
+      beforeMail = undefined;
+    }
+
+    const { rows } = await adminPool.query<{ email: string; sent: boolean }>(
+      "SELECT email, sent_at IS NOT NULL AS sent FROM space_invitations WHERE email = ANY($1::text[])",
+      [[guest.email, stranger]],
+    );
+    // The guest was notified; nothing reached the address without an account.
+    expect(rows.sort((a, b) => Number(b.sent) - Number(a.sent))).toEqual([
+      { email: guest.email, sent: true },
+      { email: stranger, sent: false },
+    ]);
+    expect((await transfersOf(adminPool, root))[0]).toMatchObject({ state: "done" });
+  });
+
   it("tells the owner once of an acceptance and never of a declined invitation", async () => {
     const owner = await newCaller();
     const guest = await newCaller({ displayName: "Gita" });
