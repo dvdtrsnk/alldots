@@ -142,6 +142,24 @@ class SharedMergeFailureTest {
         assertEquals(emptyList(), lost)
     }
 
+    @Test fun `a list whose session ends at its first request tells the next account no tenant of an item`() = runTest {
+        val server = ScriptedTenants().apply {
+            projects = listOf(Shared("s1", "root", name = "Garden"))
+            add("s1", row("root"))
+        }
+        val reads = server.reads()
+        val database = server.database(reads, "projects")
+        server.failingBody = { _, _ ->
+            server.failingBody = { _, _ -> false }
+            server.signIn("other")
+            false
+        }
+
+        reads.query(database, CollectionQuery())
+
+        assertEquals(Tenant.Personal, server.shared.tenants.of("root"))
+    }
+
     @Test fun `counting the facets of projects reads the list of a shared project once`() = runTest {
         val server = ScriptedTenants().apply {
             projects = listOf(Shared("s1", "root", areas = listOf("work")))

@@ -1,11 +1,13 @@
 package cz.alldots.app.data
 
 import cz.alldots.app.core.FailureKind
+import cz.alldots.app.core.StoredSession
 import cz.alldots.app.domain.CollectionDatabase
 import cz.alldots.app.domain.CollectionItem
 import cz.alldots.app.domain.CollectionPage
 import cz.alldots.app.domain.CollectionQuery
 import cz.alldots.app.domain.CollectionScope
+import cz.alldots.app.domain.ItemTenants
 import cz.alldots.app.domain.QUERY_ALL_LIMIT
 import cz.alldots.app.domain.RelationTarget
 import cz.alldots.app.domain.RepositoryResult
@@ -14,12 +16,26 @@ import cz.alldots.app.domain.Tenant
 import cz.alldots.app.domain.spaceId
 import io.ktor.http.HttpMethod
 import io.ktor.http.encodeURLPathPart
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.MapSerializer
 import kotlinx.serialization.builtins.serializer
+import kotlin.coroutines.AbstractCoroutineContextElement
+import kotlin.coroutines.CoroutineContext
 
 private const val QUERY_ALL_PAGE = 200
 private const val PERSONAL_TENANT = "personal"
+
+/** The session a merged read started in, for what its pages tell [ItemTenants]. */
+private class StartedIn(val session: StoredSession?) : AbstractCoroutineContextElement(StartedIn) {
+    companion object Key : CoroutineContext.Key<StartedIn>
+}
+
+/** Runs [read], a read of several requests, as one of the session it starts in. */
+internal suspend fun <T> ItemTenants.startingHere(read: suspend CoroutineScope.() -> T): T =
+    withContext(StartedIn(asking()), read)
 
 /**
  * What one read knows of the projects above the items it answers: the parent of each project inside the spaces, and the
@@ -221,7 +237,8 @@ internal class MergedPages(
         asRead: Boolean = false,
     ): RepositoryResult<Pages> {
         val readable = sources.filter { it.databaseId.isNotEmpty() }
-        val asked = shared.tenants.asking()
+        val started = currentCoroutineContext()[StartedIn]
+        val asked = if (started != null) started.session else shared.tenants.asking()
         val answers = shared.reads.send(
             readable.map { source ->
                 val cursor = positions[source.tenant.key()]?.cursor

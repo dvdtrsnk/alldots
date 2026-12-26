@@ -467,7 +467,9 @@ class AuthenticatedApi(
         val response = client.download(
             session.serverUrl, wirePath(spaceId, path), session.token, maxBytes, requestTimeoutMillis,
         )
-        if (response is ApiBytesResponse.Failure) spaces.refreshAfter(response.status, spaceId)
+        if (response is ApiBytesResponse.Failure && session == storage.load()) {
+            spaces.refreshAfter(response.status, spaceId)
+        }
         if (response is ApiBytesResponse.Failure && response.status == UNAUTHORIZED_STATUS) onSessionRejected()
         return response
     }

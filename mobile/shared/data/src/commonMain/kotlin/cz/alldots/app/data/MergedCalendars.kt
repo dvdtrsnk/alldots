@@ -323,17 +323,19 @@ class MergedCalendarAgendaRepository(
 ) : CalendarAgendaRepository {
 
     override suspend fun page(from: CalendarDay, cursor: String?): RepositoryResult<CalendarAgendaPage> {
-        val cursors = if (cursor == null) null else (decodeCursors(cursor) ?: return invalid())
+        val cursors = cursor?.let { decodeCursors(it) ?: return invalid() }
+        val asking = tenants.asking()
         val listed = spaces.spaces()
-        return if (cursors != null && listed is RepositoryResult.Failure) listed else read(from, cursors, listed)
+        val unlisted = listed.takeIf { cursors != null && it is RepositoryResult.Failure }
+        return (unlisted as? RepositoryResult.Failure) ?: read(from, cursors, listed, asking)
     }
 
     private suspend fun read(
         from: CalendarDay,
         cursors: Map<String, String>?,
         listed: RepositoryResult<List<Space>>,
+        asking: StoredSession?,
     ): RepositoryResult<CalendarAgendaPage> {
-        val asking = tenants.asking()
         val active = (listed as? RepositoryResult.Content)?.value.orEmpty()
         val asked = active.filter { cursors == null || it.id in cursors }
         val clocks = zones.clocksOf(asked)

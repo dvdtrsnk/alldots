@@ -98,17 +98,17 @@ class MergedCollectionReads(
     override suspend fun query(
         database: CollectionDatabase,
         query: CollectionQuery,
-    ): RepositoryResult<CollectionPage> {
+    ): RepositoryResult<CollectionPage> = shared.tenants.startingHere {
         val projects = shared.projects(own)
         // The tenants a list reads can change while it is paged, so its next page follows the kind of its cursor.
         val merged = query.cursor?.let(::isMergedCursor)
-        if (merged == false) return readOwn(database, query, projects)
+        if (merged == false) return@startingHere readOwn(database, query, projects)
         val copies = copiesFor(database, query, projects, anew = query.cursor == null)
         val sources = when (val read = sourcesOf(database, query, projects, copies)) {
-            is RepositoryResult.Failure -> return read
+            is RepositoryResult.Failure -> return@startingHere read
             is RepositoryResult.Content -> read.value
         }
-        return when {
+        return@startingHere when {
             sources != null -> pages.merge(database, query, sources, copies)
             merged == null -> readOwn(database, query, projects)
             own != Tenant.Personal -> RepositoryResult.Failure(FailureKind.UNAVAILABLE)
@@ -476,12 +476,12 @@ class MergedCollectionReads(
         database: CollectionDatabase,
         query: CollectionQuery,
         propertyKeys: List<String>,
-    ): RepositoryResult<List<FacetResult>> {
+    ): RepositoryResult<List<FacetResult>> = shared.tenants.startingHere {
         val projects = shared.projects(own)
         val copies = copiesFor(database, query, projects, anew = false)
         val sources = when (val read = sourcesOf(database, query, projects, copies)) {
-            is RepositoryResult.Failure -> return read
-            is RepositoryResult.Content -> read.value ?: return reads.facets(database, query, propertyKeys)
+            is RepositoryResult.Failure -> return@startingHere read
+            is RepositoryResult.Content -> read.value ?: return@startingHere reads.facets(database, query, propertyKeys)
         }
         val counted = database.key == PROJECTS_DATABASE_KEY ||
             (database.key in COPIED_DATABASES && !copies.isEmpty)
@@ -502,7 +502,7 @@ class MergedCollectionReads(
         val results = mutableMapOf<Tenant, List<FacetResult>>()
         asked.map { it.first }.zip(answers).forEach { (source, answer) ->
             when (val read = answer.decode<FacetsDto>()) {
-                is RepositoryResult.Failure -> if (source.tenant == Tenant.Personal) return read
+                is RepositoryResult.Failure -> if (source.tenant == Tenant.Personal) return@startingHere read
                 is RepositoryResult.Content -> results[source.tenant] = read.value.toDomain()
             }
         }
@@ -510,18 +510,21 @@ class MergedCollectionReads(
             val read = counts.counted(database, query, personal to others, copies, propertyKeys)
             results += read
         }
-        return RepositoryResult.Content(counts.added(database, propertyKeys, results))
+        return@startingHere RepositoryResult.Content(counts.added(database, propertyKeys, results))
     }
 
     /** The item [itemId], read where it is: an item of a list of several tenants is read in its own. */
     @Suppress("ReturnCount") // Each early return is a case with nothing more to do.
-    override suspend fun item(itemId: String, expand: List<String>): RepositoryResult<CollectionItem> {
+    override suspend fun item(
+        itemId: String,
+        expand: List<String>,
+    ): RepositoryResult<CollectionItem> = shared.tenants.startingHere {
         val projects = shared.projects(own)
         val tenant = shared.tenants.of(itemId, own)
-        if (tenant != own) return itemElsewhere(tenant, itemId, expand, projects)
+        if (tenant != own) return@startingHere itemElsewhere(tenant, itemId, expand, projects)
         val read = reads.item(itemId, expand)
-        if (projects.isEmpty() || isMadeByHand(projects)) return read.map { it.copy(tenant = own) }
-        return read.then { item -> described(item.copy(tenant = own), projects) }
+        if (projects.isEmpty() || isMadeByHand(projects)) return@startingHere read.map { it.copy(tenant = own) }
+        return@startingHere read.then { item -> described(item.copy(tenant = own), projects) }
     }
 
     /** The item [itemId] of [tenant], naming the database of [own] that holds its kind. */
@@ -602,10 +605,13 @@ class MergedCollectionReads(
         includeSubprojects: Boolean,
     ): RepositoryResult<List<RelatedCollection>> = relatedAnswer(itemId, includeSubprojects).map { it.collections }
 
-    override suspend fun relatedAnswer(itemId: String, includeSubprojects: Boolean): RepositoryResult<RelatedAnswer> {
+    override suspend fun relatedAnswer(
+        itemId: String,
+        includeSubprojects: Boolean,
+    ): RepositoryResult<RelatedAnswer> = shared.tenants.startingHere {
         val mine = reads.related(itemId, includeSubprojects)
         val projects = if (own == Tenant.Personal) shared.projects() else emptyList()
-        return mine.then { rows ->
+        return@startingHere mine.then { rows ->
             if (projects.isEmpty()) RepositoryResult.Content(RelatedAnswer(rows))
             else relatedOfAll(itemId, includeSubprojects, rows, projects)
         }
