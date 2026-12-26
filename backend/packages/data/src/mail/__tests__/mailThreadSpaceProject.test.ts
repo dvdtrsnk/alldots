@@ -15,7 +15,7 @@ import { createSpace } from "../../tenancy/createSpace.js";
 import { activateMembership } from "../../tenancy/membershipsStore.js";
 import { provisionTenant } from "../../tenancy/provisionTenant.js";
 import { deleteSpace } from "../../tenancy/spaceDeletion.js";
-import { transferSpaceOwnership } from "../../tenancy/spaceMembers.js";
+import { changeSpaceMemberRole, leaveSpace, transferSpaceOwnership } from "../../tenancy/spaceMembers.js";
 import { holdTransaction, outcomeOf } from "../../testSupport/heldTransaction.js";
 import { waitForBackendBlockedBy } from "../../testSupport/lockWaits.js";
 import { createMailProjectTreeWorld, type MailProjectTreeWorld } from "../../testSupport/mailProjectTreeFixtures.js";
@@ -142,7 +142,13 @@ const put = (threadId: string, body: unknown, member = owner) =>
 const link = (threadId: string, projectId: string) => put(threadId, { spaceId, projectId });
 
 const unlink = (threadId: string, member = owner) =>
-  runInTenant(member.tenantId, () => createMailThreadSpaceProjectClearRouteHandler(pool)({ params: { threadId } }));
+  runInTenant(member.tenantId, () =>
+    createMailThreadSpaceProjectClearRouteHandler(pool)({
+      params: { threadId },
+      req: {},
+      identity: { user: { id: member.userId } },
+    }),
+  );
 
 const viewOf = (projectId: string, space = spaceId): string => `spaceId=${space}&spaceProjectId=${projectId}`;
 
@@ -170,7 +176,11 @@ async function delta(since: string, query = "") {
   const body = await changes(since, query);
   return {
     reset: body.reset,
-    threads: body.threads.map((thread) => ({ threadId: thread.threadId, spaceProject: thread.spaceProject })),
+    threads: body.threads.map(({ threadId, spaceProject, spaceProjects }) => ({
+      threadId,
+      spaceProject,
+      spaceProjects,
+    })),
     removed: body.removed,
   };
 }
@@ -185,8 +195,11 @@ const spaceProjectOf = async (threadId: string) =>
 /** What is stored, read as the superuser: whom the link is shown to does not matter here. */
 async function storedLinks(): Promise<{ threadId: string; spaceId: string; projectId: string }[]> {
   const { rows } = await admin.query<{ threadId: string; spaceId: string; projectId: string }>(
-    `SELECT thread_id AS "threadId", space_tenant_id AS "spaceId", project_item_id AS "projectId"
-       FROM mail_thread_space_links ORDER BY thread_id`,
+    `SELECT t.id AS "threadId", l.item_b_tenant_id AS "spaceId", l.item_b AS "projectId"
+       FROM personal_space_links l
+       JOIN mail_threads t ON t.tenant_id = l.tenant_id AND t.item_id = l.item_a
+      WHERE l.database_key = 'threads'
+      ORDER BY t.id, l.created_at`,
   );
   return rows;
 }
@@ -228,7 +241,10 @@ describe("the link of a mail thread to a project of a space", () => {
     it("shows the link on the row and the detail, finds the thread under that project alone, and reports each change to a cursor from before it", async () => {
       const { threadId } = await newThread();
       const other = await newThread();
-      const linkedTo = (projectId: string) => ({ threadId, spaceProject: { spaceId, projectId } });
+      const linkedTo = (...projectIds: string[]) => {
+        const spaceProjects = projectIds.map((projectId) => ({ spaceId, projectId }));
+        return { threadId, spaceProject: spaceProjects[0] ?? null, spaceProjects };
+      };
       const facets = () =>
         asOwner(() => createMailThreadFacetsRouteHandler(pool)({ req: { url: "/api/mail/threads/facets" } }));
       const facetsBefore = await facets();
@@ -254,28 +270,26 @@ describe("the link of a mail thread to a project of a space", () => {
       });
 
       const inGarden = (await list(viewOf(garden))).changesCursor;
-      expect(await link(threadId, kitchen)).toEqual({ status: 200, body: linkedTo(kitchen) });
-      expect(await spaceProjectOf(threadId)).toEqual({ spaceId, projectId: kitchen });
-      expect(await listedIds(viewOf(garden))).toEqual([]);
+      expect(await link(threadId, kitchen)).toEqual({ status: 200, body: linkedTo(garden, kitchen) });
+      expect(await spaceProjectOf(threadId)).toEqual({ spaceId, projectId: garden });
+      expect(await listedIds(viewOf(garden))).toEqual([threadId]);
       expect(await listedIds(viewOf(kitchen))).toEqual([threadId]);
-      expect(await delta(inGarden, viewOf(garden))).toEqual({ reset: false, threads: [], removed: [threadId] });
       expect(await delta(inGarden, viewOf(kitchen))).toEqual({
         reset: false,
-        threads: [linkedTo(kitchen)],
+        threads: [linkedTo(garden, kitchen)],
         removed: [],
       });
-      expect(await storedLinks()).toEqual([{ threadId, spaceId, projectId: kitchen }]);
+      expect(await storedLinks()).toEqual([
+        { threadId, spaceId, projectId: garden },
+        { threadId, spaceId, projectId: kitchen },
+      ]);
 
       const inKitchen = (await list(viewOf(kitchen))).changesCursor;
-      expect(await unlink(threadId)).toEqual({ status: 200, body: { threadId, spaceProject: null } });
+      expect(await unlink(threadId)).toEqual({ status: 200, body: linkedTo() });
       expect(await spaceProjectOf(threadId)).toBeNull();
       expect(await listedIds(viewOf(kitchen))).toEqual([]);
       expect(await delta(inKitchen, viewOf(kitchen))).toEqual({ reset: false, threads: [], removed: [threadId] });
-      expect(await delta(inKitchen)).toEqual({
-        reset: false,
-        threads: [{ threadId, spaceProject: null }],
-        removed: [],
-      });
+      expect(await delta(inKitchen)).toEqual({ reset: false, threads: [linkedTo()], removed: [] });
       expect(await storedLinks()).toEqual([]);
     });
 
@@ -283,7 +297,8 @@ describe("the link of a mail thread to a project of a space", () => {
       const { threadId } = await newThread();
       const events: InvalidationEvent[] = [];
       setInvalidationHook((event) => {
-        if (event.scope === "mailThread") events.push(event);
+        // The copy in the space announces its own thread.
+        if (event.scope === "mailThread" && event.threadId === threadId) events.push(event);
       });
 
       const linked = await link(threadId, garden);
@@ -306,9 +321,14 @@ describe("the link of a mail thread to a project of a space", () => {
       expect((await link(second.threadId, garden)).body).toEqual({
         threadId: first.threadId,
         spaceProject: { spaceId, projectId: garden },
+        spaceProjects: [{ spaceId, projectId: garden }],
       });
       expect(await spaceProjectOf(second.threadId)).toEqual({ spaceId, projectId: garden });
-      expect((await unlink(second.threadId)).body).toEqual({ threadId: first.threadId, spaceProject: null });
+      expect((await unlink(second.threadId)).body).toEqual({
+        threadId: first.threadId,
+        spaceProject: null,
+        spaceProjects: [],
+      });
       expect(await storedLinks()).toEqual([]);
     });
 
@@ -425,11 +445,11 @@ describe("the link of a mail thread to a project of a space", () => {
           }),
         refusal: notFound,
       },
-      ...(["editor", "viewer"] as const).map((role) => ({
+      ...(["viewer"] as const).map((role) => ({
         name: `an ${role} of the space`,
         // The role is decided before the thread, so the owner's thread stands for the member's own.
         request: async (threadId: string) => put(threadId, { spaceId, projectId: garden }, await newSpaceMember(role)),
-        refusal: { status: 403, code: "space_owner_required" },
+        refusal: { status: 403, code: "space_read_only" },
       })),
       {
         name: "a project of another space of the user",
@@ -504,43 +524,43 @@ describe("the link of a mail thread to a project of a space", () => {
   });
 
   describe("the ownership of the space", () => {
-    it("hides the link from a previous owner, gives the new owner none, and shows it again once they own the space again", async () => {
+    it("hides the link from a user who left the space and shows it to one who stays as an editor", async () => {
       const { threadId } = await newThread();
       await link(threadId, garden);
       const successor = await newSpaceMember("editor");
       await transfer(owner, successor);
 
+      expect(await spaceProjectOf(threadId)).toEqual({ spaceId, projectId: garden });
+      expect(await listedIds(viewOf(garden))).toEqual([threadId]);
+      expect(await listedIds(viewOf(garden), successor)).toEqual([]);
+
+      await runAsSystem("test", () => leaveSpace(pool, spaceId, owner.userId));
       expect(await spaceProjectOf(threadId)).toBeNull();
       expect((await list()).threads.map((row) => row.spaceProject)).toEqual([null]);
       expect(await listedIds(viewOf(garden))).toEqual([]);
-      expect(await listedIds(viewOf(garden), successor)).toEqual([]);
-      await expect(link(threadId, garden)).rejects.toMatchObject({ status: 403, code: "space_owner_required" });
+      await expect(link(threadId, garden)).rejects.toMatchObject({ status: 404 });
       expect(await storedLinks()).toEqual([{ threadId, spaceId, projectId: garden }]);
-
-      await transfer(successor, owner);
-      expect(await spaceProjectOf(threadId)).toEqual({ spaceId, projectId: garden });
-      expect(await listedIds(viewOf(garden))).toEqual([threadId]);
     });
 
     it("reports a thread that left the view with its space as removed once it changes", async () => {
       const { threadId } = await newThread();
       await link(threadId, garden);
       const since = (await list(viewOf(garden))).changesCursor;
-      await transfer(owner, await newSpaceMember("editor"));
+      const successor = await newSpaceMember("editor");
+      await transfer(owner, successor);
+      await runAsSystem("test", () => leaveSpace(pool, spaceId, owner.userId));
       await unlink(threadId);
       expect(await delta(since, viewOf(garden))).toEqual({ reset: false, threads: [], removed: [threadId] });
     });
 
-    it("lets a previous owner remove the link", async () => {
+    it("lets a user who left the space remove their link", async () => {
       const { threadId } = await newThread();
       await link(threadId, garden);
-      const successor = await newSpaceMember("viewer");
-      await transfer(owner, successor);
+      await transfer(owner, await newSpaceMember("viewer"));
+      await runAsSystem("test", () => leaveSpace(pool, spaceId, owner.userId));
 
-      expect((await unlink(threadId)).body).toEqual({ threadId, spaceProject: null });
+      expect((await unlink(threadId)).body).toEqual({ threadId, spaceProject: null, spaceProjects: [] });
       expect(await storedLinks()).toEqual([]);
-      await transfer(successor, owner);
-      expect(await spaceProjectOf(threadId)).toBeNull();
     });
 
     it("hides the link to a deleted space and lets the user remove it", async () => {
@@ -553,94 +573,59 @@ describe("the link of a mail thread to a project of a space", () => {
       expect(await spaceProjectOf(threadId)).toBeNull();
       expect(await listedIds(viewOf(garden))).toEqual([]);
       await expect(link(threadId, garden)).rejects.toMatchObject({ status: 404 });
-      expect((await unlink(threadId)).body).toEqual({ threadId, spaceProject: null });
+      expect((await unlink(threadId)).body).toEqual({ threadId, spaceProject: null, spaceProjects: [] });
       expect(await storedLinks()).toEqual([]);
     });
 
-    it("refuses a link whose space changed hands after its project was checked", async () => {
+    it("refuses a link for a member who became a viewer after the space was written", async () => {
       const { threadId } = await newThread();
       const successor = await newSpaceMember("editor");
+      await transfer(owner, successor);
       const guard = await holdTransaction(asOwner, pool, (client) => lockMailThreadMutation(client));
       const write = outcomeOf(link(threadId, garden));
       try {
         await waitForBackendBlockedBy(admin, guard.pid);
-        await transfer(owner, successor);
+        await runAsSystem("test", () =>
+          changeSpaceMemberRole(pool, {
+            spaceId,
+            actorUserId: successor.userId,
+            memberUserId: owner.userId,
+            role: "viewer",
+          }),
+        );
       } finally {
         guard.release();
         await guard.done;
       }
 
-      expect(await write).toMatchObject({ status: 403, code: "space_owner_required" });
+      expect(await write).toMatchObject({ code: "space_read_only" });
       expect(await storedLinks()).toEqual([]);
-    });
-
-    it("holds the ownership until the link is committed", async () => {
-      const { threadId } = await newThread();
-      const successor = await newSpaceMember("editor");
-      // The write waits for the change counter after it took its membership, so it stops with the membership held.
-      const counter = await holdTransaction(
-        (fn) => runAsSystem("test", fn),
-        admin,
-        (client) =>
-          client.query("SELECT 1 FROM mail_thread_change_counters WHERE tenant_id = $1 FOR UPDATE", [owner.tenantId]),
-      );
-      const write = outcomeOf(link(threadId, garden));
-      let handover: Promise<unknown> | undefined;
-      try {
-        const writer = await waitForBackendBlockedBy(admin, counter.pid);
-        handover = outcomeOf(transfer(owner, successor));
-        await waitForBackendBlockedBy(admin, writer);
-        expect(await storedLinks()).toEqual([]);
-      } finally {
-        counter.release();
-        await counter.done;
-      }
-
-      expect([await write, await handover]).toEqual(["committed", "committed"]);
-      expect(await storedLinks()).toEqual([{ threadId, spaceId, projectId: garden }]);
-      expect(await spaceProjectOf(threadId)).toBeNull();
     });
   });
 
   describe("the lifecycle of the thread", () => {
     it.each([
-      { linked: ["older"], survivor: "older", kept: "garden" },
-      { linked: ["older"], survivor: "younger", kept: "garden" },
-      { linked: ["younger"], survivor: "older", kept: "kitchen" },
-      { linked: ["younger"], survivor: "younger", kept: "kitchen" },
-      { linked: ["older", "younger"], survivor: "older", kept: "garden" },
-      { linked: ["older", "younger"], survivor: "younger", kept: "garden" },
-    ])("a merge into the $survivor thread with $linked linked keeps one link, to the $kept", async (scenario) => {
+      { linked: ["older"], survivor: "older" },
+      { linked: ["older"], survivor: "younger" },
+      { linked: ["younger"], survivor: "older" },
+      { linked: ["younger"], survivor: "younger" },
+      { linked: ["older", "younger"], survivor: "older" },
+      { linked: ["older", "younger"], survivor: "younger" },
+    ])("a merge into the $survivor thread with $linked linked keeps every link", async (scenario) => {
       const [older, younger] = [await newThread(), await newThread()];
-      // The younger thread is linked first, so the age of the link decides nothing.
       if (scenario.linked.includes("younger")) await link(younger.threadId, kitchen);
       if (scenario.linked.includes("older")) await link(older.threadId, garden);
       const [loser, winner] = scenario.survivor === "older" ? [younger, older] : [older, younger];
-      const projectId = scenario.kept === "garden" ? garden : kitchen;
-      const since = (await list(viewOf(projectId))).changesCursor;
+      const projects = [
+        ...(scenario.linked.includes("younger") ? [kitchen] : []),
+        ...(scenario.linked.includes("older") ? [garden] : []),
+      ];
 
       await merge(loser, winner);
 
-      expect(await storedLinks()).toEqual([{ threadId: winner.threadId, spaceId, projectId }]);
-      expect(await delta(since, viewOf(projectId))).toEqual({
-        reset: false,
-        threads: [{ threadId: winner.threadId, spaceProject: { spaceId, projectId } }],
-        removed: [loser.threadId],
-      });
-    });
-
-    it("a merge keeps the link of the older thread though the user no longer owns its space", async () => {
-      const [older, younger] = [await newThread(), await newThread()];
-      await link(older.threadId, garden);
-      const ownSpace = await newSpace(owner);
-      const ownProject = await newItem(ownSpace, "projects", "Own");
-      await put(younger.threadId, { spaceId: ownSpace, projectId: ownProject });
-      await transfer(owner, await newSpaceMember("editor"));
-
-      await merge(older, younger);
-
-      expect(await storedLinks()).toEqual([{ threadId: younger.threadId, spaceId, projectId: garden }]);
-      expect(await spaceProjectOf(younger.threadId)).toBeNull();
+      const stored = await storedLinks();
+      expect(stored.map((link) => link.threadId)).toEqual(projects.map(() => winner.threadId));
+      expect(stored.map((link) => link.projectId).sort()).toEqual([...projects].sort());
     });
 
     it.each([
