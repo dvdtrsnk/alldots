@@ -17,6 +17,7 @@
     "./testSupport/lockWaits": "./src/testSupport/lockWaits.ts",
     "./testSupport/mcpContractServers": "./src/testSupport/mcpContractServers.ts",
     "./testSupport/projectTreeFixtures": "./src/testSupport/projectTreeFixtures.ts",
+    "./testSupport/projectMoveFixtures": "./src/testSupport/projectMoveFixtures.ts",
     "./testSupport/projectReturnFixtures": "./src/testSupport/projectReturnFixtures.ts",
     "./testSupport/projectTransferFixtures": "./src/testSupport/projectTransferFixtures.ts",
     "./testSupport/testOidcProvider": "./src/testSupport/testOidcProvider.ts",
