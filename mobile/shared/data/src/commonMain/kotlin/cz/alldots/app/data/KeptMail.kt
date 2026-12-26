@@ -77,11 +77,12 @@ private fun JsonElement?.emailIds(): Set<String> =
 private val MAIL_READ = Regex("/api/mail/(?:threads|messages)/([^/]+)(?:/content)?")
 
 /** What a `404` of the request of [key] says is gone: a conversation or a message of the mail of a space. */
-internal fun mailGoneByNotFound(key: String): Pair<String, MailGone>? {
-    val space = requestSpaceOf(key) ?: return null
-    val id = requestPathOf(key)?.let(MAIL_READ::matchEntire)?.groupValues?.get(1) ?: return null
-    return space to MailGone.Named(setOf(id))
-}
+internal fun mailGoneByNotFound(key: String): Pair<String, MailGone>? =
+    requestSpaceOf(key)?.let { space ->
+        requestPathOf(key)?.let(MAIL_READ::matchEntire)?.groupValues?.get(1)?.let { id ->
+            space to MailGone.Named(setOf(id))
+        }
+    }
 
 /** What the changes a catch-up answered for a space say may be gone of its mail. */
 internal fun mailGoneOf(changes: List<SyncChangeDto>): MailGone = MailGone.Named(
