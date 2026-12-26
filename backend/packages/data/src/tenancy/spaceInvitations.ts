@@ -30,7 +30,7 @@ import { lockUserTenantBinding } from "./tenantsStore.js";
 /** A space invitation is open for 14 days. */
 export const SPACE_INVITATION_TTL_DAYS = 14;
 
-/** Not accepted, declined or revoked, and not expired. */
+/** Not accepted, declined or revoked, and not expired. A constant fragment of SQL, never built from input. */
 const PENDING = "accepted_at IS NULL AND declined_at IS NULL AND revoked_at IS NULL AND expires_at > now()";
 
 /** Not accepted, declined or revoked; an expired invitation still holds the one pending slot of its address. */

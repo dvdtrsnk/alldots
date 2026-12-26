@@ -179,7 +179,8 @@ describe("the rules of following a moved item", () => {
     const { taskId } = z.object({ taskId: z.string() }).parse(before.body);
     const shared = await share(owner, project.id);
     const space = `/api/spaces/${shared.spaceId}`;
-    expect(await task("", 0)).toMatchObject({ space: shared.spaceId, body: { taskId } });
+    // The task stayed outside the project, so the answer names no other tenant than the asked one.
+    expect(await task("", 0)).toMatchObject({ space: null, body: { taskId } });
 
     const during = await task(space, 1);
     expect(during.status).toBeLessThan(300);

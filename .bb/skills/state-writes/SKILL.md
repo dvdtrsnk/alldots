@@ -181,20 +181,14 @@ Each user's data lives in that user's own tenant; a write must never reach
 another's.
 
 - The tenant comes only from a trusted source (the list is in
-  `tenancy-and-security.md`, "Trusted tenant sources": the session, the job
+  `tenancy-and-security.md`, "Trusted tenant sources", which this text does not restate: the session, the job
   envelope stamped by `enqueueJob`, a Postgres-computed NOTIFY tenant, a
   verified internal caller, an MCP run credential, a router function). Never
   from a request body, query string, path segment, caller-settable header, job
   payload field or model output, and never derived from a row you happened to read.
-  The three exceptions are in that list: the space id of a space-scoped path, once the
-  session user's active membership has been read; the space a Semp chat's
-  `space.*` tool names, once the run actor's active `owner` membership has been read;
-  and a space named in the body of a personal route or stored in a row of the user's own
-  personal tenant, once that user's active membership with the role the operation requires
-  (`owner` for the copy of an MCP server, the link of a mail thread, what is made in the
-  space from a linked one and the confirmation of an Inbox card into a space with its settle
-  job and undo, `owner` or `editor` for the attach of an Event) has been read, and again in
-  the space's transaction.
+  What a request may claim, and which membership or record has to be read before the claim counts, is in that list
+  too, with two sources that come from no claim of a tenant: the tenant of the user's own that holds what a session
+  user's request names, and a committed return in `project_transfers`.
 - Run the write inside `runInTenant(tenantId, fn)` or, for work that belongs to
   no tenant, `runAsSystem(reason, fn)` (`backend/packages/shared/src/tenantScope.ts`).
   Wrap the entry point itself: every handler branch, a `start()` that installs
@@ -204,8 +198,11 @@ another's.
   security unless it filters by the tenant itself. Check each helper you reuse.
 - Let the `tenant_id` column default stamp the row; do not pass it. RLS
   `WITH CHECK` refuses a row for another tenant anyway.
-- Existence and uniqueness checks are per tenant, and another tenant's id is
-  handled exactly like a missing id.
+- Existence and uniqueness checks are per tenant, and stores and routes handle
+  another tenant's id exactly like a missing id. The one exception is at the edge:
+  `adapter/movedItems.ts` may follow a session user's request into a tenant of
+  their own that holds what it names, or answer `410 item_moved`
+  (`edges-io-and-errors.md`, "Request handling").
 - Cross-tenant system work runs tenant by tenant, each tenant's work inside
   that tenant — never as one query over every tenant.
 
@@ -241,8 +238,8 @@ injection without the invariant written down.
 - [ ] Every guard the "add"/"create"/"lock" side of a pair enforces is enforced
       by its "remove"/"delete"/"unlock" counterpart too.
 - [ ] The tenant of every write comes from a trusted source, never from caller
-      input, a job payload field, model output or a row you happened to read
-      (§5 names the three exceptions).
+      input, a job payload field, model output or a row you happened to read;
+      only a source on the "Trusted tenant sources" list supplies it.
 - [ ] No write sets `tenant_id` explicitly; the column default stamps it.
 - [ ] Existence and uniqueness checks are per tenant, and another tenant's id
       gets the same outcome as a missing id.

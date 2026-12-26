@@ -17,7 +17,7 @@ import {
   type BlobStorageWriter,
 } from "@alldots/data";
 import { openRequestScope } from "./adapter/requestScope.js";
-import { writeMovedPage } from "./adapter/movedItems.js";
+import { uploadFromEndedSpace, writeMovedPage } from "./adapter/movedItems.js";
 import { optionalHeader, requireHeader } from "./adapter/requestValidation.js";
 import { statusForError, toErrorResponseBody } from "./adapter/errorContract.js";
 import { sendJson } from "./adapter/http.js";
@@ -109,7 +109,12 @@ export function createRecordingsRequestListener(
       } catch (error) {
         // The Event is looked up before the body is read, so a refusal for it left the bytes to send again.
         const eventId = z.uuid().safeParse(req.headers["x-event-id"]);
-        if (req.readableDidRead || !eventId.success) throw error;
+        if (req.readableDidRead) throw error;
+        if (req.headers["x-event-id"] === undefined) {
+          await uploadFromEndedSpace(pool, { req, res, spaceId }, error, upload);
+          return;
+        }
+        if (!eventId.success) throw error;
         await writeMovedPage(
           pool,
           { req, res, spaceId, itemId: eventId.data.toLowerCase() },

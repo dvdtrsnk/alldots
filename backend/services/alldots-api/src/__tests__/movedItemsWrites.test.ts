@@ -256,6 +256,73 @@ describe("a late write to what moved", () => {
     });
   });
 
+  it("links a new item to the original of a person its offline device knew by a copy", async () => {
+    const owner = await newPerson();
+    const project = await newProject(owner);
+    await share(owner, project.id);
+    const { rows } = await harness.adminPool.query<{ copy_id: string }>(
+      "SELECT copy_id FROM project_transfer_copies WHERE tenant_id = $1 AND original_id = $2",
+      [owner.tenantId, project.bob],
+    );
+
+    const made = await call(owner, "POST", `/api/databases/${project.tasks}/items`, {
+      properties: { name: "Ask Bob" },
+      relations: [{ propertyKey: "people", targetItemIds: [rows[0]?.copy_id] }],
+    });
+
+    expect(made.status).toBe(201);
+    const id = (made.body as { id: string }).id;
+    const edges = await harness.adminPool.query(
+      "SELECT 1 FROM item_relations WHERE tenant_id = $1 AND item_a IN ($2, $3) AND item_b IN ($2, $3)",
+      [owner.tenantId, id, project.bob],
+    );
+    expect(edges.rowCount).toBe(1);
+    expect(await pointersOf(owner.tenantId, id)).toEqual([]);
+  });
+
+  it("sets the alarm of a moved series as the member's own on its current task", async () => {
+    const owner = await newPerson();
+    const project = await newProject(owner);
+    const made = await call(owner, "PATCH", `/api/items/${project.dig}`, {
+      properties: { date: "2027-01-10" },
+      ifVersion: project.versions.dig,
+    });
+    expect(made.status).toBe(200);
+    expect((await call(owner, "PUT", `/api/tasks/${project.dig}/recurrence`, { preset: "daily" })).status).toBe(200);
+    const read = () => call(owner, "GET", `/api/items/${project.dig}`);
+    const { seriesId } = (await read()).body as { properties: unknown } & { seriesId?: string };
+    const series = seriesId ?? ((await read()).body as { properties: { seriesId: string } }).properties.seriesId;
+    const shared = await share(owner, project.id);
+
+    const late = await call(owner, "PATCH", `/api/tasks/series/${series}`, { name: "Dig daily", alarm: true });
+
+    expect(late).toMatchObject({ status: 200, space: shared.spaceId, body: { seriesId: series } });
+    const inSpace = await call(owner, "GET", `/api/spaces/${shared.spaceId}/api/items/${project.dig}`);
+    expect(inSpace).toMatchObject({ body: { properties: { name: "Dig daily", alarm: true } } });
+  });
+
+  it("takes an upload and reads of the schema at the address of a project that came back", async () => {
+    const owner = await newPerson();
+    const project = await newProject(owner);
+    const shared = await share(owner, project.id);
+    const space = `/api/spaces/${shared.spaceId}/api`;
+    const listed = (await call(owner, "GET", `${space}/databases`)).body as {
+      databases: { id: string; key: string }[];
+    };
+    const tasks = listed.databases.find((database) => database.key === "tasks");
+    if (!tasks) throw new Error("The space has no tasks");
+    await runTransferStrictly(harness.runtimePool, (await endShare(harness.runtimePool, owner, project.id)).id);
+    const upload = (person: Person) =>
+      call(person, "POST", `${space}/files`, "Seeds", { "Content-Type": "text/plain", "X-Filename": "seeds.txt" });
+
+    expect(await upload(owner)).toMatchObject({ status: 201, space: "personal" });
+    expect(await upload(await newPerson())).toMatchObject({ status: 404, space: null });
+    expect(await call(owner, "GET", `${space}/databases/${tasks.id}/properties`)).toMatchObject({
+      status: 410,
+      body: { error: { code: "item_moved" } },
+    });
+  });
+
   it("follows an upload that attaches to a moved item", async () => {
     const owner = await newPerson();
     const project = await newProject(owner);

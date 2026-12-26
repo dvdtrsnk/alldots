@@ -14,7 +14,7 @@ import {
   resolveUploadAttachTarget,
   type BlobStorageWriter,
 } from "@alldots/data";
-import { writeMovedPage } from "./adapter/movedItems.js";
+import { uploadFromEndedSpace, writeMovedPage } from "./adapter/movedItems.js";
 import { openRequestScope } from "./adapter/requestScope.js";
 import { optionalHeader, requireHeader } from "./adapter/requestValidation.js";
 import { toItemEnvelopeWithBlobs } from "./adapter/itemEnvelope.js";
@@ -136,7 +136,12 @@ export function createFilesRequestListener(pool: Pool, options: FilesRequestList
         // The target is resolved before the body is read, so a refusal for it left the bytes to send again.
         // Read without its checks, which would replace a refusal that came before the upload read the headers.
         const attachId = z.uuid().safeParse(req.headers["x-attach-to-item"]);
-        if (req.readableDidRead || !attachId.success) throw error;
+        if (req.readableDidRead) throw error;
+        if (req.headers["x-attach-to-item"] === undefined) {
+          await uploadFromEndedSpace(pool, { req, res, spaceId }, error, upload);
+          return;
+        }
+        if (!attachId.success) throw error;
         await writeMovedPage(
           pool,
           { req, res, spaceId, itemId: attachId.data.toLowerCase() },

@@ -110,12 +110,28 @@ export async function setPersonalSpaceLinkEnds(
   requireAffectedRows(result, "personal_space_links ends");
 }
 
+/** Deletes those of the pointers that are still there and returns how many they were. */
+export async function deletePersonalSpaceLinks(client: PoolClient, ids: readonly string[]): Promise<number> {
+  const { rowCount } = await client.query(
+    "DELETE FROM personal_space_links WHERE tenant_id = app_tenant_default() AND id = ANY($1::uuid[])",
+    [ids],
+  );
+  return rowCount ?? 0;
+}
+
 export async function deletePersonalSpaceLink(client: PoolClient, id: string): Promise<void> {
   const result = await client.query(
     "DELETE FROM personal_space_links WHERE tenant_id = app_tenant_default() AND id = $1",
     [id],
   );
   requireAffectedRows(result, "personal_space_links delete");
+}
+
+type EndColumn = "item_a" | "item_b";
+
+/** The columns of the item on `side` of a relation and of the one on its other side. */
+export function endColumns(side: "a" | "b"): readonly [own: EndColumn, other: EndColumn] {
+  return side === "a" ? ["item_a", "item_b"] : ["item_b", "item_a"];
 }
 
 export interface PointerEnd {
@@ -160,12 +176,21 @@ export async function deletePersonalSpaceLinkOfEnds(
   return rowCount ? (rows[0] ?? null) : null;
 }
 
+/** Holds other writers of one relation's pointers of an item off until the transaction ends, also while it has none. */
+export async function lockPointerEnd(client: PoolClient, end: PointerEnd): Promise<void> {
+  await client.query(
+    "SELECT pg_advisory_xact_lock(hashtextextended('pointerEnd:' || app_tenant_default()::text || ':' || $1, 0))",
+    [`${end.itemId}:${end.databaseKey}:${end.relationKey}`],
+  );
+}
+
 /** The items the pointers of one relation of an item lead to, each pointer locked to the end of the transaction. */
 export async function lockPointerTargets(
   client: PoolClient,
   end: PointerEnd,
 ): Promise<{ id: string; itemId: string }[]> {
-  const [own, other] = end.side === "a" ? ["item_a", "item_b"] : ["item_b", "item_a"];
+  const [own, other] = endColumns(end.side);
+  // Both column names are literals of `EndColumn`.
   const { rows } = await client.query<{ id: string; item_id: string }>(
     `SELECT id, ${other} AS item_id FROM personal_space_links
       WHERE tenant_id = app_tenant_default() AND ${own} = $1 AND database_key = $2 AND relation_key = $3

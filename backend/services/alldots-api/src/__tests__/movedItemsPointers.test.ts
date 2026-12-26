@@ -89,8 +89,8 @@ describe("the pointer of a late relation write", { timeout: 180_000 }, () => {
 
   it("takes back its own pointer alone when the clear is refused", async () => {
     const { set, link, unlink, links, secondPlace, home, third, first, second } = await world();
-    vi.mocked(writePointerEdge).mockImplementationOnce(async (pool, user, request, metadata) => {
-      const written = await write(pool, user, request, metadata);
+    vi.mocked(writePointerEdge).mockImplementationOnce(async (pool, user, request, metadata, admit) => {
+      const written = await write(pool, user, request, metadata, admit);
       // Meanwhile the relation was set anew, and another request wrote a pointer of its own.
       await write(pool, user, { ...request, targetId: second, target: secondPlace }, {});
       await unlink(home);
@@ -148,7 +148,54 @@ describe("the pointer of a late relation write", { timeout: 180_000 }, () => {
     expect(await links()).toEqual({ edges: [home], pointers: [] });
   });
 
-  it("keeps a pointer and no edge when two late writes meet", async () => {
+  it("refuses a set whose precondition another pointer write overtook", async () => {
+    const { set, links, secondPlace, home, first, second } = await world();
+    vi.mocked(writePointerEdge).mockImplementationOnce(async (pool, user, request, metadata, admit) => {
+      // Another request wrote its pointer after this one checked the precondition.
+      await write(pool, user, { ...request, targetId: second, target: secondPlace }, {});
+      return write(pool, user, request, metadata, admit);
+    });
+
+    expect(await set(first, home)).toMatchObject({ status: 409, body: { error: { code: "version_conflict" } } });
+    expect(await links()).toEqual({ edges: [home], pointers: [second] });
+  });
+
+  it("takes the place of a pointer another write made meanwhile", async () => {
+    const { set, links, secondPlace, first, second } = await world();
+    vi.mocked(writePointerEdge).mockImplementationOnce(async (pool, user, request, metadata, admit) => {
+      await write(pool, user, { ...request, targetId: second, target: secondPlace }, {});
+      return write(pool, user, request, metadata, admit);
+    });
+
+    expect((await set(first)).status).toBe(200);
+    expect(await links()).toEqual({ edges: [], pointers: [first] });
+  });
+
+  it("adds no second pointer to a relation that holds one item", async () => {
+    const { set, link, links, home, first, second } = await world();
+    expect((await set(first, home)).status).toBe(200);
+
+    expect(await link(second)).toMatchObject({ status: 409, body: { error: { code: "cardinality_violation" } } });
+    expect((await link(first)).status).toBe(200);
+    expect(await links()).toEqual({ edges: [], pointers: [first] });
+  });
+
+  it("removes a pointer whose target was trashed since", async () => {
+    const { owner, task, first, links } = await world();
+    const { rows } = await harness.adminPool.query<{ id: string }>(
+      `SELECT i.id FROM items i JOIN item_relations r ON r.tenant_id = i.tenant_id AND i.id IN (r.item_a, r.item_b)
+        WHERE $1 IN (r.item_a, r.item_b) AND i.id <> $1 LIMIT 1`,
+      [first],
+    );
+    const relation = `/api/items/${task}/relations/subtasks/${rows[0]?.id}`;
+    expect((await call(owner, "PUT", relation, {})).status).toBe(200);
+    expect((await call(owner, "DELETE", `/api/items/${rows[0]?.id}`)).status).toBeLessThan(300);
+
+    expect((await call(owner, "DELETE", relation)).status).toBe(200);
+    expect((await links()).pointers).toEqual([]);
+  });
+
+  it("keeps one pointer and no edge when two late writes meet", async () => {
     const { set, links, first, second } = await world();
 
     const answers = await Promise.all([set(first), set(second)]);
@@ -156,7 +203,7 @@ describe("the pointer of a late relation write", { timeout: 180_000 }, () => {
     expect(answers.map((answer) => answer.status)).toEqual([200, 200]);
     const after = await links();
     expect(after.edges).toEqual([]);
-    expect(after.pointers.length).toBeGreaterThan(0);
+    expect(after.pointers).toHaveLength(1);
   });
 
   it("adds no pointer beside the edge of a relation that holds one item", async () => {
@@ -237,6 +284,39 @@ describe("the pointer of a late relation write", { timeout: 180_000 }, () => {
     ]);
     expect(rows).toEqual([]);
     expect((await links()).pointers).toEqual([]);
+  });
+
+  it("keeps one item of a keyed create whose pointer write failed, and answers it to the repeat", async () => {
+    const { owner, task, first, second } = await world();
+    const tasks = (await call(owner, "GET", `/api/items/${task}`)).body as { databaseId: string };
+    const taskOf = async (projectId: string) => {
+      const { rows } = await harness.adminPool.query<{ id: string }>(
+        `SELECT i.id FROM items i JOIN item_relations r ON r.tenant_id = i.tenant_id AND i.id IN (r.item_a, r.item_b)
+          WHERE $1 IN (r.item_a, r.item_b) AND i.id <> $1 LIMIT 1`,
+        [projectId],
+      );
+      return rows[0]?.id;
+    };
+    const body = {
+      properties: { name: "Plan" },
+      relations: [{ propertyKey: "subtasks", targetItemIds: [await taskOf(first), await taskOf(second)] }],
+    };
+    const create = () =>
+      call(owner, "POST", `/api/databases/${tasks.databaseId}/items`, body, { "Idempotency-Key": `plan-${task}` });
+    vi.mocked(writePointerEdge).mockImplementationOnce(write).mockRejectedValueOnce(new Error("connection lost"));
+
+    expect((await create()).status).toBe(500);
+    const repeated = await create();
+
+    expect(repeated.status).toBe(201);
+    const made = (repeated.body as { id: string }).id;
+    // The pointer written before the failure stays; the replayed answer writes no other.
+    expect((await linksOf(owner, made)).pointers).toHaveLength(1);
+    const { rows } = await harness.adminPool.query<{ n: string }>(
+      "SELECT count(*) AS n FROM items WHERE tenant_id = $1 AND properties->>'name' = 'Plan' AND deleted_at IS NULL",
+      [owner.tenantId],
+    );
+    expect(rows[0]?.n).toBe("1");
   });
 
   it("answers an id inside a longer string as it answers one of nothing", async () => {

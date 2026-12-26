@@ -66,6 +66,7 @@ export async function itemsHeldIn(
   if (named.length === 0) return new Set();
   return inPlace(user, place, () =>
     withTransaction(pool, async (client) => {
+      // The interpolated fragments are built from the column names written here; values are bound as parameters.
       const { rows } = await client.query<{ id: string }>(
         `SELECT i.id FROM items i
            JOIN databases d ON d.tenant_id = i.tenant_id AND d.id = i.database_id

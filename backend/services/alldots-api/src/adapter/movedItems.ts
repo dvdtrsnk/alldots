@@ -222,6 +222,9 @@ const CREATE_ROUTE = "POST /api/databases/:id/items";
 const ACTION_ITEM_TASK_ROUTE = "POST /api/transcripts/:id/action-items/:actionItemId/task";
 const PATCH_ROUTE = "PATCH /api/items/:id";
 const PERSONAL_ROUTE = "PUT /api/items/:id/personal";
+const SERIES_ROUTE = "PATCH /api/tasks/series/:seriesId";
+/** The fields of a series' template that each member of a space sets for themselves, on the series' task. */
+const SERIES_PERSONAL_FIELDS: ReadonlySet<string> = new Set(["notifications", "alarm"]);
 
 /** Reads whose answer is a list that a filter narrows: a moved item in the filter would answer an empty one. */
 export const FILTERED_READS: ReadonlySet<string> = new Set([
@@ -463,7 +466,7 @@ export async function answerFromEndedSpace(
   if (method === "GET" || FILTERED_READS.has(request.route)) {
     const [elsewhere] = onward;
     if (elsewhere) throw new ItemMovedError(elsewhere[0], elsewhere[1]);
-    const [home] = await itemsHeldIn(pool, user, personal, named);
+    const [home] = await itemsHeldIn(pool, user, personal, named, true);
     if (home !== undefined) throw new ItemMovedError(home, personal);
     return null;
   }
@@ -528,9 +531,14 @@ async function follow(
   // answer is the item as it was stored.
   const withPersonal = async (answer: RouteAnswer): Promise<RouteAnswer> => {
     if (Object.keys(adapted.personal).length === 0 || answer.status >= 300) return answer;
-    const itemId = z.object({ id: z.uuid() }).parse(answer.body).id;
+    // A series edit answers about the series; its members' values go on the series' current task.
+    const series = request.route === SERIES_ROUTE;
+    const itemId = series
+      ? z.object({ currentInstanceId: z.uuid() }).parse(answer.body).currentInstanceId
+      : z.object({ id: z.uuid() }).parse(answer.body).id;
     try {
-      return { status: answer.status, body: await writePersonal(pool, user, target, itemId, adapted.personal) };
+      const written = await writePersonal(pool, user, target, itemId, adapted.personal);
+      return { status: answer.status, body: series ? answer.body : written };
     } catch (error) {
       if (!isRefusal(error)) throw error;
       logger.warn({ itemId, errorName: error instanceof Error ? error.name : undefined }, "Personal values refused");
@@ -543,7 +551,12 @@ async function follow(
     return { status: 200, body: await writePersonal(pool, user, target, adapted.personalOnly, adapted.personal) };
   };
   const made = await actionItemTaskMadeThere(pool, request, user, source);
-  if (made !== null) return { status: 200, body: { taskId: made } };
+  if (made !== null) {
+    // Answered from where the task is: the tenant asked, or the personal one for a space that ended.
+    if ("place" in source) request.res.removeHeader(SPACE_HEADER);
+    else request.res.setHeader(SPACE_HEADER, "personal");
+    return { status: 200, body: { taskId: made } };
+  }
   try {
     return await withStoredResponses(pool, request, user, source, run);
   } catch (error) {
@@ -603,6 +616,13 @@ async function adaptBody(
   const unchanged = { body, personal: {} };
   const user = userOf(request.session);
   if (!isRecord(body)) return unchanged;
+  if (request.route === SERIES_ROUTE && target.member !== null) {
+    const fields = Object.entries(body);
+    return {
+      body: Object.fromEntries(fields.filter(([key]) => !SERIES_PERSONAL_FIELDS.has(key))),
+      personal: Object.fromEntries(fields.filter(([key]) => SERIES_PERSONAL_FIELDS.has(key))),
+    };
+  }
   const field = request.route === PERSONAL_ROUTE ? "values" : "properties";
   const values = body[field];
   const writesValues = [CREATE_ROUTE, PATCH_ROUTE, PERSONAL_ROUTE].includes(request.route);
@@ -740,13 +760,15 @@ async function linkElsewhere(
   if (!(await canPoint(pool, user, subjectPlace, databaseId, propertyKey, targetPlace, targetId))) return null;
   if (request.route === SET_ROUTE) return setPointer(pool, request, pointer, expected, execute);
   // Adding replaces nothing, as for an edge.
-  if (await isHeldByEdge(pool, user, subjectPlace, databaseId, subjectId, propertyKey)) {
-    throw new CardinalityViolationError("The relation holds its only target already", {
+  const full = () =>
+    new CardinalityViolationError("The relation holds its only target already", {
       field: propertyKey,
       code: "cardinalityViolation",
     });
-  }
-  const edge = await writePointerEdge(pool, user, pointer, {});
+  if (await isHeldByEdge(pool, user, subjectPlace, databaseId, subjectId, propertyKey)) throw full();
+  const edge = await writePointerEdge(pool, user, pointer, {}, (held, single) => {
+    if (single && held.some((other) => other.itemId !== targetId)) throw full();
+  });
   return edge ? { status: 200, body: toRelationEnvelope(edge) } : null;
 }
 
@@ -770,7 +792,15 @@ async function setPointer(
   const user = userOf(request.session);
   const before = await readOwnPointers(pool, user, subject, subjectId, propertyKey);
   if (typeof expected === "string" && !isWhereExpected(before, expected, targetId)) throw unexpectedTarget();
-  const edge = await writePointerEdge(pool, user, pointer, {});
+  let replaced: string[] = [];
+  const edge = await writePointerEdge(pool, user, pointer, {}, (held) => {
+    const others = held.filter((other) => other.itemId !== targetId);
+    // A pointer another request wrote since the precondition was checked.
+    if (typeof expected === "string" && others.some((other) => !before.targetIds.includes(other.itemId))) {
+      throw unexpectedTarget();
+    }
+    replaced = others.map((other) => other.id);
+  });
   if (!edge) return null;
   const takeBack = async () => {
     if (!before.targetIds.includes(targetId.toLowerCase())) await removePointerEdge(pool, user, pointer);
@@ -791,7 +821,7 @@ async function setPointer(
     await takeBack();
     return cleared;
   }
-  await before.remove(targetId);
+  await removePointers(pool, user, replaced);
   return { status: 200, body: toRelationEnvelope(edge) };
 }
 
@@ -872,6 +902,14 @@ async function createWithPointers(
     relations.flatMap((r) => r.targetItemIds),
   );
   if (moved.size === 0) return null;
+  // A person, company or file the asked tenant has a copy of is linked to the copy, as an edge.
+  const copies = new Map<string, string>();
+  for (const [targetId, target] of moved) {
+    const copy = (await readRequestTranslation(pool, user, { place: target }, place)).ids.get(targetId);
+    if (copy === undefined) continue;
+    copies.set(targetId, copy);
+    moved.delete(targetId);
+  }
   // Everything is checked before the item is made: a link no pointer can hold refuses the whole create.
   for (const relation of relations) {
     for (const targetId of relation.targetItemIds) {
@@ -886,7 +924,10 @@ async function createWithPointers(
     }
   }
   const kept = relations
-    .map((r) => ({ ...r, targetItemIds: r.targetItemIds.filter((id) => !moved.has(id)) }))
+    .map((r) => ({
+      ...r,
+      targetItemIds: r.targetItemIds.filter((id) => !moved.has(id)).map((id) => copies.get(id) ?? id),
+    }))
     .filter((r) => r.targetItemIds.length > 0);
   const answer = await execute(await spaceAccessOf(pool, request, place), request.params, { ...body, relations: kept });
   const itemId = z.object({ id: z.uuid() }).parse(answer.body).id;
@@ -918,6 +959,23 @@ async function createWithPointers(
     }
   }
   return answer;
+}
+
+/**
+ * Runs an upload that names no item, refused with `error` for the space of a project that has come back to the user,
+ * in their personal tenant.
+ */
+export async function uploadFromEndedSpace(
+  pool: Pool,
+  page: Omit<PageRequest, "itemId">,
+  error: unknown,
+  upload: (userId: string) => Promise<void>,
+): Promise<void> {
+  if (!isRefusal(error) || page.spaceId === undefined) throw error;
+  const user = userOf(await authenticateSpaceSession(pool, page.req));
+  if (!(await isEndedProjectSpace(pool, user.userId, page.spaceId))) throw error;
+  page.res.setHeader(SPACE_HEADER, "personal");
+  await inPlace(user, personalPlace(user), () => upload(user.userId));
 }
 
 /** A request for the page of one item, by a session user. */
