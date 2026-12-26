@@ -352,6 +352,21 @@ class SharedPlaceViewerTest : ProjectSectionsTestBase() {
         vm.close()
     }
 
+    @Test fun `a viewer of the space sets their own area and pin on a shared project's page and renames nothing`() =
+        runTest(dispatcher) {
+            val vm = openPage(readOnlyRoot(), access = viewer)
+
+            vm.onAction(ItemAction.Edit.ToggleChoice("tags", "work"))
+            runCurrent()
+            vm.onAction(ItemAction.Edit.SetFlag("pinned", true))
+            runCurrent()
+            vm.onAction(ItemAction.Edit.Rename("Other"))
+            runCurrent()
+
+            assertEquals(listOf(setOf("tags"), setOf("pinned")), fake.updates.map { it.third.keys })
+            vm.close()
+        }
+
     @Test fun `a project is not put under its own subproject from its page`() = runTest(dispatcher) {
         val vm = openPage(parentProject)
 

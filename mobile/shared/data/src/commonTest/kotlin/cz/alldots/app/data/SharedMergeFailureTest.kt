@@ -1,7 +1,10 @@
 package cz.alldots.app.data
 
+import cz.alldots.app.domain.CollectionItem
 import cz.alldots.app.domain.CollectionPage
 import cz.alldots.app.domain.CollectionQuery
+import cz.alldots.app.domain.CollectionScope
+import cz.alldots.app.domain.FieldValue
 import cz.alldots.app.domain.RelatedAnswer
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.SortSpec
@@ -10,6 +13,7 @@ import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
+import kotlin.test.assertTrue
 
 /** The merged reads where a read they need beside the asked one fails. */
 class SharedMergeFailureTest {
@@ -99,5 +103,58 @@ class SharedMergeFailureTest {
 
         val rows = assertIs<RepositoryResult.Content<RelatedAnswer>>(answer).value.collections
         assertEquals(listOf(1_002), rows.map { it.count })
+    }
+
+    @Test fun `a copy of an original past the first thousand is not shown beside it`() = runTest {
+        val server = ScriptedTenants().apply {
+            projects = listOf(Shared("s1", "root"))
+            copies = listOf(Triple("s1", "p", "p-copy"), Triple("s1", "f1100", "f-copy"))
+            repeat(1_101) { add(MINE, Scripted("f$it", "files", mapOf("name" to "f$it"))) }
+            add("s1", Scripted("f-copy", "files", mapOf("name" to "f1100")))
+        }
+        val reads = server.reads()
+        val files = server.database(reads, "files")
+        val query = CollectionQuery(scope = CollectionScope.Related("people", "p"), limit = 200)
+
+        val ids = mutableListOf<String>()
+        var cursor: String? = null
+        do {
+            val read = reads.query(files, query.copy(cursor = cursor))
+            val page = assertIs<RepositoryResult.Content<CollectionPage>>(read).value
+            ids += page.items.map { it.id }
+            cursor = page.nextCursor
+        } while (cursor != null)
+
+        assertEquals(1_101, ids.size)
+        assertTrue("f-copy" !in ids)
+    }
+
+    @Test fun `areas that were stored are answered although the item cannot be read back`() = runTest {
+        val server = ScriptedTenants().apply {
+            projects = listOf(Shared("s1", "root"))
+            add("s1", row("root"))
+        }
+        val reads = server.reads()
+        val database = server.database(reads, "projects")
+        reads.query(database, CollectionQuery())
+        server.failingRequests += "s1 GET /api/items/root"
+        val writes = MergedCollectionWrites(Tenant.Personal, { server.shared.writesOf(it) }, reads, server.shared)
+
+        val areas = mapOf("tags" to FieldValue.Choices(listOf("work")))
+        val result = writes.update(database, "root", "1", areas, null)
+
+        val item = assertIs<RepositoryResult.Content<CollectionItem>>(result).value
+        assertEquals(areas.getValue("tags"), item.values["tags"])
+        assertEquals("1", item.version)
+    }
+
+    @Test fun `an item fails where the personal database of its root's parent cannot be found`() = runTest {
+        val server = ScriptedTenants().apply {
+            projects = listOf(Shared("s1", "root", parent = "above"))
+            add("s1", row("root"))
+            failingRequests += "$MINE GET /api/databases"
+        }
+
+        assertIs<RepositoryResult.Failure>(server.reads(Tenant.Space("s1")).item("root", listOf("parent")))
     }
 }

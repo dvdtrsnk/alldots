@@ -183,13 +183,24 @@ internal class MergedPages(
     }
 
     /** Every id of the personal answer to the list, read to its end, so a copy is judged by its original. */
+    @Suppress("ReturnCount") // Each early return is a case with nothing more to do.
     suspend fun personalIds(
         database: CollectionDatabase,
         sources: List<Source>,
     ): Set<String>? {
         val personal = sources.firstOrNull { it.tenant == Tenant.Personal } ?: return emptySet()
-        val read = readAll(listOf(personal), database)
-        return if (read.failed.isEmpty()) read.items.getValue(Tenant.Personal).map { it.id }.toSet() else null
+        val ids = mutableSetOf<String>()
+        var position: Position? = Position()
+        while (position != null) {
+            val query = personal.query.copy(limit = QUERY_ALL_PAGE, expand = emptyList())
+            val asked = Source(Tenant.Personal, null, personal.databaseId, query)
+            val read = readPages(database, listOf(asked), mapOf(Tenant.Personal.key() to position), asRead = true)
+            val page = (read as? RepositoryResult.Content)?.value?.takeIf { it.failed.isEmpty() } ?: return null
+            val found = page.items.getValue(Tenant.Personal)
+            ids += found.map { it.id }
+            position = page.next[Tenant.Personal]?.takeIf { found.isNotEmpty() }?.let(::Position)
+        }
+        return ids
     }
 
     class Pages(

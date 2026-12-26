@@ -400,18 +400,19 @@ class ItemViewModel internal constructor(
         return true
     }
 
-    /** Whether a person who only reads may still do [action]: it changes the parent of the root of a shared project. */
+    /**
+     * Whether a person who only reads may still do [action]: it changes their own area or pin of a shared project, or
+     * the parent of its root.
+     */
     @Suppress("ReturnCount") // Each early return is a case with nothing more to do.
     private fun placesProject(action: ItemAction): Boolean {
         val current = detail ?: return false
-        val takes = current.item.takesFromViewer(current.database, PROJECT_PARENT_KEY)
-        if (current.projects == null || !takes) return false
         // The property the action is about; any other action of the picker is about the one it is open for.
         val key = (action as? ItemAction.Picker.Open)?.propertyKey
             ?: (action as? ItemAction.Picker)?.let { state.value.picker?.propertyKey }
-            ?: (action as? ItemAction.Edit.AddTarget)?.propertyKey
-            ?: (action as? ItemAction.Edit.RemoveTarget)?.propertyKey
-        return key == PROJECT_PARENT_KEY
+            ?: (action as? ItemAction.Edit)?.key
+        if (key == null || !current.item.takesFromViewer(current.database, key)) return false
+        return key != PROJECT_PARENT_KEY || current.projects != null
     }
 
     /** The tenant of the item [id] the person opens from here: what a relation or a project of this page says. */

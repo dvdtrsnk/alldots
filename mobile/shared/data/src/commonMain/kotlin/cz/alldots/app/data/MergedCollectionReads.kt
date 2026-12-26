@@ -248,9 +248,8 @@ class MergedCollectionReads(
         val sources = answered.mapNotNull { (project, items) ->
             if (items.all { resolves(it.id, project, held) }) return@mapNotNull null
             val tenant = Tenant.Space(project.space.id)
-            databaseIdIn(tenant, database)?.let { id ->
-                Source(tenant, project, id, CollectionQuery(expand = listOf(PROJECT_PARENT_KEY)))
-            }
+            val id = databaseIdOrNone(tenant, database)
+            Source(tenant, project, id, CollectionQuery(expand = listOf(PROJECT_PARENT_KEY)))
         }
         if (sources.isEmpty()) return held to emptyList()
         val all = pages.readAll(sources, database, asRead = true)
@@ -272,11 +271,13 @@ class MergedCollectionReads(
         if (ids.isEmpty()) return RepositoryResult.Content(emptyMap<String, CollectionItem>() to emptyList())
         val projects = shared.projects()
         val roots = projects.associate { it.id to Tenant.Space(it.space.id) }
-        val sources = ids.map { roots[it] ?: shared.tenants.of(it) }.distinct().mapNotNull { tenant ->
-            databaseIdIn(tenant, database)?.let { id ->
-                val project = projects.firstOrNull { Tenant.Space(it.space.id) == tenant }
-                Source(tenant, project, id, CollectionQuery(expand = listOf(PROJECT_PARENT_KEY)))
+        val sources = ids.map { roots[it] ?: shared.tenants.of(it) }.distinct().map { tenant ->
+            val id = when (val read = databaseIdIn(tenant, database)) {
+                is RepositoryResult.Content -> read.value
+                is RepositoryResult.Failure -> if (tenant == Tenant.Personal) return read else ""
             }
+            val project = projects.firstOrNull { Tenant.Space(it.space.id) == tenant }
+            Source(tenant, project, id, CollectionQuery(expand = listOf(PROJECT_PARENT_KEY)))
         }
         val all = pages.readAll(sources, database, asRead = true)
         // Every tenant is marked failed with the personal one, so none of them is named for it.
@@ -324,11 +325,15 @@ class MergedCollectionReads(
     }
 
     @Suppress("ReturnCount") // Each early return is a case with nothing more to do.
-    private suspend fun databaseIdIn(tenant: Tenant, database: CollectionDatabase): String? {
-        if (tenant == own) return database.id
-        val key = database.key ?: return null
-        return (shared.reads.databaseId(tenant, key) as? RepositoryResult.Content)?.value
+    private suspend fun databaseIdIn(tenant: Tenant, database: CollectionDatabase): RepositoryResult<String> {
+        if (tenant == own) return RepositoryResult.Content(database.id)
+        val key = database.key ?: return RepositoryResult.Failure(FailureKind.NOT_FOUND)
+        return shared.reads.databaseId(tenant, key)
     }
+
+    /** [databaseIdIn], empty where it cannot be found: a source without one counts as one that did not answer. */
+    private suspend fun databaseIdOrNone(tenant: Tenant, database: CollectionDatabase): String =
+        (databaseIdIn(tenant, database) as? RepositoryResult.Content)?.value.orEmpty()
 
     /**
      * The tenants a list reads and what it asks each, or `null` when [own] alone holds it. A shared tenant whose database
@@ -366,7 +371,7 @@ class MergedCollectionReads(
         val personal = personalSource(personalId, database, query)
         val others = queries.mapNotNull { (project, asked) ->
             val tenant = Tenant.Space(project.space.id)
-            val id = databaseIdIn(tenant, database).orEmpty()
+            val id = databaseIdOrNone(tenant, database)
             Source(tenant, project, id, if (expanded) asked.withParent() else asked)
         }
         return RepositoryResult.Content(listOf(personal) + others)
