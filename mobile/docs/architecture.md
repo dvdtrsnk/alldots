@@ -1189,9 +1189,11 @@ space's models. `SpaceRoutes` serves the three routes of the page (`POST /api/ev
 the action items of its transcripts), and `SpaceContentSDK.meetingViewModel` builds the page over the space's api with
 Transcripts on. A change reported while a write of the page is under way does not cancel the write; the page is read
 once more when it ended. The page lists the event's tasks, its transcripts' action items and its recordings, with the
-recorder sending to the event's page in the space; its people, invitations, attendance and notes stay personal, so the
-page shows none of them and the invitee picker is empty. For a viewer (`MeetingState.readOnly`) the page adds and
-finishes nothing and shows no recorder or import. When the server refuses a viewer the page of an occurrence
+recorder sending to the event's page in the space. It reads who the event invites and how each answered
+(`MeetingState.attendance`) and lists people only when there is such an attendance or a linked person
+(`MeetingState.showsPeople`); invitations and notes are not written from it and the invitee picker is empty. For a
+viewer (`MeetingState.readOnly`) the page adds and finishes nothing and shows no recorder or import. When the server
+refuses a viewer the page of an occurrence
 (`MeetingState.pageRefused`) the sheet drops its switch and keeps its Podrobnosti alone. The task and event routes of a
 space's recordings router open their sheets in the space. The Podrobnosti sheet of a space's task or event shows and
 writes the space's clock, wherever it was opened from, and that of a personal one the clock of the person's zone. An
@@ -1495,6 +1497,16 @@ sync frame or a catch-up of the change log names, before the screens hear of the
 after it starts, as the positions in the log are held in memory. It is read and kept again when a screen asks. A
 project that is lost takes its mail with everything else of its store, and an answer that arrives after either is
 neither shown as fresh nor kept.
+
+The calendar of an event of a shared project may keep the person from changing what that calendar holds of it (`EventLock`:
+others organize it, the calendar is read only, or it has guests). The lock comes with what is kept (the calendar entry,
+the item of a collection or a page) and with `GET /api/events/<id>/bindings`, which is in the offline set
+(`OfflineRoutes`) so that it is answered without a connection. A locked event is not moved, resized, cut or deleted, and
+the fields its calendar holds are not edited; the Podrobnosti sheet lets them be edited only once the bindings are known
+to allow it. A change of the item itself is queued, so the server's `403 calendar_event_locked` can come only when it is
+replayed: the space's `SpaceAccess` counts it (`lockRefusals`, by the event the server names, the series' master for an
+occurrence) without ending the member's right to write, the open sheet of that event says why
+(`ItemDetailsState.refusal`) and reads the event again, and the refused change drops back to the server's value.
 
 ## The project tree
 
