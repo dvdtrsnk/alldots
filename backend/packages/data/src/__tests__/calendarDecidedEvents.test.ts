@@ -266,6 +266,21 @@ describe("private details of a locked Event", () => {
     expect(inSpace[other]).toBeUndefined();
     expect((await kit.readBindings(world, world.a, seriesId)).privateDetails).toBe(true);
   });
+
+  it("sends a waiting description to the member's other copy when the source moves there", async () => {
+    const { world, seriesId } = await privateMeeting();
+    const fields = { recurrenceRule: "FREQ=WEEKLY;BYDAY=TH", ...mine };
+    world.a.fake.putEvent("other", meeting({ etag: '"copy"', organizer: ME, attendees: [GUEST] }, fields));
+    await kit.settle(world, [world.a]);
+
+    await kit.edit(world, world.a, seriesId, { description: "Agenda" });
+    world.a.fake.deleteEvent("work", "meeting");
+    await kit.pass(world.a);
+    await runQueuedBoundEventPushes(admin, pool, world.space, world.a.fake.registry());
+
+    expect(await kit.active(world, seriesId)).toEqual(["a other sourceOfTruth"]);
+    expect(world.a.fake.event("other", "meeting").fields).toMatchObject({ description: "Agenda", url: mine.url });
+  });
 });
 
 describe("which copy that is no source writes a locked Event", () => {

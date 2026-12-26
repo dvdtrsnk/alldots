@@ -582,7 +582,9 @@ async function passOnWaitingChanges(move: Move, formerBindingId: string): Promis
       continue;
     }
     waiting.set(eventItemId, push);
-    await recordBoundEventPushIntent(client, eventItemId, push.operation, successor.id);
+    // Read before the record, which starts the fields anew for another binding.
+    const detailFields = [...(await listDetailFields(client, eventItemId))];
+    await recordBoundEventPushIntent(client, eventItemId, push.operation, successor.id, { detailFields });
     await enqueueCalendarBoundEventPush(client, eventItemId);
   }
   return waiting;
