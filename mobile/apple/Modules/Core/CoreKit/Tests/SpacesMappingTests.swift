@@ -25,7 +25,8 @@ final class SpacesMappingTests: XCTestCase {
             (.ownerCannotLeave, .ownerCannotLeave),
             (.memberIsOwner, .memberIsOwner),
             (.rateLimited, .rateLimited),
-            (.validationFailed, .validationFailed)
+            (.validationFailed, .validationFailed),
+            (.transferRunning, .transferRunning)
         ]
         XCTAssertEqual(refusals.count, CoreKit.SpaceRefusal.allCases.count)
         for (shared, expected) in refusals {

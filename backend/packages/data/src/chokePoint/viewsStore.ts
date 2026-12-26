@@ -3,9 +3,11 @@ import { requireSingleRow } from "../db/pool.js";
 import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from "../errors.js";
 import type { CreatedBy, ViewRow } from "../types.js";
 import { assertKnownValue } from "../dbRowValidation.js";
+import { itemIdOfCondition } from "../views/filterConditionItem.js";
+import type { FilterNode } from "../views/filterTree.js";
 import { parseViewConfig, type ViewConfig } from "../views/viewConfig.js";
 import { getDatabase } from "./databasesStore.js";
-import { getItemsByIds } from "./itemsStore.js";
+import { getItemsByIds, holdItems } from "./itemsStore.js";
 import { isUniqueViolation } from "./propertiesStore.js";
 import {
   getViewTypeDefinition,
@@ -86,6 +88,45 @@ async function validateViewTypeConfig(
   }
 }
 
+/** The items a view's filter and its type's reference fields name. */
+function namedItemIds(type: string, config: ViewConfig, viewTypeRegistry: ViewTypeRegistry): Set<string> {
+  const ids = new Set<string>();
+  const collect = (node: FilterNode): void => {
+    switch (node.type) {
+      case "and":
+      case "or":
+        node.nodes.forEach(collect);
+        break;
+      case "not":
+        collect(node.node);
+        break;
+      default: {
+        const id = itemIdOfCondition(node);
+        if (id !== null) ids.add(id);
+      }
+    }
+  };
+  if (config.filter) collect(config.filter);
+  for (const field of getViewTypeDefinition(viewTypeRegistry, type)?.referenceFields?.itemIds ?? []) {
+    const value = config[field];
+    if (typeof value === "string") ids.add(value.toLowerCase());
+  }
+  return ids;
+}
+
+/**
+ * Holds the items `config` names, which no foreign key ties to the view, and refuses one that is not there. An item
+ * the stored configuration already named may be gone.
+ */
+async function holdNamedItems(client: PoolClient, named: Set<string>, storedNamed: Set<string>): Promise<void> {
+  const held = new Set((await holdItems(client, [...named])).map((item) => item.id));
+  for (const id of named) {
+    if (!held.has(id) && !storedNamed.has(id)) {
+      throw new ValidationError("The view names an item that does not exist", { field: "config" });
+    }
+  }
+}
+
 export interface CreateViewInput {
   /** Set for a linked/filtered view; omit/null for a curated view. */
   databaseId?: string | null;
@@ -139,6 +180,7 @@ export async function createView(
   }
 
   await validateViewTypeConfig(client, input.type, config, viewTypeRegistry);
+  await holdNamedItems(client, namedItemIds(input.type, config, viewTypeRegistry), new Set());
 
   try {
     const { rows } = await client.query<ViewDbRow>(
@@ -232,6 +274,11 @@ export async function patchView(
       });
     }
     await validateViewTypeConfig(client, view.type, nextConfig, viewTypeRegistry);
+    await holdNamedItems(
+      client,
+      namedItemIds(view.type, nextConfig, viewTypeRegistry),
+      namedItemIds(view.type, parseViewConfig(view.config), viewTypeRegistry),
+    );
   }
 
   const sets: string[] = [];

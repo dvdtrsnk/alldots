@@ -5,14 +5,22 @@ import cz.alldots.app.core.FailureKind
 import cz.alldots.app.core.PlaybackSource
 import cz.alldots.app.core.SessionStorage
 import cz.alldots.app.core.StoredSession
+import cz.alldots.app.domain.FollowsMovedItemsKey
 import cz.alldots.app.domain.ItemChanges
+import cz.alldots.app.domain.MovedItem
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.SpaceAccess
 import cz.alldots.app.domain.Tenant
 import io.ktor.client.plugins.websocket.DefaultClientWebSocketSession
 import io.ktor.http.ContentType
 import io.ktor.http.HttpMethod
+import io.ktor.http.encodeURLPathPart
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlin.concurrent.atomics.AtomicLong
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
 
@@ -22,7 +30,8 @@ import kotlin.concurrent.atomics.ExperimentalAtomicApi
  *
  * Every successful write is announced on [changes], so that the open screens of the window load again
  * (docs/adr/2026-11-16-open-mobile-screens-reload-after-any-write-of-their-window.md): a request other than a `GET`,
- * except those that only read or only save the text of a page, which [announces] lists.
+ * except those that only read or only save the text of a page, which [announces] lists, and those their caller sends as
+ * reads ([send]).
  *
  * With [offline], a read of the offline set ([OfflineRoutes]) is answered by that layer, from what the device keeps
  * or from the server
@@ -32,6 +41,10 @@ import kotlin.concurrent.atomics.ExperimentalAtomicApi
  * ([CaptureOutbox]). Every other request still goes to the server, and the layer learns from its outcome whether the
  * server was reached and whether a write may have changed what it keeps; a `GET` among them first waits until the
  * queued writes reached the server ([OfflineWrites.drained]), so it shows them.
+ *
+ * An item moves between the personal tenant and a space when its project is shared or the sharing ends. A write
+ * follows it, and the answer names the tenant that took it ([MOVED_HEADER]); a read is answered `410 item_moved`. Both
+ * are recorded ([moved]) and told on [movedItems].
  *
  * A window's api ([takesOverSender] `true`) attaches its sender to [offline] and replaces the one attached before; an
  * entry without a window (`false`, `InboxCaptureSDK`) attaches its sender only when none is attached yet
@@ -153,10 +166,43 @@ class AuthenticatedApi(
     private val ownSpaces = SpaceMembership(this)
 
     /**
-     * The id of each space the person lost, once, after the device deleted what it kept of it; read again on every
-     * connect of the sync socket and after a request of a space that the server answered `404`.
+     * The id of each space that ended, after the device deleted what it kept of a lost one or moved what it kept of one
+     * whose project came back; found by the list read on every connect of the sync socket and after a request of a
+     * space that the server answered `404`.
      */
     val lostSpaces: Flow<String> get() = spaces.lost
+
+    /** The id of each space of [lostSpaces] that the person lost, as opposed to one whose project came back to them. */
+    val goneSpaces: Flow<String> get() = spaces.gone
+
+    /** The name of the project of a space of [goneSpaces]; the device has forgotten everything else of it. */
+    fun goneProjectName(space: String): String? = spaces.goneProjectName(space)
+
+    /** Where the items that moved are now; the store's, which the windows share, or without a layer the root's own. */
+    internal val moves: KeptMoves get() = offline?.store?.moves ?: personal.ownMoves
+    private val ownMoves = KeptMoves()
+
+    /** Each item the device learns to be in another tenant, and again each time a read is told so. */
+    val movedItems: Flow<MovedItem> get() = moves.items
+
+    /**
+     * The item [itemId] of the tenant [from] is in [to]. News of it moves what the device keeps of the item and, for a
+     * space the device does not know yet, reads the list of the spaces again behind the request that told it: the list
+     * is read through this api, so a request cannot wait for it. With [told], a move known before is told once more.
+     */
+    internal suspend fun moved(itemId: String, from: String?, to: MovedTo, told: Boolean = false): Unit =
+        // A move is news once, so a caller that goes away between recording and applying it would leave it unapplied.
+        withContext(NonCancellable) {
+            val news = moves.moved(itemId, from, to.space)
+            if (!news && told && from != to.space) moves.told(itemId, from, to.space)
+            val layer = offline
+            val account = if (news) storage.load()?.let(::accountKey) else null
+            if (layer != null && account != null) {
+                layer.itemMoved(account, itemId, from, to.space)
+                val space = to.space
+                if (space != null && spaces.active?.contains(space) != true) layer.launch { spaces.refresh() }
+            }
+        }
 
     /**
      * The app modules the signed-in account has switched off, as the windows of the process last learned the list,
@@ -210,9 +256,13 @@ class AuthenticatedApi(
     /**
      * Sends a request and answers what came back. [goesLast] is for a write whose answer has to be the server's own:
      * one that moves an item away from the personal tenant, links mail to a space or makes something there from it,
-     * confirms an Inbox card into a space or takes that back, deletes something with a credential, or decides an
-     * approval request whose outcome is then followed. It is never queued and goes out only after every change that
-     * waits on the device ([OfflineLayer.sendLast]).
+     * confirms an Inbox card into a space or takes that back, deletes something with a credential, starts or ends the
+     * sharing of a project, or decides an approval request whose outcome is then followed. It is
+     * never queued and goes out only after every change that waits on the device ([OfflineLayer.sendLast]); with
+     * [afterSpaceTexts] the note texts of the spaces are among them, for a write after which the device loses a space.
+     * [shown] is what the screen shows where a write of a space writes, for the queue to compare with the server's item;
+     * it is not sent. [readsOnly] is for a `POST` or `PUT` that only asks, which its path does not tell from a write of the
+     * same path: outside the offline set and not queued, it announces nothing and leaves the kept answers as they are.
      */
     suspend fun send(
         method: HttpMethod,
@@ -223,29 +273,121 @@ class AuthenticatedApi(
         bodyContentType: ContentType = ContentType.Application.Json,
         requestTimeoutMillis: Long? = null,
         goesLast: Boolean = false,
+        afterSpaceTexts: Boolean = false,
+        shown: ShownValues? = null,
+        readsOnly: Boolean = false,
     ): ApiResponse {
         val stored = storage.load()
         val session = stored.servedFor(spaceId, path) ?: return refusalOf(stored)
         val request = ApiRequest(
-            method, path, query, body, extraHeaders, bodyContentType, requestTimeoutMillis, spaceId,
+            method, path, query, body, extraHeaders, bodyContentType, requestTimeoutMillis, spaceId, shown, readsOnly,
         )
         val queued = QueuedRoute.of(method, path)?.takeIf { it.accepts(body) }
         val layer = offline
-        val response = when {
+        val answered = when {
             layer == null -> transmit(session, request)
-            goesLast -> layer.sendLast(session, request) { transmit(session, it) }
-            OfflineRoutes.keeps(method, path) -> layer.read(session, request) { transmit(session, it) }
-            queued != null -> layer.write(session, queued, request) { transmit(session, it) }
-            else -> layer.passOn(session, request) { transmit(session, it) }
+            goesLast -> layer.sendLast(session, request, afterSpaceTexts) { transmit(session, it) }
+            queued != null && !OfflineRoutes.keeps(method, path) ->
+                layer.write(session, queued, request) { transmit(session, it) }
+            else -> dispatch(session, request)
         }
+        val response = followed(session, request, answered)
         if (response is ApiResponse.Failure && response.status == UNAUTHORIZED_STATUS) onSessionRejected()
         if (response is ApiResponse.Success) {
             if (OfflineRoutes.switchesAppModule(method, path)) {
                 loadedAppModules.learn(accountKey(session), response, appModulesSwitched())
             }
-            if (announces(method, path)) changes.announce()
+            if (!readsOnly && announces(method, path)) changes.announce()
         }
         return response
+    }
+
+    /** Sends [request], a read or one the layer does not queue, the way [send] does. */
+    private suspend fun dispatch(session: StoredSession, request: ApiRequest): ApiResponse {
+        val layer = offline
+        return when {
+            layer == null -> transmit(session, request)
+            OfflineRoutes.keeps(request.method, request.path) -> layer.read(session, request) { transmit(session, it) }
+            else -> layer.passOn(session, request) { transmit(session, it) }
+        }
+    }
+
+    /**
+     * [answer] to [request], or for a read told that its item moved, in a coroutine that follows moved items
+     * ([FollowsMovedItemsKey]), the answer of the tenant the item is in, with its databases named by the ids of this
+     * api's tenant.
+     */
+    private suspend fun followed(session: StoredSession, request: ApiRequest, answer: ApiResponse): ApiResponse {
+        val follows = request.method == HttpMethod.Get && currentCoroutineContext()[FollowsMovedItemsKey] != null
+        val moved = (answer as? ApiResponse.Failure)?.itemMoved()?.takeIf { follows }
+        if (moved == null) return answer
+        return when (val there = dispatch(session, request.copy(space = moved.to.space))) {
+            is ApiResponse.Success -> renamed(session, there, moved.to.space)
+            // Without a usable answer there, the step is one to try again.
+            is ApiResponse.Failure -> if (there.kind == FailureKind.UNAVAILABLE) answer else there
+        }
+    }
+
+    /** [there], an answer of the tenant [tenant], with its databases named by the ids of this api's tenant. */
+    private suspend fun renamed(session: StoredSession, there: ApiResponse.Success, tenant: String?): ApiResponse {
+        val own = databaseIds(session, spaceId)
+        val theirs = databaseIds(session, tenant)
+        val translated = theirs.entries.mapNotNull { (key, id) -> own[key]?.let { id to it } }.toMap()
+        val body = parseJsonObject(there.body) ?: return there
+        val renamed = body.rewritten(change = { node ->
+            val database = node.text("databaseId")?.let(translated::get)
+            if (database == null) node else JsonObject(node + ("databaseId" to JsonPrimitive(database)))
+        })
+        return there.copy(body = renamed.toString())
+    }
+
+    /** The database ids of the tenant [space] by key, from its kept schema, which is read when none is kept. */
+    private suspend fun databaseIds(session: StoredSession, space: String?): Map<String, String> {
+        val kept = offline?.store?.keptSchema(accountKey(session), space)
+        if (kept != null) return kept.databases()
+        val read = dispatch(session, ApiRequest(HttpMethod.Get, SCHEMA_PATH, space = space))
+        return parseJsonObject((read as? ApiResponse.Success)?.body).databases()
+    }
+
+    /**
+     * Sends [request] with the stored session and answers the server's own answer: the layer is not asked, nothing is
+     * kept and nothing announced. A `401` signs the window out, as for [send].
+     */
+    internal suspend fun exchange(request: ApiRequest): ApiResponse {
+        val session = storage.load() ?: return refusalOf(null)
+        val response = transmit(session, request)
+        if (response is ApiResponse.Failure && response.status == UNAUTHORIZED_STATUS) onSessionRejected()
+        return response
+    }
+
+    /**
+     * Asks the space [space], which is not listed any more, where its item [itemId] is. It goes out past everything a
+     * `404` of a space sets off, as it is asked while the list of the spaces is being read.
+     */
+    internal suspend fun whereIs(space: String, itemId: String, requestTimeoutMillis: Long? = null): ApiResponse {
+        val session = storage.load() ?: return refusalOf(null)
+        val path = wirePath(space, "/api/items/${itemId.encodeURLPathPart()}")
+        return client.send(
+            session.serverUrl,
+            HttpMethod.Get,
+            path,
+            session.token,
+            requestTimeoutMillis = requestTimeoutMillis,
+        )
+    }
+
+    /**
+     * The properties of the item [itemId] of a space as the device last knew them: those of the newest kept answer,
+     * with what the person's own changes acknowledged since wrote. The changes that wait are sent first, no longer than
+     * for any read that follows writes. `null` in the personal tenant and when nothing of the item is kept.
+     */
+    internal suspend fun lastKnown(itemId: String): JsonObject? {
+        val space = spaceId
+        val layer = offline
+        val account = storage.load()?.let(::accountKey)
+        if (space == null || layer == null || account == null) return null
+        layer.writes.drained()
+        return layer.store.queue.lastKnown(account, itemId, space)
     }
 
     /**
@@ -253,7 +395,7 @@ class AuthenticatedApi(
      * before it is returned, so what the device kept of a space the person lost is gone by the time the caller sees it.
      */
     private suspend fun transmit(session: StoredSession, request: ApiRequest): ApiResponse {
-        val response = client.send(
+        val response = currentCoroutineContext()[ReadCarrier]?.carry(request) ?: client.send(
             session.serverUrl,
             request.method,
             request.wirePath,
@@ -264,11 +406,29 @@ class AuthenticatedApi(
             request.bodyContentType,
             request.requestTimeoutMillis,
         )
-        if (response is ApiResponse.Failure) {
-            spaces.refused(response, request.space)
-            spaces.refreshAfter(response.status, request.space)
-        }
+        noteMoves(request, response)
+        if (response is ApiResponse.Failure) refusedOrGone(response, request.space)
         return response
+    }
+
+    /** Records what [response] to [request] tells of an item that is in another tenant than the one asked. */
+    private suspend fun noteMoves(request: ApiRequest, response: ApiResponse) {
+        val to = when (response) {
+            is ApiResponse.Success -> response.movedTo
+            is ApiResponse.Failure -> response.movedTo
+        }
+        if (to != null && to.space != request.space) {
+            val made = (response as? ApiResponse.Success)?.let { createdId(request, it.body) }
+            (pathItemId(request.path) ?: made)?.let { moved(it, request.space, to) }
+        }
+        (response as? ApiResponse.Failure)?.itemMoved()?.let { moved(it.itemId, request.space, it.to, told = true) }
+    }
+
+    /** A refusal of a write that followed its item is one of the space that answered it. */
+    private suspend fun refusedOrGone(response: ApiResponse.Failure, asked: String?) {
+        val answered = response.movedTo
+        spaces.refused(response, if (answered == null) asked else answered.space)
+        spaces.refreshAfter(response.status, asked)
     }
 
     /** Uploads [body] as the raw body of a `POST`; its media type is the `Content-Type` of the request. */
@@ -278,10 +438,8 @@ class AuthenticatedApi(
         val request = ApiRequest(HttpMethod.Post, path, extraHeaders = extraHeaders, space = spaceId)
             .let { offline?.outgoing(session, it) ?: it }
         val response = client.upload(session.serverUrl, request.wirePath, session.token, body, request.extraHeaders)
-        if (response is ApiResponse.Failure) {
-            spaces.refused(response, spaceId)
-            spaces.refreshAfter(response.status, spaceId)
-        }
+        noteMoves(request, response)
+        if (response is ApiResponse.Failure) refusedOrGone(response, spaceId)
         if (response is ApiResponse.Failure && response.status == UNAUTHORIZED_STATUS) onSessionRejected()
         if (response is ApiResponse.Success) {
             if (OfflineRoutes.changesKept(HttpMethod.Post, path)) offline?.wrote()
@@ -354,6 +512,8 @@ class AuthenticatedApi(
         const val UNAUTHORIZED_STATUS = 401
         const val NOT_FOUND_STATUS = 404
 
+        private const val SCHEMA_PATH = "/api/schema"
+
         /** Answers `401` for a session the server no longer knows. */
         const val SESSION_PATH = "/api/auth/session"
 
@@ -405,7 +565,7 @@ private suspend fun OfflineLayer.passOn(
     transmit: suspend (ApiRequest) -> ApiResponse,
 ): ApiResponse {
     val response = transmit(outgoing(session, request))
-    val changesKept = OfflineRoutes.changesKept(request.method, request.path)
+    val changesKept = !request.readsOnly && OfflineRoutes.changesKept(request.method, request.path)
     if (response is ApiResponse.Success && changesKept) wrote() else observed(response)
     return response
 }

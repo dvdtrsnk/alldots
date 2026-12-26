@@ -8,6 +8,7 @@ import JournalFeature
 import NotesFeature
 import OverviewFeature
 import SempFeature
+import SharingFeature
 import SleepFeature
 import SwiftUI
 import TasksFeature
@@ -178,7 +179,7 @@ struct SleepDestination: View {
         case .pending, .profile, .space, .tasks, .details, .collection, .collectionItem, .itemSheet, .calendars,
              .invitations, .newItem, .notes, .inbox, .mailList, .mailThread, .mailFolders, .mailCompose,
              .projectMailSignals, .sempProjectAgent, .sempSpaceRun, .sempStatus, .appBlockingSettings, .recordings,
-             .transcript, .calendarAgenda, .habits:
+             .transcript, .calendarAgenda, .habits, .projectSharing:
             EmptyView()
         }
     }
@@ -221,6 +222,11 @@ struct ShellDestination: View {
                 recognisedApps: AppBlockingCatalog.bundled.entries.count,
                 shortcutFile: { AppBlockingShortcutFile.staged($0) },
                 makeModel: { composition.models.makeAppBlockingSettings() }
+            )
+        case .projectSharing(let projectId, let tab):
+            SharingScreenFactory.sharing(
+                makeModel: { composition.models.makeProjectSharing(projectId: projectId) },
+                router: AppSharingRouter(context: composition.navigation, tab: tab)
             )
         case .space, .tasks, .details, .collection, .collectionItem, .itemSheet, .sleepPlan, .sleepNight, .calendars,
              .invitations, .newItem, .notes, .inbox, .mailList, .mailThread, .mailFolders, .mailCompose,

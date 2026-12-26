@@ -83,6 +83,7 @@
   "calendarChange.cancelled.allDayByPerson": "{person} cancelled {event}, {day}",
   "calendarChange.summary.few": "{count} changes",
   "calendarChange.summary.many": "{count} changes",
+  "calendarChange.seriesSplit": "The shared event {event} now ends earlier. The series that follows it is only in your calendar",
   "calendarChange.weekday.mon": "Mon",
   "calendarChange.weekday.tue": "Tue",
   "calendarChange.weekday.wed": "Wed",
@@ -90,5 +91,10 @@
   "calendarChange.weekday.fri": "Fri",
   "calendarChange.weekday.sat": "Sat",
   "calendarChange.weekday.sun": "Sun",
-  "calendarChange.overwritten": "Your change to {event} was overwritten by a change made elsewhere"
+  "calendarChange.overwritten": "Your change to {event} was overwritten by a change made elsewhere",
+  "calendarChange.replaced": "Your calendar's change to {event} replaced this in the space: {values}",
+  "calendarChange.value.text": "“{value}”",
+  "calendarChange.value.rule": "{value}",
+  "calendarChange.value.timed": "{day} {time}",
+  "calendarChange.value.allDay": "{day}"
 }

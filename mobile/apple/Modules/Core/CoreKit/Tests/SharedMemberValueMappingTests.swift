@@ -36,11 +36,15 @@ final class SharedMemberValueMappingTests: XCTestCase {
 
         XCTAssertEqual(
             action(.setMembers(propertyKey: "owners", userIds: ["u1", "u2"])),
-            SharedSDK.ItemActionEditSetMembers(propertyKey: "owners", userIds: ["u1", "u2"])
+            SharedSDK.ItemActionEditSetMembers(propertyKey: "owners", userIds: ["u1", "u2"], shown: nil)
         )
         XCTAssertEqual(
             action(.setMembers(propertyKey: "owners", userIds: [])),
-            SharedSDK.ItemActionEditSetMembers(propertyKey: "owners", userIds: [])
+            SharedSDK.ItemActionEditSetMembers(propertyKey: "owners", userIds: [], shown: nil)
+        )
+        XCTAssertEqual(
+            action(.setMembers(propertyKey: "owners", userIds: ["u1"], shown: ["u2"])),
+            SharedSDK.ItemActionEditSetMembers(propertyKey: "owners", userIds: ["u1"], shown: ["u2"])
         )
     }
 
@@ -55,5 +59,11 @@ final class SharedMemberValueMappingTests: XCTestCase {
             SharedItemDetailsScreenModel.action(.setAssignees([])) as? SharedSDK.ItemDetailsActionSetAssignees
         )
         XCTAssertEqual(clear.userIds, [])
+        XCTAssertNil(clear.shown)
+        let over = try XCTUnwrap(
+            SharedItemDetailsScreenModel.action(.setAssignees([], shown: ["u1"]))
+                as? SharedSDK.ItemDetailsActionSetAssignees
+        )
+        XCTAssertEqual(over.shown, ["u1"])
     }
 }

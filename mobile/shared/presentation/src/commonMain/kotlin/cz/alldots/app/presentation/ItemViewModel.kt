@@ -10,7 +10,9 @@ import cz.alldots.app.domain.FieldValue
 import cz.alldots.app.domain.FindRelationTargets
 import cz.alldots.app.domain.ItemDetail
 import cz.alldots.app.domain.LoadItemDetail
+import cz.alldots.app.domain.RelationTarget
 import cz.alldots.app.domain.RepositoryResult
+import cz.alldots.app.domain.ShownTarget
 import cz.alldots.app.domain.SpaceAccess
 import cz.alldots.app.domain.SpaceDirectory
 import kotlinx.coroutines.Job
@@ -70,8 +72,8 @@ class ItemViewModel internal constructor(
     private var unsettled = false
     private val waiting = WaitingEdits()
 
-    /** Whether the edit that is starting waited for others, so a failure that is shown is not its to clear. */
-    private var waited = false
+    /** The edit that is starting when it waited for others: a failure that is shown is then not its to clear. */
+    private var waited: WaitingEdit? = null
     private val host = FlowHost<ItemState, ItemEffect>(viewModelScope, { state.value }, { update(it) }, { emit(it) })
     private val page = ItemPageFlow(host, reads, writes, itemId)
     private val preview = ItemPreviewFlow(host, reads)
@@ -79,8 +81,13 @@ class ItemViewModel internal constructor(
     private val project = ItemProjectFlow(host, writes, itemId, { detail }) { load(quiet = true) }
     private val picker = ItemPickerFlow(host, findTargets, writes, itemId, { detail?.database }, ::take)
     private val choices = ItemChoiceFlow(host, reads, writes, { detail }, ::isBlocked) { key, call ->
-        mutate(key, choice = true, call = call)
+        // A choice added is set on the item, which the edits that wait then saw.
+        val chosen: (Any?) -> Unit = { saved -> (saved as? CollectionItem)?.let { seen(key, it.values[key]) } }
+        mutate(key, choice = true, afterDone = chosen, call = call)
     }
+
+    /** The property that follows its source again since the item was read, so its value is not known yet. */
+    private var relinked: String? = null
 
     init {
         followReadOnly(access) { only ->
@@ -145,6 +152,9 @@ class ItemViewModel internal constructor(
                     names = directory?.namesFor(answered.value.item.mentionedUsers(), names) ?: names
                     ensureActive()
                     detail = answered.value
+                    relinked?.let { seen(it, answered.value.item.values[it]) }
+                    relinked = null
+                    waiting.read()
                     update { itemState(answered.value, it, project.includeSubprojects, readOnly, names) }
                     if (quiet) page.reread() else page.load()
                     goOn()
@@ -178,8 +188,9 @@ class ItemViewModel internal constructor(
 
     /** Starts [edit], or keeps it until the item is read and the edits before it are written. */
     private fun take(edit: ItemAction.Edit) {
+        if (access != null && edit.leavesAsOpened()) return
         if (detail == null || unsettled) {
-            waiting.add(edit)
+            waiting.add(edit, shownFor(edit))
             update {
                 val waits = it.copy(saving = it.phase != ItemPhase.ERROR)
                 // While a write runs, its failure is still to come and the ones before it are cleared already.
@@ -200,49 +211,84 @@ class ItemViewModel internal constructor(
         if (writeRuns) return
         val failure = ItemWriteFailure(null, kind).takeIf { !waiting.isEmpty }
         waiting.clear()
+        // The person never saw what the source left, so an edit from now on names what is on screen.
+        relinked = null
         update { it.copy(saving = false, writeFailure = failure ?: it.writeFailure) }
     }
+
+    /** An own write left [value] in the property [key], so that is what the edits that wait replace. */
+    private fun seen(key: String, value: FieldValue?) = waiting.written(mapOf(key to value))
 
     /** The item was read: when no write runs, the edits that waited go, up to the first that has something to write. */
     private fun goOn() {
         if (writeRuns || detail == null) return
         unsettled = false
-        waited = true
-        while (!unsettled) edit(waiting.next { it.changes(detail?.database) } ?: break)
-        waited = false
+        while (!unsettled) {
+            val next = waiting.next(detail?.database?.title?.key) { it.changes(detail?.database) } ?: break
+            waited = next
+            edit(next.edit)
+        }
+        waited = null
         update { it.copy(saving = unsettled) }
     }
 
     @Suppress("CyclomaticComplexMethod") // One branch per edit.
     private fun edit(action: ItemAction.Edit) {
         // The space may have become read-only while the edit waited.
-        if (readOnly && action.editsOthers()) return
+        if (readOnly && action.editsOthers()) return refusedToViewer(action.key, action is ItemAction.Edit.Choice)
         when (action) {
-            is ItemAction.Edit.Rename -> write(null, titleChange(detail?.database, action.title))
+            is ItemAction.Edit.Rename ->
+                write(null, titleChange(detail?.database, action.title), shown = seenBy(action))
             is ItemAction.Edit.SetText ->
-                write(action.propertyKey, typedChange(detail?.database, action.propertyKey, action.text))
+                write(
+                    action.propertyKey,
+                    typedChange(detail?.database, action.propertyKey, action.text),
+                    shown = seenBy(action),
+                )
             is ItemAction.Edit.SetNumber ->
-                write(action.propertyKey, mapOf(action.propertyKey to action.number?.let { FieldValue.Number(it) }))
+                write(
+                    action.propertyKey,
+                    mapOf(action.propertyKey to action.number?.let { FieldValue.Number(it) }),
+                    shown = seenBy(action),
+                )
             is ItemAction.Edit.SetFlag ->
                 write(action.propertyKey, mapOf(action.propertyKey to FieldValue.Flag(action.on)))
             is ItemAction.Edit.SetMembers ->
-                write(action.propertyKey, mapOf(action.propertyKey to FieldValue.Members(action.userIds.distinct())))
-            is ItemAction.Edit.SetChoices -> choose(action.propertyKey, action.keys)
+                write(
+                    action.propertyKey,
+                    mapOf(action.propertyKey to FieldValue.Members(action.userIds.distinct())),
+                    shown = seenBy(action),
+                )
+            is ItemAction.Edit.SetChoices -> choose(action.propertyKey, action.keys, seenBy(action))
             is ItemAction.Edit.ToggleChoice ->
-                detail?.toggled(action.propertyKey, action.key)?.let { choose(action.propertyKey, it) }
+                detail?.toggled(action.propertyKey, action.key)?.let { choose(action.propertyKey, it, waited?.shown) }
             // Its writes go through [mutate] like those of every other edit, whose turn this is.
-            is ItemAction.Edit.Choice -> choices.handle(action)
+            is ItemAction.Edit.Choice ->
+                choices.handle(action, detail?.let { shownInstead(it, setOf(action.propertyKey)) })
             is ItemAction.Edit.Unlink -> mutate(action.propertyKey) { writes.unlinkValue(itemId, action.propertyKey) }
-            is ItemAction.Edit.Relink -> mutate(action.propertyKey) { writes.relinkValue(itemId, action.propertyKey) }
-            is ItemAction.Edit.AddTarget ->
-                mutate(action.propertyKey) { picker.target(action.propertyKey, action.targetId) }
+            is ItemAction.Edit.Relink ->
+                mutate(action.propertyKey, afterDone = { relinked = action.propertyKey }) {
+                    writes.relinkValue(itemId, action.propertyKey)
+                }
+            is ItemAction.Edit.AddTarget -> {
+                val shown = shownTarget(action.propertyKey)
+                val now = RelationTarget(action.targetId, databaseKey = null, title = "", color = null)
+                mutate(action.propertyKey, afterDone = { seenTargets(action.propertyKey, listOf(now)) }) {
+                    picker.target(action.propertyKey, action.targetId, shown)
+                }
+            }
             is ItemAction.Edit.RemoveTarget ->
-                mutate(action.propertyKey) { writes.unlinkEdge(itemId, action.propertyKey, action.targetId) }
+                mutate(action.propertyKey, afterDone = { seenTargets(action.propertyKey, emptyList()) }) {
+                    writes.unlinkEdge(itemId, action.propertyKey, action.targetId)
+                }
         }
     }
 
-    private fun choose(propertyKey: String, keys: List<String>) =
-        write(propertyKey, mapOf(propertyKey to choiceValue(keys))) { project.offerClose(propertyKey, keys) }
+    private fun choose(propertyKey: String, keys: List<String>, shown: Map<String, FieldValue?>?) =
+        write(propertyKey, mapOf(propertyKey to choiceValue(keys)), shown) { project.offerClose(propertyKey, keys) }
+
+    /** An own write left the relation [key] with [targets]; only one that holds a single target is compared. */
+    private fun seenTargets(key: String, targets: List<RelationTarget>) = seen(key, FieldValue.Targets(targets))
 
     private fun navigate(action: ItemAction.Navigate) {
         when (action) {
@@ -256,24 +302,66 @@ class ItemViewModel internal constructor(
 
     /**
      * Writes [changes] of the item; a property the person cannot edit (system-owned, derived) is refused. [afterDone]
-     * runs once the write went through, before the item is read again.
+     * runs once the write went through, before the item is read again. [shown] is what the person saw of the item when
+     * that is not what it holds now.
      */
-    private fun write(propertyKey: String?, changes: Map<String, FieldValue?>, afterDone: () -> Unit = {}) {
+    private fun write(
+        propertyKey: String?,
+        changes: Map<String, FieldValue?>,
+        shown: Map<String, FieldValue?>? = waited?.shown,
+        afterDone: () -> Unit = {},
+    ) {
         val current = detail
         if (current == null || changes.isEmpty()) return
-        if (readOnly && changes.keys.any { current.database.property(it)?.personal != true }) return
+        if (readOnly && changes.keys.any { current.database.property(it)?.personal != true }) {
+            return refusedToViewer(propertyKey)
+        }
         if (changes.keys.any { isBlocked(current, it) }) {
             update { it.copy(writeFailure = ItemWriteFailure(propertyKey, FailureKind.REJECTED)) }
         } else {
             val before = changes.mapValues { (key, _) -> current.item.values[key] }
-            val recorded: () -> Unit = {
+            val recorded: (Any?) -> Unit = {
                 afterDone()
+                waiting.written(changes)
                 undo?.edited(current.database, itemId, before, changes)
             }
+            val over = shownInstead(current, changes.keys, shown)
             mutate(propertyKey, choice = false, afterDone = recorded) {
-                writes.update(current.database, itemId, current.item.version, changes)
+                writes.update(current.database, itemId, current.item.version, changes, over)
             }
         }
+    }
+
+    /** The values the item is shown with, and in the property of [edit] the one its person began to type over. */
+    private fun shownFor(edit: ItemAction.Edit): Map<String, FieldValue?>? =
+        detail?.let { it.item.values + edit.typedOver(it.database) }
+
+    /** What the person saw when they made [edit], whose turn it is: kept since when it waited. */
+    private fun seenBy(edit: ItemAction.Edit): Map<String, FieldValue?>? =
+        if (waited == null) shownFor(edit) else waited?.shown
+
+    /** What [shown] holds of the properties [keys] when [current] holds something else in one of them, else `null`. */
+    private fun shownInstead(
+        current: ItemDetail,
+        keys: Set<String>,
+        shown: Map<String, FieldValue?>? = waited?.shown,
+    ): Map<String, FieldValue?>? = shown?.let { keys.associateWith(shown::get) }
+        ?.takeIf { seen -> seen.any { (key, value) -> value != current.item.values[key] } }
+
+    /** The target of the relation [propertyKey] the person saw, `null` when the item was not read with the relation. */
+    private fun shownTarget(propertyKey: String): ShownTarget? {
+        val values = waited?.shown ?: detail?.item?.values
+        return (values?.get(propertyKey) as? FieldValue.Targets)?.let { ShownTarget(it.targets.firstOrNull()?.id) }
+    }
+
+    /**
+     * The person became a viewer of the space while their edit of [propertyKey] waited: it is said to be refused, as a
+     * [choice] one or as any other. An edit that did not wait is one the screen no longer offers.
+     */
+    private fun refusedToViewer(propertyKey: String?, choice: Boolean = false) {
+        if (waited == null) return
+        val failure = ItemWriteFailure(propertyKey, FailureKind.REJECTED)
+        update { if (choice) it.copy(choiceFailure = failure) else it.copy(writeFailure = failure) }
     }
 
     /** [fields] as the item's detail shows them to a member who can only read, or can write again. */
@@ -290,28 +378,30 @@ class ItemViewModel internal constructor(
      * item again so its values, origins and version are the server's. A refused write reads it again too: the usual
      * refusal is a version another writer (Semp filling in a new book) moved on, and the person's next attempt must
      * carry the version the server has now. The failure of a [choice] write is its [ItemState.choiceFailure], and
-     * [afterDone] runs when the write went through.
+     * [afterDone] gets what the write that went through answered.
      */
     private fun mutate(
         propertyKey: String?,
         choice: Boolean = false,
-        afterDone: () -> Unit = {},
+        afterDone: (Any?) -> Unit = {},
         call: suspend () -> RepositoryResult<Any?>,
     ) {
         writeRuns = true
         unsettled = true
         update {
-            if (waited) it.copy(saving = true) else it.copy(saving = true, writeFailure = null, choiceFailure = null)
+            val next = it.copy(saving = true)
+            if (waited != null) next else next.copy(writeFailure = null, choiceFailure = null)
         }
         writeJob = viewModelScope.launch {
             val result = answer(call)
             ensureActive()
             writeRuns = false
-            if (result is Answer.Rejected) {
-                val failure = ItemWriteFailure(propertyKey, result.kind)
-                update { if (choice) it.copy(choiceFailure = failure) else it.copy(writeFailure = failure) }
-            } else {
-                afterDone()
+            when (result) {
+                is Answer.Rejected -> {
+                    val failure = ItemWriteFailure(propertyKey, result.kind)
+                    update { if (choice) it.copy(choiceFailure = failure) else it.copy(writeFailure = failure) }
+                }
+                is Answer.Done -> afterDone(result.value)
             }
             load(quiet = true)
         }
@@ -348,6 +438,23 @@ private fun ItemAction.editsOthers(): Boolean = when (this) {
     is ItemAction.Edit.ToggleChoice,
     -> false
 }
+
+/** The property the edit is of, `null` for the title. */
+private val ItemAction.Edit.key: String?
+    get() = when (this) {
+        is ItemAction.Edit.Rename -> null
+        is ItemAction.Edit.SetText -> propertyKey
+        is ItemAction.Edit.SetNumber -> propertyKey
+        is ItemAction.Edit.SetFlag -> propertyKey
+        is ItemAction.Edit.SetMembers -> propertyKey
+        is ItemAction.Edit.SetChoices -> propertyKey
+        is ItemAction.Edit.ToggleChoice -> propertyKey
+        is ItemAction.Edit.Choice -> propertyKey
+        is ItemAction.Edit.Unlink -> propertyKey
+        is ItemAction.Edit.Relink -> propertyKey
+        is ItemAction.Edit.AddTarget -> propertyKey
+        is ItemAction.Edit.RemoveTarget -> propertyKey
+    }
 
 /** The user ids an item names: the members of its member properties, its creator and who last changed it. */
 private fun CollectionItem.mentionedUsers(): List<String> =

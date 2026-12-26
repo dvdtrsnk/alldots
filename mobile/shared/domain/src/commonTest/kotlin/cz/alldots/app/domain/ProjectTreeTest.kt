@@ -207,3 +207,24 @@ class ProjectTreeTest {
         assertEquals(listOf("other"), tree.moveTargetsOf("plain"))
     }
 }
+
+class ProjectTreeTenantTest {
+    @Test fun `a reference says where the project lives, whether it is the shared root and whether it is read-only`() {
+        val tree = ProjectTree.of(
+            listOf(
+                ProjectNode("root", "Root", null, tenant = Tenant.Space("s"), shared = true, readOnly = true),
+                ProjectNode("sub", "Sub", "root", tenant = Tenant.Space("s"), readOnly = true),
+                ProjectNode("own", "Own", null),
+            ),
+        )
+
+        assertEquals(ProjectRef("root", "Root", spaceId = "s", isShared = true, readOnly = true), tree.refOf("root"))
+        assertEquals(
+            ProjectRef("sub", "Sub", parentId = "root", ancestors = listOf("Root"), spaceId = "s", readOnly = true),
+            tree.refOf("sub"),
+        )
+        assertEquals(ProjectRef("own", "Own"), tree.refOf("own"))
+        assertEquals(Tenant.Space("s"), tree.refOf("sub")?.tenant)
+        assertEquals(Tenant.Personal, tree.refOf("own")?.tenant)
+    }
+}

@@ -188,6 +188,8 @@ export interface RelationEdgeWriteHookContext {
   lockMode?: "nowait";
   /** Set by `createRelationIfAbsentWithClient` alone: a stored edge is left as it is, metadata included. */
   insertOnly?: true;
+  /** No edge is written after the hooks: a hook only judges the edge and changes nothing. */
+  checkOnly?: true;
 }
 
 export type RelationEdgeWriteHook = (context: RelationEdgeWriteHookContext) => Promise<void>;

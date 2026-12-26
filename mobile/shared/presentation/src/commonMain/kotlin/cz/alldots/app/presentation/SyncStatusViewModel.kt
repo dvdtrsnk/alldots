@@ -24,9 +24,18 @@ import kotlin.time.Duration.Companion.seconds
 enum class RefusedChangeKind { CREATED, CHANGED, DELETED, OTHER }
 
 /**
+ * One property that a refused change of a space did not write, since another member wrote it: what the [property] is
+ * called, what the change set ([mine]) and what the other member has there ([theirs]). A text is empty for no value;
+ * both are `null` for values that have no words, of which the list shows the property alone.
+ */
+data class RefusedValueRow(val property: String, val mine: String?, val theirs: String?)
+
+/**
  * A change the server refused: [id] names it for [SyncStatusAction.Retry] and [SyncStatusAction.Discard], [title] is
  * what its item is called when the device knew it, [kind] what it did, [reason] why it was refused. [inboxItem] is set
- * for a change of a captured Inbox item that was refused because its card is in a space.
+ * for a change of a captured Inbox item that was refused because its card is in a space, and [values] are what a change
+ * of a space did not write over another member's. [text] is what the person wrote in a page that the server never took,
+ * and only a change with [canRetry] can be sent again.
  */
 data class RefusedChangeRow(
     val id: String,
@@ -34,6 +43,9 @@ data class RefusedChangeRow(
     val kind: RefusedChangeKind,
     val reason: FailureKind,
     val inboxItem: InboxItemRefusal? = null,
+    val values: List<RefusedValueRow> = emptyList(),
+    val text: String? = null,
+    val canRetry: Boolean = true,
 )
 
 /**
@@ -120,6 +132,9 @@ private fun RefusedChange.toRow() = RefusedChangeRow(
     },
     reason = reason,
     inboxItem = inboxItem,
+    values = values.map { RefusedValueRow(it.property, it.mine, it.theirs) },
+    text = text,
+    canRetry = canRetry,
 )
 
 /** How long the connection must stay lost before the window says it is offline. */

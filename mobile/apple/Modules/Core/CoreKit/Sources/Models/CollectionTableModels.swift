@@ -102,8 +102,9 @@ extension CollectionAction {
         case sort(ColumnSort?)
         /// Writes what the person typed into a text, link, date, time or number property of every item, read by the
         /// property's kind: an empty text clears it, and one that is no such value changes nothing. Of the title, a
-        /// blank text changes nothing.
-        case setText(itemIds: [String], propertyKey: String, text: String)
+        /// blank text changes nothing. `shown` is the text the person began to type over, by the id of each item that
+        /// shows another one by now.
+        case setText(itemIds: [String], propertyKey: String, text: String, shown: [String: String] = [:])
         case setNumber(itemIds: [String], propertyKey: String, number: Double?)
         case setFlag(itemIds: [String], propertyKey: String, isOn: Bool)
         case setChoices(itemIds: [String], propertyKey: String, keys: [String])

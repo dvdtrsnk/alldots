@@ -1,4 +1,5 @@
 import type { Pool, PoolClient } from "pg";
+import { REALTIME_CHANNEL } from "@alldots/shared";
 import { withheldInvalidations, type GatedInvalidation } from "../appModules/withheldInvalidations.js";
 
 /** How long a logged change stays readable; a client whose cursor is older reads everything again. */
@@ -54,6 +55,23 @@ export async function publishWithChangeLog(
   );
 }
 
+const RESET_MESSAGE_TYPE = "reset";
+
+/**
+ * Logs that every device of the tenant in scope has to read everything again, for a change of so many rows that naming
+ * each would help nobody: a catch-up that reads the logged message answers `reset`. The sync server passes the message
+ * itself on to no socket, so a connected device learns of it at its next catch-up.
+ */
+export async function publishSyncReset(client: PoolClient): Promise<void> {
+  await publishWithChangeLog(client, REALTIME_CHANNEL, JSON.stringify({ type: RESET_MESSAGE_TYPE }), {
+    recipientUserId: null,
+  });
+}
+
+function isReset(message: unknown): boolean {
+  return typeof message === "object" && message !== null && "type" in message && message.type === RESET_MESSAGE_TYPE;
+}
+
 /** One change a client reads: what changed, by the identifiers a frame of `WS /api/sync` names. */
 export interface SyncChange {
   scope: string;
@@ -68,7 +86,8 @@ export interface SyncChange {
 
 /**
  * The answer of `GET /api/sync/changes`. `reset` tells the client to read everything again, because its cursor is
- * missing, in the future, expired or too far behind; `changes` is then empty. `cursor` is what the client sends next time.
+ * missing, in the future, expired or too far behind, or because a logged change says so; `changes` is then empty.
+ * `cursor` is what the client sends next time.
  */
 export interface SyncChangesAnswer {
   cursor: string;
@@ -159,8 +178,8 @@ function gatedOf(scope: string, record: Record<string, unknown>): GatedInvalidat
  * `LATE_COMMIT_MARGIN_SECONDS` before that time, those that name a database or an item a disabled app module closes
  * or hides left out. A cursor is a time, in microseconds since the epoch, so it tells nothing about the changes of
  * other tenants. A missing `since`, one later than now or so old that the retention may have dropped what it reads
- * again, and a catch-up over `MAX_SYNC_CHANGE_ROWS` rows or `MAX_SYNC_CHANGES` changes answer `reset`. The cursor is
- * the time the read began.
+ * again, a catch-up over `MAX_SYNC_CHANGE_ROWS` rows or `MAX_SYNC_CHANGES` changes and one that reads a reset of
+ * `publishSyncReset` answer `reset`. The cursor is the time the read began.
  */
 export async function readSyncChangesSince(
   client: PoolClient,
@@ -189,7 +208,7 @@ export async function readSyncChangesSince(
       LIMIT $4`,
     [anchor, userId, LATE_COMMIT_MARGIN_SECONDS, MAX_SYNC_CHANGE_ROWS + 1],
   );
-  if (rows.length > MAX_SYNC_CHANGE_ROWS) return reset;
+  if (rows.length > MAX_SYNC_CHANGE_ROWS || rows.some((row) => isReset(row.message))) return reset;
   const { rows: pages } = await client.query<PageRow>(
     `SELECT DISTINCT d.item_id, i.database_id
        FROM docs d JOIN items i ON i.id = d.item_id

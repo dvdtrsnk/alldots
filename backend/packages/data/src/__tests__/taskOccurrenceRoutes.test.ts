@@ -574,7 +574,7 @@ describe("POST /api/tasks/series/:seriesId/occurrences/:date (issue #1720)", () 
 
     const { seriesId, currentId } = await series();
     await runInTenant(tenant, () =>
-      createTaskRecurrenceClearRouteHandler(pool)({ params: { id: currentId }, body: undefined, identity }),
+      createTaskRecurrenceClearRouteHandler(pool)({ params: { id: currentId }, body: undefined, req: {}, identity }),
     );
     await expect(post(seriesId, "2026-10-20", { status: "done" })).rejects.toBeInstanceOf(NotFoundError);
     expect(await occurrences(seriesId)).toEqual([]);
@@ -755,7 +755,12 @@ describe("POST /api/tasks/series/:seriesId/occurrences/:date (issue #1720)", () 
       [
         () =>
           runInTenant(tenant, () =>
-            createTaskRecurrenceClearRouteHandler(pool)({ params: { id: currentId }, body: undefined, identity }),
+            createTaskRecurrenceClearRouteHandler(pool)({
+              params: { id: currentId },
+              body: undefined,
+              req: {},
+              identity,
+            }),
           ),
         () => post(seriesId, TODAY, { status: "done" }),
       ],

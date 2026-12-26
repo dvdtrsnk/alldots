@@ -209,6 +209,29 @@ class DeviceNotificationsTest {
         for ((payload, target) in cases) assertEquals(target, notifications.target(payload), "$payload")
     }
 
+    @Test fun `a tapped link of the sharing names the invitations the project or the projects`() {
+        val cases: List<Pair<Map<String, String>, NotificationTarget?>> = listOf(
+            mapOf("link_href" to "?page=project-invitations") to NotificationTarget.ProjectInvitations,
+            mapOf("link_href" to "?page=project&id=P1&space=S1") to NotificationTarget.Project("P1", "S1"),
+            mapOf("link_href" to "/?space=S1&id=P1&page=project", "space_id" to "S9") to
+                NotificationTarget.Project("P1", "S1"),
+            mapOf("link_href" to "?page=projects") to NotificationTarget.Projects,
+            mapOf("link_href" to "?page=project&space=S1") to null,
+            mapOf("link_href" to "?page=project&id=P1") to null,
+            mapOf("link_href" to "?page=project&id=&space=S1") to null,
+            mapOf("link_href" to "?page=project&id=P1&space=") to null,
+            mapOf("link_href" to "?page=project&id= &space=S1") to null,
+            mapOf("link_href" to "?page=project") to null,
+            mapOf("link_href" to "?page=projects-archive") to null,
+            mapOf("link_href" to "?page=space-invitations") to NotificationTarget.Spaces,
+            mapOf("link_href" to "?page=spaces") to NotificationTarget.Spaces,
+            mapOf("event_id" to "e1", "link_href" to "?page=projects") to NotificationTarget.Event("e1"),
+            mapOf("link_href" to "?page=projects&approvalRequestId=A1") to NotificationTarget.Approval("A1"),
+        )
+        val notifications = notifications()
+        for ((payload, target) in cases) assertEquals(target, notifications.target(payload), "$payload")
+    }
+
     @Test fun `a tapped approval names the request and the space it is in`() {
         val chat = "?page=semp-chats&tab=semp&approvalRequestId=A1"
         val cases: List<Pair<Map<String, String>, NotificationTarget?>> = listOf(

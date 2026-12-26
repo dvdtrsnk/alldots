@@ -22,8 +22,8 @@ const STATUS_KEYS: Record<AdminAccountSummary["status"], MessageKey> = {
 const REFUSAL_KEYS: ReadonlyMap<string, MessageKey> = new Map([
   // The change would leave no active admin.
   ["last_admin", "admin.accounts.lastAdmin"],
-  // The account to delete owns a space with another active member.
-  ["space_ownership_pending", "admin.accounts.spaceOwnershipPending"],
+  // The account to delete shares a project with another active member.
+  ["space_ownership_pending", "admin.accounts.sharedProjectsPending"],
 ]);
 
 type RowAction = "suspend" | "reactivate" | "changeRole" | "delete";

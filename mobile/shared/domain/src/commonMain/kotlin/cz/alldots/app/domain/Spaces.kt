@@ -3,13 +3,20 @@ package cz.alldots.app.domain
 import cz.alldots.app.core.SpaceRefusal
 import cz.alldots.app.core.SpaceRole
 
-/** A shared space the person is an active member of, with their [role] in it; [locale] is `cs` or `en`. */
+/** The project a shared space holds. */
+data class SpaceProject(val id: String, val name: String)
+
+/**
+ * A shared space the person is an active member of, with their [role] in it; [locale] is `cs` or `en`. [project] is
+ * the project the space holds, `null` for a space made by hand.
+ */
 data class Space(
     val id: String,
     val role: SpaceRole,
     val timezone: String,
     val name: String,
     val locale: String,
+    val project: SpaceProject? = null,
 )
 
 /** Whether a member belongs to the space now, left it, or was removed from it. */
@@ -33,7 +40,10 @@ data class SpaceInvitation(
     val expiresAt: String,
 )
 
-/** An invitation addressed to the person, which they accept or decline. */
+/**
+ * An invitation addressed to the person, which they accept or decline. [project] is the project it invites to, `null`
+ * for a space made by hand; [spaceName] is empty when the server names neither.
+ */
 data class SpaceInvitationOffer(
     val id: String,
     val spaceName: String,
@@ -41,7 +51,17 @@ data class SpaceInvitationOffer(
     val role: SpaceRole,
     val createdAt: String,
     val expiresAt: String,
+    val project: SpaceProject? = null,
 )
+
+/** What an accepted invitation gave the person access to. */
+data class AcceptedInvitation(val spaceId: String, val project: SpaceProject)
+
+/**
+ * The person's switch of a space, [writeThrough]: whether other members' changes of an event bound to their calendar
+ * reach it, and how many events of the space live in their connected calendar ([connectedEvents]).
+ */
+data class CalendarWriteThrough(val writeThrough: Boolean, val connectedEvents: Int)
 
 /** The fields of a space's profile to change; a `null` field stays as it is. */
 data class SpaceProfileChange(
@@ -113,17 +133,18 @@ interface SpacesRepository {
     /** Ends the person's calendar feed link of the space. */
     suspend fun revokeFeedLink(spaceId: String): RepositoryResult<SpaceOutcome<Unit>>
 
-    /** The person's switch: whether other members' changes of an event bound to their calendar reach it. */
-    suspend fun writeThrough(spaceId: String): RepositoryResult<SpaceOutcome<Boolean>>
+    /** The person's switch and how many events of the space it is about. */
+    suspend fun writeThrough(spaceId: String): RepositoryResult<SpaceOutcome<CalendarWriteThrough>>
 
-    /** Owner or editor only: sets the person's switch of the space and answers its new value. */
-    suspend fun setWriteThrough(spaceId: String, on: Boolean): RepositoryResult<SpaceOutcome<Boolean>>
+    /** Owner or editor only: sets the person's switch of the space and answers it. */
+    suspend fun setWriteThrough(spaceId: String, on: Boolean): RepositoryResult<SpaceOutcome<CalendarWriteThrough>>
 
     suspend fun leave(spaceId: String): RepositoryResult<SpaceOutcome<Unit>>
 
     suspend fun offers(): RepositoryResult<List<SpaceInvitationOffer>>
 
-    suspend fun accept(invitationId: String): RepositoryResult<SpaceOutcome<Unit>>
+    /** Answers the space and the project, or `null` when the server does not name them. */
+    suspend fun accept(invitationId: String): RepositoryResult<SpaceOutcome<AcceptedInvitation?>>
 
     suspend fun decline(invitationId: String): RepositoryResult<SpaceOutcome<Unit>>
 }

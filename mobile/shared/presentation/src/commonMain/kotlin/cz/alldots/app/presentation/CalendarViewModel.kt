@@ -149,8 +149,9 @@ class CalendarViewModel internal constructor(
         if (entry != null && target != null && entry.isEditable) {
             val schedule = ScheduleEditing.toDay(entry.schedule, target)
             if (schedule != entry.schedule) {
-                queued(entry.id, null, CalendarPlacing(entry.id, schedule, following = false)) { current, _ ->
-                    edit.reschedule(current, schedule).then { undo?.rescheduled(current, schedule) }
+                val from = scheduleShown(entry.id)
+                queued(entry.id, null, CalendarPlacing(entry.id, schedule, following = false, from)) { current, _ ->
+                    move(current, schedule, from)
                 }
             }
         }
@@ -184,8 +185,9 @@ class CalendarViewModel internal constructor(
             CalendarClipboardMode.CUT -> {
                 // The item as the window shows it now: it may have changed since it was cut.
                 if (entryOf(entry.id) != null) {
-                    queued(entry.id, null, CalendarPlacing(entry.id, schedule, following = false)) { current, _ ->
-                        edit.reschedule(current, schedule).then { undo?.rescheduled(current, schedule) }
+                    val from = scheduleShown(entry.id)
+                    queued(entry.id, null, CalendarPlacing(entry.id, schedule, following = false, from)) { current, _ ->
+                        move(current, schedule, from)
                     }
                 } else {
                     write { edit.reschedule(entry, schedule).then { undo?.rescheduled(entry, schedule) } }

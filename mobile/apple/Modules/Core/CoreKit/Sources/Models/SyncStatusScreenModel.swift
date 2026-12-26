@@ -9,9 +9,27 @@ public enum RefusedChangeKind: Equatable, Sendable {
     case other
 }
 
+/// One property a refused change of a space did not write, since another member wrote it: what the property is called,
+/// what the change set (`mine`) and what the other member has there (`theirs`). A text is empty for no value; both are
+/// `nil` for values without words.
+public struct RefusedValue: Equatable, Sendable {
+
+    public let property: String
+    public let mine: String?
+    public let theirs: String?
+
+    public init(property: String, mine: String?, theirs: String?) {
+        self.property = property
+        self.mine = mine
+        self.theirs = theirs
+    }
+}
+
 /// A change the server refused: `id` names it for a retry or a discard, `title` is what its item is called when the
 /// device knew it, `kind` what it did and `reason` why the server refused it. `inboxItem` is set for a change of a
-/// captured Inbox item that was refused because its card is in a space.
+/// captured Inbox item that was refused because its card is in a space, and `values` are what a change of a space did
+/// not write over another member's. `text` is what the person wrote and no server holds, and `canRetry` whether the
+/// change can be sent once more.
 public struct RefusedChange: Equatable, Sendable, Identifiable {
 
     public let id: String
@@ -19,19 +37,28 @@ public struct RefusedChange: Equatable, Sendable, Identifiable {
     public let kind: RefusedChangeKind
     public let reason: FailureKind
     public let inboxItem: InboxItemRefusal?
+    public let values: [RefusedValue]
+    public let text: String?
+    public let canRetry: Bool
 
     public init(
         id: String,
         title: String?,
         kind: RefusedChangeKind,
         reason: FailureKind,
-        inboxItem: InboxItemRefusal? = nil
+        inboxItem: InboxItemRefusal? = nil,
+        values: [RefusedValue] = [],
+        text: String? = nil,
+        canRetry: Bool = true
     ) {
         self.id = id
         self.title = title
         self.kind = kind
         self.reason = reason
         self.inboxItem = inboxItem
+        self.values = values
+        self.text = text
+        self.canRetry = canRetry
     }
 }
 

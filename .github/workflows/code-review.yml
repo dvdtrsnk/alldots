@@ -86,7 +86,7 @@ jobs:
           repository: dvdtrsnk/code-review-bot
           # The code-review Check Run is required on `develop`; keep its producer
           # stable so a bot default-branch change cannot rename that context.
-          ref: eecbec8c18a17f800b4962a675df4809b825a4be
+          ref: d77d5f9b9710239dcc8a2a96d9a0e26a4085e116
           token: ${{ secrets.CODE_REVIEW_BOT_TOKEN }}
           path: .code-review-bot
 
@@ -131,6 +131,9 @@ jobs:
           # ANTHROPIC_API_KEY stores the Claude Code OAuth token used by the CLI;
           # the secret name predates this workflow and cannot be renamed here.
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.ANTHROPIC_API_KEY }}
+          # A second account's credential. The bot repeats a call on it when the first
+          # one is out of usage or rejected, and fails only when neither works.
+          CRB_CLAUDE_CREDENTIAL_2: ${{ secrets.CRB_CLAUDE_CREDENTIAL_2 }}
           # develop -> main is a release promotion, not a feature review: switch
           # to the bot's release-readiness rules (migrations/config/rollback/
           # security) instead of re-running the standard per-platform review

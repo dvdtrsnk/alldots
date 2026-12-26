@@ -157,7 +157,7 @@ final class NoteKeyboardHoldTests: XCTestCase {
                 )
             ),
             router: NoSubpagesRouter(),
-            onTextChanged: { _ in }
+            onTextChanged: { _, _ in }
         )
     }
 

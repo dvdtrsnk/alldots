@@ -1,6 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import type { Pool } from "pg";
 import { currentTenantScope, runAsSystem, runInTenant } from "@alldots/shared";
+import { getTenantKind } from "../auth/usersStore.js";
 import { withTransaction } from "../db/pool.js";
 import { listItems } from "../chokePoint/itemsStore.js";
 import {
@@ -140,7 +141,11 @@ export function createMailLiveSyncRoot(
         do {
           const nextCursor = cursor;
           cursor = await withTransaction(pool, async (client) => {
-            mailboxesDatabaseId ??= (await resolveMailModuleIds(client)).mailboxesDatabaseId;
+            if (mailboxesDatabaseId === undefined) {
+              // A space has no mail databases, so resolving them would only fail.
+              if ((await getTenantKind(client)) === "space") return null;
+              mailboxesDatabaseId = (await resolveMailModuleIds(client)).mailboxesDatabaseId;
+            }
             const page = await listItems(client, mailboxesDatabaseId, { cursor: nextCursor ?? undefined });
             for (const item of page.items) {
               // A failed statement aborts the whole transaction in Postgres; the savepoint keeps one bad account from

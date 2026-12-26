@@ -19,6 +19,9 @@ sealed interface TasksAction {
      * chosen project and the count beside each project of the filter follow it.
      */
     data class SetIncludeSubprojects(val include: Boolean) : TasksAction
+
+    /** Narrows the list to the tasks assigned to the person, or stops to. */
+    data class SetAssignedToMeOnly(val only: Boolean) : TasksAction
     data object ClearFilters : TasksAction
 
     /** Loads the tasks again behind the failure screen. */
@@ -42,9 +45,10 @@ sealed interface TasksAction {
 
     /**
      * The writes of one gesture, such as the fields of a card that was closed: one undo takes them all back. Only the
-     * actions that write a task count.
+     * actions that write a task count. [shown] is what the card showed of its task when it was opened, passed when the
+     * list shows the task otherwise by now.
      */
-    data class Batch(val actions: List<TasksAction>) : TasksAction
+    data class Batch(val actions: List<TasksAction>, val shown: ShownTask? = null) : TasksAction
 
     /** Makes the task a subtask of the task shown above it on its level, when it [TaskRow.canIndent]. */
     data class IndentTask(val taskId: String) : TasksAction
@@ -62,6 +66,15 @@ sealed interface TasksAction {
 
     /** `null` takes the task out of its project. */
     data class MoveToProject(val taskId: String, val projectId: String?) : TasksAction
+
+    /** Assigns a task of a shared project to the members [userIds], to nobody when it is empty. */
+    data class SetAssignees(val taskId: String, val userIds: List<String>) : TasksAction
+
+    /** Moves the task the shown offer is about. */
+    data object ConfirmMove : TasksAction
+
+    /** Takes down what is shown of a move and drops the moves that wait for it. */
+    data object DismissMove : TasksAction
 
     /**
      * The task dragged to the group [section], between the shown tasks [afterTaskId] and [beforeTaskId] (`null` at the
@@ -105,10 +118,23 @@ sealed interface TasksAction {
         val projectId: String?,
         val flagged: Boolean,
         val openDetails: Boolean,
+        /** Whom the person assigned the task to; `null` when they did not choose. */
+        val assignees: List<String>? = null,
     ) : TasksAction
     data class OpenDetails(val taskId: String) : TasksAction
     data object DismissNotice : TasksAction
 }
+
+/** What a task's card shows of the task it is opened on, in the fields a person changes there. */
+data class ShownTask(
+    val title: String,
+    val notes: String,
+    val date: String?,
+    val timeFrom: String?,
+    val timeTo: String?,
+    val projectId: String?,
+    val flagged: Boolean,
+)
 
 sealed interface TasksEffect {
     /** Opens the task; a task of a shared space opens in the space [spaceId]. */

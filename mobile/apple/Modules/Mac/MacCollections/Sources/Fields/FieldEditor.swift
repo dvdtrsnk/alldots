@@ -56,8 +56,9 @@ private extension FieldEditor {
         case .select, .multiSelect:
             ChoiceEditor(field: field, store: store, save: save, commit: commit, close: close)
         case .date:
-            DateEditor(selected: selectedDay) { iso in
-                commit(.setText(propertyKey: field.propertyKey, text: iso ?? ""))
+            DateEditor(selected: selectedDay) { day, shown in
+                let key = field.propertyKey
+                commit(FieldDraft.edit(picking: day, over: shown, propertyKey: key, content: field.content))
                 close()
             }
         case .relation:
@@ -108,9 +109,10 @@ private struct LongTextEditor: View {
             }
             .macSavesOnLeaving {
                 guard draft != original else { return }
-                original = draft
+                defer { original = draft }
                 let edit = FieldDraft.edit(
                     saving: draft,
+                    over: original,
                     propertyKey: field.propertyKey,
                     content: field.content,
                     format: FieldFormat()

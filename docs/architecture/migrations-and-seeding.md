@@ -96,12 +96,14 @@ creates, for one tenant, the records the rest of the system assumes exist:
   heartbeats, via the `seed/seed*.ts` functions);
 - then the default Inbox item types (`seedDefaultInboxItemTypes`).
 
-A `provisioning` tenant becomes `active` only after all of it succeeded.
+A `provisioning` tenant becomes `active` only after all of it succeeded. Provisioning
+never activates the space of a shared project ([tenancy-and-security.md](tenancy-and-security.md#project-spaces)).
 
 What the seed creates depends on the tenant kind. The list above is a personal tenant's; a space gets the smaller
 seed described in [tenancy-and-security.md](tenancy-and-security.md#space-provisioning) and no default Inbox
 types. `provisionTenant` and `seedSystem` take the System settings time zone of a new space as an option, and a
-space the deploy seed completes starts in the default time zone.
+space the deploy seed completes starts in the default time zone. A project space without a profile is not seeded there
+but left to its transfer.
 
 ### How it runs
 

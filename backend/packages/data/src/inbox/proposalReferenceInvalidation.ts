@@ -1,8 +1,14 @@
 import type { PoolClient } from "pg";
-import type { ItemDeleteHook, ItemRestoreHook, ItemUpdateHook } from "../chokePoint/hooks.js";
-import { ForbiddenError } from "../errors.js";
+import type { ItemCreateHook, ItemDeleteHook, ItemRestoreHook, ItemUpdateHook } from "../chokePoint/hooks.js";
+import { ConflictError, ForbiddenError } from "../errors.js";
 import { getDatabaseByModuleId } from "../chokePoint/databasesStore.js";
-import { getItemById, getItemsByIdsIncludingDeleted } from "../chokePoint/itemsStore.js";
+import {
+  getItemById,
+  getItemsByIdsIncludingDeleted,
+  holdItems,
+  setTrashedItemProperty,
+  updateItemProperties,
+} from "../chokePoint/itemsStore.js";
 import { updateItemWithClient } from "../chokePoint/itemWrites.js";
 import { listPropertiesByDatabase } from "../chokePoint/propertiesStore.js";
 import { PROCESSING_PROPOSALS_MODULE_ID } from "../seed/inboxPipelineKeys.js";
@@ -11,14 +17,16 @@ import type { ItemRow } from "../types.js";
 import { publishInboxCardChange } from "./inboxCardsRealtime.js";
 import { storedEnvelopeStillValid, type InvalidReason } from "./inboxTickAction.js";
 import { enqueueJournalInboxRecomputeForProposal } from "./journalInboxCompute.js";
+import { readConfirmationResults, type ConfirmationResult } from "./proposalActions.js";
 import { appendHistoryEntry } from "./proposalHistory.js";
 import { parseStoredProposalEnvelope } from "./proposalEnvelope.js";
 import { envelopeReferencesOf, isCardBeingConfirmed } from "./proposalReferences.js";
 
 // Invalidates open proposals referring to an item that was archived or deleted, and reopens them when it comes back.
-// The hooks run in the transaction of the item write, so card changes commit or roll back with it. Cards are found via
-// their stored `referencedItemIds` and `items_props_gin`, never by scanning; cards another transaction locked are
-// skipped rather than waited for.
+// The hooks run in the transaction of the item write, so card changes commit or roll back with it. They find cards via
+// the stored `referencedItemIds` and `items_props_gin`, never by scanning, and skip cards another transaction locked
+// rather than wait for them. The move of a shared project instead reads every live card once and waits for its lock,
+// since each that names a moved item has to be settled.
 
 export interface ProposalReferenceConfig {
   processingProposalsDatabaseId: string;
@@ -165,6 +173,178 @@ export async function restoreProposalsForItem(
     await enqueueJournalInboxRecomputeForProposal(client, card.id);
   }
 }
+
+/** The statuses of a card that waits for no decision any more. */
+const DECIDED_STATUSES: readonly unknown[] = ["confirmed", "rejected"];
+
+/** The live cards that name one of `itemIds` as a target or a result, in id order. */
+export async function listProposalsNamingItems(client: PoolClient, itemIds: readonly string[]): Promise<string[]> {
+  const config = await readConfig(client);
+  if (!config) return [];
+  const { rows } = await client.query<{ id: string }>(
+    `SELECT DISTINCT card.id FROM items card
+      CROSS JOIN LATERAL (
+        SELECT card.properties ->> 'resultItemId' AS id
+        UNION ALL
+        SELECT jsonb_array_elements_text(card.properties -> 'referencedItemIds')
+         WHERE jsonb_typeof(card.properties -> 'referencedItemIds') = 'array'
+        UNION ALL
+        SELECT jsonb_array_elements(card.properties -> 'results') ->> 'itemId'
+         WHERE jsonb_typeof(card.properties -> 'results') = 'array'
+      ) named
+      WHERE card.tenant_id = app_tenant_default() AND card.database_id = $1 AND card.deleted_at IS NULL
+        AND lower(named.id) = ANY($2::text[])
+      ORDER BY card.id`,
+    [config.processingProposalsDatabaseId, itemIds],
+  );
+  return rows.map((row) => row.id);
+}
+
+/**
+ * Locks the cards of `listProposalsNamingItems` in id order and waits for a confirm that holds one. A confirm locks its
+ * card before the items it writes, so the caller locks the items after this; a card written in between is then found by
+ * listing them again.
+ */
+export async function lockProposalsNamingItems(client: PoolClient, itemIds: readonly string[]): Promise<string[]> {
+  const { rows } = await client.query<{ id: string }>(
+    "SELECT id FROM items WHERE tenant_id = app_tenant_default() AND id = ANY($1::uuid[]) ORDER BY id FOR NO KEY UPDATE",
+    [await listProposalsNamingItems(client, itemIds)],
+  );
+  return rows.map((row) => row.id);
+}
+
+/**
+ * Settles the locked cards `cardIds` of items that move with a shared project to the space `spaceId`: a confirmed one
+ * says of each moved result where it is, an open one is closed with the reason `projectShared`, since its decision
+ * would be about an item of another tenant. Runs no write hooks, which nothing of a move does.
+ */
+export async function settleProposalsOfSharedProject(
+  client: PoolClient,
+  cardIds: readonly string[],
+  itemIds: readonly string[],
+  spaceId: string,
+): Promise<void> {
+  const config = await readConfig(client);
+  if (!config) return;
+  const moved = new Set(itemIds);
+  for (const cardId of cardIds) {
+    const card = await getItemById(client, config.processingProposalsDatabaseId, cardId);
+    if (!card) throw new Error("A locked proposal is gone");
+    const target = DECIDED_STATUSES.includes(card.properties.status) ? undefined : movedReferenceOf(card, moved);
+    const patch =
+      target === undefined ? resultsInSpace(card, moved, spaceId) : await closedAsShared(client, card, target);
+    if (patch === null) continue;
+    await updateItemProperties(client, {
+      databaseId: config.processingProposalsDatabaseId,
+      itemId: card.id,
+      propertiesPatch: patch,
+    });
+    publishInboxCardChange(client, card.id, patch.status === undefined ? "updated" : "closed");
+    await enqueueJournalInboxRecomputeForProposal(client, card.id);
+  }
+}
+
+/**
+ * The results that name the space of a project that came back are in this tenant again. A card closed because the
+ * project was shared stays closed. Runs no write hooks, which nothing of a move does.
+ */
+export async function settleProposalsOfReturnedProject(client: PoolClient, spaceId: string): Promise<void> {
+  const config = await readConfig(client);
+  if (!config) return;
+  const { rows } = await client.query<{ id: string }>(
+    `SELECT id FROM items
+      WHERE tenant_id = app_tenant_default() AND database_id = $1
+        AND properties -> 'results' @> jsonb_build_array(jsonb_build_object('spaceId', $2::text))
+      ORDER BY id FOR NO KEY UPDATE`,
+    [config.processingProposalsDatabaseId, spaceId],
+  );
+  for (const { id } of rows) {
+    const card = await getItemById(client, config.processingProposalsDatabaseId, id);
+    if (!card) throw new Error("A locked proposal is gone");
+    const results = readConfirmationResults(card.properties).map(({ spaceId: named, ...result }) =>
+      named === spaceId ? result : { ...result, ...(named === undefined ? {} : { spaceId: named }) },
+    );
+    if (card.deletedAt) {
+      // A card in the trash is in no inbox and no journal, so nothing is told about it.
+      await setTrashedItemProperty(client, config.processingProposalsDatabaseId, card.id, "results", results);
+      continue;
+    }
+    await updateItemProperties(client, {
+      databaseId: config.processingProposalsDatabaseId,
+      itemId: card.id,
+      propertiesPatch: { results },
+    });
+    publishInboxCardChange(client, card.id, "updated");
+    await enqueueJournalInboxRecomputeForProposal(client, card.id);
+  }
+}
+
+function resultsInSpace(
+  card: ItemRow,
+  moved: ReadonlySet<string>,
+  spaceId: string,
+): { results: ConfirmationResult[]; status?: undefined } | null {
+  const results = readConfirmationResults(card.properties);
+  const next = results.map((result) =>
+    result.spaceId === undefined && moved.has(result.itemId) ? { ...result, spaceId } : result,
+  );
+  return next.every((result, index) => result === results[index]) ? null : { results: next };
+}
+
+function movedReferenceOf(card: ItemRow, moved: ReadonlySet<string>): string | undefined {
+  return itemIdsOf(card.properties.referencedItemIds).find((id) => moved.has(id));
+}
+
+async function closedAsShared(
+  client: PoolClient,
+  card: ItemRow,
+  itemId: string,
+): Promise<{ status: "rejected"; invalidReason: InvalidReason; history: unknown }> {
+  const [item] = await getItemsByIdsIncludingDeleted(client, [itemId]);
+  return {
+    status: "rejected",
+    invalidReason: {
+      code: "projectShared",
+      field: fieldOfReference(card, itemId),
+      itemId,
+      label: item ? await reasonLabelOf(client, item) : "",
+    },
+    history: appendHistoryEntry(card.properties.history, "The project this proposal refers to is shared.", "ai", {
+      kind: "rejected",
+    }),
+  };
+}
+
+/**
+ * Holds the items a card newly names, which no foreign key ties to it, and refuses an item that is not there: it was
+ * purged or left the tenant since the proposal was made. Runs after the card's own write, so the card is locked first.
+ */
+async function holdReferencedItems(client: PoolClient, next: unknown, stored: unknown): Promise<void> {
+  const known = new Set(itemIdsOf(stored));
+  const named = [...new Set(itemIdsOf(next))].filter((id) => !known.has(id));
+  const held = await holdItems(client, named);
+  if (held.length !== named.length) throw new ConflictError("The proposal names an item that is gone");
+}
+
+function itemIdsOf(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  return value.filter((id): id is string => typeof id === "string").map((id) => id.toLowerCase());
+}
+
+export const proposalReferenceHoldCreateHook: ItemCreateHook = async ({ client, database, properties }) => {
+  if (database.ownerModuleId !== PROCESSING_PROPOSALS_MODULE_ID) return;
+  await holdReferencedItems(client, properties.referencedItemIds, undefined);
+};
+
+export const proposalReferenceHoldUpdateHook: ItemUpdateHook = async ({
+  client,
+  database,
+  propertiesPatch,
+  previous,
+}) => {
+  if (database.ownerModuleId !== PROCESSING_PROPOSALS_MODULE_ID) return;
+  await holdReferencedItems(client, propertiesPatch.referencedItemIds, previous?.referencedItemIds);
+};
 
 /** `null` for a tenant whose Inbox pipeline is not seeded. */
 async function readConfig(client: PoolClient): Promise<ProposalReferenceConfig | null> {

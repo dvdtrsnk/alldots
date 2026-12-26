@@ -15,12 +15,14 @@ import cz.alldots.app.domain.onCalendarOf
  * A move or a delete the calendar shows before the server has answered it: the item [itemId] at [schedule], and with
  * [following] every later occurrence of its series moved by as many days and given the same times; without a
  * [schedule] the item, and with [following] every later occurrence of its series, is gone. [shownFromRead] is the first
- * read of the window that can show the write as the server holds it, `null` while the write has not answered.
+ * read of the window that can show the write as the server holds it, `null` while the write has not answered. [from] is
+ * where a move found the item.
  */
 internal class CalendarPlacing(
     val itemId: String,
     val schedule: CalendarSchedule?,
     val following: Boolean,
+    val from: CalendarSchedule? = null,
 ) {
     var shownFromRead: Int? = null
 }
@@ -56,6 +58,9 @@ internal class CalendarWritesShown {
     private var window: Triple<CalendarWindow, CalendarDay, CalendarDay>? = null
     private var reads = 0
 
+    /** Where an item was before a move that was not made, by the item and the place it was moved to. */
+    private val notMade = mutableMapOf<Pair<String, CalendarSchedule?>, CalendarSchedule>()
+
     /** The number of a read of the window that starts now. */
     fun nextRead(): Int = ++reads
 
@@ -72,12 +77,17 @@ internal class CalendarWritesShown {
     /** The write of [placing] answered: the next read of the window shows it as the server holds it. */
     fun written(placing: CalendarPlacing?) {
         placing?.shownFromRead = reads + 1
+        placing?.let { notMade -= it.itemId to it.schedule }
     }
+
+    /** Where the item [itemId], shown at [at] when it was moved, was before the moves to there that were not made. */
+    fun before(itemId: String, at: CalendarSchedule): CalendarSchedule = notMade[itemId to at] ?: at
 
     /** Stops drawing [placing], whose write did not happen: the days without it, `null` when nothing changed. */
     fun unplace(placing: CalendarPlacing?): List<CalendarDayState>? {
         val before = placings
         placings = placings.filterNot { it === placing }
+        placing?.from?.let { notMade[placing.itemId to placing.schedule] = before(placing.itemId, it) }
         return days.takeIf { placings.size != before.size }
     }
 
@@ -170,17 +180,26 @@ internal class CalendarWritesShown {
         creations = creations.filterNot { it.entry.tenant == tenant }
     }
 
-    /** The days of the window shown with everything still drawn ahead of it, `null` before a window is shown. */
-    private val days: List<CalendarDayState>?
+    /** Where the item [itemId] of the window is drawn, `null` when the window does not hold it. */
+    fun scheduleOf(itemId: String): CalendarSchedule? = drawn.orEmpty().firstOrNull { it.id == itemId }?.schedule
+
+    /** The entries of the window shown with everything still drawn ahead of it, `null` before a window is shown. */
+    private val drawn: List<CalendarEntry>?
         get() {
-            val (shownWindow, from, to) = window ?: return null
+            val shownWindow = window?.first ?: return null
             val read = shownWindow.timeline.entries
             val readKeys = read.map(keyOf).toSet()
             val created = creations.map { it.entry.onCalendarOf(shownWindow.calendars) }
                 .filter { keyOf(it) !in readKeys }
-            val entries = (read + created).placedBy(listOfNotNull(asked).let { placings + it })
+            return (read + created).placedBy(listOfNotNull(asked).let { placings + it })
                 .let { placed -> editings.fold(placed) { drawn, editing -> drawn.editedBy(editing, keyOf) } }
-            return dayStatesOf(entries, from, to, CalendarColors(shownWindow.calendars), keyOf)
+        }
+
+    /** The days of the window shown with everything still drawn ahead of it, `null` before a window is shown. */
+    private val days: List<CalendarDayState>?
+        get() {
+            val (shownWindow, from, to) = window ?: return null
+            return dayStatesOf(drawn.orEmpty(), from, to, CalendarColors(shownWindow.calendars), keyOf)
         }
 }
 

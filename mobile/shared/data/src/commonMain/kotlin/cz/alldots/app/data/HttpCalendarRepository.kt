@@ -88,18 +88,25 @@ class HttpCalendarRepository(
         }
     }
 
-    override suspend fun reschedule(entry: CalendarEntry, schedule: CalendarSchedule): RepositoryResult<Unit> =
-        patch(entry, schedule.toProperties(entry.kind))
+    override suspend fun reschedule(
+        entry: CalendarEntry,
+        schedule: CalendarSchedule,
+        over: CalendarSchedule?,
+    ): RepositoryResult<Unit> = patch(entry, schedule.toProperties(entry.kind), over?.toProperties(entry.kind))
 
-    override suspend fun setTaskDone(entry: CalendarEntry, done: Boolean): RepositoryResult<Unit> {
+    override suspend fun setTaskDone(entry: CalendarEntry, done: Boolean, over: String?): RepositoryResult<Unit> {
         val status = if (done) CalendarEntry.STATUS_DONE else CalendarEntry.STATUS_OPEN
-        return patch(entry, buildJsonObject { put("status", JsonPrimitive(status)) })
+        return patch(entry, statusProperties(status), over?.let(::statusProperties))
     }
 
-    override suspend fun skipTask(entry: CalendarEntry): RepositoryResult<Unit> =
-        patch(entry, buildJsonObject { put("status", JsonPrimitive(CalendarEntry.STATUS_WONT_DO)) })
+    override suspend fun skipTask(entry: CalendarEntry, over: String?): RepositoryResult<Unit> =
+        patch(entry, statusProperties(CalendarEntry.STATUS_WONT_DO), over?.let(::statusProperties))
 
-    override suspend fun skipTaskInEvent(task: CalendarEntry, event: CalendarEntry): RepositoryResult<Unit> {
+    override suspend fun skipTaskInEvent(
+        task: CalendarEntry,
+        event: CalendarEntry,
+        over: String?,
+    ): RepositoryResult<Unit> {
         val storedTask = stored(task)
         val storedEvent = stored(event)
         return when {
@@ -110,6 +117,7 @@ class HttpCalendarRepository(
                     HttpMethod.Put,
                     "/api/tasks/${storedTask.value.id}/completed-in-event/${storedEvent.value.id}",
                     body = """{"status":"wontDo"}""",
+                    shown = over?.let { ShownValues(over = statusProperties(it)) },
                 ).ignoreBody().alsoChanged()
             else -> RepositoryResult.Failure(FailureKind.INVALID_DATA)
         }
@@ -152,7 +160,11 @@ class HttpCalendarRepository(
         }
     }
 
-    override suspend fun completeTaskInEvent(task: CalendarEntry, event: CalendarEntry): RepositoryResult<Unit> {
+    override suspend fun completeTaskInEvent(
+        task: CalendarEntry,
+        event: CalendarEntry,
+        over: String?,
+    ): RepositoryResult<Unit> {
         val storedTask = stored(task)
         val storedEvent = stored(event)
         return when {
@@ -162,6 +174,7 @@ class HttpCalendarRepository(
                 api.send(
                     HttpMethod.Put,
                     "/api/tasks/${storedTask.value.id}/completed-in-event/${storedEvent.value.id}",
+                    shown = over?.let { ShownValues(over = statusProperties(it)) },
                 ).ignoreBody().alsoChanged()
             else -> RepositoryResult.Failure(FailureKind.INVALID_DATA)
         }
@@ -212,10 +225,15 @@ class HttpCalendarRepository(
      * starting on [schedule]'s day, and then gives that series [schedule]'s times, against the version the split
      * answered. A split of the first occurrence answers the series itself, which then moves as a whole. Answers the
      * series the split answered.
+     *
+     * In a space the person saw the schedule of the entry, or [over], which they moved it from. An occurrence stored on
+     * its own may have a schedule of its own, so what the device last knew of the series stands in its place, taken
+     * before the split; only with nothing kept of the series it is the entry's.
      */
     override suspend fun rescheduleFollowing(
         entry: CalendarEntry,
         schedule: CalendarSchedule,
+        over: CalendarSchedule?,
     ): RepositoryResult<String> {
         val series = entry.seriesId
         val occurrence = entry.occurrenceDate
@@ -226,16 +244,19 @@ class HttpCalendarRepository(
             put("from", JsonPrimitive(occurrence.toString()))
             put("to", JsonPrimitive(schedule.date.toString()))
         }
+        val known = if (entry.isVirtualOccurrence) null else api.lastKnown(series)
+        val shown = known ?: (over ?: entry.schedule).toProperties(CalendarEntryKind.EVENT)
         val split = api.send(HttpMethod.Post, "/api/events/series/$series/split", body = body.toString())
             .decode<CalendarStoredItem>()
         return when (split) {
             is RepositoryResult.Failure -> split
             is RepositoryResult.Content -> {
-                val patch = ApiJson.encodeToString(
-                    CalendarPatchRequest(schedule.toProperties(CalendarEntryKind.EVENT), split.value.version),
-                )
-                api.send(HttpMethod.Patch, "/api/items/${split.value.id}", body = patch).ignoreBody().alsoChanged()
-                    .map { split.value.id }
+                val properties = schedule.toProperties(CalendarEntryKind.EVENT)
+                val patch = ApiJson.encodeToString(CalendarPatchRequest(properties, split.value.version))
+                val first = if (known != null) split.value.properties else properties
+                val seen = ShownValues(over = shown.movedTo(first, properties.keys))
+                api.send(HttpMethod.Patch, "/api/items/${split.value.id}", body = patch, shown = seen)
+                    .ignoreBody().alsoChanged().map { split.value.id }
             }
         }
     }
@@ -250,7 +271,8 @@ class HttpCalendarRepository(
 
     /**
      * Creates the item in one request. The chosen calendar of an event is an initial relation, because the server
-     * links an event created without one to the default calendar, and an event has one calendar only.
+     * links an event created without one to the default calendar, and an event has one calendar only. The project is
+     * one too, so the item is never there without it.
      */
     private suspend fun createIn(
         databaseId: String,
@@ -258,7 +280,11 @@ class HttpCalendarRepository(
         draft: NewCalendarItem,
     ): RepositoryResult<String> {
         val calendar = draft.calendarId.takeIf { draft.kind == CalendarEntryKind.EVENT }
-        val relations = calendar?.let { listOf(CalendarCreateRelation(CALENDAR_RELATION, listOf(it))) }
+        val relations = listOfNotNull(
+            calendar?.let { CalendarCreateRelation(CALENDAR_RELATION, listOf(it)) },
+            draft.projectId?.let { CalendarCreateRelation(WorkKeys.PROJECT, listOf(it)) },
+        ).ifEmpty { null }
+
         val values = personal.split(databaseKey, draft.toProperties())
         val body = ApiJson.encodeToString(CalendarCreateRequest(values.shared, relations))
         val created = api.send(
@@ -297,16 +323,23 @@ class HttpCalendarRepository(
     }
 
     /**
-     * Patches the stored item of [entry] with [properties], against the version the timeline gave; an entry that
-     * came without a version (a task listed inside an event) is patched without the check.
+     * Patches the stored item of [entry] with [properties], against the version the timeline gave; the server refuses
+     * the change of an entry that came without a version (a task listed inside an event). [over] holds what the person
+     * saw where the change writes, when the kept answers do not tell.
      */
-    private suspend fun patch(entry: CalendarEntry, properties: JsonObject): RepositoryResult<Unit> =
+    private suspend fun patch(
+        entry: CalendarEntry,
+        properties: JsonObject,
+        over: JsonObject? = null,
+    ): RepositoryResult<Unit> =
         when (val item = stored(entry)) {
             is RepositoryResult.Failure -> item
             is RepositoryResult.Content -> {
                 val version = item.value.version.takeIf { it.isNotEmpty() }
                 val body = ApiJson.encodeToString(CalendarPatchRequest(properties, version))
-                api.send(HttpMethod.Patch, "/api/items/${item.value.id}", body = body).ignoreBody().alsoChanged()
+                val shown = over?.let { ShownValues(over = it) }
+                api.send(HttpMethod.Patch, "/api/items/${item.value.id}", body = body, shown = shown)
+                    .ignoreBody().alsoChanged()
             }
         }
 
@@ -333,6 +366,8 @@ class HttpCalendarRepository(
     private data class StoredRef(val id: String, val version: String)
 }
 
+private fun statusProperties(status: String) = buildJsonObject { put("status", JsonPrimitive(status)) }
+
 private fun RepositoryResult<TimelineResponse>.toTimeline(tenant: Tenant): RepositoryResult<CalendarTimeline> =
     when (this) {
         is RepositoryResult.Failure -> this
@@ -345,6 +380,7 @@ private fun NewCalendarItem.toProperties(): JsonObject = buildJsonObject {
     schedule.timeFrom?.let { put("timeFrom", JsonPrimitive(it.toString())) }
     schedule.timeTo?.let { put("timeTo", JsonPrimitive(it.toString())) }
     notes?.let { put("description", JsonPrimitive(it)) }
+    assignees?.let { put(WorkKeys.ASSIGNEES, JsonArray(it.map(::JsonPrimitive))) }
     if (kind == CalendarEntryKind.EVENT) {
         schedule.endDate?.let { put("endDate", JsonPrimitive(it.toString())) }
         place?.let { put("place", JsonPrimitive(it)) }

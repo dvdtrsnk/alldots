@@ -100,21 +100,31 @@ internal class ItemsApi(private val api: AuthenticatedApi) {
         return api.send(HttpMethod.Get, "/api/items/$itemId", query).decode()
     }
 
-    /** A request of an arbitrary authenticated path, for the few reads that are not item reads. */
+    /** Whether the calls are for a space, where a change is compared with what its person saw. */
+    val inSpace: Boolean get() = api.spaceId != null
+
+    /** The properties of the item [itemId] of a space as the device last knew them ([AuthenticatedApi.lastKnown]). */
+    suspend fun lastKnown(itemId: String): JsonObject? = api.lastKnown(itemId)
+
+    /**
+     * A request of an arbitrary authenticated path, for the few reads that are not item reads. [shown] is what the
+     * person saw where a write of a space writes.
+     */
     suspend fun send(
         method: HttpMethod,
         path: String,
         query: List<Pair<String, String>> = emptyList(),
         body: JsonElement? = null,
-    ): ApiResponse = api.send(method, path, query, body?.toString())
+        shown: ShownValues? = null,
+    ): ApiResponse = api.send(method, path, query, body?.toString(), shown = shown)
 
     /** Waits until the writes of the device reached the server, no longer than any read that follows writes does. */
     suspend fun written() {
         api.offline?.writes?.drained()
     }
 
-    private companion object {
-        const val DATABASE_PAGE_SIZE = "200"
+    companion object {
+        private const val DATABASE_PAGE_SIZE = "200"
         const val PAGE_SIZE = 200
         const val MAX_ITEMS = 1_000
     }

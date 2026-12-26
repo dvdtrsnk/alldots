@@ -3,7 +3,7 @@ import type { Pool } from "pg";
 import { runAsSystem, runDetachedAsSystem, runInTenant } from "@alldots/shared";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { getSourceOfTruthBinding, setFollowerRole } from "../calendar/calendarBindingStore.js";
-import { CalendarSyncReauthorizationRequiredError } from "../calendar/sync/adapter.js";
+import { CalendarSyncProviderError, CalendarSyncReauthorizationRequiredError } from "../calendar/sync/adapter.js";
 import { withTransaction } from "../db/pool.js";
 import { activateMembership } from "../tenancy/membershipsStore.js";
 import { leaveSpace } from "../tenancy/spaceMembers.js";
@@ -33,6 +33,22 @@ vi.mock("../calendar/sync/boundEventPairing.js", async (importOriginal) => {
       LOOKUP.toCome -= 1;
       if (LOOKUP.toCome === 0) await LOOKUP.after();
       return found;
+    },
+  };
+});
+
+const BINDING_READ = vi.hoisted(() => ({ after: null as (() => Promise<void>) | null }));
+
+vi.mock("../calendar/calendarBindingStore.js", async (importOriginal) => {
+  const original = await importOriginal<typeof import("../calendar/calendarBindingStore.js")>();
+  return {
+    ...original,
+    insertActiveSpaceEventBinding: async (...args: Parameters<typeof original.insertActiveSpaceEventBinding>) => {
+      const read = await original.insertActiveSpaceEventBinding(...args);
+      const { after } = BINDING_READ;
+      BINDING_READ.after = null;
+      await after?.();
+      return read;
     },
   };
 });
@@ -209,7 +225,7 @@ describe.each(SETUPS)("a merged copy that is the source, $how", (setup) => {
     await worlds.pass(world.a);
     expect((await inSpace(eventId)).timeFrom).toBe("12:30");
     world.a.fake.deleteEvent("other", "moved-again");
-    await worlds.pass(world.a);
+    await worlds.settle(world, [world.a]);
     expect(await isCancelled(eventId)).toBe(true);
   });
 });
@@ -262,9 +278,8 @@ describe("the new copy of a merged source", () => {
       clear(a, "other");
       if (byPush) {
         expect(await worlds.push(world, a, eventId)).toEqual({ kind: "waiting", code: "remoteEventGone" });
-        await runAccountSyncPass(pool, a.tenantId, a.accountId, { registry: () => withoutDeletions(a.fake) });
         expect(await activeBindings(world, eventId)).toContain("a other sourceOfTruth merged private");
-        await worlds.push(world, a, eventId);
+        await runAccountSyncPass(pool, a.tenantId, a.accountId, { registry: () => withoutDeletions(a.fake) });
       } else {
         await worlds.pass(a);
       }
@@ -286,7 +301,7 @@ describe("the new copy of a merged source", () => {
     await worlds.pass(world.a);
     expect(await activeBindings(world, eventId)).toContain("a feed observer merged private");
     clear(world.a, "other");
-    await worlds.pass(world.a);
+    await worlds.settle(world, [world.a]);
     expect(await isCancelled(eventId)).toBe(true);
     expect(await activeBindings(world, eventId)).toEqual([]);
   });
@@ -766,5 +781,151 @@ describe("a series", () => {
     await expectSourceIn(world, seriesId, "other");
     expect((await inSpace(seriesId)).place).toBe("Attic");
     expect(await shown(world)).toEqual(["2026-12-02 09:00", `${CHANGED} 16:00`, `${LATER} 09:00`]);
+  });
+});
+
+describe("the deletion of a merged source whose member has the event elsewhere", () => {
+  /** An editor changes and trashes the Event, though the source's member lets nobody write through their calendar. */
+  async function expectChangeable(world: BoundWorld, eventId: string): Promise<void> {
+    await worlds.writeThrough(world, world.a, false);
+    await worlds.edit(world, world.owner, eventId, { place: "Roof" });
+    expect((await worlds.stored(eventId)).properties.place).toBe("Roof");
+    await worlds.trash(world, world.owner, eventId);
+    expect((await worlds.stored(eventId)).deleted).toBe(true);
+  }
+
+  it.each(["afterLookup", "afterBindingRead"] as const)(
+    "brings what changed with the move when the pass of the other account overlaps, %s",
+    async (point) => {
+      const { world, eventId } = await mergedSource();
+      const { a, owner } = world;
+      const second = await worlds.secondAccount(a, "side");
+      second.fake.putEvent("side", lunch("same", UID));
+      await worlds.pass(second);
+      a.fake.deleteEvent("other", "copy");
+      second.fake.deleteEvent("side", "same");
+      second.fake.putEvent("side", lunch("moved", OWN_UID, { timeFrom: "11:00" }));
+      let between: string[] = [];
+      const overlap = async () => {
+        await worlds.pass(a);
+        between = await activeBindings(world, eventId);
+      };
+      if (point === "afterLookup") afterLookup(1, overlap);
+      else BINDING_READ.after = overlap;
+      await worlds.pass(second);
+      expect(between).toEqual(["owner work observer private", "a side sourceOfTruth private"]);
+      await worlds.settle(world, [a, second]);
+
+      await worlds.edit(world, owner, eventId, { place: "Roof" });
+      expect((await worlds.push(world, second, eventId)).kind).toBe("sent");
+      expect((await worlds.stored(eventId)).properties).toMatchObject({ timeFrom: "11:00", place: "Roof" });
+      expect(second.fake.event("side", "moved").fields).toMatchObject({ timeFrom: "11:00", place: "Roof" });
+    },
+  );
+
+  it.each([
+    { listed: "after", ends: "moves to it" },
+    { listed: "before", ends: "ends" },
+  ])("$ends when a personal copy was listed $listed the merged one became the source", async ({ listed }) => {
+    const world = await worlds.newWorld();
+    const { a, b, owner, space } = world;
+    const eventId = await worlds.attachRemote(world, b, lunch("lunch", UID));
+    a.fake.putEvent("other", lunch("copy", OWN_UID));
+    await worlds.pass(a);
+    await worlds.acceptMerge(a, eventId);
+    owner.fake.putEvent("work", lunch("followed", UID));
+    await worlds.pass(owner);
+    const list = async () => {
+      a.fake.putEvent("spare", lunch("moved", OWN_UID));
+      await worlds.pass(a);
+    };
+    if (listed === "before") await list();
+    await runAsSystem("test", () => leaveSpace(pool, space, b.userId));
+    if (listed === "after") await list();
+    expect(await activeBindings(world, eventId)).toContain("a other sourceOfTruth merged private");
+    a.fake.deleteEvent("other", "copy");
+    await worlds.settle(world, [a]);
+
+    expect(await isCancelled(eventId)).toBe(false);
+    if (listed === "after") {
+      expect(await activeBindings(world, eventId)).toEqual([
+        "owner work observer private",
+        "a spare sourceOfTruth merged private",
+      ]);
+      return;
+    }
+    expect(await activeBindings(world, eventId)).toEqual(["owner work sourceOfTruth private"]);
+    expect(await worlds.personalEventCount(a, "Lunch")).toBe(1);
+    await expectChangeable(world, eventId);
+  });
+
+  it.each([["same", "follows"] as const, ["follows", "same"] as const])(
+    "gives the new copy to its Event when two copies of that calendar go too, %s named first",
+    async (...deleted) => {
+      const elsewhere = await worlds.newWorld();
+      const newer = await worlds.newWorld();
+      const { a } = elsewhere;
+      await runAsSystem("test", () =>
+        withTransaction(pool, (client) => activateMembership(client, newer.space, a.userId, "editor")),
+      );
+      const theirs = { name: "Their lunch" };
+      a.fake.putEvent("spare", lunch("follows", OWN_UID, theirs));
+      const { world, eventId } = await mergedSource(LUNCHES, NO_SOURCE, { ...newer, a });
+      const otherId = await worlds.attachRemote(elsewhere, elsewhere.b, lunch("lunch-b", OWN_UID, theirs));
+      await runQueuedPairingJobs(admin, pool, elsewhere.space);
+      a.fake.putEvent("spare", lunch("same", UID));
+      await worlds.pass(a);
+      expect(await activeBindings(elsewhere, otherId)).toContain("a spare observer private");
+      expect(await activeBindings(world, eventId)).toContain("a spare observer private");
+
+      for (const id of deleted) a.fake.deleteEvent("spare", id);
+      a.fake.deleteEvent("other", "copy");
+      a.fake.putEvent("spare", lunch("moved", OWN_UID));
+      await worlds.settle([world, elsewhere], [a]);
+
+      expect(await isCancelled(eventId)).toBe(false);
+      expect(await activeBindings(world, eventId)).toEqual([
+        "owner work observer private",
+        "a spare sourceOfTruth private",
+      ]);
+      expect(await isCancelled(otherId)).toBe(false);
+      expect(await activeBindings(elsewhere, otherId)).toEqual(["b work sourceOfTruth"]);
+    },
+  );
+
+  it.each([false, true])(
+    "lets the Event stand with the member's invitation beside the new copy: %s",
+    async (invited) => {
+      const { world, eventId } = await mergedSource();
+      const { a } = world;
+      if (invited) {
+        a.fake.putEvent("spare", { ...lunch("invited", UID), ...INVITED });
+        await worlds.pass(a);
+        expect(await activeBindings(world, eventId)).toContain("a spare attendee private");
+      }
+      a.fake.putEvent("spare", lunch("moved", OWN_UID));
+      a.fake.deleteEvent("other", "copy");
+      await worlds.settle(world, [a]);
+
+      expect(await isCancelled(eventId)).toBe(false);
+      if (invited) await expectChangeable(world, eventId);
+    },
+  );
+
+  it("lets the Event stand when the pass that decides brings the new copy, and the one before it failed", async () => {
+    const { world, eventId } = await mergedSource();
+    const { a } = world;
+    a.fake.putEvent("spare", { ...lunch("invited", UID), ...INVITED });
+    await worlds.pass(a);
+    a.fake.deleteEvent("other", "copy");
+    await worlds.pass(a);
+    a.fake.failNext = new CalendarSyncProviderError("providerUnavailable");
+    await expect(worlds.pass(a)).rejects.toThrow("providerUnavailable");
+    a.fake.putEvent("spare", lunch("moved", OWN_UID));
+    await worlds.pass(a);
+
+    expect(await worlds.heldCopies(a)).toEqual([]);
+    expect(await isCancelled(eventId)).toBe(false);
+    await expectChangeable(world, eventId);
   });
 });

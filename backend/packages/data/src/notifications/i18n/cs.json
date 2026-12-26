@@ -83,6 +83,7 @@
   "calendarChange.cancelled.allDayByPerson": "{person} zrušil(a) {event}, {day}",
   "calendarChange.summary.few": "{count} změny",
   "calendarChange.summary.many": "{count} změn",
+  "calendarChange.seriesSplit": "Sdílená událost {event} teď končí dřív. Řada, která na ni navazuje, je jen ve vašem kalendáři",
   "calendarChange.weekday.mon": "po",
   "calendarChange.weekday.tue": "út",
   "calendarChange.weekday.wed": "st",
@@ -90,5 +91,10 @@
   "calendarChange.weekday.fri": "pá",
   "calendarChange.weekday.sat": "so",
   "calendarChange.weekday.sun": "ne",
-  "calendarChange.overwritten": "Vaši změnu události {event} přepsala změna provedená jinde"
+  "calendarChange.overwritten": "Vaši změnu události {event} přepsala změna provedená jinde",
+  "calendarChange.replaced": "Změna události {event} ve vašem kalendáři nahradila v prostoru: {values}",
+  "calendarChange.value.text": "„{value}“",
+  "calendarChange.value.rule": "{value}",
+  "calendarChange.value.timed": "{day} {time}",
+  "calendarChange.value.allDay": "{day}"
 }

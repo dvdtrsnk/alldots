@@ -6,12 +6,14 @@ public enum ItemDetailsAction: Equatable, Sendable {
     case loadChoices
     /// Narrows the projects to pick from to those whose path ("Parent > Child") holds the text, ignoring case.
     case searchProjects(String)
-    case setTitle(String)
+    /// `shown` is what the field showed when typing began, `nil` when it is the title the sheet shows; the same holds
+    /// for the other texts that are written when their field is left.
+    case setTitle(String, shown: String? = nil)
     case toggleDone
     /// The quick second tap on the check mark: the task will not be done.
     case skip
-    case setDescription(String)
-    case setPlace(String)
+    case setDescription(String, shown: String? = nil)
+    case setPlace(String, shown: String? = nil)
     case setFlagged(Bool)
     /// How a task reminds of itself at its time; an event and a task without a day ignore it.
     case setReminder(TaskReminder)
@@ -27,8 +29,9 @@ public enum ItemDetailsAction: Equatable, Sendable {
     case setAllDay(Bool)
     /// A preset; `custom` is set with `setRepeatRule`.
     case setRepeat(TaskRepeat)
-    /// A rule the person composed in the custom repeat editor.
-    case setRepeatRule(RepeatRule)
+    /// A rule the person composed in the custom repeat editor, which opened on the `repeatRevision` of the state; `nil`
+    /// for the repeat shown.
+    case setRepeatRule(RepeatRule, revision: Int? = nil)
     /// Moves a repeating task to its next day without keeping this one, unlike `skip` (won't do).
     case skipOccurrence
     /// Tracks the repeating task as a habit, or stops; a task that does not repeat starts repeating every day.
@@ -43,8 +46,9 @@ public enum ItemDetailsAction: Equatable, Sendable {
     case selectProject(String?)
     case togglePerson(String)
     case removeFile(String)
-    /// Assigns a task of a space to exactly these members (user ids), from the member picker; none clears it.
-    case setAssignees([String])
+    /// Assigns a task of a space to exactly these members (user ids), from the member picker; none clears it. `shown`
+    /// are the ones the picker opened with.
+    case setAssignees([String], shown: [String]? = nil)
     /// Minutes before its start an event alerts, the member's own for an event of a space; `nil` is no alert.
     case setAlert(Int?)
     /// Minutes of travel before an event, the member's own for an event of a space; `nil` is none.
@@ -66,7 +70,7 @@ public enum ItemDetailsAction: Equatable, Sendable {
     /// the first such time after the start, or on the last day of an event of a day or longer.
     case setEnd(date: String?, time: String?)
     /// The link of an event; empty is none.
-    case setUrl(String)
+    case setUrl(String, shown: String? = nil)
     /// Puts an event on the calendar.
     case selectCalendar(String)
     /// Moves the item to the trash.
@@ -102,6 +106,10 @@ public enum ItemDetailsAction: Equatable, Sendable {
     case dismissMerge(proposalId: String)
     /// Closes the message of the merge state's refusal.
     case dismissMergeRefusal
+    /// Moves the item the shown offer is about to the other tenant.
+    case confirmMove
+    /// Takes down what is shown of a move.
+    case dismissMove
 }
 
 public enum ItemDetailsEffect: Equatable, Sendable {
@@ -112,4 +120,6 @@ public enum ItemDetailsEffect: Equatable, Sendable {
     case showPerson(personId: String)
     /// The personal event moved or was merged into the space, where it is the event `eventId`: the sheet closes.
     case sharedToSpace(spaceId: String, eventId: String)
+    /// The item is in another tenant now, `spaceId` `nil` for the personal one: the sheet is replaced.
+    case moved(itemId: String, spaceId: String?)
 }

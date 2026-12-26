@@ -7,6 +7,7 @@ import cz.alldots.app.domain.NoOfflineStatus
 import cz.alldots.app.domain.OfflineStatus
 import cz.alldots.app.domain.OfflineStatusSource
 import cz.alldots.app.domain.RefusedChange
+import cz.alldots.app.domain.RefusedValue
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.advanceTimeBy
@@ -80,6 +81,21 @@ class SyncStatusViewModelTest : MainDispatcherTest() {
         vm.close()
     }
 
+    @Test fun `a listed text reaches the row whole with whether it can be sent again`() = runTest(dispatcher) {
+        val text = "First line\nSecond line\n".repeat(40)
+        source.status.value = OfflineStatus(
+            offline = false,
+            waiting = 0,
+            failed = 2,
+            refused = listOf(REFUSED.copy(text = text, canRetry = false), REFUSED.copy(id = "w2", text = text)),
+        )
+        val vm = SyncStatusViewModel(source)
+        runCurrent()
+        assertEquals(listOf(text, text), vm.state.value.refused.map { it.text })
+        assertEquals(listOf(false, true), vm.state.value.refused.map { it.canRetry })
+        vm.close()
+    }
+
     @Test fun `a connection lost for less than a second never shows offline`() = runTest(dispatcher) {
         val vm = SyncStatusViewModel(source)
         runCurrent()
@@ -150,6 +166,30 @@ class SyncStatusViewModelTest : MainDispatcherTest() {
         )
         vm.close()
     }
+
+    @Test fun `a refused change of a space shows what it wanted and what another member has there`() =
+        runTest(dispatcher) {
+            val values = listOf(
+                Triple("Name", "Mine", "Eva's"),
+                Triple("Date", "2026-12-24 09:00", "2026-12-25 10:00"),
+                Triple("Status", "Done", "In progress"),
+                Triple("Project", "Garden", ""),
+                Triple("Repeat", null, null),
+            )
+            source.status.value = OfflineStatus(
+                offline = false,
+                waiting = 0,
+                failed = 1,
+                refused = listOf(REFUSED.copy(values = values.map { RefusedValue(it.first, it.second, it.third) })),
+            )
+            val vm = SyncStatusViewModel(source)
+            runCurrent()
+            assertEquals(
+                values.map { RefusedValueRow(it.first, it.second, it.third) },
+                vm.state.value.refused.single().values,
+            )
+            vm.close()
+        }
 
     @Test fun `retrying or discarding a refused change hands its id over and the state follows`() =
         runTest(dispatcher) {

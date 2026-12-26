@@ -1316,6 +1316,7 @@ describe("the shape of space_event_bindings", () => {
     );
     expect(rows.map((row) => `${row.column_name}:${row.is_nullable}`)).toEqual([
       "calendar_item_id:NO",
+      "cancellation:YES",
       "created_at:NO",
       "ended_at:YES",
       "event_id:NO",
@@ -1330,7 +1331,7 @@ describe("the shape of space_event_bindings", () => {
     ]);
   });
 
-  it("names its indexes: the id key, one active binding per member and calendar, one active source of truth", async () => {
+  it("names its indexes: the id key alone and with its tenant, one active binding per member and calendar, one active source of truth", async () => {
     const { rows } = await admin.query<{ indexname: string; indexdef: string }>(
       `SELECT indexname, indexdef FROM pg_indexes
         WHERE schemaname = 'public' AND tablename = 'space_event_bindings' ORDER BY indexname`,
@@ -1340,10 +1341,12 @@ describe("the shape of space_event_bindings", () => {
       "space_event_bindings_event_idx",
       "space_event_bindings_pkey",
       "space_event_bindings_source_uq",
+      "space_event_bindings_tenant_id_id_uq",
       "space_event_bindings_user_idx",
     ]);
     const byName = new Map(rows.map((row) => [row.indexname, row.indexdef]));
     expect(byName.get("space_event_bindings_pkey")).toContain("(id)");
+    expect(byName.get("space_event_bindings_tenant_id_id_uq")).toMatch(/UNIQUE.*\(tenant_id, id\)$/);
     expect(byName.get("space_event_bindings_active_uq")).toMatch(
       /UNIQUE.*\(tenant_id, event_id, user_id, calendar_item_id\) WHERE \(state = 'active'::text\)/,
     );

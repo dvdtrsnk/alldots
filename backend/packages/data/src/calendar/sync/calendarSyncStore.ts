@@ -1,16 +1,18 @@
 // The calendar sync's side tables: `calendar_account_sync_state` (per account), `calendar_remote_state` (per account
-// calendar) and `event_remote_state` (per synced Event). This module is their only writer, and the only one that moves
-// an Event's remote state into `bound_event_remote_state`, which it reads, writes the provider's answers of and deletes.
+// calendar) and `event_remote_state` (per synced Event). This module writes them, moves an Event's remote state into
+// `bound_event_remote_state`, and reads that one, writes the provider's answers there and deletes from it. The marks of
+// held deletions there, and the times from which passes read an account, are written by `heldDeletionStore.ts`.
+import { randomBytes } from "node:crypto";
 import type { PoolClient } from "pg";
 import { z } from "zod";
 import { getDatabaseByModuleId } from "../../chokePoint/databasesStore.js";
 import { getPropertyByKey } from "../../chokePoint/propertiesStore.js";
 import { getRelationDefinitionByPropertyId } from "../../chokePoint/relationsStore.js";
-import { requireSingleRow, type Queryable } from "../../db/pool.js";
+import { requireAffectedRows, requireSingleRow, type Queryable } from "../../db/pool.js";
 import { CALENDARS_MODULE_ID } from "../../seed/calendarsKeys.js";
 import { MAILBOXES_MODULE_ID } from "../../seed/emailModuleKeys.js";
 import { EVENTS_MODULE_ID } from "../../seed/tenDatabaseKeys.js";
-import type { RemoteEventFields, RemoteEventRef } from "./adapter.js";
+import type { RemoteEventRef } from "./adapter.js";
 import { restartSeriesDayAttempts } from "./eventPushStore.js";
 
 export const CALENDAR_SYNC_STATUSES = ["ok", "error", "never", "needsReauthorization", "needsConsent"] as const;
@@ -81,6 +83,15 @@ export async function claimCalendarSyncPass(client: Queryable, accountItemId: st
      ON CONFLICT (tenant_id, account_item_id) DO UPDATE SET apply_pass_id = EXCLUDED.apply_pass_id`,
     [accountItemId, passId],
   );
+}
+
+/** Ends the claim of a running pass, which then stores no cursor. Returns the rows changed, none without a row. */
+export async function releaseCalendarSyncPass(client: Queryable, accountItemId: string): Promise<number> {
+  const result = await client.query(
+    "UPDATE calendar_account_sync_state SET apply_pass_id = NULL WHERE account_item_id = $1",
+    [accountItemId],
+  );
+  return result.rowCount ?? 0;
 }
 
 /** The pass that claimed the account last; `null` without a claim or without a row. */
@@ -315,6 +326,15 @@ export async function upsertCalendarRemoteState(
   );
 }
 
+/** Leaves the calendar without a cursor, so that the next pass fetches it in full. */
+export async function clearCalendarCursor(client: Queryable, calendarItemId: string): Promise<void> {
+  const cleared = await client.query(
+    "UPDATE calendar_remote_state SET sync_token = NULL, ctag = NULL WHERE calendar_item_id = $1",
+    [calendarItemId],
+  );
+  requireAffectedRows(cleared, "calendar_remote_state cursor");
+}
+
 /** Ends the tracking of the given calendars; their Events' rows stay for the cleanup. Returns the rows deleted. */
 export async function deleteCalendarRemoteStates(
   client: Queryable,
@@ -492,9 +512,6 @@ export async function deleteEventRemoteStates(client: Queryable, eventItemIds: r
   return result.rowCount ?? 0;
 }
 
-/** What the source's member has for themselves on one day of a bound series. */
-export type KeptDay = Pick<RemoteEventFields, "description" | "url" | "alertMinutes">;
-
 /** An Event of an account calendar that was attached to a space, as the member's tenant holds its remote state. */
 export interface BoundRemoteEvent {
   calendarItemId: string;
@@ -505,23 +522,14 @@ export interface BoundRemoteEvent {
   spaceTenantId: string;
   /** The space Event the remote event applies to: the series master, or the occurrence item of an exception. */
   spaceEventId: string;
+  /** The key of what the space has recorded of the version (`boundEventSyncRecord.ts`), in base64. */
+  nonce: string;
   /**
-   * Set while a push found the remote event deleted and nothing has replaced or cancelled it here since
-   * (`markBoundEventGone`); `confirmed` once a sync pass that read the calendar later left it as it is.
+   * On the state of a series master or single Event: since when the provider has the remote event no more, while the
+   * deletion is held (`markBoundEventGone`), in the database's own notation.
    */
-  gone?: "met" | "confirmed";
-  /**
-   * On the state of a series, by the original day: what an exception that a trash in the space deleted at the provider
-   * had there. Set only while a day is kept.
-   */
-  keptDays?: Readonly<Record<string, KeptDay>>;
+  goneSince?: string;
 }
-
-const keptDaySchema = z.object({
-  description: z.string().nullable(),
-  url: z.string().nullable(),
-  alertMinutes: z.number().nullable(),
-}) satisfies z.ZodType<KeptDay>;
 
 const boundRemoteRow = z.object({
   calendar_item_id: z.uuid(),
@@ -531,15 +539,20 @@ const boundRemoteRow = z.object({
   base_snapshot: z.record(z.string(), z.unknown()),
   space_tenant_id: z.uuid(),
   space_event_id: z.uuid(),
-  kept_days: z.record(z.string(), keptDaySchema),
+  sync_nonce: z.instanceof(Buffer),
 });
 
 const BOUND_REMOTE_COLUMNS =
-  "calendar_item_id, remote_id, remote_href, etag, base_snapshot, space_tenant_id, space_event_id, kept_days";
+  "calendar_item_id, remote_id, remote_href, etag, base_snapshot, space_tenant_id, space_event_id, sync_nonce";
+
+/** A key for a state that no record of the space fits. */
+export function newSyncNonce(): string {
+  return randomBytes(32).toString("base64");
+}
 
 function boundRemoteOf(raw: Record<string, unknown>): BoundRemoteEvent {
   const row = boundRemoteRow.parse(raw);
-  const { goneSince, goneConfirmed, ...baseSnapshot } = row.base_snapshot;
+  const { goneSince, ...baseSnapshot } = row.base_snapshot;
   return {
     calendarItemId: row.calendar_item_id,
     remoteId: row.remote_id,
@@ -548,8 +561,8 @@ function boundRemoteOf(raw: Record<string, unknown>): BoundRemoteEvent {
     baseSnapshot,
     spaceTenantId: row.space_tenant_id,
     spaceEventId: row.space_event_id,
-    ...(goneSince === undefined ? {} : { gone: goneConfirmed === true ? ("confirmed" as const) : ("met" as const) }),
-    ...(Object.keys(row.kept_days).length === 0 ? {} : { keptDays: row.kept_days }),
+    nonce: row.sync_nonce.toString("base64"),
+    ...(typeof goneSince === "string" ? { goneSince } : {}),
   };
 }
 
@@ -642,7 +655,7 @@ export async function listBoundEventRemoteStatesOfAccount(
 }
 
 /**
- * Removes the base of a day the space did not have (`withDayBase`) from states of the calendar, whatever else they hold.
+ * Settles days of the calendar: removes their base (`withDayBase`) from the states, whatever else they hold.
  * Returns the rows changed, none when no state holds one by now.
  */
 export async function forgetBoundDayBases(
@@ -658,18 +671,106 @@ export async function forgetBoundDayBases(
   return result.rowCount ?? 0;
 }
 
-/** Stores the provider's answer of a bound remote event; returns the rows changed, none when the state is gone. */
+/** The mark of a held deletion a state has, for a snapshot that is stored over it: only a pass ends the mark. */
+const KEPT_MARK = `CASE WHEN base_snapshot ? 'goneSince'
+                 THEN jsonb_build_object('goneSince', base_snapshot->'goneSince') ELSE '{}'::jsonb END`;
+
+/**
+ * Stores the provider's answer of a bound remote event; returns the rows changed, none when the state is gone. The nonce
+ * is a new one, which ends what the space recorded of the version, unless `keepsNonce`: for a write that follows none in
+ * the space.
+ */
 export async function updateBoundEventRemoteState(
   client: Queryable,
   input: Pick<BoundRemoteEvent, "calendarItemId" | "remoteId" | "href" | "etag" | "baseSnapshot">,
+  { keepsNonce }: { keepsNonce: boolean },
 ): Promise<number> {
   const result = await client.query(
     `UPDATE bound_event_remote_state
-        SET remote_href = $3, etag = $4, base_snapshot = $5::jsonb
+        SET remote_href = $3, etag = $4, base_snapshot = $5::jsonb || ${KEPT_MARK},
+            sync_nonce = COALESCE(decode($6, 'base64'), sync_nonce)
       WHERE calendar_item_id = $1 AND remote_id = $2`,
-    [input.calendarItemId, input.remoteId, input.href, input.etag, JSON.stringify(input.baseSnapshot)],
+    [
+      input.calendarItemId,
+      input.remoteId,
+      input.href,
+      input.etag,
+      JSON.stringify(input.baseSnapshot),
+      keepsNonce ? null : newSyncNonce(),
+    ],
   );
   return result.rowCount ?? 0;
+}
+
+/**
+ * Notes on the state the content of a version that a rule of the space refuses (`snapshotOf`), which wakes no push again.
+ * The next version stored takes the note away. Returns the rows changed, none when the state is gone by now.
+ */
+export async function noteRefusedVersion(
+  client: Queryable,
+  { calendarItemId, remoteId }: Pick<BoundRemoteEvent, "calendarItemId" | "remoteId">,
+  content: Record<string, unknown>,
+): Promise<number> {
+  const result = await client.query(
+    `UPDATE bound_event_remote_state SET base_snapshot = base_snapshot || jsonb_build_object('refused', $3::jsonb)
+      WHERE calendar_item_id = $1 AND remote_id = $2`,
+    [calendarItemId, remoteId, JSON.stringify(content)],
+  );
+  return result.rowCount ?? 0;
+}
+
+/**
+ * Removes the ETag of a state that still has the one that was `read`, so that the push that waits for it reads the
+ * provider before it writes. Returns the rows changed, none when another version was stored by now.
+ */
+export async function forgetBoundEventEtag(
+  client: Queryable,
+  { calendarItemId, remoteId, etag }: Pick<BoundRemoteEvent, "calendarItemId" | "remoteId" | "etag">,
+): Promise<number> {
+  const result = await client.query(
+    `UPDATE bound_event_remote_state SET etag = NULL
+      WHERE calendar_item_id = $1 AND remote_id = $2 AND etag IS NOT DISTINCT FROM $3`,
+    [calendarItemId, remoteId, etag],
+  );
+  return result.rowCount ?? 0;
+}
+
+/**
+ * Stores the address a bound remote event moved to, on a state that still has the one that was `read`. Returns the rows
+ * changed, none when the state is gone or has another address by now.
+ */
+export async function moveBoundEventRemoteState(
+  client: Queryable,
+  read: Pick<BoundRemoteEvent, "calendarItemId" | "remoteId" | "href">,
+  href: string | null,
+): Promise<number> {
+  const result = await client.query(
+    `UPDATE bound_event_remote_state SET remote_href = $4
+      WHERE calendar_item_id = $1 AND remote_id = $2 AND remote_href IS NOT DISTINCT FROM $3`,
+    [read.calendarItemId, read.remoteId, read.href, href],
+  );
+  return result.rowCount ?? 0;
+}
+
+/**
+ * Ends what the space recorded of the calendar's states of `remoteIds`, which hold it by now. Returns the new nonce of
+ * each by its remote id.
+ */
+export async function renewSyncNonces(
+  client: Queryable,
+  calendarItemId: string,
+  remoteIds: readonly string[],
+): Promise<Map<string, string>> {
+  const nonces = new Map(remoteIds.map((remoteId) => [remoteId, newSyncNonce()]));
+  const { rows } = await client.query<{ remote_id: string }>(
+    `UPDATE bound_event_remote_state s SET sync_nonce = decode(renewed.nonce, 'base64')
+       FROM unnest($2::text[], $3::text[]) AS renewed(remote_id, nonce)
+      WHERE s.calendar_item_id = $1 AND s.remote_id = renewed.remote_id
+      RETURNING s.remote_id`,
+    [calendarItemId, [...nonces.keys()], [...nonces.values()]],
+  );
+  const stored = new Set(rows.map((row) => row.remote_id));
+  return new Map([...nonces].filter(([remoteId]) => stored.has(remoteId)));
 }
 
 /**
@@ -685,7 +786,7 @@ export async function completeBoundEventSnapshot(
   const result = await client.query(
     `UPDATE bound_event_remote_state SET base_snapshot = (base_snapshot - 'detailsHidden') || $4::jsonb
       WHERE calendar_item_id = $1 AND remote_id = $2
-        AND base_snapshot - 'goneSince' - 'goneConfirmed' = $3::jsonb`,
+        AND base_snapshot - 'goneSince' = $3::jsonb`,
     [read.calendarItemId, read.remoteId, JSON.stringify(read.baseSnapshot), JSON.stringify(version)],
   );
   return result.rowCount ?? 0;
@@ -703,41 +804,10 @@ export async function leaveVersionToMerge(
   mergeBase: Record<string, unknown>,
 ): Promise<number> {
   const result = await client.query(
-    `UPDATE bound_event_remote_state SET etag = NULL, base_snapshot = $5::jsonb
+    `UPDATE bound_event_remote_state SET etag = NULL, base_snapshot = $5::jsonb || ${KEPT_MARK}
       WHERE calendar_item_id = $1 AND remote_id = $2 AND etag IS NOT DISTINCT FROM $3
-        AND base_snapshot - 'goneSince' - 'goneConfirmed' = $4::jsonb`,
+        AND base_snapshot - 'goneSince' = $4::jsonb`,
     [read.calendarItemId, read.remoteId, read.etag, JSON.stringify(read.baseSnapshot), JSON.stringify(mergeBase)],
-  );
-  return result.rowCount ?? 0;
-}
-
-/**
- * Marks the state of a bound remote event that a push found deleted, with the time; that of an earlier mark stays. The
- * mark is stored in `base_snapshot`, so the next snapshot stored over it ends it, as does the end of the state. Returns
- * the rows marked.
- */
-export async function markBoundEventGone(client: Queryable, calendarItemId: string, remoteId: string): Promise<number> {
-  const result = await client.query(
-    `UPDATE bound_event_remote_state SET base_snapshot = base_snapshot || jsonb_build_object('goneSince', now())
-      WHERE calendar_item_id = $1 AND remote_id = $2 AND NOT base_snapshot ? 'goneSince'`,
-    [calendarItemId, remoteId],
-  );
-  return result.rowCount ?? 0;
-}
-
-/**
- * Confirms the marks of the calendars' remote events that are older than `readSince`, from when on the pass that ends
- * now read the calendars. Returns the rows confirmed.
- */
-export async function confirmBoundEventsGone(
-  client: Queryable,
-  calendarItemIds: readonly string[],
-  readSince: string,
-): Promise<number> {
-  const result = await client.query(
-    `UPDATE bound_event_remote_state SET base_snapshot = base_snapshot || '{"goneConfirmed": true}'
-      WHERE calendar_item_id = ANY($1::uuid[]) AND (base_snapshot->>'goneSince')::timestamptz < $2::timestamptz`,
-    [calendarItemIds, readSince],
   );
   return result.rowCount ?? 0;
 }
@@ -749,63 +819,30 @@ export async function readDatabaseTime(client: Queryable): Promise<string> {
 }
 
 /**
- * Keeps what the member has for themselves on `day` with the state of its series, over what is kept of the day already
- * unless `onlyIfMissing`; `false` when the series has no state, which keeps nothing.
- */
-export async function keepBoundSeriesDay(
-  client: Queryable,
-  series: Pick<BoundRemoteEvent, "calendarItemId" | "remoteId">,
-  day: string,
-  { description, url, alertMinutes }: KeptDay,
-  { onlyIfMissing }: { onlyIfMissing: boolean },
-): Promise<boolean> {
-  const result = await client.query(
-    `UPDATE bound_event_remote_state
-        SET kept_days = CASE WHEN $5 THEN jsonb_build_object($3::text, $4::jsonb) || kept_days
-                             ELSE kept_days || jsonb_build_object($3::text, $4::jsonb) END
-      WHERE calendar_item_id = $1 AND remote_id = $2`,
-    [series.calendarItemId, series.remoteId, day, JSON.stringify({ description, url, alertMinutes }), onlyIfMissing],
-  );
-  return result.rowCount === 1;
-}
-
-/** Ends what `keepBoundSeriesDay` kept of the day; `false` when nothing was. */
-export async function forgetBoundSeriesDay(
-  client: Queryable,
-  series: Pick<BoundRemoteEvent, "calendarItemId" | "remoteId">,
-  day: string,
-): Promise<boolean> {
-  const result = await client.query(
-    `UPDATE bound_event_remote_state SET kept_days = kept_days - $3::text
-      WHERE calendar_item_id = $1 AND remote_id = $2 AND kept_days ? $3::text`,
-    [series.calendarItemId, series.remoteId, day],
-  );
-  return result.rowCount === 1;
-}
-
-/**
- * Binds a remote event to a space Event; a state it has already, of that Event or another, is replaced. The days kept
- * with a state of the same Event stay as they are stored; those of another Event's state go with it.
+ * Binds a remote event to a space Event; a state it has already, of that Event or another, is replaced, with its mark
+ * of a held deletion.
  */
 export async function insertBoundEventRemoteState(client: Queryable, input: BoundRemoteEvent): Promise<void> {
   await client.query(
-    `INSERT INTO bound_event_remote_state AS s
-       (calendar_item_id, remote_id, remote_href, etag, base_snapshot, space_tenant_id, space_event_id, kept_days)
-     VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7, $8::jsonb)
+    `INSERT INTO bound_event_remote_state
+       (calendar_item_id, remote_id, remote_href, etag, base_snapshot, space_tenant_id, space_event_id, sync_nonce)
+     VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7, decode($8, 'base64'))
      ON CONFLICT (tenant_id, calendar_item_id, remote_id) DO UPDATE SET
-       kept_days = CASE WHEN s.space_tenant_id = EXCLUDED.space_tenant_id AND s.space_event_id = EXCLUDED.space_event_id
-                        THEN s.kept_days ELSE EXCLUDED.kept_days END,
        remote_href = EXCLUDED.remote_href, etag = EXCLUDED.etag, base_snapshot = EXCLUDED.base_snapshot,
-       space_tenant_id = EXCLUDED.space_tenant_id, space_event_id = EXCLUDED.space_event_id`,
+       space_tenant_id = EXCLUDED.space_tenant_id, space_event_id = EXCLUDED.space_event_id,
+       sync_nonce = EXCLUDED.sync_nonce`,
     [
       input.calendarItemId,
       input.remoteId,
       input.href,
       input.etag,
-      JSON.stringify(input.baseSnapshot),
+      JSON.stringify({
+        ...input.baseSnapshot,
+        ...(input.goneSince === undefined ? {} : { goneSince: input.goneSince }),
+      }),
       input.spaceTenantId,
       input.spaceEventId,
-      JSON.stringify(input.keptDays ?? {}),
+      input.nonce,
     ],
   );
 }
@@ -872,20 +909,36 @@ export async function bindEventRemoteStates(
   const result = await client.query(
     `WITH moved AS (
        DELETE FROM event_remote_state e
-        USING unnest($1::uuid[], $2::uuid[]) AS b(event_item_id, space_event_id)
+        USING unnest($1::uuid[], $2::uuid[], $4::text[]) AS b(event_item_id, space_event_id, nonce)
         WHERE e.event_item_id = b.event_item_id
-       RETURNING e.calendar_item_id, e.remote_id, e.remote_href, e.etag, e.base_snapshot, b.space_event_id
+       RETURNING e.calendar_item_id, e.remote_id, e.remote_href, e.etag, e.base_snapshot, b.space_event_id, b.nonce
      ), left_behind AS (
        UPDATE bound_event_remote_state s SET space_tenant_id = s.tenant_id
          FROM moved
         WHERE s.calendar_item_id = moved.calendar_item_id AND s.base_snapshot->>'seriesRemoteId' = moved.remote_id
      )
      INSERT INTO bound_event_remote_state
-       (calendar_item_id, remote_id, remote_href, etag, base_snapshot, space_tenant_id, space_event_id)
-     SELECT calendar_item_id, remote_id, remote_href, etag, base_snapshot, $3::uuid, space_event_id FROM moved`,
-    [bindings.map((b) => b.eventItemId), bindings.map((b) => b.spaceEventId), spaceTenantId],
+       (calendar_item_id, remote_id, remote_href, etag, base_snapshot, space_tenant_id, space_event_id, sync_nonce)
+     SELECT calendar_item_id, remote_id, remote_href, etag, base_snapshot, $3::uuid, space_event_id,
+            decode(nonce, 'base64')
+       FROM moved`,
+    [
+      bindings.map((b) => b.eventItemId),
+      bindings.map((b) => b.spaceEventId),
+      spaceTenantId,
+      bindings.map(() => newSyncNonce()),
+    ],
   );
   return result.rowCount ?? 0;
+}
+
+/** Deletes and returns the member's states that point at the space, which is ending. */
+export async function takeBoundStatesOfSpace(client: Queryable, spaceTenantId: string): Promise<BoundRemoteEvent[]> {
+  const { rows } = await client.query<Record<string, unknown>>(
+    `DELETE FROM bound_event_remote_state WHERE space_tenant_id = $1 RETURNING ${BOUND_REMOTE_COLUMNS}`,
+    [spaceTenantId],
+  );
+  return rows.map(boundRemoteOf);
 }
 
 /** Returns the rows deleted. */

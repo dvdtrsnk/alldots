@@ -140,6 +140,21 @@ final class ItemDetailsViewModelTests: XCTestCase {
     }
 
     @MainActor
+    func testATextTypedWhileTheItemWasChangedElsewhereSaysWhatItsFieldShowed() {
+        let model = ScriptedItemDetailsScreenModel(
+            state: ItemDetailsState(phase: .content, kind: .event, title: "Schůzka", place: "Praha")
+        )
+        let viewModel = ItemDetailsViewModel(model: model)
+        viewModel.type("Por", into: .title)
+        viewModel.type("Brno", into: .place)
+        model.publish(ItemDetailsState(phase: .content, kind: .event, title: "Schůze", place: "Praha"))
+        viewModel.type("Porada", into: .title)
+        viewModel.leave(.title)
+        viewModel.leave(.place)
+        XCTAssertEqual(model.actions, [.setTitle("Porada", shown: "Schůzka"), .setPlace("Brno")])
+    }
+
+    @MainActor
     func testTheTypedPrivateNoteIsSentWhenItsFieldIsLeftAndNotWhenItIsTheStoredOne() {
         let model = ScriptedItemDetailsScreenModel(
             state: ItemDetailsState(phase: .content, kind: .event, inSpace: true, privateNote: "Stored")
@@ -320,8 +335,8 @@ private final class ScopeAskingModel: ItemDetailsScreenModel {
 
     private func write(_ action: ItemDetailsAction) {
         switch action {
-        case .setTitle(let title): state.title = title
-        case .setPlace(let place): state.place = place
+        case .setTitle(let title, _): state.title = title
+        case .setPlace(let place, _): state.place = place
         default: break
         }
     }

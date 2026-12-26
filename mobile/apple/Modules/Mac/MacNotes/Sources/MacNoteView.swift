@@ -24,7 +24,7 @@ public struct MacNoteView: View {
     private let text: String?
     private let focus: MacNoteFocus?
     private let configuration: NoteConfiguration
-    private let onTextChanged: @MainActor (String) -> Void
+    private let onTextChanged: @MainActor (String, String?) -> Void
 
     // MARK: - Init
     /// - Parameters:
@@ -36,7 +36,8 @@ public struct MacNoteView: View {
     ///   - showsHandles: Whether a block shows its plus and grip in the margin while the pointer is over it.
     ///   - focus: Tells whether the note is edited, and moves the caret into it.
     ///   - text: What the owner of a note kept as text holds now.
-    ///   - onTextChanged: Gets the Markdown of a note kept as text.
+    ///   - onTextChanged: Gets the Markdown of a note kept as text, and the owner's text it was typed over when the
+    ///     owner has another one by now.
     public init(
         source: NoteEditorSource,
         models: any ScreenModelFactory,
@@ -48,7 +49,7 @@ public struct MacNoteView: View {
         showsHandles: Bool = true,
         focus: MacNoteFocus? = nil,
         text: String? = nil,
-        onTextChanged: @escaping @MainActor (String) -> Void = { _ in }
+        onTextChanged: @escaping @MainActor (String, String?) -> Void = { _, _ in }
     ) {
         self.source = source
         self.models = models

@@ -1,5 +1,6 @@
 package cz.alldots.app.domain
 
+import cz.alldots.app.core.FailureKind
 import cz.alldots.app.core.ProjectRef
 
 /** The deepest a project tree may grow, a top-level project being level 1; the server's guard refuses a deeper one. */
@@ -29,7 +30,30 @@ data class ProjectNode(
     val color: String? = null,
     val closed: Boolean = false,
     val system: Boolean = false,
+    val tenant: Tenant = Tenant.Personal,
+    /** The root of a shared project. */
+    val shared: Boolean = false,
+    val readOnly: Boolean = false,
+    /** The color of the person's own area of a shared project, which the server does not know. */
+    val areaColor: String? = null,
 )
+
+/** The tenant the project lives in. */
+val ProjectRef.tenant: Tenant get() = tenantOf(spaceId)
+
+/** A space whose projects were not read is not known to hold none, so nothing is offered for it. */
+suspend fun CatalogRepository.projectsOf(tree: ProjectTree, space: Tenant): RepositoryResult<List<ProjectRef>> =
+    if (space in tree.unread) RepositoryResult.Failure(FailureKind.UNAVAILABLE) else projects()
+
+/**
+ * Whether choosing [projectId] (`null` for none) for an item of the tenant [from] that is in [currentProjectId] takes
+ * the item to another tenant, which leaving a shared project for none does too. [chosen] is the project [projectId]
+ * names; a project nobody offers takes the item nowhere.
+ */
+fun movesToAnotherTenant(from: Tenant, currentProjectId: String?, projectId: String?, chosen: ProjectRef?): Boolean =
+    projectId != currentProjectId &&
+        (projectId == null || chosen != null) &&
+        (chosen?.tenant ?: Tenant.Personal) != from
 
 /**
  * The projects as a forest, built from the `parent` relation of each. It is the one place that knows what lies below
@@ -44,6 +68,8 @@ class ProjectTree private constructor(
     private val nodes: Map<String, ProjectNode>,
     private val parents: Map<String, String>,
     private val children: Map<String, List<String>>,
+    /** The shared tenants whose projects could not be read, so none of theirs is in the tree. */
+    val unread: Set<Tenant>,
 ) {
     /** The ids of the top-level projects. */
     val roots: List<String> = nodes.keys.filter { it !in parents }
@@ -96,12 +122,21 @@ class ProjectTree private constructor(
 
     /** [id] as the reference a task, an event or a picker holds, with its parent and the names above it. */
     fun refOf(id: String): ProjectRef? = nodes[id]?.let { project ->
-        ProjectRef(project.id, project.title, project.color, parents[id], pathOf(id).dropLast(1))
+        ProjectRef(
+            id = project.id,
+            title = project.title,
+            color = project.color,
+            parentId = parents[id],
+            ancestors = pathOf(id).dropLast(1),
+            spaceId = project.tenant.spaceId,
+            isShared = project.shared,
+            readOnly = project.readOnly,
+        )
     }
 
     companion object {
         /** The tree of [projects]; a project listed twice counts once, as its first entry says. */
-        fun of(projects: List<ProjectNode>): ProjectTree {
+        fun of(projects: List<ProjectNode>, unread: Set<Tenant> = emptySet()): ProjectTree {
             val nodes = LinkedHashMap<String, ProjectNode>()
             projects.forEach { if (it.id !in nodes) nodes[it.id] = it }
             val parents = HashMap<String, String>()
@@ -113,7 +148,7 @@ class ProjectTree private constructor(
             }
             val children = LinkedHashMap<String, MutableList<String>>()
             nodes.keys.forEach { id -> parents[id]?.let { children.getOrPut(it, ::mutableListOf).add(id) } }
-            return ProjectTree(nodes, parents, children)
+            return ProjectTree(nodes, parents, children, unread)
         }
 
         /** Whether walking up from [from] along [parents] meets [target]; [parents] holds no cycle. */

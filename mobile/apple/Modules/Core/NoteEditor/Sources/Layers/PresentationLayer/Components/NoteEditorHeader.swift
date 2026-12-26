@@ -15,12 +15,14 @@ struct NoteEditorHeader: View {
     /// What the meta line says instead while blocks are edited or selected.
     let hint: LocalizedStringKey?
     let focusTitle: Bool
-    let onRename: (String) -> Void
+    /// Gets the typed title, and the one it was typed over when the page has another one by now.
+    let onRename: (String, String?) -> Void
     /// Return in the title goes to the first block.
     let onFirstBlock: () -> Void
 
     // MARK: - State
     @State private var title = ""
+    @State private var typing = NoteTitleTyping()
     @FocusState private var isTitleFocused: Bool
 
     // MARK: - Body
@@ -33,13 +35,15 @@ struct NoteEditorHeader: View {
                     .focused($isTitleFocused)
                     .submitLabel(.next)
                     .onSubmit {
-                        onRename(title)
+                        rename()
                         onFirstBlock()
                     }
-                    .onChange(of: isTitleFocused) { _, focused in if !focused { onRename(title) } }
+                    .onChange(of: isTitleFocused) { _, focused in
+                        if focused { typing.begin(title: state.ownTitle) } else { rename() }
+                    }
                     .accessibilityIdentifier(NoteEditorIdentifiers.title)
-            } else if !state.title.isEmpty {
-                Text(verbatim: state.title)
+            } else if !state.ownTitle.isEmpty {
+                Text(verbatim: state.ownTitle)
                     .font(.largeTitle.bold())
                     .accessibilityAddTraits(.isHeader)
             }
@@ -48,10 +52,28 @@ struct NoteEditorHeader: View {
         .padding(.horizontal, NoteEditorMetrics.editorInset.width)
         .padding(.bottom, Theme.Spacing.small)
         .onAppear {
-            title = state.title
+            title = state.ownTitle
             if focusTitle { isTitleFocused = true }
         }
-        .onChange(of: state.title) { _, next in title = next }
+        .onChange(of: state.ownTitle) { shown, next in
+            title = Self.fieldTitle(title, shown: shown, next: next, isTyping: isTitleFocused)
+            typing.pageRenamed(to: next, taken: title == next)
+        }
+    }
+}
+
+// MARK: - Title field
+extension NoteEditorHeader {
+
+    /// What the title field holds once the page's title went from `shown` to `next`: a title being typed stays, and
+    /// everything else gives way to the page's title, a rename that was refused included.
+    static func fieldTitle(_ field: String, shown: String, next: String, isTyping: Bool) -> String {
+        isTyping && field != shown ? field : next
+    }
+
+    private func rename() {
+        let shown = typing.send(title, title: state.ownTitle)
+        onRename(title, shown)
     }
 }
 
@@ -68,7 +90,7 @@ private extension NoteEditorHeader {
 
     /// The pages above this one and this one, as "Notes › Release checklist › …".
     var breadcrumb: some View {
-        Text(verbatim: (trail + [title.isEmpty ? "…" : title]).joined(separator: " › "))
+        Text(verbatim: (trail + [title]).map { $0.isEmpty ? "…" : $0 }.joined(separator: " › "))
             .font(.footnote)
             .foregroundStyle(Theme.Colors.secondaryText)
             .lineLimit(1)

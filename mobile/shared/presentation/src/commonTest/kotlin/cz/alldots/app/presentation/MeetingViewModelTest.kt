@@ -112,7 +112,7 @@ private class ScriptedMeeting(
 private class ScriptedEvents(private val loads: CallScript<WorkItem>) : ItemRepository {
     override suspend fun load(kind: ItemKind, id: String) = loads.next()
 
-    override suspend fun update(item: WorkItem, change: ItemChange): RepositoryResult<WorkItem> =
+    override suspend fun update(item: WorkItem, change: ItemChange, over: ItemChange?): RepositoryResult<WorkItem> =
         error("the page never edits the event itself")
 
     override suspend fun delete(kind: ItemKind, id: String): RepositoryResult<Unit> =

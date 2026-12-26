@@ -93,6 +93,7 @@ import { handleSempSpaceHandoffReportTask } from "./semp/sempSpaceHandoffReport.
 import { handleAgentRunEventsRetentionTask } from "./agentRuns/agentRunEventsRetention.js";
 import { handleQueueFailedJobsPruneTask } from "./observability/queueFailedJobsPrune.js";
 import { handleTenantExportExpirySweepTask, handleTenantExportTask } from "./tenancy/tenantExportJob.js";
+import { handleProjectTransferSweepTask, handleProjectTransferTask } from "./projectTransfer/transferJob.js";
 import { handleTenantPurgeTask, type TenantPurgeDirs } from "./tenancy/tenantPurgeJob.js";
 import type { AppleTokenRevoker } from "./auth/appleTokenRevocation.js";
 import {
@@ -100,7 +101,15 @@ import {
   handlePeopleLastContactSweep,
   handlePeopleLastContactTranscriptsRecomputeTask,
 } from "./people/lastContact.js";
+import { handleFormerMemberUnassignTask } from "./tasks/unassignFormerMember.js";
 import { handleDerivedValuesInvalidateTask } from "./derived/projectDerivedValueInvalidation.js";
+import {
+  handleShareMailThreadTask,
+  requireSharedMailRuntime,
+  setSharedMailRuntime,
+} from "./mail/sharedMail/shareMailThreadJob.js";
+import { handleShareMailReplyTask } from "./mail/sharedMail/replyTo.js";
+import { handleSharedMailBytesTask, handleSharedMailSettleTask } from "./mail/sharedMail/sharedMailJobs.js";
 
 function requirePropertyType(payload: unknown, field: string): PropertyType {
   const value = requireStringPayloadField(payload, field);
@@ -138,6 +147,7 @@ export const CORE_CRONTAB = `* * * * * ${CORE_TASK_NAMES.HEARTBEAT_SWEEP}
 40 4 * * * ${CORE_TASK_NAMES.TENANT_EXPORT_EXPIRY_SWEEP}
 50 4 * * * ${CORE_TASK_NAMES.BLOBS_UNREFERENCED_SWEEP}
 * * * * * ${CORE_TASK_NAMES.TENANT_PURGE}
+* * * * * ${CORE_TASK_NAMES.PROJECT_TRANSFER_SWEEP}
 0 1 * * * ${CORE_TASK_NAMES.PEOPLE_LAST_CONTACT_SWEEP}
 5 4 * * * ${CORE_TASK_NAMES.PAGE_ORPHAN_SWEEP}
 25 * * * * ${CORE_TASK_NAMES.CALENDAR_SUBSCRIPTION_SWEEP}
@@ -312,6 +322,18 @@ export function createCoreTaskList(
         { jobId: helpers.job.id, isFinalAttempt: helpers.job.attempts >= helpers.job.max_attempts },
       );
     },
+    [CORE_TASK_NAMES.SHARE_MAIL_THREAD]: async (payload) => {
+      await handleShareMailThreadTask(pool, requireSharedMailRuntime(), payload);
+    },
+    [CORE_TASK_NAMES.SHARE_MAIL_REPLY]: async (payload) => {
+      await handleShareMailReplyTask(pool, payload);
+    },
+    [CORE_TASK_NAMES.SHARED_MAIL_SETTLE]: async () => {
+      await handleSharedMailSettleTask(pool);
+    },
+    [CORE_TASK_NAMES.SHARED_MAIL_BYTES]: async (payload) => {
+      await handleSharedMailBytesTask(pool, filesBlobStorage, payload);
+    },
     [CORE_TASK_NAMES.MAILBOX_REMOVAL]: async (payload) => {
       await handleMailboxRemovalTask(pool, payload);
     },
@@ -347,6 +369,9 @@ export function createCoreTaskList(
     },
     [CORE_TASK_NAMES.REMINDERS_RESYNC]: async (payload) => {
       await handleRemindersResyncTask(pool, payload);
+    },
+    [CORE_TASK_NAMES.FORMER_MEMBER_UNASSIGN]: async (payload) => {
+      await handleFormerMemberUnassignTask(pool, payload);
     },
     [CORE_TASK_NAMES.ITEM_TRASH_PURGE_SWEEP]: async () => {
       await handleItemTrashPurgeSweepTask(pool, mailBlobStorage, filesBlobStorage);
@@ -437,6 +462,13 @@ export function createCoreTaskList(
     [CORE_TASK_NAMES.TENANT_PURGE]: async (_payload, helpers) => {
       await handleTenantPurgeTask(pool, tenantBlobStorageDirs, helpers, appleTokenRevoker);
     },
+    // Works in two tenants, both read from the transfer's row, so it is a system task.
+    [CORE_TASK_NAMES.PROJECT_TRANSFER]: async (payload) => {
+      await handleProjectTransferTask(pool, { transferId: requireStringPayloadField(payload, "transferId") });
+    },
+    [CORE_TASK_NAMES.PROJECT_TRANSFER_SWEEP]: async () => {
+      await handleProjectTransferSweepTask(pool);
+    },
   };
 
   // Each task restores the trace its producer stamped (or mints one for a crontab tick) before running.
@@ -456,3 +488,5 @@ export function createApiCoreTaskList(...args: Parameters<typeof createCoreTaskL
   delete taskList[AGENT_TASK_NAMES.HEARTBEAT_FIRE_AGENT];
   return taskList;
 }
+
+export { setSharedMailRuntime };

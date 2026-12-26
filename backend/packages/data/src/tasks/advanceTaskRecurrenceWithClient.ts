@@ -16,6 +16,7 @@ import { followSeriesMove, lockStoredDaysOfSeriesTask } from "./taskOccurrenceFo
 import {
   countSeriesOccurrences,
   getTaskRecurrenceBySeriesId,
+  getTaskRecurrenceSkippedDates,
   addTaskRecurrenceSkippedDates,
   findSeriesOccurrence,
   moveTaskRecurrenceToItem,
@@ -34,7 +35,7 @@ const CARRIED_RELATION_KEYS: readonly string[] = ["project", "people", "files"];
 
 const CALENDAR_DATE = /^\d{4}-\d{2}-\d{2}$/;
 
-/** Stored closed occurrences ahead of the current one that the advance passes over before it gives up. */
+/** Stored closed occurrences and skipped dates ahead of the current one that the advance passes over before it gives up. */
 export const MAX_CLOSED_AHEAD = 1000;
 
 export interface AdvanceTaskRecurrenceInput {
@@ -72,14 +73,14 @@ function isCalendarDate(value: unknown): value is string {
  *   rule counts from `completedOn`, or today without one (`wontDo`).
  * - A series past its end (`until`, a fixed `count`, its last listed date, or a floating `count` its stored
  *   occurrences have reached) gets no next instance: the completed occurrence is its last.
- * - A stored done or won't-do occurrence on that date (closed ahead in the calendar) is passed over to the date
- *   after it. A stored open one becomes the current occurrence and nothing is created, so at most one per date; in a
- *   space the other stored occurrences that are open or later than it then take a member's value on it where the
- *   member's was still the one of the closed task (`followSeriesMove`).
- * - Otherwise the next instance gets the date, `seriesId` and `recurrence`, template `name`/times/`notifications`/`alarm`
- *   (in a space, which has no template `notifications` and `alarm`, none) and the completed occurrence's
- *   `flagged`/`description` and those of its `assignees` who are still active members, who are not notified of it. The
- *   series row, carried edges and value-link sources move to it; the template is unchanged.
+ * - A stored done or won't-do occurrence on that date (closed ahead in the calendar) and a date the series skips are
+ *   passed over to the date after it. A stored open one becomes the current occurrence and nothing is created, so at
+ *   most one per date; in a space the other stored occurrences that are open or later than it then take a member's
+ *   value on it where the member's was still the one of the closed task (`followSeriesMove`).
+ * - Otherwise the next instance gets the date, `seriesId` and `recurrence`, template
+ *   `name`/times/`notifications`/`alarm` (in a space, which has no template `notifications` and `alarm`, none) and the
+ *   completed occurrence's `flagged`/`description` and those of its `assignees` who are still active members, who are
+ *   not notified of it. The series row, carried edges and value-link sources move to it; the template is unchanged.
  *
  * All writes go through the choke point's own functions, so idempotency, ownership checks, triggers and rollup
  * recomputes happen as through the public API.
@@ -121,13 +122,14 @@ export async function advanceTaskRecurrenceWithClient(
   if (series.mode === "floating" && count !== undefined) {
     if ((await countSeriesOccurrences(client, input.databaseId, seriesId)) >= count) return null;
   }
+  const skippedDates = await getTaskRecurrenceSkippedDates(client, seriesId);
   let nextDate: string | null = null;
   for (let step = 0; step <= MAX_CLOSED_AHEAD; step++) {
     nextDate = firstOccurrenceAfter(series.rule, after, today, floatingBase, anchorDate);
     if (nextDate === null) return null;
     const stored = await findSeriesOccurrence(client, input.databaseId, seriesId, nextDate);
-    if (stored === null) break;
-    if (stored.status === "notDone") {
+    if (stored === null && !skippedDates.has(nextDate)) break;
+    if (stored?.status === "notDone") {
       await moveTaskRecurrenceToItem(client, seriesId, stored.id, input.itemId);
       await followSeriesMove(client, {
         databaseId: input.databaseId,

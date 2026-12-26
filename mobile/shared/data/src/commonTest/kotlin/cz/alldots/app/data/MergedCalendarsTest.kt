@@ -1,7 +1,10 @@
 package cz.alldots.app.data
 
 import cz.alldots.app.core.FailureKind
+import cz.alldots.app.core.InMemorySessionStorage
 import cz.alldots.app.core.SpaceRole
+import cz.alldots.app.core.StoredSession
+import cz.alldots.app.domain.AcceptedInvitation
 import cz.alldots.app.domain.CalendarAgendaPage
 import cz.alldots.app.domain.CalendarAgendaRepository
 import cz.alldots.app.domain.CalendarCancellationImpact
@@ -18,12 +21,16 @@ import cz.alldots.app.domain.CalendarRepository
 import cz.alldots.app.domain.CalendarSchedule
 import cz.alldots.app.domain.CalendarTimeline
 import cz.alldots.app.domain.CalendarWindow
+import cz.alldots.app.domain.CalendarWriteThrough
 import cz.alldots.app.domain.ClockTime
 import cz.alldots.app.domain.CollectionSchema
 import cz.alldots.app.domain.CreateCalendarItem
 import cz.alldots.app.domain.EditCalendarEntry
+import cz.alldots.app.domain.ItemTenants
 import cz.alldots.app.domain.LoadCalendarWindow
 import cz.alldots.app.domain.NewCalendarItem
+import cz.alldots.app.domain.ProjectNode
+import cz.alldots.app.domain.ProjectTree
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.Space
 import cz.alldots.app.domain.SpaceFeedLink
@@ -33,13 +40,27 @@ import cz.alldots.app.domain.SpaceInvitationOffer
 import cz.alldots.app.domain.SpaceMember
 import cz.alldots.app.domain.SpaceOutcome
 import cz.alldots.app.domain.SpaceProfileChange
+import cz.alldots.app.domain.SpaceProject
 import cz.alldots.app.domain.SpaceZones
 import cz.alldots.app.domain.SpacesRepository
 import cz.alldots.app.domain.Tenant
 import cz.alldots.app.domain.isEditable
+import io.ktor.client.engine.mock.MockEngine
+import io.ktor.client.engine.mock.MockEngineConfig
+import io.ktor.client.engine.mock.MockRequestHandleScope
+import io.ktor.client.engine.mock.toByteArray
+import io.ktor.client.request.HttpRequestData
+import io.ktor.client.request.HttpResponseData
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -75,6 +96,18 @@ private const val LONDON = "Europe/London"
 
 private fun space(id: String, name: String, role: SpaceRole = SpaceRole.EDITOR, zone: String = PRAGUE) =
     Space(id, role, zone, name, "en")
+
+/** A space of the shared project [project], named apart from it. */
+private fun sharedSpace(id: String, project: String, role: SpaceRole = SpaceRole.EDITOR) =
+    Space(id, role, PRAGUE, "Space of $project", "en", SpaceProject(project, project))
+
+private fun treeOf(vararg projects: ProjectNode): RepositoryResult<ProjectTree> =
+    RepositoryResult.Content(ProjectTree.of(projects.toList()))
+
+private fun noTree() = treeOf()
+
+/** An api the calendars with spaces batch their reads over; the scripted tenants send nothing through it. */
+private fun unusedApi() = Recorder { json("{}") }.api
 
 private fun windowOf(
     vararg entries: CalendarEntry,
@@ -130,16 +163,20 @@ private class ListedSpaces(var listed: RepositoryResult<List<Space>>) : SpacesRe
 
     override suspend fun revokeFeedLink(spaceId: String): RepositoryResult<SpaceOutcome<Unit>> = unused()
 
-    override suspend fun writeThrough(spaceId: String): RepositoryResult<SpaceOutcome<Boolean>> = unused()
-
-    override suspend fun setWriteThrough(spaceId: String, on: Boolean): RepositoryResult<SpaceOutcome<Boolean>> =
+    override suspend fun writeThrough(spaceId: String): RepositoryResult<SpaceOutcome<CalendarWriteThrough>> =
         unused()
+
+    override suspend fun setWriteThrough(
+        spaceId: String,
+        on: Boolean,
+    ): RepositoryResult<SpaceOutcome<CalendarWriteThrough>> = unused()
 
     override suspend fun leave(spaceId: String): RepositoryResult<SpaceOutcome<Unit>> = unused()
 
     override suspend fun offers(): RepositoryResult<List<SpaceInvitationOffer>> = unused()
 
-    override suspend fun accept(invitationId: String): RepositoryResult<SpaceOutcome<Unit>> = unused()
+    override suspend fun accept(invitationId: String): RepositoryResult<SpaceOutcome<AcceptedInvitation?>> =
+        unused()
 
     override suspend fun decline(invitationId: String): RepositoryResult<SpaceOutcome<Unit>> = unused()
 }
@@ -166,17 +203,26 @@ private class ScriptedTenant(
         return window
     }
 
-    override suspend fun reschedule(entry: CalendarEntry, schedule: CalendarSchedule): RepositoryResult<Unit> {
+    val shown = mutableListOf<CalendarSchedule>()
+
+    override suspend fun reschedule(
+        entry: CalendarEntry,
+        schedule: CalendarSchedule,
+        over: CalendarSchedule?,
+    ): RepositoryResult<Unit> {
         log += "$owner reschedule ${entry.id}"
         scheduled += entry to schedule
+        over?.let { shown += it }
         return RepositoryResult.Content(Unit)
     }
 
     override suspend fun rescheduleFollowing(
         entry: CalendarEntry,
         schedule: CalendarSchedule,
+        over: CalendarSchedule?,
     ): RepositoryResult<String> {
         scheduled += entry to schedule
+        over?.let { shown += it }
         return RepositoryResult.Content("series")
     }
 
@@ -190,7 +236,7 @@ private class ScriptedTenant(
         return RepositoryResult.Content(Unit)
     }
 
-    override suspend fun setTaskDone(entry: CalendarEntry, done: Boolean): RepositoryResult<Unit> {
+    override suspend fun setTaskDone(entry: CalendarEntry, done: Boolean, over: String?): RepositoryResult<Unit> {
         log += "$owner done ${entry.id}"
         return RepositoryResult.Content(Unit)
     }
@@ -215,7 +261,11 @@ private class ScriptedTenant(
     override suspend fun putTaskInEvent(task: CalendarEntry, event: CalendarEntry): RepositoryResult<Unit> =
         RepositoryResult.Content(Unit)
 
-    override suspend fun completeTaskInEvent(task: CalendarEntry, event: CalendarEntry): RepositoryResult<Unit> =
+    override suspend fun completeTaskInEvent(
+        task: CalendarEntry,
+        event: CalendarEntry,
+        over: String?,
+    ): RepositoryResult<Unit> =
         RepositoryResult.Content(Unit)
 
     override suspend fun page(from: CalendarDay, cursor: String?): RepositoryResult<CalendarAgendaPage> {
@@ -260,12 +310,154 @@ class MergedCalendarsTest {
     private fun spaceOf(id: String) = tenants.getValue(id).let { SpaceCalendars(it, it, it) }
 
     private val zones = SpaceZones(spaces::spaces) { personalSchema() }
-    private val calendar = MergedCalendarRepository(own, spaces, zones, ::spaceOf)
-    private val agenda = MergedCalendarAgendaRepository(own, spaces, zones, ::spaceOf)
-    private val catalog = MergedCalendarCatalogRepository(own, spaces, ::spaceOf)
+    private var projects = noTree()
+    private var projectReads = 0
+    private val itemTenants = ItemTenants()
+    private val api = unusedApi()
+    private val readProjects: suspend () -> RepositoryResult<ProjectTree> = { projects.also { projectReads += 1 } }
+    private val calendar =
+        MergedCalendarRepository(own, spaces, zones, ::spaceOf, readProjects, api, itemTenants)
+    private val agenda =
+        MergedCalendarAgendaRepository(own, spaces, zones, ::spaceOf, readProjects, api, itemTenants)
+    private val catalog = MergedCalendarCatalogRepository(own, spaces, ::spaceOf, readProjects, api)
 
     private suspend fun read(): CalendarWindow =
         assertIs<RepositoryResult.Content<CalendarWindow>>(calendar.window(DAY, LATER)).value
+
+    private suspend fun agendaPage(): CalendarAgendaPage =
+        assertIs<RepositoryResult.Content<CalendarAgendaPage>>(agenda.page(DAY, null)).value
+
+    private fun shared(vararg projects: String) {
+        spaces.listed = RepositoryResult.Content(
+            listOf(SPACE_A, SPACE_B).zip(projects.toList()).map { (space, project) -> sharedSpace(space, project) },
+        )
+    }
+
+    @Test fun `what is shared with a project keeps its place and takes only its tenant and its colour`() = runTest {
+        fun item(id: String, day: CalendarDay, from: String?, kind: CalendarEntryKind = CalendarEntryKind.EVENT) =
+            entry(id, day, from).copy(kind = kind, projectId = "house", projectColor = "#222222")
+        val repeating = item("series@$DAY", DAY, "09:00").copy(seriesId = "series", occurrenceDate = DAY)
+        val overnight = item("night", DAY, "23:00").copy(endDate = LATER, timeTo = ClockTime.parse("01:00"))
+        val items = listOf(
+            item("all-day", DAY, null),
+            repeating,
+            item("task", DAY, "10:00", CalendarEntryKind.TASK),
+            overnight,
+            item("later", LATER, "08:00"),
+        )
+        own.window = windowOf(*items.toTypedArray())
+        own.agenda = { RepositoryResult.Content(CalendarAgendaPage(items, null)) }
+        spaces.listed = RepositoryResult.Content(emptyList())
+        val before = read().timeline.entries to agendaPage().entries
+        assertEquals(0, projectReads)
+
+        own.window = windowOf()
+        own.agenda = { RepositoryResult.Content(CalendarAgendaPage(emptyList(), null)) }
+        family.window = windowOf(*items.toTypedArray())
+        family.agenda = { RepositoryResult.Content(CalendarAgendaPage(items, null)) }
+        shared("house")
+        listOf(
+            null to "#222222",
+            "#111111" to "#111111",
+        ).forEach { (area, color) ->
+            projects = treeOf(ProjectNode("house", "House", null, color = "#333333", areaColor = area))
+            fun List<CalendarEntry>.theirs() = map { it.copy(tenant = Tenant.Space(SPACE_A), projectColor = color) }
+
+            assertEquals(before.first.theirs(), read().timeline.entries, "area=$area")
+            assertEquals(before.second.theirs(), agendaPage().entries, "area=$area")
+        }
+    }
+
+    @Test fun `an entry without an answered colour takes its project's and one of an unread tree keeps its own`() =
+        runTest {
+            shared("house")
+            family.window = windowOf(entry("event").copy(projectId = "house"))
+            projects = treeOf(ProjectNode("house", "House", null, color = "#333333"))
+            assertEquals("#333333", read().timeline.entries.single().projectColor)
+
+            projects = RepositoryResult.Failure(FailureKind.UNAVAILABLE)
+            family.window = windowOf(entry("event").copy(projectId = "house", projectColor = "#222222"))
+            assertEquals("#222222", read().timeline.entries.single().projectColor)
+        }
+
+    @Test fun `an item two tenants answer is shown once as the space has it and its tenant is learned`() = runTest {
+        shared("house", "garden")
+        val kept = entry("moved", from = "09:00")
+        val moved = kept.copy(title = "as the space has it")
+        own.window = windowOf(kept, entry("mine"), entry("series@$DAY"))
+        own.agenda = { RepositoryResult.Content(CalendarAgendaPage(listOf(kept), null)) }
+        family.window = windowOf(moved)
+        family.agenda = { RepositoryResult.Content(CalendarAgendaPage(listOf(moved), null)) }
+        val space = Tenant.Space(SPACE_A)
+
+        assertEquals(
+            listOf("mine" to Tenant.Personal, "series@$DAY" to Tenant.Personal, "moved" to space),
+            read().timeline.entries.map { it.id to it.tenant },
+        )
+        assertEquals(listOf(moved.copy(tenant = space)), agendaPage().entries)
+        assertEquals(space, itemTenants.of("moved"))
+        assertEquals(Tenant.Personal, itemTenants.of("mine", space))
+        assertEquals(space, itemTenants.of("series@$DAY", space))
+    }
+
+    @Test fun `a new item and a copy are learned in their tenant before the answer`() = runTest {
+        shared("house")
+        read()
+        val space = Tenant.Space(SPACE_A)
+        val event = entry("theirs", from = "09:00").copy(tenant = space)
+
+        val made = assertIs<RepositoryResult.Content<String>>(
+            calendar.create(
+                NewCalendarItem(
+                    CalendarEntryKind.EVENT, "New", event.schedule, null, null, submissionKey = "k", tenant = space,
+                ),
+            ),
+        ).value
+        val copy = assertIs<RepositoryResult.Content<String>>(calendar.duplicate(event, event.schedule)).value
+
+        assertEquals(listOf(space, space), listOf(itemTenants.of(made), itemTenants.of(copy)))
+    }
+
+    @Test fun `a shared project names what could not be read and the rest is shown`() = runTest {
+        shared("house")
+        own.window = windowOf(entry("mine"))
+        family.window = RepositoryResult.Failure(FailureKind.UNAVAILABLE)
+        family.agenda = { RepositoryResult.Failure(FailureKind.UNAVAILABLE) }
+
+        val window = read()
+        assertEquals(listOf("mine"), window.timeline.entries.map { it.id })
+        assertEquals(listOf("house"), window.unavailableSpaces)
+        assertEquals(listOf("house"), agendaPage().unavailableSpaces)
+
+        own.window = RepositoryResult.Failure(FailureKind.UNAVAILABLE)
+        assertIs<RepositoryResult.Failure>(calendar.window(DAY, LATER))
+    }
+
+    @Test fun `the calendar of a shared project has its name and colour and orange without one`() = runTest {
+        family.calendars = RepositoryResult.Content(listOf(calendarInfo("c")))
+        shared("house")
+        listOf(
+            treeOf(ProjectNode("house", "House", null, color = "#333333", areaColor = "#111111")) to "#111111",
+            treeOf(ProjectNode("house", "House", null, color = "#333333")) to "#333333",
+            treeOf(ProjectNode("house", "House", null)) to "#FF9500",
+            noTree() to "#FF9500",
+            RepositoryResult.Failure(FailureKind.UNAVAILABLE) to "#FF9500",
+        ).forEach { (tree, color) ->
+            projects = tree
+            val listed = assertIs<RepositoryResult.Content<List<CalendarInfo>>>(catalog.calendars()).value.single()
+
+            val shown = listOf(listed.spaceName, listed.color, listed.sharedProjectId)
+            assertEquals(listOf("house", color, "house"), shown)
+        }
+
+        spaces.listed = RepositoryResult.Content(listOf(space(SPACE_A, "Family")))
+        projectReads = 0
+        read()
+        agendaPage()
+        val byHand = assertIs<RepositoryResult.Content<List<CalendarInfo>>>(catalog.calendars()).value.single()
+        assertEquals(listOf("Family", "#007AFF", null), listOf(byHand.spaceName, byHand.color, byHand.sharedProjectId))
+        assertEquals(0, projectReads, "with only spaces made by hand the project tree is not read")
+    }
 
     @Test fun `a calendar added without a connection gets the id the personal tenant gave it`() = runTest {
         assertEquals("personal lasting made", catalog.lastingId("made"))
@@ -498,8 +690,12 @@ class MergedCalendarZonesTest {
 
     private fun spaceOf(id: String) = (if (id == SPACE_A) london else home).let { SpaceCalendars(it, it, it) }
 
-    private val calendar = MergedCalendarRepository(own, spaces, zones, ::spaceOf)
-    private val agenda = MergedCalendarAgendaRepository(own, spaces, zones, ::spaceOf)
+    private val itemTenants = ItemTenants()
+    private val api = unusedApi()
+    private val calendar =
+        MergedCalendarRepository(own, spaces, zones, ::spaceOf, { noTree() }, api, itemTenants)
+    private val agenda =
+        MergedCalendarAgendaRepository(own, spaces, zones, ::spaceOf, { noTree() }, api, itemTenants)
 
     private fun timed(
         id: String,
@@ -649,6 +845,26 @@ class MergedCalendarZonesTest {
                 assertEquals(times("14:00", "15:00"), london.drafts.single().schedule)
             }
         }
+
+    @Test fun `what a write past the repository sends is on the clock of the entry's tenant`() = runTest {
+        val event = timed("event", "11:00", "12:00").copy(tenant = inLondon)
+        val mine = timed("mine", "11:00", "12:00")
+
+        assertEquals(times("14:00", "15:00"), calendar.storedSchedule(event, times("15:00", "16:00")))
+        assertEquals(times("15:00"), calendar.storedSchedule(mine, times("15:00")))
+        schema = RepositoryResult.Failure(FailureKind.UNAVAILABLE)
+        assertEquals(times("15:00"), calendar.storedSchedule(event, times("15:00")))
+    }
+
+    @Test fun `where the person moved an entry from is given to the space in its own times`() = runTest {
+        val event = timed("event", "11:00", "12:00").copy(tenant = inLondon)
+        val target = times("15:00", "16:00")
+        calendar.reschedule(event, target, over = times("13:00", "14:00"))
+        calendar.rescheduleFollowing(event, target, over = times("00:30", day = LATER))
+        calendar.reschedule(event, target)
+        calendar.rescheduleFollowing(event, target)
+        assertEquals(listOf(times("12:00", "13:00"), times("23:30")), london.shown)
+    }
 
     @Test fun `a write whose zones are not known fails and sends nothing`() = runTest {
         val event = timed("event", "11:00").copy(tenant = inLondon)
@@ -813,5 +1029,126 @@ class MergedCalendarZonesTest {
         )
         val shown = assertIs<RepositoryResult.Content<CalendarWindow>>(LoadCalendarWindow(calendar)(DAY, LATER)).value
         assertTrue(shown.timeline.entries.none { it.kind == CalendarEntryKind.HOLIDAY })
+    }
+}
+
+internal const val SHARED_PROJECTS = 50
+
+/** A server of 50 shared projects that holds nothing in them; it counts the batches and the requests sent alone. */
+internal class FiftyProjectsServer(dispatcher: CoroutineDispatcher, var shared: Int = SHARED_PROJECTS) {
+    var batches = 0
+    val alone = mutableListOf<String>()
+
+    val engine = MockEngine(
+        MockEngineConfig().apply {
+            this.dispatcher = dispatcher
+            addHandler { request -> answer(request) }
+        },
+    )
+
+    private suspend fun MockRequestHandleScope.answer(request: HttpRequestData): HttpResponseData {
+        val path = request.url.encodedPath
+        if (path != "/api/batch-read") {
+            alone += path
+            return json(body(path.replace(SPACE_PREFIX, "")))
+        }
+        batches += 1
+        val body = checkNotNull(parseJsonObject(request.body.toByteArray().decodeToString())) {
+            "batch body is not a JSON object"
+        }
+        val entries = body.getValue("entries").jsonArray
+        val answers = entries.joinToString(",") { entry ->
+            val asked = entry.jsonObject.getValue("path").jsonPrimitive.content.substringBefore('?')
+            """{"status":200,"body":${body(asked)}}"""
+        }
+        return json("""{"entries":[$answers]}""")
+    }
+
+    private fun body(path: String): String = when {
+        path == "/api/spaces" -> (0 until shared).joinToString(",", """{"spaces":[""", "]}") {
+            """{"id":"space-$it","role":"editor","timezone":"$PRAGUE","name":"S","locale":"en",""" +
+                """"project":{"id":"project-$it","name":"P$it"}}"""
+        }
+        path == "/api/shared-projects/places" -> """{"places":[]}"""
+        path == "/api/schema" ->
+            """{"databases":[{"databaseId":"calendars","key":"calendars"},""" +
+                """{"databaseId":"projects","key":"projects"}]}"""
+        path == "/api/databases" -> """{"databases":[{"id":"projects","key":"projects"}]}"""
+        path == "/api/calendar/timeline" ->
+            """{"timezone":"$PRAGUE","today":"$DAY","now":{"date":"$DAY","time":"10:00"},""" +
+                """"from":"$DAY","to":"$LATER","items":[]}"""
+        else -> """{"items":[]}"""
+    }
+
+    private companion object {
+        val SPACE_PREFIX = Regex("^/api/spaces/[^/]+(?=/)")
+    }
+}
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class MergedCalendarsBatchTest {
+    private fun TestScope.calendars(server: FiftyProjectsServer): Pair<CalendarRepository, CalendarAgendaRepository> {
+        val storage = InMemorySessionStorage().apply { save(StoredSession("https://s.example", "tok")) }
+        val api = AuthenticatedApi(ApiClient(server.engine), storage) {}
+        val spaces = HttpSpacesRepository(api)
+        val content = SharedContent(api, spaces, offersSpaces = true) { api.inSpace(it) }
+        val tenants = mutableMapOf<String, SpaceCalendars>()
+        val spaceOf = { space: String ->
+            tenants.getOrPut(space) {
+                val inSpace = api.inSpace(space)
+                SpaceCalendars(
+                    HttpCalendarRepository(inSpace, CalendarChanges()),
+                    HttpCalendarAgendaRepository(inSpace),
+                    HttpCalendarCatalogRepository(inSpace, CalendarChanges()),
+                )
+            }
+        }
+        val zones = SpaceZones(spaces::spaces) { personalSchema() }
+        val personal = HttpCalendarRepository(api, CalendarChanges())
+        return MergedCalendarRepository(
+            personal, spaces, zones, spaceOf, content.catalog::projectTree, api, content.tenants,
+        ) to MergedCalendarAgendaRepository(
+            HttpCalendarAgendaRepository(api), spaces, zones, spaceOf, content.catalog::projectTree, api,
+            content.tenants,
+        )
+    }
+
+    private fun FiftyProjectsServer.forget() {
+        batches = 0
+        alone.clear()
+    }
+
+    @Test fun `fifty shared projects are read in three batches for a window and two for an agenda page`() = runTest {
+        val server = FiftyProjectsServer(StandardTestDispatcher(testScheduler))
+        val (calendar, agenda) = calendars(server)
+        assertIs<RepositoryResult.Content<CalendarWindow>>(calendar.window(DAY, LATER))
+        server.forget()
+
+        val window = assertIs<RepositoryResult.Content<CalendarWindow>>(calendar.window(DAY, LATER)).value
+        assertEquals(emptyList(), window.unavailableSpaces)
+        assertTrue(server.batches <= 3, "${server.batches} batches")
+        server.forget()
+
+        assertIs<RepositoryResult.Content<CalendarAgendaPage>>(agenda.page(DAY, null))
+        assertTrue(server.batches <= 2, "${server.batches} batches")
+    }
+
+    @Test fun `without a space the calendar asks as it does for one person and sends no batch`() = runTest {
+        val server = FiftyProjectsServer(StandardTestDispatcher(testScheduler), shared = 0)
+        val (calendar, agenda) = calendars(server)
+        assertIs<RepositoryResult.Content<CalendarWindow>>(calendar.window(DAY, LATER))
+        server.forget()
+
+        assertIs<RepositoryResult.Content<CalendarWindow>>(calendar.window(DAY, LATER))
+        assertIs<RepositoryResult.Content<CalendarAgendaPage>>(agenda.page(DAY, null))
+
+        assertEquals(0, server.batches)
+        assertEquals(
+            listOf(
+                "/api/badge-counts", "/api/calendar/agenda", "/api/calendar/timeline",
+                "/api/databases/calendars/query", "/api/spaces", "/api/spaces",
+            ),
+            server.alone.sorted(),
+        )
     }
 }

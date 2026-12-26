@@ -175,7 +175,9 @@ extension SharedDetailsMappingTests {
         cancelled: Bool = false,
         bindingReadOnly: Bool = false,
         bindingRefused: Bool = false,
-        timezone: String? = nil
+        timezone: String? = nil,
+        offersReminder: Bool = true,
+        working: Bool = false
     ) -> SharedSDK.ItemDetailsState {
         SharedSDK.ItemDetailsState(
             phase: phase, failure: failure,
@@ -193,7 +195,7 @@ extension SharedDetailsMappingTests {
             allDay: allDay,
             lengthMinutes: lengthMinutes.map { KotlinInt(int: $0) },
             repeat: repeats,
-            repeatRule: nil, seriesEnd: seriesEnd, canSkipOccurrence: false,
+            repeatRule: nil, repeatRevision: 3, seriesEnd: seriesEnd, canSkipOccurrence: false,
             project: project,
             people: people,
             files: files,
@@ -225,7 +227,9 @@ extension SharedDetailsMappingTests {
             shareProjects: shareProjects, shareProjectsPhase: shareProjectsPhase, sharing: sharing,
             shareRefusal: shareRefusal, mergeProposals: mergeProposals, merging: merging, mergeRefusal: mergeRefusal,
             bindings: bindings, bindingEnded: bindingEnded, responseGoesToCalendar: responseGoesToCalendar,
-            cancelled: cancelled, bindingReadOnly: bindingReadOnly, bindingRefused: bindingRefused, timezone: timezone
+            cancelled: cancelled, bindingReadOnly: bindingReadOnly, bindingRefused: bindingRefused, timezone: timezone,
+            offersReminder: offersReminder,
+            move: SharedSDK.ItemMoveView(offer: nil, working: working, preparing: false, refusal: nil, failure: nil)
         )
     }
 }

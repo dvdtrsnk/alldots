@@ -18,7 +18,7 @@ extension AppScene {
         case .pending, .profile, .space, .tasks, .details, .collection, .collectionItem, .itemSheet, .sleepPlan,
              .sleepNight, .calendars, .invitations, .newItem, .notes, .inbox, .mailList, .mailThread, .mailFolders,
              .mailCompose, .projectMailSignals, .sempProjectAgent, .sempSpaceRun, .sempStatus, .appBlockingSettings,
-             .calendarAgenda, .habits:
+             .calendarAgenda, .habits, .projectSharing:
             EmptyView()
         }
     }

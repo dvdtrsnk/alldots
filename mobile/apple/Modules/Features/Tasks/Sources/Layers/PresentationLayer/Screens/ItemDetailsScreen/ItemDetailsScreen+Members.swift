@@ -38,12 +38,14 @@ extension ItemDetailsScreen {
         }
     }
 
-    /// The picker of whom to assign, as a sheet over the Podrobnosti; what it confirms is sent as the new assignees.
+    /// The picker of whom to assign, as a sheet over the Podrobnosti; what it confirms is sent as the new assignees,
+    /// with the ones it opened with.
     var memberPicker: some View {
-        NavigationStack {
+        let opened = state.assignees.map(\.userId)
+        return NavigationStack {
             MemberPickerScreen(
-                viewModel: MemberPickerViewModel(model: makeMembers(state.assignees.map(\.userId))) { userIds in
-                    viewModel.send(.setAssignees(userIds))
+                viewModel: MemberPickerViewModel(model: makeMembers(opened)) { userIds in
+                    viewModel.send(.setAssignees(userIds, shown: opened))
                 }
             )
         }

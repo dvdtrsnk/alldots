@@ -16,7 +16,7 @@ struct SettingsPlace: Identifiable, Equatable {
     /// The rows under the person, in groups. App blocking has a page while its app module is on.
     static func groups(appBlocking: Bool) -> [[SettingsPlace]] {
         [
-            [place(.internetAccounts), place(.calendars)],
+            [place(.internetAccounts), place(.calendars), place(.projectInvitations)],
             [place(.notifications), place(.appearance), place(.modules)] + (appBlocking ? [place(.appBlocking)] : []),
             [place(.semp), place(.aiUsage)],
             [place(.devices), place(.trash)],
@@ -29,6 +29,7 @@ struct SettingsPlace: Identifiable, Equatable {
         case .profile: ("person.fill", .gray)
         case .internetAccounts, .internetAccount: ("at", .blue)
         case .calendars: ("calendar", .red)
+        case .projectInvitations: ("person.2.fill", .orange)
         case .notifications: ("bell.fill", .red)
         case .appearance: ("paintpalette.fill", .pink)
         case .modules: ("square.grid.2x2.fill", .green)
@@ -51,6 +52,7 @@ extension MacSettingsPage {
         case .profile: String(localized: "profile.title", bundle: .module)
         case .internetAccounts, .internetAccount: String(localized: "internetAccounts.title", bundle: .module)
         case .calendars: String(localized: "calendars.title", bundle: .module)
+        case .projectInvitations: String(localized: "projectInvitations.title", bundle: .module)
         case .notifications: String(localized: "notifications.title", bundle: .module)
         case .appearance: String(localized: "appearance.title", bundle: .module)
         case .modules: String(localized: "modules.title", bundle: .module)
@@ -75,6 +77,7 @@ extension MacSettingsPage {
         case .profile: "profile"
         case .internetAccounts, .internetAccount: "internetAccounts"
         case .calendars: "calendars"
+        case .projectInvitations: "projectInvitations"
         case .notifications: "notifications"
         case .appearance: "appearance"
         case .modules: "modules"

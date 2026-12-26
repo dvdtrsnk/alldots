@@ -38,10 +38,10 @@ const INBOX_ITEM_DATE = "2026-01-05";
  * The projects of the owner's own tenant, which the all-projects list shows, each with the one tag that puts it in its
  * section of that list: three sections in this order, the first holding two projects, so that the project tree and the
  * section flows find projects without a project below them to move, a section that keeps a project when another leaves
- * it, and a section to drop on.
+ * it, and a section to drop on. The first has a subpage in its notes, for the flow that opens it.
  */
 export const OWN_PROJECTS = [
-  { name: "UI test own project one", tag: "UI test tag one" },
+  { name: "UI test own project one", tag: "UI test tag one", subpage: "UI test subpage" },
   { name: "UI test own project two", tag: "UI test tag one" },
   { name: "UI test own project three", tag: "UI test tag two" },
   { name: "UI test own project four", tag: "UI test tag three" },
@@ -405,7 +405,7 @@ export async function createInboxCard(serverUrl, token, send = request, { timeou
   }
 }
 
-/** The projects of `OWN_PROJECTS` in the owner's own tenant, each tagged with its tag, which is made first. */
+/** The projects of `OWN_PROJECTS` in the owner's own tenant with their subpages, each tagged with its tag, made first. */
 export async function createOwnProjects(serverUrl, token, send = request) {
   const catalog = await send(serverUrl, "GET", "/api/databases", { token });
   const projects = catalog.databases.find((database) => database.key === "projects");
@@ -419,11 +419,12 @@ export async function createOwnProjects(serverUrl, token, send = request) {
     const option = await send(serverUrl, "POST", `/api/properties/${tags.id}/options`, { token, body: { label: tag } });
     tagKeys.set(tag, option.key);
   }
-  for (const { name, tag } of OWN_PROJECTS) {
-    await send(serverUrl, "POST", `/api/databases/${projects.id}/items`, {
+  for (const { name, tag, subpage } of OWN_PROJECTS) {
+    const project = await send(serverUrl, "POST", `/api/databases/${projects.id}/items`, {
       token,
       body: { properties: { name, status: "inProgress", tags: [tagKeys.get(tag)] } },
     });
+    if (subpage) await send(serverUrl, "POST", `/api/items/${project.id}/page/subpages`, { token, body: { title: subpage } });
   }
 }
 

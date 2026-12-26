@@ -115,8 +115,8 @@ private extension TableRowView {
         HStack(spacing: 0) {
             disclosure
             if editing == TableCursor.title {
-                InlineTextEditor(label: titleName, text: row.row.title) { text in
-                    actions.commit(row, .rename(text))
+                InlineTextEditor(label: titleName, text: row.row.title) { text, original in
+                    actions.commit(row, .rename(text, shown: original == row.row.title ? nil : original))
                 } end: { actions.endEditing(row, TableCursor.title, $0) }
             } else {
                 titleButton
@@ -208,8 +208,8 @@ private extension TableRowView {
                 InlineTextEditor(
                     label: column.column.name,
                     text: FieldDraft.text(of: cell.content, format: FieldFormat())
-                ) { text in
-                    commit(text, to: column, holding: cell)
+                ) { text, original in
+                    commit(text, over: original, to: column, holding: cell)
                 } end: { actions.endEditing(row, column.id, $0) }
             } else {
                 content(of: column, cell)
@@ -270,9 +270,10 @@ private extension TableRowView {
         if case .number(let number) = cell.content { RatingStars.rating(of: number) ?? 0 } else { 0 }
     }
 
-    func commit(_ text: String, to column: TableColumn, holding cell: CollectionCell) {
+    func commit(_ text: String, over original: String, to column: TableColumn, holding cell: CollectionCell) {
         let edit = FieldDraft.edit(
             saving: text,
+            over: original,
             propertyKey: column.id,
             content: cell.content,
             format: FieldFormat()

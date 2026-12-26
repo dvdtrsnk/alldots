@@ -1,9 +1,10 @@
 import { createRelationPropertyWithClient } from "../chokePoint/relationPropertyWrites.js";
 import type { Pool, PoolClient } from "pg";
 import { ModuleRegistry } from "@alldots/module-registry";
+import type { SupportedLocale } from "../auth/locales.js";
 import { getTenantKind } from "../auth/usersStore.js";
 import { requireAffectedRows, withTransaction } from "../db/pool.js";
-import { getSpaceProfile } from "../tenancy/spaceProfilesStore.js";
+import { getSpaceProfile, insertSpaceProfileIfAbsent } from "../tenancy/spaceProfilesStore.js";
 import * as databasesStore from "../chokePoint/databasesStore.js";
 import * as propertiesStore from "../chokePoint/propertiesStore.js";
 import * as itemsStore from "../chokePoint/itemsStore.js";
@@ -42,7 +43,7 @@ import { seedTenDatabasesInTransaction } from "./seedTenDatabases.js";
 import { TASKS_DAY_ROLLOVER_ACTION_ID, TASKS_DAY_ROLLOVER_HEARTBEAT } from "../tasks/tasksDayRolloverAction.js";
 import { createJournalWeeklyCleanupHeartbeat } from "../journal/journalWeeklyCleanupAction.js";
 import { seedLibraryModuleInTransaction } from "./seedLibraryModule.js";
-import { seedEmailModuleInTransaction } from "./seedEmailModule.js";
+import { seedEmailModuleInTransaction, seedSharedMailDatabasesInTransaction } from "./seedEmailModule.js";
 import { seedInboxPipelineInTransaction } from "./seedInboxPipeline.js";
 import { INBOX_MODULE_ID } from "./inboxPipelineKeys.js";
 import { SEEDED_DEFAULT_INBOX_TYPES_KEY, SEEDED_DEFAULT_INBOX_TYPES_NAME } from "../inbox/defaultInboxTypes.js";
@@ -98,6 +99,10 @@ async function lockTenantSeedInTransaction(client: PoolClient, caller: string): 
 export interface SeedSystemOptions {
   /** The System settings time zone of a space; a personal tenant always starts with `DEFAULT_TIMEZONE`. */
   spaceTimezone?: string;
+  /** Written with the seed when the space has no profile, so the space has its profile exactly when it is seeded. */
+  spaceProfile?: { name: string; locale: SupportedLocale };
+  /** Runs first in the seed's transaction, before it takes a lock; a throw writes nothing. */
+  beforeSeed?: (client: PoolClient) => Promise<void>;
 }
 
 /**
@@ -157,6 +162,7 @@ async function seedSystemInTransaction(
   moduleRegistry: ModuleRegistry,
   options: SeedSystemOptions,
 ): Promise<"created" | "already-seeded"> {
+  await options.beforeSeed?.(client);
   // Before the guard, so a concurrent seed waits here and then sees this one's rows.
   await lockTenantSeedInTransaction(client, "seedSystem");
   const existingSettings = await client.query(`SELECT id FROM databases WHERE owner_module_id = $1 AND system`, [
@@ -370,6 +376,7 @@ async function seedSpaceInTransaction(
   moduleRegistry: ModuleRegistry,
   options: SeedSystemOptions,
 ): Promise<void> {
+  if (options.spaceProfile) await insertSpaceProfileIfAbsent(client, options.spaceProfile);
   // The calendar names come from the profile's locale; a space whose profile was never written is not seeded.
   if ((await getSpaceProfile(client)) === null) {
     throw new Error("seedSystem: the space has no profile; refusing to seed it");
@@ -422,6 +429,14 @@ async function seedSpaceInTransaction(
     "space",
   );
 
+  const sharedMail = await seedSharedMailDatabasesInTransaction(client, {
+    ownerProjectItemId: projectItemId,
+    projectsDatabaseId: databases.projects.id,
+    companiesDatabaseId: databases.companies.id,
+    filesDatabaseId: databases.files.id,
+    computedKeyRegistry,
+  });
+
   await createHeartbeat(client, {
     projectItemId,
     name: "Manifest drift check",
@@ -438,13 +453,16 @@ async function seedSpaceInTransaction(
   if (!eventsProperty) {
     throw new Error("Files.events property not found after seedTenDatabasesInTransaction");
   }
-  // No Emails, so no attachments relation for the trigger to skip.
   await createHeartbeat(client, {
     projectItemId,
     name: "Files transcription trigger",
     rule: { kind: "onItemEvent", databaseId: databases.files.id, event: "create" },
     actionId: FILES_TRANSCRIPTION_TRIGGER_ACTION_ID,
-    actionConfig: { filesDatabaseId: databases.files.id, eventsRelationPropertyId: eventsProperty.id },
+    actionConfig: {
+      filesDatabaseId: databases.files.id,
+      attachmentsRelationPropertyId: sharedMail.attachmentsRelationPropertyId,
+      eventsRelationPropertyId: eventsProperty.id,
+    },
   });
   await createHeartbeat(client, {
     projectItemId,

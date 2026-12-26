@@ -143,7 +143,7 @@ async function rememberedOf({ world: { a } }: Stage, itemId: string) {
           + (SELECT count(*)::int FROM bound_event_remote_state
               WHERE tenant_id = $1 AND base_snapshot->>'seriesRemoteId' IS NOT NULL) AS states,
             (SELECT count(*)::int FROM calendar_event_push_state WHERE event_item_id = $2)
-          + (SELECT count(*)::int FROM bound_event_push_state WHERE event_item_id = $2) AS pushes`,
+          + (SELECT count(*)::int FROM bound_event_push_state WHERE event_item_id = $2 AND status <> 'none') AS pushes`,
     [a.tenantId, itemId],
   );
   return z.object({ states: z.number(), pushes: z.number() }).parse(rows[0]);

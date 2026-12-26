@@ -37,6 +37,11 @@ extension AppCollectionsRouter: CollectionsRouting {
         context.push(.collection(target, tab: tab, space: space), in: tab)
     }
 
+    func showPage(itemId: String, trail: [String], focusTitle: Bool) {
+        leaveSheet()
+        context.push(.notes(itemId: itemId, tab: tab, trail: trail, focusTitle: focusTitle, space: space), in: tab)
+    }
+
     func showEvent(itemId: String) {
         leaveSheet()
         context.showItem(itemId: itemId, databaseKey: "events", from: tab, space: space)
@@ -73,6 +78,11 @@ extension AppCollectionsRouter: CollectionsRouting {
     func showProjectAgent(projectId: String) {
         leaveSheet()
         context.push(.sempProjectAgent(projectId: projectId, tab: tab, space: space), in: tab)
+    }
+
+    func showProjectSharing(projectId: String) {
+        leaveSheet()
+        context.presentSheet(.projectSharing(projectId: projectId, tab: tab), from: tab)
     }
 }
 

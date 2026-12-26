@@ -23,6 +23,7 @@ extension SpaceRefusal {
         case .memberIsOwner: String(localized: "spaces.refusal.memberIsOwner", bundle: .module)
         case .rateLimited: String(localized: "spaces.refusal.rateLimited", bundle: .module)
         case .validationFailed: String(localized: "spaces.refusal.validationFailed", bundle: .module)
+        case .transferRunning: String(localized: "spaces.refusal.transferRunning", bundle: .module)
         }
     }
 }

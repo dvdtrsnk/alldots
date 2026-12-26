@@ -12,6 +12,7 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
@@ -367,6 +368,39 @@ class NoteEditorChangesTest : NoteEditorTest() {
         assertEquals("Typed", (received.single() as NoteEditorEffect.TextChanged).markdown)
         vm.close()
     }
+
+    @Test fun `a change of a text names the owner's text it was typed over when the owner has another one`() =
+        runTest(dispatcher) {
+            // The owner's text as it is stored, which the editor writes in another form.
+            val opened = "Note\n\n\n\nSecond"
+            val vm = loaded(NoteEditorSource.Text(opened))
+            val received = effects(vm)
+            fun change(text: String, vararg owners: String) {
+                received.clear()
+                vm.onAction(NoteEditorAction.SetRuns(vm.block(0).id, listOf(NoteEditorRun(text))))
+                owners.forEach { vm.onAction(NoteEditorAction.ShowText(it)) }
+                settle()
+            }
+            fun shown() = (received.single() as NoteEditorEffect.TextChanged).shown
+
+            change("Mine")
+            assertNull(shown())
+            val handed = (received.single() as NoteEditorEffect.TextChanged).markdown
+            vm.onAction(NoteEditorAction.ShowText(handed))
+            change("Mine again", "Eva's", "Eva's too")
+            assertEquals(handed, shown())
+            change("Last")
+            assertNull(shown())
+            vm.close()
+
+            val again = loaded(NoteEditorSource.Text(opened))
+            val texts = effects(again)
+            again.onAction(NoteEditorAction.SetRuns(again.block(0).id, listOf(NoteEditorRun("Mine"))))
+            again.onAction(NoteEditorAction.ShowText("Eva's"))
+            settle()
+            assertEquals(opened, (texts.single() as NoteEditorEffect.TextChanged).shown)
+            again.close()
+        }
 
     @Test fun `text of the owner leaves a page alone`() = runTest(dispatcher) {
         val vm = following()

@@ -48,6 +48,7 @@ enum MacCollectionsIdentifiers {
     static let fileEnlarge = "collections.item.file.enlarge"
     static let fileSave = "collections.item.file.save"
     static let projectPin = "collections.project.pin"
+    static let projectShare = "collections.project.share"
     static let projectAgent = "collections.project.agent"
     static let subprojects = "collections.project.subprojects"
     static let subprojectAdd = "collections.project.subprojects.add"

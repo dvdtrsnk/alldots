@@ -68,18 +68,21 @@ tenancy rules list them as the accepted remainder
 The calendar side table `bound_event_remote_state` is a tenant table (row-level security,
 `alldots:tenancy=tenant`) with `SELECT, INSERT, UPDATE, DELETE` granted to `alldots_side`, like
 `event_remote_state`: it holds the provider ids and etags of a calendar Event that was attached to a
-space, the snapshot of its remote event and, on the state of a series, the member's own description, link
-and alert of the days a trash in the space deleted at the provider (`kept_days`), and the calendar sync
-workers keep using it through the side role. Its counterpart
+space and the snapshot of its remote event, and the calendar sync workers keep using it through the side role.
+`bound_event_kept_days`, a tenant table of the member with the same grants, holds what a trash in the space kept of the
+days it deleted at the provider. Its `sync_nonce` is the key of the HMACs in `bound_event_sync_records`, a tenant table
+of the space with the same grants: what a sync last wrote from a member's copy into the space, as HMACs readable only
+with the nonce in that member's tenant, and, until that member is told, the former values of the item that the version
+replaced. The counterpart of the state,
 `space_event_bindings` is an identity table (below) and has no `alldots_side` grant.
 
 ## Identity tables
 
-`users`, `tenant_memberships`, `space_invitations`, `space_calendar_feeds`, `space_event_bindings`, `sessions`, `password_reset_tokens`, `email_change_tokens`, `login_attempts`, `user_external_identities`,
+`users`, `tenant_memberships`, `space_invitations`, `space_calendar_feeds`, `space_event_bindings`, `project_transfers`, `sessions`, `password_reset_tokens`, `email_change_tokens`, `login_attempts`, `user_external_identities`,
 `external_sign_in_states`, `external_sign_in_handoffs`, `external_sign_in_completions` and `tenants` make up the identity plane: they decide who a request is and
 which tenant it belongs to. Only `alldots-api` writes them (login, logout, session touch, first-account
 setup, password reset, email change, external sign-in, spaces with their members, invitations and calendar feeds, the
-bindings of a space Event to its members' calendars, and the purge of accounts and spaces). Four more tables turn a database
+bindings of a space Event to its members' calendars, the transfers of a project into its space, and the purge of accounts and spaces). Four more tables turn a database
 row into an actor the API accepts or into a delivery endpoint: `agent_runs`,
 `agent_run_mcp_credentials`, `approval_requests` and `push_subscriptions`. They are written only by
 `alldots_data` as well, so:
@@ -89,7 +92,7 @@ row into an actor the API accepts or into a delivery endpoint: `agent_runs`,
   inherited `USAGE, SELECT` on all sequences.
 - `alldots_side` cannot write any of them. It cannot read `agent_run_mcp_credentials`,
   `push_subscriptions`, `sessions`, `password_reset_tokens`, `email_change_tokens`, `login_attempts`, `invites`,
-  `user_external_identities`, `external_sign_in_states`, `external_sign_in_handoffs`, `external_sign_in_completions`, `tenant_memberships`, `space_invitations`, `space_calendar_feeds`, `space_event_bindings`, `admin_audit_log` or `tenant_deletions` at all (no privilege of any kind). It reads `users` (every
+  `user_external_identities`, `external_sign_in_states`, `external_sign_in_handoffs`, `external_sign_in_completions`, `tenant_memberships`, `space_invitations`, `space_calendar_feeds`, `space_event_bindings`, `project_transfers`, `admin_audit_log` or `tenant_deletions` at all (no privilege of any kind). It reads `users` (every
   column except `password_hash`), `tenants`, `tenant_ai_budgets`, `agent_runs` and `approval_requests`
   (`SELECT` only), plus its own
   side tables: `app_sole_tenant()`, the operator alert and the restore-test recorder read `users` and

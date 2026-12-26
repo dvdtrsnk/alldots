@@ -1,8 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import type { Pool } from "pg";
+import { DatabaseError, type Pool } from "pg";
 import { runAsSystem, runInTenant } from "@alldots/shared";
 import { createUser } from "../auth/usersStore.js";
+import { createChokePoint } from "../chokePoint/chokePoint.js";
 import { createPool, withTransaction } from "../db/pool.js";
 import { runSeed } from "../db/runSeed.js";
 import { ValidationError } from "../errors.js";
@@ -12,6 +13,8 @@ import { createSpace } from "../tenancy/createSpace.js";
 import { listUserSpaces } from "../tenancy/spaceProfilesStore.js";
 import { provisionTenant } from "../tenancy/provisionTenant.js";
 import { getSystemTimezone } from "../systemSettings.js";
+import { countBackendsWaitingForLock, holdTableWrites, waitForBackendBlockedBy } from "../testSupport/lockWaits.js";
+import { failingStatement } from "../testSupport/lostConnection.js";
 import { createTestTenant, getTestPool, resetDatabase } from "../testSupport/testDb.js";
 
 let adminPool: Pool;
@@ -20,6 +23,7 @@ let dataPool: Pool;
 const SPACE_DATABASES = [
   "calendars",
   "companies",
+  "emails",
   "events",
   "files",
   "mcpServers",
@@ -28,6 +32,7 @@ const SPACE_DATABASES = [
   "subscribedEvents",
   "systemSettings",
   "tasks",
+  "threads",
   "transcripts",
 ];
 
@@ -67,6 +72,14 @@ async function spaceIdsOf(userId: string): Promise<string[]> {
     [userId],
   );
   return rows.map((row) => row.tenant_id);
+}
+
+async function backendsBlockedBy(pid: number): Promise<number[]> {
+  const { rows } = await adminPool.query<{ pid: number }>(
+    "SELECT pid FROM pg_stat_activity WHERE datname = current_database() AND $1::int = ANY(pg_blocking_pids(pid))",
+    [pid],
+  );
+  return rows.map((row) => row.pid);
 }
 
 const tenantCount = async (): Promise<number> =>
@@ -174,6 +187,66 @@ describe("space provisioning", () => {
       expect(await spaceIdsOf(owner.userId)).toEqual([]);
     });
 
+    it("creates two spaces at once, and a property write of another tenant waits for neither", async () => {
+      const owners = [await newOwner("en"), await newOwner("en")];
+      const other = await newOwner("en");
+      // Every seed stops here, after it wrote the properties of the whole space and before it commits.
+      const seeding = await holdTableWrites(adminPool, "tenant_app_modules");
+      let spaces: Promise<string[]>;
+      let writing: Promise<unknown>;
+      try {
+        spaces = Promise.all(
+          owners.map(({ userId }) => createSpace(dataPool, { ownerUserId: userId, name: "Family" })),
+        );
+        spaces.catch(() => undefined);
+        await expect
+          .poll(() => countBackendsWaitingForLock(adminPool), { timeout: 20_000, interval: 25 })
+          .toBe(owners.length);
+        const seedPids = await backendsBlockedBy(seeding.pid);
+        expect(seedPids).toHaveLength(owners.length);
+
+        writing = runInTenant(other.tenantId, async () => {
+          const chokePoint = createChokePoint(dataPool);
+          const database = await chokePoint.createDatabase({ name: "Beside the seed" });
+          return chokePoint.createProperty({
+            databaseId: database.id,
+            key: "note",
+            name: "Note",
+            type: "text",
+          });
+        });
+        const blocked = Promise.any(seedPids.map((pid) => waitForBackendBlockedBy(adminPool, pid)));
+        const outcome = await Promise.race([writing.then(() => "written"), blocked.then(() => "waits for a seed")]);
+        blocked.catch(() => undefined);
+        expect(outcome).toBe("written");
+      } finally {
+        await seeding.release();
+      }
+
+      const created = await spaces;
+      expect(new Set(created).size).toBe(2);
+      for (const spaceId of created) {
+        expect(await column("SELECT status AS value FROM tenants WHERE id = $1", spaceId)).toEqual(["active"]);
+        expect(
+          await column("SELECT owner_module_id AS value FROM databases WHERE tenant_id = $1 ORDER BY 1", spaceId),
+        ).toEqual(SPACE_DATABASES);
+      }
+    });
+
+    it("repeats a transaction that lost a deadlock, and creates one space", async () => {
+      const owner = await newOwner("en");
+      const deadlock = new DatabaseError("deadlock detected", 0, "error");
+      deadlock.code = "40P01";
+
+      const spaceId = await createSpace(
+        failingStatement(dataPool, "INSERT INTO tenant_app_modules", { error: deadlock, times: 1 }),
+        { ownerUserId: owner.userId, name: "Family" },
+      );
+
+      expect(await spaceIdsOf(owner.userId)).toEqual([spaceId]);
+      expect(await column("SELECT status AS value FROM tenants WHERE id = $1", spaceId)).toEqual(["active"]);
+    });
+
     it("accepts a name of exactly 120 characters", async () => {
       const owner = await newOwner("en");
 
@@ -262,7 +335,7 @@ describe("space provisioning", () => {
       ).toEqual([]);
     });
 
-    it("attaches every heartbeat to the Calendars project and leaves the transcription trigger without an attachments relation", async () => {
+    it("attaches every heartbeat to the Calendars project and tells the transcription trigger the attachments relation", async () => {
       const owner = await newOwner("en");
       const spaceId = await createSpace(dataPool, { ownerUserId: owner.userId, name: "Family" });
 
@@ -278,7 +351,11 @@ describe("space provisioning", () => {
       );
       expect(new Set(heartbeats.rows.map((row) => row.project))).toEqual(new Set(["Calendar"]));
       const trigger = heartbeats.rows.find((row) => row.name === "Files transcription trigger");
-      expect(Object.keys(trigger?.config ?? {}).sort()).toEqual(["eventsRelationPropertyId", "filesDatabaseId"]);
+      expect(Object.keys(trigger?.config ?? {}).sort()).toEqual([
+        "attachmentsRelationPropertyId",
+        "eventsRelationPropertyId",
+        "filesDatabaseId",
+      ]);
     });
 
     it("has no relation or property that reaches Journal, Health records or Mailboxes", async () => {

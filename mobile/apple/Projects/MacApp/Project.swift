@@ -92,6 +92,7 @@ let project = Project(
                 .project(target: "MacSleep", path: "../../Modules/Mac/MacSleep"),
                 .project(target: "MacRecordings", path: "../../Modules/Mac/MacRecordings"),
                 .project(target: "MacSettings", path: "../../Modules/Mac/MacSettings"),
+                .project(target: "MacSharing", path: "../../Modules/Mac/MacSharing"),
             ],
             // The app claims alldots.app (Associated Domains) and Sign in with Apple only in Release: on macOS those
             // entitlements need a provisioning profile, and the Debug build and its tests are signed ad hoc without

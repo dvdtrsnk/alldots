@@ -21,6 +21,7 @@ import { createViewTypeRegistry } from "../chokePoint/viewTypeRegistry.js";
 import { SYSTEM_WRITER, type WriterIdentity } from "../chokePoint/writerKind.js";
 import { withTransaction } from "../db/pool.js";
 import { createDocStore } from "../docs/docStore.js";
+import { PAGES_MODULE_ID } from "../docs/pagesDatabase.js";
 import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from "../errors.js";
 import { generateSchemaProjection } from "../manifest/schemaProjection.js";
 import type { CollectionMetadataResolver } from "../manifest/collectionMetadata.js";
@@ -29,6 +30,10 @@ import { recomputeRollupCell } from "../rollup/recompute.js";
 import { BOOKS_MODULE_ID, MOVIES_MODULE_ID } from "../seed/libraryModuleKeys.js";
 import { RECIPES_MODULE_ID } from "../seed/recipesModuleKeys.js";
 import { seedSystem } from "../seed/seedSystem.js";
+import {
+  createTaskRecurrenceClearRouteHandler,
+  createTaskRecurrenceSetRouteHandler,
+} from "../tasks/taskRecurrenceRoutes.js";
 import { HEALTH_RECORDS_MODULE_ID, PEOPLE_MODULE_ID, TASKS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
 import {
   allAppModules,
@@ -1213,4 +1218,130 @@ describe("the switches of two tenants", () => {
     expect(answer.status).toBe(200);
     expect(await listedByOther()).toContain(otherBooks.id);
   });
+});
+
+describe("the item in the answer of a write of a relation, a repetition or a page title", () => {
+  const answered = z.object({ computed: z.record(z.string(), z.unknown()) });
+  /** The computed values the write answers: those of the current item of a conflict, else of the item written. */
+  const answerOf = async (call: () => Promise<unknown>, isRefused: boolean): Promise<ItemRow["computed"]> => {
+    if (!isRefused) return z.object({ item: answered }).parse(await inTenant(call)).item.computed;
+    const error = await errorOf(() => inTenant(call));
+    if (!(error instanceof ConflictError)) throw new Error("Expected a ConflictError");
+    return z.object({ current: answered }).parse(error.details).current.computed;
+  };
+  const taskRequest = (id: string) => ({ params: { id }, identity: { user: { id: userId } } });
+  const setRepetition = (ifVersion?: string) =>
+    createTaskRecurrenceSetRouteHandler(dataPool)({
+      ...taskRequest(aliceTask.id),
+      body: { preset: "daily", date: "2026-05-04", ...(ifVersion === undefined ? {} : { ifVersion }) },
+    });
+  const endRepetition = (query: string) =>
+    createTaskRecurrenceClearRouteHandler(dataPool)({
+      ...taskRequest(aliceTask.id),
+      body: undefined,
+      req: { url: `/api/tasks/${aliceTask.id}/recurrence${query}` },
+    });
+  const onTask = (write: () => Promise<unknown>) => async () => ({
+    databaseId: tasks.id,
+    itemId: aliceTask.id,
+    write,
+  });
+  const writes: {
+    name: string;
+    /** Whether the write expects another state of the item, so that the item comes in the conflict. */
+    isRefused: boolean;
+    /** The item to write to, the database it lies in and the write. */
+    prepare: () => Promise<{ databaseId: string; itemId: string; write: () => Promise<unknown> }>;
+  }[] = [
+    {
+      name: "a refused target of a relation",
+      isRefused: true,
+      prepare: async () => {
+        const closest = await inTenant(() =>
+          cp.createRelationProperty({
+            sourceDatabaseId: notes.id,
+            key: "closest",
+            name: "Closest",
+            targetDatabaseId: people.id,
+            cardinality: "one_to_one",
+          }),
+        );
+        const item = await inTenant(() => cp.createItem({ databaseId: notes.id, properties: { name: "Related" } }));
+        const input = { relationPropertyId: closest.property.id, callerItemId: item.id };
+        await inTenant(() => cp.setRelation({ ...input, targetItemId: alice.id }, USER_WRITER));
+        return {
+          databaseId: notes.id,
+          itemId: item.id,
+          write: () => cp.setRelation({ ...input, targetItemId: null, expectedTargetItemId: bob.id }, USER_WRITER),
+        };
+      },
+    },
+    { name: "a refused repetition", isRefused: true, prepare: onTask(() => setRepetition(randomUUID())) },
+    {
+      name: "a refused end of a repetition",
+      isRefused: true,
+      prepare: onTask(() => endRepetition(`?ifVersion=${randomUUID()}`)),
+    },
+    { name: "a repetition", isRefused: false, prepare: onTask(() => setRepetition()) },
+    {
+      name: "the end of a repetition",
+      isRefused: false,
+      prepare: async () => {
+        await inTenant(() => setRepetition());
+        return onTask(() => endRepetition(""))();
+      },
+    },
+    {
+      name: "a refused title of a page",
+      isRefused: true,
+      prepare: async () => {
+        const docs = createDocStore(dataPool);
+        const created = await inTenant(() =>
+          docs.createSubpage({ parent: { itemId: memo.id }, title: "Subpage" }, "user"),
+        );
+        const pageItemId = created.pages[0]?.pageItemId ?? "";
+        return {
+          databaseId: (await systemDatabase(PAGES_MODULE_ID)).id,
+          itemId: pageItemId,
+          write: () => docs.renamePage({ pageItemId, title: "Late", ifVersion: randomUUID() }, "user", PERSON),
+        };
+      },
+    },
+  ];
+
+  it.each(writes)(
+    "hides a rollup over a closed database for $name, and carries its value once the app module is on",
+    async ({ isRefused, prepare }) => {
+      const { databaseId, itemId, write } = await prepare();
+      const key = `films${randomUUID().slice(0, 8)}`;
+      await adminPool.query("UPDATE databases SET schema_locked = false WHERE id = $1", [databaseId]);
+      const { property: films } = await inTenant(() =>
+        cp.createRelationProperty({
+          sourceDatabaseId: databaseId,
+          key,
+          name: "Films",
+          targetDatabaseId: movies.id,
+          cardinality: "many_to_many",
+        }),
+      );
+      const count = await inTenant(() =>
+        cp.createProperty({
+          databaseId,
+          key: `${key}Count`,
+          name: "Film count",
+          type: "rollup",
+          config: { relationPropertyKey: key, aggregation: "count" },
+        }),
+      );
+      await inTenant(() =>
+        cp.createRelation({ relationPropertyId: films.id, callerItemId: itemId, targetItemId: heat.id }),
+      );
+      await inTenant(() => recomputeRollupCell(dataPool, count.id, itemId));
+
+      expect((await answerOf(write, isRefused))[count.key]).toEqual(HIDDEN_ROLLUP);
+
+      await setModules({ movies: true });
+      expect((await answerOf(write, isRefused))[count.key]).toBe(1);
+    },
+  );
 });

@@ -157,7 +157,7 @@ async function secondCopy({
       const [state, snapshot] = [(await worlds.exceptionStates(a))[index], (await worlds.exceptionVersions(a))[index]];
       if (state === undefined || snapshot === undefined) return null;
       const { spaceEventId, own, held } = state;
-      return { spaceEventId, own, held, marked: snapshot.dayBase !== undefined };
+      return { spaceEventId, own, held, marked: !own && snapshot.dayBase !== undefined };
     },
     /** What the second calendar has of the day; `null` without an exception of it. */
     atProvider: () => {

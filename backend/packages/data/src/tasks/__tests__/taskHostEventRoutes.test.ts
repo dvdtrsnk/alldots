@@ -400,7 +400,7 @@ describe("PUT /api/tasks/:id/host-events/:eventId (issue #1764)", () => {
     const params = { id: taskId };
     await runInTenant(home.id, async () => {
       await createTaskRecurrenceSetRouteHandler(pool)({ params, body: { preset: "weekly" }, identity });
-      await createTaskRecurrenceClearRouteHandler(pool)({ params, body: {}, identity });
+      await createTaskRecurrenceClearRouteHandler(pool)({ params, body: {}, req: {}, identity });
     });
     expect(eventIdsOf(await put(taskId, eventId))).toEqual([eventId]);
   });

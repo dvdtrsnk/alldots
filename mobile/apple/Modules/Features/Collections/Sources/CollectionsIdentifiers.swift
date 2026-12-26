@@ -77,6 +77,7 @@ enum CollectionsIdentifiers {
     static let mediaRating = "item.media.rating"
     /// Followed by the database id.
     static let relatedPrefix = "item.related."
+    static let projectShare = "project.share"
     static let projectSettings = "project.settings"
     /// Followed by the status key, e.g. `project.settings.status.done`: one of the statuses the settings offer.
     static let projectStatusPrefix = "project.settings.status."

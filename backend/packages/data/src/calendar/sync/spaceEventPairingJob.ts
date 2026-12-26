@@ -48,7 +48,7 @@ import { withTransaction } from "../../db/pool.js";
 import { hasPageContent } from "../../docs/pageContent.js";
 import { ConflictError, NotFoundError } from "../../errors.js";
 import { resolveNotificationsBySource } from "../../notifications/notificationsStore.js";
-import { listMemberValues } from "../../personalValues/memberPropertyValuesStore.js";
+import { listCopiedMemberValues, listMemberValues } from "../../personalValues/memberPropertyValuesStore.js";
 import { EVENTS_MODULE_ID } from "../../seed/tenDatabaseKeys.js";
 import { getActiveSpaceMembership, listSpaceMembers, type MembershipRole } from "../../tenancy/membershipsStore.js";
 import { getSpaceProfile } from "../../tenancy/spaceProfilesStore.js";
@@ -76,8 +76,11 @@ import {
 import { EVENT_CANCELLED_PROPERTY_KEY } from "../syncedEventKeys.js";
 import { hasWaitingAttendeesChange } from "./attendeesChangeJob.js";
 import { listSeriesOccurrences } from "./boundEventPairing.js";
-import { ownTenantId } from "./boundEventPass.js";
-import { hasOnlySeriesContent } from "./boundEventSync.js";
+import { ownTenantId } from "./boundEventReplacement.js";
+import { fieldsOf } from "./boundEventCopy.js";
+import { isPlainDay, newDayBase, ownSeriesFieldsOn, withDayBase, type DayBase } from "./boundEventDay.js";
+import { hasOnlySeriesContent } from "./boundEventPatch.js";
+import { seriesRemoteIdOf } from "./boundEventSync.js";
 import { enqueueCalendarCopyLookup } from "./calendarAccountSyncEnqueue.js";
 import {
   bindEventRemoteStates,
@@ -113,8 +116,10 @@ export interface SpaceEventTarget {
   repeats: boolean;
   /** The live occurrence items of its series, by `recurrenceId`. */
   occurrences: ReadonlyMap<string, string>;
-  /** Those of the occurrence items that have only what the series gives their day. */
+  /** Those of the occurrence items that have only what the series gives their day and that no provider holds. */
   unchangedIds: ReadonlySet<string>;
+  /** Those that have only what the series gives their day, whether a provider holds them or not. */
+  plainIds: ReadonlySet<string>;
 }
 
 export interface Member {
@@ -152,16 +157,22 @@ export type CopyRefusal = "linkedContent" | "notPairable";
 /** Where a member's copies of the Event come from: the personal Events with its UID, or one personal Event. */
 export type CopySource = (client: PoolClient, ids: CalendarSyncIds) => Promise<PersonalCopy[]>;
 
+/** An exception of a copy, and what its space Event has beside it, `null` when the exception is held back. */
+interface PairedException {
+  remoteId: string;
+  namedBeside: DayBase["namedBeside"];
+}
+
 /** A copy of the space Event in one account calendar of a member: the Events to pair and what pairs with them. */
 export interface PersonalCopy {
   calendarItemId: string;
   role: Exclude<BindingRole, "sourceOfTruth">;
   writable: boolean;
   /**
-   * The master or single Event first, then its exceptions in id order, each with the space Event it pairs with;
-   * `heldRemoteId` is the remote event of an exception that is held back, as that Event has only its series' content.
+   * The master or single Event first, then its exceptions in id order, each with the space Event it pairs with. An
+   * exception is held back when that Event has only its series' content and no provider holds it.
    */
-  events: { eventItemId: string; spaceEventId: string; reminders: ReminderValues; heldRemoteId: string | null }[];
+  events: { eventItemId: string; spaceEventId: string; reminders: ReminderValues; exception: PairedException | null }[];
   /** The stored days that go with the series, in id order: removed, paired with nothing. */
   plainDays: { eventItemId: string; version: string }[];
   invitation: { itemId: string; databaseId: string; answer: (typeof ANSWERS)[number] | null } | null;
@@ -196,8 +207,10 @@ async function readSpaceEvent(client: PoolClient, eventId: string): Promise<Spac
     return null;
   }
   const occurrences = await listSeriesOccurrences(client, events.id, eventId);
-  const unchanged = (await getItemsByIds(client, [...occurrences.values()])).filter((occurrence) =>
-    hasOnlySeriesContent(occurrence.properties, item.properties, true),
+  const days = await getItemsByIds(client, [...occurrences.values()]);
+  const unchanged = days.filter((day) => hasOnlySeriesContent(day.properties, item.properties, true));
+  const plain = days.filter((day) =>
+    isPlainDay({ item: day.properties, series: item.properties, privateDetails: true }),
   );
   return {
     eventId,
@@ -208,6 +221,7 @@ async function readSpaceEvent(client: PoolClient, eventId: string): Promise<Spac
     repeats: isEventSeriesRow(item.properties),
     occurrences,
     unchangedIds: new Set(unchanged.map(({ id }) => id)),
+    plainIds: new Set(plain.map(({ id }) => id)),
   };
 }
 
@@ -278,7 +292,7 @@ async function judgeCopy(
   if (await hasLinkedContent(client, ids, master.id, days)) return "linkedContent";
   const reminders = remindersOf(master.properties);
   const events: PersonalCopy["events"] = [
-    { eventItemId: master.id, spaceEventId: target.eventId, reminders, heldRemoteId: null },
+    { eventItemId: master.id, spaceEventId: target.eventId, reminders, exception: null },
   ];
   for (const { item, remote } of days.exceptions) {
     const exceptionSnapshot = baseSnapshotSchema.safeParse(remote.baseSnapshot);
@@ -286,12 +300,13 @@ async function judgeCopy(
     const recurrenceId = exceptionSnapshot.data.fields.recurrenceId;
     const occurrenceId = recurrenceId === null ? undefined : target.occurrences.get(recurrenceId);
     if (occurrenceId === undefined) return "notPairable";
-    const heldRemoteId = target.unchangedIds.has(occurrenceId) ? remote.remoteId : null;
+    const beside = target.plainIds.has(occurrenceId) ? "series" : "content";
+    const namedBeside = target.unchangedIds.has(occurrenceId) ? null : beside;
     events.push({
       eventItemId: item.id,
       spaceEventId: occurrenceId,
       reminders: remindersOf(item.properties),
-      heldRemoteId,
+      exception: { remoteId: remote.remoteId, namedBeside },
     });
   }
   const invitation = await lockInvitationOfEvent(client, state.eventItemId);
@@ -345,15 +360,23 @@ function copiesOfUid(target: PairingTarget): CopySource {
   };
 }
 
+/** The reminders the copies give a space Event and, for each value, the personal Event it comes from. */
+interface GivenReminders {
+  values: ReminderValues;
+  from: Partial<Record<keyof ReminderValues, string>>;
+}
+
 /** The reminders the copies give each space Event: of two copies, the first one that has a value. */
-function remindersBySpaceEvent(copies: readonly PersonalCopy[]): Map<string, ReminderValues> {
-  const given = new Map<string, ReminderValues>();
-  for (const { spaceEventId, reminders } of copies.flatMap((copy) => copy.events)) {
-    const earlier = given.get(spaceEventId);
-    given.set(spaceEventId, {
-      alertMinutes: earlier?.alertMinutes ?? reminders.alertMinutes,
-      travelMinutes: earlier?.travelMinutes ?? reminders.travelMinutes,
-    });
+function remindersBySpaceEvent(copies: readonly PersonalCopy[]): Map<string, GivenReminders> {
+  const given = new Map<string, GivenReminders>();
+  for (const { eventItemId, spaceEventId, reminders } of copies.flatMap((copy) => copy.events)) {
+    const earlier = given.get(spaceEventId) ?? { values: { alertMinutes: null, travelMinutes: null }, from: {} };
+    for (const key of REMINDER_KEYS) {
+      if (earlier.values[key] !== null || reminders[key] === null) continue;
+      earlier.values[key] = reminders[key];
+      earlier.from[key] = eventItemId;
+    }
+    given.set(spaceEventId, earlier);
   }
   return given;
 }
@@ -361,11 +384,12 @@ function remindersBySpaceEvent(copies: readonly PersonalCopy[]): Map<string, Rem
 /**
  * Writes what the copies keep for the member as the member's own values in the space, for every role: the answer to an
  * invitation as their `response` on the Event, and the alert and travel time of the Event and its paired exceptions where
- * the member has none. The series is written first, which its live occurrence items follow
+ * the member has none or one that an earlier run of this pairing wrote (`copied_from` names one of these copies' Events),
+ * which then follows the copy, also when the value is gone there. The series is written first, which its live occurrence items follow
  * (`seriesOccurrenceFollowPersonalWriteHook`), then each paired exception gets the value of its copy, an empty one
  * included. The Event and its live occurrence items are locked before the member's values are read, in the order a
- * write of the series takes them, so a value the member sets meanwhile is kept or comes after. With something to
- * write, answers `false` for a member who left or an Event that is gone, and writes nothing.
+ * write of the series takes them, so a value the member sets meanwhile is kept or comes after. With something the
+ * copies keep, answers `false` for a member who left or an Event that is gone, and writes nothing.
  */
 async function writeMemberValues(
   pool: Pool,
@@ -376,40 +400,57 @@ async function writeMemberValues(
 ): Promise<boolean> {
   const [answer] = copies.flatMap((copy) => copy.invitation?.answer ?? []);
   const reminders = remindersBySpaceEvent(copies);
-  const hasReminder = [...reminders.values()].some((values) => REMINDER_KEYS.some((key) => values[key] !== null));
-  if (answer === undefined && !hasReminder) return true;
+  const hasReminder = [...reminders.values()].some(({ values }) => REMINDER_KEYS.some((key) => values[key] !== null));
+  const isEmpty = answer === undefined && !hasReminder;
+  const copied = new Set(copies.flatMap((copy) => copy.events.map(({ eventItemId }) => eventItemId)));
   const write = async (client: PoolClient): Promise<boolean> => {
+    // With nothing kept and nothing an earlier run wrote, no row is locked: a write of the Event is not waited for.
+    if (isEmpty) {
+      const written = await listCopiedMemberValues(client, member.userId, [...reminders.keys()]);
+      if (!written.some((row) => copied.has(row.copiedFrom))) return true;
+    }
     const events = await getDatabaseByModuleId(client, EVENTS_MODULE_ID);
-    if (events === null) return false;
+    if (events === null) return isEmpty;
     await lockItemById(client, events.id, eventId);
-    if ((await readSpaceEvent(client, eventId)) === null) return false;
+    if ((await readSpaceEvent(client, eventId)) === null) return isEmpty;
     const occurrenceIds = await listLiveOccurrenceIds(client, events.id, eventId);
     for (const id of occurrenceIds) await lockItemById(client, events.id, id);
     const properties = (await listPropertiesByDatabase(client, events.id)).filter((property) =>
       REMINDER_KEYS.some((key) => key === property.key),
     );
+    const ids = [...reminders.keys()];
     const own = await listMemberValues(
       client,
       member.userId,
-      [...reminders.keys()],
+      ids,
       properties.map((property) => property.id),
     );
+    const marked = await listCopiedMemberValues(client, member.userId, ids);
     for (const itemId of [eventId, ...occurrenceIds]) {
       const values: Record<string, unknown> =
         itemId === eventId && answer !== undefined ? { [RESPONSE_PROPERTY_KEY]: answer } : {};
+      const copiedFrom: Record<string, string> = {};
       for (const key of REMINDER_KEYS) {
-        const value = reminders.get(itemId)?.[key];
+        const given = reminders.get(itemId);
         const property = properties.find((candidate) => candidate.key === key);
-        // The occurrence items follow only a value the series gets.
-        if (value === undefined || (itemId === eventId && value === null)) continue;
-        if (own.some((row) => row.itemId === itemId && row.propertyId === property?.id)) continue;
+        if (given === undefined || property === undefined) continue;
+        const isRow = (row: { itemId: string; propertyId: string }): boolean =>
+          row.itemId === itemId && row.propertyId === property.id;
+        const mark = marked.find(isRow);
+        const isFromCopy = mark !== undefined && copied.has(mark.copiedFrom);
+        if (!isFromCopy && own.some(isRow)) continue;
+        const value = given.values[key];
+        // The occurrence items follow only a value the series gets; an empty one is written over their followed value.
+        if (value === null && !isFromCopy && (itemId === eventId || !hasReminder)) continue;
         values[key] = value;
+        const from = given.from[key];
+        if (from !== undefined) copiedFrom[key] = from;
       }
       if (Object.keys(values).length === 0) continue;
       await setPersonalValuesWithClient(
         client,
         { itemId, values },
-        { writer: CALENDAR_BINDING_WRITER, actingUserId: member.userId },
+        { writer: CALENDAR_BINDING_WRITER, actingUserId: member.userId, copiedFrom },
       );
     }
     return true;
@@ -420,7 +461,7 @@ async function writeMemberValues(
     );
   } catch (error) {
     // A membership that ended after it was listed leaves nothing to write.
-    if (error instanceof NotFoundError) return false;
+    if (error instanceof NotFoundError) return isEmpty;
     throw error;
   }
 }
@@ -434,6 +475,25 @@ async function requireCalendarSyncIds(client: PoolClient): Promise<CalendarSyncI
 
 function changedWhilePairing(): ConflictError {
   return new ConflictError("A calendar copy changed while it was being paired");
+}
+
+/** Gives the state of each exception of the copy the base of its day, and holds back those that name no item. */
+async function markUnsettledDays(client: PoolClient, { calendarItemId, events }: PersonalCopy): Promise<void> {
+  const exceptions = new Map(
+    events.flatMap(({ exception }) => (exception === null ? [] : [[exception.remoteId, exception]])),
+  );
+  const rows = await listBoundEventRemoteStates(client, [calendarItemId]);
+  for (const row of rows) {
+    const exception = exceptions.get(row.remoteId);
+    if (exception === undefined) continue;
+    const master = rows.find(({ remoteId }) => remoteId === seriesRemoteIdOf(row));
+    const { recurrenceId } = fieldsOf(row);
+    if (master === undefined || recurrenceId === null) throw new Error("A paired exception has no series");
+    const base = newDayBase([ownSeriesFieldsOn(fieldsOf(master), recurrenceId)], exception.namedBeside);
+    const marked = withDayBase(row.baseSnapshot, base);
+    const baseSnapshot = exception.namedBeside === null ? heldBackSnapshot(marked) : marked;
+    await updateBoundEventRemoteState(client, { ...row, baseSnapshot }, { keepsNonce: true });
+  }
 }
 
 /**
@@ -486,8 +546,8 @@ async function pairCopies(
       merged,
     });
     if (!inserted) throw new CalendarAlreadyBoundError();
-    const held = copy.events.filter(({ heldRemoteId }) => heldRemoteId !== null);
-    const named = copy.events.filter(({ heldRemoteId }) => heldRemoteId === null);
+    const held = copy.events.filter(({ exception }) => exception !== null && exception.namedBeside === null);
+    const named = copy.events.filter((event) => !held.includes(event));
     const moved =
       (await bindEventRemoteStates(client, spaceId, named)) +
       (await bindEventRemoteStates(
@@ -496,10 +556,7 @@ async function pairCopies(
         held.map(({ eventItemId }) => ({ eventItemId, spaceEventId: target.eventId })),
       ));
     if (moved !== copy.events.length) throw changedWhilePairing();
-    const heldIds = held.flatMap(({ heldRemoteId }) => heldRemoteId ?? []);
-    for (const row of await listBoundEventRemoteStates(client, [copy.calendarItemId], heldIds)) {
-      await updateBoundEventRemoteState(client, { ...row, baseSnapshot: heldBackSnapshot(row.baseSnapshot) });
-    }
+    await markUnsettledDays(client, copy);
     if (copy.invitation !== null) {
       await removePersonalItems(client, copy.invitation.databaseId, [copy.invitation.itemId], changedWhilePairing);
       await resolveNotificationsBySource(client, { sourceTable: "items", sourceId: copy.invitation.itemId });

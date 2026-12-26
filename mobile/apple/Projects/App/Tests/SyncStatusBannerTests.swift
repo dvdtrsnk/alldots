@@ -77,6 +77,40 @@ final class SyncStatusBannerTests: XCTestCase {
     }
 
     @MainActor
+    func testAValueOfARefusedChangeSaysBothItsTextsOrNone() throws {
+        let words = try XCTUnwrap(
+            RefusedChangesSheet.words(of: RefusedValue(property: "Place", mine: "Office", theirs: ""))
+        )
+        XCTAssertTrue(words.mine.contains("Office"), words.mine)
+        XCTAssertTrue(words.theirs.contains(String(localized: "sync.refused.nothing")), words.theirs)
+        XCTAssertFalse([words.mine, words.theirs].contains { $0.contains("sync.") }, "The texts are in the catalog")
+        XCTAssertNil(RefusedChangesSheet.words(of: RefusedValue(property: "Repeat", mine: nil, theirs: nil)))
+    }
+
+    @MainActor
+    func testAListedTextReachesTheListWholeInBothLanguages() throws {
+        let text = String(repeating: "A long sentence of a note.\n", count: 40)
+        let model = ScriptedSyncStatusScreenModel(state: SyncStatusState(
+            offline: false,
+            waiting: 0,
+            failed: 2,
+            refused: [
+                RefusedChange(id: "lost", title: nil, kind: .changed, reason: .notFound, text: text, canRetry: false),
+                RefusedChange(id: "viewer", title: nil, kind: .changed, reason: .rejected, text: text)
+            ]
+        ))
+        let viewModel = SyncStatusViewModel(model: model)
+
+        XCTAssertEqual(viewModel.state.refused.map(\.text), [text, text])
+        XCTAssertEqual(viewModel.state.refused.map(\.canRetry), [false, true])
+        for (language, prefix) in [("en", "Your change: "), ("cs", "Tvoje změna: ")] {
+            let path = try XCTUnwrap(Bundle.main.path(forResource: language, ofType: "lproj"))
+            let bundle = try XCTUnwrap(Bundle(path: path))
+            XCTAssertEqual(RefusedChangesSheet.written(text, bundle: bundle), prefix + text)
+        }
+    }
+
+    @MainActor
     func testARefusedEditOfACapturedItemSaysWhatItsCardDoes() {
         let reason = { (item: InboxItemRefusal?) in
             RefusedChangesSheet.reason(

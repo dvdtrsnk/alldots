@@ -264,6 +264,14 @@ extension View {
 public struct MacKeyCap: View {
     public init(_ key: String)
 }
+// Sharing/MacInvitationView.swift
+/// One waiting invitation to a project, the same in the sidebar and in the settings.
+public struct MacInvitationView: View {
+    public init(
+        _ invitation: ProjectInvitationRow, isAnswering: Bool, isDisabled: Bool,
+        accept: @escaping () -> Void, decline: @escaping () -> Void
+    )
+}
 ```
 
 Rules for them:
@@ -366,6 +374,7 @@ tokens.
 | Mail | the list's header is a `macPageBar` of its column; the folder drawer is `.sidebar` glass without a dark scrim; the compose window keeps clear of its own bottom bar | `MailOutlineButtonStyle`, `MailNotice`, chip fills, the material of suggestions | columns, row mouse, web views and the colours of mail bodies |
 | Journal | the diary keeps clear of the page header; the day axis over it is `.sidebar` glass in a `.rect` without its rim, with a hairline while text is under it, which lets the paper through, because AppKit pages scroll under it | card and form fills | pager, swipe, `topInset`, day texts |
 | Semp | the composer is `.bar` glass, radius 22, in a `macBottomBar`; the jump button is a `.glassIcon`; the toast a `MacFloatingBar` | `sempCard`, `SempOutlineButtonStyle`, literal radii | the timeline's anchoring, the chat column, approvals |
+| Sharing | a system sheet without a background of ours, with the rows of a grouped form | | |
 | Settings | see The window; the trash notice is a `MacFloatingBar`; the sign-in card is `macCard(radius: Radius.palette)` | own primary button, usage chips, the gradient | forms, sheets, order |
 | Sleep | cards and titles take the tokens | `sleepCard` | the dial and its colours |
 | Recordings | the take bar in the window and in its panel and the player bar are `.bar` glass; the follow button is a `.glass` | `TintedButtonStyle`, three capsule recipes | wave, transcript, panel behaviour |

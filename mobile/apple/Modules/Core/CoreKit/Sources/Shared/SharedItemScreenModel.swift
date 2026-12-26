@@ -109,13 +109,20 @@ extension SharedItemScreenModel {
 
     static func editAction(_ action: ItemAction.Edit) -> any SharedSDK.ItemAction {
         switch action {
-        case .rename(let title): SharedSDK.ItemActionEditRename(title: title)
-        case .setText(let key, let text): SharedSDK.ItemActionEditSetText(propertyKey: key, text: text)
-        case .setNumber(let key, let number):
-            SharedSDK.ItemActionEditSetNumber(propertyKey: key, number: number.map { KotlinDouble(double: $0) })
+        case .rename(let title, let shown): SharedSDK.ItemActionEditRename(title: title, shown: shown)
+        case .setText(let key, let text, let shown):
+            SharedSDK.ItemActionEditSetText(propertyKey: key, text: text, shown: shown)
+        case .setNumber(let key, let number, let shown):
+            SharedSDK.ItemActionEditSetNumber(
+                propertyKey: key,
+                number: number.map { KotlinDouble(double: $0) },
+                shown: shown
+            )
         case .setFlag(let key, let isOn): SharedSDK.ItemActionEditSetFlag(propertyKey: key, on: isOn)
-        case .setChoices(let key, let keys): SharedSDK.ItemActionEditSetChoices(propertyKey: key, keys: keys)
-        case .setMembers(let key, let userIds): SharedSDK.ItemActionEditSetMembers(propertyKey: key, userIds: userIds)
+        case .setChoices(let key, let keys, let shown):
+            SharedSDK.ItemActionEditSetChoices(propertyKey: key, keys: keys, shown: shown)
+        case .setMembers(let key, let userIds, let shown):
+            SharedSDK.ItemActionEditSetMembers(propertyKey: key, userIds: userIds, shown: shown)
         case .toggleChoice(let property, let key):
             SharedSDK.ItemActionEditToggleChoice(propertyKey: property, key: key)
         case .addChoice(let key, let label): SharedSDK.ItemActionEditAddChoice(propertyKey: key, label: label)

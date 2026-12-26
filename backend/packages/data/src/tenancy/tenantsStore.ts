@@ -121,6 +121,28 @@ export async function lockUserTenantBinding(
   return { tenantId: userRow.tenant_id, status: tenantRow.status, role: userRow.role };
 }
 
+/** Read without a lock; `null` for a missing tenant. */
+export async function getTenantStatus(client: Pool | PoolClient, tenantId: string): Promise<TenantStatus | null> {
+  const { rows } = await client.query<{ status: unknown }>("SELECT status FROM tenants WHERE id = $1", [tenantId]);
+  const row = rows[0];
+  if (!row) return null;
+  if (!isTenantStatus(row.status)) throw new Error("Unknown value in column tenants.status");
+  return row.status;
+}
+
+/**
+ * Starts the deletion of a space that was never activated: one conditional `UPDATE` that leaves a space in any other
+ * status, and a missing one, as it is. Returns whether it changed the status.
+ */
+export async function abandonProvisioningSpace(client: PoolClient, spaceId: string): Promise<boolean> {
+  const { rowCount } = await client.query(
+    `UPDATE tenants SET status = 'deleting', status_changed_at = now()
+      WHERE id = $1 AND kind = 'space' AND status = 'provisioning'`,
+    [spaceId],
+  );
+  return rowCount === 1;
+}
+
 /**
  * The only writer of `tenants.status` after provisioning: one conditional `UPDATE` from any of `from` to
  * `to`, in the caller's transaction. No match: an existing tenant is 409 `invalid_account_status`, a

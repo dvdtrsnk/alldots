@@ -6,9 +6,9 @@ import Foundation
 import SwiftUI
 
 /// Everything one app scene shares: the screen model factory over one Kotlin SDK, the navigation of its tabs and
-/// the routers that features use. A scene owns exactly one composition. The scene's root navigator stays out of it:
-/// `AppScene` holds it, so that the closures NavigatorUI keeps in the root navigation state never lead back to what
-/// holds that state (see `AppScene.body`).
+/// the routers that features use. A scene owns exactly one composition. The root navigator of its tabs stays out
+/// of it: `SceneTabs` holds it for as long as the tabs of one session, so that the closures NavigatorUI keeps in the
+/// root navigation state never lead back to what holds that state (see `SceneTabs.body`).
 @MainActor
 final class AppComposition: ObservableObject {
 

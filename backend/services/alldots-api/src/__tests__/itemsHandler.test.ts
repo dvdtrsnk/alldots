@@ -57,6 +57,7 @@ import { runInTenant } from "@alldots/shared";
 import { createGenericApplicationService } from "@alldots/application";
 import { createDispatcher } from "../app.js";
 import { createItemRoutes } from "../itemsHandler.js";
+import { EXPECTING_WRITES, versionConflictBody, type Send } from "./expectingWrites.js";
 
 const testMetadataResolver: CollectionMetadataResolver = {
   resolve: () => ({
@@ -1649,6 +1650,70 @@ describe("item routes", () => {
       const res = await patchItem(item.id, await jsonAuth(), { [rollup.key]: 5 }, item.version);
       await expectError(res, 403, { code: "computed_readonly" });
     });
+  });
+
+  describe("writes that take what their caller last read", () => {
+    let headers: HeaderMap;
+    const send: Send = (method, path, body) => api(path, req(method, headers, body));
+
+    beforeEach(async () => {
+      await seed();
+      headers = await jsonAuth();
+    });
+
+    /** Every row one of these writes can change or add. */
+    async function writtenState(): Promise<unknown> {
+      const { rows } = await pool.query<{ state: unknown }>(
+        `SELECT jsonb_build_object(
+           'items', (SELECT jsonb_agg(to_jsonb(i) ORDER BY i.id) FROM items i),
+           'edges', (SELECT jsonb_agg(to_jsonb(e) ORDER BY e.id) FROM item_relations e),
+           'series', (SELECT jsonb_agg(to_jsonb(r) ORDER BY r.item_id) FROM task_recurrence r),
+           'docUpdates', (SELECT count(*) FROM doc_updates)) AS state`,
+      );
+      return rows[0]?.state;
+    }
+
+    it.each(EXPECTING_WRITES)(
+      "answer 409 with the current item for a stale $field and write nothing: $title",
+      async ({ prepare }) => {
+        const { itemId, stale, write } = await prepare(send);
+        const before = await writtenState();
+
+        const refused = await write(stale);
+
+        expect(refused.status).toBe(409);
+        const { currentItem } = versionConflictBody.parse(await refused.json()).error.details;
+        expect(await (await api(`/api/items/${itemId}`, { headers })).json()).toMatchObject(currentItem);
+        expect(await writtenState()).toEqual(before);
+      },
+    );
+
+    it.each(
+      EXPECTING_WRITES.flatMap((entry) => [
+        { ...entry, label: "with the current", expecting: true },
+        { ...entry, label: "without", expecting: false },
+      ]),
+    )("write $label $field: $title", async ({ prepare, expecting }) => {
+      const { current, write } = await prepare(send);
+      const before = await writtenState();
+
+      const answer = await write(expecting ? current : undefined);
+
+      expect(answer.status).toBe(200);
+      expect(await writtenState()).not.toEqual(before);
+    });
+
+    it.each(EXPECTING_WRITES.flatMap(({ malformed, ...entry }) => malformed.map((value) => ({ ...entry, value }))))(
+      "answer 400 naming $field for the value $value and write nothing: $title",
+      async ({ field, value, prepare }) => {
+        const { write } = await prepare(send);
+        const before = await writtenState();
+
+        await expectValidation(await write(value), field);
+
+        expect(await writtenState()).toEqual(before);
+      },
+    );
   });
 
   describe("delete and restore", () => {

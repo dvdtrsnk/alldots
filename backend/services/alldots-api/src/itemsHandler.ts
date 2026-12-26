@@ -409,13 +409,14 @@ export function createItemRoutes(
         const resolution = await writeRelationProperty(id, propertyKey);
         if ("conflict" in resolution) return resolution.conflict;
         const body = requireJsonObjectBody(ctx.body);
-        if (Object.keys(body).some((key) => key !== "targetItemId"))
+        if (Object.keys(body).some((key) => key !== "targetItemId" && key !== "expectedTargetItemId"))
           throw new ValidationError("Unexpected relation set field", { field: "targetItemId" });
         try {
           const edge = await dispatchGenericOperation(service, "relation.set", actor, {
             relationPropertyId: resolution.property.id,
             callerItemId: id,
             targetItemId: body.targetItemId,
+            expectedTargetItemId: body.expectedTargetItemId,
           });
           return { status: 200, body: edge ? toRelationEnvelope(edge) : { deleted: true } };
         } catch (error) {
@@ -531,17 +532,18 @@ export function createItemRoutes(
       }),
     },
     {
-      // The path item is the subpage to rename; the body carries only `title`.
+      // The path item is the subpage to rename; the body carries `title` and an optional `ifVersion`.
       method: "PATCH",
       path: "/api/items/:id/page/title",
       space: "write",
       handler: async (ctx) => {
         const body = requireJsonObjectBody(ctx.body);
-        const unexpected = Object.keys(body).find((key) => key !== "title");
+        const unexpected = Object.keys(body).find((key) => key !== "title" && key !== "ifVersion");
         if (unexpected !== undefined) throw new ValidationError("Unexpected rename field", { field: unexpected });
         const renamed = await dispatchGenericOperation(service, "page.rename", restActor(ctx.identity.user.id), {
           pageItemId: requireUuidParam(ctx.params, "id"),
           title: body.title,
+          ifVersion: body.ifVersion,
         });
         return { status: 200, body: renamed };
       },

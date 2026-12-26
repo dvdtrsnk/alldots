@@ -15,6 +15,13 @@ final class MacProjectEditsTests: XCTestCase {
     private weak var written: ScriptedItemScreenModel?
 
     // MARK: - Writes
+    func testARenameNamesTheTitleItWasTypedOver() async throws {
+        let model = ScriptedItemScreenModel(state: ready)
+        let edits = edits(model)
+        edits.rename("p", to: "New", over: "Old")
+        try await wait { model.actions == [.edit(.rename("New", shown: "Old"))] }
+    }
+
     func testRenamingAndPinningWriteTheProjectAndTellNothing() async throws {
         let model = ScriptedItemScreenModel(state: ItemState(phase: .loading))
         let edits = edits(model)
@@ -94,6 +101,27 @@ final class MacProjectEditsTests: XCTestCase {
         XCTAssertEqual(model.actions, [.deletion(.request)])
     }
 
+    func testASharedProjectIsNeverDeletedAsAnItem() async throws {
+        for role in [SpaceRole.owner, .editor] {
+            alerts = []
+            isConfirming = false
+            let model = ScriptedItemScreenModel(state: ready)
+            edits(model, sharing: ProjectSharingState(phase: .shared, role: role)).trash("p", title: "Alldots")
+            try await wait { alerts.count == 1 }
+            try await Task.sleep(for: .milliseconds(20))
+            XCTAssertEqual(model.actions, [])
+        }
+    }
+
+    func testAProjectWhoseSharingCannotBeReadIsDeletedWithTheUsualQuestion() async throws {
+        let asked = ItemState(
+            phase: .content, deletion: DeletionView(loading: false, failure: nil, impact: nil, deleting: false)
+        )
+        let model = ScriptedItemScreenModel(state: asked)
+        edits(model, sharing: ProjectSharingState(phase: .error)).trash("p", title: "Alldots")
+        try await wait { model.actions == [.deletion(.request), .deletion(.confirm)] }
+    }
+
     // MARK: - Silence and the end of the session
     func testAWriteAndATrashThatDoNotEndAreTold() async throws {
         let saving = ScriptedItemScreenModel(state: ItemState(phase: .content, saving: true))
@@ -171,10 +199,13 @@ final class MacProjectEditsTests: XCTestCase {
     private func edits(
         _ model: ScriptedItemScreenModel,
         patience: Duration = .seconds(20),
+        sharing: ProjectSharingState = ProjectSharingState(phase: .none),
         onAnswer: @escaping @MainActor () -> Void = {}
     ) -> MacProjectEdits {
         let models = ScriptedScreenModelFactory()
         models.item = { _, _ in model }
+        let shared = ScriptedProjectSharingScreenModel(state: sharing)
+        models.projectSharing = { _ in shared }
         return MacProjectEdits(models: models, patience: patience) { [self] alert, _ in
             alerts.append(alert)
             if alert.confirm != nil { onAnswer() }

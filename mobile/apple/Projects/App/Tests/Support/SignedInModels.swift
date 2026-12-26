@@ -59,6 +59,10 @@ final class SignedInModels: ScreenModelFactory {
     var spaceModels: [String: any SpaceScreenModelFactory] = [:]
     /// When set, the scene's lost spaces are these scripted ones, so that a test decides when a space is lost.
     var scriptedLostSpaces: ScriptedLostSpaces?
+    /// When set, the sharing of a project and the waiting invitations are these scripted models, so that a test decides
+    /// what they show and raise.
+    var scriptedProjectSharing: ScriptedProjectSharingScreenModel?
+    var scriptedProjectInvitations: ScriptedProjectInvitationsScreenModel?
     /// The ids of the spaces whose factory was asked for, in order.
     private(set) var spaceIds: [String] = []
     /// The request and its space each approvals screen of Semp was made with, in order.
@@ -193,6 +197,14 @@ final class SignedInModels: ScreenModelFactory {
 
     func makeSpaceSettings(spaceId: String) -> any SpaceSettingsScreenModel {
         real.makeSpaceSettings(spaceId: spaceId)
+    }
+
+    func makeProjectSharing(projectId: String) -> any ProjectSharingScreenModel {
+        scriptedProjectSharing ?? real.makeProjectSharing(projectId: projectId)
+    }
+
+    func makeProjectInvitations() -> any ProjectInvitationsScreenModel {
+        scriptedProjectInvitations ?? real.makeProjectInvitations()
     }
 
     func makeInternetAccount(accountId: String) -> any InternetAccountScreenModel {

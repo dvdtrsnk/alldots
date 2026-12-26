@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import type { PoolClient } from "pg";
 import { z } from "zod";
 import { currentActingUserId } from "@alldots/shared";
 import {
@@ -227,6 +228,25 @@ export async function insertItemWithReplay(
 }
 
 /**
+ * The live `notDone` items of a database whose `assignees` hold `userId`, locked in id order. A row changed by a
+ * transaction this waited for is read as it committed it.
+ */
+export async function lockOpenTasksAssignedTo(
+  client: PoolClient,
+  databaseId: string,
+  userId: string,
+): Promise<{ id: string; assignees: unknown }[]> {
+  const { rows } = await client.query<{ id: string; assignees: unknown }>(
+    `SELECT id, properties -> 'assignees' AS assignees FROM items
+      WHERE database_id = $1 AND deleted_at IS NULL AND properties ->> 'status' = 'notDone'
+        AND properties -> 'assignees' ? $2
+      ORDER BY id FOR NO KEY UPDATE`,
+    [databaseId, userId],
+  );
+  return rows;
+}
+
+/**
  * Erasure of a user from the current tenant's items: clears `created_by` and `last_edited_by` that name them and
  * removes their id from every `member` value, leaving the rest of each row and its `version` as they were. Returns how
  * many rows each statement changed.
@@ -438,10 +458,12 @@ export async function lockItemsHoldingOption(
 
 /**
  * Sets one key of a trashed row's `properties`, in the caller's transaction, and advances `updated_at` and `version`
- * unless `keepVersion`, which only People's `lastContact` passes (`UpdateItemWithClientOptions.keepVersion`).
+ * unless `keepVersion`, which People's `lastContact` (`UpdateItemWithClientOptions.keepVersion`) and the
+ * `occurrenceDate` an Event gets as it is trashed pass.
  * Throws when the row is gone or live. It runs no hook, so only the owner of the key or a system write that no hook
  * judges calls it, for a value that has to change while the row is in the trash: the option removal (a select value),
- * People's derived `lastContact` and an ownership transfer disconnecting a space's MCP servers.
+ * People's derived `lastContact`, an ownership transfer disconnecting a space's MCP servers and a returned project's
+ * proposal results, and the day of a trashed exception.
  */
 export async function setTrashedItemProperty(
   client: Queryable,
@@ -865,6 +887,26 @@ export async function getItemsByIdsIncludingDeleted(client: Queryable, itemIds: 
   const { rows } = await client.query<ItemDbRow>(
     `SELECT id, database_id, properties, computed, created_at, updated_at, deleted_at, version, created_by, last_edited_by
      FROM items WHERE id = ANY($1::uuid[]) AND database_id = ANY($2::uuid[])`,
+    [itemIds, await visibleDatabaseIds(client)],
+  );
+  return rows.map(mapItemRow);
+}
+
+/**
+ * The items of `itemIds` that are there, live or trashed, each held to the end of the transaction. For a writer that
+ * stores their ids where no foreign key ties them: it waits for a purge or a move of an item and then does not find it.
+ * With `skipLocked` it waits for nobody and does not find an item another transaction has locked.
+ */
+export async function holdItems(
+  client: PoolClient,
+  itemIds: readonly string[],
+  options: { skipLocked?: boolean } = {},
+): Promise<ItemRow[]> {
+  if (itemIds.length === 0) return [];
+  const { rows } = await client.query<ItemDbRow>(
+    `SELECT id, database_id, properties, computed, created_at, updated_at, deleted_at, version, created_by, last_edited_by
+     FROM items WHERE tenant_id = app_tenant_default() AND id = ANY($1::uuid[]) AND database_id = ANY($2::uuid[])
+     ORDER BY id FOR KEY SHARE${options.skipLocked === true ? " SKIP LOCKED" : ""}`,
     [itemIds, await visibleDatabaseIds(client)],
   );
   return rows.map(mapItemRow);

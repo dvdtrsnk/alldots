@@ -116,6 +116,12 @@ public protocol ScreenModelFactory: ContentScreenModelFactory {
     /// The ids of the spaces the person lost, each once, after the device deleted what it kept of the space.
     func makeLostSpaces() -> any LostSpacesModel
 
+    // MARK: - Sharing
+    /// The sharing of one project: who it is shared with, what sharing it would do, and its end.
+    func makeProjectSharing(projectId: String) -> any ProjectSharingScreenModel
+    /// The invitations to projects that wait for the person's answer.
+    func makeProjectInvitations() -> any ProjectInvitationsScreenModel
+
     // MARK: - Inbox
     func makeInbox() -> any InboxScreenModel
     // MARK: - Mail

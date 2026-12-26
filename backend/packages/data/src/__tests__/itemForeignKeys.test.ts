@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { Pool, PoolClient } from "pg";
 import { runAsSystem, runInTenant } from "@alldots/shared";
@@ -16,6 +16,7 @@ import { PROJECTS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
 import { raiseProblem } from "../semp/sempProblemsStore.js";
 import {
   createRuntimeRolePool,
+  createTestSpace,
   createTestTenant,
   getTestPool,
   resetDatabase,
@@ -50,6 +51,17 @@ interface ItemKey {
 }
 
 const KEYS: ItemKey[] = [
+  {
+    table: "shared_mail_messages",
+    column: "email_id",
+    behaviour: "cascade",
+    insert: (c, id, s) =>
+      c.query("INSERT INTO shared_mail_messages (email_id, user_id, source_email_id) VALUES ($1, $2, $3)", [
+        id,
+        s.userId,
+        randomUUID(),
+      ]),
+  },
   {
     table: "agent_database_grants",
     column: "project_item_id",
@@ -151,8 +163,26 @@ const KEYS: ItemKey[] = [
     behaviour: "cascade",
     insert: (c, id) =>
       c.query(
-        "INSERT INTO bound_event_remote_state (calendar_item_id, remote_id, space_tenant_id, space_event_id) VALUES ($1, 'remote', $2, $3)",
-        [id, randomUUID(), randomUUID()],
+        `INSERT INTO bound_event_remote_state (calendar_item_id, remote_id, space_tenant_id, space_event_id, sync_nonce)
+         VALUES ($1, 'remote', $2, $3, $4)`,
+        [id, randomUUID(), randomUUID(), randomBytes(32)],
+      ),
+  },
+  {
+    table: "bound_event_sync_records",
+    column: "event_item_id",
+    behaviour: "cascade",
+    insert: (c, id) =>
+      c.query(
+        `WITH binding AS (
+           INSERT INTO space_event_bindings
+             (tenant_id, event_id, role, calendar_item_id, writable, private_details, merged, state, ended_at)
+           VALUES (app_tenant_default(), $1, 'observer', $2, true, true, false, 'ended', now()) RETURNING id
+         )
+         INSERT INTO bound_event_sync_records
+           (event_item_id, binding_id, tag, fingerprint, is_gone, was_source, is_notice_due)
+         SELECT $1, id, $3, '{}', false, false, false FROM binding`,
+        [id, randomUUID(), randomBytes(32)],
       ),
   },
   {
@@ -539,6 +569,12 @@ const KEYS: ItemKey[] = [
   },
 ];
 
+/**
+ * The key of a table only a space may have a row of, one per space: its behaviour has a test of its own, since the
+ * tenants of the others are personal.
+ */
+const SPACE_KEY = { table: "space_profiles", column: "project_item_id", behaviour: "noAction" } as const;
+
 const CONFDELTYPE: Record<Behaviour, string> = { cascade: "c", noAction: "a", setNull: "n" };
 
 let adminPool: Pool;
@@ -683,14 +719,16 @@ describe("foreign keys to items", () => {
         deferred: row.deferred,
       }))
       .sort((a, b) => a.key.localeCompare(b.key));
-    const expected = KEYS.map((key) => ({
-      key: `${key.table}.${key.column}`,
-      columns: ["tenant_id", key.column],
-      referenced: ["tenant_id", "id"],
-      action: CONFDELTYPE[key.behaviour],
-      deferrable: true,
-      deferred: true,
-    })).sort((a, b) => a.key.localeCompare(b.key));
+    const expected = [...KEYS, SPACE_KEY]
+      .map((key) => ({
+        key: `${key.table}.${key.column}`,
+        columns: ["tenant_id", key.column],
+        referenced: ["tenant_id", "id"],
+        action: CONFDELTYPE[key.behaviour],
+        deferrable: true,
+        deferred: true,
+      }))
+      .sort((a, b) => a.key.localeCompare(b.key));
     expect(actual).toEqual(expected);
   });
 
@@ -703,14 +741,16 @@ describe("foreign keys to items", () => {
          FROM pg_index i JOIN pg_class c ON c.oid = i.indrelid
         WHERE c.relnamespace = 'public'::regnamespace`,
     );
-    const unindexed = KEYS.filter(
-      (key) =>
-        !rows.some(
-          (row) =>
-            row.table_name === key.table &&
-            (row.leading[0] === key.column || (row.leading[0] === "tenant_id" && row.leading[1] === key.column)),
-        ),
-    ).map((key) => `${key.table}.${key.column}`);
+    const unindexed = [...KEYS, SPACE_KEY]
+      .filter(
+        (key) =>
+          !rows.some(
+            (row) =>
+              row.table_name === key.table &&
+              (row.leading[0] === key.column || (row.leading[0] === "tenant_id" && row.leading[1] === key.column)),
+          ),
+      )
+      .map((key) => `${key.table}.${key.column}`);
     expect(unindexed).toEqual([]);
   });
 
@@ -770,6 +810,37 @@ describe("foreign keys to items", () => {
         expect(await countRows(tenantA, key.table)).toBe(before);
       });
     }
+  });
+
+  it("names only an item of the space in its profile, and refuses a delete that would leave it there", async () => {
+    const { tenantId: spaceId } = await createTestSpace(adminPool);
+    const constraint = "space_profiles_project_item_id_tenant_fkey";
+    const databaseId = await inTenant(
+      spaceId,
+      async (client) => (await createDatabase(client, { name: "Item FK probe" })).id,
+    );
+    const itemId = await inTenant(
+      spaceId,
+      async (client) => (await insertItem(client, { databaseId, properties: {} })).id,
+    );
+    const foreign = await inTenant(tenantA, (client) => newItem(client, sharedA));
+    const nameProject = (projectId: string | null) =>
+      inTenant(spaceId, (client) => client.query("UPDATE space_profiles SET project_item_id = $1", [projectId]));
+
+    await expect(nameProject(foreign)).rejects.toMatchObject({ code: "23503", constraint });
+    await expect(nameProject(randomUUID())).rejects.toMatchObject({ code: "23503", constraint });
+    await nameProject(itemId);
+    await expect(inTenant(spaceId, (client) => deleteItem(client, itemId))).rejects.toMatchObject({
+      code: "23503",
+      constraint,
+    });
+    expect(await countReferencing(spaceId, SPACE_KEY, itemId)).toBe(1);
+
+    await inTenant(spaceId, async (client) => {
+      await deleteItem(client, itemId);
+      await client.query("UPDATE space_profiles SET project_item_id = NULL");
+    });
+    expect(await countReferencing(spaceId, { table: "items", column: "id" }, itemId)).toBe(0);
   });
 
   it("keeps a problem raised for a project, without the project, once the project is gone", async () => {

@@ -1,0 +1,353 @@
+// The read half of the move back: everything the space holds that its seed did not make leaves the space, live or
+// trashed, whether or not it hangs in the project's tree.
+import type { PoolClient } from "pg";
+import { ConflictError } from "../errors.js";
+import { z } from "zod";
+import { CALENDARS_MODULE_ID } from "../seed/calendarsKeys.js";
+import { PROJECTS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
+import { SYSTEM_SETTINGS_MODULE_ID } from "../systemSettings.js";
+import {
+  listBlobReferences,
+  readPreparations,
+  readSourceBlobs,
+  type BlobReference,
+  type SourceBlob,
+} from "./blobReferences.js";
+import { assertUnreferenced, takeRows } from "./movedRows.js";
+import { MCP_SERVERS_MODULE_ID } from "../seed/mcpModuleKeys.js";
+import { takeSpaceAgent, type SpaceAgent } from "./parts/agentReturn.js";
+import type { TransferHalf } from "./moveBetweenOwnTenants.js";
+import { projectNotShareable, SPACE_SEEDED_AT_SQL, type PartReturn } from "./parts/part.js";
+import { readSpacePages, takeDocs, type SpacePage, type TakenDocs } from "./returnPages.js";
+import { DATABASE_KEY_SQL, readSystemSchema, type SystemSchema } from "./systemSchema.js";
+import { TRANSFER_PARTS } from "./transferParts.js";
+
+export interface ReturnedEdge {
+  id: string;
+  definitionId: string;
+  itemA: string;
+  itemB: string;
+  /** JSON text. */
+  metadata: string;
+}
+
+export interface MemberValue {
+  userId: string;
+  itemId: string;
+  databaseKey: string;
+  propertyKey: string;
+  value: unknown;
+}
+
+const itemSchema = z.object({
+  id: z.uuid(),
+  database_id: z.uuid(),
+  properties: z.record(z.string(), z.unknown()),
+  created_by: z.uuid().nullable(),
+  last_edited_by: z.uuid().nullable(),
+});
+
+/** An option of a system select of the space; `name` is `<database key>.<property key>`. */
+export interface SpaceOption {
+  name: string;
+  key: string;
+  label: string | null;
+  /** JSON text. */
+  option: string;
+}
+
+export type ReturnedItem = z.infer<typeof itemSchema> & {
+  /** The row as it left the space, as JSON text. */
+  row: string;
+};
+
+/** A stored response of the owner that a repeated request may still ask for, as JSON text. */
+export type StoredResponse = string;
+
+export interface SpaceContent {
+  schema: SystemSchema;
+  agent: SpaceAgent;
+  items: ReturnedItem[];
+  /** The system project of the space's calendar, which stays; the owner has one of their own. */
+  calendarProjectIds: readonly string[];
+  databases: readonly string[];
+  properties: readonly string[];
+  definitions: readonly string[];
+  dependencies: readonly string[];
+  edges: readonly ReturnedEdge[];
+  views: readonly string[];
+  viewItems: readonly string[];
+  series: readonly string[];
+  keptDates: readonly string[];
+  createKeys: readonly string[];
+  responses: readonly StoredResponse[];
+  valueLinks: readonly string[];
+  valueLinkSources: readonly string[];
+  grants: readonly string[];
+  origins: readonly string[];
+  signals: readonly string[];
+  memberValues: readonly MemberValue[];
+  options: readonly SpaceOption[];
+  pages: readonly SpacePage[];
+  docs: TakenDocs;
+  blobReferences: readonly BlobReference[];
+  blobs: readonly SourceBlob[];
+  /** The preparations of transcriptions, as JSON text by item. */
+  preparations: ReadonlyMap<string, string>;
+  /** What each part that brings its own content back puts into the owner's tenant, once the items are there. */
+  partReturns: readonly PartReturn[];
+}
+
+/**
+ * Every item of the space but the settings item, the system project and the calendar its seed made, and its MCP
+ * servers, which end with it.
+ */
+const RETURNED_ITEMS_SQL = `SELECT i.id FROM items i
+   JOIN databases d ON d.tenant_id = i.tenant_id AND d.id = i.database_id
+  WHERE i.tenant_id = app_tenant_default()
+    AND coalesce(${DATABASE_KEY_SQL}, '') <> '${SYSTEM_SETTINGS_MODULE_ID}'
+    AND NOT (coalesce(${DATABASE_KEY_SQL}, '') = '${PROJECTS_MODULE_ID}' AND i.properties ->> 'systemActive' IS NOT DISTINCT FROM 'true')
+    AND NOT (coalesce(${DATABASE_KEY_SQL}, '') = '${CALENDARS_MODULE_ID}' AND i.created_at = ${SPACE_SEEDED_AT_SQL})
+    AND coalesce(${DATABASE_KEY_SQL}, '') <> '${MCP_SERVERS_MODULE_ID}'
+  ORDER BY i.id`;
+
+const ids = (rows: { id: string }[]): string[] => rows.map((row) => row.id);
+
+/** The items of the space in scope that go back to the owner. */
+export function listReturnedItemIds(client: PoolClient): Promise<string[]> {
+  return listIds(client, RETURNED_ITEMS_SQL);
+}
+
+async function listIds(client: PoolClient, sql: string, params: unknown[] = []): Promise<string[]> {
+  return ids((await client.query<{ id: string }>(sql, params)).rows);
+}
+
+/** Throws `project_not_shareable` with the part's name for content no part can bring back. */
+async function assertContentCanReturn(client: PoolClient, schema: SystemSchema): Promise<void> {
+  for (const part of TRANSFER_PARTS) {
+    if (await part.heldBySpace?.(client, schema)) throw projectNotShareable(part.name);
+  }
+  // The mail members added stays in the space, so the purge of the space would erase it.
+  const mail = await client.query("SELECT 1 FROM mail_threads WHERE tenant_id = app_tenant_default() LIMIT 1");
+  if (mail.rows.length > 0) {
+    throw new ConflictError("The project keeps mail that cannot come back yet", undefined, "project_not_shareable");
+  }
+}
+
+/** Takes the space's content. The caller holds the space's tenant row and all its memberships, so nobody writes. */
+export async function takeSpaceContent(half: TransferHalf): Promise<SpaceContent> {
+  const { client } = half;
+  const { ownerUserId } = half.transfer;
+  const schema = await readSystemSchema(client);
+  await assertContentCanReturn(client, schema);
+
+  const databaseIds = await listIds(
+    client,
+    "SELECT id FROM databases WHERE tenant_id = app_tenant_default() AND NOT system ORDER BY id FOR UPDATE",
+  );
+  const itemIds = await listReturnedItemIds(client);
+  await client.query(
+    "SELECT id FROM items WHERE tenant_id = app_tenant_default() AND id = ANY($1::uuid[]) ORDER BY id FOR UPDATE",
+    [itemIds],
+  );
+  const agent = await takeSpaceAgent(client, ownerUserId, itemIds);
+  // The columns of members' databases, and the columns they added to system databases to point at one of them.
+  const propertyIds = await listIds(
+    client,
+    `SELECT p.id FROM properties p WHERE p.tenant_id = app_tenant_default() AND p.database_id = ANY($1::uuid[])
+     UNION
+     SELECT CASE WHEN a.database_id = ANY($1::uuid[]) THEN b.id ELSE a.id END
+       FROM relation_definitions rd
+       JOIN properties a ON a.tenant_id = rd.tenant_id AND a.id = rd.property_id_a
+       JOIN properties b ON b.tenant_id = rd.tenant_id AND b.id = rd.property_id_b
+      WHERE rd.tenant_id = app_tenant_default()
+        AND (a.database_id = ANY($1::uuid[])) <> (b.database_id = ANY($1::uuid[]))`,
+    [databaseIds],
+  );
+  const definitionIds = await listIds(
+    client,
+    `SELECT id FROM relation_definitions WHERE tenant_id = app_tenant_default()
+        AND (property_id_a = ANY($1::uuid[]) OR property_id_b = ANY($1::uuid[]))`,
+    [propertyIds],
+  );
+
+  const options = await client.query<SpaceOption>(
+    `SELECT ${DATABASE_KEY_SQL} || '.' || p.key AS name, option.value ->> 'key' AS key,
+            option.value ->> 'label' AS label, option.value::text AS option
+       FROM databases d
+       JOIN properties p ON p.tenant_id = d.tenant_id AND p.database_id = d.id AND p.type IN ('select', 'multi_select')
+       CROSS JOIN LATERAL jsonb_array_elements(coalesce(p.config -> 'options', '[]')) option
+      WHERE d.tenant_id = app_tenant_default() AND d.system`,
+  );
+
+  const memberValues = await client.query<{
+    user_id: string;
+    item_id: string;
+    database_key: string;
+    property_key: string;
+    value: unknown;
+  }>(
+    `DELETE FROM member_property_values v USING properties p, databases d
+      WHERE v.tenant_id = app_tenant_default() AND v.item_id = ANY($1::uuid[])
+        AND p.tenant_id = v.tenant_id AND p.id = v.property_id AND d.tenant_id = p.tenant_id AND d.id = p.database_id
+      RETURNING v.user_id, v.item_id, coalesce(${DATABASE_KEY_SQL}, d.id::text) AS database_key, p.key AS property_key,
+                v.value`,
+    [itemIds],
+  );
+  const responses = await client.query<{ row: string }>(
+    `SELECT to_jsonb(r)::text AS row FROM idempotent_responses r
+      WHERE r.tenant_id = app_tenant_default() AND r.user_id = $1 AND r.expires_at > now()`,
+    [ownerUserId],
+  );
+  const calendarProjectIds = await listIds(
+    client,
+    `SELECT owner_project_item_id AS id FROM databases
+      WHERE tenant_id = app_tenant_default() AND owner_module_id = $1 AND owner_project_item_id IS NOT NULL`,
+    [CALENDARS_MODULE_ID],
+  );
+
+  const edges = await client.query<{
+    id: string;
+    relation_definition_id: string;
+    item_a: string;
+    item_b: string;
+    metadata: string;
+  }>(
+    `DELETE FROM item_relations
+      WHERE tenant_id = app_tenant_default()
+        AND (item_a = ANY($1::uuid[]) OR item_b = ANY($1::uuid[]) OR relation_definition_id = ANY($2::uuid[]))
+      RETURNING id, relation_definition_id, item_a, item_b, metadata::text AS metadata`,
+    [itemIds, definitionIds],
+  );
+
+  const pages = await readSpacePages(client, itemIds);
+  const docs = await takeDocs(
+    client,
+    pages.map((page) => page.docId),
+  );
+  const blobReferences = await listBlobReferences(client, itemIds);
+  const blobs = await readSourceBlobs(client, [...new Set(blobReferences.map((reference) => reference.blobId))]);
+  const preparations = await readPreparations(client, itemIds);
+
+  const partReturns: PartReturn[] = [];
+  for (const part of TRANSFER_PARTS) {
+    const bring = await part.takeBack?.(half, itemIds, schema);
+    if (bring) partReturns.push(bring);
+  }
+
+  const all = [itemIds];
+  const createKeys = await takeRows(client, "idempotency_keys", "x.item_id = ANY($1::uuid[])", all);
+  const series = await takeRows(client, "task_recurrence", "x.item_id = ANY($1::uuid[])", all);
+  const keptDates = await takeRows(client, "project_kept_dates", "x.item_id = ANY($1::uuid[])", all);
+  const valueLinkSources = await takeRows(client, "value_link_sources", "true", []);
+  const valueLinks = await takeRows(client, "value_links", "true", []);
+  const grants = await takeRows(client, "agent_database_grants", "true", []);
+  const viewItems = await takeViewItems(client);
+  const views = await takeRows(client, "views", "x.database_id = ANY($1::uuid[]) OR x.created_by <> 'system'", [
+    databaseIds,
+  ]);
+  const origins = await takeWholeRows(client, "item_origins", "item_id", itemIds);
+  const signals = await takeWholeRows(client, "project_mail_signals", "project_item_id", itemIds);
+
+  await deleteWhatReturnsAsNew(client, itemIds);
+  await assertUnreferenced(client, "items", itemIds);
+  const rows = await takeRows(client, "items", "x.id = ANY($1::uuid[])", all);
+  if (rows.length !== itemIds.length) throw new Error("An item of the space was deleted by others");
+
+  const dependencies = await takeRows(client, "rollup_dependencies", "x.rollup_property_id = ANY($1::uuid[])", [
+    propertyIds,
+  ]);
+  await assertUnreferenced(client, "relation_definitions", definitionIds);
+  const definitions = await takeRows(client, "relation_definitions", "x.id = ANY($1::uuid[])", [definitionIds]);
+  await assertUnreferenced(client, "properties", propertyIds);
+  const properties = await takeRows(client, "properties", "x.id = ANY($1::uuid[])", [propertyIds]);
+  await assertUnreferenced(client, "databases", databaseIds);
+  const databases = await takeRows(client, "databases", "x.id = ANY($1::uuid[])", [databaseIds]);
+
+  return {
+    partReturns,
+    schema,
+    agent,
+    items: rows.map((row) => ({ ...itemSchema.parse(JSON.parse(row)), row })),
+    calendarProjectIds,
+    databases,
+    properties,
+    definitions,
+    dependencies,
+    edges: edges.rows.map((row) => ({
+      id: row.id,
+      definitionId: row.relation_definition_id,
+      itemA: row.item_a,
+      itemB: row.item_b,
+      metadata: row.metadata,
+    })),
+    views,
+    viewItems,
+    series,
+    keptDates,
+    createKeys,
+    responses: responses.rows.map((row) => row.row),
+    valueLinks,
+    valueLinkSources,
+    grants,
+    origins,
+    signals,
+    memberValues: memberValues.rows.map((row) => ({
+      userId: row.user_id,
+      itemId: row.item_id,
+      databaseKey: row.database_key,
+      propertyKey: row.property_key,
+      value: row.value,
+    })),
+    options: options.rows,
+    pages,
+    docs,
+    blobReferences,
+    blobs,
+    preparations,
+  };
+}
+
+async function takeViewItems(client: PoolClient): Promise<string[]> {
+  const { rows } = await client.query<{ row: string }>(
+    "DELETE FROM view_items x WHERE x.tenant_id = app_tenant_default() RETURNING to_jsonb(x)::text AS row",
+  );
+  return rows.map((row) => row.row);
+}
+
+async function takeWholeRows(
+  client: PoolClient,
+  table: "item_origins" | "project_mail_signals",
+  column: "item_id" | "project_item_id",
+  itemIds: readonly string[],
+): Promise<string[]> {
+  // The types of `table` and `column` are the closed lists of what is interpolated.
+  const { rows } = await client.query<{ row: string }>(
+    `DELETE FROM ${table} x WHERE x.tenant_id = app_tenant_default() AND x.${column} = ANY($1::uuid[])
+     RETURNING to_jsonb(x)::text AS row`,
+    [itemIds],
+  );
+  return rows.map((row) => row.row);
+}
+
+/**
+ * Rows that name a returned item and do not cross: the target builds them anew, or they are the space's own history,
+ * which ends with it.
+ */
+async function deleteWhatReturnsAsNew(client: PoolClient, itemIds: readonly string[]): Promise<void> {
+  for (const table of ["item_search_index", "person_email_index", "item_automation"]) {
+    // The names of this list are what is interpolated.
+    await client.query(`DELETE FROM ${table} WHERE tenant_id = app_tenant_default() AND item_id = ANY($1::uuid[])`, [
+      itemIds,
+    ]);
+  }
+  await client.query(
+    `UPDATE semp_problems SET project_item_id = NULL
+      WHERE tenant_id = app_tenant_default() AND project_item_id = ANY($1::uuid[])`,
+    [itemIds],
+  );
+  await client.query(
+    "UPDATE space_profiles SET project_item_id = NULL WHERE tenant_id = app_tenant_default() AND project_item_id = ANY($1::uuid[])",
+    [itemIds],
+  );
+}

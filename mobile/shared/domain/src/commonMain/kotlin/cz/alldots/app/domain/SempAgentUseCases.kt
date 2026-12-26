@@ -71,6 +71,8 @@ class EditSempProjectAgent(private val repository: SempProjectAgentRepository) {
     suspend fun saveGuidance(projectId: String, guidance: SempGuidance, expectedUpdatedAt: String?) =
         repository.saveGuidance(projectId, guidance, expectedUpdatedAt)
 
+    suspend fun answerProposal(projectId: String, accept: Boolean) = repository.answerProposal(projectId, accept)
+
     suspend fun resolveDrift(
         projectId: String,
         finding: SempDriftFinding,

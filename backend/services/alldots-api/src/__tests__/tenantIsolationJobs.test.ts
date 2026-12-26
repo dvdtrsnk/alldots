@@ -3,6 +3,7 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import http from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { Readable } from "node:stream";
 import { setTimeout as sleep } from "node:timers/promises";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { escapeIdentifier, type Pool, type PoolClient } from "pg";
@@ -94,6 +95,9 @@ import {
   type InvalidationEvent,
   type MailTransportFactory,
   installQueueSchema,
+  startProjectShare,
+  createMailThreadSpaceProjectSetRouteHandler,
+  setSharedMailRuntime,
 } from "@alldots/data";
 import {
   createRuntimeRolePool,
@@ -112,10 +116,12 @@ import {
   upsertMailMessageMeta,
   writePageTextBlocks,
 } from "@alldots/data/testSupport";
+import { seedKeptMail } from "@alldots/data/testSupport/keptMail";
 import {
   attachSyncedEvent,
   FakeCalendarProvider,
   remoteEvent,
+  runAccountSyncPass,
   runBoundEventPush,
   runBoundEventReply,
   syncAccountCalendars,
@@ -215,8 +221,11 @@ interface SystemTaskCase {
 
 interface GlobalSystemTaskCase {
   tenancy: "system";
+  /** Of the tenants the test compares: A, B and tenant zero. */
   touchesTenantTables: false;
   seed(): Promise<Check>;
+  /** What the job carries; `{}` unless given. Called after `seed`. */
+  payload?(): Payload;
 }
 
 type TaskCase = TenantTaskCase | SystemTaskCase | GlobalSystemTaskCase;
@@ -453,9 +462,9 @@ async function runJobIn(tenant: Tenant, name: string, payload: Payload): Promise
   return jobKey;
 }
 
-async function runSystemJob(name: string): Promise<string> {
+async function runSystemJob(name: string, payload: Payload = {}): Promise<string> {
   const jobKey = randomUUID();
-  await runAsSystem("test:enqueue-system-job", () => enqueueJob(pool, name, {}, { jobKey }));
+  await runAsSystem("test:enqueue-system-job", () => enqueueJob(pool, name, payload, { jobKey }));
   await runOnce({ pgPool: pool, taskList });
   return jobKey;
 }
@@ -1128,7 +1137,156 @@ const triageGateway: AiGatewayClientPort = {
 
 let journalDaysSeeded = 0;
 
+let startedShare: Awaited<ReturnType<typeof startProjectShare>> | undefined;
+
+/** A share of a new owner: its run moves the project out of that owner's tenant, which is none of those compared. */
+async function startShare() {
+  const tenant = await buildTenant(await createTestTenant(adminPool));
+  const databaseId = await moduleDatabaseId(tenant, "projects");
+  const project = await inTenant(tenant, () => chokePoint.createItem({ databaseId, properties: { name: "Garden" } }));
+  return runAsSystem("test:start-project-share", () =>
+    startProjectShare(pool, { userId: tenant.userId, projectId: project.id }),
+  );
+}
+
+const MOVED_SHARE = { state: "done", error_code: null, status: "active", name: "Garden", is_in_space: true };
+
+/** The outcome of each share, with its space and the tenant its project is in. */
+async function movedShares(transferIds: string[]) {
+  const { rows } = await adminPool.query(
+    `SELECT t.state, t.error_code, s.status, p.name, i.tenant_id = s.id AS is_in_space
+       FROM project_transfers t JOIN tenants s ON s.id = t.space_tenant_id
+       JOIN space_profiles p ON p.tenant_id = s.id JOIN items i ON i.id = t.project_item_id
+      WHERE t.id = ANY($1::uuid[])`,
+    [transferIds],
+  );
+  return rows;
+}
+
+/** A space of the tenant's own user with one project. */
+async function ownSpaceWithProject(tenant: Tenant): Promise<{ spaceId: string; projectId: string }> {
+  const spaceId = await createSpace(pool, { ownerUserId: tenant.userId, name: `Space ${randomUUID()}` });
+  const projects = await moduleDatabaseId({ tenantId: spaceId, userId: tenant.userId }, "projects");
+  const project = await inTenant({ tenantId: spaceId, userId: tenant.userId }, () =>
+    chokePoint.createItem({ databaseId: projects, properties: { name: "Kept" } }),
+  );
+  return { spaceId, projectId: project.id };
+}
+
+async function ownMailThread(tenant: Tenant): Promise<{ threadId: string; emailId: string }> {
+  const mailboxItemId = await createMailbox(tenant);
+  return inTenant(tenant, () =>
+    withTransaction(pool, async (client) => {
+      const { itemId, threadItemId } = await ingestMessage(client, mailboxItemId);
+      const { rows } = await client.query<{ id: string }>("SELECT id FROM mail_threads WHERE item_id = $1", [
+        threadItemId,
+      ]);
+      if (!rows[0]) throw new Error("expected the ingested message to have a thread");
+      return { threadId: rows[0].id, emailId: itemId };
+    }),
+  );
+}
+
 const cases: Record<string, TaskCase> = {
+  [CORE_TASK_NAMES.SHARE_MAIL_THREAD]: {
+    tenancy: "tenant",
+    async seed(tenant) {
+      const target = await ownSpaceWithProject(tenant);
+      const { threadId } = await ownMailThread(tenant);
+      await inTenant(tenant, () =>
+        createMailThreadSpaceProjectSetRouteHandler(pool)({
+          params: { threadId },
+          body: target,
+          identity: { user: { id: tenant.userId } },
+        }),
+      );
+      return { spaceId: target.spaceId, threadId };
+    },
+    async expectDone(_tenant, payload) {
+      const { rows } = await adminPool.query("SELECT 1 FROM mail_message_meta WHERE tenant_id = $1", [
+        str(payload, "spaceId"),
+      ]);
+      expect(rows).toHaveLength(1);
+    },
+  },
+  [CORE_TASK_NAMES.SHARE_MAIL_REPLY]: {
+    tenancy: "tenant",
+    async seed(tenant) {
+      const { spaceId, projectId } = await ownSpaceWithProject(tenant);
+      const kept = await inTenant({ tenantId: spaceId, userId: tenant.userId }, () =>
+        seedKeptMail(pool, { userId: tenant.userId, projectId }),
+      );
+      const answer = await ownMailThread(tenant);
+      return { spaceId, emailId: kept.emailId, draftItemId: answer.emailId };
+    },
+    async expectDone(tenant, payload) {
+      await expectRows(
+        tenant,
+        `SELECT count(*)::int AS links FROM personal_space_links WHERE item_b_tenant_id = $1`,
+        [str(payload, "spaceId")],
+        [{ links: 1 }],
+      );
+    },
+  },
+  [CORE_TASK_NAMES.SHARED_MAIL_SETTLE]: {
+    tenancy: "tenant",
+    async seed(tenant) {
+      const projects = await moduleDatabaseId(tenant, "projects");
+      const project = await inTenant(tenant, () =>
+        chokePoint.createItem({ databaseId: projects, properties: { name: "Kept" } }),
+      );
+      await inTenant(tenant, () => seedKeptMail(pool, { userId: tenant.userId, projectId: project.id }));
+      // Raw SQL: a source a removal left for the job.
+      await adminPool.query("UPDATE shared_mail_sources SET removed_at = now() WHERE tenant_id = $1", [
+        tenant.tenantId,
+      ]);
+      return {};
+    },
+    async expectDone(tenant) {
+      await expectRows(tenant, "SELECT count(*)::int AS sources FROM shared_mail_sources", [], [{ sources: 0 }]);
+    },
+  },
+  [CORE_TASK_NAMES.SHARED_MAIL_BYTES]: {
+    tenancy: "tenant",
+    async seed(tenant) {
+      const storageKey = `${tenant.tenantId}/kept-isolation/${randomUUID()}`;
+      await new LocalFsBlobStorageWriter(process.env.FILES_STORAGE_DIR!).writeStream(
+        storageKey,
+        Readable.from([Buffer.from("kept")]),
+      );
+      return { storageKeys: [storageKey] };
+    },
+    async expectDone(_tenant, payload) {
+      const [key] = payload.storageKeys as string[];
+      await expect(readFile(join(process.env.FILES_STORAGE_DIR!, key!))).rejects.toMatchObject({ code: "ENOENT" });
+    },
+    async expectUntouched(_tenant, payload) {
+      const [key] = payload.storageKeys as string[];
+      await expect(readFile(join(process.env.FILES_STORAGE_DIR!, key!), "utf8")).resolves.toBe("kept");
+    },
+  },
+  [CORE_TASK_NAMES.FORMER_MEMBER_UNASSIGN]: {
+    tenancy: "tenant",
+    async seed(tenant) {
+      const databaseId = await moduleDatabaseId(tenant, "tasks");
+      // Only the Tasks of a space have assignees.
+      const { rowCount } = await adminPool.query(
+        "SELECT 1 FROM properties WHERE database_id = $1 AND key = 'assignees'",
+        [databaseId],
+      );
+      const assignees = rowCount === 0 ? {} : { assignees: [tenant.userId] };
+      await inTenant(tenant, () => chokePoint.createItem({ databaseId, properties: { name: "Held", ...assignees } }));
+      return { userId: tenant.userId };
+    },
+    async expectDone(tenant, payload) {
+      await expectRows(
+        tenant,
+        "SELECT id FROM items WHERE properties -> 'assignees' ? $1",
+        [str(payload, "userId")],
+        [],
+      );
+    },
+  },
   [CORE_TASK_NAMES.SEMP_THREAD_TITLE]: {
     tenancy: "tenant",
     async seed(tenant) {
@@ -2545,6 +2703,32 @@ const cases: Record<string, TaskCase> = {
       };
     },
   },
+  // The run moves the project of a new owner into the space the share made; no other tenant takes part.
+  [CORE_TASK_NAMES.PROJECT_TRANSFER]: {
+    tenancy: "system",
+    touchesTenantTables: false,
+    async seed() {
+      startedShare = await startShare();
+      await discardQueuedJobs();
+      const { id } = startedShare;
+      return async () => {
+        expect(await movedShares([id])).toEqual([MOVED_SHARE]);
+      };
+    },
+    payload: () => ({ transferId: startedShare?.id }),
+  },
+  [CORE_TASK_NAMES.PROJECT_TRANSFER_SWEEP]: {
+    tenancy: "system",
+    touchesTenantTables: false,
+    async seed() {
+      const shares = [await startShare(), await startShare()];
+      // Without their jobs only the sweep brings the transfers on; the worker then runs what it queued.
+      await discardQueuedJobs();
+      return async () => {
+        expect(await movedShares(shares.map((share) => share.id))).toEqual([MOVED_SHARE, MOVED_SHARE]);
+      };
+    },
+  },
   [CORE_TASK_NAMES.EXTERNAL_SIGN_IN_STATES_SWEEP]: {
     tenancy: "system",
     touchesTenantTables: false,
@@ -2824,6 +3008,8 @@ describe("background task isolation across two tenants: api runtime", () => {
     setInvitationReplyDelivery({ pool, transports: invitationTransports });
     setThreadProjectTriageRuntime({ pool, gateway: triageGateway });
     setThreadTaskPeopleDelivery({ pool });
+    const keptStorage = new LocalFsBlobStorageWriter(join(blobRoot, "mail"));
+    setSharedMailRuntime({ providers: { attachmentStorage: keptStorage, filesStorage: keptStorage } });
     taskList = await mergeModuleTaskListForAffinity(coreTaskList, moduleRegistry, "api");
     assertTaskListMatchesAffinity(taskList, (await resolveTaskAffinitySets(moduleRegistry)).api, "api");
 
@@ -2841,6 +3027,7 @@ describe("background task isolation across two tenants: api runtime", () => {
     setEventInvitationDelivery(null);
     setInvitationReplyDelivery(null);
     setThreadProjectTriageRuntime(null);
+    setSharedMailRuntime(null);
     setThreadTaskPeopleDelivery(null);
     await pool?.end();
     await adminPool?.end();
@@ -3056,7 +3243,7 @@ describe("background task isolation across two tenants: api runtime", () => {
   });
 
   describe("space tenants", () => {
-    /** The jobs a space runs that read or write rows: search indexing, value links, the push of a bound event, the pairing of calendar copies and the reply of an attendee member. */
+    /** The jobs a space runs that read or write rows: search indexing, value links, the push of a bound event, the pairing of calendar copies, the reply of an attendee member and the unassigning of a deleted account. */
     const SPACE_JOB_NAMES = [
       CORE_TASK_NAMES.ITEM_SEARCH_BACKFILL,
       CORE_TASK_NAMES.ITEM_SEARCH_REINDEX_DEPENDENTS,
@@ -3065,6 +3252,7 @@ describe("background task isolation across two tenants: api runtime", () => {
       CORE_TASK_NAMES.CALENDAR_BOUND_EVENT_PUSH,
       CORE_TASK_NAMES.CALENDAR_SPACE_EVENT_PAIRING,
       CORE_TASK_NAMES.CALENDAR_BOUND_EVENT_REPLY,
+      CORE_TASK_NAMES.FORMER_MEMBER_UNASSIGN,
     ] as const;
 
     let spaceOfA: Tenant;
@@ -3368,7 +3556,7 @@ describe("background task isolation across two tenants: api runtime", () => {
       const ORGANIZER = { email: "boss@example.test", name: "Boss", role: "CHAIR", status: "ACCEPTED" };
       const INVITED = { organizer: ORGANIZER, attendees: [ORGANIZER], selfStatus: "needsAction" };
 
-      type Person = Tenant & { fake: FakeCalendarProvider };
+      type Person = Tenant & { fake: FakeCalendarProvider; accountId: string };
 
       async function newPerson(event: ReturnType<typeof remoteEvent>): Promise<Person> {
         const person = await buildTenant(await createTestTenant(adminPool, { status: "provisioning" }));
@@ -3382,8 +3570,7 @@ describe("background task isolation across two tenants: api runtime", () => {
           ctag: null,
         });
         fake.putEvent("work", event);
-        await syncAccountCalendars(pool, person.tenantId, person.userId, fake);
-        return { ...person, fake };
+        return { ...person, fake, accountId: await syncAccountCalendars(pool, person.tenantId, person.userId, fake) };
       }
 
       /**
@@ -3479,6 +3666,33 @@ describe("background task isolation across two tenants: api runtime", () => {
         );
         expect(await fingerprint(meeting.outsider)).toEqual(outsiderBefore);
         expect(writes(meeting)).toEqual([]);
+      });
+
+      it("leave the space a record of a version that a member's pass brought, and nobody else one", async () => {
+        const meeting = await attachedMeeting({});
+        const { attacher, member, outsider, space, eventId } = meeting;
+        await pairIn(space, meeting);
+        const recordsIn = (tenant: Tenant) =>
+          rows(tenant, "SELECT tenant_id, event_item_id FROM bound_event_sync_records", []);
+        const pass = async (person: Person, remoteId: string) => {
+          const { icalUid } = person.fake.event("work", remoteId);
+          const event = remoteEvent(remoteId, { ...LUNCH, place: "Roof" }, { icalUid: icalUid ?? null, etag: '"2"' });
+          person.fake.putEvent("work", event);
+          await runAccountSyncPass(pool, person.tenantId, person.accountId, person.fake);
+        };
+        const others = () => Promise.all([member, outsider, spaceOfB].map((tenant) => fingerprint(tenant)));
+        const othersBefore = await others();
+
+        await pass(attacher, "lunch");
+
+        expect(await recordsIn(space)).toEqual([{ tenant_id: space.tenantId, event_item_id: eventId }]);
+        expect(await others()).toEqual(othersBefore);
+        const spaceBefore = await fingerprint(space);
+
+        await pass(outsider, "copy");
+
+        for (const tenant of [attacher, member, outsider, spaceOfB]) expect(await recordsIn(tenant)).toEqual([]);
+        expect(await fingerprint(space)).toEqual(spaceBefore);
       });
 
       it("get the member's answer once from a job of the space, none from one of another space", async () => {
@@ -3779,14 +3993,14 @@ describe("background task isolation across two tenants: api runtime", () => {
     );
 
     it.each(casesWhere((c): c is GlobalSystemTaskCase => c.tenancy === "system" && !c.touchesTenantTables))(
-      "%s: a run touching no tenant table leaves A, B and tenant zero unchanged",
+      "%s: a run touching no table of A, B and tenant zero leaves them unchanged",
       async (name, c) => {
         await discardQueuedJobs();
         const check = await c.seed();
         const tenants = [tenantA, tenantB, tenantZero];
         const before = await Promise.all(tenants.map((tenant) => fingerprint(tenant)));
 
-        expect(await jobOutcome(await runSystemJob(name))).toEqual(COMPLETED);
+        expect(await jobOutcome(await runSystemJob(name, c.payload?.()))).toEqual(COMPLETED);
 
         await check();
         expect(await Promise.all(tenants.map((tenant) => fingerprint(tenant)))).toEqual(before);

@@ -3,6 +3,7 @@ package cz.alldots.app.presentation
 import androidx.lifecycle.viewModelScope
 import cz.alldots.app.core.SpaceRefusal
 import cz.alldots.app.core.SpaceRole
+import cz.alldots.app.domain.CalendarWriteThrough
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.Space
 import cz.alldots.app.domain.SpaceFeedLink
@@ -12,6 +13,7 @@ import cz.alldots.app.domain.SpaceMemberState
 import cz.alldots.app.domain.SpaceOutcome
 import cz.alldots.app.domain.SpaceProfileChange
 import cz.alldots.app.domain.SpacesRepository
+import cz.alldots.app.domain.map
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -228,13 +230,18 @@ class SpaceSettingsViewModel internal constructor(
         val writeThrough = if (space.role == SpaceRole.VIEWER) {
             SpaceWrite.Done(false)
         } else {
-            spaceWrite { spaces.writeThrough(spaceId) }
+            spaceWrite { spaces.writeThrough(spaceId).map { it.writeThroughOnly() } }
         }
         return when (writeThrough) {
             is SpaceWrite.Failed -> writeThrough.failure.toRead()
             is SpaceWrite.Done -> SpaceRead.Done(space.toState(members, invitations, feedLink, writeThrough.value))
         }
     }
+}
+
+private fun SpaceOutcome<CalendarWriteThrough>.writeThroughOnly(): SpaceOutcome<Boolean> = when (this) {
+    is SpaceOutcome.Done -> SpaceOutcome.Done(value.writeThrough)
+    is SpaceOutcome.Refused -> this
 }
 
 private sealed interface SpaceRead {

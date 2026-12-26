@@ -77,6 +77,12 @@ data class ProjectRef(
     val color: String? = null,
     val parentId: String? = null,
     val ancestors: List<String> = emptyList(),
+    /** The shared space the project lives in; `null` for the person's own tenant. */
+    val spaceId: String? = null,
+    /** The root of a shared project, which carries the mark; its subprojects do not. */
+    val isShared: Boolean = false,
+    /** The person can only read the project's tenant. */
+    val readOnly: Boolean = false,
 ) {
     /** The names from the top-level project down to this one, itself last. */
     val path: List<String> get() = ancestors + title

@@ -17,6 +17,13 @@ class MoveProjectTest {
         assertEquals<List<Pair<String, String?>>>(listOf("a1" to "b"), writes.moves)
     }
 
+    @Test fun `a move names the parent the person saw the project under`() = runTest {
+        val writes = RecordingWrites()
+        MoveProject(writes)(tree, "a1", "b")
+        MoveProject(writes)(tree, "b", "a")
+        assertEquals<List<ShownTarget?>>(listOf(ShownTarget("a"), ShownTarget(null)), writes.movedOver)
+    }
+
     @Test fun `clearing the parent writes null`() = runTest {
         val writes = RecordingWrites()
         MoveProject(writes)(tree, "a1", null)

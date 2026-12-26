@@ -36,7 +36,11 @@ struct ItemTitleField: View {
 
     private func save() {
         let trimmed = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed.isEmpty || draft == original { draft = title } else if trimmed != title { commit(.rename(trimmed)) }
+        if trimmed.isEmpty || draft == original {
+            draft = title
+        } else if trimmed != title {
+            commit(.rename(trimmed, shown: original == title ? nil : original))
+        }
     }
 }
 
@@ -78,7 +82,8 @@ struct NotesField: View {
         if draft == original {
             draft = saved
         } else if draft != saved {
-            commit(.setText(propertyKey: field.propertyKey, text: draft))
+            let shown = original == saved ? nil : original
+            commit(.setText(propertyKey: field.propertyKey, text: draft, shown: shown))
         }
     }
 }

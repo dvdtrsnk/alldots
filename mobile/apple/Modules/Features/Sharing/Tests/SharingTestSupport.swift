@@ -1,0 +1,42 @@
+import XCTest
+
+@testable import SharingFeature
+
+/// A router that records what it was asked to open and close.
+@MainActor
+final class SharingRouterSpy: SharingRouting {
+
+    // MARK: - Properties
+    private(set) var opened: [[String]] = []
+    private(set) var closed = 0
+
+    // MARK: - Protocol conformance
+    func openProject(projectId: String, spaceId: String, name: String) {
+        opened.append([projectId, spaceId, name])
+    }
+
+    func closeProject() {
+        closed += 1
+    }
+}
+
+// MARK: - Waiting
+extension XCTestCase {
+
+    /// Returns once `condition` holds, or after five seconds; the caller asserts the condition afterwards.
+    @MainActor
+    func eventually(timeout: Duration = .seconds(5), _ condition: @MainActor () -> Bool) async throws {
+        let deadline = ContinuousClock.now + timeout
+        while !condition(), ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
+    }
+}
+
+// MARK: - Bundles
+extension XCTestCase {
+
+    /// The texts of the module in `language`.
+    func bundle(_ language: String) throws -> Bundle {
+        let path = try XCTUnwrap(Bundle.module.path(forResource: language, ofType: "lproj"), language)
+        return try XCTUnwrap(Bundle(path: path), language)
+    }
+}

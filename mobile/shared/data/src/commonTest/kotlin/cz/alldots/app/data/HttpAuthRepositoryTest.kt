@@ -23,6 +23,7 @@ import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -345,6 +346,111 @@ class HttpAuthRepositoryTest {
 
         assertEquals(SessionStatus.Unreachable("https://s.example"), repo.status.value)
         assertEquals(stored, storage.load())
+    }
+
+    /** The answer of a restore, held back until [answer] lets it go; every other request is answered at once. */
+    private inner class WaitingRestore(private val held: MockRequestHandleScope.() -> HttpResponseData) {
+        private val asked = CompletableDeferred<Unit>()
+        private val released = CompletableDeferred<Unit>()
+
+        val handler: suspend MockRequestHandleScope.(HttpRequestData) -> HttpResponseData = { request ->
+            when {
+                request.headers[HttpHeaders.Authorization] == "Bearer tok" &&
+                    request.url.encodedPath == AuthenticatedApi.SESSION_PATH -> {
+                    asked.complete(Unit)
+                    released.await()
+                    held()
+                }
+                request.url.encodedPath == "/api/auth/login" ->
+                    json("""{"token":"new","user":${USER_JSON.replace("a@b.cz", "new@b.cz")}}""")
+                else -> json("""{"user":${USER_JSON.replace("a@b.cz", "new@b.cz")}}""")
+            }
+        }
+
+        /** Starts a restore of [repo], runs [meanwhile] while its request waits, then lets the answer through. */
+        suspend fun answer(scope: TestScope, repo: HttpAuthRepository, meanwhile: suspend () -> Unit) {
+            val restoring = scope.launch { repo.restore() }
+            asked.await()
+            meanwhile()
+            released.complete(Unit)
+            restoring.join()
+        }
+    }
+
+    /** Every way the server answers a restore, by name. */
+    private val restoreAnswers = mapOf<String, MockRequestHandleScope.() -> HttpResponseData>(
+        "failed" to { json("{}", HttpStatusCode.BadGateway) },
+        "refused" to { json("{}", HttpStatusCode.Unauthorized) },
+        "successful" to { json("""{"user":$USER_JSON}""") },
+        "no session" to { json("""{"unexpected":true}""") },
+    )
+
+    @Test
+    fun anAnswerOfARestoreThatComesAfterASignOutLeavesTheDeviceSignedOutAndKeepsNoPerson() = runTest {
+        val statuses = mutableMapOf<String, SessionStatus>()
+        for ((name, held) in restoreAnswers) {
+            val storage = stored()
+            val waiting = WaitingRestore(held)
+            val repo = offlineRepository(storage, layer(), waiting.handler)
+
+            waiting.answer(this, repo) { repo.signOut() }
+
+            statuses[name] = repo.status.value
+            assertNull(storage.load(), name)
+            storage.save(StoredSession("https://s.example", "tok"))
+            val offline = offlineRepository(storage, layer()) { throw IllegalStateException("offline") }
+            offline.restore()
+            assertEquals(SessionStatus.Unreachable("https://s.example"), offline.status.value, name)
+        }
+        assertEquals<Map<String, SessionStatus>>(restoreAnswers.mapValues { SessionStatus.SignedOut }, statuses)
+    }
+
+    @Test
+    fun anAnswerOfARestoreThatComesAfterTheNextSignInLeavesTheNewSessionAsItIs() = runTest {
+        for ((name, held) in restoreAnswers) {
+            val storage = stored()
+            val waiting = WaitingRestore(held)
+            val repo = offlineRepository(storage, layer(), waiting.handler)
+
+            waiting.answer(this, repo) {
+                repo.signOut()
+                repo.signIn("https://s.example", "new@b.cz", "secret")
+            }
+
+            assertEquals("new@b.cz", assertIs<SessionStatus.SignedIn>(repo.status.value, name).session.user.email, name)
+            assertEquals(StoredSession("https://s.example", "new"), storage.load(), name)
+            val offline = offlineRepository(storage, layer()) { throw IllegalStateException("offline") }
+            offline.restore()
+            assertEquals("new@b.cz", assertIs<SessionStatus.SignedIn>(offline.status.value, name).session.user.email)
+        }
+    }
+
+    @Test
+    fun aWindowWhoseRestoreWaitsWhileAnotherWindowEndsTheSessionFollowsWhatIsStoredThen() = runTest {
+        val cases = restoreAnswers.keys.flatMap { answer ->
+            listOf(false to false, false to true, true to false, true to true).map { answer to it }
+        }
+        for ((answer, circumstances) in cases) {
+            val (personKept, signsInAgain) = circumstances
+            val case = "$answer, person kept: $personKept, signs in again: $signsInAgain"
+            val storage = stored()
+            val layer = layer()
+            if (personKept) offlineRepository(storage, layer) { json("""{"user":$USER_JSON}""") }.restore()
+            val waiting = WaitingRestore(restoreAnswers.getValue(answer))
+            val repo = offlineRepository(storage, layer, waiting.handler)
+            val otherWindow = offlineRepository(storage, layer, waiting.handler)
+
+            waiting.answer(this, repo) {
+                otherWindow.signOut()
+                if (signsInAgain) otherWindow.signIn("https://s.example", "new@b.cz", "secret")
+            }
+
+            if (signsInAgain) {
+                assertEquals("new@b.cz", assertIs<SessionStatus.SignedIn>(repo.status.value, case).session.user.email)
+            } else {
+                assertEquals(SessionStatus.SignedOut, repo.status.value, case)
+            }
+        }
     }
 
     @Test

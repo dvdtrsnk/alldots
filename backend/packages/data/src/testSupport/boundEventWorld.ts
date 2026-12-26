@@ -24,10 +24,15 @@ import { activateMembership, setCalendarWriteThrough } from "../tenancy/membersh
 import { provisionTenant } from "../tenancy/provisionTenant.js";
 import { updateSpace } from "../tenancy/updateSpace.js";
 import {
+  adaptersOf,
   FakeCalendarProvider,
   remoteEvent,
+  listHeldCopies,
   runAccountSyncPass,
+  runPassesUntilDecided,
+  runQueuedBoundEventPushes,
   runQueuedMergeProposalJobs,
+  runQueuedPairingJobs,
   syncAccountCalendars,
 } from "./accountCalendarFixture.js";
 import { createTestTenant } from "./testDb.js";
@@ -94,6 +99,28 @@ const timelineEvent = z.looseObject({
 });
 type TimelineEntry = z.infer<typeof timelineEvent>;
 
+export const LUNCH_UID = "lunch@provider.example";
+
+/** A lunch on Thursday 10 December 2026, 12:00-13:00 in Prague, as the provider lists it. */
+export const lunch = (
+  remoteId: string,
+  fields: Partial<Parameters<typeof remoteEvent>[1]> = {},
+  icalUid: string = LUNCH_UID,
+) =>
+  remoteEvent(
+    remoteId,
+    {
+      name: "Lunch",
+      place: "Room A",
+      date: "2026-12-10",
+      timeFrom: "12:00",
+      timeTo: "13:00",
+      timeZone: "Europe/Prague",
+      ...fields,
+    },
+    { icalUid, etag: `"${randomUUID()}"` },
+  );
+
 /** A weekly series on Wednesdays from 2 December 2026, 9:00-9:30 in Prague, as the provider lists it. */
 export const weekly = (
   remoteId: string,
@@ -136,6 +163,27 @@ export const exceptionOf = (
     },
     { seriesRemoteId: series, icalUid: `${series}@provider.example`, etag: `"${randomUUID()}"`, ...extra },
   );
+
+/** More rounds than any deletion takes to be decided and followed by everything it queues. */
+const MAX_SETTLE_ROUNDS = 12;
+
+const keptDayRow = z.object({
+  day: z.string(),
+  description: z.string().nullable(),
+  url: z.string().nullable(),
+  alertMinutes: z.number().nullable(),
+});
+
+/** What a trash kept for the member of the tenant, by the original day: the values they alone have of it. */
+export async function keptDays(admin: Pool, tenantId: string) {
+  const { rows } = await admin.query(
+    `SELECT day::text AS day, kept->>'description' AS description, kept->>'url' AS url,
+            (kept->>'alertMinutes')::int AS "alertMinutes"
+       FROM bound_event_kept_days WHERE tenant_id = $1 ORDER BY day`,
+    [tenantId],
+  );
+  return Object.fromEntries(rows.map((row) => keptDayRow.parse(row)).map(({ day, ...own }) => [day, own]));
+}
 
 export function boundEventWorlds(admin: Pool, pool: Pool) {
   const chokePoint = createChokePoint(pool);
@@ -262,6 +310,28 @@ export function boundEventWorlds(admin: Pool, pool: Pool) {
     return z.array(exceptionStateRow).parse(rows);
   }
 
+  /** Everything a pass, a push or a pairing can change of the spaces' Events and of what the people store of them. */
+  async function digestOf(spaces: readonly string[], people: readonly { tenantId: string }[]): Promise<string> {
+    const tenants = [...spaces, ...people.map(({ tenantId }) => tenantId)];
+    const { rows } = await admin.query(
+      `SELECT string_agg(line, E'\n' ORDER BY line) AS digest FROM (
+         SELECT concat_ws(' ', id, version, deleted_at) AS line FROM items WHERE tenant_id = ANY($1::uuid[])
+         UNION ALL
+         SELECT concat_ws(' ', id, role, state) FROM space_event_bindings WHERE tenant_id = ANY($1::uuid[])
+         UNION ALL
+         SELECT concat_ws(' ', calendar_item_id, remote_id, etag, space_event_id, base_snapshot)
+           FROM bound_event_remote_state WHERE tenant_id = ANY($1::uuid[])
+         UNION ALL
+         SELECT concat_ws(' ', event_item_id, status, desired_revision, attempts, last_error_code)
+           FROM bound_event_push_state WHERE tenant_id = ANY($1::uuid[])) lines`,
+      [tenants],
+    );
+    return z.object({ digest: z.string() }).parse(rows[0]).digest;
+  }
+
+  /** The remote ids of the copies whose deletion the person's accounts hold. */
+  const heldCopies = (person: Pick<Person, "tenantId">) => listHeldCopies(admin, person.tenantId);
+
   const readTimeline = async (from: string, to: string): Promise<TimelineEntry[]> => {
     const answer = await createCalendarTimelineRouteHandler(pool)({
       req: { url: `/api/calendar/timeline?from=${from}&to=${to}` },
@@ -316,6 +386,26 @@ export function boundEventWorlds(admin: Pool, pool: Pool) {
     async attachOwnRecurrence(world: BoundWorld, person: Person): Promise<{ seriesId: string; remoteId: string }> {
       const { seriesId, remoteId } = await ownSyncedRecurrence(person);
       return { seriesId: await attach(world, person, seriesId), remoteId };
+    },
+
+    /** A new space that `person` is an editor of, as its `a`. */
+    async joinedWorld(person: Person): Promise<BoundWorld> {
+      const world = await this.newWorld();
+      await runAsSystem("test", () =>
+        withTransaction(pool, (client) => activateMembership(client, world.space, person.userId, "editor")),
+      );
+      return { ...world, a: person };
+    },
+
+    /** The active bindings of the Event, as "<who> <calendar> <role>", the oldest first. */
+    async active(world: BoundWorld, eventId: string): Promise<string[]> {
+      return (await this.bindings(world, eventId))
+        .filter(({ state }) => state === "active")
+        .map(({ who, calendar, role }) => `${who} ${calendar ?? "-"} ${role}`);
+    },
+
+    async isCancelled(itemId: string): Promise<boolean> {
+      return (await this.stored(itemId)).properties.cancelled === true;
     },
 
     /** The person with a second account of theirs, which has the one calendar `calendar` and passes of its own. */
@@ -383,11 +473,15 @@ export function boundEventWorlds(admin: Pool, pool: Pool) {
         }),
       ),
 
+    /** Proposes the merges of the person's lookalikes, which the last pass queued. */
+    proposeMerges: (person: Person) => runQueuedMergeProposalJobs(admin, pool, person.tenantId),
+
     /** Accepts the proposal to merge the person's own lookalike of the space Event, which the last pass queued. */
     async acceptMerge(person: Person, spaceEventId: string): Promise<void> {
       await runQueuedMergeProposalJobs(admin, pool, person.tenantId);
       const { rows } = await admin.query(
-        "SELECT id FROM event_merge_proposals WHERE tenant_id = $1 AND space_event_id = $2",
+        `SELECT p.id FROM event_merge_proposals p JOIN items i ON i.id = p.event_item_id AND i.deleted_at IS NULL
+          WHERE p.tenant_id = $1 AND p.space_event_id = $2`,
         [person.tenantId, spaceEventId],
       );
       await acceptMergeProposal(pool, person.userId, idRow.parse(rows[0]).id);
@@ -413,9 +507,41 @@ export function boundEventWorlds(admin: Pool, pool: Pool) {
         handleCalendarBoundEventPushTask(pool, { eventItemId }, { adapters: person.fake.registry() }),
       ),
 
+    heldCopies,
+
+    /** Holds the deletions of a member with one account: their next pass decides them. */
+    async holdDeletions(person: Person): Promise<void> {
+      for (let passes = 0; passes < 2; passes += 1) await pass(person);
+      if ((await heldCopies(person)).length === 0) throw new Error("The account holds no deletion");
+    },
+
+    passUntilDecided: (person: Person) => runPassesUntilDecided(admin, pool, person),
+
+    /**
+     * Runs passes of the accounts, and the pairing jobs and pushes the space has queued, until no account holds a
+     * deletion and a round changes nothing any more.
+     */
+    async settle(worlds: BoundWorld | readonly BoundWorld[], accounts: readonly Person[]): Promise<void> {
+      const spaces = ("space" in worlds ? [worlds] : worlds).map(({ space }) => space);
+      const adapters = adaptersOf(accounts);
+      let before = "";
+      for (let round = 0; round < MAX_SETTLE_ROUNDS; round += 1) {
+        for (const account of accounts) await pass(account);
+        for (const space of spaces) {
+          await runQueuedPairingJobs(admin, pool, space);
+          await runQueuedBoundEventPushes(admin, pool, space, adapters);
+        }
+        const held = await Promise.all(accounts.map(heldCopies));
+        const after = await digestOf(spaces, accounts);
+        if (after === before && held.every((copies) => copies.length === 0)) return;
+        before = after;
+      }
+      throw new Error("The spaces did not settle");
+    },
+
     async pushes(world: BoundWorld) {
       const { rows } = await admin.query(
-        "SELECT event_item_id, status FROM bound_event_push_state WHERE tenant_id = $1 ORDER BY event_item_id",
+        "SELECT event_item_id, status FROM bound_event_push_state WHERE tenant_id = $1 AND status <> 'none' ORDER BY event_item_id",
         [world.space],
       );
       return z.array(pushRow).parse(rows);

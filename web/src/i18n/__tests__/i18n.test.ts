@@ -13,6 +13,17 @@ describe("i18n", () => {
     expect(Object.keys(cs).sort()).toEqual(Object.keys(en).sort());
   });
 
+  it.each([
+    ["en", en],
+    ["cs", cs],
+  ])("says neither space nor prostor in the %s catalog", (_locale, catalog) => {
+    for (const [key, text] of Object.entries(catalog)) {
+      expect(key.toLowerCase()).not.toContain("space");
+      expect(key).not.toMatch(/\bspaces?\b|prostor/i);
+      expect(text).not.toMatch(/\bspaces?\b|prostor/i);
+    }
+  });
+
   it("has Czech and English labels for all six risk classes", () => {
     for (const value of ["unclassified", "read", "write", "destructive", "outbound", "breaksLink"]) {
       const key = `riskClass.${value}` as keyof typeof en;

@@ -86,6 +86,7 @@ internal class NotePageStore(
 
     /** The writes beside those of the blocks, such as the title. */
     val otherWrites = NoteOtherWrites(writer)
+    private val owner = NoteOwnerText()
     private var loadJob: Job? = null
     private var waitJob: Job? = null
 
@@ -134,10 +135,9 @@ internal class NotePageStore(
      */
     fun reread(text: String? = null) {
         if (host.state.phase != NoteEditorPhase.CONTENT) return
-        if (source is NoteEditorSource.Text) {
-            val unsent = NoteDocument.markdown(blocks, origin) != saved
-            val owners = text?.takeIf { it != saved && !unsent }
-            if (owners != null) apply(NoteSnapshot(null, null, owners, "", null), inPlace = true)
+        if (source is NoteEditorSource.Text && text != null) {
+            owner.told(text, NoteDocument.markdown(blocks, origin), saved)
+                ?.let { apply(NoteSnapshot(null, null, it, "", null), inPlace = true) }
         }
         missed = host.state.saving
         if (missed || source is NoteEditorSource.Text) return
@@ -221,6 +221,7 @@ internal class NotePageStore(
         itemId = snapshot.itemId
         etag = snapshot.etag
         serverBlank = snapshot.markdown.isBlank()
+        if (source is NoteEditorSource.Text) owner.shows(snapshot.markdown)
         val parsed = NoteDocument.parse(snapshot.markdown, newId)
         val read = if (inPlace) NoteMerge.adopt(blocks, parsed) else parsed
         blocks = read.blocks
@@ -249,7 +250,7 @@ internal class NotePageStore(
         val markdown = NoteDocument.markdown(blocks, origin)
         when {
             source is NoteEditorSource.Text -> {
-                if (markdown != saved) host.emit(NoteEditorEffect.TextChanged(markdown))
+                if (markdown != saved) host.emit(NoteEditorEffect.TextChanged(markdown, owner.handed(markdown)))
                 saved = markdown
                 host.update { it.copy(saving = false) }
                 true
@@ -348,6 +349,38 @@ internal class NotePageStore(
                 null
             }
         }
+    }
+}
+
+/** The text a note kept as text is edited from, as its owner holds it: not in the form the editor writes it in. */
+private class NoteOwnerText {
+    private var text = ""
+
+    /** The owner's text the change waiting to be handed over was typed over, once the owner has another one. */
+    private var shown: String? = null
+
+    /** The editor shows [now], which its owner holds. */
+    fun shows(now: String) {
+        shown = null
+        text = now
+    }
+
+    /**
+     * The owner holds [now] while the editor holds [edited] and handed [saved] over last. Answers [now] when the
+     * editor is to show it: not when it is what was handed over, nor while a change waits, which is then typed over
+     * the text the owner held before.
+     */
+    fun told(now: String, edited: String, saved: String): String? {
+        val waits = edited != saved
+        shown = if (waits && now != saved) shown ?: text else null
+        text = now
+        return now.takeIf { it != saved && !waits }
+    }
+
+    /** The owner takes [markdown]; answers the text it was typed over when that is not the owner's any more. */
+    fun handed(markdown: String): String? = shown.also {
+        shown = null
+        text = markdown
     }
 }
 

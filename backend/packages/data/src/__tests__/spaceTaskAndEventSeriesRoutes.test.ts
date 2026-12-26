@@ -358,7 +358,7 @@ describe("the task routes in a space", () => {
     expect(await readTask(editor, id)).toMatchObject({ date: "2026-12-08", seriesId });
 
     const cleared = await inScope(space, space.editor, () =>
-      createTaskRecurrenceClearRouteHandler(pool)({ params: { id }, body: undefined, ...taskContext(editor) }),
+      createTaskRecurrenceClearRouteHandler(pool)({ params: { id }, body: undefined, ...taskContext(editor), req: {} }),
     );
     expect(cleared.item.properties).toMatchObject({ seriesId: null, recurrence: null });
     expect(await readTask(editor, id)).toMatchObject({ seriesId: null, date: "2026-12-08" });
@@ -666,7 +666,8 @@ describe("an occurrence stored while the series stays on another task in a space
     const space = await newSpace();
     const editor = asMember(space, space.editor);
     const viewer = asMember(space, space.viewer);
-    const { id, seriesId } = await startSeries(editor, { name: "Stretch", date: "2026-12-07", timeFrom: "08:00" });
+    const task = { name: "Stretch", date: "2026-12-07", timeFrom: "08:00", assignees: [space.owner.userId] };
+    const { id, seriesId } = await startSeries(editor, task);
     await setPersonal(viewer, id, { notifications: true, alarm: true, timelineVisibility: "shown" });
     const reminder = { notifications: true, alarm: true };
     expect(await tasksOfDay(viewer, "2026-12-09")).toMatchObject([{ timeFrom: "08:00", ...reminder }]);
@@ -716,14 +717,12 @@ describe("an occurrence stored while the series stays on another task in a space
     const space = await newSpace();
     const editor = asMember(space, space.editor);
     const { id, seriesId } = await startSeries(editor, { name: "Stretch", date: "2026-12-07" });
-    const patch = (propertiesPatch: Record<string, unknown>) =>
-      inScope(space, space.editor, () =>
-        chokePoint.updateItem({ databaseId: space.tasksDatabaseId, itemId: id, propertiesPatch }),
-      );
-    // Moved to the 10th and completed there, it takes the series to the 11th; then it is opened again.
-    await patch({ date: "2026-12-10" });
-    await patch({ status: "done" });
-    await patch({ status: "notDone" });
+    // Completed on the 11th, it takes the series there without a record of the days between. The clock goes back
+    // before it is opened again, because an occurrence of a past day is then missed at once.
+    vi.setSystemTime(new Date("2026-12-11T12:00:00Z"));
+    await complete(editor, id);
+    vi.setSystemTime(new Date("2026-12-07T12:00:00Z"));
+    await setStatus(editor, id, "notDone");
     const current = await currentTaskId(seriesId);
     expect(await storedProperties(current)).toMatchObject({ occurrenceDate: "2026-12-11" });
     await setPersonal(editor, id, { privateNote: "of the reopened task" });

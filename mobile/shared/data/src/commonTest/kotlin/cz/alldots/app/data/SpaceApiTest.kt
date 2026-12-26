@@ -5,8 +5,10 @@ import cz.alldots.app.core.InMemorySessionStorage
 import cz.alldots.app.core.StoredSession
 import cz.alldots.app.domain.CalendarChanges
 import cz.alldots.app.domain.CalendarDay
+import cz.alldots.app.domain.ItemTenants
 import cz.alldots.app.domain.LoadDeviceReminders
 import cz.alldots.app.domain.PageContent
+import cz.alldots.app.domain.ProjectTree
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.Space
 import cz.alldots.app.domain.SpaceReminderCalendar
@@ -86,12 +88,14 @@ private val SPACE_ROUTES = listOf(
     Triple(HttpMethod.Post, "/api/agent-guidance-drift/f1/resolve", """{"choice":"dismiss"}"""),
     Triple(HttpMethod.Get, "/api/agent-runs/r1", null),
     Triple(HttpMethod.Get, "/api/mcp-servers", null),
+    Triple(HttpMethod.Get, "/api/habits", null),
+    Triple(HttpMethod.Get, "/api/habits/s1", null),
+    Triple(HttpMethod.Put, "/api/tasks/series/s1/habit", null),
+    Triple(HttpMethod.Delete, "/api/tasks/series/s1/habit", null),
 )
 
 private val PERSONAL_ONLY = listOf(
     HttpMethod.Get to "/api/overview",
-    HttpMethod.Put to "/api/tasks/series/s1/habit",
-    HttpMethod.Delete to "/api/tasks/series/s1/habit",
     HttpMethod.Get to "/api/calendar/events/e1/attendance",
     HttpMethod.Post to "/api/calendar/events/e1/attendance/respond",
     HttpMethod.Get to "/api/events/e1/people",
@@ -111,7 +115,6 @@ private val PERSONAL_ONLY = listOf(
     HttpMethod.Get to "/api/semp-status/summary",
     HttpMethod.Get to "/api/journal/periods/day/2026-12-19",
     HttpMethod.Get to "/api/sleep/nights",
-    HttpMethod.Get to "/api/habits",
 )
 
 private const val CALENDAR_SCHEMA = """{"databases":[{"databaseId":"db-cal","key":"calendars"},
@@ -339,7 +342,7 @@ class SpaceApiTest {
             suspend fun listedNow() = (spaces.spaces() as? RepositoryResult.Content)?.value?.map { it.id }
             val zones = SpaceZones(spaces::spaces, HttpCollectionReads(api)::refreshSchema)
             val personal = HttpCalendarRepository(api, CalendarChanges())
-            val calendar = MergedCalendarRepository(personal, spaces, zones) { space ->
+            val spaceOf = { space: String ->
                 val inSpace = api.inSpace(space)
                 SpaceCalendars(
                     HttpCalendarRepository(inSpace, CalendarChanges()),
@@ -347,6 +350,9 @@ class SpaceApiTest {
                     HttpCalendarCatalogRepository(inSpace, CalendarChanges()),
                 )
             }
+            val noProjects = suspend { RepositoryResult.Content(ProjectTree.of(emptyList())) }
+            val calendar =
+                MergedCalendarRepository(personal, spaces, zones, spaceOf, noProjects, api, ItemTenants())
             suspend fun entries(): Set<String>? {
                 val window = calendar.window(CalendarDay(2026, 12, 1), CalendarDay(2026, 12, 31))
                 return (window as? RepositoryResult.Content)?.value?.timeline?.entries?.map { it.id }?.toSet()

@@ -3,8 +3,10 @@ import {
   currentTenantScope,
   enforceTenantScope,
   runDetachedAsSystem,
+  runInTenant,
   type TenantScope,
   type TransactionIsolationLevel,
+  isMemberlessContentWork,
 } from "@alldots/shared";
 import {
   addPreparedJob,
@@ -30,6 +32,8 @@ interface TransactionOwner {
   memberRole: MembershipRole | null;
   /** Search-lane enqueues registered while the body ran, in registration order. */
   searchJobs: PreparedJob[];
+  /** `runAtBodyEndOnce` work, one per key, in registration order. */
+  bodyEndWork: Map<symbol, (client: PoolClient) => Promise<void>>;
   /** `runBeforeCommitOnce` flushes, one per key, in registration order. */
   preCommitFlushes: Map<symbol, (client: PoolClient) => Promise<void>>;
 }
@@ -124,12 +128,33 @@ export function spaceReadOnlyError(): ForbiddenError {
 }
 
 /**
+ * Holds the space's tenant row for work no member asked for, so a move of the space waits for it and no new one starts
+ * on a space that is not `active`. A role that may not lock the row writes no content of a space.
+ */
+async function lockSpaceForMemberlessWork(client: PoolClient, tenantId: string): Promise<void> {
+  const { rows } = await client.query<{ lockable: boolean }>(
+    `SELECT has_any_column_privilege('tenants', 'UPDATE') AS lockable FROM tenants WHERE id = $1 AND kind = 'space'`,
+    [tenantId],
+  );
+  if (!rows[0]?.lockable) return;
+  const { rows: locked } = await client.query<{ status: string }>(
+    "SELECT status FROM tenants WHERE id = $1 FOR SHARE",
+    [tenantId],
+  );
+  if (locked[0]?.status !== "active") throw new NotFoundError("Not found");
+}
+
+/**
  * Re-reads the acting member's membership right after the tenant is set. A membership that is no longer `active`
  * is the same 404 as an unknown space, and a member of an owner-only request whose role is no longer `owner` is refused
  * `space_owner_required`. `null` when the scope carries no member.
  */
 async function lockScopeMember(client: PoolClient, scope: TenantScope): Promise<MembershipRole | null> {
-  if (scope.kind !== "tenant" || !scope.member) return null;
+  if (scope.kind !== "tenant") return null;
+  if (!scope.member) {
+    if (isMemberlessContentWork()) await lockSpaceForMemberlessWork(client, scope.tenantId);
+    return null;
+  }
   const membership = await lockActiveMembership(client, scope.tenantId, scope.member.userId);
   if (!membership) throw new NotFoundError("Not found");
   if (scope.member.ownerOnly) assertOwnerRole(membership.role);
@@ -388,6 +413,19 @@ export function runBeforeCommitOnce(
   if (!owner.preCommitFlushes.has(key)) owner.preCommitFlushes.set(key, flush);
 }
 
+/**
+ * Runs `work` once in the active managed transaction of `client`, when its body has returned and before anything of the
+ * commit; a later registration under the same `key` is ignored. The transaction is still the managed one, so the work
+ * may write like the body, hooks, invalidations and search jobs included. A body that throws runs none of it, a
+ * savepoint rollback does not withdraw it, and work that throws rolls the whole transaction back.
+ */
+export function runAtBodyEndOnce(client: PoolClient, key: symbol, work: (client: PoolClient) => Promise<void>): void {
+  const owner = transactionOwner.getStore();
+  if (!owner?.active || owner.client !== client)
+    throw new Error("Work at the end of a transaction's body requires the active managed transaction of its client");
+  if (!owner.bodyEndWork.has(key)) owner.bodyEndWork.set(key, work);
+}
+
 function compareCodeUnits(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0;
 }
@@ -487,6 +525,85 @@ export async function withTransaction<T>(
   }
 }
 
+function newTransactionOwner(
+  client: PoolClient,
+  tenantId: string | null,
+  memberRole: MembershipRole | null,
+): TransactionOwner {
+  return {
+    client,
+    active: true,
+    keyedCallbacks: new Map(),
+    tenantId,
+    memberRole,
+    searchJobs: [],
+    bodyEndWork: new Map(),
+    preCommitFlushes: new Map(),
+  };
+}
+
+function clearTransactionOwner(owner: TransactionOwner): void {
+  owner.keyedCallbacks.clear();
+  owner.searchJobs.splice(0);
+  owner.bodyEndWork.clear();
+  owner.preCommitFlushes.clear();
+}
+
+/** Runs `fn` as the body of `owner`, then everything it left for the end of the transaction, up to the `COMMIT`. */
+async function runOwnedBody<T>(owner: TransactionOwner, fn: (client: PoolClient) => Promise<T>): Promise<T> {
+  const { client } = owner;
+  let result: T;
+  try {
+    result = await transactionOwner.run(owner, async () => {
+      const value = await fn(client);
+      if (owner.failure) throw owner.failure.error;
+      for (const work of owner.bodyEndWork.values()) await work(client);
+      return value;
+    });
+    if (owner.failure) throw owner.failure.error;
+  } finally {
+    // Closes registration before the flush: nothing can register or mark the owner from here on.
+    owner.active = false;
+  }
+  await flushSearchJobs(client, owner);
+  for (const flush of owner.preCommitFlushes.values()) await flush(client);
+  return result;
+}
+
+/** Whether the caller is inside the body of a `withTransaction` or a savepoint of one. */
+export function insideManagedTransaction(): boolean {
+  return transactionOwner.getStore()?.active === true;
+}
+
+/**
+ * One tenant's half of the transaction over two tenants of `projectTransfer/moveBetweenOwnTenants.ts`, its only caller,
+ * which sets `app.tenant_id` to `tenantId` before it. `fn` runs in the tenant's scope as a managed transaction of its
+ * own: a job, search work, body-end or pre-commit work and a callback it registers belong to `tenantId`. All of it but
+ * the callbacks, which wait for the commit, has run when this returns.
+ */
+export async function runTenantHalf<T>(
+  client: PoolClient,
+  tenantId: string,
+  fn: (client: PoolClient) => Promise<T>,
+): Promise<T> {
+  const outer = transactionOwner.getStore();
+  if (!outer?.active || outer.client !== client || outer.tenantId !== null) {
+    throw new Error("A tenant's half requires the active managed transaction of its client in a system scope");
+  }
+  const owner = newTransactionOwner(client, tenantId, null);
+  const callbacks = afterCommitCallbacks.get(client) ?? [];
+  afterCommitCallbacks.set(client, callbacks);
+  const earlier = callbacks.length;
+  try {
+    const result = await runInTenant(tenantId, () => runOwnedBody(owner, fn));
+    const registered = callbacks.splice(earlier);
+    callbacks.push(...registered.map((callback) => () => runInTenant(tenantId, callback)));
+    return result;
+  } finally {
+    clearTransactionOwner(owner);
+  }
+}
+
 async function runTransaction<T>(
   pool: Pool,
   fn: (client: PoolClient) => Promise<T>,
@@ -508,25 +625,8 @@ async function runTransaction<T>(
     try {
       if (scope) await client.query(SET_TENANT_SQL, [scopeGucValue(scope), true]);
       const memberRole = scope ? await lockScopeMember(client, scope) : null;
-      owner = {
-        client,
-        active: true,
-        keyedCallbacks: new Map(),
-        tenantId: scope?.kind === "tenant" ? scope.tenantId : null,
-        memberRole,
-        searchJobs: [],
-        preCommitFlushes: new Map(),
-      };
-      let result: T;
-      try {
-        result = await transactionOwner.run(owner, () => fn(client));
-        if (owner.failure) throw owner.failure.error;
-      } finally {
-        // Closes registration before the flush: nothing can register or mark the owner from here on.
-        owner.active = false;
-      }
-      await flushSearchJobs(client, owner);
-      for (const flush of owner.preCommitFlushes.values()) await flush(client);
+      owner = newTransactionOwner(client, scope?.kind === "tenant" ? scope.tenantId : null, memberRole);
+      const result = await runOwnedBody(owner, fn);
       await commitTransaction(client);
       const callbacks = afterCommitCallbacks.get(client);
       afterCommitCallbacks.delete(client);
@@ -551,9 +651,7 @@ async function runTransaction<T>(
       }
       throw err;
     } finally {
-      owner?.keyedCallbacks.clear();
-      owner?.searchJobs.splice(0);
-      owner?.preCommitFlushes.clear();
+      if (owner) clearTransactionOwner(owner);
     }
   } catch (error) {
     primaryFailure = { error };

@@ -8,6 +8,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { z } from "zod";
 import { hashPassword } from "../auth/passwordHash.js";
 import { createUser } from "../auth/usersStore.js";
+import { createMaterializeEventOccurrenceRouteHandler } from "../calendar/eventOccurrenceRouteHandlers.js";
 import { attachEventToSpace } from "../calendar/calendarBinding.js";
 import {
   getSourceOfTruthBinding,
@@ -60,6 +61,7 @@ import {
   FakeCalendarProvider,
   remoteEvent,
   runAccountSyncPass,
+  runPassesUntilDecided,
   runQueuedMergeProposalJobs,
   runQueuedPairingJobs,
   syncAccountCalendars,
@@ -377,6 +379,7 @@ const editPersonalEvent = (person: Person, itemId: string, propertiesPatch: Reco
   inTenant(person.tenantId, (client) => updateEvent(client, itemId, propertiesPatch, person.userId));
 
 const pass = (person: Person) => runAccountSyncPass(pool, person.tenantId, person.accountId, person.fake);
+const passUntilDecided = (person: Person) => runPassesUntilDecided(admin, pool, person);
 
 /** The person invites a guest to their own synced Event, which queues the change for the provider. */
 const inviteToOwnEvent = async (person: Person, itemId: string): Promise<void> => {
@@ -1165,16 +1168,52 @@ describe("the alert and travel time of a paired copy", () => {
     });
   });
 
-  it("stay as a first run wrote them when the copy changes before the retry", async () => {
+  it.each([
+    {
+      what: "changed",
+      series: { alertMinutes: 60, travelMinutes: 45 },
+      day: { alertMinutes: 10 },
+      expected: { series: { alertMinutes: 60, travelMinutes: 45 }, first: { alertMinutes: 10 }, second: {} },
+      following: { alertMinutes: 60, travelMinutes: 45 },
+    },
+    {
+      what: "removed",
+      series: { alertMinutes: null, travelMinutes: null },
+      day: { alertMinutes: null },
+      expected: { series: {}, first: {}, second: {} },
+      following: {},
+    },
+  ])("follow a copy whose alert and travel time are $what before the retry", async (row) => {
+    const { series, day, expected, following } = row;
     const { world, ids, read } = await reminderWorld();
+    // A day of the space's series that the copy has no exception of, so it follows the series.
+    const { item } = await runInSpace(world.space, { userId: world.b.userId, role: "editor" }, () =>
+      createMaterializeEventOccurrenceRouteHandler(pool)({
+        params: { seriesId: ids.series, date: "2026-12-23" },
+        identity: { user: { id: world.b.userId } },
+      }),
+    );
     const copyId = await personalEventId(world.b, "weekly-b");
-    betweenTheTransactions(() => editPersonalEvent(world.b, copyId, { travelMinutes: 45 }));
+    const dayId = await personalEventId(world.b, "weekly-b-0");
+    betweenTheTransactions(async () => {
+      // The alert is the provider's too, so the copy waits for its push until that is sent.
+      for (const [id, patch] of [
+        [copyId, series],
+        [dayId, day],
+      ] as const) {
+        await editPersonalEvent(world.b, id, patch);
+        await runInTenant(world.b.tenantId, () =>
+          handleCalendarEventPushTask(pool, { eventItemId: id }, { adapters: world.b.fake.registry() }),
+        );
+      }
+    });
     await expect(runPairing(world, { eventId: ids.series })).rejects.toBeInstanceOf(ConflictError);
 
     await runPairing(world, { eventId: ids.series });
 
     expect(await boundRows(world.b)).toHaveLength(3);
-    expect((await read()).series).toEqual({ alertMinutes: 15, travelMinutes: 20 });
+    expect(await read()).toEqual(expected);
+    expect(await remindersOf(world.b.userId, item.id)).toEqual(following);
   });
 
   it.each(["series", "first"] as const)(
@@ -2410,7 +2449,7 @@ describe("an event two members attach", () => {
       occupy: async (world: World) => {
         const eventId = await attach(world);
         world.a.fake.deleteEvent("work", "lunch");
-        await pass(world.a);
+        await passUntilDecided(world.a);
         expect((await spaceItem(world, eventId)).properties.cancelled).toBe(true);
       },
     },
@@ -2437,7 +2476,9 @@ describe("an event two members attach", () => {
 
 describe("an attach the member's request did not finish", () => {
   async function pushRecords(world: World): Promise<number> {
-    return count("SELECT count(*)::int AS n FROM bound_event_push_state WHERE tenant_id = $1", [world.space]);
+    return count("SELECT count(*)::int AS n FROM bound_event_push_state WHERE tenant_id = $1 AND status <> 'none'", [
+      world.space,
+    ]);
   }
 
   it.each([{ privateDetails: false }, { privateDetails: true }])(
@@ -2628,7 +2669,7 @@ describe("an attach the member's request did not finish", () => {
     const world = await newWorld({ aEvents: [{ ...event, fields: { ...event.fields, ...details } }] });
     const cancelledId = await takenOverByB(world);
     world.b.fake.deleteEvent("work", "lunch-b");
-    await pass(world.b);
+    await passUntilDecided(world.b);
     expect((await spaceItem(world, cancelledId)).properties).toMatchObject({ cancelled: true, ...details });
 
     const eventId = await attachAs(world, world.a, "lunch", true);
@@ -2886,7 +2927,9 @@ describe("an attach whose event or space Event changes between its transactions"
     expect(handedOver).toBe(true);
     expect(await activeBindingsOf(world, eventId)).toEqual([{ who: "b", role: "sourceOfTruth" }]);
     expect(
-      await count("SELECT count(*)::int AS n FROM bound_event_push_state WHERE tenant_id = $1", [world.space]),
+      await count("SELECT count(*)::int AS n FROM bound_event_push_state WHERE tenant_id = $1 AND status <> 'none'", [
+        world.space,
+      ]),
     ).toBe(0);
     await runQueue(world);
     expect(world.b.fake.writes).toEqual([]);

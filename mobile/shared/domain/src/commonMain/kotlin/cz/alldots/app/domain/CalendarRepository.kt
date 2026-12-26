@@ -78,6 +78,9 @@ sealed interface CalendarItemEditStep {
     data class Failed(override val edit: CalendarItemEdit) : CalendarItemEditStep
 }
 
+/** The colour of what a shared project holds when neither it nor the person's area gives one. */
+const val SHARED_EVENT_COLOR = "#FF9500"
+
 /**
  * A calendar of the tenant: the container of events, or one Alldots fills itself (tasks, birthdays, sleep). [version]
  * is the token an edit sends as `ifVersion`.
@@ -110,6 +113,8 @@ data class CalendarInfo(
     val tenant: Tenant = Tenant.Personal,
     val spaceName: String? = null,
     val memberReadOnly: Boolean = false,
+    /** The root of the shared project whose calendar this is; `null` for a calendar of no shared project. */
+    val sharedProjectId: String? = null,
 ) {
     /**
      * Whether a new event can be put on it: an own calendar or a writable one of an internet account of the person's
@@ -160,11 +165,18 @@ interface EventTaskRepository {
     suspend fun putTaskInEvent(task: CalendarEntry, event: CalendarEntry): RepositoryResult<Unit>
 
     /** Marks [task] done in [event], one of the events it sits in, ended or not. */
-    suspend fun completeTaskInEvent(task: CalendarEntry, event: CalendarEntry): RepositoryResult<Unit>
+    suspend fun completeTaskInEvent(
+        task: CalendarEntry,
+        event: CalendarEntry,
+        over: String? = null,
+    ): RepositoryResult<Unit>
 
     /** Marks [task] as one the person will not do, in [event], one of the events it sits in. */
-    suspend fun skipTaskInEvent(task: CalendarEntry, event: CalendarEntry): RepositoryResult<Unit> =
-        RepositoryResult.Failure(FailureKind.REJECTED)
+    suspend fun skipTaskInEvent(
+        task: CalendarEntry,
+        event: CalendarEntry,
+        over: String? = null,
+    ): RepositoryResult<Unit> = RepositoryResult.Failure(FailureKind.REJECTED)
 
     /** Takes [task] out of every event it sits in and gives it [schedule], in one write. */
     suspend fun pullTaskOutOfEvents(task: CalendarEntry, schedule: CalendarSchedule): RepositoryResult<Unit> =
@@ -177,17 +189,36 @@ interface CalendarRepository : EventTaskRepository {
     /** Everything on the calendar from [from] to [to], both days included (at most 93 days). */
     suspend fun window(from: CalendarDay, to: CalendarDay): RepositoryResult<CalendarWindow>
 
-    /** Changes the schedule of a stored entry, or of a series occurrence, which is stored first. */
-    suspend fun reschedule(entry: CalendarEntry, schedule: CalendarSchedule): RepositoryResult<Unit>
+    /**
+     * Changes the schedule of a stored entry, or of a series occurrence, which is stored first. [over] is the schedule
+     * the person saw the entry at when they moved it, passed when [entry] was read again since: in a space the move is
+     * refused when another member moved it.
+     */
+    suspend fun reschedule(
+        entry: CalendarEntry,
+        schedule: CalendarSchedule,
+        over: CalendarSchedule? = null,
+    ): RepositoryResult<Unit>
 
-    /** Marks a task done or open again; an occurrence of a series is stored first. */
-    suspend fun setTaskDone(entry: CalendarEntry, done: Boolean): RepositoryResult<Unit>
+    /**
+     * [schedule], given to [entry], as the tenant of the entry stores it: what a write that goes past this repository,
+     * such as an undo, has to send.
+     */
+    suspend fun storedSchedule(entry: CalendarEntry, schedule: CalendarSchedule): CalendarSchedule = schedule
+
+    /**
+     * Marks a task done or open again; an occurrence of a series is stored first. [over] is the status the person saw,
+     * passed when the task holds another by now: in a space the write is refused when another member set it. The other
+     * writes of a task's status take it too.
+     */
+    suspend fun setTaskDone(entry: CalendarEntry, done: Boolean, over: String? = null): RepositoryResult<Unit>
 
     /**
      * Marks a task as one the person will not do (`wontDo`): it closes on its day like a done task. An occurrence of a
      * series is stored first. A repository that cannot say so refuses.
      */
-    suspend fun skipTask(entry: CalendarEntry): RepositoryResult<Unit> = RepositoryResult.Failure(FailureKind.REJECTED)
+    suspend fun skipTask(entry: CalendarEntry, over: String? = null): RepositoryResult<Unit> =
+        RepositoryResult.Failure(FailureKind.REJECTED)
 
     /** Sets the time of the day [trace] stands for, and of every later day of the task's chain. */
     suspend fun setTraceDayTime(trace: CalendarEntry, schedule: CalendarSchedule): RepositoryResult<Unit> =
@@ -210,10 +241,13 @@ interface CalendarRepository : EventTaskRepository {
      * Gives [entry], an occurrence of a repeating event, and every later occurrence of its series [schedule]: the
      * later ones move by as many days and to the same times. Answers the id of the series that holds them afterwards:
      * a new one, or the series itself when its first occurrence moved it as a whole. A repository that cannot split a
-     * series refuses.
+     * series refuses. [over] is what [reschedule] takes.
      */
-    suspend fun rescheduleFollowing(entry: CalendarEntry, schedule: CalendarSchedule): RepositoryResult<String> =
-        RepositoryResult.Failure(FailureKind.REJECTED)
+    suspend fun rescheduleFollowing(
+        entry: CalendarEntry,
+        schedule: CalendarSchedule,
+        over: CalendarSchedule? = null,
+    ): RepositoryResult<String> = RepositoryResult.Failure(FailureKind.REJECTED)
 
     /** Creates an event or a task; answers its id. */
     suspend fun create(draft: NewCalendarItem): RepositoryResult<String>
@@ -227,7 +261,8 @@ interface CalendarRepository : EventTaskRepository {
  * [calendarId], [url], [alertMinutes] and [travelMinutes] belong to an event, [flagged] to a task; [notes] and
  * [repeat] to both. [alertMinutes] counts the minutes before the start, [travelMinutes] the travel before it.
  * [repeatEnd] is the last day a repeating event occurs on, `null` for a series without an end. [tenant] is where the
- * item is created: the personal tenant, or a space, whose calendar [calendarId] names for an event.
+ * item is created: the personal tenant, or a space, whose calendar [calendarId] names for an event. [projectId] is the
+ * project of that tenant the item is created in, and [projectColor] the colour it is shown with until it is read.
  * [submissionKey] names the person's submission: the server creates at most one item per key, so sending the same
  * form again with the same key after a failure cannot create a second one.
  */
@@ -246,8 +281,13 @@ data class NewCalendarItem(
     val submissionKey: String,
     val repeatEnd: CalendarDay? = null,
     val tenant: Tenant = Tenant.Personal,
+    val projectId: String? = null,
+    val projectColor: String? = null,
+    /** Who a task of a shared project is given to, when the person chose; `null` leaves it to the server. */
+    val assignees: List<String>? = null,
 ) {
     companion object {
+
         /** An alert comes at most four weeks before the start, as the server allows. */
         const val MAX_ALERT_MINUTES = 40_320
 

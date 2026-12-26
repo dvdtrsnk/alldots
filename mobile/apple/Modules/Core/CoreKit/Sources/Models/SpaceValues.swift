@@ -23,6 +23,8 @@ public enum SpaceRefusal: CaseIterable, Equatable, Sendable {
     case rateLimited
     /// A value the server does not accept, as a name that is empty or too long, or an unknown time zone.
     case validationFailed
+    /// The project of the space is being moved.
+    case transferRunning
 }
 
 /// A request about a space that did not go through: `refusal` is the reason the server gave, otherwise `kind` is the

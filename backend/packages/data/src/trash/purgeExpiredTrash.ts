@@ -1,7 +1,8 @@
 import type { Pool } from "pg";
 import { createChokePoint } from "../chokePoint/chokePoint.js";
-import { ForbiddenError } from "../errors.js";
+import { ConflictError, ForbiddenError } from "../errors.js";
 import * as itemsStore from "../chokePoint/itemsStore.js";
+import { deleteExpiredKeptDays } from "../calendar/sync/boundEventKeptDayStore.js";
 import type { BlobStorageWriter } from "../mail/blobStorage.js";
 import { forEachActiveTenant } from "../tenancy/forEachActiveTenant.js";
 import { RETENTION_DAYS } from "../trashRetention.js";
@@ -19,8 +20,8 @@ const CANDIDATE_PAGE_SIZE = 500;
  * a disabled app module, are not candidates either; they stay trashed and are purged by the first sweep after the app
  * module is enabled again, since their retention is counted from `deleted_at` alone. Candidates are read in keyset
  * pages of 500, so a failed candidate is not re-read by this run. Blob bytes are removed only after the subtree
- * commits; storage failures are logged. Must run in a tenant scope (RLS). Returns the number of items committed as
- * removed.
+ * commits; storage failures are logged. What a trash kept of a day of a bound series longer ago than `retentionDays`
+ * goes too. Must run in a tenant scope (RLS). Returns the number of items committed as removed.
  */
 export async function purgeExpiredTrash(
   pool: Pool,
@@ -30,6 +31,7 @@ export async function purgeExpiredTrash(
 ): Promise<number> {
   const cutoff = new Date(Date.now() - retentionDays * 24 * 60 * 60 * 1000);
   const chokePoint = createChokePoint(pool);
+  await deleteExpiredKeptDays(pool, cutoff);
 
   let purgedCount = 0;
   let after: { databaseId: string; id: string } | undefined;
@@ -46,6 +48,11 @@ export async function purgeExpiredTrash(
         // Archived after the candidate read: its items go with the database, so skip without an error.
         if (err instanceof ForbiddenError && err.code === "database_archived") {
           logger.debug({ itemId: candidate.id }, "Skipped a trashed item of a database that was archived meanwhile");
+          continue;
+        }
+        // A subpage of a shared project waits for its parent to come back.
+        if (err instanceof ConflictError && err.code === "project_shared") {
+          logger.debug({ itemId: candidate.id }, "Skipped a trashed subpage of a shared project");
           continue;
         }
         logger.error({ err, itemId: candidate.id }, "Failed to purge trashed item");

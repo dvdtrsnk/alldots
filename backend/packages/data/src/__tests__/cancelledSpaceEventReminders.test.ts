@@ -22,6 +22,7 @@ import {
   FakeCalendarProvider,
   remoteEvent,
   runAccountSyncPass,
+  runPassesUntilDecided,
   syncAccountCalendars,
 } from "../testSupport/accountCalendarFixture.js";
 import { createRuntimeRolePool, createTestTenant, getTestPool, resetDatabase } from "../testSupport/testDb.js";
@@ -72,6 +73,8 @@ const inSpace = <T>(member: Member, fn: (client: PoolClient) => Promise<T>): Pro
   asMember(member, () => withTransaction(pool, fn));
 
 const pass = (): Promise<void> => runAccountSyncPass(pool, source.tenantId, accountId, fake);
+
+const decideDeletion = () => runPassesUntilDecided(admin, pool, { tenantId: source.tenantId, accountId, fake });
 
 const idRow = z.object({ id: z.uuid() });
 
@@ -210,7 +213,7 @@ describe("a space Event its provider cancelled", () => {
     for (const member of [source, other]) expect(await remindedDays(member, "Single")).toEqual(["2026-12-10"]);
 
     fake.deleteEvent("work", "Single");
-    await pass();
+    await decideDeletion();
 
     for (const [member, alertMinutes, travelMinutes] of [
       [source, 15, 5],
@@ -239,7 +242,7 @@ describe("a space Event its provider cancelled", () => {
 
     fake.deleteEvent("work", "Series");
     fake.deleteEvent("work", exceptionRemoteId("Series"));
-    await pass();
+    await decideDeletion();
 
     for (const member of [source, other]) {
       expect(await remindedDays(member, "Series")).toEqual([]);
@@ -275,6 +278,9 @@ describe("a space Event its provider cancelled", () => {
     await clearJobs();
     fake.deleteEvent("work", "Single");
 
+    await pass();
+    await pass();
+    expect(await spaceResyncJobs()).toBe(0);
     await pass();
     expect(await spaceResyncJobs()).toBe(1);
 

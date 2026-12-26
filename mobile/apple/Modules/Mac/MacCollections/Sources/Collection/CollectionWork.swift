@@ -57,10 +57,10 @@ final class CollectionWork: ObservableObject {
     /// Every value is written from the collection and shows at once. A multi-select of several items gains and loses
     /// what changed in `edited`, and each item keeps its other choices.
     func edit(_ edit: ItemAction.Edit, of ids: [String], on edited: String?, in store: CollectionStore) {
-        if ids.count > 1, let edited, case .setChoices(let key, let keys) = edit,
+        if ids.count > 1, let edited, case .setChoices(let key, let keys, _) = edit,
             let change = store.state.table?.changing(key, to: keys, on: edited, for: ids) {
             store.write(.table(change))
-        } else if let action = CollectionAction.Table(edit, itemIds: ids) {
+        } else if let action = CollectionAction.Table(edit, itemIds: ids, on: edited) {
             store.write(.table(action))
         }
     }

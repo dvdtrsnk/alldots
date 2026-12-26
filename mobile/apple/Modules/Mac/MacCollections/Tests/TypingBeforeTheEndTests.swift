@@ -25,7 +25,8 @@ final class TypingBeforeTheEndTests: XCTestCase {
 
     func testATypedCellIsSavedOnce() async throws {
         var saved: [String] = []
-        let editor = InlineTextEditor(label: "Name", text: "Old", save: { saved.append($0) }, end: { _ in })
+        let save: (String, String) -> Void = { text, _ in saved.append(text) }
+        let editor = InlineTextEditor(label: "Name", text: "Old", save: save, end: { _ in })
         try await type("New", in: editor)
         let ends = await MacPageWork.shared.finish()
         XCTAssertTrue(ends)

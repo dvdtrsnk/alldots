@@ -22,10 +22,11 @@ final class ItemDetailsSession: ObservableObject {
             }
         }
 
-        func edit(_ text: String) -> ItemDetailsAction {
+        /// `shown` is what the field showed when typing began, when the item holds something else by now.
+        func edit(_ text: String, shown: String?) -> ItemDetailsAction {
             switch self {
-            case .title: .setTitle(text)
-            case .place: .setPlace(text)
+            case .title: .setTitle(text, shown: shown)
+            case .place: .setPlace(text, shown: shown)
             }
         }
     }
@@ -40,6 +41,8 @@ final class ItemDetailsSession: ObservableObject {
     weak var window: NSWindow?
     /// The typed texts the shared model does not hold yet.
     @Published private(set) var drafts: [Field: String] = [:]
+    /// What each field with a draft showed when its person began to type.
+    private var shown: [Field: String] = [:]
     /// Set by a skip to the next date until the date moves or something else is changed, so that its refusal is
     /// explained in its own words.
     @Published private(set) var isSkipping = false
@@ -70,7 +73,10 @@ final class ItemDetailsSession: ObservableObject {
     /// The text `field` shows: what the person typed and has not had written yet, else what the shared model holds.
     func text(_ field: Field) -> String { drafts[field] ?? store.currentState[keyPath: field.value] }
 
-    func type(_ text: String, into field: Field) { drafts[field] = text }
+    func type(_ text: String, into field: Field) {
+        if drafts[field] == nil { shown[field] = self.text(field) }
+        drafts[field] = text
+    }
 
     /// Sends the text typed into `field`, which was just left, when it changed.
     func leave(_ field: Field) {
@@ -90,11 +96,12 @@ final class ItemDetailsSession: ObservableObject {
         store.send(action)
     }
 
-    /// Sends the note as it is after each change. The notice of a change that failed stays while the person writes on.
-    /// The editor can hand over its last change after the details went away; they then live on until it is written.
-    func write(note: String) {
+    /// Sends the note as it is after each change, `shown` being the one it was typed over when the item has another.
+    /// The notice of a change that failed stays while the person writes on. The editor can hand over its last change
+    /// after the details went away; they then live on until it is written.
+    func write(note: String, shown: String? = nil) {
         guard !isDeleted else { return }
-        store.send(.setDescription(note))
+        store.send(.setDescription(note, shown: shown))
         if isLeaving { linger() }
     }
 
@@ -163,11 +170,12 @@ private extension ItemDetailsSession {
         if waiting == field { return true }
         guard !isDeleted else { return false }
         guard let typed = drafts[field] else { return false }
-        guard typed != store.currentState[keyPath: field.value] else {
+        let current = store.currentState[keyPath: field.value]
+        guard typed != current else {
             drafts[field] = nil
             return false
         }
-        send(field.edit(typed))
+        send(field.edit(typed, shown: shown[field].flatMap { $0 == current ? nil : $0 }))
         guard store.currentState.askingScope else {
             drafts[field] = nil
             return false
@@ -198,13 +206,13 @@ private extension ItemDetailsAction {
     var isChange: Bool {
         switch self {
         case .retry, .dismissNotice, .loadChoices, .searchProjects, .loadSubtasks, .openPerson, .cancelScope,
-             .loadShareProjects, .dismissShareRefusal, .dismissMergeRefusal: false
+             .loadShareProjects, .dismissShareRefusal, .dismissMergeRefusal, .dismissMove: false
         case .setTitle, .toggleDone, .skip, .setDescription, .setPlace, .setFlagged, .setReminder, .setDate, .setTimed,
              .setEnded, .setTimeFrom, .setTimeTo, .setAllDay, .setRepeat, .setRepeatRule, .skipOccurrence, .setHabit,
              .setSeriesEnd, .applyScope, .selectProject, .togglePerson, .removeFile, .unlink, .relink, .setStart,
              .setEnd, .setAlert, .setTravel, .setUrl, .selectCalendar, .delete, .deleteFollowing, .answerAttendance,
              .invite, .removeAttendee, .addSubtask, .toggleSubtask, .setAssignees, .setResponse, .setPrivateNote,
-             .setInMyDay, .shareToSpace, .acceptMerge, .dismissMerge: true
+             .setInMyDay, .shareToSpace, .acceptMerge, .dismissMerge, .confirmMove: true
         }
     }
 }

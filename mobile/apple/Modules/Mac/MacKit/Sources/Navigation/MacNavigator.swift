@@ -34,6 +34,10 @@ public protocol MacNavigating: AnyObject {
     func holdsDraft(_ holds: Bool)
     /// The page in the peek of the window, nil while it is closed. A list shows the row it moves to there as well.
     var peeked: MacDestination? { get }
+    /// Opens the sharing sheet of the project `projectId` over the window.
+    func showSharing(projectId: String)
+    /// Opens the project `id` of the tenant `spaceId`, another than the person's own.
+    func openSharedProject(id: String, spaceId: String, name: String?)
 }
 
 // MARK: - Defaults
@@ -51,6 +55,10 @@ extension MacNavigating {
     public var peeked: MacDestination? { nil }
 
     public func toggleSemp() { showSemp(nil, about: []) }
+
+    public func showSharing(projectId: String) {}
+
+    public func openSharedProject(id: String, spaceId: String, name: String?) {}
 }
 
 /// How a page reaches the shell: `@Environment(\.macNavigator) private var navigator`. Without a shell (a preview, a
@@ -118,6 +126,15 @@ public struct MacNavigator {
 
     /// See `MacNavigating.holdsDraft(_:)`.
     public func holdsDraft(_ holds: Bool) { target?.holdsDraft(holds) }
+
+    // MARK: - Sharing
+    /// See `MacNavigating.showSharing(projectId:)`.
+    public func showSharing(projectId: String) { target?.showSharing(projectId: projectId) }
+
+    /// See `MacNavigating.openSharedProject(id:spaceId:name:)`.
+    public func openSharedProject(id: String, spaceId: String, name: String?) {
+        target?.openSharedProject(id: id, spaceId: spaceId, name: name)
+    }
 }
 
 // MARK: - Environment

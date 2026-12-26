@@ -21,11 +21,15 @@ struct MacItemPage: View {
     // MARK: - State
     /// Where the modifier keys of the last click asked a related collection to open; its filter comes as an effect.
     @State private var requested: MacDisposition?
+    @Environment(\.macPageContext)
+    private var context
+    private let sharedDeletion: MacSharedProjectDeletion
 
     // MARK: - Init
     init(itemId: String, databaseKey: String?, models: any ScreenModelFactory) {
         self.itemId = itemId
         self.databaseKey = databaseKey
+        sharedDeletion = MacSharedProjectDeletion(models: models)
         _store = StateObject(wrappedValue: ItemStore(models.makeItem(itemId: itemId, databaseKey: databaseKey)))
     }
 
@@ -97,6 +101,11 @@ private extension MacItemPage {
 
     @ViewBuilder var menu: some View {
         if isProject {
+            Button { navigator.showSharing(projectId: itemId) } label: {
+                Label { Text("project.share", bundle: .module) } icon: { Image(systemName: "person.2") }
+            }
+            .accessibilityIdentifier(MacCollectionsIdentifiers.projectShare)
+            Divider()
             Button { navigator.create(.project(parentId: itemId)) } label: {
                 Label { Text("project.newSubproject", bundle: .module) } icon: {
                     Image(systemName: "folder.badge.plus")
@@ -116,7 +125,7 @@ private extension MacItemPage {
             }
             Divider()
         }
-        Button(role: .destructive) { store.send(.deletion(.request)) } label: {
+        Button(role: .destructive) { delete() } label: {
             Label { Text("collection.delete", bundle: .module) } icon: { Image(systemName: "trash") }
         }
         .disabled(store.state.phase != .content)
@@ -179,7 +188,7 @@ private extension MacItemPage {
                 shortcut: MacShortcut(MacShortcut.delete)
             ) {
                 // In a text the keys mean "delete to the start of the line".
-                if !MacTextFocus.deleteLine() { store.send(.deletion(.request)) }
+                if !MacTextFocus.deleteLine() { delete() }
             }
         ]
     }
@@ -191,6 +200,18 @@ private extension MacItemPage {
 private extension MacItemPage {
 
     func commit(_ edit: ItemAction.Edit) { store.write(.edit(edit)) }
+
+    /// Deletes the item: a shared project ends for the others first, everything else is asked about as ever.
+    func delete() {
+        guard isProject else { return store.send(.deletion(.request)) }
+        // A page outside a shell is never told that it left.
+        let page = context ?? MacPageContext(destination: .item(id: itemId, databaseKey: databaseKey), placement: .tab)
+        page.deleteProject(
+            itemId, title: title ?? "", with: sharedDeletion,
+            ordinary: { [store] in store.send(.deletion(.request)) },
+            gone: { [navigator] in navigator.leave() }
+        )
+    }
 
     func rememberColors(_ project: ProjectView?) {
         guard let project else { return }

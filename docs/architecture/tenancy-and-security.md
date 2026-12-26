@@ -49,7 +49,8 @@ status_changed_at)` is global. `users.tenant_id` is `NOT NULL UNIQUE` and names 
 
 - Every table carries `COMMENT ON TABLE <t> IS 'alldots:tenancy=tenant'` or `'alldots:tenancy=global'`,
   written by the migration that creates it. Global is only for identity-plane, admin-plane and
-  operator tables that hold no user content.
+  operator tables that hold no user content. `project_transfers` is global because a transfer belongs to two tenants;
+  it holds ids and states only.
 - Every unique index, unique constraint or primary key on a tenant table leads with `tenant_id`.
   Two exceptions: a server-generated surrogate key, and a key scoped by the server-generated id of a
   parent row in the same tenant (such as `properties (database_id, key)`). Unique and foreign-key
@@ -73,7 +74,7 @@ status_changed_at)` is global. `users.tenant_id` is `NOT NULL UNIQUE` and names 
 - A reference from a tenant table to a user is `(tenant_id, <user column>) REFERENCES
 tenant_memberships (tenant_id, user_id)`, next to the single-column key to `users (id)`. It accepts a member
   of the row's tenant in any state and refuses everyone else.
-- `member_property_values(tenant_id, user_id, item_id, property_id, value, updated_at)` holds one member's value of a
+- `member_property_values(tenant_id, user_id, item_id, property_id, value, updated_at, copied_from)` holds one member's value of a
   personal property of a space item. It is a tenant table with both row-level policies; `alldots_data` writes it and
   `alldots_side` only reads. Its keys are `(tenant_id, user_id)` to `tenant_memberships`, `(tenant_id, item_id)` to
   `items` and `(tenant_id, property_id)` to `properties`, the last two deleting the row with the item or property.
@@ -81,7 +82,17 @@ tenant_memberships (tenant_id, user_id)`, next to the single-column key to `user
   tenants only. The export of a space, a job without a member, reads the rows of the member who requested it. The purge
   of a user deletes their rows before it deletes their membership.
 - `space_profiles` is a tenant table keyed by `tenant_id` that holds a space's name, locale, color and icon.
-  A trigger refuses a row whose tenant is not of kind `space`.
+  A trigger refuses a row whose tenant is not of kind `space`. `project_item_id` names the project the space is of, with
+  a composite key to `items` that is checked at the commit and deletes nothing; it is null in a space made by hand and
+  until the project has moved in.
+- `project_transfers` is a global table (`id`, `owner_user_id`, `personal_tenant_id`, `space_tenant_id`,
+  `project_item_id`, `direction`, `trash_after`, `state`, `lease_id`, `lease_until`, `attempts`, `progress_at`,
+  `error_code`, `bytes_total`, `bytes_done`, `created_at`, `finished_at`) with the primary key `id`: one move of a project
+  between its owner's personal tenant and the space it has of its own (see *Project spaces*). It holds ids and states and
+  no content; a failure is stored as a code. Two partial unique indexes allow one `preparing` transfer per project and one
+  per space. The space and the project have no key, since a finished transfer outlives the purge of its space; the owner
+  and the personal tenant have one. Its only writer is `projectTransfer/transferStore.ts`, and only `alldots_data` holds a
+  privilege on it. The purge of a space leaves its rows, and the purge of a personal tenant deletes those of its user.
 - `backend/packages/data/src/tenancy/membershipsStore.ts` reads memberships: the active role of a user in a
   tenant (`getActiveMembership`, and `lockActiveMembership`, which holds the row `FOR SHARE`) and the
   user's active memberships in `active` spaces (`listActiveSpaceMemberships`). It also writes them: a role change, `left` or `removed`, and the activation of a
@@ -100,14 +111,16 @@ tenant_memberships (tenant_id, user_id)`, next to the single-column key to `user
   removal of a deleted account's memberships) in the transaction that ends the membership, and the purge of a space
   deletes the rest before it deletes the space's memberships.
 - `space_event_bindings` is a global table (`id`, `tenant_id`, `event_id`, `user_id`, `role`, `calendar_item_id`,
-  `writable`, `private_details`, `merged`, `state`, `created_at`, `ended_at`) with the primary key `id`: which member's
-  calendar copies follow a space Event, as `sourceOfTruth`, `observer` or `attendee` (see *Calendar bindings* in
-  `domain-calendar-tasks-and-media.md`). `calendar_item_id` is the member's calendar in their personal tenant and has
-  no key; `user_id` is null once the member's account is erased, and has a key to the member's row of
-  `tenant_memberships`. It holds no content. Only `alldots_data` holds a privilege on it. `endMembership` ends the
-  member's active rows in the transaction that ends the membership, a change of role to `viewer` ends their
-  `sourceOfTruth` rows only, the erasure of a deleted account's membership of a space keeps them, ended, with
-  `user_id` null, and the purge of a space deletes them before it deletes the space's memberships.
+  `writable`, `private_details`, `merged`, `state`, `created_at`, `ended_at`, `cancellation`) with the primary key `id`:
+  which member's calendar copies follow a space Event, as `sourceOfTruth`, `observer` or `attendee` (see *Calendar
+  bindings* in `domain-calendar-tasks-and-media.md`). `calendar_item_id` is the member's calendar in their personal
+  tenant and has no key; `user_id` is null once the member's account is erased, and has a key to the member's row of
+  `tenant_memberships`. It holds no content; `cancellation` holds the UID of the copy whose deletion cancelled the Event
+  and the ids of its items that were cancelled before, is answered by no route and is cleared with `user_id`. Only
+  `alldots_data` holds a privilege on it. `endMembership` ends the member's active rows in the transaction that ends the
+  membership, a change of role to `viewer` ends their `sourceOfTruth` rows only, the erasure of a deleted account's
+  membership of a space keeps them, ended, with `user_id` null, and the purge of a space deletes them before it deletes
+  the space's memberships.
 - `event_merge_proposals` is a tenant table of the member's personal tenant (`id`, `tenant_id`, `event_item_id`,
   `space_tenant_id`, `space_event_id`, `state`, `created_at`, `decided_at`) with the primary key `(tenant_id, id)`, a
   composite key from `event_item_id` to `items` that deletes with the Event, and a unique index over `(tenant_id,
@@ -124,25 +137,47 @@ tenant_memberships (tenant_id, user_id)`, next to the single-column key to `user
   a space its person owns (see *Handing work to a space* in `agents-approvals-and-ai.md`). `space_tenant_id`,
   `project_item_id` and `agent_run_id` name rows of another tenant and have no key. The run in the space names the
   hand-off back in `agent_runs.handoff_id`, unique per tenant and without a key for the same reason.
-- `mail_thread_space_links` is a tenant table of a personal tenant (`tenant_id`, `thread_id`, `space_tenant_id`,
-  `project_item_id`, `created_at`) with the primary key `(tenant_id, thread_id)` and a composite key from `thread_id` to
-  `mail_threads` that deletes with the thread: the project of a space the owner of that space keeps a mail thread next to
-  (see *Links to a space project* in `domain-mail-and-inbox.md`). `space_tenant_id` and `project_item_id` name rows of
-  another tenant and have no key. A read gives the link only while the user actively owns the space, and reads nothing of
-  the space.
+- A mail thread added to a shared project is linked by rows of `personal_space_links` in the adder's personal tenant.
+  `shared_mail_sources` and `shared_mail_messages` are tenant tables of the space: who added which conversation, and whose
+  source message each kept message stands for. Their ids of the personal tenant have no key and are shown to no other
+  member (see *Mail of a shared project* in `domain-mail-and-inbox.md`).
+- The job that copies mail into a space (`shareMailThread`) runs in the adder's personal tenant and writes the space as
+  that member, in separate transactions. What crosses is the conversation the member added: the messages with their
+  headers but Bcc, bodies and attachments, as copies with blobs of the space. No Bcc, draft, message only in Junk or
+  Trash, flag, folder, label, mailbox, credential, signal, summary or personal link crosses. No other member causes a
+  read of the adder's mailbox. Taking a conversation out, or erasing the adder's account, erases every copy no other
+  member's source holds, past the trash, files included.
+- `project_transfer_blobs` and `project_transfer_pages` are tenant tables of a personal tenant that hold what a
+  transfer prepared. The page rows of a share stay until its return, which finds by them the originals of items purged
+  in the space.
+- `personal_space_links`, `project_transfer_copies`, `project_transfer_parked_rows` and `moved_create_keys` are tenant
+  tables of a personal tenant that hold what a project left behind when it moved into its space. A pointer
+  (`personal_space_links`) is an edge between an item of the owner's and one of the space: the names of its relation
+  (`database_key`, `relation_key`), both ends as tenant and item, and the edge's id and metadata. The other three name
+  the space (`space_tenant_id`). A copy row names the person or company that stayed and its copy in the space with the
+  values the copy was made with (`base`), a copied file or subpage, or the inline database that moved and the hidden database its trashed rows
+  stay in. A parked row is a row, or a part of one, that the space has no place for (`table_name`, `parked_row`), kept
+  for the way back. A create key names the item it made and the space the item is in now. An id of the space has no
+  key, because it is a row of another tenant. Each is written through its own store of
+  `projectTransfer/`, by it alone, but for the pointers with `database_key` `threads` and `relation_key` `project`:
+  `mail/` writes those for the threads added to a shared project.
 - An operation that writes in two tenants, as the attach of an Event, the hand-off of a task and the confirmation of an
   Inbox card into a space do, uses transactions in the person's personal tenant and in the space, each in its own scope,
-  never one transaction over both.
+  never one transaction over both. There is one exception: the move of a project between its owner's personal tenant and
+  the space it has of its own is one transaction over both, because the project must be in exactly one of them at every
+  moment. Only `moveBetweenOwnTenants` opens it (*Scope API*), and both tenants belong to the same person.
 - A card confirmed into a space, and its reopen, start and end in the personal tenant with the space in between
   (*Confirming a card into a space* in `domain-mail-and-inbox.md`). The first confirmation takes the space from the body;
   the settle job, a repeated confirmation and the reopen take it from the card, a row of the user's own personal tenant,
   and the job takes the user from the tenant it runs in, never from its payload. Every one of them enters the space only as its active owner
   (`runInSpace`, `ownerOnly`), so after a transfer or a departure nothing in the space is read or written. The card
   keeps the ids and labels of what it made; the space keeps no reference to the card or its source.
-- A task and a copy of an attachment made from a linked mail thread (*Links to a space project* in
+- A task and a copy of an attachment made from a linked mail thread (*Mail of a shared project* in
   `domain-mail-and-inbox.md`) read the personal tenant, write no row there and make their items in the space. The bytes
   of a file cross from one tenant to another only as a copy: they are read from the personal tenant's storage and streamed
-  into the space's own file ingest, which stores them under the space's key with a blob row of the space. Bytes only the
+  into the space's own file ingest, which stores them under the space's key with a blob row of the space. The transfer of
+  a project copies its files the same way, in either direction, and deletes a source file only after the move committed
+  and the copy that names it is on disk. Bytes only the
   provider holds are first staged in the personal tenant's mail attachment storage and removed after the copy. No row and
   no storage key is shared, so deleting the mail or the personal file leaves the space's file readable, and the other way
   round.
@@ -222,15 +257,17 @@ tenant_memberships (tenant_id, user_id)`, next to the single-column key to `user
 
 ### Space provisioning
 
-A space holds Projects, Tasks, People, Files, Events, Companies and Transcripts with every relation among them
+A space holds Projects, Tasks, People, Files, Events, Companies, Transcripts, Threads and Emails with every relation among them (but a space's Emails has no `senderPeople` or `recipientsPeople`;
+sender and recipients are text there)
 and none that reaches Journal or Health records; the System settings database and its one item with a `timezone`
 and no `selfPerson` relation; the Calendars database with its default calendar only (no relation to
 Mailboxes) and its Subscribed events database; the heartbeats of task day rollover, file transcription trigger,
 transcription requeue, next-occurrence refresh and the two drift checks, all attached to the Calendars project;
 the `mcpServers` database, without an owning project and so without agent instructions; and the app module rows,
-`transcripts` on and every other one off. The transcription trigger omits
-`attachmentsRelationPropertyId`, since a space has no Emails. A space never has the "Alldots" project, system
-project guidance, Library, Email, the Inbox pipeline and its default types, the "MCP" project, the Invitations database,
+`transcripts` on and every other one off. A space has the Threads and Emails databases, for the mail
+of a shared project, and no Folders or Mailboxes; the transcription trigger knows `Emails.attachments`, so a saved
+attachment is not transcribed by itself. A space never has the "Alldots" project, system
+project guidance, Library, mailboxes, the Inbox pipeline and its default types, the "MCP" project, the Invitations database,
 Recipes, Sleep, Journal or Health records. `seedSystem` chooses between this seed and the personal one by
 `getTenantKind` (`seed/seedSystem.ts`), under the same per-tenant advisory lock and tenant admission rule.
 
@@ -258,6 +295,92 @@ nobody sees it, and the deploy seed completes it, with the profile written in st
 the seed with an error that names no content, and stays `provisioning`. The deletion of the owner's account deletes a
 `provisioning` space, with or without a profile. It waits for the transaction of a running seed, and a creation or
 deploy seed that then finds the space `deleting` fails and does not activate it.
+
+The seed of one tenant holds locks on that tenant's rows only, so spaces are created at once and no write of another
+tenant waits for a seed. A transaction of a creation that fails with a transient conflict (a serialization failure or a
+deadlock) is run again.
+
+#### Project spaces
+
+A space with a row in `project_transfers` or a `project_item_id` in its profile is a project space: the hidden space of
+one project that its owner shares. `startProjectShare` (`projectTransfer/startProjectShare.ts`) creates it in one
+transaction in the scope of the owner's personal tenant, which writes the tenant (`provisioning`), the owner's membership,
+the transfer and its job. It locks the owner's account (`lockUserTenantBinding`) and then the project tree. It refuses a
+project that is missing, trashed or another user's with 404, a system project with 409 `project_not_shareable`, and one
+with a `preparing` return of its own, or a `preparing` transfer of a project above or below it, with 409
+`project_transfer_running`; a share of the project that is `preparing` is returned as it is. The project itself is not changed.
+
+The system task `projectTransfer` (`projectTransfer/transferJob.ts`) carries the transfer to its end. Its payload is the
+transfer's id; both tenants come from the row, and each is entered in its own scope.
+
+- **Lease.** A run takes the transfer for 5 minutes and renews the lease in the first statement of every transaction in
+  which a step writes. That statement locks the row to the commit, so a run whose lease ended writes nothing more. The
+  system task `projectTransferSweep` queues every minute the unfinished transfers without a live lease.
+- **Steps** (`projectTransfer/transferSteps.ts`). Each direction lists its `prepare` steps and its `move`, run while the
+  transfer is `preparing`, and its `settle` steps, run once the move has written `settling`. A step may run again at any
+  time. A direction without a `move` ends as `failed` with `move_missing`.
+- **Preparation of content**, before either move: the files are copied into the other tenant's directory
+  (`project_transfer_blobs` of the owner names each attempt before it writes), and the pages are prepared as detached
+  documents in the space, or appended to their originals on the way back (`project_transfer_pages`). Too little disk
+  space ends the transfer with `storage_full`. After the move the settle step deletes the files no row names. On a share it
+  waits while an export of the owner's tenant runs; a return does not, since the space that was left is purged.
+- **Completion of the space**, the first step of a share. In one transaction it writes the profile (the project's name
+  cut to 120 characters, or the neutral word for projects when it has none, and the owner's locale) and the seed with the
+  owner's time zone; what is there already is left as it is. The profile's name is a copy for messages that have no access
+  to the project.
+- **The move of a share** (`projectTransfer/shareMove.ts`) is one transaction (`moveBetweenOwnTenants`), whose commit
+  also names the project in the space's profile, makes the space `active` and writes `settling`. A move whose project
+  changed while its rows were being locked is tried up to three times in one run. Content that no part of the move can carry
+  ends the share as `failed` with `project_not_shareable`, and nothing has changed. What crosses is described in
+  [data-model-and-writes.md](data-model-and-writes.md#one-write-path). Its settle step queues the search documents of the
+  space and those of the owner's items that lost an edge, in batches.
+- **Status.** `provisionTenant` never activates a project space, so it stays `provisioning`: it is in no list of spaces and
+  takes no request and no accepted invitation. The deploy seed leaves one without a profile to its transfer, because the
+  owner's locale and time zone cannot be read in the space's scope.
+- **Failure.** A failed attempt is repeated after 5 s, doubled by each failure up to 5 minutes. While the transfer is
+  `preparing`, the tenth one, or 30 minutes without progress, ends it as `failed`; a share whose project is trashed or
+  gone ends at once. A share that is still `preparing` is `cancelled` when its owner's account is not active or its
+  space is no longer `provisioning`. A `preparing` return waits for the account: it is looked at every 5 minutes,
+  which counts no attempt and as progress. A share that fails or is cancelled turns its space from `provisioning` to
+  `deleting` in the same commit (`abandonProvisioningSpace`) and leaves a space in any other status alone. A return
+  that fails changes neither tenant, except that what was written on a page in the space may already be appended to
+  the owner's detached original, which no route reads and a later return does not append again.
+- **After the move** nothing fails: the project has arrived, so a `settling` transfer ends only as `done`, whatever
+  its owner's account is. The commit of the move sets `attempts` to 0. From the tenth failed attempt on the pause is
+  one hour, and each failure is logged as an error with the transfer's id. As long as there is such a transfer the system
+  check `projectTransfers` is `alerting`, and the operators are told once (`process_stale`, process `projectTransfer`,
+  without an id of the transfer or a tenant).
+
+Inside a project space the project is the root of the tree and is guarded (*The project tree* in
+[data-model-and-writes.md](data-model-and-writes.md#the-project-tree)).
+
+**The end of a project space.** Its owner ends the sharing with `startProjectShareEnd`
+(`projectTransfer/startProjectShareEnd.ts`), which writes a transfer with the direction `return` in the space's scope
+and revokes the open invitations. While that transfer is `preparing`, invitations, acceptances, role changes, removals
+and a handover are refused with 409 `project_transfer_running`; a handover is refused during any transfer of the space.
+The move makes the space `deleting`, which answers them as a space that does not exist. Members keep working until the move.
+
+- **The move of a return** (`projectTransfer/returnMove.ts`) is one transaction (`moveBetweenOwnTenants`). Everything
+  the seed did not make goes back, trashed rows included. The space's MCP servers and the history of its agent (runs,
+  approvals, threads, drift findings) do not, and are purged with the space
+  ([agents-approvals-and-ai.md](agents-approvals-and-ai.md#the-agent-of-a-shared-project)). Every membership ends with
+  what the removal of a member takes away. The same commit makes the space `deleting` and writes `settling`. A space that holds content of a part
+  the move cannot carry ends the return as `failed` with `project_not_shareable`, with the space unchanged.
+- **What comes back.** A copy of a person or a company folds into its original with what a member changed in it, told
+  by the values the copy was made with: an empty field is filled, and a value that differs is written to the original's
+  notes, except a last contact, of which the later date holds. A pointer becomes an edge again, or stays when its other end is in
+  another space. A row that was parked returns when what it names still exists (a grant of a tool only when nothing of
+  its project waits for the owner), a newer row with the same key wins,
+  and what does not return is counted by kind in `project_transfers.unrestored_counts`.
+- **The space is left empty.** The purge of a space whose project went back first checks for an item or a database that
+  the seed did not make. When there is one it logs `project_space_not_empty` and purges nothing in that run: it moves
+  what is left the same way for an `active` owner, and waits while the account is not active. It also waits, logging
+  nothing, until the return transfer is `done`, whose settle step still deletes files. A move that met something not
+  prepared is left for the next run; any other failure fails the purge of that tenant alone, which the job repeats. Other rows alone do not
+  hold the purge back: the move takes every view, option and grant, and nothing writes them after it. The space of an owner whose
+  account is gone or being deleted is purged, since there is nobody to bring the content to.
+- A project space is never deleted by `DELETE /api/spaces/:spaceId` (409 `project_shared`), which would erase the only
+  copy of the project.
 
 `POST /api/spaces` and `GET /api/spaces` are mounted with `crossTenant: true`: the handler runs in system scope
 for any signed-in caller, takes the user from the session only and enters one space's scope at a time, so no
@@ -373,8 +496,19 @@ The rules:
   a Semp chat is (*Tenant kinds and memberships*) and the AI gateway's accounting of a space's call, which enters the personal tenant of the space's owner, a tenant id that the router function
   `ai_space_owner_tenant()` returns for the space in scope; and to announce a committed write, where the realtime
   publish re-enters the tenant of the caller's scope without its member ([Requests in a space](#requests-in-a-space),
-  "Every transaction"). Do not use it for other work in the caller's tenant, which would then run without the member's
+  "Every transaction"); and to stamp the envelope of the job that the end of a membership in another tenant queues
+  for its space (`formerMemberUnassign`, *The end of a membership*). Do not use it for other work in the caller's tenant, which would then run without the member's
   checks.
+- `moveBetweenOwnTenants(pool, transferId, { readHalf, writeHalf })` (`projectTransfer/moveBetweenOwnTenants.ts`) is the
+  one transaction over two tenants. It starts in a system scope outside every transaction. Under the lock of the
+  transfer's row it takes both tenants from that row alone, and it checks that the transfer waits for its move, that the
+  personal tenant is the owner's, that their account is active and that they are the active owner of the space. An
+  account that is not active moves nothing and leaves the transfer `preparing`. A return that has moved already, run
+  again by the purge for rows that came late, is accepted in `settling` or `done` when the space is `deleting`; it has
+  no membership left to check. `readHalf` runs in the scope of the tenant
+  the project leaves, `writeHalf` in that of the one it comes to. Each half is a managed transaction of its own tenant:
+  what the first registered for the end of its transaction has run before the tenant changes, so a job, a search document
+  or a callback never belongs to the other one. Every statement runs as the ordinary role and sees the rows of one tenant.
 - Use `AsyncLocalStorage.run` only, never `enterWith`, which would leak the scope into the
   surrounding async context.
 - `enforceTenantScope(site)` runs at every database access site. When `ALLDOTS_TENANT_SCOPE` is unset,
@@ -403,6 +537,10 @@ system):
 - `pool.connect()` sets the GUC for the session, and `release` resets it. A failed reset destroys the
   connection.
 
+The transaction of `moveBetweenOwnTenants` begins in a system scope and is the only one in which the setting changes: it is
+set to the tenant of each half right before the half, so it changes from one tenant to the other once. No other code
+outside `pool.ts` sets `app.tenant_id`, which `moveBetweenOwnTenants.test.ts` checks in the sources.
+
 In a scope with a member each of these also re-reads the membership (see [Requests in a space](#requests-in-a-space)).
 
 Physical connections open inside `runDetachedAsSystem`. A socket's callbacks run in the async context
@@ -421,19 +559,22 @@ Only these sources may supply a tenant identity:
 - a space named by the body of a personal route, or stored in a row of the user's own personal tenant, once that user's
   active membership in it with the role the operation requires has been read; the scope that then opens for them
   (`runInSpace`) reads it again in the space's transaction. The copy of an MCP server
-  (`POST /api/mcp-servers/:id/copy-to-space`), the link of a mail thread to a project (`PUT
-  /api/mail/threads/:threadId/space-project`) and what is made in the space from a linked thread (`POST
+  (`POST /api/mcp-servers/:id/copy-to-space`) and what is made in the space from a linked thread (`POST
   /api/mail/threads/:threadId/space-tasks`, `POST
   /api/mail/messages/:emailId/attachments/:attachmentId/copy-to-space`), the confirmation of an Inbox card into a space
   (`POST /api/proposals/:id/confirm` with `space`), the job that settles it (`inboxSpaceConfirmSettle`) and its undo
   (`POST /api/proposals/:id/reopen`), which read the space off the card, require the `owner` (`ownerOnly`), the attach of
   an Event (`POST /api/events/:id/attach-to-space`) an `owner` or `editor`, and the sync of a calendar binding and the
-  merge proposals act with the role the member has;
+  merge proposals act with the role the member has. Adding a mail thread to a shared project and taking it out (`PUT`
+  and `DELETE /api/mail/threads/:threadId/space-project`) take an `owner` or `editor`, as does the writing of their jobs,
+  and a reply to kept mail (`POST /api/mail/drafts` with `replyTo`) takes any member;
 - the queue job envelope, stamped from the producer's scope by `enqueueJob`;
 - a NOTIFY payload whose tenant Postgres computed in the publishing statement;
 - a caller authenticated with an internal token, cross-checked against a row visible in that tenant;
 - an MCP run credential;
 - the secret of a space's calendar feed link, whose hash selects the link's row and with it the space and the member;
+- a row of `project_transfers` named by the job of a transfer, which gives the owner's personal tenant and the space;
+  the move reads it again under the row's lock and checks both against their owner;
 - a router function that resolves an external identifier.
 
 A tenant id from a request body, query string, caller-settable header, job payload
@@ -475,8 +616,10 @@ A request names a space through the space-scoped path `/api/spaces/<id>/api/<res
   `PATCH /api/projects/:id/mcp-grants/:registrationId` and `PATCH /api/mcp-tool-registrations/:id`). `POST
   /api/mcp-servers/:id/copy-to-space` is personal only: it reads the session user's personal tenant and writes the named
   space in one transaction each, the space entered as its owner. So are `PUT` and `DELETE
-  /api/mail/threads/:threadId/space-project`: the `PUT` checks the named project in the space, entered as its owner, and
-  both write the personal tenant only. `POST /api/mail/threads/:threadId/space-tasks` and `POST
+  /api/mail/threads/:threadId/space-project`, which enter the named space as the member, an owner or editor, and write
+  it and the personal tenant in separate transactions. In the space form, the kept mail's list, detail, message content
+  and bytes are `read`, and its task, attachment save and `DELETE /api/mail/threads/:threadId/project` are `write`; a
+  path whose first declared route is personal answers 404 there. `POST /api/mail/threads/:threadId/space-tasks` and `POST
   /api/mail/messages/:emailId/attachments/:attachmentId/copy-to-space` are personal only too: they read the thread's link
   in the personal tenant and write the linked space, entered as its owner. `POST /api/proposals/:id/confirm` and
   `POST /api/proposals/:id/reopen` are personal only as well and may write a space the user owns: the first confirmation
@@ -562,6 +705,24 @@ decides what is pushed is always their own, read in their personal tenant.
   assignees of the series' current task, which is no new assignment: it writes none, whoever completed or stored the
   occurrence. The title and body hold at most 120 characters of the assigner's and of the task's name. The
   notification's `payload` holds the assigner's id as `assignerUserId`, by which the purge of that account deletes it.
+  A new task created without the key `assignees` has the person who makes it as its assignee, with the exceptions of
+  [domain-calendar-tasks-and-media.md](domain-calendar-tasks-and-media.md), and they are told nothing. The move of a
+  share assigns every live task it moves to the project's owner alone and notifies nobody
+  (`projectTransfer/assignMovedTasks.ts`), finished ones too: the owner's day, past days included, keeps them, and an
+  invited member's holds none of them.
+- **The end of a membership** in a space that goes on (leaving, removal, the deletion of the account) takes the person
+  out of `assignees` of the open (`notDone`) tasks of the space through the choke point
+  (`tasks/unassignFormerMember.ts`): a task that was theirs alone is then assigned to nobody. The write also drops any
+  other former member still named on such a task, since the choke point refuses a write that names one. A finished task
+  keeps the name, as the record of whose it was, and so does a task in the trash. The end of a sharing is not this: the
+  return clears `assignees` whole.
+  - Leaving and removal do it in the transaction of the end, in the space's scope. The tasks are locked after the
+    membership row, so a write of another member that holds such a task and waits for the row deadlocks with it; the
+    end retries (`retryingTransientConflicts`).
+  - An account deletion and its replay end memberships in the personal tenant's transaction, which writes no other
+    tenant's rows: it queues `formerMemberUnassign` for each ended membership, and the job does the same in the space's
+    scope. It takes the person out whatever their membership is by then, does nothing for a space that is gone or being
+    deleted, and may be repeated.
 - **Reminders.** `GET /api/calendar/reminders` serves the space form (`read`): each member's own personal values of
   alert, travel time, notifications and alarm, and their own `notify` value of the space calendar, decide what they are
   reminded of. The resync job of a space sends its silent push to the `active` iOS registrations of every `active`
@@ -1048,7 +1209,8 @@ decides what is pushed is always their own, read in their personal tenant.
 
 - After provisioning, only `transitionTenantStatus` (`tenancy/tenantsStore.ts`) changes
   `tenants.status`: a conditional `UPDATE … WHERE id = $1 AND status = ANY($from)`. Zero rows mean
-  `409 invalid_account_status`, or `NotFoundError` when the tenant is missing.
+  `409 invalid_account_status`, or `NotFoundError` when the tenant is missing. A share that ends without its move deletes
+  the space it had begun (*Project spaces*).
 - A mutation that can change who counts as an active admin (a role change, or a status change of a
   tenant with an admin) starts with `lockAdminMembership`
   (`pg_advisory_xact_lock(hashtext('alldots_admin_membership'))`), locks the target user row
@@ -1091,7 +1253,8 @@ decides what is pushed is always their own, read in their personal tenant.
   `repeatable_read` transaction, so every file describes one instant.
 - Of a space it exports the tables `SPACE_EXPORT_TABLES` (`tenancy/spaceExportTables.ts`) names as exported. Every tenant
   table is in exactly one class there, and `tenantExport.test.ts` fails for one without a class. The shared content of
-  the space is exported whole. Of `member_property_values` the archive holds the rows of the member who requested it.
+  the space is exported whole. Of `member_property_values` the archive holds the rows of the member who requested it,
+  without `copied_from`.
   Left out are what is addressed to one member (notifications, preferences, problems), the owner's agent work (run
   steps, Semp threads, approval requests, grants, AI calls), secrets, technical state and the tables only a personal
   tenant writes. The properties a module withholds from the other members (`registerSpaceOwnerOnlyProperties`) are
@@ -1122,7 +1285,8 @@ decides what is pushed is always their own, read in their personal tenant.
   the space is no longer listed.
 - Deleting a space: `DELETE /api/spaces/:spaceId` (`crossTenant`) takes `{ name }`, the space's name, as the
   confirmation. In one transaction in the space's scope it takes the membership-change locks, requires the
-  caller to be the owner (404 for a non-member, 403 `space_owner_required` for another member), then checks the
+  caller to be the owner (404 for a non-member, 403 `space_owner_required` for another member), refuses a project
+  space (409 `project_shared`, *Project spaces*), then checks the
   name (400 `validation_failed`, so an editor is refused before the name is looked at) and calls
   `beginTenantDeletion`.
 - Account deletion (`deleteOwnAccount`, `deleteAccountAsAdmin`; the account route is `crossTenant` and the admin
@@ -1131,6 +1295,10 @@ decides what is pushed is always their own, read in their personal tenant.
   turn the last active admin, a stale password hash or missing re-authentication, and an owner of a
   space with another `active` member (409 `space_ownership_pending`, `details.spaceIds` listing those spaces).
   Nothing is begun while any of these refuses.
+  A project space with no other `active` member is deleted with the account, an open invitation included, and the
+  unfinished transfers of the account are cancelled first. The second transaction does not ask for a recent
+  re-authentication again, so a session that lapses in between cannot delete shared projects and leave the account
+  alive; a password changed in between is still refused.
   - A user who owns spaces alone (no other `active` member; members that left or were removed do not count), a space
     that is still `provisioning` included, leaves that transaction with the spaces' ids and nothing changed. Each
     such space then begins its deletion in its own transaction in its scope, one after another: the space row
@@ -1140,7 +1308,8 @@ decides what is pushed is always their own, read in their personal tenant.
     that is already `deleting` is skipped, so every step may be repeated.
   - A second transaction in the personal tenant's scope repeats the refusals, sets the user's `active`
     memberships in the other spaces to `removed` (taking each space row and membership row in the order of
-    the membership changes; a `deleting` space is skipped) and begins the deletion of the personal tenant. A user who
+    the membership changes; a `deleting` space is skipped), queues for each the job that takes the user out of its
+    open tasks (*The end of a membership*) and begins the deletion of the personal tenant. A user who
     is still an owner of an `active` or `provisioning` space at that point is 409 `space_ownership_pending`, so the
     personal tenant is never begun while a space would lose its owner. Without spaces owned alone, the first
     transaction does this itself.
@@ -1218,7 +1387,7 @@ decides what is pushed is always their own, read in their personal tenant.
     - the saved filters of a view (`views.config`);
     - the values of a `member` property that was deleted before the purge, which stay in `items.properties`;
     - a queued job of the space that names the member (calendar pairing and reply, badge refresh, push dismissal, the run
-      of a heartbeat that a member started, the sync of an MCP server copied to the space), until it has run or, once its
+      of a heartbeat that a member started, the sync of an MCP server copied to the space, `formerMemberUnassign`), until it has run or, once its
       attempts are used up, is pruned.
 
     Such an id resolves to nobody once the account is gone, and no name, address or personal value of the member is
@@ -1232,7 +1401,7 @@ decides what is pushed is always their own, read in their personal tenant.
     3. delete the `space_invitations` rows of the tenant itself, which only a space has, then its
        `tenant_memberships` rows;
     4. delete the user's identity rows, their memberships in other tenants, then the invitations addressed to them in
-       every space and in any state, then the user;
+       every space and in any state and their `project_transfers`, then the user;
     5. insert the tombstone `tenant_deletions(tenant_id, requested_at, completed_at)`, which holds no
        email or user id;
     6. delete the `tenants` row;

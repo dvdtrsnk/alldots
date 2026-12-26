@@ -27,6 +27,8 @@ final class PreviewSupport: ObservableObject {
     private let defaults: UserDefaults
     /// The build whose first launch checked whose session the app held; each build checks once.
     private static let sessionStampKey = "cz.alldots.preview.sessionStamp"
+    /// How long the stored session may take to be read and a sign-out to end. A server that is gone can keep the check
+    /// of the session waiting for 30 seconds, the request timeout of the shared `ApiClient`.
     private let sessionTimeout: Duration
 
     // MARK: - Init
@@ -35,7 +37,7 @@ final class PreviewSupport: ObservableObject {
         answers: @escaping @Sendable (String) async -> Bool = PreviewSupport.healthz,
         reaching: @escaping @Sendable (PreviewConfiguration) async -> PreviewConfiguration = PreviewSupport.reaching,
         retryDelay: Duration = .seconds(2),
-        sessionTimeout: Duration = .seconds(10),
+        sessionTimeout: Duration = .seconds(35),
         defaults: UserDefaults = .standard,
         log: PreviewLog = PreviewLog()
     ) {
@@ -90,7 +92,9 @@ final class PreviewSupport: ObservableObject {
 
     /// Once per build, when the preview is the chosen deployment: a session that belongs to another backend or user,
     /// as an earlier preview build left it, is signed out, so that the sign-in form shows and `watch` signs the
-    /// preview user of this build in. Installing a build over another preview's build then needs no manual sign-out.
+    /// preview user of this build in. So is a session whose server cannot be reached while this preview answers: the
+    /// device keeps nothing of its person and could not open it, and the server may be an earlier preview's that is
+    /// gone. Installing a build over another preview's build then needs no manual sign-out.
     /// A session of this preview's backend and user is kept, and so is the choice of a build that already checked.
     private func endSessionOfAnotherBackend(models: any ScreenModelFactory, configuration: PreviewConfiguration) async {
         guard defaults.string(forKey: Self.sessionStampKey) != configuration.stamp else { return }
@@ -99,16 +103,20 @@ final class PreviewSupport: ObservableObject {
             log.record("session check: the stored session was not read in time; checking again next launch")
             return
         }
-        guard case .signedIn(let user) = state else {
+        switch state {
+        case .restoring, .signedOut:
             defaults.set(configuration.stamp, forKey: Self.sessionStampKey)
             return
+        case .unreachable:
+            log.record("session check: a session that cannot be reached is signed out for \(configuration.email)")
+        case .signedIn(let user):
+            let addresses = [configuration.serverURL, configuration.localServerURL].compactMap { $0 }.map(Self.trimmed)
+            if user.email == configuration.email, addresses.contains(Self.trimmed(user.serverUrl)) {
+                defaults.set(configuration.stamp, forKey: Self.sessionStampKey)
+                return
+            }
+            log.record("session check: \(user.email) on \(user.serverUrl) is signed out for \(configuration.email)")
         }
-        let addresses = [configuration.serverURL, configuration.localServerURL].compactMap { $0 }.map(Self.trimmed)
-        if user.email == configuration.email, addresses.contains(Self.trimmed(user.serverUrl)) {
-            defaults.set(configuration.stamp, forKey: Self.sessionStampKey)
-            return
-        }
-        log.record("session check: \(user.email) on \(user.serverUrl) is signed out for \(configuration.email)")
         session.send(.signOut)
         if await settled(session, where: { $0 == .signedOut }) == nil {
             log.record("session check: the sign-out did not end in time; checking again next launch")

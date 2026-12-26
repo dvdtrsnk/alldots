@@ -13,7 +13,12 @@ sealed interface ItemDetailsAction {
 
     /** Loads the projects and people a person can pick, once. */
     data object LoadChoices : ItemDetailsAction
-    data class SetTitle(val title: String) : ItemDetailsAction
+
+    /** A text typed into a field; [shown] is the one the field showed when typing began, unless the sheet shows it. */
+    sealed interface Typed : ItemDetailsAction {
+        val shown: String?
+    }
+    data class SetTitle(val title: String, override val shown: String? = null) : Typed
     data object ToggleDone : ItemDetailsAction
 
     /** Tracks the repeating task as a habit, or stops. A task that does not repeat starts repeating every day. */
@@ -21,8 +26,8 @@ sealed interface ItemDetailsAction {
 
     /** The quick second tap on the check mark: the task will not be done. */
     data object Skip : ItemDetailsAction
-    data class SetDescription(val text: String) : ItemDetailsAction
-    data class SetPlace(val text: String) : ItemDetailsAction
+    data class SetDescription(val text: String, override val shown: String? = null) : Typed
+    data class SetPlace(val text: String, override val shown: String? = null) : Typed
     data class SetFlagged(val flagged: Boolean) : ItemDetailsAction
 
     /** How a task reminds of itself at its time; an event and a task without a day ignore it. */
@@ -44,8 +49,11 @@ sealed interface ItemDetailsAction {
     /** A preset; [TaskRepeat.CUSTOM] is set with [SetRepeatRule]. */
     data class SetRepeat(val repeat: TaskRepeat) : ItemDetailsAction
 
-    /** A rule the person composed in the custom repeat editor. */
-    data class SetRepeatRule(val rule: RepeatRule) : ItemDetailsAction
+    /**
+     * A rule the person composed in the custom repeat editor, which opened with the repetition numbered [revision]
+     * ([ItemDetailsState.repeatRevision]); `null` for the one shown.
+     */
+    data class SetRepeatRule(val rule: RepeatRule, val revision: Int? = null) : ItemDetailsAction
 
     /** The last day of a repeating event's series, `YYYY-MM-DD`; `null` repeats it without an end. */
     data class SetSeriesEnd(val date: String?) : ItemDetailsAction
@@ -73,8 +81,11 @@ sealed interface ItemDetailsAction {
     data class TogglePerson(val personId: String) : ItemDetailsAction
     data class RemoveFile(val fileId: String) : ItemDetailsAction
 
-    /** Assigns a task of a space to exactly these members, from the member picker; an empty list assigns none. */
-    data class SetAssignees(val userIds: List<String>) : ItemDetailsAction
+    /**
+     * Assigns a task of a space to exactly these members, from the member picker; an empty list assigns none. [shown]
+     * are the ones the picker opened with.
+     */
+    data class SetAssignees(val userIds: List<String>, val shown: List<String>? = null) : ItemDetailsAction
 
     /** What only the member has of an event of a space. */
     sealed interface OwnOfEvent : ItemDetailsAction
@@ -113,7 +124,7 @@ sealed interface ItemDetailsAction {
     data class SetTravel(val minutes: Int?) : ItemDetailsAction
 
     /** The link of an event; empty is none. */
-    data class SetUrl(val url: String) : ItemDetailsAction
+    data class SetUrl(val url: String, override val shown: String? = null) : Typed
 
     /** Puts an event on the calendar [calendarId]. */
     data class SelectCalendar(val calendarId: String) : ItemDetailsAction
@@ -182,6 +193,12 @@ sealed interface ItemDetailsAction {
 
     /** Closes the message of [ItemDetailsState.mergeRefusal]. */
     data object DismissMergeRefusal : ItemDetailsAction
+
+    /** Moves the item the shown offer is about to the other tenant. */
+    data object ConfirmMove : ItemDetailsAction
+
+    /** Takes down what is shown of a move. */
+    data object DismissMove : ItemDetailsAction
 }
 
 sealed interface ItemDetailsEffect {
@@ -196,4 +213,7 @@ sealed interface ItemDetailsEffect {
      * closes.
      */
     data class SharedToSpace(val spaceId: String, val eventId: String) : ItemDetailsEffect
+
+    /** The item [itemId] is in another tenant now, [spaceId] `null` for the personal one: the sheet is replaced. */
+    data class Moved(val itemId: String, val spaceId: String?) : ItemDetailsEffect
 }

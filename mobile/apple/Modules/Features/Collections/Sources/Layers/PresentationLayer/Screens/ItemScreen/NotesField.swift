@@ -11,6 +11,8 @@ struct NotesField: View {
 
     // MARK: - State
     @State private var draft = ""
+    /// The text the typing began over. One the person did not touch is not saved over a newer one.
+    @State private var original = ""
     @FocusState private var focused: Bool
 
     // MARK: - Body
@@ -22,7 +24,7 @@ struct NotesField: View {
             .accessibilityIdentifier(CollectionsIdentifiers.fieldPrefix + field.propertyKey)
             .onAppear { draft = saved }
             .onChange(of: field.content) { _, _ in if !focused { draft = saved } }
-            .onChange(of: focused) { _, isFocused in if !isFocused, draft != saved { save() } }
+            .onChange(of: focused) { _, isFocused in if isFocused { original = draft } else { save() } }
     }
 }
 
@@ -35,6 +37,11 @@ private extension NotesField {
     }
 
     func save() {
-        send(.edit(.setText(propertyKey: field.propertyKey, text: draft)))
+        if draft == original {
+            draft = saved
+        } else if draft != saved {
+            let shown = original == saved ? nil : original
+            send(.edit(.setText(propertyKey: field.propertyKey, text: draft, shown: shown)))
+        }
     }
 }

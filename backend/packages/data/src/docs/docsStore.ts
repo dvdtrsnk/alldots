@@ -49,7 +49,10 @@ export async function clearDocEditorUser(client: Queryable, userId: string): Pro
 }
 
 export async function getDocById(client: Queryable, docId: string): Promise<DocRow | null> {
-  const { rows } = await client.query<DocDbRow>(`SELECT ${DOC_COLUMNS} FROM docs WHERE id = $1`, [docId]);
+  const { rows } = await client.query<DocDbRow>(
+    `SELECT ${DOC_COLUMNS} FROM docs WHERE id = $1 AND item_id IS NOT NULL`,
+    [docId],
+  );
   return rows[0] ? mapDocRow(rows[0]) : null;
 }
 

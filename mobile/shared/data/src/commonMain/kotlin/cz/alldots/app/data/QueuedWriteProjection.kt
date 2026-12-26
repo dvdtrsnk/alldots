@@ -3,6 +3,7 @@ package cz.alldots.app.data
 import cz.alldots.app.core.FailureKind
 import cz.alldots.app.core.TimelineVisibility
 import cz.alldots.app.domain.CalendarDay
+import cz.alldots.app.domain.isForOthersOnly
 import io.ktor.http.HttpMethod
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.JsonArray
@@ -16,7 +17,6 @@ private const val OK_STATUS = 200
 private const val NOT_FOUND_STATUS = 404
 private const val DATABASE_SEGMENT = 3
 private const val ITEM_SEGMENT = 3
-private const val RELATION_KEY_SEGMENT = 5
 private const val RELATION_TARGET_SEGMENT = 6
 private const val SERIES_SEGMENT = 4
 private const val OCCURRENCE_DATE_SEGMENT = 6
@@ -27,7 +27,7 @@ private const val STATUS_DONE = "done"
 private const val STATUS_NOT_DONE = "notDone"
 
 /** The timeline and agenda fields an item change sets, by the item property that holds each. */
-private val ENTRY_FIELDS = mapOf(
+internal val ENTRY_FIELDS = mapOf(
     "name" to "title",
     "date" to "date",
     "endDate" to "endDate",
@@ -63,6 +63,8 @@ internal class ProjectionContext(
     val titles: Map<String, String>,
     val created: Map<String, JsonObject>,
     val timezone: String? = null,
+    /** The user id of the person the queue belongs to, `null` while the device keeps none. */
+    val me: String? = null,
 )
 
 /**
@@ -209,7 +211,8 @@ internal object QueuedWriteProjection {
             made == null || root == null -> element
             read.isFirstQueryPage(database) && ItemFilterMatch.matches(query?.get("filter"), made, context.today) ->
                 root.withItem(made, query?.get("sort"))
-            kind != null && read.holdsDay(made.objectAt("properties")?.text("date"), root) ->
+            kind != null && !(kind == "task" && isForOthersOnly(made.newAssignees(), context.me)) &&
+                read.holdsDay(made.objectAt("properties")?.text("date"), root) ->
                 root.withEntry(entryOf(made, kind))
             else -> root
         }
@@ -242,7 +245,10 @@ internal object QueuedWriteProjection {
         return element.rewritten(change = { node ->
             val stored = node.text("kind") != null && node.text("seriesId") == series &&
                 node.text("occurrenceDate") == day
-            val storedFields = mapOf("id" to JsonPrimitive(made), "readOnly" to JsonPrimitive(false))
+            // In a space the entry names the version of the item made up, not that of the series it was shown from.
+            val version = write.queuedAt.takeIf { write.request.space != null }?.let { "version" to JsonPrimitive(it) }
+            val storedFields =
+                mapOf("id" to JsonPrimitive(made), "readOnly" to JsonPrimitive(false)) + listOfNotNull(version)
             if (stored) JsonObject(node + storedFields) else node
         })
     }
@@ -311,7 +317,7 @@ internal fun itemIdOf(read: ApiRequest): String? =
 
 private fun JsonObject.isItem(id: String) = text("id") == id && this["properties"] is JsonObject
 
-private fun JsonObject.isEntry(id: String?) = text("id") == id && text("kind") != null && this["properties"] == null
+internal fun JsonObject.isEntry(id: String?) = text("id") == id && text("kind") != null && this["properties"] == null
 
 internal fun JsonObject.objectAt(key: String): JsonObject? = this[key] as? JsonObject
 
@@ -347,14 +353,14 @@ internal class QueuedViews(private val store: OfflineStore, private val today: (
         val ids = queued?.ids.orEmpty()
         val settled = queued?.settled.orEmpty().filter { it.seq > acknowledged }.map { it.write }
         val writes = (settled + queued?.writes.orEmpty())
-            .filter { it.space == read.space }
-            .mapNotNull { it.pending(ids) }
+            .filter { it.shownIn == read.space }
+            .mapNotNull { it.inTenantOf(account, read.space)?.pending(ids) }
         val day = CalendarDay.parse(today())
         if (writes.isEmpty() || day == null) return answer
         val related = writes.flatMap(::relatedIds).distinct().mapNotNull { id ->
             store.answers.newestObject(account, id, read.space)?.let { id to it }
         }.toMap()
-        val schema = schema(account, read.space)
+        val schema = store.keptSchema(account, read.space)
         val databases = schema.databases()
         val created = writes.mapNotNull { write ->
             val made = write.newId?.takeIf { write.route == QueuedRoute.CREATE_ITEM } ?: return@mapNotNull null
@@ -364,24 +370,27 @@ internal class QueuedViews(private val store: OfflineStore, private val today: (
             item?.let { made to if (isTask) it.withTaskDefaults() else it }
         }.toMap()
         val titles = related.mapNotNull { (id, kept) -> kept.titleOf()?.let { id to it } }.toMap()
-        val context = ProjectionContext(databases, day, titles, created, schema?.objectAt("tenant")?.text("timezone"))
+        val context = ProjectionContext(
+            databases,
+            day,
+            titles,
+            created,
+            schema?.objectAt("tenant")?.text("timezone"),
+            // Only a new item can be for others, and reading the person takes a turn of the store.
+            if (created.isEmpty()) null else store.people.person(account)?.id,
+        )
         return QueuedWriteProjection.apply(read, answer, writes, context)
     }
 
-    /** The kept `GET /api/schema`, or `null` when it is not kept. */
-    private suspend fun schema(account: String, space: String?): JsonObject? =
-        store.answers.answer(account, ApiRequest(HttpMethod.Get, SCHEMA_PATH, space = space).key())
-            ?.let { parseJsonObject(it.body) }
-
-    /** The database ids of [this] schema, by canonical key; none without one. */
-    private fun JsonObject?.databases(): Map<String, String> {
-        val databases = this?.get("databases") as? JsonArray ?: emptyList()
-        return databases.mapNotNull { element ->
-            val database = element as? JsonObject
-            val key = database?.text("key")
-            val id = database?.text("databaseId")
-            if (key != null && id != null) key to id else null
-        }.toMap()
+    /**
+     * [this] write as the tenant [space] that shows it has it: a create made in another tenant names its database by
+     * the id of the same key there; `null` when the device does not know that id.
+     */
+    private suspend fun QueuedWrite.inTenantOf(account: String, space: String?): QueuedWrite? {
+        val database = segment(path, DATABASE_SEGMENT)?.takeIf { path.startsWith("/api/databases/") }
+        if (this.space == space || newId == null || database == null) return this
+        val there = store.databaseIdIn(account, database, this.space, space)
+        return there?.let { copy(path = path.replaceFirst("/$database/", "/$it/")) }
     }
 
     /** The items a write names besides the one it writes: the targets of its relations. */
@@ -415,5 +424,3 @@ internal class QueuedViews(private val store: OfflineStore, private val today: (
         return PendingWrite(route, request, newId?.let { ids[it] ?: it }, queuedAt)
     }
 }
-
-private const val SCHEMA_PATH = "/api/schema"

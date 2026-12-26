@@ -99,7 +99,7 @@ class NoteEditorViewModel internal constructor(
             is NoteEditorAction.ShowText -> store.reread(action.markdown)
             is NoteEditorAction.MakeSubpage -> subpages.makeSubpage(action.blockId)
             is NoteEditorAction.OpenPage -> subpages.open(action.blockId)
-            is NoteEditorAction.SetTitle -> subpages.rename(action.title)
+            is NoteEditorAction.SetTitle -> subpages.rename(action.title, action.shown)
             is NoteEditorAction.Duplicate -> duplicate(action)
             NoteEditorAction.Undo -> replay(back = true)
             NoteEditorAction.Redo -> replay(back = false)

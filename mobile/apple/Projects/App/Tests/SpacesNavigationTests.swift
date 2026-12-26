@@ -4,7 +4,7 @@ import XCTest
 @testable import Alldots
 
 /// The spaces page and the settings of a space are pages of the profile sheet's own stack, and a tapped notification
-/// about a space opens the sheet on the spaces page.
+/// about spaces opens the sheet on the spaces page.
 final class SpacesNavigationTests: XCTestCase {
 
     // MARK: - Tests
@@ -32,7 +32,7 @@ final class SpacesNavigationTests: XCTestCase {
     }
 
     @MainActor
-    func testATappedSpacesNotificationOpensTheProfileSheetOnTheSpacesPage() {
+    func testATappedNotificationAboutSpacesOpensTheProfileSheetOnTheSpacesPage() {
         let context = NavigationContext()
         let calendar = SpacesStackSpy()
         context.register(calendar, for: .calendar)

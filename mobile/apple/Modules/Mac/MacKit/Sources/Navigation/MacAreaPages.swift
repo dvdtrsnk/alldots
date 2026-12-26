@@ -12,12 +12,17 @@ public protocol MacAreaPages {
 
     /// The content of the quick create panel for `what`, or nil when it is another area's.
     static func quickCreate(_ what: MacQuickCreate, models: any ScreenModelFactory) -> AnyView?
+
+    /// The sheet of the sharing of the project `projectId`, or nil when it is another area's.
+    static func sharing(projectId: String, models: any ScreenModelFactory) -> AnyView?
 }
 
 // MARK: - Defaults
 extension MacAreaPages {
 
     public static func quickCreate(_ what: MacQuickCreate, models: any ScreenModelFactory) -> AnyView? { nil }
+
+    public static func sharing(projectId: String, models: any ScreenModelFactory) -> AnyView? { nil }
 }
 
 /// The pages of every area, over the screen models of the app.
@@ -48,6 +53,13 @@ public struct MacPageFactory {
     public func quickCreate(_ what: MacQuickCreate) -> AnyView? {
         for area in areas {
             if let content = area.quickCreate(what, models: models) { return content }
+        }
+        return nil
+    }
+
+    public func sharing(projectId: String) -> AnyView? {
+        for area in areas {
+            if let sheet = area.sharing(projectId: projectId, models: models) { return sheet }
         }
         return nil
     }

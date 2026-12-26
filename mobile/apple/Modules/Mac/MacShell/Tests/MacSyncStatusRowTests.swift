@@ -28,6 +28,24 @@ final class MacSyncStatusRowTests: XCTestCase {
         XCTAssertFalse(words.contains { $0.hasPrefix("sync.") })
     }
 
+    func testAValueOfARefusedChangeSaysBothItsTextsOrNone() throws {
+        let words = try XCTUnwrap(
+            MacSyncStatusRow.words(of: RefusedValue(property: "Place", mine: "", theirs: "Office"))
+        )
+        XCTAssertTrue(words.theirs.contains("Office"), words.theirs)
+        XCTAssertFalse([words.mine, words.theirs].contains { $0.contains("sync.") }, "The texts are in the catalog")
+        XCTAssertNil(MacSyncStatusRow.words(of: RefusedValue(property: "Repeat", mine: nil, theirs: nil)))
+    }
+
+    func testAListedTextReachesTheListWholeInBothLanguages() throws {
+        let text = String(repeating: "A long sentence of a note.\n", count: 40)
+        for (language, prefix) in [("en", "Your change: "), ("cs", "Tvoje změna: ")] {
+            let path = try XCTUnwrap(Bundle.module.path(forResource: language, ofType: "lproj"))
+            let bundle = try XCTUnwrap(Bundle(path: path))
+            XCTAssertEqual(MacSyncStatusRow.written(text, bundle: bundle), prefix + text)
+        }
+    }
+
     private func change(_ kind: RefusedChangeKind, title: String?) -> RefusedChange {
         RefusedChange(id: "1", title: title, kind: kind, reason: .rejected)
     }

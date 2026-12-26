@@ -2,6 +2,7 @@
 // domain's hook and registers it, so chokePoint/ never has to. Side-effect only. `index.ts` imports it first,
 // so every process registers before any write; a test that deep-imports a choke-point module (bypassing the
 // barrel) must import this file itself.
+import { defaultAssigneesTransform, prepareDefaultAssignees } from "./tasks/defaultAssignees.js";
 import {
   applyRecurrenceCommand,
   validateRecurrenceCommand,
@@ -13,6 +14,15 @@ import { inboxTypeEdgeChangedHook } from "./inbox/inboxTypeEdgeHook.js";
 import { prepareProjectWrite, projectWriteTransform } from "./projects/projectWriteTransform.js";
 import { projectPersonalPinHook } from "./projects/projectPersonalPinHook.js";
 import { projectTreeEdgeDeleteHook, projectTreeEdgeWriteHook } from "./projects/projectTreeGuard.js";
+import {
+  projectSpaceEdgeChangedHook,
+  projectSpaceEdgeWriteHook,
+  projectSpaceItemCreateHook,
+  projectSpaceItemRestoreHook,
+  projectSpaceProjectPurgePreLockHook,
+  projectSpaceRootPreLockHook,
+  projectSpaceTaskPurgePreLockHook,
+} from "./projectTransfer/projectSpaceGuard.js";
 import { taskTreeEdgeDeleteHook, taskTreeEdgeWriteHook } from "./tasks/taskTreeGuard.js";
 import {
   taskCascadeExpansion,
@@ -40,7 +50,13 @@ import {
   mailboxServiceItemUpdatePreLockHook,
 } from "./mail/mailboxServiceHooks.js";
 import { sanitizeMailHtml } from "./mail/htmlSanitize.js";
-import { EMAILS_MODULE_ID, MAILBOXES_MODULE_ID } from "./seed/emailModuleKeys.js";
+import { EMAILS_MODULE_ID, MAILBOXES_MODULE_ID, THREADS_MODULE_ID } from "./seed/emailModuleKeys.js";
+import {
+  keptMailEdgeDeleteHook,
+  keptMailEdgeWriteHook,
+  keptMailItemCreateHook,
+  keptMailItemPreLockHook,
+} from "./mail/sharedMail/sharedMailWriter.js";
 import { registerItemReadProjection, registerSpaceOwnerOnlyProperties } from "./chokePoint/hooks.js";
 import { registerRelatedRowContributor } from "./chokePoint/relatedContributors.js";
 import { personMailThreadsRelatedRow } from "./mail/threadRelatedCount.js";
@@ -111,6 +127,8 @@ import { mailItemPurgeHook } from "./mail/mailPurgeHook.js";
 import {
   cancelledOccurrencePurgeHook,
   cancelledOccurrencePurgePreLockHook,
+  cancelledOccurrenceRestoreHook,
+  trashedRegularDayHook,
   cancelledOccurrenceRestorePreLockHook,
 } from "./calendar/cancelledOccurrences.js";
 import {
@@ -269,6 +287,8 @@ import { journalItemRestoreHook } from "./journal/journalRestoreHook.js";
 import { inboxItemCreateHook } from "./inbox/inboxCreateHook.js";
 import { idempotentResponsesPurgeHook } from "./inbox/idempotentResponsesPurgeHook.js";
 import {
+  proposalReferenceHoldCreateHook,
+  proposalReferenceHoldUpdateHook,
   proposalReferenceItemDeleteHook,
   proposalReferenceItemRestoreHook,
   proposalReferenceItemUpdateHook,
@@ -293,7 +313,14 @@ import {
   peopleLastContactItemUpdateHook,
 } from "./people/lastContactHooks.js";
 import { projectDerivedValueEdgeChangedHook } from "./derived/projectDerivedValueHook.js";
-import { hostItemDeleteHook, hostItemRestoreHook, pageItemDeleteHook, pageItemRestoreHook } from "./docs/pageTrash.js";
+import { PAGES_MODULE_ID } from "./seed/pagesModuleKey.js";
+import {
+  hostItemDeleteHook,
+  hostItemRestoreHook,
+  pageItemDeleteHook,
+  pageItemPurgePreLockHook,
+  pageItemRestoreHook,
+} from "./docs/pageTrash.js";
 import { mailboxItemRestoreHook } from "./mail/mailboxRestoreHook.js";
 import {
   keepWakeDaysInOnePlan,
@@ -321,6 +348,8 @@ import { APP_BLOCKING_PAUSES_MODULE_ID, APP_BLOCKING_SETTINGS_MODULE_ID } from "
 
 /** Per owning module, in run order; each transform receives the previous one's output. */
 const itemPreWriteTransforms: readonly (readonly [string, ItemPreWriteTransform, ItemPreWritePreparation])[] = [
+  // Before the Tasks transform: once a preparation defers a key, no later one of its module can be prepared.
+  [TASKS_MODULE_ID, defaultAssigneesTransform, prepareDefaultAssignees],
   [TASKS_MODULE_ID, taskPreWriteTransform, prepareTaskProposal],
   [
     BOOKS_MODULE_ID,
@@ -385,6 +414,8 @@ const itemUpdatePreLockHooks: readonly (readonly [string, ItemUpdatePreLockHook]
 ];
 
 const itemDeletePreLockHooks: readonly (readonly [string, ItemDeletePreLockHook])[] = [
+  // The root of a project space is refused before anything is locked, also when an agent's request is judged.
+  [PROJECTS_MODULE_ID, projectSpaceRootPreLockHook],
   // Lock order: the default mark before the calendar's row.
   [CALENDARS_MODULE_ID, calendarItemDeletePreLockHook],
   // The task tree before any task row, as an edge writer takes it before it locks the tasks of the edge.
@@ -400,6 +431,8 @@ const itemDeletePreLockHooks: readonly (readonly [string, ItemDeletePreLockHook]
 ];
 
 const itemRestorePreLockHooks: readonly (readonly [string, ItemRestorePreLockHook])[] = [
+  // See the delete hook of the same name.
+  [PROJECTS_MODULE_ID, projectSpaceRootPreLockHook],
   // The settings item of a space is refused before the restore locks its row.
   [SYSTEM_SETTINGS_MODULE_ID, spaceSettingsItemRestorePreLockHook],
   [CALENDARS_MODULE_ID, calendarItemRestorePreLockHook],
@@ -412,7 +445,14 @@ const itemRestorePreLockHooks: readonly (readonly [string, ItemRestorePreLockHoo
 ];
 
 const itemPurgePreLockHooks: readonly (readonly [string, ItemPurgePreLockHook])[] = [
+  [PAGES_MODULE_ID, pageItemPurgePreLockHook],
+  // See the delete hook of the same name.
+  [PROJECTS_MODULE_ID, projectSpaceRootPreLockHook],
+  // What a purged project or parent task held in a project space gets the root, once the purge removed its edges.
+  [PROJECTS_MODULE_ID, projectSpaceProjectPurgePreLockHook],
   [TASKS_MODULE_ID, taskTreeItemPurgePreLockHook],
+  // Under the lock of the task tree.
+  [TASKS_MODULE_ID, projectSpaceTaskPurgePreLockHook],
   [TASKS_MODULE_ID, taskSeriesItemPurgePreLockHook],
   [MCP_SERVERS_MODULE_ID, mcpServerItemPurgePreLockHook],
   // Lock order: a series' row before its occurrence item's, as their trash takes them.
@@ -462,6 +502,10 @@ const itemCreateHooks: readonly ItemCreateHook[] = [
   // hooks, so a refused write throws before it enqueues.
   remindersResyncCreateHook,
   taskAssignedCreateHook,
+  // A Processing proposals card holds the items it names.
+  proposalReferenceHoldCreateHook,
+  // In a project space, an item that ends the transaction without a project gets the root.
+  projectSpaceItemCreateHook,
 ];
 
 /** After the row update. */
@@ -517,6 +561,8 @@ const itemUpdateHooks: readonly ItemUpdateHook[] = [
   boundEventPushItemUpdateHook,
   remindersResyncUpdateHook,
   taskAssignedUpdateHook,
+  // A Processing proposals card holds the items it newly names.
+  proposalReferenceHoldUpdateHook,
   // An open Processing proposals card that refers to an archived project becomes `invalid` in the same transaction.
   proposalReferenceItemUpdateHook,
 ];
@@ -533,6 +579,8 @@ const itemDeleteHooks: readonly ItemDeleteHook[] = [
   // A user's or agent's trash of an Event in a read-only account calendar is refused before any other hook runs.
   accountCalendarEventDeleteHook,
   boundEventDeleteGuard,
+  // The day of a trashed exception is kept while the start it names still tells it.
+  trashedRegularDayHook,
   nextOccurrenceSeriesItemDeleteHook,
   itemSearchDeleteHook,
   // A user's or agent's trash of a Mailboxes item is refused (only the mailbox removal, as the system writer,
@@ -603,11 +651,15 @@ const itemRestoreHooks: readonly ItemRestoreHook[] = [
   remindersResyncRestoreHook,
   // A restored account calendar Event is queued for its provider again.
   eventPushItemRestoreHook,
+  // Before the push of the restore is recorded, the day is off the list of its series.
+  cancelledOccurrenceRestoreHook,
   boundEventPushItemRestoreHook,
   // A Processing proposals card returns to `proposed` when the item it refers to comes back.
   proposalReferenceItemRestoreHook,
   // A restored project joins the subtrees of its ancestors again.
   projectTreeItemRestoreHook,
+  // An item whose project was purged meanwhile gets the root of its project space.
+  projectSpaceItemRestoreHook,
 ];
 
 /** Per row actually removed by the purge. */
@@ -630,6 +682,9 @@ const relationEdgeWriteHooks: readonly RelationEdgeWriteHook[] = [
   // A user's or agent's move of an Event into a read-only account calendar.
   accountCalendarEventEdgeWriteHook,
   boundEventEdgeWriteHook,
+  // The root of a project space stays the root, and gives way to the project an item is put into. Before the tree
+  // guard, whose refusals would name another reason.
+  projectSpaceEdgeWriteHook,
   // A parent edge of the project hierarchy, from either side, for every writer.
   projectTreeEdgeWriteHook,
   taskTreeEdgeWriteHook,
@@ -678,6 +733,8 @@ const relationEdgeChangedHooks: readonly RelationEdgeChangedHook[] = [
   threadTaskPeopleEdgeChangedHook,
   // An Event moved into, out of or between account calendars is queued for its providers.
   eventPushEdgeChangedHook,
+  // In a project space, an item whose project was cleared gets the root unless the transaction gives it another.
+  projectSpaceEdgeChangedHook,
 ];
 
 /** A user or agent edge write, before the write ends a value link; lock only. */
@@ -714,6 +771,15 @@ for (const hook of relationEdgeWriteHooks) registerRelationEdgeWriteHook(hook);
 for (const hook of relationEdgeDeleteHooks) registerRelationEdgeDeleteHook(hook);
 for (const hook of relationEdgeChangedHooks) registerRelationEdgeChangedHook(hook);
 for (const hook of relationEdgeBeforeLinkBreakHooks) registerRelationEdgeBeforeLinkBreakHook(hook);
+
+// The mail a space keeps is written by `mail/sharedMail/` alone.
+registerItemCreateHook(keptMailItemCreateHook);
+registerRelationEdgeWriteHook(keptMailEdgeWriteHook);
+registerRelationEdgeDeleteHook(keptMailEdgeDeleteHook);
+for (const moduleId of [EMAILS_MODULE_ID, THREADS_MODULE_ID]) {
+  registerItemDeletePreLockHook(moduleId, keptMailItemPreLockHook);
+  registerItemRestorePreLockHook(moduleId, keptMailItemPreLockHook);
+}
 
 // Module-specific extensions of update, trash and approval: at most one per module.
 registerItemPatchApprovalContribution(TASKS_MODULE_ID, projectRecurrenceApproval);

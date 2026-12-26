@@ -23,7 +23,7 @@ import type { Weekday } from "../tasks/taskRecurrenceRule.js";
 import type { DatabaseRow, ItemRow } from "../types.js";
 import { readActiveBinding } from "./boundEventWriteGuard.js";
 import { CALENDAR_MODULE_ID } from "./calendarModuleId.js";
-import { exceptionDatesWith, occurrenceDayOf, readCancelledDays } from "./cancelledOccurrences.js";
+import { exceptionDatesWithStarts, occurrenceDayOf, readCancelledStarts } from "./cancelledOccurrences.js";
 import { createEventInCalendar } from "./defaultCalendarCreateHook.js";
 import {
   copiedEndDate,
@@ -45,6 +45,7 @@ import { isCalendarDate } from "./eventValidationHook.js";
 import { isInAccountCalendar } from "./materializeEventOccurrence.js";
 import { refreshSeriesNextOccurrenceDate } from "./nextOccurrenceSeriesHooks.js";
 import { shiftDays } from "./recurrenceExpansion.js";
+import { listPersonFields, removePersonFields } from "./sync/boundEventPushStore.js";
 import {
   dayOfStart,
   EVENT_CANCELLED_PROPERTY_KEY,
@@ -266,20 +267,20 @@ function shiftStart(start: LocalStart, delta: number): LocalStart {
 
 /**
  * The series' user fields and zone as an occurrence copies them, as a series that starts `delta` days after `from`,
- * with the rule, the end and the exception dates from `from` on moved by as many days. The `cancelledDays`, which the
+ * with the rule, the end and the exception dates from `from` on moved by as many days. The `cancelledStarts`, which the
  * trashed occurrence items of the old series keep, are exception dates of the new one.
  */
 function newSeriesProperties(
   locked: LockedSeries,
   from: string,
   delta: number,
-  cancelledDays: readonly string[],
+  cancelledStarts: readonly string[],
 ): Record<string, unknown> {
   const { properties } = locked.series;
   const date = shiftDays(from, delta);
   const endDate = copiedEndDate(properties, date, undefined);
   const { rule, recurrenceEnd } = locked.definition;
-  const exceptionDates = exceptionDatesWith(properties, cancelledDays)
+  const exceptionDates = exceptionDatesWithStarts(properties, cancelledStarts)
     .filter((start) => dayOfStart(start) >= from)
     .map((start) => shiftStart(start, delta));
   return {
@@ -347,8 +348,8 @@ export async function splitEventSeries(
 
   const { userId } = input;
   const options: CreateItemWithClientOptions = { writer: USER_WRITER, actingUserId: userId, humanWriterUserId: userId };
-  const cancelledDays = await readCancelledDays(client, events.id, series);
-  const properties = newSeriesProperties(locked, from, delta, cancelledDays);
+  const cancelledStarts = await readCancelledStarts(client, events.id, series);
+  const properties = newSeriesProperties(locked, from, delta, cancelledStarts);
   const { calendarId } = locked;
   const createOptions = { ...options, allowedSystemKeys: SPLIT_COPIED_KEYS };
   const created = await withKeysCopiedFromSeries(SPLIT_COPIED_KEYS, () =>
@@ -367,6 +368,7 @@ export async function splitEventSeries(
 
   for (const occurrence of await lockOccurrencesFrom(client, events.id, seriesId, from)) {
     const propertiesPatch = repointPatch(occurrence, created.id, delta);
+    const chosen = await listPersonFields(client, occurrence.id);
     await withTimesInEventZone(() =>
       updateItemWithClient(
         client,
@@ -374,6 +376,8 @@ export async function splitEventSeries(
         { ...options, allowedSystemKeys: OCCURRENCE_PROPERTY_KEYS, systemOwnerProcess: CALENDAR_MODULE_ID },
       ),
     );
+    // The day moved with its series, which is no choice of a person for that day.
+    if (!chosen.has("schedule")) await removePersonFields(client, occurrence.id, ["schedule"]);
     const originalStart = movedOriginalStart(occurrence, delta);
     if (originalStart === null) continue;
     // `updateItemWithClient` takes a provider field only from the calendar sync and the calendar binding.

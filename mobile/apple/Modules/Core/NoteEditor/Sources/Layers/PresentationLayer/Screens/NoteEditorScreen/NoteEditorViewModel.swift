@@ -25,7 +25,7 @@ final class NoteEditorViewModel: ObservableObject {
     let focusTitle: Bool
     private let model: any NoteEditorScreenModel
     private let router: any NoteEditorRouting
-    private let onTextChanged: @MainActor (String) -> Void
+    private let onTextChanged: @MainActor (String, String?) -> Void
     private let isEditable: Bool
 
     // MARK: - Published Properties
@@ -49,7 +49,7 @@ final class NoteEditorViewModel: ObservableObject {
         focusTitle: Bool = false,
         model: any NoteEditorScreenModel,
         router: any NoteEditorRouting,
-        onTextChanged: @escaping @MainActor (String) -> Void,
+        onTextChanged: @escaping @MainActor (String, String?) -> Void,
         isEditable: Bool = true
     ) {
         self.variant = variant
@@ -98,8 +98,14 @@ final class NoteEditorViewModel: ObservableObject {
         send(.typing(typing))
     }
 
+    /// Whether the note takes `edit`: one that cannot be changed still opens its subpages, which changes nothing.
+    func takes(_ edit: NoteEditorBlockEdit) -> Bool {
+        if case .openPage = edit { return true }
+        return canEdit
+    }
+
     func edit(_ edit: NoteEditorBlockEdit) {
-        guard canEdit else { return }
+        guard takes(edit) else { return }
         send(.blocks(edit))
     }
 
@@ -165,13 +171,13 @@ final class NoteEditorViewModel: ObservableObject {
     private func route(_ effect: NoteEditorEffect) {
         switch effect {
         case .openPage(let pageId, let title, let focusTitle):
-            router.showPage(pageId: pageId, title: title, trail: trail + [state.title], focusTitle: focusTitle)
+            router.showPage(pageId: pageId, title: title, trail: trail + [state.ownTitle], focusTitle: focusTitle)
         case .pendingMark(let mark):
             guard canEdit else { return }
             requests += 1
             pendingMark = (mark, requests)
-        case .textChanged(let markdown):
-            onTextChanged(markdown)
+        case .textChanged(let markdown, let shown):
+            onTextChanged(markdown, shown)
         case .close:
             editingBlockId = nil
             pendingMark = nil

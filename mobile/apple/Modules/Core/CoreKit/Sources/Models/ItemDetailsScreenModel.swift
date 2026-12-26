@@ -160,6 +160,12 @@ public struct ItemDetailsState: Equatable, Sendable {
     public var saving = false
     /// Why the repeat of a closed occurrence of a repeating task cannot be changed here; `nil` when it can.
     public var repeatLock: RepeatLock?
+    /// Grows whenever another repeat is read, so an editor that is open can name the one it opened with.
+    public var repeatRevision = 0
+    /// Whether the person is reminded of the item: not of a task that is not in their day.
+    public var offersReminder = true
+    /// The move of the item to a project of another tenant.
+    public var move = ItemMoveView()
 
     public init(
         phase: ItemDetailsPhase = .loading,

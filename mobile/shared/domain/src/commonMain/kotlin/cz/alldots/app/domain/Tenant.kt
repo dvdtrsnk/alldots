@@ -8,3 +8,9 @@ sealed interface Tenant {
     /** The shared space with the id [id]. */
     data class Space(val id: String) : Tenant
 }
+
+/** The id of the shared space, or `null` for the personal tenant: how a value outside this module names a tenant. */
+val Tenant.spaceId: String? get() = (this as? Tenant.Space)?.id
+
+/** The tenant a [spaceId] names; `null` is the personal one. */
+fun tenantOf(spaceId: String?): Tenant = spaceId?.let { Tenant.Space(it) } ?: Tenant.Personal

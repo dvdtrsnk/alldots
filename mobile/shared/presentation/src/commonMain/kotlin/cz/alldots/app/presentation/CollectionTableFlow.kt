@@ -13,13 +13,15 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 
 /**
- * Editing the items of a collection from its table: one value set on one or more items, and one or more items moved
- * to the trash. A change is shown at once and written item by item, each with the version it was read at. An item whose
+ * Editing the items of a collection from its table: one value set on one or more items, and one or more items moved to
+ * the trash. A change is shown at once and written item by item, each with the version it was read at. An item whose
  * write is refused is shown as it was, unless a newer read replaced it meanwhile, and the others go on; the failure is
  * shown once. A change of an item this flow is still writing shows too and is written after it, with the version the
  * first write answers. A change or a deletion of an item another flow is writing waits for that write to end, because
- * it would carry the older version. What went through is one step of the undo center, whatever the number of items. A
- * status written to one project alone may be offered to the projects below it ([offers]).
+ * it would carry the older version. A change names what the person saw where the item holds something else by the time
+ * it is written, as another member may have written it meanwhile. What went through is one step of the undo center,
+ * whatever the number of items. A status written to one project alone may be offered to the projects below it
+ * ([offers]).
  */
 internal class CollectionTableFlow(
     private val host: FlowHost<CollectionState, CollectionEffect>,
@@ -32,11 +34,13 @@ internal class CollectionTableFlow(
     private val offers: CollectionCloseOffers? = null,
 ) {
     /**
-     * An item being written: as it is shown, the changes [writing] that are on their way, and those that came since.
-     * [statusAlone] is whether its status, when that is among the changes, was set on this one item.
+     * An item being written: as it is shown, the changes [writing] that are on their way, and those that came since
+     * with what the person saw in their place ([seen]). [statusAlone] is whether its status, when that is among the
+     * changes, was set on this one item.
      */
     private class Edited(var shown: CollectionItem, var writing: Map<String, FieldValue?>, var statusAlone: Boolean) {
         var waiting: Map<String, FieldValue?> = emptyMap()
+        var seen: Map<String, FieldValue?> = emptyMap()
 
         /** [read], which may be newer than [shown], with every change that is not answered yet. */
         fun over(read: CollectionItem): CollectionItem = read.changedBy(writing + waiting)
@@ -45,6 +49,7 @@ internal class CollectionTableFlow(
         fun take(): Map<String, FieldValue?> = waiting.also {
             writing = it
             waiting = emptyMap()
+            seen = emptyMap()
         }
     }
 
@@ -64,9 +69,10 @@ internal class CollectionTableFlow(
         when (action) {
             is CollectionAction.Table.SetText ->
                 if (action.propertyKey == database.title?.key) {
-                    set(action.itemIds, titleChange(database, action.text))
+                    set(action.itemIds, titleChange(database, action.text), action.typedOver(database))
                 } else {
-                    set(action.itemIds, typedChange(database, action.propertyKey, action.text))
+                    val change = typedChange(database, action.propertyKey, action.text)
+                    set(action.itemIds, change, action.typedOver(database))
                 }
             is CollectionAction.Table.SetNumber ->
                 set(action.itemIds, mapOf(action.propertyKey to action.number?.let { FieldValue.Number(it) }))
@@ -84,17 +90,19 @@ internal class CollectionTableFlow(
         }
     }
 
-    private fun set(ids: List<String>, changes: Map<String, FieldValue?>) =
-        changes.forEach { (key, value) -> set(ids, key) { value } }
+    private fun set(ids: List<String>, changes: Map<String, FieldValue?>, seen: Map<String, FieldValue?> = emptyMap()) =
+        changes.forEach { (key, value) -> set(ids, key, seen = seen) { value } }
 
     /**
      * Sets the property [key] of each of the items [ids] to what [valueOf] makes of the item with the changes that are
-     * not answered yet. [alone] is whether the change is of one item.
+     * not answered yet. [alone] is whether the change is of one item, and [seen] what the person saw in the property, by
+     * the id of each item that shows something else by now.
      */
     private fun set(
         ids: List<String>,
         key: String,
         alone: Boolean = ids.size == 1,
+        seen: Map<String, FieldValue?> = emptyMap(),
         valueOf: (CollectionItem) -> FieldValue?,
     ) {
         val current = loaded() ?: return
@@ -111,22 +119,27 @@ internal class CollectionTableFlow(
             val change = mapOf(key to valueOf(item))
             val now = edited.getValue(item.id)
             now.shown = item.changedBy(change)
+            if (key !in now.waiting) now.seen += key to if (item.id in seen) seen[item.id] else item.values[key]
             now.waiting += change
             if (key == PROJECT_STATUS_KEY) now.statusAlone = alone
         }
         val (busy, starting) = free.partition { writing.isWriting(it.id) }
-        afterWrites(busy) { set(it, key, alone, valueOf) }
+        val shown = busy.associate { it.id to it.values[key] } + seen
+        afterWrites(busy) { set(it, key, alone, shown, valueOf) }
         starting.forEach { item ->
             val change = mapOf(key to valueOf(item))
             edited[item.id] = Edited(item.changedBy(change), change, alone)
         }
         show(current.replacing((written + starting).associate { it.id to edited.getValue(it.id).shown }))
-        if (starting.isNotEmpty()) write(database, starting) { mapOf(key to valueOf(it)) }
+        val over = seen.mapValues { (_, value) -> mapOf(key to value) }
+        if (starting.isNotEmpty()) write(database, starting, over) { mapOf(key to valueOf(it)) }
     }
 
+    /** Writes what [changeOf] says to each of [items], over what the person [saw] in it, by the item's id. */
     private fun write(
         database: CollectionDatabase,
         items: List<CollectionItem>,
+        saw: Map<String, Map<String, FieldValue?>>,
         changeOf: (CollectionItem) -> Map<String, FieldValue?>,
     ) =
         start(items) {
@@ -136,15 +149,20 @@ internal class CollectionTableFlow(
                 for (item in items) {
                     var held = item
                     var change = changeOf(item)
+                    var seen = saw[item.id].orEmpty()
                     while (change.isNotEmpty()) {
                         val before = change.mapValues { (key, _) -> held.values[key] }
-                        val saved = save(database, held, change) ?: break
+                        val saved = save(database, held, change, seen) ?: break
                         undo?.let {
-                            undone += it.update(database, item.id, before)
-                            redone += it.update(database, item.id, change)
+                            undone += it.update(database, item.id, before, over = change)
+                            redone += it.update(database, item.id, change, over = before)
                         }
                         held = saved
-                        change = edited.getValue(item.id).take()
+                        val waited = edited.getValue(item.id).seen
+                        val next = edited.getValue(item.id).take()
+                        // Over this very write, the person saw what it wrote, however the server answers it.
+                        seen = waited + change.filterKeys { it in next }
+                        change = next
                     }
                     edited.remove(item.id)
                 }
@@ -156,19 +174,26 @@ internal class CollectionTableFlow(
             }
         }
 
-    /** Writes [change] of [held] and shows what came of it: the item as saved, or for `null` as it was before. */
+    /**
+     * Writes [change] of [held] and shows what came of it: the item as saved, or for `null` as it was before. The write
+     * names what the person saw ([seen]) when [held] holds something else there or was not read since its last write.
+     */
     private suspend fun save(
         database: CollectionDatabase,
         held: CollectionItem,
         change: Map<String, FieldValue?>,
+        seen: Map<String, FieldValue?>,
     ): CollectionItem? {
-        val answered = answer { writes.update(database, held.id, held.version, change) }
+        val over = change.keys.associateWith { if (it in seen) seen[it] else held.values[it] }
+            .takeIf { writing.showsAnswer(held) || seen.any { (key, value) -> value != held.values[key] } }
+        val answered = answer { writes.update(database, held.id, held.version, change, over) }
         currentCoroutineContext().ensureActive()
         val now = edited.getValue(held.id)
         // The answer of a write carries no relation targets, and one from the queue maybe the change alone, so it goes
         // over what the row shows.
         val saved = (answered as? Answer.Done)?.value
             ?.let { it.copy(values = held.changedBy(change).values + it.values) }
+        saved?.let(writing::answered)
         val next = saved?.changedBy(now.waiting) ?: held
         swap(now.shown, next)
         now.shown = next
@@ -227,6 +252,12 @@ internal class CollectionTableFlow(
         if (current.item(shown.id) == shown) show(current.replacing(mapOf(shown.id to next)))
     }
 }
+
+/** The values of the texts the person began to type over, by the id of the item. */
+private fun CollectionAction.Table.SetText.typedOver(database: CollectionDatabase): Map<String, FieldValue?> =
+    shown.mapNotNull { (id, text) ->
+        typedValue(database, propertyKey, text).entries.firstOrNull()?.let { id to it.value }
+    }.toMap()
 
 /** The loaded item [id]: a row of the list, or a project the tree knows besides them. */
 private fun CollectionLoaded.item(id: String): CollectionItem? =

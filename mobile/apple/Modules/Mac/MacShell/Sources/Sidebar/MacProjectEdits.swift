@@ -38,7 +38,8 @@ final class MacProjectEdits {
         running = [:]
     }
 
-    func rename(_ id: String, to title: String) { edit(id, .rename(title)) }
+    /// `shown` is the title the person began to type over, passed when the project has another one by now.
+    func rename(_ id: String, to title: String, over shown: String? = nil) { edit(id, .rename(title, shown: shown)) }
 
     func setPinned(_ id: String, _ isPinned: Bool) { edit(id, .setFlag(propertyKey: "pinned", isOn: isPinned)) }
 
@@ -65,7 +66,13 @@ final class MacProjectEdits {
 
     /// Moves the project to the trash after the person confirmed what goes with it.
     func trash(_ id: String, title: String) {
-        run(id) { [self] model, window in
+        let window = NSApp.keyWindow
+        track { [self] in
+            // A shared project ends for the others; until that is read, no item model is made.
+            let shared = MacSharedProjectDeletion(models: models, present: present)
+            guard await shared(id, title: title, over: window) == .ordinary else { return }
+            guard let (model, state) = await opened(id, over: window) else { return }
+            guard state.phase == .content else { return await tell(state.failure, over: window) }
             model.send(.deletion(.request))
             guard let asked = await reached(of: model, over: window, where: { $0.deletion?.loading == false })?.deletion
             else { return model.send(.deletion(.cancel)) }
@@ -103,13 +110,27 @@ private extension MacProjectEdits {
     func run(_ id: String, _ work: @escaping @MainActor (any ItemScreenModel, NSWindow?) async -> Void) {
         let model = models.makeItem(itemId: id, databaseKey: "projects")
         let window = NSApp.keyWindow
-        let edit = UUID()
-        running[edit] = Task { [self] in
-            defer { running[edit] = nil }
+        track { [self] in
             guard let state = await reached(of: model, over: window, where: { $0.phase != .loading }) else { return }
             guard state.phase == .content else { return await tell(state.failure, over: window) }
             await work(model, window)
         }
+    }
+
+    /// Keeps the task of an edit until it ends, so that `end` cancels it.
+    func track(_ work: @escaping @MainActor () async -> Void) {
+        let edit = UUID()
+        running[edit] = Task { [self] in
+            defer { running[edit] = nil }
+            await work()
+        }
+    }
+
+    /// A new item model of the project once it was read; nil when it did not come in time or the edit ended.
+    func opened(_ id: String, over window: NSWindow?) async -> (any ItemScreenModel, ItemState)? {
+        let model = models.makeItem(itemId: id, databaseKey: "projects")
+        guard let state = await reached(of: model, over: window, where: { $0.phase != .loading }) else { return nil }
+        return (model, state)
     }
 
     /// Sends `action` and answers the state once its write ended, nil when it failed, which the person is told.

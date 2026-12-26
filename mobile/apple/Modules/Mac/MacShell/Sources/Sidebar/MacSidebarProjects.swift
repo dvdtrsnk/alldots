@@ -117,6 +117,8 @@ private struct MacProjectRow: View {
     @State private var isTargeted = false
     @State private var isRenaming = false
     @State private var title = ""
+    /// The title the renaming began with.
+    @State private var original = ""
 
     // MARK: - Body
     var body: some View {
@@ -228,13 +230,20 @@ private extension MacProjectRow {
         .macButton(.rowIcon)
     }
 
+    func startRenaming() {
+        title = row.node.title
+        original = title
+        isRenaming = true
+    }
+
     var renameField: some View {
         TextField(text: $title) { Text("project.name", bundle: .module) }
             .textFieldStyle(.roundedBorder)
             .onSubmit {
                 isRenaming = false
                 let new = title.trimmingCharacters(in: .whitespacesAndNewlines)
-                if !new.isEmpty, new != row.node.title { shell.projectEdits.rename(row.id, to: new) }
+                guard !new.isEmpty, new != row.node.title else { return }
+                shell.projectEdits.rename(row.id, to: new, over: original == row.node.title ? nil : original)
             }
             .padding(10)
             .accessibilityIdentifier(MacShellIdentifiers.renameField)
@@ -248,8 +257,10 @@ private extension MacProjectRow {
             }
         }
         Divider()
+        Button { window.showSharing(projectId: row.id) } label: { Text("project.share", bundle: .module) }
+            .accessibilityIdentifier(MacShellIdentifiers.projectShare)
         Button { addSubproject() } label: { Text("project.newSubproject", bundle: .module) }
-        Button { title = row.node.title; isRenaming = true } label: { Text("project.rename", bundle: .module) }
+        Button { startRenaming() } label: { Text("project.rename", bundle: .module) }
         if let status = shell.projectStatus {
             Menu {
                 ForEach(status.options, id: \.key) { option in

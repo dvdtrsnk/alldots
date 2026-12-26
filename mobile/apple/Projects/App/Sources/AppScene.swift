@@ -6,7 +6,6 @@ import DesignSystem
 import HabitsFeature
 import JournalFeature
 import MailFeature
-import NavigatorUI
 import SempFeature
 import SleepFeature
 import SwiftUI
@@ -18,7 +17,6 @@ struct AppScene: View {
 
     // MARK: - Properties
     @StateObject private var composition: AppComposition
-    @State private var rootNavigator = Navigator(configuration: .init())
     @State private var selectedTab: AppTab
     /// Set by Semp's button of the tab bar and cleared at once, which moves the tab bar back to `selectedTab`.
     @State private var sempSelected = false
@@ -36,22 +34,13 @@ struct AppScene: View {
 
     // MARK: - Body
     var body: some View {
-        // NavigatorUI keeps the destination provider below in the root navigation state for as long as that state
-        // lives, and the root navigator is this view's state. So every closure here calls static functions and
-        // captures only the composition, which holds no root navigation state: capturing `self` would make the root
-        // navigation state keep itself, the composition and its Kotlin SDK alive after the window closes. The
-        // provider captures the composition weakly as well, because the environment holding the root navigator can
-        // outlive the window: AppKit kept a closed macOS window's tab bar environment, root navigator included, alive
-        // in SceneLifetimeTests.
         let composition = composition
-        let rootNavigator = $rootNavigator
         let selectedTab = $selectedTab
         let sempSelected = $sempSelected
         let itemZoom = itemZoom
         SessionGate(viewModel: SessionViewModel(model: composition.models.makeSession())) { user in
-            Self.tabs(
-                composition,
-                rootNavigator: rootNavigator.wrappedValue,
+            SceneTabs(
+                composition: composition,
                 selectedTab: selectedTab,
                 selection: SceneTab.selection(selectedTab, sempSelected: sempSelected, chat: composition.sempChat),
                 showsSempTab: showsSempTab
@@ -79,10 +68,6 @@ struct AppScene: View {
                     composition.preparedTabs.discard()
                     // The stacks of the ended session's tabs are gone; a tab shown again registers its new stack.
                     composition.navigation.reset()
-                    // The root navigator keeps the destination provider of the ended session, and NavigatorUI crashes
-                    // when the tabs of the next one replace it: freeing the old provider writes to the dictionary that
-                    // is being written.
-                    rootNavigator.wrappedValue = Navigator(configuration: .init())
                     // The chat of the ended session must not open again with the next one.
                     composition.sempChat.dismiss()
                     await composition.notifications?.signedOut()
@@ -119,103 +104,10 @@ private extension AppScene {
         #endif
     }
 
-    static func tabs(
-        _ composition: AppComposition,
-        rootNavigator: Navigator,
-        selectedTab: Binding<AppTab>,
-        selection: Binding<SceneTab>,
-        showsSempTab: Bool
-    ) -> some View {
-        // The banner sits above the tab view rather than in a top safe-area inset of it: iOS lays the tabs' navigation
-        // bars out under such an inset, so the banner covered their buttons.
-        VStack(spacing: 0) {
-            SyncStatusBanner(viewModel: SyncStatusViewModel(model: composition.models.makeSyncStatus()))
-            PauseChipHost(presenter: composition.pause, composition: composition)
-            TabView(selection: selection) {
-                Tab(value: SceneTab.area(.overview)) {
-                    Self.stack(.overview, composition) { OverviewTab.root(composition) }
-                } label: {
-                    Label("tab.overview", systemImage: "list.bullet.rectangle.fill")
-                }
-                .accessibilityIdentifier(AppIdentifiers.overviewTab)
-                Tab(value: SceneTab.area(.calendar)) {
-                    Self.stack(.calendar, composition) { CalendarTab.root(composition) }
-                } label: {
-                    // SF Symbols has no filled `calendar`, so the app brings its own.
-                    Label("tab.calendar", image: "calendar.fill")
-                }
-                .accessibilityIdentifier(AppIdentifiers.calendarTab)
-                Tab(value: SceneTab.area(.journal)) {
-                    Self.stack(.journal, composition) { JournalTab.root(composition) }
-                } label: {
-                    Label("tab.journal", systemImage: "book.fill")
-                }
-                .accessibilityIdentifier(AppIdentifiers.journalTab)
-                // Semp's button, which the system draws apart from the tabs at the trailing end of an iPhone's tab
-                // bar. It opens no page: the Semp bubble docks over it (`SempDock`) and takes its touches. Where the
-                // tab bar is a sidebar or a top bar (iPad, macOS) the bubble floats and the button is not shown.
-                Tab(value: SceneTab.semp, role: SceneTab.sempRole) {
-                    Color.clear
-                } label: {
-                    Label { Text("tab.semp") } icon: { SempButtonIcon() }
-                }
-                .hidden(!showsSempTab)
-                .accessibilityIdentifier(AppIdentifiers.sempTab)
-            }
-            .adaptiveTabNavigation()
-            // A closure, not a method reference: Swift 6.2.1 crashed reabstracting the actor-isolated opaque view
-            // method.
-            .onNavigationProvidedView(AppDestination.self) { [weak composition] destination in
-                if let composition {
-                    // Erased: the nested opaque type of the destinations crashed the Swift 6.2.1 compiler here.
-                    AnyView(Self.destinationView(destination, composition: composition))
-                }
-            }
-            .navigationRoot(rootNavigator)
-        }
-        .sempOverlay(composition)
-        .landsLaunchDot(showsSempTab)
-        .onAppear { composition.currentTab = selectedTab.wrappedValue }
-        .onChange(of: selectedTab.wrappedValue, initial: true) { _, tab in composition.bannerStyle.select(tab) }
-        .onChange(of: selectedTab.wrappedValue) { _, tab in composition.currentTab = tab }
-        .environment(\.bannerStyle, composition.bannerStyle)
-        .onReceive(composition.navigation.tabRequests) { tab in selectedTab.wrappedValue = tab }
-        // The screens of a space the person loses close, for as long as the tabs are on screen.
-        .task { await composition.watchLostSpaces() }
-        .modifier(LostSpaceNotice(presentation: composition.navigation.lostSpace))
-        // Once the first tab is on screen, the other tabs read their content ahead of being opened.
-        .task { await prepareOtherTabs(composition) }
-        // Signed in: a tapped notification opens.
-        .onReceive(composition.notificationArrivals) { composition.openTappedNotification() }
-    }
-
-    /// Cancelled when the tabs go away, as on signing out: nothing is made ahead for a session that ended.
-    static func prepareOtherTabs(_ composition: AppComposition) async {
-        guard (try? await Task.sleep(for: .milliseconds(300))) != nil else { return }
-        composition.preparedTabs.prepare(today: IsoDay.today())
-    }
-
-    /// One tab's navigation stack around `root`; the stack registers itself with the scene's navigation each time its
-    /// root appears.
-    static func stack<Root: View>(
-        _ tab: AppTab,
-        _ composition: AppComposition,
-        @ViewBuilder root: @escaping () -> Root
-    ) -> some View {
-        TabStack(tab: tab, composition: composition, root: root)
-    }
-
-    /// The view of `destination`; a sheet gets a Semp bubble of its own, because it covers the one of the scene.
-    static func destinationView(_ destination: AppDestination, composition: AppComposition) -> some View {
-        destinationContent(destination, composition: composition)
-            .sempSheetBubble(composition, enabled: destination.presentsAsSheet)
-            .coveredByLaterScreens(waitsForSheets: destination.space != nil)
-    }
-
     @ViewBuilder
     static func destinationContent(_ destination: AppDestination, composition: AppComposition) -> some View {
         switch destination {
-        case .pending, .profile, .sempProjectAgent, .sempSpaceRun, .sempStatus, .appBlockingSettings:
+        case .pending, .profile, .sempProjectAgent, .sempSpaceRun, .sempStatus, .appBlockingSettings, .projectSharing:
             ShellDestination(destination: destination, composition: composition)
         case .space(let spaceId, let name, let tab):
             SpaceDestination(spaceId: spaceId, name: name, tab: tab, composition: composition)
@@ -282,14 +174,15 @@ private extension AppScene {
             )
         case .pending, .profile, .space, .tasks, .details, .collection, .collectionItem, .itemSheet, .sleepPlan,
              .sleepNight, .notes, .inbox, .mailList, .mailThread, .mailFolders, .mailCompose, .projectMailSignals,
-             .sempProjectAgent, .sempSpaceRun, .sempStatus, .appBlockingSettings, .recordings, .transcript, .habits:
+             .sempProjectAgent, .sempSpaceRun, .sempStatus, .appBlockingSettings, .recordings, .transcript, .habits,
+             .projectSharing:
             EmptyView()
         }
     }
 
     /// The Mail screens, type-erased: with their cases inline the destination provider's result type grows so deep
-    /// that the Swift compiler crashes lowering the closure that `tabs` hands to NavigatorUI (the crash `tabs` already
-    /// notes for method references).
+    /// that the Swift compiler crashes lowering the closure that `SceneTabs` hands to NavigatorUI (the crash it
+    /// already notes for method references).
     static func mailView(_ destination: AppDestination, composition: AppComposition) -> AnyView {
         switch destination {
         case .mailList(let start, let title, let tab):
@@ -322,9 +215,20 @@ private extension AppScene {
             )
         case .pending, .profile, .space, .tasks, .details, .collection, .collectionItem, .itemSheet, .sleepPlan,
              .sleepNight, .calendars, .invitations, .newItem, .notes, .inbox, .sempProjectAgent, .sempSpaceRun,
-             .sempStatus, .appBlockingSettings, .recordings, .transcript, .calendarAgenda, .habits:
+             .sempStatus, .appBlockingSettings, .recordings, .transcript, .calendarAgenda, .habits, .projectSharing:
             AnyView(EmptyView())
         }
+    }
+}
+
+// MARK: - Destinations
+extension AppScene {
+
+    /// The view of `destination`; a sheet gets a Semp bubble of its own, because it covers the one of the scene.
+    static func destinationView(_ destination: AppDestination, composition: AppComposition) -> some View {
+        destinationContent(destination, composition: composition)
+            .sempSheetBubble(composition, enabled: destination.presentsAsSheet)
+            .coveredByLaterScreens(waitsForSheets: destination.space != nil)
     }
 }
 

@@ -132,6 +132,8 @@ public enum MacSettingsPage: Hashable, Codable, Sendable {
     /// One internet account; `id` is the id of its Mailboxes item.
     case internetAccount(id: String)
     case calendars
+    /// The invitations to projects that wait for an answer.
+    case projectInvitations
     case notifications
     case appearance
     case modules

@@ -59,6 +59,9 @@ export function hiddenEvent(event: RemoteEvent): RemoteEvent {
   };
 }
 
+/** One account decides a held deletion with its third pass. */
+const MAX_DECIDING_PASSES = 5;
+
 /** One sync pass of the account, as the worker runs it, against the fake provider; `batches` sets how it applies. */
 export async function runAccountSyncPass(
   pool: Pool,
@@ -71,6 +74,32 @@ export async function runAccountSyncPass(
     handleCalendarAccountSyncTask(pool, { accountItemId }, { adapters: fake.registry(), ...batches }),
   );
   if (result?.kind !== "applied") throw new Error(`The sync pass did not apply: ${result?.kind ?? "no result"}`);
+}
+
+/** The copies of space Events whose deletion the tenant's accounts hold, by their remote ids. */
+export async function listHeldCopies(adminPool: Pool, tenantId: string): Promise<string[]> {
+  const { rows } = await adminPool.query(
+    `SELECT remote_id FROM bound_event_remote_state
+      WHERE tenant_id = $1 AND base_snapshot ? 'goneSince' ORDER BY remote_id`,
+    [tenantId],
+  );
+  return z
+    .array(z.object({ remote_id: z.string() }))
+    .parse(rows)
+    .map((row) => row.remote_id);
+}
+
+/** Runs passes of a member's only account until it holds no deletion any more. */
+export async function runPassesUntilDecided(
+  adminPool: Pool,
+  pool: Pool,
+  person: { tenantId: string; accountId: string; fake: Pick<FakeCalendarProvider, "registry"> },
+): Promise<void> {
+  for (let passes = 0; passes < MAX_DECIDING_PASSES; passes += 1) {
+    await runAccountSyncPass(pool, person.tenantId, person.accountId, person.fake);
+    if ((await listHeldCopies(adminPool, person.tenantId)).length === 0) return;
+  }
+  throw new Error("The account's passes did not decide its held deletions");
 }
 
 /** The provider as a pass sees it that is not told of deletions; `afterFetch` runs once the calendar `work` answered. */
@@ -86,6 +115,29 @@ export function withoutDeletions(
         const changes = await adapter.fetchChanges(calendar, ...args);
         if (calendar.remoteId === "work") await afterFetch?.();
         return { ...changes, deletions: [] };
+      },
+    }),
+  };
+}
+
+/** The provider as a pass sees it that lists nothing; it answers for an event it is asked for, unless `answers` is false. */
+export function listingNothing(
+  fake: FakeCalendarProvider,
+  { answers = true }: { answers?: boolean } = {},
+): CalendarSyncAdapterRegistry {
+  const adapter = fake.adapter();
+  return {
+    imap: () => ({
+      ...adapter,
+      fetchChanges: async (...args) => ({
+        ...(await adapter.fetchChanges(...args)),
+        full: false,
+        upserts: [],
+        deletions: [],
+      }),
+      getEvent: async (...args) => {
+        if (!answers) throw new Error("The provider does not answer");
+        return adapter.getEvent(...args);
       },
     }),
   };
@@ -108,7 +160,10 @@ async function queuedJobs(adminPool: Pool, taskName: string, tenantId: string) {
   return z.array(queuedJobRow).parse(rows);
 }
 
-/** Runs the tenant's queued jobs of a task as the worker runs them; each leaves the queue. Answers how many ran. */
+/**
+ * Runs the tenant's queued jobs of a task as the worker runs them; each leaves the queue first, so a job of the same key
+ * that it queues stays. Answers how many ran.
+ */
 async function runQueuedJobs(
   adminPool: Pool,
   taskName: string,
@@ -117,9 +172,9 @@ async function runQueuedJobs(
 ): Promise<number> {
   const jobs = await queuedJobs(adminPool, taskName, tenantId);
   for (const job of jobs) {
-    await runInTenant(tenantId, () => handle(job.payload.payload));
     const removed = await adminPool.query("DELETE FROM graphile_worker._private_jobs WHERE id = $1", [job.id]);
     requireAffectedRows(removed, "queued job removal");
+    await runInTenant(tenantId, () => handle(job.payload.payload));
   }
   return jobs.length;
 }
@@ -132,6 +187,47 @@ export const runQueuedMergeProposalJobs = (adminPool: Pool, pool: Pool, tenantId
   runQueuedJobs(adminPool, CORE_TASK_NAMES.CALENDAR_MERGE_PROPOSALS, tenantId, (payload) =>
     handleCalendarMergeProposalsTask(pool, payload),
   );
+
+/** Passes that wait for an account of the tenant: the accounts' item ids, oldest first. */
+export async function queuedAccountSyncs(adminPool: Pool, tenantId: string): Promise<string[]> {
+  const jobs = await queuedJobs(adminPool, CORE_TASK_NAMES.CALENDAR_ACCOUNT_SYNC, tenantId);
+  return jobs.map(({ payload }) => z.object({ accountItemId: z.uuid() }).parse(payload.payload).accountItemId);
+}
+
+/** Runs the queued passes of the tenant as the worker runs them, each account against its own provider. */
+export const runQueuedAccountSyncs = (
+  adminPool: Pool,
+  pool: Pool,
+  tenantId: string,
+  adapters: CalendarSyncAdapterRegistry,
+): Promise<number> =>
+  runQueuedJobs(adminPool, CORE_TASK_NAMES.CALENDAR_ACCOUNT_SYNC, tenantId, async (payload) => {
+    await handleCalendarAccountSyncTask(pool, payload, { adapters });
+  });
+
+/** Runs the queued pushes of the space's Events, each against the provider of the account it goes to. */
+export const runQueuedBoundEventPushes = (
+  adminPool: Pool,
+  pool: Pool,
+  spaceId: string,
+  adapters: CalendarSyncAdapterRegistry,
+): Promise<number> =>
+  runQueuedJobs(adminPool, CORE_TASK_NAMES.CALENDAR_BOUND_EVENT_PUSH, spaceId, async (payload) => {
+    await handleCalendarBoundEventPushTask(pool, payload, { adapters });
+  });
+
+/** One registry for several accounts, which opens for each the adapter of its own provider. */
+export function adaptersOf(
+  accounts: readonly { accountId: string; fake: Pick<FakeCalendarProvider, "registry"> }[],
+): CalendarSyncAdapterRegistry {
+  return {
+    imap: (account) => {
+      const open = accounts.find(({ accountId }) => accountId === account.accountItemId)?.fake.registry().imap;
+      if (open === undefined) throw new Error("The account has no provider in this test");
+      return open(account);
+    },
+  };
+}
 
 /** The `calendarSpaceEventPairing` jobs of the space. */
 export const runQueuedPairingJobs = (adminPool: Pool, pool: Pool, spaceId: string): Promise<number> =>

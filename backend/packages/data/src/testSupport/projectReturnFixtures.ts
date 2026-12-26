@@ -1,0 +1,142 @@
+import { mkdtemp } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { Pool, PoolClient } from "pg";
+import { runAsSystem, runInSpace, runInTenant } from "@alldots/shared";
+import { createChokePoint } from "../chokePoint/chokePoint.js";
+import { addViewItem } from "../chokePoint/viewItemsStore.js";
+import { withTransaction } from "../db/pool.js";
+import { startProjectShareEnd } from "../projectTransfer/startProjectShareEnd.js";
+import type { ProjectTransfer } from "../projectTransfer/transferStore.js";
+import { activateMembership } from "../tenancy/membershipsStore.js";
+import { handleTenantPurgeTask } from "../tenancy/tenantPurgeJob.js";
+import type { FullProject } from "./projectMoveFixtures.js";
+import { newShareOwner, prepareShare, runTransferStrictly, type ShareOwner } from "./projectTransferFixtures.js";
+
+/**
+ * Adds to a full project what its fixture lacks of the parked tables: an edge between two rows that stay, of a relation
+ * that leaves, and a moved item picked by hand into a view that stays.
+ */
+export async function addParkedEdgeAndViewItem(pool: Pool, owner: ShareOwner, project: FullProject): Promise<void> {
+  const { cp } = owner.world;
+  await owner.world.run(async () => {
+    const { plants, staying, tasks } = project;
+    await cp.restoreItem(plants.databaseId, plants.rows.trashed);
+    await cp.createRelation({
+      relationPropertyId: plants.propertyIds.stock,
+      callerItemId: plants.rows.trashed,
+      targetItemId: staying.row,
+    });
+    await cp.softDeleteItem(plants.databaseId, plants.rows.trashed);
+    const view = await cp.createView({
+      databaseId: staying.databaseId,
+      type: "table",
+      name: "Picked by hand",
+      config: { sort: [], filters: null },
+    });
+    await withTransaction(pool, (client) => addViewItem(client, view.id, tasks.task));
+  });
+}
+
+/**
+ * A past event of the owner with a person, and a task of the project that was made of it and follows its people by a
+ * value link of a real rule; returns the task.
+ */
+export async function addTaskFollowingAnEvent(pool: Pool, owner: ShareOwner, project: FullProject): Promise<string> {
+  const { cp } = owner.world;
+  return owner.world.run(async () => {
+    const eventsId = owner.world.databaseId("events");
+    const tasksId = owner.world.databaseId("tasks");
+    const event = await cp.createItem({ databaseId: eventsId, properties: { name: "Fair", date: "2019-06-01" } });
+    const task = await cp.createItem({ databaseId: tasksId, properties: { name: "Follow up" } });
+    const relate = async (databaseId: string, key: string, callerItemId: string, targetItemId: string) => {
+      const property = await cp.getPropertyByKey(databaseId, key);
+      if (!property) throw new Error(`There is no property ${key}`);
+      await cp.createRelation({ relationPropertyId: property.id, callerItemId, targetItemId });
+    };
+    await relate(tasksId, "project", task.id, project.projects.sub);
+    await relate(eventsId, "people", event.id, project.contacts.person);
+    await relate(tasksId, "sourceEvents", task.id, event.id);
+    const { rows } = await pool.query<{ state: string }>(
+      "SELECT state FROM value_links WHERE item_id = $1 AND rule_key = 'taskPeopleFromEvent'",
+      [task.id],
+    );
+    if (rows[0]?.state !== "on") throw new Error("The task does not follow the event");
+    return task.id;
+  });
+}
+
+export interface SharedProject {
+  spaceId: string;
+  editor: ShareOwner;
+}
+
+/** Moves the project into its space as production does and makes a second person an editor of it. */
+export async function shareWithEditor(
+  adminPool: Pool,
+  pool: Pool,
+  owner: ShareOwner,
+  projectId: string,
+  editor?: ShareOwner,
+): Promise<SharedProject> {
+  const share = await prepareShare(adminPool, pool, owner, projectId);
+  await runTransferStrictly(pool, share.id);
+  const member = editor ?? (await newShareOwner(adminPool, pool));
+  await runInTenant(share.spaceTenantId, () =>
+    withTransaction(pool, (client) => activateMembership(client, share.spaceTenantId, member.userId, "editor")),
+  );
+  return { spaceId: share.spaceTenantId, editor: member };
+}
+
+export function endShare(pool: Pool, owner: ShareOwner, projectId: string, trash = false): Promise<ProjectTransfer> {
+  return runAsSystem("test", () => startProjectShareEnd(pool, { userId: owner.userId, projectId, trash }));
+}
+
+/** What a member of the space does, through the choke point, in a transaction of the space. */
+export function asEditor<T>(shared: SharedProject, work: () => Promise<T>): Promise<T> {
+  return runInSpace(shared.spaceId, { userId: shared.editor.userId, role: "editor" }, work);
+}
+
+export interface SpaceWorld {
+  cp: ReturnType<typeof createChokePoint>;
+  databaseId(moduleId: string): string;
+  query<T extends Record<string, unknown>>(sql: string, params?: unknown[]): Promise<T[]>;
+  transaction<T>(fn: (client: PoolClient) => Promise<T>): Promise<T>;
+}
+
+/** The space as the editor sees it. */
+export async function spaceWorld(pool: Pool, shared: SharedProject): Promise<SpaceWorld> {
+  const cp = createChokePoint(pool);
+  const databases = await asEditor(shared, () => cp.listDatabases());
+  return {
+    cp,
+    databaseId(moduleId) {
+      const found = databases.find((database) => database.ownerModuleId === moduleId);
+      if (!found) throw new Error(`The space has no database of ${moduleId}`);
+      return found.id;
+    },
+    transaction: (fn) => asEditor(shared, () => withTransaction(pool, fn)),
+    async query<T extends Record<string, unknown>>(sql: string, params: unknown[] = []) {
+      return asEditor(shared, async () => (await pool.query<T>(sql, params)).rows);
+    },
+  };
+}
+
+export async function purgeDeletedTenants(pool: Pool): Promise<void> {
+  const root = await mkdtemp(join(tmpdir(), "alldots-return-purge-"));
+  await handleTenantPurgeTask(pool, { files: join(root, "files"), mailAttachments: join(root, "mail") });
+}
+
+/** How many rows of the tenant each table of the choke point holds. */
+export async function rowCounts(adminPool: Pool, tenantId: string): Promise<Record<string, number>> {
+  const counts: Record<string, number> = {};
+  for (const table of ["items", "databases", "properties", "relation_definitions", "item_relations", "views"]) {
+    // The names of this list are what is interpolated.
+    const { rows } = await adminPool.query<{ n: number }>(
+      `SELECT count(*)::int AS n FROM ${table} WHERE tenant_id = $1`,
+      [tenantId],
+    );
+    counts[table] = rows[0]?.n ?? 0;
+  }
+  return counts;
+}

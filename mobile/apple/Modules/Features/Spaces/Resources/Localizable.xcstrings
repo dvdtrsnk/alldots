@@ -252,7 +252,7 @@
         "cs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Váš odkaz je aktivní od %@."
+            "value" : "Tvůj odkaz je aktivní od %@."
           }
         }
       }
@@ -268,7 +268,7 @@
         "cs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Máte aktivní odkaz."
+            "value" : "Máš aktivní odkaz."
           }
         }
       }
@@ -316,7 +316,7 @@
         "cs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Nemáte žádný odkaz."
+            "value" : "Nemáš žádný odkaz."
           }
         }
       }
@@ -332,7 +332,7 @@
         "cs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Tato adresa se zobrazí jen teď. Zkopírujte ji nebo se přihlaste k odběru, než stránku opustíte."
+            "value" : "Tato adresa se zobrazí jen teď. Zkopíruj ji nebo se přihlas k odběru, než stránku opustíš."
           }
         }
       }
@@ -364,7 +364,7 @@
         "cs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Nahradit váš odkaz? Starý odkaz přestane fungovat."
+            "value" : "Nahradit tvůj odkaz? Starý odkaz přestane fungovat."
           }
         }
       }
@@ -396,7 +396,7 @@
         "cs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Zrušit váš odkaz? Kalendáře, které jej používají, se přestanou aktualizovat."
+            "value" : "Zrušit tvůj odkaz? Kalendáře, které jej používají, se přestanou aktualizovat."
           }
         }
       }
@@ -1053,6 +1053,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Příliš mnoho požadavků. Zkus to za chvíli."
+          }
+        }
+      }
+    },
+    "spaces.refusal.transferRunning" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Projekt se právě přesouvá. Zkus to za chvíli."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The project is being moved right now. Try again in a moment."
           }
         }
       }

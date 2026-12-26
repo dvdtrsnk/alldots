@@ -7,6 +7,7 @@ import cz.alldots.app.domain.CollectionWrites
 import cz.alldots.app.domain.FindRelationTargets
 import cz.alldots.app.domain.PropertyKind
 import cz.alldots.app.domain.RepositoryResult
+import cz.alldots.app.domain.ShownTarget
 import cz.alldots.app.domain.holdsSeveral
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
@@ -73,10 +74,10 @@ internal class ItemPickerFlow(
         chosen(ItemAction.Edit.AddTarget(relation.key, targetId))
     }
 
-    /** Points the relation [key] at [targetId]. */
-    suspend fun target(key: String, targetId: String): RepositoryResult<Any?> {
+    /** Points the relation [key] at [targetId], where the person saw the target [shown]. */
+    suspend fun target(key: String, targetId: String, shown: ShownTarget?): RepositoryResult<Any?> {
         if (database()?.holdsSeveral(key) == true) return writes.link(itemId, key, targetId)
-        val set = writes.setRelation(itemId, key, targetId)
+        val set = writes.setRelation(itemId, key, targetId, shown)
         val refused = set is RepositoryResult.Failure && set.kind == FailureKind.REJECTED
         return if (refused) writes.link(itemId, key, targetId) else set
     }

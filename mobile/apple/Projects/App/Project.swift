@@ -108,6 +108,7 @@ let project = Project(
                 .project(target: "HabitsFeature", path: "../../Modules/Features/Habits"),
                 .project(target: "RecordingsFeature", path: "../../Modules/Features/Recordings"),
                 .project(target: "SleepFeature", path: "../../Modules/Features/Sleep"),
+                .project(target: "SharingFeature", path: "../../Modules/Features/Sharing"),
                 .project(target: "SpacesFeature", path: "../../Modules/Features/Spaces"),
                 .project(target: "InboxFeature", path: "../../Modules/Features/Inbox"),
                 .project(target: "TasksFeature", path: "../../Modules/Features/Tasks"),
@@ -168,6 +169,7 @@ let project = Project(
             sources: [
                 "UITests/**",
                 "Sources/AppIdentifiers.swift",
+                "../../Modules/Core/NoteEditor/Sources/NoteEditorIdentifiers.swift",
                 "../../Modules/Features/Account/Sources/AccountIdentifiers.swift",
                 "../../Modules/Features/Auth/Sources/AuthIdentifiers.swift",
                 "../../Modules/Features/Collections/Sources/CollectionsIdentifiers.swift",

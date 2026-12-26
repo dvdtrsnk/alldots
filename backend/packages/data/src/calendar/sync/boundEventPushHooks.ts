@@ -11,6 +11,7 @@ import type { PoolClient } from "pg";
 import { currentActingUserId, currentTenantScope } from "@alldots/shared";
 import type { ItemDeleteHook, ItemRestoreHook, ItemUpdateHook } from "../../chokePoint/hooks.js";
 import type { SystemWriterProcess, WriterKind } from "../../chokePoint/writerKind.js";
+import { isSpaceTenant } from "../../personalValues/personalContext.js";
 import { getCalendarWriteThrough } from "../../tenancy/membershipsStore.js";
 import type { ItemRow } from "../../types.js";
 import {
@@ -22,7 +23,13 @@ import {
 } from "../boundEventWriteGuard.js";
 import { listEventBindings, type SpaceEventBinding } from "../calendarBindingStore.js";
 import { enqueueCalendarBoundEventPush, enqueueCalendarSpaceEventPairing } from "./calendarAccountSyncEnqueue.js";
-import { recordBoundEventPushIntent, type BoundEventPushOperation } from "./boundEventPushStore.js";
+import { DAY_FIELDS, keysOf } from "./boundEventDayFields.js";
+import {
+  addPersonFields,
+  recordBoundEventPushIntent,
+  removePersonFields,
+  type BoundEventPushOperation,
+} from "./boundEventPushStore.js";
 
 /** What a binding with private details never sends. */
 export const PRIVATE_DETAIL_KEYS: readonly string[] = ["description", "url"];
@@ -73,6 +80,22 @@ async function pairAgain(client: PoolClient, eventId: string): Promise<void> {
   await enqueueCalendarSpaceEventPairing(client, scope.tenantId, { eventId });
 }
 
+/**
+ * Records which fields of an occurrence item of a space a person wrote last, for the sync to leave them when it settles
+ * the day: any writer adds those it changed, the calendar sync and the binding take theirs away.
+ */
+async function recordPersonFields(
+  client: PoolClient,
+  item: ItemRow,
+  isChanged: (key: string) => boolean,
+  isProviderState: boolean,
+): Promise<void> {
+  if (boundMasterIdOf(item) === item.id) return;
+  const fields = DAY_FIELDS.filter((field) => keysOf(field).some(isChanged));
+  if (fields.length === 0 || !(await isSpaceTenant(client))) return;
+  await (isProviderState ? removePersonFields : addPersonFields)(client, item.id, fields);
+}
+
 export const boundEventPushItemUpdateHook: ItemUpdateHook = async ({
   client,
   database,
@@ -81,12 +104,14 @@ export const boundEventPushItemUpdateHook: ItemUpdateHook = async ({
   previous,
   writer,
 }) => {
-  if (!isEventsDatabase(database) || isProviderStateWriter(writer.systemProcess)) return;
-  const changed = PUSHED_BOUND_EVENT_KEYS.filter(
-    (key) =>
-      Object.hasOwn(propertiesPatch, key) &&
-      (previous === undefined || !isDeepStrictEqual(previous[key] ?? null, item.properties[key] ?? null)),
-  );
+  if (!isEventsDatabase(database)) return;
+  const isChanged = (key: string): boolean =>
+    Object.hasOwn(propertiesPatch, key) &&
+    (previous === undefined || !isDeepStrictEqual(previous[key] ?? null, item.properties[key] ?? null));
+  const isProviderState = isProviderStateWriter(writer.systemProcess);
+  await recordPersonFields(client, item, isChanged, isProviderState);
+  if (isProviderState) return;
+  const changed = PUSHED_BOUND_EVENT_KEYS.filter(isChanged);
   if (changed.length === 0) return;
   const binding = await admittingBinding(client, item, writer.writerKind);
   if (binding === null) return;

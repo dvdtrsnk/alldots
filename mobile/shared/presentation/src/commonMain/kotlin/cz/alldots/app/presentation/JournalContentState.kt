@@ -51,6 +51,8 @@ data class JournalEventState(
     val projectName: String?,
     val projectColor: String?,
     val hasTranscript: Boolean,
+    /** The space of an event of a shared project. */
+    val spaceId: String? = null,
 )
 
 data class JournalBirthdayState(val id: String, val personName: String)

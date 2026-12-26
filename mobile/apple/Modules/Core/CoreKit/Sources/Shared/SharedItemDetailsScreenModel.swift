@@ -64,6 +64,9 @@ extension SharedItemDetailsScreenModel {
         mapped.url = state.url
         mapped.saving = state.saving
         mapped.repeatLock = state.repeatLock.map(repeatLock)
+        mapped.repeatRevision = Int(state.repeatRevision)
+        mapped.offersReminder = state.offersReminder
+        mapped.move = CoreKit.ItemMoveView(state.move)
         return mapped
     }
 
@@ -129,6 +132,7 @@ extension SharedItemDetailsScreenModel {
         case .deleted: .deleted
         case .showPerson(let effect): .showPerson(personId: effect.personId)
         case .sharedToSpace(let effect): .sharedToSpace(spaceId: effect.spaceId, eventId: effect.eventId)
+        case .moved(let effect): .moved(itemId: effect.itemId, spaceId: effect.spaceId)
         }
     }
 
@@ -178,11 +182,11 @@ extension ItemDetailsAction {
         case .dismissNotice: SharedSDK.ItemDetailsActionDismissNotice.shared
         case .loadChoices: SharedSDK.ItemDetailsActionLoadChoices.shared
         case .searchProjects(let text): SharedSDK.ItemDetailsActionSearchProjects(text: text)
-        case .setTitle(let title): SharedSDK.ItemDetailsActionSetTitle(title: title)
+        case .setTitle(let title, let shown): SharedSDK.ItemDetailsActionSetTitle(title: title, shown: shown)
         case .toggleDone: SharedSDK.ItemDetailsActionToggleDone.shared
         case .skip: SharedSDK.ItemDetailsActionSkip.shared
-        case .setDescription(let text): SharedSDK.ItemDetailsActionSetDescription(text: text)
-        case .setPlace(let text): SharedSDK.ItemDetailsActionSetPlace(text: text)
+        case .setDescription(let text, let shown): SharedSDK.ItemDetailsActionSetDescription(text: text, shown: shown)
+        case .setPlace(let text, let shown): SharedSDK.ItemDetailsActionSetPlace(text: text, shown: shown)
         case .setFlagged(let flagged): SharedSDK.ItemDetailsActionSetFlagged(flagged: flagged)
         case .setReminder(let reminder): SharedSDK.ItemDetailsActionSetReminder(reminder: reminder.shared)
         case .setDate(let date): SharedSDK.ItemDetailsActionSetDate(date: date)
@@ -192,7 +196,11 @@ extension ItemDetailsAction {
         case .setTimeTo(let time): SharedSDK.ItemDetailsActionSetTimeTo(time: time)
         case .setAllDay(let allDay): SharedSDK.ItemDetailsActionSetAllDay(allDay: allDay)
         case .setRepeat(let repeats): SharedSDK.ItemDetailsActionSetRepeat(repeat: repeats.shared)
-        case .setRepeatRule(let rule): SharedSDK.ItemDetailsActionSetRepeatRule(rule: rule.shared)
+        case .setRepeatRule(let rule, let revision):
+            SharedSDK.ItemDetailsActionSetRepeatRule(
+                rule: rule.shared,
+                revision: revision.map { KotlinInt(int: Int32($0)) }
+            )
         case .skipOccurrence: SharedSDK.ItemDetailsActionSkipOccurrence.shared
         case .setHabit(let tracked): SharedSDK.ItemDetailsActionSetHabit(on: tracked)
         case .setSeriesEnd(let date): SharedSDK.ItemDetailsActionSetSeriesEnd(date: date)
@@ -201,7 +209,8 @@ extension ItemDetailsAction {
         case .selectProject(let id): SharedSDK.ItemDetailsActionSelectProject(projectId: id)
         case .togglePerson(let id): SharedSDK.ItemDetailsActionTogglePerson(personId: id)
         case .removeFile(let id): SharedSDK.ItemDetailsActionRemoveFile(fileId: id)
-        case .setAssignees(let userIds): SharedSDK.ItemDetailsActionSetAssignees(userIds: userIds)
+        case .setAssignees(let userIds, let shown):
+            SharedSDK.ItemDetailsActionSetAssignees(userIds: userIds, shown: shown)
         case .setAlert(let minutes):
             SharedSDK.ItemDetailsActionSetAlert(minutes: minutes.map { KotlinInt(int: Int32($0)) })
         case .setTravel(let minutes):
@@ -213,7 +222,7 @@ extension ItemDetailsAction {
         case .relink(let value): SharedSDK.ItemDetailsActionRelink(value: value.shared)
         case .setStart(let date, let time): SharedSDK.ItemDetailsActionSetStart(date: date, time: time)
         case .setEnd(let date, let time): SharedSDK.ItemDetailsActionSetEnd(date: date, time: time)
-        case .setUrl(let url): SharedSDK.ItemDetailsActionSetUrl(url: url)
+        case .setUrl(let url, let shown): SharedSDK.ItemDetailsActionSetUrl(url: url, shown: shown)
         case .selectCalendar(let id): SharedSDK.ItemDetailsActionSelectCalendar(calendarId: id)
         case .delete: SharedSDK.ItemDetailsActionDelete.shared
         case .deleteFollowing: SharedSDK.ItemDetailsActionDeleteFollowing.shared
@@ -242,6 +251,8 @@ extension ItemDetailsAction {
         case .acceptMerge(let proposalId): SharedSDK.ItemDetailsActionAcceptMerge(proposalId: proposalId)
         case .dismissMerge(let proposalId): SharedSDK.ItemDetailsActionDismissMerge(proposalId: proposalId)
         case .dismissMergeRefusal: SharedSDK.ItemDetailsActionDismissMergeRefusal.shared
+        case .confirmMove: SharedSDK.ItemDetailsActionConfirmMove.shared
+        case .dismissMove: SharedSDK.ItemDetailsActionDismissMove.shared
         }
     }
 }

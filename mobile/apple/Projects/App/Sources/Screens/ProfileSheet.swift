@@ -1,5 +1,6 @@
 import AccountFeature
 import CoreKit
+import SharingFeature
 import SpacesFeature
 import SwiftUI
 
@@ -43,7 +44,18 @@ struct ProfileSheet: View {
         )
         let spacesRouter = AppSpacesRouter(path: path)
         NavigationStack(path: $path.pages) {
-            AccountScreenFactory.profile(makeModel: { [models] in models.makeProfile() }, router: router)
+            SharingScreenFactory.invitations(
+                style: .section,
+                makeModel: { [models] in models.makeProjectInvitations() },
+                router: AppSharingRouter(context: navigation),
+                content: { [models] invitations in
+                    AccountScreenFactory.profile(
+                        invitations: invitations,
+                        makeModel: { models.makeProfile() },
+                        router: router
+                    )
+                }
+            )
                 .toolbar {
                     ToolbarItem(placement: .navigation) {
                         Button { router.showDebugMenu() } label: {

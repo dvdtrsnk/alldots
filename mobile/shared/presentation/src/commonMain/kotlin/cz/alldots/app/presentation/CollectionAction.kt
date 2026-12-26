@@ -94,9 +94,15 @@ sealed interface CollectionAction {
         /**
          * Writes what the person typed into a text, long text, link, date, time or number property, read by the
          * property's kind: an empty text clears it, and one that is no such value changes nothing. Of the title, a
-         * blank text changes nothing.
+         * blank text changes nothing. [shown] is the text the person began to type over, by the id of each item that
+         * shows another one by now.
          */
-        data class SetText(override val itemIds: List<String>, val propertyKey: String, val text: String) : Edit
+        data class SetText(
+            override val itemIds: List<String>,
+            val propertyKey: String,
+            val text: String,
+            val shown: Map<String, String> = emptyMap(),
+        ) : Edit
 
         /** Writes a number property; `null` clears it. */
         data class SetNumber(override val itemIds: List<String>, val propertyKey: String, val number: Double?) : Edit

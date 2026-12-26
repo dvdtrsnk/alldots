@@ -23,7 +23,10 @@ import { detachUsersFromSpaces } from "./spaceMemberErasure.js";
 import { deleteSpaceEventBindings } from "../calendar/calendarBindingStore.js";
 import { deleteSpaceCalendarFeeds } from "./spaceCalendarFeedsStore.js";
 import { deleteInvitationsToAddress, deleteSpaceInvitations } from "./spaceInvitations.js";
+import { mayPurgeProjectSpace } from "../projectTransfer/projectSpaceRemnants.js";
+import { deleteOwnerTransfers } from "../projectTransfer/transferStore.js";
 import { orderTablesForPurge, type TableForeignKey } from "./tenantPurgeOrder.js";
+import { enqueueFormerMemberUnassign } from "../tasks/unassignFormerMember.js";
 
 /** Erases `deleting` tenants outside the choke point: bytes before rows, under per-tenant try-locks. */
 
@@ -309,6 +312,8 @@ async function finalise(ctx: PurgeContext): Promise<void> {
       await deleteUserMemberships(client, user.id);
       // After the memberships: accepting or sending an invitation locks the membership first.
       const spaceInvitations = await deleteInvitationsToAddress(client, email);
+      // A space has no users, so its own purge keeps the transfers that name it.
+      const projectTransfers = await deleteOwnerTransfers(client, user.id);
       logger.info(
         {
           tenantId: ctx.tenantId,
@@ -326,6 +331,7 @@ async function finalise(ctx: PurgeContext): Promise<void> {
             loginAttempts: loginAttempts ?? 0,
             invites: invites ?? 0,
             spaceInvitations,
+            projectTransfers,
           },
         },
         "tenant_purge_step",
@@ -401,6 +407,8 @@ async function purgeUnderLock(
       tenantId,
     ]);
     if (current.length === 0) return false;
+    // A write that reached a project space after its project left must not be erased.
+    if (!(await mayPurgeProjectSpace(pool, tenantId))) return false;
 
     await purgeTenant({ pool, tenantId, roots: [dirs.files, dirs.mailAttachments], signal, appleTokenRevoker });
     return true;
@@ -514,7 +522,9 @@ async function replayInTransaction(pool: Pool, tenantId: string): Promise<Exclud
       [tenantId],
     );
     for (const user of users) {
-      const stillOwned = await removeUserFromSpaces(client, user.id);
+      const stillOwned = await removeUserFromSpaces(client, user.id, (spaceId) =>
+        enqueueFormerMemberUnassign(client, spaceId, user.id),
+      );
       if (stillOwned.length > 0) throw new SpaceOwnershipPendingError(stillOwned);
     }
     await beginTenantDeletion(client, tenantId);

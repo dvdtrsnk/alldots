@@ -1,6 +1,6 @@
 ---
 name: finish
-description: Finish a feature branch of dvdtrsnk/alldots end to end on the Mac mini - rebase it onto develop before its first push, check what it changed locally (the full pipelines run in CI), push it through the Access Hub GitHub authorization by recreating its commits with the Git Data API, open the pull request against develop, follow the required checks and the code-review-bot to green, resolve review threads, merge, then clean up. Use when the user says the feature is done, asks to finish, land, merge, push or ship the branch, or invokes /finish.
+description: Finish a feature branch of dvdtrsnk/alldots end to end - rebase it onto develop before its first push, check what it changed locally (the full pipelines run in CI), push it (on the Mac mini through the Access Hub GitHub authorization by recreating its commits with the Git Data API, on the user's MacBook with git push over SSH), open the pull request against develop, follow the required checks and the code-review-bot to green, resolve review threads, merge, then clean up. Use when the user says the feature is done, asks to finish, land, merge, push or ship the branch, or invokes /finish.
 ---
 
 # Finish a feature branch
@@ -10,10 +10,10 @@ Trunk for feature work is `develop` (the repository's default branch).
 `develop -> main` promotion PR — **promotion is not part of this skill and you
 must never open, merge or push toward `main` here.**
 
-## This machine: GitHub only through Access Hub
+## Which machine: the Mac mini or the MacBook
 
-The skill runs on the user's Mac mini, and three facts about it shape every
-step from §4 on:
+Run `hostname` first. A bb thread can run on either Mac, and they push
+differently. On the user's Mac mini three facts shape every step from §4 on:
 
 - **Neither `git push` nor a local `gh` has GitHub credentials**, and none may
   be set up: credentials stay in Access Hub, never copied into a global
@@ -39,6 +39,13 @@ step from §4 on:
   and the branch ref then moves with an ordinary fast-forward. Hub `gh` reads
   the payload files from your worktree's git directory, which lies inside the
   main checkout's `.git` and so within reach of a process running there.
+
+On the user's MacBook (`hostname` contains `MacBook`) `origin` is
+`git@github.com:dvdtrsnk/alldots.git` and the user allows a plain `git push`
+over SSH, so §4 has its own short form there. The SSH key covers the git
+transport only: pull requests, checks, reviews and the merge still go through
+hub `gh`. Hub `gh` runs on the Mac mini even then and cannot read a file on the
+MacBook: replace `@<file>` with `@-` and pass the content in the call's `stdin`.
 
 ## The thread's preview is not yours to stop
 
@@ -69,7 +76,7 @@ below is chosen so that no command can destroy someone else's commits:
 - **Never delete or reset anything you did not create in this session.**
 - **Never work around Access Hub.** Do not use a token, a `git` credential, or
   a raw HTTP call outside the authorization. If an operation is refused, report
-  it.
+  it. The one exception is `git push` over SSH on the MacBook (§4).
 
 If a step seems to require breaking one of these, stop and ask the user.
 
@@ -195,7 +202,19 @@ the platform whose directory is the longest prefix of its path) and the
 conventions in `.bb/skills/`. Sweep for debug prints, commented-out code and
 files unrelated to this branch. Fix what you find and commit it.
 
-## 4. Push through the Git Data API
+## 4. Push
+
+On the MacBook, push over SSH and skip the rest of this section:
+
+```
+git push origin HEAD:refs/heads/<branch>
+```
+
+If GitHub rejects it as not a fast-forward, fetch the remote branch, merge it
+as in §2 and push again. Never force it. If `origin` is not the SSH URL or the
+key is refused, stop and tell the user.
+
+On the Mac mini, push through the Git Data API:
 
 1. Fetch what GitHub has, then plan the commits it lacks:
 

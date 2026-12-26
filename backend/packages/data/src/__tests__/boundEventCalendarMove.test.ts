@@ -30,7 +30,7 @@ vi.mock("../calendar/sync/boundEventSync.js", async (importOriginal) => {
   const original = await importOriginal<typeof import("../calendar/sync/boundEventSync.js")>();
   return {
     ...original,
-    // Ends the pass or push once the space's transaction that took the deleted master or single Event committed.
+    // Ends the pass once the space's transaction that took the deleted master or single Event committed.
     applyBoundChangeInSpace: async (...args: Parameters<typeof original.applyBoundChangeInSpace>) => {
       const outcome = await original.applyBoundChangeInSpace(...args);
       const [, { kind, live }] = args;
@@ -252,7 +252,7 @@ describe("the source member moves the event to another writable calendar of the 
     const eventId = await worlds.attachRemote(world, world.a, lunch("lunch"));
     world.a.fake.putEvent("feed", lunch("subscribed"));
     world.a.fake.deleteEvent("work", "lunch");
-    await worlds.pass(world.a);
+    await worlds.settle(world, [world.a]);
     expect((await worlds.stored(eventId)).properties.cancelled).toBe(true);
     expect(await bindingsBrief(world, eventId)).toEqual(["a work sourceOfTruth ended", "a feed observer ended"]);
   });
@@ -269,12 +269,12 @@ describe("what changes while the source member moves the event to another of the
   const WEEKLY = { icalUid: "weekly@provider.example" };
   const [DAY, SECOND_DAY, THIRD_DAY] = ["2026-12-09", "2026-12-16", "2026-12-23"] as const;
 
-  /** How the deletion of the old copy is met: by a pass, or by a push first; either may end once the space is written. */
+  /** How the deletion of the old copy is met: by a pass, or by a push first; the pass may end once the space is written. */
   const WAYS = [
     { way: "a pass", byPush: false, stops: false },
     { way: "a pass that stops after the space was written", byPush: false, stops: true },
-    { way: "a push", byPush: true, stops: false },
-    { way: "a push that stops after the space was written", byPush: true, stops: true },
+    { way: "a push before the pass", byPush: true, stops: false },
+    { way: "a push before the pass, which stops after the space was written", byPush: true, stops: true },
   ];
   type Way = (typeof WAYS)[number];
   const PASS_WAYS = WAYS.filter(({ byPush }) => !byPush);
@@ -316,17 +316,17 @@ describe("what changes while the source member moves the event to another of the
     runAccountSyncPass(pool, person.tenantId, person.accountId, { registry: () => withoutDeletions(person.fake) });
 
   /**
-   * The deletion of the old copy is met; `waitingId` is an item whose change waits. Everything queued then runs, and is
+   * The deletion of the old copy is met, by a pass the provider does not tell it when a push was first; `waitingId` is an
+   * item whose change waits. Everything queued then runs, and is
    * `refused` when that is what the pushes left are expected to end with.
    */
   async function meet(world: BoundWorld, { byPush, stops }: Way, waitingId: string, refused = false): Promise<void> {
     const { a } = world;
     if (byPush) {
       expect(await worlds.push(world, a, waitingId)).toEqual({ kind: "waiting", code: "remoteEventGone" });
-      await passWithoutDeletions(a);
     }
     mocks.stopsAfterMove = stops;
-    const met = byPush ? worlds.push(world, a, waitingId) : worlds.pass(a);
+    const met = byPush ? passWithoutDeletions(a) : worlds.pass(a);
     if (stops) await met.catch(() => undefined);
     else await met;
     expect(mocks.stopsAfterMove).toBe(false);
@@ -432,8 +432,7 @@ describe("what changes while the source member moves the event to another of the
     const expected = { ...ROOM, ...OLD, ...both };
     expect(await inSpace(eventId)).toEqual(expected);
     expect(atProvider(world, "moved")).toEqual(expected);
-    // A run that stops after the space was written loses the notification.
-    expect(await noticesOf(eventId)).toEqual(told && !way.stops ? TOLD : []);
+    expect(await noticesOf(eventId)).toEqual(told ? TOLD : []);
     expect(await worlds.personalEventCount(world.a, "Lunch")).toBe(0);
   });
 
@@ -651,6 +650,11 @@ describe("what changes while the source member moves the event to another of the
   });
 
   describe("a second copy that lived beside the source's", () => {
+    type Shape = (remoteId: string, fields: Parameters<typeof weekly>[1]) => ReturnType<typeof remoteEvent>;
+    const aSeries: Shape = (remoteId, fields) => weekly(remoteId, fields, WEEKLY);
+    const aSingleEvent: Shape = (remoteId, fields) => lunch(remoteId, { ...ROOM, ...fields });
+    const TEXT = { description: "Agenda", url: "https://agenda.example" };
+
     /** The second copy, paired with another time; the space then goes on without it. */
     async function pairedBeside(others: ReturnType<typeof remoteEvent>[] = []) {
       const { world, eventId: seriesId } = await shared(weekly("weekly", {}, WEEKLY), { others });
@@ -661,19 +665,19 @@ describe("what changes while the source member moves the event to another of the
     }
 
     /** The pass of another member's copy changes the time in the space, which queues no push. */
-    async function bringOursBySync(world: BoundWorld, seriesId: string): Promise<void> {
-      world.b.fake.putEvent("work", weekly("weekly-b", {}, WEEKLY));
+    async function bringOursBySync(world: BoundWorld, eventId: string, shape: Shape = aSeries): Promise<void> {
+      world.b.fake.putEvent("work", shape("copy-b", {}));
       await worlds.pass(world.b);
-      world.b.fake.putEvent("work", weekly("weekly-b", { ...OURS }, WEEKLY));
+      world.b.fake.putEvent("work", shape("copy-b", OURS));
       await worlds.pass(world.b);
-      expect(await inSpace(seriesId)).toMatchObject(OURS);
+      expect(await inSpace(eventId)).toMatchObject(OURS);
       expect(await worlds.pushes(world)).toEqual([]);
     }
 
     const sends = async (world: BoundWorld, itemId: string) =>
       expect(await worlds.push(world, world.a, itemId)).toMatchObject({ kind: "sent" });
 
-    it.each([
+    const MEANWHILE = [
       {
         what: "a push changed the source's copy",
         others: [],
@@ -705,20 +709,101 @@ describe("what changes while the source member moves the event to another of the
         others: [],
         meanwhile: bringOursBySync,
       },
-    ])("changes nothing in the space when $what", async ({ others, meanwhile }) => {
-      const { world, seriesId } = await pairedBeside(others);
-      await meanwhile(world, seriesId);
-      const before = [await worlds.stored(seriesId), ...(await worlds.occurrencesOf(seriesId))];
-      const days = await shown(world);
-      move(world, []);
-      await worlds.pass(world.a);
+    ];
 
-      expect([await worlds.stored(seriesId), ...(await worlds.occurrencesOf(seriesId))]).toEqual(before);
-      expect(await shown(world)).toEqual(days);
-      expect(await worlds.boundStates(world.a)).toEqual([
-        { calendar: "other", remoteId: "copy", spaceEventId: seriesId },
-      ]);
-    });
+    it.each(each(MEANWHILE, PASS_WAYS))(
+      "keeps the space's time, which the member is told once, when $what, met by $way",
+      async ({ others, meanwhile, ...way }) => {
+        const { world, seriesId } = await pairedBeside(others);
+        await meanwhile(world, seriesId);
+        const before = [await worlds.stored(seriesId), ...(await worlds.occurrencesOf(seriesId))];
+        const days = await shown(world);
+        move(world, []);
+        await meet(world, way, seriesId);
+
+        expect([await worlds.stored(seriesId), ...(await worlds.occurrencesOf(seriesId))]).toEqual(before);
+        expect(await shown(world)).toEqual(days);
+        expect(await worlds.boundStates(world.a)).toEqual([
+          { calendar: "other", remoteId: "copy", spaceEventId: seriesId },
+        ]);
+        expect(await noticesOf(seriesId)).toEqual(TOLD);
+      },
+    );
+
+    it.each(each([{ bySync: false }, { bySync: true }], PASS_WAYS))(
+      "keeps the space's time of a single Event, which the member is told once, met by $way, another member's sync: $bySync",
+      async ({ bySync, ...way }) => {
+        const { world, eventId } = await shared(aSingleEvent("lunch", {}));
+        world.a.fake.putEvent("other", aSingleEvent("copy", THEIRS));
+        await worlds.pass(world.a);
+        if (bySync) {
+          await bringOursBySync(world, eventId, aSingleEvent);
+        } else {
+          await worlds.edit(world, world.b, eventId, OURS);
+          await sends(world, eventId);
+        }
+        move(world, []);
+        await meet(world, way, eventId);
+
+        expect(await inSpace(eventId)).toEqual({ ...ROOM, ...OURS });
+        expect(await noticesOf(eventId)).toEqual(TOLD);
+      },
+    );
+
+    it.each(PASS_WAYS)(
+      "keeps the space's time, which the member is told once, when the two were paired beside another member's source, met by $way",
+      async (way) => {
+        const world = await worlds.newWorld();
+        const { a, b, space } = world;
+        const eventId = await worlds.attachRemote(world, b, aSingleEvent("lunch-b", {}));
+        a.fake.putEvent("work", aSingleEvent("lunch", {}));
+        await worlds.pass(a);
+        a.fake.putEvent("other", aSingleEvent("copy", {}));
+        await worlds.pass(a);
+        a.fake.putEvent("other", aSingleEvent("copy", THEIRS));
+        await worlds.pass(a);
+        await runAsSystem("test", () => leaveSpace(pool, space, b.userId));
+        expect(await worlds.active(world, eventId)).toEqual(["a work sourceOfTruth", "a other observer"]);
+        move(world, []);
+        await meet(world, way, eventId);
+
+        expect(await worlds.active(world, eventId)).toEqual(["a other sourceOfTruth"]);
+        expect(await inSpace(eventId)).toEqual({ ...ROOM, ...OLD });
+        expect(await noticesOf(eventId)).toEqual(TOLD);
+      },
+    );
+
+    it.each([
+      { what: "another title", paired: { name: "Theirs" }, told: true },
+      { what: "another rule", paired: { recurrenceRule: "FREQ=WEEKLY;INTERVAL=2" }, told: true },
+      { what: "another description that is shared", paired: { description: "Theirs" }, told: true },
+      { what: "another link that is shared", paired: { url: "https://theirs.example" }, told: true },
+      { what: "another private description", paired: { description: "Theirs" }, privateDetails: true, told: false },
+      { what: "another private link", paired: { url: "https://theirs.example" }, privateDetails: true, told: false },
+      { what: "what it was paired with", paired: {}, told: false },
+      { what: "what its own sync brought", paired: {}, brought: { name: "Theirs" }, told: false },
+      { what: "the time the space has", paired: THEIRS, ours: THEIRS, told: false },
+    ])(
+      "tells the member that the space's series stays: $told, when the copy has $what",
+      async ({ paired, brought, ours = {}, privateDetails = false, told }) => {
+        const { world, eventId } = await shared(aSeries("weekly", TEXT), { privateDetails });
+        world.a.fake.putEvent("other", aSeries("copy", { ...TEXT, ...paired }));
+        await worlds.pass(world.a);
+        if (brought !== undefined) {
+          world.a.fake.putEvent("other", aSeries("copy", { ...TEXT, ...brought }));
+          await worlds.pass(world.a);
+          expect((await worlds.stored(eventId)).properties).toMatchObject(brought);
+        }
+        await worlds.edit(world, world.b, eventId, { ...ROOF, name: "Ours", ...ours });
+        await sends(world, eventId);
+        const { properties } = await worlds.stored(eventId);
+        move(world, []);
+        await meet(world, BY_PASS, eventId);
+
+        expect((await worlds.stored(eventId)).properties).toEqual(properties);
+        expect(await noticesOf(eventId)).toEqual(told ? TOLD : []);
+      },
+    );
 
     it("wins over a time another member's sync brought when the push of another change waits to send it too", async () => {
       const { world, seriesId } = await pairedBeside();
@@ -750,7 +835,7 @@ describe("what changes while the source member moves the event to another of the
       const expected = { name: "Ours", ...ROOF, timeFrom: "09:00", timeTo: "09:30" };
       expect((await worlds.stored(seriesId)).properties).toMatchObject(expected);
       expect(world.a.fake.event("other", "copy").fields).toMatchObject(expected);
-      expect(await noticesOf(seriesId)).toEqual([]);
+      expect(await noticesOf(seriesId)).toEqual(TOLD);
     });
   });
 
@@ -845,7 +930,7 @@ describe("what changes while the source member moves the event to another of the
       expect(await inSpace(id)).toEqual(both);
       const exceptions = world.a.fake.events("other").filter(({ seriesRemoteId }) => seriesRemoteId !== null);
       expect(exceptions.map(({ fields }) => contentOf({ ...fields }))).toEqual(days.length === 0 ? [] : [both]);
-      expect(await noticesOf(id)).toEqual(told && !way.stops ? TOLD : []);
+      expect(await noticesOf(id)).toEqual(told ? TOLD : []);
     });
 
     it.each(
@@ -925,11 +1010,11 @@ describe("what changes while the source member moves the event to another of the
     );
 
     it.each([
-      { what: "both copies have an exception of", others: [exceptionOf("weekly", DAY)] },
-      { what: "only the new copy has an exception of", others: [] },
+      { what: "both copies have an exception of", others: [exceptionOf("weekly", DAY)], notices: 1 },
+      { what: "only the new copy has an exception of", others: [], notices: 0 },
     ])(
       "sends a waiting change of a day $what over a value a sync brought after the new copy got the exception",
-      async ({ others }) => {
+      async ({ others, notices }) => {
         const { world, eventId: seriesId } = await shared(weekly("weekly", {}, WEEKLY), { others });
         const itemId = others.length > 0 ? (await dayItem(seriesId, DAY)).id : await openDay(world, seriesId, DAY);
         for (const event of COPY) world.a.fake.putEvent("other", event);
@@ -948,7 +1033,7 @@ describe("what changes while the source member moves the event to another of the
 
         expect(await inSpace(itemId)).toEqual({ ...before, ...OURS });
         expect(atProvider(world, `moved-${DAY}`)).toEqual({ ...before, ...OURS });
-        expect(await noticesOf(itemId)).toEqual([]);
+        expect(await noticesOf(itemId)).toHaveLength(notices);
       },
     );
 
@@ -1219,7 +1304,7 @@ describe("a move while another space of the member's has an Event with the same 
     const otherEventId = await shareInOther(other);
 
     member.fake.deleteEvent("work", "lunch");
-    await worlds.pass(member);
+    await worlds.passUntilDecided(member);
 
     expect((await worlds.stored(eventId)).properties.cancelled).toBe(true);
     expect(await bindingsBrief(shared, eventId)).toEqual(["a work sourceOfTruth ended"]);
@@ -1299,7 +1384,7 @@ describe("a day of the series trashed after the provider changed it, before a pa
     expect(z.array(z.object({ id: z.uuid() })).parse(rows)).toEqual([{ id: item.id }]);
   });
 
-  it("comes to the space from a second copy whose member's source gave way to another member's", async () => {
+  it("comes to the trashed day, once it is restored, from a second copy whose member's source gave way", async () => {
     const world = await worlds.newWorld();
     const { a, b } = world;
     const seriesId = await worlds.attachRemote(world, a, weekly("weekly", {}, WEEKLY));
@@ -1322,10 +1407,18 @@ describe("a day of the series trashed after the provider changed it, before a pa
     a.fake.putEvent("other", exceptionOf("second", DAY, THEIRS, WEEKLY));
     await worlds.pass(a);
 
+    expect(await worlds.occurrencesOf(seriesId)).toEqual([]);
+
+    await worlds.restore(world, b, item.id);
+    for (let round = 0; round < 3; round += 1) {
+      await worlds.push(world, b, item.id);
+      await worlds.pass(b);
+      await worlds.pass(a);
+    }
+
     const [day, ...others] = await worlds.occurrencesOf(seriesId);
     expect(others).toEqual([]);
-    expect(day).toMatchObject({ properties: THEIRS });
-    expect(day?.id).not.toBe(item.id);
+    expect(day).toMatchObject({ id: item.id, properties: THEIRS });
   });
 });
 
@@ -1347,6 +1440,7 @@ describe("the source member deletes the event", () => {
       for (const calendar of calendars) world.a.fake.deleteEvent(calendar, "lunch");
       await worlds.pass(world.a);
     }
+    await worlds.passUntilDecided(world.a);
 
     expect((await worlds.stored(eventId)).properties.cancelled).toBe(true);
     expect((await worlds.bindings(world, eventId)).map((binding) => binding.state)).toEqual(
@@ -1391,6 +1485,7 @@ describe("the source member deletes the event", () => {
   it("waits for another member's pass that is about to write the Event, and then cancels", async () => {
     const { world, eventId } = await attachedLunch();
     world.a.fake.deleteEvent("work", "lunch");
+    await worlds.holdDeletions(world.a);
     world.b.fake.putEvent("work", lunch("lunch-b", { place: "Roof" }, "lunch-b-2"));
 
     const { parkedSeen, waited, parked, outcome } = await actWhileParked(
@@ -1414,6 +1509,7 @@ describe("the source member deletes the event", () => {
   it("does not deadlock with another member's pass that takes its binding before it writes the Event", async () => {
     const { world, eventId } = await attachedLunch();
     world.a.fake.deleteEvent("work", "lunch");
+    await worlds.holdDeletions(world.a);
     world.b.fake.putEvent("work", lunch("lunch-b", { place: "Roof" }, "lunch-b-2"));
     const { rows } = await admin.query("SELECT id FROM space_event_bindings WHERE event_id = $1 AND user_id = $2", [
       eventId,

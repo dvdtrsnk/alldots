@@ -239,7 +239,7 @@ describe("PATCH /api/tasks/series/:seriesId (issue #1667)", () => {
     await expect(patchSeries(randomUUID(), { timeFrom: "08:00" })).rejects.toBeInstanceOf(NotFoundError);
     const { seriesId, currentId } = await series();
     await runInTenant(tenant, () =>
-      createTaskRecurrenceClearRouteHandler(pool)({ params: { id: currentId }, body: undefined, identity }),
+      createTaskRecurrenceClearRouteHandler(pool)({ params: { id: currentId }, body: undefined, req: {}, identity }),
     );
     await expect(patchSeries(seriesId, { timeFrom: "08:00" })).rejects.toBeInstanceOf(NotFoundError);
     expect((await refusal(patchSeries("nope", { timeFrom: "08:00" }))).details).toEqual({ field: "seriesId" });

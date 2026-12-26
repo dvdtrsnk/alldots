@@ -14,6 +14,8 @@ struct FieldRowView: View {
 
     // MARK: - State
     @State private var draft = ""
+    /// The text the typing began over. One the person did not touch is not saved over a newer one.
+    @State private var original = ""
     @State private var isPickingMembers = false
     @FocusState private var focused: Bool
     @Environment(\.memberPicker)
@@ -38,17 +40,18 @@ struct FieldRowView: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(CollectionsIdentifiers.fieldPrefix + field.propertyKey)
-        .onAppear { draft = FieldRowView.draft(of: field.content, format: format) }
+        .onAppear { show(field.content) }
         .onChange(of: field.content) { _, content in
-            if !focused { draft = FieldRowView.draft(of: content, format: format) }
+            if !focused { show(content) }
         }
         .onChange(of: focused) { _, isFocused in
-            if !isFocused { commitText() }
+            if isFocused { original = draft } else { commitText() }
         }
         .onDisappear(perform: commitText)
         .sheet(isPresented: $isPickingMembers) {
-            memberPicker(FieldRowView.memberIds(of: field.content)) { picked in
-                send(.edit(.setMembers(propertyKey: field.propertyKey, userIds: picked)))
+            let opened = FieldRowView.memberIds(of: field.content)
+            memberPicker(opened) { picked in
+                send(.edit(.setMembers(propertyKey: field.propertyKey, userIds: picked, shown: opened)))
             }
         }
     }
@@ -139,13 +142,20 @@ private extension FieldRowView {
         .onSubmit { focused = false }
     }
 
-    /// Sends the draft when it differs from the stored value; a draft that is not a number reverts to the stored value.
+    /// Sends the draft when the person changed it and it differs from the stored value; one they did not touch or that
+    /// is not a number reverts to the stored value.
     func commitText() {
-        if let edit = FieldRowView.edit(saving: draft, into: field, format: format) {
+        if draft != original, let edit = FieldRowView.edit(saving: draft, over: original, into: field, format: format) {
+            original = draft
             send(.edit(edit))
         } else {
-            draft = FieldRowView.draft(of: field.content, format: format)
+            show(field.content)
         }
+    }
+
+    func show(_ content: FieldContent) {
+        draft = FieldRowView.draft(of: content, format: format)
+        original = draft
     }
 
     var choiceMenu: some View {
@@ -275,13 +285,23 @@ extension FieldRowView {
 extension FieldRowView {
 
     /// The edit that saves `draft` as the value of `field`; nil when it equals the stored value or is not a number.
-    /// An empty number draft clears the value.
-    static func edit(saving draft: String, into field: FieldView, format: FieldFormat) -> ItemAction.Edit? {
-        guard draft != FieldRowView.draft(of: field.content, format: format) else { return nil }
-        guard field.kind == .number else { return .setText(propertyKey: field.propertyKey, text: draft) }
+    /// An empty number draft clears the value. The edit names `original`, the text the typing began over, when the
+    /// stored value is another by now.
+    static func edit(
+        saving draft: String,
+        over original: String? = nil,
+        into field: FieldView,
+        format: FieldFormat
+    ) -> ItemAction.Edit? {
+        let stored = FieldRowView.draft(of: field.content, format: format)
+        guard draft != stored else { return nil }
+        let shown = original == stored ? nil : original
+        guard field.kind == .number else {
+            return .setText(propertyKey: field.propertyKey, text: draft, shown: shown)
+        }
         let trimmed = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed.isEmpty { return .setNumber(propertyKey: field.propertyKey, number: nil) }
+        if trimmed.isEmpty { return .setNumber(propertyKey: field.propertyKey, number: nil, shown: shown) }
         guard let number = Double(trimmed.replacingOccurrences(of: ",", with: ".")), number.isFinite else { return nil }
-        return .setNumber(propertyKey: field.propertyKey, number: number)
+        return .setNumber(propertyKey: field.propertyKey, number: number, shown: shown)
     }
 }

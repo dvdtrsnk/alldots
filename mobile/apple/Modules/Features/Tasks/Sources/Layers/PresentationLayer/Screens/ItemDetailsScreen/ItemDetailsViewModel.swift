@@ -24,6 +24,8 @@ final class ItemDetailsViewModel: ObservableObject {
     @Published private(set) var drafts: [Field: String] = [:]
 
     // MARK: - Properties
+    /// What each field with a draft showed when its person began to type.
+    private var shown: [Field: String] = [:]
     /// Set while the sheet waits for the answer to `askingScope` before it closes.
     private var closesAfterScope = false
     /// The field whose change waits for the answer to `askingScope`.
@@ -58,6 +60,7 @@ final class ItemDetailsViewModel: ObservableObject {
     }
 
     func type(_ text: String, into field: Field) {
+        if drafts[field] == nil { shown[field] = self.text(field) }
         drafts[field] = text
     }
 
@@ -108,10 +111,11 @@ extension ItemDetailsViewModel {
             }
         }
 
-        func edit(_ text: String) -> ItemDetailsAction {
+        /// `shown` is what the field showed when typing began, when the item holds something else by now.
+        func edit(_ text: String, shown: String?) -> ItemDetailsAction {
             switch self {
-            case .title: .setTitle(text)
-            case .place: .setPlace(text)
+            case .title: .setTitle(text, shown: shown)
+            case .place: .setPlace(text, shown: shown)
             case .privateNote: .setPrivateNote(text)
             }
         }
@@ -133,11 +137,12 @@ private extension ItemDetailsViewModel {
     func submit(_ field: Field) -> Bool {
         if waiting == field { return true }
         guard let typed = drafts[field] else { return false }
-        guard typed != model.state[keyPath: field.value] else {
+        let current = model.state[keyPath: field.value]
+        guard typed != current else {
             drafts[field] = nil
             return false
         }
-        model.send(field.edit(typed))
+        model.send(field.edit(typed, shown: shown[field].flatMap { $0 == current ? nil : $0 }))
         guard model.state.askingScope else {
             written(field)
             return false
@@ -158,6 +163,7 @@ private extension ItemDetailsViewModel {
         case .deleted: deleted = true
         case .showPerson(let personId): router?.showPerson(personId: personId)
         case .sharedToSpace(let spaceId, let eventId): router?.showSharedEvent(spaceId: spaceId, eventId: eventId)
+        case .moved: break
         }
     }
 }

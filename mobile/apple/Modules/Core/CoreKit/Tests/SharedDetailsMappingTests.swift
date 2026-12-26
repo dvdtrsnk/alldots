@@ -180,6 +180,26 @@ final class SharedDetailsMappingTests: XCTestCase {
 
     // MARK: - Podrobnosti actions and effects
     @MainActor
+    func testDetailsMapsTheReminderOfferAndTheMove() {
+        let plain = Details.state(detailsState(.content))
+        XCTAssertTrue(plain.offersReminder)
+        XCTAssertEqual(plain.move, CoreKit.ItemMoveView())
+        let other = Details.state(detailsState(.content, offersReminder: false, working: true))
+        XCTAssertFalse(other.offersReminder)
+        XCTAssertEqual(other.move, CoreKit.ItemMoveView(working: true))
+        XCTAssertTrue(Details.action(.confirmMove) is SharedSDK.ItemDetailsActionConfirmMove)
+        XCTAssertTrue(Details.action(.dismissMove) is SharedSDK.ItemDetailsActionDismissMove)
+        XCTAssertEqual(
+            Details.effect(SharedSDK.ItemDetailsEffectMoved(itemId: "t1", spaceId: "s1")),
+            .moved(itemId: "t1", spaceId: "s1")
+        )
+        XCTAssertEqual(
+            Details.effect(SharedSDK.ItemDetailsEffectMoved(itemId: "t1", spaceId: nil)),
+            .moved(itemId: "t1", spaceId: nil)
+        )
+    }
+
+    @MainActor
     func testDetailsMapsTheActionsWithoutAnArgument() {
         XCTAssertTrue(Details.action(.retry) is SharedSDK.ItemDetailsActionRetry)
         XCTAssertTrue(Details.action(.dismissNotice) is SharedSDK.ItemDetailsActionDismissNotice)
@@ -274,6 +294,24 @@ final class SharedDetailsMappingTests: XCTestCase {
     }
 }
 
+// MARK: - Typed over
+extension SharedDetailsMappingTests {
+
+    @MainActor
+    func testDetailsMapsTheTextAFieldShowedWhenTypingBegan() throws {
+        for shown in [nil, "Old"] {
+            let title = Details.action(.setTitle("A", shown: shown))
+            XCTAssertEqual(try XCTUnwrap(title as? SharedSDK.ItemDetailsActionSetTitle).shown, shown)
+            let description = Details.action(.setDescription("A", shown: shown))
+            XCTAssertEqual(try XCTUnwrap(description as? SharedSDK.ItemDetailsActionSetDescription).shown, shown)
+            let place = Details.action(.setPlace("A", shown: shown))
+            XCTAssertEqual(try XCTUnwrap(place as? SharedSDK.ItemDetailsActionSetPlace).shown, shown)
+            let url = Details.action(.setUrl("A", shown: shown))
+            XCTAssertEqual(try XCTUnwrap(url as? SharedSDK.ItemDetailsActionSetUrl).shown, shown)
+        }
+    }
+}
+
 // MARK: - Reminder
 extension SharedDetailsMappingTests {
 
@@ -299,6 +337,7 @@ extension SharedDetailsMappingTests {
         XCTAssertEqual(Details.state(detailsState(.content, repeat: .weekly, skipped: true)).repeatLock, .skipped)
         XCTAssertEqual(Details.state(detailsState(.content, repeat: .weekly, missed: true)).repeatLock, .missed)
         XCTAssertNil(Details.state(detailsState(.content, repeat: .weekly)).repeatLock)
+        XCTAssertEqual(Details.state(detailsState(.content, repeat: .weekly)).repeatRevision, 3)
         XCTAssertNil(Details.state(detailsState(.content, done: true)).repeatLock)
     }
 

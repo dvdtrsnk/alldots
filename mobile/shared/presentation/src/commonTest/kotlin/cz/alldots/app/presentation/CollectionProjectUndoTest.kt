@@ -2,6 +2,7 @@ package cz.alldots.app.presentation
 
 import cz.alldots.app.domain.ProjectMoveOutcome
 import cz.alldots.app.domain.RepositoryResult
+import cz.alldots.app.domain.ShownTarget
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runCurrent
@@ -27,6 +28,11 @@ class CollectionProjectUndoTest : ProjectSectionsTestBase() {
 
         assertEquals(listOf(UndoKind.MOVE_ITEM), kinds)
         assertEquals(listOf<Pair<String, String?>>("p4" to "p2", "p4" to null, "p4" to "p2"), fake.projectMoves)
+        assertEquals<List<ShownTarget?>>(
+            listOf(ShownTarget("p2"), ShownTarget(null)),
+            fake.shownTargets.drop(1),
+            "Undo and redo each name where the other step left the project",
+        )
         vm.close()
     }
 }

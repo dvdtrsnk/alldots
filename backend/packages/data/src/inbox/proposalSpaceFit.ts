@@ -88,6 +88,7 @@ export const SPACE_CONFIRM_DATABASES: ReadonlyMap<string, SpaceDatabaseFields> =
         ],
         contact: ["phone", "email"],
         phones: null,
+        emails: null,
         birthday: null,
         birthdayYearKnown: null,
       },

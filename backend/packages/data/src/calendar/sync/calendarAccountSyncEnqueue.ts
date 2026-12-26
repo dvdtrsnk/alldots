@@ -138,8 +138,8 @@ export function calendarSpaceEventPairingJobKey(spaceId: string, target: SpaceEv
 
 /**
  * Called in the space's scope, in the transaction that recorded what the job reads: the space Event's `sourceOfTruth`
- * binding, its restore, or the member's active membership. `{ eventId }` pairs the members' copies of one space Event,
- * `{ userId }` one member's copies of every space Event.
+ * binding or its end, the Event's restore or return, or the member's active membership. `{ eventId }` pairs the
+ * members' copies of one space Event, `{ userId }` one member's copies of every space Event.
  */
 export async function enqueueCalendarSpaceEventPairing(
   client: Queryable,

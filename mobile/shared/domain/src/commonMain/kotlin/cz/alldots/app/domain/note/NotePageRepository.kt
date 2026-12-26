@@ -88,5 +88,9 @@ interface NotePageRepository {
      */
     suspend fun restoreSubpages(pageItemIds: List<String>): RepositoryResult<Unit>
 
-    suspend fun rename(pageItemId: String, title: String): RepositoryResult<Unit>
+    /**
+     * Gives the page [title]. [over] is the title the person saw: in a space the name is refused when another member
+     * gave the page a different one.
+     */
+    suspend fun rename(pageItemId: String, title: String, over: String? = null): RepositoryResult<Unit>
 }

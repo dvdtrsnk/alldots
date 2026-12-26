@@ -902,7 +902,7 @@
         "cs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Zobrazí to v Dnes a v kalendáři. Tuto volbu vidíte jen vy."
+            "value" : "Zobrazí to v Dnes a v kalendáři. Tuto volbu vidíš jen ty."
           }
         },
         "en" : {
@@ -1062,7 +1062,7 @@
         "cs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Událost opustí váš osobní kalendář v Alldots a zastoupí ji událost v prostoru."
+            "value" : "Událost opustí tvůj osobní kalendář v Alldots a zastoupí ji událost v prostoru."
           }
         },
         "en" : {
@@ -1350,7 +1350,7 @@
         "cs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Tyto hodnoty vidíte jen vy."
+            "value" : "Tyto hodnoty vidíš jen ty."
           }
         },
         "en" : {
@@ -1398,7 +1398,7 @@
         "cs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Přečtete si ji jen vy"
+            "value" : "Přečteš si ji jen ty"
           }
         },
         "en" : {
@@ -4390,7 +4390,7 @@
         "cs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Událost opustí váš osobní kalendář v Alldots a přesune se do prostoru."
+            "value" : "Událost opustí tvůj osobní kalendář v Alldots a přesune se do prostoru."
           }
         },
         "en" : {
@@ -4454,7 +4454,7 @@
         "cs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "V prostoru je uvidíte jen vy."
+            "value" : "V prostoru je uvidíš jen ty."
           }
         },
         "en" : {
@@ -4502,7 +4502,7 @@
         "cs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Událost, na kterou jste pozváni, nelze sdílet."
+            "value" : "Událost, na kterou máš pozvánku, nelze sdílet."
           }
         },
         "en" : {
@@ -4550,7 +4550,7 @@
         "cs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Událost nebo prostor už nejsou pro vás dostupné."
+            "value" : "Událost nebo prostor už pro tebe nejsou dostupné."
           }
         },
         "en" : {
@@ -4598,7 +4598,7 @@
         "cs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "V tomto prostoru můžete jen číst."
+            "value" : "V tomto prostoru můžeš jen číst."
           }
         },
         "en" : {
@@ -4678,7 +4678,7 @@
         "cs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Tento prostor můžete jen číst"
+            "value" : "Tento prostor můžeš jen číst"
           }
         },
         "en" : {
@@ -5889,18 +5889,18 @@
         }
       }
     },
-    "tasks.unavailableSpaces" : {
+    "tasks.unavailableProjects" : {
       "localizations" : {
         "cs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Úkoly těchto prostorů se nezobrazují, protože neodpověděly: %@"
+            "value" : "Úkoly těchto projektů se nezobrazují, protože je nešlo načíst: %@"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Tasks of these spaces are not shown, because they did not answer: %@"
+            "value" : "Tasks of these projects are not shown because they could not be loaded: %@"
           }
         }
       }

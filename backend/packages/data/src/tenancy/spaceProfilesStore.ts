@@ -39,12 +39,43 @@ export async function getSpaceProfile(client: Pool | PoolClient): Promise<SpaceP
   return row ? toProfile(row) : null;
 }
 
+/** The project the space in scope is the space of, `null` for any other. */
+export async function getSpaceProjectItemId(client: Pool | PoolClient): Promise<string | null> {
+  const { rows } = await client.query<{ project_item_id: string | null }>(
+    "SELECT project_item_id FROM space_profiles WHERE tenant_id = app_tenant_default()",
+  );
+  return rows[0]?.project_item_id ?? null;
+}
+
 /** Writes the profile of the space in scope; a space has exactly one. */
 export async function insertSpaceProfile(
   client: PoolClient,
   profile: { name: string; locale: SupportedLocale },
 ): Promise<void> {
   await client.query("INSERT INTO space_profiles (name, locale) VALUES ($1, $2)", [profile.name, profile.locale]);
+}
+
+/** `insertSpaceProfile` that leaves a profile that is already there as it is. */
+export async function insertSpaceProfileIfAbsent(
+  client: PoolClient,
+  profile: { name: string; locale: SupportedLocale },
+): Promise<void> {
+  await client.query("INSERT INTO space_profiles (name, locale) VALUES ($1, $2) ON CONFLICT (tenant_id) DO NOTHING", [
+    profile.name,
+    profile.locale,
+  ]);
+}
+
+/** Names the project the space in scope is the space of, in the transaction the project moves in. */
+export async function setSpaceProject(client: PoolClient, projectItemId: string): Promise<void> {
+  requireAffectedRows(
+    await client.query(
+      `UPDATE space_profiles SET project_item_id = $1, updated_at = now()
+        WHERE tenant_id = app_tenant_default() AND project_item_id IS NULL`,
+      [projectItemId],
+    ),
+    "space_profiles project",
+  );
 }
 
 /**

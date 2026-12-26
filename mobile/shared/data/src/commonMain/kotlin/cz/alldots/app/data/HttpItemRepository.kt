@@ -12,7 +12,9 @@ import cz.alldots.app.domain.ItemRepository
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.Schedule
 import cz.alldots.app.domain.SeriesPlace
+import cz.alldots.app.domain.ShownTarget
 import cz.alldots.app.domain.WorkItem
+import cz.alldots.app.domain.inverse
 import cz.alldots.app.domain.map
 import cz.alldots.app.domain.then
 import io.ktor.http.HttpMethod
@@ -121,17 +123,22 @@ internal class HttpItemRepository(
      * their own that a member who can only read gives such an occurrence: storing it is a write of the space, so the
      * value goes to the item the occurrence reads its values from and covers every occurrence not stored on its own.
      */
-    override suspend fun update(item: WorkItem, change: ItemChange): RepositoryResult<WorkItem> {
+    override suspend fun update(item: WorkItem, change: ItemChange, over: ItemChange?): RepositoryResult<WorkItem> {
         val occurrence = SeriesOccurrence.parse(item.id)
         val own = change.ownProperties(item.kind)
         return when {
-            change is ItemChange.SeriesEnd -> endSeries(item, change.date)
+            change is ItemChange.SeriesEnd ->
+                endSeries(item, change.date, shown = if (over is ItemChange.SeriesEnd) over.date else item.seriesEnd)
             occurrence != null && own != null && onlyReads() ->
                 valuesItem(item.kind, occurrence)
                     .then { writes.setPersonal(it, own) }
                     .then { load(item.kind, item.id) }
             else -> stored(item.kind, item.id, item.version).then { (id, version) ->
-                write(item.copy(id = id, version = version), change).then { load(item.kind, id) }
+                val row = item.copy(id = id, version = version)
+                // An occurrence of a task is stored without the relations it is shown with.
+                val bare = occurrence != null && item.kind == ItemKind.TASK
+                write(if (bare) row.copy(project = null, parent = null) else row, change, over)
+                    .then { load(item.kind, id) }
             }
         }
     }
@@ -143,11 +150,12 @@ internal class HttpItemRepository(
             ItemKind.TASK -> taskSeriesRow(occurrence.seriesId)
         }
 
-    private suspend fun endSeries(item: WorkItem, date: String?): RepositoryResult<WorkItem> {
+    /** Ends the series of [item] on [date]; the person saw it end on [shown]. */
+    private suspend fun endSeries(item: WorkItem, date: String?, shown: String?): RepositoryResult<WorkItem> {
         val seriesId = item.seriesEventId ?: return RepositoryResult.Failure(FailureKind.REJECTED)
-        val properties = JsonObject(mapOf(WorkKeys.RECURRENCE_END to date.toJson()))
+        fun end(day: String?) = JsonObject(mapOf(WorkKeys.RECURRENCE_END to day.toJson()))
         return items.get(seriesId)
-            .then { series -> writes.patch(seriesId, properties, series.version) }
+            .then { series -> writes.patch(seriesId, end(date), series.version, over = end(shown)) }
             .then { load(item.kind, item.id) }
     }
 
@@ -157,8 +165,16 @@ internal class HttpItemRepository(
      * itself for its first occurrence), and then to the occurrence too when it is stored, so that a value it had
      * changed on its own takes the change as well. Answers the occurrence, which a split may have put in a new series.
      * What the change needs to know of the zones is read before the split, which cannot be taken back.
+     *
+     * In a space both writes carry what the person saw: [over], or what [item] holds. An occurrence stored on its own
+     * may have a value of its own, which is not the series': without [over] the series is then compared with what the
+     * device last knew of it, taken before anything is read, and with the item only when nothing of it is kept.
      */
-    override suspend fun updateFollowing(item: WorkItem, change: ItemChange): RepositoryResult<WorkItem> {
+    override suspend fun updateFollowing(
+        item: WorkItem,
+        change: ItemChange,
+        over: ItemChange?,
+    ): RepositoryResult<WorkItem> {
         val place = item.series
         val from = place?.occurrenceDate?.let(CalendarDay::parse)
         if (item.kind != ItemKind.EVENT || place == null || from == null) {
@@ -170,33 +186,39 @@ internal class HttpItemRepository(
             put("from", from.toString())
             if (shift != 0) put("to", to.toString())
         }
-        return zonesToPlace(change, place.seriesId).then { zones ->
+        val shown = (over ?: item.inverse(change)).takeIf { items.inSpace }
+        val known = if (over == null && !item.isUnstoredOccurrence) items.lastKnown(place.seriesId) else null
+        return zonesToPlace(listOfNotNull(change, shown), place.seriesId).then { zones ->
             items.send(HttpMethod.Post, "/api/events/series/${place.seriesId}/split", body = body)
                 .decode<CalendarStoredItem>()
                 .then { series ->
-                    seriesProperties(change, series.properties, zones)
-                        .then { writes.patch(series.id, it, series.version) }
-                        .map { series.id }
+                    seriesProperties(change, series.properties, zones).then { properties ->
+                        val seen = known?.movedTo(series.properties, properties.keys) ?: shown?.let {
+                            (seriesProperties(it, series.properties, zones) as? RepositoryResult.Content)?.value
+                        }
+                        writes.patch(series.id, properties, series.version, over = seen)
+                    }.map { series.id }
                 }
         }.then { seriesId ->
             if (item.isUnstoredOccurrence) {
                 load(item.kind, "$seriesId@$to")
             } else {
-                load(item.kind, item.id).then { occurrence -> update(occurrence, change) }
+                load(item.kind, item.id).then { occurrence -> update(occurrence, change, shown?.movedBy(shift)) }
             }
         }
     }
 
     /**
-     * The zones [seriesProperties] places the last day of the series [seriesId] with; `null` for a [change] that needs
+     * The zones [seriesProperties] places the last day of the series [seriesId] with; `null` for [changes] that need
      * none: only a timed one over several days counts its last day from the series' first day on the tenant's clock.
      */
-    private suspend fun zonesToPlace(change: ItemChange, seriesId: String): RepositoryResult<EventZones?> {
-        val schedule = (change as? ItemChange.Reschedule)?.schedule
-        return if (schedule?.timeFrom == null || daysBetween(schedule.date, schedule.endDate) == 0) {
-            RepositoryResult.Content(null)
-        } else {
+    private suspend fun zonesToPlace(changes: List<ItemChange>, seriesId: String): RepositoryResult<EventZones?> {
+        val placed = changes.filterIsInstance<ItemChange.Reschedule>().map { it.schedule }
+            .any { it.timeFrom != null && daysBetween(it.date, it.endDate) != 0 }
+        return if (placed) {
             items.get(seriesId).then { clock.zones(it.properties.schedule(), it.properties.text(WorkKeys.TIME_ZONE)) }
+        } else {
+            RepositoryResult.Content(null)
         }
     }
 
@@ -260,7 +282,12 @@ internal class HttpItemRepository(
         return items.send(HttpMethod.Post, path).decode<CalendarStoredItem>().map { it.id to it.version }
     }
 
-    private suspend fun write(item: WorkItem, change: ItemChange): RepositoryResult<Unit> = when (change) {
+    /** Writes [change] to [item] over what the person saw: [over], else the targets and the version [item] holds. */
+    private suspend fun write(
+        item: WorkItem,
+        change: ItemChange,
+        over: ItemChange?,
+    ): RepositoryResult<Unit> = when (change) {
         is ItemChange.Title,
         is ItemChange.Done,
         is ItemChange.WontDo,
@@ -272,7 +299,13 @@ internal class HttpItemRepository(
         is ItemChange.Reschedule,
         is ItemChange.Arrange,
         is ItemChange.Assignees,
-        -> writes.patch(item.id, change.properties(item.kind), item.version, WorkKeys.databaseKey(item.kind)).map { }
+        -> writes.patch(
+            item.id,
+            change.properties(item.kind),
+            item.version,
+            WorkKeys.databaseKey(item.kind),
+            over?.properties(item.kind),
+        ).map { }
         is ItemChange.OwnValue ->
             writes.patch(item.id, JsonObject(change.properties()), item.version, WorkKeys.databaseKey(item.kind))
                 .map { }
@@ -280,9 +313,12 @@ internal class HttpItemRepository(
         is ItemChange.SeriesEnd -> RepositoryResult.Failure(FailureKind.REJECTED)
         ItemChange.SkipOccurrence ->
             items.send(HttpMethod.Post, "/api/tasks/${item.id}/recurrence/skip").ignoreBody()
-        is ItemChange.Project -> writes.setRelation(item.id, WorkKeys.PROJECT, change.projectId)
-        is ItemChange.Calendar -> writes.setRelation(item.id, WorkKeys.CALENDAR, change.calendarId)
-        is ItemChange.Parent -> writes.setRelation(item.id, WorkKeys.PARENT, change.parentId)
+        is ItemChange.Project ->
+            writes.setRelation(item.id, WorkKeys.PROJECT, change.projectId, over.target(item.project?.id))
+        is ItemChange.Calendar ->
+            writes.setRelation(item.id, WorkKeys.CALENDAR, change.calendarId, over.target(item.calendar?.id))
+        is ItemChange.Parent ->
+            writes.setRelation(item.id, WorkKeys.PARENT, change.parentId, over.target(item.parent?.id))
         is ItemChange.AddPerson -> writes.addRelation(item.id, WorkKeys.PEOPLE, change.personId)
         is ItemChange.RemovePerson -> writes.removeRelation(item.id, WorkKeys.PEOPLE, change.personId)
         is ItemChange.RemoveFile -> writes.removeRelation(item.id, WorkKeys.FILES, change.fileId)
@@ -294,14 +330,29 @@ internal class HttpItemRepository(
         val path = "/api/tasks/${item.id}/recurrence"
         val preset = change.repeat.presetName()
         val rule = change.rule
+        // The route names no version of its own accord, and the sheet may be older than what the device read since.
+        val shown = ShownValues(version = item.version)
         return when {
-            change.repeat == TaskRepeat.NONE -> items.send(HttpMethod.Delete, path).ignoreBody()
+            change.repeat == TaskRepeat.NONE -> items.send(HttpMethod.Delete, path, shown = shown).ignoreBody()
             change.repeat == TaskRepeat.CUSTOM && rule != null ->
-                items.send(HttpMethod.Put, path, body = rule.toRecurrenceBody()).ignoreBody()
+                items.send(HttpMethod.Put, path, body = rule.toRecurrenceBody(), shown = shown).ignoreBody()
             preset == null -> RepositoryResult.Failure(FailureKind.REJECTED)
-            else -> items.send(HttpMethod.Put, path, body = buildJsonObject { put("preset", preset) }).ignoreBody()
+            else -> {
+                val body = buildJsonObject { put("preset", preset) }
+                items.send(HttpMethod.Put, path, body = body, shown = shown).ignoreBody()
+            }
         }
     }
+}
+
+/** The target [this] change would set, or without one the target [held] by the item shown. */
+private fun ItemChange?.target(held: String?) = ShownTarget(if (this is ItemChange.OneTarget) targetId else held)
+
+/** [this] change with the days of a schedule [days] later. */
+private fun ItemChange.movedBy(days: Int): ItemChange {
+    if (this !is ItemChange.Reschedule || days == 0) return this
+    fun moved(day: String?) = day?.let(CalendarDay::parse)?.plusDays(days)?.toString()
+    return copy(schedule = schedule.copy(date = moved(schedule.date), endDate = moved(schedule.endDate)))
 }
 
 private fun LinkedValue.key(): String = if (this == LinkedValue.PROJECT) WorkKeys.PROJECT else WorkKeys.PEOPLE
@@ -348,7 +399,7 @@ private fun ItemChange.properties(kind: ItemKind): JsonObject = JsonObject(
 )
 
 /** The days from [first] to [last] (`YYYY-MM-DD`), 0 when either is no day. */
-private fun daysBetween(first: String?, last: String?): Int {
+internal fun daysBetween(first: String?, last: String?): Int {
     val start = first?.let(CalendarDay::parse)
     val end = last?.let(CalendarDay::parse)
     return if (start != null && end != null) (end.epochDay - start.epochDay).toInt() else 0

@@ -23,7 +23,7 @@ import kotlin.test.assertTrue
 private fun accessOf(role: SpaceRole?) = SpaceAccess { role }
 
 /** The page of an event is the event of the space named `page-<ref>`; nothing else is read. */
-private object NoMeetings : MeetingRepository {
+internal object NoMeetings : MeetingRepository {
     override suspend fun page(ref: String): RepositoryResult<String> = RepositoryResult.Content("page-$ref")
 
     override suspend fun tasks(eventId: String) = RepositoryResult.Content(emptyList<MeetingTask>())
@@ -35,10 +35,11 @@ private object NoMeetings : MeetingRepository {
     override suspend fun setDone(taskId: String, done: Boolean): RepositoryResult<Unit> = error("not used")
 }
 
-private object NoEvents : ItemRepository {
+internal object NoEvents : ItemRepository {
     override suspend fun load(kind: ItemKind, id: String): RepositoryResult<WorkItem> = error("not used")
 
-    override suspend fun update(item: WorkItem, change: ItemChange): RepositoryResult<WorkItem> = error("not used")
+    override suspend fun update(item: WorkItem, change: ItemChange, over: ItemChange?): RepositoryResult<WorkItem> =
+        error("not used")
 
     override suspend fun delete(kind: ItemKind, id: String): RepositoryResult<Unit> = error("not used")
 }

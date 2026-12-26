@@ -1,10 +1,10 @@
 import type { Pool, PoolClient } from "pg";
 import { randomUUID } from "node:crypto";
 import { publishWithChangeLog } from "@alldots/data";
+import { REALTIME_CHANNEL } from "@alldots/shared";
 import { isAgentRunEventId, isUuid, type AgentDeltaChunk } from "./protocolV1.js";
 
-/** The one durable channel for every recoverable realtime message kind, distinguished by `type`. */
-export const REALTIME_CHANNEL = "alldots_events";
+export { REALTIME_CHANNEL };
 /** Ephemeral typing traffic is deliberately isolated from durable realtime references. */
 export const AGENT_STREAM_CHANNEL = "alldots_agent_stream";
 const MAX_AGENT_STREAM_NOTIFY_BYTES = 7_500;

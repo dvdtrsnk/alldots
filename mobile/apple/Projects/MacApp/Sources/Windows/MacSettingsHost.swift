@@ -74,5 +74,11 @@ extension MacSettingsNavigation: MacNavigating {
 
     func create(_ what: MacQuickCreate) { windows?.inFront { $0.create(what) } }
 
+    func showSharing(projectId: String) { windows?.inFront { $0.showSharing(projectId: projectId) } }
+
+    func openSharedProject(id: String, spaceId: String, name: String?) {
+        windows?.inFront { $0.openSharedProject(id: id, spaceId: spaceId, name: name) }
+    }
+
     func endCreate() {}
 }

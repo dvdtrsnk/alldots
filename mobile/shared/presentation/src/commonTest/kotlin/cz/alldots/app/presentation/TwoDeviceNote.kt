@@ -127,5 +127,5 @@ internal class DeviceNotePages(private val server: SharedNoteServer, private val
     override suspend fun subpageFromBlock(itemId: String, blockId: String) = RepositoryResult.Content(null)
     override suspend fun duplicateSubpage(pageItemId: String) = RepositoryResult.Content(Unit)
     override suspend fun restoreSubpages(pageItemIds: List<String>) = RepositoryResult.Content(Unit)
-    override suspend fun rename(pageItemId: String, title: String) = RepositoryResult.Content(Unit)
+    override suspend fun rename(pageItemId: String, title: String, over: String?) = RepositoryResult.Content(Unit)
 }

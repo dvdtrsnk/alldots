@@ -24,6 +24,7 @@ import { raiseProblem, resolveProblem } from "../semp/sempProblemsStore.js";
 import { AGENTS_PROCESS_PROBLEM_KEY, mailProblemKey } from "../semp/sourceProblemKeys.js";
 import { resolveOperatorAlertProblems, writeOperatorAlert } from "./operatorAlerts.js";
 import { forEachActiveTenant } from "../tenancy/forEachActiveTenant.js";
+import { readUnsettledSince } from "../projectTransfer/transferStore.js";
 import { FAILED_JOB_RETENTION_MS } from "./queueFailedJobsPrune.js";
 
 export interface ObservabilityCheckSystemHelpers {
@@ -320,6 +321,29 @@ async function checkPermanentlyFailedJobs(pool: Pool, helpers: ObservabilityChec
 }
 
 /**
+ * Alerts while a shared project has moved but what is left to do has failed as often as a transfer in preparation may:
+ * the project is usable, its search, files or invitations may be behind. The transfer itself is tried for ever.
+ */
+async function checkProjectTransfers(pool: Pool, helpers: ObservabilityCheckSystemHelpers): Promise<void> {
+  const checkKey = "projectTransfers";
+  await withTransaction(pool, async (client) => {
+    const unsettledSince = await readUnsettledSince(client);
+    const transition = await transitionObservabilityCheck(client, checkKey, () => ({
+      status: unsettledSince === null ? "ok" : "alerting",
+      detail: { progressAt: unsettledSince },
+    }));
+    if (transition.transitionedToAlerting) {
+      await writeOperatorAlert(pool, client, {
+        kind: "process_stale",
+        checkId: transition.id,
+        transitionInstance: `${helpers.job.id}:${checkKey}`,
+        payload: { process: "projectTransfer", beatAt: unsettledSince },
+      });
+    }
+  });
+}
+
+/**
  * Alerts on a `next_expected_activity_at` overdue by more than the grace or a non-null `last_error`, with no
  * provider-specific branch. Must run inside a tenant scope. Tenant check rows may carry the
  * provider's `lastError` in `detail`; the user-facing notification never does (only a failure kind).
@@ -377,6 +401,7 @@ export async function handleObservabilityCheckSystemTask(
       () => checkProcessHeartbeats(pool, helpers),
       () => checkQueueBacklog(pool, helpers),
       () => checkPermanentlyFailedJobs(pool, helpers),
+      () => checkProjectTransfers(pool, helpers),
       () =>
         forEachActiveTenant(pool, () =>
           runAllStages(

@@ -33,19 +33,27 @@ final class MailSpaceMappingTests: XCTestCase {
 
     @MainActor
     func testTheSheetsAndTheMadeTaskMap() {
-        let project = SharedSDK.ProjectRef(id: "p1", title: "House", color: nil, parentId: nil, ancestors: ["Home"])
+        let project = SharedSDK.ProjectRef(id: "p1", title: "House", color: nil, parentId: nil, ancestors: ["Home"],
+            spaceId: "s1", isShared: true, readOnly: false)
+        let preview = SharedSDK.MailSharePreview(
+            messages: 4, attachments: 2, attachmentBytes: 5_000, attachmentsKnown: false
+        )
         let state = SharedMailThreadScreenModel.state(
             threadState(
                 .content,
                 space: threadSpace(
-                    spaces: [SharedSDK.ShareSpace(id: "s1", name: "Family")],
-                    link: link(.ready),
+                    canLink: true,
+                    links: [link(.ready)],
+                    suggested: link(.loading),
+                    question: SharedSDK.MailShareQuestion(project: link(.ready), preview: preview),
                     writingLink: true,
                     picker: SharedSDK.MailSpacePicker(
-                        spaceId: "s1", projects: [project], projectsPhase: .ready, failure: failure(.notOwner)
+                        projects: [project], projectsPhase: .ready, failure: failure(.notOwner)
                     ),
                     creatingTask: true,
-                    taskForm: SharedSDK.MailSpaceTaskForm(suggestedName: "Offer", failure: failure(.notLinked)),
+                    taskForm: SharedSDK.MailSpaceTaskForm(
+                        project: link(.ready), suggestedName: "Offer", failure: failure(.notLinked)
+                    ),
                     madeTask: SharedSDK.MailSpaceMadeTask(
                         item: SharedSDK.MailSpaceItem(kind: .task, spaceId: "s1", itemId: "k1"),
                         name: "Offer",
@@ -54,14 +62,30 @@ final class MailSpaceMappingTests: XCTestCase {
                 )
             )
         ).space
-        XCTAssertEqual(state.spaces, [CoreKit.ShareSpace(id: "s1", name: "Family")])
-        XCTAssertEqual(state.link?.projectName, "House")
+        XCTAssertTrue(state.canLink)
+        XCTAssertEqual(state.links, [CoreKit.MailSpaceProjectView(link(.ready))])
+        XCTAssertEqual(state.suggested, CoreKit.MailSpaceProjectView(link(.loading)))
+        XCTAssertEqual(
+            state.question,
+            CoreKit.MailShareQuestion(
+                project: CoreKit.MailSpaceProjectView(link(.ready)),
+                preview: CoreKit.MailSharePreview(
+                    messages: 4, attachments: 2, attachmentBytes: 5_000, attachmentsKnown: false
+                )
+            )
+        )
+        let unread = SharedSDK.MailShareQuestion(project: link(.ready), preview: nil)
+        XCTAssertNil(
+            SharedMailThreadScreenModel.state(threadState(.content, space: threadSpace(question: unread)))
+                .space.question?.preview
+        )
         XCTAssertTrue(state.writingLink)
         XCTAssertEqual(
             state.picker,
             CoreKit.MailSpacePicker(
-                spaceId: "s1",
-                projects: [CoreKit.ProjectRef(id: "p1", title: "House", ancestors: ["Home"])],
+                projects: [CoreKit.ProjectRef(
+                    id: "p1", title: "House", ancestors: ["Home"], spaceId: "s1", isShared: true
+                )],
                 projectsPhase: .ready,
                 failure: CoreKit.MailSpaceFailure(kind: .rejected, refusal: .notOwner)
             )
@@ -70,6 +94,7 @@ final class MailSpaceMappingTests: XCTestCase {
         XCTAssertEqual(
             state.taskForm,
             CoreKit.MailSpaceTaskForm(
+                project: CoreKit.MailSpaceProjectView(link(.ready)),
                 suggestedName: "Offer",
                 failure: CoreKit.MailSpaceFailure(kind: .rejected, refusal: .notLinked)
             )
@@ -133,7 +158,7 @@ final class MailSpaceMappingTests: XCTestCase {
         XCTAssertEqual(copied?.savePhase, .idle)
         XCTAssertNil(copied?.fileItemId)
         XCTAssertEqual(
-            copied?.spaceCopy,
+            copied?.spaceCopies[CoreKit.MailSpaceProjectRef(spaceId: "s1", projectId: "p1")],
             CoreKit.MailAttachmentCopy(
                 phase: .saved, item: CoreKit.MailSpaceItem(kind: .file, spaceId: "s1", itemId: "f1")
             )
@@ -146,7 +171,7 @@ final class MailSpaceMappingTests: XCTestCase {
             )
         )
         XCTAssertEqual(
-            failed?.spaceCopy,
+            failed?.spaceCopies[CoreKit.MailSpaceProjectRef(spaceId: "s1", projectId: "p1")],
             CoreKit.MailAttachmentCopy(
                 phase: .failed,
                 failure: CoreKit.MailSpaceFailure(kind: nil, unavailable: .attachmentTooLarge)
@@ -157,14 +182,23 @@ final class MailSpaceMappingTests: XCTestCase {
     // MARK: - Actions
     @MainActor
     func testEveryActionOfTheLinkMapsToKotlin() throws {
+        let project = CoreKit.MailSpaceProjectRef(spaceId: "s1", projectId: "p1")
         XCTAssertTrue(try spaceAction(.openPicker) is SharedSDK.MailThreadSpaceActionOpenPicker)
+        XCTAssertTrue(try spaceAction(.retryProjects) is SharedSDK.MailThreadSpaceActionRetryProjects)
         XCTAssertTrue(try spaceAction(.closePicker) is SharedSDK.MailThreadSpaceActionClosePicker)
-        XCTAssertTrue(try spaceAction(.unlink) is SharedSDK.MailThreadSpaceActionUnlink)
-        XCTAssertTrue(try spaceAction(.openTaskForm) is SharedSDK.MailThreadSpaceActionOpenTaskForm)
+        XCTAssertTrue(try spaceAction(.confirmLink) is SharedSDK.MailThreadSpaceActionConfirmLink)
+        XCTAssertTrue(try spaceAction(.dismissLink) is SharedSDK.MailThreadSpaceActionDismissLink)
         XCTAssertTrue(try spaceAction(.closeTaskForm) is SharedSDK.MailThreadSpaceActionCloseTaskForm)
-        let choose = try spaceAction(.chooseSpace("s1")) as? SharedSDK.MailThreadSpaceActionChooseSpace
-        XCTAssertEqual(choose?.spaceId, "s1")
-        let link = try spaceAction(.link(projectId: "p1")) as? SharedSDK.MailThreadSpaceActionLink
+        let unlink = try XCTUnwrap(
+            try spaceAction(.unlink(project)) as? SharedSDK.MailThreadSpaceActionUnlink
+        )
+        XCTAssertEqual(CoreKit.MailSpaceProjectRef(unlink.project), project)
+        let form = try XCTUnwrap(
+            try spaceAction(.openTaskForm(project)) as? SharedSDK.MailThreadSpaceActionOpenTaskForm
+        )
+        XCTAssertEqual(CoreKit.MailSpaceProjectRef(form.project), project)
+        let link = try spaceAction(.link(spaceId: "s1", projectId: "p1")) as? SharedSDK.MailThreadSpaceActionLink
+        XCTAssertEqual(link?.spaceId, "s1")
         XCTAssertEqual(link?.projectId, "p1")
         for day in ["2026-12-24", nil] {
             let action = try spaceAction(.createTask(name: "Offer", day: day))
@@ -173,11 +207,13 @@ final class MailSpaceMappingTests: XCTestCase {
             XCTAssertEqual(create.day, day)
         }
         let copy = try XCTUnwrap(
-            SharedMailThreadScreenModel.action(.copyAttachment(emailId: "e1", attachmentId: "a1"))
-                as? SharedSDK.MailThreadActionCopyAttachment
+            SharedMailThreadScreenModel.action(
+                .copyAttachment(emailId: "e1", attachmentId: "a1", project: project)
+            ) as? SharedSDK.MailThreadActionCopyAttachment
         )
         XCTAssertEqual(copy.emailId, "e1")
         XCTAssertEqual(copy.attachmentId, "a1")
+        XCTAssertEqual(CoreKit.MailSpaceProjectRef(copy.project), project)
     }
 
     @MainActor
@@ -212,7 +248,8 @@ private extension MailSpaceMappingTests {
 
     @MainActor
     func attachment(_ copy: SharedSDK.MailAttachmentCopy) -> CoreKit.MailAttachmentItem? {
-        let message = messageItem(attachments: [attachmentItem(spaceCopy: copy)])
+        let project = SharedSDK.MailSpaceProjectRef(spaceId: "s1", projectId: "p1")
+        let message = messageItem(attachments: [attachmentItem(spaceCopies: [project: copy])])
         return SharedMailThreadScreenModel.state(threadState(.content, messages: [message])).messages.first?
             .attachments.first
     }

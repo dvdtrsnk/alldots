@@ -22,6 +22,7 @@ import {
   FakeCalendarProvider,
   remoteEvent,
   runAccountSyncPass,
+  runPassesUntilDecided,
   runQueuedPairingJobs,
   syncAccountCalendars,
 } from "../testSupport/accountCalendarFixture.js";
@@ -183,6 +184,7 @@ async function attach(world: World, remoteId = "lunch", privateDetails = false):
 }
 
 const pass = (person: Person) => runAccountSyncPass(pool, person.tenantId, person.accountId, person.fake);
+const passUntilDecided = (person: Person) => runPassesUntilDecided(admin, pool, person);
 
 /** `a` lets the space's other members change, through its calendar, the Events that calendar is the source of. */
 const letOthersWrite = (world: World) =>
@@ -699,7 +701,7 @@ describe("what ends a binding", () => {
     const { world, eventId } = await pairedLunch();
     world.a.fake.deleteEvent("work", "lunch");
 
-    await pass(world.a);
+    await passUntilDecided(world.a);
 
     expect((await spaceItem(world, eventId)).properties.cancelled).toBe(true);
     expect(summary(world, await bindingsOf(world, eventId))).toEqual([

@@ -11,13 +11,13 @@ const ARCHIVED_REASON: InvalidReason = {
 };
 
 describe("invalidReason schema (issue #1482)", () => {
-  it("accepts each of the three codes", () => {
-    for (const code of ["sourceDeleted", "targetArchived", "targetDeleted"] as const) {
+  it("accepts each of its codes", () => {
+    for (const code of ["sourceDeleted", "targetArchived", "targetDeleted", "projectShared"] as const) {
       expect(invalidReasonSchema.safeParse({ code, field: "", itemId: "item-1", label: "x" }).success).toBe(true);
     }
   });
 
-  it("rejects a code outside the three", () => {
+  it("rejects any other code", () => {
     expect(invalidReasonSchema.safeParse({ ...SOURCE_REASON, code: "unknown" }).success).toBe(false);
   });
 
@@ -76,6 +76,16 @@ describe("renderInvalidReason (issue #1482)", () => {
     );
     expect(await renderInvalidReason(deleted, "cs")).toBe(
       "Cíl „Website redesign“ byl smazán, takže návrh nemá kam zapsat. Vyberte jiný cíl nebo požádejte Semp o nový výpočet.",
+    );
+  });
+
+  it("says that the project is shared now", async () => {
+    const shared: InvalidReason = { ...ARCHIVED_REASON, code: "projectShared" };
+    expect(await renderInvalidReason(shared, "en")).toBe(
+      "The project of “Website redesign” is shared now, so this proposal can no longer be completed.",
+    );
+    expect(await renderInvalidReason(shared, "cs")).toBe(
+      "Projekt položky „Website redesign“ je teď sdílený, takže tento návrh už nelze dokončit.",
     );
   });
 

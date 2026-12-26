@@ -150,7 +150,11 @@ internal object QueuedAnswers {
         return ApiResponse.Success(CREATED_STATUS, item.toString())
     }
 
-    /** The kept item with the change in the [field] of the request's body (`properties`, or the `values` of a member). */
+    /**
+     * The kept item with the change in the [field] of the request's body (`properties`, or the `values` of a member). Its
+     * version is [queuedAt]; in a space it is the kept item's, as a table names the version of its row in the next
+     * change of it, which tells what the person saw ([SeenValues]).
+     */
     private fun patched(
         request: ApiRequest,
         queuedAt: String,
@@ -161,9 +165,10 @@ internal object QueuedAnswers {
         val change = body(request)[field] as? JsonObject ?: JsonObject(emptyMap())
         val before = kept[id]
         val properties = JsonObject((before?.get("properties") as? JsonObject).orEmpty() + change)
+        val version = before?.get("version")?.takeIf { request.space != null } ?: JsonPrimitive(queuedAt)
         val item = JsonObject(
             (before ?: JsonObject(mapOf("id" to JsonPrimitive(id), "databaseId" to JsonPrimitive("")))) +
-                mapOf("properties" to properties, "version" to JsonPrimitive(queuedAt)),
+                mapOf("properties" to properties, "version" to version),
         )
         return ApiResponse.Success(OK_STATUS, item.toString())
     }
@@ -214,6 +219,11 @@ internal object QueuedAnswers {
     private const val SCHEMA_PATH = "/api/schema"
 }
 
+private val PATH_ITEM = Regex("^/api/(?:items|tasks/series|events/series|events/pages|tasks|events)/([^/?]+)")
+
+/** The id of the item [path] is about (`/api/items/:id/…`, `/api/events/series/:id/…`), or `null`. */
+internal fun pathItemId(path: String): String? = PATH_ITEM.find(path)?.groupValues?.get(1)
+
 /** The [index]-th segment of [path] (`/api/items/i1`: 1 is `api`, 3 is `i1`), or `null`. */
 internal fun segment(path: String, index: Int): String? = path.substringBefore('?').split('/').getOrNull(index)
 
@@ -224,21 +234,37 @@ internal fun JsonObject.titleOf(): String? {
     return text(this["title"]) ?: text(properties?.get("name")) ?: text(properties?.get("title"))
 }
 
+/** The first JSON object in [this] tree, depth first, that [wanted] accepts. */
+internal fun JsonElement.firstObject(wanted: (JsonObject) -> Boolean): JsonObject? = when (this) {
+    is JsonObject -> if (wanted(this)) this else values.firstNotNullOfOrNull { it.firstObject(wanted) }
+    is JsonArray -> firstNotNullOfOrNull { it.firstObject(wanted) }
+    else -> null
+}
+
 /**
  * The first JSON object in [this] tree, depth first, whose `id` is [id] and that has `properties`: an item as the
  * answers of the offline set carry it. With [whole], only one that also names its `databaseId`, as the item answers
  * carry it and the target of a relation does not.
  */
-internal fun JsonElement.itemWithId(id: String, whole: Boolean = false): JsonObject? = when (this) {
-    is JsonObject -> {
-        val named = (this["id"] as? JsonPrimitive)?.takeIf { it.isString }?.content == id
-        val item = named && this["properties"] is JsonObject && (!whole || this["databaseId"] is JsonPrimitive)
-        if (item) this else values.firstNotNullOfOrNull { it.itemWithId(id, whole) }
-    }
-    is JsonArray -> firstNotNullOfOrNull { it.itemWithId(id, whole) }
-    else -> null
+internal fun JsonElement.itemWithId(id: String, whole: Boolean = false): JsonObject? = firstObject { node ->
+    val named = (node["id"] as? JsonPrimitive)?.takeIf { it.isString }?.content == id
+    named && node["properties"] is JsonObject && (!whole || node["databaseId"] is JsonPrimitive)
 }
 
 private fun JsonObject?.orEmpty(): Map<String, JsonElement> = this ?: emptyMap()
 
 private fun JsonArray?.orEmpty(): List<JsonElement> = this ?: emptyList()
+
+/**
+ * The items this write is about, by the server's ids where [ids] has them: the one of its path, or the one it creates
+ * and the targets of its relations.
+ */
+internal fun QueuedWrite.subjects(ids: Map<String, String>): List<String> {
+    val named = pathItemId(path)
+    val targets = if (named == null) {
+        QueuedAnswers.lookups(QueuedRoute.CREATE_ITEM, toRequest()).takeIf { newId != null }.orEmpty()
+    } else {
+        emptyList()
+    }
+    return (listOfNotNull(named ?: newId) + targets).map { ids[it] ?: it }
+}

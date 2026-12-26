@@ -90,6 +90,10 @@ public struct TaskRow: Equatable, Sendable, Identifiable {
     public let readOnly: Bool
     /// The task can be deleted from the list it is shown in.
     public let canDelete: Bool
+    /// The row's project is the root of a shared one.
+    public let projectShared: Bool
+    /// Who a task of a shared project is assigned to, as far as the members list named them.
+    public let assignees: [MemberView]
 
     public init(
         id: String,
@@ -119,7 +123,9 @@ public struct TaskRow: Equatable, Sendable, Identifiable {
         canOutdent: Bool = false,
         spaceId: String? = nil,
         readOnly: Bool = false,
-        canDelete: Bool = true
+        canDelete: Bool = true,
+        projectShared: Bool = false,
+        assignees: [MemberView] = []
     ) {
         self.id = id
         self.title = title
@@ -149,6 +155,8 @@ public struct TaskRow: Equatable, Sendable, Identifiable {
         self.spaceId = spaceId
         self.readOnly = readOnly
         self.canDelete = canDelete
+        self.projectShared = projectShared
+        self.assignees = assignees
     }
 }
 
@@ -188,16 +196,29 @@ public struct TaskFilterOption: Equatable, Sendable, Identifiable {
     /// The names above the project, the top-level project's first, so two projects of one name under different
     /// parents are told apart by their path.
     public let ancestors: [String]
+    /// The shared space the project lives in; `nil` for the person's own tenant.
+    public let spaceId: String?
+    public let isShared: Bool
 
     /// The names from the top-level project down to this one, itself last.
     public var path: [String] { ancestors + [title] }
 
-    public init(id: String, title: String, color: String? = nil, count: Int, ancestors: [String] = []) {
+    public init(
+        id: String,
+        title: String,
+        color: String? = nil,
+        count: Int,
+        ancestors: [String] = [],
+        spaceId: String? = nil,
+        isShared: Bool = false
+    ) {
         self.id = id
         self.title = title
         self.color = color
         self.count = count
         self.ancestors = ancestors
+        self.spaceId = spaceId
+        self.isShared = isShared
     }
 }
 
@@ -233,10 +254,6 @@ public struct TasksState: Equatable, Sendable {
     /// A task is being created or changed and the server has not answered yet.
     public var saving: Bool
     public var groups: [TaskGroup]
-    /// The tasks of each shared space in the member's day, below the personal groups; the personal Today list only.
-    public var spaceGroups: [SpaceTaskGroup]
-    /// The names of the spaces that did not answer; the others' tasks are listed.
-    public var unavailableSpaces: [String]
     public var openCount: Int
     public var projectOptions: [TaskFilterOption]
     public var projectAllCount: Int
@@ -249,6 +266,15 @@ public struct TasksState: Equatable, Sendable {
     public var inSpace: Bool
     /// The member can only read the space: the screen offers no create, edit, trash or reorder.
     public var readOnly: Bool
+    /// The signed-in person.
+    public var me: String?
+    /// The names of the shared projects whose tasks could not be read and so are not listed.
+    public var unavailableProjects: [String]
+    public var assignedToMeOnly: Bool
+    /// Whether there is a shared project, and so a filter to the tasks assigned to the person.
+    public var offersAssignedToMe: Bool
+    /// The move of a task to a project of another tenant.
+    public var move: ItemMoveView
 
     public init(
         phase: TasksPhase = .loading,
@@ -265,8 +291,6 @@ public struct TasksState: Equatable, Sendable {
         newTaskDate: String? = nil,
         saving: Bool = false,
         groups: [TaskGroup] = [],
-        spaceGroups: [SpaceTaskGroup] = [],
-        unavailableSpaces: [String] = [],
         openCount: Int = 0,
         projectOptions: [TaskFilterOption] = [],
         projectAllCount: Int = 0,
@@ -274,7 +298,12 @@ public struct TasksState: Equatable, Sendable {
         notice: FailureKind? = nil,
         deleted: DeletedTask? = nil,
         inSpace: Bool = false,
-        readOnly: Bool = false
+        readOnly: Bool = false,
+        me: String? = nil,
+        unavailableProjects: [String] = [],
+        assignedToMeOnly: Bool = false,
+        offersAssignedToMe: Bool = false,
+        move: ItemMoveView = ItemMoveView()
     ) {
         self.phase = phase
         self.tab = tab
@@ -290,8 +319,6 @@ public struct TasksState: Equatable, Sendable {
         self.newTaskDate = newTaskDate
         self.saving = saving
         self.groups = groups
-        self.spaceGroups = spaceGroups
-        self.unavailableSpaces = unavailableSpaces
         self.openCount = openCount
         self.projectOptions = projectOptions
         self.projectAllCount = projectAllCount
@@ -300,6 +327,11 @@ public struct TasksState: Equatable, Sendable {
         self.deleted = deleted
         self.inSpace = inSpace
         self.readOnly = readOnly
+        self.me = me
+        self.unavailableProjects = unavailableProjects
+        self.assignedToMeOnly = assignedToMeOnly
+        self.offersAssignedToMe = offersAssignedToMe
+        self.move = move
     }
 }
 
@@ -313,6 +345,7 @@ public enum TasksAction: Equatable, Sendable {
     /// Whether the chosen project stands for its subprojects too (true) or only itself; it changes nothing while no
     /// project is chosen.
     case setIncludeSubprojects(Bool)
+    case setAssignedToMeOnly(Bool)
     case clearFilters
     /// The text of the search field; an empty text clears the search.
     case search(String)
@@ -328,8 +361,9 @@ public enum TasksAction: Equatable, Sendable {
     case delete(taskId: String)
     /// Moves the tasks, each with every task below it, to the trash as one gesture, which one undo takes back.
     case deleteAll(taskIds: [String])
-    /// The writes of one gesture, such as the fields of a card that was closed: one undo takes them all back.
-    indirect case batch([TasksAction])
+    /// The writes of one gesture, such as the fields of a card that was closed: one undo takes them all back. `shown`
+    /// is what the card showed of its task when it was opened, passed when the list shows the task otherwise by now.
+    indirect case batch([TasksAction], shown: ShownTask? = nil)
     /// Makes the task a subtask of the task shown above it on its level.
     case indent(taskId: String)
     /// Moves a subtask one level up.
@@ -363,9 +397,14 @@ public enum TasksAction: Equatable, Sendable {
         timeFrom: String?,
         projectId: String?,
         flagged: Bool,
-        openDetails: Bool
+        openDetails: Bool,
+        assignees: [String]? = nil
     )
     case openDetails(taskId: String)
+    /// Assigns a task of a shared project, to nobody when `userIds` is empty.
+    case setAssignees(taskId: String, userIds: [String])
+    case confirmMove
+    case dismissMove
     case dismissNotice
 }
 

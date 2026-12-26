@@ -112,13 +112,13 @@ data class WorkItem(
 }
 
 /**
- * Whether the item of a space is in the day of the member [userId]: their own value of it, else the rule, which holds
- * a task assigned to them and every event.
+ * Whether the item is in the day of the member [userId]: their own value of it, else the rule, which holds every event
+ * and a task assigned to them, with others or alone, or to nobody. An unknown [userId] leaves nothing out.
  */
 fun WorkItem.isInDayOf(userId: String?): Boolean = when (timelineVisibility) {
     TimelineVisibility.SHOWN -> true
     TimelineVisibility.HIDDEN -> false
-    null -> kind == ItemKind.EVENT || (userId != null && userId in assignees)
+    null -> kind == ItemKind.EVENT || assignees.isEmpty() || userId == null || userId in assignees
 }
 
 /** An occurrence's place in its series: the series' id and the rule day (`YYYY-MM-DD`) it stands for. */
@@ -160,8 +160,15 @@ sealed interface ItemChange {
     /** The link of an event; an empty [text] takes it away. */
     data class Url(val text: String) : ItemChange
 
+    /** A change of a relation that holds one target, [targetId]; `null` for none. */
+    sealed interface OneTarget : ItemChange {
+        val targetId: String?
+    }
+
     /** Puts an event on another calendar. */
-    data class Calendar(val calendarId: String) : ItemChange
+    data class Calendar(val calendarId: String) : OneTarget {
+        override val targetId: String get() = calendarId
+    }
 
     /** How a task reminds of itself at its time. */
     data class Reminder(val reminder: TaskReminder) : ItemChange
@@ -179,10 +186,14 @@ sealed interface ItemChange {
     data object SkipOccurrence : ItemChange
 
     /** `null` is no project. */
-    data class Project(val projectId: String?) : ItemChange
+    data class Project(val projectId: String?) : OneTarget {
+        override val targetId: String? get() = projectId
+    }
 
     /** Makes a task a subtask of the task [parentId]; `null` puts it at the top. */
-    data class Parent(val parentId: String?) : ItemChange
+    data class Parent(val parentId: String?) : OneTarget {
+        override val targetId: String? get() = parentId
+    }
     data class AddPerson(val personId: String) : ItemChange
     data class RemovePerson(val personId: String) : ItemChange
     data class RemoveFile(val fileId: String) : ItemChange
@@ -213,6 +224,57 @@ sealed interface ItemChange {
     data class Relink(val value: LinkedValue) : ItemChange
 }
 
+/**
+ * The change that sets what this item holds where [change] writes: it puts back what [change] replaces, and says what
+ * the person who makes [change] saw. `null` for a change that cannot be taken back as one write.
+ */
+@Suppress("CyclomaticComplexMethod") // One branch per change.
+fun WorkItem.inverse(change: ItemChange): ItemChange? = when (change) {
+    is ItemChange.Title -> ItemChange.Title(title)
+    is ItemChange.Done -> ItemChange.Done(status == TaskStatus.DONE).takeIf { status != TaskStatus.WONT_DO }
+    is ItemChange.Description -> ItemChange.Description(description)
+    is ItemChange.Place -> ItemChange.Place(place)
+    is ItemChange.Flagged -> ItemChange.Flagged(flagged)
+    is ItemChange.Reminder -> ItemChange.Reminder(reminder)
+    is ItemChange.Reschedule -> ItemChange.Reschedule(schedule)
+    is ItemChange.Assignees -> ItemChange.Assignees(assignees)
+    is ItemChange.Alert -> ItemChange.Alert(alertMinutes)
+    is ItemChange.Travel -> ItemChange.Travel(travelMinutes)
+    is ItemChange.Url -> ItemChange.Url(url)
+    is ItemChange.Calendar -> calendar?.let { ItemChange.Calendar(it.id) }
+    is ItemChange.Response -> ItemChange.Response(response)
+    is ItemChange.PrivateNote -> ItemChange.PrivateNote(privateNote)
+    ItemChange.WontDo,
+    is ItemChange.InMyDay,
+    is ItemChange.Arrange,
+    is ItemChange.Repeat,
+    is ItemChange.SeriesEnd,
+    ItemChange.SkipOccurrence,
+    is ItemChange.Project,
+    is ItemChange.Parent,
+    is ItemChange.AddPerson,
+    is ItemChange.RemovePerson,
+    is ItemChange.RemoveFile,
+    is ItemChange.Unlink,
+    is ItemChange.Relink,
+    -> null
+}
+
+/**
+ * The change that sets what this item holds where [change] writes: also the end of its series, and a status that no
+ * single write puts back.
+ */
+fun WorkItem.holding(change: ItemChange): ItemChange? = when {
+    change is ItemChange.SeriesEnd -> ItemChange.SeriesEnd(seriesEnd)
+    change is ItemChange.Done || change is ItemChange.WontDo -> when (status) {
+        TaskStatus.NOT_DONE -> ItemChange.Done(false)
+        TaskStatus.DONE -> ItemChange.Done(true)
+        TaskStatus.WONT_DO -> ItemChange.WontDo
+        TaskStatus.MISSED -> null
+    }
+    else -> inverse(change)
+}
+
 /** What a person can pick for the project and the people of an item. */
 data class Choices(val projects: List<ProjectRef>, val people: List<EntityRef>)
 
@@ -229,4 +291,15 @@ data class NewTask(
     val description: String = "",
     /** The task the new one is a subtask of, `null` for a task at the top. */
     val parentId: String? = null,
+    /** The tenant the task is created in. */
+    val tenant: Tenant = Tenant.Personal,
+    /** Whom the person assigned it to, empty for nobody; `null` when they did not choose. */
+    val assignees: List<String>? = null,
 )
+
+/**
+ * Who a new task of [tenant] is assigned to: whom the person [chosen], else [me] in a shared project and nobody in
+ * the personal tenant.
+ */
+fun assigneesOfNew(chosen: List<String>?, tenant: Tenant, me: String?): List<String> =
+    chosen ?: listOfNotNull(me.takeIf { tenant != Tenant.Personal })

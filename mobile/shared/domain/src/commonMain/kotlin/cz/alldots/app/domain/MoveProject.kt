@@ -16,7 +16,7 @@ class MoveProject(private val writes: ProjectTreeWrites) {
         return if (refusal != null) {
             RepositoryResult.Content(ProjectMoveOutcome.Refused(refusal))
         } else {
-            writes.moveProject(projectId, parentId)
+            writes.moveProject(projectId, parentId, over = ShownTarget(tree.parentOf(projectId)))
         }
     }
 }

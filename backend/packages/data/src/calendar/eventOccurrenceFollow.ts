@@ -21,15 +21,18 @@ import * as itemsStore from "../chokePoint/itemsStore.js";
 import { setPersonalValuesWithClient } from "../chokePoint/personalValueOps.js";
 import * as propertiesStore from "../chokePoint/propertiesStore.js";
 import { listMemberValues } from "../personalValues/memberPropertyValuesStore.js";
-import { personalDefault } from "../personalValues/personalContext.js";
+import { isSpaceTenant, personalDefault } from "../personalValues/personalContext.js";
 import { EVENTS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
-import type { DatabaseRow } from "../types.js";
+import type { DatabaseRow, ItemRow } from "../types.js";
 import { readActiveBinding } from "./boundEventWriteGuard.js";
 import { copiedEndDate, EVENT_PROPERTY_KEYS } from "./duplicateCalendarItem.js";
 import { EVENT_OCCURRENCE_DATE_PROPERTY_KEY, EVENT_SERIES_ID_PROPERTY_KEY } from "./eventOccurrenceId.js";
 import { readEventSeries, readSyncedEventSeries } from "./eventSeries.js";
 import { EVENT_RECURRENCE_ID_PROPERTY_KEY, EVENT_TIME_ZONE_PROPERTY_KEY } from "./syncedEventKeys.js";
 import { withTimesInEventZone } from "./zonedEventEdit.js";
+import { plainFieldsOf } from "./sync/boundEventDay.js";
+import { DAY_FIELDS, keysOf, type DayField } from "./sync/boundEventDayFields.js";
+import { addPersonFields, listPersonFields, removePersonFields } from "./sync/boundEventPushStore.js";
 
 /** The fields an occurrence copies from its series and keeps as they are on any day. */
 const FOLLOWED_KEYS = [...EVENT_PROPERTY_KEYS, "timeFrom", "timeTo"] as const;
@@ -122,6 +125,7 @@ export const seriesOccurrenceFollowItemUpdateHook: ItemUpdateHook = async ({
     if (occurrence === null || (bound && isProviderException(occurrence.properties))) continue;
     const patch = followPatch(occurrence.properties, before, item.properties);
     if (Object.keys(patch).length === 0) continue;
+    const chosen = (await isSpaceTenant(client)) ? await listPersonFields(client, occurrenceId) : null;
     await withTimesInEventZone(() =>
       updateItemWithClient(
         client,
@@ -129,8 +133,33 @@ export const seriesOccurrenceFollowItemUpdateHook: ItemUpdateHook = async ({
         { writer, allowedSystemKeys: [EVENT_TIME_ZONE_PROPERTY_KEY] },
       ),
     );
+    if (chosen !== null) await forgetFollowedFields(client, database.id, item, occurrenceId, { patch, chosen });
   }
 };
+
+/**
+ * What the write of its series gave the occurrence is nothing a person wrote there, also when it is only a part of a field,
+ * such as the end of a time whose start is the occurrence's own. A field of `chosen`, which a person wrote before, stays
+ * theirs while it is not the series' as a whole, also when a sync wrote the series.
+ */
+async function forgetFollowedFields(
+  client: PoolClient,
+  databaseId: string,
+  series: ItemRow,
+  occurrenceId: string,
+  { patch, chosen }: { patch: Record<string, unknown>; chosen: ReadonlySet<DayField> },
+): Promise<void> {
+  const occurrence = await itemsStore.getItemById(client, databaseId, occurrenceId);
+  if (occurrence === null) return;
+  const day = { item: occurrence.properties, series: series.properties, privateDetails: false };
+  const plain = plainFieldsOf(day);
+  const isFollowed = (field: DayField): boolean =>
+    keysOf(field).some((key) => Object.hasOwn(patch, key)) && (plain.includes(field) || !chosen.has(field));
+  const followed = DAY_FIELDS.filter(isFollowed);
+  if (followed.length > 0) await removePersonFields(client, occurrenceId, followed);
+  const kept = [...chosen].filter((field) => !isFollowed(field));
+  if (kept.length > 0) await addPersonFields(client, occurrenceId, kept);
+}
 
 /**
  * The write holds the series row `FOR SHARE`, so an occurrence that is being stored is waited for and one stored later

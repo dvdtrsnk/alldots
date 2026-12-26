@@ -14,7 +14,7 @@ import { setInvalidationHook, type InvalidationEvent } from "../realtimeHook.js"
 import { createViewTypeRegistry } from "../chokePoint/viewTypeRegistry.js";
 import type { WriterIdentity } from "../chokePoint/writerKind.js";
 import { withTransaction } from "../db/pool.js";
-import { NotFoundError, ValidationError } from "../errors.js";
+import { ConflictError, NotFoundError, ValidationError } from "../errors.js";
 import { seedSystem } from "../seed/seedSystem.js";
 import { TASKS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
 import { prepareTaskProposal } from "../tasks/taskPreWriteTransform.js";
@@ -22,8 +22,10 @@ import {
   createTaskRecurrenceClearRouteHandler,
   createTaskRecurrenceSetRouteHandler,
 } from "../tasks/taskRecurrenceRoutes.js";
+import { raceForItem } from "../testSupport/heldTransaction.js";
 import { createSeriesOccurrence } from "../testSupport/taskSeriesFixtures.js";
 import { createRuntimeRolePool, createTestTenant, getTestPool, resetDatabase } from "../testSupport/testDb.js";
+import type { ItemRow } from "../types.js";
 
 let admin: Pool;
 let pool: Pool;
@@ -48,11 +50,12 @@ function put(id: string, body: unknown) {
   );
 }
 
-function remove(id: string) {
+function remove(id: string, query = "") {
   return runInTenant(tenant, () =>
     createTaskRecurrenceClearRouteHandler(pool)({
       params: { id },
       body: undefined,
+      req: { url: `/api/tasks/${id}/recurrence${query}` },
       identity: { user: { id: userId } },
     }),
   );
@@ -64,10 +67,14 @@ async function task(properties: Record<string, unknown>): Promise<string> {
   ).id;
 }
 
-async function stored(id: string): Promise<Record<string, unknown>> {
+async function storedItem(id: string): Promise<ItemRow> {
   const item = await runInTenant(tenant, () => cp.getItem(tasksId, id));
   if (!item) throw new Error(`Task ${id} missing`);
-  return item.properties;
+  return item;
+}
+
+async function stored(id: string): Promise<Record<string, unknown>> {
+  return (await storedItem(id)).properties;
 }
 
 async function seriesRows(): Promise<Array<z.infer<typeof seriesRow>>> {
@@ -579,6 +586,8 @@ describe("PUT and DELETE /api/tasks/:id/recurrence (issue #1665)", () => {
       "rule",
     ],
     ["a date that is no calendar date", { preset: "weekly", date: "2026-02-30" }, "date"],
+    ["an ifVersion that is no string", { preset: "weekly", ifVersion: 1 }, "ifVersion"],
+    ["an ifVersion of null", { preset: "weekly", ifVersion: null }, "ifVersion"],
   ])("refuses %s with 400 naming the field and writes nothing", async (_label, body, field) => {
     const id = await task({ date: "2026-10-22" });
     const before = await stored(id);
@@ -590,6 +599,91 @@ describe("PUT and DELETE /api/tasks/:id/recurrence (issue #1665)", () => {
   it("refuses an id that is no UUID on id", async () => {
     expect((await refusal(put("not-a-uuid", { preset: "weekly" }))).details).toEqual({ field: "id" });
     expect((await refusal(remove("not-a-uuid"))).details).toEqual({ field: "id" });
+  });
+
+  describe.each([
+    {
+      method: "PUT",
+      write: (id: string, ifVersion?: string) =>
+        put(id, { preset: "daily", ...(ifVersion === undefined ? {} : { ifVersion }) }),
+      written: { recurrence: { preset: "daily" } },
+    },
+    {
+      method: "DELETE",
+      write: (id: string, ifVersion?: string) =>
+        remove(id, ifVersion === undefined ? "" : `?ifVersion=${encodeURIComponent(ifVersion)}`),
+      written: { recurrence: null, seriesId: null },
+    },
+  ])("$method with ifVersion", ({ write, written }) => {
+    async function weeklyTask(): Promise<ItemRow> {
+      const id = await task({ date: "2026-10-22" });
+      return (await put(id, { preset: "weekly" })).item;
+    }
+
+    async function writtenState(id: string): Promise<unknown> {
+      const jobs = await admin.query<{ id: string; key: string | null }>(
+        "SELECT id, key FROM graphile_worker.jobs ORDER BY id",
+      );
+      return { item: await storedItem(id), series: await seriesRows(), jobs: jobs.rows };
+    }
+
+    it("refuses the version before another write as a conflict with the current item, and writes nothing", async () => {
+      const seen = await weeklyTask();
+      await put(seen.id, { preset: "monthly" });
+      const before = await writtenState(seen.id);
+      const events: InvalidationEvent[] = [];
+      setInvalidationHook((event) => events.push(event));
+      const { version, properties } = await storedItem(seen.id);
+      let error: unknown;
+      try {
+        error = await write(seen.id, seen.version).catch((thrown: unknown) => thrown);
+      } finally {
+        setInvalidationHook(() => {});
+      }
+
+      expect(error).toBeInstanceOf(ConflictError);
+      expect(error).toMatchObject({
+        status: 409,
+        code: "version_conflict",
+        details: { current: { id: seen.id, version, properties } },
+      });
+      expect(await writtenState(seen.id)).toEqual(before);
+      expect(events).toEqual([]);
+    });
+
+    it.each([
+      ["the current version", (item: ItemRow): string | undefined => item.version],
+      ["no version", (): string | undefined => undefined],
+    ])("writes with %s", async (_label, versionOf) => {
+      const seen = await weeklyTask();
+      await runInTenant(tenant, () =>
+        cp.updateItem({ databaseId: tasksId, itemId: seen.id, propertiesPatch: { name: "Renamed" } }),
+      );
+      const current = await storedItem(seen.id);
+
+      const answer = await write(seen.id, versionOf(current));
+
+      expect(answer.status).toBe(200);
+      expect(answer.item.properties).toMatchObject({ name: "Renamed", ...written });
+      expect(await storedItem(seen.id)).toMatchObject({
+        version: String(Number(current.version) + 1),
+        properties: answer.item.properties,
+      });
+    });
+
+    it("lets one of two concurrent writes on the same version win", async () => {
+      const seen = await weeklyTask();
+
+      const outcomes = await raceForItem((fn) => runInTenant(tenant, fn), pool, admin, seen.id, [
+        () => write(seen.id, seen.version),
+        () => put(seen.id, { preset: "monthly", ifVersion: seen.version }),
+      ]);
+
+      const refused = outcomes.flatMap((outcome) => (outcome.status === "rejected" ? [outcome.reason as unknown] : []));
+      expect(refused).toEqual([expect.objectContaining({ code: "version_conflict" })]);
+      expect(outcomes.filter((outcome) => outcome.status === "fulfilled")).toHaveLength(1);
+      expect((await storedItem(seen.id)).version).toBe(String(Number(seen.version) + 1));
+    });
   });
 
   describe("clearing the date of a recurring task through the generic write (R1, gh-1665 decision)", () => {

@@ -22,6 +22,7 @@ import {
   type PasswordResetMailer,
 } from "@alldots/data";
 import { createDispatcher } from "../app.js";
+import { EXPECTING_WRITES, versionConflictBody } from "./expectingWrites.js";
 import { describeWritesHeldThroughDemotion, type HeldWriteCase } from "./heldRequest.js";
 
 // A request in a space reaches the space's rows through a membership read at the edge and again in every
@@ -211,6 +212,21 @@ describe("requests in a space", () => {
       const query = await inSpace(space.editor, "POST", `/databases/${space.tasksDatabaseId}/query`, {});
       expect(query.status).toBe(200);
     });
+
+    it.each(EXPECTING_WRITES)(
+      "is refused a $title over what another member wrote with 409 and the current item, and may write on that",
+      async ({ prepare }) => {
+        const { itemId, stale, current, write } = await prepare((method, path, body) =>
+          call(spaceUrl(space.id, path), space.editor, method, body),
+        );
+
+        const refused = await write(stale);
+
+        expect(refused.status).toBe(409);
+        expect(versionConflictBody.parse(await refused.json()).error.details.currentItem.id).toBe(itemId);
+        expect((await write(current)).status).toBe(200);
+      },
+    );
 
     it("keeps the query string of a space-scoped path", async () => {
       const task = await createTask(space.editor, "Query string task");

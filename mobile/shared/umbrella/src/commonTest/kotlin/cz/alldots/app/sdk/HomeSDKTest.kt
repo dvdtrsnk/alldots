@@ -40,6 +40,8 @@ class HomeSDKTest {
             sdk.serverEnvironment.viewModel() to sdk.serverEnvironment.viewModel(),
             sdk.spaces.spacesViewModel() to sdk.spaces.spacesViewModel(),
             sdk.spaces.spaceSettingsViewModel("s1") to sdk.spaces.spaceSettingsViewModel("s1"),
+            sdk.sharing.sharingViewModel("p1") to sdk.sharing.sharingViewModel("p1"),
+            sdk.sharing.invitationsViewModel() to sdk.sharing.invitationsViewModel(),
             sdk.passwordReset.viewModel("https://alldots.app", "t") to
                 sdk.passwordReset.viewModel("https://alldots.app", "t"),
         )

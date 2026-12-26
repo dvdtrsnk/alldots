@@ -743,7 +743,7 @@ describe("a space series its provider cancelled", () => {
     const reminded = () => worlds.as(world, b, remindedDays);
     expect(await reminded()).toContain(DAY);
     a.fake.deleteEvent("work", remoteId);
-    await worlds.pass(a);
+    await worlds.passUntilDecided(a);
 
     const opened = await worlds.openOccurrence(world, b, seriesId, FIRST);
 
@@ -761,7 +761,7 @@ describe("a space series its provider cancelled", () => {
     const world = await worlds.newWorld();
     const { seriesId, remoteId } = await worlds.attachOwnRecurrence(world, world.a);
     world.a.fake.deleteEvent("work", remoteId);
-    await worlds.pass(world.a);
+    await worlds.passUntilDecided(world.a);
     const before = { count: await spaceItemCount(world), series: await worlds.stored(seriesId) };
     expect(before.series.properties.cancelled).toBe(true);
 

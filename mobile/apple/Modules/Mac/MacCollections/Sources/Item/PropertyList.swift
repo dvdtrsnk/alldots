@@ -111,8 +111,9 @@ private extension PropertyRow {
                 InlineTextEditor(
                     label: field.name,
                     text: FieldDraft.text(of: field.content, format: FieldFormat()),
-                    save: save
-                ) { _ in isTyping = false }
+                    save: { save($0, over: $1) },
+                    end: { _ in isTyping = false }
+                )
                     .frame(height: 30)
             } else {
                 HStack(alignment: .center, spacing: 6) {
@@ -236,9 +237,10 @@ private extension PropertyRow {
         }
     }
 
-    func save(_ text: String) {
+    func save(_ text: String, over original: String) {
         let edit = FieldDraft.edit(
             saving: text,
+            over: original,
             propertyKey: field.propertyKey,
             content: field.content,
             format: FieldFormat()

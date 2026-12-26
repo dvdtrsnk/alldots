@@ -36,6 +36,7 @@ import {
   queuedMergeProposalJobs,
   remoteEvent,
   runAccountSyncPass,
+  runPassesUntilDecided,
   runQueuedMergeProposalJobs,
   runQueuedPairingJobs,
   syncAccountCalendars,
@@ -125,6 +126,7 @@ async function newWorld(options: { bMember?: boolean } = {}): Promise<World> {
 }
 
 const syncPass = (person: Person) => runAccountSyncPass(pool, person.tenantId, person.accountId, person.fake);
+const passUntilDecided = (person: Person) => runPassesUntilDecided(admin, pool, person);
 
 const runProposalJob = (person: Person, payload: unknown) =>
   runInTenant(person.tenantId, () => handleCalendarMergeProposalsTask(pool, payload));
@@ -956,7 +958,7 @@ describe("a look-alike in a calendar through which its member follows the space 
     await pass(world.a);
 
     world.a.fake.deleteEvent("work", "lunch");
-    await pass(world.a);
+    await passUntilDecided(world.a);
 
     expect((await spaceItem(eventId)).properties.cancelled).toBe(true);
     expect((await bindingsOf(world, eventId)).map(({ state }) => state)).toEqual(["ended", "ended"]);
@@ -1682,7 +1684,7 @@ describe("listing, accepting and dismissing a proposal", () => {
         ending: "cancelled by its source's sync",
         end: async (world: World) => {
           world.a.fake.deleteEvent("work", "lunch");
-          await syncPass(world.a);
+          await passUntilDecided(world.a);
         },
       },
       {

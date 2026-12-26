@@ -214,7 +214,7 @@ export function createDocStore(pool: Pool) {
         await assertAgentPageAccess(client, reader, input.pageItemId, "write", () =>
           pageItemNotFound(input.pageItemId),
         );
-        return renamePageWithClient(client, input, origin);
+        return renamePageWithClient(client, input, origin, reader);
       });
     },
 

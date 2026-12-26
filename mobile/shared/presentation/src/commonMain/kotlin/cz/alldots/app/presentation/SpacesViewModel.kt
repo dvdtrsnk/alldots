@@ -67,7 +67,7 @@ class SpacesViewModel internal constructor(
         }
     }
 
-    private fun answerInvitation(invitationId: String, call: suspend () -> RepositoryResult<SpaceOutcome<Unit>>) {
+    private fun answerInvitation(invitationId: String, call: suspend () -> RepositoryResult<SpaceOutcome<*>>) {
         if (state.value.invitations.none { it.id == invitationId }) return
         write(gone = invitationId, call = call)
     }

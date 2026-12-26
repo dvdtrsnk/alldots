@@ -4,7 +4,7 @@ platforms with their own review-rules and are reviewed independently).
 `mobile/apple/` holds two apps over shared core modules: `Alldots` for iPhone and
 iPad (`Projects/App`, `Modules/Features/*`, `Modules/Core/NoteEditor`) and
 `AlldotsMac`, a native macOS app with its own UI (`Projects/MacApp`,
-`Modules/Mac/*`), not Mac Catalyst. CoreKit, DesignSystem and Dependencies build
+`Modules/Mac/*`), not Mac Catalyst. CoreKit, DesignSystem, Dependencies and ItemMoves build
 for both. Each target names its `AlldotsProject.Platform` (`.iOS`, `.mac` or
 `.all`; minimums from `Tuist/ProjectDescriptionHelpers/ProjectConfiguration.swift`),
 builds for arm64 only, in Swift 6 language mode with complete strict concurrency,
@@ -45,7 +45,8 @@ same shared ViewModels, so the two apps are expected to behave alike
   failure with retry), `inlineNavigationTitle()`, `listRowButton()` (the
   whole-row style of a `Button` in a `List`, which every such row uses) and
   `StatusIdentifiers`; it uses SwiftUI, and UIKit or AppKit only in the small files
-  that `mobile/docs/architecture.md` lists.
+  that `mobile/docs/architecture.md` lists. A view with unsent text marks itself
+  with `holdsScreen(_:)`, so that its screen is not replaced (`ScreenHold`).
 - `Modules/Core/Dependencies` — `SceneContainer`, the Factory container each
   scene creates, which registers the `ScreenModelFactory`.
 - `Modules/Features/<Name>` (`<Name>FeatureTests` beside each; Account, Auth,
@@ -61,13 +62,15 @@ same shared ViewModels, so the two apps are expected to behave alike
   enum, `Resources/Localizable.xcstrings` and `Tests/`.
 - `Modules/Core/NoteEditor` — the note editor the Inbox, Journal, Notes and
   Tasks features use.
+- `Modules/Core/ItemMoves` — the wording and the alert of the question before a move of an item
+  (`ItemMoveView`), built for both apps, for features and Mac areas.
 - `Projects/App` — the `Alldots` app target: `AlldotsApp` (one `WindowGroup`),
-  `AppScene` (a `TabView(selection:)` with a NavigatorUI
-  `ManagedNavigationStack` per tab, the selected tab and the scene's root
-  `Navigator` in its own `@State`, and the view of every `AppDestination`,
-  built by static functions from closures that capture only the composition,
-  the destination provider weakly), `AppComposition` (one per scene: the
-  screen model factory, the scene's `NavigationContext`, whose `push` skips
+  `AppScene` (the selected tab in its own `@State`, and the view of every
+  `AppDestination`), `SceneTabs` (the tabs of one signed-in session: a
+  `TabView(selection:)` with a NavigatorUI `ManagedNavigationStack` per tab and
+  the root `Navigator` in its own `@State`, built by static functions, with a
+  destination provider that captures only the composition, weakly),
+  `AppComposition` (one per scene: the screen model factory, the scene's `NavigationContext`, whose `push` skips
   the destination already on top of a stack as Android does, the routers, the
   version and build from `Bundle.main`), `NavigatorStackAdapter` (a tab's
   NavigatorUI stack, which remembers what it pushed to tell the stack's top),
@@ -116,6 +119,8 @@ the larger ones. Among the tests, the shared window helper
 `Projects/App/Tests/Support/SceneWindow.swift` branches on the window type. The
 decisions this platform is held to are
 `docs/adr/2026-12-21-mobile-the-mac-app-is-a-target-of-its-own-over-the-shared-core.md`,
+`docs/adr/2026-12-26-mobile-both-apps-share-the-item-move-question-in-a-core-module.md`,
+`docs/adr/2026-12-26-mobile-a-screen-with-unsent-text-is-not-replaced.md`,
 `docs/adr/2026-12-24-mobile-the-mac-app-draws-its-control-layer-in-liquid-glass.md`
 (`mobile/docs/mac-design.md` has its surfaces, tokens and checklist),
 `docs/adr/2026-10-24-kotlin-multiplatform-below-native-mobile-ui.md` (CoreKit's sources as the only production

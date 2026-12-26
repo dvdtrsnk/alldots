@@ -2,11 +2,12 @@ package cz.alldots.app.presentation
 
 import cz.alldots.app.core.FailureKind
 import cz.alldots.app.core.ItemKind
-import cz.alldots.app.core.TaskStatus
+import cz.alldots.app.domain.FollowsMovedItems
 import cz.alldots.app.domain.ItemChange
 import cz.alldots.app.domain.ItemRepository
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.WorkItem
+import cz.alldots.app.domain.inverse
 import cz.alldots.app.domain.map
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -21,6 +22,7 @@ import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 
 /** What an undoable change was; native code names it in its own words ("Undo Delete Task"). */
 enum class UndoKind {
@@ -111,7 +113,8 @@ class UndoCenter internal constructor(scopeOf: () -> CoroutineScope) {
                 val storedBefore = storedChanges
                 val session = sessions
                 val answer = try {
-                    if (back) step.undo() else step.redo()
+                    // The item of a step may have moved since it was stored: its reads go after it.
+                    withContext(FollowsMovedItems) { if (back) step.undo() else step.redo() }
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (_: Exception) {
@@ -140,15 +143,32 @@ class UndoCenter internal constructor(scopeOf: () -> CoroutineScope) {
     }
 }
 
-/** The writes of the changes of tasks and events: each reads the item as it is now, so a change made since is kept. */
+/**
+ * The writes of the changes of tasks and events. Each reads the item as it is now, so a change made since to another
+ * property is kept, and says what the step it takes back or repeats left, so in a space what another member wrote to
+ * the same property since is kept too.
+ */
 internal class ItemUndo(val items: ItemRepository, private val center: UndoCenter) {
 
-    /** [following] writes the change to the later occurrences of a series too. */
-    fun change(kind: ItemKind, id: String, change: ItemChange, following: Boolean = false): UndoWrite = {
+    /**
+     * Writes [change] where the step left [over]. [following] writes the change to the later occurrences of a series
+     * too.
+     */
+    fun change(
+        kind: ItemKind,
+        id: String,
+        change: ItemChange,
+        over: ItemChange,
+        following: Boolean = false,
+    ): UndoWrite = {
         when (val read = items.load(kind, id)) {
             is RepositoryResult.Failure -> read
             is RepositoryResult.Content ->
-                (if (following) items.updateFollowing(read.value, change) else items.update(read.value, change)).map { }
+                if (following) {
+                    items.updateFollowing(read.value, change, over)
+                } else {
+                    items.update(read.value, change, over)
+                }.map { }
         }
     }
 
@@ -165,8 +185,8 @@ internal class ItemUndo(val items: ItemRepository, private val center: UndoCente
         val back = before.inverse(change) ?: return
         center.record(
             UndoKind.EDIT_ITEM,
-            undo = change(before.kind, written.id, back, following),
-            redo = change(before.kind, written.id, change, following),
+            undo = change(before.kind, written.id, back, over = change, following),
+            redo = change(before.kind, written.id, change, over = back, following),
         )
     }
 
@@ -175,39 +195,6 @@ internal class ItemUndo(val items: ItemRepository, private val center: UndoCente
         if (item.series != null) return
         center.record(UndoKind.DELETE_ITEM, undo = restore(item.id), redo = delete(item.kind, item.id))
     }
-}
-
-/** The change that puts back what [change] replaces, `null` for a change that cannot be taken back as one write. */
-@Suppress("CyclomaticComplexMethod") // One branch per change.
-private fun WorkItem.inverse(change: ItemChange): ItemChange? = when (change) {
-    is ItemChange.Title -> ItemChange.Title(title)
-    is ItemChange.Done -> ItemChange.Done(status == TaskStatus.DONE).takeIf { status != TaskStatus.WONT_DO }
-    is ItemChange.Description -> ItemChange.Description(description)
-    is ItemChange.Place -> ItemChange.Place(place)
-    is ItemChange.Flagged -> ItemChange.Flagged(flagged)
-    is ItemChange.Reminder -> ItemChange.Reminder(reminder)
-    is ItemChange.Reschedule -> ItemChange.Reschedule(schedule)
-    is ItemChange.Assignees -> ItemChange.Assignees(assignees)
-    is ItemChange.Alert -> ItemChange.Alert(alertMinutes)
-    is ItemChange.Travel -> ItemChange.Travel(travelMinutes)
-    is ItemChange.Url -> ItemChange.Url(url)
-    is ItemChange.Calendar -> calendar?.let { ItemChange.Calendar(it.id) }
-    is ItemChange.Response -> ItemChange.Response(response)
-    is ItemChange.PrivateNote -> ItemChange.PrivateNote(privateNote)
-    ItemChange.WontDo,
-    is ItemChange.InMyDay,
-    is ItemChange.Arrange,
-    is ItemChange.Repeat,
-    is ItemChange.SeriesEnd,
-    ItemChange.SkipOccurrence,
-    is ItemChange.Project,
-    is ItemChange.Parent,
-    is ItemChange.AddPerson,
-    is ItemChange.RemovePerson,
-    is ItemChange.RemoveFile,
-    is ItemChange.Unlink,
-    is ItemChange.Relink,
-    -> null
 }
 
 /** Runs [this] one after the other, up to the first that fails. */

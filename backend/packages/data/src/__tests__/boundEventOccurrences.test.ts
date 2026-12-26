@@ -8,7 +8,6 @@ import {
   CalendarSyncWriteUnsupportedError,
 } from "../calendar/sync/adapter.js";
 import { MAX_EVENT_PUSH_ATTEMPTS } from "../calendar/sync/eventPushJob.js";
-import { remoteEvent } from "../testSupport/accountCalendarFixture.js";
 import { updateSpace } from "../tenancy/updateSpace.js";
 import { writePageTextBlocks } from "../testSupport/pageFixtures.js";
 import {
@@ -363,29 +362,15 @@ describe("a provider's exception of a bound series", () => {
   });
 });
 
-it("a cancelled single Event stays cancelled when the provider restores it", async () => {
-  const world = await worlds.newWorld();
-  const lunch = remoteEvent("lunch", { name: "Lunch", date: DAY, timeFrom: "12:00", timeTo: "13:00" });
-  const eventId = await worlds.attachRemote(world, world.a, { ...lunch, icalUid: "lunch@provider.example" });
-  world.a.fake.deleteEvent("work", "lunch");
-  await worlds.pass(world.a);
-  const cancelled = await worlds.stored(eventId);
-  expect(cancelled.properties.cancelled).toBe(true);
-
-  world.a.fake.putEvent("work", { ...lunch, icalUid: "lunch@provider.example" });
-  await worlds.pass(world.a);
-
-  expect(await worlds.stored(eventId)).toEqual(cancelled);
-});
-
-it("a cancelled series stays cancelled when the provider restores it", async () => {
+it("a cancelled series and its exception come back when the provider restores them", async () => {
   const world = await worlds.newWorld();
   const seriesId = await worlds.attachRemote(world, world.a, weekly("weekly"), {
     others: [exceptionOf("weekly", DAY)],
   });
+  const before = await onlyOccurrence(seriesId);
   world.a.fake.deleteEvent("work", `weekly-${DAY}`);
   world.a.fake.deleteEvent("work", "weekly");
-  await worlds.pass(world.a);
+  await worlds.passUntilDecided(world.a);
   const cancelled = [await worlds.stored(seriesId), await onlyOccurrence(seriesId)];
   expect(cancelled.map((item) => item.properties.cancelled)).toEqual([true, true]);
 
@@ -393,7 +378,10 @@ it("a cancelled series stays cancelled when the provider restores it", async () 
   world.a.fake.putEvent("work", exceptionOf("weekly", DAY));
   await worlds.pass(world.a);
 
-  expect([await worlds.stored(seriesId), await onlyOccurrence(seriesId)]).toEqual(cancelled);
+  expect((await worlds.stored(seriesId)).properties.cancelled ?? null).toBeNull();
+  const { id, properties } = await onlyOccurrence(seriesId);
+  expect(id).toBe(before.id);
+  expect(properties).toMatchObject({ cancelled: null, timeFrom: "10:00" });
 });
 
 describe("the page of an occurrence of a bound series", () => {
@@ -551,7 +539,7 @@ const pushStateRow = z.object({ status: z.string(), attempts: z.number(), last_e
 
 async function pushOf(itemId: string) {
   const { rows } = await admin.query(
-    "SELECT status, attempts, last_error_code FROM bound_event_push_state WHERE event_item_id = $1",
+    "SELECT status, attempts, last_error_code FROM bound_event_push_state WHERE event_item_id = $1 AND status <> 'none'",
     [itemId],
   );
   return rows[0] === undefined ? null : pushStateRow.parse(rows[0]);
@@ -679,7 +667,7 @@ describe.each(WRITERS)("a change by $who of a day its calendar has no exception 
 
     expect(world.a.fake.event("work", EXCEPTION).fields).toMatchObject({ date: DAY, ...patch, recurrenceId: START });
     expect(world.a.fake.event("work", "weekly").fields.exceptionDates).toEqual([START]);
-    expect((await worlds.stored(seriesId)).properties.exceptionDates).toEqual([START]);
+    expect((await worlds.stored(seriesId)).properties.exceptionDates ?? null).toBeNull();
     expect((await onlyOccurrence(seriesId)).properties).toMatchObject({ recurrenceId: START, occurrenceDate: null });
     expect(await shown(world)).toEqual(["2026-12-02 09:00", "2026-12-09 09:00", "2026-12-16 09:00"]);
     await expectSettled(stage);
@@ -782,7 +770,7 @@ describe.each(WRITERS)("a change by $who of a day its calendar has no exception 
     expect(await toldOf(stage)).toEqual([itemId]);
   });
 
-  it("is told by the next pass when the series is gone before the push told it", async () => {
+  it("is told with the cancellation when the series is gone before the push told it", async () => {
     const stage = await stageDay(writerOf);
     const { world, writer, itemId } = stage;
     await worlds.edit(world, writer, itemId, { place: "Room B" });
@@ -791,7 +779,7 @@ describe.each(WRITERS)("a change by $who of a day its calendar has no exception 
     expect(await toldOf(stage)).toEqual([]);
     world.a.fake.deleteEvent("work", "weekly");
 
-    await worlds.pass(world.a);
+    await worlds.passUntilDecided(world.a);
 
     expect(await toldOf(stage)).toContain(itemId);
     const told = await toldOf(stage);
@@ -822,7 +810,7 @@ describe.each(WRITERS)("a change by $who of a day its calendar has no exception 
     const sent = writesOf(stage).length;
     world.a.fake.deleteEvent("work", "weekly");
 
-    await worlds.pass(world.a);
+    await worlds.passUntilDecided(world.a);
 
     expect((await worlds.stored(itemId)).properties.cancelled).toBe(true);
     expect(await toldOf(stage)).toEqual([itemId]);

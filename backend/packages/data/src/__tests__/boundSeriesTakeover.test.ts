@@ -266,8 +266,9 @@ describe("a takeover that a pass or a push meets half done", () => {
     expect(await bound.shown(DAY)).toEqual(["09:00"]);
   });
 
-  it("reads the series that takes over when two deleted ones have its UID", async () => {
-    const { world, a } = await bind([]);
+  it("reads the series whose Event the new one takes over when two deleted ones have its UID", async () => {
+    const { world, a, eventId, itemOf } = await bind([exc("weekly", LATE_DAY)]);
+    const item = await itemOf(LATE_DAY);
     const ownerUserId = world.owner.userId;
     const space = await createSpace(pool, { ownerUserId, name: "Second" });
     await updateSpace(pool, { actorUserId: ownerUserId, spaceId: space, update: { timezone: "Europe/Prague" } });
@@ -283,8 +284,12 @@ describe("a takeover that a pass or a push meets half done", () => {
     windowed(a);
     replace(a, "zz", []);
     replace(a, "weekly", [series("new", { exceptionDates: [`${LATE_DAY}T09:00`] })]);
-    await worlds.pass(a);
-    expect((await worlds.stored(exception.id)).properties).toMatchObject({ cancelled: true });
+    await worlds.passUntilDecided(a);
+    const cancelled = async (id: string) => (await worlds.stored(id)).properties.cancelled ?? false;
+    expect(await Promise.all([eventId, item].map(cancelled))).toEqual([false, true]);
+    // The member has the event in another copy, so the Event that got none loses its source only.
+    expect(await Promise.all([otherId, exception.id].map(cancelled))).toEqual([false, false]);
+    expect(await worlds.bindings(other, otherId)).toMatchObject([{ role: "sourceOfTruth", state: "ended" }]);
   });
 
   it("sets an exception back to a day the space's series gets in the same pass", async () => {

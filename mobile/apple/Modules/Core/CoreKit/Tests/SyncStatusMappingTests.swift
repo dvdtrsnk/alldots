@@ -28,7 +28,8 @@ final class SyncStatusMappingTests: XCTestCase {
             XCTAssertEqual(Model.kind(kotlin), swift)
         }
         let row = SharedSDK.RefusedChangeRow(
-            id: "w1", title: "Call", kind: .changed, reason: .rejected, inboxItem: .cardInSpace
+            id: "w1", title: "Call", kind: .changed, reason: .rejected, inboxItem: .cardInSpace, values: [],
+            text: nil, canRetry: true
         )
         XCTAssertEqual(
             Model.state(SharedSDK.SyncStatusState(offline: false, waiting: 0, failed: 1, refused: [row], known: true)),
@@ -42,10 +43,45 @@ final class SyncStatusMappingTests: XCTestCase {
             )
         )
         let untitled = SharedSDK.RefusedChangeRow(
-            id: "w2", title: nil, kind: .other, reason: .notFound, inboxItem: nil
+            id: "w2", title: nil, kind: .other, reason: .notFound, inboxItem: nil, values: [],
+            text: nil, canRetry: true
         )
         XCTAssertNil(Model.refused(untitled).title)
         XCTAssertNil(Model.refused(untitled).inboxItem)
+    }
+
+    func testTheValuesOfARefusedChangeMapWithAndWithoutWords() {
+        let row = SharedSDK.RefusedChangeRow(
+            id: "w1",
+            title: "Call",
+            kind: .changed,
+            reason: .rejected,
+            inboxItem: nil,
+            values: [
+                SharedSDK.RefusedValueRow(property: "Place", mine: "Office", theirs: ""),
+                SharedSDK.RefusedValueRow(property: "Repeat", mine: nil, theirs: nil)
+            ],
+            text: nil,
+            canRetry: true
+        )
+        XCTAssertEqual(
+            Model.refused(row).values,
+            [
+                RefusedValue(property: "Place", mine: "Office", theirs: ""),
+                RefusedValue(property: "Repeat", mine: nil, theirs: nil)
+            ]
+        )
+    }
+
+    func testTheTextOfARefusedChangeMapsWithWhetherItCanBeRetried() {
+        for canRetry in [false, true] {
+            let row = SharedSDK.RefusedChangeRow(
+                id: "w1", title: "Call", kind: .changed, reason: .notFound, inboxItem: nil, values: [],
+                text: "First line\nSecond line", canRetry: canRetry
+            )
+            XCTAssertEqual(Model.refused(row).text, "First line\nSecond line")
+            XCTAssertEqual(Model.refused(row).canRetry, canRetry)
+        }
     }
 
     func testEveryActionMapsToItsKotlinAction() throws {

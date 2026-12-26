@@ -46,7 +46,7 @@ private class RecordingItems(private val loaded: RepositoryResult<WorkItem>) : I
         return loaded
     }
 
-    override suspend fun update(item: WorkItem, change: ItemChange): RepositoryResult<WorkItem> {
+    override suspend fun update(item: WorkItem, change: ItemChange, over: ItemChange?): RepositoryResult<WorkItem> {
         log += "update:${item.version}:$change"
         return RepositoryResult.Content(item)
     }

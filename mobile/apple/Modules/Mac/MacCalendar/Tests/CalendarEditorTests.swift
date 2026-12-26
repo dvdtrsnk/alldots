@@ -75,6 +75,28 @@ final class CalendarEditorTests: XCTestCase {
         XCTAssertEqual(model.actions.count, 2)
     }
 
+    func testATextTypedWhileTheItemWasChangedElsewhereSaysWhatItsFieldShowed() async {
+        let (editor, model) = editor()
+        editor.binding(.title).wrappedValue = "Din"
+        editor.binding(.place).wrappedValue = "Prague"
+        await publish(ItemDetailsState(phase: .content, kind: .event, title: "Brunch"), by: model, to: editor)
+        editor.binding(.title).wrappedValue = "Dinner"
+        editor.close()
+        XCTAssertEqual(model.actions, [.setTitle("Dinner", shown: "Lunch"), .setPlace("Prague")])
+    }
+
+    func testATextTypedOnAfterItsWriteSaysThatWrite() async {
+        let (editor, model) = editor()
+        editor.binding(.title).wrappedValue = "Dinner"
+        editor.commit(.title)
+        editor.binding(.title).wrappedValue = "Dinner at eight"
+        for title in ["Dinner", "Brunch"] {
+            await publish(ItemDetailsState(phase: .content, kind: .event, title: title), by: model, to: editor)
+        }
+        editor.commit(.title)
+        XCTAssertEqual(model.actions, [.setTitle("Dinner"), .setTitle("Dinner at eight", shown: "Dinner")])
+    }
+
     func testAQuestionIsAskedWithoutAPageAndItsAnswerLetsTheNextChangeGo() async {
         let (editor, model) = editor()
         await publish(details(asking: true), by: model, to: editor)

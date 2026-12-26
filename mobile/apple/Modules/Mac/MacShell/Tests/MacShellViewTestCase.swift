@@ -16,6 +16,8 @@ class MacShellViewTestCase: XCTestCase {
         styleMask: [.titled, .fullSizeContentView],
         backing: .buffered, defer: false
     )
+    /// The shell of the window that `show` made.
+    private(set) var shell: MacShellModel?
 
     override func setUp() async throws { defaults.removePersistentDomain(forName: Self.suite) }
 
@@ -50,6 +52,7 @@ class MacShellViewTestCase: XCTestCase {
             pages: MacPageFactory(models: models, areas: [FieldPages.self]),
             preferences: MacShellPreferences(defaults: defaults), defaults: defaults, signOut: {}
         )
+        self.shell = shell
         let model = MacWindowModel(shell: shell, destination: .inbox)
         window.isReleasedWhenClosed = false
         let controller = NSHostingController(rootView: MacShellView(window: model, shell: shell))

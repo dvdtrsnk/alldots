@@ -498,7 +498,9 @@ class SpacePageRefusedTest : QueueReplayFixture() {
             assertEquals("Plan of Eva", layer.pages.read("p1", SPACE_A).content().markdown, writer)
             assertNull(layer.pages.localText("p1", SPACE_A), writer)
             val listed = layer.refused().single()
-            assertEquals(RefusedChange(listed.id, "Trip", ChangeKind.CHANGED, FailureKind.REJECTED), listed, writer)
+            val expected =
+                RefusedChange(listed.id, "Trip", ChangeKind.CHANGED, FailureKind.REJECTED, text = "Plan mine")
+            assertEquals(expected, listed, writer)
 
             answerSaves(null)
             layer.pages.writeWaiting()
@@ -567,6 +569,7 @@ class SpacePageRefusedTest : QueueReplayFixture() {
             assertEquals(listOf<String?>(eggs), layer.queued().failures.map { it.write?.body }, route)
             assertNull(layer.pages.localText("p1", SPACE_A), route)
             layer.forgetSpaces(account, setOf(SPACE_A))
+            layer.writes.forgetFailures()
         }
     }
 
@@ -639,6 +642,7 @@ class SpacePageRefusedTest : QueueReplayFixture() {
 
             assertEquals("Plan", server.pages[SPACE_A to "p1"]?.trim(), refused)
             layer.forgetSpaces(account, setOf(SPACE_A))
+            layer.writes.forgetFailures()
         }
     }
 
@@ -742,6 +746,7 @@ class SpacePageRefusedTest : QueueReplayFixture() {
             val waits = layer.pages.localText("p1", SPACE_A) != null
             assertEquals(if (waits) 0 else 1, layer.refused().size, "$step")
             layer.forgetSpaces(account, setOf(SPACE_A))
+            layer.writes.forgetFailures()
         }
     }
 
@@ -763,7 +768,10 @@ class SpacePageRefusedTest : QueueReplayFixture() {
         assertEquals("Plan mine" to listOf("If-Match" to page.etag), last.body to last.extraHeaders)
         assertEquals("Plan of Eva", server.pages[SPACE_A to "p1"])
         val listed = layer.refused().single()
-        assertEquals(RefusedChange(listed.id, "Trip", ChangeKind.CHANGED, FailureKind.REJECTED), listed)
+        assertEquals(
+            RefusedChange(listed.id, "Trip", ChangeKind.CHANGED, FailureKind.REJECTED, text = "Plan mine"),
+            listed,
+        )
     }
 
     @Test fun `a refused text sent again by an editor to an unchanged page is saved and read back`() = runTest {
@@ -782,7 +790,7 @@ class SpacePageRefusedTest : QueueReplayFixture() {
         assertEquals("Plan mine", layer.pages.read("p1", SPACE_A).content().markdown)
     }
 
-    @Test fun `a text whose space is lost before the refusal arrives is neither kept nor recorded`() = runTest {
+    @Test fun `a text whose space is lost before the refusal arrives is listed once and not kept`() = runTest {
         val layer = layer()
         val page = opened(layer)
         val answer = CompletableDeferred<Unit>()
@@ -797,12 +805,11 @@ class SpacePageRefusedTest : QueueReplayFixture() {
 
         assertEquals(RepositoryResult.Failure(FailureKind.UNAUTHORIZED), saving.await())
         assertNull(layer.store.pages.page(account, "p1", SPACE_A))
-        assertTrue(layer.refused().isEmpty())
-        assertFalse("Plan mine" in queueFile(layer))
+        assertEquals(listOf("Plan mine" to false), layer.refused().map { it.text to it.canRetry })
         assertTrue(layer.keptSpaces(account).isEmpty())
     }
 
-    @Test fun `a lost space takes its refused page texts along in every state they can be in`() = runTest {
+    @Test fun `a lost space leaves its refused page texts listed in every state they can be in`() = runTest {
         var sendingAgain = CompletableDeferred<Unit>()
         val states = mapOf<String, suspend (OfflineLayer) -> Unit>(
             "refused" to { },
@@ -835,9 +842,10 @@ class SpacePageRefusedTest : QueueReplayFixture() {
             sendingAgain.complete(Unit)
             runCurrent()
 
-            assertTrue(layer.refused().isEmpty(), state)
+            val listed = layer.refused().last()
+            assertEquals("Plan mine" to false, listed.text to listed.canRetry, state)
             assertTrue(layer.queued().writes.isEmpty(), state)
-            assertFalse("Plan mine" in queueFile(layer), state)
+            layer.writes.forgetFailures()
             server.down = false
         }
     }

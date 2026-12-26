@@ -64,8 +64,8 @@ private extension ItemScreen {
         viewModel.state.header?.title ?? CollectionTitleHints.itemTitle(id: viewModel.itemId) ?? ""
     }
 
-    /// A project's bar is there from the first frame of the push, with the settings button, which does nothing until
-    /// the project is read; other items have none.
+    /// A project's bar is there from the first frame of the push, with the sharing and the settings buttons, which do
+    /// nothing until the project is read; other items have none.
     var barItems: [BarItem] {
         let isProject = viewModel.state.header?.databaseKey == DatabaseKey.projects
             || (viewModel.state.phase == .loading && databaseKey == DatabaseKey.projects)
@@ -74,6 +74,12 @@ private extension ItemScreen {
             return [noteFocus.doneBarItem()]
         }
         return [.button(
+            id: CollectionsIdentifiers.projectShare,
+            label: String(localized: "project.share", bundle: .module),
+            systemImage: "person.2"
+        ) {
+            if viewModel.state.header != nil { viewModel.showProject(.sharing) }
+        }, .button(
             id: CollectionsIdentifiers.projectSettings,
             label: String(localized: "project.settings", bundle: .module),
             systemImage: "slider.horizontal.3"
@@ -106,6 +112,7 @@ private extension ItemScreen {
                     send: viewModel.send,
                     show: viewModel.showProject,
                     makeNote: makeNote,
+                    noteRouter: viewModel.noteRouter,
                     noteFocus: noteFocus,
                     isShowingSettings: $isShowingSettings
                 )

@@ -155,6 +155,32 @@ class AuthenticatedApiOfflineTest {
         assertEquals(2, count("GET /api/overview"))
     }
 
+    @Test fun `the preview of a mail link leaves the kept reads as they are, answered or refused`() = runTest {
+        val api = api()
+        api.send(HttpMethod.Get, "/api/overview")
+        for (status in listOf(HttpStatusCode.OK, HttpStatusCode.BadRequest)) {
+            writeStatus = status
+
+            HttpMailSpaceRepository(api).preview("t1", MailSpaceProject("s1", "p1"))
+            api.send(HttpMethod.Get, "/api/overview")
+
+            assertEquals(1, count("GET /api/overview"), "$status")
+        }
+        assertEquals(2, count("PUT /api/mail/threads/t1/space-project"))
+    }
+
+    @Test fun `the preview of a mail link goes out after the changes that wait`() = runTest {
+        val api = api()
+        reachable = false
+        rename(api)
+        runCurrent()
+        reachable = true
+
+        HttpMailSpaceRepository(api).preview("th1", spaceProject)
+
+        assertEquals(listOf(RENAME, "PUT $MAIL_LINK"), requests)
+    }
+
     @Test fun `a write sent directly and refused for a stale version makes the kept reads stale`() = runTest {
         val api = api()
         api.send(HttpMethod.Get, "/api/items/i1")
@@ -313,7 +339,9 @@ class AuthenticatedApiOfflineTest {
             HttpEventMergeRepository(it).accept("m1")
         },
         Move("PUT $MAIL_LINK", MailSpaceOutcome.Done(Unit)) { HttpMailSpaceRepository(it).link("th1", spaceProject) },
-        Move("DELETE $MAIL_LINK", MailSpaceOutcome.Done(Unit)) { HttpMailSpaceRepository(it).unlink("th1") },
+        Move("DELETE $MAIL_LINK", MailSpaceOutcome.Done(Unit)) {
+            HttpMailSpaceRepository(it).unlink("th1", spaceProject)
+        },
         Move(MAIL_TASK, MailSpaceOutcome.Done(MailSpaceItemRef("s1", "k1")), """{"spaceId":"s1","taskId":"k1"}""") {
             HttpMailSpaceRepository(it).createTask("th1", spaceProject, MailSpaceTask("Call", null, "key-1"))
         },

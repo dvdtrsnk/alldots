@@ -92,6 +92,7 @@ describe("what of a card goes into a space", () => {
         relationship: { newOption: "Trainer" },
         contact: "pigeon",
         phones: "123",
+        emails: "jana@example.test",
         birthday: null,
         nickname: "J",
         height: null,
@@ -100,7 +101,9 @@ describe("what of a card goes into a space", () => {
     });
 
     expect(plan).toMatchObject({
-      steps: [{ properties: { name: "Jana", phones: "123", birthday: null }, relations: {} }],
+      steps: [
+        { properties: { name: "Jana", phones: "123", emails: "jana@example.test", birthday: null }, relations: {} },
+      ],
       omitted: ["relationship", "contact", "nickname", "events"],
     });
     expect(plan?.steps[0]?.properties).not.toHaveProperty("nickname");

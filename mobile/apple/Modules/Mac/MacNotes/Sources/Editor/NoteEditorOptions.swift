@@ -22,8 +22,8 @@ struct NoteEditorOptions {
     /// The names of the pages above it, outermost first.
     var trail: [String] = []
     var onFocus: @MainActor (Bool) -> Void = { _ in }
-    /// Gets the Markdown of a note kept as text.
-    var onTextChanged: @MainActor (String) -> Void = { _ in }
+    /// Gets the Markdown of a note kept as text, and the owner's text it was typed over when the owner has another one.
+    var onTextChanged: @MainActor (String, String?) -> Void = { _, _ in }
     /// The caret leaves the first line of the note upward; `false` when nothing is there to take it.
     var onLeaveUp: @MainActor () -> Bool = { false }
 }

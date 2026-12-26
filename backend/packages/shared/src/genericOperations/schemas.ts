@@ -536,6 +536,10 @@ const SearchMailResultSchema = z
     itemId: canonicalUuid,
     databaseId: canonicalUuid,
     databaseKey: z.string().min(1),
+    /** The RFC `Message-ID` of the message of `itemId`, the same in every tenant that holds it; `null` without one. */
+    messageId: z.string().nullable(),
+    /** In a space only: the reader's own thread of this conversation, `null` when they added none. */
+    mine: canonicalUuid.nullable().optional(),
     ...searchResultFields,
   })
   .strict();
@@ -614,7 +618,7 @@ export const ItemCreateInputSchema = z
   });
 export type ItemCreateInput = z.infer<typeof ItemCreateInputSchema>;
 
-/** `ifVersion` is required: only item property patches use optimistic concurrency. */
+/** `ifVersion` is required, unlike the optional one of `page.rename`. */
 export const ItemPatchInputSchema = z
   .object({
     itemId: canonicalUuid,
@@ -649,6 +653,8 @@ export const RelationSetInputSchema = z
     relationPropertyId: canonicalUuid,
     callerItemId: canonicalUuid,
     targetItemId: canonicalUuid.nullable(),
+    /** The target the caller last read, `null` for none: an edge write does not advance the item's `version`. */
+    expectedTargetItemId: canonicalUuid.nullable().optional(),
   })
   .strict();
 export type RelationSetInput = z.infer<typeof RelationSetInputSchema>;
@@ -761,7 +767,9 @@ export const PageDuplicateInputSchema = z
 export type PageDuplicateInput = z.infer<typeof PageDuplicateInputSchema>;
 
 /** The operation normalizes `title` and refuses one that is too long, so no length here. */
-export const PageRenameInputSchema = z.object({ pageItemId: canonicalUuid, title: z.string() }).strict();
+export const PageRenameInputSchema = z
+  .object({ pageItemId: canonicalUuid, title: z.string(), ifVersion: z.string().optional() })
+  .strict();
 export type PageRenameInput = z.infer<typeof PageRenameInputSchema>;
 
 /** Every block type of the block model except `page`. */

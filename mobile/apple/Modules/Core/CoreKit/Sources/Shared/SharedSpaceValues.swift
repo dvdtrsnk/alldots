@@ -38,6 +38,7 @@ extension SharedSDK.SpaceRefusal {
         case .memberIsOwner: .memberIsOwner
         case .rateLimited: .rateLimited
         case .validationFailed: .validationFailed
+        case .transferRunning: .transferRunning
         }
     }
 }

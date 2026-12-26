@@ -63,6 +63,8 @@ public final class ScriptedScreenModelFactory: ScreenModelFactory {
     public var recorder: (@MainActor (String?) -> any RecorderScreenModel)?
     public var transcript: (@MainActor (String) -> any TranscriptScreenModel)?
     public var meeting: (@MainActor (String) -> any MeetingScreenModel)?
+    public var projectSharing: (@MainActor (String) -> any ProjectSharingScreenModel)?
+    public var projectInvitations: (@MainActor () -> any ProjectInvitationsScreenModel)?
 
     // MARK: - Properties
     /// Every call of `startLiveUpdates()` (`true`) and `stopLiveUpdates()` (`false`), in order.
@@ -313,4 +315,16 @@ extension ScriptedScreenModelFactory {
     public func makeSpace(spaceId: String) -> any SpaceScreenModelFactory { real.makeSpace(spaceId: spaceId) }
 
     public func makeLostSpaces() -> any LostSpacesModel { real.makeLostSpaces() }
+}
+
+// MARK: - Sharing
+extension ScriptedScreenModelFactory {
+
+    public func makeProjectSharing(projectId: String) -> any ProjectSharingScreenModel {
+        projectSharing?(projectId) ?? real.makeProjectSharing(projectId: projectId)
+    }
+
+    public func makeProjectInvitations() -> any ProjectInvitationsScreenModel {
+        projectInvitations?() ?? real.makeProjectInvitations()
+    }
 }

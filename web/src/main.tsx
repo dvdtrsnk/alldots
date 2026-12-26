@@ -1,6 +1,6 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
-import { App, type SpacesRoute } from "./App.js";
+import { App } from "./App.js";
 import { createHttpGenericOperations } from "./api/httpGenericOperations.js";
 import { createAiUsageOperations } from "./api/aiUsageOperations.js";
 import { createSystemHealthOperations } from "./api/systemHealthOperations.js";
@@ -13,7 +13,7 @@ import { createSessionFetch } from "./api/sessionFetch.js";
 import { createAdminOperations } from "./api/adminOperations.js";
 import { createAccountOperations } from "./api/accountOperations.js";
 import { createInvitationOperations } from "./api/invitationOperations.js";
-import { createSpaceOperations } from "./api/spaceOperations.js";
+import { createSharedProjectOperations } from "./api/sharedProjectOperations.js";
 import { createMailDraftOperations } from "./api/mailDraftOperations.js";
 import { createMailMessageOperations } from "./api/mailMessageOperations.js";
 import { createDefaultViewRegistry } from "./views/registerViews.js";
@@ -36,10 +36,10 @@ import { createDefaultViewRegistry } from "./views/registerViews.js";
  * from the address bar on mount. `?page=password-reset` without a fragment routes to the request form.
  * `?page=admin` routes to the admin page (issue #1079); the page itself is shown only to an admin
  * session, and a member sees a notice instead.
- * `?page=account` routes to the caller's own account page (issue #1083): the data export and
- * self-deletion. Every authenticated session may open it.
- * `?page=spaces` routes to the caller's spaces (their profile, members and invitations) and `?page=space-invitations` to
- * the invitations addressed to the caller; these are the pages the space notifications link to.
+ * `?page=account` routes to the caller's own account page (issue #1083): the data export, the shared projects and
+ * self-deletion. Every authenticated session may open it. `?page=project` and `?page=projects` open the same page,
+ * where the caller's shared projects are; the other parameters of `?page=project` are not read.
+ * `?page=project-invitations` routes to the invitations to shared projects addressed to the caller.
  * `?page=invite#token=<token>` routes to the invitation acceptance page (issue #1088); the token travels
  * in the fragment, which the browser never sends to the server, and the page clears it from the address
  * bar on mount. The page is public: it runs without a session and calls the plain `fetch`.
@@ -82,17 +82,16 @@ const agentRun =
     : undefined;
 const admin = page === "admin" ? { operations: createAdminOperations({ baseUrl: apiBaseUrl, fetchImpl }) } : undefined;
 const account =
-  page === "account"
+  page === "account" || page === "project" || page === "projects"
     ? {
         operations: createAccountOperations({ baseUrl: apiBaseUrl, fetchImpl }),
-        spaceOperations: createSpaceOperations({ baseUrl: apiBaseUrl, fetchImpl }),
+        sharedProjectOperations: createSharedProjectOperations({ baseUrl: apiBaseUrl, fetchImpl }),
       }
     : undefined;
-const spacesPage: SpacesRoute["page"] | null =
-  page === "spaces" ? "spaces" : page === "space-invitations" ? "space-invitations" : null;
-const spaces = spacesPage
-  ? { page: spacesPage, operations: createSpaceOperations({ baseUrl: apiBaseUrl, fetchImpl }) }
-  : undefined;
+const projectInvitations =
+  page === "project-invitations"
+    ? { operations: createSharedProjectOperations({ baseUrl: apiBaseUrl, fetchImpl }) }
+    : undefined;
 const setup =
   page === "setup" && params.get("token")
     ? {
@@ -134,7 +133,7 @@ createRoot(container).render(
       passwordReset={passwordReset}
       admin={admin}
       account={account}
-      spaces={spaces}
+      projectInvitations={projectInvitations}
       invite={invite}
       auth={auth}
       sessionEvents={sessionEvents}

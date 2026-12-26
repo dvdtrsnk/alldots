@@ -44,9 +44,14 @@ struct ChoiceEditor: View {
             failure
         }
         .onAppear { selection = heldKeys }
-        .onChange(of: heldKeys) { _, keys in if !store.state.saving, keysBeforeNew == nil { selection = keys } }
+        .onChange(of: heldKeys) { settle() }
+        .onChange(of: store.state.saving) { settle() }
         .onChange(of: options) { finishNew() }
-        .onChange(of: store.state.choiceFailure) { _, failure in if failure != nil { finishNew(failed: true) } }
+        .onChange(of: store.state.choiceFailure) { _, failure in
+            guard failure != nil else { return }
+            finishNew(failed: true)
+            settle()
+        }
         .onChange(of: query) { current = exactIndex ?? 0 }
         .alert(Text(verbatim: deletionTitle), isPresented: isDeleting, presenting: deleted) { option in
             Button(role: .cancel) {} label: { Text("delete.cancel", bundle: .module) }
@@ -192,9 +197,19 @@ private extension ChoiceEditor {
         }
     }
 
+    func settle() {
+        selection = ChoiceTicks.settled(
+            selection,
+            held: heldKeys,
+            isWriting: store.state.saving || keysBeforeNew != nil
+        )
+    }
+
     func choose(_ keys: [String]) {
+        if let edit = ChoiceTicks.edit(of: field.propertyKey, to: keys, over: selection, held: heldKeys) {
+            commit(edit)
+        }
         selection = keys
-        if keys != heldKeys { commit(.setChoices(propertyKey: field.propertyKey, keys: keys)) }
         if field.kind == .select { close() }
     }
 
@@ -223,6 +238,25 @@ private extension ChoiceEditor {
 
     func recolor(_ option: FieldOption, to swatch: CalendarSwatch) {
         save(.recolorChoice(propertyKey: field.propertyKey, key: option.key, color: swatch.hex))
+    }
+}
+
+/// What the ticks of a choice editor show and send.
+enum ChoiceTicks {
+
+    /// The ticks once something changed: the person's own while a write of them is under way, else what the item holds,
+    /// since a refused click is not held.
+    static func settled(_ selection: [String], held: [String], isWriting: Bool) -> [String] {
+        isWriting ? selection : held
+    }
+
+    /// The edit that sets `keys` over the ticks shown, which it names when the item holds others; nil when the item
+    /// holds `keys` already.
+    static func edit(of propertyKey: String, to keys: [String], over selection: [String], held: [String])
+        -> ItemAction.Edit? {
+        guard keys != held else { return nil }
+        let shown = Set(selection) == Set(held) ? nil : selection
+        return .setChoices(propertyKey: propertyKey, keys: keys, shown: shown)
     }
 }
 

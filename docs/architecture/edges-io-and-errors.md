@@ -302,8 +302,9 @@ same generic catalog.
   `backend/packages/data/src/appModules/withheldInvalidations.ts`, which the gate calls too); a page is left out
   as an `item` invalidation of its item would be.
 - `reset: true`, with no changes, tells the client to read everything again: without a cursor, for a cursor in
-  the future or older than the retention less the 30 s, and for a catch-up over 2,000 rows or 500 changes. A
-  malformed cursor is a 400.
+  the future or older than the retention less the 30 s, for a catch-up over 2,000 rows or 500 changes, and for one
+  that reads a logged `reset` (`publishSyncReset`), which a write of very many rows leaves in place of one change per
+  row. A malformed cursor is a 400.
 
 ### Backpressure and outages
 

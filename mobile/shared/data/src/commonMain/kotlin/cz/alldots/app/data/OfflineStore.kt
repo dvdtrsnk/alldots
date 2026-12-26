@@ -2,6 +2,7 @@ package cz.alldots.app.data
 
 import cz.alldots.app.core.FailureKind
 import cz.alldots.app.domain.SessionUser
+import io.ktor.http.HttpMethod
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
@@ -31,6 +32,7 @@ private const val ANSWERS = "answers"
 private const val INDEX = "index.json"
 private const val PERSON = "session.json"
 private const val SPACES = "spaces.json"
+private const val SCHEMA_PATH = "/api/schema"
 private const val UTF8_MAX_BYTES_PER_CHAR = 4
 private const val FNV_OFFSET = -0x340d631b7bdddcdbL
 private const val FNV_PRIME = 0x100000001b3L
@@ -40,15 +42,26 @@ private const val HEX_RADIX = 16
 /**
  * An answer of the server as the device keeps it: the status, body and `ETag` of an [ApiResponse.Success], and how many
  * queued writes the server had acknowledged ([QueueState.acknowledged]) when its request went out, so the writes
- * acknowledged later are still shown in it ([QueuedViews]).
+ * acknowledged later are still shown in it ([QueuedViews]). [firstAcknowledged] is that number for the first read that
+ * brought this body: a screen may still show the answer as it was then, whatever later reads of the same body raised
+ * [acknowledged] to.
  */
-internal data class KeptAnswer(val status: Int, val body: String, val etag: String?, val acknowledged: Long = 0) {
+internal data class KeptAnswer(
+    val status: Int,
+    val body: String,
+    val etag: String?,
+    val acknowledged: Long = 0,
+    val firstAcknowledged: Long = acknowledged,
+) {
     fun toResponse(): ApiResponse.Success = ApiResponse.Success(status, body, etag)
 
     /** Whether [other] answers the same as this one, whenever their requests went out. */
     fun sameAs(other: KeptAnswer?): Boolean =
         other != null && status == other.status && body == other.body && etag == other.etag
 }
+
+/** The body of a kept answer that names an item, and how many writes were acknowledged when it was first read. */
+internal class KeptBody(val root: JsonElement, val since: Long)
 
 /**
  * What the device keeps for the signed-in account, in a directory the system does not empty: under
@@ -66,6 +79,7 @@ internal data class KeptAnswer(val status: Int, val body: String, val etag: Stri
  * call takes the store's one lock and runs on [dispatcher], so the windows of the process, which share one store per
  * directory through [OfflineLayer.shared], never interleave their reads, writes and clears.
  */
+@Suppress("TooManyFunctions") // The one owner of the directory: what changes several kinds of files is here.
 internal class OfflineStore(
     directory: String,
     val dispatcher: CoroutineDispatcher = Dispatchers.Default,
@@ -94,6 +108,22 @@ internal class OfflineStore(
 
     /** How many times each space was forgotten ([forgetSpace]). */
     private val losses = HashMap<String, Long>()
+
+    /** Where the items that moved are now, in memory, reset with the queue. */
+    val moves = KeptMoves()
+
+    /** Runs before each write and deletion of the queue, a page or the list of spaces; a test ends the process here. */
+    var beforeFileChange: () -> Unit = {}
+
+    fun write(path: String, text: String): Boolean {
+        beforeFileChange()
+        return writeCacheFile(path, text)
+    }
+
+    fun delete(path: String) {
+        beforeFileChange()
+        deleteCachePath(path)
+    }
 
     /**
      * [answersCleared] for what is kept of [space], raised by each loss of it too: a request of the space that went out
@@ -128,6 +158,7 @@ internal class OfflineStore(
                 answers.reset()
                 queue.reset()
                 spaces.reset()
+                moves.clear()
             }
             if (keeping && !othersRemoved) {
                 listCacheDirectory(root).filter { it != account }.forEach { deleteCachePath("$root/$it") }
@@ -164,9 +195,11 @@ internal class OfflineStore(
 
     /**
      * Removes what is kept of the space [space], which the person is not a member of any more: its answers, its pages,
-     * what [KeptQueue.dropSpace] removes, whose result it answers, and last its place among [spaces]. All of it
-     * happens under one hold of the lock, so whatever is kept of the space afterwards is noted in [spaces] again, for
-     * the next read of the list to find. What a request that went out before answers is not kept ([clearedOf]).
+     * what [KeptQueue.dropSpace] removes, whose result it answers, and last its place among [spaces]. What the person
+     * wrote in a page and the server never took is listed, and the queue file holds that list before a page file is
+     * deleted; a queue file that cannot be written keeps the pages and the place, for the next read of the list to
+     * find. All of it happens under one hold of the lock, so whatever is kept of the space afterwards is noted in
+     * [spaces] again. What a request that went out before answers is not kept ([clearedOf]).
      */
     suspend fun forgetSpace(
         account: String,
@@ -176,9 +209,57 @@ internal class OfflineStore(
     ): Pair<QueueState, List<String>>? = using(account, keeping = true) {
         losses[space] = (losses[space] ?: 0) + 1
         answers.forgetSpace(account, space)
-        pages.forgetSpace(account, space)
-        queue.dropSpace(account, space, kind, at).also { spaces.forget(account, space) }
+        val dropped = queue.dropSpace(account, space, kind, at, pages.lostTexts(account, space, at))
+        if (!queue.unwritten) {
+            pages.forgetSpace(account, space)
+            spaces.forget(account, space)
+        }
+        dropped
     }
+
+    /**
+     * The shared project of the space [space] came back to the tenant [to]: every write shown in the space is shown
+     * there, each page with a text the server does not hold moves there, and the rest of what is kept of the space is
+     * removed, but for its kept schema, which translates the ids of its databases. No write is dropped. The space stays
+     * among [spaces] while a page could not be moved, for the next read of the list to try again.
+     */
+    suspend fun moveSpace(account: String, space: String, to: String?, projectId: String): QueueState? =
+        using(account, keeping = true) {
+            losses[space] = (losses[space] ?: 0) + 1
+            val moved = queue.returned(account, space, to)
+            val allPages = pages.returned(account, space, to)
+            answers.forgetSpace(account, space, keeping = ApiRequest(HttpMethod.Get, SCHEMA_PATH, space = space).key())
+            if (allPages && !queue.unwritten) spaces.forget(account, space)
+            moves.returned(space, to, projectId)
+            moved
+        }
+
+    /** What waits and what is kept of the item [itemId] of the tenant [from] is shown and kept in [to]. */
+    suspend fun move(account: String, itemId: String, from: String?, to: String?): QueueState? =
+        using(account, keeping = true) {
+            val moved = queue.moved(account, itemId, from, to)
+            val madeIds = moved.ids.filterValues { it == itemId }.keys
+            (madeIds + itemId).forEach { pages.moved(account, it, from, to) }
+            moved
+        }
+
+    /**
+     * Removes the page of [itemId] in [space], whose item the server does not have any more. A text the server never
+     * took is listed first, unless the person deleted the item here. `null` when the account's session ended.
+     */
+    suspend fun losePage(account: String, itemId: String, space: String?, at: String): QueueState? =
+        using(account, keeping = true) {
+            val lost = pages.lostText(account, itemId, space, at).takeUnless { queue.deletes(account, itemId) }
+            val next = lost?.let { queue.record(account, it) }
+            if (lost == null || !queue.unwritten) pages.delete(account, itemId, space)
+            next ?: queue.stateNow(account)
+        }
+
+    /** An item of a write or a page shown in [space] that the server knows, the oldest write first. */
+    suspend fun itemShownIn(account: String, space: String): String? =
+        using(account, keeping = false) {
+            queue.itemShownIn(account, space) ?: pages.itemIn(account, space, queue.unmade(account))
+        }
 
     /** Removes everything the device keeps for every account; the account in use keeps nothing afterwards. */
     suspend fun clear() = withContext(dispatcher) {
@@ -189,6 +270,7 @@ internal class OfflineStore(
             answers.reset()
             queue.reset()
             spaces.reset()
+            moves.clear()
             deleteCachePath(root)
         }
     }
@@ -212,19 +294,22 @@ internal class KeptAnswers(private val store: OfflineStore, private val maxAnswe
     private var listOrder = 0L
 
     /** The answer kept for [key], or `null`. */
-    suspend fun answer(account: String, key: String): KeptAnswer? = store.using(account, keeping = false) {
-        memory[key]?.let { kept ->
-            remember(key, kept)
-            return@using kept
-        }
+    suspend fun answer(account: String, key: String): KeptAnswer? =
+        store.using(account, keeping = false) { answerNow(account, key) }
+
+    /** [answer] for a caller that holds the store's lock. */
+    private fun answerNow(account: String, key: String): KeptAnswer? {
+        val held = memory[key] ?: readAnswer(account, key)
+        return held?.also { remember(key, it) }
+    }
+
+    private fun readAnswer(account: String, key: String): KeptAnswer? {
         val path = path(account, keptAnswerFileName(key))
-        val text = readCacheFile(path) ?: return@using null
+        val text = readCacheFile(path) ?: return null
         val file = decodeOrNull { store.json.decodeFromString(KeptAnswerFile.serializer(), text) }
-        if (file == null || !file.belongsTo(account, key)) {
-            deleteCachePath(path)
-            return@using null
-        }
-        KeptAnswer(file.status, file.body, file.etag, file.acknowledged).also { remember(key, it) }
+        val answer = file?.takeIf { it.belongsTo(account, key) }?.toAnswer()
+        if (answer == null) deleteCachePath(path)
+        return answer
     }
 
     /**
@@ -256,7 +341,9 @@ internal class KeptAnswers(private val store: OfflineStore, private val maxAnswe
             // The same answer read again, as the reads behind an answer given at once mostly bring, is already on
             // disk: only its place in the index moves. The disk may then name fewer acknowledged writes than memory,
             // which after a restart only shows writes the answer already holds once more.
-            val unchanged = answer.sameAs(memory[key]) && name in names
+            val before = answerNow(account, key)?.takeIf { answer.sameAs(it) && name in names }
+            val unchanged = before != null
+            val since = before?.firstAcknowledged ?: answer.acknowledged
             val file = KeptAnswerFile(
                 OFFLINE_FILE_VERSION,
                 account,
@@ -265,12 +352,13 @@ internal class KeptAnswers(private val store: OfflineStore, private val maxAnswe
                 answer.body,
                 answer.etag,
                 answer.acknowledged,
+                since,
             )
             val kept = unchanged ||
                 writeCacheFile(path(account, name), store.json.encodeToString(KeptAnswerFile.serializer(), file))
             if (kept) {
                 if (key == SPACES_KEY) listOrder = order
-                remember(key, answer)
+                remember(key, answer.copy(firstAcknowledged = since))
                 names.remove(name)
                 names.add(0, name)
                 while (names.size > maxAnswers) deleteCachePath(path(account, names.removeAt(names.lastIndex)))
@@ -315,14 +403,32 @@ internal class KeptAnswers(private val store: OfflineStore, private val maxAnswe
     }
 
     /**
-     * Removes every answer kept for the space [space] ([keptSpaceOf]), from memory and from disk; called with the
-     * store's lock held.
+     * The kept answers of the tenant [space] whose body holds the text [id], the most recently kept first, each read
+     * when the sequence reaches it. Called, and walked, with the store's lock held.
      */
-    fun forgetSpace(account: String, space: String) {
-        memory.keys.removeAll { keptSpaceOf(it) == space }
+    fun naming(account: String, id: String, space: String?): Sequence<KeptBody> {
+        val prefix = spaceFilePrefix(space)
+        val held = memory.entries.filter { keptSpaceOf(it.key) == space }
+            .associate { (key, answer) -> keptAnswerFileName(key) to answer }
+        return indexOf(account).toList().asSequence().filter { ofTenant(it, prefix) }.mapNotNull { name ->
+            val answer = held[name] ?: readCacheFile(path(account, name))?.takeIf { id in it }
+                ?.let { text -> decodeOrNull { store.json.decodeFromString(KeptAnswerFile.serializer(), text) } }
+                ?.takeIf { it.account == account && it.version == OFFLINE_FILE_VERSION }?.toAnswer()
+            answer?.takeIf { id in it.body }?.let { kept ->
+                parsed(kept.body)?.let { KeptBody(it, kept.firstAcknowledged) }
+            }
+        }
+    }
+
+    /**
+     * Removes every answer kept for the space [space] ([keptSpaceOf]) but the one of the key [keeping], from memory
+     * and from disk; called with the store's lock held.
+     */
+    fun forgetSpace(account: String, space: String, keeping: String? = null) {
+        memory.keys.removeAll { keptSpaceOf(it) == space && it != keeping }
         val prefix = spaceFilePrefix(space)
         val names = indexOf(account)
-        val doomed = names.filter { it.startsWith(prefix) }
+        val doomed = names.filter { it.startsWith(prefix) && it != keeping?.let(::keptAnswerFileName) }
         doomed.forEach { deleteCachePath(path(account, it)) }
         if (names.removeAll(doomed.toSet())) writeIndex(account, names)
     }
@@ -451,9 +557,13 @@ private data class KeptAnswerFile(
     val body: String,
     val etag: String? = null,
     val acknowledged: Long = 0,
+    /** [KeptAnswer.firstAcknowledged]; `null` in a file written before it was kept, whose answer counts from this read. */
+    val firstAcknowledged: Long? = null,
 ) {
     fun belongsTo(account: String, key: String) =
         version == OFFLINE_FILE_VERSION && this.account == account && this.key == key
+
+    fun toAnswer() = KeptAnswer(status, body, etag, acknowledged, firstAcknowledged ?: acknowledged)
 }
 
 /** Whether [key], a request key ([ApiRequest.key]), is the one of a personal `GET /api/databases`, whatever its query. */
@@ -465,55 +575,90 @@ private fun isCatalogKey(key: String): Boolean {
 
 /**
  * The ids of the shared spaces the device keeps something of for an account, in `<account>/spaces.json`, so what a
- * space the person lost left on the device is found without reading every kept file. A file that does not match the
- * account or version, or cannot be decoded, reads as none.
+ * space the person lost left on the device is found without reading every kept file; with them the root project of
+ * each space the list of spaces named one for, which tells where a space that is not listed any more went, and that
+ * project's name, to tell of its loss with. A file that
+ * does not match the account or version, or cannot be decoded, reads as none.
  */
 internal class KeptSpaces(private val store: OfflineStore) {
-    private var held: MutableSet<String>? = null
+    private var held: KeptSpacesFile? = null
+
+    // The names of forgotten spaces, for the other windows of the process, which learn of the same loss later.
+    private val forgottenNames = mutableMapOf<String, String>()
 
     /** The spaces [account] keeps something of. */
     suspend fun of(account: String): Set<String> =
-        store.using(account, keeping = false) { load(account).toSet() }.orEmpty()
+        store.using(account, keeping = false) { load(account).ids.toSet() }.orEmpty()
+
+    /** The root project of the shared project of [space], if the list of spaces named it. */
+    suspend fun project(account: String, space: String): String? =
+        store.using(account, keeping = false) { load(account).projects[space] }
+
+    /** The name of the root project of [space], if the list of spaces named it, also after [forget]. */
+    suspend fun projectName(account: String, space: String): String? =
+        store.using(account, keeping = false) { load(account).projectNames[space] ?: forgottenNames[space] }
+
+    /** Records the root project of each space of [projects], with its name of [names]. */
+    suspend fun noteProjects(account: String, projects: Map<String, String>, names: Map<String, String>) {
+        store.using(account, keeping = true) {
+            val file = load(account)
+            val next = file.copy(projects = file.projects + projects, projectNames = file.projectNames + names)
+            if (next != file) write(account, next)
+        }
+    }
 
     /** Records that something is kept for [space]; called with the store's lock held. */
     fun note(account: String, space: String) {
-        val ids = load(account)
-        if (ids.add(space)) write(account, ids)
+        val file = load(account)
+        if (space !in file.ids) write(account, file.copy(ids = (file.ids + space).sorted()))
     }
 
     /** Records that nothing is kept for [space] any more; called with the store's lock held. */
     fun forget(account: String, space: String) {
-        val ids = load(account)
-        if (ids.remove(space)) write(account, ids)
+        val file = load(account)
+        file.projectNames[space]?.let { forgottenNames[space] = it }
+        if (space in file.ids || space in file.projects || space in file.projectNames) {
+            write(
+                account,
+                file.copy(
+                    ids = file.ids - space,
+                    projects = file.projects - space,
+                    projectNames = file.projectNames - space,
+                ),
+            )
+        }
     }
 
     /** Forgets what is held in memory; called by the store, with its lock held, when the account changes or ends. */
     fun reset() {
         held = null
+        forgottenNames.clear()
     }
 
-    private fun load(account: String): MutableSet<String> {
+    private fun load(account: String): KeptSpacesFile {
         held?.let { return it }
         val file = readCacheFile("${store.root}/$account/$SPACES")?.let { text ->
             decodeOrNull { store.json.decodeFromString(KeptSpacesFile.serializer(), text) }
-        }
-        val ids = if (file != null && file.version == OFFLINE_FILE_VERSION && file.account == account) {
-            file.ids.toMutableSet()
-        } else {
-            mutableSetOf()
-        }
-        held = ids
-        return ids
+        }?.takeIf { it.version == OFFLINE_FILE_VERSION && it.account == account }
+        val read = file ?: KeptSpacesFile(OFFLINE_FILE_VERSION, account)
+        held = read
+        return read
     }
 
-    private fun write(account: String, ids: Set<String>) {
-        val file = KeptSpacesFile(OFFLINE_FILE_VERSION, account, ids.toList().sorted())
-        writeCacheFile("${store.root}/$account/$SPACES", store.json.encodeToString(KeptSpacesFile.serializer(), file))
+    private fun write(account: String, file: KeptSpacesFile) {
+        held = file
+        store.write("${store.root}/$account/$SPACES", store.json.encodeToString(KeptSpacesFile.serializer(), file))
     }
 }
 
 @Serializable
-private data class KeptSpacesFile(val version: Int, val account: String, val ids: List<String> = emptyList())
+private data class KeptSpacesFile(
+    val version: Int,
+    val account: String,
+    val ids: List<String> = emptyList(),
+    val projects: Map<String, String> = emptyMap(),
+    val projectNames: Map<String, String> = emptyMap(),
+)
 
 @Serializable
 private data class KeptPersonFile(

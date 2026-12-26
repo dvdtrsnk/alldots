@@ -3244,6 +3244,22 @@
         }
       }
     },
+    "project.share" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Share"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sdílet"
+          }
+        }
+      }
+    },
     "project.settings" : {
       "localizations" : {
         "cs" : {
@@ -3793,7 +3809,7 @@
         "cs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Tento prostor můžete jen číst"
+            "value" : "Tento prostor můžeš jen číst"
           }
         },
         "en" : {

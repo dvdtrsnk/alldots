@@ -18,6 +18,7 @@ import cz.alldots.app.data.HttpSempRunRepository
 import cz.alldots.app.data.HttpSempSpaceAgentRepository
 import cz.alldots.app.data.HttpSpaceOverviewRepository
 import cz.alldots.app.data.RecordingsData
+import cz.alldots.app.data.SharedContent
 import cz.alldots.app.data.SpaceCalendars
 import cz.alldots.app.data.WorkData
 import cz.alldots.app.domain.AuthRepository
@@ -47,6 +48,7 @@ import cz.alldots.app.presentation.MemberPickerViewModel
 import cz.alldots.app.presentation.OverviewViewModel
 import cz.alldots.app.presentation.OverviewViewModelFactory
 import cz.alldots.app.presentation.PlayerSeats
+import cz.alldots.app.presentation.ProjectChoices
 import cz.alldots.app.presentation.RecorderViewModel
 import cz.alldots.app.presentation.RecordingsViewModel
 import cz.alldots.app.presentation.SempProjectAgentViewModel
@@ -70,8 +72,10 @@ import kotlinx.coroutines.flow.merge
  * The content of one shared space: the screens of [HomeSDK] that a space has, over repositories bound to the space, so
  * what they request, keep, queue and reload on is the space's and no other tenant's. Its recordings, recorder and
  * transcripts, the page of an event and the agent of a project read and write the space's. [recorder] is the
- * device's microphone and [playerSeats] share its speaker with the other tenants. A route of a family that stays personal (the tasks routes, the calendar, mail,
- * the Inbox, the chat with Semp, the journal, sleep and habits) is not sent from here; [HomeSDK.space] hands it out.
+ * device's microphone and [playerSeats] share its speaker with the other tenants. A route of a family that stays
+ * personal (the calendar beyond what a space serves, mail, the Inbox, the chat with Semp, the journal and sleep) is not
+ * sent from here; [HomeSDK.space] hands it out. The tasks routes are served in a space, and the habit of a series and
+ * the habits are sent there.
  *
  * [lost] emits once when the person is no member of the space any more, after the device deleted what it kept of it;
  * the app closes the space's screens on it, those under a screen or a sheet of something else once that is gone.
@@ -79,7 +83,7 @@ import kotlinx.coroutines.flow.merge
 @Suppress("LongParameterList") // The composition root hands over each part a space shares with the window.
 class SpaceContentSDK internal constructor(
     val spaceId: String,
-    api: AuthenticatedApi,
+    internal val api: AuthenticatedApi,
     auth: AuthRepository,
     spaces: SpacesRepository,
     syncChanges: SyncChanges,
@@ -90,6 +94,7 @@ class SpaceContentSDK internal constructor(
     recorder: AudioRecorder,
     playerSeats: PlayerSeats,
     zones: SpaceZones,
+    internal val shared: SharedContent,
 ) {
     private val reads = HttpCollectionReads(api)
     private val work = WorkData(api)
@@ -98,7 +103,7 @@ class SpaceContentSDK internal constructor(
     private val access = api.spaceAccess(spaceId)
 
     /** The members of the space, and who of them is signed in. */
-    private val directory = SpaceDirectory(spaceId, spaces) {
+    internal val directory = SpaceDirectory(spaceId, spaces) {
         (auth.status.value as? SessionStatus.SignedIn)?.session?.user?.id
     }
 
@@ -108,7 +113,7 @@ class SpaceContentSDK internal constructor(
     /** The search of the space, which the personal overview's search merges with its own. */
     internal val search = SearchEverything(HttpSearchRepository(api))
 
-    /** The space's tasks and the repository their changes go through, which the personal Today tab lists and changes. */
+    /** The repositories a task of the space is created and changed through from the person's own list and sheet. */
     internal val tasks: TaskRepository = work.tasks
     internal val items: ItemRepository = work.details
 
@@ -139,11 +144,12 @@ class SpaceContentSDK internal constructor(
         ),
         calendarChanges,
         undo,
-        emptyFlow(),
+        api.enabledAppModules,
         access,
         directory,
         bindings = HttpEventBindingRepository(api),
         foreignZone = { zones.foreignZoneOf(spaceId) },
+        choices = ProjectChoices(Tenant.Space(spaceId), shared.catalog, shared.moves),
     )
 
     /**
@@ -184,6 +190,9 @@ class SpaceContentSDK internal constructor(
         playerSeats,
         api.changes.events,
         access,
+        shared.catalog,
+        shared.moves,
+        Tenant.Space(spaceId),
     )
 
     private val agents = SempProjectAgentViewModelFactory(

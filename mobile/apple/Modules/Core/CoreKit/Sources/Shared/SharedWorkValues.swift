@@ -255,7 +255,16 @@ extension EntityRef {
 extension ProjectRef {
 
     init(_ ref: SharedSDK.ProjectRef) {
-        self.init(id: ref.id, title: ref.title, color: ref.color, parentId: ref.parentId, ancestors: ref.ancestors)
+        self.init(
+            id: ref.id,
+            title: ref.title,
+            color: ref.color,
+            parentId: ref.parentId,
+            ancestors: ref.ancestors,
+            spaceId: ref.spaceId,
+            isShared: ref.isShared,
+            readOnly: ref.readOnly
+        )
     }
 }
 

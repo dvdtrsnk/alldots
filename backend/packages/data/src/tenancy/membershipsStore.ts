@@ -203,6 +203,19 @@ export async function lockSpaceForMembershipChange(client: PoolClient, spaceId: 
 }
 
 /**
+ * Whether the user is an active owner of the space, also of one that is still `provisioning`. The membership does not
+ * change until the caller's transaction ends.
+ */
+export async function lockSpaceOwnership(client: PoolClient, spaceId: string, userId: string): Promise<boolean> {
+  const { rows } = await client.query(
+    `SELECT 1 FROM tenant_memberships
+      WHERE tenant_id = $1 AND user_id = $2 AND state = 'active' AND role = 'owner' FOR SHARE`,
+    [spaceId, userId],
+  );
+  return rows.length === 1;
+}
+
+/**
  * The same lock for the deletion of an account, which also covers a space that is still `provisioning`: `false`, with
  * nothing locked, for a space that is being deleted, a personal tenant and an unknown id. Waits for a running seed,
  * whose transaction holds the row `FOR SHARE`.
@@ -414,9 +427,13 @@ export async function listOwnedSpaces(client: Pool | PoolClient, userId: string)
  * Ends every `active` membership of the user in a space, `removed`, locking each space row and the user's membership
  * row in the order of the membership changes; a space that is being deleted is left to its own purge. A membership of
  * the `owner` is not ended: the spaces it belongs to, `provisioning` ones included, are returned, and a caller that
- * cannot leave them owned rolls back.
+ * cannot leave them owned rolls back. `onEnded` runs for each membership that was ended, in the caller's transaction.
  */
-export async function removeUserFromSpaces(client: PoolClient, userId: string): Promise<string[]> {
+export async function removeUserFromSpaces(
+  client: PoolClient,
+  userId: string,
+  onEnded: (spaceId: string) => Promise<void>,
+): Promise<string[]> {
   const { rows } = await client.query<{ tenant_id: string }>(
     "SELECT tenant_id FROM tenant_memberships WHERE user_id = $1 AND state = 'active' ORDER BY tenant_id",
     [userId],
@@ -427,7 +444,10 @@ export async function removeUserFromSpaces(client: PoolClient, userId: string): 
     const membership = (await lockSpaceMemberships(client, spaceId, [userId])).get(userId);
     if (membership?.state !== "active") continue;
     if (membership.role === "owner") ownedSpaceIds.push(spaceId);
-    else await endMembership(client, spaceId, userId, "removed");
+    else {
+      await endMembership(client, spaceId, userId, "removed");
+      await onEnded(spaceId);
+    }
   }
   return ownedSpaceIds;
 }

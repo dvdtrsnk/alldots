@@ -72,6 +72,15 @@ sealed interface NotificationTarget {
 
     /** The spaces the person belongs to and the invitations to them. */
     data object Spaces : NotificationTarget
+
+    /** The invitations to projects that wait for an answer. */
+    data object ProjectInvitations : NotificationTarget
+
+    /** The shared project [projectId], whose content is in the space [spaceId]. */
+    data class Project(val projectId: String, val spaceId: String) : NotificationTarget
+
+    /** The list of projects. */
+    data object Projects : NotificationTarget
 }
 
 /**
@@ -146,8 +155,10 @@ class DeviceNotifications internal constructor(
      * Where a notification with [payload] (its custom keys with their string values) leads: an invitation opens
      * the invitations, a change of an event or an event's reminder opens the event, a task's reminder the task,
      * a notification whose link (`link_href`) names an approval request opens that request, one whose link is the
-     * page of the space invitations or of the spaces opens the spaces, and one whose link is the page of a task opens
-     * that task. An event, a task and a request are the ones of the space `space_id` names when it names one.
+     * page of the project invitations, of a project (with its `id` and `space`) or of the projects opens those, one
+     * whose link is the page of the space invitations or of the spaces opens the spaces, and one whose link is the
+     * page of a task opens that task. An event, a task and a request are the ones of the space `space_id` names when
+     * it names one.
      * `null` for a notification that leads nowhere in particular.
      */
     fun target(payload: Map<String, String>): NotificationTarget? {
@@ -160,11 +171,25 @@ class DeviceNotifications internal constructor(
             eventId != null -> NotificationTarget.Event(eventId, named(SPACE_ID))
             taskId != null -> NotificationTarget.Task(taskId, named(SPACE_ID))
             approvalId != null -> NotificationTarget.Approval(approvalId, named(SPACE_ID))
-            linkParameter(named(LINK_HREF), PAGE) in SPACES_PAGES -> NotificationTarget.Spaces
-            linkParameter(named(LINK_HREF), PAGE) == TASK_PAGE -> linkParameter(named(LINK_HREF), ID)
-                ?.let { NotificationTarget.Task(it, named(SPACE_ID)) }
-            else -> null
+            else -> pageTarget(named(LINK_HREF), named(SPACE_ID))
         }
+    }
+
+    /** Where the link [href] of a notification leads by its page; [spaceId] is the space of the task it names. */
+    private fun pageTarget(href: String?, spaceId: String?): NotificationTarget? =
+        when (val page = linkParameter(href, PAGE)) {
+            PROJECT_INVITATIONS_PAGE -> NotificationTarget.ProjectInvitations
+            PROJECT_PAGE -> projectTarget(href)
+            PROJECTS_PAGE -> NotificationTarget.Projects
+            TASK_PAGE -> linkParameter(href, ID)?.let { NotificationTarget.Task(it, spaceId) }
+            else -> NotificationTarget.Spaces.takeIf { page in SPACES_PAGES }
+        }
+
+    /** A link to a project names both the project and its space. */
+    private fun projectTarget(href: String?): NotificationTarget? {
+        val project = linkParameter(href, ID)?.takeIf { it.isNotBlank() }
+        val space = linkParameter(href, SPACE_PARAMETER)?.takeIf { it.isNotBlank() }
+        return if (project == null || space == null) null else NotificationTarget.Project(project, space)
     }
 
     /** The custom keys of the local notification of [reminder], which [target] reads back when it is tapped. */
@@ -194,6 +219,10 @@ class DeviceNotifications internal constructor(
         const val ID = "id"
         const val APPROVAL_REQUEST_ID = "approvalRequestId"
         const val TASK_PAGE = "task"
+        const val PROJECT_INVITATIONS_PAGE = "project-invitations"
+        const val PROJECT_PAGE = "project"
+        const val PROJECTS_PAGE = "projects"
+        const val SPACE_PARAMETER = "space"
         const val KIND = "kind"
         const val REMINDERS_RESYNC = "remindersResync"
         const val SLEEP_RESYNC = "sleepResync"

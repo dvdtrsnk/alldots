@@ -14,6 +14,9 @@ enum MacSettingsIdentifiers {
     static let semp = "settings.semp"
     static let language = "profile.language"
 
+    // Invitations to projects
+    static let projectInvitationsScreen = "projectInvitations.screen"
+
     // Internet accounts
     static let accounts = "internetAccounts.screen"
     static let accountRowPrefix = "internetAccounts.row."

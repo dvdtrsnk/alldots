@@ -25,11 +25,12 @@ internal class NoteUndo(private val pages: NotePageRepository, private val cente
         center.record(UndoKind.EDIT_NOTE, undo = step::undo, redo = step::redo)
     }
 
+    /** Stores the new title [after] of a page called [before]; undo and redo leave a title given to it since. */
     fun renamed(itemId: String, before: String, after: String) {
         center.record(
             UndoKind.EDIT_NOTE,
-            undo = { pages.rename(itemId, before) },
-            redo = { pages.rename(itemId, after) },
+            undo = { pages.rename(itemId, before, over = after) },
+            redo = { pages.rename(itemId, after, over = before) },
         )
     }
 

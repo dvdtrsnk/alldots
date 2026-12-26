@@ -280,6 +280,23 @@ class QueuedWriteProjectionTest {
         assertEquals(JsonPrimitive(true), task["allDay"])
     }
 
+    @Test fun `a task made offline for others only joins no calendar`() {
+        val timeline = okAnswer("""{"items":[]}""")
+        listOf("""["eva"]""" to false, """["eva","me"]""" to true, "[]" to true).forEach { (assignees, joins) ->
+            val theirs = JsonObject(
+                made + ("properties" to parsed("""{"name":"Pay","date":"2026-11-23","assignees":$assignees}""")),
+            )
+            val context = ProjectionContext(
+                mapOf("events" to EVENTS_DB, "tasks" to TASKS_DB), PROJECTION_DAY, emptyMap(), mapOf("n1" to theirs),
+                me = "me",
+            )
+
+            val items = project(timelineRead(), timeline, create, context = context).json().items()
+
+            assertEquals(joins, items.isNotEmpty(), assignees)
+        }
+    }
+
     @Test fun `an item of another database joins no timeline`() {
         val createNote = pending(QueuedRoute.CREATE_ITEM, HttpMethod.Post, "/api/databases/db-notes/items", "{}", "n1")
         val timeline = okAnswer("""{"items":[]}""")
@@ -379,6 +396,20 @@ class QueuedWriteProjectionTest {
         val entries = project(timelineRead(), timeline, store).json().items()
         assertEquals(listOf("n7", "s1@2026-11-25"), entries.map { it.text("id") })
         assertEquals(listOf(JsonPrimitive(false), JsonPrimitive(true)), entries.map { it["readOnly"] })
+    }
+
+    @Test fun `a stored occurrence has the version of the item made up in a space only`() {
+        val timeline = okAnswer(
+            """{"items":[{"kind":"event","id":"s1@2026-11-24","seriesId":"s1","occurrenceDate":"2026-11-24",
+               "version":"7"}]}""",
+        )
+        for ((space, version) in listOf("sp1" to "2026-11-23T10:00:00Z", null to "7")) {
+            val request =
+                ApiRequest(HttpMethod.Post, "/api/events/series/s1/occurrences/2026-11-24", space = space)
+            val store = PendingWrite(QueuedRoute.OCCURRENCE, request, "n7", "2026-11-23T10:00:00Z")
+            val entry = project(timelineRead().copy(space = space), timeline, store).json().items().single()
+            assertEquals("n7" to version, entry.text("id") to entry.text("version"))
+        }
     }
 
     @Test fun `an entry takes the same fields from an item change and from the member's own values`() {

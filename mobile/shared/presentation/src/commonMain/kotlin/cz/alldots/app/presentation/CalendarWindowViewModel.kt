@@ -151,6 +151,9 @@ abstract class CalendarWindowViewModel internal constructor(
         reload()
     }
 
+    /** The ticks and skips of a space's tasks that the window does not show yet. */
+    internal val answered = AnsweredWrites()
+
     /** The entry with [id]: one of the window, or a task that is listed inside one of its events. */
     internal fun entryOf(id: String): CalendarEntry? = entries[id] ?: hosted[id]
 
@@ -245,6 +248,7 @@ abstract class CalendarWindowViewModel internal constructor(
                 askingScope = null,
             )
         }
+        answered.windowShown()
         val dayChanged = serverToday != null && serverToday != timeline.today
         serverToday = timeline.today
         if (dayChanged && state.value.zoom == CalendarZoom.DAY) navigate(CalendarZoom.DAY, timeline.today)

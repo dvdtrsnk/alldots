@@ -47,6 +47,7 @@ const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{
 const MAX_REMEMBERED_STACKS = 1_000;
 
 const tenantScopeStorage = new AsyncLocalStorage<TenantScope>();
+const memberlessContentWork = new AsyncLocalStorage<true>();
 const warnedStacks = new Set<string>();
 
 // Created lazily: `logger.ts` imports this module, so a top-level `createLogger` call would run before `logger.ts`
@@ -60,6 +61,18 @@ function getScopeLogger(): Logger {
 /** The active scope, or `undefined` outside any `runInTenant`/`runAsSystem` call. */
 export function currentTenantScope(): TenantScope | undefined {
   return tenantScopeStorage.getStore();
+}
+
+/**
+ * Marks `fn` as work no member asked for that may write a tenant's content (a job, a heartbeat, a sync): each
+ * transaction it opens in a space holds the space's tenant row and needs the space `active`.
+ */
+export function runMemberlessContentWork<T>(fn: () => T): T {
+  return memberlessContentWork.run(true, fn);
+}
+
+export function isMemberlessContentWork(): boolean {
+  return memberlessContentWork.getStore() === true;
 }
 
 /**

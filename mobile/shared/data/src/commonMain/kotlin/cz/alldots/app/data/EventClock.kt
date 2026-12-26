@@ -2,6 +2,7 @@ package cz.alldots.app.data
 
 import cz.alldots.app.core.FailureKind
 import cz.alldots.app.core.ItemKind
+import cz.alldots.app.domain.CalendarDay
 import cz.alldots.app.domain.CalendarEntryKind
 import cz.alldots.app.domain.CalendarSchedule
 import cz.alldots.app.domain.RepositoryResult
@@ -13,6 +14,7 @@ import io.ktor.http.HttpMethod
 import kotlinx.datetime.IllegalTimeZoneException
 import kotlinx.datetime.TimeZone
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 
 /**
@@ -71,6 +73,18 @@ internal fun JsonObject.storedOver(before: JsonObject, tenant: String?): JsonObj
         .then { edited -> edited.inZone(from = tenant, to = zone) }
     val timed = (stored as? RepositoryResult.Content)?.value?.takeIf { it.timeFrom != null }
     return if (timed == null) this else JsonObject(this + timed.properties(ItemKind.EVENT))
+}
+
+/**
+ * What [this], the properties a person saw of a series, holds for [keys] once the series starts where [split] does, the
+ * properties of the series a split answered: its first day is that one's, and its last day keeps its distance.
+ */
+internal fun JsonObject.movedTo(split: JsonObject, keys: Set<String>): JsonObject {
+    val length = daysBetween(text(WorkKeys.DATE), text(WorkKeys.END_DATE))
+    val first = split.text(WorkKeys.DATE)?.let(CalendarDay::parse)
+    val last = first?.takeIf { length > 0 }?.plusDays(length)?.toString()
+    val moved = this + mapOf(WorkKeys.DATE to (split[WorkKeys.DATE] ?: JsonNull), WorkKeys.END_DATE to last.toJson())
+    return JsonObject(keys.associateWith { moved[it] ?: JsonNull })
 }
 
 /** The schedule as an item stores it. */

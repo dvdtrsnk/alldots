@@ -23,6 +23,7 @@ import {
 import { buildSpaceInvitationsUrl, type SpaceInvitationMailer } from "./spaceInvitationMail.js";
 import { GRANTABLE_SPACE_ROLES, parseGrantableSpaceRole, type GrantableSpaceRole } from "./spaceMembers.js";
 import { getSpaceProfile } from "./spaceProfilesStore.js";
+import { assertNoReturnRunning } from "../projectTransfer/transferRefusals.js";
 import { lockUserTenantBinding } from "./tenantsStore.js";
 
 /** A space invitation is open for 14 days. */
@@ -111,6 +112,7 @@ export async function inviteToSpace(pool: Pool, input: InviteToSpaceInput): Prom
       invitee ? [input.inviterUserId, invitee.id] : [input.inviterUserId],
     );
     requireSpaceOwner(memberships, input.inviterUserId);
+    await assertNoReturnRunning(client, input.spaceId);
     if (invitee && memberships.get(invitee.id)?.state === "active") return;
 
     const { rows } = await client.query<{ id: string; term: string }>(
@@ -307,13 +309,16 @@ export async function acceptSpaceInvitation(pool: Pool, invitationId: string, us
   await withTransaction(pool, async (client) => {
     const binding = await lockUserTenantBinding(client, userId);
     if (binding?.status !== "active") throw new UnauthorizedError();
+    // Addressed to the caller before anything about the space answers. In any state, so the invitee of an invitation
+    // that a return revoked is told of the return.
     const { rows } = await client.query<{ tenant_id: string }>(
-      "SELECT tenant_id FROM space_invitations WHERE id = $1",
-      [invitationId],
+      "SELECT tenant_id FROM space_invitations WHERE id = $1 AND email = (SELECT email FROM users WHERE id = $2)",
+      [invitationId, userId],
     );
     const spaceId = rows[0]?.tenant_id;
     if (spaceId === undefined) throw new NotFoundError("Not found");
     await lockSpaceForMembershipChange(client, spaceId);
+    await assertNoReturnRunning(client, spaceId);
     await lockSpaceMemberships(client, spaceId, [userId]);
     const invitation = await lockInvitationOfUser(client, invitationId, userId);
     requireAffectedRows(
@@ -337,6 +342,18 @@ export async function declineSpaceInvitation(pool: Pool, invitationId: string, u
     );
   });
   await resolveAnsweredInvitationNotification(pool, invitationId, userId);
+}
+
+/** Revokes every open invitation of the space; the caller holds the space's membership lock. */
+export async function revokePendingSpaceInvitations(
+  client: PoolClient,
+  spaceId: string,
+): Promise<{ id: string; email: string }[]> {
+  const { rows } = await client.query<{ id: string; email: string }>(
+    `UPDATE space_invitations SET revoked_at = now() WHERE tenant_id = $1 AND ${PENDING} RETURNING id, email`,
+    [spaceId],
+  );
+  return rows;
 }
 
 /** Erases every invitation of the space in any state; the purge calls it before it deletes the space's memberships. */

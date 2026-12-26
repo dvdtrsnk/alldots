@@ -43,15 +43,14 @@ export async function insertCalendarOwnedRelationProperty(
 
 /**
  * `Calendars.subscribedEvents` (property A of a `one_to_many`) / `SubscribedEvents.calendar`, both
- * system-owned so users cannot write edges. Calendars is locked, so this uses raw SQL under an exclusive
- * `properties` lock, as `seedCalendars.ts` does for `Calendars.events`.
+ * system-owned so users cannot write edges. Calendars is locked, so this uses raw SQL, as `seedCalendars.ts` does for
+ * `Calendars.events`.
  */
 async function createSubscribedEventsRelation(
   client: PoolClient,
   calendarsDatabaseId: string,
   subscribedEventsDatabaseId: string,
 ): Promise<void> {
-  await client.query("LOCK TABLE properties IN EXCLUSIVE MODE");
   const calendarSide = await insertCalendarOwnedRelationProperty(client, calendarsDatabaseId, "subscribedEvents");
   const eventSide = await insertCalendarOwnedRelationProperty(client, subscribedEventsDatabaseId, "calendar");
   const { rows } = await client.query<{ id: string }>(

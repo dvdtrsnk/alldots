@@ -2,19 +2,28 @@
 // change, the adapters it opened, the store of a result in the member's tenant and the end of the push in the space.
 import type { Pool, PoolClient } from "pg";
 import { isDeepStrictEqual } from "node:util";
-import { getItemById, lockItemForShare } from "../../chokePoint/itemsStore.js";
+import { getDatabaseByModuleId } from "../../chokePoint/databasesStore.js";
+import { runItemUpdatePreLockHooks } from "../../chokePoint/hooks.js";
+import { getItemById, lockItemById, lockItemForShare } from "../../chokePoint/itemsStore.js";
 import { withTransaction } from "../../db/pool.js";
+import { inPersonalTenantScopeOf } from "../../tenancy/userTenants.js";
+import { EVENTS_MODULE_ID } from "../../seed/tenDatabaseKeys.js";
 import { endSpaceEventBindingsById, lockActiveEventBindings } from "../calendarBindingStore.js";
+import { exceptionDatesWithout, listedStartOf, writeExceptionDates } from "../cancelledOccurrences.js";
 import { logger } from "../logger.js";
+import { EVENT_EXCEPTION_DATES_PROPERTY_KEY, type LocalStart } from "../syncedEventFields.js";
 import type { CalendarSyncAdapter, CalendarSyncAdapterRegistry, CalendarSyncWindow, RemoteEvent } from "./adapter.js";
 import type { OverwritingCalendar, PushedSpaceEvent } from "./boundEventOverwritten.js";
 import {
   recordBoundEventPushOutcome,
+  recordBoundEventPushWait,
+  REMOTE_GONE_PUSH_CODE,
   restartBoundSeriesDayAttempts,
   type BoundEventPushOutcome,
 } from "./boundEventPushStore.js";
 import { withoutPairedCopy } from "./boundEventCopy.js";
 import { seriesRemoteIdOf, type BoundBinding } from "./boundEventSync.js";
+import type { SyncRecord } from "./boundEventSyncRecord.js";
 import { lockCalendarAccountSync } from "./calendarAccountSyncGuard.js";
 import { enqueueCalendarBoundEventPush } from "./calendarAccountSyncEnqueue.js";
 import { openCalendarSyncAdapter } from "./calendarAccountSyncJob.js";
@@ -27,6 +36,7 @@ import {
 import type { CalendarEventPushResult } from "./eventPushJob.js";
 import type { Endpoint } from "./eventPushEndpoint.js";
 import { isRestoredDayCode } from "./eventPushStore.js";
+import { holdDeletion } from "./heldDeletions.js";
 import { hasUnseenDetails, snapshotOf, withSentRestore } from "./remoteEventPatch.js";
 
 /** How long storing a result waits for the account's guard (a running sync pass) before the attempt is retried. */
@@ -40,6 +50,8 @@ export interface BoundPushTarget extends PushedSpaceEvent {
   calendarItemId: string;
   /** Whether the binding is the Event's active source: a change of any other reaches no provider. */
   isSource: boolean;
+  /** What the space last recorded of the Event for the binding, before the member's tenant was read. */
+  record: SyncRecord | null;
 }
 
 /** The revision the job claimed. */
@@ -52,6 +64,11 @@ export interface ClaimedPush {
   lastErrorCode: string | null;
   /** The database of the Event when the prologue read a series master or single Event in the trash, `null` otherwise. */
   trashedInDatabaseId: string | null;
+  /**
+   * The occurrence item this push restores, `null` for any other push. `start`: the start it stands for in the calendar,
+   * set once the push knows it.
+   */
+  restored: { databaseId: string; seriesId: string; itemId: string; start: LocalStart | null } | null;
 }
 
 export interface PushContext extends ClaimedPush {
@@ -106,16 +123,18 @@ export async function storeInMemberTenant<T>(
 
 /**
  * Stores the version of `state` the provider holds. Nothing is stored for an exception a pass left behind under another
- * series since the push read it (`isLeftBehind`): the provider deleted it after that version.
+ * series since the push read it (`isLeftBehind`): the provider deleted it after that version. `keepsNonce` as in
+ * `updateBoundEventRemoteState`.
  */
 export async function storeVersion(
   client: PoolClient,
   state: BoundRemoteEvent,
   version: Parameters<typeof updateBoundEventRemoteState>[1],
+  { keepsNonce = false }: { keepsNonce?: boolean } = {},
 ): Promise<void> {
   const [current] = await listBoundEventRemoteStates(client, [state.calendarItemId], [state.remoteId]);
   if (current === undefined || seriesRemoteIdOf(current) !== seriesRemoteIdOf(state)) return;
-  await updateBoundEventRemoteState(client, version);
+  await updateBoundEventRemoteState(client, version, { keepsNonce });
 }
 
 /** The snapshot of `event`, the version this push sent. */
@@ -135,6 +154,34 @@ export function isStoredVersion(remote: RemoteEvent, state: BoundRemoteEvent): b
     : remote.etag === state.etag;
 }
 
+/** The change waits until a pass decided the held deletion of the source's copy, with no attempt counted. */
+export async function waitForDeletion(context: PushContext): Promise<CalendarEventPushResult> {
+  const { pool, eventItemId, revision } = context;
+  const waits = await withTransaction(pool, (client) =>
+    recordBoundEventPushWait(client, eventItemId, revision, REMOTE_GONE_PUSH_CODE),
+  );
+  return waits ? { kind: "waiting", code: REMOTE_GONE_PUSH_CODE } : { kind: "superseded" };
+}
+
+/**
+ * The push found the source's copy of the Event deleted, `copy` being its series or single event: holds the deletion and
+ * waits for the pass that decides it. The wait is recorded first: a run that stops before the mark leaves the push to the
+ * account's next pass, after which it finds the copy deleted again.
+ */
+export async function holdFoundDeletion(
+  context: PushContext,
+  plan: { endpoint: Endpoint; ids: CalendarSyncIds },
+  copy: BoundRemoteEvent,
+): Promise<CalendarEventPushResult> {
+  const result = await waitForDeletion(context);
+  if (result.kind === "superseded") return result;
+  const isHeld = await inPersonalTenantScopeOf(context.pool, context.target.userId, () =>
+    storeInMemberTenant(context, plan, (client) => holdDeletion(client, copy)),
+  );
+  // Another event took the place of the deleted one meanwhile, or the binding ended.
+  return isHeld ? result : retryPush(context);
+}
+
 /** The change waits on and is queued again, for what the member's tenant and the space hold by now. */
 export async function retryPush({ pool, eventItemId }: PushContext): Promise<CalendarEventPushResult> {
   await withTransaction(pool, (client) => enqueueCalendarBoundEventPush(client, eventItemId));
@@ -152,7 +199,8 @@ export async function settleRevision(
   claimed: ClaimedPush,
   outcome: BoundEventPushOutcome,
 ): Promise<boolean> {
-  const { spaceId, eventItemId, revision, trashedInDatabaseId } = claimed;
+  const { spaceId, eventItemId, revision, trashedInDatabaseId, restored } = claimed;
+  if (restored !== null) return settleRestore(client, claimed, restored, outcome);
   if (trashedInDatabaseId === null) {
     return recordBoundEventPushOutcome(client, eventItemId, revision, outcome);
   }
@@ -161,6 +209,35 @@ export async function settleRevision(
   const item = await getItemById(client, trashedInDatabaseId, eventItemId);
   const current = await recordBoundEventPushOutcome(client, eventItemId, revision, outcome);
   if (current && item?.deletedAt != null) await endSpaceEventBindingsById(client, spaceId, bindingIds);
+  return current;
+}
+
+/**
+ * The end of the push of a restore: the entry of the start the item stands for leaves the series' list, also when the day
+ * was not written. The series is locked first, as a write of it takes its row before the push's.
+ */
+async function settleRestore(
+  client: PoolClient,
+  { eventItemId, revision }: ClaimedPush,
+  { databaseId, seriesId, itemId, start }: NonNullable<ClaimedPush["restored"]>,
+  outcome: BoundEventPushOutcome,
+): Promise<boolean> {
+  const database = await getDatabaseByModuleId(client, EVENTS_MODULE_ID);
+  if (database === null) return recordBoundEventPushOutcome(client, eventItemId, revision, outcome);
+  await runItemUpdatePreLockHooks(EVENTS_MODULE_ID, {
+    client,
+    database,
+    itemId: seriesId,
+    patch: { [EVENT_EXCEPTION_DATES_PROPERTY_KEY]: null },
+  });
+  const series = await lockItemById(client, databaseId, seriesId);
+  const current = await recordBoundEventPushOutcome(client, eventItemId, revision, outcome);
+  const item = await getItemById(client, databaseId, itemId);
+  if (!current || series === null || series.deletedAt !== null || item === null || item.deletedAt !== null) {
+    return current;
+  }
+  const left = start ?? listedStartOf(item.properties, series.properties);
+  if (left !== null) await writeExceptionDates(client, series, exceptionDatesWithout(series.properties, left));
   return current;
 }
 

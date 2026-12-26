@@ -85,14 +85,14 @@ async function insertUserRelationProperty(client: PoolClient, databaseId: string
 /**
  * `Calendars.events` (property A of a `one_to_many`) / `Events.calendar`. Events is `schema_locked` and
  * `propertiesStore` refuses locked schemas, so the properties, definition and configs are written with
- * raw SQL under an exclusive `properties` lock. Returns the relation definition id.
+ * raw SQL; the rows are the transaction's own, and the per-tenant seed lock keeps a second seed out. Returns the
+ * relation definition id.
  */
 async function createCalendarEventsRelation(
   client: PoolClient,
   calendarsDatabaseId: string,
   eventsDatabaseId: string,
 ): Promise<string> {
-  await client.query("LOCK TABLE properties IN EXCLUSIVE MODE");
   const calendarEvents = await insertUserRelationProperty(client, calendarsDatabaseId, "events");
   const eventCalendar = await insertUserRelationProperty(client, eventsDatabaseId, "calendar");
   const { rows } = await client.query<{ id: string }>(
@@ -118,15 +118,13 @@ async function createCalendarEventsRelation(
 
 /**
  * `Mailboxes.calendars` (property A of a `one_to_many`) / `Calendars.account`, both system-owned by the calendar
- * module. Both databases are locked, so this uses raw SQL under an exclusive `properties` lock, as
- * `createCalendarEventsRelation` does.
+ * module. Both databases are locked, so this uses raw SQL, as `createCalendarEventsRelation` does.
  */
 async function createAccountCalendarsRelation(
   client: PoolClient,
   mailboxesDatabaseId: string,
   calendarsDatabaseId: string,
 ): Promise<void> {
-  await client.query("LOCK TABLE properties IN EXCLUSIVE MODE");
   const accountCalendars = await insertCalendarOwnedRelationProperty(client, mailboxesDatabaseId, "calendars");
   const calendarAccount = await insertCalendarOwnedRelationProperty(client, calendarsDatabaseId, "account");
   const { rows } = await client.query<{ id: string }>(

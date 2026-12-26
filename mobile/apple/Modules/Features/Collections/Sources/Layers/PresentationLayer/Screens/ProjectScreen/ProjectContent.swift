@@ -16,6 +16,8 @@ struct ProjectContent: View {
     let send: (ItemAction) -> Void
     let show: (ProjectDestination) -> Void
     let makeNote: @MainActor (NoteEditorSource) -> any NoteEditorScreenModel
+    /// Opens the subpages linked from the notes.
+    let noteRouter: any NoteEditorRouting
     /// The screen's, which shows the check that ends the editing in its bar.
     let noteFocus: NoteEditorFocus
     /// The screen's, whose bar has the settings button.
@@ -143,7 +145,7 @@ private extension ProjectContent {
                 variant: .light,
                 focus: noteFocus,
                 makeModel: { makeNote(.page(itemId: header.itemId, titleEditable: false)) },
-                router: NoSubpagesRouter()
+                router: noteRouter
             )
             .id(header.itemId)
         }
@@ -180,6 +182,7 @@ private extension ProjectContent {
             send: { _ in },
             show: { _ in },
             makeNote: { _ in ScriptedNoteEditorScreenModel(state: NoteEditorState(phase: .content, maxIndent: 6)) },
+            noteRouter: NoSubpagesRouter(),
             noteFocus: NoteEditorFocus(),
             isShowingSettings: .constant(false)
         )

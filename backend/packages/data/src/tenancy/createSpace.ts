@@ -2,7 +2,7 @@ import type { Pool } from "pg";
 import { runAsSystem, runInTenant } from "@alldots/shared";
 import { isSupportedLocale } from "../auth/locales.js";
 import { getUserById } from "../auth/usersStore.js";
-import { withTransaction } from "../db/pool.js";
+import { retryingTransientConflicts, withTransaction } from "../db/pool.js";
 import { NotFoundError, UnauthorizedError, ValidationError } from "../errors.js";
 import { getSystemTimezone } from "../systemSettings.js";
 import { insertSpaceOwnerMembership } from "./membershipsStore.js";
@@ -44,32 +44,37 @@ export function normalizeSpaceName(value: unknown): string {
  *
  * A failure after the first transaction leaves a `provisioning` space that `listActiveSpaceMemberships` does not list
  * and that the deploy seed completes, with the profile written and the default time zone. The deletion of the owner's
- * account deletes such a space; when it does so before the creation has activated the space, the creation fails.
+ * account deletes such a space; when it does so before the creation has activated the space, the creation fails. A
+ * transaction that fails with a transient conflict is run again, so spaces created at once do not fail each other.
  */
 export async function createSpace(pool: Pool, input: CreateSpaceInput): Promise<string> {
   const name = normalizeSpaceName(input.name);
-  return runAsSystem("createSpace", async () => {
-    const binding = await getUserTenantBinding(pool, input.ownerUserId);
-    if (!binding) throw new NotFoundError("Not found");
-    const owner = await runInTenant(binding.tenantId, async () => {
-      const user = await getUserById(pool, input.ownerUserId);
-      if (!user) throw new NotFoundError("Not found");
-      if (!isSupportedLocale(user.locale)) throw new Error("Unknown value in column users.locale");
-      return { locale: user.locale, timezone: await getSystemTimezone(pool) };
-    });
+  return retryingTransientConflicts(() =>
+    runAsSystem("createSpace", () => createNamedSpace(pool, input.ownerUserId, name)),
+  );
+}
 
-    const spaceId = await withTransaction(pool, async (client) => {
-      const locked = await lockUserTenantBinding(client, input.ownerUserId);
-      if (locked?.status !== "active") throw new UnauthorizedError();
-      const id = await createTenant(client, "space", "provisioning");
-      await insertSpaceOwnerMembership(client, id, input.ownerUserId);
-      return id;
-    });
-
-    await runInTenant(spaceId, async () => {
-      await withTransaction(pool, (client) => insertSpaceProfile(client, { name, locale: owner.locale }));
-      await provisionTenant(pool, spaceId, { spaceTimezone: owner.timezone });
-    });
-    return spaceId;
+async function createNamedSpace(pool: Pool, ownerUserId: string, name: string): Promise<string> {
+  const binding = await getUserTenantBinding(pool, ownerUserId);
+  if (!binding) throw new NotFoundError("Not found");
+  const owner = await runInTenant(binding.tenantId, async () => {
+    const user = await getUserById(pool, ownerUserId);
+    if (!user) throw new NotFoundError("Not found");
+    if (!isSupportedLocale(user.locale)) throw new Error("Unknown value in column users.locale");
+    return { locale: user.locale, timezone: await getSystemTimezone(pool) };
   });
+
+  const spaceId = await withTransaction(pool, async (client) => {
+    const locked = await lockUserTenantBinding(client, ownerUserId);
+    if (locked?.status !== "active") throw new UnauthorizedError();
+    const id = await createTenant(client, "space", "provisioning");
+    await insertSpaceOwnerMembership(client, id, ownerUserId);
+    return id;
+  });
+
+  await runInTenant(spaceId, async () => {
+    await withTransaction(pool, (client) => insertSpaceProfile(client, { name, locale: owner.locale }));
+    await provisionTenant(pool, spaceId, { spaceTimezone: owner.timezone });
+  });
+  return spaceId;
 }

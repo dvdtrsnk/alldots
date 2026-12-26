@@ -29,6 +29,9 @@ internal class NoteSubpageFlow(
     /** The title the last rename not answered yet asks for. */
     private var askedTitle: String? = null
 
+    /** The title the last rename that failed asked for, and the one it was to replace. */
+    private var failedTitle: Pair<String, String>? = null
+
     /**
      * Makes a subpage out of the block [blockId] and opens it when the block was empty. The server's id of the block
      * comes from the summary of the page read after every change was written, and only when that lists the blocks
@@ -129,19 +132,27 @@ internal class NoteSubpageFlow(
     /**
      * Names the page. It changes no block, so editing goes on meanwhile, and it outlives the editor as a write of the
      * page does. A subpage's own title is the last of its path, as the server titles every page of notes alike.
+     * [typedOver] is the title the person began to type over when the page was renamed elsewhere since; where that is
+     * the one of a rename that failed and the page does not have it, the one that rename was to replace is named.
      */
-    fun rename(title: String) {
+    fun rename(title: String, typedOver: String? = null) {
         val itemId = store.itemId ?: return
-        if (!host.state.titleEditable || title == (askedTitle ?: host.state.title)) return
+        val own = askedTitle ?: ownTitle()
+        if (!host.state.titleEditable || title == own) return
         askedTitle = title
         store.otherWrites.launch {
-            val before = host.state.path.lastOrNull()?.title ?: host.state.title
-            val renamed = answer { pages.rename(itemId, title) }
+            val before = ownTitle()
+            val began = typedOver ?: own
+            val shown = failedTitle?.takeIf { it.first == began && before != began }?.second ?: began
+            val renamed = answer { pages.rename(itemId, title, over = shown) }
             if (askedTitle == title) askedTitle = null
             when (renamed) {
-                is Answer.Rejected ->
+                is Answer.Rejected -> {
+                    failedTitle = title to shown
                     host.update { it.copy(problem = NoteEditorProblem.FAILED, problemFailure = renamed.kind) }
+                }
                 is Answer.Done -> {
+                    failedTitle = null
                     undo?.renamed(itemId, before, title)
                     host.update {
                         val own = it.path.lastOrNull()?.copy(title = title)
@@ -151,6 +162,8 @@ internal class NoteSubpageFlow(
             }
         }
     }
+
+    private fun ownTitle(): String = host.state.path.lastOrNull()?.title ?: host.state.title
 
     /** Moves the subpage copies the server made (pages [before] did not have) to [at] among the other blocks. */
     private fun placeCopies(before: List<NoteBlock>, at: Int) {

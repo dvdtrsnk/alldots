@@ -190,6 +190,21 @@ const link = (threadId: string, projectId: string, space = spaceId) =>
     }),
   );
 
+const unlink = (threadId: string) =>
+  asOwner(() =>
+    createMailThreadSpaceProjectClearRouteHandler(pool)({
+      params: { threadId },
+      req: {},
+      identity: { user: { id: owner.userId } },
+    }),
+  );
+
+/** Replaces the thread's links by one. */
+async function moveLink(threadId: string, projectId: string, space = spaceId): Promise<void> {
+  await unlink(threadId);
+  await link(threadId, projectId, space);
+}
+
 async function linkedThread(held: Stored = "stored", bytes: Buffer = PDF): Promise<TestThread> {
   const thread = await newThread(held, bytes);
   await link(thread.threadId, garden);
@@ -312,7 +327,7 @@ async function written(tenantIds: string[] = [owner.tenantId, spaceId]) {
       "SELECT id || '/' || coalesce(blob_id::text, '') AS row FROM mail_attachments WHERE tenant_id = ANY($1) ORDER BY 1",
     ),
     links: await rowsOf(
-      "SELECT thread_id || '/' || project_item_id AS row FROM mail_thread_space_links WHERE tenant_id = ANY($1) ORDER BY 1",
+      "SELECT item_a || '/' || item_b AS row FROM personal_space_links WHERE tenant_id = ANY($1) ORDER BY 1",
     ),
     jobs: await rowsOf(
       `SELECT j.id::text AS row FROM graphile_worker._private_jobs j
@@ -440,6 +455,13 @@ describe("what the owner makes in the linked space from a mail thread", () => {
       expect(detail.tasks).toEqual([]);
     });
 
+    it("assigns the task to who makes it from the conversation", async () => {
+      const { threadId } = await linkedThread();
+      await makeTask(threadId);
+      const [task] = await itemsOf(spaceId, "tasks");
+      expect(task?.properties.assignees).toEqual([owner.userId]);
+    });
+
     it("has no day when none was given", async () => {
       const { threadId } = await linkedThread();
       await makeTask(threadId);
@@ -468,7 +490,7 @@ describe("what the owner makes in the linked space from a mail thread", () => {
       const first = await makeTask(threadId, { key: "key-1" });
 
       const toKitchen = { spaceId, projectId: kitchen };
-      await link(threadId, kitchen);
+      await moveLink(threadId, kitchen);
       await expect(makeTask(threadId, { key: "key-1" })).rejects.toMatchObject(LINK_CHANGED);
       await expect(makeTask(threadId, { key: "key-1", shown: toKitchen })).rejects.toMatchObject({
         status: 400,
@@ -478,14 +500,14 @@ describe("what the owner makes in the linked space from a mail thread", () => {
 
       const otherSpace = await newSpace(owner);
       const elsewhereTarget = { spaceId: otherSpace, projectId: await newProject(otherSpace, "Elsewhere") };
-      await link(threadId, elsewhereTarget.projectId, otherSpace);
+      await moveLink(threadId, elsewhereTarget.projectId, otherSpace);
       const elsewhere = await makeTask(threadId, { key: "key-1", shown: elsewhereTarget });
       expect(elsewhere.body.spaceId).toBe(otherSpace);
       expect((await itemsOf(otherSpace, "tasks")).map((task) => task.id)).toEqual([elsewhere.body.taskId]);
       expect(await itemsOf(spaceId, "tasks")).toHaveLength(1);
 
       // Back at the first target, the key still answers the first task.
-      await link(threadId, garden);
+      await moveLink(threadId, garden);
       expect(await makeTask(threadId, { key: "key-1" })).toEqual(first);
     });
 
@@ -498,7 +520,13 @@ describe("what the owner makes in the linked space from a mail thread", () => {
         status: 403,
         code: "space_owner_required",
       });
-      await asOwner(() => createMailThreadSpaceProjectClearRouteHandler(pool)({ params: { threadId } }));
+      await asOwner(() =>
+        createMailThreadSpaceProjectClearRouteHandler(pool)({
+          params: { threadId },
+          req: {},
+          identity: { user: { id: owner.userId } },
+        }),
+      );
       await expect(makeTask(threadId, { key: "key-1" })).rejects.toMatchObject({
         status: 409,
         code: "mail_thread_not_linked",
@@ -531,7 +559,7 @@ describe("what the owner makes in the linked space from a mail thread", () => {
       expect(await itemsOf(spaceId, "tasks")).toHaveLength(1);
 
       // The stored answer is not looked up for a link that moved.
-      await link(threadId, kitchen);
+      await moveLink(threadId, kitchen);
       await expect(makeTask(threadId, { key: "key-1" })).rejects.toMatchObject(LINK_CHANGED);
       expect(await itemsOf(spaceId, "tasks")).toHaveLength(1);
     });
@@ -905,26 +933,32 @@ describe("what the owner makes in the linked space from a mail thread", () => {
       {
         name: "a thread without a link",
         arrange: ({ threadId }) =>
-          asOwner(() => createMailThreadSpaceProjectClearRouteHandler(pool)({ params: { threadId } })),
+          asOwner(() =>
+            createMailThreadSpaceProjectClearRouteHandler(pool)({
+              params: { threadId },
+              req: {},
+              identity: { user: { id: owner.userId } },
+            }),
+          ),
         refusal: { status: 409, code: "mail_thread_not_linked" },
       },
       {
         name: "a thread linked to another project of the space meanwhile",
-        arrange: ({ threadId }) => link(threadId, kitchen),
+        arrange: ({ threadId }) => moveLink(threadId, kitchen),
         refusal: LINK_CHANGED,
       },
       {
         name: "a thread linked to another space meanwhile",
         arrange: async ({ threadId }) => {
           const otherSpace = await newSpace(owner);
-          await link(threadId, await newProject(otherSpace, "Elsewhere"), otherSpace);
+          await moveLink(threadId, await newProject(otherSpace, "Elsewhere"), otherSpace);
         },
         refusal: LINK_CHANGED,
       },
       {
         name: "a thread linked to another project of a space the user does not own any more",
         arrange: async ({ threadId }) => {
-          await link(threadId, kitchen);
+          await moveLink(threadId, kitchen);
           await transfer(owner, await newSpaceMember("editor"));
         },
         refusal: LINK_CHANGED,
@@ -934,7 +968,8 @@ describe("what the owner makes in the linked space from a mail thread", () => {
         arrange: async ({ threadId }) => {
           const survivor = await newThread();
           await link(survivor.threadId, kitchen);
-          // The survivor of a merge keeps the older thread's link.
+          // The merged thread has the links of both, so the shown one is taken off first.
+          await unlink(threadId);
           await admin.query("UPDATE mail_threads SET created_at = created_at - interval '1 day' WHERE id = $1", [
             survivor.threadId,
           ]);
