@@ -35,7 +35,10 @@ class MergedTaskRepository(
         val spaces = projects.map { Tenant.Space(it.space.id) }.distinct()
         val read = readAll(taskListQuery(scope), listOf<Tenant>(Tenant.Personal) + spaces)
         return read.getValue(Tenant.Personal).map { own ->
-            val theirs = spaces.flatMap { tenant -> read.tasksOf(tenant) }
+            val theirs = spaces.flatMap { tenant -> read.tasksOf(tenant) }.distinctBy { it.id }
+            theirs.groupBy { it.tenant }.forEach { (tenant, tasks) ->
+                shared.tenants.learn(tasks.map { it.id }, tenant)
+            }
             val held = theirs.mapTo(mutableSetOf()) { it.id }
             val mine = own.map { it.toWorkItem(ItemKind.TASK) }.filterNot { it.id in held }
             shared.tenants.learn(mine.map { it.id }, Tenant.Personal)
@@ -53,9 +56,7 @@ class MergedTaskRepository(
 
     private fun Map<Tenant, RepositoryResult<List<ItemDto>>>.tasksOf(tenant: Tenant): List<WorkItem> {
         val found = (get(tenant) as? RepositoryResult.Content)?.value.orEmpty()
-        return found.map { it.toWorkItem(ItemKind.TASK).copy(tenant = tenant) }.also { tasks ->
-            shared.tenants.learn(tasks.map { it.id }, tenant)
-        }
+        return found.map { it.toWorkItem(ItemKind.TASK).copy(tenant = tenant) }
     }
 
     private fun unavailable(

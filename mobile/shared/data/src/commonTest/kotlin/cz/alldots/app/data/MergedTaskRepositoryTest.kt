@@ -107,6 +107,16 @@ class MergedTaskRepositoryTest {
         assertEquals(Tenant.Space(SPACE_B), shared.tenants.of("moved"))
     }
 
+    @Test fun `an id two shared projects answer counts once and keeps the tenant of the row`() = runTest {
+        pages[SPACE_A] = listOf(taskPage(taskJson("moved", "kept")))
+        pages[SPACE_B] = listOf(taskPage(taskJson("moved", "other")))
+
+        val task = list().tasks.single()
+
+        assertEquals("kept" to Tenant.Space(SPACE_A), task.title to task.tenant)
+        assertEquals(Tenant.Space(SPACE_A), shared.tenants.of("moved"))
+    }
+
     @Test fun `a shared project that fails is named and empties nothing else`() = runTest {
         pages[null] = listOf(taskPage(taskJson("p1", "one")))
         pages[SPACE_B] = listOf(taskPage(taskJson("b1", "two")))
