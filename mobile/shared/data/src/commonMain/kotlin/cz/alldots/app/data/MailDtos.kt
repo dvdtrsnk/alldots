@@ -227,6 +227,14 @@ internal data class MailDraftDto(
     val attachments: List<MailDraftAttachmentDto> = emptyList(),
     val updatedAt: String = "",
     val sentAt: String? = null,
+    val replyTo: MailDraftReplyDto? = null,
+)
+
+@Serializable
+internal data class MailDraftReplyDto(
+    val spaceId: String,
+    val emailId: String,
+    val projectIds: List<String> = emptyList(),
 )
 
 @Serializable

@@ -78,7 +78,7 @@ class MailViewModelFactory(
         merge(sync.changes(SyncTopic.MAIL_THREADS), sync.changes(SyncTopic.MAIL_ACCOUNTS))
 
     fun composeViewModel(start: MailComposeStart): MailComposeViewModel =
-        MailComposeViewModel(start, drafts, mailboxes)
+        MailComposeViewModel(start, drafts, mailboxes, mail, sharing)
 
     fun draftsViewModel(): MailDraftsViewModel =
         MailDraftsViewModel(drafts, merge(changes, sync.changes(SyncTopic.MAIL_ACCOUNTS)))

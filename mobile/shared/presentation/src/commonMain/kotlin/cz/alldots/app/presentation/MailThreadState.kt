@@ -103,7 +103,8 @@ data class MailSempDraft(val id: String, val body: String, val recipients: List<
  * [actionFailed] says a flag, move, task, reload or a write of [space] whose sheet is closed did not go through.
  * [sendRefusal] and [actionRefusal] name the reason the server gave for refusing the send or the flag or move, next to
  * [sendFailure] and [actionFailed]; [MailThreadSpaceState.failure] does for a write of [space]. [space] is the thread's
- * link to a project of a space with what the person does through it.
+ * link to a project of a space with what the person does through it. [seenIn] names the shared projects whose members
+ * will read [draft] once it is sent; a send that finds more of them shows them and waits to be asked again.
  */
 data class MailThreadState(
     val phase: MailThreadPhase = MailThreadPhase.LOADING,
@@ -134,6 +135,7 @@ data class MailThreadState(
     val space: MailThreadSpaceState = MailThreadSpaceState(),
     /** The drafts of the thread besides [draft], oldest first. */
     val otherDrafts: List<MailThreadDraft> = emptyList(),
+    val seenIn: List<String> = emptyList(),
 )
 
 enum class MailThreadMove { ARCHIVE, TRASH, RESTORE }

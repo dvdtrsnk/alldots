@@ -39,21 +39,30 @@ internal class MailHeldDraft(private val drafts: MailDraftRepository) {
     /** The person left without the message; a draft that a move is still making must not stay. */
     private var isDiscarded = false
 
-    /** The draft the screen starts from, or none for a blank message. */
-    suspend fun open(start: MailComposeStart): MailWrite<MailDraft?> {
+    /**
+     * The draft the screen starts from, or none for a blank message. A reply from a project's mail is written from
+     * [replyMailboxId]; without a mailbox there is no draft of it either.
+     */
+    suspend fun open(start: MailComposeStart, replyMailboxId: String?): MailWrite<MailDraft?> {
         val opened: MailWrite<MailDraft?> = when (start) {
             MailComposeStart.New -> MailWrite.Done(null)
-            is MailComposeStart.Reply -> {
-                val prefill = MailPrefill(start.mailboxId, start.mode.toDraftMode(), start.sourceEmailId, body = "")
-                mailWrite { drafts.createPrefilled(prefill) }.also { if (it is MailWrite.Done) isTemporary = true }
-            }
+            is MailComposeStart.Reply -> prefilled(
+                MailPrefill(start.mailboxId, start.mode.toDraftMode(), start.sourceEmailId, body = ""),
+            )
             is MailComposeStart.Draft -> mailAttempt { drafts.read(start.draftId) }.toWrite()
-            // A draft cannot yet be made of a project's message.
-            is MailComposeStart.ProjectReply -> MailWrite.Failed(null)
+            is MailComposeStart.ProjectReply -> if (replyMailboxId == null) {
+                MailWrite.Done(null)
+            } else {
+                val mode = start.mode.toDraftMode()
+                prefilled(MailPrefill(replyMailboxId, mode, sourceEmailId = null, body = "", start.replyTo))
+            }
         }
         if (opened is MailWrite.Done) draft = opened.value
         return opened
     }
+
+    private suspend fun prefilled(prefill: MailPrefill): MailWrite<MailDraft?> =
+        mailWrite { drafts.createPrefilled(prefill) }.also { if (it is MailWrite.Done) isTemporary = true }
 
     /** Updates the draft, or makes one of a blank message; for another mailbox it is made again there. */
     suspend fun store(fields: MailDraftFields): MailWrite<MailDraft> {
