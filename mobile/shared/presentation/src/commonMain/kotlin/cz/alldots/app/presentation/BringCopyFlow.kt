@@ -41,7 +41,7 @@ internal class BringRequest(
  * they are not asked.
  *
  * A newer question ends the one that is still open. While a copy is brought the newer one waits for its turn, and a
- * write that is on its way is never cancelled: a confirmed copy is brought and linked also when the screen closes.
+ * confirmed copy is brought and linked also when the screen closes.
  * Dismissing a question whose link failed leaves the copy in the shared project, unlinked: it is offered there among
  * the project's own, and bringing the same item again answers that copy.
  */

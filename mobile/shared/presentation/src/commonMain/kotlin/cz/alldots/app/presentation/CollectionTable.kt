@@ -35,7 +35,7 @@ data class CollectionCell(
 /**
  * The cells of the item [itemId], one per column and in the order of the columns, and the [picture] among them. With a
  * [calendarLock] the item is not deleted and the cells its calendar holds are not editable. A [sharedRecord] is not
- * deleted and none of its cells is editable.
+ * deleted and only its relation to tasks is editable.
  */
 data class CollectionTableRow(
     val itemId: String,
