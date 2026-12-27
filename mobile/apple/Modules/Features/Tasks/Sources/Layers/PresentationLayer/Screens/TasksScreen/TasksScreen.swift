@@ -1,5 +1,6 @@
 import CoreKit
 import DesignSystem
+import ItemMoves
 import SwiftUI
 
 /// The Tasks screen in the manner of Reminders: a switch between today, planned and all as the first row of the list,
@@ -10,6 +11,8 @@ struct TasksScreen: View {
 
     // MARK: - Dependencies
     @StateObject var viewModel: TasksViewModel
+    /// The model of the member picker of a shared project's tenant, with the people picked now.
+    let makeMembers: @MainActor (_ spaceId: String, _ chosen: [String]) -> any MemberPickerScreenModel
 
     // MARK: - State
     @State var query = ""
@@ -23,6 +26,8 @@ struct TasksScreen: View {
     @Environment(\.accessibilityReduceMotion)
     var reduceMotion
     @State var session: EditSession?
+    /// The member picker over the screen, opened from the open card.
+    @State var memberPick: MemberPick?
     /// The tab the person just chose, kept until the shared state says it too, so the switch does not jump back.
     @State private var pendingTab: TasksTab?
     @State var creations = TaskCreations()
@@ -59,8 +64,12 @@ struct TasksScreen: View {
     }
 
     // MARK: - Init
-    init(viewModel: @autoclosure @escaping () -> TasksViewModel) {
+    init(
+        viewModel: @autoclosure @escaping () -> TasksViewModel,
+        makeMembers: @escaping @MainActor (_ spaceId: String, _ chosen: [String]) -> any MemberPickerScreenModel
+    ) {
         _viewModel = StateObject(wrappedValue: viewModel())
+        self.makeMembers = makeMembers
     }
 
     // MARK: - Body
@@ -70,6 +79,8 @@ struct TasksScreen: View {
             .navigationSubtitle(subtitle)
             .environment(\.spaceControls, controls)
             .trailingBarItems(barItems)
+            .background { moveQuestion }
+            .sheet(item: $memberPick) { pick in memberPicker(pick) }
             .alert(
                 Text("tasks.notice.title", bundle: .module),
                 isPresented: noticeShown,
@@ -142,6 +153,7 @@ extension TasksScreen {
             .onChange(of: viewModel.state.groups) { _, groups in creations.observe(groups) }
             .onChange(of: viewModel.state.projectId) { _, _ in creations.settle() }
             .onChange(of: viewModel.state.flaggedOnly) { _, _ in creations.settle() }
+            .onChange(of: viewModel.state.assignedToMeOnly) { _, _ in creations.settle() }
             .onChange(of: viewModel.state.habitsOnly) { _, _ in creations.settle() }
             .animation(.default, value: viewModel.state.deleted)
         }
@@ -177,8 +189,14 @@ extension TasksScreen {
         .listRowSeparator(.hidden)
     }
 
-    @ViewBuilder
+    /// A row with the controls of its own project, which the merged list gives each one.
     func rowView(_ row: TaskRow, in kind: TaskSectionKind) -> some View {
+        rowContent(row, in: kind)
+            .environment(\.spaceControls, SpaceControls(row, in: viewModel.state))
+    }
+
+    @ViewBuilder
+    func rowContent(_ row: TaskRow, in kind: TaskSectionKind) -> some View {
         if let card = card(for: row) {
             tracked(card)
         } else {
@@ -212,7 +230,9 @@ extension TasksScreen {
             focus: $focus,
             submit: submit,
             finish: commit,
-            openDetails: openDetails
+            openDetails: openDetails,
+            assignees: assigneesChip,
+            pickAssignees: pickAssignees
         )
     }
 
@@ -378,6 +398,7 @@ extension TasksScreen {
             parts.append(String(format: format, locale: .current, name))
         }
         if state.flaggedOnly { parts.append(String(localized: "tasks.chip.flagged", bundle: .module)) }
+        if state.assignedToMeOnly { parts.append(String(localized: "tasks.chip.assignedToMe", bundle: .module)) }
         if state.habitsOnly { parts.append(String(localized: "tasks.chip.habits", bundle: .module)) }
         return parts.joined(separator: " · ")
     }

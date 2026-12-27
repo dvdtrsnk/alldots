@@ -26,6 +26,10 @@ struct NewItemForm: Equatable {
     var calendarId = ""
     /// The space a task is put in; empty for the person's own tasks. An event goes where its calendar is.
     var spaceId = ""
+    /// The project of the new item, empty for none; it decides the item's tenant.
+    var projectId = ""
+    /// Whom a new task of a shared project is for, `nil` leaving it to the maker.
+    var assignees: [String]?
     var notes = ""
     var url = ""
     /// Minutes before the start an event alerts, `nil` for no alert.
@@ -85,8 +89,33 @@ struct NewItemForm: Equatable {
             repeatRule: repeatRule,
             flagged: !isEvent && flagged,
             repeatEnd: isEvent && repeatRule != .never ? repeatEnd ?? "" : "",
-            spaceId: isEvent ? "" : spaceId
+            spaceId: isEvent ? "" : spaceId,
+            projectId: projectId,
+            assignees: isEvent ? nil : assignees
         )
+    }
+
+    /// The chosen project when it is a shared one's, whose tenant the item is then made in.
+    func sharedProject(in projects: [ProjectRef]) -> ProjectRef? {
+        projects.first { $0.id == projectId && $0.spaceId != nil }
+    }
+
+    /// Puts the item in another project. A project of another tenant, and none, forgets the people picked, who are
+    /// members of the tenant left.
+    mutating func setProject(_ id: String, in projects: [ProjectRef]) {
+        if Self.space(of: id, in: projects) != Self.space(of: projectId, in: projects) { assignees = nil }
+        projectId = id
+    }
+
+    /// A chosen project that is gone leaves the item without one; what was typed stays.
+    mutating func keep(_ projects: [ProjectRef], previous: [ProjectRef]) {
+        guard !projectId.isEmpty, !projects.contains(where: { $0.id == projectId }) else { return }
+        if Self.space(of: projectId, in: previous) != nil { assignees = nil }
+        projectId = ""
+    }
+
+    private static func space(of id: String, in projects: [ProjectRef]) -> String? {
+        projects.first { $0.id == id }?.spaceId
     }
 
     /// Moves the start and keeps the duration, so the end follows; the end stops at the last time of the day.

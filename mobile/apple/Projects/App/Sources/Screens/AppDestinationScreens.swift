@@ -55,6 +55,18 @@ struct NewItemSheet: View {
             CalendarScreenFactory.newItem(
                 day: day,
                 startMinutes: startMinutes,
+                people: NewItemPeople(
+                    title: TasksScreenFactory.assigneesLabel,
+                    summary: { TasksScreenFactory.newTaskAssignees($0) },
+                    picker: { [composition] spaceId, chosen, confirmed in
+                        AnyView(TasksScreenFactory.memberPicker(
+                            makeModel: {
+                                composition.models.makeSpace(spaceId: spaceId).makeMemberPicker(chosen: chosen)
+                            },
+                            confirmed: confirmed
+                        ))
+                    }
+                ),
                 makeModel: { composition.models.makeNewItem(day: $0) }
             )
         }
@@ -75,6 +87,7 @@ struct TasksDestination: View {
         let tenant = start.projectId == nil ? space : nil
         TasksScreenFactory.tasks(
             makeModel: { composition.models(in: tenant).makeTasks(start: start) },
+            makeMembers: { composition.models.makeSpace(spaceId: $0).makeMemberPicker(chosen: $1) },
             router: composition.tasksRouter(in: tab, space: tenant)
         )
     }

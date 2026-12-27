@@ -56,6 +56,7 @@ private extension MergeProposalSection {
         } message: {
             Text("details.merge.confirm.message", bundle: .module)
         }
+        .holdsScreen(confirming)
     }
 }
 

@@ -7,10 +7,10 @@ import SwiftUI
 final class AppHabitsRouter {
 
     // MARK: - Dependencies
-    private let makeTaskDetails: @MainActor (String) -> AnyView
+    private let makeTaskDetails: @MainActor (String, String?) -> AnyView
 
     // MARK: - Init
-    init(makeTaskDetails: @escaping @MainActor (String) -> AnyView) {
+    init(makeTaskDetails: @escaping @MainActor (String, String?) -> AnyView) {
         self.makeTaskDetails = makeTaskDetails
     }
 }
@@ -18,7 +18,7 @@ final class AppHabitsRouter {
 // MARK: - Protocol conformance
 extension AppHabitsRouter: HabitsRouting {
 
-    func taskDetails(taskId: String) -> AnyView {
-        makeTaskDetails(taskId)
+    func taskDetails(taskId: String, spaceId: String?) -> AnyView {
+        makeTaskDetails(taskId, spaceId)
     }
 }

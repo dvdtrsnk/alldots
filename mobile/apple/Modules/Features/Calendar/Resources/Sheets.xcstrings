@@ -566,13 +566,13 @@
         "cs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Tento kalendář patří sdílenému prostoru. Tady volíš jen, zda se zobrazí a upozorňuje; název a barvu určuje prostor."
+            "value" : "Tenhle kalendář patří sdílenému projektu. Tady volíš jen, zda se zobrazí a upozorňuje; název a barvu určuje projekt."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "This calendar belongs to a shared space. You choose here whether it shows and notifies you; its name and color are the space's."
+            "value" : "This calendar belongs to a shared project. You choose here whether it shows and notifies you; its name and color are the project's."
           }
         }
       }
@@ -1851,6 +1851,70 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Location or video call"
+          }
+        }
+      }
+    },
+    "newItem.project" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Projekt"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Project"
+          }
+        }
+      }
+    },
+    "newItem.project.noMatch" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Žádný projekt neodpovídá."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No project matches."
+          }
+        }
+      }
+    },
+    "newItem.project.none" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bez projektu"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No project"
+          }
+        }
+      }
+    },
+    "newItem.project.search" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hledat projekt"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Search projects"
           }
         }
       }

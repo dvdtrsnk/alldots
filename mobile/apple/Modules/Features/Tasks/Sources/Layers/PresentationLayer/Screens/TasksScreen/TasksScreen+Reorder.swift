@@ -48,7 +48,10 @@ extension TasksScreen {
         list.reorderArea(
             reorder,
             isEnabled: session == nil && !searching && !isSearching && controls.canEdit,
-            canNest: { row($0)?.nestTargets.contains($1) ?? false },
+            canNest: { id, target in
+                guard let task = row(id), let onto = row(target) else { return false }
+                return Self.canNest(task, under: onto)
+            },
             canDrop: { $0.destination != .late || $0.from == .late },
             onMove: { move in
                 let action = TasksAction.moveTask(
@@ -63,6 +66,12 @@ extension TasksScreen {
             lineIndent: { id in TaskRowView.indentWidth * CGFloat(row(id)?.depth ?? 0) },
             preview: { dragPreview($0) }
         )
+    }
+
+    /// Whether `task` can be dropped onto `target` to become its subtask: not across tenants, and not by or under a
+    /// task the person only reads.
+    static func canNest(_ task: TaskRow, under target: TaskRow) -> Bool {
+        task.nestTargets.contains(target.id) && task.spaceId == target.spaceId && !task.readOnly && !target.readOnly
     }
 
     /// The task under the finger while it is dragged, as it looks in its group.

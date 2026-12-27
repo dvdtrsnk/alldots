@@ -16,7 +16,7 @@ extension TasksScreen {
 
     /// A member who can only read has no card to edit: their tap on a task opens its Podrobnosti.
     func beginEditing(_ row: TaskRow) {
-        guard !controls.tapOpensDetails else { return viewModel.send(.openDetails(taskId: row.id)) }
+        guard !SpaceControls(row, in: viewModel.state).tapOpensDetails else { return viewModel.send(.openDetails(taskId: row.id)) }
         commit()
         session = EditSession(target: .existing(row), draft: TaskDraft(row: row))
         focus = .title
@@ -32,7 +32,10 @@ extension TasksScreen {
         case .new:
             if let add = open.draft.addAction() { create(add, from: open.draft) }
         case .existing(let row):
-            if let change = open.draft.change(of: row) { viewModel.send(change) }
+            var draft = open.draft
+            // The people picked belong to the tenant the task was in; a task moved since is given by the move.
+            if let now = self.row(row.id), now.spaceId != row.spaceId { draft.assignees = nil }
+            if let change = draft.change(of: row) { viewModel.send(change) }
         }
     }
 

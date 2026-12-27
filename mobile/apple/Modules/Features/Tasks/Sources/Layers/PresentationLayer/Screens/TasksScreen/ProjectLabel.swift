@@ -8,12 +8,15 @@ struct ProjectLabel: View {
     // MARK: - Dependencies
     let name: String
     let color: String?
+    /// The root of a shared project carries the mark behind its name.
+    var isShared = false
 
     // MARK: - Body
     var body: some View {
         HStack(spacing: 4) {
             Circle().fill(tint).frame(width: 7, height: 7)
             Text(name).lineLimit(1)
+            if isShared { SharedProjectMark() }
         }
         .font(.subheadline)
         .foregroundStyle(tint)

@@ -9,6 +9,8 @@ struct TaskPropertyLabel: View {
     let symbol: String
     let title: String?
     let tint: Color?
+    /// The value is a shared project, which carries the mark behind its name.
+    var isShared = false
 
     // MARK: - Body
     private static let maxWidth: CGFloat = 180
@@ -17,6 +19,7 @@ struct TaskPropertyLabel: View {
         HStack(spacing: 6) {
             Image(systemName: symbol)
             if let title { Text(title).lineLimit(1).truncationMode(.tail) }
+            if isShared { SharedProjectMark() }
         }
         .foregroundStyle(tint ?? Color.primary)
         .frame(minWidth: 24, maxWidth: Self.maxWidth, minHeight: 24)

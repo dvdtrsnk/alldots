@@ -176,11 +176,14 @@ final class AppComposition: ObservableObject {
 
     /// The router of the habits screen that sits on the stack of `tab`.
     func habitsRouter(in tab: AppTab) -> AppHabitsRouter {
-        AppHabitsRouter { [weak self] taskId in
+        AppHabitsRouter { [weak self] taskId, spaceId in
             guard let self else { return AnyView(EmptyView()) }
-            let target = ItemDetailsTarget(kind: .task, id: taskId, tab: tab)
-            // The habits present them in a sheet of their own, so no later screen of the stack covers them.
-            return AnyView(AppScene.detailsView(target, composition: self).environment(\.isCovered, false))
+            let target = ItemDetailsTarget(kind: .task, id: taskId, tab: tab, space: spaceId)
+            // The habits present them in a sheet of their own, which no stack knows, so the sheet follows a move of
+            // its task itself; no later screen of a stack covers it.
+            return AnyView(
+                MovedDestination(.details(target), composition: self).environment(\.isCovered, false)
+            )
         }
     }
 

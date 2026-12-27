@@ -1,5 +1,6 @@
 import CoreKit
 import DesignSystem
+import ItemMoves
 import NoteEditor
 import SwiftUI
 
@@ -93,6 +94,14 @@ struct ItemDetailsScreen<Principal: View>: View {
                 .navigationDestination(for: ItemDetailsPage.self) { page in pageView(page) }
                 .noteFormatBar(descriptionFocus)
         }
+        // On the stack and not on a page of it, so that it survives the page the choice was made on leaving.
+        .itemMoveQuestion(
+            viewModel.state.move,
+            isReady: !isShowingSheet && path.isEmpty,
+            confirm: { viewModel.send(.confirmMove) },
+            dismiss: { viewModel.send(.dismissMove) }
+        )
+        .holdsScreen(holds)
         .alert(
             Text("tasks.notice.title", bundle: .module),
             isPresented: noticeShown,
@@ -324,6 +333,17 @@ extension ItemDetailsScreen {
     var state: ItemDetailsState { viewModel.state }
     var controls: SpaceControls { SpaceControls(state) }
     var isEvent: Bool { state.kind == .event }
+
+    /// A sheet or a question of this screen is over it.
+    var isShowingSheet: Bool {
+        showingHistory || showingMembers || showingShare || showingInvitees || confirmingDelete || pendingChange != nil
+    }
+
+    /// Whether the sheet may not be replaced yet: something typed is unsent, or something is open over it.
+    var holds: Bool {
+        !viewModel.drafts.isEmpty || state.askingScope || !path.isEmpty || isShowingSheet || state.showsNotice
+            || state.merge.refusal != nil || state.move.offer != nil
+    }
 
     /// A field's text: what the person typed until it is written, then what the shared state holds.
     func text(_ field: ItemDetailsViewModel.Field) -> Binding<String> {
