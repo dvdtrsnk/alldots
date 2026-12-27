@@ -900,7 +900,7 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Won\u2019t do"
+            "value" : "Won’t do"
           }
         }
       }
@@ -980,7 +980,7 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "not done · won\u2019t do %@"
+            "value" : "not done · won’t do %@"
           }
         }
       }
@@ -1125,6 +1125,54 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "W%lld"
+          }
+        }
+      }
+    },
+    "details.lock.guestsInvited" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Událost má pozvané hosty. Změnit ji může jen ten, kdo je pozval."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This event has guests. Only the person who invited them can change it."
+          }
+        }
+      }
+    },
+    "details.lock.organizedByOthers" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Událost pořádá někdo jiný. Čas a hosty jde změnit jen v jeho kalendáři."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Somebody else organizes this event. Time and guests change only in their calendar."
+          }
+        }
+      }
+    },
+    "details.lock.readOnlyCalendar" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Událost je z kalendáře, který jde jen číst."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This event comes from a calendar that can only be read."
           }
         }
       }
