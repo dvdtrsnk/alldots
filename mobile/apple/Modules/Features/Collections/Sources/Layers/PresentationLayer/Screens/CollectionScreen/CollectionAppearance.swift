@@ -9,6 +9,8 @@ struct CollectionAppearance {
     let databaseKey: String?
     let color: String?
     var format = FieldFormat()
+    /// The rows that are copies of health records, by item id.
+    var sharedRecords: [String: SharedRecord] = [:]
 
     // MARK: - Derived
     /// People and projects have round badges, everything else rounded squares.
@@ -33,6 +35,12 @@ struct CollectionAppearance {
     /// Files show their type in the badge instead of initials.
     func badgeLabel(of row: CollectionRow) -> String? {
         databaseKey == DatabaseKey.files ? row.fileType : nil
+    }
+
+    /// The second line of `row`: whose the record is, when it is somebody else's, and what it is.
+    func subtitle(of row: CollectionRow) -> String {
+        let owner = sharedRecords[row.id].flatMap { $0.mine ? nil : $0.displayName }
+        return [owner, format.subtitle(row.subtitle)].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
     }
 
     // MARK: - Semp

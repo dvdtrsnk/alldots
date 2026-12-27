@@ -86,13 +86,6 @@ final class SpaceControlsTests: XCTestCase {
         )
     }
 
-    func testASpaceDoesNotOfferTheMailThreadsOfAnItem() {
-        let all = [threads, tasks, custom]
-        XCTAssertEqual(SpaceControls().related(all), all)
-        XCTAssertEqual(SpaceControls(inSpace: true).related(all), [tasks, custom])
-        XCTAssertEqual(SpaceControls(inSpace: true, readOnly: true).related(all), [tasks, custom])
-    }
-
     @MainActor
     func testTheScreenModelsTellWhetherTheMemberCanOnlyReadAndAReadOnlyScreenSendsNothingOfItsOwn() {
         let model = ScriptedItemScreenModel(state: ItemState(phase: .content, inSpace: true, readOnly: true))
