@@ -75,6 +75,21 @@ final class WorkNavigationTests: XCTestCase {
     }
 
     // MARK: - Scene
+    /// The tasks of a shared project are the merged list, made by no space.
+    @MainActor
+    func testTheTasksOfASharedProjectOpenTheMergedList() async throws {
+        let space = RecordingSpaceModels()
+        let models = SignedInModels()
+        models.spaceModels["s1"] = space
+        let window = try SceneWindow(closedAfter: self)
+        let scene = AppComposition(models: models)
+        try await window.show(AppScene(composition: scene))
+        scene.navigation.push(.tasks(TasksStart(projectId: "p1"), tab: .overview, space: "s1"), in: .overview)
+        try await eventually { models.ownContentModels.contains("tasks") }
+        XCTAssertEqual(space.tasks, [])
+        window.close()
+    }
+
     @MainActor
     func testInARealSceneTheTasksScreenIsPushedAndPodrobnostiIsPresentedAsASheet() async throws {
         let window = try SceneWindow(closedAfter: self)

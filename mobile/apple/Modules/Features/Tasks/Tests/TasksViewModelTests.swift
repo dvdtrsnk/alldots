@@ -161,6 +161,31 @@ final class TasksViewModelTests: XCTestCase {
         XCTAssertNil(weakModel)
     }
 
+    @MainActor
+    func testEachAnswerOfTheMoveQuestionIsSentOnce() {
+        let model = ScriptedTasksScreenModel(state: TasksState(phase: .content))
+        let viewModel = TasksViewModel(model: model, router: RouterSpy())
+        viewModel.send(.confirmMove)
+        viewModel.send(.dismissMove)
+        XCTAssertEqual(model.actions, [.confirmMove, .dismissMove])
+    }
+
+    @MainActor
+    func testThreeOffersInARowEachShow() async throws {
+        let model = ScriptedTasksScreenModel(state: TasksState(phase: .content))
+        let viewModel = TasksViewModel(model: model, router: RouterSpy())
+        let observer = Task { await viewModel.observe() }
+        defer { observer.cancel() }
+        for id in ["t1", "t2", "t3"] {
+            let offer = ItemMoveOffer(
+                itemId: id, title: id, projectId: "p", projectTitle: "Chata", audience: .othersSee, contents: nil
+            )
+            model.publish(TasksState(phase: .content, move: ItemMoveView(offer: offer)))
+            try await eventually { viewModel.state.move.offer?.itemId == id }
+            XCTAssertEqual(viewModel.state.move.offer, offer)
+        }
+    }
+
     // MARK: - Helpers
     @MainActor
     private func eventually(_ condition: @MainActor () -> Bool) async throws {

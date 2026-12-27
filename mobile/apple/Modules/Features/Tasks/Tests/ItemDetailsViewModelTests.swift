@@ -105,6 +105,36 @@ final class ItemDetailsViewModelTests: XCTestCase {
     }
 
     @MainActor
+    func testAMoveIsToldToTheRouterOnceWithTheSheetsOwnKindAndId() async throws {
+        let model = ScriptedItemDetailsScreenModel(state: ItemDetailsState(phase: .content, kind: .event))
+        let router = RouterSpy()
+        let viewModel = ItemDetailsViewModel(model: model, router: router, kind: .event, sheetId: "e1@2026-10-16")
+        let observer = Task { await viewModel.observe() }
+        defer { observer.cancel() }
+        model.emit(.moved(itemId: "stored", spaceId: "s1"))
+        try await eventually { !router.moves.isEmpty }
+        XCTAssertEqual(router.moves, ["event e1@2026-10-16 stored s1"])
+    }
+
+    @MainActor
+    func testATypedTitleIsSentOnceAndStaysAfterARefusedMove() async throws {
+        let model = ScriptedItemDetailsScreenModel(state: ItemDetailsState(phase: .content, title: "Old"))
+        let viewModel = ItemDetailsViewModel(model: model, router: RouterSpy())
+        viewModel.type("New", into: .title)
+        viewModel.leave(.title)
+        viewModel.leave(.title)
+        XCTAssertEqual(model.actions, [.setTitle("New", shown: nil)])
+        var refused = ItemDetailsState(phase: .content, title: "New")
+        refused.move = ItemMoveView(refusal: .readOnly)
+        model.publish(refused)
+        let observer = Task { await viewModel.observe() }
+        defer { observer.cancel() }
+        try await eventually { viewModel.state.move.refusal == .readOnly }
+        XCTAssertEqual(viewModel.text(.title), "New")
+        XCTAssertEqual(model.actions, [.setTitle("New", shown: nil)])
+    }
+
+    @MainActor
     func testWithoutARouterAttendeesDoNotOpen() {
         let viewModel = ItemDetailsViewModel(model: ScriptedItemDetailsScreenModel(state: ItemDetailsState()))
         XCTAssertFalse(viewModel.opensPeople)
@@ -272,6 +302,12 @@ final class ItemDetailsViewModelTests: XCTestCase {
 /// The people the sheet asked the app to open.
 @MainActor
 private final class RouterSpy: ItemDetailsRouting {
+
+    private(set) var moves: [String] = []
+
+    func itemMoved(kind: ItemKind, sheetId: String, itemId: String, spaceId: String?) {
+        moves.append("\(kind) \(sheetId) \(itemId) \(spaceId ?? "-")")
+    }
 
     // MARK: - Properties
     private(set) var people: [String] = []

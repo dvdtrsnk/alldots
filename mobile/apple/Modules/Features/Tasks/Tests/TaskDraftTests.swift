@@ -143,4 +143,111 @@ final class TaskDraftTests: XCTestCase {
         draft.notes = " Dvě věty.\n"
         XCTAssertEqual(draft.actions(changing: row), [])
     }
+
+    // MARK: - Assignees
+    private let sharedRow = TaskRow(
+        id: "t2", title: "Koupit barvu", projectId: "shared", spaceId: "s1",
+        assignees: [MemberView(userId: "u1", name: "Eva", former: false)]
+    )
+
+    private let projects = [
+        TaskFilterOption(id: "shared", title: "Chata", count: 1, spaceId: "s1", isShared: true),
+        TaskFilterOption(id: "sub", title: "Střecha", count: 0, spaceId: "s1"),
+        TaskFilterOption(id: "other", title: "Byt", count: 0, spaceId: "s2", isShared: true),
+        TaskFilterOption(id: "own", title: "Domov", count: 0)
+    ]
+
+    func testAssigneesAreSentOnlyWhenTheSetDiffers() {
+        var draft = TaskDraft(row: sharedRow)
+        XCTAssertNil(draft.assignees)
+        XCTAssertEqual(draft.actions(changing: sharedRow), [])
+        draft.assignees = ["u1"]
+        XCTAssertEqual(draft.actions(changing: sharedRow), [], "Changed back")
+        draft.assignees = []
+        XCTAssertEqual(draft.actions(changing: sharedRow), [.setAssignees(taskId: "t2", userIds: [])])
+        draft.assignees = ["u2", "u1"]
+        XCTAssertEqual(draft.actions(changing: sharedRow), [.setAssignees(taskId: "t2", userIds: ["u2", "u1"])])
+    }
+
+    func testAssigneesGoAfterTheOtherWritesAndBeforeTheMove() {
+        var draft = TaskDraft(row: sharedRow)
+        draft.title = "Koupit štětec"
+        draft.assignees = ["u2"]
+        draft.projectId = "sub"
+        XCTAssertEqual(draft.actions(changing: sharedRow), [
+            .rename(taskId: "t2", title: "Koupit štětec"),
+            .setAssignees(taskId: "t2", userIds: ["u2"]),
+            .moveToProject(taskId: "t2", projectId: "sub")
+        ])
+    }
+
+    func testPickedPeopleAreForgottenByAProjectOfAnotherTenantAndByNone() {
+        let cases: [(name: String, project: String?, kept: [String]?)] = [
+            ("same tenant", "sub", ["u2"]),
+            ("another shared project", "other", nil),
+            ("a personal project", "own", nil),
+            ("no project", nil, nil)
+        ]
+        for item in cases {
+            var draft = TaskDraft(row: sharedRow)
+            draft.assignees = ["u2"]
+            draft.setProject(item.project, in: projects)
+            XCTAssertEqual(draft.assignees, item.kept, item.name)
+            XCTAssertEqual(draft.projectId, item.project, item.name)
+        }
+    }
+
+    func testANewTaskIsSentWithThePeopleAsPicked() {
+        var draft = TaskDraft(date: nil, projectId: "shared")
+        draft.title = "Barva"
+        for picked in [nil, ["u1", "u2"], []] as [[String]?] {
+            draft.assignees = picked
+            XCTAssertEqual(
+                draft.addAction(),
+                .add(
+                    title: "Barva", notes: "", date: nil, timeFrom: nil, projectId: "shared", flagged: false,
+                    openDetails: false, assignees: picked
+                )
+            )
+        }
+        draft.assignees = ["u1"]
+        draft.setProject("other", in: projects)
+        XCTAssertNil(draft.assignees, "Another project sets the choice back to untouched")
+    }
+
+    @MainActor
+    func testTheChipIsOfferedForASharedProjectThePersonMayChange() {
+        var draft = TaskDraft(row: sharedRow)
+        XCTAssertEqual(
+            TaskAssigneesButton.chip(for: draft, row: sharedRow, projects: projects),
+            TaskAssigneesButton.Chip(spaceId: "s1", title: "Eva", chosen: ["u1"])
+        )
+        let viewer = TaskRow(id: "t2", title: "x", projectId: "shared", spaceId: "s1", readOnly: true)
+        XCTAssertNil(TaskAssigneesButton.chip(for: draft, row: viewer, projects: projects))
+        draft.setProject("other", in: projects)
+        XCTAssertNil(TaskAssigneesButton.chip(for: draft, row: sharedRow, projects: projects))
+        XCTAssertNil(
+            TaskAssigneesButton.chip(for: TaskDraft(date: nil, projectId: "own"), row: nil, projects: projects)
+        )
+        let new = TaskAssigneesButton.chip(for: TaskDraft(date: nil, projectId: "shared"), row: nil, projects: projects)
+        XCTAssertEqual(new?.spaceId, "s1")
+        XCTAssertNil(new?.chosen)
+    }
+
+    @MainActor
+    func testThePickerFillsOnlyTheCardItWasOpenedFor() {
+        let pick = MemberPick(spaceId: "s1", chosen: [], taskId: "t2")
+        var session = TasksScreen.EditSession(target: .existing(sharedRow), draft: TaskDraft(row: sharedRow))
+        session.take(["u2"], from: pick, projects: projects)
+        XCTAssertEqual(session.draft.assignees, ["u2"])
+
+        var moved = TasksScreen.EditSession(target: .existing(sharedRow), draft: TaskDraft(row: sharedRow))
+        moved.draft.setProject("other", in: projects)
+        moved.take(["u2"], from: pick, projects: projects)
+        XCTAssertNil(moved.draft.assignees, "Another tenant's members were not offered")
+
+        var new = TasksScreen.EditSession(target: .new, draft: TaskDraft(date: nil, projectId: "shared"))
+        new.take(["u2"], from: pick, projects: projects)
+        XCTAssertNil(new.draft.assignees, "Another task's card")
+    }
 }

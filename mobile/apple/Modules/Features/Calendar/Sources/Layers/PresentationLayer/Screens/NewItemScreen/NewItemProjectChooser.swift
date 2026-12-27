@@ -79,7 +79,7 @@ private extension NewItemProjectChooser {
             HStack(spacing: 12) {
                 if !id.isEmpty {
                     Circle()
-                        .fill(Color(hex: color) ?? Theme.Colors.secondaryText)
+                        .fill(color.flatMap { Color(hex: $0) } ?? Theme.Colors.secondaryText)
                         .frame(width: 12, height: 12)
                         .accessibilityHidden(true)
                 }

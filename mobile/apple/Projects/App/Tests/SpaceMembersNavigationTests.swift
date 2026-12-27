@@ -50,6 +50,21 @@ final class SpaceMembersNavigationTests: XCTestCase {
     }
 
     @MainActor
+    func testThePickerOfARowOfTheMergedListIsMadeByTheRowsTenant() {
+        let space = RecordingSpaceModels()
+        let models = SignedInModels()
+        models.spaceModels["s1"] = space
+        let destination = TasksDestination(
+            start: TasksStart(), tab: .overview, space: nil, composition: AppComposition(models: models)
+        )
+
+        _ = destination.makeMembers(spaceId: "s1", chosen: ["u1"])
+
+        XCTAssertEqual(space.memberPickers, [["u1"]])
+        XCTAssertEqual(models.ownContentModels, [])
+    }
+
+    @MainActor
     func testThePersonalDataHasNoMembersToPick() {
         let space = RecordingSpaceModels()
         let models = SignedInModels()

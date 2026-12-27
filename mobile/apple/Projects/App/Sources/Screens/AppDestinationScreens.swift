@@ -87,9 +87,14 @@ struct TasksDestination: View {
         let tenant = start.projectId == nil ? space : nil
         TasksScreenFactory.tasks(
             makeModel: { composition.models(in: tenant).makeTasks(start: start) },
-            makeMembers: { composition.models.makeSpace(spaceId: $0).makeMemberPicker(chosen: $1) },
+            makeMembers: makeMembers,
             router: composition.tasksRouter(in: tab, space: tenant)
         )
+    }
+
+    /// The people of a row are picked in the tenant of the row; the merged list has none of its own.
+    func makeMembers(spaceId: String, chosen: [String]) -> any MemberPickerScreenModel {
+        composition.models.makeSpace(spaceId: spaceId).makeMemberPicker(chosen: chosen)
     }
 }
 
