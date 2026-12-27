@@ -34,6 +34,17 @@ The passages of the document, named after the review of the pull request. Exact 
 
 - ````` - `docs/architecture/tenancy-and-security.md`: the third direction of the one exception. ````` became ````` - `docs/architecture/tenancy-and-security.md`: the third direction of the one exception, which the document allows and calls not built yet; in *Scope API* and in the paragraph on the transaction of `moveBetweenOwnTenants` what the function does for it: where the tenants come from, its checks, the three steps between two spaces and that no tenant is entered twice. `````
 - ````` - docs/architecture/tenancy-and-security.md (the exception) ````` became ````` - docs/architecture/tenancy-and-security.md (the exception, *Scope API*, the paragraph on the transaction) `````
+- As the last item of the Task was added ````` - `docs/architecture/data-model-and-writes.md`, *One write path*: the writer that moves a project without the choke point moves a single item too. `````, and in *Touches* ````` *Scope API*, the paragraph on the transaction) ````` became ````` *Scope API*, the paragraph on the transaction), docs/architecture/data-model-and-writes.md (*One write path*) `````
+
+Two sentences of the review rule, agreed by the controller after the review of the pull request:
+
+- **A return run again.** `lockMovableTransfer` accepts a return in `settling` or `done` while its space is `deleting` and checks no membership, for every membership has ended. The rule says so, and what still holds: the space comes from the locked row, whose tenants nothing changes, and the personal tenant is compared with the one of the locked account before that branch. *No word of it* is rejected: the rule would call the code of today critical.
+- **The choke point.** Its exception for the move of a project names the move of a single item, through the same module and the same function. *No word of it* is rejected: one rule would allow the move and the other report it.
+
+Exact changes in `backend/review-rules/rules.md`:
+
+- `````   (`packages/data/src/projectTransfer/`), which takes whole rows from one tenant to the⏎  other. In ````` became `````   (`packages/data/src/projectTransfer/`), which takes whole rows from one tenant to the⏎  other, and the move of a single item through the same module and `moveBetweenOwnTenants`. In `````
+- `````   personal tenant and two spaces they both own. Any other use of it is critical. Outside tests and `testSupport/`, it and `db/pool.ts` are the⏎  only code ````` became `````   personal tenant and two spaces they both own. A return that has moved already, run again⏎  for rows that came late while the space is `deleting`, has no membership left to hold⏎  there; the space is still the one its locked transfer names and the personal tenant its⏎  owner's. Any other use of it is critical. Outside tests and `testSupport/`, it and⏎  `db/pool.ts` are the only code `````
 
 ## Actor and model
 

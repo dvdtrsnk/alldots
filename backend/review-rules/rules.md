@@ -4,7 +4,7 @@
   finding. The exceptions are the purge of a whole tenant (`tenantPurge`) and the move
   of a project between its owner's personal tenant and the project's space
   (`packages/data/src/projectTransfer/`), which takes whole rows from one tenant to the
-  other. In `personal_space_links` alone there are further writers, because no edge crosses tenants: of the pointer a
+  other, and the move of a single item through the same module and `moveBetweenOwnTenants`. In `personal_space_links` alone there are further writers, because no edge crosses tenants: of the pointer a
   late relation write is stored as, `projectTransfer/pointerEdges.ts` and, for a task closed in a moved Event,
   `tasks/completeInMovedEvent.ts`; of the removal of a task's completion pointer, that file,
   `tasks/taskCompletedInEventHook.ts` and `tasks/taskHostEventRouteHandlers.ts`; and of the links of mail threads added
@@ -133,8 +133,11 @@
   person in each: for the move of a whole project the personal tenant and the space of
   its owner; for the move of a single item (direction `item`) the person's personal tenant
   and a space, which they own, or into which they move as an active editor, or their
-  personal tenant and two spaces they both own. Any other use of it is critical. Outside tests and `testSupport/`, it and `db/pool.ts` are the
-  only code that sets `app.tenant_id`; a third place is critical.
+  personal tenant and two spaces they both own. A return that has moved already, run again
+  for rows that came late while the space is `deleting`, has no membership left to hold
+  there; the space is still the one its locked transfer names and the personal tenant its
+  owner's. Any other use of it is critical. Outside tests and `testSupport/`, it and
+  `db/pool.ts` are the only code that sets `app.tenant_id`; a third place is critical.
 - A `SECURITY DEFINER` function that reads or writes a tenant table without confining
   itself to `app_current_tenant()` (filtering by it, or verifying the referenced row's
   tenant) is critical: it runs with the owner's privileges and so bypasses RLS for any
