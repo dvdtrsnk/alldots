@@ -3,6 +3,7 @@ package cz.alldots.app.data
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 
 private val ID_IN_TEXT = Regex("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
 
@@ -46,7 +47,7 @@ private fun recordIdsIn(body: String): Set<String> {
                 }
                 element.values.forEach(::walk)
             }
-            else -> Unit
+            is JsonPrimitive -> Unit
         }
     }
     parseJsonObject(body)?.let(::walk)

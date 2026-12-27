@@ -105,6 +105,22 @@ class SyncFrameTest {
         ).forEach { (frame, topics) -> assertEquals(topics, frame.topics(keys), frame.toString()) }
     }
 
+    @Test fun `space mail frames raise space items without personal mail topics`() {
+        val keys = mapOf("threads" to "threads", "emails" to "emails", "tasks" to "tasks")
+        val items = setOf(SyncTopic.ITEMS)
+        listOf(
+            SyncFrame.MailThreadChanged(ITEM), SyncFrame.DatabaseChanged("threads"),
+            SyncFrame.DatabaseChanged("emails"),
+        ).forEach { frame ->
+            assertEquals(items, frame.topics(keys, SPACE), frame.toString())
+        }
+        val withoutMail = SyncTopic.entries.toSet() - setOf(SyncTopic.MAIL_ACCOUNTS, SyncTopic.MAIL_THREADS)
+        assertEquals(withoutMail, SyncFrame.DatabaseChanged("emails").topics(null, SPACE))
+        assertEquals(
+            SyncFrame.DatabaseChanged("tasks").topics(keys), SyncFrame.DatabaseChanged("tasks").topics(keys, SPACE),
+        )
+    }
+
     @Test fun `the inbox card and overview and badge count frames are kept as a summary change`() {
         listOf("inboxCards", "overview", "badgeCounts").forEach { scope ->
             val raw = """{"type":"invalidate","scope":"$scope","op":"created","cardId":"c1"}"""
