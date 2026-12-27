@@ -96,6 +96,7 @@ enum TasksIdentifiers {
     static let sharePrivate = "taskDetails.share.private"
     static let shareSubmit = "taskDetails.share.submit"
     static let detailsDate = "taskDetails.date"
+    static let detailsLock = "details.lock"
     static let detailsProject = "taskDetails.project"
     /// The row that puts the item in no project.
     static let detailsProjectNone = "taskDetails.project.none"

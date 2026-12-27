@@ -7,12 +7,18 @@ extension ItemDetailsScreen {
 
     var scheduleSection: some View {
         Section {
-            if isEvent {
+            if isCalendarLocked {
+                lockedRows
+            } else if isEvent {
                 eventRows.disabled(!controls.canEdit)
             } else {
                 taskRows
             }
         } footer: {
+            if let lock = state.calendarLock, isEvent {
+                Text(verbatim: lock.text)
+                    .accessibilityIdentifier(TasksIdentifiers.detailsLock)
+            }
             let showsTaskHints = !isEvent && (hasNoEnd || repeatLock != nil || ringsAsAlarm)
             if showsTaskHints || zoneText != nil {
                 VStack(alignment: .leading, spacing: Theme.Spacing.small) {
@@ -258,7 +264,7 @@ extension ItemDetailsScreen {
                         rowLabel("details.people", symbol: "person.2", tint: .teal)
                     }
                 }
-                .disabled(!controls.canEdit)
+                .disabled(!controls.canEditRelations)
                 .accessibilityIdentifier(TasksIdentifiers.detailsPeople)
             }
             if isEvent { companyRow }
@@ -276,7 +282,7 @@ extension ItemDetailsScreen {
             .accessibilityIdentifier(TasksIdentifiers.detailsProject)
         } else {
             NavigationLink(value: ItemDetailsPage.project) { projectContent }
-                .disabled(!controls.canEdit)
+                .disabled(!controls.canEditRelations)
                 .accessibilityIdentifier(TasksIdentifiers.detailsProject)
         }
     }
@@ -299,7 +305,7 @@ extension ItemDetailsScreen {
     ) -> some View {
         HStack(spacing: Theme.Spacing.small) {
             row()
-            if let link, let value = subject.linkedValue, link.state != .derived, controls.canEdit {
+            if let link, let value = subject.linkedValue, link.state != .derived, controls.canEditRelations {
                 LinkPill(
                     subject: subject,
                     link: link,
@@ -325,7 +331,7 @@ extension ItemDetailsScreen {
         Toggle(isOn: Binding(get: { state.flagged }, set: { viewModel.send(.setFlagged($0)) })) {
             rowLabel("details.flag", symbol: "flag.fill", tint: .orange)
         }
-        .disabled(!controls.canEdit)
+        .disabled(!controls.canEditRelations)
     }
 
     /// The label of a row: the icon tile, the title and, under it, a line of detail.
