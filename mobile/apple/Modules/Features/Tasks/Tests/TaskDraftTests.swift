@@ -197,6 +197,21 @@ final class TaskDraftTests: XCTestCase {
         }
     }
 
+    func testOnlyAMoveToAnotherTenantLeavesTheTenantOfTheRow() {
+        let cases: [(name: String, project: String?, leaves: Bool)] = [
+            ("unchanged", "shared", false),
+            ("same tenant", "sub", false),
+            ("another shared project", "other", true),
+            ("a personal project", "own", true),
+            ("no project", nil, true)
+        ]
+        for item in cases {
+            var draft = TaskDraft(row: sharedRow)
+            draft.projectId = item.project
+            XCTAssertEqual(draft.leavesTenant(of: sharedRow, in: projects), item.leaves, item.name)
+        }
+    }
+
     func testANewTaskIsSentWithThePeopleAsPicked() {
         var draft = TaskDraft(date: nil, projectId: "shared")
         draft.title = "Barva"

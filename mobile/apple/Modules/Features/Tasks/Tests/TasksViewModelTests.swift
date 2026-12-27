@@ -81,7 +81,8 @@ final class TasksViewModelTests: XCTestCase {
         let observer = Task { await viewModel.observe() }
         defer { observer.cancel() }
         let sent = RefusedTask(
-            title: "Koupit", notes: "Mléko", date: "2026-12-24", timeFrom: "09:00", projectId: "p1", flagged: true
+            title: "Koupit", notes: "Mléko", date: "2026-12-24", timeFrom: "09:00", projectId: "p1", flagged: true,
+            assignees: ["u1", "u2"]
         )
         model.emit(.addRefused(sent))
         try await eventually { viewModel.unsaved != UnsavedTasks() }
@@ -96,7 +97,7 @@ final class TasksViewModelTests: XCTestCase {
             card?.draft.addAction(),
             .add(
                 title: "Koupit", notes: "Mléko", date: "2026-12-24", timeFrom: "09:00", projectId: "p1",
-                flagged: true, openDetails: false
+                flagged: true, openDetails: false, assignees: ["u1", "u2"]
             )
         )
         XCTAssertNil(viewModel.unsaved.next(over: nil))

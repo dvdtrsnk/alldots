@@ -42,6 +42,7 @@ struct TaskDraft: Equatable {
         timeFrom = task.timeFrom
         projectId = task.projectId
         flagged = task.flagged
+        assignees = task.assignees
     }
 
     // MARK: - Values
@@ -76,6 +77,11 @@ struct TaskDraft: Equatable {
     /// The shared project's tenant the project `id` is in; `nil` for a personal project and for none.
     static func space(of id: String?, in projects: [TaskFilterOption]) -> String? {
         projects.first { $0.id == id }?.spaceId
+    }
+
+    /// Whether the draft takes `row` to another tenant, which the shared layer asks about first.
+    func leavesTenant(of row: TaskRow, in projects: [TaskFilterOption]) -> Bool {
+        projectId != row.projectId && Self.space(of: projectId, in: projects) != row.spaceId
     }
 
     // MARK: - Actions
