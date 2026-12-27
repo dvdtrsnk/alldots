@@ -1749,9 +1749,10 @@ The move of a project into its space and back (`data/projectTransfer/`, *Project
   Event, and a series occurrence is materialized in the space by an owner or an editor, since the choke point refuses a
   viewer's write. The page holds the Event's blocks, the tasks hosted in it (`GET /api/events/:id/tasks`, `read`) and its
   transcripts, whose open action items `GET /api/events/:id/transcript-action-items` lists (`read`). In a space no
-  action item is a member's own, so only an item without an owner speaker is listed. An Event's people, invitations and the
-  change of its invitees stay personal, except for a meeting whose guests were invited by mail, which its inviter
-  changes in the space (*Event participants and invitations*); its attendance is read and answered in a space too.
+  action item is a member's own, so only an item without an owner speaker is listed. An Event's people and invitations stay personal,
+  except for a meeting whose guests were invited by mail, which its inviter changes in the space (*Event participants
+  and invitations*); its attendance is read and answered in a space too, and its guests are changed there (*Calendar
+  bindings*).
 
 ### Internet account calendar sync
 

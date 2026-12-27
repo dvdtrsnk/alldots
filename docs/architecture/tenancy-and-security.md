@@ -778,8 +778,8 @@ A request names a space through the space-scoped path `/api/spaces/<id>/api/<res
 /api/events/:id/people/:personId/invite` are `write` and serve a meeting whose guests were invited by mail alone, any
   other Event answering 404; `GET
 /api/calendar/events/:id/attendance` and `POST .../attendance/respond` are `read`, and `POST
-.../attendance/invitees` is `write` and refuses there everybody but the user whose mailbox invited the guests of
-  such a meeting. A space project's runs are any
+.../attendance/invitees` is `write`: a meeting whose guests were invited by mail takes it from that user alone, any
+  other Event from who may change its guests (*Who changes the guests*, `domain-calendar-tasks-and-media.md`). A space project's runs are any
   member's to read (`GET /api/agent-runs?projectItemId=` and `GET /api/agent-runs/:id`, `read`); their steps and retry
   (`GET /api/agent-runs/:id/steps`, `POST /api/agent-runs/:id/retry`), the four approval request routes and a project's
   database grants (`GET` and `PATCH /api/projects/:id/database-grants`) are `owner`, as are the space's MCP servers
