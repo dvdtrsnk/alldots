@@ -290,7 +290,7 @@ class TranscriptViewModel internal constructor(
         )
     }
 
-    /** The person's own people with no copy in the shared project, none for a member who only reads. */
+    /** The current search of the person's own people. */
     private var ownSearch: kotlinx.coroutines.Job? = null
     private var ownRevision = 0
 

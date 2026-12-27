@@ -50,7 +50,7 @@ internal class ItemDetailsChoicesFlow(
             val found = callbacks.ownPeople(text)
             ensureActive()
             callbacks.setOwn(found)
-            callbacks.finished(callbacks.current())
+            callbacks.current()?.let(callbacks.finished)
         }
     }
 
