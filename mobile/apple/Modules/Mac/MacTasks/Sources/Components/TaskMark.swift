@@ -33,6 +33,8 @@ struct TaskMark: View {
     let toggle: () -> Void
     /// Nil where a task cannot be skipped; a quick second click then does nothing.
     let skip: (() -> Void)?
+    /// A ring of a task the person only reads: it shows the state and takes no click.
+    var isReadOnly = false
 
     // MARK: - State
     @Environment(\.accessibilityReduceMotion)
@@ -45,11 +47,31 @@ struct TaskMark: View {
 
     // MARK: - Body
     var body: some View {
+        if isReadOnly {
+            picture
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(label)
+                .accessibilityValue(Text(status.isClosed ? "tasks.mark.done" : "tasks.mark.open", bundle: .module))
+                .accessibilityIdentifier(identifier)
+        } else {
+            button
+        }
+    }
+}
+
+// MARK: - Subviews
+private extension TaskMark {
+
+    var picture: some View {
+        mark
+            .frame(width: size, height: size)
+            .background { TaskMarkBurst(tint: tint, trigger: closings) }
+            .padding(4)
+    }
+
+    var button: some View {
         TaskMarkButton(onToggle: pressed, onSkip: { skip?() }, mark: {
-            mark
-                .frame(width: size, height: size)
-                .background { TaskMarkBurst(tint: tint, trigger: closings) }
-                .padding(4)
+            picture
         })
         .onHover { isHovering = $0 }
         .animation(reduceMotion ? nil : .spring(duration: 0.24, bounce: 0.45), value: status)
@@ -59,10 +81,6 @@ struct TaskMark: View {
         .accessibilityAddTraits(status.isClosed ? .isSelected : [])
         .accessibilityIdentifier(identifier)
     }
-}
-
-// MARK: - Subviews
-private extension TaskMark {
 
     var mark: some View {
         ZStack {

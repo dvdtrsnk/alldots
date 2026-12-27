@@ -10,6 +10,9 @@ struct SubtasksSection: View {
     // MARK: - Dependencies
     let subtasks: [SubtaskRow]
     let canAdd: Bool
+    let mayEdit: Bool
+    /// The tenant of the task above them.
+    let spaceId: String?
     let send: (ItemDetailsAction) -> Void
     @Environment(\.macNavigator)
     private var navigator
@@ -47,12 +50,17 @@ private extension SubtasksSection {
                 status: TaskMark.Status(done: subtask.done, skipped: subtask.skipped),
                 tint: Theme.Colors.appAccent,
                 size: 15,
-                label: Text(isClosed ? "details.markOpen" : "details.markDone", bundle: .module),
+                label: mayEdit
+                    ? Text(isClosed ? "details.markOpen" : "details.markDone", bundle: .module)
+                    : Text(verbatim: subtask.title),
                 identifier: MacTasksIdentifiers.subtaskCheckPrefix + subtask.id,
                 toggle: { send(.toggleSubtask(taskId: subtask.id)) },
-                skip: nil
+                skip: nil,
+                isReadOnly: !mayEdit
             )
-            Button { navigator.follow(.item(kind: .task, id: subtask.id), plain: .current) } label: {
+            Button {
+                navigator.follow(.item(kind: .task, id: subtask.id, spaceId: spaceId), plain: .current)
+            } label: {
                 HStack(spacing: 8) {
                     Text(verbatim: subtask.title)
                         .foregroundStyle(isClosed ? Color.secondary : Color.primary)
@@ -74,7 +82,7 @@ private extension SubtasksSection {
         .padding(.leading, 20 * CGFloat(subtask.depth))
         .padding(.trailing, 8)
         .macRow()
-        .sempDraggable(SempTarget(kind: .task, title: subtask.title, itemId: subtask.id))
+        .sempDraggable(SempTarget(kind: .task, title: subtask.title, itemId: subtask.id, spaceId: spaceId))
     }
 
     var addRow: some View {
