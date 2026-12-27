@@ -1,3 +1,4 @@
+import { acceptSpaceInvitation } from "../tenancy/spaceInvitations.js";
 import pg, { type Pool } from "pg";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { runAsSystem, runInTenant } from "@alldots/shared";
@@ -391,6 +392,8 @@ describe("the cost of the preview", () => {
       [task],
     );
     await linkLike(task, GIVEN_ITEMS, [copies.map((row) => row.id)]);
+    // Bulk rows are planned for only once the statistics know them, as autovacuum sees to in a real database.
+    await adminPool.query("ANALYZE");
 
     const started = performance.now();
     const answer = await preview(owner, root);
@@ -852,5 +855,39 @@ describe("events that stand in the way of sharing", () => {
     expect(await sharing(owner, projectId)).toMatchObject({ state: "shared" });
     const provided = fake.events("work").map((event) => event.fields.name);
     expect(provided.sort()).toEqual(["first changed", "waiting"]);
+  });
+});
+
+describe("accepting an invitation to a shared project", () => {
+  it("accepts nothing while the project cannot be read, so the answer and the owner's notice are not lost", async () => {
+    const owner = await newShareOwner(adminPool, pool);
+    const guest = await newShareOwner(adminPool, pool);
+    const projectId = await owner.world.newProject({ name: "Garden" });
+    await request(owner, projectId);
+    const id = await transferId(projectId);
+    await runTransferStrictly(pool, id);
+    const { rows } = await adminPool.query<{ id: string; tenant_id: string }>(
+      `INSERT INTO space_invitations (tenant_id, email, role, invited_by, expires_at)
+       SELECT t.space_tenant_id, u.email, 'editor', $2, now() + interval '1 day'
+         FROM project_transfers t, users u WHERE t.id = $1 AND u.id = $3 RETURNING id, tenant_id`,
+      [id, owner.userId, guest.userId],
+    );
+    const invitation = rows[0]!;
+    const accept = () => runAsSystem("test", () => acceptSpaceInvitation(pool, invitation.id, guest.userId));
+    const query = Reflect.get(pg.Client.prototype, "query") as (...args: unknown[]) => unknown;
+    const spy = vi.spyOn(pg.Client.prototype, "query").mockImplementation(function (this: pg.Client, ...args) {
+      if (String(args[0]).startsWith("SELECT project_item_id, name FROM space_profiles")) {
+        return Promise.reject(new Error("read failed")) as never;
+      }
+      return query.apply(this, args) as never;
+    });
+    try {
+      await expect(accept()).rejects.toThrow("read failed");
+    } finally {
+      spy.mockRestore();
+    }
+    expect(await counted("space_invitations WHERE id = $1 AND accepted_at IS NULL", [invitation.id])).toBe(1);
+
+    expect(await accept()).toEqual({ spaceId: invitation.tenant_id, project: { id: projectId, name: "Garden" } });
   });
 });

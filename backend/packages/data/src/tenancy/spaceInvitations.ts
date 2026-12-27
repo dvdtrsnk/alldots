@@ -315,6 +315,13 @@ export async function acceptSpaceInvitation(
   invitationId: string,
   userId: string,
 ): Promise<{ spaceId: string; project: SpaceProject | null }> {
+  // Before the acceptance: a read that fails leaves the invitation open, not an owner who is never told.
+  const { rows: invited } = await pool.query<{ tenant_id: string }>(
+    "SELECT tenant_id FROM space_invitations WHERE id = $1 AND email = (SELECT email FROM users WHERE id = $2)",
+    [invitationId, userId],
+  );
+  const invitedTo = invited[0]?.tenant_id;
+  const project = invitedTo === undefined ? null : await runInTenant(invitedTo, () => getSpaceProject(pool));
   const spaceId = await withTransaction(pool, async (client) => {
     const binding = await lockUserTenantBinding(client, userId);
     if (binding?.status !== "active") throw new UnauthorizedError();
@@ -341,12 +348,6 @@ export async function acceptSpaceInvitation(
     return invitation.tenantId;
   });
   await resolveAnsweredInvitationNotification(pool, invitationId, userId);
-  // The acceptance is committed: a read that fails is logged and costs the answer its project and the owner the
-  // best-effort notice, which names it, but never the success.
-  const project = await runInTenant(spaceId, () => getSpaceProject(pool)).catch((error: unknown) => {
-    logger.error({ errorName: errorName(error), spaceId }, "Project of an accepted invitation unreadable");
-    return null;
-  });
   if (project) await notifyInvitationAccepted(pool, { invitationId, spaceId, userId, project });
   return { spaceId, project };
 }
