@@ -1229,7 +1229,7 @@ Transcripts on. A change reported while a write of the page is under way does no
 once more when it ended. The page lists the event's tasks, its transcripts' action items and its recordings, with the
 recorder sending to the event's page in the space. `MeetingState.attendance` carries who the event invites and how each
 answered, and `MeetingState.showsPeople` says whether a page has people to list; the Apple screens use neither yet (the
-iPhone and iPad hide the people of a space's event, the Mac lists the linked people only). Invitations and notes are not
+iPhone and iPad hide the people of a space's event, and the Mac has no page of a space's event). Invitations and notes are not
 written from the page and the invitee picker is empty. For a
 viewer (`MeetingState.readOnly`) the page adds and finishes nothing and shows no recorder or import. When the server
 refuses a viewer the page of an occurrence
