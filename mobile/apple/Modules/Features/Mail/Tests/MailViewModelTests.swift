@@ -118,7 +118,7 @@ final class MailViewModelTests: XCTestCase {
     }
 
     @MainActor
-    func testTheQuestionIsRepublishedAndTheSuggestionTheRetryAndARemovalSendNoConfirmation() async throws {
+    func testTheQuestionIsRepublishedAndTheLinkTheRetryAndARemovalAreForwardedAsTheyAre() async throws {
         let root = MailSpaceProjectView(project: MailSpaceProjectRef(spaceId: "s1", projectId: "p1"))
         let subproject = MailSpaceProjectView(project: MailSpaceProjectRef(spaceId: "s1", projectId: "p2"))
         let suggested = MailSpaceProjectView(project: MailSpaceProjectRef(spaceId: "s2", projectId: "p3"))

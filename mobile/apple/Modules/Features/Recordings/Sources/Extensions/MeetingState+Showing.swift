@@ -22,7 +22,7 @@ extension MeetingState {
 
     /// Whether the page lists the people of the event. An event of a space keeps its people, invitations and
     /// attendance personal.
-    var showsPeople: Bool { !inSpace }
+    var listsPeople: Bool { !inSpace }
 }
 
 // MARK: - Take in hand

@@ -52,8 +52,8 @@ final class MeetingStateShowingTests: XCTestCase {
     }
 
     func testTheEventOfASpaceListsNotItsPeople() {
-        XCTAssertFalse(page(transcriptsEnabled: true, inSpace: true).showsPeople)
-        XCTAssertTrue(page(transcriptsEnabled: true).showsPeople)
+        XCTAssertFalse(page(transcriptsEnabled: true, inSpace: true).listsPeople)
+        XCTAssertTrue(page(transcriptsEnabled: true).listsPeople)
     }
 
     // MARK: - Helpers

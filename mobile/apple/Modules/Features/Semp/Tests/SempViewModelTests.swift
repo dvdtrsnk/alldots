@@ -215,21 +215,28 @@ final class SempViewModelTests: XCTestCase {
     }
 
     @MainActor
-    func testAProposalStaysAfterAFailedAnswerAndWithoutOneThereIsNoSection() {
+    func testAProposalStaysAfterAFailedAnswer() async throws {
+        let model = ScriptedSempProjectAgentScreenModel(state: Self.proposing())
+        let viewModel = SempProjectAgentViewModel(model: model, router: SempRouterSpy())
+        let observer = Task { await viewModel.observe() }
+        defer { observer.cancel() }
+        proposalSection(viewModel)?.decide(accept: true)
         var failed = Self.proposing()
         failed.changeFailed = true
-        let viewModel = SempProjectAgentViewModel(
-            model: ScriptedSempProjectAgentScreenModel(state: failed),
-            router: SempRouterSpy()
-        )
-        XCTAssertTrue(viewModel.state.changeFailed)
-        XCTAssertEqual(proposalSection(viewModel)?.proposal.text, "Help at home.")
+        model.publish(failed)
 
-        let empty = SempProjectAgentViewModel(
+        try await eventually { viewModel.state.changeFailed }
+        XCTAssertEqual(proposalSection(viewModel)?.proposal.text, "Help at home.")
+        XCTAssertEqual(proposalSection(viewModel)?.offersAnswer, true)
+    }
+
+    @MainActor
+    func testWithoutAProposalThereIsNoSection() {
+        let viewModel = SempProjectAgentViewModel(
             model: ScriptedSempProjectAgentScreenModel(state: SempProjectAgentState(phase: .ready)),
             router: SempRouterSpy()
         )
-        XCTAssertNil(proposalSection(empty))
+        XCTAssertNil(proposalSection(viewModel))
     }
 
     @MainActor
