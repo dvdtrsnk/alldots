@@ -623,7 +623,8 @@ mail names.
     the organizer's own calendar; everybody else gets `403 calendar_event_locked` with `details.reason` the lock. The
     switch opens a locked Event to nobody. A qualifying observer's change makes its binding the `sourceOfTruth` in the
     same transaction, and the former source becomes an `observer`, a `mirror` too, through which its member still
-    answers; while a push waits the write is `409 conflict`. A
+    answers; while a push or a change of guests (*Who changes the guests*) waits, a change that would move the source
+    is `409 conflict`. A
     description or link change goes to that member's calendar also while the binding has `private_details`, which
     stays: the push state names what the space wrote (`bound_event_push_state.detail_fields`, per item, so also for a
     day), and only the named one is sent, the other keeps the member's value. A further change through the same binding
@@ -635,6 +636,29 @@ mail names.
     `canChange` and `lock`; space timeline entries and item reads carry `calendarLock`, `null` when the reader may change
     it (*`GET /api/events/:id/bindings`* below). A member with only an answering binding reads the meeting's attendance from their own state and answers it
     through `response`; others read organizer and attendees from the facts and change nothing.
+  - **Who changes the guests** (`eventAttendanceRouteHandlers.ts`) of a space Event that no mailbox invited to. Both
+    hold: an active `owner` or `editor` has a binding that `getWritersBinding` answers (`ALLOWS_CHANGE_SQL`,
+    `sourceOfTruth` first, then the oldest), asked of an Event without a lock too, where it is the `sourceOfTruth` or a
+    `writable` `observer` that is not `merged`; and the account of that copy allows it (`attendeeRights`, on the
+    member's own snapshot, addresses and calendar). The member's `calendar_write_through` adds nothing, and an
+    `attendee` or `mirror` binding, a viewer and everybody without a binding may not. `GET .../attendance` answers
+    `canInvite` and `canRemove` by this, each on its own. `POST .../attendance/invitees` reads the account's rights in
+    the member's personal tenant before the space's transaction, which locks the membership and the source rows, makes
+    the member's binding the `sourceOfTruth` (of an Event without a lock too) and queues
+    `calendarBoundAttendeesChange`; it answers 202. A lock whose rule refuses the reader is
+    `403 calendar_event_locked`, everything else not allowed `409 conflict`, with nothing handed over or queued.
+  - **The job** (`sync/boundAttendeesChangeJob.ts`; a `tenant` task of the space, `api`, queue
+    `calendar-bound-attendees:<series or single Event>`, 5 attempts) goes through the account of the member who asked,
+    and no other: it goes on only while the Event is live, the membership is an active `owner` or `editor`, the binding
+    it was queued through is still the one `getWritersBinding` answers and is the `sourceOfTruth`, and the account's
+    rights hold; otherwise the change is given up and logged without addresses. It plans the call in the member's
+    personal tenant from `bound_event_remote_state` (none yet, while the source's push creates the Event, is retried),
+    and calls, retries and gives up as the job of an Event of a person (*Invitees*). Nothing about guests is stored
+    before the pass brings them, which also locks an open Event at its first guest. While such a job waits, is retried
+    or runs (`hasWaitingBoundAttendeesChange`), handing the source to another member for a change of theirs is
+    `409 conflict` (the source's member goes on changing the Event), and the return of the project is not prepared,
+    checked after the source rows are locked. The end of a binding that nobody asks for in the project (a leave, a
+    removal, a disconnected account, a copy deleted at the provider) waits for nothing.
   - An `observer` binding is a member's calendar copy of the event; its changes apply to an open space Event only when the
     calendar is `writable`, the UID of the copy (the series master's for an exception) is the `icalUid` of the space
     Event's master and the source's member lets others change the Event (*What each binding applies*). A read-only copy
@@ -1675,7 +1699,8 @@ The move of a project into its space and back (`data/projectTransfer/`, *Project
   copy of a returned Event included, is dropped and its calendar read in full by the next pass. A meeting
   reached by mail gets its invitations back onto the `people` edges and its `shared_event_mail` row goes. The return
   waits while a bound push is leased, a sync pass of the owner's account runs, a followed state is held for a deletion
-  at the provider or a job of a meeting reached by mail or a message to its guests is queued. No move deletes an event
+  at the provider, a change of guests of a bound Event is on its way or a job of a meeting reached by mail or a message
+  to its guests is queued. No move deletes an event
   at a provider or sends a mail.
 
 ### Subscribed events
@@ -2155,8 +2180,8 @@ comes back from a shared project, which are `returnedRemoteStateStore.ts`'s), of
   still holds that answer; a refused credential or grant also records the account's status and Semp problem.
 - **Attendance** (`eventAttendanceRouteHandlers.ts`). This and *Invitees* describe an Event of a person. In a space,
   attendance is read from the member's own copy when their account attends the meeting, else from
-  `event_calendar_facts`, always with `canInvite` and `canRemove` false; `respond` stores the member's `response`
-  (*An attendee's reply*) and every change of invitees is refused. The provider is the only writer of a synced meeting's
+  `event_calendar_facts`. `canInvite` and `canRemove` are the member's by *Calendar bindings* (*Who changes the
+  guests*); `respond` stores the member's `response` (*An attendee's reply*). The provider is the only writer of a synced meeting's
   attendance: it is read from `base_snapshot` at request time, never written as `people` edges (every attendee would
   need a People item, and the sync and the user would both write the user's edges) nor copied into a table of its own
   (a second copy of the snapshot to keep current on every pass), and an occurrence's answer is held only by the
@@ -2178,7 +2203,8 @@ comes back from a shared project, which are `returnedRemoteStateStore.ts`'s), of
   original start) and, when given up, withdraws nothing. 202 when an answer was queued, 200 when the meeting already
   held it. A CalDAV participant's address is its `mailto:` value, else its `EMAIL` parameter (iCloud sends a principal
   path as the value).
-- **Invitees** (`eventAttendanceRouteHandlers.ts`, `sync/attendeesChangeJob.ts`, `sync/attendeeRights.ts`). Attendees
+- **Invitees** (`eventAttendanceRouteHandlers.ts`, `sync/attendeesChangeJob.ts`, `sync/boundAttendeesChangeJob.ts`,
+  `sync/attendeeRights.ts`). Attendees
   of an Event in an account calendar are changed only at its provider, which sends the invitations, and nothing is
   stored until the next pass brings the list back; an iMIP message from a mailbox would be a second organizer message
   of the same `UID`, so the invitee would get two invitations and the provider would never list them. The attendance also answers
