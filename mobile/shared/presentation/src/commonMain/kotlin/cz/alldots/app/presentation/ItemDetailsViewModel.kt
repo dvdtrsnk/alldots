@@ -36,6 +36,7 @@ import cz.alldots.app.domain.Tenant
 import cz.alldots.app.domain.WorkItem
 import cz.alldots.app.domain.holding
 import cz.alldots.app.domain.isInDayOf
+import cz.alldots.app.domain.map
 import cz.alldots.app.domain.movesToAnotherTenant
 import cz.alldots.app.domain.spaceId
 import kotlinx.coroutines.CancellationException
@@ -94,7 +95,7 @@ internal class ItemDetailsWrites(val scope: CoroutineScope) {
     private val turn = Mutex()
     private var failures = 0
 
-    suspend fun inTurn(write: suspend () -> Unit) = turn.withLock { write() }
+    suspend fun <T> inTurn(write: suspend () -> T): T = turn.withLock { write() }
 
     /** An edit did not reach the server. */
     fun failed() {
@@ -494,7 +495,7 @@ class ItemDetailsViewModel internal constructor(
                     name = found.title,
                     kind = BringKind.PERSON,
                     spaceId = spaceId,
-                    link = { copy -> addCopy(EntityRef(copy.itemId, found.title), personId) },
+                    link = { copy -> addCopy(current, EntityRef(copy.itemId, found.title), personId) },
                     onlyForMe = { source.linkOwn(spaceId, current.id, PEOPLE_RELATION, personId) },
                     finished = { load(silent = true) },
                 ),
@@ -504,13 +505,16 @@ class ItemDetailsViewModel internal constructor(
     }
 
     /** Offers [copy] as a person of the project instead of the original and adds it to the item. */
-    private fun addCopy(copy: EntityRef, originalId: String): RepositoryResult<Unit> {
-        choices = choices?.let { it.copy(people = it.people + copy) }
-        ownChoices = ownChoices.filter { it.id != originalId }
-        publish()
-        edit(ItemDetailsAction.TogglePerson(copy.id))
-        return RepositoryResult.Content(Unit)
-    }
+    private suspend fun addCopy(current: WorkItem, copy: EntityRef, originalId: String): RepositoryResult<Unit> =
+        writes.inTurn {
+            dependencies.items.guardedUpdate(item ?: current, ItemChange.AddPerson(copy.id)).map { written ->
+                if (!isClosed) {
+                    choices = choices?.let { it.copy(people = it.people + copy) }
+                    ownChoices = ownChoices.filter { it.id != originalId }
+                    accept(written).also { publish() }
+                }
+            }
+        }
 
     /** The person's own people with no copy in the shared project, none for a member who only reads. */
     private suspend fun ownPeople(query: String): List<EntityRef> {

@@ -205,6 +205,74 @@ class BringCopyTest : MainDispatcherTest() {
         vm.close()
     }
 
+    @Test fun `sheet closure during bring or link still finishes the link`() = runTest(dispatcher) {
+        for (holdBring in listOf(true, false)) {
+            val gate = CompletableDeferred<Unit>()
+            val fixture = BringFixture()
+            if (holdBring) fixture.copies.beforeAnswer = { if (it.startsWith("bring:")) gate.await() }
+            fixture.work.onUpdate = { item, _ ->
+                if (!holdBring) gate.await()
+                RepositoryResult.Content(item)
+            }
+            val vm = sheet(fixture)
+            vm.onAction(ItemDetailsAction.TogglePerson("p-own"))
+            runCurrent()
+            vm.onAction(ItemDetailsAction.ConfirmBring)
+            runCurrent()
+            vm.close()
+            gate.complete(Unit)
+            runCurrent()
+            assertEquals(1, fixture.work.updates.size)
+            assertEquals(1, fixture.copies.calls.count { it.startsWith("bring:") })
+        }
+    }
+
+    @Test fun `a failed sheet link reports failure and a retry reuses the copy`() = runTest(dispatcher) {
+        val fixture = BringFixture()
+        fixture.work.onUpdate = { _, _ -> RepositoryResult.Failure(FailureKind.UNAVAILABLE) }
+        val vm = sheet(fixture)
+        vm.onAction(ItemDetailsAction.TogglePerson("p-own"))
+        runCurrent()
+        vm.onAction(ItemDetailsAction.ConfirmBring)
+        runCurrent()
+        assertEquals(BringPhase.FAILED, vm.state.value.bring?.phase)
+        fixture.work.onUpdate = { item, _ -> RepositoryResult.Content(item) }
+        vm.onAction(ItemDetailsAction.ConfirmBring)
+        runCurrent()
+        assertNull(vm.state.value.bring)
+        assertEquals(1, fixture.copies.calls.count { it.startsWith("bring:") })
+        assertEquals(2, fixture.work.updates.size)
+        vm.close()
+    }
+
+    @Test fun `a second sheet question waits until the first link is written`() = runTest(dispatcher) {
+        val gate = CompletableDeferred<Unit>()
+        val fixture = BringFixture()
+        fixture.copies.ownAnswer = mapOf(
+            "people" to listOf(
+                target("p-own", "people", "Jana", Tenant.Personal),
+                target("p-two", "people", "Eva", Tenant.Personal),
+            ),
+        )
+        fixture.work.onUpdate = { item, _ ->
+            gate.await()
+            RepositoryResult.Content(item)
+        }
+        val vm = sheet(fixture)
+        vm.onAction(ItemDetailsAction.TogglePerson("p-own"))
+        runCurrent()
+        vm.onAction(ItemDetailsAction.ConfirmBring)
+        runCurrent()
+        vm.onAction(ItemDetailsAction.TogglePerson("p-two"))
+        runCurrent()
+        assertEquals("Jana", vm.state.value.bring?.name)
+        gate.complete(Unit)
+        runCurrent()
+        assertEquals("Eva", vm.state.value.bring?.name)
+        assertEquals(1, fixture.work.updates.size)
+        vm.close()
+    }
+
     @Test fun `naming who speaks asks to bring the person in, with no link only for me`() = runTest(dispatcher) {
         val fixture = BringFixture()
         val transcript = ScriptedTranscript()
