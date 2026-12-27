@@ -7,6 +7,7 @@ import { PUBLISH_MEMBERSHIP_SIGNAL_SQL } from "./membershipSignal.js";
 import { endMemberSpaceEventBindings } from "../calendar/calendarBindingStore.js";
 import { queueCopiesOfReturningMember } from "../projectTransfer/sharedCopyQueue.js";
 import { deleteMemberCalendarFeed } from "./spaceCalendarFeedsStore.js";
+import { deleteMemberTaskHabits } from "../tasks/taskHabitStore.js";
 
 export type MembershipRole = "owner" | "editor" | "viewer";
 
@@ -356,6 +357,7 @@ export async function endMembership(
     "membership end",
   );
   await deleteMemberCalendarFeed(client, spaceId, userId);
+  await deleteMemberTaskHabits(client, spaceId, userId);
   await endMemberSpaceEventBindings(client, spaceId, userId);
   // The space's own job deletes the addresses of the member's calendars: this transaction may run in another tenant.
   await enqueuePairingOfSpace(client, spaceId, { userId });

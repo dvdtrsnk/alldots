@@ -81,6 +81,13 @@ tenant_memberships (tenant_id, user_id)`, next to the single-column key to `user
   Every read and write of it is keyed by the member in the request's scope; the table's row-level security isolates
   tenants only. The export of a space, a job without a member, reads the rows of the member who requested it. The purge
   of a user deletes their rows before it deletes their membership.
+- `task_habits(tenant_id, user_id, series_id, enabled_on, ended_on, schedule_epochs)` holds one person's habit of a
+  series of tasks, in a personal tenant and in a space, with both row-level policies, the primary key
+  `(tenant_id, user_id, series_id)` and a key `(tenant_id, user_id)` to `tenant_memberships`. It is each person's own:
+  every read is keyed by the person of the request, while a schedule change or the end of a series writes everybody's
+  rows of it. Leaving a space and removal from it delete the member's rows in the transaction that ends the
+  membership; the rows of a deleted account go with the purge of the account. The export of a space holds the rows of
+  the member who requested it.
 - `space_profiles` is a tenant table keyed by `tenant_id` that holds a space's name, locale, color and icon.
   A trigger refuses a row whose tenant is not of kind `space`. `project_item_id` names the project the space is of, with
   a composite key to `items` that is checked at the commit and deletes nothing; it is null in a space made by hand and
@@ -787,7 +794,8 @@ A request names a space through the space-scoped path `/api/spaces/<id>/api/<res
   state and task are `write`; the transcript list, detail, speakers, speaker candidates and summaries are `read`), and
   an event's page (`POST /api/events/pages/:ref`, `read`: a viewer opens the page of a stored Event, and the choke point
   refuses a viewer's materialization of a series occurrence), its tasks and its transcripts' action items (`read`). The
-  habit routes, an event's list of people and its invitations stay personal. `PUT /api/events/:id/people` and `POST
+  habit routes (`PUT` and `DELETE /api/tasks/series/:seriesId/habit`, `GET /api/habits` and `GET
+/api/habits/:seriesId`) are `read`: each member, a viewer too, tracks habits of their own. An event's list of people and its invitations stay personal. `PUT /api/events/:id/people` and `POST
 /api/events/:id/people/:personId/invite` are `write` and serve a meeting whose guests were invited by mail alone, any
   other Event answering 404; `GET
 /api/calendar/events/:id/attendance` and `POST .../attendance/respond` are `read`, and `POST
@@ -1442,7 +1450,7 @@ decides what is pushed is always their own, read in their personal tenant.
   table is in exactly one class there, and `tenantExport.test.ts` fails for one without a class. The shared content of
   the space is exported whole, but for the health record copies of everybody except the requester, which are left out
   with their documents, blobs, edges and the options only they use. Of `member_property_values` the archive holds the
-  rows of the member who requested it, without `copied_from`.
+  rows of the member who requested it, without `copied_from`, and of `task_habits` the requester's rows.
   Left out are what is addressed to one member (notifications, preferences, problems), the owner's agent work (run
   steps, Semp threads, approval requests, grants, AI calls), secrets, technical state and the tables only a personal
   tenant writes. The properties a module withholds from the other members (`registerSpaceOwnerOnlyProperties`) are

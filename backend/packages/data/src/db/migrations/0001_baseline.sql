@@ -4295,6 +4295,7 @@ GRANT SELECT,USAGE ON SEQUENCE public.sync_changes_id_seq TO alldots_side;
 
 CREATE TABLE public.task_habits (
     tenant_id uuid DEFAULT public.app_tenant_default() NOT NULL,
+    user_id uuid NOT NULL,
     series_id uuid NOT NULL,
     enabled_on date NOT NULL,
     ended_on date,
@@ -4303,8 +4304,10 @@ CREATE TABLE public.task_habits (
 
 COMMENT ON TABLE public.task_habits IS 'alldots:tenancy=tenant';
 
+COMMENT ON COLUMN public.task_habits.user_id IS 'Whose habit it is. In a space each member tracks their own and reads no other''s.';
+
 ALTER TABLE ONLY public.task_habits
-    ADD CONSTRAINT task_habits_pkey PRIMARY KEY (tenant_id, series_id);
+    ADD CONSTRAINT task_habits_pkey PRIMARY KEY (tenant_id, user_id, series_id);
 
 GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.task_habits TO alldots_side;
 
@@ -5387,6 +5390,9 @@ ALTER TABLE ONLY public.sync_changes
 
 ALTER TABLE ONLY public.task_habits
     ADD CONSTRAINT task_habits_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id);
+
+ALTER TABLE ONLY public.task_habits
+    ADD CONSTRAINT task_habits_user_id_tenant_fkey FOREIGN KEY (tenant_id, user_id) REFERENCES public.tenant_memberships(tenant_id, user_id);
 
 ALTER TABLE ONLY public.task_recurrence
     ADD CONSTRAINT task_recurrence_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id);

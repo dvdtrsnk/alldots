@@ -71,7 +71,9 @@ export async function getOverviewSummary(pool: Pool, input: OverviewSummaryInput
     const inboxPending = await countOpenInboxCards(client, { ownerUserId: input.ownerUserId });
     const mailUnread = await countUnreadInboxThreads(client);
     const problemCount = (await readSempStatusSummary(client)).activeCount;
-    const habits = (await isAppModuleEnabled(client, "habits")) ? await getHabitSummary(client) : NO_HABITS;
+    const habits = (await isAppModuleEnabled(client, "habits"))
+      ? await getHabitSummary(client, input.ownerUserId)
+      : NO_HABITS;
     return { inboxPending, mailUnread, collections, problemCount, habits };
   });
 }

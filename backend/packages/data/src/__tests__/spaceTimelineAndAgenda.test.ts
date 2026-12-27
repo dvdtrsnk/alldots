@@ -56,6 +56,7 @@ const entrySchema = z.looseObject({
   id: z.string(),
   kind: z.string(),
   title: z.string().optional(),
+  taskId: z.string().optional(),
   alertMinutes: z.number().nullable().optional(),
   travelMinutes: z.number().nullable().optional(),
   notifications: z.boolean().optional(),
@@ -159,9 +160,9 @@ async function repeatDaily(caller: Caller, id: string): Promise<string> {
   return z.string().parse(item.properties.seriesId);
 }
 
-async function readTimeline(caller: Caller): Promise<Entry[]> {
+async function readTimeline(caller: Caller, from = FROM): Promise<Entry[]> {
   const answer = await inScope(caller, () =>
-    createCalendarTimelineRouteHandler(pool)({ req: { url: `/api/calendar/timeline?from=${FROM}&to=${TO}` } }),
+    createCalendarTimelineRouteHandler(pool)({ req: { url: `/api/calendar/timeline?from=${from}&to=${TO}` } }),
   );
   expect(answer.status).toBe(200);
   return timelineSchema.parse(answer.body).items;
@@ -217,8 +218,111 @@ describe("the tasks of a member's day in a space", () => {
     await createTask(owner, { name: "Theirs", date: "2026-12-03", assignees: [editor.userId] });
     await createTask(owner, { name: "Nobody's", date: "2026-12-03", assignees: [] });
 
-    expect(await dayOf(owner)).toEqual(["Mine"]);
-    expect(await dayOf(editor)).toEqual(["Theirs"]);
+    expect(await dayOf(owner)).toEqual(["Mine", "Nobody's"]);
+    expect(await dayOf(editor)).toEqual(["Nobody's", "Theirs"]);
+  });
+
+  it.each([
+    { visibility: undefined, held: ["nobody", "member", "both"] },
+    { visibility: "shown" as const, held: ["nobody", "member", "both", "other"] },
+    { visibility: "hidden" as const, held: [] },
+  ])(
+    "holds the stored task, the trace and the virtual occurrence of $held with the member's visibility $visibility",
+    async ({ visibility, held }) => {
+      const { owner: member, editor: other } = await newSpace();
+      /** The name of each moved task, by its id: a trace carries no title of its own. */
+      const movedNames = new Map<string, string>();
+      const assignees = {
+        nobody: [],
+        member: [member.userId],
+        both: [member.userId, other.userId],
+        other: [other.userId],
+      };
+      for (const [name, ids] of Object.entries(assignees)) {
+        const task = await createTask(member, { name: `${name} stored`, date: "2026-12-03", assignees: ids });
+        // Planned before today and moved ahead, so the days behind it show its trace.
+        const moved = await createTask(member, { name: `${name} trace`, date: "2026-11-28", assignees: ids });
+        movedNames.set(moved, `${name} trace`);
+        await inScope(member, () =>
+          chokePoint.updateItem({
+            databaseId: member.scope.tasksDatabaseId,
+            itemId: moved,
+            propertiesPatch: { date: "2026-12-07" },
+          }),
+        );
+        const repeating = await createTask(member, { name: `${name} virtual`, date: "2026-12-02", assignees: ids });
+        await repeatDaily(member, repeating);
+        if (visibility) {
+          for (const id of [task, moved, repeating]) await setVisibility(member, id, visibility);
+        }
+      }
+      await createEvent(other, { name: "Dinner", date: "2026-12-03", timeFrom: "19:00" });
+
+      const forms = (entries: Entry[]): string[] =>
+        [
+          ...new Set(
+            entries.flatMap((entry) => {
+              if (entry.kind === "trace") return [`${movedNames.get(entry.taskId ?? "")} as trace`];
+              if (entry.kind !== "task") return [];
+              return [`${entry.title} as ${entry.id.includes("@") ? "occurrence" : "item"}`];
+            }),
+          ),
+        ].sort();
+      const formsOf = (names: readonly string[]): string[] =>
+        names
+          .flatMap((name) => [
+            `${name} stored as item`,
+            `${name} trace as item`,
+            `${name} trace as trace`,
+            `${name} virtual as item`,
+            `${name} virtual as occurrence`,
+          ])
+          .sort();
+
+      const past = "2026-11-28";
+      expect(forms(await readTimeline(member, past))).toEqual(formsOf(held));
+      // The agenda starts today, so it holds no trace of the days behind.
+      expect(forms(await readAgenda(member))).toEqual(formsOf(held).filter((form) => !form.endsWith(" as trace")));
+      expect(forms(await readTimeline(other, past))).toEqual(formsOf(["nobody", "both", "other"]));
+      expect(await dayOf(member)).toContain("Dinner");
+      expect(await dayOf(other)).toContain("Dinner");
+    },
+  );
+
+  it("gives a reminder to whose task it is, with that member's own value, and follows a new assignment", async () => {
+    const { owner, editor } = await newSpace();
+    const theirs = await createTask(owner, {
+      name: "Theirs",
+      date: "2026-12-03",
+      timeFrom: "10:00",
+      assignees: [owner.userId],
+    });
+    const nobodys = await createTask(owner, {
+      name: "Nobody's",
+      date: "2026-12-04",
+      timeFrom: "10:00",
+      assignees: [],
+    });
+    for (const caller of [owner, editor]) {
+      for (const id of [theirs, nobodys]) await setPersonal(caller, id, { notifications: true, alarm: true });
+    }
+    await setPersonal(editor, theirs, { alarm: false });
+    const reminders = async (caller: Caller) =>
+      stored(await readTimeline(caller)).map((entry) => [entry.title, entry.notifications, entry.alarm]);
+    const nobodysReminder = ["Nobody's", true, true];
+
+    expect(await reminders(owner)).toEqual([["Theirs", true, true], nobodysReminder]);
+    expect(await reminders(editor)).toEqual([nobodysReminder]);
+
+    await inScope(owner, () =>
+      chokePoint.updateItem({
+        databaseId: owner.scope.tasksDatabaseId,
+        itemId: theirs,
+        propertiesPatch: { assignees: [editor.userId] },
+      }),
+    );
+    expect(await reminders(owner)).toEqual([nobodysReminder]);
+    expect(await reminders(editor)).toEqual([["Theirs", true, false], nobodysReminder]);
   });
 
   it("lets a member switch a task on, and an assigned task off, in their own day only", async () => {

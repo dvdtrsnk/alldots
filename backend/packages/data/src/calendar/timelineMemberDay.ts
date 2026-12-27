@@ -30,7 +30,7 @@ function sourceItemIds(entry: CalendarTimelineEntry, seriesTaskIds: ReadonlyMap<
 /**
  * In a space, the entries as the requesting member's own day. A Task entry (a Task, its traces and its occurrences,
  * a virtual occurrence following its series' Task) is kept when the member's `timelineVisibility` of the Task is
- * `shown`, or is empty and the member is among its `assignees`; a virtual occurrence then carries the member's
+ * `shown`, or is empty and the member is among its `assignees` or it has none; a virtual occurrence then carries the member's
  * `notifications` and `alarm` of the series' Task. An Event entry is dropped when the member's value of it is
  * `hidden`: an occurrence item's own value, else its series' value. Without a member in scope, and so in a personal
  * tenant, the entries are returned as they are.
@@ -59,8 +59,10 @@ export async function applyMemberDay(
     const properties = own.get(taskId);
     if (properties === undefined) return undefined;
     const visibility = properties[TIMELINE_VISIBILITY_KEY];
+    const assignees = assigneesOf(properties.assignees);
     const shown =
-      visibility === "shown" || (visibility !== "hidden" && assigneesOf(properties.assignees).includes(memberId));
+      visibility === "shown" ||
+      (visibility !== "hidden" && (assignees.length === 0 || assignees.includes(memberId)));
     return shown ? properties : undefined;
   };
 
