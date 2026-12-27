@@ -33,6 +33,7 @@ class SpaceAccessTest {
 
     /** The event a refusal for a calendar binding names; the server names the series of an occurrence. */
     private var refusedEvent = "series-1"
+    private var includeLockedEvent = false
 
     private fun TestScope.api(offline: Boolean = false): AuthenticatedApi {
         val engine = MockEngine { request ->
@@ -56,7 +57,8 @@ class SpaceAccessTest {
     }
 
     private fun refused() = if (refusal == "calendar_event_locked") {
-        """{"error":{"code":"$refusal","details":{"reason":"organized_by_others"}}}"""
+        val event = if (includeLockedEvent) ",\"eventId\":\"$refusedEvent\"" else ""
+        """{"error":{"code":"$refusal","details":{"reason":"organized_by_others"$event}}}"""
     } else {
         """{"error":{"code":"$refusal","details":{"eventId":"$refusedEvent"}}}"""
     }
@@ -200,6 +202,19 @@ class SpaceAccessTest {
         assertEquals(mapOf("i1" to 1), access.lockRefusals.first { it.isNotEmpty() })
         assertEquals(emptyMap(), access.bindingRefusals.value)
         assertEquals(false, access.readOnly.value)
+    }
+
+    @Test fun `a queued occurrence refusal counts the named series`() = runTest {
+        refusal = "calendar_event_locked"
+        includeLockedEvent = true
+        val api = api(offline = true)
+        val access = api.spaceAccess(SPACE_A)
+        val layer = checkNotNull(api.offline)
+        layer.observed(UNANSWERED)
+        api.inSpace(SPACE_A).send(HttpMethod.Put, "/api/items/i1/personal", body = PERSONAL_BODY)
+        runCurrent()
+        layer.observed(success())
+        assertEquals(mapOf("series-1" to 1), access.lockRefusals.first { it.isNotEmpty() })
     }
 
     @Test fun `a health record refusal is counted without changing other access`() = runTest {

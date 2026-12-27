@@ -1547,10 +1547,9 @@ the item of a collection or a page) and with `GET /api/events/<id>/bindings`, wh
 (`OfflineRoutes`) so that it is answered without a connection. A locked event is not moved, resized, cut or deleted, and
 the fields its calendar holds are not edited; the Podrobnosti sheet lets them be edited only once the bindings are known
 to allow it. A change of the item itself is queued, so the server's `403 calendar_event_locked` can come only when it is
-replayed: the space's `SpaceAccess` counts it (`lockRefusals`) under the item ID in the refused request's path, without
-ending the member's right to write. An open sheet looking up that ID shows the refusal and reads the event again; an
-occurrence's ID need not be its series master, which the sheet uses for its lookup. The refused change drops back to
-the server's value.
+replayed: the space's `SpaceAccess` counts it (`lockRefusals`) under the event the answer names, falling back to the
+item ID in the refused request when no event is named, without ending the member's right to write. An open sheet of
+the event shows the refusal and reads it again. The refused change drops back to the server's value.
 
 ## The project tree
 

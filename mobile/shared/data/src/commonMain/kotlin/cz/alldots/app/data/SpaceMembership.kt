@@ -101,7 +101,9 @@ internal class SpaceMembership(private val api: AuthenticatedApi) {
             BINDING_READ_ONLY_CODE ->
                 response.detailsText("eventId")?.let { access?.bindingRefused(it) }
             EVENT_LOCKED_CODE ->
-                if (response.detailsText("reason") != null) itemId?.let { access?.lockRefused(it) }
+                if (response.detailsText("reason") != null) {
+                    (response.detailsText("eventId") ?: itemId)?.let { access?.lockRefused(it) }
+                }
             RECORD_LOCKED_CODE -> access?.recordRefused()
         }
     }
