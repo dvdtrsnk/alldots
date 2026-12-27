@@ -1803,6 +1803,7 @@
       "apple": "RecordingsFeature",
       "keys": [],
       "appleOnly": [
+        "common.cancel",
         "common.ok",
         "failure.invalidData",
         "failure.notFound",

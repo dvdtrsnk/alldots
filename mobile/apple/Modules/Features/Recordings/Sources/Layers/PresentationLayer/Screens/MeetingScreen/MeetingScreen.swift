@@ -86,7 +86,7 @@ extension MeetingScreen {
                 tasksSection
                 notesSection
                 if state.showsRecordings { recordingsSection }
-                if state.listsPeople { peopleSection }
+                if state.showsPeople { peopleSection }
                 contextSection
             }
             .groupedListStyle()
