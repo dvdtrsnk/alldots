@@ -28,6 +28,11 @@ extension AppSharingRouter: SharingRouting {
         context?.showSharedProject(projectId: projectId, spaceId: spaceId, name: name)
     }
 
+    func openEvent(itemId: String, spaceId: String?) {
+        context?.dismissSheets(in: tab)
+        context?.showItem(itemId: itemId, databaseKey: "events", from: tab, space: spaceId)
+    }
+
     func closeProject() {
         context?.closeProject(in: tab)
     }

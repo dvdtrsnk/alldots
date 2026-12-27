@@ -5,6 +5,10 @@ public protocol SharingRouting: AnyObject {
     /// The person accepted an invitation to a project.
     func openProject(projectId: String, spaceId: String, name: String)
 
+    /// The person tapped an event that stands in the way; the sheet closes and the event opens, in the space
+    /// `spaceId` when it belongs to a shared project.
+    func openEvent(itemId: String, spaceId: String?)
+
     /// The person left the project of the open sheet or deleted it.
     func closeProject()
 
@@ -23,6 +27,8 @@ final class PreviewSharingRouter: SharingRouting {
 
     // MARK: - Protocol conformance
     func openProject(projectId: String, spaceId: String, name: String) {}
+
+    func openEvent(itemId: String, spaceId: String?) {}
 
     func closeProject() {}
 

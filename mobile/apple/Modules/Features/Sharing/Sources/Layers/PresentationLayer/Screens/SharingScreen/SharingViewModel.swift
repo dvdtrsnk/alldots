@@ -76,6 +76,11 @@ final class SharingViewModel: ObservableObject {
         state.role == .owner
     }
 
+    /// Whether a new share or a new end can be asked for: while events stand in the way it would end the same way.
+    var offersNewTry: Bool {
+        !state.hasEventsInTheWay
+    }
+
     var trimmedEmail: String {
         email.trimmingCharacters(in: .whitespacesAndNewlines)
     }
@@ -102,6 +107,11 @@ final class SharingViewModel: ObservableObject {
         guard let address = state.feedLinkUrl, var components = URLComponents(string: address) else { return nil }
         components.scheme = "webcal"
         return components.url
+    }
+
+    /// Opens an event that stands in the way. Before the project is shared it is the person's own.
+    func open(_ event: BlockingEvent) {
+        router.openEvent(itemId: event.id, spaceId: state.phase == .shared ? state.spaceId : nil)
     }
 
     func retry() {

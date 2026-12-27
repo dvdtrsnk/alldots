@@ -9,6 +9,8 @@ final class SharingRouterSpy: SharingRouting {
     // MARK: - Properties
     private(set) var opened: [[String]] = []
     private(set) var closed = 0
+    /// The events opened, each with the space it was opened in.
+    private(set) var events: [[String?]] = []
     private(set) var abandoned = 0
     /// How many waits for an abandoned deletion returned.
     private(set) var ended = 0
@@ -16,6 +18,10 @@ final class SharingRouterSpy: SharingRouting {
     // MARK: - Protocol conformance
     func openProject(projectId: String, spaceId: String, name: String) {
         opened.append([projectId, spaceId, name])
+    }
+
+    func openEvent(itemId: String, spaceId: String?) {
+        events.append([itemId, spaceId])
     }
 
     func closeProject() {
