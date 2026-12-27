@@ -2,6 +2,7 @@ package cz.alldots.app.sdk
 
 import cz.alldots.app.core.InMemorySessionStorage
 import cz.alldots.app.core.StoredSession
+import cz.alldots.app.data.OfflineLayer
 import cz.alldots.app.domain.SyncTopic
 import cz.alldots.app.domain.Tenant
 import cz.alldots.app.presentation.ItemAction
@@ -169,20 +170,34 @@ class SharedRecordLiveSDKTest {
     private val directory = Files.createTempDirectory("shared-record-live").toFile()
     private val copies = mutableListOf<File>()
     private val closers = mutableListOf<() -> Unit>()
+    private val sdks = mutableListOf<HomeSDK>()
+    private val activeDirectories = mutableSetOf<File>()
 
     @BeforeTest fun installMain() = Dispatchers.setMain(Dispatchers.Default.limitedParallelism(1))
 
     @AfterTest fun tearDown() {
-        closers.forEach { it() }
+        shutDown()
         Dispatchers.resetMain()
         server.stop()
         directory.deleteRecursively()
         copies.forEach { it.deleteRecursively() }
     }
 
+    private fun shutDown() {
+        runBlocking { sdks.forEach { it.sync.stopAndJoin() } }
+        closers.forEach { it() }
+        runBlocking { activeDirectories.forEach { OfflineLayer.shared(it.path).closeForTesting() } }
+        sdks.clear()
+        closers.clear()
+        activeDirectories.clear()
+    }
+
     private fun sdk(data: File = directory) =
         HomeSDK(sessionStorage = storage, dataDirectory = data.path, offersSpaces = true)
-            .also { sdk -> closers += { sdk.sync.stop() } }
+            .also { sdk ->
+                sdks += sdk
+                activeDirectories += data
+            }
 
     private suspend fun until(what: String, condition: () -> Boolean) {
         val met = runCatching { withTimeout(WAIT_MILLIS) { while (!condition()) delay(20) } }
@@ -239,7 +254,7 @@ class SharedRecordLiveSDKTest {
         runBlocking<Unit> {
             val first = sdk()
             first.readRecord()
-            first.sync.stop()
+            shutDown()
             server.takenOut = true
             val relaunched = File("${directory.path}-relaunched").also {
                 directory.copyRecursively(it)
