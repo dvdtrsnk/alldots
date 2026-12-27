@@ -242,7 +242,7 @@ class SharedRecordTest : MainDispatcherTest() {
         vm.close()
     }
 
-    @Test fun `closing the page during a confirmed take out lets it finish without updating state`() = runTest(dispatcher) {
+    @Test fun `closing the page during take out lets it finish without updating state`() = runTest(dispatcher) {
         val fixture = recordsOfProject()
         val gate = CompletableDeferred<Unit>()
         fixture.copies.beforeAnswer = { gate.await() }

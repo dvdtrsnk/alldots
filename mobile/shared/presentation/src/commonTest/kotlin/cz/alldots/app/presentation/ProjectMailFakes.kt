@@ -78,7 +78,7 @@ internal class FakeProjectMail : ProjectMailRepository {
     var conversation: RepositoryResult<ProjectMailThread> = RepositoryResult.Content(projectMailThread())
     var written: FailureKind? = null
 
-    /** What a request waits for before it is answered. */
+    /** What threads, thread and createTask wait for before they answer. */
     var beforeAnswer: suspend () -> Unit = {}
 
     private suspend fun asked(call: String) {

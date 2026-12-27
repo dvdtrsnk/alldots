@@ -180,5 +180,8 @@ class ProjectMailViewModelTest : MainDispatcherTest() {
         runCurrent()
 
         assertTrue(vm.isClosed)
+        vm.onAction(ProjectMailAction.Retry)
+        runCurrent()
+        assertEquals(listOf("threads p1 null"), mail.calls)
     }
 }

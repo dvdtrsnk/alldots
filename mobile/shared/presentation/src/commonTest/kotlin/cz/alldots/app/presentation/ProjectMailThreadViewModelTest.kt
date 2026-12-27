@@ -257,11 +257,15 @@ class ProjectMailThreadViewModelTest : MainDispatcherTest() {
         mail.beforeAnswer = { awaitCancellation() }
         val store = ViewModelStore()
         val vm = store.provide { opened() }
+        runCurrent()
 
         store.clear()
         advanceUntilIdle()
 
         assertTrue(vm.isClosed)
+        vm.onAction(ProjectMailThreadAction.Retry)
+        runCurrent()
+        assertEquals(listOf("thread th1"), mail.calls)
     }
 
     @Test fun `a task and the person's own conversation are opened by their ids`() = runTest(dispatcher) {
