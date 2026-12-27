@@ -54,9 +54,9 @@ function addDays(day: string, days: number): string {
 }
 
 /**
- * Every habit the user tracks in the tenant in scope, with its stats and the scheduled days of the last `windowDays` days. A habit whose
- * occurrences are all trashed and whose series is off is not listed, so a trashed series leaves the list with its
- * tasks and returns with them.
+ * Every habit the user tracks in the tenant in scope, with its stats and the scheduled days of the last `windowDays`
+ * days. A habit whose occurrences are all trashed and whose series is off is not listed, so a trashed series leaves the
+ * list with its tasks and returns with them.
  */
 export async function loadHabits(
   client: PoolClient,
