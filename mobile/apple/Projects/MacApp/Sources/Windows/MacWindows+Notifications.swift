@@ -5,17 +5,19 @@ import MacKit
 // MARK: - Notifications
 extension MacWindows {
 
-    /// One of a shared space or of an approval opens nothing: this app has no page for it.
+    /// An event or a task opens aside in its tenant, a request for approval on the page of the requests; one about the
+    /// shared spaces or a single item opens nothing.
     func show(_ target: NotificationTarget) {
         switch target {
-        case .event(let id, nil): show(.item(kind: .event, id: id), .peek)
-        case .task(let id, nil): show(.item(kind: .task, id: id), .peek)
+        case .event(let id, let spaceId): show(.item(kind: .event, id: id, spaceId: spaceId), .peek)
+        case .task(let id, let spaceId): show(.item(kind: .task, id: id, spaceId: spaceId), .peek)
+        case .approval: show(.semp(.approvals), .current)
         case .invitations: show(.invitations, .current)
         case .projectInvitations: showProjectInvitations()
         case .project(let id, let spaceId):
             inFront { $0.openSharedProject(id: id, spaceId: spaceId, name: nil) }
         case .projects: show(.allProjects, .current)
-        case .event, .task, .spaces, .approval, .item: break
+        case .spaces, .item: break
         }
     }
 
