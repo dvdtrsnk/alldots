@@ -1618,7 +1618,8 @@ describe("deleting spaces and the accounts of their members", () => {
         ORDER BY 1`,
     );
     // Deleted with the member: notifications, notification_preferences, app_preferences, member_property_values,
-    // semp_problems, mail_oauth_states, shared_health_records (cascade), space_calendar_feeds (when the membership ends).
+    // semp_problems, task_habits (also when the membership ends), mail_oauth_states, shared_health_records (cascade),
+    // space_calendar_feeds (when the membership ends).
     // Deleted by the space's job after the membership ends, and at the latest with its row (cascade):
     // member_calendar_addresses.
     // Detached and kept, ended: space_event_bindings.user_id.
@@ -1645,6 +1646,7 @@ describe("deleting spaces and the accounts of their members", () => {
       "space_calendar_feeds.user_id",
       "space_event_bindings.user_id",
       "space_invitations.invited_by",
+      "task_habits.user_id",
       "tenant_exports.requested_by",
     ]);
   });

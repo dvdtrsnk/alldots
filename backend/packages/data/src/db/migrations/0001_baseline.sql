@@ -5392,6 +5392,9 @@ ALTER TABLE ONLY public.task_habits
     ADD CONSTRAINT task_habits_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id);
 
 ALTER TABLE ONLY public.task_habits
+    ADD CONSTRAINT task_habits_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.users(id);
+
+ALTER TABLE ONLY public.task_habits
     ADD CONSTRAINT task_habits_user_id_tenant_fkey FOREIGN KEY (tenant_id, user_id) REFERENCES public.tenant_memberships(tenant_id, user_id);
 
 ALTER TABLE ONLY public.task_recurrence
