@@ -53,13 +53,14 @@ extension XCTestCase {
         bodyUnavailable: SharedSDK.MailContentUnavailable? = nil,
         attachments: [SharedSDK.MailAttachmentItem] = [],
         bodyHtml: String? = nil,
-        remoteImages: SharedSDK.MailRemoteImages = .none
+        remoteImages: SharedSDK.MailRemoteImages = .none,
+        missing: SharedSDK.ProjectMailMissing? = nil
     ) -> SharedSDK.MailMessageItem {
         SharedSDK.MailMessageItem(
             emailId: "e1", fromName: "Petr", fromAddress: "p@x.cz", own: true, toNames: ["David"],
             date: "2026-10-20T12:41:00Z", bodyText: bodyText, preview: "Náhled", bodyPhase: bodyPhase,
             bodyFailure: bodyFailure, bodyUnavailable: bodyUnavailable, attachments: attachments, expanded: true,
-            ccNames: ["Jana"], bodyHtml: bodyHtml, remoteImages: remoteImages, missing: nil
+            ccNames: ["Jana"], bodyHtml: bodyHtml, remoteImages: remoteImages, missing: missing
         )
     }
 

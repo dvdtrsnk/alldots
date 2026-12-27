@@ -66,6 +66,17 @@ final class SharedBringMappingTests: XCTestCase {
         }
     }
 
+    func testOwnPeopleSearchCarriesTheTextToBothViewModels() {
+        XCTAssertEqual(
+            SharedItemDetailsScreenModel.action(.searchOwnPeople("Ada")) as? NSObject,
+            SharedSDK.ItemDetailsActionSearchOwnPeople(text: "Ada")
+        )
+        XCTAssertEqual(
+            SharedTranscriptScreenModel.action(.searchOwnPeople("Ada")) as? NSObject,
+            SharedSDK.TranscriptActionSpeakerSearchOwnPeople(text: "Ada")
+        )
+    }
+
     func testTheAnswersOfTheDetailsAndATranscriptReachKotlin() {
         let details: [(CoreKit.ItemDetailsAction, any SharedSDK.ItemDetailsAction)] = [
             (.confirmBring, SharedSDK.ItemDetailsActionConfirmBring.shared),

@@ -182,6 +182,11 @@ final class SharedProjectMailMappingTests: XCTestCase {
         XCTAssertEqual(kotlin.map(ProjectMailMissing.init), ProjectMailMissing.allCases)
     }
 
+    func testMessageCarriesItsMissingReason() {
+        let mapped = SharedMailThreadScreenModel.message(messageItem(missing: .mailboxUnavailable))
+        XCTAssertEqual(mapped.missing, .mailboxUnavailable)
+    }
+
     func testAnswerToAProjectMessageGoesBothWays() {
         let start = MailComposeStart.projectReply(
             replyTo: SharedMailRef(spaceId: "s1", emailId: "e1"), mode: .reply, ownThreadId: "own"

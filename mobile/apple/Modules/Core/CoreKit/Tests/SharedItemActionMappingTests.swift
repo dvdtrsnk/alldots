@@ -142,6 +142,10 @@ final class SharedItemActionMappingTests: XCTestCase {
             SharedSDK.ItemActionNavigateOpenRelated(databaseId: "f", projectId: nil)
         )
         XCTAssertEqual(
+            action(.navigate(.openRelated(databaseId: "f", projectId: "p1"))) as? NSObject,
+            SharedSDK.ItemActionNavigateOpenRelated(databaseId: "f", projectId: "p1")
+        )
+        XCTAssertEqual(
             action(.navigate(.openTarget(id: "a", databaseKey: "companies"))) as? NSObject,
             SharedSDK.ItemActionNavigateOpenTarget(id: "a", databaseKey: "companies")
         )
