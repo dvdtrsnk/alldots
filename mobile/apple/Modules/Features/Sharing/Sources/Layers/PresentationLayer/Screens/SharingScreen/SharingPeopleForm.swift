@@ -154,6 +154,7 @@ private extension SharingPeopleForm {
                 destructive("sharing.end", button: .end, identifier: SharingIdentifiers.end) { .end }
                     .disabled(viewModel.state.hasEventsInTheWay)
                 destructive("sharing.trash", button: .trash, identifier: SharingIdentifiers.trash) { .trash }
+                    .disabled(viewModel.state.hasEventsInTheWay)
             } else {
                 destructive("sharing.leave", button: .leave, identifier: SharingIdentifiers.leave) { .leave }
             }

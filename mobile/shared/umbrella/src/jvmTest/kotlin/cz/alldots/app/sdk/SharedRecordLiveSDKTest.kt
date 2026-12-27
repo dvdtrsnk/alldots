@@ -2,6 +2,8 @@ package cz.alldots.app.sdk
 
 import cz.alldots.app.core.InMemorySessionStorage
 import cz.alldots.app.core.StoredSession
+import cz.alldots.app.domain.SyncTopic
+import cz.alldots.app.domain.Tenant
 import cz.alldots.app.presentation.ItemAction
 import cz.alldots.app.presentation.ItemPhase
 import cz.alldots.app.presentation.ItemViewModel
@@ -26,9 +28,12 @@ import io.ktor.server.websocket.WebSockets
 import io.ktor.server.websocket.webSocket
 import io.ktor.websocket.Frame
 import io.ktor.websocket.close
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -206,13 +211,14 @@ class SharedRecordLiveSDKTest {
         return record
     }
 
-    private suspend fun HomeSDK.connect() {
+    private suspend fun HomeSDK.connect() = coroutineScope {
+        val caught = async(start = CoroutineStart.UNDISPATCHED) {
+            syncChanges.changes(SyncTopic.ITEMS, Tenant.Space(SPACE)).first()
+        }
         sync.start()
         val socket = withTimeout(WAIT_MILLIS) { server.sockets.receive() }
         server.sockets.send(socket)
-        // The first catch-up of a launch drops what was kept of the space, so the reads wait for it.
-        until("the space caught up") { "GET /api/spaces/$SPACE/api/sync/changes" in server.requests }
-        delay(SETTLE_MILLIS)
+        withTimeout(WAIT_MILLIS) { caught.await() }
     }
 
     private suspend fun nothingKeptOfTheRecord(data: File = directory) = RECORD_SECRETS.forEach { secret ->
@@ -277,10 +283,5 @@ class SharedRecordLiveSDKTest {
         withTimeout(WAIT_MILLIS) { server.sockets.receive() }.send(Frame.Text("""{"type":"spaces"}"""))
 
         nothingKeptOfTheRecord()
-    }
-
-    private companion object {
-        /** The catch-up is applied just after it is answered. */
-        const val SETTLE_MILLIS = 500L
     }
 }

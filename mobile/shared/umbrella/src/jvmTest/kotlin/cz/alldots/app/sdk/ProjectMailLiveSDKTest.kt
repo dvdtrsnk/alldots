@@ -2,6 +2,8 @@ package cz.alldots.app.sdk
 
 import cz.alldots.app.core.InMemorySessionStorage
 import cz.alldots.app.core.StoredSession
+import cz.alldots.app.domain.SyncTopic
+import cz.alldots.app.domain.Tenant
 import cz.alldots.app.presentation.ProjectMailPhase
 import cz.alldots.app.presentation.ProjectMailThreadPhase
 import cz.alldots.app.presentation.ProjectMailThreadViewModel
@@ -23,9 +25,12 @@ import io.ktor.server.websocket.DefaultWebSocketServerSession
 import io.ktor.server.websocket.WebSockets
 import io.ktor.server.websocket.webSocket
 import io.ktor.websocket.Frame
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -179,13 +184,14 @@ class ProjectMailLiveSDKTest {
         return thread
     }
 
-    private suspend fun HomeSDK.connect() {
+    private suspend fun HomeSDK.connect() = coroutineScope {
+        val caught = async(start = CoroutineStart.UNDISPATCHED) {
+            syncChanges.changes(SyncTopic.ITEMS, Tenant.Space(MAIL_SPACE)).first()
+        }
         sync.start()
         val socket = withTimeout(MAIL_WAIT_MILLIS) { server.sockets.receive() }
         server.sockets.send(socket)
-        // The first catch-up of a launch drops what was kept of the space's mail, so the reads wait for it.
-        until("the space caught up") { "GET /api/spaces/$MAIL_SPACE/api/sync/changes" in server.requests }
-        delay(SETTLE_MILLIS)
+        withTimeout(MAIL_WAIT_MILLIS) { caught.await() }
     }
 
     private suspend fun frame(text: String) {
@@ -237,10 +243,5 @@ class ProjectMailLiveSDKTest {
         frame("""{"type":"spaces"}""")
 
         nothingKeptOfTheMail()
-    }
-
-    private companion object {
-        /** The catch-up is applied just after it is answered. */
-        const val SETTLE_MILLIS = 500L
     }
 }

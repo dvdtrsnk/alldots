@@ -176,7 +176,7 @@ class HomeSDK(
 ) {
     private val repository = InMemoryPlaceholderRepository()
     private val offline: OfflineLayer? = dataDirectory?.let(OfflineLayer::shared)
-    private val syncChanges = SyncChanges()
+    internal val syncChanges = SyncChanges()
     private val auth = HttpAuthRepository(
         ApiClient(),
         sessionStorage,

@@ -202,6 +202,16 @@ class SpaceAccessTest {
         assertEquals(false, access.readOnly.value)
     }
 
+    @Test fun `a health record refusal is counted without changing other access`() = runTest {
+        refusal = "health_record_locked"
+        val api = api()
+        val access = api.spaceAccess(SPACE_A)
+        api.inSpace(SPACE_A).send(HttpMethod.Put, "/api/items/i1/personal", body = PERSONAL_BODY)
+        assertEquals(1, access.recordRefusals.value)
+        assertEquals(false, access.readOnly.value)
+        assertEquals(emptyMap(), access.lockRefusals.value)
+    }
+
     @Test fun `the access of a space the device lost is a new one that can write again`() = runTest {
         roles = mapOf(SPACE_A to "viewer")
         val api = api()
