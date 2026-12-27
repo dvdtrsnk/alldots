@@ -56,7 +56,7 @@ final class RouterSpy: CollectionsRouting {
         mailIncludeSubprojects.append(includeSubprojects)
     }
 
-    func showLinkedMail(projectId: String) { linkedMail.append(projectId) }
+    func showLinkedMail(projectId: String, spaceId: String?) { linkedMail.append(projectId) }
     func showProjectMailSignals(projectId: String) { mailSignals.append(projectId) }
     func showProjectAgent(projectId: String) { agents.append(projectId) }
     func showProjectSharing(projectId: String) { sharings.append(projectId) }

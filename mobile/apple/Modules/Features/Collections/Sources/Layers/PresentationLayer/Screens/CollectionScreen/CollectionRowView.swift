@@ -52,7 +52,7 @@ struct CollectionRowView: View {
 private extension CollectionRowView {
 
     var subtitle: String {
-        appearance.format.subtitle(row.subtitle)
+        appearance.subtitle(of: row)
     }
 
     /// The name of the subproject an item of a project's list comes from, in the subproject's color.

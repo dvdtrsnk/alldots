@@ -23,6 +23,8 @@ struct ItemScreen: View {
     /// Whether the editor of the item's page is open.
     @State private var isEditingPage = false
     @State private var isShowingRowSheet = false
+    /// Stays `true` until the sheet of the relation picker is gone: an alert shown over a closing sheet is dropped.
+    @State private var isPickerOnScreen = false
     /// Set while a project's notes are edited or their blocks are selected: the bar then offers the check that ends it.
     @StateObject private var noteFocus = NoteEditorFocus()
 
@@ -126,7 +128,13 @@ private extension ItemScreen {
                 ItemContent(state: state, header: header, isEditingPage: $isEditingPage, send: viewModel.send)
             }
         }
-        .readOnlyNotice(SpaceControls(state))
+        .safeAreaInset(edge: .top, spacing: 0) {
+            if let record = state.sharedRecord, !record.mine {
+                SharedRecordLine(record: record)
+            } else if SpaceControls(state).readOnly {
+                ReadOnlyNotice()
+            }
+        }
         .refreshesInBackground { viewModel.send(.refresh) }
         .onPreferenceChange(RowSheetShownKey.self) { isShowingRowSheet = $0 }
         .holdsScreen(isShowingSheet)
@@ -136,9 +144,25 @@ private extension ItemScreen {
             confirm: { viewModel.send(.confirmMove) },
             dismiss: { viewModel.send(.dismissMove) }
         )
-        .sheet(isPresented: pickerBinding) {
+        .sheet(isPresented: pickerBinding, onDismiss: { isPickerOnScreen = false }) {
             if let picker = state.picker { RelationPickerSheet(picker: picker, send: viewModel.send) }
         }
+        .onChange(of: state.picker != nil) { _, isOpen in
+            if isOpen { isPickerOnScreen = true }
+        }
+        .bringQuestion(
+            state.bring,
+            isReady: !isShowingSheet && !isPickerOnScreen && state.writeFailure == nil,
+            confirm: { viewModel.send(.confirmBring) },
+            onlyMe: { viewModel.send(.linkOnlyForMe) },
+            cancel: { viewModel.send(.dismissBring) }
+        )
+        .recordTakeOutAlert(state.question, send: viewModel.send)
+        .modifier(
+            SharedRecordPreview(preview: state.preview, isShared: state.sharedRecord != nil) {
+                viewModel.send(.preview(.close))
+            }
+        )
         .sheet(isPresented: previewBinding) {
             if let preview = state.preview {
                 FilePreviewSheet(preview: preview, fields: state.fields, format: FieldFormat(), send: viewModel.send)
@@ -170,13 +194,26 @@ private extension ItemScreen {
     }
 
     var previewBinding: Binding<Bool> {
-        Binding(get: { viewModel.state.preview != nil }, set: { if !$0 { viewModel.send(.preview(.close)) } })
+        Binding(
+            get: { Self.showsPreviewSheet(viewModel.state) },
+            set: { if !$0 { viewModel.send(.preview(.close)) } }
+        )
     }
 
     /// The names of the collections connected to the item by their canonical key, to word a deletion's impact.
     func relatedNames(_ state: ItemState) -> [String: String] {
         let named = state.related.compactMap { related in related.databaseKey.map { ($0, related.name) } }
         return Dictionary(named) { first, _ in first }
+    }
+}
+
+// MARK: - Sheets
+extension ItemScreen {
+
+    /// The app's own preview sheet, which a shared health record uses only to say that the file could not be read.
+    static func showsPreviewSheet(_ state: ItemState) -> Bool {
+        guard let preview = state.preview else { return false }
+        return state.sharedRecord == nil || preview.status == .error
     }
 }
 
@@ -214,7 +251,9 @@ struct ItemContent: View {
                     send: send
                 )
             }
-            RelatedSection(related: controls.related(state.related), send: send)
+            RelatedSection(related: state.related, send: send)
+            ReturnedPagesSection(pages: state.returnedPages, send: send)
+            RecordTakeOutSection(state: state, send: send)
             if controls.canEdit {
                 Section {
                     Button(role: .destructive) { send(.deletion(.request)) } label: {
@@ -278,7 +317,7 @@ struct RelatedSection: View {
                             Image(systemName: CollectionIcon.symbol(for: collection.icon))
                                 .foregroundStyle(Color(hex: collection.color) ?? Theme.Colors.accent)
                                 .frame(width: 26)
-                            Text(collection.name)
+                            Text(verbatim: ProjectContent.title(of: collection))
                             Spacer()
                             Text("\(collection.count)").foregroundStyle(Theme.Colors.secondaryText).monospacedDigit()
                             Image(systemName: "chevron.right").font(.footnote).foregroundStyle(.tertiary)
