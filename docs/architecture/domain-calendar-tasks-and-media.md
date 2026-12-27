@@ -395,7 +395,8 @@ mail names.
     Task occurrence takes them from the member's values of its series' Task (`task_recurrence.item_id`).
   - `applyMemberDay` (`calendar/timelineMemberDay.ts`) runs once after the sources. A Task entry (a Task, its traces
     and its occurrences, a virtual occurrence following its series' Task) is kept when the member's
-    `timelineVisibility` of the Task is `shown`, or is empty and the Task's `assignees` contain the member. An Event
+    `timelineVisibility` of the Task is `shown`, or is empty and the Task's `assignees` contain the member or are
+    empty. A Task that is not kept reminds the member of nothing. An Event
     entry is dropped when the member's value is `hidden`: an occurrence item's own value, else its series' value; a
     virtual occurrence has the value of its series. Hidden calendars stay a display preference that the clients apply.
   - A personal tenant's timeline and agenda are not filtered, and its reminder values are the stored ones.
@@ -2369,8 +2370,8 @@ comes back from a shared project, which are `returnedRemoteStateStore.ts`'s), of
 
 ### Habits
 
-- A habit is a recurring series the person tracks, stored in `task_habits` (one row per `series_id`: `enabled_on`,
-  `ended_on`, `schedule_epochs`), not as an item property: restarting a series gives it a new `series_id`, and a rule
+- A habit is a recurring series the person tracks, stored in `task_habits` (one row per person and `series_id`:
+  `enabled_on`, `ended_on`, `schedule_epochs`), not as an item property: restarting a series gives it a new `series_id`, and a rule
   edit overwrites the rule in `task_recurrence`, so the habit keeps its own record. Only the Tasks module writes it
   (`tasks/taskHabitStore.ts`), directly like `task_recurrence`, holding the series row lock after the current
   occurrence item.
@@ -2384,6 +2385,12 @@ comes back from a shared project, which are `returnedRemoteStateStore.ts`'s), of
   breaks a streak), a past day with no completion is `missed` whether or not a `missed` occurrence was stored (the
   nightly close stores only the latest), and the latest scheduled day stays `pending` while its occurrence is open.
   A floating series is scheduled only by its stored occurrences.
+- In a space each member tracks their own, with the habit routes of the space at the level `read`. The days counted
+  are the completions of the shared task, whoever made them, in the space's time zone. Whether the member has Habits
+  switched on is read in their personal tenant, in a transaction of its own that ends before the space's. A schedule
+  change and the end of a series apply to every member's habit of it.
+- A share moves the owner's habits of the series that move into the space, and the return brings the owner's back
+  (`projectTransfer/parts/habits.ts`); those of other members end with their memberships.
 - A habit is listed while one of its occurrences is not trashed or its series row is active. `GET /api/habits` and
   `GET /api/habits/:seriesId` return `days` for the last 1 to 400 requested days and stats over at most 3660 days.
 

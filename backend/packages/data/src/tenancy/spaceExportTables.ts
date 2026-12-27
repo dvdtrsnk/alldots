@@ -39,8 +39,8 @@ export const SPACE_EXPORT_TABLES = {
     "view_items",
     "views",
   ],
-  /** A member's own values, by `user_id`: the rows of the member who requested the export. */
-  requesterValues: ["member_property_values"],
+  /** A member's own values and habits, by `user_id`: the rows of the member who requested the export. */
+  requesterValues: ["member_property_values", "task_habits"],
   /** Addressed to one member or that member's preferences. */
   addressedToMember: [
     "app_preferences",
@@ -93,7 +93,7 @@ export const SPACE_EXPORT_TABLES = {
     "tenant_exports",
     "tenant_observability_checks",
   ],
-  /** Written in a personal tenant only: a mailbox and what syncs it, the Inbox, Library, habits, a Semp chat's own tables, what a shared project left. */
+  /** Written in a personal tenant only: a mailbox and what syncs it, the Inbox, Library, a Semp chat's own tables, what a shared project left. */
   personalTenantOnly: [
     "event_merge_proposals",
     "inbox_attachments",
@@ -124,6 +124,5 @@ export const SPACE_EXPORT_TABLES = {
     "shared_mail_messages",
     "shared_mail_sources",
     "shared_project_places",
-    "task_habits",
   ],
 } as const;

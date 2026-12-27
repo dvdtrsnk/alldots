@@ -69,33 +69,54 @@ export async function tenantToday(client: Queryable, at?: Date): Promise<string>
   return calendarToday(await getSystemTimezone(client), at);
 }
 
-/** `forUpdate` needs a `PoolClient`: on a bare pool the lock would be released at once. */
-export function getTaskHabit(client: PoolClient, seriesId: string, forUpdate: true): Promise<TaskHabit | null>;
-export function getTaskHabit(client: Queryable, seriesId: string, forUpdate?: false): Promise<TaskHabit | null>;
-export async function getTaskHabit(client: Queryable, seriesId: string, forUpdate = false): Promise<TaskHabit | null> {
+/**
+ * The member's own habit of the series. `forUpdate` needs a `PoolClient`: on a bare pool the lock would be released at
+ * once.
+ */
+export function getTaskHabit(
+  client: PoolClient,
+  userId: string,
+  seriesId: string,
+  forUpdate: true,
+): Promise<TaskHabit | null>;
+export function getTaskHabit(
+  client: Queryable,
+  userId: string,
+  seriesId: string,
+  forUpdate?: false,
+): Promise<TaskHabit | null>;
+export async function getTaskHabit(
+  client: Queryable,
+  userId: string,
+  seriesId: string,
+  forUpdate = false,
+): Promise<TaskHabit | null> {
   const { rows } = await client.query<TaskHabitDbRow>(
-    `SELECT ${COLUMNS} FROM task_habits WHERE series_id = $1::uuid${forUpdate ? " FOR UPDATE" : ""}`,
-    [seriesId],
+    `SELECT ${COLUMNS} FROM task_habits WHERE user_id = $1::uuid AND series_id = $2::uuid${forUpdate ? " FOR UPDATE" : ""}`,
+    [userId, seriesId],
   );
   return rows[0] ? mapRow(rows[0]) : null;
 }
 
-export async function listTaskHabits(client: Queryable): Promise<TaskHabit[]> {
+export async function listTaskHabits(client: Queryable, userId: string): Promise<TaskHabit[]> {
   const { rows } = await client.query<TaskHabitDbRow>(
-    `SELECT ${COLUMNS} FROM task_habits ORDER BY enabled_on, series_id`,
+    `SELECT ${COLUMNS} FROM task_habits WHERE user_id = $1::uuid ORDER BY enabled_on, series_id`,
+    [userId],
   );
   return rows.map(mapRow);
 }
 
 /**
- * Makes the series a habit, or reopens an ended one. The first epoch starts on the series' anchor day, so the habit
- * has the history of the series from its start under the schedule it has now. Call holding the series row lock.
+ * Makes the series a habit of the member, or reopens an ended one. The first epoch starts on the series' anchor day, so
+ * the habit has the history of the series from its start under the schedule it has now. Call holding the series row
+ * lock.
  */
 export async function enableTaskHabit(
   client: PoolClient,
+  userId: string,
   input: { seriesId: string; today: string; mode: TaskRecurrenceMode; rule: TaskRecurrenceRule; anchorDate: string },
 ): Promise<TaskHabit> {
-  const existing = await getTaskHabit(client, input.seriesId, true);
+  const existing = await getTaskHabit(client, userId, input.seriesId, true);
   if (existing) {
     if (existing.endedOn === null) return existing;
     const epochs = appendEpoch(existing.epochs, {
@@ -105,8 +126,9 @@ export async function enableTaskHabit(
       anchorDate: input.anchorDate,
     });
     const reopened = await client.query(
-      "UPDATE task_habits SET ended_on = NULL, schedule_epochs = $2::jsonb WHERE series_id = $1::uuid",
-      [input.seriesId, JSON.stringify(epochs)],
+      `UPDATE task_habits SET ended_on = NULL, schedule_epochs = $3::jsonb
+        WHERE user_id = $1::uuid AND series_id = $2::uuid`,
+      [userId, input.seriesId, JSON.stringify(epochs)],
     );
     requireAffectedRows(reopened, "task_habits row");
     return { ...existing, endedOn: null, epochs };
@@ -115,23 +137,31 @@ export async function enableTaskHabit(
     { from: input.anchorDate, mode: input.mode, rule: input.rule, anchorDate: input.anchorDate },
   ];
   await client.query(
-    `INSERT INTO task_habits (series_id, enabled_on, schedule_epochs) VALUES ($1::uuid, $2::date, $3::jsonb)`,
-    [input.seriesId, input.today, JSON.stringify(epochs)],
+    `INSERT INTO task_habits (user_id, series_id, enabled_on, schedule_epochs)
+     VALUES ($1::uuid, $2::uuid, $3::date, $4::jsonb)`,
+    [userId, input.seriesId, input.today, JSON.stringify(epochs)],
   );
   return { seriesId: input.seriesId, enabledOn: input.today, endedOn: null, epochs };
 }
 
-/** Call holding the series row lock. A series that is no habit is left alone. */
-export async function endTaskHabit(client: PoolClient, seriesId: string, today: string): Promise<boolean> {
-  const result = await client.query(
-    "UPDATE task_habits SET ended_on = $2::date WHERE series_id = $1::uuid AND ended_on IS NULL",
-    [seriesId, today],
+/** Ends the member's own habit. Call holding the series row lock. A series that is no habit of theirs is left alone. */
+export async function endTaskHabit(client: PoolClient, userId: string, seriesId: string, today: string): Promise<void> {
+  await client.query(
+    "UPDATE task_habits SET ended_on = $3::date WHERE user_id = $1::uuid AND series_id = $2::uuid AND ended_on IS NULL",
+    [userId, seriesId, today],
   );
-  return (result.rowCount ?? 0) > 0;
+}
+
+/** Ends everybody's habit of a series that stops. Call holding the series row lock. */
+export async function endTaskHabitsOfSeries(client: PoolClient, seriesId: string, today: string): Promise<void> {
+  await client.query("UPDATE task_habits SET ended_on = $2::date WHERE series_id = $1::uuid AND ended_on IS NULL", [
+    seriesId,
+    today,
+  ]);
 }
 
 /**
- * Starts a new schedule epoch on `today` when the series is a running habit, so days before it keep the schedule they
+ * Starts a new schedule epoch on `today` in every running habit of the series, so days before it keep the schedule they
  * had. Call holding the series row lock, in the transaction that replaces the series' rule.
  */
 export async function recordHabitScheduleChange(
@@ -140,14 +170,28 @@ export async function recordHabitScheduleChange(
   epoch: Omit<HabitScheduleEpoch, "from">,
   today: string,
 ): Promise<void> {
-  const habit = await getTaskHabit(client, seriesId, true);
-  if (!habit || habit.endedOn !== null) return;
-  const epochs = appendEpoch(habit.epochs, { ...epoch, from: today });
-  const result = await client.query("UPDATE task_habits SET schedule_epochs = $2::jsonb WHERE series_id = $1::uuid", [
-    seriesId,
-    JSON.stringify(epochs),
-  ]);
-  requireAffectedRows(result, "task_habits row");
+  const { rows } = await client.query<TaskHabitDbRow & { user_id: string }>(
+    `SELECT user_id, ${COLUMNS} FROM task_habits
+      WHERE series_id = $1::uuid AND ended_on IS NULL ORDER BY user_id FOR UPDATE`,
+    [seriesId],
+  );
+  for (const row of rows) {
+    const epochs = appendEpoch(mapRow(row).epochs, { ...epoch, from: today });
+    const result = await client.query(
+      "UPDATE task_habits SET schedule_epochs = $3::jsonb WHERE user_id = $1::uuid AND series_id = $2::uuid",
+      [row.user_id, seriesId, JSON.stringify(epochs)],
+    );
+    requireAffectedRows(result, "task_habits row");
+  }
+}
+
+/**
+ * Deletes the habits a member has in the space, for the end of their membership. The transaction of an account deletion
+ * runs in another tenant and deletes nothing here; the purge of the account does.
+ */
+export async function deleteMemberTaskHabits(client: PoolClient, spaceId: string, userId: string): Promise<number> {
+  const result = await client.query("DELETE FROM task_habits WHERE tenant_id = $1 AND user_id = $2", [spaceId, userId]);
+  return result.rowCount ?? 0;
 }
 
 /** An epoch that starts on the day the last one started replaces it; an unchanged schedule adds nothing. */

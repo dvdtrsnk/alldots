@@ -4,7 +4,7 @@ import { assertMemberMayWrite, requireAffectedRows, requireSingleRow } from "../
 import type { Queryable } from "../db/pool.js";
 import { assertKnownValue } from "../dbRowValidation.js";
 import { copyItemMemberValues } from "../personalValues/memberPropertyValuesStore.js";
-import { endTaskHabit, recordHabitScheduleChange, tenantToday } from "./taskHabitStore.js";
+import { endTaskHabitsOfSeries, recordHabitScheduleChange, tenantToday } from "./taskHabitStore.js";
 import {
   parseTaskRecurrenceRule,
   TASK_RECURRENCE_MODES,
@@ -166,11 +166,11 @@ export async function updateTaskRecurrenceTemplate(
   requireAffectedRows(result, "task_recurrence series row");
 }
 
-/** The row stays, inactive, so the advance creates no next occurrence; a habit of the series ends today. */
+/** The row stays, inactive, so the advance creates no next occurrence; the habits of the series end today. */
 export async function deactivateTaskRecurrenceSeries(client: PoolClient, seriesId: string): Promise<void> {
   const result = await client.query("UPDATE task_recurrence SET active = false WHERE series_id = $1::uuid", [seriesId]);
   requireAffectedRows(result, "task_recurrence series row");
-  await endTaskHabit(client, seriesId, await tenantToday(client));
+  await endTaskHabitsOfSeries(client, seriesId, await tenantToday(client));
 }
 
 /**

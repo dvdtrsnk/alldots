@@ -8,7 +8,7 @@ import type { ProjectSet } from "../projectSet.js";
 import type { SystemSchema } from "../systemSchema.js";
 import type { EventsInTheWay } from "./eventKinds.js";
 
-export const PART_NAMES = ["items", "files", "pages", "events", "recordings", "agent"] as const;
+export const PART_NAMES = ["items", "habits", "files", "pages", "events", "recordings", "agent"] as const;
 export type PartName = (typeof PART_NAMES)[number];
 
 /**
