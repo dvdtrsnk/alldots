@@ -20,9 +20,15 @@ extension MeetingState {
     /// has none of it.
     var offersChanges: Bool { !readOnly }
 
-    /// Whether the page lists the people of the event. An event of a space keeps its people, invitations and
-    /// attendance personal.
-    var listsPeople: Bool { !inSpace }
+    /// The organizer and the attendees of the meeting who are not among `people`, by name or address.
+    var invitedNames: [String] {
+        guard let attendance else { return [] }
+        let organizer = attendance.organizer.flatMap { $0.name ?? $0.address }
+        let listed = Set(people.map(\.name))
+        let attendees = attendance.attendees.filter { !people.map(\.id).contains($0.personId ?? "") }
+            .map { $0.name ?? $0.address }
+        return ([organizer] + attendees).compactMap(\.self).filter { !listed.contains($0) }
+    }
 }
 
 // MARK: - Take in hand

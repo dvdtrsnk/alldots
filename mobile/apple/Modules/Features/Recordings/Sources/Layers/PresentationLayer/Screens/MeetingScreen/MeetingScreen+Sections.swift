@@ -215,21 +215,24 @@ extension MeetingScreen {
 
     var peopleSection: some View {
         Section {
-            if state.people.isEmpty {
+            if state.people.isEmpty && state.invitedNames.isEmpty {
                 Text("meeting.people.none", bundle: .module).foregroundStyle(Theme.Colors.secondaryText)
             }
-            ForEach(state.people) { person in
-                Label {
-                    Text(person.name)
-                } icon: {
-                    Text(RecordingFormatting.initials(person.name))
-                        .font(.caption.weight(.semibold))
-                        .frame(width: 32, height: 32)
-                        .background(Theme.Colors.accent.opacity(0.15), in: Circle())
-                }
-            }
+            ForEach(state.people) { person in personRow(person.name) }
+            ForEach(Array(state.invitedNames.enumerated()), id: \.offset) { _, name in personRow(name) }
         } header: {
             Text("meeting.people", bundle: .module)
+        }
+    }
+
+    func personRow(_ name: String) -> some View {
+        Label {
+            Text(name)
+        } icon: {
+            Text(RecordingFormatting.initials(name))
+                .font(.caption.weight(.semibold))
+                .frame(width: 32, height: 32)
+                .background(Theme.Colors.accent.opacity(0.15), in: Circle())
         }
     }
 
