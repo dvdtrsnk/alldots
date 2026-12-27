@@ -135,6 +135,25 @@ final class JournalViewModelTests: XCTestCase {
     }
 
     @MainActor
+    func testTheSpaceOfAnEventAndOfAnItemReachesTheRouterAsItIs() async throws {
+        let model = ScriptedJournalScreenModel(
+            state: loading,
+            effects: [
+                .openEvent(id: "e1", spaceId: "s1"),
+                .openItem(itemId: "t1", databaseKey: "tasks", spaceId: "s1"),
+                .openEvent(id: "e2", spaceId: nil),
+                .openItem(itemId: "t2", databaseKey: "tasks", spaceId: nil)
+            ]
+        )
+        let router = RouterSpy()
+        let viewModel = JournalViewModel(model: model, router: router)
+        let observer = Task { await viewModel.observe() }
+        defer { observer.cancel() }
+        try await eventually { router.calls.count == 4 }
+        XCTAssertEqual(router.calls, ["event e1 in s1", "item t1 tasks in s1", "event e2", "item t2 tasks"])
+    }
+
+    @MainActor
     func testReleasingTheViewModelReleasesTheScreenModel() {
         weak var weakModel: ScriptedJournalScreenModel?
         var viewModel: JournalViewModel?
@@ -168,16 +187,16 @@ final class RouterSpy {
 // MARK: - Protocol conformance
 extension RouterSpy: JournalRouting {
 
-    func showEvent(id: String) {
-        calls.append("event \(id)")
+    func showEvent(id: String, spaceId: String?) {
+        calls.append("event \(id)" + (spaceId.map { " in \($0)" } ?? ""))
     }
 
     func showInbox() {
         calls.append("inbox")
     }
 
-    func showItem(itemId: String, databaseKey: String?) {
-        calls.append("item \(itemId) \(databaseKey ?? "-")")
+    func showItem(itemId: String, databaseKey: String?, spaceId: String?) {
+        calls.append("item \(itemId) \(databaseKey ?? "-")" + (spaceId.map { " in \($0)" } ?? ""))
     }
 
     func showPage(itemId: String, title: String) {

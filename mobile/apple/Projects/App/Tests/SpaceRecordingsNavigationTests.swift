@@ -21,19 +21,25 @@ final class SpaceRecordingsNavigationTests: XCTestCase {
     }
 
     @MainActor
-    func testARecordingOfASpaceOpensItsTranscriptAndTheTaskAndEventSheetsInTheSpaceButNotTheNotesOfTheEvent() {
+    func testARecordingOfASpaceOpensItsTranscriptTheNotesAndTheTaskAndEventSheetsInTheSpace() {
         let context = NavigationContext()
         let overview = SpaceStackSpy()
         context.register(overview, for: .overview)
         let router = AppRecordingsRouter(context: context, tab: .overview, space: "s1")
 
-        router.showTranscript(recordingId: "r1")
+        router.showTranscript(recordingId: "r1", spaceId: nil)
         router.showEvent(eventId: "e1")
         router.showNotes(eventId: "e1")
         router.showTask(taskId: "t1")
         router.showEventDetails(eventId: "e1")
 
-        XCTAssertEqual(overview.pushed, [.transcript(recordingId: "r1", tab: .overview, space: "s1")])
+        XCTAssertEqual(
+            overview.pushed,
+            [
+                .transcript(recordingId: "r1", tab: .overview, space: "s1"),
+                .notes(itemId: "e1", tab: .overview, space: "s1")
+            ]
+        )
         XCTAssertEqual(
             overview.sheets,
             [
@@ -47,5 +53,26 @@ final class SpaceRecordingsNavigationTests: XCTestCase {
             return target.opening
         }
         XCTAssertEqual(openings, [.page, .details, .details])
+    }
+
+    /// A row of the project's list may name its space; a row that names none, and a recording of the page of an
+    /// event, belong to the space of the screen.
+    @MainActor
+    func testARowOfTheListOfASpaceOpensInTheSpaceItNamesElseInTheScreensOwn() {
+        let context = NavigationContext()
+        let overview = SpaceStackSpy()
+        context.register(overview, for: .overview)
+        let router = AppRecordingsRouter(context: context, tab: .overview, space: "s1")
+
+        router.showTranscript(recordingId: "r1", spaceId: "s2")
+        router.showTranscript(recordingId: "r2", spaceId: nil)
+
+        XCTAssertEqual(
+            overview.pushed,
+            [
+                .transcript(recordingId: "r1", tab: .overview, space: "s2"),
+                .transcript(recordingId: "r2", tab: .overview, space: "s1")
+            ]
+        )
     }
 }

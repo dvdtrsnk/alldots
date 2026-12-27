@@ -58,10 +58,7 @@ private extension MailSpaceTaskSection {
         Button { send(.space(.openTaskForm(link.project))) } label: {
             HStack {
                 Image(systemName: "plus")
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(state.creatingTask ? "mail.space.task.creating" : "mail.space.task.add", bundle: .module)
-                    Text(verbatim: link.title).font(.footnote).foregroundStyle(Theme.Colors.secondaryText)
-                }
+                Text(verbatim: addText(link))
                 Spacer(minLength: 0)
             }
             .padding(Theme.Spacing.medium)
@@ -69,7 +66,13 @@ private extension MailSpaceTaskSection {
         }
         .buttonStyle(.plain)
         .disabled(state.creatingTask || state.writingLink)
-        .accessibilityIdentifier(MailIdentifiers.spaceTaskAdd)
+        .accessibilityIdentifier(MailIdentifiers.spaceTaskAdd + "." + link.project.projectId)
+    }
+
+    func addText(_ link: MailSpaceProjectView) -> String {
+        guard !state.creatingTask else { return String(localized: "mail.space.task.creating", bundle: .module) }
+        let format = String(localized: "mail.space.task.add", bundle: .module)
+        return String(format: format, locale: .current, link.title)
     }
 
     func place(_ task: MailSpaceMadeTask) -> String {

@@ -1214,14 +1214,16 @@ transcript's reads and writes go to `/api/spaces/<id>/api/...`, and `Authenticat
 audio the blob URL of the same tenant. `RecordingsState.readOnly`, `TranscriptState.readOnly` and `TranscriptState.inSpace`
 follow the member's `SpaceAccess`; the recorder and the transcript drop their writes for a viewer, whose screens show no
 recorder and no editing control. The Apple space overview always has its Recordings row (a space's Transcripts is on from
-its provisioning), the destinations `.recordings` and `.transcript` carry the space, and a space's transcript names its
-event without opening it. In an app with the screens of shared projects the person's own list of recordings
-(`MergedRecordingsRepository`) holds those of every shared project too, newest first and at most 100. A shared project
+its provisioning), the destinations `.recordings` and `.transcript` carry the space. On the iPhone and iPad the project
+row of a transcript opens a sheet of the projects for a person who may change it (`TranscriptProjectSheet`); a move that
+changes who sees the recording is asked about once the sheet is gone, and one of a recording between tenants, which
+copies its file, is said to be prepared while the transcript stays open. In an app with the screens of shared projects
+the person's own list of recordings (`MergedRecordingsRepository`) holds those of every shared project too, newest first and at most 100. A shared project
 that cannot be read is left out and named in `RecordingsState.unavailableProjects`, one without Transcripts unnamed, and
 a row names its space. The list is polled only in the tenants that have a recording in process. A recording of an event
 and an upload stay the person's. `TranscriptViewModel` can give a transcript, the person's own or a space's, a project
 (`TranscriptProjectFlow` over `SharedContent.catalog` and `SharedContent.moves`), offered to a member who writes, among
-the projects they may write to, and a move that changes who sees it asks first; no app screen offers the choice.
+the projects they may write to, and a move that changes who sees it asks first; the Mac offers no choice.
 
 An event of a space opens in the event sheet as a personal one does, with its Podrobnosti and its page, both over the
 space's models. `SpaceRoutes` serves the three routes of the page (`POST /api/events/pages/:ref`, the event's tasks and
@@ -1314,7 +1316,9 @@ its space. `SempHandoffCard.canOpenRun` is false when the list of the person's s
 then keeps its text and opens nothing. While that list cannot be read the run stays open to try. In the Apple app a run
 of a space that a request or a hand-off leads to opens inside the chat over the space's models (`SempRoute.run` with the
 space), and `SempChatPresenter.closeSpace(_:)` closes it when the space is lost, once it is the chat's top page: a page
-of the person's own over it stays until then, as *Apple routing* says of the tabs.
+of the person's own over it stays until then, as *Apple routing* says of the tabs. The hand-off card of the iPhone and
+iPad names the project alone. The routers of Semp, the diary and the recordings take the tenant of an item from the
+effect.
 
 A personal event moves into a space from its Podrobnosti sheet
 (`docs/adr/2026-12-21-mobile-a-personal-event-is-shared-into-a-space-from-its-details.md`): `HttpItemRepository` reads

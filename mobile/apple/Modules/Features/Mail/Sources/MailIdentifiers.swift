@@ -42,12 +42,13 @@ enum MailIdentifiers {
     static let replyAll = "mail.thread.replyAll"
     static let forward = "mail.thread.forward"
 
-    /// A project of a space the thread is linked to, with the menu that opens it and removes the link.
+    /// Followed by a dot and the project id: a project of a space the thread is linked to, with the menu that opens it
+    /// and takes the conversation out.
     static let spaceLink = "mail.thread.space.link"
     static let spaceLinkAdd = "mail.thread.space.link.add"
     static let spaceLinkOpen = "mail.thread.space.link.open"
     /// The project the server suggests, which a tap asks to add.
-    static let spaceLinkSuggestion = "mail.thread.space.link.suggestion"
+    static let spaceSuggested = "mail.thread.space.suggested"
     static let spaceLinkRemove = "mail.thread.space.link.remove"
     static let spacePicker = "mail.thread.space.picker"
     static let spacePickerClose = "mail.thread.space.picker.close"
@@ -55,6 +56,7 @@ enum MailIdentifiers {
     /// Followed by the project id.
     static let spacePickerProjectPrefix = "mail.thread.space.picker.project."
     static let spaceFailure = "mail.thread.space.failure"
+    /// Followed by a dot and the project id.
     static let spaceTaskAdd = "mail.thread.space.task.add"
     /// The task made last in the space, which it opens.
     static let spaceTaskMade = "mail.thread.space.task.made"
@@ -65,7 +67,7 @@ enum MailIdentifiers {
     static let spaceTaskHasDay = "mail.thread.space.task.hasDay"
     static let spaceTaskDay = "mail.thread.space.task.day"
     static let spaceTaskCreate = "mail.thread.space.task.create"
-    /// Each followed by the attachment id: the copy of an attachment into the space.
+    /// Each followed by the attachment id, a dot and the project id: the copy of an attachment into the space.
     static let attachmentCopyPrefix = "mail.thread.attachment.copy."
     static let attachmentCopyingPrefix = "mail.thread.attachment.copying."
     static let attachmentCopyOpenPrefix = "mail.thread.attachment.copyOpen."

@@ -18,6 +18,18 @@ final class RecordingsViewModelTests: XCTestCase {
     }
 
     @MainActor
+    func testTheSpaceOfARecordingReachesTheRouterAsItIs() async throws {
+        let router = RouterSpy()
+        let model = ScriptedRecordingsScreenModel(state: RecordingsState())
+        let viewModel = RecordingsViewModel(model: model, router: router)
+        model.emit(.openTranscript(recordingId: "r1", spaceId: "s1"))
+        model.emit(.openTranscript(recordingId: "r2", spaceId: nil))
+        let observer = Task { await viewModel.observe() }
+        defer { observer.cancel() }
+        try await eventually { router.calls == ["transcript:r1:s1", "transcript:r2"] }
+    }
+
+    @MainActor
     func testIntentsAreForwardedToTheModel() {
         let model = ScriptedRecordingsScreenModel(state: RecordingsState())
         let viewModel = RecordingsViewModel(model: model, router: RouterSpy())

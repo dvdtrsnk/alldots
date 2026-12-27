@@ -21,7 +21,10 @@ struct InboxSelectRow: View {
                         if let color = Color(hex: choice.color) {
                             Circle().fill(color).frame(width: 10, height: 10).accessibilityHidden(true)
                         }
-                        Text(choice.title(in: field.key)).lineLimit(1)
+                        HStack(spacing: 4) {
+                            Text(choice.title(in: field.key)).lineLimit(1)
+                            if choice.isShared { SharedProjectMark() }
+                        }
                         if choice.isNew {
                             Text("inbox.new", bundle: .module).font(.caption2.bold()).foregroundStyle(.green)
                         }
