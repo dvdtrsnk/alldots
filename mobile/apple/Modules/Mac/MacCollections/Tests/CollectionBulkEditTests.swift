@@ -22,4 +22,20 @@ final class CollectionBulkEditTests: XCTestCase {
         XCTAssertNil(table.changing("status", to: ["work"], on: "a", for: ["a", "b"]))
         XCTAssertNil(table.changing("missing", to: ["work"], on: "a", for: ["a", "b"]))
     }
+
+    func testASelectionWritesOnlyWhatEachRowMayTake() {
+        let rows = [("mine", false, false), ("root", true, true), ("below", true, false)].map { id, readOnly, shared in
+            CollectionRow(
+                id: id, title: id, group: nil, date: nil, subtitle: [], fileType: nil, spaceId: "s",
+                isShared: shared, readOnly: readOnly
+            )
+        }
+        let state = CollectionState(sections: [
+            CollectionSection(kind: .option, key: "home", label: "Home", color: nil, rows: rows)
+        ])
+        let ids = ["mine", "root", "below", "unloaded"]
+        XCTAssertEqual(state.editable(ids, "status"), ["mine", "unloaded"])
+        XCTAssertEqual(state.editable(ids, "tags"), ids)
+        XCTAssertEqual(state.editable(ids, "parent"), ["mine", "root", "unloaded"])
+    }
 }

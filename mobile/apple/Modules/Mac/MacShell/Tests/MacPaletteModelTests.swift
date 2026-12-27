@@ -99,7 +99,45 @@ final class MacPaletteModelTests: XCTestCase {
         XCTAssertNotNil(window.creating)
     }
 
+    // MARK: - Shared projects
+    func testAResultOfASharedProjectIsMarkedOrNamesItsProject() throws {
+        let (palette, _) = palette()
+        palette.query = "co"
+        search.publish(SearchState(phase: .results, groups: [
+            SearchGroup(type: .project, total: 2, results: [
+                shared("c", "Cottage", isShared: true), shared("r", "Roof", isShared: false)
+            ])
+        ]))
+        palette.store.sendNow(.retry)
+        let root = try row("result.project.c", in: palette)
+        XCTAssertTrue(root.isShared)
+        XCTAssertNil(root.subtitle)
+        let below = try row("result.project.r", in: palette)
+        XCTAssertFalse(below.isShared)
+        XCTAssertEqual(below.subtitle, "Cottage")
+    }
+
+    func testANewTabOfAResultIsInItsTenant() {
+        let (palette, window) = palette()
+        window.showSearch()
+        palette.query = "co"
+        search.publish(SearchState(phase: .results, groups: [
+            SearchGroup(type: .project, total: 1, results: [shared("c", "Cottage", isShared: true)])
+        ]))
+        palette.store.sendNow(.retry)
+        palette.press(.submit, .command)
+        palette.open(.project(id: "c", spaceId: "s"))
+        XCTAssertEqual(window.tabs.count, 2)
+    }
+
     // MARK: - Helpers
+    private func shared(_ id: String, _ title: String, isShared: Bool) -> SearchResult {
+        SearchResult(
+            key: id, itemId: id, threadId: nil, databaseKey: "projects", title: title, subtitle: [], snippet: nil,
+            journalType: nil, journalPeriod: nil, spaceId: "s", spaceName: "Cottage", isShared: isShared
+        )
+    }
+
     private func palette() -> (MacPaletteModel, MacWindowModel) {
         let models = ScriptedScreenModelFactory()
         models.search = { [search] in search }
