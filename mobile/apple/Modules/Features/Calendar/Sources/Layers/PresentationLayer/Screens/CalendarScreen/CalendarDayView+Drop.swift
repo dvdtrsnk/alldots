@@ -317,7 +317,9 @@ extension CalendarDayView {
                 if state.drag == nil, let row = taskRow(at: location) { return row.asItem(on: shownDay) }
                 guard state.drag == nil, let id = itemId(at: location),
                     let item = dayState(shownDay).items.first(where: { $0.id == id }) ?? heldItemOnDay(id),
-                    item.kind == .event || item.kind == .task || item.kind == .trace else { return nil }
+                    item.kind == .event || item.kind == .task || item.kind == .trace,
+                    item.calendarLock == nil
+                else { return nil }
                 return item
             },
             transfer: { CalendarItemTransfer($0, timezone: state.timezone) },
