@@ -23,6 +23,28 @@ The client contract says all three as well: it promised a sharing for any projec
 - ````` - `failure.reason` is `null` when nothing but a new try helps. ````` became ````` - `failure.reason` is `null` when nothing but a new try helps. One case is not told apart: an event already in its calendar whose later⏎  change waits for a sign-in (one that only its calendar changes, or a change of guests) ends the share as `no_progress` with the reason `null`. `````
 - ````` are the events among `shared.events` that stay in the owner's Google or⏎other connected calendar. ````` became ````` are the events among `shared.events` that stay in the owner's Google or⏎other connected calendar, without those still waiting to be saved there. `````
 
+## How fast the preview answers with many connected events (2026-12-26)
+
+Question: the preview was to answer within a second for a project of 5,000 items, whatever they are. Events of a connected calendar are read one by one, about 2 ms each, and 5,000 of them took 11 s on the Mac mini (measured for PR #2621, reported by the controller). What does the record ask for?
+
+- **One second with up to 300 such events among the 5,000 items, and the limit is named** (chosen; the second became three, see *Three seconds for the preview*). A project with more of them gets its answer later, and the answer is right. *One second for any 5,000 items* is rejected: it needs a second way to read the connected events in bulk, beside the one that decides for a single event, for a project hardly anybody has. *No number* is rejected: a preview that grew slow for ordinary projects would then break nothing.
+- No criterion and no other record repeats the number for the preview.
+
+Exact changes in `issues/items/sp-5ba81059-535d-4c56-b30e-f5b11f5880d3.md`:
+
+- ````` It answers within a second for a project of 5,000 items and changes nothing. ````` became ````` It answers within a second for a project of 5,000 items of which up to 300 are events of a connected calendar, and changes nothing. **Known limit:** such events are read one by one (about 2 ms each; 5,000 of them took 11 s on the Mac mini). `````
+
+## Three seconds for the preview (2026-12-27)
+
+Question: with 300 events of a connected calendar among its 5,000 items the preview took 2.1 s on the Mac mini (measured for PR #2621, reported by the controller), not the second the record asked for. Is the code to become faster or the number to change?
+
+- **Three seconds, with the measured time beside it** (chosen). The preview is asked once, before a sharing that itself takes longer, and nothing is written while it runs. *One second* is rejected: it needs a second way to read a project in bulk beside the one that decides what may be shared, and two ways can disagree. The number of connected events and the known limit stay.
+- The client contract and the records of the apps name no time for the preview.
+
+Exact changes in `issues/items/sp-5ba81059-535d-4c56-b30e-f5b11f5880d3.md`:
+
+- ````` It answers within a second for a project of 5,000 items of which up to 300 are events of a connected calendar, and changes nothing. ````` became ````` It answers within three seconds for a project of 5,000 items of which up to 300 are events of a connected calendar (measured 2.1 s on the Mac mini), and changes nothing. `````
+
 ## Actor and model
 
-Actor: claude-delegated-by-david, in thr_i2njp3g943 for the controller thr_47nas5ebvw. Model: claude-opus-5-6. Date: 2026-12-26.
+Actor: claude-delegated-by-david, in thr_i2njp3g943 for the controller thr_47nas5ebvw. Model: claude-opus-5-6. Date: 2026-12-26, *Three seconds for the preview* 2026-12-27.

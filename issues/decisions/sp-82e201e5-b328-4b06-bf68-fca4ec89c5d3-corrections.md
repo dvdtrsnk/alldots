@@ -37,6 +37,29 @@ Exact changes in `issues/items/sp-01b69e94-1796-4eed-8b73-12f6a153c2ce.md`:
 
 - ````` below it the subproject and `projectMail.addedBy %@` when somebody else added it. Empty: ````` became ````` below it the subproject, and `projectMail.addedBy %@` when the row has an `addedByName`, which stays `null` until the server's list row names who added it. Empty: `````
 
+## What the feature modules get besides the cases (2026-12-26)
+
+Question: step 7 and *Touches* gave the feature modules only the cases that the compiler asks for, while step 5b has the screens disable their buttons, and steps 5 and 5a need the search of the person's own people and a record nobody can edit. Which work in the feature modules belongs here? Asked by the controller during the review of PR #2616.
+
+- **The cases and four named additions** (chosen): the buttons and the names of the blocking events, the read-only editor of the notes, the hook from a cell to the item page, the search of the person's own people. *Only the cases* is rejected: the logic of this issue would be there and a button that does nothing, or an editor that takes text the server refuses, would stand in front of it until the next issue. *Anything the steps need* is rejected: it has no end, and the screens belong to sp-01b69e94-1796-4eed-8b73-12f6a153c2ce and sp-84bd84f8-1812-40cb-a373-a219e9327689.
+- Those two records say what is there when they start. The view of the blocking events has the name it was built with, `SharingBlockedEvents`.
+
+Exact changes in `issues/items/sp-82e201e5-b328-4b06-bf68-fca4ec89c5d3.md`:
+
+- ````` - The feature modules get only the new exhaustive cases, so that everything compiles. ````` became ````` - The feature modules get the new exhaustive cases, so that everything compiles, and besides them exactly this:⏎  - `Sharing`, `MacSharing`: Continue, End and the trash are disabled while events are in the way, and the names of the blocking events stand under the message (`SharingBlockedEvents`; `sharing.event.untitled` for one without a name).⏎  - `MacNotes`: the editor is read-only for a shared record.⏎  - `MacCollections`: the hook that leads from a cell of a collection to the item page of a shared record.⏎  - `MacTasks`: the search of the person's own people. `````
+- ````` - apple/Modules/{Features,Mac}: only cases that the compiler asks for; apple/Modules/Core/ItemMoves, ````` became ````` - apple/Modules/{Features,Mac}: the cases that the compiler asks for and the four additions of step 7; apple/Modules/Core/ItemMoves, `````
+- ````` - Screens and texts: sp-01b69e94 ````` became ````` - Screens and texts, but for what steps 5b and 7 name: sp-01b69e94 `````
+
+Exact changes in `issues/items/sp-01b69e94-1796-4eed-8b73-12f6a153c2ce.md`:
+
+- ````` one view `SharingBlockingEvents` for all three places: ````` became ````` one view `SharingBlockedEvents` for all three places. It exists: sp-82e201e5-b328-4b06-bf68-fca4ec89c5d3 shows the names of the events with it under the message and disables Continue, End and the trash meanwhile. This issue makes the rows and the three places what the table says: `````
+
+Exact changes in `issues/items/sp-84bd84f8-1812-40cb-a373-a219e9327689.md`:
+
+- ````` its documents in Quick Look, "Remove from the project…" with `canRemove`. The keys and menu commands that edit, delete or duplicate do nothing on it. ````` became ````` its documents in Quick Look, "Remove from the project…" with `canRemove`. The keys and menu commands that edit, delete or duplicate do nothing on it. Two parts exist from sp-82e201e5-b328-4b06-bf68-fca4ec89c5d3: the read-only editor of the notes (`MacNotes`) and the hook that leads from a cell of a collection to the item page of a shared record (`MacCollections`). `````
+- ````` have the heading "Yours only" and the question of sp-01b69e94-1796-4eed-8b73-12f6a153c2ce, step 4. **Trap:** ````` became ````` have the heading "Yours only" and the question of sp-01b69e94-1796-4eed-8b73-12f6a153c2ce, step 4. The details (`MacTasks`) send the search of the person's own people already, from sp-82e201e5-b328-4b06-bf68-fca4ec89c5d3. **Trap:** `````
+- ````` As step 4b of sp-01b69e94-1796-4eed-8b73-12f6a153c2ce, in `Mac/MacSharing/Sources/Sheet/`: the sentence ````` became ````` As step 4b of sp-01b69e94-1796-4eed-8b73-12f6a153c2ce, in `Mac/MacSharing/Sources/Sheet/`, where sp-82e201e5-b328-4b06-bf68-fca4ec89c5d3 shows the names of the events (`SharingBlockedEvents`) and disables Continue, End and the trash already: the sentence `````
+
 ## Actor and model
 
 Actor: claude-delegated-by-david, in thr_i2njp3g943 for the controller thr_47nas5ebvw. Model: claude-opus-5-6. Date: 2026-12-26.
