@@ -128,8 +128,12 @@
   `BYPASSRLS`, superuser or table ownership; `SET row_security = off`; a permissive
   policy that widens visibility; one query reading several tenants' rows; one transaction
   that works in two tenants. The last has one exception,
-  `projectTransfer/moveBetweenOwnTenants.ts`, whose tenants both belong to the owner of
-  the transfer it locks. Outside tests and `testSupport/`, it and `db/pool.ts` are the
+  `projectTransfer/moveBetweenOwnTenants.ts`. It takes every tenant from the transfer it
+  locks, enters each at most once and holds, under lock, the right of the transfer's
+  person in each: for the move of a whole project the personal tenant and the space of
+  its owner; for the move of a single item (direction `item`) the person's personal tenant
+  and a space, which they own, or into which they move as an active editor, or their
+  personal tenant and two spaces they both own. Any other use of it is critical. Outside tests and `testSupport/`, it and `db/pool.ts` are the
   only code that sets `app.tenant_id`; a third place is critical.
 - A `SECURITY DEFINER` function that reads or writes a tenant table without confining
   itself to `app_current_tenant()` (filtering by it, or verifying the referenced row's
