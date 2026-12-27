@@ -39,6 +39,7 @@ describe("the classification of writing routes", () => {
         () => resolveModuleRuleKinds(moduleRegistry),
         createGenericApplicationService(pool, resolver),
         resolver,
+        () => {},
       ),
     ];
     writing = routes.filter((route) => route.method !== "GET").map((route) => `${route.method} ${route.path}`);

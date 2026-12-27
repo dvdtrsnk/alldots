@@ -814,14 +814,18 @@ export async function recordCalendarAccountFailure(
   });
 }
 
-/** Enqueues a pass for every due account of every active tenant, each tenant in its own scope. */
+/** Enqueues a pass for every due account of every active personal tenant, each tenant in its own scope. */
 export async function handleCalendarAccountSyncSweepTask(pool: Pool): Promise<void> {
-  await forEachActiveTenant(pool, async () => {
-    const due = await withTransaction(pool, (client) =>
-      listCalendarAccountsDueForSync(client, CALENDAR_SYNC_DUE_AFTER_SECONDS),
-    );
-    for (const accountItemId of due) await enqueueCalendarAccountSync(pool, accountItemId);
-  });
+  await forEachActiveTenant(
+    pool,
+    async () => {
+      const due = await withTransaction(pool, (client) =>
+        listCalendarAccountsDueForSync(client, CALENDAR_SYNC_DUE_AFTER_SECONDS),
+      );
+      for (const accountItemId of due) await enqueueCalendarAccountSync(pool, accountItemId);
+    },
+    { personalOnly: true },
+  );
 }
 
 const accountIdSchema = z.uuid();

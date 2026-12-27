@@ -8,6 +8,7 @@ import {
   markAllNotificationsRead,
   type NotificationRow,
 } from "./notificationsStore.js";
+import { leaveOutFailedSpace } from "./failedSpace.js";
 
 /** A notification of a user and the space it lives in; `null` for their personal tenant. */
 export type UserNotification = NotificationRow & { spaceId: string | null };
@@ -42,10 +43,16 @@ function mergeOrdered<T>(lists: readonly (readonly T[])[], compare: (a: T, b: T)
   }
 }
 
-/** The user's unread notifications of their personal tenant and of every space they are an active member of. */
+/**
+ * The user's unread notifications of their personal tenant and of every space they are an active member of; a space
+ * that cannot be read is logged and left out.
+ */
 export async function listUnreadNotificationsAcrossTenants(pool: Pool, userId: string): Promise<UserNotification[]> {
-  const perTenant = await acrossUserTenants(pool, userId, () =>
-    withTransaction(pool, (client) => listUnreadNotificationsForUser(client, userId)),
+  const perTenant = await acrossUserTenants(
+    pool,
+    userId,
+    () => withTransaction(pool, (client) => listUnreadNotificationsForUser(client, userId)),
+    leaveOutFailedSpace,
   );
   return mergeOrdered(
     perTenant.map(({ tenant, value }) => value.map((notification) => ({ ...notification, spaceId: tenant.spaceId }))),

@@ -881,7 +881,9 @@ decides what is pushed is always their own, read in their personal tenant.
   `acrossUserTenants` (`tenancy/userTenants.ts`) runs a function in the personal tenant, then in each space of the
   user's `active` memberships under `runInSpace` with that user as the member, and `inPersonalTenantOf` runs one in
   the personal tenant. The user comes from the session or from the notification a job was given, never from a payload
-  field. No query reads two tenants.
+  field. No query reads two tenants. A failure in one tenant fails the work, unless the caller takes it with
+  `onFailure` because it can say which tenant failed: the badge counts and `GET /api/notifications/unread` log a space
+  that fails and answer the others (a failure of the personal tenant still fails them).
 - **List and read state.** `GET /api/notifications/unread` and `/resolved` read one tenant at a time and merge in the
   order and within the limit the personal-only routes use, and `POST /api/notifications/mark-all-read` marks in each
   tenant in its own transaction (`notifications/userNotifications.ts`). Every entry names its `spaceId`, `null` for the
@@ -938,7 +940,9 @@ decides what is pushed is always their own, read in their personal tenant.
   It runs the work in each active tenant's own scope, one tenant after another, starting at a
   rotating offset. When one tenant fails, the others still run. Failures are logged by error class
   name only and rethrown afterwards as one `AggregateError`, so the job is retried. Suspended,
-  provisioning and deleting tenants are skipped. Calling the helper from a tenant scope throws.
+  provisioning and deleting tenants are skipped. Calling the helper from a tenant scope throws. With `personalOnly` it
+  visits personal tenants alone: the mail and calendar account sweeps, the live-sync discovery and the mailbox checks
+  of the observability tick, as a space has no account.
 - Deploy-time per-tenant work (provisioning and keeping tenant data current) uses
   `forEachMaintainedTenant` (`tenancy/provisionTenant.ts`). It visits `provisioning`, `active` and
   `suspended` tenants, never `deleting` ones.
