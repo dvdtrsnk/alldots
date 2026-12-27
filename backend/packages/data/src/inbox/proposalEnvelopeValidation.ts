@@ -15,6 +15,8 @@ import { parseJournalPeriodKey } from "../journal/journalPeriods.js";
 import * as databasesStore from "../chokePoint/databasesStore.js";
 import * as propertiesStore from "../chokePoint/propertiesStore.js";
 import { pageContentV2Schema } from "./proposalEnvelope.js";
+import { SPACE_CONFIRM_DATABASES } from "./proposalSpaceFit.js";
+import { listOwnSharedProjectIds } from "../projects/ownSharedProjects.js";
 import { getItemsByIds } from "../chokePoint/itemsStore.js";
 import { assertSelectValuesKnown } from "../chokePoint/itemWrites.js";
 
@@ -81,7 +83,26 @@ export async function assertValidV2PageContent(
   }
 }
 
-/** `relations` keys must be relation properties of the target, with unique, linkable target ids. */
+/**
+ * The project of a new task, event, person or company may be a shared project its person owns, which is no item of
+ * this tenant; it stands alone, as the confirmation writes into that one.
+ */
+async function sharedProjectTargets(
+  client: PoolClient,
+  targetDatabaseId: string,
+  relationKey: string,
+  targetItemIds: readonly string[],
+): Promise<ReadonlySet<string>> {
+  const database = await databasesStore.getDatabase(client, targetDatabaseId);
+  const fields = database?.key ? SPACE_CONFIRM_DATABASES.get(database.key) : undefined;
+  if (fields?.projectRelation !== relationKey || targetItemIds.length !== 1) return new Set();
+  return new Set((await listOwnSharedProjectIds(client)).map((project) => project.projectId));
+}
+
+/**
+ * `relations` keys must be relation properties of the target, with unique, linkable target ids, or for a new record a
+ * shared project (`sharedProjectTargets`).
+ */
 export async function assertValidEnvelopeRelations(
   client: PoolClient,
   targetDatabaseId: string,
@@ -100,7 +121,12 @@ export async function assertValidEnvelopeRelations(
     if (new Set(targetItemIds).size !== targetItemIds.length) {
       throw new ValidationError(`Proposal relations for '${key}' list the same target more than once`, { field: key });
     }
+    const shared =
+      callerItemId === undefined
+        ? await sharedProjectTargets(client, targetDatabaseId, key, targetItemIds)
+        : new Set<string>();
     for (const targetItemId of targetItemIds) {
+      if (shared.has(targetItemId)) continue;
       await assertRelationTargetLinkableWithClient(client, {
         relationPropertyId: property.id,
         targetItemId,

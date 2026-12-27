@@ -279,6 +279,15 @@ export interface RecomputeLastContactOptions extends LastContactClockOptions {
   includeTrashedPerson?: boolean;
 }
 
+async function hasSharedCopy(client: PoolClient, personId: string): Promise<boolean> {
+  const { rows } = await client.query(
+    `SELECT 1 FROM project_transfer_copies
+      WHERE tenant_id = app_tenant_default() AND kind = 'person' AND original_id = $1 LIMIT 1`,
+    [personId],
+  );
+  return rows.length > 0;
+}
+
 /**
  * One transaction under the person row lock; writes only when the value changes, and leaves the person's `version` and
  * `updated_at` as they are, since a derived value is no edit. A missing person is a no-op, and so
@@ -303,10 +312,13 @@ export async function recomputePersonLastContact(
     const floor = person.computed[LAST_CONTACT_FLOOR_KEY];
     // Only a copy in a space has a floor that counts: in a personal tenant the person is nobody's copy.
     const least = typeof floor === "string" && (await getTenantKind(client)) === "space" ? floor : null;
-    const derived = latest?.date ?? null;
-    const next = least !== null && (derived === null || derived < least) ? least : derived;
     const stored = person.properties[LAST_CONTACT_PROPERTY_KEY];
     const current = typeof stored === "string" ? stored : null;
+    // A person copied into a shared project may have their latest Event or Transcript there, so their date does not go
+    // back. The recompute an app module's switch queues is not held, as it takes away a hidden recording's date.
+    const held = !options.includeTrashedPerson && (await hasSharedCopy(client, personId)) ? current : null;
+    const derived = [latest?.date, held, least].filter((date) => typeof date === "string").sort();
+    const next = derived.at(-1) ?? null;
     if (next === current) return;
     if (person.deletedAt) {
       await setTrashedItemProperty(client, sources.peopleDatabaseId, personId, LAST_CONTACT_PROPERTY_KEY, next, {

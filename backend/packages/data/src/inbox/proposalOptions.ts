@@ -18,6 +18,8 @@ import { getInboxCatalogs } from "./inboxCatalogs.js";
 import type { ProposalActionConfig } from "./proposalActions.js";
 import { readAiProposal, parseStoredProposalEnvelope, type ProposalEnvelope } from "./proposalEnvelope.js";
 import { parseUserOverrides, type UserOverrides } from "./proposalOverrides.js";
+import { planSpaceConfirmation } from "./proposalSpaceFit.js";
+import type { OwnSharedProjectEntry } from "../projects/ownSharedProjects.js";
 import { effectiveStepRelations, selectActiveSteps } from "./proposalStepGraph.js";
 
 // The choices a card's picker offers for one field (`GET /api/proposals/:id/options`). Read-only.
@@ -41,6 +43,8 @@ export interface ProposalOption {
   hint?: string;
   suggested: boolean;
   none?: true;
+  /** On the choices of `project` alone: the space of a shared project, `null` for one of the person's own. */
+  spaceId?: string | null;
 }
 
 interface FieldSpec {
@@ -154,13 +158,23 @@ interface RankedOption {
   edges: number;
 }
 
+/** Whether the card may be confirmed into a space, so a shared project can be chosen for it. */
+async function fitsSpace(client: PoolClient, card: ItemRow, envelope: ProposalEnvelope | null): Promise<boolean> {
+  if (envelope?.entityKind !== "database") return false;
+  const target = await databasesStore.getDatabase(client, envelope.target);
+  return (
+    planSpaceConfirmation({ kind: card.properties.kind, envelope, targetDatabaseKey: target?.key ?? null }) !== null
+  );
+}
+
 /**
  * The picker choices of `field` for the card, in display order: current value, then the assistant's suggestion
  * (`aiProposal`), then by edge usage, then by name. The none choice is last for `project`/`company`, absent
  * otherwise. A trashed or archived target is listed only as the current value, `disabled`; a `done`
  * project only as the current value or with `includeDone`. A system module's project (Email, Calendar), which the
  * Projects collection hides, is listed only as the current value, except for `mcpProjects`. Steps that would create an item in the field's database
- * are listed by `ref`. An item a disabled app module hides is never listed. Read-only, unlocked; unknown, trashed and
+ * are listed by `ref`. An item a disabled app module hides is never listed. `sharedProjects`, the ones the person owns,
+ * are choices of `project` on a card that may be confirmed into a space. Read-only, unlocked; unknown, trashed and
  * other-tenant cards (RLS) are all `NotFoundError`.
  */
 export async function listProposalOptions(
@@ -170,6 +184,7 @@ export async function listProposalOptions(
   field: ProposalOptionField,
   locale: string,
   includeDone: boolean,
+  sharedProjects: readonly OwnSharedProjectEntry[],
 ): Promise<ProposalOption[]> {
   const card = await itemsStore.getItemById(client, config.processingProposalsDatabaseId, proposalId);
   if (!card || card.deletedAt) throw new NotFoundError(`Processing proposal ${proposalId} not found`);
@@ -273,6 +288,26 @@ export async function listProposalOptions(
     });
   }
 
+  if (field === "project" && (await fitsSpace(client, card, effective))) {
+    for (const project of sharedProjects) {
+      const isCurrent = current.itemIds.has(project.projectId);
+      if (!isCurrent && project.status === "done" && !includeDone) continue;
+      const isSuggested = suggested.itemIds.has(project.projectId);
+      ranked.push({
+        option: {
+          id: project.projectId,
+          label: project.name,
+          ...(project.color === null ? {} : { color: project.color }),
+          disabled: false,
+          suggested: isSuggested,
+          spaceId: project.spaceId,
+        },
+        rank: isCurrent ? 0 : isSuggested ? 1 : 2,
+        edges: 0,
+      });
+    }
+  }
+
   const collator = new Intl.Collator(manifestLocale);
   ranked.sort(
     (a, b) =>
@@ -281,7 +316,9 @@ export async function listProposalOptions(
       collator.compare(a.option.label, b.option.label) ||
       (a.option.id ?? a.option.ref ?? "").localeCompare(b.option.id ?? b.option.ref ?? ""),
   );
-  const options = ranked.map(({ option }) => option);
+  const options = ranked.map(({ option }) =>
+    field === "project" ? { ...option, spaceId: option.spaceId ?? null } : option,
+  );
   if (!spec.none) return options;
   const none: ProposalOption = {
     id: null,
@@ -289,6 +326,7 @@ export async function listProposalOptions(
     disabled: false,
     suggested: false,
     none: true,
+    ...(field === "project" ? { spaceId: null } : {}),
   };
   return [...options, none];
 }

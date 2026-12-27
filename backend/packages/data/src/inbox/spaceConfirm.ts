@@ -2,7 +2,10 @@ import { randomUUID } from "node:crypto";
 import type { Pool, PoolClient } from "pg";
 import { CORE_TASK_NAMES, enqueueJob } from "@alldots/queue";
 import { getDatabase } from "../chokePoint/databasesStore.js";
+import { getItemById } from "../chokePoint/itemsStore.js";
 import { updateItemWithClient } from "../chokePoint/itemWrites.js";
+import { listOwnSharedProjectIds } from "../projects/ownSharedProjects.js";
+import { effectiveStepRelations, selectActiveSteps } from "./proposalStepGraph.js";
 import { withTransaction } from "../db/pool.js";
 import { ChokePointError, ConflictError, ValidationError } from "../errors.js";
 import {
@@ -237,6 +240,35 @@ export async function finishSpaceConfirmation(
   if (attempt !== null) return finishAttempt(pool, attempt, input.call);
   if (card.properties.status !== "confirmed") throw attemptGoneError();
   return withIdempotentTransaction(pool, input.call, itemCodec, async () => card);
+}
+
+/**
+ * Where a plain confirmation of the card goes when its project is a shared one of the person's: the space of the first
+ * step that names one, the primary step first. `null` for any other card, one no longer `proposed` included.
+ */
+export async function sharedDestinationOfCard(pool: Pool, proposalId: string): Promise<SpaceDestination | null> {
+  return withTransaction(pool, async (client) => {
+    const shared = new Map((await listOwnSharedProjectIds(client)).map((p) => [p.projectId, p.spaceId]));
+    if (shared.size === 0) return null;
+    const card = await getItemById(
+      client,
+      await requireDatabaseIdByModuleId(client, PROCESSING_PROPOSALS_MODULE_ID),
+      proposalId,
+    );
+    if (!card || card.deletedAt || card.properties.status !== "proposed") return null;
+    const envelope = parseStoredProposalEnvelope(card.properties.proposal, card.id);
+    if (!envelope || "unknownKind" in envelope) return null;
+    const relations = envelope.operations
+      ? selectActiveSteps(envelope.operations)
+          .sort((a, b) => Number(b.role === "primary") - Number(a.role === "primary"))
+          .map(effectiveStepRelations)
+      : [envelope.relations ?? {}];
+    for (const target of relations.flatMap((held) => [...(held.project ?? []), ...(held.projects ?? [])])) {
+      const spaceId = typeof target === "string" ? shared.get(target) : undefined;
+      if (typeof target === "string" && spaceId !== undefined) return { spaceId, projectId: target };
+    }
+    return null;
+  });
 }
 
 export interface ConfirmIntoSpaceInput {

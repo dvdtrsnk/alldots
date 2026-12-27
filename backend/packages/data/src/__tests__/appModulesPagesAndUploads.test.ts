@@ -144,6 +144,7 @@ describe.each(APP_MODULES_WITH_DATABASES)("the app module $key", ({ key }) => {
             field,
             "en",
             false,
+            [],
           );
         }),
       );

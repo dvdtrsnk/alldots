@@ -21,7 +21,8 @@ import {
 } from "./proposalActions.js";
 import type { ProposalEntityKind } from "./proposalEnvelope.js";
 import type { KeptItem } from "./undoConfirmedProposal.js";
-import { confirmProposalIntoSpace, finishSpaceConfirmation } from "./spaceConfirm.js";
+import { confirmProposalIntoSpace, finishSpaceConfirmation, sharedDestinationOfCard } from "./spaceConfirm.js";
+import { readOwnSharedProjects } from "../projects/ownSharedProjects.js";
 import type { SpaceDestination } from "./spaceConfirmItems.js";
 import { CardInSpaceSignal } from "./spaceConfirmMark.js";
 import { reopenProposalFromSpace } from "./spaceReopen.js";
@@ -196,7 +197,7 @@ export function createConfirmProposalRouteHandler(pool: Pool) {
     const body = bodyObject(ctx.body);
     const credential = parseConfirmCredential(body);
     const ifVersion = parseIfVersion(body);
-    const destination = parseSpaceDestination(body);
+    const destination = parseSpaceDestination(body) ?? (await sharedDestinationOfCard(pool, proposalId)) ?? undefined;
     const actingUserId = ctx.identity?.user.id;
     const call: IdempotentCall = {
       key: idempotencyKeyOf(ctx),
@@ -630,6 +631,7 @@ export function createProposalOptionsRouteHandler(pool: Pool) {
       throw new ValidationError(`'includeDone' must be ${INCLUDE_DONE_VALUE} when present`, { field: "includeDone" });
     }
     const locale = ctx.identity?.user.locale ?? "en";
+    const sharedProjects = field === "project" ? await readOwnSharedProjects(pool) : [];
     const options = await withTransaction(pool, async (client) =>
       listProposalOptions(
         client,
@@ -638,6 +640,7 @@ export function createProposalOptionsRouteHandler(pool: Pool) {
         field,
         locale,
         includeDone !== null,
+        sharedProjects,
       ),
     );
     return { status: 200, body: { options } };

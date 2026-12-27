@@ -276,6 +276,7 @@ export {
   createTranscriptEventCard,
   matchTranscriptToEvent,
   readEventRecommendationContext,
+  recordingOverlapsSharedEvent,
   type AmbiguousTranscriptEventMatch,
   type EventRecommendation,
   type EventRecommendationContext,
@@ -618,6 +619,8 @@ export {
   type ProposalRelationCatalogEntry,
 } from "./inbox/proposalWorkspaceContext.js";
 export { buildTargetCatalog, type TargetCatalog } from "./inbox/proposalTargetCatalog.js";
+export { SPACE_CONFIRM_DATABASES } from "./inbox/proposalSpaceFit.js";
+export { readOwnSharedProjects, type OwnSharedProjectEntry } from "./projects/ownSharedProjects.js";
 export {
   MAX_PROPOSAL_OPERATIONS,
   listOpenRecognitionTargets,
