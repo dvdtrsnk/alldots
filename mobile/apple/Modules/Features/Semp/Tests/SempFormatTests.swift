@@ -108,10 +108,10 @@ final class SempFormatTests: XCTestCase {
                 errorCode: code
             )
         }
-        XCTAssertEqual(card(.done).title, "Work in a space is done")
-        XCTAssertEqual(card(.failed).title, "Work in a space failed")
-        XCTAssertEqual(card(.done, space: "Family", project: "Holiday").place, "Family \u{00B7} Holiday")
-        XCTAssertEqual(card(.done, space: "Family").place, "Family")
+        XCTAssertEqual(card(.done).title, "Work in a shared project is done")
+        XCTAssertEqual(card(.failed).title, "Work in a shared project failed")
+        XCTAssertEqual(card(.done, space: "Family", project: "Holiday").place, "Holiday")
+        XCTAssertNil(card(.done, space: "Family").place)
         XCTAssertNil(card(.done).place)
         let reasons = [
             "budgetExceeded": "The AI budget is used up.",
@@ -129,8 +129,8 @@ final class SempFormatTests: XCTestCase {
             "approval.outcome.executed": "Approved and done",
             "approval.outcome.rejected": "Rejected",
             "approval.outcome.conflict": "Not done: the data changed meanwhile",
-            "handoff.outcome.done": "Work in a space is done",
-            "handoff.outcome.error": "Work in a space failed"
+            "handoff.outcome.done": "Work in a shared project is done",
+            "handoff.outcome.error": "Work in a shared project failed"
         ]
         for (key, text) in texts { XCTAssertEqual(SempSystemText.text(for: key), text) }
         XCTAssertNil(SempSystemText.text(for: "something.new"))

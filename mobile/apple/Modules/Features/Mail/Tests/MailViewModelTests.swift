@@ -117,6 +117,35 @@ final class MailViewModelTests: XCTestCase {
         XCTAssertEqual(router.calls, ["compose reply e1 m1", "task k1", "file f1", "space s1 project p1"])
     }
 
+    @MainActor
+    func testTheQuestionIsRepublishedAndTheSuggestionTheRetryAndARemovalSendNoConfirmation() async throws {
+        let root = MailSpaceProjectView(project: MailSpaceProjectRef(spaceId: "s1", projectId: "p1"))
+        let subproject = MailSpaceProjectView(project: MailSpaceProjectRef(spaceId: "s1", projectId: "p2"))
+        let suggested = MailSpaceProjectView(project: MailSpaceProjectRef(spaceId: "s2", projectId: "p3"))
+        let preview = MailSharePreview(messages: 2, attachments: 0, attachmentBytes: 0, attachmentsKnown: true)
+        for question in [MailShareQuestion(project: suggested), MailShareQuestion(project: suggested, preview: preview)] {
+            let model = ScriptedMailThreadScreenModel(
+                state: MailThreadState(
+                    space: MailThreadSpaceState(links: [root, subproject], suggested: suggested, question: question)
+                )
+            )
+            let viewModel = MailThreadViewModel(model: model, router: MailRouterSpy())
+            XCTAssertEqual(viewModel.state.space.question, question)
+
+            viewModel.send(.space(.link(spaceId: "s2", projectId: "p3")))
+            viewModel.send(.space(.retryProjects))
+            viewModel.send(.space(.unlink(subproject.project)))
+            XCTAssertEqual(
+                model.actions,
+                [
+                    .space(.link(spaceId: "s2", projectId: "p3")),
+                    .space(.retryProjects),
+                    .space(.unlink(MailSpaceProjectRef(spaceId: "s1", projectId: "p2")))
+                ]
+            )
+        }
+    }
+
     // MARK: - Compose
     @MainActor
     func testComposeForwardsIntentsAndRequestsToCloseOnTheEffect() async throws {

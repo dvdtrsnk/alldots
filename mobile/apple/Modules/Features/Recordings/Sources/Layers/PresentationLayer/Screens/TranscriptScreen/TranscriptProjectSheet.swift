@@ -37,21 +37,20 @@ struct TranscriptProjectSheet: View {
 private extension TranscriptProjectSheet {
 
     @ViewBuilder var content: some View {
-        switch picker.phase {
+        switch TranscriptProjectContent(picker, search: query, currentId: currentProjectId) {
         case .loading:
             StatusView(.loading)
-        case .error:
+        case .failure:
             StatusView(
                 .failure(message: Text("transcript.project.failed", bundle: .module), retry: { send(.retry) })
             )
-        case .ready:
-            list
+        case .options(let options):
+            list(options)
         }
     }
 
-    var list: some View {
-        let options = TranscriptProjectOption.options(picker.projects, search: query, currentId: currentProjectId)
-        return List {
+    func list(_ options: [TranscriptProjectOption]) -> some View {
+        List {
             ForEach(options) { option in row(option) }
             if options.count == 1 && !query.trimmingCharacters(in: .whitespaces).isEmpty {
                 Text("transcript.project.noMatch", bundle: .module).foregroundStyle(Theme.Colors.secondaryText)
@@ -83,6 +82,23 @@ private extension TranscriptProjectSheet {
     func name(_ option: TranscriptProjectOption) -> Text {
         guard let path = option.path else { return Text("transcript.project.none", bundle: .module) }
         return Text(verbatim: path)
+    }
+}
+
+// MARK: - Content
+/// What the sheet shows of `picker` for the text `search`.
+enum TranscriptProjectContent: Equatable {
+
+    case loading
+    case failure
+    case options([TranscriptProjectOption])
+
+    init(_ picker: TranscriptProjectPicker, search: String, currentId: String?) {
+        self = switch picker.phase {
+        case .loading: .loading
+        case .error: .failure
+        case .ready: .options(TranscriptProjectOption.options(picker.projects, search: search, currentId: currentId))
+        }
     }
 }
 
