@@ -1157,7 +1157,7 @@ fallback, from `GET /api/sync/changes` (_Live updates_), and hands it to `Offlin
 failed read make everything stale. The connect still raises every topic.
 
 A shared space's content is kept apart from the personal tenant's
-(`docs/adr/2026-12-26-mobile-a-space-serves-its-projects-mail-and-removed-content-is-deleted.md`). An `ApiRequest`
+(`docs/adr/2026-12-26-mobile-space-content-follows-a-returned-project.md`). An `ApiRequest`
 (`shared/data`) carries its tenant, `space`, `null` for the personal one; its `path` is always the personal form, so the
 offline set, the queue and the app module tables decide on the inner `/api/...` path, and only the request that goes out
 is `/api/spaces/<spaceId>` + path (`AuthenticatedApi.inSpace`). A request of a family that stays personal (`SpaceRoutes`)
@@ -1547,9 +1547,10 @@ the item of a collection or a page) and with `GET /api/events/<id>/bindings`, wh
 (`OfflineRoutes`) so that it is answered without a connection. A locked event is not moved, resized, cut or deleted, and
 the fields its calendar holds are not edited; the Podrobnosti sheet lets them be edited only once the bindings are known
 to allow it. A change of the item itself is queued, so the server's `403 calendar_event_locked` can come only when it is
-replayed: the space's `SpaceAccess` counts it (`lockRefusals`, by the event the server names, the series' master for an
-occurrence) without ending the member's right to write, the open sheet of that event says why
-(`ItemDetailsState.refusal`) and reads the event again, and the refused change drops back to the server's value.
+replayed: the space's `SpaceAccess` counts it (`lockRefusals`) under the item ID in the refused request's path, without
+ending the member's right to write. An open sheet looking up that ID shows the refusal and reads the event again; an
+occurrence's ID need not be its series master, which the sheet uses for its lookup. The refused change drops back to
+the server's value.
 
 ## The project tree
 
