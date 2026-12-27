@@ -1,5 +1,6 @@
 import CoreKit
 import Foundation
+import ItemMoves
 import MacKit
 import SwiftUI
 
@@ -16,6 +17,23 @@ extension View {
                 dismiss: { store.send(.project(.dismissCloseOffer)) }
             ))
             .modifier(WriteFailureAlert(store: store))
+            .modifier(MoveQuestion(store: store))
+    }
+}
+
+/// Asks before the item is moved to a project of another tenant, once nothing else of it is asked.
+private struct MoveQuestion: ViewModifier {
+
+    @ObservedObject var store: ItemStore
+
+    func body(content: Content) -> some View {
+        let state = store.state
+        content.itemMoveQuestion(
+            state.move,
+            isReady: state.deletion == nil && state.writeFailure == nil && state.project?.closeOffer == nil,
+            confirm: { store.write(.confirmMove) },
+            dismiss: { store.send(.dismissMove) }
+        )
     }
 }
 

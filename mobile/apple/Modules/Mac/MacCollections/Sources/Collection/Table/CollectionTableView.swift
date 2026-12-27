@@ -20,7 +20,7 @@ struct CollectionTableView: View {
     @Binding var preferences: TableColumnPreferences
     @Binding var panels: CollectionPanels
     let page: CollectionPageActions
-    @Environment(\.contentModels)
+    @Environment(\.screenModels)
     var models
 
     // MARK: - State
@@ -63,7 +63,7 @@ extension CollectionTableView {
     var databaseKey: String? { state.header?.key }
 
     var appearance: CollectionAppearance {
-        CollectionAppearance(databaseKey: databaseKey, color: state.header?.color)
+        CollectionAppearance(databaseKey: databaseKey, color: state.header?.color, spaceId: page.spaceId)
     }
 
     func header(_ columns: [TableColumn]) -> some View {
@@ -149,7 +149,10 @@ extension CollectionTableView {
         .dropDestination(for: CollectionItemDrag.self) { items, _ in
             guard state.sectionsMovable else { return false }
             return drop(items.flatMap { $0.moves(toSection: section.key) })
-        } isTargeted: { target(section.id, $0 && dragState.drag != nil && state.sectionsMovable) }
+        } isTargeted: {
+            let moves = dragState.drag?.moves(toSection: section.key) ?? []
+            target(section.id, $0 && !moves.isEmpty && state.sectionsMovable)
+        }
     }
 
     func row(_ row: TableRow, rows: [TableRow], columns: [TableColumn]) -> some View {
@@ -178,11 +181,11 @@ extension CollectionTableView {
         }
         .contextMenu { menu(for: row, rows: rows) }
         .modifier(RowDrop(isEnabled: state.sectionsMovable) { drags in
-            let moves = state.tree == nil
-                ? drags.flatMap { $0.moves(toSection: row.sectionKey) }
-                : drags.flatMap { $0.moves(under: row.ref.id) }
-            return canDrop(on: row, rows: rows) && drop(moves)
-        } isTargeted: { target(TableLine.row(row).id, $0 && dragState.drag != nil && canDrop(on: row, rows: rows)) })
+            canDrop(on: row, rows: rows) && drop(drags.flatMap { moves(of: $0, on: row) })
+        } isTargeted: {
+            let takes = dragState.drag.map { !moves(of: $0, on: row).isEmpty } ?? false
+            target(TableLine.row(row).id, $0 && takes && canDrop(on: row, rows: rows))
+        })
     }
 
     @ViewBuilder var footer: some View {
@@ -194,7 +197,7 @@ extension CollectionTableView {
             NewRowField(isCreating: state.creating, refused: page.refusedTitle(.row)) { page.create($0, .row) }
                 .padding(.leading, TableMetrics.gutter)
         }
-        if state.tree != nil, dragState.drag?.items.contains(where: \.hasParent) == true { topLevelZone }
+        if state.tree != nil, dragState.drag?.movesToTopLevel.isEmpty == false { topLevelZone }
     }
 
     /// Where a project is dropped to leave its parent, shown while one that has a parent is dragged.
@@ -247,9 +250,19 @@ extension CollectionTableView {
         let isSelected = cursor.selected.contains(row.ref)
         let lifted = isSelected ? rows.filter { cursor.selected.contains($0.ref) } : [row]
         return CollectionItemDrag(
-            items: lifted.map { .init(id: $0.ref.id, section: $0.sectionKey, hasParent: $0.hasParent) },
+            items: lifted.map {
+                .init(
+                    id: $0.ref.id, section: $0.sectionKey, hasParent: $0.hasParent,
+                    takesNewSection: $0.row.takesNewSection, takesNewParent: $0.row.takesNewParent
+                )
+            },
             target: appearance.sempTarget(of: row.row)
         )
+    }
+
+    /// What a drop of `drag` on the row asks for: in the tree a move under it, else to its section.
+    func moves(of drag: CollectionItemDrag, on row: TableRow) -> [CollectionAction] {
+        state.tree == nil ? drag.moves(toSection: row.sectionKey) : drag.moves(under: row.ref.id)
     }
 
     func canDrop(on row: TableRow, rows: [TableRow]) -> Bool {

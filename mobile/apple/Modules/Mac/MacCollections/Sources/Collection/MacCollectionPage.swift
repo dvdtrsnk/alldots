@@ -9,6 +9,8 @@ struct MacCollectionPage: View {
 
     // MARK: - Dependencies
     private let target: CollectionTarget
+    /// The tenant of the page, `nil` for the person's own.
+    private let spaceId: String?
     @StateObject private var store: CollectionStore
     @StateObject private var sessions = ItemSessions()
     @StateObject private var uploads = UploadQueue()
@@ -19,7 +21,7 @@ struct MacCollectionPage: View {
     @StateObject private var dragState = CollectionDragState()
     @Environment(\.macNavigator)
     private var navigator
-    @Environment(\.contentModels)
+    @Environment(\.screenModels)
     private var models
     @Environment(\.macPageIsActive)
     private var isActive
@@ -42,8 +44,12 @@ struct MacCollectionPage: View {
     /// - Parameters:
     ///   - models: The models of the tenant of the page.
     ///   - sharing: The models that tell how a project is shared.
-    init(target: CollectionTarget, models: any ContentScreenModelFactory, sharing: any ScreenModelFactory) {
+    init(
+        target: CollectionTarget, spaceId: String? = nil, models: any ContentScreenModelFactory,
+        sharing: any ScreenModelFactory
+    ) {
         self.target = target
+        self.spaceId = spaceId
         sharedDeletion = MacSharedProjectDeletion(models: sharing)
         _store = StateObject(wrappedValue: {
             let store = CollectionStore(models.makeCollection(target: target))
@@ -84,6 +90,8 @@ private extension MacCollectionPage {
         let state = store.state
         switch state.phase {
         case .loading: MacStatusView(.loading)
+        case .error where spaceId != nil && state.failure == .notFound:
+            ItemGoneView { navigator.open(.allProjects) }
         case .error: MacStatusView(.failure(state.failure) { store.send(.retry) })
         case .content, .empty:
             // One bar over every layout, so that the search in it keeps the keyboard whatever it finds.
@@ -206,7 +214,7 @@ private extension MacCollectionPage {
         let filtered = target.filteredItemId.flatMap { projects.icon(of: $0) == nil ? nil : $0 }
         guard let id = target.ownerItemId ?? filtered else { return [] }
         guard let name = CollectionTitleHints.itemTitle(id: id) else { return [] }
-        return [MacCrumb(name, destination: .project(id: id))]
+        return [MacCrumb(name, destination: .project(id: id, spaceId: spaceId))]
     }
 
     func remember(_ header: CollectionHeader?) {
@@ -253,6 +261,7 @@ private extension MacCollectionPage {
 
     var page: CollectionPageActions {
         CollectionPageActions(
+            spaceId: spaceId,
             send: send,
             open: open,
             look: look,
@@ -266,16 +275,24 @@ private extension MacCollectionPage {
 
     func send(_ action: CollectionAction) { work.send(action, to: store) }
 
-    func session(_ id: String) -> ItemSessions.Session? {
-        sessions.session(id, databaseKey: databaseKey, models: models)
+    /// The session of the item `id`, in the tenant of its row; `spaceId` is that of an item no row shows.
+    func session(_ id: String, of spaceId: String?) -> ItemSessions.Session? {
+        let tenant = tenant(of: store.state.row(id)?.spaceId ?? spaceId)
+        return sessions.session(id, databaseKey: databaseKey, spaceId: tenant, models: models)
     }
+
+    func session(_ id: String) -> ItemSessions.Session? { session(id, of: nil) }
+
+    func tenant(of named: String?) -> String? { itemTenant(named, databaseKey: databaseKey, in: spaceId) }
 
     var databaseKey: String? { store.state.header?.key }
 
     func open(_ row: CollectionRow, _ disposition: MacDisposition?) {
         CollectionTitleHints.rememberItem(id: row.id, title: row.title)
         if databaseKey == DatabaseKey.projects { MacProjectColors.shared.remember([row.id: row.color]) }
-        let destination = MacDestination.item(id: row.id, databaseKey: databaseKey)
+        let destination = MacDestination.item(
+            id: row.id, databaseKey: databaseKey, spaceId: tenant(of: row.spaceId)
+        )
         if let disposition { navigator.open(destination, disposition) } else { navigator.follow(destination) }
     }
 
@@ -289,16 +306,13 @@ private extension MacCollectionPage {
     }
 
     /// What the list calls the row `id`, for a deletion that was asked for without a name.
-    private func rowTitle(_ id: String) -> String {
-        let rows = store.state.sections.flatMap { $0.tree.isEmpty ? $0.rows : $0.tree.map(\.row) }
-        return rows.first { $0.id == id }?.title ?? ""
-    }
+    private func rowTitle(_ id: String) -> String { store.state.row(id)?.title ?? "" }
 
     func route(_ effect: CollectionEffect) {
         switch effect {
-        case .openItem(let id, let databaseKey, _):
-            guard work.created(id, through: session)?.opens == true else { return }
-            let destination = MacDestination.item(id: id, databaseKey: databaseKey)
+        case .openItem(let id, let databaseKey, let named):
+            guard work.created(id, through: { session($0, of: named) })?.opens == true else { return }
+            let destination = MacDestination.item(id: id, databaseKey: databaseKey, spaceId: tenant(of: named))
             navigator.open(destination, destination.naturalDisposition)
         case .createRefused: work.creationRefused()
         case .close: navigator.leave()
@@ -320,14 +334,17 @@ extension MacCollectionPage {
 
     /// One item says what its deletion reaches; several are only counted.
     func delete(_ ids: [String], _ title: String) {
+        // One who can only read a shared project can leave it from its root, and delete nothing else.
+        if ids.count == 1, let row = store.state.row(ids[0]), row.readOnly, !row.isShared { return }
         if ids.count == 1, databaseKey == DatabaseKey.projects {
             // The list stays when a shared project goes; only the page of an item leaves.
             // A page outside a shell is never told that it left.
             let page = context ?? MacPageContext(destination: .allProjects, placement: .tab)
+            let tenant = tenant(of: store.state.row(ids[0])?.spaceId)
             page.deleteProject(
                 ids[0], title: title.isEmpty ? rowTitle(ids[0]) : title, with: sharedDeletion,
                 ordinary: { [sessions, databaseKey, models] in
-                    sessions.session(ids[0], databaseKey: databaseKey, models: models)?
+                    sessions.session(ids[0], databaseKey: databaseKey, spaceId: tenant, models: models)?
                         .whenRead { $0.send(.deletion(.request)) }
                 },
                 gone: {}
@@ -335,7 +352,7 @@ extension MacCollectionPage {
         } else if ids.count == 1, let session = session(ids[0]) {
             session.whenRead { $0.send(.deletion(.request)) }
         } else if !ids.isEmpty {
-            deletion = PendingDeletion(ids: ids)
+            deletion = PendingDeletion(ids: ids, rows: ids.compactMap(store.state.row))
         }
     }
 }

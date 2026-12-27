@@ -4,6 +4,7 @@ public enum MacShellIdentifiers {
     public static let shell = "shell.window"
     static let sidebar = "sidebar"
     static let sidebarToggle = "sidebar.toggle"
+    static let paletteUnavailable = "palette.unavailable"
     static let sidebarEdge = "sidebar.edge"
     public static let sidebarRowPrefix = "sidebar.row."
     static let sidebarSectionPrefix = "sidebar.section."

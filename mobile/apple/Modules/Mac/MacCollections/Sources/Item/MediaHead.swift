@@ -10,19 +10,22 @@ struct MediaHead: View {
     // MARK: - Dependencies
     let state: ItemState
     let header: ItemHeader
+    var spaceId: String? = nil
     let isNarrow: Bool
     let commit: (ItemAction.Edit) -> Void
 
     // MARK: - Body
     var body: some View {
         HStack(alignment: .top, spacing: isNarrow ? 16 : 24) {
-            ItemPictureView(picture: HeldPicture(itemId: header.itemId, picture: state.picture)) {
+            ItemPictureView(
+                picture: HeldPicture(itemId: header.itemId, spaceId: spaceId, picture: state.picture)
+            ) {
                 MediaCover(title: header.title, subtitle: meta.first, width: isNarrow ? 104 : 148)
             }
             .clipShape(.rect(cornerRadius: MacMetrics.Radius.row))
             .macCard(radius: MacMetrics.Radius.row)
             VStack(alignment: .leading, spacing: 10) {
-                ItemTitleField(title: header.title, isNarrow: isNarrow, commit: commit)
+                ItemTitle(header: header, isNarrow: isNarrow, commit: commit)
                 if !meta.isEmpty {
                     Text(verbatim: meta.joined(separator: " · ")).font(MacTypography.body).foregroundStyle(.secondary)
                 }
@@ -42,6 +45,10 @@ private extension MediaHead {
 
     func field(_ key: String) -> FieldView? { state.fields.first { $0.propertyKey == key } }
 
+    func allows(_ field: FieldView) -> Bool {
+        mayEdit(field.propertyKey, readOnly: header.readOnly, isShared: header.isShared)
+    }
+
     /// The states as segments, or a menu where they do not fit beside the cover.
     func statusPicker(_ status: FieldView) -> some View {
         ViewThatFits(in: .horizontal) {
@@ -50,7 +57,7 @@ private extension MediaHead {
             statuses(status).macSegments(.small)
             statuses(status).pickerStyle(.menu).labelsHidden().fixedSize()
         }
-        .disabled(!status.editable)
+        .disabled(!status.editable || !allows(status))
         .accessibilityIdentifier(MacCollectionsIdentifiers.mediaStatus)
     }
 
@@ -75,7 +82,7 @@ private extension MediaHead {
             }
             .accessibilityIdentifier(MacCollectionsIdentifiers.mediaRating)
         }
-        .disabled(!rating.editable)
+        .disabled(!rating.editable || !allows(rating))
     }
 
     /// The author and the year of a book, the year and the kind of a film.

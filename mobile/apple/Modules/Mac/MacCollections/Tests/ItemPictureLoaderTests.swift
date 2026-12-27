@@ -29,6 +29,30 @@ final class ItemPictureLoaderTests: XCTestCase {
         XCTAssertEqual(made, 1)
     }
 
+    func testAPictureOfATenantIsReadByTheModelsOfThatTenant() async throws {
+        let blob = UUID().uuidString
+        var asked: [String] = []
+        let models = ScriptedScreenModelFactory()
+        models.item = { _, _ in
+            asked.append("own")
+            return ScriptedItemScreenModel(state: ItemState(phase: .error, failure: .unavailable))
+        }
+        models.space = { spaceId in
+            let space = ScriptedSpaceScreenModelFactory(spaceId)
+            space.item = { _, _ in
+                asked.append(spaceId)
+                return ScriptedItemScreenModel(state: self.item(blob, preview: self.preview(blob, .ready, self.pixel)))
+            }
+            return space
+        }
+        let held = try XCTUnwrap(HeldPicture(
+            itemId: "i1", spaceId: "s", picture: ItemPicture(propertyKey: "cover", blobId: blob)
+        ))
+        let image = await ItemPictureLoader().image(of: held, models: models)
+        XCTAssertNotNil(image)
+        XCTAssertEqual(asked, ["s"])
+    }
+
     /// More of them than are read at once: one that never ended would keep the others waiting.
     func testAnItemWithoutThePictureAndAFailureLeaveTheirTurnToTheNext() async throws {
         let blob = UUID().uuidString

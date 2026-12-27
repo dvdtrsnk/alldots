@@ -159,6 +159,7 @@ private extension TableRowView {
             HStack(spacing: 8) {
                 appearance.badge(of: row.row)
                 Text(verbatim: title).font(MacTypography.bodyStrong).lineLimit(1).truncationMode(.tail)
+                if row.row.isShared { SharedProjectMark().fixedSize() }
                 if let subproject = row.row.subproject {
                     SubprojectChip(
                         name: subproject,
@@ -176,7 +177,7 @@ private extension TableRowView {
         .accessibilityValue(Text(verbatim: level ?? ""))
         .accessibilityHint(row.isDimmed ? Text("collection.tree.context", bundle: .module) : Text(verbatim: ""))
         .accessibilityIdentifier(MacCollectionsIdentifiers.titlePrefix + row.ref.id)
-        .draggable(actions.drag(row)) { DragPreview(title: title) }
+        .draggable(actions.drag(row)) { DragPreview(title: title, isShared: row.row.isShared) }
         .onDragSessionUpdated { session in actions.dragUpdated(session) }
     }
 
@@ -244,7 +245,8 @@ private extension TableRowView {
 
     @ViewBuilder
     func content(of column: TableColumn, _ cell: CollectionCell) -> some View {
-        if column.id == RatingStars.propertyKey, column.column.kind == .number, cell.isEditable {
+        if column.id == RatingStars.propertyKey, column.column.kind == .number, cell.isEditable,
+            row.row.mayEdit(column.id) {
             let rating = rating(in: cell)
             if rating > 0 || isHovering || cursor == column.id {
                 RatingStars(rating: rating) { value in
@@ -324,11 +326,14 @@ extension FieldKind {
 struct DragPreview: View {
 
     let title: String
+    var isShared = false
 
     var body: some View {
-        Text(verbatim: title)
+        HStack(spacing: 4) {
+            Text(verbatim: title).lineLimit(1)
+            if isShared { SharedProjectMark().fixedSize() }
+        }
             .font(MacTypography.bodyStrong)
-            .lineLimit(1)
             .padding(.horizontal, 10)
             .frame(height: MacMetrics.rowHeight)
             .frame(maxWidth: 260)

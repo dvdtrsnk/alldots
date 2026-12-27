@@ -5,6 +5,16 @@ import SwiftUI
 // MARK: - Editing
 extension CollectionTableView {
 
+    /// The session of the row's item, in the row's tenant.
+    func session(of row: TableRow) -> ItemSessions.Session? {
+        sessions.session(
+            row.ref.id,
+            databaseKey: databaseKey,
+            spaceId: itemTenant(row.row.spaceId, databaseKey: databaseKey, in: page.spaceId),
+            models: models
+        )
+    }
+
     var actions: TableRowActions {
         TableRowActions(
             open: { row, disposition in open(row, disposition) },
@@ -51,25 +61,28 @@ extension CollectionTableView {
             let column = table.columns.first(where: { $0.propertyKey == target.column }),
             let cell = table.cells[row.ref.id]?[target.column]
         else { return }
+        let may = row.row.mayEdit(column.propertyKey)
         switch column.kind {
         case .file:
             if case .blob = cell.content { page.preview(row.ref.id, column.propertyKey) }
-        case .checkbox where cell.isEditable:
+        case .checkbox where cell.isEditable && may:
             var isOn = false
             if case .flag(let held) = cell.content { isOn = held }
             commit(.setFlag(propertyKey: column.propertyKey, isOn: !isOn), row: row)
         case .number where column.propertyKey == RatingStars.propertyKey: break
         case .text, .longText, .number, .select, .multiSelect, .date, .time, .checkbox, .relation, .url:
-            if cell.isEditable || (cell.origin != nil && !column.kind.isTextual) { startEditing(target) }
+            if may, cell.isEditable || (cell.origin != nil && !column.kind.isTextual) { startEditing(target) }
         // Members are of a space, which the Mac has no pages of.
         case .member: break
         }
     }
 
     func startEditing(_ cell: TableCursor.Cell) {
+        let row = shown.rows.first { $0.ref == cell.row }
+        if cell.column == TableCursor.title, row?.row.mayEdit("title") == false { return }
         if editing.cell?.row != cell.row {
             // The relation, the tags and the origin of a value are changed through the item itself.
-            _ = sessions.session(cell.row.id, databaseKey: databaseKey, models: models)
+            _ = row.flatMap(session)
         }
         cursor.place(at: cell)
         editing.begin(at: cell)
@@ -81,7 +94,8 @@ extension CollectionTableView {
         let keys = [TableCursor.title] + shown.columns.map(\.id)
         guard let index = keys.firstIndex(of: cell.column) else { return }
         let next = keys[(index + 1)...].first { key in
-            table.columns.contains { $0.propertyKey == key && $0.isEditable && $0.kind != .checkbox }
+            row.row.mayEdit(key)
+                && table.columns.contains { $0.propertyKey == key && $0.isEditable && $0.kind != .checkbox }
         }
         guard let next else { return }
         edit(TableCursor.Cell(row: cell.row, column: next), row: row)
@@ -102,7 +116,7 @@ extension CollectionTableView {
     func editor(of row: TableRow, _ column: TableColumn) -> some View {
         if
             let cell = table.cells[row.ref.id]?[column.id],
-            let session = sessions.session(row.ref.id, databaseKey: databaseKey, models: models) {
+            let session = session(of: row) {
             FieldEditor(
                 field: FieldView(cell, of: column.column),
                 fields: table.columns.compactMap { other in
@@ -112,6 +126,7 @@ extension CollectionTableView {
                 save: session.save,
                 commit: { commit($0, row: row) },
                 openRecord: { open(row, nil) },
+                tenant: itemTenant(row.row.spaceId, databaseKey: databaseKey, in: page.spaceId),
                 close: { endEditing(of: TableCursor.Cell(row: row.ref, column: column.id), goingOn: false) }
             )
         }

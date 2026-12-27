@@ -68,6 +68,8 @@ private extension MacItemPage {
         let state = store.state
         switch state.phase {
         case .loading: MacStatusView(.loading)
+        case .error where spaceId != nil && state.failure == .notFound:
+            ItemGoneView { navigator.open(.allProjects) }
         case .error: MacStatusView(.failure(state.failure) { store.write(.retry) })
         case .content:
             if let details = Self.details(itemId: itemId, databaseKey: state.header?.databaseKey, spaceId: spaceId) {
@@ -77,11 +79,12 @@ private extension MacItemPage {
                     ItemPageContent(
                         state: state,
                         header: header,
+                        spaceId: spaceId,
                         store: store,
                         isNarrow: isNarrow,
                         commit: commit,
                         openRelated: openRelated,
-                        openAgent: { navigator.open(.projectAgent(projectId: itemId)) }
+                        openAgent: { navigator.open(.projectAgent(projectId: itemId, spaceId: spaceId)) }
                     )
                 }
             }
@@ -94,6 +97,11 @@ private extension MacItemPage {
     var isProject: Bool { (store.state.header?.databaseKey ?? databaseKey) == DatabaseKey.projects }
 
     var isFile: Bool { (store.state.header?.databaseKey ?? databaseKey) == DatabaseKey.files }
+
+    var isReadOnly: Bool { store.state.header?.readOnly == true }
+
+    /// One who can only read a shared project can leave it from its root, and delete nothing else.
+    var canDelete: Bool { !isReadOnly || store.state.header?.isShared == true }
 
     @ViewBuilder var headerActions: some View {
         if isProject, let pinned = field("pinned") {
@@ -109,34 +117,14 @@ private extension MacItemPage {
 
     @ViewBuilder var menu: some View {
         if isProject {
-            Button { navigator.showSharing(projectId: itemId) } label: {
-                Label { Text("project.share", bundle: .module) } icon: { Image(systemName: "person.2") }
-            }
-            .accessibilityIdentifier(MacCollectionsIdentifiers.projectShare)
-            Divider()
-            Button { navigator.create(.project(parentId: itemId)) } label: {
-                Label { Text("project.newSubproject", bundle: .module) } icon: {
-                    Image(systemName: "folder.badge.plus")
-                }
-            }
-            Button { navigator.create(.task(projectId: itemId)) } label: {
-                Label { Text("project.newTask", bundle: .module) } icon: { Image(systemName: "checkmark.circle") }
-            }
-            Divider()
-            Button { navigator.open(.projectMailSignals(projectId: itemId)) } label: {
-                Label { Text("project.settings.mailSignals", bundle: .module) } icon: {
-                    Image(systemName: "envelope.badge")
-                }
-            }
-            Button { navigator.open(.projectAgent(projectId: itemId)) } label: {
-                Label { Text("project.agent", bundle: .module) } icon: { Image(systemName: "sparkles") }
-            }
-            Divider()
+            ProjectMenu(projectId: itemId, spaceId: spaceId, isReadOnly: isReadOnly, navigator: navigator)
         }
-        Button(role: .destructive) { delete() } label: {
-            Label { Text("collection.delete", bundle: .module) } icon: { Image(systemName: "trash") }
+        if canDelete {
+            Button(role: .destructive) { delete() } label: {
+                Label { Text("collection.delete", bundle: .module) } icon: { Image(systemName: "trash") }
+            }
+            .disabled(store.state.phase != .content)
         }
-        .disabled(store.state.phase != .content)
     }
 }
 
@@ -154,6 +142,29 @@ extension MacItemPage {
     }
 }
 
+// MARK: - Breadcrumb
+extension MacItemPage {
+
+    /// The collection the item is in and, for a project, the project above it. Projects, events and files of a shared
+    /// project are in the person's merged lists; another database of a shared project has its own.
+    static func breadcrumb(_ header: ItemHeader, parent: ProjectLine?, spaceId: String?) -> [MacCrumb] {
+        let isMerged = [DatabaseKey.projects, DatabaseKey.events, DatabaseKey.files]
+            .contains { $0 == header.databaseKey }
+        let collection: MacDestination = if spaceId == nil {
+            .collection(.whole(databaseKey: header.databaseKey, databaseId: header.databaseId))
+        } else if isMerged {
+            .collection(.whole(databaseKey: header.databaseKey, databaseId: nil))
+        } else {
+            .collection(.whole(databaseKey: header.databaseKey, databaseId: header.databaseId), spaceId: spaceId)
+        }
+        var crumbs = [MacCrumb(header.databaseName, destination: collection)]
+        if let parent {
+            crumbs.append(MacCrumb(parent.title, destination: .project(id: parent.id, spaceId: parent.spaceId)))
+        }
+        return crumbs
+    }
+}
+
 // MARK: - Page
 private extension MacItemPage {
 
@@ -166,27 +177,22 @@ private extension MacItemPage {
             : MacPageIcon(symbol: MacSymbols.database(header.databaseKey), hex: header.color)
     }
 
-    /// The collection the item is in and, for a project, the project above it.
     var breadcrumb: [MacCrumb] {
         guard let header = store.state.header else { return [] }
-        var crumbs = [MacCrumb(
-            header.databaseName,
-            destination: .collection(.whole(databaseKey: header.databaseKey, databaseId: header.databaseId))
-        )]
-        if let parent = store.state.project?.parent {
-            crumbs.append(MacCrumb(parent.title, destination: .project(id: parent.id)))
-        }
-        return crumbs
+        return Self.breadcrumb(header, parent: store.state.project?.parent, spaceId: spaceId)
     }
 
     var subject: SempTarget? {
         store.state.header.map { header in
-            .item(id: itemId, title: header.title, databaseKey: header.databaseKey, meta: header.databaseName)
+            .item(
+                id: itemId, title: header.title, databaseKey: header.databaseKey, meta: header.databaseName,
+                spaceId: spaceId
+            )
         }
     }
 
     var commands: [MacCommand] {
-        guard store.state.phase == .content else { return [] }
+        guard store.state.phase == .content, canDelete else { return [] }
         return [
             MacCommand(
                 "item.delete",
@@ -241,12 +247,15 @@ private extension MacItemPage {
 
     func route(_ effect: ItemEffect) {
         switch effect {
-        case .openItem(let id, let databaseKey, _): navigator.follow(.item(id: id, databaseKey: databaseKey))
+        // The shared layer names the tenant, also of a personal item linked to a shared project.
+        case .openItem(let id, let databaseKey, let named):
+            navigator.follow(.item(id: id, databaseKey: databaseKey, spaceId: named))
         case .openCollection(let databaseId, let databaseKey, let filterJson, let relationKey):
             let related = RelatedTarget(
                 itemId: itemId,
                 isProject: isProject,
-                includesSubprojects: store.state.project?.includeSubprojects ?? true
+                includesSubprojects: store.state.project?.includeSubprojects ?? true,
+                spaceId: spaceId
             )
             let destination = related.destination(
                 databaseId: databaseId,
@@ -261,6 +270,63 @@ private extension MacItemPage {
         case .openProjectMail, .openPage: requested = nil
         case .close: navigator.leave()
         }
+    }
+}
+
+/// What the "…" menu of a project's page offers beside its deletion.
+struct ProjectMenu: View {
+
+    // MARK: - Dependencies
+    let projectId: String
+    let spaceId: String?
+    let isReadOnly: Bool
+    let navigator: MacNavigator
+
+    // MARK: - Body
+    var body: some View {
+        Button { navigator.showSharing(projectId: projectId) } label: {
+            Label { Text("project.share", bundle: .module) } icon: { Image(systemName: "person.2") }
+        }
+        .accessibilityIdentifier(MacCollectionsIdentifiers.projectShare)
+        Divider()
+        if !isReadOnly {
+            Button { navigator.create(.project(parentId: projectId, spaceId: spaceId)) } label: {
+                Label { Text("project.newSubproject", bundle: .module) } icon: {
+                    Image(systemName: "folder.badge.plus")
+                }
+            }
+            Button { navigator.create(.task(projectId: projectId)) } label: {
+                Label { Text("project.newTask", bundle: .module) } icon: { Image(systemName: "checkmark.circle") }
+            }
+            Divider()
+        }
+        // New mail is never assigned to a shared project.
+        if spaceId == nil {
+            Button { navigator.open(.projectMailSignals(projectId: projectId)) } label: {
+                Label { Text("project.settings.mailSignals", bundle: .module) } icon: {
+                    Image(systemName: "envelope.badge")
+                }
+            }
+        }
+        Button { navigator.open(.projectAgent(projectId: projectId, spaceId: spaceId)) } label: {
+            Label { Text("project.agent", bundle: .module) } icon: { Image(systemName: "sparkles") }
+        }
+        Divider()
+    }
+}
+
+/// An item or a list of a shared project that is not there, with the way to all projects.
+struct ItemGoneView: View {
+
+    let openProjects: @MainActor () -> Void
+
+    var body: some View {
+        MacStatusView(.empty(
+            title: Text("item.gone.title", bundle: .module),
+            message: Text("item.gone.message", bundle: .module),
+            symbol: "person.2.slash",
+            action: .init(Text("item.gone.projects", bundle: .module), run: openProjects)
+        ))
     }
 }
 

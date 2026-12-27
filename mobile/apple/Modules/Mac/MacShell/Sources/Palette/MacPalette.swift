@@ -1,4 +1,5 @@
 import AppKit
+import DesignSystem
 import MacKit
 import SwiftUI
 
@@ -151,6 +152,7 @@ private extension MacPalette {
                     HStack(alignment: .firstTextBaseline, spacing: MacMetrics.Spacing.small) {
                         Text(typed.emphasised(row.title))
                             .font(MacTypography.paletteRow).lineLimit(1).layoutPriority(1)
+                        if row.isShared { SharedProjectMark().fixedSize().layoutPriority(1) }
                         if let subtitle = row.subtitle {
                             Text(verbatim: subtitle)
                                 .font(MacTypography.caption).foregroundStyle(.secondary).lineLimit(1)
@@ -190,6 +192,15 @@ private extension MacPalette {
             case .failure(let failure):
                 MacStatusView(.failure(failure) { model.store.send(.retry) }).frame(height: 220)
             case .recents, .searching, .results: EmptyView()
+            }
+            let unavailable = model.store.state.unavailableSpaces
+            if !unavailable.isEmpty {
+                Text("search.unavailable \(unavailable.formatted(.list(type: .and)))", bundle: .module)
+                    .font(MacTypography.caption)
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, MacPanelMetrics.rowPadding)
+                    .padding(.vertical, 6)
+                    .accessibilityIdentifier(MacShellIdentifiers.paletteUnavailable)
             }
         }
     }

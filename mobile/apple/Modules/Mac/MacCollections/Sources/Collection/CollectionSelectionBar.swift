@@ -60,7 +60,7 @@ private extension CollectionSelectionBar {
     }
 
     func isHeldByAll(_ option: FieldOption, of column: CollectionColumn) -> Bool {
-        ids.allSatisfy { state.table?.heldKeys(of: column.propertyKey, in: $0).contains(option.key) == true }
+        state.editable(ids, column.propertyKey).allSatisfy { state.table?.heldKeys(of: column.propertyKey, in: $0).contains(option.key) == true }
     }
 
     func choose(_ option: FieldOption, of column: CollectionColumn) {
@@ -69,7 +69,7 @@ private extension CollectionSelectionBar {
         }
         let isHeld = isHeldByAll(option, of: column)
         page.send(.table(.changeChoices(
-            itemIds: ids,
+            itemIds: state.editable(ids, column.propertyKey),
             propertyKey: column.propertyKey,
             added: isHeld ? [] : [option.key],
             removed: isHeld ? [option.key] : []
@@ -102,6 +102,7 @@ private extension CollectionSelectionBar {
     private var shown: [CollectionColumn] {
         (state.table?.columns ?? []).filter {
             $0.isEditable && TableColumnPreferences().isShown($0, databaseKey: state.header?.key)
+                && !state.editable(ids, $0.propertyKey).isEmpty
         }
     }
 
