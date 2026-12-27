@@ -64,6 +64,7 @@ private extension InboxCardPane {
                 VStack(alignment: .leading, spacing: 4) {
                     proposalHeader
                     InboxFieldsView(card: card, content: content, desk: desk, models: models, focus: $focus)
+                    InboxDestinationNotice(card: card)
                     footer
                 }
                 .padding(.top, 4)

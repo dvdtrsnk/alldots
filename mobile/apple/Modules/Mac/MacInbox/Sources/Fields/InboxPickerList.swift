@@ -85,9 +85,8 @@ private extension InboxPickerList {
                     Circle().fill(color).frame(width: 9, height: 9).accessibilityHidden(true)
                 }
                 VStack(alignment: .leading, spacing: 0) {
-                    Text(verbatim: option.title(in: picker.key))
+                    InboxChoiceTitle(choice: option, fieldKey: picker.key)
                         .foregroundStyle(option.disabled ? Color.secondary : Color.primary)
-                        .lineLimit(1)
                     if let hint = option.hint {
                         Text(verbatim: hint).font(MacTypography.caption).foregroundStyle(.secondary).lineLimit(1)
                     }

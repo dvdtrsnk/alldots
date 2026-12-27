@@ -1,5 +1,6 @@
 import CoreKit
 @testable import MacInbox
+import SwiftUI
 import XCTest
 
 /// The words and formats of the Inbox.
@@ -66,7 +67,7 @@ final class InboxTextTests: XCTestCase {
     }
 
     // MARK: - Spaces
-    func testWhatWasCreatedInASpaceIsNamedAndNotOffered() {
+    func testWhatWasCreatedInASharedProjectIsNamedAndOffered() {
         func outcome(_ result: InboxResult) -> InboxDesk.Outcome {
             var outcome = InboxDesk.Outcome(id: "a", title: "a", isApproved: true, canOpen: false, canUndo: true)
             outcome.take(result)
@@ -78,7 +79,7 @@ final class InboxTextTests: XCTestCase {
         for name in ["Family", nil] {
             let result = InboxResult(label: "Trip", databaseKey: "tasks", itemId: "t", spaceId: "s", spaceName: name)
             let shared = outcome(result)
-            XCTAssertFalse(shared.canOpen)
+            XCTAssertTrue(shared.canOpen)
             XCTAssertEqual(shared.savedInSpace, result.savedInSpaceText)
             XCTAssertTrue(result.savedInSpaceText.contains(name ?? "Trip"))
         }
@@ -91,6 +92,41 @@ final class InboxTextTests: XCTestCase {
             InboxItemChangeFailure(kind: .rejected).message,
             InboxSpaceUndoText.changed(""), InboxSpaceUndoText.changed("Trip"), InboxSpaceUndoText.kept(["Trip", ""])
         ])
+    }
+
+    func testEveryRefusalAndTheOmittedValuesHaveWords() {
+        assertWords(InboxSpaceRefusal.allCases.map(\.message))
+        let destination = InboxDestination(
+            target: InboxSpaceTarget(spaceId: "s", spaceName: "Cottage", project: ProjectRef(id: "p", title: "Cottage")),
+            omitted: ["People"],
+            omitsUnnamed: true
+        )
+        XCTAssertTrue(destination.target.sharedText.contains("Cottage"))
+        XCTAssertTrue(destination.omittedText?.contains("People") == true)
+        XCTAssertNil(InboxDestination(target: destination.target).omittedText)
+    }
+
+    /// The catalog holds both languages, which the bundle of one test run does not show.
+    func testTheWordsOfASharedProjectExistInEnglishAndCzech() throws {
+        let cs = try XCTUnwrap(Bundle(path: XCTUnwrap(Bundle(for: InboxDesk.self).path(forResource: "cs", ofType: "lproj"))))
+        let en = try XCTUnwrap(Bundle(path: XCTUnwrap(Bundle(for: InboxDesk.self).path(forResource: "en", ofType: "lproj"))))
+        let keys = [
+            "notFound", "notOwner", "projectUnavailable", "moduleOff", "notForSpace", "projectHasCompany", "cardChanged"
+        ].map { "inbox.destination.refusal." + $0 } + ["inbox.destination.omitted", "inbox.destination.shared"]
+        for key in keys {
+            for bundle in [cs, en] {
+                XCTAssertNotEqual(bundle.localizedString(forKey: key, value: "", table: nil), "", key)
+            }
+        }
+    }
+
+    @MainActor
+    func testARefusalWithoutADestinationIsShown() {
+        func height(_ card: InboxCard) -> CGFloat {
+            NSHostingView(rootView: InboxDestinationNotice(card: card).frame(width: 400)).fittingSize.height
+        }
+        XCTAssertEqual(height(InboxCard(id: "a", type: .task)), 0)
+        XCTAssertGreaterThan(height(InboxCard(id: "a", type: .task, refusal: .notFound)), 0)
     }
 
     // MARK: - Helpers

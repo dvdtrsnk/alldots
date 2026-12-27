@@ -28,6 +28,8 @@ enum MacInboxIdentifiers {
     static let back = "inbox.back"
     static let reset = "inbox.reset"
     static let recompute = "inbox.recompute"
+    static let destinationShared = "inbox.destination.shared"
+    static let destinationRefusal = "inbox.destination.refusal"
     static let showInSemp = "inbox.approval.show"
     static let editSource = "inbox.source.edit"
     static let toast = "inbox.toast"

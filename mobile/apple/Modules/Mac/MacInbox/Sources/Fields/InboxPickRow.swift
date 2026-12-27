@@ -43,7 +43,7 @@ private extension InboxPickRow {
                     if let color = Color(macHex: choice.color) {
                         Circle().fill(color).frame(width: 9, height: 9).accessibilityHidden(true)
                     }
-                    Text(verbatim: choice.title(in: field.key)).lineLimit(1).help(choice.title(in: field.key))
+                    InboxChoiceTitle(choice: choice, fieldKey: field.key).help(choice.title(in: field.key))
                     if choice.isNew { InboxNewTag() }
                 } else {
                     Text("inbox.pick", bundle: .module)
@@ -55,7 +55,9 @@ private extension InboxPickRow {
         }
         .buttonStyle(.plain)
         .accessibilityLabel(Text(verbatim: field.title))
-        .accessibilityValue(Text(verbatim: field.selected.first?.title(in: field.key) ?? inboxText("inbox.pick")))
+        .accessibilityValue(
+            Text(verbatim: field.selected.first?.spokenTitle(in: field.key) ?? inboxText("inbox.pick"))
+        )
         .accessibilityIdentifier(field.identifier + ".open")
     }
 
@@ -85,6 +87,24 @@ private extension InboxPickRow {
             .accessibilityIdentifier(field.identifier + ".open")
         }
         .padding(.vertical, field.selected.isEmpty ? 0 : 4)
+    }
+}
+
+/// The title of a choice, with the mark of a shared project behind it.
+struct InboxChoiceTitle: View {
+
+    // MARK: - Dependencies
+    let choice: InboxChoice
+    let fieldKey: String
+
+    // MARK: - Body
+    var body: some View {
+        HStack(spacing: 4) {
+            Text(verbatim: choice.title(in: fieldKey)).lineLimit(1)
+            if choice.isShared { SharedProjectMark().fixedSize() }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(verbatim: choice.spokenTitle(in: fieldKey)))
     }
 }
 
