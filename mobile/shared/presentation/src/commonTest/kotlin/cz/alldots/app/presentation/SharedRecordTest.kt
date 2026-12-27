@@ -243,19 +243,21 @@ class SharedRecordTest : MainDispatcherTest() {
     }
 
     @Test fun `closing the page during take out lets it finish without updating state`() = runTest(dispatcher) {
-        val fixture = recordsOfProject()
-        val gate = CompletableDeferred<Unit>()
-        fixture.copies.beforeAnswer = { gate.await() }
-        val vm = screen(fixture, "p-shared", "projects")
-        takeOut(vm, "h-copy")
-        vm.onAction(ItemAction.ConfirmTakeOut)
-        runCurrent()
-        vm.close()
-        val closed = vm.state.value
-        gate.complete(Unit)
-        runCurrent()
-        assertEquals(listOf(taken("h-copy")), fixture.copies.answered)
-        assertEquals(closed, vm.state.value)
+        for (startBeforeClose in listOf(false, true)) {
+            val fixture = recordsOfProject()
+            val gate = CompletableDeferred<Unit>()
+            fixture.copies.beforeAnswer = { gate.await() }
+            val vm = screen(fixture, "p-shared", "projects")
+            takeOut(vm, "h-copy")
+            vm.onAction(ItemAction.ConfirmTakeOut)
+            if (startBeforeClose) runCurrent()
+            vm.close()
+            val closed = vm.state.value
+            gate.complete(Unit)
+            runCurrent()
+            assertEquals(listOf(taken("h-copy")), fixture.copies.answered)
+            assertEquals(closed, vm.state.value)
+        }
     }
 
     @Test fun `two records removed one after the other are both asked about`() = runTest(dispatcher) {

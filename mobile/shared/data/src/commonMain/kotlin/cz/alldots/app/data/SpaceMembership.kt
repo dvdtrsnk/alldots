@@ -86,10 +86,10 @@ internal class SpaceMembership(private val api: AuthenticatedApi) {
 
     /**
      * A write of [space] that the server refused as read-only ends what the member may do there, and a request refused
-     * because it is the owner's ends what they do as one; a write refused because
-     * its event is bound to another member's calendar, or because the event's calendar decides about it, is counted for
-     * the event the answer names, the series master of an occurrence, and ends nothing; a write of a copy of a health
-     * record is counted for the space. A space that was lost has no access any more, and a refusal that arrives late
+     * because it is the owner's ends what they do as one. A binding refusal is counted for the event the answer names;
+     * a calendar lock refusal uses that event when present, or the request's item otherwise. The named event is the
+     * series master of an occurrence. Neither ends the right to write; a health record refusal is counted for the
+     * space. A space that was lost has no access any more, and a refusal that arrives late
      * does not make a new one.
      */
     fun refused(response: ApiResponse.Failure, space: String?, itemId: String? = null) {
