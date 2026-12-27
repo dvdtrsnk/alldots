@@ -407,6 +407,19 @@ describe("account export routes (issue #1043)", () => {
       expect(archive.includes("space.json")).toBe(true);
       expect(archive.includes("account.json")).toBe(false);
 
+      // The space of a shared project: its download says project.
+      await adminPool.query(
+        "UPDATE space_profiles SET project_item_id = (SELECT id FROM items WHERE tenant_id = $1 LIMIT 1) WHERE tenant_id = $1",
+        [spaceId],
+      );
+      const ofProject = await fetch(`${baseUrl}${exportsPath(spaceId)}/${exportId}/download`, {
+        headers: owner.headers,
+      });
+      expect(ofProject.headers.get("content-disposition")).toMatch(
+        /^attachment; filename="alldots-project-export-\d{4}-\d\d-\d\d\.zip"$/,
+      );
+      await ofProject.arrayBuffer();
+
       const crossed = [
         await fetch(`${baseUrl}${exportsPath(spaceId)}/${personalId}/download`, { headers: owner.headers }),
         await fetch(`${baseUrl}/api/account/exports/${exportId}/download`, { headers: owner.headers }),

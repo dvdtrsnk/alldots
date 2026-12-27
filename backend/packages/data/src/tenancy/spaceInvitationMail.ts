@@ -4,7 +4,7 @@ import { escapeHtml, sendMailWithTimeout } from "../auth/authMailSend.js";
 
 export interface SendSpaceInvitationEmailInput {
   to: string;
-  spaceName: string;
+  projectName: string;
   inviterName: string;
   /** Locale of the invitee's account; an unknown value renders English. */
   locale: string;
@@ -20,7 +20,7 @@ const DEFAULT_SEND_TIMEOUT_MS = 30_000;
 
 /** The page of the app where an invitee answers an invitation; `appBaseUrl` contributes only its origin. */
 export function buildSpaceInvitationsUrl(appBaseUrl: string): string {
-  return `${new URL(appBaseUrl).origin}/?page=space-invitations`;
+  return `${new URL(appBaseUrl).origin}/?page=project-invitations`;
 }
 
 /** SMTP mailer for space invitations; `timeoutMs` keeps an unresponsive server from holding the send open. */
@@ -35,7 +35,7 @@ export class NodemailerSpaceInvitationMailer implements SpaceInvitationMailer {
     const mail = await renderAuthMail(
       "spaceInvitation",
       input.locale,
-      { spaceName: input.spaceName, inviterName: input.inviterName, url: input.url },
+      { projectName: input.projectName, inviterName: input.inviterName, url: input.url },
       escapeHtml,
     );
     await sendMailWithTimeout(

@@ -6,6 +6,7 @@ import { ConflictError } from "../../errors.js";
 import type { TransferHalf } from "../moveBetweenOwnTenants.js";
 import type { ProjectSet } from "../projectSet.js";
 import type { SystemSchema } from "../systemSchema.js";
+import type { EventsInTheWay } from "./eventKinds.js";
 
 export const PART_NAMES = ["items", "files", "pages", "events", "recordings", "agent"] as const;
 export type PartName = (typeof PART_NAMES)[number];
@@ -124,12 +125,21 @@ export interface TransferPart {
   heldBySpace?(client: PoolClient, schema: SystemSchema): Promise<boolean>;
 }
 
-/** A kind of content that is refused on its own, within a part that otherwise moves. */
+/** A kind of Event that is refused on its own, within a part that otherwise moves. */
 export type RefusedKind = "calendarEvents" | "mailEvents";
 
-/** A project that cannot be shared because of what it holds; `details.part` names the part. */
-export function projectNotShareable(part: PartName | RefusedKind): ConflictError {
+/** A project that cannot move because of content no part can move; `details.part` names the part. */
+export function contentNotMovable(part: PartName): ConflictError {
   return new ConflictError("The project has content that cannot be shared yet", { part }, "project_not_shareable");
+}
+
+/** A project that cannot be shared because of Events it holds; `details` names each. */
+export function projectNotShareable(blocked: EventsInTheWay): ConflictError {
+  return new ConflictError(
+    "The project has events that cannot be shared yet",
+    { reason: blocked.reason, events: blocked.events },
+    "project_not_shareable",
+  );
 }
 
 /** A part that is not built: a project with its content is refused as soon as its set is read. */
@@ -144,7 +154,9 @@ export function refusingPart(
     classes,
     heldBySpace,
     async related(client, frontier) {
-      if (await hasContent(client, frontier)) throw projectNotShareable(name);
+      if (await hasContent(client, frontier)) {
+        throw contentNotMovable(name);
+      }
       return [];
     },
     take: () => Promise.resolve(() => Promise.resolve()),

@@ -4,10 +4,12 @@ import { currentTenantScope, runDetachedAsSystem } from "@alldots/shared";
 import type { CustomRouteResult, RouteBody } from "../customRoute.js";
 import { withTransaction } from "../db/pool.js";
 import { NotFoundError, ValidationError } from "../errors.js";
+import { countMemberSourceOfTruthEvents } from "./calendarBindingStore.js";
 import { getCalendarWriteThrough, setCalendarWriteThrough } from "../tenancy/membershipsStore.js";
 
 interface WriteThroughBody {
   writeThrough: boolean;
+  connectedEvents: number;
 }
 
 const bodySchema = z.strictObject({ writeThrough: z.boolean() });
@@ -23,8 +25,11 @@ function requireSpaceMember(): { spaceId: string; userId: string } {
 export function createCalendarWriteThroughStatusRouteHandler(pool: Pool) {
   return async (): Promise<CustomRouteResult<WriteThroughBody>> => {
     const { spaceId, userId } = requireSpaceMember();
-    const writeThrough = await withTransaction(pool, (client) => getCalendarWriteThrough(client, spaceId, userId));
-    return { status: 200, body: { writeThrough } };
+    const body = await withTransaction(pool, async (client) => ({
+      writeThrough: await getCalendarWriteThrough(client, spaceId, userId),
+      connectedEvents: await countMemberSourceOfTruthEvents(client, spaceId, userId),
+    }));
+    return { status: 200, body };
   };
 }
 
@@ -43,6 +48,7 @@ export function createCalendarWriteThroughSetRouteHandler(pool: Pool) {
     await runDetachedAsSystem("calendar-write-through", () =>
       withTransaction(pool, (client) => setCalendarWriteThrough(client, spaceId, userId, writeThrough)),
     );
-    return { status: 200, body: { writeThrough } };
+    const connectedEvents = await countMemberSourceOfTruthEvents(pool, spaceId, userId);
+    return { status: 200, body: { writeThrough, connectedEvents } };
   };
 }

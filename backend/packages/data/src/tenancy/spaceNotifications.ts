@@ -7,12 +7,17 @@ import { resolveNotificationsBySource } from "../notifications/notificationsStor
 import type { NotificationKind } from "../notifications/notificationKinds.js";
 import { logger } from "./logger.js";
 import type { MembershipRole } from "./membershipsStore.js";
-import { getSpaceProfile } from "./spaceProfilesStore.js";
+import { getSpaceProfile, getSpaceProject, type SpaceProject } from "./spaceProfilesStore.js";
 
 const INVITATION_SOURCE_TABLE = "space_invitations";
 const SPACE_SOURCE_TABLE = "tenants";
-const INVITATIONS_LINK = "?page=space-invitations";
-const SPACES_LINK = "?page=spaces";
+const INVITATIONS_LINK = "?page=project-invitations";
+const PROJECTS_LINK = "?page=projects";
+
+/** The page of a shared project, or of the person's projects when there is none to name. */
+function projectLink(spaceId: string, projectId: string | null): string {
+  return projectId === null ? PROJECTS_LINK : `?page=project&id=${projectId}&space=${spaceId}`;
+}
 
 /** What a notification of a space's membership names, besides the space. */
 type MembershipChange =
@@ -29,11 +34,16 @@ async function personalTenantOf(pool: Pool, userId: string): Promise<Recipient> 
   return { userId, tenantId: requireSingleRow(rows, "notification recipient").tenant_id };
 }
 
-/** The name the space has now, read in the space's own scope; the caller runs in a system scope. */
-async function readSpaceName(pool: Pool, spaceId: string): Promise<string> {
-  const profile = await runInTenant(spaceId, () => getSpaceProfile(pool));
-  if (!profile) throw new Error("The space of a notification has no profile");
-  return profile.name;
+/**
+ * The name the space has now and the project it is the space of, read in its own scope; the caller runs in a system
+ * scope.
+ */
+async function readSpaceNaming(pool: Pool, spaceId: string): Promise<{ name: string; projectId: string | null }> {
+  return runInTenant(spaceId, async () => {
+    const profile = await getSpaceProfile(pool);
+    if (!profile) throw new Error("The space of a notification has no profile");
+    return { name: profile.name, projectId: (await getSpaceProject(pool))?.id ?? null };
+  });
 }
 
 export interface SpaceInvitationNotice {
@@ -58,11 +68,19 @@ export async function writeSpaceInvitationNotification(
   notice: SpaceInvitationNotice,
   isCurrent: (client: PoolClient) => Promise<boolean>,
 ): Promise<void> {
-  const spaceName = await readSpaceName(pool, notice.spaceId);
+  const { name: spaceName } = await readSpaceNaming(pool, notice.spaceId);
   const recipient = await personalTenantOf(pool, notice.inviteeUserId);
   await runInTenant(recipient.tenantId, () =>
     withTransaction(pool, async (client) => {
       if (!(await isCurrent(client))) return;
+      // An attempt that was repeated finds its own notification and must not resolve it.
+      const { rows: written } = await client.query(
+        `SELECT 1 FROM notifications
+          WHERE tenant_id = app_tenant_default() AND source_table = $1 AND source_id = $2 AND transition_instance = $3
+          LIMIT 1`,
+        [INVITATION_SOURCE_TABLE, notice.invitationId, notice.transitionInstance],
+      );
+      if (written.length > 0) return;
       await resolveNotificationsBySource(client, {
         sourceTable: INVITATION_SOURCE_TABLE,
         sourceId: notice.invitationId,
@@ -124,6 +142,79 @@ export function resolveRevokedInvitationNotification(pool: Pool, invitationId: s
 }
 
 /**
+ * Tells the owner of the project once who accepted their invitation. The acceptance is committed, so a failure is
+ * logged with the invitation id and goes no further.
+ */
+export async function notifyInvitationAccepted(
+  pool: Pool,
+  input: { invitationId: string; spaceId: string; userId: string; project: SpaceProject },
+): Promise<void> {
+  try {
+    const { rows: owners } = await pool.query<{ user_id: string }>(
+      "SELECT user_id FROM tenant_memberships WHERE tenant_id = $1 AND role = 'owner' AND state = 'active'",
+      [input.spaceId],
+    );
+    const ownerId = owners[0]?.user_id;
+    if (ownerId === undefined) return;
+    const { rows: invitees } = await pool.query<{ name: string }>(
+      "SELECT coalesce(display_name, email) AS name FROM users WHERE id = $1",
+      [input.userId],
+    );
+    const name = requireSingleRow(invitees, "accepting user").name;
+    const recipient = await personalTenantOf(pool, ownerId);
+    await runInTenant(recipient.tenantId, () =>
+      withTransaction(pool, async (client) => {
+        await writeNotification(client, {
+          userId: recipient.userId,
+          kind: "project_invitation_accepted",
+          titleParams: { member: name, project: input.project.name },
+          bodyKey: "notification.project_invitation_accepted.body",
+          bodyParams: { member: name, project: input.project.name },
+          linkHref: projectLink(input.spaceId, input.project.id),
+          sourceTable: INVITATION_SOURCE_TABLE,
+          sourceId: input.invitationId,
+          // One acceptance per invitation and account.
+          transitionInstance: `accepted:${input.userId}`,
+        });
+      }),
+    );
+  } catch (err) {
+    logger.error(
+      { invitationId: input.invitationId, errorName: errorName(err) },
+      "Failed to write the acceptance notification of an invitation",
+    );
+  }
+}
+
+/**
+ * Tells each member a return removed that the project is no longer shared with them. `transitionInstance` is the
+ * return's, so a repeated run writes nothing more. A failure is thrown, and the run repeats.
+ */
+export async function notifySharingEnded(
+  pool: Pool,
+  input: { spaceId: string; projectName: string; userIds: readonly string[]; transitionInstance: string },
+): Promise<void> {
+  for (const userId of input.userIds) {
+    const recipient = await personalTenantOf(pool, userId);
+    await runInTenant(recipient.tenantId, () =>
+      withTransaction(pool, async (client) => {
+        await writeNotification(client, {
+          userId: recipient.userId,
+          kind: "space_deleted",
+          titleParams: { space: input.projectName },
+          bodyKey: "notification.space_deleted.body",
+          bodyParams: { space: input.projectName },
+          linkHref: PROJECTS_LINK,
+          sourceTable: SPACE_SOURCE_TABLE,
+          sourceId: input.spaceId,
+          transitionInstance: input.transitionInstance,
+        });
+      }),
+    );
+  }
+}
+
+/**
  * After a membership change committed: tells each user in their personal tenant, naming the space by `spaceName` (or
  * the name it has now when none is given). The caller runs in a system scope. A failure is logged with the space and
  * user ids and neither stops the other users nor changes the answer of the change.
@@ -132,10 +223,10 @@ export async function notifyMembershipChange(
   pool: Pool,
   input: { spaceId: string; userIds: readonly string[]; change: MembershipChange; spaceName?: string },
 ): Promise<void> {
-  let spaceName = input.spaceName;
-  if (spaceName === undefined) {
+  let naming: { name: string; projectId: string | null };
+  if (input.spaceName === undefined) {
     try {
-      spaceName = await readSpaceName(pool, input.spaceId);
+      naming = await readSpaceNaming(pool, input.spaceId);
     } catch (err) {
       logger.error(
         { spaceId: input.spaceId, kind: input.change.kind, errorName: errorName(err) },
@@ -143,10 +234,18 @@ export async function notifyMembershipChange(
       );
       return;
     }
+  } else {
+    naming = { name: input.spaceName, projectId: null };
   }
   for (const userId of input.userIds) {
     try {
-      await writeMembershipNotification(pool, { userId, spaceId: input.spaceId, spaceName, change: input.change });
+      await writeMembershipNotification(pool, {
+        userId,
+        spaceId: input.spaceId,
+        spaceName: naming.name,
+        link: input.change.kind === "space_role_changed" ? projectLink(input.spaceId, naming.projectId) : PROJECTS_LINK,
+        change: input.change,
+      });
     } catch (err) {
       logger.error(
         { spaceId: input.spaceId, userId, kind: input.change.kind, errorName: errorName(err) },
@@ -158,7 +257,7 @@ export async function notifyMembershipChange(
 
 async function writeMembershipNotification(
   pool: Pool,
-  input: { userId: string; spaceId: string; spaceName: string; change: MembershipChange },
+  input: { userId: string; spaceId: string; spaceName: string; link: string; change: MembershipChange },
 ): Promise<void> {
   const recipient = await personalTenantOf(pool, input.userId);
   const kind: NotificationKind = input.change.kind;
@@ -173,7 +272,7 @@ async function writeMembershipNotification(
         ...(input.change.kind === "space_role_changed"
           ? { bodyParamKeys: { role: `notification.spaceRole.${input.change.role}` } }
           : {}),
-        linkHref: SPACES_LINK,
+        linkHref: input.link,
         sourceTable: SPACE_SOURCE_TABLE,
         sourceId: input.spaceId,
         // One notification per committed change; nothing retries the write of one, so there is no earlier attempt to match.

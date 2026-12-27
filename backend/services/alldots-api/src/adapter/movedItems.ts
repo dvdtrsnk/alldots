@@ -203,6 +203,8 @@ export const STAYING_ROUTES: ReadonlySet<string> = new Set([
   "POST /api/spaces/:spaceId/leave",
   "POST /api/space-invitations/:invitationId/accept",
   "POST /api/space-invitations/:invitationId/decline",
+  "POST /api/projects/:id/sharing",
+  "POST /api/projects/:id/sharing/end",
   "POST /api/semp/threads",
   "POST /api/semp/threads/:id/messages",
   "POST /api/semp/threads/:id/messages/:messageId/retry",

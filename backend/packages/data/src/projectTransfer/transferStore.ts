@@ -25,8 +25,15 @@ export type TransferErrorCode =
   | "owner_inactive"
   /** The space the project should move into is no longer `provisioning`. */
   | "space_closed"
+  /** An Event waits for a calendar account that only a new sign-in of the owner lets reach. */
+  | "calendar_sign_in_required"
   /** The disk has no room for a copy of the project's files. */
   | "storage_full";
+
+/** The code of a transfer that an Event in the way ends. */
+export function blockedCode(blocked: { reason: "eventsNotSaved" | "calendarSignIn" }): TransferErrorCode {
+  return blocked.reason === "calendarSignIn" ? "calendar_sign_in_required" : "project_not_shareable";
+}
 
 /** Ends the transfer as `failed` with `code` instead of trying again. */
 export class TransferFailedError extends Error {
@@ -68,6 +75,10 @@ export interface ProjectTransfer {
   bytesDone: number;
   createdAt: Date;
   finishedAt: Date | null;
+  /** The switch of the owner that a share still has to set; `null` once set. */
+  calendarWriteThrough: boolean | null;
+  /** The members a return removed. */
+  removedMemberIds: readonly string[];
 }
 
 interface TransferDbRow {
@@ -88,10 +99,13 @@ interface TransferDbRow {
   bytes_done: string;
   created_at: Date;
   finished_at: Date | null;
+  calendar_write_through: boolean | null;
+  removed_member_ids: string[];
 }
 
 const COLUMNS = `id, owner_user_id, personal_tenant_id, space_tenant_id, project_item_id, direction, trash_after, state,
-  lease_id, lease_until, attempts, progress_at, error_code, bytes_total, bytes_done, created_at, finished_at`;
+  lease_id, lease_until, attempts, progress_at, error_code, bytes_total, bytes_done, created_at, finished_at,
+  calendar_write_through, removed_member_ids`;
 
 function isDirection(value: unknown): value is TransferDirection {
   return typeof value === "string" && (DIRECTIONS as readonly string[]).includes(value);
@@ -122,19 +136,28 @@ function toTransfer(row: TransferDbRow): ProjectTransfer {
     bytesDone: Number(row.bytes_done),
     createdAt: row.created_at,
     finishedAt: row.finished_at,
+    calendarWriteThrough: row.calendar_write_through,
+    removedMemberIds: row.removed_member_ids,
   };
 }
 
 /** Writes a `preparing` share; a project and a space each have at most one `preparing` transfer. */
 export async function insertShareTransfer(
   client: PoolClient,
-  input: { ownerUserId: string; personalTenantId: string; spaceTenantId: string; projectItemId: string },
+  input: {
+    ownerUserId: string;
+    personalTenantId: string;
+    spaceTenantId: string;
+    projectItemId: string;
+    calendarWriteThrough: boolean;
+  },
 ): Promise<ProjectTransfer> {
   const { rows } = await client.query<TransferDbRow>(
-    `INSERT INTO project_transfers (owner_user_id, personal_tenant_id, space_tenant_id, project_item_id, direction)
-     VALUES ($1, $2, $3, $4, 'share')
+    `INSERT INTO project_transfers
+       (owner_user_id, personal_tenant_id, space_tenant_id, project_item_id, direction, calendar_write_through)
+     VALUES ($1, $2, $3, $4, 'share', $5)
      RETURNING ${COLUMNS}`,
-    [input.ownerUserId, input.personalTenantId, input.spaceTenantId, input.projectItemId],
+    [input.ownerUserId, input.personalTenantId, input.spaceTenantId, input.projectItemId, input.calendarWriteThrough],
   );
   return toTransfer(requireSingleRow(rows, "project_transfers insert"));
 }
@@ -439,4 +462,47 @@ export async function isProjectSpace(client: Pool | PoolClient, tenantId: string
 export async function deleteOwnerTransfers(client: PoolClient, ownerUserId: string): Promise<number> {
   const { rowCount } = await client.query("DELETE FROM project_transfers WHERE owner_user_id = $1", [ownerUserId]);
   return rowCount ?? 0;
+}
+
+/** Takes the switch a share still has to set off a transfer the caller holds locked; `null` once it was taken. */
+export async function takeCalendarWriteThrough(client: PoolClient, transferId: string): Promise<boolean | null> {
+  const { rows } = await client.query<{ calendar_write_through: boolean }>(
+    `WITH held AS (SELECT id, calendar_write_through FROM project_transfers
+                    WHERE id = $1 AND calendar_write_through IS NOT NULL FOR UPDATE)
+     UPDATE project_transfers t SET calendar_write_through = NULL FROM held WHERE t.id = held.id
+     RETURNING held.calendar_write_through`,
+    [transferId],
+  );
+  return rows[0]?.calendar_write_through ?? null;
+}
+
+/** Keeps the members a return removed, in the transaction of its move. */
+export async function recordRemovedMembers(
+  client: PoolClient,
+  transferId: string,
+  userIds: readonly string[],
+): Promise<void> {
+  requireAffectedRows(
+    await client.query("UPDATE project_transfers SET removed_member_ids = $2 WHERE id = $1", [transferId, userIds]),
+    "project_transfers removed members",
+  );
+}
+
+/**
+ * The newest transfer of the project by its owner, or of the space it moved into or back from; `null` without one.
+ * `created_at` orders them, and a space or a project has at most one `preparing` at a time.
+ */
+export async function findLastTransfer(
+  client: Pool | PoolClient,
+  by: { ownerUserId: string; projectId: string } | { spaceTenantId: string },
+): Promise<ProjectTransfer | null> {
+  const [where, params] =
+    "spaceTenantId" in by
+      ? ["space_tenant_id = $1", [by.spaceTenantId]]
+      : ["owner_user_id = $1 AND project_item_id = $2", [by.ownerUserId, by.projectId]];
+  const { rows } = await client.query<TransferDbRow>(
+    `SELECT ${COLUMNS} FROM project_transfers WHERE ${where} ORDER BY created_at DESC, id LIMIT 1`,
+    params,
+  );
+  return rows[0] ? toTransfer(rows[0]) : null;
 }

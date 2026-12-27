@@ -679,9 +679,16 @@ describe("a move of two Events reached by mail under one UID", () => {
          (SELECT properties->>'icalUid' FROM items WHERE id = $1)) WHERE id = $2`,
       [one.eventId, two.eventId],
     );
-    const share = await startShare(pool, owner, projectId);
-    await runTransfer(pool, share.id);
-    expect(await transfersOf(admin, projectId)).toMatchObject([{ error_code: "project_not_shareable" }]);
+    await expect(startShare(pool, owner, projectId)).rejects.toMatchObject({
+      code: "project_not_shareable",
+      details: {
+        reason: "eventsNotSaved",
+        events: expect.arrayContaining([
+          expect.objectContaining({ id: one.eventId }),
+          expect.objectContaining({ id: two.eventId }),
+        ]),
+      },
+    });
   });
 });
 

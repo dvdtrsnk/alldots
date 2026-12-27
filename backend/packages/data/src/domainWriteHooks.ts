@@ -35,6 +35,7 @@ import { projectTreeEdgeDeleteHook, projectTreeEdgeWriteHook } from "./projects/
 import {
   projectSpaceEdgeChangedHook,
   projectSpaceEdgeWriteHook,
+  projectSpaceNameUpdateHook,
   projectSpaceItemCreateHook,
   projectSpaceItemRestoreHook,
   projectSpaceProjectPurgePreLockHook,
@@ -550,6 +551,7 @@ const itemUpdateHooks: readonly ItemUpdateHook[] = [
   syncedEventItemUpdateHook,
   // After the Event rules, so a refused series change changes no occurrence.
   seriesOccurrenceFollowItemUpdateHook,
+  projectSpaceNameUpdateHook,
   blobReferenceItemUpdateHook,
   mcpServerItemUpdateHook,
   recipePhotoWriteHook,

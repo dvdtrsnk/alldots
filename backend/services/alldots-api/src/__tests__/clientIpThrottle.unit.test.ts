@@ -51,6 +51,8 @@ describe("CLIENT_IP_THROTTLE_LIMITS", () => {
       mailSignalPreview: { maxEvents: 120, windowSeconds: 900 },
       spaceCreate: { maxEvents: 20, windowSeconds: 86_400 },
       spaceInvite: { maxEvents: 50, windowSeconds: 86_400 },
+      projectShare: { maxEvents: 100, windowSeconds: 86_400 },
+      projectShareInvite: { maxEvents: 200, windowSeconds: 86_400 },
       mailOauthCallback: { maxEvents: 30, windowSeconds: 900 },
       calendarFeed: { maxEvents: 30, windowSeconds: 900 },
       calendarWebhook: { maxEvents: 300, windowSeconds: 60 },

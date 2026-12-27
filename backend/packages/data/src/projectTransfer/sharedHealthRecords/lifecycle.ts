@@ -22,13 +22,12 @@ import { readRecordOriginal } from "./readOriginal.js";
 import { asHealthCopyWriter, inOwnTransaction } from "./scope.js";
 import * as store from "./store.js";
 
-/** The rows of the live records linked to a live project of the moving set, in the owner's tenant, before the edges go. */
-export async function planSharedHealthRecords(
+/** The live records linked to a project of the moving set, each with those projects, in the owner's tenant. */
+export async function listProjectHealthRecords(
   client: PoolClient,
   schema: SystemSchema,
-  spaceTenantId: string,
   itemIds: readonly string[],
-): Promise<void> {
+): Promise<{ record_id: string; project_ids: string[] }[]> {
   const definition = requireDefinition(schema, "healthRecords.projects");
   const [record, project] = definition.side === "a" ? ["item_a", "item_b"] : ["item_b", "item_a"];
   // The names of the two columns are what is interpolated.
@@ -42,6 +41,17 @@ export async function planSharedHealthRecords(
       ORDER BY edge.${record}`,
     [definition.id, itemIds, requireDatabaseId(schema, HEALTH_RECORDS_MODULE_ID)],
   );
+  return rows;
+}
+
+/** The rows of the records that are copied, written in the owner's tenant before the edges go. */
+export async function planSharedHealthRecords(
+  client: PoolClient,
+  schema: SystemSchema,
+  spaceTenantId: string,
+  itemIds: readonly string[],
+): Promise<void> {
+  const rows = await listProjectHealthRecords(client, schema, itemIds);
   for (const row of rows) await store.addShownProjects(client, spaceTenantId, row.record_id, row.project_ids);
 }
 
