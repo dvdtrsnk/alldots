@@ -179,6 +179,20 @@ describe("the preview of a share", () => {
     const entry = await world.newLinkedItem("tasks", "project", otherProject, { name: "Elsewhere" });
     expect(entry).toBeTruthy();
 
+    const walk = await world.newLinkedItem("files", "projects", root, { name: "walk.m4a" });
+    await world.run(() =>
+      withTransaction(pool, (client) =>
+        client.query("INSERT INTO recording_requests (file_item_id, project_item_id) VALUES ($1, $2)", [walk, root]),
+      ),
+    );
+    await world.run(() => createChokePoint(pool).createDatabase({ name: "Tools", parentItemId: root }));
+    const fake = new FakeCalendarProvider();
+    fake.addCalendar({ remoteId: "work", url: "/cal/work/", name: "Work", color: null, readOnly: false, ctag: null });
+    const guest = { email: "other@example.test", name: null, role: null, status: "accepted" as const };
+    fake.putEvent("work", remoteEvent("meeting", { name: "Meeting", date: "2027-02-01" }, { attendees: [guest] }));
+    await syncAccountCalendars(pool, owner.tenantId, owner.userId, fake);
+    await world.link("events", "project", await syncedEventId(adminPool, owner.tenantId, "meeting"), root);
+
     const { contents } = await preview(owner, root);
     expect(contents).not.toBeNull();
 
@@ -208,19 +222,36 @@ describe("the preview of a share", () => {
       [id],
     );
     const moved = (key: string) => rows.find((row) => row.key === key)?.n ?? 0;
+    /** Counted in the space the share moved into; `from` is written by the test. */
+    const spaceCount = async (from: string) =>
+      (
+        await adminPool.query<{ n: number }>(
+          `SELECT count(*)::int AS n FROM ${from}
+             AND row.tenant_id = (SELECT space_tenant_id FROM project_transfers WHERE id = $1)`,
+          [id],
+        )
+      ).rows[0]!.n;
+    const recordings = await spaceCount("recording_requests row WHERE true");
     expect(contents!.shared).toMatchObject({
       subprojects: moved("projects") - 1,
       tasks: moved("tasks"),
       pages: moved("pages"),
-      files: moved("files"),
+      files: moved("files") - recordings,
       events: moved("events"),
       transcripts: moved("transcripts"),
-      recordings: 0,
+      recordings,
+      databases: await spaceCount("databases row WHERE row.owner_module_id IS NULL"),
+      lockedEvents: await spaceCount("event_calendar_facts row WHERE row.lock IS NOT NULL"),
       mailThreads: await inSpace("mail_threads"),
       heartbeats: await inSpace("project_heartbeats", "row.project_item_id = ANY($2::uuid[])", [[root, sub]]),
     });
     expect(contents!.shared).toMatchObject({ mailThreads: 1, heartbeats: 3, hasAgentInstructions: true });
-    expect(contents!.shared).toMatchObject({ subprojects: 1, tasks: 2, pages: 1, files: 1, events: 1 });
+    expect(contents!.shared).toMatchObject({ subprojects: 1, tasks: 2, pages: 1, files: 1, events: 2 });
+    expect(contents!.shared).toMatchObject({ recordings: 1, databases: 1, lockedEvents: 1 });
+    expect(contents!.connectedCalendarEvents).toBe(
+      await spaceCount("space_event_bindings row WHERE row.role = 'sourceOfTruth' AND row.state = 'active'"),
+    );
+    expect(contents!.connectedCalendarEvents).toBe(1);
     expect(contents!.copied).toEqual({ people: moved("people"), companies: moved("companies"), healthRecords: 1 });
     expect(await inSpace("shared_health_records")).toBe(1);
     expect(contents!.staysYours.mcpTools).toBe(1);
@@ -322,6 +353,53 @@ describe("the cost of the preview", () => {
 
     expect(await queries()).toBe(few);
   });
+
+  it("answers a project of 5,000 items, 300 of them connected events, within three seconds", async () => {
+    const owner = await newShareOwner(adminPool, pool);
+    const { world } = owner;
+    const root = await world.newProject({ name: "Garden" });
+    const fake = new FakeCalendarProvider();
+    fake.addCalendar({ remoteId: "work", url: "/cal/work/", name: "Work", color: null, readOnly: false, ctag: null });
+    for (let i = 0; i < 300; i += 1) {
+      fake.putEvent("work", remoteEvent(`e${i}`, { name: `e${i}`, date: "2027-02-01" }));
+    }
+    await syncAccountCalendars(pool, owner.tenantId, owner.userId, fake);
+    const connected = await syncedEventId(adminPool, owner.tenantId, "e0");
+    await world.link("events", "project", connected, root);
+    const task = await world.newLinkedItem("tasks", "project", root, { name: "t" });
+    // The other events and tasks are linked as these two are; one by one they would take minutes.
+    const linkLike = (template: string, others: string, params: unknown[]) =>
+      adminPool.query(
+        `INSERT INTO item_relations
+         SELECT (jsonb_populate_record(edge, jsonb_build_object(
+                   'id', gen_random_uuid(),
+                   'item_a', CASE WHEN edge.item_a = $1 THEN other.id ELSE edge.item_a END,
+                   'item_b', CASE WHEN edge.item_b = $1 THEN other.id ELSE edge.item_b END))).*
+           FROM item_relations edge, (${others}) other
+          WHERE $1 IN (edge.item_a, edge.item_b) AND $2 IN (edge.item_a, edge.item_b)`,
+        [template, root, ...params],
+      );
+    await linkLike(
+      connected,
+      "SELECT event_item_id AS id FROM event_remote_state WHERE event_item_id <> $1 AND tenant_id = $3",
+      [owner.tenantId],
+    );
+    const { rows: copies } = await adminPool.query<{ id: string }>(
+      `INSERT INTO items
+       SELECT (jsonb_populate_record(item, jsonb_build_object('id', gen_random_uuid()))).*
+         FROM items item, generate_series(1, 4698) WHERE item.id = $1 RETURNING id`,
+      [task],
+    );
+    await linkLike(task, "SELECT unnest($3::uuid[]) AS id", [copies.map((row) => row.id)]);
+
+    const started = performance.now();
+    const answer = await preview(owner, root);
+    const milliseconds = Math.round(performance.now() - started);
+
+    console.info(`Preview of 5,000 items with 300 connected events: ${milliseconds} ms`);
+    expect(answer.contents).toMatchObject({ shared: { tasks: 4699, events: 300 }, connectedCalendarEvents: 300 });
+    expect(milliseconds).toBeLessThan(3_000);
+  }, 180_000);
 });
 
 describe("a share that is on its way", () => {

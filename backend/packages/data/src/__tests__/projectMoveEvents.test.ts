@@ -952,6 +952,50 @@ describe("a return that something is still working on", () => {
     ).toEqual([{ waits: null }]);
   });
 
+  it.each(["with a failed push", "with no push waiting"] as const)(
+    "has the next pass bring the version of the provider that was left to its merge, %s",
+    async (what) => {
+      const { owner, fake, eventId, accountId, projectId, spaceId } = await shared();
+      const held = fake.event("work", "retro");
+      const provided = { fields: { ...held.fields, place: "Hall" }, etag: '"retro-2"' };
+      fake.putEvent("work", { ...held, etag: provided.etag, fields: provided.fields });
+      await adminPool.query(
+        `UPDATE bound_event_remote_state
+            SET etag = NULL, base_snapshot = base_snapshot || jsonb_build_object('awaitsMerge', true, 'provided', $2::jsonb)
+          WHERE tenant_id = $1`,
+        [owner.tenantId, JSON.stringify(provided)],
+      );
+      const { rowCount } = await adminPool.query(
+        what === "with a failed push"
+          ? "UPDATE bound_event_push_state SET status = 'failed' WHERE tenant_id = $1"
+          : "DELETE FROM bound_event_push_state WHERE tenant_id = $1",
+        [spaceId],
+      );
+      expect(rowCount).toBe(1);
+      await clearQueue(adminPool);
+      await bringBack(owner, projectId);
+
+      await runAccountSyncPass(pool, owner.tenantId, accountId, fake);
+      const item = async () => (await itemsOf(owner.tenantId, [eventId])).get(eventId);
+      expect(await item()).toMatchObject({ place: "Hall" });
+
+      await runInTenant(owner.tenantId, () =>
+        createChokePoint(pool).updateItem(
+          { databaseId: owner.world.databaseId("events"), itemId: eventId, propertiesPatch: { name: "Retro later" } },
+          owner.userId,
+          owner.userId,
+          { writerKind: "user" },
+        ),
+      );
+      await runInTenant(owner.tenantId, () =>
+        handleCalendarEventPushTask(pool, { eventItemId: eventId }, { adapters: fake.registry() }),
+      );
+      await runAccountSyncPass(pool, owner.tenantId, accountId, fake);
+      expect(fake.event("work", "retro").fields).toMatchObject({ name: "Retro later", place: "Hall" });
+      expect(await item()).toMatchObject({ name: "Retro later", place: "Hall" });
+    },
+  );
+
   /** Each holds the return and gives what lets it go on. */
   const HOLDS: [string, (world: Shared) => Promise<() => Promise<unknown>>][] = [
     [
