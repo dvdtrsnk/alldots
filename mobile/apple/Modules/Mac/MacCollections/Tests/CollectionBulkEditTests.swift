@@ -37,5 +37,7 @@ final class CollectionBulkEditTests: XCTestCase {
         XCTAssertEqual(state.editable(ids, "status"), ["mine", "unloaded"])
         XCTAssertEqual(state.editable(ids, "tags"), ids)
         XCTAssertEqual(state.editable(ids, "parent"), ["mine", "root", "unloaded"])
+        XCTAssertEqual(["mine", "root", "below"].map { state.offersDeletion([$0]) }, [true, true, false])
+        XCTAssertTrue(state.offersDeletion(["mine", "below"]))
     }
 }

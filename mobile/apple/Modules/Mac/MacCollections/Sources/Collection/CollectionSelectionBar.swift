@@ -19,10 +19,12 @@ struct CollectionSelectionBar: View {
             Divider().frame(height: 16)
             ForEach(choices) { column in menu(column) }
             ForEach(flags) { column in flagMenu(column) }
-            Button { page.delete(ids, "") } label: {
-                Label { Text("collection.delete", bundle: .module) } icon: { Image(systemName: "trash") }
+            if state.offersDeletion(ids) {
+                Button { page.delete(ids, "") } label: {
+                    Label { Text("collection.delete", bundle: .module) } icon: { Image(systemName: "trash") }
+                }
+                .accessibilityIdentifier(MacCollectionsIdentifiers.selectionDelete)
             }
-            .accessibilityIdentifier(MacCollectionsIdentifiers.selectionDelete)
             Button(action: clear) { Image(systemName: "xmark") }
                 .macButton(.rowIcon)
                 .macHelp(Text("collection.selected.clear", bundle: .module))
