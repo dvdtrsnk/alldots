@@ -304,11 +304,10 @@ class CollectionViewModel internal constructor(
         sections.cancel()
         tree.reset()
         moveFlow?.dismiss()
-        bringing?.dismiss()
         loaded = null
         facets = emptyList()
         // An item or a file on its way to the server goes on.
-        update { CollectionState(creating = it.creating, move = it.move) }
+        update { CollectionState(creating = it.creating, move = it.move, bring = it.bring, refusal = it.refusal) }
         loadJob = viewModelScope.launch {
             val opening = answerOnceModulesLoaded(modulesLoaded) {
                 answer { openCollection(config.databaseKey, config.databaseId) }
