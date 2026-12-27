@@ -75,10 +75,13 @@ extension TasksScreen {
             cardFrame = .zero
             create(add, from: open.draft)
         case .existing(let row):
-            // The question before a move cannot be asked under the Podrobnosti.
             let asks = open.draft.leavesTenant(of: row, in: viewModel.state.projectOptions)
             commit()
-            if !asks { viewModel.send(.openDetails(taskId: row.id)) }
+            if asks {
+                viewModel.openDetailsAfterMove(taskId: row.id)
+            } else {
+                viewModel.send(.openDetails(taskId: row.id))
+            }
         }
     }
 

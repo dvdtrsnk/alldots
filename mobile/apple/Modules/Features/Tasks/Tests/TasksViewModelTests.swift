@@ -75,6 +75,66 @@ final class TasksViewModelTests: XCTestCase {
     }
 
     @MainActor
+    func testTheDetailsAskedForWithAMoveOpenOnceWhenTheMoveIsOver() async throws {
+        let offer = ItemMoveOffer(
+            itemId: "t1", title: "t1", projectId: "p", projectTitle: "Chata", audience: .othersSee, contents: nil
+        )
+        let cases: [(name: String, moves: [ItemMoveView])] = [
+            ("confirmed", [ItemMoveView(preparing: true), ItemMoveView(offer: offer), ItemMoveView(working: true)]),
+            ("cancelled", [ItemMoveView(offer: offer)]),
+            ("refused", [ItemMoveView(refusal: .readOnly)]),
+            ("nothing asked", [ItemMoveView(working: true)])
+        ]
+        for item in cases {
+            let model = ScriptedTasksScreenModel(state: TasksState(phase: .content))
+            let viewModel = TasksViewModel(model: model, router: RouterSpy())
+            let observer = Task { await viewModel.observe() }
+            defer { observer.cancel() }
+            viewModel.openDetailsAfterMove(taskId: "t1")
+
+            // A state from before the move started opens nothing.
+            model.publish(TasksState(phase: .content, saving: true))
+            try await eventually { viewModel.state.saving }
+            for move in item.moves {
+                model.publish(TasksState(phase: .content, move: move))
+                try await eventually { viewModel.state.move == move }
+            }
+            XCTAssertEqual(model.actions, [], item.name)
+
+            model.publish(TasksState(phase: .content))
+            try await eventually { !model.actions.isEmpty }
+            model.publish(TasksState(phase: .content, move: ItemMoveView(working: true)))
+            try await eventually { viewModel.state.move.working }
+            model.publish(TasksState(phase: .content))
+            try await eventually { !viewModel.state.move.working }
+            XCTAssertEqual(model.actions, [.openDetails(taskId: "t1")], item.name)
+        }
+    }
+
+    @MainActor
+    func testDetailsThatWaitForAMoveAreDroppedByAnotherCardAndByOtherDetails() async throws {
+        let cases: [(name: String, other: (TasksViewModel) -> Void, sent: [TasksAction])] = [
+            ("another card", { $0.dropAwaitedDetails() }, []),
+            ("other details", { $0.send(.openDetails(taskId: "t2")) }, [.openDetails(taskId: "t2")])
+        ]
+        for item in cases {
+            let model = ScriptedTasksScreenModel(state: TasksState(phase: .content))
+            let viewModel = TasksViewModel(model: model, router: RouterSpy())
+            let observer = Task { await viewModel.observe() }
+            defer { observer.cancel() }
+            viewModel.openDetailsAfterMove(taskId: "t1")
+            model.publish(TasksState(phase: .content, move: ItemMoveView(working: true)))
+            try await eventually { viewModel.state.move.working }
+
+            item.other(viewModel)
+            model.publish(TasksState(phase: .content))
+            try await eventually { !viewModel.state.move.working }
+
+            XCTAssertEqual(model.actions, item.sent, item.name)
+        }
+    }
+
+    @MainActor
     func testARefusedTaskIsShownInACardAgainOnceNoneIsWrittenIn() async throws {
         let model = ScriptedTasksScreenModel(state: TasksState(phase: .content))
         let viewModel = TasksViewModel(model: model, router: RouterSpy())

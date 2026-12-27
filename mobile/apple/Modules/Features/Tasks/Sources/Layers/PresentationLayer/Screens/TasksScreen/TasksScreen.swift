@@ -91,7 +91,9 @@ struct TasksScreen: View {
             .accessibilityIdentifier(TasksIdentifiers.screen)
             .task { await viewModel.observe() }
             .onChange(of: viewModel.unsaved) { _, _ in reopenUnsaved() }
-            .onChange(of: session == nil) { _, closed in if closed { reopenUnsaved() } }
+            .onChange(of: session == nil) { _, closed in
+                if closed { reopenUnsaved() } else { viewModel.dropAwaitedDetails() }
+            }
             .onChange(of: searching || isSearching) { _, _ in reopenUnsaved() }
             .onDisappear {
                 commit()
