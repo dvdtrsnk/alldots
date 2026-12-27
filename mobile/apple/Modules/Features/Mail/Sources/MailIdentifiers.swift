@@ -105,4 +105,20 @@ enum MailIdentifiers {
     static let signalsThreadPrefix = "mail.signals.thread."
     static let signalsAssign = "mail.signals.assign"
     static let signalsAssignment = "mail.signals.assignment"
+
+    static let projectMailScreen = "mail.project.screen"
+    /// Followed by the thread id.
+    static let projectMailRowPrefix = "mail.project.row."
+    static let projectThreadScreen = "mail.project.thread.screen"
+    /// Followed by the project id.
+    static let projectChipPrefix = "mail.project.thread.project."
+    static let projectThreadMenu = "mail.project.thread.menu"
+    static let projectThreadOpenOwn = "mail.project.thread.openOwn"
+    static let projectThreadTakeOut = "mail.project.thread.takeOut"
+    /// Followed by the email id.
+    static let messageMissingPrefix = "mail.thread.body.missing."
+    /// Followed by the attachment id.
+    static let attachmentPreviewPrefix = "mail.thread.attachment.preview."
+    /// The line that names the projects whose members read an answer too.
+    static let seenIn = "mail.seenIn"
 }

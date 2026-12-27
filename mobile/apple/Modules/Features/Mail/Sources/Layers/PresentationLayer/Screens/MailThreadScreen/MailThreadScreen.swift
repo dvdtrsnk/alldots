@@ -73,7 +73,7 @@ private extension MailThreadScreen {
                 MailThreadHeader(state: viewModel.state) { viewModel.send($0) }
                 VStack(spacing: 0) {
                     ForEach(viewModel.state.messages) { message in
-                        MailMessageCard(message: message, copyTargets: copyTargets) { viewModel.send($0) }
+                        card(message)
                             .accessibilityElement(children: .contain)
                             .accessibilityIdentifier(MailIdentifiers.messagePrefix + message.emailId)
                         if message.id != viewModel.state.messages.last?.id { Divider().padding(.leading, 62) }
@@ -104,6 +104,29 @@ private extension MailThreadScreen {
         )
         .refreshesInBackground { await viewModel.refresh() }
         .safeAreaInset(edge: .bottom) { if viewModel.state.canReply { replyBar } }
+    }
+
+    func card(_ message: MailMessageItem) -> some View {
+        MailMessageCard(
+            message: message,
+            toggle: { viewModel.send(.toggleMessage(emailId: message.emailId)) },
+            loadBody: { viewModel.send(.loadBody(emailId: message.emailId)) },
+            attachment: { file in attachment(file, of: message) }
+        )
+    }
+
+    func attachment(_ file: MailAttachmentItem, of message: MailMessageItem) -> some View {
+        MailAttachmentRow(
+            file: file,
+            copyTargets: copyTargets,
+            save: { viewModel.send(.saveAttachment(emailId: message.emailId, attachmentId: file.attachmentId)) },
+            copy: { project in
+                viewModel.send(.copyAttachment(
+                    emailId: message.emailId, attachmentId: file.attachmentId, project: project
+                ))
+            },
+            open: { viewModel.send(.open($0)) }
+        )
     }
 
     var replyBar: some View {

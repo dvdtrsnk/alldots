@@ -242,6 +242,10 @@ final class MailRouterSpy: MailRouting {
         calls.append("thread \(threadId)")
     }
 
+    func showProjectThread(threadId: String, spaceId: String) {
+        calls.append("project thread \(spaceId) \(threadId)")
+    }
+
     func showFolders() {
         calls.append("folders")
     }

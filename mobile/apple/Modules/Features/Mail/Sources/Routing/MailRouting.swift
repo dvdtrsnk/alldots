@@ -10,6 +10,9 @@ public protocol MailRouting: AnyObject {
 
     func showThread(threadId: String)
 
+    /// A conversation of the mail of a shared project of the space `spaceId`.
+    func showProjectThread(threadId: String, spaceId: String)
+
     /// The mailboxes with their folders.
     func showFolders()
 
@@ -40,6 +43,8 @@ final class PreviewMailRouter: MailRouting {
     func showList(_ start: MailListStart, title: String?) {}
 
     func showThread(threadId: String) {}
+
+    func showProjectThread(threadId: String, spaceId: String) {}
 
     func showFolders() {}
 
