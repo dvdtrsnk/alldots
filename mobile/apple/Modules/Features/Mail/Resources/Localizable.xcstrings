@@ -17,6 +17,38 @@
         }
       }
     },
+    "compose.seenIn %@" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tuhle zprávu si přečtou i všichni v projektu %@."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Everybody in %@ will read this message too."
+          }
+        }
+      }
+    },
+    "compose.seenIn.several %@" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tuhle zprávu si přečtou i všichni v projektech %@."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Everybody in %@ will read this message too."
+          }
+        }
+      }
+    },
     "failure.invalidData" : {
       "localizations" : {
         "cs" : {
@@ -3487,6 +3519,182 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Remove flag"
+          }
+        }
+      }
+    },
+    "projectMail.addedBy %@" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Přidal(a) %@"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Added by %@"
+          }
+        }
+      }
+    },
+    "projectMail.empty" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "V projektu zatím není žádná pošta"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No mail in this project yet"
+          }
+        }
+      }
+    },
+    "projectMail.empty.message" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Otevři ve své poště konverzaci a přidej ji do projektu. Uvidí ji všichni v projektu."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Open a conversation in your mail and add it to the project. Everybody in the project then sees it."
+          }
+        }
+      }
+    },
+    "projectMail.missing.mailbox" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Text teď nejde načíst, protože schránka toho, kdo konverzaci přidal, není připojená."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The text cannot be loaded now, because the mailbox of the person who added it is not connected."
+          }
+        }
+      }
+    },
+    "projectMail.missing.notFound" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zpráva už ve své schránce není."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The message is no longer in the mailbox it came from."
+          }
+        }
+      }
+    },
+    "projectMail.missing.pending" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Text se ještě načítá."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The text is still being loaded."
+          }
+        }
+      }
+    },
+    "projectMail.missing.tooLarge" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Příloha je na sdílení moc velká."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The attachment is too large to be shared."
+          }
+        }
+      }
+    },
+    "projectMail.missing.unreachable" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Poskytovatel pošty neodpovídá. Zkusí se to znovu."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The mail provider does not answer. It will be tried again."
+          }
+        }
+      }
+    },
+    "projectMail.openOwn" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Otevřít ve své poště"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Open in your mail"
+          }
+        }
+      }
+    },
+    "projectMail.takeOut" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Odebrat z projektu"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Take out of the project"
+          }
+        }
+      }
+    },
+    "projectMail.takeOut.message.others" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Přidal ji někdo jiný a ve své poště ji mít nemusíš."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Somebody else added it, and it may not be in your mail."
           }
         }
       }

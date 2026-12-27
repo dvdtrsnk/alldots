@@ -5,35 +5,25 @@ import SwiftUI
 /// One message of a thread. Closed it shows the sender, the time and the first line; open it shows the recipients, the
 /// whole text and the files that came with it. A message whose body is only at the mail provider shows its preview
 /// while the body is fetched, and why it could not be fetched with a way to try again.
-struct MailMessageCard: View {
+struct MailMessageCard<Attachment: View>: View {
 
     // MARK: - Dependencies
     let message: MailMessageItem
-    /// The linked projects each attachment can be copied into.
-    let copyTargets: [MailSpaceProjectView]
-    let send: (MailThreadAction) -> Void
+    let toggle: () -> Void
+    /// Fetches again a body that could not be fetched.
+    let loadBody: () -> Void
+    @ViewBuilder let attachment: (MailAttachmentItem) -> Attachment
 
     // MARK: - Body
     var body: some View {
         VStack(alignment: .leading, spacing: Theme.Spacing.small) {
-            Button { send(.toggleMessage(emailId: message.emailId)) } label: { header }
+            Button(action: toggle) { header }
                 .buttonStyle(.plain)
                 .accessibilityAddTraits(message.expanded ? .isSelected : [])
             if message.expanded {
                 content.padding(.leading, 50)
                 ForEach(message.attachments) { file in
-                    MailAttachmentRow(
-                        file: file,
-                        copyTargets: copyTargets,
-                        save: { send(.saveAttachment(emailId: message.emailId, attachmentId: file.attachmentId)) },
-                        copy: { project in
-                            send(.copyAttachment(
-                                emailId: message.emailId, attachmentId: file.attachmentId, project: project
-                            ))
-                        },
-                        open: { send(.open($0)) }
-                    )
-                    .padding(.leading, 50)
+                    attachment(file).padding(.leading, 50)
                 }
             }
         }
@@ -69,7 +59,21 @@ private extension MailMessageCard {
     }
 
     @ViewBuilder var content: some View {
-        switch message.bodyPhase {
+        if let missing = message.missing {
+            VStack(alignment: .leading, spacing: Theme.Spacing.small) {
+                preview
+                Text(verbatim: ProjectMailText.missing(missing))
+                    .font(.footnote)
+                    .foregroundStyle(Theme.Colors.secondaryText)
+                    .accessibilityIdentifier(MailIdentifiers.messageMissingPrefix + message.emailId)
+            }
+        } else {
+            storedBody(message.bodyPhase)
+        }
+    }
+
+    @ViewBuilder func storedBody(_ phase: MailBodyPhase) -> some View {
+        switch phase {
         case .ready:
             Text(verbatim: message.bodyText)
                 .font(.body)
@@ -98,7 +102,7 @@ private extension MailMessageCard {
                     Image(systemName: "exclamationmark.triangle").foregroundStyle(.orange)
                 }
                 .font(.footnote)
-                Button { send(.loadBody(emailId: message.emailId)) } label: {
+                Button(action: loadBody) {
                     Text("mail.message.retry", bundle: .module)
                 }
                 .buttonStyle(.bordered)
