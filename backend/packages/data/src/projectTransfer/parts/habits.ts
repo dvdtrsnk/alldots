@@ -3,7 +3,7 @@
 import type { PoolClient } from "pg";
 import { TASKS_MODULE_ID } from "../../seed/tenDatabaseKeys.js";
 import { insertRows, takeRows } from "../movedRows.js";
-import { requireDatabaseId, type SystemSchema } from "../systemSchema.js";
+import type { SystemSchema } from "../systemSchema.js";
 import type { PartInsert, PartReturn, TransferPart } from "./part.js";
 
 /**
@@ -28,7 +28,7 @@ async function takeHabits(
            AND EXISTS (SELECT 1 FROM items task
                         WHERE task.tenant_id = x.tenant_id AND task.database_id = $3 AND task.id = ANY($2::uuid[])
                           AND task.properties ->> 'seriesId' = x.series_id::text)))`,
-    [ownerUserId, itemIds, requireDatabaseId(schema, TASKS_MODULE_ID)],
+    [ownerUserId, itemIds, schema.databases.get(TASKS_MODULE_ID) ?? null],
   );
 }
 
