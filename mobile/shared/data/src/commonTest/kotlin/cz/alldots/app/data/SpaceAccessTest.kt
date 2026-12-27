@@ -33,6 +33,7 @@ class SpaceAccessTest {
 
     /** The event a refusal for a calendar binding names; the server names the series of an occurrence. */
     private var refusedEvent = "series-1"
+    private var includeLockedEvent = false
 
     private fun TestScope.api(offline: Boolean = false): AuthenticatedApi {
         val engine = MockEngine { request ->
@@ -55,7 +56,12 @@ class SpaceAccessTest {
         return AuthenticatedApi(ApiClient(engine), storage, offline = layer) {}
     }
 
-    private fun refused() = """{"error":{"code":"$refusal","details":{"eventId":"$refusedEvent"}}}"""
+    private fun refused() = if (refusal == "calendar_event_locked") {
+        val event = if (includeLockedEvent) ",\"eventId\":\"$refusedEvent\"" else ""
+        """{"error":{"code":"$refusal","details":{"reason":"organized_by_others"$event}}}"""
+    } else {
+        """{"error":{"code":"$refusal","details":{"eventId":"$refusedEvent"}}}"""
+    }
 
     private fun list() = """{"spaces":[${
         roles.entries.joinToString(",") { (id, role) ->
@@ -179,6 +185,46 @@ class SpaceAccessTest {
 
         assertEquals(mapOf("series-1" to 1), access.bindingRefusals.first { it.isNotEmpty() })
         assertEquals(false, access.readOnly.value)
+    }
+
+    @Test fun `a queued write refused because the calendar decides counts for its event in the replay`() = runTest {
+        refusal = "calendar_event_locked"
+        val api = api(offline = true)
+        val access = api.spaceAccess(SPACE_A)
+        val layer = checkNotNull(api.offline)
+        layer.observed(UNANSWERED)
+        api.inSpace(SPACE_A).send(HttpMethod.Put, "/api/items/i1/personal", body = PERSONAL_BODY)
+        runCurrent()
+        assertEquals(emptyMap(), access.lockRefusals.value)
+
+        layer.observed(success())
+
+        assertEquals(mapOf("i1" to 1), access.lockRefusals.first { it.isNotEmpty() })
+        assertEquals(emptyMap(), access.bindingRefusals.value)
+        assertEquals(false, access.readOnly.value)
+    }
+
+    @Test fun `a queued occurrence refusal counts the named series`() = runTest {
+        refusal = "calendar_event_locked"
+        includeLockedEvent = true
+        val api = api(offline = true)
+        val access = api.spaceAccess(SPACE_A)
+        val layer = checkNotNull(api.offline)
+        layer.observed(UNANSWERED)
+        api.inSpace(SPACE_A).send(HttpMethod.Put, "/api/items/i1/personal", body = PERSONAL_BODY)
+        runCurrent()
+        layer.observed(success())
+        assertEquals(mapOf("series-1" to 1), access.lockRefusals.first { it.isNotEmpty() })
+    }
+
+    @Test fun `a health record refusal is counted without changing other access`() = runTest {
+        refusal = "health_record_locked"
+        val api = api()
+        val access = api.spaceAccess(SPACE_A)
+        api.inSpace(SPACE_A).send(HttpMethod.Put, "/api/items/i1/personal", body = PERSONAL_BODY)
+        assertEquals(1, access.recordRefusals.value)
+        assertEquals(false, access.readOnly.value)
+        assertEquals(emptyMap(), access.lockRefusals.value)
     }
 
     @Test fun `the access of a space the device lost is a new one that can write again`() = runTest {

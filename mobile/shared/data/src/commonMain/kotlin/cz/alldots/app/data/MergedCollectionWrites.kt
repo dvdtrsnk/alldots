@@ -8,6 +8,7 @@ import cz.alldots.app.domain.CollectionDatabase
 import cz.alldots.app.domain.CollectionItem
 import cz.alldots.app.domain.CollectionProperty
 import cz.alldots.app.domain.CollectionQuery
+import cz.alldots.app.domain.CollectionReads
 import cz.alldots.app.domain.CollectionSchema
 import cz.alldots.app.domain.CollectionWrites
 import cz.alldots.app.domain.FieldValue
@@ -28,6 +29,37 @@ import cz.alldots.app.domain.then
 
 private const val PINNED_KEY = "pinned"
 private const val PINNED_ORDER_KEY = "pinnedOrder"
+
+/**
+ * The relation of the personal schema that says from the target's side what [propertyKey] of the item [itemId] of a
+ * space says, for a link of that item with a personal one, which is written at the personal item; `null` when the
+ * schemas name none. A read that fails answers its own failure.
+ */
+internal suspend fun personalInverse(
+    space: CollectionReads,
+    own: CollectionReads,
+    itemId: String,
+    propertyKey: String,
+): RepositoryResult<String?> = space.schema().then { theirs ->
+    own.schema().then { personal ->
+        space.item(itemId, emptyList()).map { item -> inverseOf(theirs, personal, item.databaseId, propertyKey) }
+    }
+}
+
+private fun inverseOf(
+    theirs: CollectionSchema,
+    personal: CollectionSchema,
+    databaseId: String,
+    propertyKey: String,
+): String? {
+    val source = theirs.databaseById(databaseId)
+    val targetKey = source?.property(propertyKey)?.takeIf { it.kind == PropertyKind.RELATION }
+        ?.targetDatabaseId?.let { theirs.databaseById(it) }?.key
+    val sourceId = source?.key?.let { personal.database(it) }?.id
+    val back = targetKey?.takeIf { sourceId != null }?.let { personal.database(it) }?.properties.orEmpty()
+        .filter { it.kind == PropertyKind.RELATION && it.targetDatabaseId == sourceId }
+    return (back.firstOrNull { it.key in CONTEXT_RELATIONS } ?: back.firstOrNull())?.key
+}
 
 /**
  * The writes of a screen of [own] where the person shares projects. Every write of an item goes to the tenant that

@@ -421,6 +421,54 @@
         }
       }
     },
+    "itemMove.refusal.calendarSignIn %@" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Na účet kalendáře, ke kterému se musíš znovu přihlásit, čeká: %@. Přihlas se v nastavení a pak přesun zopakuj."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Waiting for a calendar account that needs you to sign in again: %@. Do that in the settings, then move it again."
+          }
+        }
+      }
+    },
+    "itemMove.refusal.eventsNotSaved %@" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Do připojeného kalendáře se zatím nepodařilo uložit: %@. Událost uprav nebo smaž a pak přesun zopakuj."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "It could not be saved to your connected calendar yet: %@. Change or delete the event, then move it again."
+          }
+        }
+      }
+    },
+    "itemMove.event.untitled" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Událost bez názvu"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Untitled event"
+          }
+        }
+      }
+    },
     "itemMove.see %@ %@" : {
       "localizations" : {
         "cs" : {

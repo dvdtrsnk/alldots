@@ -32,9 +32,11 @@ final class SharedCollectionTableMappingTests: XCTestCase {
                     isEditable: false,
                     origin: ValueOrigin(kind: .derived, sources: [], brokenBy: nil)
                 )
-            ]],
+            ], "e1": [:]],
             pictures: ["p1": ItemPicture(propertyKey: "cover", blobId: "b1")],
-            sort: ColumnSort(propertyKey: "status", isDescending: true)
+            sort: ColumnSort(propertyKey: "status", isDescending: true),
+            locks: ["e1": .guestsInvited],
+            sharedRecords: ["e1": CoreKit.SharedRecord(userId: "u1", displayName: "Eva", mine: true, canRemove: false)]
         ))
     }
 
@@ -94,7 +96,7 @@ final class SharedCollectionTableMappingTests: XCTestCase {
 // MARK: - Helpers
 private extension SharedCollectionTableMappingTests {
 
-    /// A table of one item, with a status it holds and a file computed from another item.
+    /// A table of an item, with a status it holds and a file computed from another item, and of a locked event.
     var sharedTable: SharedSDK.CollectionTable {
         let option = SharedSDK.OptionView(key: "done", label: "Done", color: "#8E8E93", icon: nil)
         let status = SharedSDK.CollectionColumn(
@@ -132,7 +134,12 @@ private extension SharedCollectionTableMappingTests {
             titleKey: "name",
             titleName: "Name",
             columns: [status, file],
-            rows: [SharedSDK.CollectionTableRow(itemId: "p1", cells: [held, derived], picture: picture)],
+            rows: [
+                SharedSDK.CollectionTableRow(itemId: "p1", cells: [held, derived], picture: picture, calendarLock: nil,
+                    sharedRecord: nil),
+                SharedSDK.CollectionTableRow(itemId: "e1", cells: [], picture: nil, calendarLock: .guestsInvited,
+                    sharedRecord: SharedSDK.SharedRecord(userId: "u1", displayName: "Eva", mine: true, canRemove: false))
+            ],
             sort: SharedSDK.ColumnSort(propertyKey: "status", descending: true)
         )
     }

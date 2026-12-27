@@ -1,5 +1,6 @@
 package cz.alldots.app.domain
 
+import cz.alldots.app.core.BlockingEvent
 import cz.alldots.app.core.ItemMoveRefusal
 import cz.alldots.app.core.ProjectSharingContents
 
@@ -17,7 +18,11 @@ sealed interface ItemMoveResult {
 sealed interface ItemMoveOutcome<out T> {
     data class Done<out T>(val value: T) : ItemMoveOutcome<T>
 
-    data class Refused(val refusal: ItemMoveRefusal) : ItemMoveOutcome<Nothing>
+    data class Refused(
+        val refusal: ItemMoveRefusal,
+        /** The events that keep the item from being moved. */
+        val events: List<BlockingEvent> = emptyList(),
+    ) : ItemMoveOutcome<Nothing>
 }
 
 /**

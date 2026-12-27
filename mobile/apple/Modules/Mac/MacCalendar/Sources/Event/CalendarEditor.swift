@@ -24,14 +24,14 @@ final class CalendarEditor: ObservableObject, Identifiable {
             case .setPlace: self = .place
             case .setUrl: self = .url
             case .setDescription: self = .notes
-            case .retry, .dismissNotice, .loadChoices, .searchProjects, .toggleDone, .skip, .setFlagged, .setReminder,
+            case .retry, .dismissNotice, .loadChoices, .searchProjects, .searchOwnPeople, .toggleDone, .skip, .setFlagged, .setReminder,
                  .setDate, .setTimed, .setEnded, .setTimeFrom, .setTimeTo, .setAllDay, .setRepeat, .setRepeatRule,
                  .skipOccurrence, .setHabit, .setSeriesEnd, .applyScope, .cancelScope, .selectProject, .togglePerson,
                  .removeFile, .unlink, .relink, .setStart, .setEnd, .setAlert, .setTravel, .selectCalendar, .delete,
                  .deleteFollowing, .answerAttendance, .invite, .removeAttendee, .loadSubtasks, .addSubtask,
                  .toggleSubtask, .openPerson, .setAssignees, .setResponse, .setPrivateNote, .setInMyDay,
                  .loadShareProjects, .shareToSpace, .dismissShareRefusal, .acceptMerge, .dismissMerge,
-                 .dismissMergeRefusal, .confirmMove, .dismissMove:
+                 .dismissMergeRefusal, .confirmMove, .dismissMove, .confirmBring, .linkOnlyForMe, .dismissBring:
                 return nil
             }
         }

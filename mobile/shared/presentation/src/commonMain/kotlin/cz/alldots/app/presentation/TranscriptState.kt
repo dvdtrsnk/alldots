@@ -95,6 +95,10 @@ data class TranscriptState(
     val matchCount: Int = 0,
     val speakerMenu: String? = null,
     val candidates: List<TranscriptCandidateRow> = emptyList(),
+    /** In a shared project, the person's own people that have no copy there, listed after [candidates]. */
+    val ownCandidates: List<TranscriptCandidateRow> = emptyList(),
+    /** The question before one of [ownCandidates] is brought into the shared project and given the voice. */
+    val bring: BringQuestion? = null,
     /** Whether the [candidates] of the open menu are still being asked for. */
     val candidatesLoading: Boolean = false,
     val player: TranscriptPlayer = TranscriptPlayer(),
@@ -109,6 +113,11 @@ data class TranscriptState(
 )
 
 sealed interface TranscriptAction {
+    /** Brings the person of [TranscriptState.bring] into the shared project and gives them the voice. */
+    data object ConfirmBring : TranscriptAction
+
+    data object DismissBring : TranscriptAction
+
     data object Retry : TranscriptAction
 
     /** Reads again in place; the transcript stays on screen. While a change runs it waits for its end. */
@@ -136,6 +145,9 @@ sealed interface TranscriptAction {
         data class OpenMenu(val speaker: String) : Speaker
 
         data object CloseMenu : Speaker
+
+        /** Searches the person's own people for the open speaker menu. */
+        data class SearchOwnPeople(val text: String) : Speaker
 
         /** Gives the open voice to [personId], or takes the assignment back with `null`. */
         data class Assign(val personId: String?) : Speaker

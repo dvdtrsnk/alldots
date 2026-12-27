@@ -54,7 +54,8 @@ data class Shared(
     val areas: List<String>? = null,
 )
 
-private val DATABASES = listOf("projects", "events", "people", "companies", "files", "healthRecords", "tasks")
+private val DATABASES =
+    listOf("projects", "events", "people", "companies", "files", "healthRecords", "tasks", "threads")
 
 /**
  * A server of several tenants: every tenant has its own database ids ([databaseId]), lists its items in the order they
@@ -178,6 +179,7 @@ class ScriptedTenants(offline: OfflineLayer? = null) {
         val written = Regex("^/api/items/([^/]+)(/.*)?$").find(path)
         val answered: JsonElement? = when {
             placed != null -> place(placed.groupValues[1])
+            path.endsWith("/copies") && method == "POST" -> copy(body)
             method != "GET" && written != null -> items[tenant].orEmpty()
                 .firstOrNull { it.id == written.groupValues[1] }?.let { json(tenant, it) } ?: JsonObject(emptyMap())
             path == "/api/spaces" -> spaces()
@@ -200,6 +202,13 @@ class ScriptedTenants(offline: OfflineLayer? = null) {
         }
         val missing = HttpStatusCode.NotFound to JsonObject(emptyMap())
         return if (answered == null) missing else HttpStatusCode.OK to answered
+    }
+
+    /** What the copies route answers: the preview of a dry run, else the copy made in `s1`. */
+    private fun copy(body: String): JsonElement = if ("dryRun" in body) {
+        parsed("""{"preview":{"hasNotes":true,"companies":2,"files":1}}""")
+    } else {
+        parsed("""{"copy":{"spaceId":"s1","itemId":"made"}}""")
     }
 
     private fun place(projectId: String): JsonElement {
@@ -411,6 +420,7 @@ class ScriptedTenants(offline: OfflineLayer? = null) {
             database("files", listOf(title, relation("projects", "projects"))),
             database("healthRecords", listOf(title)),
             database("tasks", listOf(title, relation("project", "projects"))),
+            database("threads", listOf(title)),
         )
         return parsed(
             """{"tenant":{"today":"2026-12-25"},"databases":[$projects,${others.joinToString(",")}]}""",

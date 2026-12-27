@@ -51,7 +51,7 @@ internal data class MailThreadFetches(
     val images: Map<String, MailImagesFetch> = emptyMap(),
 )
 
-private fun MailAttachment.toItem(
+internal fun MailAttachment.toItem(
     save: MailAttachmentSave?,
     copies: Map<MailSpaceProjectRef, MailAttachmentCopy>,
 ): MailAttachmentItem {
@@ -81,12 +81,15 @@ private val HTML_TAG = Regex("<[a-z][a-z0-9]*[\\s/>]", RegexOption.IGNORE_CASE)
 /** An image without an address, which is what the server leaves of an image on another server. */
 private val HELD_IMAGE = Regex("<img(?![^>]*\\ssrc=)[^>]*>", RegexOption.IGNORE_CASE)
 
-private fun String?.remoteImages(asked: MailImagesFetch?): MailRemoteImages = when (asked) {
+internal fun String?.remoteImages(asked: MailImagesFetch?): MailRemoteImages = when (asked) {
     MailImagesFetch.Loading -> MailRemoteImages.LOADING
     is MailImagesFetch.Loaded -> MailRemoteImages.SHOWN
     MailImagesFetch.Failed -> MailRemoteImages.FAILED
     null -> if (this?.contains(HELD_IMAGE) == true) MailRemoteImages.BLOCKED else MailRemoteImages.NONE
 }
+
+/** [html] when it is HTML rather than plain text. */
+internal fun htmlOrNull(html: String): String? = html.takeIf(HTML_TAG::containsMatchIn)
 
 /** Whether the screen has to fetch the body of this message from the provider before it can show it. */
 internal fun MailMessage.isRemote() = contentState == MailContentState.REMOTE

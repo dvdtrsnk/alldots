@@ -112,11 +112,16 @@ final class ItemMoveTextTests: XCTestCase {
             .readOnly: "You can only read this project.",
             .ownerRequired: "Only the owner of the project can take this out of it.",
             .projectShared: "A shared project cannot be put into another shared project.",
-            .transferRunning: "The project is being moved right now. Try again in a moment."
+            .transferRunning: "The project is being moved right now. Try again in a moment.",
+            .eventsNotSaved: "It could not be saved to your connected calendar yet: Boiler and Untitled event. "
+                + "Change or delete the event, then move it again.",
+            .calendarSignIn: "Waiting for a calendar account that needs you to sign in again: Boiler and "
+                + "Untitled event. Do that in the settings, then move it again."
         ]
         XCTAssertEqual(refusals.count, ItemMoveRefusal.allCases.count)
         for (refusal, message) in refusals {
-            assertNotice(ItemMoveView(refusal: refusal), "It could not be moved", message)
+            let events = [BlockingEvent(id: "e1", name: "Boiler"), BlockingEvent(id: "e2")]
+            assertNotice(ItemMoveView(refusal: refusal, events: events), "It could not be moved", message)
         }
 
         let failures: [(FailureKind, String)] = [
@@ -166,7 +171,8 @@ final class ItemMoveTextTests: XCTestCase {
             "itemMove.preparing.title", "itemMove.refusal.notFound", "itemMove.refusal.ownerRequired",
             "itemMove.refusal.projectShared", "itemMove.refusal.readOnly", "itemMove.refusal.transferRunning",
             "itemMove.see %@ %@", "itemMove.subprojects", "itemMove.title.none", "itemMove.title.project %@",
-            "itemMove.untitled"
+            "itemMove.untitled", "itemMove.event.untitled", "itemMove.refusal.eventsNotSaved %@",
+            "itemMove.refusal.calendarSignIn %@"
         ]
 
         for language in ["en", "cs"] {

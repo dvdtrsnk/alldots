@@ -32,6 +32,8 @@ class SyncSDK internal constructor(
     /** Closes the socket with a normal close frame; nothing reconnects until the next [start]. */
     fun stop() = socket.stop()
 
+    internal suspend fun stopAndJoin() = socket.stopAndJoin()
+
     /** Each item the device learns to be in another tenant, and again each time a read is told so. */
     val movedItems: Flow<MovedItemEvent> get() = socket.movedItems.map(MovedItem::toEvent)
 

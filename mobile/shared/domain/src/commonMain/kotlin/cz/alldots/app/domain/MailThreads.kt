@@ -204,3 +204,10 @@ data class MailRemoteSearch(val searched: List<String>, val failed: List<String>
 
 /** A person suggested as a recipient. */
 data class MailContact(val name: String, val address: String, val relationship: String?)
+
+/**
+ * The message of a conversation a reply answers: the last one that is not the person's own, else the last one. Drafts
+ * are not among [messages].
+ */
+fun <T> replySourceOf(messages: List<T>, own: (T) -> Boolean): T? =
+    messages.lastOrNull { !own(it) } ?: messages.lastOrNull()

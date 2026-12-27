@@ -52,16 +52,41 @@ public struct RelatedView: Equatable, Sendable, Identifiable {
     public let icon: String?
     public let color: String?
     public let count: Int
+    /// Set for the row of the mail of a shared project below a personal one, which stands beside the person's own.
+    public let projectMail: ProjectMailLine?
 
-    public var id: String { databaseId }
+    public var id: String { projectMail.map { "\(databaseId)/\($0.projectId)" } ?? databaseId }
 
-    public init(databaseId: String, databaseKey: String?, name: String, icon: String?, color: String?, count: Int) {
+    public init(
+        databaseId: String,
+        databaseKey: String?,
+        name: String,
+        icon: String?,
+        color: String?,
+        count: Int,
+        projectMail: ProjectMailLine? = nil
+    ) {
         self.databaseId = databaseId
         self.databaseKey = databaseKey
         self.name = name
         self.icon = icon
         self.color = color
         self.count = count
+        self.projectMail = projectMail
+    }
+}
+
+/// The shared project `projectId` of the space `spaceId`, whose mail a related row counts.
+public struct ProjectMailLine: Equatable, Sendable {
+
+    public let spaceId: String
+    public let projectId: String
+    public let projectName: String
+
+    public init(spaceId: String, projectId: String, projectName: String) {
+        self.spaceId = spaceId
+        self.projectId = projectId
+        self.projectName = projectName
     }
 }
 
@@ -136,13 +161,23 @@ public struct PickerView: Equatable, Sendable {
     public let loading: Bool
     public let failure: Failed?
     public let candidates: [FieldTarget]
+    /// In a shared project, the person's own items that have no copy there; they are listed after `candidates`.
+    public let own: [FieldTarget]
 
-    public init(propertyKey: String, name: String, loading: Bool, failure: Failed?, candidates: [FieldTarget]) {
+    public init(
+        propertyKey: String,
+        name: String,
+        loading: Bool,
+        failure: Failed?,
+        candidates: [FieldTarget],
+        own: [FieldTarget] = []
+    ) {
         self.propertyKey = propertyKey
         self.name = name
         self.loading = loading
         self.failure = failure
         self.candidates = candidates
+        self.own = own
     }
 }
 
@@ -196,9 +231,20 @@ public struct ItemState: Equatable, Sendable {
     public var move: ItemMoveView
     /// What only the person has tied to a shared project.
     public var personalLinks: [PersonalLinkGroup]
-    /// The shared projects whose part of `related` could not be read. No app draws them; drawing them is left to a
-    /// later change.
+    /// The shared projects whose part of `related` could not be read.
     public var unavailableProjects: [String]
+    /// Why the event's calendar keeps the person from changing what it holds and from deleting it.
+    public var calendarLock: EventLock?
+    /// The item is a copy of a health record, or a file or subpage of one: it is read-only.
+    public var sharedRecord: SharedRecord?
+    /// The question before something of the person's own is brought into a shared project.
+    public var bring: BringQuestion?
+    /// The question before a health record is taken out of a project.
+    public var question: RecordTakeOut?
+    /// The last write the server refused because it changed a copy of a health record.
+    public var refusal: LockRefusal?
+    /// The pages ended sharings left at a person or company of the person's own.
+    public var returnedPages: [ReturnedPage]
 
     public init(
         phase: ItemPhase = .loading,
@@ -223,7 +269,13 @@ public struct ItemState: Equatable, Sendable {
         picture: ItemPicture? = nil,
         move: ItemMoveView = ItemMoveView(),
         personalLinks: [PersonalLinkGroup] = [],
-        unavailableProjects: [String] = []
+        unavailableProjects: [String] = [],
+        calendarLock: EventLock? = nil,
+        sharedRecord: SharedRecord? = nil,
+        bring: BringQuestion? = nil,
+        question: RecordTakeOut? = nil,
+        refusal: LockRefusal? = nil,
+        returnedPages: [ReturnedPage] = []
     ) {
         self.phase = phase
         self.failure = failure
@@ -248,6 +300,12 @@ public struct ItemState: Equatable, Sendable {
         self.move = move
         self.personalLinks = personalLinks
         self.unavailableProjects = unavailableProjects
+        self.calendarLock = calendarLock
+        self.sharedRecord = sharedRecord
+        self.bring = bring
+        self.question = question
+        self.refusal = refusal
+        self.returnedPages = returnedPages
     }
 }
 
@@ -260,6 +318,14 @@ public enum ItemAction: Equatable, Sendable {
     /// Sends the move offered in `move`.
     case confirmMove
     case dismissMove
+    /// Brings what `bring` asks about into the shared project and links the copy.
+    case confirmBring
+    /// Writes the person's own link instead, which only they see.
+    case linkOnlyForMe
+    case dismissBring
+    /// Takes the health record of `question` out of its project for everybody.
+    case confirmTakeOut
+    case dismissTakeOut
     case edit(Edit)
     case picker(Picker)
     case page(Page)
@@ -343,10 +409,13 @@ public enum ItemAction: Equatable, Sendable {
 
     public enum Navigate: Equatable, Sendable {
 
-        case openRelated(databaseId: String)
+        /// `projectId` picks the row of a shared project below.
+        case openRelated(databaseId: String, projectId: String? = nil)
         case openTarget(id: String, databaseKey: String?)
         /// Opens an item only the person sees, in their own tenant.
         case openPersonalLink(itemId: String, databaseKey: String?)
+        /// Opens a page of `returnedPages` as a subpage of the notes opens.
+        case openReturnedPage(id: String)
     }
 }
 
@@ -355,6 +424,10 @@ public enum ItemEffect: Equatable, Sendable {
     case openItem(itemId: String, databaseKey: String?, spaceId: String? = nil)
     /// Open the collection of the items a related collection holds; `filterJson` is passed back to the collection.
     case openCollection(databaseId: String, databaseKey: String?, filterJson: String?, relationKey: String?)
+    /// Open the conversations in the mail of the shared project `projectId` of the space `spaceId`.
+    case openProjectMail(projectId: String, spaceId: String)
+    /// Open the page `pageId`, titled `title`, as a subpage of the item's notes.
+    case openPage(pageId: String, title: String)
     /// The item was deleted; its screen is to be closed.
     case close
 }

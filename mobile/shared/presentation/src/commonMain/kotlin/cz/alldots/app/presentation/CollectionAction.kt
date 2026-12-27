@@ -30,6 +30,14 @@ sealed interface CollectionAction {
 
     data object DismissMove : CollectionAction
 
+    /** Brings the new record [CollectionState.bring] asks about into the shared project. */
+    data object ConfirmBring : CollectionAction
+
+    /** Writes the person's own link of the new record to the project instead, which only they see. */
+    data object LinkOnlyForMe : CollectionAction
+
+    data object DismissBring : CollectionAction
+
     /**
      * Moves the item from the section keyed [from] to the section keyed [to], both sections of the property the list
      * is sectioned by ([CollectionState.sectionsMovable]): the item loses the value [from] and gains the value [to],

@@ -69,7 +69,15 @@ extension SharedItemScreenModel {
             picture: state.picture.map(ItemPicture.init),
             move: ItemMoveView(state.move),
             personalLinks: state.personalLinks.map(personalLinks),
-            unavailableProjects: state.unavailableProjects
+            unavailableProjects: state.unavailableProjects,
+            calendarLock: state.calendarLock.map(EventLock.init),
+            sharedRecord: state.sharedRecord.map(CoreKit.SharedRecord.init),
+            bring: state.bring.map(CoreKit.BringQuestion.init),
+            question: state.question.map(CoreKit.RecordTakeOut.init),
+            refusal: state.refusal.map(LockRefusal.init),
+            returnedPages: state.returnedPages.map {
+                CoreKit.ReturnedPage(id: $0.id, title: $0.title, createdAt: $0.createdAt)
+            }
         )
     }
 
@@ -84,6 +92,11 @@ extension SharedItemScreenModel {
         case .dismissWriteFailure: SharedSDK.ItemActionDismissWriteFailure.shared
         case .confirmMove: SharedSDK.ItemActionConfirmMove.shared
         case .dismissMove: SharedSDK.ItemActionDismissMove.shared
+        case .confirmBring: SharedSDK.ItemActionConfirmBring.shared
+        case .linkOnlyForMe: SharedSDK.ItemActionLinkOnlyForMe.shared
+        case .dismissBring: SharedSDK.ItemActionDismissBring.shared
+        case .confirmTakeOut: SharedSDK.ItemActionConfirmTakeOut.shared
+        case .dismissTakeOut: SharedSDK.ItemActionDismissTakeOut.shared
         case .edit(let edit): editAction(edit)
         case .picker(let picker): pickerAction(picker)
         case .page(let page): pageAction(page)
@@ -105,6 +118,8 @@ extension SharedItemScreenModel {
                 filterJson: open.filterJson,
                 relationKey: open.relationKey
             )
+        case .openProjectMail(let open): .openProjectMail(projectId: open.projectId, spaceId: open.spaceId)
+        case .openPage(let open): .openPage(pageId: open.pageId, title: open.title)
         case .close: .close
         }
     }
@@ -186,10 +201,12 @@ extension SharedItemScreenModel {
 
     static func navigateAction(_ action: ItemAction.Navigate) -> any SharedSDK.ItemAction {
         switch action {
-        case .openRelated(let databaseId): SharedSDK.ItemActionNavigateOpenRelated(databaseId: databaseId)
+        case .openRelated(let databaseId, let projectId):
+            SharedSDK.ItemActionNavigateOpenRelated(databaseId: databaseId, projectId: projectId)
         case .openTarget(let id, let key): SharedSDK.ItemActionNavigateOpenTarget(id: id, databaseKey: key)
         case .openPersonalLink(let itemId, let key):
             SharedSDK.ItemActionNavigateOpenPersonalLink(itemId: itemId, databaseKey: key)
+        case .openReturnedPage(let id): SharedSDK.ItemActionNavigateOpenReturnedPage(id: id)
         }
     }
 }
@@ -236,7 +253,10 @@ extension SharedItemScreenModel {
             name: related.name,
             icon: related.icon,
             color: related.color,
-            count: Int(related.count)
+            count: Int(related.count),
+            projectMail: related.projectMail.map {
+                ProjectMailLine(spaceId: $0.spaceId, projectId: $0.projectId, projectName: $0.projectName)
+            }
         )
     }
 
@@ -275,7 +295,8 @@ extension SharedItemScreenModel {
             name: picker.name,
             loading: picker.loading,
             failure: picker.failure.map(Failed.init),
-            candidates: picker.candidates.map(FieldTarget.init)
+            candidates: picker.candidates.map(FieldTarget.init),
+            own: picker.own.map(FieldTarget.init)
         )
     }
 

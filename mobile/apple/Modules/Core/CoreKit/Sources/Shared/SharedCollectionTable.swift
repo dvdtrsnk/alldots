@@ -14,7 +14,13 @@ extension SharedCollectionScreenModel {
             pictures: Dictionary(uniqueKeysWithValues: table.rows.compactMap { row in
                 row.picture.map { (row.itemId, ItemPicture($0)) }
             }),
-            sort: table.sort.map { ColumnSort(propertyKey: $0.propertyKey, isDescending: $0.descending) }
+            sort: table.sort.map { ColumnSort(propertyKey: $0.propertyKey, isDescending: $0.descending) },
+            locks: Dictionary(uniqueKeysWithValues: table.rows.compactMap { row in
+                row.calendarLock.map { (row.itemId, EventLock($0)) }
+            }),
+            sharedRecords: Dictionary(uniqueKeysWithValues: table.rows.compactMap { row in
+                row.sharedRecord.map { (row.itemId, CoreKit.SharedRecord($0)) }
+            })
         )
     }
 

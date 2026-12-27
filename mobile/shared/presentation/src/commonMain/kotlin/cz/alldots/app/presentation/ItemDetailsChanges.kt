@@ -48,7 +48,7 @@ internal object ItemDetailsChanges {
             ItemChange.SkipOccurrence.takeIf { item.canSkipOccurrence }
         is ItemDetailsAction.SetSeriesEnd -> seriesEnd(item, action.date)
         ItemDetailsAction.Retry, ItemDetailsAction.DismissNotice, ItemDetailsAction.LoadChoices,
-        is ItemDetailsAction.SearchProjects,
+        is ItemDetailsAction.SearchProjects, is ItemDetailsAction.SearchOwnPeople,
         is ItemDetailsAction.SetReminder, is ItemDetailsAction.SetDate, is ItemDetailsAction.SetTimed,
         is ItemDetailsAction.SetEnded, is ItemDetailsAction.SetTimeFrom, is ItemDetailsAction.SetTimeTo,
         is ItemDetailsAction.SetAllDay, is ItemDetailsAction.ApplyScope, ItemDetailsAction.CancelScope,
@@ -61,7 +61,8 @@ internal object ItemDetailsChanges {
         is ItemDetailsAction.LoadShareProjects, is ItemDetailsAction.ShareToSpace,
         ItemDetailsAction.DismissShareRefusal, is ItemDetailsAction.AcceptMerge,
         is ItemDetailsAction.DismissMerge, ItemDetailsAction.DismissMergeRefusal, ItemDetailsAction.ConfirmMove,
-        ItemDetailsAction.DismissMove,
+        ItemDetailsAction.DismissMove, ItemDetailsAction.ConfirmBring, ItemDetailsAction.LinkOnlyForMe,
+        ItemDetailsAction.DismissBring,
         ItemDetailsAction.LoadSubtasks, is ItemDetailsAction.AddSubtask, is ItemDetailsAction.ToggleSubtask,
         is ItemDetailsAction.SetStart, is ItemDetailsAction.SetEnd,
         is ItemDetailsAction.SetUrl, is ItemDetailsAction.SelectCalendar,
@@ -125,7 +126,7 @@ internal object ItemDetailsChanges {
             // A picker closed as it opened changes nothing, whoever another member assigned meanwhile.
             ?.takeIf { it.userIds.toSet() != action.shown?.toSet() }
         ItemDetailsAction.Retry, ItemDetailsAction.DismissNotice, ItemDetailsAction.LoadChoices,
-        is ItemDetailsAction.SearchProjects,
+        is ItemDetailsAction.SearchProjects, is ItemDetailsAction.SearchOwnPeople,
         is ItemDetailsAction.SetTitle, ItemDetailsAction.ToggleDone, ItemDetailsAction.Skip,
         is ItemDetailsAction.SetDescription, is ItemDetailsAction.SetPlace, is ItemDetailsAction.SetFlagged,
         is ItemDetailsAction.SetReminder, is ItemDetailsAction.SetDate, is ItemDetailsAction.SetTimed,
@@ -139,7 +140,8 @@ internal object ItemDetailsChanges {
         is ItemDetailsAction.SetInMyDay, is ItemDetailsAction.LoadShareProjects, is ItemDetailsAction.ShareToSpace,
         ItemDetailsAction.DismissShareRefusal, is ItemDetailsAction.AcceptMerge,
         is ItemDetailsAction.DismissMerge, ItemDetailsAction.DismissMergeRefusal, ItemDetailsAction.ConfirmMove,
-        ItemDetailsAction.DismissMove,
+        ItemDetailsAction.DismissMove, ItemDetailsAction.ConfirmBring, ItemDetailsAction.LinkOnlyForMe,
+        ItemDetailsAction.DismissBring,
         ItemDetailsAction.LoadSubtasks, is ItemDetailsAction.AddSubtask, is ItemDetailsAction.ToggleSubtask,
         is ItemDetailsAction.SetStart, is ItemDetailsAction.SetEnd,
         is ItemDetailsAction.SetUrl, is ItemDetailsAction.SelectCalendar,
@@ -163,7 +165,7 @@ internal object ItemDetailsChanges {
             is ItemDetailsAction.SetEnd ->
                 withEnd(current, action.date, action.time).takeIf { item.kind == ItemKind.EVENT }
             ItemDetailsAction.Retry, ItemDetailsAction.DismissNotice, ItemDetailsAction.LoadChoices,
-            is ItemDetailsAction.SearchProjects,
+            is ItemDetailsAction.SearchProjects, is ItemDetailsAction.SearchOwnPeople,
             is ItemDetailsAction.SetTitle, ItemDetailsAction.ToggleDone, ItemDetailsAction.Skip,
             is ItemDetailsAction.SetDescription, is ItemDetailsAction.SetPlace, is ItemDetailsAction.SetFlagged,
             is ItemDetailsAction.SetReminder, is ItemDetailsAction.SetRepeat, is ItemDetailsAction.SetRepeatRule,
@@ -177,7 +179,8 @@ internal object ItemDetailsChanges {
             is ItemDetailsAction.SetInMyDay, is ItemDetailsAction.LoadShareProjects, is ItemDetailsAction.ShareToSpace,
             ItemDetailsAction.DismissShareRefusal, is ItemDetailsAction.AcceptMerge,
             is ItemDetailsAction.DismissMerge, ItemDetailsAction.DismissMergeRefusal, ItemDetailsAction.ConfirmMove,
-            ItemDetailsAction.DismissMove,
+            ItemDetailsAction.DismissMove, ItemDetailsAction.ConfirmBring, ItemDetailsAction.LinkOnlyForMe,
+            ItemDetailsAction.DismissBring,
             ItemDetailsAction.LoadSubtasks, is ItemDetailsAction.AddSubtask, is ItemDetailsAction.ToggleSubtask,
             is ItemDetailsAction.SetUrl, is ItemDetailsAction.SelectCalendar,
             -> null

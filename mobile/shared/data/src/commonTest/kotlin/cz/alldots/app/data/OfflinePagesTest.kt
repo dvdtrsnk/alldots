@@ -571,6 +571,27 @@ class OfflinePagesTest {
         assertEquals("# Ours", layer.pages.localText("p2", SPACE_A))
     }
 
+    @Test fun `the preview of a sharing and a state asked after the changes wait for the queue`() = runTest {
+        val layer = layer()
+        server.down = true
+        layer.pages.write("p1", "# Mine", "\"v1\"", PLAN, null)
+        val storage = InMemorySessionStorage().apply { save(PAGE_SESSION) }
+        val requests = mutableListOf<String>()
+        val engine = MockEngine { request ->
+            requests += request.url.encodedPath
+            respond("{}", HttpStatusCode.OK)
+        }
+        val api = AuthenticatedApi(ApiClient(engine), storage, offline = layer) {}
+        layer.writes.attach(server)
+        val sharing = HttpProjectSharingRepository(api)
+
+        assertEquals(FailureKind.UNAVAILABLE, sharing.preview("p1").failure())
+        assertEquals(FailureKind.UNAVAILABLE, sharing.sharing("p1", afterChanges = true).failure())
+        assertEquals(emptyList<String>(), requests)
+        sharing.sharing("p1")
+        assertEquals(listOf("/api/projects/p1/sharing"), requests)
+    }
+
     @Test fun `the texts of the personal tenant are written without those of a space`() = runTest {
         val layer = layer()
         server.down = true

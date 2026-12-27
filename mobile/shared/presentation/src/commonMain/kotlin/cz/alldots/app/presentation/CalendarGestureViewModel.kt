@@ -13,6 +13,7 @@ import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.ScheduleEditing
 import cz.alldots.app.domain.Tenant
 import cz.alldots.app.domain.isEditable
+import cz.alldots.app.domain.isMovable
 import cz.alldots.app.domain.map
 import cz.alldots.app.domain.rescheduleFollowing
 import kotlinx.coroutines.Job
@@ -62,13 +63,13 @@ abstract class CalendarGestureViewModel internal constructor(
     }
 
     internal fun select(itemId: String) {
-        if (entryOf(itemId)?.isEditable == true) update { it.copy(selectedItemId = itemId) }
+        if (entryOf(itemId)?.isMovable == true) update { it.copy(selectedItemId = itemId) }
     }
 
     internal fun dragMove(action: CalendarAction.Gesture.DragMove) {
         val entry = entryOf(action.itemId)
         val day = CalendarDay.parse(action.day)
-        if (entry == null || day == null || !entry.isEditable) return
+        if (entry == null || day == null || !entry.isMovable) return
         val host = action.overEventId?.let { entryOf(it) }?.takeIf { entry.canBePutInto(it) }
         val schedule = when {
             host != null -> entry.schedule
@@ -80,7 +81,7 @@ abstract class CalendarGestureViewModel internal constructor(
 
     internal fun dragResize(action: CalendarAction.Gesture.DragResize) {
         val entry = entryOf(action.itemId)
-        if (entry == null || !entry.isEditable) return
+        if (entry == null || !entry.isMovable) return
         val schedule = when (action.edge) {
             CalendarEdge.START -> ScheduleEditing.resizeStart(entry.schedule, action.rawMinutes)
             CalendarEdge.END -> ScheduleEditing.resizeEnd(entry.schedule, action.rawMinutes)

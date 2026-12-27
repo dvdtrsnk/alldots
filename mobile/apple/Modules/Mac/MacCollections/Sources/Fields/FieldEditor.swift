@@ -14,6 +14,7 @@ struct FieldEditor: View {
     /// Where a change goes that only the item itself can make: of a choice, a relation or a link to a source.
     let save: (ItemAction.Edit) -> Void
     let commit: (ItemAction.Edit) -> Void
+    var openRecord: (() -> Void)? = nil
     let close: () -> Void
 
     // MARK: - Body
@@ -27,6 +28,9 @@ struct FieldEditor: View {
                     close()
                 }
             }
+        }
+        .onChange(of: store.state.question) { _, question in
+            if question != nil { openRecord?() }
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(MacCollectionsIdentifiers.editorPrefix + field.propertyKey)

@@ -16,7 +16,10 @@ struct SharingInviteForm: View {
         let state = session.state
         Form {
             if state.failedTransfer == .share {
-                Section { SharingNotice(Text("sharing.failed.share", bundle: .module)) }
+                Section {
+                    SharingNotice(Text("sharing.failed.share", bundle: .module))
+                    SharingBlockedEvents(events: state.obstacleEvents)
+                }
             }
             if state.isPartOfShared {
                 Section { SharingPartOfShared(name: state.projectName) }

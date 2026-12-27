@@ -14,7 +14,7 @@ public struct ItemMoveText: Equatable {
         if let offer = move.offer {
             self.init(title: Self.question(offer), message: Self.consequences(offer), asks: true)
         } else if let refusal = move.refusal {
-            self.init(title: Self.failed, message: Self.sentence(refusal), asks: false)
+            self.init(title: Self.failed, message: Self.sentence(refusal, events: move.events), asks: false)
         } else if let failure = move.failure {
             self.init(title: Self.failed, message: Self.sentence(failure), asks: false)
         } else if move.preparing {
@@ -84,14 +84,23 @@ public struct ItemMoveText: Equatable {
     // MARK: - Refusals and failures
     private static var failed: String { String(localized: "itemMove.failed", bundle: .module) }
 
-    private static func sentence(_ refusal: ItemMoveRefusal) -> String {
-        switch refusal {
+    private static func sentence(_ refusal: ItemMoveRefusal, events: [BlockingEvent]) -> String {
+        let names = names(of: events)
+        return switch refusal {
         case .notFound: String(localized: "itemMove.refusal.notFound", bundle: .module)
         case .readOnly: String(localized: "itemMove.refusal.readOnly", bundle: .module)
         case .ownerRequired: String(localized: "itemMove.refusal.ownerRequired", bundle: .module)
         case .projectShared: String(localized: "itemMove.refusal.projectShared", bundle: .module)
         case .transferRunning: String(localized: "itemMove.refusal.transferRunning", bundle: .module)
+        case .eventsNotSaved: String(localized: "itemMove.refusal.eventsNotSaved \(names)", bundle: .module)
+        case .calendarSignIn: String(localized: "itemMove.refusal.calendarSignIn \(names)", bundle: .module)
         }
+    }
+
+    private static func names(of events: [BlockingEvent]) -> String {
+        events
+            .map { $0.name ?? String(localized: "itemMove.event.untitled", bundle: .module) }
+            .formatted(.list(type: .and))
     }
 
     private static func sentence(_ failure: FailureKind) -> String {

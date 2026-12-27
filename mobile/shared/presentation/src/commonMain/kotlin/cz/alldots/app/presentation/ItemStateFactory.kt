@@ -41,9 +41,19 @@ internal fun itemState(
         picture = pictureAmong { key -> fields.firstOrNull { it.propertyKey == key }?.content },
         attribution = names?.attribution(detail.item.createdBy, detail.item.lastEditedBy),
         unavailableProjects = detail.unavailableProjects,
+        calendarLock = detail.item.calendarLock,
+        sharedRecord = detail.item.sharedRecord,
         related = detail.related.map {
             val related = it.database
-            RelatedView(related.id, related.key, related.name, related.icon, related.color, it.count)
+            RelatedView(
+                related.id,
+                related.key,
+                related.name,
+                related.icon,
+                related.color,
+                it.count,
+                it.projectMail?.let { mail -> ProjectMailLine(mail.spaceId, mail.projectId, mail.projectName) },
+            )
         },
         project = detail.projects?.let { projectView(detail.item.id, it, previous.project, includeSubprojects) },
     )

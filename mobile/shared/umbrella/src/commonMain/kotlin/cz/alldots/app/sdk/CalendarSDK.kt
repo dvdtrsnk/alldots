@@ -70,6 +70,7 @@ class CalendarSDK internal constructor(
             shared.catalog::projectTree,
             api,
             shared.tenants,
+            shared::copyIds,
         ),
         MergedCalendarCatalogRepository(
             HttpCalendarCatalogRepository(api, changes),
@@ -100,6 +101,7 @@ class CalendarSDK internal constructor(
             shared.catalog::projectTree,
             api,
             shared.tenants,
+            shared::copyIds,
         ),
         SearchCalendar(search, zones),
         merge(api.changes.events, sync.changesOfSpaces(SyncTopic.CALENDAR), sync.changesOfSpaces(SyncTopic.ITEMS)),

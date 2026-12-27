@@ -6,6 +6,7 @@ import cz.alldots.app.domain.CollectionItem
 import cz.alldots.app.domain.CollectionWrites
 import cz.alldots.app.domain.FieldValue
 import cz.alldots.app.domain.PROJECT_STATUS_KEY
+import cz.alldots.app.domain.deleteRefusal
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -218,7 +219,11 @@ internal class CollectionTableFlow(
         val chosen = ids.mapNotNull(current::item)
         val own = chosen.filterNot { it.readOnly }
         if (own.size < chosen.size) host.update { it.copy(writeFailure = Failed(FailureKind.REJECTED)) }
-        val (busy, items) = own.partition { writing.isWriting(it.id) }
+        // A kept event is named before a record copy.
+        val refusal = own.mapNotNull { it.deleteRefusal }.minOrNull()
+        val locked = refusal != null
+        if (locked) host.update { it.copy(refusal = refusal) }
+        val (busy, items) = own.filterNot { locked }.partition { writing.isWriting(it.id) }
         afterWrites(busy, ::delete)
         if (items.isEmpty()) return
         val gone = items.map { it.id }.toSet()

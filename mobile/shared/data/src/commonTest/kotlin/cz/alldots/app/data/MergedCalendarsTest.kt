@@ -664,6 +664,32 @@ class MergedCalendarsTest {
             )
         }
 
+    @Test fun `a birthday of a copy of the person's own is listed once from the original`() = runTest {
+        fun birthday(person: String) = entry("birthday:$person:2026").copy(kind = CalendarEntryKind.BIRTHDAY)
+        own.window = windowOf(birthday("original"))
+        own.agenda = { RepositoryResult.Content(CalendarAgendaPage(listOf(birthday("original")), null)) }
+        family.window = windowOf(birthday("copy"), birthday("theirs"))
+        family.agenda = {
+            RepositoryResult.Content(CalendarAgendaPage(listOf(birthday("copy"), birthday("theirs")), null))
+        }
+        var asked = 0
+        val copies: suspend () -> Set<String> = { setOf("copy").also { asked += 1 } }
+        val window = MergedCalendarRepository(own, spaces, zones, ::spaceOf, readProjects, api, itemTenants, copies)
+        val pages =
+            MergedCalendarAgendaRepository(own, spaces, zones, ::spaceOf, readProjects, api, itemTenants, copies)
+        val listed = listOf("birthday:original:2026", "birthday:theirs:2026")
+
+        val content = assertIs<RepositoryResult.Content<CalendarWindow>>(window.window(DAY, LATER)).value
+        assertEquals(listed, content.timeline.entries.map { it.id }.sorted())
+        val page = assertIs<RepositoryResult.Content<CalendarAgendaPage>>(pages.page(DAY, null)).value
+        assertEquals(listed, page.entries.map { it.id }.sorted())
+        assertEquals(2, asked)
+
+        family.window = windowOf(entry("event"))
+        window.window(DAY, LATER)
+        assertEquals(2, asked)
+    }
+
     @Test fun `a viewer's space calendars are marked read-only and take no new event`() =
         runTest {
             family.calendars = RepositoryResult.Content(listOf(calendarInfo("shared", "Home")))

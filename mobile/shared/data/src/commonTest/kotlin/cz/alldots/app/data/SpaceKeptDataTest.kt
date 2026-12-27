@@ -279,6 +279,46 @@ class SpaceKeptDataTest : QueueReplayFixture() {
             }
         }
 
+    @Test fun `a purge of records keeps every page with a text the server does not hold`() = runTest {
+        val layer = layer()
+        val record = "00000000-0000-0000-0000-000000000001"
+        val subpage = "00000000-0000-0000-0000-000000000002"
+        val written = "00000000-0000-0000-0000-000000000003"
+        layer.read(QUEUE_SESSION, ITEM.copy(space = SPACE_A)) {
+            success("""{"id":"$record","sharedRecord":{"userId":"u1"}}""")
+        }
+        val links = "[sub](alldots://item/$subpage) [notes](alldots://item/$written)"
+        layer.store.pages.keep(account, KeptPage(record, links, "e1", null, SPACE_A))
+        layer.store.pages.keep(account, KeptPage(subpage, "values", "e1", null, SPACE_A))
+        layer.store.pages.keep(account, KeptPage(written, "base", "e1", "typed offline", SPACE_A))
+
+        layer.dropMail(account, SPACE_A, MailGone.All)
+
+        val kept = listOf(record, subpage, written).map { layer.store.pages.page(account, it, SPACE_A)?.local }
+        assertEquals(listOf(null, null, "typed offline"), kept)
+        assertNull(layer.store.pages.page(account, record, SPACE_A))
+        assertNull(layer.store.pages.page(account, subpage, SPACE_A))
+    }
+
+    @Test fun `an answer on its way when something of its space is gone is not kept`() = runTest {
+        val layer = layer()
+        val conversation = ApiRequest(HttpMethod.Get, "/api/mail/threads/t1", space = SPACE_A)
+        val gone = listOf(MailGone.All, MailGone.Named(setOf("t1")))
+        gone.forEach { what ->
+            val answer = CompletableDeferred<Unit>()
+            val read = async {
+                layer.read(QUEUE_SESSION, conversation) { success("{\"threadId\":\"t1\"}").also { answer.await() } }
+            }
+            runCurrent()
+
+            layer.dropMail(account, SPACE_A, what)
+            answer.complete(Unit)
+            read.await()
+
+            assertNull(layer.store.answers.answer(account, conversation.key()), "$what")
+        }
+    }
+
     @Test fun `an answer of a request that went out before its space was lost is not kept`() = runTest {
         val server = TenantServer().apply { put(SPACE_A, "p1", "Plan") }
         val layer = layer().also { it.writes.attach(server) }

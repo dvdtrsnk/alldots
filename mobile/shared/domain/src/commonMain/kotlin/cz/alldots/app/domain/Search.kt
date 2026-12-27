@@ -24,6 +24,10 @@ data class SearchResult(
     val spaceName: String? = null,
     /** The match is of a shared project. */
     val shared: Boolean = false,
+    /** The `Message-ID` of the message a mail match names with its [itemId]. */
+    val messageId: String? = null,
+    /** The person's own thread of a mail match of a space, when they added the conversation themselves. */
+    val mine: String? = null,
 )
 
 /** The matches of one kind: [total] counts every match, [results] the ones listed. */

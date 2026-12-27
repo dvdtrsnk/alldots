@@ -365,7 +365,9 @@ private extension SharedTasksMappingTests {
             unavailableProjects: unavailableProjects,
             assignedToMeOnly: assignedToMeOnly,
             offersAssignedToMe: offersAssignedToMe,
-            move: SharedSDK.ItemMoveView(offer: nil, working: working, preparing: false, refusal: nil, failure: nil)
+            move: SharedSDK.ItemMoveView(
+                offer: nil, working: working, preparing: false, refusal: nil, failure: nil, events: []
+            )
         )
     }
 }

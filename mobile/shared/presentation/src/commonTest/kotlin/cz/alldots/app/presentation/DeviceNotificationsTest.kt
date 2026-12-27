@@ -232,6 +232,23 @@ class DeviceNotificationsTest {
         for ((payload, target) in cases) assertEquals(target, notifications.target(payload), "$payload")
     }
 
+    @Test fun `a tapped link of an item names it its database and its space`() {
+        val cases: List<Pair<String, NotificationTarget?>> = listOf(
+            "?page=item&id=I1&database=events" to NotificationTarget.Item("I1", "events"),
+            "?page=item&id=I1&database=events&space=S1" to NotificationTarget.Item("I1", "events", "S1"),
+            "/?space=S1&database=files&id=I1&page=item" to NotificationTarget.Item("I1", "files", "S1"),
+            "?page=item&id=I1&database=events&space=" to NotificationTarget.Item("I1", "events"),
+            "?page=item&database=events" to null,
+            "?page=item&id=&database=events" to null,
+            "?page=item&id= &database=events" to null,
+            "?page=item&id=I1" to null,
+            "?page=item&id=I1&database=" to null,
+            "?page=item&id=I1&database= " to null,
+        )
+        val notifications = notifications()
+        for ((link, target) in cases) assertEquals(target, notifications.target(mapOf("link_href" to link)), link)
+    }
+
     @Test fun `a tapped approval names the request and the space it is in`() {
         val chat = "?page=semp-chats&tab=semp&approvalRequestId=A1"
         val cases: List<Pair<Map<String, String>, NotificationTarget?>> = listOf(

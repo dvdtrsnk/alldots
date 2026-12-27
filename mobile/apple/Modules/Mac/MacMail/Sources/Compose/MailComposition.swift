@@ -277,7 +277,9 @@ extension MailComposeStart {
 
     /// An answer in a thread, whose recipients and quote the server prepares; a draft and a forward start from more.
     var isReply: Bool {
-        if case .reply(_, _, let mode) = self { return mode != .forward }
-        return false
+        switch self {
+        case .reply(_, _, let mode), .projectReply(_, let mode, _): return mode != .forward
+        case .new, .draft: return false
+        }
     }
 }

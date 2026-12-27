@@ -143,6 +143,17 @@ class SempBubbleViewModelTest : MainDispatcherTest() {
         vm.close()
     }
 
+    @Test fun `a conversation of a project's mail is staged as its item in the space`() = runTest(dispatcher) {
+        val vm = bubble()
+        runCurrent()
+
+        vm.onAction(SempBubbleAction.Drop(target(SempTargetKind.MAIL).copy(spaceId = "s1")))
+        runCurrent()
+
+        assertEquals(listOf(SempRefInput(SempRefKind.ITEM, "i1", "d1", Tenant.Space("s1"))), session.refs())
+        vm.close()
+    }
+
     @Test fun `the same object dropped again is not staged twice`() = runTest(dispatcher) {
         val vm = bubble()
         runCurrent()

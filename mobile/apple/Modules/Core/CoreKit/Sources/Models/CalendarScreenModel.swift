@@ -127,6 +127,8 @@ public struct CalendarItem: Equatable, Sendable {
     public let repeating: Bool
     /// The shared space the item belongs to, nil for the person's own.
     public let spaceId: String?
+    /// Why the event's calendar keeps the person from moving or removing it, which its menu says.
+    public let calendarLock: EventLock?
 
     public init(
         id: String,
@@ -157,7 +159,8 @@ public struct CalendarItem: Equatable, Sendable {
         timeFrom: Int? = nil,
         timeTo: Int? = nil,
         repeating: Bool = false,
-        spaceId: String? = nil
+        spaceId: String? = nil,
+        calendarLock: EventLock? = nil
     ) {
         self.id = id
         self.key = key ?? id
@@ -188,6 +191,7 @@ public struct CalendarItem: Equatable, Sendable {
         self.timeTo = timeTo
         self.repeating = repeating
         self.spaceId = spaceId
+        self.calendarLock = calendarLock
     }
 }
 

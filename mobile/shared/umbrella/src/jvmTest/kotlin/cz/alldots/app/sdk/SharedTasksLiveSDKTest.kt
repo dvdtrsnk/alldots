@@ -4,6 +4,7 @@ import cz.alldots.app.core.InMemorySessionStorage
 import cz.alldots.app.core.ItemKind
 import cz.alldots.app.core.StoredSession
 import cz.alldots.app.core.TasksTab
+import cz.alldots.app.data.OfflineLayer
 import cz.alldots.app.presentation.HabitsPhase
 import cz.alldots.app.presentation.ItemDetailsPhase
 import cz.alldots.app.presentation.ItemPhase
@@ -169,20 +170,35 @@ class SharedTasksLiveSDKTest {
     private val directory = Files.createTempDirectory("shared-tasks-live").toFile()
     private val copies = mutableListOf<File>()
     private val closers = mutableListOf<() -> Unit>()
+    private val sdks = mutableListOf<HomeSDK>()
+    private val activeDirectories = mutableSetOf<File>()
 
     // One thread, with the real clock: reads sent in one batch are collected for a real moment.
     @BeforeTest fun installMain() = Dispatchers.setMain(Dispatchers.Default.limitedParallelism(1))
 
     @AfterTest fun tearDown() {
-        closers.forEach { it() }
+        shutDown()
         Dispatchers.resetMain()
         server.stop()
         directory.deleteRecursively()
         copies.forEach { it.deleteRecursively() }
     }
 
+    private fun shutDown() {
+        runBlocking { sdks.forEach { it.sync.stopAndJoin() } }
+        closers.forEach { it() }
+        runBlocking { activeDirectories.forEach { OfflineLayer.shared(it.path).closeForTesting() } }
+        sdks.clear()
+        closers.clear()
+        activeDirectories.clear()
+    }
+
     private fun sdk(data: File, offersSpaces: Boolean = true) =
         HomeSDK(sessionStorage = storage, dataDirectory = data.path, offersSpaces = offersSpaces)
+            .also {
+                sdks += it
+                activeDirectories += data
+            }
 
     /** The layer is one per directory and process, so a relaunch is another process over a copy of what is kept. */
     private fun relaunched(from: File): File = File("${directory.path}-${copies.size}").also {
@@ -192,7 +208,7 @@ class SharedTasksLiveSDKTest {
 
     /** Restores the session, as a launch of the app does. */
     private suspend fun HomeSDK.resumed(): HomeSDK {
-        val session = sessionViewModel().also { closers += it::close }
+        val session = sessionViewModel().also { screen -> closers += { screen.closeAndJoin() } }
         withTimeout(SHARED_WAIT_MILLIS) { session.state.first { it.phase == SessionPhase.SIGNED_IN } }
         return this
     }
@@ -200,14 +216,15 @@ class SharedTasksLiveSDKTest {
     /** Signs the SDK in and reads the schema of the space, which in the app the sync socket does. */
     private suspend fun HomeSDK.signedIn(): HomeSDK {
         resumed()
-        val item = space(SHARED_SPACE).collections.itemViewModel(SHARED_TASK, "tasks").also { closers += it::close }
+        val item = space(SHARED_SPACE).collections.itemViewModel(SHARED_TASK, "tasks")
+            .also { screen -> closers += { screen.closeAndJoin() } }
         withTimeout(SHARED_WAIT_MILLIS) { item.state.first { it.phase == ItemPhase.CONTENT } }
         assertTrue("GET /api/spaces/$SHARED_SPACE/api/schema" in server.requests)
         return this
     }
 
     private fun HomeSDK.list(): TasksViewModel =
-        tasksViewModel({ DAY }, TasksStart()).also { closers += it::close }
+        tasksViewModel({ DAY }, TasksStart()).also { screen -> closers += { screen.closeAndJoin() } }
 
     private suspend fun TasksViewModel.shown(condition: (TasksState) -> Boolean): TasksState =
         withTimeout(SHARED_WAIT_MILLIS) { state.first { it.phase == TasksPhase.CONTENT && condition(it) } }
@@ -242,6 +259,7 @@ class SharedTasksLiveSDKTest {
             online.onAction(TasksAction.MoveToProject(SHARED_TASK, OWN_PROJECT))
             online.shown { it.move.failure != null || it.move.refusal != null }
 
+            shutDown()
             val restarted = relaunched(directory)
             // Whose day a task is in is told by the person's id, which the kept session holds.
             val list = sdk(restarted).resumed().list()
@@ -254,6 +272,7 @@ class SharedTasksLiveSDKTest {
 
             server.start()
             server.requests.clear()
+            shutDown()
             val back = sdk(relaunched(restarted))
             back.list()
             until({ "the queue replayed" }) {
@@ -266,9 +285,10 @@ class SharedTasksLiveSDKTest {
     @Test fun `without spaces the list, the sheet and the habits ask no space`() = runBlocking<Unit> {
         val sdk = sdk(directory, offersSpaces = false)
         sdk.list().shown { it.titles() == setOf("Own") }
-        val sheet = sdk.itemDetailsViewModel(ItemKind.TASK, OWN_TASK).also { closers += it::close }
+        val sheet = sdk.itemDetailsViewModel(ItemKind.TASK, OWN_TASK)
+            .also { screen -> closers += { screen.closeAndJoin() } }
         withTimeout(SHARED_WAIT_MILLIS) { sheet.state.first { it.phase == ItemDetailsPhase.CONTENT } }
-        val habits = sdk.habits.habitsViewModel().also { closers += it::close }
+        val habits = sdk.habits.habitsViewModel().also { screen -> closers += { screen.closeAndJoin() } }
         withTimeout(SHARED_WAIT_MILLIS) { habits.state.first { it.phase == HabitsPhase.CONTENT } }
 
         assertEquals(emptyList(), server.toSpaces())

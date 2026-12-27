@@ -16,7 +16,7 @@ internal fun ApiResponse.Failure.detailsCode(): String? = detailsText("code")
 
 /** The text the error's details name under [name], or `null` when they have none. */
 internal fun ApiResponse.Failure.detailsText(name: String): String? {
-    val details = errorDocument()?.error?.details as? JsonObject
+    val details = details()
     return (details?.get(name) as? JsonPrimitive)?.takeIf { it.isString }?.content
 }
 
@@ -29,7 +29,7 @@ private const val ITEM_MOVED_CODE = "item_moved"
 /** What [this] says of a moved item, or `null` when it is no `410 item_moved` that names one and where it went. */
 internal fun ApiResponse.Failure.itemMoved(): ItemMoved? {
     if (status != GONE_STATUS || errorCode() != ITEM_MOVED_CODE) return null
-    val details = errorDocument()?.error?.details as? JsonObject
+    val details = details()
     val itemId = detailsText("itemId")?.takeIf(::isServerId)
     val to = when (val space = details?.get("spaceId")) {
         JsonNull -> MovedTo(null)
@@ -38,6 +38,9 @@ internal fun ApiResponse.Failure.itemMoved(): ItemMoved? {
     }
     return if (itemId == null || to == null) null else ItemMoved(itemId, to)
 }
+
+/** The details of an error answer, or `null` when it has none. */
+internal fun ApiResponse.Failure.details(): JsonObject? = errorDocument()?.error?.details as? JsonObject
 
 private fun ApiResponse.Failure.errorDocument(): ApiErrorDto? {
     val text = body ?: return null

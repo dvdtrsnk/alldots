@@ -8,6 +8,7 @@ import cz.alldots.app.domain.MailLinkKind
 import cz.alldots.app.domain.MailNamedRef
 import cz.alldots.app.domain.MailOutcome
 import cz.alldots.app.domain.MailSentDraft
+import cz.alldots.app.domain.MailSpaceProject
 import cz.alldots.app.domain.MailThreadTask
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.SyncChanges
@@ -455,6 +456,39 @@ class MailThreadViewModelTest : MainDispatcherTest() {
         withSemp.close()
         without.close()
     }
+
+    @Test fun `the card of the reply of Semp names who will read it`() = runTest(dispatcher) {
+        val linked = withDraft.copy(
+            spaceProjects = listOf(MailSpaceProject("s1", "p1"), MailSpaceProject("s2", "t0")),
+        )
+        val cases = listOf(linked to listOf("Rodina", "Tým"), withDraft to emptyList(), mailDetail() to emptyList())
+        for ((detail, expected) in cases) {
+            val vm = viewModel(ScriptedMailRepository(thread = MailCall(mailContent(detail))))
+            runCurrent()
+            assertEquals(expected, vm.state.value.seenIn)
+            vm.close()
+        }
+    }
+
+    @Test fun `a project added before the reply of Semp is sent is shown and waits for one more press`() =
+        runTest(dispatcher) {
+            val linked = withDraft.copy(spaceProjects = listOf(MailSpaceProject("s1", "p1")))
+            val drafts = ScriptedMailDraftRepository()
+            val mail = ScriptedMailRepository(thread = MailCall(mailContent(withDraft), mailContent(linked)))
+            val vm = viewModel(mail, drafts)
+            runCurrent()
+            assertEquals(emptyList(), vm.state.value.seenIn)
+            vm.onAction(MailThreadAction.SendDraft("Nový text"))
+            runCurrent()
+            assertEquals(listOf("Rodina"), vm.state.value.seenIn)
+            assertEquals(MailSendPhase.IDLE, vm.state.value.sendPhase)
+            assertEquals(0, drafts.update.count + drafts.send.count)
+            vm.onAction(MailThreadAction.SendDraft("Nový text"))
+            runCurrent()
+            assertEquals(listOf("d1"), drafts.send.asked)
+            assertEquals(MailSendPhase.SENT, vm.state.value.sendPhase)
+            vm.close()
+        }
 
     @Test fun `replying opens the editor from the right message and a task opens its page`() = runTest(dispatcher) {
         val vm = viewModel(ScriptedMailRepository(thread = MailCall(mailContent(withDraft))))

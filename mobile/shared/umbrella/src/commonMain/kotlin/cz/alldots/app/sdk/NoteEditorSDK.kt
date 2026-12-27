@@ -1,9 +1,11 @@
 package cz.alldots.app.sdk
 
 import cz.alldots.app.data.AuthenticatedApi
+import cz.alldots.app.data.HttpCollectionReads
 import cz.alldots.app.data.HttpJournalRepository
 import cz.alldots.app.data.HttpNotePageRepository
 import cz.alldots.app.domain.SpaceAccess
+import cz.alldots.app.domain.map
 import cz.alldots.app.domain.note.PageChanges
 import cz.alldots.app.presentation.NoteEditorSource
 import cz.alldots.app.presentation.NoteEditorViewModel
@@ -30,6 +32,9 @@ class NoteEditorSDK internal constructor(
             api.switchedOffAppModules,
             undo,
             access,
+            if (access == null) null else { id ->
+                HttpCollectionReads(api).item(id, emptyList()).map { it.sharedRecord != null }
+            },
         )
     }
 

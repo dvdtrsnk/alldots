@@ -1,6 +1,10 @@
 package cz.alldots.app.presentation
 
+import cz.alldots.app.core.EventLock
 import cz.alldots.app.core.FailureKind
+import cz.alldots.app.core.LockRefusal
+import cz.alldots.app.core.ReturnedPage
+import cz.alldots.app.core.SharedRecord
 
 enum class ItemPhase { LOADING, CONTENT, ERROR }
 
@@ -26,7 +30,12 @@ data class RelatedView(
     val icon: String?,
     val color: String?,
     val count: Int,
+    /** The row is the mail of a shared project below this one; [name] stays that of the mail's database. */
+    val projectMail: ProjectMailLine? = null,
 )
+
+/** The shared project whose mail a related row is. */
+data class ProjectMailLine(val spaceId: String, val projectId: String, val projectName: String)
 
 enum class PageStatus { LOADING, READY, SAVING, CONFLICT, ERROR }
 
@@ -52,6 +61,8 @@ data class PickerView(
     val loading: Boolean,
     val failure: Failed?,
     val candidates: List<TargetView>,
+    /** In a shared project, the person's own items that have no copy there; they are listed after [candidates]. */
+    val own: List<TargetView> = emptyList(),
 )
 
 data class PersonalLinkItem(val id: String, val title: String)
@@ -152,6 +163,8 @@ data class ItemState(
     val attribution: Attribution? = null,
     val picture: ItemPicture? = null,
     val move: ItemMoveView = ItemMoveView(),
+    /** Why the event's calendar keeps the person from changing what it holds and from deleting it. */
+    val calendarLock: EventLock? = null,
     /** What the person alone has tied to a project of a space, by collection. */
     val personalLinks: List<PersonalLinkGroup> = emptyList(),
     /**
@@ -159,4 +172,12 @@ data class ItemState(
      * change.
      */
     val unavailableProjects: List<String> = emptyList(),
+    /** The item is a copy of a health record, or a file or subpage of one: it is read-only. */
+    val sharedRecord: SharedRecord? = null,
+    val bring: BringQuestion? = null,
+    val question: RecordTakeOut? = null,
+    /** The last write the server refused because it changed a copy of a health record. */
+    val refusal: LockRefusal? = null,
+    /** The pages ended sharings left at a person or company of the person's own. */
+    val returnedPages: List<ReturnedPage> = emptyList(),
 )

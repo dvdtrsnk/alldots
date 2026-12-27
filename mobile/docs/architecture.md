@@ -1157,7 +1157,7 @@ fallback, from `GET /api/sync/changes` (_Live updates_), and hands it to `Offlin
 failed read make everything stale. The connect still raises every topic.
 
 A shared space's content is kept apart from the personal tenant's
-(`docs/adr/2026-12-19-mobile-a-spaces-content-is-kept-apart-and-deleted-when-the-space-is-lost.md`). An `ApiRequest`
+(`docs/adr/2026-12-26-mobile-space-content-follows-a-returned-project.md`). An `ApiRequest`
 (`shared/data`) carries its tenant, `space`, `null` for the personal one; its `path` is always the personal form, so the
 offline set, the queue and the app module tables decide on the inner `/api/...` path, and only the request that goes out
 is `/api/spaces/<spaceId>` + path (`AuthenticatedApi.inSpace`). A request of a family that stays personal (`SpaceRoutes`)
@@ -1227,9 +1227,12 @@ space's models. `SpaceRoutes` serves the three routes of the page (`POST /api/ev
 the action items of its transcripts), and `SpaceContentSDK.meetingViewModel` builds the page over the space's api with
 Transcripts on. A change reported while a write of the page is under way does not cancel the write; the page is read
 once more when it ended. The page lists the event's tasks, its transcripts' action items and its recordings, with the
-recorder sending to the event's page in the space; its people, invitations, attendance and notes stay personal, so the
-page shows none of them and the invitee picker is empty. For a viewer (`MeetingState.readOnly`) the page adds and
-finishes nothing and shows no recorder or import. When the server refuses a viewer the page of an occurrence
+recorder sending to the event's page in the space. `MeetingState.attendance` carries who the event invites and how each
+answered, and `MeetingState.showsPeople` says whether a page has people to list; the Apple screens use neither yet (the
+iPhone and iPad hide the people of a space's event, and the Mac has no page of a space's event). Invitations and notes are not
+written from the page and the invitee picker is empty. For a
+viewer (`MeetingState.readOnly`) the page adds and finishes nothing and shows no recorder or import. When the server
+refuses a viewer the page of an occurrence
 (`MeetingState.pageRefused`) the sheet drops its switch and keeps its Podrobnosti alone. The task and event routes of a
 space's recordings router open their sheets in the space. The Podrobnosti sheet of a space's task or event shows and
 writes the space's clock, wherever it was opened from, and that of a personal one the clock of the person's zone. An
@@ -1524,6 +1527,29 @@ with the requests they send, the person's own offline set and then that of each 
 lists, projects, calendar windows and first agenda page. Nothing of the person's own diary, sleep, Inbox, recordings or
 mail is asked of a space. Each tenant is read at most once every 30 minutes, so a project shared a minute ago is read at
 once, and one that is lost on the way ends its own reads only.
+
+The mail of a shared project (`ProjectMailRepository`, `HttpProjectMailRepository`) is kept in the store of its space
+and nowhere else: the list, a conversation and a message's content of the space form (`OfflineRoutes`, only with a
+space), so that they are read without a connection. No route of personal mail is asked for it, nothing in it is marked
+read, and it passes through no repository or cache of the personal mail, which outlive the loss of the project. The
+bytes of an attachment are never kept. Nothing of it is queued: saving an attachment, making a task and taking a
+conversation out fail without a connection. What is taken out of a project leaves the device (`OfflineStore.purgeMail`,
+over `OfflineStore.purge`, which drops the kept answers of a space that name any of a set of ids): the conversations a
+sync frame or a catch-up of the change log names, before the screens hear of the change, the one the server answers
+`404` to, and all of the space's mail when the log cannot be continued, which includes the first connect of the app
+after it starts, as the positions in the log are held in memory. It is read and kept again when a screen asks. A
+project that is lost takes its mail with everything else of its store, and an answer that arrives after either is
+neither shown as fresh nor kept.
+
+The calendar of an event of a shared project may keep the person from changing what that calendar holds of it (`EventLock`:
+others organize it, the calendar is read only, or it has guests). The lock comes with what is kept (the calendar entry,
+the item of a collection or a page) and with `GET /api/events/<id>/bindings`, which is in the offline set
+(`OfflineRoutes`) so that it is answered without a connection. A locked event is not moved, resized, cut or deleted, and
+the fields its calendar holds are not edited; the Podrobnosti sheet lets them be edited only once the bindings are known
+to allow it. A change of the item itself is queued, so the server's `403 calendar_event_locked` can come only when it is
+replayed: the space's `SpaceAccess` counts it (`lockRefusals`) under the event the answer names, falling back to the
+item ID in the refused request when no event is named, without ending the member's right to write. An open sheet of
+the event shows the refusal and reads it again. The refused change drops back to the server's value.
 
 ## The project tree
 

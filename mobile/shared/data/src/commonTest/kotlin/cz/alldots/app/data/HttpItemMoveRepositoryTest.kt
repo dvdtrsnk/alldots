@@ -1,5 +1,6 @@
 package cz.alldots.app.data
 
+import cz.alldots.app.core.BlockingEvent
 import cz.alldots.app.core.FailureKind
 import cz.alldots.app.core.InMemorySessionStorage
 import cz.alldots.app.core.ItemMoveRefusal
@@ -231,4 +232,25 @@ class HttpItemMoveRepositoryTest {
                 sent,
             )
         }
+
+    @Test fun `an item kept by its events is refused with them, for a preview and a move`() = runTest {
+        val events = """[{"id":"e1","name":"Kotel","date":"2027-03-14","account":null}]"""
+        val read = listOf(BlockingEvent("e1", "Kotel", "2027-03-14", null))
+        listOf(
+            "eventsNotSaved" to ItemMoveRefusal.EVENTS_NOT_SAVED,
+            "calendarSignIn" to ItemMoveRefusal.CALENDAR_SIGN_IN,
+        ).forEach { (reason, refusal) ->
+            val body = """{"error":{"code":"item_not_shareable","details":{"reason":"$reason","events":$events}}}"""
+            val repository = moves(Recorder { json(body, HttpStatusCode.Conflict) }).repository
+            val expected = RepositoryResult.Content(ItemMoveOutcome.Refused(refusal, read))
+            assertEquals(expected, repository.preview("i1", Tenant.Personal, "p1"), reason)
+            assertEquals(expected, repository.move("i1", Tenant.Personal, "p1", Tenant.Space("s1")), reason)
+        }
+        val body = """{"error":{"code":"item_not_shareable","details":{"reason":null,"events":[]}}}"""
+        val repository = moves(Recorder { json(body, HttpStatusCode.Conflict) }).repository
+        assertEquals(
+            RepositoryResult.Failure(FailureKind.REJECTED),
+            repository.preview("i1", Tenant.Personal, "p1"),
+        )
+    }
 }

@@ -104,6 +104,53 @@ final class SharedSpaceScreenModelTests: XCTestCase {
         XCTAssertTrue(leases.allSatisfy(\.isClosed))
     }
 
+    // MARK: - The mail of a project
+    @MainActor
+    func testTheMailScreensOfAProjectRelayTheirStateAndTakeActions() async throws {
+        let space = isolatedFactory().makeSpace(spaceId: "s1")
+        let list = try XCTUnwrap(space.makeProjectMail(projectId: "p1") as? SharedProjectMailScreenModel)
+        let thread = try XCTUnwrap(
+            space.makeProjectMailThread(threadId: "th1") as? SharedProjectMailThreadScreenModel
+        )
+
+        let listed = await waitForState(list) { $0.phase != .loading }
+        XCTAssertEqual(listed?.phase, .error)
+        XCTAssertEqual(listed?.failure, Failed(kind: .unauthorized))
+        let read = await waitForState(thread) { $0.phase != .loading }
+        XCTAssertEqual(read?.phase, .error)
+        XCTAssertEqual(read?.failure, .unauthorized)
+
+        let loadedList = list.viewModel.state.value
+        let loadedThread = thread.viewModel.state.value
+        list.send(.retry)
+        thread.send(.retry)
+        XCTAssertFalse(list.viewModel.state.value === loadedList, "Retry must start a new load of the list")
+        XCTAssertFalse(thread.viewModel.state.value === loadedThread, "Retry must start a new load of the thread")
+
+        list.send(.open(threadId: "th1"))
+        thread.send(.open(fileItemId: "f1"))
+        let listEffect = await firstEffect(of: list)
+        XCTAssertEqual(listEffect, .openThread(threadId: "th1", spaceId: "s1"))
+        let threadEffect = await firstEffect(of: thread)
+        XCTAssertEqual(threadEffect, .openFile(fileItemId: "f1", spaceId: "s1"))
+    }
+
+    @MainActor
+    func testReleasingTheMailBridgesOfAProjectClosesTheirKotlinViewModels() throws {
+        let space = isolatedFactory().makeSpace(spaceId: "s1")
+        var models: [any AnyObject] = [
+            space.makeProjectMail(projectId: "p1"),
+            space.makeProjectMailThread(threadId: "th1")
+        ]
+        let leases = try [
+            XCTUnwrap((models[0] as? SharedProjectMailScreenModel)?.lease),
+            XCTUnwrap((models[1] as? SharedProjectMailThreadScreenModel)?.lease)
+        ]
+        XCTAssertTrue(leases.allSatisfy { !$0.isClosed })
+        models.removeAll()
+        XCTAssertTrue(leases.allSatisfy(\.isClosed))
+    }
+
     // MARK: - The lost spaces
     @MainActor
     func testTheLostSpacesOfTheSharedFactoryAreTheBridgeOfTheKotlinFlow() async throws {
@@ -142,6 +189,23 @@ final class SharedSpaceScreenModelTests: XCTestCase {
 
 // MARK: - Helpers
 private extension SharedSpaceScreenModelTests {
+
+    /// The first effect a new observer of `model` receives, or `nil` when none arrives within `timeout` seconds.
+    @MainActor
+    func firstEffect<Model: ScreenModel>(of model: Model, timeout: TimeInterval = 5) async -> Model.Effect? {
+        let received = Received<Model.Effect>()
+        let arrived = XCTestExpectation(description: "An effect arrived")
+        let observer = Task { @MainActor in
+            for await effect in model.effects() {
+                received.values.append(effect)
+                arrived.fulfill()
+                return
+            }
+        }
+        _ = await XCTWaiter.fulfillment(of: [arrived], timeout: timeout)
+        observer.cancel()
+        return received.values.first
+    }
 
     /// The first state of `model` that matches `predicate`, or `nil` when none arrives within `timeout` seconds.
     @MainActor

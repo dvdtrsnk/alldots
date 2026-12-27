@@ -8,7 +8,8 @@ final class ItemMoveMappingTests: XCTestCase {
 
     func testEveryRefusalIsItsSwiftCase() {
         let kotlin: [SharedSDK.ItemMoveRefusal] = [
-            .notFound, .readOnly, .ownerRequired, .projectShared, .transferRunning,
+            .notFound, .readOnly, .ownerRequired, .projectShared, .transferRunning, .eventsNotSaved,
+            .calendarSignIn,
         ]
         XCTAssertEqual(kotlin.map(\.refusal), CoreKit.ItemMoveRefusal.allCases)
     }
@@ -32,7 +33,8 @@ final class ItemMoveMappingTests: XCTestCase {
             working: true,
             preparing: false,
             refusal: .readOnly,
-            failure: .unavailable
+            failure: .unavailable,
+            events: [SharedSDK.BlockingEvent(id: "e", name: "Boiler", date: "2027-03-14", account: nil)]
         )
 
         XCTAssertEqual(
@@ -49,7 +51,8 @@ final class ItemMoveMappingTests: XCTestCase {
                 working: true,
                 preparing: false,
                 refusal: .readOnly,
-                failure: .unavailable
+                failure: .unavailable,
+                events: [CoreKit.BlockingEvent(id: "e", name: "Boiler", date: "2027-03-14")]
             )
         )
     }
@@ -63,19 +66,20 @@ final class ItemMoveMappingTests: XCTestCase {
             audience: .othersLose,
             contents: sharingContents()
         )
-        let view = SharedSDK.ItemMoveView(offer: offer, working: false, preparing: false, refusal: nil, failure: nil)
+        let view = SharedSDK.ItemMoveView(offer: offer, working: false, preparing: false, refusal: nil, failure: nil, events: [])
 
         XCTAssertEqual(CoreKit.ItemMoveView(view).offer?.contents, CoreKit.ProjectSharingContents(sharingContents()))
     }
 
     func testAnEmptyViewShowsNothingAndAPreparingOneSaysSo() {
-        let empty = SharedSDK.ItemMoveView(offer: nil, working: false, preparing: false, refusal: nil, failure: nil)
+        let empty = SharedSDK.ItemMoveView(offer: nil, working: false, preparing: false, refusal: nil, failure: nil, events: [])
         let preparing = SharedSDK.ItemMoveView(
             offer: nil,
             working: false,
             preparing: true,
             refusal: nil,
-            failure: nil
+            failure: nil,
+            events: []
         )
 
         XCTAssertEqual(CoreKit.ItemMoveView(empty), CoreKit.ItemMoveView())

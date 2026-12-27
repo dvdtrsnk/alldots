@@ -37,7 +37,27 @@ extension SharedSDK.ProjectSharingBlock {
         case .systemProject: .systemProject
         case .partOfShared: .partOfShared
         case .accountInactive: .accountInactive
+        case .eventsNotSaved: .eventsNotSaved
+        case .calendarSignIn: .calendarSignIn
         }
+    }
+}
+
+extension SharedSDK.ProjectTransferObstacle {
+
+    var obstacle: CoreKit.ProjectTransferObstacle {
+        switch self {
+        case .eventsNotSaved: .eventsNotSaved
+        case .calendarSignIn: .calendarSignIn
+        case .storageFull: .storageFull
+        }
+    }
+}
+
+extension CoreKit.BlockingEvent {
+
+    init(_ event: SharedSDK.BlockingEvent) {
+        self.init(id: event.id, name: event.name, date: event.date, account: event.account)
     }
 }
 

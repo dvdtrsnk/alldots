@@ -248,6 +248,8 @@ private struct PeoplePicker: View {
                     Text(verbatim: person.title).lineLimit(1)
                 }
             )
+            .onChange(of: search) { _, text in send(.searchOwnPeople(text)) }
+            .onDisappear { send(.searchOwnPeople("")) }
             Divider()
             HintText(text: Text(
                 state.kind == .event ? "details.people.hintEvent" : "details.people.hint", bundle: .module

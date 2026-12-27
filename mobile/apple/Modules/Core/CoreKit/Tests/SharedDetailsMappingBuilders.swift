@@ -112,6 +112,19 @@ extension SharedDetailsMappingTests {
         XCTAssertFalse(disabled.on)
     }
 
+    @MainActor
+    func testDetailsMapsTheOwnPeopleToChooseAndTheQuestionBeforeOneIsBrought() {
+        let state = Details.state(
+            detailsState(
+                .content,
+                ownPersonChoices: [SharedSDK.EntityRef(id: "o1", title: "Jana", color: nil)],
+                bring: kotlinBringQuestion
+            )
+        )
+        XCTAssertEqual(state.ownPersonChoices, [EntityRef(id: "o1", title: "Jana", color: nil)])
+        XCTAssertEqual(state.bring, mappedBringQuestion)
+    }
+
     func detailsState(
         _ phase: SharedSDK.ItemDetailsPhase,
         failure: SharedSDK.FailureKind? = nil,
@@ -143,6 +156,8 @@ extension SharedDetailsMappingTests {
         projectChoices: [SharedSDK.ProjectRef] = [],
         projectSearch: String = "",
         personChoices: [SharedSDK.EntityRef] = [],
+        ownPersonChoices: [SharedSDK.EntityRef] = [],
+        bring: SharedSDK.BringQuestion? = nil,
         notice: SharedSDK.Failed? = nil,
         attendance: SharedSDK.ItemAttendance? = nil,
         sentAnswer: SharedSDK.AttendanceReply? = nil,
@@ -175,6 +190,8 @@ extension SharedDetailsMappingTests {
         cancelled: Bool = false,
         bindingReadOnly: Bool = false,
         bindingRefused: Bool = false,
+        calendarLock: SharedSDK.EventLock? = nil,
+        refusal: SharedSDK.LockRefusal? = nil,
         timezone: String? = nil,
         offersReminder: Bool = true,
         working: Bool = false
@@ -206,7 +223,7 @@ extension SharedDetailsMappingTests {
             choices: choices,
             projectChoices: projectChoices,
             projectSearch: projectSearch,
-            personChoices: personChoices,
+            personChoices: personChoices, ownPersonChoices: ownPersonChoices, bring: bring,
             notice: notice,
             attendance: attendance,
             repeating: repeating, askingScope: askingScope,
@@ -227,9 +244,12 @@ extension SharedDetailsMappingTests {
             shareProjects: shareProjects, shareProjectsPhase: shareProjectsPhase, sharing: sharing,
             shareRefusal: shareRefusal, mergeProposals: mergeProposals, merging: merging, mergeRefusal: mergeRefusal,
             bindings: bindings, bindingEnded: bindingEnded, responseGoesToCalendar: responseGoesToCalendar,
-            cancelled: cancelled, bindingReadOnly: bindingReadOnly, bindingRefused: bindingRefused, timezone: timezone,
+            cancelled: cancelled, bindingReadOnly: bindingReadOnly, calendarLock: calendarLock,
+            bindingRefused: bindingRefused, refusal: refusal, timezone: timezone,
             offersReminder: offersReminder,
-            move: SharedSDK.ItemMoveView(offer: nil, working: working, preparing: false, refusal: nil, failure: nil)
+            move: SharedSDK.ItemMoveView(
+                offer: nil, working: working, preparing: false, refusal: nil, failure: nil, events: []
+            )
         )
     }
 }

@@ -2,15 +2,20 @@ package cz.alldots.app.presentation
 
 import androidx.lifecycle.ViewModelStore
 import cz.alldots.app.core.FailureKind
+import cz.alldots.app.core.ReturnedPage
 import cz.alldots.app.domain.Author
+import cz.alldots.app.domain.CollectionSchema
 import cz.alldots.app.domain.DeleteImpact
 import cz.alldots.app.domain.FieldValue
 import cz.alldots.app.domain.FilterTree
 import cz.alldots.app.domain.ImpactCollection
 import cz.alldots.app.domain.OriginSource
 import cz.alldots.app.domain.PageContent
+import cz.alldots.app.domain.ProjectMailRef
 import cz.alldots.app.domain.RelatedCollection
 import cz.alldots.app.domain.RepositoryResult
+import cz.alldots.app.domain.ReturnedPagesRepository
+import cz.alldots.app.domain.Tenant
 import cz.alldots.app.domain.ValueKind
 import cz.alldots.app.domain.ValueOrigin
 import kotlinx.coroutines.CompletableDeferred
@@ -27,6 +32,7 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 @OptIn(ExperimentalCoroutinesApi::class)
+@Suppress("LargeClass") // The rows of one ViewModel share its helpers.
 class ItemViewModelTest : MainDispatcherTest() {
     private val fake = FakeCollections()
     private val factory = CollectionViewModelFactory(fake, fake)
@@ -540,6 +546,44 @@ class ItemViewModelTest : MainDispatcherTest() {
             vm.close()
         }
 
+    @Test fun `the mail of a project of a space opens as its conversations`() = runTest(dispatcher) {
+        arrange()
+        val threads = eventsDb.copy(id = "db-threads", key = "threads")
+        fake.schemaAnswer = {
+            RepositoryResult.Content(testSchema.copy(databases = testSchema.databases + threads))
+        }
+        fake.itemAnswer = { RepositoryResult.Content(project.copy(tenant = Tenant.Space("space-1"))) }
+        fake.relatedAnswer = {
+            RepositoryResult.Content(
+                listOf(
+                    RelatedCollection("threads", "db-threads", 2, null),
+                    RelatedCollection(
+                        "threads", "db-threads", 1, null, ProjectMailRef("space-2", "p9", "Garden"),
+                    ),
+                ),
+            )
+        }
+        val vm = open()
+        val received = mutableListOf<ItemEffect>()
+        val collector = launch { vm.effects.collect { received += it } }
+        val mail = vm.state.value.related.filter { it.databaseKey == "threads" }
+        assertEquals(listOf(null, "Garden"), mail.map { it.projectMail?.projectName })
+
+        vm.onAction(ItemAction.Navigate.OpenRelated("db-threads"))
+        vm.onAction(ItemAction.Navigate.OpenRelated("db-threads", "p9"))
+        runCurrent()
+        collector.cancel()
+
+        assertEquals(
+            listOf<ItemEffect>(
+                ItemEffect.OpenProjectMail("p1", "space-1"),
+                ItemEffect.OpenProjectMail("p9", "space-2"),
+            ),
+            received,
+        )
+        vm.close()
+    }
+
     @Test fun `a refresh that fails keeps the item`() = runTest(dispatcher) {
         arrange()
         val vm = open()
@@ -582,5 +626,75 @@ class ItemViewModelTest : MainDispatcherTest() {
         vm.onAction(ItemAction.Refresh)
         runCurrent()
         assertEquals(1, fake.itemReads)
+    }
+
+    private class FakeReturnedPages : ReturnedPagesRepository {
+        var pages = listOf(ReturnedPage("r1", "Chalupa", "2026-12-20T09:00:00.000Z"))
+        var failure: FailureKind? = null
+        val asked = mutableListOf<String>()
+
+        override suspend fun returnedPages(itemId: String): RepositoryResult<List<ReturnedPage>> {
+            asked += itemId
+            return failure?.let { RepositoryResult.Failure(it) } ?: RepositoryResult.Content(pages)
+        }
+    }
+
+    private fun TestScope.openWithReturned(
+        returned: FakeReturnedPages,
+        databaseId: String,
+        tenant: Tenant = Tenant.Personal,
+    ): ItemViewModel {
+        val companies = peopleDb.copy(id = "db-companies", key = "companies")
+        fake.schemaAnswer = { RepositoryResult.Content(CollectionSchema("s", listOf(peopleDb, companies, tasksDb))) }
+        fake.itemAnswer = {
+            RepositoryResult.Content(projectItem("x1", "X").copy(databaseId = databaseId, tenant = tenant))
+        }
+        val vm = CollectionViewModelFactory(fake, fake, returnedPages = returned).itemViewModel("x1", null)
+        runCurrent()
+        return vm
+    }
+
+    @Test fun `the returned pages are read for a person and a company of the person's own only`() =
+        runTest(dispatcher) {
+            listOf(
+                Triple(PEOPLE_DB, Tenant.Personal, true),
+                Triple("db-companies", Tenant.Personal, true),
+                Triple(TASKS_DB, Tenant.Personal, false),
+                Triple(PEOPLE_DB, Tenant.Space("s1"), false),
+            ).forEach { (database, tenant, asked) ->
+                val returned = FakeReturnedPages()
+                val vm = openWithReturned(returned, database, tenant)
+                val label = "$database $tenant"
+                assertEquals(if (asked) listOf("x1") else emptyList(), returned.asked, label)
+                assertEquals(if (asked) returned.pages else emptyList(), vm.state.value.returnedPages, label)
+                vm.close()
+            }
+        }
+
+    @Test fun `a returned page opens as a subpage and a deleted one leaves the list`() = runTest(dispatcher) {
+        val returned = FakeReturnedPages()
+        val vm = openWithReturned(returned, PEOPLE_DB)
+        val effects = mutableListOf<ItemEffect>()
+        backgroundScope.launch { vm.effects.collect { effects += it } }
+        vm.onAction(ItemAction.Navigate.OpenReturnedPage("r1"))
+        vm.onAction(ItemAction.Navigate.OpenReturnedPage("unknown"))
+        runCurrent()
+        assertEquals(listOf<ItemEffect>(ItemEffect.OpenPage("r1", "Chalupa")), effects)
+
+        returned.pages = emptyList()
+        vm.onAction(ItemAction.Refresh)
+        runCurrent()
+        assertTrue(vm.state.value.returnedPages.isEmpty())
+        vm.close()
+    }
+
+    @Test fun `returned pages that cannot be read are an empty list and no failure`() = runTest(dispatcher) {
+        val returned = FakeReturnedPages().also { it.failure = FailureKind.UNAVAILABLE }
+        val vm = openWithReturned(returned, PEOPLE_DB)
+        assertEquals(ItemPhase.CONTENT, vm.state.value.phase)
+        assertTrue(vm.state.value.returnedPages.isEmpty())
+        assertNull(vm.state.value.failure)
+        assertNull(vm.state.value.writeFailure)
+        vm.close()
     }
 }

@@ -212,6 +212,10 @@ public struct CollectionState: Equatable, Sendable {
     public var unavailableProjects: [String]
     /// The move to a project of another tenant that is being asked about or made.
     public var move: ItemMoveView
+    /// Why chosen items were not deleted, until `.dismissWriteFailure`.
+    public var refusal: LockRefusal?
+    /// The question before a new health record is shown at a shared project.
+    public var bring: BringQuestion?
 
     public init(
         phase: CollectionPhase = .loading,
@@ -245,7 +249,9 @@ public struct CollectionState: Equatable, Sendable {
         table: CollectionTable? = nil,
         closeOffer: CloseOffer? = nil,
         unavailableProjects: [String] = [],
-        move: ItemMoveView = ItemMoveView()
+        move: ItemMoveView = ItemMoveView(),
+        refusal: LockRefusal? = nil,
+        bring: BringQuestion? = nil
     ) {
         self.phase = phase
         self.failure = failure
@@ -279,6 +285,8 @@ public struct CollectionState: Equatable, Sendable {
         self.closeOffer = closeOffer
         self.unavailableProjects = unavailableProjects
         self.move = move
+        self.refusal = refusal
+        self.bring = bring
     }
 }
 
@@ -299,6 +307,11 @@ public enum CollectionAction: Equatable, Sendable {
     case dismissMove
     /// Clears the last failed write and, in the project tree, the last refused move.
     case dismissWriteFailure
+    /// Brings what `bring` asks about into the shared project.
+    case confirmBring
+    /// Writes the person's own link instead, which only they see.
+    case linkOnlyForMe
+    case dismissBring
     /// Moves the item from the section keyed `fromSection` to the section keyed `toSection` of the property the list
     /// is sectioned by; the unsorted section's key is empty, and moving there clears the property.
     case moveToSection(itemId: String, fromSection: String, toSection: String)

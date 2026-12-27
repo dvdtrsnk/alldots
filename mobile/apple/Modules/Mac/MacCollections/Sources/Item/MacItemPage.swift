@@ -235,7 +235,8 @@ private extension MacItemPage {
 
     func openRelated(_ collection: RelatedView) {
         requested = MacDisposition.requested
-        store.send(.navigate(.openRelated(databaseId: collection.databaseId)))
+        let projectId = collection.projectMail?.projectId
+        store.send(.navigate(.openRelated(databaseId: collection.databaseId, projectId: projectId)))
     }
 
     func route(_ effect: ItemEffect) {
@@ -255,6 +256,9 @@ private extension MacItemPage {
             )
             if let destination { navigator.open(destination, requested ?? .current) }
             requested = nil
+        // The mail of a shared project has no page on this platform.
+        // Nor do the returned pages of a person or company.
+        case .openProjectMail, .openPage: requested = nil
         case .close: navigator.leave()
         }
     }

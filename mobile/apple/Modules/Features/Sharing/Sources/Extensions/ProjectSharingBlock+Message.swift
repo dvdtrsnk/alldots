@@ -11,6 +11,8 @@ extension ProjectSharingBlock {
         case .systemProject: String(localized: "sharing.blocked.systemProject", bundle: bundle)
         case .partOfShared: String(localized: "sharing.blocked.partOfShared", bundle: bundle)
         case .accountInactive: String(localized: "sharing.blocked.accountInactive", bundle: bundle)
+        case .eventsNotSaved: String(localized: "sharing.blocked.eventsNotSaved", bundle: bundle)
+        case .calendarSignIn: String(localized: "sharing.blocked.calendarSignIn", bundle: bundle)
         }
     }
 }

@@ -23,6 +23,7 @@ class OfflineRoutesTest {
             "/api/spaces" to true,
             "/api/spaces/s1/members" to true,
             "/api/space-invitations" to true,
+            "/api/events/e1/bindings" to true,
             "/api/spaces/s1/invitations" to false,
             "/api/spaces/s1" to false,
             "/api/mail/mailboxes" to true,

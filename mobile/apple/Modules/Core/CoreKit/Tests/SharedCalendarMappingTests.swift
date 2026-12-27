@@ -99,6 +99,16 @@ final class SharedCalendarMappingTests: XCTestCase {
         XCTAssertNotNil(state.days.first?.sleepMorning)
     }
 
+    func testAnItemSaysWhichCalendarLockKeepsIt() {
+        let day = SharedSDK.CalendarDayState(
+            date: "2026-10-16",
+            items: [CalendarKotlin.item(), CalendarKotlin.item(calendarLock: .guestsInvited)],
+            sleepEvening: nil, sleepMorning: nil
+        )
+        let state = SharedCalendarScreenModel.state(CalendarKotlin.state(.content, days: [day]))
+        XCTAssertEqual(state.days.first?.items.map(\.calendarLock), [nil, .guestsInvited])
+    }
+
     func testItemKindsMapOneToOne() {
         let kinds: [SharedSDK.CalendarItemKind] = [.event, .task, .birthday, .holiday, .sleep, .trace]
         let mapped = kinds.map { CoreKit.CalendarItemKind($0) }

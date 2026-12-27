@@ -97,6 +97,8 @@ internal fun collectionState(
         closeOffer = previous.closeOffer,
         unavailableProjects = loaded.unavailableProjects,
         move = previous.move,
+        refusal = previous.refusal,
+        bring = previous.bring,
     )
 }
 
@@ -132,6 +134,9 @@ private fun CollectionDatabase.movedProperty(
 internal fun collectionFailure(kind: FailureKind?, database: CollectionDatabase? = null) =
     CollectionState(phase = CollectionPhase.ERROR, failure = kind, header = database?.header())
 
-/** [this] with what [previous] says of an item being added or moved, which a failed read does not end. */
+/** [this] with the pending work and refusals a failed read does not end. */
 internal fun CollectionState.adding(previous: CollectionState) =
-    copy(creating = previous.creating, uploadFailure = previous.uploadFailure, move = previous.move)
+    copy(
+        creating = previous.creating, uploadFailure = previous.uploadFailure, move = previous.move,
+        bring = previous.bring, refusal = previous.refusal,
+    )

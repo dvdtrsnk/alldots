@@ -30,6 +30,16 @@ final class NoteEditorPageTests: XCTestCase {
         note.editor.store.sendNow(.refresh)
     }
 
+    func testReadOnlyNoteRefusesTypingAndDrops() {
+        let model = model([line]) { $0.readOnly = true }
+        let note = NoteEditorFixture(model: model)
+        XCTAssertFalse(note.view.isEditable)
+        let drag = ScriptedDrag(note.view, .copy, at: .zero)
+        drag.draggingPasteboard.setString("Dropped", forType: .string)
+        XCTAssertFalse(note.editor.drop(drag))
+        XCTAssertTrue(model.actions.isEmpty)
+    }
+
     // MARK: - Effects
     func testAnEffectIsDoneByThePageAroundTheNote() {
         let note = NoteEditorFixture("one")

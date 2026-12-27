@@ -22,9 +22,11 @@ struct SharingPeople: View {
             if state.failedTransfer == .return {
                 Section {
                     SharingNotice(Text("sharing.failed.return", bundle: .module))
+                    SharingBlockedEvents(events: state.obstacleEvents)
                     // Only the owner can end the sharing, so only the owner can try it again.
                     if isOwner {
                         Button { session.ask(.end) } label: { Text("sharing.retry", bundle: .module) }
+                            .disabled(state.hasEventsInTheWay)
                             .accessibilityIdentifier(MacSharingIdentifiers.retry)
                     }
                 }
@@ -157,6 +159,7 @@ private extension SharingPeople {
         Section {
             if isOwner {
                 Button(role: .destructive) { session.ask(.end) } label: { Text("sharing.end", bundle: .module) }
+                    .disabled(session.state.hasEventsInTheWay)
                     .accessibilityIdentifier(MacSharingIdentifiers.end)
             } else {
                 Button(role: .destructive) { session.ask(.leave) } label: { Text("sharing.leave", bundle: .module) }

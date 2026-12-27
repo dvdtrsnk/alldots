@@ -218,6 +218,34 @@ internal class OfflineStore(
     }
 
     /**
+     * Deletes every kept answer of the space [space] whose request or body names one of [ids], and every one [also]
+     * picks by its key and body, for what left the space and must not stay on the device. What a request of the space
+     * that went out before answers is not kept then ([clearedOf]).
+     */
+    suspend fun purge(
+        account: String,
+        space: String,
+        ids: Set<String>,
+        also: (key: String, body: String) -> Boolean = { _, _ -> false },
+    ) {
+        using(account, keeping = false) {
+            val removed = answers.removeWhere(account, space) { key, body ->
+                ids.any { it in key || it in body } || also(key, body)
+            }
+            if (removed || ids.isNotEmpty()) losses[space] = (losses[space] ?: 0) + 1
+        }
+    }
+
+    /** What a request of the space [space] that already went out answers is not kept ([clearedOf]). */
+    suspend fun dropAnswersOnTheWay(account: String, space: String) {
+        using(account, keeping = false) { losses[space] = (losses[space] ?: 0) + 1 }
+    }
+
+    /** The request key and body of every kept answer of the space [space]. */
+    suspend fun answersOf(account: String, space: String): List<Pair<String, String>> =
+        using(account, keeping = false) { answers.ofSpace(account, space) }.orEmpty()
+
+    /**
      * The shared project of the space [space] came back to the tenant [to]: every write shown in the space is shown
      * there, each page with a text the server does not hold moves there, and the rest of what is kept of the space is
      * removed, but for its kept schema, which translates the ids of its databases. No write is dropped. The space stays
@@ -419,6 +447,33 @@ internal class KeptAnswers(private val store: OfflineStore, private val maxAnswe
             }
         }
     }
+
+    /** The request key and body of each answer kept for the space [space]; called with the store's lock held. */
+    fun ofSpace(account: String, space: String): List<Pair<String, String>> {
+        val prefix = spaceFilePrefix(space)
+        return indexOf(account).filter { it.startsWith(prefix) }.mapNotNull { name -> keyAndBody(account, name) }
+    }
+
+    /**
+     * Removes the answers kept for the space [space] that [doomed] picks by key and body, from memory and from disk,
+     * and tells whether there was one; called with the store's lock held.
+     */
+    fun removeWhere(account: String, space: String, doomed: (String, String) -> Boolean): Boolean {
+        val prefix = spaceFilePrefix(space)
+        val names = indexOf(account)
+        val removed = names.filter { name ->
+            name.startsWith(prefix) && keyAndBody(account, name)?.let { (key, body) -> doomed(key, body) } == true
+        }.toSet()
+        memory.keys.removeAll { keptAnswerFileName(it) in removed }
+        removed.forEach { deleteCachePath(path(account, it)) }
+        if (names.removeAll(removed)) writeIndex(account, names)
+        return removed.isNotEmpty()
+    }
+
+    private fun keyAndBody(account: String, name: String): Pair<String, String>? = readCacheFile(path(account, name))
+        ?.let { text -> decodeOrNull { store.json.decodeFromString(KeptAnswerFile.serializer(), text) } }
+        ?.takeIf { it.account == account }
+        ?.let { it.key to it.body }
 
     /**
      * Removes every answer kept for the space [space] ([keptSpaceOf]) but the one of the key [keeping], from memory

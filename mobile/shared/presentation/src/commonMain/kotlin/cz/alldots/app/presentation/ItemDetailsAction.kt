@@ -76,6 +76,9 @@ sealed interface ItemDetailsAction {
      */
     data class SearchProjects(val text: String) : ItemDetailsAction
 
+    /** Searches the person's own people available to bring into this project. */
+    data class SearchOwnPeople(val text: String) : ItemDetailsAction
+
     /** `null` is no project. */
     data class SelectProject(val projectId: String?) : ItemDetailsAction
     data class TogglePerson(val personId: String) : ItemDetailsAction
@@ -199,6 +202,14 @@ sealed interface ItemDetailsAction {
 
     /** Takes down what is shown of a move. */
     data object DismissMove : ItemDetailsAction
+
+    /** Brings the person of [ItemDetailsState.bring] into the shared project and adds the copy to the item. */
+    data object ConfirmBring : ItemDetailsAction
+
+    /** Writes the person's own link instead, which only they see. */
+    data object LinkOnlyForMe : ItemDetailsAction
+
+    data object DismissBring : ItemDetailsAction
 }
 
 sealed interface ItemDetailsEffect {

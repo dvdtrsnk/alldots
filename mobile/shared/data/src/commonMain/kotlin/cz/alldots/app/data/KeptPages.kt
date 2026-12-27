@@ -99,6 +99,11 @@ internal class KeptPages(private val store: OfflineStore) {
         return page?.let { record().also { write(account, page.copy(local = null)) } }
     }
 
+    /** [delete], unless the page holds a text the server does not. Called with the store's lock held. */
+    fun deleteUnwritten(account: String, itemId: String, space: String?) {
+        if (at(account, itemId, space)?.local == null) delete(account, itemId, space)
+    }
+
     /** Removes the page of [itemId] in [space]; called with the store's lock held. */
     fun delete(account: String, itemId: String, space: String?) {
         store.delete(store.pageFile(account, keptFileName(space, itemId)))

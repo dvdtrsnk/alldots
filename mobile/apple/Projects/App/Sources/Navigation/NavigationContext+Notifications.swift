@@ -25,6 +25,9 @@ extension NavigationContext {
             showSharedProject(projectId: id, spaceId: spaceId)
         case .projects:
             showProjects()
+        // The item of a failed move has no destination here.
+        case .item:
+            break
         case .approval(let id, let spaceId):
             guard !isBlocked else { return }
             chat.show(.approval(id: id, spaceId: spaceId))

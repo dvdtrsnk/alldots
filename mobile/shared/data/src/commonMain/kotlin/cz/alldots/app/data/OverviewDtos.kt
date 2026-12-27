@@ -38,6 +38,8 @@ internal data class SearchResultDto(
     val subtitleParts: List<SearchSubtitlePartDto> = emptyList(),
     val snippet: String? = null,
     val journal: SearchJournalDto? = null,
+    val messageId: String? = null,
+    val mine: String? = null,
 )
 
 @Serializable

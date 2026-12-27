@@ -12,6 +12,7 @@ import cz.alldots.app.domain.ItemMoveRepository
 import cz.alldots.app.domain.ItemRepository
 import cz.alldots.app.domain.ItemTenants
 import cz.alldots.app.domain.RepositoryResult
+import cz.alldots.app.domain.SharedCopiesRepository
 import cz.alldots.app.domain.SpaceAccess
 import cz.alldots.app.domain.SpaceDirectory
 import cz.alldots.app.domain.TaskLists
@@ -24,12 +25,17 @@ import kotlin.experimental.ExperimentalObjCRefinement
 import kotlin.native.HiddenFromObjC
 
 /**
- * The projects a sheet of the tenant [own] offers, those of every tenant of [catalog], and the move of the item to one
- * of another tenant.
+ * The projects a sheet of the tenant [own] offers, those of every tenant of [catalog], the move of the item to one of
+ * another tenant, and the bringing of the person's own items into a shared project ([copies]).
  */
 @OptIn(ExperimentalObjCRefinement::class)
 @HiddenFromObjC
-class ProjectChoices(val own: Tenant, val catalog: CatalogRepository, val moves: ItemMoveRepository)
+class ProjectChoices(
+    val own: Tenant,
+    val catalog: CatalogRepository,
+    val moves: ItemMoveRepository,
+    val copies: SharedCopiesRepository? = null,
+)
 
 /**
  * Creates the ViewModels of the task lists and of the Podrobnosti sheet for the SDK in the umbrella module. Hidden

@@ -12,6 +12,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -23,6 +24,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.merge
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -261,11 +263,13 @@ class OfflineLayer internal constructor(
         when (val sent = writes.allSent(accountKey(session)) { pages.writeWaiting(personalOnly = !withSpaceTexts) }) {
             is RepositoryResult.Failure -> ApiResponse.Failure(sent.kind, null)
             is RepositoryResult.Content -> transmit(request.resolved(sent.value)).also { response ->
-                if (response is ApiResponse.Success) {
-                    if (!request.readsOnly) wrote()
-                } else {
-                    if (!request.readsOnly) state.locked { state.freshness.wrote() }
-                    observed(response)
+                when {
+                    request.readsOnly -> observed(response)
+                    response is ApiResponse.Success -> wrote()
+                    else -> {
+                        state.locked { state.freshness.wrote() }
+                        observed(response)
+                    }
                 }
             }
         }
@@ -379,6 +383,16 @@ class OfflineLayer internal constructor(
     }
 
     /**
+     * Deletes what the device kept of the mail and of the health records of the space [space] that the server says
+     * [gone] may name. An answer of the space still on its way may name it too, so it is not kept.
+     */
+    internal suspend fun dropMail(account: String, space: String, gone: MailGone) {
+        if (gone != MailGone.Named()) store.dropAnswersOnTheWay(account, space)
+        store.purgeRecords(account, space, gone)
+        store.purgeMail(account, space, gone)
+    }
+
+    /**
      * The sync socket of a window received a frame: [change] is what the server changed, and the server is reached, so
      * an offline state ends as it does for an answer.
      */
@@ -409,6 +423,11 @@ class OfflineLayer internal constructor(
         writes.cleared()
         captures.cleared()
         state.locked { state.freshness.clear() }
+    }
+
+    /** Ends this process layer before a test copies or deletes its directory. */
+    suspend fun closeForTesting() {
+        scope.coroutineContext.job.cancelAndJoin()
     }
 
     companion object {
@@ -565,6 +584,10 @@ private class KeptReads(
             }
             // Asked before the kind: a moved item is not one to answer from what is kept.
             response.status == NOT_FOUND_STATUS || response.itemMoved() != null -> {
+                // Before the answer itself is forgotten: it may tell what else is of the same conversation.
+                if (response.status == NOT_FOUND_STATUS) {
+                    purgeMissing(account, key)
+                }
                 store.answers.forget(account, key)
                 state.locked { state.freshness.forgot(account, key) }
                 state.reached()
@@ -579,6 +602,11 @@ private class KeptReads(
                 ReadAnswer(response, sent.acknowledged)
             }
         }
+    }
+
+    private suspend fun purgeMissing(account: String, key: String) {
+        itemGoneByNotFound(key)?.let { (space, gone) -> store.purgeRecords(account, space, gone) }
+        mailGoneByNotFound(key)?.let { (space, gone) -> store.purgeMail(account, space, gone) }
     }
 
     /**

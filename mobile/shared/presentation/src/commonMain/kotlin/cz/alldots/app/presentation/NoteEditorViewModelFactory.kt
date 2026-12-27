@@ -2,6 +2,7 @@ package cz.alldots.app.presentation
 
 import cz.alldots.app.core.AppModuleKey
 import cz.alldots.app.domain.JournalRepository
+import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.SpaceAccess
 import cz.alldots.app.domain.note.NotePageRepository
 import kotlinx.coroutines.flow.Flow
@@ -26,6 +27,7 @@ class NoteEditorViewModelFactory(
     private val switchedOff: Flow<Set<AppModuleKey>> = emptyFlow(),
     undo: UndoCenter? = null,
     private val access: SpaceAccess? = null,
+    private val sharedRecord: (suspend (String) -> RepositoryResult<Boolean>)? = null,
 ) {
     private val noteUndo = undo?.let { NoteUndo(pages, it) }
 
@@ -45,5 +47,6 @@ class NoteEditorViewModelFactory(
             switchedOff,
             noteUndo,
             access,
+            sharedRecord,
         )
 }

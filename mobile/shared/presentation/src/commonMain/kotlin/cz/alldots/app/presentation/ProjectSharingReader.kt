@@ -32,7 +32,7 @@ internal class ProjectSharingReader(
     private val sharing: ProjectSharingRepository,
     private val spaces: SpacesRepository,
 ) {
-    suspend fun read(): ProjectSharingRead = when (val asked = ask()) {
+    suspend fun read(afterChanges: Boolean = false): ProjectSharingRead = when (val asked = ask(afterChanges)) {
         is SharingAnswer.Failed -> if (asked.failure.refusal == ProjectSharingRefusal.NOT_FOUND) {
             ProjectSharingRead.Gone
         } else {
@@ -42,7 +42,8 @@ internal class ProjectSharingReader(
     }
 
     /** The state of the sharing alone, without the reads of a shared project. */
-    suspend fun ask(): SharingAnswer<ProjectSharing> = sharingAnswer { sharing.sharing(projectId) }
+    suspend fun ask(afterChanges: Boolean = false): SharingAnswer<ProjectSharing> =
+        sharingAnswer { sharing.sharing(projectId, afterChanges) }
 
     /** What [answer] shows: for a shared project the members, the feed link, the invitations and the switch too. */
     suspend fun show(answer: ProjectSharing): ProjectSharingRead {
@@ -112,5 +113,7 @@ private fun ProjectSharing.toState(projectId: String) = ProjectSharingState(
     role = role,
     spaceId = spaceId,
     failedTransfer = failed.takeIf { status == ProjectSharingStatus.FAILED },
+    obstacle = obstacle.takeIf { status == ProjectSharingStatus.FAILED },
+    obstacleEvents = obstacleEvents.takeIf { status == ProjectSharingStatus.FAILED }.orEmpty(),
     progress = progress,
 )
