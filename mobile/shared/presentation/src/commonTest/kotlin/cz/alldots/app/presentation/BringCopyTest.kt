@@ -273,6 +273,51 @@ class BringCopyTest : MainDispatcherTest() {
         vm.close()
     }
 
+    @Test fun `item picker reports own read failure and retries`() = runTest(dispatcher) {
+        val fixture = projectPage()
+        fixture.copies.ownFailure = FailureKind.UNAVAILABLE
+        val vm = screen(fixture, "p-shared", "projects")
+        vm.onAction(ItemAction.Picker.Open("people"))
+        runCurrent()
+        assertEquals(FailureKind.UNAVAILABLE, vm.state.value.picker?.failure?.kind)
+        fixture.copies.ownFailure = null
+        vm.onAction(ItemAction.Picker.Search(""))
+        runCurrent()
+        assertEquals(listOf("p-own"), vm.state.value.picker?.own?.map { it.id })
+        vm.close()
+    }
+
+    @Test fun `details picker reports own read failure and retries`() = runTest(dispatcher) {
+        val fixture = BringFixture()
+        fixture.copies.ownFailure = FailureKind.UNAVAILABLE
+        val vm = sheet(fixture)
+        assertEquals(ChoicesPhase.ERROR, vm.state.value.choices)
+        assertEquals(FailureKind.UNAVAILABLE, vm.state.value.notice?.kind)
+        fixture.copies.ownFailure = null
+        vm.onAction(ItemDetailsAction.LoadChoices)
+        runCurrent()
+        assertEquals(listOf("p-own"), vm.state.value.ownPersonChoices.map { it.id })
+        vm.close()
+    }
+
+    @Test fun `speaker picker reports own read failure and retries`() = runTest(dispatcher) {
+        val fixture = BringFixture()
+        fixture.copies.ownFailure = FailureKind.UNAVAILABLE
+        val vm = TranscriptViewModel(
+            "tr-1", ScriptedTranscript(), LoggedPlayer(), access = fixture.access, choices = fixture.choices(),
+        )
+        runCurrent()
+        val speaker = vm.state.value.segments.first().speaker
+        vm.onAction(TranscriptAction.Speaker.OpenMenu(speaker))
+        runCurrent()
+        assertEquals(FailureKind.UNAVAILABLE, vm.state.value.writeFailure?.kind)
+        fixture.copies.ownFailure = null
+        vm.onAction(TranscriptAction.Speaker.OpenMenu(speaker))
+        runCurrent()
+        assertEquals(listOf("p-own"), vm.state.value.ownCandidates.map { it.personId })
+        vm.close()
+    }
+
     @Test fun `naming who speaks asks to bring the person in, with no link only for me`() = runTest(dispatcher) {
         val fixture = BringFixture()
         val transcript = ScriptedTranscript()

@@ -517,12 +517,11 @@ class ItemDetailsViewModel internal constructor(
         }
 
     /** The person's own people with no copy in the shared project, none for a member who only reads. */
-    private suspend fun ownPeople(query: String): List<EntityRef> {
+    private suspend fun ownPeople(query: String): RepositoryResult<List<EntityRef>> {
         val source = dependencies.choices?.copies
         val spaceId = dependencies.choices?.own?.spaceId
-        if (source == null || spaceId == null || readOnly) return emptyList()
-        return (source.own(spaceId, PEOPLE_RELATION, query) as? RepositoryResult.Content)?.value.orEmpty()
-            .map { EntityRef(it.id, it.title) }
+        if (source == null || spaceId == null || readOnly) return RepositoryResult.Content(emptyList())
+        return source.own(spaceId, PEOPLE_RELATION, query).map { rows -> rows.map { EntityRef(it.id, it.title) } }
     }
 
     private fun edit(action: ItemDetailsAction) {

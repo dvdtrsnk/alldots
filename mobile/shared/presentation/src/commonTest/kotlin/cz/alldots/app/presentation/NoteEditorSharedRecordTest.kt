@@ -4,6 +4,7 @@ import cz.alldots.app.core.FailureKind
 import cz.alldots.app.domain.RepositoryResult
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
@@ -46,5 +47,41 @@ class NoteEditorSharedRecordTest : NoteEditorTest() {
             else assertTrue(vm.state.value.readOnly)
             vm.close()
         }
+    }
+    @Test fun `a failed record check is retried by retry and refresh`() = runTest(dispatcher) {
+        for (action in listOf(NoteEditorAction.Retry, NoteEditorAction.Refresh)) {
+            var fails = true
+            val vm = NoteEditorViewModel(
+                NoteEditorSource.Page("p1", true), pages, journal, NoteEditorSettings(),
+                sharedRecord = {
+                    if (fails) RepositoryResult.Failure(FailureKind.UNAVAILABLE) else RepositoryResult.Content(false)
+                },
+            )
+            runCurrent()
+            assertTrue(vm.state.value.readOnly)
+            assertEquals(FailureKind.UNAVAILABLE, vm.state.value.problemFailure)
+            fails = false
+            vm.onAction(action)
+            runCurrent()
+            assertFalse(vm.state.value.readOnly)
+            vm.close()
+        }
+    }
+    @Test fun `the next page change retries a failed record check`() = runTest(dispatcher) {
+        var fails = true
+        val changes = MutableSharedFlow<String>()
+        val vm = NoteEditorViewModel(
+            NoteEditorSource.Page("p1", true), pages, journal, NoteEditorSettings(), pageChanges = changes,
+            sharedRecord = {
+                if (fails) RepositoryResult.Failure(FailureKind.UNAVAILABLE) else RepositoryResult.Content(false)
+            },
+        )
+        runCurrent()
+        assertTrue(vm.state.value.readOnly)
+        fails = false
+        changes.emit("p1")
+        runCurrent()
+        assertFalse(vm.state.value.readOnly)
+        vm.close()
     }
 }

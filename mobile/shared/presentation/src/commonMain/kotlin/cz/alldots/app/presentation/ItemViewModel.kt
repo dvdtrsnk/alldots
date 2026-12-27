@@ -413,14 +413,18 @@ class ItemViewModel internal constructor(
      * The person's own targets the shared project has no copy of, for a relation to people, companies or health
      * records on an item of a space; a member who only reads is offered none.
      */
-    private suspend fun ownTargets(property: CollectionProperty, search: String): List<RelationTarget> {
+    private suspend fun ownTargets(
+        property: CollectionProperty,
+        search: String,
+    ): RepositoryResult<List<RelationTarget>> {
         val spaceId = detail?.item?.tenant?.spaceId
         val source = copies
-        if (spaceId == null || source == null || readOnly) return emptyList()
-        val schema = (reader.schema() as? RepositoryResult.Content)?.value
-        val key = property.targetDatabaseId?.let { schema?.databaseById(it)?.key }?.takeIf { broughtKindOf(it) != null }
-        val found = key?.let { source.own(spaceId, it, search) }
-        return (found as? RepositoryResult.Content)?.value.orEmpty()
+        if (spaceId == null || source == null || readOnly) return RepositoryResult.Content(emptyList())
+        return reader.schema().then { schema ->
+            val key = property.targetDatabaseId?.let { schema.databaseById(it)?.key }
+                ?.takeIf { broughtKindOf(it) != null }
+            if (key == null) RepositoryResult.Content(emptyList()) else source.own(spaceId, key, search)
+        }
     }
 
     /**

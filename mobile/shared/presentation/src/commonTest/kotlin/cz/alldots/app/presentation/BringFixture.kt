@@ -81,6 +81,7 @@ class FakeSharedCopies : SharedCopiesRepository {
         "people" to listOf(target("p-own", "people", "Jana", Tenant.Personal)),
         "healthRecords" to listOf(target("h-own", "healthRecords", "Allergy", Tenant.Personal)),
     )
+    var ownFailure: cz.alldots.app.core.FailureKind? = null
     var previewAnswer: RepositoryResult<CopyPreview> = RepositoryResult.Content(CopyPreview(true, 2, 0))
     var bringAnswer: RepositoryResult<ItemAddress> = RepositoryResult.Content(ItemAddress("copy", S1_TENANT))
     var takeOutAnswer: RepositoryResult<Unit> = RepositoryResult.Content(Unit)
@@ -109,6 +110,7 @@ class FakeSharedCopies : SharedCopiesRepository {
     ): RepositoryResult<List<RelationTarget>> {
         beforeAnswer("own:$databaseKey")
         searches += search
+        ownFailure?.let { return RepositoryResult.Failure(it) }
         return RepositoryResult.Content(ownAnswer[databaseKey].orEmpty().filter { it.title.contains(search, true) })
     }
 

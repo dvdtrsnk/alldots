@@ -11,6 +11,7 @@ import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.SpaceAccess
 import cz.alldots.app.domain.TranscriptDetail
 import cz.alldots.app.domain.TranscriptRepository
+import cz.alldots.app.domain.map
 import cz.alldots.app.domain.spaceId
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
@@ -254,7 +255,7 @@ class TranscriptViewModel internal constructor(
     private suspend fun <T> withOwnPeople(found: Answer<T>): Answer<Pair<T, List<TranscriptCandidateRow>>> =
         when (found) {
             is Answer.Rejected -> found
-            is Answer.Done -> answer { RepositoryResult.Content(found.value to ownPeople("")) }
+            is Answer.Done -> answer { ownPeople("").map { found.value to it } }
         }
 
     private fun assign(personId: String?) {
@@ -301,16 +302,22 @@ class TranscriptViewModel internal constructor(
         ownSearch = viewModelScope.launch {
             val people = ownPeople(query)
             ensureActive()
-            update { if (it.speakerMenu == speaker) it.copy(ownCandidates = people) else it }
+            update {
+                if (it.speakerMenu != speaker) it else when (people) {
+                    is RepositoryResult.Content -> it.copy(ownCandidates = people.value, writeFailure = null)
+                    is RepositoryResult.Failure -> it.copy(writeFailure = Failed(people.kind))
+                }
+            }
         }
     }
 
-    private suspend fun ownPeople(query: String): List<TranscriptCandidateRow> {
+    private suspend fun ownPeople(query: String): RepositoryResult<List<TranscriptCandidateRow>> {
         val source = choices?.copies
         val spaceId = choices?.own?.spaceId
-        if (source == null || spaceId == null || readOnly) return emptyList()
-        return (source.own(spaceId, PEOPLE_DATABASE, query) as? RepositoryResult.Content)?.value.orEmpty()
-            .map { TranscriptCandidateRow(it.id, it.title, current = false) }
+        if (source == null || spaceId == null || readOnly) return RepositoryResult.Content(emptyList())
+        return source.own(spaceId, PEOPLE_DATABASE, query).map { rows ->
+            rows.map { TranscriptCandidateRow(it.id, it.title, current = false) }
+        }
     }
 
     /** Takes back what was done to an action item: the task of an added one, the following of a followed one. */

@@ -15,7 +15,7 @@ import kotlinx.coroutines.launch
 
 internal class ItemDetailsChoiceCallbacks(
     val current: () -> Choices?,
-    val ownPeople: suspend (String) -> List<EntityRef>,
+    val ownPeople: suspend (String) -> RepositoryResult<List<EntityRef>>,
     val setOwn: (List<EntityRef>) -> Unit,
     val setHandMade: (Boolean) -> Unit,
     val finished: (Choices?) -> Unit,
@@ -49,8 +49,13 @@ internal class ItemDetailsChoicesFlow(
         searchJob = host.scope.launch {
             val found = callbacks.ownPeople(text)
             ensureActive()
-            callbacks.setOwn(found)
-            callbacks.current()?.let(callbacks.finished)
+            when (found) {
+                is RepositoryResult.Content -> {
+                    callbacks.setOwn(found.value)
+                    callbacks.current()?.let(callbacks.finished)
+                }
+                is RepositoryResult.Failure -> host.update { it.copy(notice = Failed(found.kind)) }
+            }
         }
     }
 
@@ -74,7 +79,11 @@ internal class ItemDetailsChoicesFlow(
                 if (projects is RepositoryResult.Content && people is RepositoryResult.Content) {
                     val own = callbacks.ownPeople("")
                     ensureActive()
-                    if (revision == ownRevision) callbacks.setOwn(own)
+                    if (own is RepositoryResult.Failure) {
+                        host.update { it.copy(notice = Failed(own.kind)) }
+                        return@launch callbacks.finished(null)
+                    }
+                    if (revision == ownRevision && own is RepositoryResult.Content) callbacks.setOwn(own.value)
                     Choices(projects.value, people.value)
                 } else {
                     null

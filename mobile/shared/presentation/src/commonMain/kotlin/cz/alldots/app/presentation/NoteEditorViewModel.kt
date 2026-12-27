@@ -85,7 +85,14 @@ class NoteEditorViewModel internal constructor(
         checkRecord()
         store.load()
         // A page the server holds a newer version of is read again in place, unless a change waits to be written.
-        viewModelScope.launch { pageChanges.collect { itemId -> if (itemId == store.itemId) store.reread() } }
+        viewModelScope.launch {
+            pageChanges.collect { itemId ->
+                if (itemId == store.itemId) {
+                    checkRecord()
+                    store.reread()
+                }
+            }
+        }
         // Also after a reconnect (which raises every topic) and for a Journal period whose page another device made.
         // A page that could not be reached when the note opened is read as if it opened now.
         viewModelScope.launch {
@@ -108,7 +115,10 @@ class NoteEditorViewModel internal constructor(
                 checkRecord()
                 store.load()
             }
-            NoteEditorAction.Refresh -> store.reread()
+            NoteEditorAction.Refresh -> {
+                checkRecord()
+                store.reread()
+            }
             NoteEditorAction.DismissProblem -> update { it.copy(problem = null, problemFailure = null) }
             NoteEditorAction.Flush -> store.flush()
             is NoteEditorAction.ShowText -> store.reread(action.markdown)
@@ -129,8 +139,15 @@ class NoteEditorViewModel internal constructor(
         recordJob = viewModelScope.launch {
             val result = answer { read(id) }
             ensureActive()
-            recordReadOnly = (result as? Answer.Done)?.value != false
-            update { it }
+            when (result) {
+                is Answer.Done -> {
+                    recordReadOnly = result.value
+                    update { it }
+                }
+                is Answer.Rejected -> update {
+                    it.copy(problem = NoteEditorProblem.FAILED, problemFailure = result.kind)
+                }
+            }
         }
     }
 
