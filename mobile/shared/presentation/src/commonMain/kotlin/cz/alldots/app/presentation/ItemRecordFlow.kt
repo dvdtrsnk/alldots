@@ -13,9 +13,11 @@ import cz.alldots.app.domain.canAddTarget
 import cz.alldots.app.domain.canRemoveTarget
 import cz.alldots.app.domain.removalOf
 import cz.alldots.app.domain.spaceId
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * What the page of an item does with health records that a shared project shows: a copy takes no change but the link
@@ -143,14 +145,16 @@ internal class ItemRecordFlow(
         showQuestion()
         // A confirmed take-out is a write on its way, which nothing later cancels.
         host.scope.launch {
-            val removed = answer {
-                source.takeOut(
-                    removal.item,
-                    removal.spaceId,
-                    removal.propertyKey,
-                    removal.targetId,
-                    removal.recordId,
-                )
+            val removed = withContext(NonCancellable) {
+                answer {
+                    source.takeOut(
+                        removal.item,
+                        removal.spaceId,
+                        removal.propertyKey,
+                        removal.targetId,
+                        removal.recordId,
+                    )
+                }
             }
             ensureActive()
             when (removed) {
