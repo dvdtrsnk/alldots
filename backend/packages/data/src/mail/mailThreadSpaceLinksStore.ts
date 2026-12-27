@@ -25,7 +25,8 @@ async function itemIdsByThread(client: PoolClient, threadIds: readonly string[])
   return new Map(rows.map((row) => [row.item_id, row.id]));
 }
 
-async function memberSpaceIds(client: PoolClient): Promise<Set<string>> {
+/** The spaces the tenant's user is an active member of; empty in a tenant without a user. */
+export async function memberSpaceIds(client: PoolClient): Promise<Set<string>> {
   const userId = await getTenantUserId(client);
   const memberships = userId === null ? [] : await listActiveSpaceMemberships(client, userId);
   return new Set(memberships.map((membership) => membership.tenantId));

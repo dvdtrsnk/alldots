@@ -18,6 +18,7 @@ import { COMPANIES_MODULE_ID, PEOPLE_MODULE_ID, PROJECTS_MODULE_ID } from "../se
 import { THREADS_MODULE_ID } from "../seed/emailModuleKeys.js";
 import { lookupPersonIdByEmail } from "./personEmailIndexStore.js";
 import { mailThreadCopyCtes } from "./mailThreadListQuery.js";
+import { blockedBySharedProject } from "./sharedProjectEvidence.js";
 
 export const THREAD_COMPANY_LINK_RULE_KEY = "threadCompanyFromSender";
 export const THREAD_PROJECT_LINK_RULE_KEY = "threadProjectFromCompany";
@@ -206,7 +207,8 @@ async function onlyOrTopmostProject(client: PoolClient, projectIds: string[]): P
 
 /**
  * The one active project of the thread's single company (inherited or user-entered), or, when the company has several
- * and one of them is an ancestor of all the others, that topmost one; otherwise none.
+ * and one of them is an ancestor of all the others, that topmost one; otherwise none. None either when a shared project
+ * is pointed to as well (`sharedProjectEvidence.ts`).
  */
 async function resolveThreadProject(client: PoolClient, threadItemId: string): Promise<LinkRuleResolution> {
   const company = onlyOne(await relatedLiveItems(client, THREADS_MODULE_ID, "company", threadItemId));
@@ -219,7 +221,7 @@ async function resolveThreadProject(client: PoolClient, threadItemId: string): P
     client,
     active.map((project) => project.id),
   );
-  return projectId
+  return projectId && !(await blockedBySharedProject(client, threadItemId, projectId))
     ? { values: [projectId], sources: [{ kind: "item", sourceItemId: company.id, sourcePropertyKey: "projects" }] }
     : NO_RESOLUTION;
 }

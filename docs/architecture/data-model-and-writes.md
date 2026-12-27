@@ -1243,6 +1243,8 @@ How a switched-off module that owns databases closes them to every reader is dec
   change that happens while the job runs queues another. A rolled-back change queues nothing. The write hooks of a
   transcript queue the recompute of its speakers whether or not the app module is on; while it is off, that recompute
   ignores the transcript.
+  A person with a copy in a shared project keeps the stored date when the recompute derives an older one or none, since
+  the events and transcripts that moved there are no longer read.
 - **Inbox** (`inbox/proposalClosedTargets.ts`). The Inbox types and the pending proposal cards that target a closed
   database are left out of what the person sees and of what an agent reads or is told, and an action on such a card is
   refused with 403 `app_module_disabled`. While Transcripts is off that includes the recording cards and the Event and
@@ -1278,7 +1280,7 @@ How a switched-off module that owns databases closes them to every reader is dec
 - **Journal days** (`appModules/closedComputedValues.ts`, `inbox/journalInboxClosedTargets.ts`). The `inboxItems` that
   a Journal day keeps in `computed` name, for an entry whose card is proposed, the item the card would write to
   (`proposalSummary`: its name and id), and for one that is confirmed, the item it wrote (`openTarget`: its id and
-  database key; `null` for a card confirmed into a space). Whoever is served the day gets both as `null` for an entry whose card targets a closed database or item
+  database key, with `spaceId` for a card confirmed into a space, and `null` once the user is no member of it). Whoever is served the day gets both as `null` for an entry whose card targets a closed database or item
   (the rule that the Inbox list leaves a card out by, `listClosedProposalIds`); the entry itself, its text and its
   status stay, since they are the person's own capture. The stored `computed.inboxItems` is a cache derived from the
   cards and is not changed, so the values are served again once the app module is on. The hide is a registry

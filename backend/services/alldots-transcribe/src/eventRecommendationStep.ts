@@ -5,6 +5,7 @@ import {
   createTranscriptEventCard,
   matchTranscriptToEvent,
   readEventRecommendationContext,
+  recordingOverlapsSharedEvent,
   withTransaction,
   writeComputed,
 } from "@alldots/data";
@@ -36,8 +37,12 @@ export async function runEventMatch(env: MatchStepEnvironment, completionClient:
     async (client) => {
       if ((await env.lockTranscription(client)).properties.status === "done") return null;
       const { source, durationSeconds } = await env.readSource(client, false);
-      if (Object.hasOwn(source.computed, TRANSCRIPTION_EVENT_RECOMMENDATION_COMPUTED_KEY)) return { context: null };
-      return { context: await readEventRecommendationContext(client, { transcriptId, durationSeconds }) };
+      if (Object.hasOwn(source.computed, TRANSCRIPTION_EVENT_RECOMMENDATION_COMPUTED_KEY))
+        return { context: null, durationSeconds };
+      return {
+        context: await readEventRecommendationContext(client, { transcriptId, durationSeconds }),
+        durationSeconds,
+      };
     },
     { isolation: "repeatable_read" },
   );
@@ -54,12 +59,18 @@ export async function runEventMatch(env: MatchStepEnvironment, completionClient:
       )
     : null;
 
+  // Read in the spaces of the person's shared projects, with no transaction open.
+  const overlapsSharedEvent = await recordingOverlapsSharedEvent(pool, {
+    transcriptId,
+    durationSeconds: snapshot.durationSeconds,
+  });
+
   await withTransaction(pool, async (client) => {
     // A run that finished the transcript while the call was out leaves it as that run left it.
     if ((await env.lockTranscription(client)).properties.status === "done") return;
     // Locked, so a concurrent run that checkpointed first is not doubled.
     const { source, durationSeconds } = await env.readSource(client, true);
-    const match = await matchTranscriptToEvent(client, { transcriptId, durationSeconds });
+    const match = await matchTranscriptToEvent(client, { transcriptId, durationSeconds, overlapsSharedEvent });
     if (typeof match === "string") return;
     const card = await createTranscriptEventCard(client, {
       transcriptId,

@@ -18,6 +18,8 @@ export interface ProposalWorkspaceEntry {
 }
 export interface ProposalWorkspaceProject extends ProposalWorkspaceEntry {
   status: string;
+  /** Shared with other people: in another tenant, so only a new task, event, person or company may name it. */
+  shared?: true;
 }
 export interface ProposalWorkspacePerson extends ProposalWorkspaceEntry {
   relationship?: string;
@@ -145,6 +147,8 @@ export interface ReadProposalWorkspaceContextInput {
   captureDate: unknown;
   /** A positive integer. */
   limitPerKind: number;
+  /** The shared projects the person owns, listed with their own ones; those of another status are left out. */
+  sharedProjects: readonly { projectId: string; name: string; status: string | null }[];
 }
 
 /**
@@ -153,7 +157,7 @@ export interface ReadProposalWorkspaceContextInput {
  */
 export async function readProposalWorkspaceContext(
   client: PoolClient,
-  { projectItemId, captureDate, limitPerKind }: ReadProposalWorkspaceContextInput,
+  { projectItemId, captureDate, limitPerKind, sharedProjects }: ReadProposalWorkspaceContextInput,
 ): Promise<ProposalWorkspaceGroup[]> {
   const scope = currentTenantScope();
   if (scope?.kind !== "tenant") throw new Error("Proposal workspace context requires tenant scope");
@@ -202,10 +206,24 @@ export async function readProposalWorkspaceContext(
         result.push({
           moduleId: "projects",
           databaseId: database.id,
-          items: items.map((item) => ({
-            ...entry(item),
-            status: required(item.status),
-          })),
+          items: [
+            ...items.map((item) => ({
+              ...entry(item),
+              status: required(item.status),
+            })),
+            ...sharedProjects.flatMap(({ projectId, name, status }) =>
+              status !== null && ACTIVE_PROJECT_STATUSES.includes(status)
+                ? [
+                    {
+                      id: projectId,
+                      name: [...name].slice(0, MAX_VALUE_LENGTH).join(""),
+                      status,
+                      shared: true as const,
+                    },
+                  ]
+                : [],
+            ),
+          ],
         });
         break;
       }
