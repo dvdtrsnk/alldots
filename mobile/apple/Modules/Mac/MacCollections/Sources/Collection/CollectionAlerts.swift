@@ -149,3 +149,30 @@ private extension ProjectTreeRefusal {
         }
     }
 }
+
+// MARK: - Preview
+#Preview("Deleting an ordinary and a shared project") {
+    PreviewDeletion(deletion: PendingDeletion(ids: ["a", "b"], shared: ["Cottage"]))
+}
+
+#Preview("Deleting an ordinary and a read-only project") {
+    PreviewDeletion(deletion: PendingDeletion(ids: ["a"], readOnly: ["Roof"]))
+}
+
+#Preview("Nothing can be deleted together") {
+    PreviewDeletion(deletion: PendingDeletion(ids: [], shared: ["Cottage"], readOnly: ["Roof"]))
+}
+
+private struct PreviewDeletion: View {
+
+    @State var deletion: PendingDeletion?
+    @StateObject private var uploads = UploadQueue()
+
+    var body: some View {
+        Color.clear
+            .frame(width: 500, height: 300)
+            .modifier(CollectionAlerts(
+                state: CollectionState(phase: .content), deletion: $deletion, uploads: uploads, send: { _ in }
+            ))
+    }
+}

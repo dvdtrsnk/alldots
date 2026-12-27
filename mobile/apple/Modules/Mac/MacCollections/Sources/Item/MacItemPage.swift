@@ -352,3 +352,28 @@ private struct ItemReadingPage<Content: View>: View {
         }
     }
 }
+
+// MARK: - Preview
+#Preview("Shared project, owner") { sharedProjectPreview(readOnly: false) }
+
+#Preview("Shared project, read only") { sharedProjectPreview(readOnly: true) }
+
+@MainActor
+private func sharedProjectPreview(readOnly: Bool) -> some View {
+    let state = ItemState(
+        phase: .content,
+        header: ItemHeader(
+            itemId: "p", databaseId: "db", databaseKey: "projects", databaseName: "Projects", icon: nil,
+            color: nil, title: "Cottage", readOnly: readOnly, isShared: true
+        ),
+        project: ProjectView(parent: nil, subprojects: [], includeSubprojects: true, closeOffer: nil, closing: false),
+        personalLinks: [PersonalLinkGroup(
+            databaseId: "j", databaseKey: "journal", databaseName: nil, count: 1,
+            items: [PersonalLinkItem(id: "d", title: "Monday")]
+        )]
+    )
+    let models = ScriptedScreenModelFactory()
+    models.item = { _, _ in ScriptedItemScreenModel(state: state) }
+    return MacItemPage(itemId: "p", databaseKey: "projects", spaceId: "s", models: models, sharing: models)
+        .frame(width: 800, height: 700)
+}

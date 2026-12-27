@@ -356,3 +356,39 @@ extension MacCollectionPage {
         }
     }
 }
+
+// MARK: - Preview
+#Preview("Table with a shared project") { sharedProjectsPreview(.list) }
+
+#Preview("Gallery with a shared project") { sharedProjectsPreview(.gallery) }
+
+#Preview("Board with a shared project") { sharedProjectsPreview(.board) }
+
+@MainActor
+private func sharedProjectsPreview(_ layout: CollectionLayout) -> some View {
+    let rows = [
+        CollectionRow(
+            id: "c", title: "Cottage", group: nil, date: nil, subtitle: [], fileType: nil, spaceId: "s",
+            isShared: true
+        ),
+        CollectionRow(id: "h", title: "Home", group: nil, date: nil, subtitle: [], fileType: nil)
+    ]
+    let state = CollectionState(
+        phase: .content,
+        header: CollectionHeader(
+            databaseId: "db", key: "projects", name: "Projects", icon: nil, color: nil, searchPlaceholder: nil
+        ),
+        layouts: [.list, .gallery, .board],
+        layout: layout,
+        sections: [CollectionSection(kind: .option, key: "home", label: "Home", color: nil, rows: rows)],
+        table: CollectionTable(titleKey: "name", titleName: "Name", columns: [], cells: [:]),
+        unavailableProjects: ["Garden"]
+    )
+    let models = ScriptedScreenModelFactory()
+    models.collection = { _ in ScriptedCollectionScreenModel(state: state) }
+    return MacCollectionPage(
+        target: .whole(databaseKey: "projects", databaseId: nil), models: models, sharing: models
+    )
+    .environment(\.screenModels, models)
+    .frame(width: 900, height: 600)
+}
