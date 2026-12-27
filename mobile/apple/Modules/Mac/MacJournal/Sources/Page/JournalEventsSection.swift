@@ -57,6 +57,12 @@ struct JournalEmptyRow: View {
     }
 }
 
+extension JournalEvent {
+
+    /// The event's page, in the tenant it lies in.
+    var destination: MacDestination { .item(kind: .event, id: id, spaceId: spaceId) }
+}
+
 /// An event of the day: a dot in its project's color, its title, its place (or what the row is) and whether its
 /// transcript is ready, and its times.
 struct JournalEventRow: View {
@@ -103,7 +109,7 @@ struct JournalEventRow: View {
 // MARK: - Subviews
 private extension JournalEventRow {
 
-    var destination: MacDestination { .item(kind: .event, id: event.id) }
+    var destination: MacDestination { event.destination }
 
     @ViewBuilder var menu: some View {
         Button { navigator.open(destination, .peek) } label: { Text("journal.event.open", bundle: .module) }
