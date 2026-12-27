@@ -300,12 +300,12 @@ class TranscriptViewModel internal constructor(
         ownRevision += 1
         ownSearch?.cancel()
         ownSearch = viewModelScope.launch {
-            val people = ownPeople(query)
+            val people = answer { ownPeople(query) }
             ensureActive()
             update {
                 if (it.speakerMenu != speaker) it else when (people) {
-                    is RepositoryResult.Content -> it.copy(ownCandidates = people.value, writeFailure = null)
-                    is RepositoryResult.Failure -> it.copy(writeFailure = Failed(people.kind))
+                    is Answer.Done -> it.copy(ownCandidates = people.value, writeFailure = null)
+                    is Answer.Rejected -> it.copy(writeFailure = Failed(people.kind))
                 }
             }
         }

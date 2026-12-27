@@ -47,14 +47,14 @@ internal class ItemDetailsChoicesFlow(
         ownRevision += 1
         searchJob?.cancel()
         searchJob = host.scope.launch {
-            val found = callbacks.ownPeople(text)
+            val found = answer { callbacks.ownPeople(text) }
             ensureActive()
             when (found) {
-                is RepositoryResult.Content -> {
+                is Answer.Done -> {
                     callbacks.setOwn(found.value)
                     callbacks.current()?.let(callbacks.finished)
                 }
-                is RepositoryResult.Failure -> host.update { it.copy(notice = Failed(found.kind)) }
+                is Answer.Rejected -> host.update { it.copy(notice = Failed(found.kind)) }
             }
         }
     }
