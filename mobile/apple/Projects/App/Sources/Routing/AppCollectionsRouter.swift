@@ -54,11 +54,10 @@ extension AppCollectionsRouter: CollectionsRouting {
         context.showMail(MailListStart(projectId: projectId, includeSubprojects: includeSubprojects), in: tab)
     }
 
-    func showLinkedMail(projectId: String) {
-        guard let space else { return }
+    func showLinkedMail(projectId: String, spaceId: String?) {
+        guard let owner = spaceId ?? space else { return }
         leaveSheet()
-        let project = MailSpaceProjectRef(spaceId: space, projectId: projectId)
-        context.showMail(MailListStart(spaceProject: project), in: tab)
+        context.push(.projectMail(projectId: projectId, tab: tab, space: owner), in: tab)
     }
 
     func showProjectMailSignals(projectId: String) {

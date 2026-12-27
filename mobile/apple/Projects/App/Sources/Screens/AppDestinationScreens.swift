@@ -198,7 +198,8 @@ struct SleepDestination: View {
             .itemZoomDestination(ItemZoomID.sleep(night: night))
         case .pending, .profile, .space, .tasks, .details, .collection, .collectionItem, .itemSheet, .calendars,
              .invitations, .newItem, .notes, .inbox, .mailList, .mailThread, .mailFolders, .mailCompose,
-             .projectMailSignals, .sempProjectAgent, .sempSpaceRun, .sempStatus, .appBlockingSettings, .recordings,
+             .projectMail, .projectMailThread, .projectMailSignals, .sempProjectAgent, .sempSpaceRun, .sempStatus,
+             .appBlockingSettings, .recordings,
              .transcript, .calendarAgenda, .habits, .projectSharing:
             EmptyView()
         }
@@ -250,7 +251,7 @@ struct ShellDestination: View {
             )
         case .space, .tasks, .details, .collection, .collectionItem, .itemSheet, .sleepPlan, .sleepNight, .calendars,
              .invitations, .newItem, .notes, .inbox, .mailList, .mailThread, .mailFolders, .mailCompose,
-             .projectMailSignals, .recordings, .transcript, .calendarAgenda, .habits:
+             .projectMail, .projectMailThread, .projectMailSignals, .recordings, .transcript, .calendarAgenda, .habits:
             EmptyView()
         }
     }

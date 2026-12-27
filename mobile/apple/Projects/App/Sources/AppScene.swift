@@ -150,7 +150,7 @@ extension AppScene {
             SleepDestination(destination: destination, composition: composition)
         case .calendars, .invitations, .newItem, .calendarAgenda:
             calendarView(destination, composition: composition)
-        case .mailList, .mailThread, .mailFolders, .mailCompose, .projectMailSignals:
+        case .mailList, .mailThread, .mailFolders, .mailCompose, .projectMail, .projectMailThread, .projectMailSignals:
             mailView(destination, composition: composition)
         }
     }
@@ -173,8 +173,9 @@ extension AppScene {
                 router: composition.calendarRouter
             )
         case .pending, .profile, .space, .tasks, .details, .collection, .collectionItem, .itemSheet, .sleepPlan,
-             .sleepNight, .notes, .inbox, .mailList, .mailThread, .mailFolders, .mailCompose, .projectMailSignals,
-             .sempProjectAgent, .sempSpaceRun, .sempStatus, .appBlockingSettings, .recordings, .transcript, .habits,
+             .sleepNight, .notes, .inbox, .mailList, .mailThread, .mailFolders, .mailCompose, .projectMail,
+             .projectMailThread, .projectMailSignals, .sempProjectAgent, .sempSpaceRun, .sempStatus,
+             .appBlockingSettings, .recordings, .transcript, .habits,
              .projectSharing:
             EmptyView()
         }
@@ -204,6 +205,25 @@ extension AppScene {
             AnyView(
                 MailScreenFactory.folders(
                     makeModel: { composition.models.makeMailFolders() },
+                    router: composition.mailRouter(in: tab)
+                )
+            )
+        case .projectMail(let projectId, let tab, let space):
+            AnyView(
+                MailScreenFactory.projectMail(
+                    makeModel: {
+                        composition.models.makeSpace(spaceId: space).makeProjectMail(projectId: projectId)
+                    },
+                    router: composition.mailRouter(in: tab)
+                )
+            )
+        case .projectMailThread(let threadId, let tab, let space):
+            AnyView(
+                MailScreenFactory.projectMailThread(
+                    spaceId: space,
+                    makeModel: {
+                        composition.models.makeSpace(spaceId: space).makeProjectMailThread(threadId: threadId)
+                    },
                     router: composition.mailRouter(in: tab)
                 )
             )
