@@ -5,7 +5,7 @@
   "agentTool.heartbeat.create.label": "Vytvoření heartbeatu",
   "agentTool.heartbeat.update.label": "Změna heartbeatu",
   "agentTool.heartbeat.setEnabled.label": "Zapnutí a vypnutí heartbeatu",
-  "agentTool.space.project.list.label": "Seznam projektů ve sdílených prostorech",
-  "agentTool.space.agentRun.start.label": "Předání práce agentovi ve sdíleném prostoru",
-  "agentTool.space.agentRun.get.label": "Práce předaná do sdílených prostorů"
+  "agentTool.space.project.list.label": "Seznam sdílených projektů",
+  "agentTool.space.agentRun.start.label": "Předání práce agentovi ve sdíleném projektu",
+  "agentTool.space.agentRun.get.label": "Práce předaná do sdílených projektů"
 }

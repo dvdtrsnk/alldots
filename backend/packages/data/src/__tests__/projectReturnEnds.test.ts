@@ -128,7 +128,7 @@ describe("the start of a return", () => {
     await endShare(pool, owner, projectId);
 
     const member = { spaceId: shared.spaceId, actorUserId: owner.userId, memberUserId: shared.editor.userId };
-    const attempts: [string, () => Promise<void>][] = [
+    const attempts: [string, () => Promise<unknown>][] = [
       ["invitation", () => invite("new@example.test")],
       ["acceptance", () => asSystem(() => acceptSpaceInvitation(pool, invitation, invited.userId))],
       ["role change", () => asSystem(() => changeSpaceMemberRole(pool, { ...member, role: "viewer" }))],

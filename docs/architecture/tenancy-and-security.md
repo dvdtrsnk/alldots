@@ -87,7 +87,8 @@ tenant_memberships (tenant_id, user_id)`, next to the single-column key to `user
   until the project has moved in.
 - `project_transfers` is a global table (`id`, `owner_user_id`, `personal_tenant_id`, `space_tenant_id`,
   `project_item_id`, `direction`, `trash_after`, `state`, `lease_id`, `lease_until`, `attempts`, `progress_at`,
-  `error_code`, `bytes_total`, `bytes_done`, `created_at`, `finished_at`) with the primary key `id`: one move of a project
+  `error_code`, `bytes_total`, `bytes_done`, `calendar_write_through`, `removed_member_ids`, `unrestored_counts`, `created_at`,
+  `finished_at`) with the primary key `id`: one move of a project
   between its owner's personal tenant and the space it has of its own (see _Project spaces_). It holds ids and states and
   no content; a failure is stored as a code. Two partial unique indexes allow one `preparing` transfer per project and one
   per space. The space and the project have no key, since a finished transfer outlives the purge of its space; the owner
@@ -99,10 +100,11 @@ tenant_memberships (tenant_id, user_id)`, next to the single-column key to `user
   new or former member. The invitation, role, removal, leave and transfer actions delete no row; the purge of a
   space and of a user's personal tenant delete them.
 - `space_invitations` is a global table (`id`, `tenant_id`, `email`, `role`, `invited_by`, `created_at`,
-  `expires_at`, `accepted_at`, `declined_at`, `revoked_at`). `email` is normalized as `users.email` is, `role` is
+  `expires_at`, `accepted_at`, `declined_at`, `revoked_at`, `sent_at`). `email` is normalized as `users.email` is, `role` is
   `editor` or `viewer`, and a partial unique index allows one invitation per `(tenant_id, email)` that is neither
   accepted, declined nor revoked. An invitation is open for 14 days. A new invitation of an address renews the
-  one it had, expired or not, with the new role and a new term. The purge of an account deletes every row addressed to
+  one it had, expired or not, with the new role and a new term. An invitation written with the share of a project is
+  held back, with no term and no `sent_at`, until the project has moved. The purge of an account deletes every row addressed to
   its user, in any state and any space. Only `alldots_data` holds a privilege on the table.
 - `space_calendar_feeds` is a global table (`tenant_id`, `user_id`, `token_hash`, `created_at`) with the primary key
   `(tenant_id, user_id)`, so a member has at most one calendar feed link per space, a unique `token_hash` and a key to
@@ -427,23 +429,57 @@ The move makes the space `deleting`, which answers them as a space that does not
 for any signed-in caller, takes the user from the session only and enters one space's scope at a time, so no
 query reads two tenants. A creation is counted per user under the `spaceCreate` throttle (20 a day).
 
+### The sharing of a project
+
+Four `crossTenant` routes of `alldots-api` (`projectSharingHandler.ts`) start, follow and end the sharing of a project.
+They name the project, never its space, and take any project the user can read: in their own tenant, or in a space they
+are an active member of (`projectTransfer/locateProject.ts`). Every other id is 404, so is a project of a space made
+by hand and one that a disabled app module hides.
+
+- `GET /api/projects/:id/sharing` answers the state: `none`, `preparing`, `shared`, `ending` or `failed`, read from the
+  last transfer of the project or of its space. A subproject of a shared project answers the state of its root. A member
+  who is not the owner is answered `shared` until the project is gone. The reason and the Events of a `failed` state are
+  read anew for each answer; the Events of a failed return and their accounts are told only to the member the return is
+  for, another owner is told none of them. A return that is `settling` or `done` answers `none`.
+- `GET /api/projects/:id/sharing/preview` answers what a share would move, copy and leave behind, or why the project
+  cannot be shared now, counted from the set the move forms. It is for the owner, and changes nothing. It counts nothing
+  that a disabled app module hides, and names a subproject shared on its own only to a member of its space.
+- `POST /api/projects/:id/sharing` takes 1 to 20 invitations and `calendarWriteThrough` (default `true`) and starts the
+  share. A share that is running or finished is answered as it is, whatever the body says. A project with an Event that
+  stands in the way is 409 `project_not_shareable` before anything is written.
+- `POST /api/projects/:id/sharing/end` takes `{ trash }` and starts the return, for the owner.
+
+The invitations of a share are written with the transfer and told by its first settle step
+(`projectTransfer/sendInvitations.ts`): each is opened, and only an address with an account is notified, and mailed
+when mail delivery is configured. It is marked with `sent_at` once the notification or the mail went out; one that
+keeps failing is given up after five attempts, and an invitation with neither stays unmarked. A share that fails or is cancelled deletes them. A user starts at most
+100 shares a day and writes at most 200 invitations with them (`projectShare`, `projectShareInvite`); a refused request
+counts for nothing. `GET /api/spaces/:spaceId/members` of a project space gives a member who is not the owner the address
+of an active member without a name and no other.
+`PATCH /api/spaces/:spaceId` refuses a name for a project space (409 `project_shared`). `GET` and `PUT /api/calendar/write-through` also answer
+`connectedEvents`, the Events of the space the member edits through a connected calendar. A rename of the project
+renames its space in the same transaction.
+
 ### Membership notifications
 
 A space invitation and a change of membership are announced in the app with notifications of the category `invites`,
 written by `tenancy/spaceNotifications.ts` through `writeNotification`:
 
-| Kind                   | Written to                  | When                                                                   | Push |
-| ---------------------- | --------------------------- | ---------------------------------------------------------------------- | ---- |
-| `space_invitation`     | the invitee                 | an invitation of an address that has an account is recorded or renewed | yes  |
-| `space_member_removed` | the removed member          | the owner removes them                                                 | yes  |
-| `space_role_changed`   | the member                  | the owner changes their role, or a transfer makes them the owner       | no   |
-| `space_deleted`        | every other `active` member | the owner deletes the space                                            | yes  |
+| Kind                          | Written to                  | When                                                                   | Push |
+| ----------------------------- | --------------------------- | ---------------------------------------------------------------------- | ---- |
+| `space_invitation`            | the invitee                 | an invitation of an address that has an account is recorded or renewed | yes  |
+| `space_member_removed`        | the removed member          | the owner removes them                                                 | yes  |
+| `space_role_changed`          | the member                  | the owner changes their role, or a transfer makes them the owner       | no   |
+| `space_deleted`               | every other `active` member | the owner deletes the space, or ends the sharing of the project        | yes  |
+| `project_invitation_accepted` | the owner                   | an invitation of a project space is accepted                           | yes  |
 
 Every one is written in the personal tenant of its recipient, never in a space, because the recipient may not be (yet,
-or any longer) an active member of it, and the only space content that leaves the space is its name. Each runs after the
-commit of the change in a transaction of its own, in the recipient's scope, in sequence after the space's
-transaction; a failure is logged with the invitation id, or with the space and user ids, and never changes the answer of
-the change. A space is named by the name it has in its own scope when the notification is written, and for a deleted space
+or any longer) an active member of it, and the only space content that leaves the space is its name. Each runs in a
+transaction of its own, in the recipient's scope, in sequence after the space's transaction. Those of a change that a
+request makes run after its commit: a failure is logged with the invitation id, or with the space and user ids, and
+never changes the answer of the change. Those that a transfer's job writes, the invitations of a share and the
+`space_deleted` of an ended sharing, are awaited in the job's step: a failure is logged or thrown and the step runs
+again, for an invitation up to five attempts. A space is named by the name it has in its own scope when the notification is written, and for a deleted space
 by the name it had when the owner confirmed. A member who leaves, and the owner acting on themselves, are told
 nothing.
 
@@ -451,10 +487,14 @@ The invitation notification is source `space_invitations` with the invitation id
 resolves the invitee's earlier notification of that invitation and writes a new one, and accepting, declining or
 revoking resolves it. The write locks the invitation row `FOR SHARE` in its own transaction and is skipped when that
 term is no longer the pending one, so an answer or a renewal that commits first leaves nothing to resolve and one
-that comes later waits for the write. Writing and resolving it are not awaited, like the invitation mail, so the inviting and revoking
-answers keep the status, body and timing class they have for an address without an account. The other kinds have
-source `tenants` with the space id and a fresh transition each, since no later write of the same change exists to
-deduplicate with.
+that comes later waits for the write. For an invitation made through the routes, writing and resolving it are not awaited, like the invitation mail, so the inviting and revoking
+answers keep the status, body and timing class they have for an address without an account.
+
+`space_member_removed`, `space_role_changed` and the `space_deleted` of a deleted space have source `tenants` with the
+space id and a fresh transition each, since no later write of the same change exists to deduplicate with.
+`project_invitation_accepted` has source `space_invitations` with the invitation id and one transition per accepting
+member. The `space_deleted` of an ended sharing has the transfer id as its transition, so a repeated run of the return's
+settle step writes nothing more.
 
 ### Deploy-time verification
 
@@ -731,10 +771,10 @@ A request names a space through the space-scoped path `/api/spaces/<id>/api/<res
   an event's page (`POST /api/events/pages/:ref`, `read`: a viewer opens the page of a stored Event, and the choke point
   refuses a viewer's materialization of a series occurrence), its tasks and its transcripts' action items (`read`). The
   habit routes, an event's list of people and its invitations stay personal. `PUT /api/events/:id/people` and `POST
-  /api/events/:id/people/:personId/invite` are `write` and serve a meeting whose guests were invited by mail alone, any
+/api/events/:id/people/:personId/invite` are `write` and serve a meeting whose guests were invited by mail alone, any
   other Event answering 404; `GET
-  /api/calendar/events/:id/attendance` and `POST .../attendance/respond` are `read`, and `POST
-  .../attendance/invitees` is `write` and refuses there everybody but the user whose mailbox invited the guests of
+/api/calendar/events/:id/attendance` and `POST .../attendance/respond` are `read`, and `POST
+.../attendance/invitees` is `write` and refuses there everybody but the user whose mailbox invited the guests of
   such a meeting. A space project's runs are any
   member's to read (`GET /api/agent-runs?projectItemId=` and `GET /api/agent-runs/:id`, `read`); their steps and retry
   (`GET /api/agent-runs/:id/steps`, `POST /api/agent-runs/:id/retry`), the four approval request routes and a project's
@@ -1373,7 +1413,8 @@ decides what is pushed is always their own, read in their personal tenant.
 - `POST /api/account/exports` inserts a `pending` row and enqueues `tenantExport` (`maxAttempts: 1`)
   in one transaction. At most one export per tenant is pending or running. The routes serve the personal tenant and, for
   its owner alone, a space. The list answers the exports the reader requested. The downloaded file is named
-  `alldots-export-<day>.zip`, that of a space `alldots-space-export-<day>.zip`, without the space's name.
+  `alldots-export-<day>.zip`, that of a space `alldots-space-export-<day>.zip` and that of a project space
+  `alldots-project-export-<day>.zip`, without the space's name.
 - `tenancy/tenantExportJob.ts` exports of a personal tenant every public table commented
   `alldots:tenancy=tenant`, except `EXPORT_EXCLUDED_TABLES`. A new tenant table holding a server-only
   secret must be added to that list in the same change; a server-only secret column of an exported
@@ -1391,7 +1432,8 @@ decides what is pushed is always their own, read in their personal tenant.
   removed from the exported items, because an address can carry a key.
 - The archive (`formatVersion` 1, written with `yazl`) holds `account.json`, `tables/<t>.jsonl`,
   `blobs/<blobId>` and `manifest.json`, which is written last and includes `missingBlobIds`. The archive of a space holds
-  `space.json` (name, time zone, locale, creation time) and `members.json` (every membership in every state, with name
+  a document with its name, time zone, locale and creation time, which is `space.json` for a space made by hand and
+  `project.json` for a project space, and `members.json` (every membership in every state, with name
   and address) instead of `account.json`. An archive is stored at `<tenantId>/exports/<exportId>.zip`.
 - On shutdown between entries, the job deletes the partial file, sets the row back to `pending` and
   requeues it. A failure marks the row `failed`. A `ready` export expires after seven days. Then it

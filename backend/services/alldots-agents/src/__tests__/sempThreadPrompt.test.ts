@@ -48,7 +48,7 @@ import { createSempMessageTask } from "../sempMessageTask.js";
 import { createInFlightAgentRuns } from "../inFlightAgentRuns.js";
 
 /** Opens the rules of a hand-off to a shared space. */
-const SPACE_HANDOFF_RULE = "Projects of shared spaces are reached only with";
+const SPACE_HANDOFF_RULE = "Shared projects are reached only with";
 
 let admin: Pool;
 let runtime: Pool;

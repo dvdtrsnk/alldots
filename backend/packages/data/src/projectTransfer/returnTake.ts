@@ -17,7 +17,7 @@ import { assertUnreferenced, takeRows } from "./movedRows.js";
 import { MCP_SERVERS_MODULE_ID } from "../seed/mcpModuleKeys.js";
 import { takeSpaceAgent, type SpaceAgent } from "./parts/agentReturn.js";
 import type { TransferHalf } from "./moveBetweenOwnTenants.js";
-import { projectNotShareable, SPACE_SEEDED_AT_SQL, type PartReturn } from "./parts/part.js";
+import { contentNotMovable, SPACE_SEEDED_AT_SQL, type PartReturn } from "./parts/part.js";
 import { takeMail, type TakenMail } from "./returnMail.js";
 import { readSpacePages, takeDocs, type SpacePage, type TakenDocs } from "./returnPages.js";
 import { DATABASE_KEY_SQL, readSystemSchema, type SystemSchema } from "./systemSchema.js";
@@ -127,7 +127,7 @@ async function listIds(client: PoolClient, sql: string, params: unknown[] = []):
 /** Throws `project_not_shareable` with the part's name for content no part can bring back. */
 async function assertContentCanReturn(client: PoolClient, schema: SystemSchema): Promise<void> {
   for (const part of TRANSFER_PARTS) {
-    if (await part.heldBySpace?.(client, schema)) throw projectNotShareable(part.name);
+    if (await part.heldBySpace?.(client, schema)) throw contentNotMovable(part.name);
   }
 }
 

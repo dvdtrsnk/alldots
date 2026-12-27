@@ -1289,6 +1289,17 @@ describe("tenant data export (issue #1043)", () => {
         expect(table.rowCount, table.name).toBe(Number(rows[0]?.count));
       }
 
+      // The space of a shared project names its profile after the project.
+      await adminPool.query("UPDATE space_profiles SET project_item_id = $2 WHERE tenant_id = $1", [
+        space.id,
+        shared.eventId,
+      ]);
+      const ofProject = await requestAs(space, owner);
+      await runExport(space.id, ofProject);
+      const projectEntries = [...readZip(readFileSync(archivePath(space.id, ofProject))).keys()];
+      expect(projectEntries).toContain("project.json");
+      expect(projectEntries).not.toContain("space.json");
+
       expect(JSON.parse(entries.get("space.json")!.toString("utf8"))).toEqual({
         name: "Family",
         timezone: expect.any(String),

@@ -250,6 +250,7 @@ const voiceServer = createVoiceChannel(pool, {
 // The tenant purge revokes Apple refresh tokens through the same Apple clients the sign-in uses.
 const queueRuntime = await createApiQueueRuntime(pool, moduleRegistry, {
   appleTokenRevoker: createAppleTokenRevoker(externalIdentityProviders),
+  ...(spaceInvitationMailer && { shareInvitationDelivery: { mailer: spaceInvitationMailer, appBaseUrl } }),
 });
 
 // This process hosts the one mail live-sync root, which discovers each active tenant's Mailboxes

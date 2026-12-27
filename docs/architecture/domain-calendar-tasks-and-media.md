@@ -125,7 +125,7 @@ mail names.
   and the Event made there follows the organizer too.
 - **Another member with the same UID** in their own mailbox gets a pointer from their Invitations item to the space
   Event instead of an Event of their own (`projectTransfer/projectEventLinks.ts`), and answers from their mailbox.
-  A project with two Events reached by mail under one UID does not move (`project_not_shareable`, `mailEvents`).
+  A project with two Events reached by mail under one UID does not move (`project_not_shareable`).
 - **A leave, a removal, a disconnected mailbox or an account's deletion** mails nobody. The row stays with the person
   until their account is erased; the Event stays in the project, locked. A handover of the project changes nothing here.
 
@@ -1635,9 +1635,9 @@ The move of a project into its space and back (`data/projectTransfer/`, *Project
   - *local*: in a calendar of the owner's own, or in none, with no remote event left, and one in a writable account
     calendar that has no remote event and no push that is not `sent`. It moves without a binding. One
     whose move out of an account calendar waits to be sent makes the move wait; when that push is given up, the project
-    is refused with `calendarEvents`.
+    is refused.
   - *bound*: in an account calendar. It moves and stays bound to that calendar (a series that would be a `mirror` and
-    has a push in conflict or failed is refused with `calendarEvents`): as `mirror` when the account only
+    has a push in conflict or failed is refused): as `mirror` when the account only
     attends or the calendar is read-only, else as `sourceOfTruth`, with the facts when the meeting is locked.
   - *companion*: the page of a subscribed event. It moves as an Event with the lock `readOnlyCalendar`, and
     `shared_companion_events` lets the feed's import go on refreshing it and keeps the feed's own entry out of the
@@ -1647,22 +1647,26 @@ The move of a project into its space and back (`data/projectTransfer/`, *Project
   - *reached by mail*: of no account calendar (or the companion of none), a series master or single Event with either
     one mail invitation or guests invited by mail on the master. It moves with its mail left to the owner (*Event
     participants and invitations*); the move waits for an invitation or an answer on its way.
-  - anything else refuses the project with `project_not_shareable`: the part `mailEvents` for any other mail (a guest or
-    invitation on a single day, both on one Event, a meeting without a UID, mail on a bound Event or a companion), the
-    part `calendarEvents` for a push that is `conflict` or `failed` before the provider has
-    the Event where it is, or a calendar that cannot be read.
+  - anything else refuses the project with `project_not_shareable`, which names each such Event (*The sharing of a
+    project* in `tenancy-and-security.md`): any other mail (a guest or invitation on a single day, both on one Event, a
+    meeting without a UID, mail on a bound Event or a companion), a push that is `conflict` or `failed` before the
+    provider has the Event where it is, or a calendar that cannot be read.
 - **Into the space** every Event gets the space's default calendar, and the edge to its own calendar is parked. A timed
   Event without a `timeZone` gets one when the zones of the two tenants differ: its snapshot's, else the owner's. A bound
   series gets the owner's binding with `private_details` false (a locked one records no push), its remote states become bound states
   (`bindEventRemoteStates`), a `pending` push becomes a bound push with its job, a `conflict` or `failed` one goes on as
   a bound push in that state (a series' push is `pending` instead when a cancellation of a day waits beside it, as after
-  any write of a space), and a skipped date the provider does not have yet is pushed. The other members' copies are
+  any write of a space), and a skipped date the provider does not have yet is pushed. A moved series leaves out the days
+  that are cancelled or another project's, not a day that was trashed and restored. The other members' copies are
   paired after the commit (`calendarSpaceEventPairing`). Merge proposals of a moved Event are deleted.
 - **The move waits** for a sync pass of an account it takes an Event from (it holds the account's guard, waiting 2 s), a
-  change of guests on its way and a leased push.
+  change of guests on its way and a leased push. A held deletion, or the unsent push of an Event that is not bound, whose account needs a new sign-in
+  does not wait: the transfer ends `failed` with `calendar_sign_in_required`.
 - **Back to the owner** every binding of the space ends, and the records of the space's versions are deleted. Where the
   owner had an active binding, the source one first, the bound state of that calendar becomes `event_remote_state` again
-  and the Event is in that calendar; what a push of the source binding still needs goes on as a personal push. A push
+  and the Event is in that calendar; what a push of the source binding still needs goes on as a personal push. A version
+  of the provider that waits for its merge stays marked so, and a followed state without an ETag clears its calendar's
+  cursor, so that a push merges it or the next pass brings it. A push
   waiting for another member's calendar ends with its binding and is not sent. A
   companion gets its key back, the facts and marks go, and a date a mark stood for leaves the series unless the provider
   excludes it too. Every

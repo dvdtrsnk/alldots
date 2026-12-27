@@ -49,7 +49,9 @@ export const spaceAgentRunStartArgsSchema = z
       .trim()
       .min(1)
       .max(SPACE_HANDOFF_TASK_MAX_LENGTH)
-      .describe("What the project's agent is to do, complete in itself. The members of the space can read it."),
+      .describe(
+        "What the project's agent is to do, complete in itself. The members of the shared project can read it.",
+      ),
   })
   .strict();
 type SpaceAgentRunStartArgs = z.infer<typeof spaceAgentRunStartArgsSchema>;
@@ -65,11 +67,14 @@ export type SpaceHandoffTool = (currentRunId: string, args: unknown) => Promise<
 
 const NOT_A_CHAT: SpaceHandoffToolResult = {
   error: true,
-  result: "Projects of shared spaces are reached only from a Semp chat",
+  result: "Shared projects are reached only from a Semp chat",
 };
 
 /** One text for a space that is unknown or not the person's own and for a project that is unknown or trashed. */
-const PROJECT_REFUSED: SpaceHandoffToolResult = { error: true, result: "Project not found in a space the user owns" };
+const PROJECT_REFUSED: SpaceHandoffToolResult = {
+  error: true,
+  result: "Project not found among the shared projects the user owns",
+};
 
 function invalidArguments(error: z.ZodError): SpaceHandoffToolResult {
   return { error: true, result: `Invalid arguments: ${error.message}` };

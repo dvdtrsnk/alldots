@@ -393,12 +393,12 @@ describe("a meeting somebody else organizes whose last push was given up", () =>
     const projectId = (await owner.world.newChain(1))[0]!;
     const meeting = await syncedEventId(admin, owner.tenantId, "stuck");
     await owner.world.link("events", "project", meeting, projectId);
+    const share = await prepareShare(admin, pool, owner, projectId);
+    // Given up after the share was asked for, which is refused at once otherwise.
     await admin.query(
       "INSERT INTO calendar_event_push_state (tenant_id, event_item_id, operation, status) VALUES ($1, $2, 'update', 'failed')",
       [owner.tenantId, meeting],
     );
-
-    const share = await prepareShare(admin, pool, owner, projectId);
     await clearQueue(admin);
 
     await expect(runTransferStrictly(pool, share.id)).rejects.toThrow("project_not_shareable");

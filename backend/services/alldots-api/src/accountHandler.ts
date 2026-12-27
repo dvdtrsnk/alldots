@@ -23,6 +23,7 @@ import {
   withTransaction,
   type BlobStorageWriter,
   type EmailChangeMailer,
+  getSpaceProject,
 } from "@alldots/data";
 import { errorName, runAsSystem } from "@alldots/shared";
 import { authenticateRequest } from "./authHandler.js";
@@ -159,8 +160,9 @@ export function createAccountExportDownloadListener(pool: Pool, options: Account
         const download = await getDownloadableTenantExport(pool, exportId);
         if (!download) throw new NotFoundError(`Export ${exportId} not found`);
 
+        const spaceName = (await getSpaceProject(pool)) ? "alldots-project-export" : "alldots-space-export";
+        const name = spaceId === undefined ? "alldots-export" : spaceName;
         const stream = options.storage.readStream(download.storageKey);
-        const name = spaceId === undefined ? "alldots-export" : "alldots-space-export";
         res.writeHead(200, {
           "Content-Type": "application/zip",
           "Content-Length": String(download.byteSize),

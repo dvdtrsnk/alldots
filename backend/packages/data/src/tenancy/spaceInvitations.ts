@@ -18,12 +18,13 @@ import {
 import { publishInvitationsChanged } from "./membershipSignal.js";
 import {
   resolveAnsweredInvitationNotification,
+  notifyInvitationAccepted,
   resolveRevokedInvitationNotification,
   writeSpaceInvitationNotification,
 } from "./spaceNotifications.js";
 import { buildSpaceInvitationsUrl, type SpaceInvitationMailer } from "./spaceInvitationMail.js";
 import { GRANTABLE_SPACE_ROLES, parseGrantableSpaceRole, type GrantableSpaceRole } from "./spaceMembers.js";
-import { getSpaceProfile } from "./spaceProfilesStore.js";
+import { getSpaceProfile, getSpaceProject, type SpaceProject } from "./spaceProfilesStore.js";
 import { assertNoReturnRunning } from "../projectTransfer/transferRefusals.js";
 import { lockUserTenantBinding } from "./tenantsStore.js";
 
@@ -37,7 +38,7 @@ const PENDING = "accepted_at IS NULL AND declined_at IS NULL AND revoked_at IS N
 const UNRESOLVED = "accepted_at IS NULL AND declined_at IS NULL AND revoked_at IS NULL";
 
 /** Locks the invitation `FOR SHARE` when the term that began at `term` (`created_at` as text) is still pending. */
-async function lockPendingTerm(client: PoolClient, invitationId: string, term: string): Promise<boolean> {
+export async function lockPendingTerm(client: PoolClient, invitationId: string, term: string): Promise<boolean> {
   const { rowCount } = await client.query(
     `SELECT 1 FROM space_invitations WHERE id = $1 AND created_at::text = $2 AND ${PENDING} FOR SHARE`,
     [invitationId, term],
@@ -66,7 +67,7 @@ export interface InviteToSpaceInput {
   mailer: SpaceInvitationMailer | null;
 }
 
-interface MailedInvitation {
+export interface MailedInvitation {
   invitationId: string;
   spaceId: string;
   to: string;
@@ -75,7 +76,8 @@ interface MailedInvitation {
   url: string;
 }
 
-async function sendInvitationMail(
+/** Mails one invitation, naming the project of its space; a space made by hand is named by its own name. */
+export async function sendInvitationMail(
   pool: Pool,
   mailer: SpaceInvitationMailer,
   invitation: MailedInvitation,
@@ -84,7 +86,7 @@ async function sendInvitationMail(
   if (!profile) throw new Error("The space of an invitation has no profile");
   await mailer.sendSpaceInvitationEmail({
     to: invitation.to,
-    spaceName: profile.name,
+    projectName: profile.name,
     inviterName: invitation.inviterName,
     locale: invitation.locale,
     url: invitation.url,
@@ -117,11 +119,11 @@ export async function inviteToSpace(pool: Pool, input: InviteToSpaceInput): Prom
     if (invitee && memberships.get(invitee.id)?.state === "active") return;
 
     const { rows } = await client.query<{ id: string; term: string }>(
-      `INSERT INTO space_invitations (tenant_id, email, role, invited_by, expires_at)
-       VALUES ($1, $2, $3, $4, now() + ($5::int * interval '1 day'))
+      `INSERT INTO space_invitations (tenant_id, email, role, invited_by, expires_at, sent_at)
+       VALUES ($1, $2, $3, $4, now() + ($5::int * interval '1 day'), now())
        ON CONFLICT (tenant_id, email) WHERE ${UNRESOLVED}
        DO UPDATE SET role = EXCLUDED.role, invited_by = EXCLUDED.invited_by, created_at = now(),
-                     expires_at = EXCLUDED.expires_at
+                     expires_at = EXCLUDED.expires_at, sent_at = now()
        RETURNING id, created_at::text AS term`,
       [input.spaceId, email, role, input.inviterUserId, SPACE_INVITATION_TTL_DAYS],
     );
@@ -232,7 +234,8 @@ export async function revokeSpaceInvitation(
 
 export interface SpaceInvitationOffer {
   id: string;
-  spaceName: string;
+  /** `null` for an invitation to a space made by hand. */
+  project: SpaceProject | null;
   /** The inviter's display name, or their address when they have none. */
   inviterName: string;
   role: GrantableSpaceRole;
@@ -241,7 +244,7 @@ export interface SpaceInvitationOffer {
 }
 
 /**
- * The pending invitations of the user's current address, newest first. Each space name is read in that space's own
+ * The pending invitations of the user's current address, newest first. Each project is read in its space's own
  * scope; a space that cannot be read is logged by id and error class and left out. The caller runs in a system scope.
  */
 export async function listSpaceInvitationOffers(pool: Pool, userId: string): Promise<SpaceInvitationOffer[]> {
@@ -266,11 +269,10 @@ export async function listSpaceInvitationOffers(pool: Pool, userId: string): Pro
   const offers: SpaceInvitationOffer[] = [];
   for (const row of rows) {
     try {
-      const profile = await runInTenant(row.tenant_id, () => getSpaceProfile(pool));
-      if (!profile) throw new Error("The space of an invitation has no profile");
+      const project = await runInTenant(row.tenant_id, () => getSpaceProject(pool));
       offers.push({
         id: row.id,
-        spaceName: profile.name,
+        project,
         inviterName: row.display_name ?? row.inviter_email,
         role: assertKnownValue(GRANTABLE_SPACE_ROLES, row.role, "space_invitations.role"),
         createdAt: row.created_at.toISOString(),
@@ -308,8 +310,19 @@ async function lockInvitationOfUser(
  * account is locked before the space, the order of an account deletion, and one that is not `active` is refused with
  * `UnauthorizedError`.
  */
-export async function acceptSpaceInvitation(pool: Pool, invitationId: string, userId: string): Promise<void> {
-  await withTransaction(pool, async (client) => {
+export async function acceptSpaceInvitation(
+  pool: Pool,
+  invitationId: string,
+  userId: string,
+): Promise<{ spaceId: string; project: SpaceProject | null }> {
+  // Before the acceptance: a read that fails leaves the invitation open, not an owner who is never told.
+  const { rows: invited } = await pool.query<{ tenant_id: string }>(
+    "SELECT tenant_id FROM space_invitations WHERE id = $1 AND email = (SELECT email FROM users WHERE id = $2)",
+    [invitationId, userId],
+  );
+  const invitedTo = invited[0]?.tenant_id;
+  const project = invitedTo === undefined ? null : await runInTenant(invitedTo, () => getSpaceProject(pool));
+  const spaceId = await withTransaction(pool, async (client) => {
     const binding = await lockUserTenantBinding(client, userId);
     if (binding?.status !== "active") throw new UnauthorizedError();
     // Addressed to the caller before anything about the space answers. In any state, so the invitee of an invitation
@@ -332,8 +345,11 @@ export async function acceptSpaceInvitation(pool: Pool, invitationId: string, us
     await runInTenant(invitation.tenantId, () =>
       enqueueCalendarSpaceEventPairing(client, invitation.tenantId, { userId }),
     );
+    return invitation.tenantId;
   });
   await resolveAnsweredInvitationNotification(pool, invitationId, userId);
+  if (project) await notifyInvitationAccepted(pool, { invitationId, spaceId, userId, project });
+  return { spaceId, project };
 }
 
 export async function declineSpaceInvitation(pool: Pool, invitationId: string, userId: string): Promise<void> {
@@ -349,13 +365,105 @@ export async function declineSpaceInvitation(pool: Pool, invitationId: string, u
   await resolveAnsweredInvitationNotification(pool, invitationId, userId);
 }
 
-/** Revokes every open invitation of the space; the caller holds the space's membership lock. */
+/**
+ * Writes the invitations of a share, held back until the project has moved: they are no one's to see or answer until
+ * `releaseHeldInvitations`. The owner's own address is left out. The caller holds the new space's membership.
+ */
+export async function insertHeldInvitations(
+  client: PoolClient,
+  spaceId: string,
+  inviterUserId: string,
+  invitations: readonly { email: string; role: GrantableSpaceRole }[],
+): Promise<void> {
+  const { rows } = await client.query<{ email: string }>("SELECT email FROM users WHERE id = $1", [inviterUserId]);
+  const own = requireSingleRow(rows, "inviter user").email;
+  for (const { email, role } of invitations) {
+    if (email === own) continue;
+    await client.query(
+      `INSERT INTO space_invitations (tenant_id, email, role, invited_by, expires_at)
+       VALUES ($1, $2, $3, $4, now())
+       ON CONFLICT (tenant_id, email) WHERE ${UNRESOLVED} DO NOTHING`,
+      [spaceId, email, role, inviterUserId],
+    );
+  }
+}
+
+/** An invitation of a share that waits to be told. */
+export interface HeldInvitation {
+  id: string;
+  email: string;
+  role: GrantableSpaceRole;
+  /** `created_at` as text, the term of the invitation's notification. */
+  term: string;
+  invitee: { userId: string; locale: string } | null;
+  inviterName: string;
+}
+
+/**
+ * Opens the term of the invitations a share held back and returns those still to tell. The caller holds the space's
+ * membership lock.
+ */
+export async function releaseHeldInvitations(
+  client: PoolClient,
+  spaceId: string,
+): Promise<{ opened: number; held: HeldInvitation[] }> {
+  const { rowCount, rows: released } = await client.query<{ email: string }>(
+    `UPDATE space_invitations SET expires_at = now() + ($2::int * interval '1 day')
+      WHERE tenant_id = $1 AND sent_at IS NULL AND ${UNRESOLVED} AND expires_at <= created_at RETURNING email`,
+    [spaceId, SPACE_INVITATION_TTL_DAYS],
+  );
+  await publishInvitationsChanged(
+    client,
+    spaceId,
+    released.map((row) => row.email),
+  );
+  const { rows } = await client.query<{
+    id: string;
+    email: string;
+    role: string;
+    term: string;
+    invitee_id: string | null;
+    locale: string | null;
+    inviter_name: string;
+  }>(
+    `SELECT i.id, i.email, i.role, i.created_at::text AS term, invitee.id AS invitee_id, invitee.locale,
+            coalesce(inviter.display_name, inviter.email) AS inviter_name
+       FROM space_invitations i
+       JOIN users inviter ON inviter.id = i.invited_by
+       LEFT JOIN users invitee ON invitee.email = i.email
+      WHERE i.tenant_id = $1 AND i.sent_at IS NULL AND i.accepted_at IS NULL AND i.declined_at IS NULL
+        AND i.revoked_at IS NULL
+      ORDER BY i.created_at, i.id`,
+    [spaceId],
+  );
+  const held = rows.map((row) => ({
+    id: row.id,
+    email: row.email,
+    role: assertKnownValue(GRANTABLE_SPACE_ROLES, row.role, "space_invitations.role"),
+    term: row.term,
+    invitee: row.invitee_id && row.locale ? { userId: row.invitee_id, locale: row.locale } : null,
+    inviterName: row.inviter_name,
+  }));
+  return { opened: rowCount ?? 0, held };
+}
+
+/** Records that the invitee has been told; false when that was recorded before or the invitation is gone. */
+export async function markInvitationSent(client: PoolClient, invitationId: string): Promise<boolean> {
+  const { rowCount } = await client.query(
+    "UPDATE space_invitations SET sent_at = now() WHERE id = $1 AND sent_at IS NULL",
+    [invitationId],
+  );
+  return rowCount === 1;
+}
+
+/** Revokes every open invitation of the space, also one a share holds; the caller holds the space's membership lock. */
 export async function revokePendingSpaceInvitations(
   client: PoolClient,
   spaceId: string,
 ): Promise<{ id: string; email: string }[]> {
-  const { rows } = await client.query<{ id: string; email: string }>(
-    `UPDATE space_invitations SET revoked_at = now() WHERE tenant_id = $1 AND ${PENDING} RETURNING id, email`,
+  const { rows, rowCount } = await client.query<{ id: string; email: string }>(
+    `UPDATE space_invitations SET revoked_at = now()
+      WHERE tenant_id = $1 AND (${PENDING} OR (sent_at IS NULL AND ${UNRESOLVED})) RETURNING id, email`,
     [spaceId],
   );
   await publishInvitationsChanged(
@@ -363,7 +471,7 @@ export async function revokePendingSpaceInvitations(
     spaceId,
     rows.map((row) => row.email),
   );
-  return rows;
+  return rowCount === 0 ? [] : rows;
 }
 
 /** Signals those with a pending invitation of the space that what it offers them changed. */

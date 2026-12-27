@@ -5,6 +5,7 @@ import { randomUUID } from "node:crypto";
 import type { Pool, PoolClient } from "pg";
 import { errorName, runInTenant } from "@alldots/shared";
 import { retryingTransientConflicts, withTransaction } from "../db/pool.js";
+import { deleteSpaceInvitations } from "../tenancy/spaceInvitations.js";
 import { abandonProvisioningSpace, getTenantStatus, getUserTenantBinding } from "../tenancy/tenantsStore.js";
 import { publishTenantDeactivated } from "../tenancy/tenantStatusSignal.js";
 import { logger } from "./logger.js";
@@ -72,6 +73,7 @@ async function endTransfer(
 ): Promise<void> {
   await finishTransfer(client, transfer.id, end);
   if (transfer.direction === "share" && end.state !== "done") {
+    await deleteSpaceInvitations(client, transfer.spaceTenantId);
     if (await abandonProvisioningSpace(client, transfer.spaceTenantId)) {
       await publishTenantDeactivated(client, transfer.spaceTenantId);
     }

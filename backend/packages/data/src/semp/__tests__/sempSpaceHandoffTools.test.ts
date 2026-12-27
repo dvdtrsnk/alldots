@@ -40,8 +40,8 @@ import { getOrCreateTickThread } from "../sempTickThreadStore.js";
 
 const SETUP_TIMEOUT_MS = 180_000;
 const HANDOFF_TOOLS = ["space.project.list", "space.agentRun.start", "space.agentRun.get"];
-const NOT_A_CHAT = { error: true, result: "Projects of shared spaces are reached only from a Semp chat" };
-const REFUSED = { error: true, result: "Project not found in a space the user owns" };
+const NOT_A_CHAT = { error: true, result: "Shared projects are reached only from a Semp chat" };
+const REFUSED = { error: true, result: "Project not found among the shared projects the user owns" };
 
 let admin: Pool;
 let pool: Pool;
