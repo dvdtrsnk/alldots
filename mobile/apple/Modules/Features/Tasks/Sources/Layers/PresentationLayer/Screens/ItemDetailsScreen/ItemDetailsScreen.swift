@@ -162,7 +162,7 @@ private extension ItemDetailsScreen {
             scheduleSection
             inMyDaySection
             if isEvent && controls.offersOwnValues { ownValuesSection }
-            if let attendance = state.attendance, controls.offersAttendance { invitedSection(attendance) }
+            if let attendance = state.attendance { invitedSection(attendance) }
             relationsSection
             if controls.showsAssignees && !isEvent { assigneesSection }
             if !state.hostEvents.isEmpty && controls.offersRecurrence { hostSection }
@@ -190,25 +190,10 @@ private extension ItemDetailsScreen {
         Section {
             HStack(alignment: .firstTextBaseline, spacing: Theme.Spacing.small) {
                 if !isEvent { doneButton }
-                TextField(text: text(.title), axis: .vertical) {
-                    Text("details.titlePlaceholder", bundle: .module)
-                }
-                .font(.title3.weight(.semibold))
-                .disabled(!controls.canEdit)
-                .strikethrough(state.done || state.skipped)
-                .foregroundStyle(isClosed ? Theme.Colors.secondaryText : Color.primary)
-                .focused($focus, equals: .title)
-                .singleLineTitle(text(.title)) { focus = nil }
-                .accessibilityIdentifier(TasksIdentifiers.detailsTitle)
+                titleField
             }
             if !isEvent && state.missed { missedNote }
-            if isEvent {
-                TextField(text: text(.place)) {
-                    Text("details.place", bundle: .module)
-                }
-                .disabled(!controls.canEdit)
-                .focused($focus, equals: .place)
-            }
+            if isEvent { placeField }
             NoteEditorFactory.editor(
                 variant: .light,
                 focus: descriptionFocus,
@@ -221,6 +206,39 @@ private extension ItemDetailsScreen {
         }
         .onChange(of: focus) { old, _ in
             if let old { viewModel.leave(old) }
+        }
+    }
+
+    /// The title of an event whose calendar decides is plain text.
+    @ViewBuilder var titleField: some View {
+        if isCalendarLocked {
+            Text(verbatim: state.title)
+                .font(.title3.weight(.semibold))
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .accessibilityIdentifier(TasksIdentifiers.detailsTitle)
+        } else {
+            TextField(text: text(.title), axis: .vertical) {
+                Text("details.titlePlaceholder", bundle: .module)
+            }
+            .font(.title3.weight(.semibold))
+            .disabled(!controls.canEdit)
+            .strikethrough(state.done || state.skipped)
+            .foregroundStyle(isClosed ? Theme.Colors.secondaryText : Color.primary)
+            .focused($focus, equals: .title)
+            .singleLineTitle(text(.title)) { focus = nil }
+            .accessibilityIdentifier(TasksIdentifiers.detailsTitle)
+        }
+    }
+
+    @ViewBuilder var placeField: some View {
+        if isCalendarLocked {
+            if !state.place.isEmpty { Text(verbatim: state.place) }
+        } else {
+            TextField(text: text(.place)) {
+                Text("details.place", bundle: .module)
+            }
+            .disabled(!controls.canEdit)
+            .focused($focus, equals: .place)
         }
     }
 
@@ -333,6 +351,8 @@ extension ItemDetailsScreen {
     var state: ItemDetailsState { viewModel.state }
     var controls: SpaceControls { SpaceControls(state) }
     var isEvent: Bool { state.kind == .event }
+    /// The calendar of the event decides what it holds, so its fields are shown and not offered.
+    var isCalendarLocked: Bool { isEvent && (state.calendarLock != nil || state.bindingReadOnly) }
 
     /// A sheet or a question of this screen is over it.
     var isShowingSheet: Bool {

@@ -26,7 +26,7 @@ extension ItemDetailsScreen {
                     Image(systemName: "doc").foregroundStyle(Theme.Colors.secondaryText)
                     Text(file.title)
                     Spacer()
-                    if controls.canEdit {
+                    if controls.canEditRelations {
                         Button { viewModel.send(.removeFile(file.id)) } label: {
                             Image(systemName: "minus.circle").foregroundStyle(Theme.Colors.destructive)
                         }

@@ -75,7 +75,7 @@ extension ItemDetailsScreen {
 
     /// The answer bar under the sheet, while the person may answer the meeting.
     @ViewBuilder var attendanceBar: some View {
-        if let attendance = state.attendance, attendance.canRespond, controls.offersAttendance {
+        if let attendance = state.attendance, attendance.canRespond {
             AttendanceAnswerBar(attendance: attendance, send: viewModel.send)
         }
     }

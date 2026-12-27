@@ -12,16 +12,14 @@ final class SpaceControlsTests: XCTestCase {
         XCTAssertFalse(personal.tapOpensDetails)
         XCTAssertTrue(personal.offersRecurrence)
         XCTAssertTrue(personal.offersDayTime)
-        XCTAssertTrue(personal.offersAttendance)
     }
 
-    func testAnEditorOfASpaceRepeatsATaskAndGivesItATimeButHasNoInvitations() {
+    func testAnEditorOfASpaceRepeatsATaskAndGivesItATime() {
         let editor = SpaceControls(inSpace: true, readOnly: false)
         XCTAssertTrue(editor.canEdit)
         XCTAssertFalse(editor.tapOpensDetails)
         XCTAssertTrue(editor.offersRecurrence)
         XCTAssertTrue(editor.offersDayTime)
-        XCTAssertFalse(editor.offersAttendance)
     }
 
     func testAViewerOfASpaceIsOfferedNeitherRecurrenceNorATimeOfDay() {
@@ -30,7 +28,6 @@ final class SpaceControlsTests: XCTestCase {
         XCTAssertTrue(viewer.tapOpensDetails)
         XCTAssertFalse(viewer.offersRecurrence)
         XCTAssertFalse(viewer.offersDayTime)
-        XCTAssertFalse(viewer.offersAttendance)
     }
 
     func testTheMembersOwnValuesOfAnEventAreOfferedInASpaceToEveryMemberAndNowhereElse() {
@@ -45,6 +42,8 @@ final class SpaceControlsTests: XCTestCase {
         XCTAssertFalse(locked.offersRecurrence)
         XCTAssertFalse(locked.offersDayTime)
         XCTAssertFalse(locked.canAssign)
+        XCTAssertTrue(locked.canEditRelations)
+        XCTAssertFalse(SpaceControls(inSpace: true, readOnly: true).canEditRelations)
         XCTAssertTrue(locked.offersOwnValues)
         XCTAssertTrue(SpaceControls(inSpace: true, readOnly: false, bindingReadOnly: false).canEdit)
     }
