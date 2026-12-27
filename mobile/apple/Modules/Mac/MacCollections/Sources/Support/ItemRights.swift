@@ -1,0 +1,6 @@
+/// Whether the person may change the property. One who can only read a shared project keeps their own pin and areas,
+/// and places the root of the project under a project of their own.
+func mayEdit(_ propertyKey: String, readOnly: Bool, isShared: Bool) -> Bool {
+    guard readOnly else { return true }
+    return ["tags", "pinned"].contains(propertyKey) || (propertyKey == "parent" && isShared)
+}

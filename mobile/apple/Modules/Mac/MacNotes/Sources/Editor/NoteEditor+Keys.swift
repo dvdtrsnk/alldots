@@ -7,6 +7,7 @@ extension NoteEditor {
     /// A key while blocks are selected as blocks; nothing is typed then.
     func keyDown(_ event: NSEvent) -> Bool {
         guard blockSelection != nil else { return false }
+        if state.readOnly, changes(event) { return true }
         let flags = event.modifierFlags.intersection([.command, .option, .control, .shift])
         let isShift = flags.contains(.shift)
         switch event.keyCode {
@@ -30,6 +31,15 @@ extension NoteEditor {
             return !flags.contains(.command) && !flags.contains(.control)
         }
         return true
+    }
+
+    /// Whether the key, with blocks selected, deletes, indents, ticks or moves them.
+    private func changes(_ event: NSEvent) -> Bool {
+        switch event.keyCode {
+        case Key.delete, Key.forwardDelete, Key.tab, Key.space: true
+        case Key.upward, Key.downward: event.modifierFlags.contains(.command)
+        default: false
+        }
     }
 
     private func leaveBlockSelection() {
@@ -67,6 +77,19 @@ extension NoteEditor {
     func shortcut(_ event: NSEvent) -> Bool {
         let flags = event.modifierFlags.intersection([.command, .option, .control, .shift])
         guard flags.contains(.command) else { return false }
+        // A key of an edit is the note's and does nothing, but ⌘↩ still folds and opens, and ⌥⌘T folds all.
+        if state.readOnly {
+            switch event.keyCode {
+            case Key.enter, Key.keypadEnter:
+                if flags == .command { commandEnter() }
+                return true
+            default:
+                guard event.charactersIgnoringModifiers?.lowercased() == "t", flags == [.command, .option]
+                else { return false }
+                toggleAllFolds()
+                return true
+            }
+        }
         if let digit = Key.digits.firstIndex(of: event.keyCode), flags == [.command, .option] {
             return setType(ofDigit: digit)
         }
@@ -125,6 +148,7 @@ extension NoteEditor {
         switch row.block.type {
         case .page: openPage(row.block, nil)
         case .text, .heading1, .heading2, .heading3, .bullet, .number, .todo, .quote, .toggle:
+            guard !state.readOnly else { return }
             let ids = touchedBlockIds
             send(ids.map { .typing(.commandEnter(blockId: $0)) })
         }
@@ -143,6 +167,8 @@ extension NoteEditor {
         let text = rows.textRange(index)
         let isMove = selector == #selector(NSResponder.moveUp(_:)) || selector == #selector(NSResponder.moveDown(_:))
         column = isMove ? column ?? textView.caretRect(at: range.location).minX : nil
+        if state.readOnly, Self.edits.contains(selector) || Self.deletesBackward.contains(selector)
+            || Self.deletesForward.contains(selector) { return true }
         switch selector {
         case #selector(NSResponder.insertNewline(_:)):
             if NSApp.currentEvent?.modifierFlags.contains(.shift) == true { insertSoftBreak() } else { enter() }
@@ -184,6 +210,12 @@ extension NoteEditor {
         column = column ?? style.textIndent(block) + textView.gutter
         blockSelection = NoteBlockSelection(block.id)
     }
+
+    private static let edits: Set<Selector> = [
+        #selector(NSResponder.insertNewline(_:)), #selector(NSResponder.insertLineBreak(_:)),
+        #selector(NSResponder.insertNewlineIgnoringFieldEditor(_:)), #selector(NSResponder.insertTab(_:)),
+        #selector(NSResponder.insertBacktab(_:))
+    ]
 
     private static let deletesBackward: Set<Selector> = [
         #selector(NSResponder.deleteBackward(_:)), #selector(NSResponder.deleteWordBackward(_:)),

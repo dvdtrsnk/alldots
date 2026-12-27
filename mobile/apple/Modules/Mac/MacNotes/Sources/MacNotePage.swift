@@ -99,7 +99,7 @@ private struct NotePageHeader: View {
     // MARK: - Body
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            if isSubpage {
+            if isSubpage, !face.readOnly {
                 TextField(text: $field.text, axis: .vertical) { Text("notes.title.placeholder", bundle: .module) }
                     .textFieldStyle(.plain)
                     .font(MacTypography.pageTitle)
@@ -139,7 +139,7 @@ private struct NotePageHeader: View {
             onLeave()
             focus.onLeaveUp = nil
         }
-        .onChange(of: isSubpage, initial: true) { takeCaretFromNote() }
+        .onChange(of: isSubpage && !face.readOnly, initial: true) { takeCaretFromNote() }
         .onChange(of: face.title) { _, next in field.show(next, isEditing: isTitleFocused) }
     }
 
@@ -147,7 +147,7 @@ private struct NotePageHeader: View {
 
     /// Lets the caret go from the first line of the note up to the field, which only a subpage has.
     private func takeCaretFromNote() {
-        guard isSubpage else { return focus.onLeaveUp = nil }
+        guard isSubpage, !face.readOnly else { return focus.onLeaveUp = nil }
         // Only the focus of the field: the header itself holds `focus` and the editor.
         let titleFocus = $isTitleFocused
         focus.onLeaveUp = { titleFocus.wrappedValue = true }

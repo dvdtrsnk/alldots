@@ -308,9 +308,10 @@ extension NoteTextView {
         switch item.action {
         case #selector(undo(_:)): return editor.canUndo
         case #selector(redo(_:)): return editor.canRedo
-        case #selector(copy(_:)), #selector(cut(_:)): return editor.hasSelection
+        case #selector(copy(_:)): return editor.hasSelection
+        case #selector(cut(_:)): return isEditable && editor.hasSelection
         case #selector(paste(_:)), #selector(pasteAsPlainText(_:)), #selector(pasteAsRichText(_:)):
-            return NSPasteboard.general.availableType(from: [.noteBlocks, .html, .string]) != nil
+            return isEditable && NSPasteboard.general.availableType(from: [.noteBlocks, .html, .string]) != nil
         case #selector(selectAll(_:)): return true
         default: return super.validateUserInterfaceItem(item)
         }

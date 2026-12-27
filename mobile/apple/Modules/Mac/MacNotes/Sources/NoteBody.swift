@@ -90,6 +90,13 @@ private extension NoteBody {
         switch editor.face.phase {
         case .loading:
             MacStatusView(.loading).frame(height: max(configuration.minHeight, 60))
+        case .failure(let failure) where isGone(failure):
+            MacStatusView(.empty(
+                title: Text("notes.gone.title", bundle: .module),
+                message: Text("notes.gone.message", bundle: .module),
+                symbol: "person.2.slash"
+            ))
+            .frame(height: max(configuration.minHeight, 170))
         case .failure(let failure):
             MacStatusView(.failure(failure, retry: { editor.send(.retry) }))
                 .frame(height: max(configuration.minHeight, 170))
@@ -108,6 +115,13 @@ private extension NoteBody {
                 .padding(.leading, -options.gutter)
             }
         }
+    }
+
+    /// Whether the page of a note of a shared project is not there: it was deleted, or the project is no longer
+    /// shared with the person.
+    func isGone(_ failure: FailureKind?) -> Bool {
+        guard case .note(_, _, _, .some) = context?.destination else { return false }
+        return failure == .notFound
     }
 
     var options: NoteEditorOptions {
