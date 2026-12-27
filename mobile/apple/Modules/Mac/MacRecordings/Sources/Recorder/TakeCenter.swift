@@ -6,19 +6,26 @@ import SwiftUI
 
 typealias RecorderStore = ScreenStore<RecorderState, RecorderAction, RecorderEffect>
 
-/// What a recording is for: it belongs to no event yet, or to the event `id`, whose title is known where the page of
-/// the event started it.
+/// What a recording is for: it belongs to no event yet, or to the event `id` of the tenant `spaceId` (nil for the
+/// person's own), whose title is known where the page of the event started it.
 enum TakePurpose: Equatable {
 
     case noEvent
-    case event(id: String, title: String?)
+    case event(id: String, title: String?, spaceId: String?)
 
     var eventId: String? {
-        if case .event(let id, _) = self { id } else { nil }
+        if case .event(let id, _, _) = self { id } else { nil }
+    }
+
+    var spaceId: String? {
+        if case .event(_, _, let spaceId) = self { spaceId } else { nil }
     }
 
     /// The page that shows the recording.
-    var page: MacDestination { eventId.map { .meeting(eventId: $0) } ?? .recordings }
+    var page: MacDestination { eventId.map { .meeting(eventId: $0, spaceId: spaceId) } ?? .recordings }
+
+    /// Whether this is a recording for the same event of the same tenant as `other`, or for none as it.
+    func isFor(_ other: TakePurpose) -> Bool { eventId == other.eventId && spaceId == other.spaceId }
 }
 
 /// One recording on its way, from the first second to the server.
@@ -114,7 +121,7 @@ private extension TakeCenter {
     func begin(_ purpose: TakePurpose, models: any ScreenModelFactory) -> Take? {
         if let take, take.store.currentState.phase != .idle { return nil }
         end()
-        let take = Take(purpose: purpose, store: ScreenStore(models.makeRecorder(eventId: purpose.eventId)))
+        let take = Take(purpose: purpose, store: ScreenStore(models.recorder(eventId: purpose.eventId, in: purpose.spaceId)))
         self.take = take
         openWork.register(self)
         follow(take)

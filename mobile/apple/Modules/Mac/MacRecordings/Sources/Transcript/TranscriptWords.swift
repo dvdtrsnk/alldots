@@ -70,6 +70,7 @@ private extension TranscriptWords {
                             showsSpeaker: place == 0 || state.segments[place - 1].speaker != segment.speaker
                                 || !state.query.isEmpty,
                             isMenuOpen: state.speakerMenu == segment.speaker,
+                            readOnly: state.readOnly,
                             store: store
                         )
                         .id(segment.index)
@@ -121,6 +122,7 @@ private struct TranscriptSegment: View {
     let showsSpeaker: Bool
     /// Whether the voice is the one being given to somebody.
     let isMenuOpen: Bool
+    let readOnly: Bool
     /// Not observed, so that the lines a tick of the player leaves alone are not drawn again.
     let store: TranscriptStore
     @State private var isHovering = false
@@ -132,7 +134,9 @@ private struct TranscriptSegment: View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
             timeButton
             VStack(alignment: .leading, spacing: 2) {
-                if showsSpeaker { TranscriptSpeaker(segment: segment, isMenuOpen: isMenuOpen, store: store) }
+                if showsSpeaker {
+                    TranscriptSpeaker(segment: segment, isMenuOpen: isMenuOpen, readOnly: readOnly, store: store)
+                }
                 Text(highlighted)
                     .font(MacTypography.reading(scale: textScale))
                     .lineSpacing(2)
@@ -217,26 +221,39 @@ private struct TranscriptSpeaker: View {
     // MARK: - Dependencies
     let segment: TranscriptSegmentRow
     let isMenuOpen: Bool
+    let readOnly: Bool
     let store: TranscriptStore
     /// Whether the popover belongs to this line: a voice speaks on many.
     @State private var isAsking = false
 
     // MARK: - Body
     var body: some View {
+        if readOnly {
+            name.accessibilityElement(children: .combine)
+        } else {
+            menu
+        }
+    }
+
+    private var name: some View {
+        HStack(spacing: 6) {
+            Circle().fill(color).frame(width: 8, height: 8)
+            Text(verbatim: segment.label).font(MacTypography.bodyStrong)
+            if !segment.mapped, !readOnly {
+                Text("transcript.assign", bundle: .module)
+                    .font(MacTypography.caption)
+                    .foregroundStyle(Theme.Colors.appAccent)
+            }
+        }
+        .contentShape(.rect)
+    }
+
+    private var menu: some View {
         Button {
             isAsking = true
             store.send(.openSpeakerMenu(speaker: segment.speaker))
         } label: {
-            HStack(spacing: 6) {
-                Circle().fill(color).frame(width: 8, height: 8)
-                Text(verbatim: segment.label).font(MacTypography.bodyStrong)
-                if !segment.mapped {
-                    Text("transcript.assign", bundle: .module)
-                        .font(MacTypography.caption)
-                        .foregroundStyle(Theme.Colors.appAccent)
-                }
-            }
-            .contentShape(.rect)
+            name
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier(MacRecordingsIdentifiers.speakerPrefix + String(segment.index))

@@ -34,7 +34,8 @@ struct RecordingsPage: View {
             .macCommands(commands)
             .observing(store) { effect in
                 switch effect {
-                case .openTranscript(let id, _): navigator.follow(.transcript(recordingId: id))
+                case .openTranscript(let id, let spaceId):
+                    navigator.follow(.transcript(recordingId: id, spaceId: spaceId))
                 case .close: navigator.leave()
                 }
             }
@@ -55,12 +56,15 @@ private extension RecordingsPage {
         case .error: MacStatusView(.failure(state.failure) { store.send(.retry) })
         case .content:
             if state.recordings.isEmpty {
-                MacStatusView(.empty(
-                    title: Text("recordings.empty", bundle: .module),
-                    message: Text("recordings.footer", bundle: .module),
-                    symbol: "waveform",
-                    action: .init(Text("recorder.record", bundle: .module), run: record)
-                ))
+                VStack(spacing: 0) {
+                    unavailableLine.padding(MacMetrics.Spacing.medium)
+                    MacStatusView(.empty(
+                        title: Text("recordings.empty", bundle: .module),
+                        message: Text("recordings.footer", bundle: .module),
+                        symbol: "waveform",
+                        action: .init(Text("recorder.record", bundle: .module), run: record)
+                    ))
+                }
             } else {
                 list
             }
@@ -72,6 +76,7 @@ private extension RecordingsPage {
             MacReadingPage(width: 1_080) {
                 VStack(alignment: .leading, spacing: 0) {
                     Text("recordings.title", bundle: .module).font(MacTypography.pageTitle).padding(.bottom, 16)
+                    unavailableLine.padding(.bottom, 12)
                     let layout = RecordingLayout(width: width)
                     RecordingTableHeader(layout: layout)
                     ForEach(state.recordings) { row in
@@ -80,7 +85,9 @@ private extension RecordingsPage {
                             open(row.id)
                         }
                         .id(row.id)
-                        .sempDraggable(SempTarget(kind: .recording, title: row.name, itemId: row.id))
+                        .sempDraggable(SempTarget(
+                            kind: .recording, title: row.name, itemId: row.id, spaceId: row.spaceId
+                        ))
                         .contextMenu { menu(row) }
                     }
                     Text("recordings.footer", bundle: .module)
@@ -94,6 +101,23 @@ private extension RecordingsPage {
             }
             .macListKeys($cursor, ids: state.recordings.map(\.id), onOpen: open)
             .onChange(of: cursor.current) { _, id in if let id { reader.scrollTo(id) } }
+        }
+    }
+
+    @ViewBuilder var unavailableLine: some View {
+        if !state.unavailableProjects.isEmpty {
+            Label {
+                Text(verbatim: String(
+                    format: String(localized: "recordings.unavailable", bundle: .module),
+                    locale: .current,
+                    state.unavailableProjects.formatted(.list(type: .and))
+                ))
+            } icon: {
+                Image(systemName: "exclamationmark.triangle")
+            }
+            .font(MacTypography.caption)
+            .foregroundStyle(.secondary)
+            .accessibilityIdentifier(MacRecordingsIdentifiers.unavailable)
         }
     }
 
@@ -117,10 +141,12 @@ private extension RecordingsPage {
     @ViewBuilder
     func menu(_ row: RecordingRow) -> some View {
         Button { open(row.id) } label: { Text("recordings.open", bundle: .module) }
-        Button { navigator.open(.transcript(recordingId: row.id), .backgroundTab) } label: {
+        Button {
+            navigator.open(.transcript(recordingId: row.id, spaceId: row.spaceId), .backgroundTab)
+        } label: {
             Text("recordings.openInNewTab", bundle: .module)
         }
-        Button { navigator.open(.transcript(recordingId: row.id), .peek) } label: {
+        Button { navigator.open(.transcript(recordingId: row.id, spaceId: row.spaceId), .peek) } label: {
             Text("recordings.openInPeek", bundle: .module)
         }
     }

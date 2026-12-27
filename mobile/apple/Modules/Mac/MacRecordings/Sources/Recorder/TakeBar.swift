@@ -285,6 +285,6 @@ private struct TakeBarPlace: ViewModifier {
     }
 
     private var take: Take? {
-        center.take.flatMap { $0.purpose.eventId == purpose.eventId ? $0 : nil }
+        center.take.flatMap { $0.purpose.isFor(purpose) ? $0 : nil }
     }
 }
