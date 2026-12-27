@@ -12,6 +12,7 @@ struct MeetingPage: View {
 
     // MARK: - Dependencies
     private let eventId: String
+    private let spaceId: String?
     private let models: any ScreenModelFactory
     @StateObject private var store: MeetingStore
     @ObservedObject private var center = TakeCenter.shared
@@ -22,14 +23,16 @@ struct MeetingPage: View {
 
     // MARK: - State
     @State private var isImporting = false
+    @State private var hasTaskDraft = false
     /// The item that holds the notes. The state does not name it; the model does when it is asked for the notes.
     @State private var notesId: String?
 
     // MARK: - Init
-    init(eventId: String, models: any ScreenModelFactory) {
+    init(eventId: String, spaceId: String?, models: any ScreenModelFactory) {
         self.eventId = eventId
+        self.spaceId = spaceId
         self.models = models
-        _store = StateObject(wrappedValue: ScreenStore(models.makeMeeting(eventId: eventId)))
+        _store = StateObject(wrappedValue: ScreenStore(models.meeting(eventId, in: spaceId)))
     }
 
     // MARK: - Body
@@ -37,7 +40,9 @@ struct MeetingPage: View {
         content
             .takeBar(for: purpose)
             .recordingImport(
-                isPresented: $isImporting, isEnabled: center.take == nil && state.transcriptsEnabled, handle: importFile
+                isPresented: $isImporting,
+                isEnabled: center.take == nil && state.transcriptsEnabled && !state.readOnly,
+                handle: importFile
             )
             .macPage(title: state.phase == .content ? state.title : nil, actions: { actions }, menu: { menu })
             .macCommands(commands)
@@ -48,6 +53,7 @@ struct MeetingPage: View {
             .onChange(of: state.phase, initial: true) { _, phase in
                 if phase == .content, notesId == nil { store.send(.openNotes) }
             }
+            .holdsScreen(isHeld)
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier(MacRecordingsIdentifiers.meeting)
     }
@@ -68,7 +74,7 @@ private extension MeetingPage {
             MacReadingPage {
                 VStack(alignment: .leading, spacing: 30) {
                     header
-                    MeetingTasks(store: store)
+                    MeetingTasks(store: store, hasDraft: $hasTaskDraft)
                     if state.transcriptsEnabled { recordings }
                     notes
                 }
@@ -85,19 +91,23 @@ private extension MeetingPage {
             VStack(alignment: .leading, spacing: 2) {
                 property("clock", "meeting.when", when)
                 if !state.place.isEmpty { property("mappin.and.ellipse", "meeting.place", state.place) }
-                PropertyRow(symbol: "person.2", title: Text("meeting.people", bundle: .module)) {
-                    if state.people.isEmpty { placeholder("meeting.people.none") }
-                    ForEach(state.people) { person in
-                        PropertyLink(text: person.name) {
-                            navigator.follow(.item(id: person.id, databaseKey: "people"))
-                        }
-                    }
-                }
+                if !state.inSpace { peopleRow }
                 PropertyRow(symbol: "folder", title: Text("meeting.context.project", bundle: .module)) {
                     if let name = state.projectName { project(name) } else { placeholder("meeting.context.noProject") }
                 }
                 PropertyRow(symbol: "building.2", title: Text("meeting.context.company", bundle: .module)) {
                     if let name = state.companyName { value(name) } else { placeholder("meeting.context.noCompany") }
+                }
+            }
+        }
+    }
+
+    var peopleRow: some View {
+        PropertyRow(symbol: "person.2", title: Text("meeting.people", bundle: .module)) {
+            if state.people.isEmpty { placeholder("meeting.people.none") }
+            ForEach(state.people) { person in
+                PropertyLink(text: person.name) {
+                    navigator.follow(.item(id: person.id, databaseKey: "people", spaceId: spaceId))
                 }
             }
         }
@@ -140,18 +150,9 @@ private extension MeetingPage {
             HStack(spacing: 2) {
                 MeetingHeading("meeting.recordings")
                 Spacer()
-                Button { isImporting = true } label: {
-                    Label { Text("meeting.import", bundle: .module) } icon: {
-                        Image(systemName: "square.and.arrow.down")
-                    }
-                }
-                .macButton(.quiet)
-                .disabled(center.take != nil)
-                .help(Text("meeting.import.subtitle", bundle: .module))
-                .accessibilityIdentifier(MacRecordingsIdentifiers.importButton)
-                recordButton
+                if !state.readOnly { recordingButtons }
             }
-            if state.recordings.isEmpty {
+            if state.recordings.isEmpty, !state.readOnly {
                 Text("meeting.record.subtitle", bundle: .module)
                     .font(MacTypography.body)
                     .foregroundStyle(.tertiary)
@@ -160,6 +161,19 @@ private extension MeetingPage {
                 MeetingRecording(row: row) { store.send(.openRecording(recordingId: row.id)) }
             }
         }
+    }
+
+    @ViewBuilder var recordingButtons: some View {
+        Button { isImporting = true } label: {
+            Label { Text("meeting.import", bundle: .module) } icon: {
+                Image(systemName: "square.and.arrow.down")
+            }
+        }
+        .macButton(.quiet)
+        .disabled(center.take != nil)
+        .help(Text("meeting.import.subtitle", bundle: .module))
+        .accessibilityIdentifier(MacRecordingsIdentifiers.importButton)
+        recordButton
     }
 
     var recordButton: some View {
@@ -181,7 +195,7 @@ private extension MeetingPage {
             if let notesId {
                 MacNoteView(
                     source: .page(itemId: notesId, titleEditable: false),
-                    models: models,
+                    models: models.content(in: spaceId),
                     title: state.title,
                     minHeight: 160
                 )
@@ -202,7 +216,9 @@ private extension MeetingPage {
     @ViewBuilder var menu: some View {
         Button { store.send(.openDetails) } label: { Text("meeting.details", bundle: .module) }
         if let notesId {
-            Button { navigator.follow(.note(itemId: notesId)) } label: { Text("meeting.notes.open", bundle: .module) }
+            Button { navigator.follow(.note(itemId: notesId, spaceId: spaceId)) } label: {
+                Text("meeting.notes.open", bundle: .module)
+            }
         }
         Button { store.send(.refresh) } label: { Text("recordings.refresh", bundle: .module) }
     }
@@ -217,12 +233,17 @@ private extension MeetingPage {
     }
 
     var purpose: TakePurpose {
-        .event(id: eventId, title: state.phase == .content ? state.title : nil)
+        .event(id: eventId, title: state.phase == .content ? state.title : nil, spaceId: spaceId)
+    }
+
+    /// Whether the page holds what the person started and did not send: a recording, a file or a task's title.
+    var isHeld: Bool {
+        isImporting || hasTaskDraft || center.take.map { $0.purpose.isFor(purpose) } == true
     }
 
     var subject: SempTarget? {
         guard state.phase == .content else { return nil }
-        return SempTarget(kind: .event, title: state.title, itemId: notesId ?? eventId)
+        return SempTarget(kind: .event, title: state.title, itemId: notesId ?? eventId, spaceId: spaceId)
     }
 
     var failureText: String? {
@@ -231,10 +252,10 @@ private extension MeetingPage {
 
     func route(_ effect: MeetingEffect) {
         switch effect {
-        case .showTask(let id): navigator.follow(.item(kind: .task, id: id))
-        case .showRecording(let id): navigator.follow(.transcript(recordingId: id))
+        case .showTask(let id): navigator.follow(.item(kind: .task, id: id, spaceId: spaceId))
+        case .showRecording(let id): navigator.follow(.transcript(recordingId: id, spaceId: spaceId))
         case .showNotes(let id): notesId = id
-        case .showDetails(let id): navigator.follow(.item(kind: .event, id: id))
+        case .showDetails(let id): navigator.follow(.item(kind: .event, id: id, spaceId: spaceId))
         }
     }
 
@@ -339,5 +360,5 @@ private struct MeetingRecording: View {
             recordings: [.preview], transcriptsEnabled: true
         ))
     }
-    return MeetingPage(eventId: "e1", models: models).frame(width: 720, height: 700)
+    return MeetingPage(eventId: "e1", spaceId: nil, models: models).frame(width: 720, height: 700)
 }

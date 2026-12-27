@@ -1,4 +1,6 @@
 import CoreKit
+import DesignSystem
+import ItemMoves
 import MacKit
 import SwiftUI
 
@@ -13,6 +15,7 @@ struct TranscriptPage: View {
 
     // MARK: - Dependencies
     private let recordingId: String
+    private let spaceId: String?
     @StateObject private var store: TranscriptStore
     @Environment(\.macNavigator)
     private var navigator
@@ -20,11 +23,14 @@ struct TranscriptPage: View {
     // MARK: - State
     @State private var width: CGFloat = 0
     @FocusState private var isSearching: Bool
+    /// Whether the popover of the project is still on screen, until which the question about a move waits.
+    @State private var isPickerOnScreen = false
 
     // MARK: - Init
-    init(recordingId: String, models: any ScreenModelFactory) {
+    init(recordingId: String, spaceId: String?, models: any ScreenModelFactory) {
         self.recordingId = recordingId
-        _store = StateObject(wrappedValue: ScreenStore(models.makeTranscript(transcriptId: recordingId)))
+        self.spaceId = spaceId
+        _store = StateObject(wrappedValue: ScreenStore(models.transcript(recordingId, in: spaceId)))
     }
 
     // MARK: - Body
@@ -40,12 +46,24 @@ struct TranscriptPage: View {
             .onMacKeyDown(handle)
             .observing(store) { effect in
                 switch effect {
-                case .openEvent(let id): navigator.follow(.meeting(eventId: id))
+                case .openEvent(let id): navigator.follow(.meeting(eventId: id, spaceId: spaceId))
                 case .close: navigator.leave()
                 }
             }
             // A change that still runs keeps the store, and with it the player, for a moment longer.
             .onDisappear { if store.currentState.player.playing { store.send(.togglePlay) } }
+            // On a view of its own, so that the question and the page's other sheets do not share one.
+            .background {
+                Color.clear
+                    .itemMoveQuestion(
+                        state.move,
+                        isReady: !isPickerOnScreen,
+                        confirm: { store.write(.project(.confirmMove)) },
+                        dismiss: { store.write(.project(.dismissMove)) }
+                    )
+                    .accessibilityHidden(true)
+            }
+            .holdsScreen(isPickerOnScreen)
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier(MacRecordingsIdentifiers.transcript)
     }
@@ -77,20 +95,24 @@ private extension TranscriptPage {
     @ViewBuilder var finished: some View {
         if isSplit {
             HStack(spacing: 0) {
-                TranscriptNotes(store: store).frame(width: max(width * 0.46, 420))
+                notes.frame(width: max(width * 0.46, 420))
                 Rectangle().fill(MacColors.separator).frame(width: 1)
                 TranscriptWords(store: store, isSearching: $isSearching)
             }
         } else {
             Group {
                 if state.tab == .summary {
-                    TranscriptNotes(store: store)
+                    notes
                 } else {
                     TranscriptWords(store: store, isSearching: $isSearching)
                 }
             }
             .macPageBar { tabs }
         }
+    }
+
+    var notes: some View {
+        TranscriptNotes(store: store, spaceId: spaceId, isPickerOnScreen: $isPickerOnScreen)
     }
 
     var tabs: some View {
@@ -122,7 +144,7 @@ private extension TranscriptPage {
 
     var subject: SempTarget? {
         guard state.phase == .content else { return nil }
-        return SempTarget(kind: .recording, title: state.title, itemId: recordingId)
+        return SempTarget(kind: .recording, title: state.title, itemId: recordingId, spaceId: spaceId)
     }
 
     var failureText: String? {
@@ -205,5 +227,5 @@ extension ScreenStore where State == TranscriptState, Action == TranscriptAction
             readable: true
         ))
     }
-    return TranscriptPage(recordingId: "r1", models: models).frame(width: 960, height: 600)
+    return TranscriptPage(recordingId: "r1", spaceId: nil, models: models).frame(width: 960, height: 600)
 }
