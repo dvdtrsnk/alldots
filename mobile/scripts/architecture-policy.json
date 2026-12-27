@@ -1889,6 +1889,7 @@
       "apple": "ItemMoves",
       "keys": [],
       "appleOnly": [
+        "common.cancel",
         "failure.invalidData",
         "failure.notFound",
         "failure.rejected",
@@ -1920,7 +1921,15 @@
         "itemMove.subprojects",
         "itemMove.title.none",
         "itemMove.title.project %@",
-        "itemMove.untitled"
+        "itemMove.untitled",
+        "people.bring.confirm",
+        "people.bring.message",
+        "people.bring.message.companies %lld",
+        "people.bring.onlyMe",
+        "people.bring.title %@",
+        "people.own",
+        "record.bring.message",
+        "record.bring.title %@"
       ]
     },
     {
