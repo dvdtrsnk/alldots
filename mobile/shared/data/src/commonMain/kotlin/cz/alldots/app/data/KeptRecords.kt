@@ -1,5 +1,7 @@
 package cz.alldots.app.data
 
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -20,8 +22,10 @@ internal suspend fun OfflineStore.purgeRecords(account: String, space: String, g
     if (records.isEmpty() || (named != null && named.none { it in records })) return
     // A subpage that was only ever opened is named by the text of the page that links it.
     val linked = records.flatMap { id -> linkedFrom(account, id, space) }
-    purge(account, space, records)
-    using(account, keeping = false) { (records + linked).forEach { pages.deleteUnwritten(account, it, space) } }
+    withContext(NonCancellable) {
+        purge(account, space, records)
+        using(account, keeping = false) { (records + linked).forEach { pages.deleteUnwritten(account, it, space) } }
+    }
 }
 
 /** The ids the kept page of [itemId] and the pages it links name. */
