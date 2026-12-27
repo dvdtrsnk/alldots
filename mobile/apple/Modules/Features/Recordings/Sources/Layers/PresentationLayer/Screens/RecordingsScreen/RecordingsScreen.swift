@@ -42,6 +42,7 @@ struct RecordingsScreen: View {
             }
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier(RecordingsIdentifiers.recordingsScreen)
+            .holdsScreen(recorder.state.phase != .idle || importing)
             .observing(leavingWhen: viewModel.leaves(recorder: recorder.state)) { await viewModel.observe() }
             .onAppear { viewModel.takeCurrentState() }
             .task { await recorder.observe { viewModel.send(.refresh) } }
@@ -74,16 +75,44 @@ private extension RecordingsScreen {
             )
         case .content:
             if viewModel.state.recordings.isEmpty {
-                StatusView(.empty(message: Text("recordings.empty", bundle: .module), systemImage: "waveform"))
+                emptyList
             } else {
                 list
             }
         }
     }
 
+    var emptyList: some View {
+        VStack(spacing: 0) {
+            if !viewModel.state.unavailableProjects.isEmpty { unavailableNotice.padding(Theme.Spacing.medium) }
+            StatusView(.empty(message: Text("recordings.empty", bundle: .module), systemImage: "waveform"))
+        }
+    }
+
+    /// The shared projects whose recordings could not be read.
+    var unavailableNotice: some View {
+        Label {
+            Text(
+                String(
+                    format: String(localized: "recordings.unavailable", bundle: .module),
+                    locale: .current,
+                    viewModel.state.unavailableProjects.formatted(.list(type: .and))
+                )
+            )
+        } icon: {
+            Image(systemName: "exclamationmark.triangle")
+        }
+        .font(.footnote)
+        .foregroundStyle(Theme.Colors.secondaryText)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier(RecordingsIdentifiers.unavailable)
+    }
+
     var list: some View {
         List {
             Section {
+                if !viewModel.state.unavailableProjects.isEmpty { unavailableNotice }
                 ForEach(viewModel.state.recordings) { row in
                     Button { viewModel.send(.open(recordingId: row.id)) } label: { RecordingRowView(row: row) }
                         .listRowButton()

@@ -61,6 +61,7 @@ struct MeetingScreen: View {
             }
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier(RecordingsIdentifiers.meetingScreen)
+            .holdsScreen(recorder.state.phase != .idle || importing || !draft.isEmpty)
             .task { await viewModel.observe() }
             .task { await recorder.observe { viewModel.send(.refresh) } }
     }
@@ -83,9 +84,9 @@ extension MeetingScreen {
             List {
                 headerSection
                 tasksSection
-                if state.showsPeopleAndNotes { notesSection }
+                notesSection
                 if state.showsRecordings { recordingsSection }
-                if state.showsPeopleAndNotes { peopleSection }
+                if state.showsPeople { peopleSection }
                 contextSection
             }
             .groupedListStyle()
