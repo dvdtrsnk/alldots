@@ -17,6 +17,7 @@ enum MacJournalIdentifiers {
     /// Followed by the quarter's number, 1 to 4.
     static let quarterTogglePrefix = "journal.quarter.toggle."
     static let eventsToggle = "journal.events.toggle"
+    static let eventsUnavailable = "journal.events.unavailable"
     /// Followed by the event id.
     static let eventPrefix = "journal.event."
     /// Followed by the person's id.
