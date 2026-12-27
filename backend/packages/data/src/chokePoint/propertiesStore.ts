@@ -244,7 +244,7 @@ export async function listPropertiesByDatabases(
   if (databaseIds.length === 0) return grouped;
 
   const { rows } = await client.query<PropertyDbRow>(
-    `SELECT ${PROPERTY_COLUMNS} FROM properties WHERE database_id = ANY($1) ORDER BY database_id, initial_position ASC NULLS LAST, key, id`,
+    `SELECT ${PROPERTY_COLUMNS} FROM properties WHERE database_id = ANY($1) ORDER BY database_id, initial_position ASC NULLS LAST, key`,
     [databaseIds],
   );
   for (const row of rows) {
