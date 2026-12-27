@@ -593,6 +593,18 @@ class MailComposeViewModelTest : MainDispatcherTest() {
         vm.close()
     }
 
+    @Test fun `a thrown readers read does not send the message`() = runTest(dispatcher) {
+        val drafts = ScriptedMailDraftRepository()
+        val mail = ScriptedMailRepository(thread = MailCall(mailContent(mailDetail()), { error("read failed") }))
+        val vm = viewModel(MailComposeStart.Draft("d1"), drafts, mail = mail)
+        runCurrent()
+        vm.onAction(MailComposeAction.Send("Re", "Text"))
+        runCurrent()
+        assertEquals(MailSendPhase.FAILED, vm.state.value.sendPhase)
+        assertEquals(0, drafts.send.count)
+        vm.close()
+    }
+
     @Test fun `another sender makes the answer of a project again with what it answers`() = runTest(dispatcher) {
         val drafts = ScriptedMailDraftRepository(prefilled = MailCall(mailDone(answering())))
         val vm = viewModel(fromProject(), drafts, twoBoxes())

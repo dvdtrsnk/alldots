@@ -166,8 +166,12 @@ class MailComposeViewModel internal constructor(
         val removals = session.failedRemovals
         val asked = leaves
         viewModelScope.launch {
-            val seen = session.draft?.let { draft -> mailAttempt { readers.again(draft) } }
-                ?: RepositoryResult.Content(emptyList())
+            val draft = session.draft
+            val seen = if (draft == null) {
+                RepositoryResult.Content(emptyList())
+            } else {
+                mailAttempt { readers.again(draft) }
+            }
             ensureActive()
             when {
                 leaves != asked -> update { it.copy(sendPhase = MailSendPhase.IDLE) }

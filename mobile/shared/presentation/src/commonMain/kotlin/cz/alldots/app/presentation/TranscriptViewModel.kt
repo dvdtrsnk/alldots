@@ -284,7 +284,7 @@ class TranscriptViewModel internal constructor(
                 // Not a [change], which is dropped while another one runs: the question is told what came of it.
                 link = { copy ->
                     val assigned = transcripts.assignSpeaker(transcriptId, speaker, copy.itemId)
-                    if (assigned is RepositoryResult.Content) read(showWait = false)
+                    if (assigned is RepositoryResult.Content && !isClosed) read(showWait = false)
                     assigned
                 },
             ),
