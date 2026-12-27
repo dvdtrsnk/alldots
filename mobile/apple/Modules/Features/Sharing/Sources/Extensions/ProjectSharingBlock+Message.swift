@@ -1,6 +1,19 @@
 import CoreKit
 import Foundation
 
+// MARK: - Obstacle
+extension ProjectTransferObstacle {
+
+    /// The reason to give for an obstacle that events make; nil for a full disk, which names none.
+    var block: ProjectSharingBlock? {
+        switch self {
+        case .eventsNotSaved: .eventsNotSaved
+        case .calendarSignIn: .calendarSignIn
+        case .storageFull: nil
+        }
+    }
+}
+
 // MARK: - Message
 extension ProjectSharingBlock {
 
