@@ -368,7 +368,11 @@ describe("the cost of the preview", () => {
     await world.link("events", "project", connected, root);
     const task = await world.newLinkedItem("tasks", "project", root, { name: "t" });
     // The other events and tasks are linked as these two are; one by one they would take minutes.
-    const linkLike = (template: string, others: string, params: unknown[]) =>
+    const OTHER_EVENTS =
+      "SELECT event_item_id AS id FROM event_remote_state WHERE event_item_id <> $1 AND tenant_id = $3";
+    const GIVEN_ITEMS = "SELECT unnest($3::uuid[]) AS id";
+    // `others` is one of the two constants above, never built from data; every value goes in `params`.
+    const linkLike = (template: string, others: typeof OTHER_EVENTS | typeof GIVEN_ITEMS, params: unknown[]) =>
       adminPool.query(
         `INSERT INTO item_relations
          SELECT (jsonb_populate_record(edge, jsonb_build_object(
@@ -379,18 +383,14 @@ describe("the cost of the preview", () => {
           WHERE $1 IN (edge.item_a, edge.item_b) AND $2 IN (edge.item_a, edge.item_b)`,
         [template, root, ...params],
       );
-    await linkLike(
-      connected,
-      "SELECT event_item_id AS id FROM event_remote_state WHERE event_item_id <> $1 AND tenant_id = $3",
-      [owner.tenantId],
-    );
+    await linkLike(connected, OTHER_EVENTS, [owner.tenantId]);
     const { rows: copies } = await adminPool.query<{ id: string }>(
       `INSERT INTO items
        SELECT (jsonb_populate_record(item, jsonb_build_object('id', gen_random_uuid()))).*
          FROM items item, generate_series(1, 4698) WHERE item.id = $1 RETURNING id`,
       [task],
     );
-    await linkLike(task, "SELECT unnest($3::uuid[]) AS id", [copies.map((row) => row.id)]);
+    await linkLike(task, GIVEN_ITEMS, [copies.map((row) => row.id)]);
 
     const started = performance.now();
     const answer = await preview(owner, root);

@@ -341,7 +341,8 @@ export async function acceptSpaceInvitation(
     return invitation.tenantId;
   });
   await resolveAnsweredInvitationNotification(pool, invitationId, userId);
-  // The acceptance is committed: a read that fails leaves the answer without the project, not without the success.
+  // The acceptance is committed: a read that fails is logged and costs the answer its project and the owner the
+  // best-effort notice, which names it, but never the success.
   const project = await runInTenant(spaceId, () => getSpaceProject(pool)).catch((error: unknown) => {
     logger.error({ errorName: errorName(error), spaceId }, "Project of an accepted invitation unreadable");
     return null;
