@@ -337,6 +337,22 @@
         }
       }
     },
+    "journal.events.unavailable" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Could not load the events of: %@. The rest is shown."
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nepodařilo se načíst události projektů: %@. Zbytek vidíš."
+          }
+        }
+      }
+    },
     "journal.goToday" : {
       "localizations" : {
         "cs" : {
@@ -454,13 +470,13 @@
         "cs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Smaže se i vše, co z ní zpracování vytvořilo. Co vzniklo v prostoru, tam zůstane."
+            "value" : "Smaže se i vše, co z ní zpracování vytvořilo. Co vzniklo ve sdíleném projektu, tam zůstane."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Whatever its processing made is deleted with it. What it made in a space stays there."
+            "value" : "Whatever its processing made is deleted with it. What it made in a shared project stays there."
           }
         }
       }
@@ -598,13 +614,13 @@
         "cs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Karta položky se ještě ukládá do prostoru. Zkus to za chvíli znovu."
+            "value" : "Karta položky se ještě ukládá do sdíleného projektu. Zkus to za chvíli znovu."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Its card is still being saved to a space. Try again in a moment."
+            "value" : "Its card is still being saved to a shared project. Try again in a moment."
           }
         }
       }
@@ -614,13 +630,13 @@
         "cs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Karta položky je potvrzená do prostoru, takže položku nejde změnit. Uprav to, co z karty v prostoru vzniklo."
+            "value" : "Karta položky je potvrzená do sdíleného projektu, takže položku nejde změnit. Uprav to, co z karty v projektu vzniklo."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Its card is confirmed into a space, so the item can't be changed. Change what the card made in the space instead."
+            "value" : "Its card is confirmed into a shared project, so the item can't be changed. Change what the card made in the project instead."
           }
         }
       }

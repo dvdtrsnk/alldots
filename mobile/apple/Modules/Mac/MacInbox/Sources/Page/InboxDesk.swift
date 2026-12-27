@@ -34,16 +34,13 @@ final class InboxDesk: ObservableObject {
         var canOpen: Bool
         /// A decided request of Semp cannot be taken back.
         let canUndo: Bool
-        /// What is said of an item that was created in a space, which the Mac cannot show.
+        /// Where an item that was created in a shared project was saved.
         var savedInSpace: String?
 
         /// Takes note of what the decision created.
         mutating func take(_ result: InboxResult) {
-            if result.spaceId != nil {
-                savedInSpace = result.savedInSpaceText
-            } else if result.itemId != nil {
-                canOpen = true
-            }
+            if result.spaceId != nil { savedInSpace = result.savedInSpaceText }
+            if result.itemId != nil { canOpen = true }
         }
     }
 
