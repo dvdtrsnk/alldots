@@ -31,6 +31,10 @@ extension AppMailRouter: MailRouting {
         context.push(.mailThread(threadId: threadId, tab: tab), in: tab)
     }
 
+    func showProjectThread(threadId: String, spaceId: String) {
+        context.push(.projectMailThread(threadId: threadId, tab: tab, space: spaceId), in: tab)
+    }
+
     func showFolders() {
         context.push(.mailFolders(tab: tab), in: tab)
     }

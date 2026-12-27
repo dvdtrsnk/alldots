@@ -69,6 +69,12 @@ extension AppOverviewRouter: OverviewRouting {
             } else {
                 pending(String(localized: "pending.searchResult"))
             }
+        case (.mail, let itemId):
+            if let owner, let thread = link.threadId ?? itemId {
+                context.push(.projectMailThread(threadId: thread, tab: tab, space: owner), in: tab)
+            } else {
+                pending(String(localized: "pending.searchResult"))
+            }
         default: pending(String(localized: "pending.searchResult"))
         }
     }

@@ -25,12 +25,28 @@ extension NavigationContext {
             showSharedProject(projectId: id, spaceId: spaceId)
         case .projects:
             showProjects()
-        // The item of a failed move has no destination here.
-        case .item:
-            break
+        case .item(let id, let databaseKey, let spaceId):
+            showItemOfFailedMove(id: id, databaseKey: databaseKey, space: spaceId)
         case .approval(let id, let spaceId):
             guard !isBlocked else { return }
             chat.show(.approval(id: id, spaceId: spaceId))
+        }
+    }
+}
+
+// MARK: - Private
+private extension NavigationContext {
+
+    /// The item a failed move left where it was, over whatever is shown: a task and an event as their own targets,
+    /// anything else as its page on the Overview.
+    func showItemOfFailedMove(id: String, databaseKey: String, space: String?) {
+        guard !isBlocked else { return }
+        leaveAllSheets()
+        switch databaseKey {
+        case "tasks": whenShown(.calendar) { $0.showDetails(kind: .task, id: id, from: .calendar, space: space) }
+        case "events": whenShown(.calendar) { $0.showDetails(kind: .event, id: id, from: .calendar, space: space) }
+        default:
+            showOnOverview(.collectionItem(itemId: id, databaseKey: databaseKey, tab: .overview, space: space))
         }
     }
 }

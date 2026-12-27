@@ -49,7 +49,18 @@ extension AppDestination {
             return movedMail(start, title: title, tab: tab, by: item)
         case .projectMailSignals(let id, let tab):
             guard item.from == nil, id == item.itemId, let tenant else { return self }
-            return .mailList(Self.mail(ofProject: id, in: tenant), title: nil, tab: tab)
+            return .projectMail(projectId: id, tab: tab, space: tenant)
+        case .projectMail(let id, let tab, _):
+            guard concerns(id) else { return self }
+            guard let tenant else { return .mailList(MailListStart(projectId: id), title: nil, tab: tab) }
+            return .projectMail(projectId: id, tab: tab, space: tenant)
+        case .projectMailThread(let id, let tab, _):
+            // A conversation does not say which project holds it: only the move of the whole tenant concerns it.
+            guard item.everything else { return self }
+            guard let tenant else {
+                return .mailList(MailListStart(projectId: item.itemId), title: nil, tab: tab)
+            }
+            return .projectMailThread(threadId: id, tab: tab, space: tenant)
         case .pending, .profile, .sleepPlan, .sleepNight, .calendars, .invitations, .projectSharing, .newItem,
              .inbox, .mailThread, .mailFolders, .mailCompose, .sempStatus, .appBlockingSettings, .habits,
              .calendarAgenda:
@@ -69,7 +80,8 @@ extension AppDestination {
             target.space = nil
             return .details(target)
         case .collectionItem, .itemSheet, .notes, .transcript, .sempProjectAgent, .details, .tasks, .collection,
-             .recordings, .space, .sempSpaceRun, .mailList, .projectMailSignals, .pending, .profile, .sleepPlan,
+             .recordings, .space, .sempSpaceRun, .mailList, .projectMail, .projectMailThread, .projectMailSignals,
+             .pending, .profile, .sleepPlan,
              .sleepNight, .calendars, .invitations, .projectSharing, .newItem, .inbox, .mailThread, .mailFolders,
              .mailCompose, .sempStatus, .appBlockingSettings, .habits, .calendarAgenda:
             return self
@@ -118,17 +130,11 @@ extension AppDestination {
                 moved.spaceProject = nil
                 moved.projectId = project.projectId
             }
-        } else {
-            guard item.from == nil, let projectId = start.projectId, projectId == item.itemId,
-                  let tenant = item.to else {
-                return self
-            }
-            moved = Self.mail(ofProject: projectId, in: tenant)
+            return .mailList(moved, title: title, tab: tab)
         }
-        return .mailList(moved, title: title, tab: tab)
-    }
-
-    private static func mail(ofProject projectId: String, in space: String) -> MailListStart {
-        MailListStart(spaceProject: MailSpaceProjectRef(spaceId: space, projectId: projectId))
+        guard item.from == nil, let projectId = start.projectId, projectId == item.itemId, let tenant = item.to else {
+            return self
+        }
+        return .projectMail(projectId: projectId, tab: tab, space: tenant)
     }
 }
