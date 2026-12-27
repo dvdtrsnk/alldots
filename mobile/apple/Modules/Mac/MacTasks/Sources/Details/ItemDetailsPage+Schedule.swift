@@ -16,13 +16,15 @@ extension ItemDetailsPage {
             PropertyRow(title: "details.repeat", symbol: "repeat", tint: .gray) { repeatValue }
             if let lock = state.repeatLock { hint(Text(LocalizedStringKey(lock.hintKey), bundle: .module)) }
             if state.canTrackHabit { habitRow }
-            PropertyRow(title: "details.reminder", symbol: state.reminder.symbol, tint: .orange) { reminderValue }
-            if state.reminder == .alarm { hint(Text("details.reminder.alarmHint", bundle: .module)) }
+            if state.offersReminder {
+                PropertyRow(title: "details.reminder", symbol: state.reminder.symbol, tint: .orange) { reminderValue }
+                if state.reminder == .alarm { hint(Text("details.reminder.alarmHint", bundle: .module)) }
+            }
         }
     }
 
     private var dateValue: some View {
-        PropertyButton(isEmpty: state.date == nil, identifier: MacTasksIdentifiers.detailsDate, action: {
+        PropertyButton(isEmpty: state.date == nil, isReadOnly: !mayEdit, identifier: MacTasksIdentifiers.detailsDate, action: {
             openEditor = .date
         }, label: {
             Text(verbatim: state.date.map { WorkFormatting.longDayLabel($0, today: today) }
@@ -47,7 +49,9 @@ extension ItemDetailsPage {
     }
 
     @ViewBuilder private var taskTime: some View {
-        if state.timeFrom == nil {
+        if !mayEdit {
+            readTimes
+        } else if state.timeFrom == nil {
             PropertyButton(isEmpty: true, identifier: MacTasksIdentifiers.detailsAddTime, action: {
                 send(.setTimed(true))
             }, label: { Text("details.time.add", bundle: .module) })
@@ -71,6 +75,18 @@ extension ItemDetailsPage {
                 removal("tasks.time.remove", MacTasksIdentifiers.detailsRemoveTime) { send(.setTimed(false)) }
             }
         }
+    }
+
+    /// The times of an item the person does not change.
+    @ViewBuilder var readTimes: some View {
+        if let from = state.timeFrom {
+            readValue([from, state.timeTo].compactMap { $0 }.joined(separator: " – "), MacTasksIdentifiers.detailsTimeFrom)
+            lasts
+        }
+    }
+
+    func readValue(_ text: String, _ identifier: String) -> some View {
+        Text(verbatim: text).padding(.horizontal, 7).accessibilityIdentifier(identifier)
     }
 
     /// How long the item is, once it has an end.
@@ -98,7 +114,7 @@ extension ItemDetailsPage {
 
     @ViewBuilder private var repeatValue: some View {
         let title = RepeatRuleFormatting.title(state.repeats, rule: state.repeatRule)
-        if state.repeatLock == nil {
+        if state.repeatLock == nil, mayEdit {
             PropertyButton(isEmpty: state.repeats == .never, identifier: MacTasksIdentifiers.detailsRepeat, action: {
                 openEditor = .repeats
             }, label: { Text(verbatim: title) })
@@ -132,7 +148,15 @@ extension ItemDetailsPage {
         }
     }
 
-    private var reminderValue: some View {
+    @ViewBuilder private var reminderValue: some View {
+        if mayEdit {
+            reminderMenu
+        } else {
+            readValue(state.reminder.title, MacTasksIdentifiers.detailsReminder)
+        }
+    }
+
+    private var reminderMenu: some View {
         Menu {
             Picker(selection: Binding(get: { state.reminder }, set: { send(.setReminder($0)) })) {
                 ForEach(TaskReminder.allCases, id: \.self) { reminder in
@@ -176,17 +200,22 @@ extension ItemDetailsPage {
                 label: Text("details.allDay", bundle: .module),
                 identifier: MacTasksIdentifiers.detailsAllDay
             )
+            .disabled(!mayEdit)
         }
         if !state.allDay {
             PropertyRow(title: "details.time", symbol: "clock", tint: .blue) {
-                TimeField(part: .start, time: state.timeFrom, identifier: MacTasksIdentifiers.detailsTimeFrom) {
-                    if let day = state.date { send(.setStart(date: day, time: $0)) }
+                if mayEdit {
+                    TimeField(part: .start, time: state.timeFrom, identifier: MacTasksIdentifiers.detailsTimeFrom) {
+                        if let day = state.date { send(.setStart(date: day, time: $0)) }
+                    }
+                    Text(verbatim: "–").foregroundStyle(.tertiary)
+                    TimeField(part: .end, time: state.timeTo, identifier: MacTasksIdentifiers.detailsTimeTo) {
+                        send(.setEnd(date: nil, time: $0))
+                    }
+                    lasts
+                } else {
+                    readTimes
                 }
-                Text(verbatim: "–").foregroundStyle(.tertiary)
-                TimeField(part: .end, time: state.timeTo, identifier: MacTasksIdentifiers.detailsTimeTo) {
-                    send(.setEnd(date: nil, time: $0))
-                }
-                lasts
             }
         }
         if let rule = state.repeatRule { seriesRows(rule) }
@@ -196,7 +225,8 @@ extension ItemDetailsPage {
     private var lastDayValue: some View {
         let lastDay = EventSpan.lastDay(state)
         let sameDay = String(localized: "details.lastDay.same", bundle: .module)
-        return PropertyButton(isEmpty: lastDay == nil, identifier: MacTasksIdentifiers.detailsLastDay, action: {
+        return PropertyButton(
+            isEmpty: lastDay == nil, isReadOnly: !mayEdit, identifier: MacTasksIdentifiers.detailsLastDay, action: {
             openEditor = .lastDay
         }, label: {
             Text(verbatim: lastDay.map { WorkFormatting.longDayLabel($0, today: today) } ?? sameDay)
@@ -210,6 +240,21 @@ extension ItemDetailsPage {
     }
 
     @ViewBuilder private var placeValue: some View {
+        if mayEdit {
+            placeField
+        } else {
+            readValue(state.place, MacTasksIdentifiers.detailsPlace)
+                .textSelection(.enabled)
+        }
+        if let link = PlaceLink.url(in: state.place) {
+            Link(destination: link) { Image(systemName: "arrow.up.right.square") }
+                .macButton(.icon)
+                .macHelp(Text("details.place.open", bundle: .module))
+                .accessibilityIdentifier(MacTasksIdentifiers.detailsOpenPlace)
+        }
+    }
+
+    private var placeField: some View {
         WritingField(
             text: typed(.place),
             placeholder: String(localized: "details.place", bundle: .module),
@@ -226,12 +271,6 @@ extension ItemDetailsPage {
         .padding(.horizontal, 7)
         .padding(.vertical, 5)
         .macRow(isSelected: placeHasFocus)
-        if let link = PlaceLink.url(in: state.place) {
-            Link(destination: link) { Image(systemName: "arrow.up.right.square") }
-                .macButton(.icon)
-                .macHelp(Text("details.place.open", bundle: .module))
-                .accessibilityIdentifier(MacTasksIdentifiers.detailsOpenPlace)
-        }
     }
 
     /// How the event's series repeats, and the day it ends, which can be set or removed here; a series cannot end
@@ -244,9 +283,13 @@ extension ItemDetailsPage {
                 .accessibilityIdentifier(MacTasksIdentifiers.detailsRepeat)
         }
         PropertyRow(title: "details.repeatEnd", symbol: "calendar.badge.checkmark", tint: .gray) {
-            PropertyButton(isEmpty: state.seriesEnd == nil, identifier: MacTasksIdentifiers.detailsRepeatEnd, action: {
+            PropertyButton(
+                isEmpty: state.seriesEnd == nil,
+                isReadOnly: !mayEdit,
+                identifier: MacTasksIdentifiers.detailsRepeatEnd,
+                action: {
                 openEditor = .seriesEnd
-            }, label: {
+                }, label: {
                 Text(verbatim: state.seriesEnd.map { WorkFormatting.longDayLabel($0, today: today) }
                     ?? String(localized: "details.repeatEnd.never", bundle: .module))
             })

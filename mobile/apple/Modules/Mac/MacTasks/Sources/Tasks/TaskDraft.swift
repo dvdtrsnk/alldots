@@ -1,4 +1,5 @@
 import CoreKit
+import Foundation
 
 /// What a task's card holds while it is open: what the person typed and picked. Leaving the card sends the whole draft
 /// as a new task, or what differs from the task the card was opened on.
@@ -12,6 +13,9 @@ struct TaskDraft: Equatable {
     var timeTo: String?
     var projectId: String?
     var flagged = false
+    /// The people picked for a task of a shared project; `nil` keeps those it has, and for a new task gives it to
+    /// the person who makes it.
+    var assignees: [String]?
 
     // MARK: - Init
     /// The card of a new task, holding the day and the project the list presets.
@@ -57,6 +61,32 @@ struct TaskDraft: Equatable {
         }
     }
 
+    /// Puts the task to another project. People picked for it belong to the tenant `from`, and go with a move to
+    /// another one, which assigns the task itself.
+    mutating func setProject(_ id: String?, from: String?, to: String?) {
+        if from != to { assignees = nil }
+        projectId = id
+    }
+
+    // MARK: - Assignees
+    /// The people the picker opens with: the picked ones, else those of `row`, and of a new task the person.
+    func chosenAssignees(of row: TaskRow?, me: String?) -> [String] {
+        if let assignees { return assignees }
+        if let row { return row.assignees.map(\.userId) }
+        return me.map { [$0] } ?? []
+    }
+
+    /// What the card says about them; `nil` for nobody.
+    func assigneesTitle(of row: TaskRow?) -> String? {
+        if assignees == nil, row == nil { return String(localized: "tasks.editor.assignees.me", bundle: .module) }
+        let ids = assignees ?? row?.assignees.map(\.userId) ?? []
+        guard let first = ids.first else { return nil }
+        if ids.count == 1, let known = row?.assignees.first(where: { $0.userId == first }) {
+            return MemberWords.label(known)
+        }
+        return String(localized: "tasks.editor.assignees.count \(ids.count)", bundle: .module)
+    }
+
     /// The start time of the task; its end stays and is dropped by the shared layer when it no longer follows.
     mutating func setTime(_ time: String?) {
         timeFrom = time
@@ -74,7 +104,8 @@ struct TaskDraft: Equatable {
             timeFrom: timeFrom,
             projectId: projectId,
             flagged: flagged,
-            openDetails: openDetails
+            openDetails: openDetails,
+            assignees: assignees
         )
     }
 
@@ -87,6 +118,10 @@ struct TaskDraft: Equatable {
         if date != row.date || timeFrom != row.timeFrom || timeTo != row.timeTo {
             actions.append(.reschedule(taskId: row.id, date: date, timeFrom: timeFrom, timeTo: timeTo))
         }
+        if let assignees, Set(assignees) != Set(row.assignees.map(\.userId)) {
+            actions.append(.setAssignees(taskId: row.id, userIds: assignees))
+        }
+        // Last: the people above are of the tenant the task leaves.
         if projectId != row.projectId { actions.append(.moveToProject(taskId: row.id, projectId: projectId)) }
         return actions
     }
