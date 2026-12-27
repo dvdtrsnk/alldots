@@ -150,6 +150,20 @@ class HttpSharedCopiesRepositoryTest {
         assertNull(repository.spacesShowing("original"))
     }
 
+    @Test fun `current copies never uses a kept answer when the server is offline`() = runTest {
+        val store = OfflineStore(newTestDirectory(), StandardTestDispatcher(testScheduler))
+        val layer = OfflineLayer(store, backgroundScope)
+        val server = ScriptedTenants(layer)
+        val account = accountKey(StoredSession("https://s.example", "tok"))
+        val path = "/api/shared-projects/copies"
+        val key = ApiRequest(HttpMethod.Get, path).key()
+        store.answers.keep(account, key, KeptAnswer(200, """{"copies":[]}""", null))
+        layer.observed(UNANSWERED)
+        server.unreachable = true
+        assertTrue(server.api.send(HttpMethod.Get, path) is ApiResponse.Success)
+        assertNull(server.shared.copies.current())
+    }
+
     @Test fun `creating a record requires its database and learns its personal tenant`() = runTest {
         val reads = HttpCollectionReads(server.apiOf(Tenant.Personal))
         val item = reads.item("ada", emptyList()).value()

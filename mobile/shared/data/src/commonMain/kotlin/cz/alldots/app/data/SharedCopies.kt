@@ -49,11 +49,13 @@ internal class SharedCopies(private val api: AuthenticatedApi, private val state
     @OptIn(ExperimentalAtomicApi::class)
     suspend fun current(): CopyList? {
         val state = states.of(Tenant.Personal)
-        return read()?.also(state.copies::store)
+        return read(serverOnly = true)?.also(state.copies::store)
     }
 
-    private suspend fun read(): CopyList? {
-        val read = api.send(HttpMethod.Get, "/api/shared-projects/copies").decodeEveryField<CopiesDto>()
+    private suspend fun read(serverOnly: Boolean = false): CopyList? {
+        val response = if (serverOnly) api.readFromServer("/api/shared-projects/copies")
+        else api.send(HttpMethod.Get, "/api/shared-projects/copies")
+        val read = response.decodeEveryField<CopiesDto>()
         return (read as? RepositoryResult.Content)?.let { CopyList(it.value.copies) }
     }
 
