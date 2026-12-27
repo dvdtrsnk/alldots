@@ -4,6 +4,7 @@ import cz.alldots.app.core.InMemorySessionStorage
 import cz.alldots.app.core.ItemKind
 import cz.alldots.app.core.StoredSession
 import cz.alldots.app.core.TasksTab
+import cz.alldots.app.data.OfflineLayer
 import cz.alldots.app.presentation.HabitsPhase
 import cz.alldots.app.presentation.ItemDetailsPhase
 import cz.alldots.app.presentation.ItemPhase
@@ -169,20 +170,35 @@ class SharedTasksLiveSDKTest {
     private val directory = Files.createTempDirectory("shared-tasks-live").toFile()
     private val copies = mutableListOf<File>()
     private val closers = mutableListOf<() -> Unit>()
+    private val sdks = mutableListOf<HomeSDK>()
+    private val activeDirectories = mutableSetOf<File>()
 
     // One thread, with the real clock: reads sent in one batch are collected for a real moment.
     @BeforeTest fun installMain() = Dispatchers.setMain(Dispatchers.Default.limitedParallelism(1))
 
     @AfterTest fun tearDown() {
-        closers.forEach { it() }
+        shutDown()
         Dispatchers.resetMain()
         server.stop()
         directory.deleteRecursively()
         copies.forEach { it.deleteRecursively() }
     }
 
+    private fun shutDown() {
+        runBlocking { sdks.forEach { it.sync.stopAndJoin() } }
+        closers.forEach { it() }
+        runBlocking { activeDirectories.forEach { OfflineLayer.shared(it.path).closeForTesting() } }
+        sdks.clear()
+        closers.clear()
+        activeDirectories.clear()
+    }
+
     private fun sdk(data: File, offersSpaces: Boolean = true) =
         HomeSDK(sessionStorage = storage, dataDirectory = data.path, offersSpaces = offersSpaces)
+            .also {
+                sdks += it
+                activeDirectories += data
+            }
 
     /** The layer is one per directory and process, so a relaunch is another process over a copy of what is kept. */
     private fun relaunched(from: File): File = File("${directory.path}-${copies.size}").also {
@@ -243,6 +259,7 @@ class SharedTasksLiveSDKTest {
             online.onAction(TasksAction.MoveToProject(SHARED_TASK, OWN_PROJECT))
             online.shown { it.move.failure != null || it.move.refusal != null }
 
+            shutDown()
             val restarted = relaunched(directory)
             // Whose day a task is in is told by the person's id, which the kept session holds.
             val list = sdk(restarted).resumed().list()
@@ -255,6 +272,7 @@ class SharedTasksLiveSDKTest {
 
             server.start()
             server.requests.clear()
+            shutDown()
             val back = sdk(relaunched(restarted))
             back.list()
             until({ "the queue replayed" }) {

@@ -10,6 +10,7 @@ import io.ktor.websocket.Frame
 import io.ktor.websocket.readText
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -131,6 +132,13 @@ class SyncSocket internal constructor(
     fun stop() {
         job?.cancel()
         job = null
+    }
+
+    /** Stops the socket and waits for its work to finish. */
+    suspend fun stopAndJoin() {
+        val running = job
+        job = null
+        running?.cancelAndJoin()
     }
 
     private suspend fun run() {
