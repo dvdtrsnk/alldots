@@ -144,20 +144,30 @@ export async function enableTaskHabit(
   return { seriesId: input.seriesId, enabledOn: input.today, endedOn: null, epochs };
 }
 
-/** Ends the member's own habit. Call holding the series row lock. A series that is no habit of theirs is left alone. */
-export async function endTaskHabit(client: PoolClient, userId: string, seriesId: string, today: string): Promise<void> {
-  await client.query(
+/**
+ * Ends the member's own habit and returns whether one ran. Call holding the series row lock. A series that is no habit
+ * of theirs is left alone.
+ */
+export async function endTaskHabit(
+  client: PoolClient,
+  userId: string,
+  seriesId: string,
+  today: string,
+): Promise<boolean> {
+  const result = await client.query(
     "UPDATE task_habits SET ended_on = $3::date WHERE user_id = $1::uuid AND series_id = $2::uuid AND ended_on IS NULL",
     [userId, seriesId, today],
   );
+  return (result.rowCount ?? 0) > 0;
 }
 
-/** Ends everybody's habit of a series that stops. Call holding the series row lock. */
-export async function endTaskHabitsOfSeries(client: PoolClient, seriesId: string, today: string): Promise<void> {
-  await client.query("UPDATE task_habits SET ended_on = $2::date WHERE series_id = $1::uuid AND ended_on IS NULL", [
-    seriesId,
-    today,
-  ]);
+/** Ends everybody's habit of a series that stops; returns how many ran. Call holding the series row lock. */
+export async function endTaskHabitsOfSeries(client: PoolClient, seriesId: string, today: string): Promise<number> {
+  const result = await client.query(
+    "UPDATE task_habits SET ended_on = $2::date WHERE series_id = $1::uuid AND ended_on IS NULL",
+    [seriesId, today],
+  );
+  return result.rowCount ?? 0;
 }
 
 /**

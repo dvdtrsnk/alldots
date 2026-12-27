@@ -61,8 +61,7 @@ export async function applyMemberDay(
     const visibility = properties[TIMELINE_VISIBILITY_KEY];
     const assignees = assigneesOf(properties.assignees);
     const shown =
-      visibility === "shown" ||
-      (visibility !== "hidden" && (assignees.length === 0 || assignees.includes(memberId)));
+      visibility === "shown" || (visibility !== "hidden" && (assignees.length === 0 || assignees.includes(memberId)));
     return shown ? properties : undefined;
   };
 
