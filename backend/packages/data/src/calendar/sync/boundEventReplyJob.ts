@@ -14,7 +14,6 @@ import { getDatabaseByModuleId } from "../../chokePoint/databasesStore.js";
 import { getItemById } from "../../chokePoint/itemsStore.js";
 import { getPropertyByKey } from "../../chokePoint/propertiesStore.js";
 import { withTransaction } from "../../db/pool.js";
-import { getCalendarClock } from "../../calendarTime.js";
 import { listMemberValues } from "../../personalValues/memberPropertyValuesStore.js";
 import { EVENTS_MODULE_ID } from "../../seed/tenDatabaseKeys.js";
 import { hasActivePersonalTenant, inPersonalTenantScopeOf } from "../../tenancy/userTenants.js";
@@ -27,7 +26,6 @@ import {
   CalendarSyncWriteUnsupportedError,
   type CalendarSyncAdapterRegistry,
   type InvitationResponse,
-  type SeriesOccurrence,
 } from "./adapter.js";
 import { CALENDAR_SYNC_ADAPTERS } from "./adapters/index.js";
 import { enqueueCalendarAccountSync } from "./calendarAccountSyncEnqueue.js";
@@ -35,7 +33,7 @@ import { failureRecordOf, openCalendarSyncAdapter, recordCalendarAccountFailure 
 import { getBoundEventRemoteStateOfSpaceEvent, resolveCalendarSyncIds } from "./calendarSyncStore.js";
 import { BOUND_EVENT_RESPONSE_PROPERTY_KEY } from "./boundEventReplyHooks.js";
 import { endpointOf } from "./eventPushEndpoint.js";
-import { occurrenceRecurrenceIdSchema } from "./invitationRespondJob.js";
+import { occurrenceRecurrenceIdSchema, seriesOccurrence } from "./invitationRespondJob.js";
 import { accountOwnAddresses } from "./syncedInvitations.js";
 
 /** The deadline of the provider call. */
@@ -211,14 +209,9 @@ async function planReply(client: PoolClient, target: ReplyTarget) {
     endpoint,
     ref: { remoteId: state.remoteId, href: state.href, etag: state.etag },
     attendeeEmails: await accountOwnAddresses(client, endpoint.account.accountItemId, account?.properties ?? {}),
-    occurrence: await occurrenceOf(client, target),
+    occurrence:
+      target.recurrenceId === undefined
+        ? undefined
+        : await seriesOccurrence(client, target.recurrenceId, target.seriesTimeZone),
   };
-}
-
-/** The occurrence in its series' zone: the series Event's own, else the member's tenant's; none for an all-day series. */
-async function occurrenceOf(client: PoolClient, target: ReplyTarget): Promise<SeriesOccurrence | undefined> {
-  const { recurrenceId, seriesTimeZone } = target;
-  if (recurrenceId === undefined) return undefined;
-  if (!recurrenceId.includes("T")) return { recurrenceId, timeZone: null };
-  return { recurrenceId, timeZone: seriesTimeZone ?? (await getCalendarClock(client)).zone };
 }

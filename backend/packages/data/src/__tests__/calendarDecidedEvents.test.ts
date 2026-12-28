@@ -158,11 +158,8 @@ describe("an Event whose meeting has guests", () => {
     });
   });
 
-  it.each([
-    ["a member without a binding", "b", "calendar_event_locked"],
-    ["the member of the source", "a", "conflict"],
-  ] as const)("takes no change of its guests through the space from %s", async (_who, name, code) => {
-    const person = world[name];
+  it("takes no change of its guests through the space from a member without a binding", async () => {
+    const person = world.b;
     await expect(
       kit.as(world, person, () =>
         createChangeEventInviteesRouteHandler(pool)({
@@ -171,7 +168,7 @@ describe("an Event whose meeting has guests", () => {
           identity: { user: { id: person.userId } },
         }),
       ),
-    ).rejects.toMatchObject({ code });
+    ).rejects.toMatchObject({ code: "calendar_event_locked" });
     expect((await queuedJobs(admin)).filter((job) => /Attendees/i.test(job.task))).toEqual([]);
   });
 

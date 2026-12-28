@@ -14,12 +14,13 @@ import { movedOriginalStart, repointPatch } from "../../calendar/eventSeriesFutu
 import { randomUUID } from "node:crypto";
 import { logger } from "../../calendar/logger.js";
 import type { PoolClient } from "pg";
-import { endBindingsOfSpace } from "../../calendar/calendarBindingStore.js";
+import { endBindingsOfSpace, lockSourceRows } from "../../calendar/calendarBindingStore.js";
 import { EVENT_RECURRENCE_ID_PROPERTY_KEY } from "../../calendar/syncedEventKeys.js";
 import { isOwnCalendar } from "../../calendar/calendarRowHooks.js";
 import { deleteEventCalendarFacts } from "../../calendar/eventCalendarFactsStore.js";
 import { EVENT_SERIES_ID_PROPERTY_KEY, SUBSCRIBED_EVENT_KEY_PROPERTY_KEY } from "../../calendar/eventOccurrenceId.js";
 import { takeSharedCompanions } from "../../calendar/sharedCompanionEvents.js";
+import { hasWaitingBoundAttendeesChange } from "../../calendar/sync/boundAttendeesChangeQueue.js";
 import { takeBoundEventPushes, type TakenBoundEventPush } from "../../calendar/sync/boundEventPushStore.js";
 import { deleteSyncRecordsOfItems } from "../../calendar/sync/boundEventSyncRecordStore.js";
 import { enqueueCalendarEventPush } from "../../calendar/sync/calendarAccountSyncEnqueue.js";
@@ -93,6 +94,12 @@ export async function takeEventsBack(
     client,
     events.map((event) => event.id),
   );
+  // A request that changes guests holds the source rows while it queues its job, so the job is looked for under them.
+  const masterIds = [...new Set(events.map((event) => event.masterId))];
+  await lockSourceRows(client, transfer.spaceTenantId, masterIds);
+  for (const masterId of masterIds) {
+    if (await hasWaitingBoundAttendeesChange(client, masterId)) throw new NotPreparedError("a change of guests waits");
+  }
   const bindings = new Map<string, OwnBinding>();
   for (const binding of await endBindingsOfSpace(client, transfer.spaceTenantId)) {
     if (binding.userId !== transfer.ownerUserId) continue;

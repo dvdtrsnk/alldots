@@ -200,7 +200,11 @@ event_item_id, space_tenant_id, space_event_id)`: an offer to merge a personal E
   Inbox card into a space do, uses transactions in the person's personal tenant and in the space, each in its own scope,
   never one transaction over both. There is one exception: the move of a project between its owner's personal tenant and
   the space it has of its own is one transaction over both, because the project must be in exactly one of them at every
-  moment. Only `moveBetweenOwnTenants` opens it (_Scope API_), and both tenants belong to the same person.
+  moment. Only `moveBetweenOwnTenants` opens it (_Scope API_), and both tenants belong to the same person. The same
+  transaction, and no other, is permitted for the move of a single item (direction `item`): between the personal tenant
+  of the person who moves it and a space that they own or move into as an active editor, or from one space they own to
+  another with their personal tenant in between. It must take every tenant from the locked transfer, hold the person's
+  right in each under lock and enter each once.
 - A card confirmed into a space, and its reopen, start and end in the personal tenant with the space in between
   (_Confirming a card into a space_ in `domain-mail-and-inbox.md`). The first confirmation takes the space from the body;
   the settle job, a repeated confirmation and the reopen take it from the card, a row of the user's own personal tenant,
@@ -590,6 +594,7 @@ The rules:
   the project leaves, `writeHalf` in that of the one it comes to. Each half is a managed transaction of its own tenant:
   what the first registered for the end of its transaction has run before the tenant changes, so a job, a search document
   or a callback never belongs to the other one. Every statement runs as the ordinary role and sees the rows of one tenant.
+  This is how a whole project moves; what is permitted for a single item is stated in _Tenant kinds and memberships_.
 - Use `AsyncLocalStorage.run` only, never `enterWith`, which would leak the scope into the
   surrounding async context.
 - `enforceTenantScope(site)` runs at every database access site. When `ALLDOTS_TENANT_SCOPE` is unset,
@@ -619,7 +624,7 @@ system):
   connection.
 
 The transaction of `moveBetweenOwnTenants` begins in a system scope and is the only one in which the setting changes: it is
-set to the tenant of each half right before the half, so it changes from one tenant to the other once. No other code
+set to the tenant of each half right before the half, so no tenant is entered twice. No other code
 outside `pool.ts` sets `app.tenant_id`, which `moveBetweenOwnTenants.test.ts` checks in the sources.
 
 In a scope with a member each of these also re-reads the membership (see [Requests in a space](#requests-in-a-space)).
@@ -727,6 +732,10 @@ Only these sources may supply a tenant identity:
 - the space id in the job that refreshes a shown companion event (`calendar/sharedCompanionJob.ts`), stored in a
   `shared_companion_events` row of the user's own tenant, once that user's `owner` membership in the space has been
   read, in the space's transaction too;
+- the user id in the payload of a job a space queues for one member's account (`calendarBoundEventReply`,
+  `calendarBoundAttendeesChange`), stamped by the server with that member's own write or request; the job opens the
+  personal tenant of that user alone, and `calendarBoundAttendeesChange` reads their membership and binding in the
+  space first;
 - the space id in a job of a meeting reached by mail (`calendar/sharedEventMailJob.ts`) and in its invitation job,
   queued by the server with the write that caused it, once the active membership of the tenant's user in it has been
   read, before the space is entered and, for what is written there, in the space's transaction too. The facts, adoption
@@ -774,8 +783,8 @@ A request names a space through the space-scoped path `/api/spaces/<id>/api/<res
 /api/events/:id/people/:personId/invite` are `write` and serve a meeting whose guests were invited by mail alone, any
   other Event answering 404; `GET
 /api/calendar/events/:id/attendance` and `POST .../attendance/respond` are `read`, and `POST
-.../attendance/invitees` is `write` and refuses there everybody but the user whose mailbox invited the guests of
-  such a meeting. A space project's runs are any
+.../attendance/invitees` is `write`: a meeting whose guests were invited by mail takes it from that user alone, any
+  other Event from who may change its guests (*Who changes the guests*, `domain-calendar-tasks-and-media.md`). A space project's runs are any
   member's to read (`GET /api/agent-runs?projectItemId=` and `GET /api/agent-runs/:id`, `read`); their steps and retry
   (`GET /api/agent-runs/:id/steps`, `POST /api/agent-runs/:id/retry`), the four approval request routes and a project's
   database grants (`GET` and `PATCH /api/projects/:id/database-grants`) are `owner`, as are the space's MCP servers
@@ -912,7 +921,7 @@ decides what is pushed is always their own, read in their personal tenant.
 - Queued tenant jobs of a non-active tenant complete as no-ops. That is the status of the job's own tenant: a job that
   goes on in another user's personal tenant to use their account reads that tenant's status itself first
   (`hasActivePersonalTenant`, `tenancy/userTenants.ts`). The bound event push then leaves its change waiting and the
-  bound event reply gives its answer up, both without a provider call.
+  bound event reply and the bound change of guests give their answer and change up, all without a provider call.
 
 ### Queue lanes and job keys
 
