@@ -54,6 +54,19 @@ Exact changes:
 - ````` - mobile/scripts/architecture-policy.json, mobile/docs/architecture.md ````` became ````` - mobile/shared/{data,presentation} with their tests (`MergedCollectionReads`: the rows of the shared projects under the person's own "Mail"; `MeetingState.invitedNames`), mobile/apple/Modules/Core/CoreKit with its tests (the same field)⏎- mobile/scripts/architecture-policy.json, mobile/docs/architecture.md `````
 - ````` does the Mac beside it. ````` became ````` does the Mac after it. `````
 
+## The name of a refused new item (2026-12-28)
+
+Question: the sheet for a new item closes before the answer, so a refusal lost the typed name. Agreed by the controller.
+
+- **The list keeps the name for its next New sheet** (chosen).
+- *The sheet waits for the answer* is rejected: it would hold up every new item.
+- *Losing it* is rejected: nothing typed is lost on a refusal.
+
+Exact changes:
+
+- ````` After "Cancel" the record stays the person's own, without a link to the project. ````` became ````` After "Cancel" the record stays the person's own, without a link to the project.⏎- A refused new item of a list keeps its typed name for the next New sheet of that list (`CollectionViewModel.refusedName`, `NewItemSheet.initialName`). `````
+- ````` asks, with each of the three answers. ````` became ````` asks, with each of the three answers.⏎- `CollectionViewModelTests`: after a refused new item its typed name is there for the next New sheet of that list; the next try to create one clears it. `````
+
 ## Actor and model
 
 Actor: claude-delegated-by-david, in thr_i2njp3g943 for the controller thr_47nas5ebvw. Model: claude-opus-5-6. Date: 2026-12-28.
@@ -61,3 +74,5 @@ Actor: claude-delegated-by-david, in thr_i2njp3g943 for the controller thr_47nas
 Actor of *The hand trial and what could not be tried*: the same, 2026-12-28.
 
 Actor of *Whose record it is without a name, and the shared layer*: the same, 2026-12-28.
+
+Actor of *The name of a refused new item*: the same, 2026-12-28.
