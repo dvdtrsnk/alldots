@@ -23,6 +23,10 @@ import {
   TRANSCRIPTS_MODULE_ID,
 } from "../seed/tenDatabaseKeys.js";
 import { getSpaceProject } from "../tenancy/spaceProfilesStore.js";
+import { loadRelationEdgeContext } from "../chokePoint/relationEdgeContext.js";
+import { getRelationDefinition } from "../chokePoint/relationsStore.js";
+import { SYSTEM_WRITER } from "../chokePoint/writerKind.js";
+import { projectTreeEdgeWriteHook } from "../projects/projectTreeGuard.js";
 import { readTranscriptionSourceFileItemId } from "../transcription/transcriptionJob.js";
 import { listCopies } from "./copiesStore.js";
 import { insertEdges } from "./parts/edges.js";
@@ -462,12 +466,23 @@ export async function attachToProject(
   members: ItemSet["members"],
 ): Promise<void> {
   const schema = await readSystemSchema(client);
-  await insertEdges(
-    client,
-    members.map((moved) => {
-      const { definitionId, member } = containmentColumns(schema, moved.kind);
-      const [itemA, itemB] = member === "item_a" ? [moved.id, projectId] : [projectId, moved.id];
-      return { id: randomUUID(), definitionId, itemA, itemB, metadata: "{}" };
-    }),
-  );
+  const edges = members.map((moved) => {
+    const { definitionId, member } = containmentColumns(schema, moved.kind);
+    const [itemA, itemB] = member === "item_a" ? [moved.id, projectId] : [projectId, moved.id];
+    return { kind: moved.kind, id: randomUUID(), definitionId, itemA, itemB, metadata: "{}" };
+  });
+  // The edges are inserted beside the choke point, so the guard of the project tree is asked here.
+  for (const edge of edges.filter(({ kind }) => kind === "project")) {
+    const definition = await getRelationDefinition(client, edge.definitionId);
+    if (definition === null) continue;
+    await projectTreeEdgeWriteHook({
+      client,
+      edgeContext: await loadRelationEdgeContext(client, definition.propertyIdA),
+      callerItemId: edge.itemA,
+      targetItemId: edge.itemB,
+      writer: SYSTEM_WRITER,
+      checkOnly: true,
+    });
+  }
+  await insertEdges(client, edges);
 }

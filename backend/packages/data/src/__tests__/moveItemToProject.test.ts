@@ -414,6 +414,21 @@ describe("what goes with the item that is moved in", () => {
     },
   );
 
+  it.each([
+    { levels: 9, moved: true },
+    { levels: 10, moved: false },
+  ])("moves a tree of $levels levels under a shared project only within the depth of the tree", async (tree) => {
+    const { owner, root: project, shared } = await sharedProject();
+    const chain = await owner.world.newChain(tree.levels);
+
+    await movedIn(owner, chain[0]!, project).catch((error: unknown) => {
+      if (tree.moved) throw error;
+    });
+
+    const holder = tree.moved ? shared.spaceId : owner.tenantId;
+    for (const id of chain) expect(await tenantsOf(id), id).toEqual([holder]);
+  });
+
   it("takes the whole series of events when one day of it is named", async () => {
     const { owner, root: project, shared } = await sharedProject();
     const series = await item(owner, "events", {
