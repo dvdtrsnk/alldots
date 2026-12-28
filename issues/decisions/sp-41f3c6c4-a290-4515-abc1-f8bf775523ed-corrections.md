@@ -52,9 +52,9 @@ Two questions of the implementer (thr_fat2vjbe4j) after the review of its pull r
 Exact changes in `issues/items/sp-41f3c6c4-a290-4515-abc1-f8bf775523ed.md`:
 
 - ````` The same for `threadProjectFromCompany`. ````` became ````` `threadProjectFromCompany` assigns nothing either; the suggestion of a new thread is written by the triage, a company or project linked later writes none. `````
-- ````` the value from the moment of the move stays until a newer contact. ````` became ````` the value from the moment of the move stays until a newer contact, except in the recompute of the app-module switch, which takes a hidden recording's date away. `````
+- ````` the value from the moment of the move stays until a newer contact. ````` became ````` the value from the moment of the move stays until a newer contact, except in the recompute of the app-module switch, which takes a hidden recording's date away. That recompute, queued for the people of a transcript when the transcripts module is switched off or on, computes from the sources it can see, so it may move the date back also when the date came from a shared event. `````
 - ````` a new mail from its domain gets no project and a suggestion of the shared one, and nobody else sees it; with none shared it behaves as today. ````` became ````` a new mail from its domain gets no project and, from the triage, a suggestion of the shared one, and nobody else sees it; with none shared it behaves as today. A thread that gets the company later gets neither a project nor a suggestion. `````
-- ````` - The last contact of a person does not go back when their only event is shared. ````` became ````` - The last contact of a person does not go back when their only event is shared, nor in a recompute that a write or the daily sweep queues later. When the module of transcripts is switched off, the date a hidden recording gave goes, as today. `````
+- ````` - The last contact of a person does not go back when their only event is shared. ````` became ````` - The last contact of a person does not go back when their only event is shared, nor in a recompute that a write or the daily sweep queues later. The recompute of the switch of the transcripts module takes the date a hidden recording gave away, as today, and need not keep one that came from a shared event. `````
 
 ## Actor and model
 
