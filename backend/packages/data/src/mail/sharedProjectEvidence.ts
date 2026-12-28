@@ -1,6 +1,6 @@
-// What in a person's own tenant points from a mail thread to a shared project: the people and companies of theirs that
-// have a copy or a pointer there, and the mail signals parked for it. The space is not read, so a shared project counts
-// whatever its status. A thread one of these points at is given to no personal project.
+// What in a person's own tenant points from a mail thread to a shared project: the thread's links to it, the people and
+// companies of theirs that have a copy or a pointer there, and the mail signals parked for it. The space is not read,
+// so a shared project counts whatever its status. A thread one of these points at is given to no personal project.
 import type { PoolClient } from "pg";
 import { z } from "zod";
 import { getTenantKind } from "../auth/usersStore.js";
@@ -8,6 +8,7 @@ import { getDatabaseByKey } from "../chokePoint/databasesStore.js";
 import { getPropertyByKey } from "../chokePoint/propertiesStore.js";
 import { getRelationDefinitionByPropertyId, listRelationsForItem, otherSide } from "../chokePoint/relationsStore.js";
 import { listParkedRows } from "../projectTransfer/parkedRowsStore.js";
+import { listMailThreadLinks } from "../projectTransfer/personalSpaceLinksStore.js";
 import { THREADS_MODULE_ID } from "../seed/emailModuleKeys.js";
 import { COMPANIES_MODULE_ID, PEOPLE_MODULE_ID } from "../seed/tenDatabaseKeys.js";
 import { memberSpaceIds } from "./mailThreadSpaceLinksStore.js";
@@ -107,7 +108,9 @@ export async function sharedSpacesOfThread(client: PoolClient, threadItemId: str
   const member = await memberSpaceIds(client);
   if (member.size === 0) return [];
   const spaceIds = [...member];
-  const found = new Set<string>();
+  const found = new Set(
+    (await listMailThreadLinks(client, { threadItemIds: [threadItemId] })).map((link) => link.spaceId),
+  );
   const entries = await listEntriesOfSpaces(client, spaceIds);
   const companies = new Set(await companyIdsOfThread(client, threadItemId));
   for (const entry of entries) if (companies.has(entry.item_id)) found.add(entry.space_id);
