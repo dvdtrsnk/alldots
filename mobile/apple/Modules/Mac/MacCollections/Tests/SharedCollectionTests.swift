@@ -78,19 +78,6 @@ final class SharedCollectionTests: XCTestCase {
         }
     }
 
-    func testNoNewHealthRecordIsOfferedInASharedProject() {
-        for (key, spaceId, isOffered) in [("healthRecords", "s", false), ("healthRecords", nil, true),
-                                          ("books", "s", true)] {
-            let state = CollectionState(
-                header: CollectionHeader(
-                    databaseId: "db", key: key, name: key, icon: nil, color: nil, searchPlaceholder: nil
-                ),
-                canCreate: true
-            )
-            XCTAssertEqual(state.offersCreation(in: spaceId), isOffered, "\(key) \(spaceId ?? "-")")
-        }
-    }
-
     // MARK: - Helpers
     private func page(_ state: CollectionState) -> SharedPageHost {
         let models = ScriptedScreenModelFactory()

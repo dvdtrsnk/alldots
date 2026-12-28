@@ -54,6 +54,8 @@ private extension CalendarEditorView {
     var state: ItemDetailsState { store.state }
     var isEvent: Bool { editor.kind == .event }
     var canEdit: Bool { item.isEditable(in: state) }
+    /// What the event's calendar does not hold stays with the person while the calendar decides about the event.
+    var canEditOwn: Bool { canEdit || (state.calendarLock != nil && !state.readOnly) }
 
     var content: some View {
         VStack(spacing: 0) {
@@ -63,6 +65,13 @@ private extension CalendarEditorView {
                     Divider()
                     if isEvent {
                         CalendarEventSchedule(state: state, send: editor.send).disabled(!canEdit)
+                        if let lock = state.calendarLock {
+                            Text(verbatim: lock.macText)
+                                .font(MacTypography.caption)
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .accessibilityIdentifier(MacCalendarIdentifiers.editorLock)
+                        }
                         // The alert and the travel time of an item of a shared project are each person's own.
                         CalendarEventOptions(
                             state: state, canEdit: canEdit, hasOwnValues: item.spaceId != nil, send: editor.send
@@ -70,8 +79,8 @@ private extension CalendarEditorView {
                     } else {
                         CalendarTaskSchedule(state: state, send: editor.send).disabled(!canEdit)
                     }
-                    CalendarProjectRow(state: state, send: editor.send) { open($0) }.disabled(!canEdit)
-                    if !state.people.isEmpty || state.company != nil { relations.disabled(!canEdit) }
+                    CalendarProjectRow(state: state, send: editor.send) { open($0) }.disabled(!canEditOwn)
+                    if !state.people.isEmpty || state.company != nil { relations.disabled(!canEditOwn) }
                     if let attendance = state.attendance {
                         Divider()
                         CalendarAttendanceView(attendance: attendance, editor: editor)

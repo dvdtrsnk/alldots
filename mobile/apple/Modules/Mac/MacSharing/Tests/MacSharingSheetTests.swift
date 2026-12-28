@@ -54,6 +54,69 @@ final class MacSharingSheetTests: XCTestCase {
         }
     }
 
+    func testEventsInTheWayAreListedAndNothingCanBeTriedAgain() async throws {
+        let events = [BlockingEvent(id: "e1", name: "Standup", date: "2026-12-30"), BlockingEvent(id: "e2")]
+        for obstacle in [ProjectTransferObstacle.eventsNotSaved, .calendarSignIn] {
+            let block: ProjectSharingBlock = obstacle == .calendarSignIn ? .calendarSignIn : .eventsNotSaved
+            let states = [
+                ProjectSharingState(phase: .preview, blocked: block, blockedEvents: events),
+                ProjectSharingState(
+                    phase: .none, failedTransfer: .share, obstacle: obstacle, obstacleEvents: events,
+                    hasEventsInTheWay: true
+                ),
+                ProjectSharingState(
+                    phase: .shared, failedTransfer: .return, obstacle: obstacle, obstacleEvents: events,
+                    hasEventsInTheWay: true
+                )
+            ]
+            for state in states {
+                let sheet = ShownSheet(session(state))
+                let rows = events.map { ids.blockedEventPrefix + $0.id }
+                try await eventually { rows.allSatisfy { sheet.identifiers.contains($0) } }
+                let hidden = [ids.continue, ids.confirm, ids.retry, ids.email]
+                XCTAssertTrue(Set(sheet.identifiers).isDisjoint(with: hidden), "\(obstacle) \(state.phase)")
+                sheet.close()
+            }
+        }
+    }
+
+    func testAFailedEndAsksForTheSharingToBeEndedAgain() {
+        XCTAssertNotEqual(
+            ProjectTransferObstacle.eventsNotSaved.macReason(after: .return),
+            ProjectTransferObstacle.eventsNotSaved.macReason(after: .share)
+        )
+        XCTAssertNil(ProjectTransferObstacle.storageFull.macReason(after: .return))
+    }
+
+    func testAFullDiskSaysSoAndOffersAnotherTry() async throws {
+        let sheet = ShownSheet(session(ProjectSharingState(
+            phase: .none, failedTransfer: .share, obstacle: .storageFull,
+            invitees: [ProjectInvitee(email: "a@b.cz", role: .viewer)]
+        )))
+        try await eventually { sheet.identifiers.contains(ids.retry) }
+        XCTAssertTrue(sheet.identifiers.contains(ids.notice))
+        sheet.close()
+    }
+
+    func testAPressedEventClosesTheSheetAndOpensItInTheTenantOfTheProject() async throws {
+        let cases: [(ProjectSharingState, String?)] = [
+            (ProjectSharingState(
+                phase: .preview, spaceId: "s", blocked: .eventsNotSaved, blockedEvents: [BlockingEvent(id: "e")]
+            ), nil),
+            (ProjectSharingState(
+                phase: .shared, spaceId: "s", failedTransfer: .return, obstacle: .eventsNotSaved,
+                obstacleEvents: [BlockingEvent(id: "e")], hasEventsInTheWay: true
+            ), "s")
+        ]
+        for (state, spaceId) in cases {
+            let navigator = RecordingMacNavigator()
+            let sheet = ShownSheet(session(state), navigator: MacNavigator(navigator))
+            try await eventually { sheet.press(ids.blockedEventPrefix + "e") }
+            XCTAssertEqual(navigator.calls, [.open(.item(kind: .event, id: "e", spaceId: spaceId), .current)])
+            sheet.close()
+        }
+    }
+
     func testContinuingSendsOneInviteeWithTheRole() {
         let model = ScriptedProjectSharingScreenModel(state: ProjectSharingState(phase: .none))
         let session = SharingSession(projectId: "p", model: model)

@@ -126,7 +126,6 @@ extension CollectionTableView {
                 store: session.store,
                 save: session.save,
                 commit: { commit($0, row: row) },
-                openRecord: { open(row, nil) },
                 tenant: itemTenant(row.row.spaceId, databaseKey: databaseKey, in: page.spaceId),
                 close: { endEditing(of: TableCursor.Cell(row: row.ref, column: column.id), goingOn: false) }
             )

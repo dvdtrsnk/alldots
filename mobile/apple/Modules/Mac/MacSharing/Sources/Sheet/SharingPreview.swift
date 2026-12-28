@@ -7,6 +7,7 @@ struct SharingPreview: View {
 
     // MARK: - Dependencies
     @ObservedObject var session: SharingSession
+    let open: (BlockingEvent) -> Void
 
     // MARK: - Body
     var body: some View {
@@ -15,7 +16,7 @@ struct SharingPreview: View {
             if let blocked = state.blocked {
                 Section {
                     SharingNotice(Text(verbatim: blocked.macMessage))
-                    SharingBlockedEvents(events: state.blockedEvents)
+                    SharingBlockedEvents(events: state.blockedEvents, open: open)
                 }
             } else {
                 invitees

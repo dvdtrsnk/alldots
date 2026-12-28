@@ -38,6 +38,8 @@ final class MacPaletteTests: XCTestCase {
                 result(.contact, item: "i", database: "people", space: "s1"),
                 .item(id: "i", databaseKey: "people", spaceId: "s1")
             ),
+            // The project of a shared space that the sidebar has not read is not known.
+            (result(.mail, thread: "t", space: "s1"), nil),
             (result(.journal, space: "s1"), nil),
             (result(.mail, thread: "t", space: "s1"), nil),
             (result(.chat, thread: "t", space: "s1"), nil),
@@ -46,6 +48,17 @@ final class MacPaletteTests: XCTestCase {
             (result(.journal), .journal())
         ]
         for (effect, destination) in expected { XCTAssertEqual(MacDestination(effect), destination, "\(effect)") }
+    }
+
+    func testAMailOfASharedProjectOpensItsPageAndAPersonalOneTheMail() {
+        let roots = ["s1": "p"]
+        XCTAssertEqual(
+            MacDestination(result(.mail, thread: "t", space: "s1"), projectOfSpace: { roots[$0] }),
+            .projectMail(projectId: "p", spaceId: "s1", thread: "t")
+        )
+        XCTAssertEqual(
+            MacDestination(result(.mail, thread: "t"), projectOfSpace: { roots[$0] }), .mailThread(id: "t")
+        )
     }
 
     private func result(

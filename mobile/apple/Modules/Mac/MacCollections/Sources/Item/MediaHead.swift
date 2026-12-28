@@ -25,7 +25,9 @@ struct MediaHead: View {
             .clipShape(.rect(cornerRadius: MacMetrics.Radius.row))
             .macCard(radius: MacMetrics.Radius.row)
             VStack(alignment: .leading, spacing: 10) {
-                ItemTitle(header: header, isNarrow: isNarrow, commit: commit)
+                ItemTitle(
+                    header: header, isNarrow: isNarrow, saysReadOnly: state.sharedRecord == nil, commit: commit
+                )
                 if !meta.isEmpty {
                     Text(verbatim: meta.joined(separator: " · ")).font(MacTypography.body).foregroundStyle(.secondary)
                 }

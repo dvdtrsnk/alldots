@@ -14,7 +14,6 @@ struct FieldEditor: View {
     /// Where a change goes that only the item itself can make: of a choice, a relation or a link to a source.
     let save: (ItemAction.Edit) -> Void
     let commit: (ItemAction.Edit) -> Void
-    var openRecord: (() -> Void)? = nil
     /// The tenant of the item whose field this is.
     var tenant: String? = nil
     let close: () -> Void
@@ -32,7 +31,8 @@ struct FieldEditor: View {
             }
         }
         .onChange(of: store.state.question) { _, question in
-            if question != nil { openRecord?() }
+            // The page asks, so the popover the record was removed in closes.
+            if question != nil { close() }
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(MacCollectionsIdentifiers.editorPrefix + field.propertyKey)

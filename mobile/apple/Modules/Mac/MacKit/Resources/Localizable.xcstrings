@@ -1251,6 +1251,262 @@
           }
         }
       }
+    },
+    "details.lock.organizedByOthers" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Somebody else organizes this event. Time and guests change only in their calendar."
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Událost pořádá někdo jiný. Čas a hosty jde změnit jen v jeho kalendáři."
+          }
+        }
+      }
+    },
+    "details.lock.readOnlyCalendar" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This event comes from a calendar that can only be read."
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Událost je z kalendáře, který jde jen číst."
+          }
+        }
+      }
+    },
+    "details.lock.guestsInvited" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This event has guests. Only the person who invited them can change it."
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Událost má pozvané hosty. Změnit ji může jen ten, kdo je pozval."
+          }
+        }
+      }
+    },
+    "sharing.blocked.accountInactive" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tvůj účet není aktivní, projekty proto sdílet nemůžeš."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Your account is not active, so you can’t share projects."
+          }
+        }
+      }
+    },
+    "sharing.blocked.calendarSignIn" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tyto události čekají na účet kalendáře, ke kterému se musíš znovu přihlásit. Udělej to v nastavení, události se pak uloží samy."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "These events are waiting for a calendar account that needs you to sign in again. Do that in the settings; the events are then saved by themselves."
+          }
+        }
+      }
+    },
+    "sharing.blocked.eventsNotSaved" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tyto události se zatím nepodařilo uložit do připojeného kalendáře. Každou otevři, uprav nebo smaž a pak projekt sdílej."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "These events could not be saved to your connected calendar yet. Open each one, change or delete it, then share the project."
+          }
+        }
+      }
+    },
+    "sharing.blocked.partOfShared" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Projekt je součástí sdíleného projektu a sdílí se s ním."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The project is part of a shared one and is shared with it."
+          }
+        }
+      }
+    },
+    "sharing.blocked.systemProject" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vestavěný projekt sdílet nejde."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A built-in project can’t be shared."
+          }
+        }
+      }
+    },
+    "sharing.blocked.transferRunning" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Projekt se právě přesouvá. Zkus to za chvíli."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The project is being moved right now. Try again in a moment."
+          }
+        }
+      }
+    },
+    "sharing.failed.return" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sdílení se nepovedlo ukončit. Projekt je dál sdílený."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The sharing could not be ended. The project is still shared."
+          }
+        }
+      }
+    },
+    "sharing.failed.share" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sdílení se nepovedlo připravit. Projekt zůstal, jak byl."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The project could not be shared. It is as it was before."
+          }
+        }
+      }
+    },
+    "sharing.failed.share.events" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Projekt se nepodařilo nasdílet. Zůstal, jak byl."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The project could not be shared. It is as it was."
+          }
+        }
+      }
+    },
+    "sharing.failed.return.events" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sdílení se nepodařilo ukončit. Projekt se sdílí dál."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The sharing could not be ended. The project is still shared."
+          }
+        }
+      }
+    },
+    "sharing.failed.storageFull" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Na serveru teď není místo pro kopii souborů projektu. Nic se nezměnilo. Zkus to později."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "There is no room for a copy of the project's files on the server right now. Nothing has changed. Try again later."
+          }
+        }
+      }
+    },
+    "project.share" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sdílet…"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Share…"
+          }
+        }
+      }
+    },
+    "sharing.blocked.eventsNotSaved.end" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "These events could not be saved to your connected calendar yet. Open each one, change or delete it, then end the sharing again."
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tyto události se zatím nepodařilo uložit do připojeného kalendáře. Každou otevři, uprav nebo smaž a pak sdílení ukonči znovu."
+          }
+        }
+      }
     }
   },
   "version" : "1.0"

@@ -92,9 +92,10 @@ extension SearchGroupType {
 // MARK: - Opening
 extension MacDestination {
 
-    /// The page of a search result; nil for one that names nothing to open. The diary, chats and mail open only the
-    /// person's own: diary and chats of a shared project are never theirs to open, and its mail has no page here.
-    init?(_ effect: SearchEffect) {
+    /// The page of a search result; nil for one that names nothing to open. Diary and chats open only the person's
+    /// own, those of a shared project are never theirs to open. A conversation of a shared project's mail opens in the
+    /// page of that project's mail, so `projectOfSpace` names the project the space holds.
+    init?(_ effect: SearchEffect, projectOfSpace: (String) -> String? = { _ in nil }) {
         guard case .openResult(let type, let itemId, let threadId, let databaseKey, let page, let spaceId) = effect
         else { return nil }
         switch type {
@@ -105,8 +106,13 @@ extension MacDestination {
             guard spaceId == nil else { return nil }
             self = .journal(page)
         case .mail:
-            guard spaceId == nil, let threadId else { return nil }
-            self = .mailThread(id: threadId)
+            guard let threadId else { return nil }
+            guard let spaceId else {
+                self = .mailThread(id: threadId)
+                return
+            }
+            guard let projectId = projectOfSpace(spaceId) else { return nil }
+            self = .projectMail(projectId: projectId, spaceId: spaceId, thread: threadId)
         case .chat:
             guard spaceId == nil, let threadId = threadId ?? itemId else { return nil }
             self = .semp(.thread(id: threadId))

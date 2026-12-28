@@ -46,6 +46,9 @@ public enum MacDestination: Hashable, Codable, Sendable {
     case mailCompose(MailComposeStart)
     /// Which people, domains and keywords mark the mail of a project (MacMail).
     case projectMailSignals(projectId: String)
+    /// The mail of a shared project, with `thread` the conversation that is open in it (MacMail). `spaceId` is the
+    /// tenant of the project.
+    case projectMail(projectId: String, spaceId: String, thread: String? = nil)
 
     // MARK: - Semp
     /// A place of Semp: a conversation, the chats, a run, the requests or its health (MacSemp).

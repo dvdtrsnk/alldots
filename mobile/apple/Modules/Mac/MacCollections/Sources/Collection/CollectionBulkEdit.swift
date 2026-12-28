@@ -34,12 +34,6 @@ extension CollectionState {
         return nil
     }
 
-    /// Whether a new item is offered on a page of the tenant `spaceId`. A new health record of a shared project
-    /// waits for a question this page does not ask.
-    func offersCreation(in spaceId: String?) -> Bool {
-        canCreate && (spaceId == nil || header?.key != "healthRecords")
-    }
-
     /// Whether deleting `ids` is offered: not for a single item the person can only read and cannot leave.
     func offersDeletion(_ ids: [String]) -> Bool {
         guard ids.count == 1, let row = row(ids[0]) else { return true }

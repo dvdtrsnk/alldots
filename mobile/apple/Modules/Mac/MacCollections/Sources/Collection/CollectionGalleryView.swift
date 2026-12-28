@@ -51,7 +51,10 @@ private extension CollectionGalleryView {
     var isMedia: Bool { DatabaseKey.isMedia(state.header?.key) }
 
     var appearance: CollectionAppearance {
-        CollectionAppearance(databaseKey: state.header?.key, color: state.header?.color, spaceId: page.spaceId)
+        CollectionAppearance(
+            databaseKey: state.header?.key, color: state.header?.color, spaceId: page.spaceId,
+            sharedRecords: state.table?.sharedRecords ?? [:]
+        )
     }
 
     var isIllustrated: Bool {
@@ -210,7 +213,7 @@ private extension GalleryTile {
     }
 
     var subtitle: String? {
-        let text = FieldFormat().subtitle(row.subtitle)
+        let text = appearance.subtitle(of: row)
         return text.isEmpty ? nil : text
     }
 }

@@ -14,6 +14,8 @@ struct MailAttachmentTile: View {
     var projects: [MailSpaceProjectView] = []
     var copy: (MailSpaceProjectRef) -> Void = { _ in }
     var openCopy: (MailSpaceItem) -> Void = { _ in }
+    /// Set for a file of a project's mail: it opens in Quick Look and is not saved to Files.
+    var preview: (() -> Void)?
 
     // MARK: - Body
     var body: some View {
@@ -31,9 +33,11 @@ struct MailAttachmentTile: View {
                             .font(MacTypography.caption)
                             .foregroundStyle(.secondary)
                             .fixedSize()
-                        MailLinkChip(
-                            text: file.project.text ?? mailText("mail.thread.noProject"), link: file.project.link
-                        )
+                        if preview == nil {
+                            MailLinkChip(
+                                text: file.project.text ?? mailText("mail.thread.noProject"), link: file.project.link
+                            )
+                        }
                     }
                 }
                 Spacer(minLength: 0)
@@ -52,7 +56,9 @@ struct MailAttachmentTile: View {
         .padding(8)
         .macCard()
         .contentShape(.rect)
-        .onTapGesture(count: 2) { file.fileItemId.map(open) }
+        .onTapGesture(count: 2) {
+            if let preview { preview() } else { file.fileItemId.map(open) }
+        }
         .accessibilityElement(children: .contain)
     }
 
@@ -109,7 +115,12 @@ struct MailAttachmentTile: View {
     }
 
     @ViewBuilder private var action: some View {
-        if let fileItemId = file.fileItemId {
+        if let preview {
+            Button(action: preview) { Text("mail.attachment.open", bundle: .module) }
+                .macButton(.chip())
+                .disabled(file.savePhase == .saving)
+                .accessibilityIdentifier(MacMailIdentifiers.attachmentOpenPrefix + file.id)
+        } else if let fileItemId = file.fileItemId {
             Button { open(fileItemId) } label: { Text("mail.attachment.open", bundle: .module) }
                 .macButton(.chip())
                 .accessibilityIdentifier(MacMailIdentifiers.attachmentOpenPrefix + file.id)

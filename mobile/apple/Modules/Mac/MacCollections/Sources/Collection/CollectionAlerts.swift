@@ -126,6 +126,13 @@ struct CollectionAlerts: ViewModifier {
                 confirm: { send(.confirmMove) },
                 dismiss: { send(.dismissMove) }
             )
+            .bringQuestion(
+                state.bring,
+                isReady: deletion == nil && state.writeFailure == nil,
+                confirm: { send(.confirmBring) },
+                onlyMe: { send(.linkOnlyForMe) },
+                cancel: { send(.dismissBring) }
+            )
     }
 
     private var noneTitle: LocalizedStringKey {

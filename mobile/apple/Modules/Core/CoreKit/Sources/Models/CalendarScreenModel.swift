@@ -131,6 +131,8 @@ public struct CalendarItem: Equatable, Sendable {
     public let calendarLock: EventLock?
     /// A role in the item's shared project lets the person only read it, so it takes no click.
     public let onlyReads: Bool
+    /// The person can copy it: they can change it, or only its calendar keeps them from moving it.
+    public let copyable: Bool
 
     public init(
         id: String,
@@ -163,7 +165,8 @@ public struct CalendarItem: Equatable, Sendable {
         repeating: Bool = false,
         spaceId: String? = nil,
         calendarLock: EventLock? = nil,
-        onlyReads: Bool = false
+        onlyReads: Bool = false,
+        copyable: Bool? = nil
     ) {
         self.id = id
         self.key = key ?? id
@@ -196,6 +199,7 @@ public struct CalendarItem: Equatable, Sendable {
         self.spaceId = spaceId
         self.calendarLock = calendarLock
         self.onlyReads = onlyReads
+        self.copyable = copyable ?? editable
     }
 }
 

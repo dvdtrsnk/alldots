@@ -17,6 +17,7 @@ struct ItemPageContent: View {
     let commit: (ItemAction.Edit) -> Void
     let openRelated: (RelatedView) -> Void
     let openAgent: () -> Void
+    let openReturned: (ReturnedPage) -> Void
     @Environment(\.contentModels)
     private var models
 
@@ -35,9 +36,12 @@ struct ItemPageContent: View {
                     } else {
                         mark
                     }
-                    ItemTitle(header: header, isNarrow: isNarrow, commit: commit)
+                    ItemTitle(
+                        header: header, isNarrow: isNarrow, saysReadOnly: state.sharedRecord == nil, commit: commit
+                    )
                 }
             }
+            if let record = state.sharedRecord, !record.mine { SharedRecordLine(record: record) }
             if header.databaseKey == DatabaseKey.files { FilePanel(store: store) }
             PropertyList(
                 fields: PropertyLayout(state.fields, databaseKey: header.databaseKey),
@@ -68,6 +72,9 @@ struct ItemPageContent: View {
             }
             Divider()
             notes
+            if !state.returnedPages.isEmpty {
+                ReturnedPagesSection(pages: state.returnedPages, open: openReturned)
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -106,10 +113,7 @@ private extension ItemPageContent {
     /// here.
     var related: [RelatedView] {
         guard state.project != nil else { return state.related }
-        // The mail of a shared project has no page on the Mac.
-        let others = state.related.filter {
-            $0.databaseKey != DatabaseKey.projects && (spaceId == nil || $0.databaseKey != DatabaseKey.threads)
-        }
+        let others = state.related.filter { $0.databaseKey != DatabaseKey.projects }
         return others.filter { $0.databaseKey == DatabaseKey.tasks }
             + others.filter { $0.databaseKey != DatabaseKey.tasks }
     }

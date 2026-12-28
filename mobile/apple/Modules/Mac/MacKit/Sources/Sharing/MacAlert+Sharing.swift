@@ -1,3 +1,4 @@
+import CoreKit
 import Foundation
 
 extension MacAlert {
@@ -12,6 +13,16 @@ extension MacAlert {
             confirm: String(localized: "sharing.trash.confirm", bundle: .module),
             cancel: String(localized: "sharing.cancel", bundle: .module),
             isDestructive: true
+        )
+    }
+
+    /// Tells why a shared project cannot be deleted yet; confirming opens its sharing, which lists the events.
+    static func eventsInTheWay(_ reason: String, obstacle: ProjectTransferObstacle?) -> MacAlert {
+        MacAlert(
+            title: ProjectTransferObstacle.macFailedText(.return, obstacle: obstacle),
+            message: reason,
+            confirm: String(localized: "project.share", bundle: .module),
+            cancel: String(localized: "sharing.cancel", bundle: .module)
         )
     }
 

@@ -7,6 +7,7 @@ struct SharingInviteForm: View {
 
     // MARK: - Dependencies
     @ObservedObject var session: SharingSession
+    let open: (BlockingEvent) -> Void
 
     // MARK: - State
     @FocusState private var isAddressFocused: Bool
@@ -16,22 +17,22 @@ struct SharingInviteForm: View {
         let state = session.state
         Form {
             if state.failedTransfer == .share {
-                Section {
-                    SharingNotice(Text("sharing.failed.share", bundle: .module))
-                    SharingBlockedEvents(events: state.obstacleEvents)
-                }
+                Section { SharingFailedRows(direction: .share, state: state, open: open) }
             }
             if state.isPartOfShared {
                 Section { SharingPartOfShared(name: state.projectName) }
             }
-            Section {
-                SharingAddressFields(session: session, isFocused: $isAddressFocused)
-                    .macInitialFocus($isAddressFocused)
-            } footer: {
-                Text("sharing.account", bundle: .module)
-                    .font(MacTypography.caption)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
+            // While events stand in the way there is nothing to fill in; what was typed stays with the session.
+            if !state.hasEventsInTheWay {
+                Section {
+                    SharingAddressFields(session: session, isFocused: $isAddressFocused)
+                        .macInitialFocus($isAddressFocused)
+                } footer: {
+                    Text("sharing.account", bundle: .module)
+                        .font(MacTypography.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
         }
         .formStyle(.grouped)

@@ -10,6 +10,8 @@ struct MacSharingSheet: View {
     @StateObject private var session: SharingSession
     @Environment(\.dismiss)
     private var dismiss
+    @Environment(\.macNavigator)
+    private var navigator
 
     static let width: CGFloat = 460
 
@@ -61,7 +63,8 @@ private extension MacSharingSheet {
     var height: CGFloat {
         switch session.state.phase {
         case .preview, .shared: 540
-        case .loading, .error, .none, .preparing, .ending: 300
+        case .none: session.state.hasEventsInTheWay ? 540 : 300
+        case .loading, .error, .preparing, .ending: 300
         }
     }
 
@@ -85,16 +88,23 @@ private extension MacSharingSheet {
                 action: MacStatusView.Action(Text("sharing.retry", bundle: .module)) { session.send(.retry) }
             ))
         case .none:
-            SharingInviteForm(session: session)
+            SharingInviteForm(session: session, open: openEvent)
         case .preview:
-            SharingPreview(session: session)
+            SharingPreview(session: session, open: openEvent)
         case .preparing:
             SharingTransfer(isEnding: false, progress: state.progress)
         case .shared:
-            SharingPeople(session: session)
+            SharingPeople(session: session, open: openEvent)
         case .ending:
             SharingTransfer(isEnding: true, progress: state.progress)
         }
+    }
+
+    /// Closes the sheet and opens an event that stands in the way. Before the project is shared it is the person's own.
+    func openEvent(_ event: BlockingEvent) {
+        let spaceId = session.state.phase == .shared ? session.state.spaceId : nil
+        dismiss()
+        navigator.open(.item(kind: .event, id: event.id, spaceId: spaceId))
     }
 
     var errorMessage: String {
@@ -141,15 +151,17 @@ private extension MacSharingSheet {
             cancel
         case .none:
             cancel
-            Button { session.continueSharing() } label: {
-                Text(state.failedTransfer == .share ? "sharing.retry" : "sharing.continue", bundle: .module)
+            if !state.hasEventsInTheWay {
+                Button { session.continueSharing() } label: {
+                    Text(state.failedTransfer == .share ? "sharing.retry" : "sharing.continue", bundle: .module)
+                }
+                .macButton(.primary)
+                .keyboardShortcut(.defaultAction)
+                .disabled(session.trimmedAddress.isEmpty || state.working)
+                .accessibilityIdentifier(
+                    state.failedTransfer == .share ? MacSharingIdentifiers.retry : MacSharingIdentifiers.continue
+                )
             }
-            .macButton(.primary)
-            .keyboardShortcut(.defaultAction)
-            .disabled(session.trimmedAddress.isEmpty || state.working || state.hasEventsInTheWay)
-            .accessibilityIdentifier(
-                state.failedTransfer == .share ? MacSharingIdentifiers.retry : MacSharingIdentifiers.continue
-            )
         case .preview:
             // The preview has no button that closes, but Escape closes it as it does the others.
             Button { dismiss() } label: { Text("sharing.cancel", bundle: .module) }

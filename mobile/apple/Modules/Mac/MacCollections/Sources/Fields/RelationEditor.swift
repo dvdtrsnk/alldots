@@ -1,5 +1,6 @@
 import CoreKit
 import DesignSystem
+import ItemMoves
 import MacKit
 import SwiftUI
 
@@ -86,6 +87,13 @@ private extension RelationEditor {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 1) {
                         ForEach(Array(candidates.enumerated()), id: \.element.id) { index, target in
+                            if target.id == ownCandidates.first?.id {
+                                Text(verbatim: BringText.ownHeading)
+                                    .font(MacTypography.caption)
+                                    .foregroundStyle(.secondary)
+                                    .padding(.horizontal, 12)
+                                    .accessibilityAddTraits(.isHeader)
+                            }
                             candidate(target, isCurrent: index == current)
                         }
                     }
@@ -153,9 +161,14 @@ private extension RelationEditor {
         return []
     }
 
-    var candidates: [FieldTarget] {
+    /// What the project has and, under their own heading, the person's own items that have no copy there.
+    var candidates: [FieldTarget] { unheld(store.state.picker?.candidates) + ownCandidates }
+
+    var ownCandidates: [FieldTarget] { unheld(store.state.picker?.own) }
+
+    func unheld(_ found: [FieldTarget]?) -> [FieldTarget] {
         let held = Set(targets.map(\.id))
-        return (store.state.picker?.candidates ?? []).filter { !held.contains($0.id) }
+        return (found ?? []).filter { !held.contains($0.id) }
     }
 
     /// Opens the picker, which finds everything, and narrows it to what was typed by then.

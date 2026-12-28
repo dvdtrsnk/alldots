@@ -121,6 +121,8 @@ data class CalendarItem(
     val spaceId: String? = null,
     /** Why the event's calendar keeps this person from moving or removing it, which its menu says. */
     val calendarLock: EventLock? = null,
+    /** The person can copy it: they can change it, or only its calendar keeps them from moving it. */
+    val copyable: Boolean = editable,
 ) {
     /**
      * A role in the item's shared project lets this person only read it, so it takes no click. An event locked by its

@@ -174,7 +174,8 @@ extension CalendarItem {
             timeTo: item.timeTo.map { Int(truncating: $0) },
             repeating: item.repeating, spaceId: item.spaceId,
             calendarLock: item.calendarLock.map(EventLock.init),
-            onlyReads: item.onlyReads
+            onlyReads: item.onlyReads,
+            copyable: item.copyable
         )
     }
 }

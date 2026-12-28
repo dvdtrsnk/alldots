@@ -218,10 +218,10 @@ private extension CollectionHeaderView {
     }
 
     @ViewBuilder var addButton: some View {
-        if state.offersCreation(in: page.spaceId) || state.canUpload {
-            Button { if state.canUpload { isImporting = true } else { isNaming = true } } label: {
+        if state.offersNew || state.offersUpload {
+            Button { if state.offersUpload { isImporting = true } else { isNaming = true } } label: {
                 Label {
-                    Text(state.canUpload ? "collection.upload.short" : "collection.new.short", bundle: .module)
+                    Text(state.offersUpload ? "collection.upload.short" : "collection.new.short", bundle: .module)
                 } icon: { Image(systemName: "plus").font(.system(size: 11, weight: .bold)) }
                     .labelStyle(.titleAndIcon)
             }
