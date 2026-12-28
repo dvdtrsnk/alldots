@@ -197,7 +197,8 @@ export function createConfirmProposalRouteHandler(pool: Pool) {
     const body = bodyObject(ctx.body);
     const credential = parseConfirmCredential(body);
     const ifVersion = parseIfVersion(body);
-    const destination = parseSpaceDestination(body) ?? (await sharedDestinationOfCard(pool, proposalId)) ?? undefined;
+    const requested = parseSpaceDestination(body);
+    const destination = requested ?? (await sharedDestinationOfCard(pool, proposalId)) ?? undefined;
     const actingUserId = ctx.identity?.user.id;
     const call: IdempotentCall = {
       key: idempotencyKeyOf(ctx),
@@ -228,6 +229,7 @@ export function createConfirmProposalRouteHandler(pool: Pool) {
         : await confirmProposalIntoSpace(pool, {
             proposalId,
             destination,
+            fromCard: requested === undefined,
             credential,
             userId: requireUserId(actingUserId),
             ifVersion,

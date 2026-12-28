@@ -291,7 +291,8 @@ export async function listProposalOptions(
   if (field === "project" && (await fitsSpace(client, card, effective))) {
     for (const project of sharedProjects) {
       const isCurrent = current.itemIds.has(project.projectId);
-      if (!isCurrent && project.status === "done" && !includeDone) continue;
+      // A confirmation refuses an archived project of a space.
+      if (project.status === "archived" || (!isCurrent && project.status === "done" && !includeDone)) continue;
       const isSuggested = suggested.itemIds.has(project.projectId);
       ranked.push({
         option: {
