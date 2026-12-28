@@ -566,11 +566,19 @@ export async function deletePointersOfEnd(
   end: { definitionId: string; sideA: boolean; itemId: string },
   keep: readonly string[] = [],
 ): Promise<number> {
+  const values = [end.definitionId, end.sideA, end.itemId, keep];
+  const others = `${POINTERS_OF_END_SQL}
+    AND CASE WHEN $2::boolean THEN link.item_b ELSE link.item_a END <> ALL($4::uuid[])`;
+  // Read first: a DELETE takes a table lock even with no row, and every edge write of a space would take it too.
+  const found = await client.query(
+    `SELECT 1 FROM personal_space_links link, relation_definitions rd, properties a, databases d
+      WHERE ${others} LIMIT 1`,
+    values,
+  );
+  if (found.rows.length === 0) return 0;
   const result = await client.query(
-    `DELETE FROM personal_space_links link USING relation_definitions rd, properties a, databases d
-      WHERE ${POINTERS_OF_END_SQL}
-        AND CASE WHEN $2::boolean THEN link.item_b ELSE link.item_a END <> ALL($4::uuid[])`,
-    [end.definitionId, end.sideA, end.itemId, keep],
+    `DELETE FROM personal_space_links link USING relation_definitions rd, properties a, databases d WHERE ${others}`,
+    values,
   );
   return result.rowCount ?? 0;
 }
