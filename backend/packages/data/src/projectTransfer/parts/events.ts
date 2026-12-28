@@ -257,7 +257,9 @@ async function takeEvents(half: TransferHalf, set: ProjectSet, target: SystemSch
     await insertFacts(half.client, taken);
     await insertMailMeetings(half.client, target, mail);
     for (const { series: moved, daysElsewhere } of taken) {
-      if (daysElsewhere.length > 0) await insertDaysElsewhere(half.client, moved.master.id, daysElsewhere);
+      const seriesId = moved.master.id;
+      const marks = daysElsewhere.map((day) => ({ seriesId, day, itemSeriesId: seriesId, itemDay: day }));
+      if (marks.length > 0) await insertDaysElsewhere(half.client, marks);
     }
     await insertOwnResponses(half, target, responses);
     await bindInSpace(half, taken);

@@ -1059,7 +1059,7 @@ it.each([
 const TAKEN: Readonly<Record<string, string | null>> = {
   agent_database_grants: null,
   blobs: null,
-  bound_event_kept_days: "the days of a binding that ends stay with the source",
+  bound_event_kept_days: "the step in the person's own tenant re-keys them",
   bound_event_push_state: null,
   bound_event_remote_state: "kept in the person's tenant and re-keyed there",
   bound_event_sync_records: "what the source's bindings sent ends with them",

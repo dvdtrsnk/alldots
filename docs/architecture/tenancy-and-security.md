@@ -646,9 +646,9 @@ The rules:
   "Every transaction"); and to stamp the envelope of the job that the end of a membership in another tenant queues
   for its space (`formerMemberUnassign`, _The end of a membership_). Do not use it for other work in the caller's tenant, which would then run without the member's
   checks.
-- `moveBetweenOwnTenants(pool, transferId, { readHalf, writeHalf })` (`projectTransfer/moveBetweenOwnTenants.ts`) is the
+- `moveBetweenOwnTenants(pool, transferId, { readHalf, bookHalf, writeHalf })` (`projectTransfer/moveBetweenOwnTenants.ts`) is the
   one transaction over more than one tenant. It starts in a system scope outside every transaction. Under the lock of the
-  transfer's row it takes both tenants from that row alone, and it checks that the transfer waits for its move, that the
+  transfer's row it takes the tenants from that row alone, and it checks that the transfer waits for its move, that the
   personal tenant is the person's, that their account is active and that they are the active owner of the space. For
   the direction `item` the source and the target must be that personal tenant and the space, or two spaces of which the
   target is the transfer's space. Into the space the person is

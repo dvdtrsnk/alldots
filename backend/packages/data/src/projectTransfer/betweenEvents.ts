@@ -4,7 +4,7 @@
 import { isDeepStrictEqual } from "node:util";
 import type { PoolClient } from "pg";
 import { z } from "zod";
-import { restoreDaysElsewhere, takeDaysElsewhere, type DayElsewhere } from "../calendar/eventDaysElsewhereStore.js";
+import { insertDaysElsewhere, takeDaysElsewhere, type DayElsewhere } from "../calendar/eventDaysElsewhereStore.js";
 import {
   insertMailCalendarFacts,
   takeEventCalendarFacts,
@@ -223,7 +223,7 @@ export async function insertEventsBetween(
     });
     await insertMailCalendarFacts(client, eventId, { ...facts, attendees }, { invitedBy, meetingUid, revision });
   }
-  await restoreDaysElsewhere(client, taken.daysElsewhere);
+  await insertDaysElsewhere(client, taken.daysElsewhere);
   // Before the bindings, whose pushes read the Events.
   await applyPatches(client, taken.patches, taken.sourceZone);
   await bindInSpace(half, seriesToBind(taken, kept));
