@@ -236,7 +236,7 @@ timeline, the agenda, the reminders, the search, the recordings (`/api/transcrip
 - `GET` of a project agent's instructions has `"proposed": { "text", "version", "savedByName" }` or `null`; `PUT` with `{ "proposed": "accept" | "discard" }` ends it and answers what `GET` answers then
   (sp-cf3964fa-aba2-405c-9e58-85e55a9a4423).
 - A mail thread has `"suggestedProject": { "projectId", "spaceId" }` or `null`; an Inbox card's project options carry `"spaceId"`, `null` for a personal
-  one, and a card proposed for a shared project holds that project's id as its `project` (sp-41f3c6c4-a290-4515-abc1-f8bf775523ed). The entry of the diary for a confirmed card that lies in a shared project has its
+  one, and a card proposed for a shared project holds that project's id as its `project` (sp-41f3c6c4-a290-4515-abc1-f8bf775523ed). Confirmed without `space` such a card goes into that project, with the refusals of a confirmation with `space`; `409 proposal_not_for_space` when it names a second project too. The entry of the diary for a confirmed card that lies in a shared project has its
   `openTarget` with `"spaceId"`.
 - **Mail** (sp-20cf1b6b-a500-4791-b4bb-f03bd0b4b200). A thread of the person's own mail has `"spaceProjects": [{ "spaceId", "projectId" }]`; `spaceProject`, the first of them, stays beside it until the
   last implementation issue of epic 12. `PUT /api/mail/threads/:threadId/space-project` `{ "spaceId", "projectId", "dryRun"?: true }` adds the conversation, for every owner and editor (`403
