@@ -1,10 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { beforeAll, describe, expect, it } from "vitest";
-import type { Pool } from "pg";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { z } from "zod";
-import { ensureJournalPeriodDoc, loadFullModuleRegistry, withTransaction } from "@alldots/data";
+import { ensureJournalPeriodDoc, withTransaction } from "@alldots/data";
 import {
   FakeCalendarProvider,
   remoteEvent,
@@ -16,6 +15,7 @@ import { addMailAccount, copyConversations, receiveMail } from "@alldots/data/te
 import { runTransferStrictly } from "@alldots/data/testSupport/projectTransferFixtures";
 import { drainSyncJobs } from "@alldots/data/testSupport/returnedContentFixtures";
 import { movedItemsHarness, type Person } from "./movedItemsHarness.js";
+import { sempChatProcess, type SempChatProcess } from "./sempChatProcess.js";
 
 const idBody = z.object({ id: z.string() });
 const itemBody = z.object({
@@ -47,18 +47,6 @@ const linksBody = z.union([
   z.object({ links: z.array(linkGroup) }).transform(({ links }) => links),
   z.array(linkGroup),
 ]);
-
-/** The part of the harness of `alldots-agents` this test drives. */
-type Chat = (
-  pool: Pool,
-  registry: Awaited<ReturnType<typeof loadFullModuleRegistry>>,
-  person: { userId: string; tenantId: string },
-  calls: { name: string; args: Record<string, unknown> }[],
-) => Promise<{ results: string[] }>;
-const chatHarness = z.object({
-  chat: z.custom<Chat>((value) => typeof value === "function"),
-  rowsOf: z.custom<(result: string) => Record<string, unknown>[]>((value) => typeof value === "function"),
-});
 
 const DAY = "2027-03-10";
 const NEXT_WEEK = "2027-03-20";
@@ -147,7 +135,7 @@ async function newWorld(shared: boolean): Promise<World> {
 }
 
 /** The day itself; returns what each step answered, without the ids, versions and times that differ by nature. */
-async function liveTheDay({ person, projects, spaces, meeting }: World, agents: z.infer<typeof chatHarness>) {
+async function liveTheDay({ person, projects, spaces, meeting }: World, semp: SempChatProcess) {
   const { adminPool, runtimePool: pool } = harness;
   const { garden, house, club } = projects;
   const answers: Record<string, unknown> = {};
@@ -292,7 +280,7 @@ async function liveTheDay({ person, projects, spaces, meeting }: World, agents: 
   }
 
   // Semp lists the week.
-  const { results } = await agents.chat(pool, await loadFullModuleRegistry(), person, [
+  const [week = []] = await semp.chat(person, [
     {
       name: "database_query",
       args: {
@@ -302,8 +290,7 @@ async function liveTheDay({ person, projects, spaces, meeting }: World, agents: 
       },
     },
   ]);
-  answers.semp = agents
-    .rowsOf(results[0] ?? "")
+  answers.semp = week
     .map(
       (row) =>
         z
@@ -369,19 +356,44 @@ async function liveTheDay({ person, projects, spaces, meeting }: World, agents: 
 }
 
 describe("one day of a person with shared projects", () => {
-  let agents: z.infer<typeof chatHarness>;
+  let semp: SempChatProcess;
 
   beforeAll(async () => {
     process.env.MAIL_ATTACHMENTS_DIR = join(tmpdir(), `alldots-test-mail-${randomUUID()}`);
-    // The turn of a chat runs in `alldots-agents`, which this service does not depend on; its harness is loaded here
-    // as the other process it is in production.
-    const url = new URL("../../../alldots-agents/src/__tests__/sharedProjectWorld.ts", import.meta.url);
-    agents = chatHarness.parse(await import(/* @vite-ignore */ url.pathname));
+    const databaseUrl = harness.runtimePool.options.connectionString;
+    if (databaseUrl === undefined) throw new Error("The runtime pool has no URL");
+    semp = await sempChatProcess(databaseUrl);
   }, 120_000);
 
+  afterAll(() => semp?.close());
+
   it("answers every step as on the same day with personal projects", { timeout: 600_000 }, async () => {
-    const personal = await liveTheDay(await newWorld(false), agents);
-    const shared = await liveTheDay(await newWorld(true), agents);
+    const personal = await liveTheDay(await newWorld(false), semp);
+    const task = (name: string, date = DAY) => expect.objectContaining({ name, date });
+    const week = ["Buy seeds", "Task of Club", "Task of Garden", "Task of House", "Water the pitch"];
+    expect(personal).toEqual({
+      projects: ["Club", "Garden", "House"],
+      tasks: [
+        ...["Club", "Garden", "House"].map((name) => task(`Later in ${name}`, NEXT_WEEK)),
+        ...["Club", "Garden", "House"].map((name) => task(`Task of ${name}`)),
+      ],
+      places: [
+        { areas: [true], parent: true },
+        { areas: [true], parent: true },
+      ],
+      diaryAtProject: [1],
+      projectAtDiary: [true],
+      habits: [expect.objectContaining({ name: "Water the pitch", same: true })],
+      moves: [
+        { item: task("Buy seeds"), page: "Two bags", inGarden: ["Buy seeds", "Later in Garden", "Task of Garden"] },
+        { item: task("Buy seeds"), page: "Two bags", inGarden: ["Later in Garden", "Task of Garden"] },
+      ],
+      semp: week,
+      mail: [expect.any(String)],
+      person: expect.objectContaining({ name: "Ada", phones: "+420 700 000 000" }),
+      meeting: { status: 201, forTheEvent: [true], event: expect.objectContaining({ name: "Handover" }) },
+    });
+    const shared = await liveTheDay(await newWorld(true), semp);
     expect(shared).toEqual(personal);
   });
 });
