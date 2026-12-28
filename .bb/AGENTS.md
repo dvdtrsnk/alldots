@@ -111,9 +111,9 @@ errors (`error-handling`) follow.
 1. Every write to item/database state goes through the generic choke-point API;
    `state-writes` §1 names the only exceptions.
 2. One owner, one writer — per the module contract's ownership model.
-3. Production has held the owner's real data since 2026-12-28 (release
-   v0.2.0). `0001_baseline.sql` and what the seed stores are frozen: no change
-   edits them, comments included. When an issue cannot do without a change of
+3. Production has held the owner's real data since 2026-12-28.
+   `0001_baseline.sql` and what the seed stores are frozen: no change edits
+   them, comments included. When an issue cannot do without a change of
    the schema or of stored data, stop and ask the owner first
    (`docs/architecture/migrations-and-seeding.md`). Never run
    `alldots-deploy prod reset-database`: it destroys the data. Production is

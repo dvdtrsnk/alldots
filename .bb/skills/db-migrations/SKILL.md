@@ -9,7 +9,7 @@ Policy and mechanism: `docs/architecture/migrations-and-seeding.md`.
 
 ## The baseline is frozen
 
-Production has held the owner's real data since 2026-12-28 (release v0.2.0):
+Production has held the owner's real data since 2026-12-28:
 
 - `backend/packages/data/src/db/migrations/0001_baseline.sql` and what the seed
   stores do not change, comments included. Production records the baseline's
