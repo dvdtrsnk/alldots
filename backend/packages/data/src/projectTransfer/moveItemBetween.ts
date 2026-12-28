@@ -368,7 +368,7 @@ async function keepBooks(
     new Set([
       ...itemIds,
       ...databaseIds,
-      ...[...content.properties, ...content.views].map((row) => rowId(row, "id")),
+      ...[...content.properties, ...content.views, ...content.valueLinks].map((row) => rowId(row, "id")),
       ...content.series.map((row) => rowId(row, "series_id")),
     ]),
   );

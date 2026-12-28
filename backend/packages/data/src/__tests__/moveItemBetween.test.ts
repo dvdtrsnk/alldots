@@ -1096,6 +1096,39 @@ async function storedRows(tenantId: string): Promise<Map<string, number>> {
   return counts;
 }
 
+/**
+ * Tables the target writes with the inserts of the return that the full project has no row for. A table that joins the
+ * take and is filled here by nothing fails the test until it is named.
+ */
+const NOT_IN_THE_FULL_PROJECT: readonly string[] = [
+  "blobs",
+  "bound_event_push_state",
+  "doc_history_updates",
+  "doc_updates",
+  "event_calendar_facts",
+  "event_days_elsewhere",
+  "item_automation",
+  "item_origins",
+  "project_mail_signals",
+  "recording_requests",
+  "shared_companion_events",
+  "task_habits",
+  "transcript_action_item_states",
+  "view_items",
+];
+
+/** Tables the source deletes from that the move of this project writes nothing of in the target, and why. */
+const DELETED_AND_NOT_WRITTEN_HERE: Readonly<Record<string, string>> = {
+  heartbeat_occurrences: "how the heartbeats of the source ran stays with it",
+  mail_attachments: "the project has no mail; the tests of a conversation move it",
+  mail_message_meta: "the project has no mail; the tests of a conversation move it",
+  mail_thread_aliases: "the project has no mail",
+  mail_threads: "the project has no mail; the tests of a conversation move it",
+  push_deliveries: "the deliveries of the source's reminders end with it",
+  shared_mail_messages: "the project has no mail; the tests of a conversation move it",
+  shared_mail_sources: "the project has no mail; the tests of a conversation move it",
+};
+
 describe("what the move of a whole project does in each tenant", () => {
   let statements: string[][];
   let owner: ShareOwner;
@@ -1104,6 +1137,7 @@ describe("what the move of a whole project does in each tenant", () => {
   beforeAll(async () => {
     owner = await newShareOwner(adminPool, pool);
     const project = await createFullProject(pool, owner.world);
+    await addAgentSetup(pool, owner, project.projects.root);
     const from = await shareWithEditor(adminPool, pool, owner, project.projects.parent);
     const to = await secondShared(owner);
     const counts = async () => [await storedRows(from.spaceId), await storedRows(to.shared.spaceId)];
@@ -1123,6 +1157,19 @@ describe("what the move of a whole project does in each tenant", () => {
     expect(changed.filter(({ gone }) => gone).map(({ table }) => table)).toEqual(
       expect.arrayContaining(["items", "item_relations", "task_recurrence", "value_links", "project_kept_dates"]),
     );
+  });
+
+  it("has every table the target writes filled by this project, but those named here", () => {
+    const unfilled = changed.filter(({ table, came }) => TAKEN[table] === null && !came).map(({ table }) => table);
+    expect(unfilled.sort()).toEqual(NOT_IN_THE_FULL_PROJECT);
+  });
+
+  it("writes in the target every table the source deletes rows of, but those with a reason", () => {
+    const written = tablesOf(statements[2] ?? [], ["INSERT INTO", "UPDATE"]);
+    const lost = [...tablesOf(statements[0] ?? [], ["DELETE FROM"])].filter(
+      (table) => !written.has(table) && typeof TAKEN[table] !== "string" && !NOT_IN_THE_FULL_PROJECT.includes(table),
+    );
+    expect(lost.sort()).toEqual(Object.keys(DELETED_AND_NOT_WRITTEN_HERE).sort());
   });
 
   it("enters each tenant once and writes no item, page or blob in the person's own", () => {
@@ -1451,4 +1498,41 @@ it("waits for a change of guests that is still on its way to the calendar", asyn
   await runTransferStrictly(pool, transferId);
 
   expect(await tenantsOf(eventId)).toEqual([to.shared.spaceId]);
+});
+
+it("takes along what is parked for a moved item, the source it follows from among it, and leaves the rest", async () => {
+  const { owner, shared, to, filled } = await twoShared(async (person, root) => {
+    const event = await item(person, "events", { name: "Call", date: "2027-02-01" });
+    await person.world.link("events", "people", event, await item(person, "people", { name: "Erik" }));
+    const moving = await task(person, root, { name: "Follow up" });
+    const staying = await task(person, root, { name: "Follow later" });
+    for (const id of [moving, staying]) await person.world.link("tasks", "sourceEvents", id, event);
+    return { moving, staying };
+  });
+  const sourcesAt = async (itemId: string) =>
+    (
+      await adminPool.query<{ space_tenant_id: string }>(
+        `SELECT s.space_tenant_id FROM project_transfer_parked_rows s
+           JOIN project_transfer_parked_rows l ON l.tenant_id = s.tenant_id AND l.table_name = 'value_links'
+            AND l.parked_row ->> 'id' = s.parked_row ->> 'link_id'
+          WHERE s.tenant_id = $1 AND s.table_name = 'value_link_sources' AND l.item_id = $2`,
+        [owner.tenantId, itemId],
+      )
+    ).rows.map((row) => row.space_tenant_id);
+  expect(await sourcesAt(filled.moving)).toEqual([shared.spaceId]);
+
+  await moveOut(owner, filled.moving, to.project);
+
+  expect(await sourcesAt(filled.moving)).toEqual([to.shared.spaceId]);
+  expect(await sourcesAt(filled.staying)).toEqual([shared.spaceId]);
+
+  await runTransferStrictly(pool, (await endShare(pool, owner, to.project)).id);
+
+  expect(
+    await count(
+      `value_link_sources s JOIN value_links l ON l.tenant_id = s.tenant_id AND l.id = s.link_id
+         WHERE l.tenant_id = $1 AND l.item_id = $2`,
+      [owner.tenantId, filled.moving],
+    ),
+  ).toBe(1);
 });

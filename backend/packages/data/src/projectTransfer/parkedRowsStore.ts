@@ -283,27 +283,35 @@ export async function takePrivateNotes(
   return rows.map((row) => PARKED_ROWS.private_notes.parse(row.parked_row));
 }
 
-/** Ties the rows parked for one space that name one of `itemIds` to another space. */
+/**
+ * Ties the rows parked for one space that name one of `ids`, or a row that is tied for naming one, to another space: a
+ * source names the link it belongs to, and a relation the parked column it is of.
+ */
 export async function rekeyParkedRows(
   client: PoolClient,
   fromSpaceId: string,
   toSpaceId: string,
-  itemIds: ReadonlySet<string>,
+  ids: ReadonlySet<string>,
 ): Promise<void> {
   const { rows } = await client.query<{ id: string; table_name: string; parked_row: Record<string, unknown> }>(
     `SELECT id, table_name, parked_row FROM project_transfer_parked_rows
       WHERE tenant_id = app_tenant_default() AND space_tenant_id = $1`,
     [fromSpaceId],
   );
-  const named = rows.filter((row) =>
-    REFERENCES[parkedTableSchema.parse(row.table_name)].some((column) =>
-      namedIds(row.parked_row[column]).some((id) => itemIds.has(id)),
-    ),
-  );
+  const known = new Set(ids);
+  const named: string[] = [];
+  // The tables are listed before those whose rows name theirs.
+  for (const table of PARKED_TABLES.map((name) => parkedTableSchema.parse(name))) {
+    for (const row of rows.filter((parked) => parked.table_name === table)) {
+      if (!REFERENCES[table].some((column) => namedIds(row.parked_row[column]).some((id) => known.has(id)))) continue;
+      for (const own of namedIds(row.parked_row.id)) known.add(own);
+      named.push(row.id);
+    }
+  }
   const result = await client.query(
     `UPDATE project_transfer_parked_rows SET space_tenant_id = $2
       WHERE tenant_id = app_tenant_default() AND id = ANY($1::uuid[])`,
-    [named.map((row) => row.id), toSpaceId],
+    [named, toSpaceId],
   );
   requireRowCount({ rowCount: result.rowCount }, named.length, "the move of parked rows to another space");
 }
