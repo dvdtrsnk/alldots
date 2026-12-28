@@ -53,7 +53,7 @@ private extension MediaHead {
             statuses(status).macSegments(.small)
             statuses(status).pickerStyle(.menu).labelsHidden().fixedSize()
         }
-        .disabled(!status.editable || !status.editable)
+        .disabled(!status.editable)
         .accessibilityIdentifier(MacCollectionsIdentifiers.mediaStatus)
     }
 
@@ -78,7 +78,7 @@ private extension MediaHead {
             }
             .accessibilityIdentifier(MacCollectionsIdentifiers.mediaRating)
         }
-        .disabled(!rating.editable || !rating.editable)
+        .disabled(!rating.editable)
     }
 
     /// The author and the year of a book, the year and the kind of a film.

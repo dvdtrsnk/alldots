@@ -69,6 +69,39 @@ final class SharedProjectPageTests: XCTestCase {
         XCTAssertEqual(recording.calls, [])
     }
 
+    func testARowOfTheHealthRecordsOfASharedProjectOpensWhatTheSharedLayerAnswers() async throws {
+        let rows = [CollectionRow(id: "copy", title: "Checkup", group: nil, date: nil, subtitle: [], fileType: nil)]
+        let model = ScriptedCollectionScreenModel(state: CollectionState(
+            phase: .content,
+            header: CollectionHeader(
+                databaseId: "db", key: "healthRecords", name: "Records", icon: nil, color: nil, searchPlaceholder: nil
+            ),
+            layouts: [.gallery],
+            layout: .gallery,
+            sections: [CollectionSection(kind: .option, key: "all", label: "All", color: nil, rows: rows)],
+            table: CollectionTable(titleKey: "name", titleName: "Name", columns: [], cells: [:])
+        ))
+        let models = ScriptedScreenModelFactory()
+        models.collection = { _ in model }
+        let recording = RecordingMacNavigator()
+        let host = SharedPageHost(MacCollectionPage(
+            target: .whole(databaseKey: "healthRecords", databaseId: "db"), spaceId: "s", models: models,
+            sharing: models
+        ).environment(\.macNavigator, recording.navigator))
+        defer { host.close() }
+        func tile() -> AnyObject? {
+            host.buttons().first { $0.accessibilityLabel?()?.contains("Checkup") == true }
+        }
+        try await host.wait { tile() != nil }
+        tile().map(SharedPageHost.press)
+        try await host.wait { model.actions.contains(.openItem(id: "copy")) }
+        XCTAssertEqual(recording.calls, [])
+        model.emit(.openItem(itemId: "own", databaseKey: "healthRecords", spaceId: nil))
+        try await host.wait { !recording.calls.isEmpty }
+        let original = MacDestination.item(id: "own", databaseKey: "healthRecords", spaceId: nil)
+        XCTAssertEqual(recording.calls, [.open(original, original.naturalDisposition)])
+    }
+
     // MARK: - Question before a move
     func testBothAnswersOfTheQuestionAreSentAlsoForACellOfATableAndNoneOverAnotherAlert() async throws {
         let offer = ItemMoveOffer(
