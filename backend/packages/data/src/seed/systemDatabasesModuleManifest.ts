@@ -478,6 +478,7 @@ export const manifest: ModuleManifest = {
       method: "PUT",
       path: "/api/tasks/series/:seriesId/habit",
       handlerExport: "createTaskHabitEnableRouteHandler",
+      space: "read",
       // The habit row is written under the occurrence and series locks, so a rule change cannot slip between the
       // schedule it records and the series row.
       justification: "transactional-semantics",
@@ -487,6 +488,7 @@ export const manifest: ModuleManifest = {
       method: "DELETE",
       path: "/api/tasks/series/:seriesId/habit",
       handlerExport: "createTaskHabitDisableRouteHandler",
+      space: "read",
       // Ending the habit takes the same occurrence and series locks as every other write to the series.
       justification: "transactional-semantics",
     },
@@ -495,6 +497,7 @@ export const manifest: ModuleManifest = {
       method: "GET",
       path: "/api/habits",
       handlerExport: "createHabitsListRouteHandler",
+      space: "read",
       // Every habit's days and streaks come from its schedule epochs joined with the stored occurrences of its series.
       justification: "single-consumer-read",
     },
@@ -503,6 +506,7 @@ export const manifest: ModuleManifest = {
       method: "GET",
       path: "/api/habits/:seriesId",
       handlerExport: "createHabitDetailRouteHandler",
+      space: "read",
       // One habit with a longer window of days than the list carries.
       justification: "single-consumer-read",
     },

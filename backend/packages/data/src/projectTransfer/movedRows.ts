@@ -12,6 +12,7 @@ export type MovedTable =
   | "items"
   | "views"
   | "task_recurrence"
+  | "task_habits"
   | "project_kept_dates"
   | "idempotency_keys"
   | "value_links"

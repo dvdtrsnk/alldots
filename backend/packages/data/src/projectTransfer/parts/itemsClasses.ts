@@ -268,10 +268,6 @@ export const ITEMS_CLASSES: PartClasses = {
       class: "stays",
       columns: { key: createKey, item_id: transferItem, space_tenant_id: transferTenant },
     },
-    task_habits: {
-      class: "stays",
-      columns: { series_id: { holds: ["row"], never: "names no item" }, schedule_epochs: [] },
-    },
   },
   properties: {
     "tasks.sinceTime": { holds: ["item"], writer: "tasks/taskHostEventState.ts#recomputeTaskHostState" },

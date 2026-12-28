@@ -587,6 +587,18 @@ interface SpaceCase {
   foreignStatus?: number;
   /** `member` is the caller of the request; a foreign-id request names no caller and reads the ids as they are. */
   build: (ids: SpaceRowIds, member?: Member) => Request;
+  /** What a caller needs of their own before the request can succeed. */
+  prepare?: (member: Member, spaceId: string, ids: SpaceRowIds) => Promise<void>;
+}
+
+/** Habits are each person's own switch, asked in their personal tenant also for a request in a space. */
+async function switchHabitsOn(member: Member): Promise<void> {
+  await sendOk(member, PATCH("/api/app-modules", { modules: { habits: true } }));
+}
+
+async function trackHabit(member: Member, spaceId: string, ids: SpaceRowIds): Promise<void> {
+  await switchHabitsOn(member);
+  await sendOk(member, inSpaceForm(spaceId, PUT(`/api/tasks/series/${ids.taskSeriesId}/habit`)));
 }
 
 /**
@@ -914,6 +926,25 @@ export const SPACE_CASES: Record<string, SpaceCase> = {
     success: 200,
     slots: ["recurringTaskId"],
     build: (ids) => DELETE(`/api/tasks/${ids.recurringTaskId}/recurrence`),
+  },
+  "task habit enable": {
+    success: 200,
+    slots: ["taskSeriesId"],
+    build: (ids) => PUT(`/api/tasks/series/${ids.taskSeriesId}/habit`),
+    prepare: switchHabitsOn,
+  },
+  "task habit disable": {
+    success: 200,
+    slots: ["taskSeriesId"],
+    build: (ids) => DELETE(`/api/tasks/series/${ids.taskSeriesId}/habit`),
+    prepare: trackHabit,
+  },
+  "habits list": { success: 200, slots: [], build: () => GET("/api/habits"), prepare: switchHabitsOn },
+  "habit detail": {
+    success: 200,
+    slots: ["taskSeriesId"],
+    build: (ids) => GET(`/api/habits/${ids.taskSeriesId}`),
+    prepare: trackHabit,
   },
   "task recurrence skip": {
     success: 200,
@@ -1334,6 +1365,7 @@ export function registerSpaceRoutePart(part: number): void {
         for (const member of permitted) {
           const ids = await spaceRowsOf(spaceAId);
           await giveOwnValues(spaceAId, member, run, ids);
+          await run.prepare?.(member, spaceAId, ids);
           const request = run.build(ids, member);
           const answer = await send(member, inSpaceForm(spaceAId, request));
           expect(answer.status, `${member.email}: ${answer.text}`).toBe(run.success);
@@ -1375,6 +1407,7 @@ export function registerSpaceRoutePart(part: number): void {
             { ...stranger, foreign: ownerRows },
           ]) {
             const own = await spaceRowsOf(spaceId);
+            await run.prepare?.(caller, spaceId, own);
             const answer = await expectForeignLikeRandom(caller, [foreign[slot]], ([value]) =>
               inSpaceForm(spaceId, run.build({ ...own, [slot]: value! })),
             );
