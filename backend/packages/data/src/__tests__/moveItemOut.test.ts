@@ -660,6 +660,32 @@ describe("a value taken over across what leaves and what stays", () => {
     ]);
   });
 
+  it("keeps the link of a moved item whose source leaves with it", async () => {
+    const { owner, filled } = await sharedWith(async (person, root) => {
+      const subproject = await person.world.newProject({ name: "Stall" });
+      await person.world.addSubproject(root, subproject);
+      const main = await task(person, subproject, { name: "Follow up" });
+      const event = await person.world.newLinkedItem("events", "project", subproject, {
+        name: "Fair",
+        date: "2027-02-01",
+      });
+      await person.world.link("events", "people", event, await item(person, "people", { name: "Erik" }));
+      await person.world.link("tasks", "sourceEvents", main, event);
+      return { subproject, main };
+    });
+
+    await moveOut(owner, filled.subproject, null);
+
+    expect(await links(owner.tenantId, filled.main)).toBe(1);
+    expect(
+      await count(
+        `value_link_sources s JOIN value_links l ON l.tenant_id = s.tenant_id AND l.id = s.link_id
+           WHERE l.tenant_id = $1 AND l.item_id = $2 AND l.property_key = 'people'`,
+        [owner.tenantId, filled.main],
+      ),
+    ).toBe(1);
+  });
+
   it("leaves a moved item no link without the source that stayed", async () => {
     const { owner, shared, filled } = await following(1);
 

@@ -267,8 +267,8 @@ async function prune(
       Object.values(fields).flatMap((id) => (typeof id === "string" ? [mapped(id)] : [])),
     ),
   );
-  // The views that come along are inserted with these rows.
-  for (const row of content.views) present.add(idOfRow(row, "id"));
+  // The views and links that come along are inserted with these rows.
+  for (const row of [...content.views, ...content.valueLinks]) present.add(idOfRow(row, "id"));
   const kept = (rows: typeof sources): string[] =>
     rows
       .filter(({ fields }) => Object.values(fields).every((id) => typeof id !== "string" || present.has(mapped(id))))
