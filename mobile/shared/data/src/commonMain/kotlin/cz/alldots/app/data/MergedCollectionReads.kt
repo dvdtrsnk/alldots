@@ -94,21 +94,34 @@ class MergedCollectionReads(
     override val withNotedOptions: (CollectionDatabase) -> CollectionDatabase
         get() = { it.withSpaceOptions(shared.states.options()) }
 
-    @Suppress("ReturnCount") // Each early return is a failure or a case with nothing more to do.
     override suspend fun query(
         database: CollectionDatabase,
         query: CollectionQuery,
     ): RepositoryResult<CollectionPage> = shared.tenants.startingHere {
         val projects = shared.projects(own)
+        val read = listed(database, query, projects)
+        if (isMadeByHand(projects)) return@startingHere read
+        // A list asks no title and nothing else for the projects its rows name.
+        return@startingHere read.map { page ->
+            page.copy(items = page.items.map { it.withSharedProjects(projects) })
+        }
+    }
+
+    @Suppress("ReturnCount") // Each early return is a failure or a case with nothing more to do.
+    private suspend fun listed(
+        database: CollectionDatabase,
+        query: CollectionQuery,
+        projects: List<SharedProject>,
+    ): RepositoryResult<CollectionPage> {
         // The tenants a list reads can change while it is paged, so its next page follows the kind of its cursor.
         val merged = query.cursor?.let(::isMergedCursor)
-        if (merged == false) return@startingHere readOwn(database, query, projects)
+        if (merged == false) return readOwn(database, query, projects)
         val copies = copiesFor(database, query, projects, anew = query.cursor == null)
         val sources = when (val read = sourcesOf(database, query, projects, copies)) {
-            is RepositoryResult.Failure -> return@startingHere read
+            is RepositoryResult.Failure -> return read
             is RepositoryResult.Content -> read.value
         }
-        return@startingHere when {
+        return when {
             sources != null -> pages.merge(database, query, sources, copies)
             merged == null -> readOwn(database, query, projects)
             own != Tenant.Personal -> RepositoryResult.Failure(FailureKind.UNAVAILABLE)

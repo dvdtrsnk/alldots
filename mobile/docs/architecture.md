@@ -1700,6 +1700,8 @@ Every project the collection reads read from the space of a shared project, in a
   `docs/adr/2026-12-26-mobile-shared-projects-are-merged-behind-the-collection-ports.md`), so a screen reads and
   writes a shared project as any other. A window without the screens of shared spaces (`offersSpaces = false`) is not
   merged; without a shared project, and on a screen of a space made by hand, everything is read and written as before.
+  A project a relation names has its mark and its tenant in a list as on the page of an item, and a list asks nothing
+  more for it.
 
 What a list of the person reads besides their own items, without a shared project nothing:
 
