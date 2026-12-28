@@ -12,7 +12,6 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
-import platform.Network.NW_CONNECTION_DEFAULT_MESSAGE_CONTEXT
 import platform.Network.nw_connection_cancel
 import platform.Network.nw_connection_create
 import platform.Network.nw_connection_receive
@@ -25,6 +24,7 @@ import platform.Network.nw_connection_state_failed
 import platform.Network.nw_connection_state_ready
 import platform.Network.nw_connection_state_waiting
 import platform.Network.nw_connection_t
+import platform.Network.nw_content_context_create
 import platform.Network.nw_endpoint_create_host
 import platform.Network.nw_error_domain_tls
 import platform.Network.nw_error_get_error_domain
@@ -54,7 +54,11 @@ private class Started(val failure: ImapFailure?)
  */
 internal actual fun tlsImapTransport(): ImapTransport = ImapTransport { host -> NetworkImapStream.connect(host) }
 
-private class NetworkImapStream(private val connection: nw_connection_t) : ImapByteStream {
+internal class NetworkImapStream(private val connection: nw_connection_t) : ImapByteStream {
+    // Not NW_CONNECTION_DEFAULT_MESSAGE_CONTEXT: that object is an Objective-C block, and Kotlin/Native aborts the
+    // process when it converts it.
+    private val context = nw_content_context_create("imap")
+
     override suspend fun read(buffer: ByteArray): Int {
         val received = suspendCancellableCoroutine { continuation ->
             continuation.invokeOnCancellation { nw_connection_cancel(connection) }
@@ -80,7 +84,7 @@ private class NetworkImapStream(private val connection: nw_connection_t) : ImapB
         val data = bytes.usePinned { dispatch_data_create(it.addressOf(0), bytes.size.toULong(), null, null) }
         suspendCancellableCoroutine { continuation ->
             continuation.invokeOnCancellation { nw_connection_cancel(connection) }
-            nw_connection_send(connection, data, NW_CONNECTION_DEFAULT_MESSAGE_CONTEXT, true) { error ->
+            nw_connection_send(connection, data, context, true) { error ->
                 if (error == null) {
                     continuation.resume(Unit)
                 } else {
