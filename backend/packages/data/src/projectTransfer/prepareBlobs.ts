@@ -174,9 +174,9 @@ export async function settleBlobs(
   hold: (client: PoolClient) => Promise<void>,
 ): Promise<void> {
   const [sourceTenantId, targetTenantId] =
-    transfer.direction === "share"
-      ? [transfer.personalTenantId, transfer.spaceTenantId]
-      : [transfer.spaceTenantId, transfer.personalTenantId];
+    transfer.direction === "return"
+      ? [transfer.spaceTenantId, transfer.personalTenantId]
+      : [transfer.personalTenantId, transfer.spaceTenantId];
   const inTenant = <T>(tenantId: string, read: (client: PoolClient) => Promise<T>): Promise<T> =>
     runInTenant(tenantId, () => withTransaction(pool, read));
   const rows = await inTenant(transfer.personalTenantId, (client) => listTransferBlobs(client, transfer.id));
@@ -190,7 +190,7 @@ export async function settleBlobs(
     }
   }
   // A space that was left is purged with its files, so only an owner's export holds one back.
-  if (transfer.direction === "share" && (await inTenant(sourceTenantId, hasRunningExport))) {
+  if (transfer.direction !== "return" && (await inTenant(sourceTenantId, hasRunningExport))) {
     throw new Error("An export of the source still runs");
   }
   const held = await inTenant(sourceTenantId, (client) => listNamedKeys(client, keys));

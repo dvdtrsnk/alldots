@@ -17,10 +17,12 @@ import { blobOwnerIds } from "./parts/files.js";
 import { sendShareInvitations, tellRemovedMembers } from "./sendInvitations.js";
 import { copyBlobs, settleBlobs } from "./prepareBlobs.js";
 import { preparePagesOfShare } from "./preparePages.js";
-import { readProjectSet, type ProjectSet } from "./projectSet.js";
+import { readTransferFacts, readTransferSet } from "./itemSet.js";
+import type { ProjectSet } from "./projectSet.js";
 import { readEventsInTheWay } from "./parts/eventKinds.js";
 import { moveBackFromSpace, queueSearchAfterReturn } from "./returnMove.js";
 import { prepareReturnContent } from "./returnContent.js";
+import { lockSharing } from "./sharedHealthRecords/follow.js";
 import { shareProjectHealthRecords } from "./sharedHealthRecords/lifecycle.js";
 import { fetchKeptBodies, removeMemberMailLinks } from "./returnMail.js";
 import { shareProjectMail } from "./shareMail.js";
@@ -110,13 +112,14 @@ export const completeSpace: TransferStep = {
   },
 };
 
-/** The project of a share as it is now, read without locks; the move reads it again. */
+/** The content that goes into the space as it is now, read without locks; the move reads it again. */
 async function readSharedSet({ pool, transfer }: TransferRun): Promise<ProjectSet> {
+  const facts = await readTransferFacts(pool, transfer);
   return runInTenant(transfer.personalTenantId, () =>
     withTransaction(pool, async (client) => {
-      const set = await readProjectSet(client, transfer.projectItemId, TRANSFER_PARTS);
-      if (!set) throw new TransferFailedError("project_unavailable");
-      return set;
+      const moving = await readTransferSet(client, transfer, facts, TRANSFER_PARTS);
+      if (!moving) throw new TransferFailedError("project_unavailable");
+      return moving.set;
     }),
   );
 }
@@ -131,10 +134,19 @@ async function refuseEventsInTheWay({ pool, transfer }: TransferRun, set: Projec
   if (blocked) throw new TransferFailedError(blockedCode(blocked));
 }
 
-/** Copies the files and prepares the pages of the project, which stays usable meanwhile. */
+/** Nothing of an item is prepared into a space its person can no longer write to; the move checks this again. */
+async function requireWriterOfSpace({ pool, transfer }: TransferRun): Promise<void> {
+  const role = await runInTenant(transfer.personalTenantId, () =>
+    withTransaction(pool, (client) => lockSharing(client, transfer.spaceTenantId, transfer.ownerUserId)),
+  );
+  if (role !== "owner" && role !== "editor") throw new TransferFailedError("space_closed");
+}
+
+/** Copies the files and prepares the pages of what moves, which stays usable meanwhile. */
 export const prepareShareContent: TransferStep = {
   name: "prepareShareContent",
   async run(run) {
+    if (run.transfer.direction === "item") await requireWriterOfSpace(run);
     let set: ProjectSet;
     try {
       set = await readSharedSet(run);
@@ -159,7 +171,7 @@ export const settleTransferFiles: TransferStep = {
   name: "settleTransferFiles",
   async run({ pool, transfer, hold, storage }) {
     await settleBlobs(pool, transfer, storage, hold);
-    if (transfer.direction === "share") return;
+    if (transfer.direction !== "return") return;
     await runInTenant(transfer.personalTenantId, () =>
       withTransaction(pool, async (client) => {
         await hold(client);
@@ -180,6 +192,11 @@ export const TRANSFER_STEPS: TransferSteps = {
       settleTransferFiles,
       shareProjectHealthRecords,
     ],
+  },
+  item: {
+    prepare: [prepareShareContent],
+    move: moveIntoSpace,
+    settle: [queueSearchAfterShare, shareProjectMail, settleTransferFiles, shareProjectHealthRecords],
   },
   return: {
     prepare: [fetchKeptBodies, prepareReturnContent],

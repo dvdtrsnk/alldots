@@ -2877,7 +2877,7 @@ CREATE TABLE public.notifications (
     tenant_id uuid DEFAULT public.app_tenant_default() NOT NULL,
     resolved_at timestamp with time zone,
     body text,
-    CONSTRAINT notifications_kind_check CHECK ((kind = ANY (ARRAY['approval_pending'::text, 'agent_run_error'::text, 'heartbeat_error'::text, 'automation_error'::text, 'mail_sync_error'::text, 'process_stale'::text, 'queue_backlog'::text, 'mail_sync_stalled'::text, 'backup_restore_failed'::text, 'agent_guidance_drift'::text, 'agent_guidance_drift_resolved'::text, 'semp_problem'::text, 'calendar_invitation'::text, 'calendar_event_added'::text, 'calendar_event_changed'::text, 'calendar_event_cancelled'::text, 'calendar_change_overwritten'::text, 'calendar_merge_proposed'::text, 'space_invitation'::text, 'space_member_removed'::text, 'space_role_changed'::text, 'space_deleted'::text, 'task_assigned'::text, 'project_invitation_accepted'::text])))
+    CONSTRAINT notifications_kind_check CHECK ((kind = ANY (ARRAY['approval_pending'::text, 'agent_run_error'::text, 'heartbeat_error'::text, 'automation_error'::text, 'mail_sync_error'::text, 'process_stale'::text, 'queue_backlog'::text, 'mail_sync_stalled'::text, 'backup_restore_failed'::text, 'agent_guidance_drift'::text, 'agent_guidance_drift_resolved'::text, 'semp_problem'::text, 'calendar_invitation'::text, 'calendar_event_added'::text, 'calendar_event_changed'::text, 'calendar_event_cancelled'::text, 'calendar_change_overwritten'::text, 'calendar_merge_proposed'::text, 'space_invitation'::text, 'space_member_removed'::text, 'space_role_changed'::text, 'space_deleted'::text, 'task_assigned'::text, 'project_invitation_accepted'::text, 'item_move_failed'::text])))
 );
 
 COMMENT ON TABLE public.notifications IS 'alldots:tenancy=tenant';
@@ -3440,7 +3440,11 @@ CREATE TABLE public.project_transfers (
     finished_at timestamp with time zone,
     calendar_write_through boolean,
     removed_member_ids uuid[] DEFAULT '{}'::uuid[] NOT NULL,
-    CONSTRAINT project_transfers_direction_check CHECK ((direction = ANY (ARRAY['share'::text, 'return'::text]))),
+    source_tenant_id uuid,
+    target_tenant_id uuid,
+    target_project_id uuid,
+    CONSTRAINT project_transfers_direction_check CHECK ((direction = ANY (ARRAY['share'::text, 'return'::text, 'item'::text]))),
+    CONSTRAINT project_transfers_item_tenants_check CHECK ((((direction = 'item'::text) = (source_tenant_id IS NOT NULL)) AND ((direction = 'item'::text) = (target_tenant_id IS NOT NULL)) AND (source_tenant_id IS DISTINCT FROM target_tenant_id OR direction <> 'item'::text))),
     CONSTRAINT project_transfers_error_code_check CHECK (((state = ANY (ARRAY['failed'::text, 'cancelled'::text])) = (error_code IS NOT NULL))),
     CONSTRAINT project_transfers_finished_check CHECK (((state = ANY (ARRAY['done'::text, 'failed'::text, 'cancelled'::text])) = (finished_at IS NOT NULL))),
     CONSTRAINT project_transfers_state_check CHECK ((state = ANY (ARRAY['preparing'::text, 'settling'::text, 'done'::text, 'failed'::text, 'cancelled'::text]))),
@@ -3450,13 +3454,16 @@ CREATE TABLE public.project_transfers (
 COMMENT ON TABLE public.project_transfers IS 'alldots:tenancy=global';
 COMMENT ON COLUMN public.project_transfers.calendar_write_through IS 'The owner''s switch a share sets once the project moved; NULL once set, and on a return.';
 COMMENT ON COLUMN public.project_transfers.removed_member_ids IS 'The members a return removed, who are told.';
+COMMENT ON COLUMN public.project_transfers.source_tenant_id IS 'Of the move of a single item alone: the tenant the item leaves. `project_item_id` names that item and `space_tenant_id` the space, of two the target.';
+COMMENT ON COLUMN public.project_transfers.target_tenant_id IS 'Of the move of a single item alone: the tenant the item comes to.';
+COMMENT ON COLUMN public.project_transfers.target_project_id IS 'The project the moved item is put into; NULL for none.';
 
 ALTER TABLE ONLY public.project_transfers
     ADD CONSTRAINT project_transfers_pkey PRIMARY KEY (id);
 
 CREATE UNIQUE INDEX project_transfers_preparing_project_uq ON public.project_transfers USING btree (project_item_id) WHERE (state = 'preparing'::text);
 
-CREATE UNIQUE INDEX project_transfers_preparing_space_uq ON public.project_transfers USING btree (space_tenant_id) WHERE (state = 'preparing'::text);
+CREATE UNIQUE INDEX project_transfers_preparing_space_uq ON public.project_transfers USING btree (space_tenant_id) WHERE ((state = 'preparing'::text) AND (direction <> 'item'::text));
 
 CREATE INDEX project_transfers_space_idx ON public.project_transfers USING btree (space_tenant_id);
 

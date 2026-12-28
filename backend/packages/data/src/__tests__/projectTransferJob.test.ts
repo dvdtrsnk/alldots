@@ -92,11 +92,13 @@ const completedSpace = (name: string, from: ShareOwner = owner) => ({
 const preparing = (...prepare: TransferStep[]): TransferSteps => ({
   share: { ...STEPS_WITH_WAITING_MOVE.share, prepare },
   return: STEPS_WITH_WAITING_MOVE.return,
+  item: STEPS_WITH_WAITING_MOVE.item,
 });
 
 const STEPS_WITHOUT_MOVE: TransferSteps = {
   share: { prepare: [completeSpace], settle: [] },
   return: { prepare: [], settle: [] },
+  item: { prepare: [], settle: [] },
 };
 
 const failingStep: TransferStep = {
@@ -424,6 +426,7 @@ describe("an owner whose account is not active", () => {
     await runTransfer(pool, transfer.id, {
       share: { prepare: [], settle: [] },
       return: { prepare: [closeAccountAndFail], settle: [] },
+      item: { prepare: [], settle: [] },
     });
 
     expect(await stored(projectId)).toMatchObject({ state: "preparing", attempts: 9, lease_id: null });
@@ -489,6 +492,7 @@ describe("a transfer that has moved", () => {
       ],
     },
     return: { prepare: [], settle: [] },
+    item: { prepare: [], settle: [] },
   });
 
   it("repeats only the settle steps, with attempts of their own", async () => {
