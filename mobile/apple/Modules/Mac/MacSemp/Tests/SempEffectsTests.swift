@@ -157,6 +157,22 @@ final class SempEffectsTests: XCTestCase {
         }
     }
 
+    func testOnlyARequestOfASharedProjectNamesItWithItsMark() async throws {
+        let mark = Bundle(for: SempInstructionsWork.self)
+            .localizedString(forKey: "project.shared", value: nil, table: nil)
+        for spaceName in ["Cottage", nil] {
+            let model = ScriptedSempApprovalsScreenModel(state: SempApprovalsState(
+                phase: .ready, items: [SempApprovalItem(id: "a", spaceName: spaceName)]
+            ))
+            models.sempApprovals = { model }
+            let page = try shown(.semp(.approvals))
+            defer { page.close() }
+            await page.until { page.identifiers().contains(MacSempIdentifiers.approvalPrefix + "a") }
+            XCTAssertEqual(page.labels().contains { $0.contains("Cottage") }, spaceName != nil)
+            XCTAssertEqual(page.labels().contains { $0.contains(mark) }, spaceName != nil)
+        }
+    }
+
     func testOnlyTheRunOfASharedProjectShowsWhatItAnswered() async throws {
         let state = SempRunState(phase: .ready, run: SempRunView(
             id: "r1", title: "Overview", display: .done, trigger: .user, threadId: nil, projectName: nil,

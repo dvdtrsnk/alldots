@@ -83,6 +83,9 @@ final class SempProposalTests: XCTestCase {
             try await Task.sleep(for: .milliseconds(100))
             XCTAssertEqual(model.actions.isEmpty, !canEdit, "\(model.actions)")
             XCTAssertTrue(page.labels().contains { $0.contains("My refused words") })
+            let unsaved = Bundle(for: SempInstructionsWork.self)
+                .localizedString(forKey: "semp.agent.instructions.unsaved", value: nil, table: nil)
+            XCTAssertEqual(page.labels().contains { $0.contains(unsaved) }, !canEdit)
         }
     }
 
