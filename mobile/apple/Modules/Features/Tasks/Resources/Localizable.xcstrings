@@ -310,13 +310,13 @@
         "cs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Pozvánka člena"
+            "value" : "Pozvánka někoho z projektu"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "A member's invitation"
+            "value" : "An invitation of somebody in the project"
           }
         }
       }
@@ -374,13 +374,13 @@
         "cs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Také v kalendáři člena"
+            "value" : "Také v kalendáři někoho z projektu"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Also in a member's calendar"
+            "value" : "Also in the calendar of somebody in the project"
           }
         }
       }
@@ -406,13 +406,13 @@
         "cs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Tuto událost může měnit jen člen, s jehož kalendářem je synchronizovaná."
+            "value" : "Tuto událost může měnit jen ten, s jehož kalendářem je synchronizovaná."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Only the member whose calendar this event is synced with can change it."
+            "value" : "Only the person whose calendar this event is synced with can change it."
           }
         }
       }
@@ -422,13 +422,13 @@
         "cs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Tato událost je synchronizovaná s kalendářem jiného člena, proto se tvá změna neuložila."
+            "value" : "Tato událost je synchronizovaná s kalendářem někoho jiného, proto se tvá změna neuložila."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "This event is synced with another member's calendar, so your change was not saved."
+            "value" : "This event is synced with somebody else's calendar, so your change was not saved."
           }
         }
       }
@@ -1062,13 +1062,13 @@
         "cs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Událost opustí tvůj osobní kalendář v Alldots a zastoupí ji událost v prostoru."
+            "value" : "Událost opustí tvůj osobní kalendář v Alldots a zastoupí ji událost ve sdíleném projektu."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "The event leaves your personal calendar in Alldots and the event in the space stands for it."
+            "value" : "The event leaves your personal calendar in Alldots and the event in the shared project stands for it."
           }
         }
       }
@@ -1110,13 +1110,13 @@
         "cs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Vypadá to jako %1$@ v prostoru %2$@"
+            "value" : "Vypadá to jako %1$@ v projektu %2$@"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "This looks like %1$@ in %2$@"
+            "value" : "This looks like %1$@ in the project %2$@"
           }
         }
       }
@@ -1158,13 +1158,13 @@
         "cs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Událost v prostoru byla smazána nebo zrušena."
+            "value" : "Událost ve sdíleném projektu byla smazána nebo zrušena."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "The event in the space was deleted or cancelled."
+            "value" : "The event in the shared project was deleted or cancelled."
           }
         }
       }
@@ -2942,13 +2942,13 @@
         "cs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "V tomto prostoru není nikdo, komu by šlo úkol přiřadit."
+            "value" : "V tomhle projektu není nikdo, komu by šlo úkol přiřadit."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "This space has no members to assign."
+            "value" : "This project has nobody to assign."
           }
         }
       }
@@ -2958,13 +2958,13 @@
         "cs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Bývalý člen"
+            "value" : "Už není v projektu"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Former member"
+            "value" : "No longer in the project"
           }
         }
       }
@@ -2981,6 +2981,38 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Assign to"
+          }
+        }
+      }
+    },
+    "project.readOnly" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tenhle projekt můžeš jen číst"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "You can only read this project"
+          }
+        }
+      }
+    },
+    "project.shared" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sdílený projekt"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Shared project"
           }
         }
       }
@@ -4673,22 +4705,6 @@
         }
       }
     },
-    "space.readOnly" : {
-      "localizations" : {
-        "cs" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Tento prostor můžeš jen číst"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "You can only read this space"
-          }
-        }
-      }
-    },
     "task.movedFrom" : {
       "localizations" : {
         "cs" : {
@@ -4733,6 +4749,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "New task"
+          }
+        }
+      }
+    },
+    "tasks.chip.assignedToMe" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Přiřazené mně"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Assigned to me"
           }
         }
       }
@@ -4861,6 +4893,74 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Deleted “%@”"
+          }
+        }
+      }
+    },
+    "tasks.editor.assignees.count %lld" : {
+      "localizations" : {
+        "cs" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld člověk"
+                }
+              },
+              "few" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld lidé"
+                }
+              },
+              "many" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld člověka"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld lidí"
+                }
+              }
+            }
+          }
+        },
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld person"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld people"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "tasks.editor.assignees.me" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Já"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Me"
           }
         }
       }
@@ -5249,6 +5349,22 @@
         }
       }
     },
+    "tasks.filter.assignedToMe" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Přiřazené mně"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Assigned to me"
+          }
+        }
+      }
+    },
     "tasks.filter.flagged" : {
       "localizations" : {
         "cs" : {
@@ -5373,6 +5489,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Could not save"
+          }
+        }
+      }
+    },
+    "tasks.row.assignedTo %@" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Přiřazeno: %@"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Assigned to %@"
           }
         }
       }

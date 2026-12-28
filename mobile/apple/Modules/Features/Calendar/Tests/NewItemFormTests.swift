@@ -193,6 +193,107 @@ final class NewItemFormTests: XCTestCase {
         }
     }
 
+    // MARK: - Project
+    private var projects: [ProjectRef] {
+        [
+            ProjectRef(id: "own", title: "Domov", color: "#007AFF"),
+            ProjectRef(id: "shared", title: "Chata", color: "#AF52DE", spaceId: "s1", isShared: true),
+            ProjectRef(id: "sub", title: "Střecha", spaceId: "s1"),
+            ProjectRef(id: "other", title: "Byt", spaceId: "s2", isShared: true)
+        ]
+    }
+
+    func testTheDraftHoldsTheProjectForAnEventAndATaskAndThePeopleForATaskOnly() {
+        for project in ["", "own", "shared"] {
+            var form = makeForm()
+            form.title = "Barva"
+            form.calendarId = "work"
+            form.setProject(project, in: projects)
+            form.assignees = project == "shared" ? ["u1"] : nil
+            XCTAssertEqual(form.draft.projectId, project)
+            XCTAssertEqual(form.draft.calendarId, "work", "The calendar stays chosen")
+            XCTAssertNil(form.draft.assignees, "An event has no people")
+            form.kind = .task
+            XCTAssertEqual(form.draft.projectId, project)
+            XCTAssertEqual(form.draft.assignees, form.assignees)
+        }
+    }
+
+    func testOnlyASharedProjectHidesTheCalendarAndNoProjectBringsItBack() {
+        var form = makeForm()
+        form.calendarId = "work"
+        XCTAssertNil(form.sharedProject(in: projects))
+        form.setProject("own", in: projects)
+        XCTAssertNil(form.sharedProject(in: projects))
+        form.setProject("shared", in: projects)
+        XCTAssertEqual(form.sharedProject(in: projects)?.spaceId, "s1")
+        form.setProject("", in: projects)
+        XCTAssertNil(form.sharedProject(in: projects))
+        XCTAssertEqual(form.calendarId, "work")
+    }
+
+    func testTheLaterChoiceOfAPersonalProjectOrASpaceWins() {
+        let space = NewItemSpace(id: "s1", name: "Family")
+        let groups = [
+            NewItemCalendarGroup(calendars: [NewItemCalendar(id: "work", name: "Work", color: "#0B8043")]),
+            NewItemCalendarGroup(calendars: [NewItemCalendar(id: "f", name: "Family", color: "#007AFF", space: space)])
+        ]
+        var form = makeForm()
+
+        form.setSpace("s1", in: projects)
+        form.setCalendar("f", in: projects, groups: groups)
+        form.setProject("own", in: projects)
+        XCTAssertEqual([form.shownSpaceId(in: projects), form.shownCalendarId(in: projects, groups: groups)], ["", ""])
+        form.setProject("", in: projects)
+        XCTAssertEqual([form.spaceId, form.calendarId], ["s1", "f"], "No project brings them back")
+
+        form.setProject("own", in: projects)
+        form.setSpace("s1", in: projects)
+        XCTAssertEqual([form.projectId, form.shownSpaceId(in: projects)], ["", "s1"])
+
+        form.setProject("own", in: projects)
+        form.setCalendar("f", in: projects, groups: groups)
+        XCTAssertEqual([form.projectId, form.shownCalendarId(in: projects, groups: groups)], ["", "f"])
+
+        form.setCalendar("work", in: projects, groups: groups)
+        form.setProject("own", in: projects)
+        XCTAssertEqual([form.projectId, form.calendarId], ["own", "work"], "An own calendar goes with the project")
+    }
+
+    @MainActor
+    func testTheBarHasTheColorTheCalendarWillDraw() {
+        let work = NewItemCalendar(id: "work", name: "Work", color: "#0B8043", isDefault: true)
+        // The colour of the person's area of the project, which differs from the project's own.
+        let shared = ProjectRef(id: "s", title: "Chata", color: "#AF52DE", spaceId: "s1", eventColor: "#111111")
+        XCTAssertEqual(NewItemFormView.barColor(shared: shared, calendar: work), "#111111")
+        XCTAssertEqual(NewItemFormView.barColor(shared: nil, calendar: work), "#0B8043")
+    }
+
+    func testThePeoplePickedAreForgottenByAProjectOfAnotherTenant() {
+        let cases: [(project: String, kept: [String]?)] = [("sub", ["u2"]), ("other", nil), ("own", nil), ("", nil)]
+        for item in cases {
+            var form = makeForm()
+            form.setProject("shared", in: projects)
+            XCTAssertNil(form.assignees, "Untouched")
+            form.assignees = ["u2"]
+            form.setProject(item.project, in: projects)
+            XCTAssertEqual(form.assignees, item.kept, item.project)
+        }
+    }
+
+    func testAChosenProjectThatDisappearsLeavesNoProjectAndKeepsWhatWasTyped() {
+        var form = makeForm()
+        form.title = "Barva"
+        form.setProject("shared", in: projects)
+        form.assignees = []
+        form.keep(projects, previous: projects)
+        XCTAssertEqual(form.projectId, "shared")
+        form.keep(projects.filter { $0.id != "shared" }, previous: projects)
+        XCTAssertEqual(form.projectId, "")
+        XCTAssertNil(form.assignees)
+        XCTAssertEqual(form.title, "Barva")
+    }
+
     // MARK: - Helpers
     private var utc: Calendar {
         var calendar = Calendar(identifier: .gregorian)

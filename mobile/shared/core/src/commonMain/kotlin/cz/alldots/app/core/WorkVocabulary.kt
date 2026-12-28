@@ -83,6 +83,8 @@ data class ProjectRef(
     val isShared: Boolean = false,
     /** The person can only read the project's tenant. */
     val readOnly: Boolean = false,
+    /** The color the calendar draws the events of a shared project in; `null` for a personal one. */
+    val eventColor: String? = null,
 ) {
     /** The names from the top-level project down to this one, itself last. */
     val path: List<String> get() = ancestors + title

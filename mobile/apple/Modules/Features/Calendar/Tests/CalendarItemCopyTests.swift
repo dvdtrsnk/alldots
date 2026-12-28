@@ -147,7 +147,7 @@ final class CalendarItemCopyTests: XCTestCase {
     }
 
     // MARK: - Semp
-    func testOnlyAnEventOrATaskOfTheirOwnCanBeGivenToSemp() {
+    func testOnlyAnEventOrATaskCanBeGivenToSempInItsOwnTenant() {
         XCTAssertEqual(
             item(kind: .event).sempTarget(meta: "14:00"),
             SempTarget(kind: .event, title: "Invoice", meta: "14:00", itemId: "t1")
@@ -156,8 +156,14 @@ final class CalendarItemCopyTests: XCTestCase {
             item(kind: .task).sempTarget(meta: nil),
             SempTarget(kind: .task, title: "Invoice", meta: nil, itemId: "t1")
         )
-        XCTAssertNil(item(kind: .event, spaceId: "s1").sempTarget(meta: "14:00"))
-        XCTAssertNil(item(kind: .task, spaceId: "s1").sempTarget(meta: nil))
+        XCTAssertEqual(
+            item(kind: .event, spaceId: "s1").sempTarget(meta: "14:00"),
+            SempTarget(kind: .event, title: "Invoice", meta: "14:00", itemId: "t1", spaceId: "s1")
+        )
+        XCTAssertEqual(
+            item(kind: .task, spaceId: "s1").sempTarget(meta: nil),
+            SempTarget(kind: .task, title: "Invoice", meta: nil, itemId: "t1", spaceId: "s1")
+        )
     }
 
     // MARK: - Geometry

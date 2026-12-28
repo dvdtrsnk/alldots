@@ -55,10 +55,25 @@ struct NewItemSheet: View {
             CalendarScreenFactory.newItem(
                 day: day,
                 startMinutes: startMinutes,
+                people: NewItemPeople(
+                    title: TasksScreenFactory.assigneesLabel,
+                    summary: { TasksScreenFactory.newTaskAssignees($0) },
+                    picker: { spaceId, chosen, confirmed in
+                        AnyView(TasksScreenFactory.memberPicker(
+                            makeModel: { makeMembers(spaceId: spaceId, chosen: chosen) },
+                            confirmed: confirmed
+                        ))
+                    }
+                ),
                 makeModel: { composition.models.makeNewItem(day: $0) }
             )
         }
         .onDisappear { composition.calendarRouter.newItemSheetClosed() }
+    }
+
+    /// The people of a shared task are picked in the tenant of its project.
+    func makeMembers(spaceId: String, chosen: [String]) -> any MemberPickerScreenModel {
+        composition.makeMemberPicker(in: spaceId, chosen: chosen)
     }
 }
 
@@ -75,8 +90,14 @@ struct TasksDestination: View {
         let tenant = start.projectId == nil ? space : nil
         TasksScreenFactory.tasks(
             makeModel: { composition.models(in: tenant).makeTasks(start: start) },
+            makeMembers: makeMembers,
             router: composition.tasksRouter(in: tab, space: tenant)
         )
+    }
+
+    /// The people of a row are picked in the tenant of the row; the merged list has none of its own.
+    func makeMembers(spaceId: String, chosen: [String]) -> any MemberPickerScreenModel {
+        composition.makeMemberPicker(in: spaceId, chosen: chosen)
     }
 }
 
