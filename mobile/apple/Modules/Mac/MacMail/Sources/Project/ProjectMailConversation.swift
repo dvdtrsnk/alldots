@@ -156,7 +156,9 @@ private extension ProjectMailConversation {
                 }
             }
             if !state.addedBy.isEmpty {
-                Text(verbatim: mailText("projectMail.addedBy %@", ListFormatter.localizedString(byJoining: state.addedBy)))
+                Text(verbatim: mailText(
+                    "projectMail.addedBy %@", ListFormatter.localizedString(byJoining: state.addedBy)
+                ))
                     .font(MacTypography.caption)
                     .foregroundStyle(.secondary)
             }

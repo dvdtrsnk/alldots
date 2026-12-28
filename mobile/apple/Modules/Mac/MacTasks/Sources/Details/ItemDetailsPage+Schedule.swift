@@ -24,7 +24,9 @@ extension ItemDetailsPage {
     }
 
     private var dateValue: some View {
-        PropertyButton(isEmpty: state.date == nil, isReadOnly: !mayEditFields, identifier: MacTasksIdentifiers.detailsDate, action: {
+        PropertyButton(
+            isEmpty: state.date == nil, isReadOnly: !mayEditFields,
+            identifier: MacTasksIdentifiers.detailsDate, action: {
             openEditor = .date
         }, label: {
             Text(verbatim: state.date.map { WorkFormatting.longDayLabel($0, today: today) }
@@ -80,7 +82,8 @@ extension ItemDetailsPage {
     /// The times of an item the person does not change.
     @ViewBuilder var readTimes: some View {
         if let from = state.timeFrom {
-            readValue([from, state.timeTo].compactMap { $0 }.joined(separator: " – "), MacTasksIdentifiers.detailsTimeFrom)
+            let times = [from, state.timeTo].compactMap { $0 }.joined(separator: " – ")
+            readValue(times, MacTasksIdentifiers.detailsTimeFrom)
             lasts
         }
     }
@@ -230,7 +233,8 @@ extension ItemDetailsPage {
         let lastDay = EventSpan.lastDay(state)
         let sameDay = String(localized: "details.lastDay.same", bundle: .module)
         return PropertyButton(
-            isEmpty: lastDay == nil, isReadOnly: !mayEditFields, identifier: MacTasksIdentifiers.detailsLastDay, action: {
+            isEmpty: lastDay == nil, isReadOnly: !mayEditFields,
+            identifier: MacTasksIdentifiers.detailsLastDay, action: {
             openEditor = .lastDay
         }, label: {
             Text(verbatim: lastDay.map { WorkFormatting.longDayLabel($0, today: today) } ?? sameDay)

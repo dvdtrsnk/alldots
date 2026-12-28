@@ -63,8 +63,8 @@ extension MacDestination {
             where item.from == nil && item.to != nil && projectId == item.itemId:
             return .becomes(.project(id: projectId, spaceId: item.to))
         case .item, .meeting, .collectionItem, .note, .transcript, .projectAgent, .collection, .semp,
-             .projectMail, .projectMailSignals, .start, .inbox, .journal, .calendar, .invitations, .tasks, .mail, .mailThread,
-             .mailCompose, .habits, .habit, .sleep, .recordings, .trash, .settings, .pending:
+             .projectMail, .projectMailSignals, .start, .inbox, .journal, .calendar, .invitations, .tasks, .mail,
+             .mailThread, .mailCompose, .habits, .habit, .sleep, .recordings, .trash, .settings, .pending:
             return .stays
         }
     }

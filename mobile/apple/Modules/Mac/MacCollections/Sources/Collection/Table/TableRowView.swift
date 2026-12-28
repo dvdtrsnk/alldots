@@ -236,7 +236,8 @@ private extension TableRowView {
                 ) { editor(column) }
             }
         }
-        .help(lock.flatMap { column.column.isEditable && !cell.isEditable ? $0.macText : nil } ?? tooltip(of: cell.content))
+        .help(lock.flatMap { column.column.isEditable && !cell.isEditable ? $0.macText : nil }
+            ?? tooltip(of: cell.content))
         .accessibilityElement(children: .combine)
         .accessibilityLabel(Text(verbatim: column.column.name))
         .accessibilityValue(Text(verbatim: FieldFormat().text(for: cell.content) ?? ""))
