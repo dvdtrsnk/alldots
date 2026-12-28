@@ -199,6 +199,17 @@ describe("error contract (issue #238)", () => {
     expect(body).toEqual({ error: { code: "space_ownership_pending", details: { spaceIds } } });
   });
 
+  it("serves the reason and the events of item_not_shareable", () => {
+    const events = [
+      { id: "66666666-6666-6666-6666-666666666666", name: "Review", date: "2027-01-07", account: "Work" },
+      { id: "77777777-7777-7777-7777-777777777777", name: null, date: null, account: null },
+    ];
+    const error = new ConflictError("no", { reason: "signInRequired", events }, "item_not_shareable");
+    expect(toErrorResponseBody(error)).toEqual({
+      error: { code: "item_not_shareable", details: { reason: "signInRequired", events } },
+    });
+  });
+
   it("projects version_conflict's details.current onto the full item envelope as details.currentItem", () => {
     const error = new ConflictError("conflict", { current: SAMPLE_ITEM });
     const body = toErrorResponseBody(error);

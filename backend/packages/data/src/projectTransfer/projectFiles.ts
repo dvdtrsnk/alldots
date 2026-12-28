@@ -11,10 +11,12 @@ export interface ProjectFiles {
   copiedIds: string[];
 }
 
+/** `formerProjectIds` are projects the items are taken from: a file is not used by one whose link it has inherited. */
 export async function listProjectFiles(
   client: PoolClient,
   schema: SystemSchema,
   itemIds: readonly string[],
+  formerProjectIds: readonly string[] = [],
 ): Promise<ProjectFiles> {
   const { rows } = await client.query<{ file_id: string; other_id: string }>(
     `WITH linked AS (
@@ -26,8 +28,11 @@ export async function listProjectFiles(
      )
      SELECT linked.id AS file_id, CASE WHEN edge.item_a = linked.id THEN edge.item_b ELSE edge.item_a END AS other_id
        FROM linked
-       JOIN item_relations edge ON edge.tenant_id = app_tenant_default() AND (edge.item_a = linked.id OR edge.item_b = linked.id)`,
-    [itemIds, schema.databases.get(FILES_MODULE_ID) ?? null],
+       JOIN item_relations edge ON edge.tenant_id = app_tenant_default() AND (edge.item_a = linked.id OR edge.item_b = linked.id)
+      WHERE NOT ((CASE WHEN edge.item_a = linked.id THEN edge.item_b ELSE edge.item_a END) = ANY($3::uuid[])
+        AND EXISTS (SELECT 1 FROM value_links v WHERE v.tenant_id = app_tenant_default() AND v.item_id = linked.id
+                      AND v.property_key = 'projects' AND v.state = 'on'))`,
+    [itemIds, schema.databases.get(FILES_MODULE_ID) ?? null, formerProjectIds],
   );
   const inProject = new Set(itemIds);
   const uses = new Map<string, string[]>();

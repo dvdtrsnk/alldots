@@ -57,8 +57,8 @@ type SpaceAccess = Awaited<ReturnType<typeof resolveSpaceIdentity>>;
 
 /**
  * What each writing route that names an item does when the item is not in the tenant asked: `follows` it, or `stays`
- * because what it names never leaves its owner's personal tenant or is no item at all. A test fails for a writing
- * route that is in neither list.
+ * because what it names never leaves its owner's personal tenant or is no item at all, or because the route looks for
+ * the item among the user's tenants itself. A test fails for a writing route that is in neither list.
  */
 export const FOLLOWING_ROUTES: ReadonlySet<string> = new Set([
   "PUT /api/tasks/:id/recurrence",
@@ -130,6 +130,7 @@ export const STAYING_ROUTES: ReadonlySet<string> = new Set([
   // Writes nothing; each of its entries is followed as its own route.
   "POST /api/batch-read",
   "PUT /api/shared-projects/:projectId/place",
+  "POST /api/items/:id/move-to-project",
   "PATCH /api/heartbeats/:id",
   "POST /api/heartbeats/:id/trigger",
   "POST /api/agent-guidance-drift/:id/resolve",
@@ -289,6 +290,7 @@ export interface FollowedRequest {
 export interface RouteAnswer {
   status: number;
   body: unknown;
+  headers?: Record<string, string>;
 }
 
 /** A value that is one id as a whole, in the lowercase the database answers with; anything else as it is. */

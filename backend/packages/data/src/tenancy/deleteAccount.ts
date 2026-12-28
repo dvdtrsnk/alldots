@@ -16,7 +16,11 @@ import {
   recordAdminAction,
   type AdminAccountSummary,
 } from "./accountsAdminStore.js";
-import { cancelTransfers, lockUnfinishedTransferIds } from "../projectTransfer/transferStore.js";
+import {
+  cancelTransfers,
+  lockItemTransferIdsInto,
+  lockUnfinishedTransferIds,
+} from "../projectTransfer/transferStore.js";
 import { logger } from "./logger.js";
 import {
   lockProvisioningSpaceRow,
@@ -191,6 +195,8 @@ async function decideAccountDeletion(
       if (pending.length > 0) throw new SpaceOwnershipPendingError(pending.map((space) => space.spaceId));
       // Read again: a start committed before the user's row was held, and none can commit while it is.
       await cancelTransfers(client, await lockUnfinishedTransferIds(client, deletion.userId));
+      const ownedIds = owned.map((space) => space.spaceId);
+      await cancelTransfers(client, await lockItemTransferIdsInto(client, ownedIds));
       for (const space of owned) await markTenantDeleting(client, space.spaceId, true);
       await beginTenantDeletion(client, locked.tenantId);
       await deletion.afterBegin?.(client, locked.tenantId);
