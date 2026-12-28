@@ -215,6 +215,19 @@ class ItemDetailsMoveTest : MainDispatcherTest() {
         }
     }
 
+    @Test fun `the root of a shared project carries its mark and no other project does`() = runTest(dispatcher) {
+        // The item's own answer names a project without saying whether it is shared.
+        listOf(ItemKind.TASK, ItemKind.EVENT).forEach { kind ->
+            listOf(SHARED_PROJECT to true, SHARED_SUBPROJECT to false).forEach { (project, marked) ->
+                val named = ProjectRef(project.id, project.title, project.color)
+                val vm = open(aTask("t", project = named).copy(kind = kind).inSpace(), Tenant.Space("s1"))
+
+                assertEquals(marked, vm.state.value.project?.isShared, "$kind ${project.id}")
+                vm.close()
+            }
+        }
+    }
+
     @Test fun `a confirmation without a question blocks no later edit`() = runTest(dispatcher) {
         val vm = open(aTask("t", project = OWN_PROJECT), Tenant.Personal)
 
