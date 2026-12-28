@@ -3,18 +3,18 @@ schemaVersion: 1
 id: "sp-de1fcaa0-ba73-474f-9c17-0a2ffb23a92e"
 title: "[shared-spaces-13 14/14] Move a single item between two shared projects"
 kind: "implementation"
-state: "open"
-stateReason: null
+state: "closed"
+stateReason: "completed"
 labels: ["spec:approved"]
 parent: "sp-2b40b0a0-dc8f-4aaf-884c-81d7e0258d2b"
 assignees: []
 milestone: null
 createdAt: "2026-12-28T00:40:36.118Z"
-updatedAt: "2026-12-28T04:12:46.219Z"
-closedAt: null
+updatedAt: "2026-12-28T12:22:12.273Z"
+closedAt: "2026-12-28T12:22:12.273Z"
 source: null
 approval: {"specSha256":"2d1085af0967e8ab344d824aa1d6ab9dcf5edae92f5ca41718f608b5c70b791c","source":"repository","actor":"claude-delegated-by-david","at":"2026-12-28T04:12:46.219Z"}
-resolution: null
+resolution: {"pullRequests":[],"commit":"7598232efa032c8c52a487e318a38c2a7d5cbe53","at":"2026-12-28T12:22:12.273Z"}
 ---
 **Blocked by:** sp-c3dd6585-716f-478e-a47c-313d4b248808
 
