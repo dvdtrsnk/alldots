@@ -582,13 +582,15 @@ class MergedCollectionReads(
     }
 
     /**
-     * [item], the stored answer of a write to [tenant], as the person knows it. What it cannot be shown with is left
-     * out, as the write is not undone by a read that fails.
+     * [item], the stored answer of a write to [tenant], as the person knows it, the projects it names marked as in a
+     * list. What it cannot be shown with is left out, as the write is not undone by a read that fails.
      */
     internal suspend fun seenAs(database: CollectionDatabase, item: CollectionItem, tenant: Tenant): CollectionItem {
-        val project = shared.projects(tenant).firstOrNull { Tenant.Space(it.space.id) == tenant }
+        val projects = shared.projects(tenant)
+        val project = projects.firstOrNull { Tenant.Space(it.space.id) == tenant }
         val stamped = item.copy(tenant = tenant)
-        return seen(database, listOf(stamped), project, parentsOf(database, project, listOf(stamped))).single()
+        val known = seen(database, listOf(stamped), project, parentsOf(database, project, listOf(stamped))).single()
+        return if (isMadeByHand(projects)) known else known.withSharedProjects(projects)
     }
 
     /** [item], just read from [tenant], as the person knows it. */
