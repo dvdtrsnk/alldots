@@ -58,6 +58,7 @@ final class MeetingStateShowingTests: XCTestCase {
             organizer: AttendanceOrganizer(name: "Bob", address: "bob@example.test"),
             attendees: [
                 AttendanceAttendee(name: "Ann", address: nil, status: .accepted),
+                AttendanceAttendee(name: "Bob", address: "bob@example.test", status: .accepted),
                 AttendanceAttendee(name: nil, address: "cy@example.test", status: .tentative),
                 AttendanceAttendee(name: "Ann B.", address: nil, status: .accepted, personId: "p1")
             ],
