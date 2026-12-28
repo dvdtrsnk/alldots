@@ -163,10 +163,11 @@ async function listProjectsOf(
 async function withoutOtherProject(
   client: PoolClient,
   schema: SystemSchema,
+  kind: MovableKind,
   candidates: readonly string[],
   projectIds: readonly string[],
 ): Promise<string[]> {
-  const { definitionId, member, project } = containmentColumns(schema, "task");
+  const { definitionId, member, project } = containmentColumns(schema, kind);
   // Only the literal column names of the containment are interpolated; every value is a parameter.
   const { rows } = await client.query<{ id: string }>(
     `SELECT c.id FROM unnest($1::uuid[]) AS c (id)
@@ -202,7 +203,7 @@ async function seedsOfTask(client: PoolClient, schema: SystemSchema, root: Named
     heads = [...new Set([...heads, ...ids(rows)])];
   }
   const projects = await listProjectsOf(client, schema, "task", [root.id]);
-  heads = [...new Set([root.id, ...(await withoutOtherProject(client, schema, heads, projects))])];
+  heads = [...new Set([root.id, ...(await withoutOtherProject(client, schema, "task", heads, projects))])];
   const subtasks = requireDefinition(schema, "tasks.subtasks");
   const [parent, child] = subtasks.side === "a" ? ["item_a", "item_b"] : ["item_b", "item_a"];
   const all = new Set(heads);
@@ -216,14 +217,14 @@ async function seedsOfTask(client: PoolClient, schema: SystemSchema, root: Named
       [subtasks.id, frontier],
     );
     const found = ids(rows).filter((id) => !all.has(id));
-    frontier = await withoutOtherProject(client, schema, found, projects);
+    frontier = await withoutOtherProject(client, schema, "task", found, projects);
     for (const id of frontier) all.add(id);
   }
   return { headIds: heads, members: [...all].map((id) => ({ id, kind: "task" as const })) };
 }
 
 /** The series the named event is, or is a day of, with every day of it. */
-async function seedsOfEvent(client: PoolClient, root: Named) {
+async function seedsOfEvent(client: PoolClient, schema: SystemSchema, root: Named) {
   const masterId = textOf(root.properties.seriesId) ?? root.id;
   const { rows } = await client.query<{ id: string }>(
     `SELECT id FROM items
@@ -232,7 +233,11 @@ async function seedsOfEvent(client: PoolClient, root: Named) {
     [root.database_id, masterId],
   );
   const members = ids(rows).map((id) => ({ id, kind: "event" as const }));
-  return { headIds: members.map(({ id }) => id).filter((id) => id === masterId), members };
+  const all = members.map(({ id }) => id);
+  const projects = await listProjectsOf(client, schema, "event", [root.id]);
+  const days = await withoutOtherProject(client, schema, "event", all, projects);
+  const heads = new Set([...all.filter((id) => id === masterId), root.id, ...days]);
+  return { headIds: [...heads], members };
 }
 
 /** A transcript goes with the file it was made of, and a file with the transcripts made of it. */
@@ -260,7 +265,7 @@ async function seedsOfRecording(client: PoolClient, schema: SystemSchema, root: 
 
 async function seedsOf(client: PoolClient, schema: SystemSchema, root: Named, kind: MovableKind) {
   if (kind === "task") return seedsOfTask(client, schema, root);
-  if (kind === "event") return seedsOfEvent(client, root);
+  if (kind === "event") return seedsOfEvent(client, schema, root);
   if (kind === "file" || kind === "transcript") return seedsOfRecording(client, schema, root, kind);
   const { rows } = await client.query<{ id: string }>(projectSubtreeIdsSql(1, 2), [
     requireDefinition(schema, "projects.subprojects").id,

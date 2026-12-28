@@ -144,9 +144,7 @@ tenant_memberships (tenant_id, user_id)`, next to the single-column key to `user
   which a split of the series leaves; it names neither the item nor the project. `member_calendar_addresses` is a
   tenant table of a space (`tenant_id`, `user_id`, `calendar_item_id`, `addresses`): the addresses that make a member's
   calendar somebody's own, deleted by a job of the space after the membership ends. `shared_companion_events` is a
-  tenant table of the owner's
-  personal
-  tenant (`tenant_id`, `companion_key`, `space_tenant_id`, `space_event_id`, `shown`): the companion of a subscribed
+  tenant table of the personal tenant of the member who moved it (`tenant_id`, `companion_key`, `space_tenant_id`, `space_event_id`, `shown`): the companion of a subscribed
   event that moved into a space. `space_tenant_id` and `space_event_id` have no key.
 - `shared_event_mail` is a tenant table of the personal tenant of the person whose mailbox a moved meeting is reached by
   (`tenant_id`, `space_tenant_id`, `event_id`, `ical_uid`, `kind`, `mailbox_item_id`, `invitation_item_id`, `guests`,
@@ -645,7 +643,8 @@ The rules:
   the project leaves, `writeHalf` in that of the one it comes to. Each half is a managed transaction of its own tenant:
   what the first registered for the end of its transaction has run before the tenant changes, so a job, a search document
   or a callback never belongs to the other one. Every statement runs as the ordinary role and sees the rows of one tenant.
-  This is how a whole project moves; what is permitted for a single item is stated in _Tenant kinds and memberships_.
+  A whole project and a single item both move this way; what is permitted for them is stated in _Tenant kinds and
+  memberships_.
 - Use `AsyncLocalStorage.run` only, never `enterWith`, which would leak the scope into the
   surrounding async context.
 - `enforceTenantScope(site)` runs at every database access site. When `ALLDOTS_TENANT_SCOPE` is unset,
@@ -781,7 +780,7 @@ Only these sources may supply a tenant identity:
 - a row of `project_transfers` named by the job of a transfer, which gives the person's personal tenant and the space;
   the move reads it again under the row's lock and checks both against that person;
 - the space id in the job that refreshes a shown companion event (`calendar/sharedCompanionJob.ts`), stored in a
-  `shared_companion_events` row of the user's own tenant, once that user's `owner` membership in the space has been
+  `shared_companion_events` row of the user's own tenant, once that user's `owner` or `editor` membership in the space has been
   read, in the space's transaction too;
 - the user id in the payload of a job a space queues for one member's account (`calendarBoundEventReply`,
   `calendarBoundAttendeesChange`), stamped by the server with that member's own write or request; the job opens the
