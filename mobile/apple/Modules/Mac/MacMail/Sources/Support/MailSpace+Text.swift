@@ -43,7 +43,9 @@ extension MailSpaceProjectView {
 
     /// The link as VoiceOver reads it.
     var accessibilityText: String {
-        usable ? mailText("mail.space.linked", title) : mailText("mail.space.linked.unavailable")
+        let linked = usable ? mailText("mail.space.linked", title) : mailText("mail.space.linked.unavailable")
+        // The words of the mark are read here, because this text stands for the whole chip.
+        return isRoot ? "\(linked), \(mailText("project.shared"))" : linked
     }
 }
 
@@ -66,9 +68,4 @@ extension MailShareQuestion {
         }
         return lines.joined(separator: "\n")
     }
-}
-
-extension MailThreadSpaceState {
-    /// The linked projects a task or a copy can be made in: none for a person who can only read every shared project.
-    var targets: [MailSpaceProjectView] { canLink ? links.filter(\.usable) : [] }
 }

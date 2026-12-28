@@ -272,7 +272,7 @@ internal class MailThreadSpaceFlow(
         host.state.space.links.firstOrNull { it.project == project && it.usable }
 
     private fun openTaskForm(project: MailSpaceProjectRef) {
-        val link = usable(project) ?: return
+        val link = host.state.space.targets.firstOrNull { it.project == project } ?: return
         change { it.copy(taskForm = MailSpaceTaskForm(link, mailSpaceTaskName(host.state.subject).orEmpty())) }
     }
 

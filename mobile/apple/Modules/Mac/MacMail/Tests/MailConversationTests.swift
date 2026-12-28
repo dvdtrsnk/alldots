@@ -100,6 +100,7 @@ final class MailConversationTests: XCTestCase {
         let page = try await shown(MailThreadSpaceState(
             canLink: true,
             links: [link("p1"), link("p2", usable: false)],
+            targets: [link("p1")],
             suggested: link("p3")
         ))
         defer { page.close() }
@@ -141,7 +142,7 @@ final class MailConversationTests: XCTestCase {
             emailId: "e", fromName: "", fromAddress: "", attachments: [file], expanded: true
         )
         let model = ScriptedMailThreadScreenModel(state: state(
-            MailThreadSpaceState(canLink: true, links: [link("p1"), link("p2"), link("p3")]), messages: [message]
+            MailThreadSpaceState(targets: [link("p1"), link("p2"), link("p3")]), messages: [message]
         ))
         let page = try await shown(model)
         defer { page.close() }
@@ -155,7 +156,7 @@ final class MailConversationTests: XCTestCase {
         )
     }
 
-    func testAPersonWhoCanOnlyReadSeesTheLinksAndMakesNeitherTaskNorCopy() async throws {
+    func testALinkThatTakesNoTaskAndNoCopyOffersNeither() async throws {
         let file = MailAttachmentItem(
             attachmentId: "f", filename: "a.pdf", contentType: "application/pdf", byteSize: 1,
             project: MailLinkedValue(text: nil, link: nil)
@@ -163,16 +164,27 @@ final class MailConversationTests: XCTestCase {
         let message = MailMessageItem(
             emailId: "e", fromName: "", fromAddress: "", attachments: [file], expanded: true
         )
-        for canLink in [false, true] {
+        for targets in [[], [link("p1")]] {
             let page = try await shown(ScriptedMailThreadScreenModel(state: state(
-                MailThreadSpaceState(canLink: canLink, links: [link("p1")]), messages: [message]
+                MailThreadSpaceState(links: [link("p1")], targets: targets), messages: [message]
             )))
             let identifiers = page.identifiers()
             XCTAssertTrue(identifiers.contains(MacMailIdentifiers.spaceLink + ".p1"))
-            XCTAssertEqual(identifiers.contains(MacMailIdentifiers.spaceTaskAdd + ".p1"), canLink)
-            XCTAssertEqual(identifiers.contains(MacMailIdentifiers.attachmentCopyMenuPrefix + "f"), canLink)
+            XCTAssertEqual(identifiers.contains(MacMailIdentifiers.spaceTaskAdd + ".p1"), !targets.isEmpty)
+            XCTAssertEqual(identifiers.contains(MacMailIdentifiers.attachmentCopyMenuPrefix + "f"), !targets.isEmpty)
             page.close()
         }
+    }
+
+    func testTheChipOfASharedProjectIsReadWithItsMark() async throws {
+        let shared = MailSpaceProjectView(
+            project: MailSpaceProjectRef(spaceId: "s", projectId: "p"), phase: .ready, usable: true,
+            projectName: "Cottage", spaceName: "Cottage"
+        )
+        let page = try await shown(MailThreadSpaceState(links: [shared, link("p1")]))
+        defer { page.close() }
+        let mark = ", " + mailText("project.shared")
+        XCTAssertEqual(page.labels().filter { $0.hasSuffix(mark) }, [shared.accessibilityText])
     }
 
     func testTheQuestionAboutAProjectIsAnswered() async throws {

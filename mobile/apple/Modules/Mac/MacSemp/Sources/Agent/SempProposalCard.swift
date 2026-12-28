@@ -14,7 +14,6 @@ struct SempProposalCard: View {
     /// Accepts (true) or discards the proposal.
     let answer: (Bool) -> Void
 
-    // MARK: - Init
     // MARK: - Body
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {

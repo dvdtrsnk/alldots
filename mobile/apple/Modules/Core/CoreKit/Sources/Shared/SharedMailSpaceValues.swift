@@ -123,6 +123,7 @@ extension CoreKit.MailThreadSpaceState {
         self.init(
             canLink: state.canLink,
             links: state.links.map(CoreKit.MailSpaceProjectView.init),
+            targets: state.targets.map(CoreKit.MailSpaceProjectView.init),
             suggested: state.suggested.map(CoreKit.MailSpaceProjectView.init),
             question: state.question.map(CoreKit.MailShareQuestion.init),
             writingLink: state.writingLink,
