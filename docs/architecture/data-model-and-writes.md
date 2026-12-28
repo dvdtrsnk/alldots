@@ -47,8 +47,8 @@ RLS in [tenancy-and-security.md](tenancy-and-security.md). Paths are relative to
     (`project_transfer_copies.base`).
     Any other edge becomes a pointer of the owner (`personal_space_links`). The shared project's parent is a pointer of
     the owner: the relation routes and a place the owner sets change it, and the return makes it an edge. The share
-    records it in the owner's `shared_project_places` too, and a member's place holds that member's own parent there; a
-    place the owner sets leaves that column empty. The return reads it only for an owner who did not share the project
+    records it in the owner's `shared_project_places` too, and a member's place holds that member's own parent there; a parent
+    the owner sets through a place leaves that column empty, and a write of areas alone keeps it. The return reads it only for an owner who did not share the project
     and has no pointer or edge above it.
   - The Files items linked to a moved item move with their ids when every use of them is in the set, and are copied when
     something outside uses them too. The pages of the moved items and of their subpages at any depth go along, and so do
