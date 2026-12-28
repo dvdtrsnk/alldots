@@ -60,16 +60,18 @@ export async function assertNoSortOverClosedRollup(
 
 /**
  * Every rollup whose source database is closed reads as `{ value: null, hidden: true }`, whether or not a value
- * exists, so absence says nothing either. A derived value that quotes what a closed app module holds is left out of the
- * computed values (`hideClosedComputedValues`). Everything else is unchanged.
+ * exists, so absence says nothing either. A derived value that quotes what a closed app module holds, or what the reader
+ * may no longer open, is left out of the computed values (`hideClosedComputedValues`), also while no database is closed.
+ * Everything else is unchanged.
  */
 export async function hideClosedRollupValues<T extends Pick<ItemRow, "databaseId" | "computed">>(
   client: PoolClient,
   items: T[],
   closed: ReadonlySet<string> | undefined,
 ): Promise<T[]> {
-  if (closed === undefined || closed.size === 0 || items.length === 0) return items;
-  return hideClosedComputedValues(client, await hideRollupsOfClosedSources(client, items, closed));
+  if (closed === undefined || items.length === 0) return items;
+  const rolled = closed.size === 0 ? items : await hideRollupsOfClosedSources(client, items, closed);
+  return hideClosedComputedValues(client, rolled);
 }
 
 async function hideRollupsOfClosedSources<T extends Pick<ItemRow, "databaseId" | "computed">>(

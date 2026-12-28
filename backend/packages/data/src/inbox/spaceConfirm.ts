@@ -2,7 +2,10 @@ import { randomUUID } from "node:crypto";
 import type { Pool, PoolClient } from "pg";
 import { CORE_TASK_NAMES, enqueueJob } from "@alldots/queue";
 import { getDatabase } from "../chokePoint/databasesStore.js";
+import { getItemById } from "../chokePoint/itemsStore.js";
 import { updateItemWithClient } from "../chokePoint/itemWrites.js";
+import { listOwnSharedProjectIds } from "../projects/ownSharedProjects.js";
+import { effectiveStepRelations, selectActiveSteps } from "./proposalStepGraph.js";
 import { withTransaction } from "../db/pool.js";
 import { ChokePointError, ConflictError, ValidationError } from "../errors.js";
 import {
@@ -239,9 +242,49 @@ export async function finishSpaceConfirmation(
   return withIdempotentTransaction(pool, input.call, itemCodec, async () => card);
 }
 
+/**
+ * The space of the shared project of the person's that the card's new records name; `null` when they name none. A card
+ * that names another project beside it may not go: a confirmation into a space links every record to one project.
+ */
+async function sharedDestinationOf(client: PoolClient, card: ItemRow): Promise<SpaceDestination | null> {
+  const shared = new Map((await listOwnSharedProjectIds(client)).map((p) => [p.projectId, p.spaceId]));
+  if (shared.size === 0) return null;
+  const envelope = parseStoredProposalEnvelope(card.properties.proposal, card.id);
+  if (!envelope || "unknownKind" in envelope) return null;
+  const relations = envelope.operations
+    ? selectActiveSteps(envelope.operations)
+        .filter((step) => step.op === "create")
+        .map(effectiveStepRelations)
+    : [envelope.relations ?? {}];
+  const named = new Set(relations.flatMap((held) => [...(held.project ?? []), ...(held.projects ?? [])]));
+  for (const projectId of named) {
+    if (typeof projectId !== "string") continue;
+    const spaceId = shared.get(projectId);
+    if (spaceId === undefined) continue;
+    if (named.size > 1) throw proposalNotForSpace();
+    return { spaceId, projectId };
+  }
+  return null;
+}
+
+/** Where a confirmation without a `space` goes; `null` for any card that is not `proposed` too. */
+export async function sharedDestinationOfCard(pool: Pool, proposalId: string): Promise<SpaceDestination | null> {
+  return withTransaction(pool, async (client) => {
+    const card = await getItemById(
+      client,
+      await requireDatabaseIdByModuleId(client, PROCESSING_PROPOSALS_MODULE_ID),
+      proposalId,
+    );
+    if (!card || card.deletedAt || card.properties.status !== "proposed") return null;
+    return sharedDestinationOf(client, card);
+  });
+}
+
 export interface ConfirmIntoSpaceInput {
   proposalId: string;
   destination: SpaceDestination;
+  /** The destination was read off the card, not named by the request, so it has to hold when the card is locked. */
+  fromCard?: boolean;
   credential?: ConfirmProposalCredentialInput;
   userId: string;
   ifVersion?: string;
@@ -271,6 +314,12 @@ async function judgeCard(client: PoolClient, input: ConfirmIntoSpaceInput): Prom
     throw incompatibleStatusError(`Cannot confirm a proposal in status '${String(status)}'`, status);
   }
   assertProposalVersion(card, input.ifVersion);
+  if (input.fromCard === true) {
+    const named = await sharedDestinationOf(client, card);
+    if (named?.spaceId !== input.destination.spaceId || named.projectId !== input.destination.projectId) {
+      throw new ConflictError("The proposal was changed meanwhile", undefined, "version_conflict");
+    }
+  }
   if (input.credential !== undefined) {
     throw new ValidationError("A credential may not be supplied when confirming into a space", { field: "credential" });
   }

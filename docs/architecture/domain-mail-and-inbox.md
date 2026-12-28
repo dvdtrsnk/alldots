@@ -1082,8 +1082,29 @@ changed since (`mail/mailThreadChanges.ts`, hooks in `mail/mailThreadChangeHooks
     any other request that names that target. The key is the space's and its recorded request contains the project:
     repeated with another project of the space it is 400, as any changed request, and with another space it makes a task
     there.
-- Links and `Threads.project` of the personal tenant stand side by side: neither is derived from the other. Triage,
-  project signals, link rules, facets, the new-email agent and the mail tools do not read the links.
+- Links and `Threads.project` of the personal tenant stand side by side: neither is derived from the other. Facets,
+  the new-email agent and the mail tools do not read the links; triage, project signals and the project link rule read
+  them only to leave a thread alone (_Beside a shared project_).
+
+### Beside a shared project
+
+Rules and the triage give a thread no personal project when a shared one may be the right one, and they add no thread
+to a shared project.
+
+- **What points to a shared project** (`mail/sharedProjectEvidence.ts`, in the personal tenant, among the spaces the
+  user is an active member of): the thread is added to it; a sender or recipient is among the addresses of a person who
+  has a copy or a pointer there, or at the host of such a company's `web`; the thread's `company` is such a company; or
+  the thread matches the project's parked `project_mail_signals`. The space is not read, so a shared project counts
+  whatever its status.
+- A thread something points from is given no personal project by `threadProjectFromCompany`, `threadProjectFromSignals`
+  or the triage (`blockedBySharedProject`). A project the thread already holds stays. An invited member's people and
+  signals block in the same way, without a suggestion.
+- **Suggestion** (`Threads.suggestedProject`, system `{ projectId, spaceId }`, written by the thread project triage
+  alone). The candidates of the model include the user's own active shared projects, marked `shared`; one it chooses is
+  written as the suggestion and assigns nothing. A pointed-to thread that is added to none gets a suggestion without a
+  model call when exactly one space is pointed to and it is an own active one.
+- The thread list and detail answer `suggestedProject`, `null` once the thread has a project or a link, or when the user
+  is no owner or editor of that space (`mail/suggestedProject.ts`). Taking it is the add above.
 
 ### Inherited values
 
@@ -1152,14 +1173,16 @@ changed since (`mail/mailThreadChanges.ts`, hooks in `mail/mailThreadChangeHooks
   mail-thread guard and the Threads item lock: exactly one matching `inProgress`/`longTerm` project, or the deepest of
   several that lie on one ancestor chain, is written by the resolver link rule `threadProjectFromSignals` (no inputs, so
   nothing else queues it; source: the project, key `mailSignals`) without a model call; other matches restrict the
-  model's candidates to them; none leaves every active project as before. A thread that inherited from its company
+  model's personal candidates to them; none leaves every active project as before. The own active shared projects are
+  candidates too (_Beside a shared project_). A thread that inherited from its company
   before the task runs is left alone, and the company rules leave a signal link alone.
-- The candidates the model sees are `{ id, name, status }` (`mailThreadProject`, one gateway call), where the
+- The candidates the model sees are `{ id, name, status }`, and `shared: true` for a shared one (`mailThreadProject`,
+  one gateway call), where the
   `name` of a project without a live parent is its stored name, uncut and with its whitespace as stored, and the
   `name` of a subproject is its bounded path, `Parent > Child`: the names of its live ancestors from the top, of any
   status, then its own, each cut to 60 characters with its whitespace collapsed and an empty name left out, so a path
   of the ten levels a tree has stays under 700 characters. A trashed parent is not shown, since the child reads as a
-  root and keeps its stored name. The ancestors of all candidates, at most 50, are one statement. The answer is
+  root and keeps its stored name. The ancestors of the personal candidates, at most 50, are one statement. The answer is
   checked against the candidate ids.
 
 ### Thread refs
@@ -1406,6 +1429,14 @@ on-demand content and attachment reads and the provider search.
 - Plus capture facts, `text` or `transcribedText`, and for recompute the card's previous state. Budget
   900 KiB (`REQUEST_BUDGET_BYTES`); workspace entries are dropped events → companies → people →
   projects; item text and facts are never cut.
+- The projects of the context include the user's own active shared projects, by name, marked `shared`
+  (`projects/ownSharedProjects.ts`). Only the `project` or `projects` relation of a `create` into Tasks, Events, People
+  or Companies may name one; a journal entry may not, and a shared project is dropped from an answer that creates into
+  another database, updates an item, names a second project or creates a second company. A card that would create a project with the name of any
+  shared project the person owns, whatever its status, ignoring case and differences in whitespace, waits for a
+  clarification (`duplicateProjectName`).
+- The `project` options of a card that may go into a space (_Confirming a card into a space_) include the own shared
+  projects, with their `spaceId`.
 - Returned ids must be members of the request for the relation's exact target database; others are removed,
   and an update/link to a non-member takes the `needsClarification` path.
 
@@ -1510,7 +1541,9 @@ on-demand content and attachment reads and the provider search.
 
 - `POST /api/proposals/:id/confirm` with `space: { spaceId, projectId }` creates what the card proposes in a project of a
   space the user owns (`inbox/spaceConfirm.ts`). The card, its source and its thread stay in the personal tenant. Without
-  `space` the confirmation writes the personal tenant.
+  `space` the confirmation writes the personal tenant, unless a `create` step of the card names an own shared project:
+  then it goes into that project's space (`sharedDestinationOfCard`), by the rules of this section. A card that names a
+  second project beside it, personal or shared, is 409 `proposal_not_for_space`.
 - **Which cards** (`planSpaceConfirmation`, `inbox/proposalSpaceFit.ts`). A card of kind `inbox` with a `database`
   envelope whose primary step creates into Tasks, Events, People or Companies and which has no active `update`,
   `fileFromAttachment` or `create` step into another database, and no more than one that creates a company, because a
@@ -1564,7 +1597,7 @@ on-demand content and attachment reads and the provider search.
   not go, 409 `cardinality_violation` for a card that creates a company when the project has one, in the trash or not, 400
   for a `credential` beside `space`. An already `confirmed` card is answered as it is before any of them.
 - **Readers of results.** An id with a `spaceId` names an item of another tenant. The Journal's `openTarget` of the entry
-  is `null`, and the thread of the card is told that the items are in a space, without their ids.
+  carries the `spaceId`, and is `null` once the user is no member of the space; the thread of the card is told that the items are in a space, without their ids.
 
 ### Editor schemas
 

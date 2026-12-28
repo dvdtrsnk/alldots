@@ -10,6 +10,7 @@ import { createChokePoint } from "../../chokePoint/chokePoint.js";
 import { getDatabaseByModuleId } from "../../chokePoint/databasesStore.js";
 import { createItemWithClient } from "../../chokePoint/itemWrites.js";
 import { getItemsByIdsIncludingDeleted } from "../../chokePoint/itemsStore.js";
+import { PERSON_READER } from "../../agentGrants/agentDatabaseAccess.js";
 import { withTransaction } from "../../db/pool.js";
 import { createSubpageWithClient } from "../../docs/pageOperations.js";
 import { readPageMarkdown } from "../../docs/pageMarkdown.js";
@@ -23,7 +24,7 @@ import { activateMembership } from "../../tenancy/membershipsStore.js";
 import { provisionTenant } from "../../tenancy/provisionTenant.js";
 import { leaveSpace, transferSpaceOwnership } from "../../tenancy/spaceMembers.js";
 import { updateSpace } from "../../tenancy/updateSpace.js";
-import { setAppModulesForTest } from "../../testSupport/appModuleFixtures.js";
+import { allAppModules, setAppModulesForTest } from "../../testSupport/appModuleFixtures.js";
 import { holdTransaction } from "../../testSupport/heldTransaction.js";
 import { waitForBackendBlockedBy } from "../../testSupport/lockWaits.js";
 import { losingAnswerOfCommit, runningAfterCommit } from "../../testSupport/lostConnection.js";
@@ -1508,7 +1509,7 @@ describe("confirming an Inbox card into a space", () => {
   });
 
   describe("the readers of a confirmed card", () => {
-    it("give the Journal nothing to open", async () => {
+    it("give the Journal the item in its space to open", async () => {
       const { cardId, sourceId } = await taskCard();
       const openTarget = async (): Promise<unknown> => {
         const { rows } = await admin.query<{ day: string }>(
@@ -1525,11 +1526,39 @@ describe("confirming an Inbox card into a space", () => {
       };
 
       await confirm(cardId);
-      expect(await openTarget()).toBeNull();
+      expect(await openTarget()).toMatchObject({ databaseKey: "tasks", spaceId });
 
       await reopen(cardId);
       await confirm(cardId, { space: undefined });
       expect(await openTarget()).toMatchObject({ databaseKey: "tasks" });
+    });
+
+    it("give nothing to open in a space the person has left, on a read of the day and after its recompute", async () => {
+      const { cardId, sourceId } = await taskCard();
+      await confirm(cardId);
+      const { rows } = await admin.query<{ day: string }>(
+        `SELECT day.id AS day FROM items day JOIN databases d ON d.id = day.database_id AND d.owner_module_id = 'journal'
+           JOIN item_relations r ON r.item_a = $1 AND r.item_b = day.id`,
+        [sourceId],
+      );
+      const day = rows[0]!.day;
+      await asOwner(() => setAppModulesForTest(pool, allAppModules(true)));
+      const entries = z.array(z.object({ id: z.string(), openTarget: z.unknown() }));
+      const readByPerson = async (): Promise<unknown> => {
+        const item = await asOwner(async () =>
+          createChokePoint(pool).getItem(await databaseId("journal"), day, undefined, PERSON_READER),
+        );
+        return entries.parse(item?.computed[JOURNAL_INBOX_COMPUTED_KEY]).find((e) => e.id === sourceId)!.openTarget;
+      };
+      await asOwner(() => recomputeJournalInboxDay(pool, day));
+      expect(await readByPerson()).toMatchObject({ spaceId });
+
+      await loseSpace({ leave: true });
+      expect(await readByPerson()).toBeNull();
+
+      await asOwner(() => recomputeJournalInboxDay(pool, day));
+      const stored = (await anyItem(owner.tenantId, day)).computed[JOURNAL_INBOX_COMPUTED_KEY];
+      expect(entries.parse(stored).find((e) => e.id === sourceId)!.openTarget).toBeNull();
     });
 
     it("tell the card's thread that its items are in a space, without naming them", async () => {
