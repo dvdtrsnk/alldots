@@ -33,7 +33,14 @@ import {
 } from "./parts/items.js";
 import { enqueueMovedTaskJobs } from "./parts/series.js";
 import { insertCopiedPages, type CopiedPages } from "./parts/pages.js";
-import { insertKeptMail, linkKeptThreads, type KeptMailPlan } from "./returnMail.js";
+import {
+  insertKeptMail,
+  linkKeptThreads,
+  type KeptMailPlan,
+  foldedThreadIds,
+  planKeptMailInSpace,
+  withoutKeptMailEdges,
+} from "./returnMail.js";
 import {
   indexEmailsOfPeople,
   insertItems,
@@ -103,8 +110,12 @@ export async function insertBetween(
   const options = await addReturnedOptions(client, content, target);
   await insertReturnedSchema(client, content, systemIds);
   const blobIds = await adoptBlobs(client, content.blobs, books.preparedBlobs);
-  const itemIds = content.items.map((item) => item.id);
-  await insertItems(client, itemsOfSpace(withBlobs(content, blobIds), options), systemIds, ownerUserId);
+  // A conversation this space keeps already stays the one it keeps; what arrives of it joins that.
+  const kept = await planKeptMailInSpace(client, content);
+  const arrives = (itemId: string): boolean => !kept.folded.has(itemId);
+  const itemIds = content.items.map((item) => item.id).filter(arrives);
+  const items = itemsOfSpace(withBlobs(content, blobIds), options).filter((item) => arrives(item.id));
+  await insertItems(client, items, systemIds, ownerUserId);
   const copies = [...books.copies.values()];
   await insertCopiedItems(client, copies, ownerUserId);
   const copiedBlobIds = await adoptBlobs(client, books.copyBlobs.blobs, books.preparedBlobs);
@@ -124,11 +135,11 @@ export async function insertBetween(
     copies.map((copy) => copy.id),
   );
 
-  const ids = new Map([...systemIds, ...books.copyIds]);
+  const ids = new Map([...systemIds, ...books.copyIds, ...kept.folded]);
   // The links of moved items that lose a source which stayed.
   const shortened = new Set<string>();
   await insertRest(client, await prune(client, content, ids, shortened), ids, new Map(), new Set());
-  const own = content.memberValues.filter((value) => value.userId === ownerUserId);
+  const own = content.memberValues.filter((value) => value.userId === ownerUserId && arrives(value.itemId));
   await insertPersonalValues(
     client,
     own.map((value) => ({
@@ -139,8 +150,12 @@ export async function insertBetween(
     ownerUserId,
   );
   await restorePreparations(client, content.preparations);
-  await rewriteBlobReferences(client, content.blobReferences, blobIds);
-  const mail = await insertMail(client, content, ownerUserId, blobIds, requireDatabaseId(target, EMAILS_MODULE_ID));
+  await rewriteBlobReferences(
+    client,
+    content.blobReferences.filter((reference) => arrives(reference.itemId)),
+    blobIds,
+  );
+  await insertMail(client, content, kept, ownerUserId, blobIds, requireDatabaseId(target, EMAILS_MODULE_ID));
   await bringPages(client, {
     pages: content.pages,
     taken: content.docs,
@@ -157,7 +172,7 @@ export async function insertBetween(
 
   await attachToProject(client, targetProjectId, taken.attached);
   const edges = [
-    ...content.edges.map((edge) => ({
+    ...withoutKeptMailEdges(content.edges, kept, content.schema).map((edge) => ({
       ...edge,
       definitionId: ids.get(edge.definitionId) ?? edge.definitionId,
       itemA: ids.get(edge.itemA) ?? edge.itemA,
@@ -167,7 +182,7 @@ export async function insertBetween(
   ];
   await insertEdges(client, edges);
   // A conversation that also stayed comes as a copy, which has no project of its own yet.
-  await linkKeptThreads(client, content, mail, target, transfer.projectItemId);
+  await linkKeptThreads(client, content, kept, target, transfer.projectItemId, true);
   await assignMovedTasks(client, itemIds, ownerUserId);
   // The parts read what was parked for them in the person's tenant, and nothing was for what comes from a space.
   for (const bring of content.partReturns) await bring(half, ids, () => Promise.resolve([]));
@@ -211,21 +226,50 @@ function itemsOfSpace(content: SpaceContent, options: OptionKeys) {
 async function insertMail(
   client: PoolClient,
   content: SpaceContent,
+  kept: KeptMailPlan,
   ownerUserId: string,
   blobIds: ReadonlyMap<string, string>,
   emailsDatabaseId: string,
-): Promise<KeptMailPlan> {
+): Promise<void> {
   const { mail } = content;
-  const unfolded = {
-    into: new Map(),
-    folded: new Map(),
-    threadItemIds: new Set<string>(),
-    messageItemIds: new Set<string>(),
-  };
-  await insertKeptMail(client, mail, unfolded, blobIds, emailsDatabaseId);
+  await insertKeptMail(client, mail, kept, blobIds, emailsDatabaseId);
+  const threadIds = new Map(foldedThreadIds(kept));
   const ofOwner = (rows: readonly string[]) =>
-    rows.filter((row) => z.object({ user_id: z.uuid() }).parse(JSON.parse(row)).user_id === ownerUserId);
+    rows.flatMap((row) => {
+      const parsed = keptRecordRow.parse(JSON.parse(row));
+      if (parsed.user_id !== ownerUserId) return [];
+      const threadId = parsed.thread_id === undefined ? undefined : threadIds.get(parsed.thread_id);
+      const emailId = parsed.email_id === undefined ? undefined : kept.folded.get(parsed.email_id);
+      return [
+        JSON.stringify({
+          ...parsed,
+          ...(threadId === undefined ? {} : { thread_id: threadId }),
+          ...(emailId === undefined ? {} : { email_id: emailId }),
+        }),
+      ];
+    });
   await insertRows(client, "shared_mail_sources", ofOwner(mail.sourceRows));
-  await insertRows(client, "shared_mail_messages", ofOwner(mail.contributionRows));
-  return unfolded;
+  // One added from the same source to a message the space has is there already.
+  const contributions = ofOwner(mail.contributionRows);
+  const { rows } = await client.query<{ position: number }>(
+    `SELECT added.position::int AS position
+       FROM jsonb_array_elements($1::jsonb) WITH ORDINALITY AS added (row, position)
+      WHERE NOT EXISTS (SELECT 1 FROM shared_mail_messages m
+                         WHERE m.tenant_id = app_tenant_default() AND m.email_id = (added.row ->> 'email_id')::uuid
+                           AND m.user_id = (added.row ->> 'user_id')::uuid
+                           AND m.source_email_id = (added.row ->> 'source_email_id')::uuid)`,
+    [`[${contributions.join(",")}]`],
+  );
+  const missing = new Set(rows.map((row) => row.position));
+  await insertRows(
+    client,
+    "shared_mail_messages",
+    contributions.filter((_, index) => missing.has(index + 1)),
+  );
 }
+
+const keptRecordRow = z.looseObject({
+  user_id: z.uuid(),
+  thread_id: z.uuid().optional(),
+  email_id: z.uuid().optional(),
+});

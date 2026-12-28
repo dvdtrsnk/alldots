@@ -1,6 +1,6 @@
 // The move of one item from a space of its person into another of theirs, in one transaction of three steps: the space
-// it leaves takes it out, the person's own tenant keeps the books, the space it comes to writes it. The lock order is the
-// one of docs/architecture/transactions-and-side-effects.md.
+// it leaves takes it out, the person's own tenant keeps the books, the space it comes to writes it. Both spaces are
+// locked in the order of their ids before any of the three reads, so that moves in opposite directions end.
 import type { PoolClient } from "pg";
 import { z } from "zod";
 import { runInTenant } from "@alldots/shared";
@@ -117,17 +117,40 @@ export const prepareContentBetween: TransferStep = {
     if (inTheWay) throw new TransferFailedError(blockedCode(inTheWay));
     const tenants = { sourceTenantId: sourceSpaceId, targetTenantId: targetSpaceId };
     await copyBlobs(run, tenants, [...leaving.set.itemIds, ...leaving.set.copiedMailIds]);
-    const originals = await runInTenant(transfer.personalTenantId, () =>
-      withTransaction(pool, (client) =>
-        readOriginals({ client, transfer: { ...transfer, spaceTenantId: sourceSpaceId } }),
-      ),
-    );
-    // Those of an original that the take copies anew; the one of a copy the target has stays where it is.
+    // The take may copy these anew from their originals, whose files the space they go to needs.
     const fromOwn = { sourceTenantId: transfer.personalTenantId, targetTenantId: targetSpaceId };
-    await copyBlobs(run, fromOwn, [...originals.values()]);
+    await copyBlobs(run, fromOwn, await listLinkedOriginals(run, leaving.set.itemIds));
     await prepareLeftDocs(run, leaving.set.itemIds);
   },
 };
+
+/** The person's originals of the copies the moved items are linked to, with the companies of those who are people. */
+async function listLinkedOriginals(run: TransferRun, itemIds: readonly string[]): Promise<string[]> {
+  const { pool, transfer } = run;
+  const { sourceSpaceId, targetSpaceId } = spacesOf(run);
+  const { rows } = await runInTenant(sourceSpaceId, () =>
+    withTransaction(pool, (client) =>
+      client.query<{ id: string }>(
+        `SELECT CASE WHEN item_a = ANY($1::uuid[]) THEN item_b ELSE item_a END AS id FROM item_relations
+          WHERE tenant_id = app_tenant_default() AND (item_a = ANY($1::uuid[])) <> (item_b = ANY($1::uuid[]))`,
+        [itemIds],
+      ),
+    ),
+  );
+  const linked = new Set(rows.map((row) => row.id));
+  const facts = await readSpaceFacts(pool, {
+    personalTenantId: transfer.personalTenantId,
+    spaceTenantId: targetSpaceId,
+  });
+  return runInTenant(transfer.personalTenantId, () =>
+    withTransaction(pool, async (client) => {
+      const originals = await readOriginals({ client, transfer: { ...transfer, spaceTenantId: sourceSpaceId } });
+      const wanted = [...originals].flatMap(([copy, original]) => (linked.has(copy) ? [original] : []));
+      const companiesId = requireDatabaseId(await readSystemSchema(client), COMPANIES_MODULE_ID);
+      return [...wanted, ...(await listLinked(client, wanted, companiesId, facts.copyProjectId))];
+    }),
+  );
+}
 
 /** Moves the item from one space into the other and makes the transfer `settling`, in one transaction. */
 export const moveBetweenTwoSpaces: TransferStep = {

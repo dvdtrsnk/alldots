@@ -34,6 +34,8 @@ RLS in [tenancy-and-security.md](tenancy-and-security.md). Paths are relative to
   Into a space it links the set to the copies the space already has, inserts the rows there and attaches them to the
   target project; out of a space it brings them into the personal tenant as a return does (`moveItemOut.ts`) and
   attaches them to the target project, when one is named (_Project spaces_ there).
+  Between two spaces it takes the set out of the source and inserts it into the target in the same transaction
+  (`moveItemBetween.ts`, `insertBetween.ts`; _Scope API_ there).
   The third is the writer of a shared project's copies of health records
   (`data/projectTransfer/sharedHealthRecords/`): it writes a copy's items, options, relations and documents in the space
   and erases them past the trash, so that no hook, rule or transcription runs on a copy, which is no event.

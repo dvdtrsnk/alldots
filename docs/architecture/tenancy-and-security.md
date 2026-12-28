@@ -662,10 +662,10 @@ The rules:
   again by the purge for rows that came late, is accepted in `settling` or `done` when the space is `deleting`; it has
   no membership left to check. `readHalf` runs in the scope of the tenant
   the project leaves, `writeHalf` in that of the one it comes to. Between two spaces, and only there, `bookHalf` runs
-  between them in the scope of the personal tenant. It writes only what that tenant keeps about the items: the map of
-  copies, parked rows, pointers, `moved_ids` rows of pages, create keys, merge proposals, hand-offs of Semp, the state,
-  companions and kept mail of events, the rows of shared pages and notifications. It writes no row of an item, no page
-  and no bytes. Each half is a managed transaction of its own tenant:
+  between them in the scope of the personal tenant. It writes what that tenant keeps about the items and the transfer:
+  the map of copies, parked rows, pointers, `moved_ids` rows of pages, create keys, merge proposals, hand-offs of Semp,
+  places of projects, shown health records, the state, companions and kept mail of events, the rows of shared pages,
+  notifications and the transfer's own rows and job. It writes no row of an item, no page and no bytes. Each half is a managed transaction of its own tenant:
   what the first registered for the end of its transaction has run before the tenant changes, so a job, a search document
   or a callback never belongs to the other one. Every statement runs as the ordinary role and sees the rows of one tenant.
   A whole project and a single item both move this way; what is permitted for them is stated in _Tenant kinds and

@@ -19,6 +19,9 @@ import { locateMovedDocument } from "../projectTransfer/locateMovedItem.js";
 import { moveItemToProject } from "../projectTransfer/moveItemToProject.js";
 import { TRANSFER_STEPS, type TransferSteps } from "../projectTransfer/transferSteps.js";
 import { attachEventToSpace } from "../calendar/calendarBinding.js";
+import { createChangeEventInviteesRouteHandler } from "../calendar/eventAttendanceRouteHandlers.js";
+import { handleCalendarBoundAttendeesChangeTask } from "../calendar/sync/boundAttendeesChangeJob.js";
+import { CORE_TASK_NAMES } from "@alldots/queue";
 import {
   FakeCalendarProvider,
   remoteEvent,
@@ -44,8 +47,10 @@ import {
   writeDiaryLinks,
 } from "../testSupport/projectReturnFixtures.js";
 import {
+  letLeaseRunOut,
   MOVE_MARK,
   newShareOwner,
+  queuedJobs,
   runTransfer,
   runTransferStrictly,
   type ShareOwner,
@@ -1283,4 +1288,167 @@ describe("a conversation shown in the first space", () => {
       });
     },
   );
+});
+
+it("joins a conversation that the second space keeps already, and keeps one of it", async () => {
+  const owner = await newShareOwner(adminPool, pool);
+  const project = await owner.world.newProject({ name: "Garden" });
+  const subproject = await owner.world.newProject({ name: "Orders" });
+  await owner.world.addSubproject(project, subproject);
+  const own = await receiveMail(pool, await addMailAccount(pool, owner), { id: "seeds", day: 1, file: true });
+  await owner.world.link("threads", "project", own.threadItemId, subproject);
+  await shareWithEditor(adminPool, pool, owner, project);
+  await copyConversations(adminPool, pool);
+  const to = await secondShared(owner);
+  await runInTenant(
+    owner.tenantId,
+    () =>
+      addThreadToSpaceProject(pool, {
+        userId: owner.userId,
+        requestedThreadId: own.threadId,
+        spaceId: to.shared.spaceId,
+        projectId: to.project,
+      }),
+    owner.userId,
+  );
+  await copyConversations(adminPool, pool);
+  const mail = async () => ({
+    threads: await count("mail_threads WHERE tenant_id = $1", [to.shared.spaceId]),
+    messages: await count("mail_message_meta WHERE tenant_id = $1", [to.shared.spaceId]),
+    attachments: await count("mail_attachments WHERE tenant_id = $1", [to.shared.spaceId]),
+  });
+  const one = { threads: 1, messages: 1, attachments: 1 };
+  expect(await mail()).toEqual(one);
+
+  await moveOut(owner, subproject, to.project);
+
+  expect(await mail()).toEqual(one);
+  const { rows } = await adminPool.query<{ project_item_id: string }>(
+    "SELECT project_item_id FROM shared_mail_sources WHERE tenant_id = $1 ORDER BY project_item_id",
+    [to.shared.spaceId],
+  );
+  expect(rows.map((row) => row.project_item_id)).toEqual([to.project, subproject].sort());
+});
+
+it("copies no file of an original that only what stays is linked to", async () => {
+  const { owner, to, filled } = await twoShared(async (person, root) => {
+    const moving = await task(person, root, { name: "Write" });
+    await person.world.run(() => writePageTextBlocks(pool, moving, ["Draft"]));
+    const staying = await task(person, root, { name: "Keep" });
+    await person.world.link("tasks", "files", staying, await fileWith(person, "large.txt"));
+    return moving;
+  });
+
+  const transferId = await accepted(owner, filled, to.project);
+  await runTransferStrictly(pool, transferId);
+
+  const { rows } = await adminPool.query<{ bytes_total: string | null }>(
+    "SELECT bytes_total FROM project_transfers WHERE id = $1",
+    [transferId],
+  );
+  expect(Number(rows[0]?.bytes_total ?? 0)).toBe(0);
+});
+
+it("re-keys to the second space what the person keeps about what moved, and leaves the rest", async () => {
+  const { owner, shared, to, filled } = await twoShared(async (person, root) => {
+    const subproject = await person.world.newProject({ name: "Greenhouse" });
+    await person.world.addSubproject(root, subproject);
+    const event = await person.world.newLinkedItem("events", "project", subproject, {
+      name: "Open day",
+      date: "2027-04-01",
+    });
+    const staying = await task(person, root, { name: "Stay" });
+    return { subproject, event, staying, root };
+  });
+  const own = await item(owner, "events", { name: "Mine", date: "2027-04-01" });
+  for (const spaceEvent of [filled.event, filled.staying]) {
+    await adminPool.query(
+      "INSERT INTO event_merge_proposals (tenant_id, event_item_id, space_tenant_id, space_event_id) VALUES ($1, $2, $3, $4)",
+      [owner.tenantId, own, shared.spaceId, spaceEvent],
+    );
+  }
+  for (const projectId of [filled.subproject, filled.root]) {
+    const { rows } = await adminPool.query<{ id: string }>(
+      "INSERT INTO semp_threads (tenant_id, kind) VALUES ($1, 'chat') RETURNING id",
+      [owner.tenantId],
+    );
+    await adminPool.query(
+      `INSERT INTO semp_space_handoffs (tenant_id, thread_id, space_tenant_id, project_item_id) VALUES ($1, $2, $3, $4)`,
+      [owner.tenantId, rows[0]?.id, shared.spaceId, projectId],
+    );
+    await adminPool.query(
+      "INSERT INTO shared_project_places (tenant_id, space_tenant_id, project_item_id) VALUES ($1, $2, $3) ON CONFLICT (tenant_id, project_item_id) DO NOTHING",
+      [owner.tenantId, shared.spaceId, projectId],
+    );
+  }
+
+  await moveOut(owner, filled.subproject, to.project);
+
+  const spaceOf = async (table: "event_merge_proposals" | "semp_space_handoffs" | "shared_project_places") => {
+    const key = table === "event_merge_proposals" ? "space_event_id" : "project_item_id";
+    // The names are the literals of this function.
+    const { rows } = await adminPool.query<{ id: string; space_tenant_id: string }>(
+      `SELECT ${key} AS id, space_tenant_id FROM ${table} WHERE tenant_id = $1`,
+      [owner.tenantId],
+    );
+    return Object.fromEntries(rows.map((row) => [row.id, row.space_tenant_id]));
+  };
+  const moved = to.shared.spaceId;
+  expect(await spaceOf("event_merge_proposals")).toEqual({ [filled.event]: moved, [filled.staying]: shared.spaceId });
+  expect(await spaceOf("semp_space_handoffs")).toEqual({ [filled.subproject]: moved, [filled.root]: shared.spaceId });
+  expect(await spaceOf("shared_project_places")).toMatchObject({
+    [filled.subproject]: moved,
+    [filled.root]: shared.spaceId,
+  });
+});
+
+it("waits for a change of guests that is still on its way to the calendar", async () => {
+  const me = { email: "me@example.test", name: null, role: null, status: "accepted" } as const;
+  const guest = { email: "guest@example.test", name: "Guest", role: null, status: "needsAction" } as const;
+  const { owner, shared, to, filled: project } = await twoShared(async (_person, root) => root);
+  const fake = new FakeCalendarProvider();
+  fake.addCalendar({ remoteId: "work", url: "/cal/work/", name: "work", color: null, readOnly: false, ctag: null });
+  fake.putEvent(
+    "work",
+    remoteEvent("guests", { name: "Mine", date: "2027-01-07" }, { organizer: me, attendees: [guest] }),
+  );
+  await syncAccountCalendars(pool, owner.tenantId, owner.userId, fake);
+  const synced = await syncedEventId(adminPool, owner.tenantId, "guests");
+  const { eventId } = await runAsSystem("test", () =>
+    attachEventToSpace(pool, {
+      userId: owner.userId,
+      eventId: synced,
+      spaceId: shared.spaceId,
+      projectId: project,
+      privateDetails: false,
+    }),
+  );
+  await asOwner(owner, shared.spaceId, () =>
+    createChangeEventInviteesRouteHandler(pool)({
+      params: { id: eventId },
+      body: { add: [{ email: "new@example.test" }] },
+      identity: { user: { id: owner.userId } },
+    }),
+  );
+
+  const transferId = await accepted(owner, eventId, to.project);
+  await runTransfer(pool, transferId);
+  expect(await tenantsOf(eventId)).toEqual([shared.spaceId]);
+
+  const task: string = CORE_TASK_NAMES.CALENDAR_BOUND_ATTENDEES_CHANGE;
+  const job = (await queuedJobs(adminPool)).find(
+    (queued) => queued.task === task && queued.tenantId === shared.spaceId,
+  );
+  await runInTenant(shared.spaceId, () =>
+    handleCalendarBoundAttendeesChangeTask(pool, job?.payload, { adapters: fake.registry(), isFinalAttempt: true }),
+  );
+  await adminPool.query(
+    `DELETE FROM graphile_worker._private_jobs WHERE task_id IN
+       (SELECT id FROM graphile_worker._private_tasks WHERE identifier = $1)`,
+    [task],
+  );
+  await letLeaseRunOut(adminPool, transferId);
+  await runTransferStrictly(pool, transferId);
+
+  expect(await tenantsOf(eventId)).toEqual([to.shared.spaceId]);
 });

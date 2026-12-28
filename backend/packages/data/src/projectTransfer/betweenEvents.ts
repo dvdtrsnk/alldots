@@ -19,10 +19,12 @@ import {
   getCalendarAddresses,
   isSourceRole,
   type BindingRole,
+  lockSourceRows,
 } from "../calendar/calendarBindingStore.js";
 import { rekeyMergeProposals } from "../calendar/eventMergeProposals.js";
 import { insertSharedCompanions, takeSharedCompanions } from "../calendar/sharedCompanionEvents.js";
 import { listSharedEventMailOfSpace, rekeySharedEventMail } from "../calendar/sharedEventMailStore.js";
+import { hasWaitingBoundAttendeesChange } from "../calendar/sync/boundAttendeesChangeQueue.js";
 import { takeBoundEventPushes, type TakenBoundEventPush } from "../calendar/sync/boundEventPushStore.js";
 import { deleteSyncRecordsOfItems } from "../calendar/sync/boundEventSyncRecordStore.js";
 import { rekeyBoundStates } from "../calendar/sync/calendarSyncStore.js";
@@ -95,6 +97,12 @@ export async function takeEventsBetween(
   if (pushes.some((push) => push.leased)) throw new NotPreparedError("a calendar push runs");
   const daysElsewhere = await takeDaysElsewhere(client, eventIds);
   const facts = await takeEventCalendarFacts(client, eventIds);
+  // A request that changes guests holds the source rows while it queues its job, so the job is looked for under them.
+  const masterIds = [...new Set(events.map((event) => event.masterId))];
+  await lockSourceRows(client, transfer.spaceTenantId, masterIds);
+  for (const masterId of masterIds) {
+    if (await hasWaitingBoundAttendeesChange(client, masterId)) throw new NotPreparedError("a change of guests waits");
+  }
   await deleteSyncRecordsOfItems(client, eventIds);
   const bindings = new Map<string, OwnBinding>();
   for (const binding of await endBindingsOfSpace(client, transfer.spaceTenantId, eventIds)) {
@@ -262,9 +270,9 @@ function seriesToBind(taken: TakenEventsBetween, facts: readonly TakenCalendarFa
       },
       pushes,
       // A cancellation that has not reached the provider is sent from the series.
-      cancels: taken.pushes.some(
-        (push) => push.status !== "sent" && trashed.some((day) => day.id === push.eventItemId),
-      ),
+      cancels:
+        isSourceRole(binding.role) &&
+        taken.pushes.some((push) => push.status !== "sent" && trashed.some((day) => day.id === push.eventItemId)),
       daysElsewhere: [],
       sharing: { privateDetails: binding.privateDetails, merged: binding.merged },
     };

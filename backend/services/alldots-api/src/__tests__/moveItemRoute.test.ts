@@ -143,14 +143,14 @@ describe("the move of an item to a project", () => {
       body: { preview: { changesAudience: true, contents: { shared: { tasks: 1 } } } },
     });
     const moved = await call(owner, "POST", path(id, spaceId), { projectId: orchard });
-    expect(moved).toMatchObject({ status: 200, space: second.spaceId, body: { id } });
+    expect(moved).toMatchObject({ status: 200, space: second.spaceId, body: { item: { id } } });
 
     expect(await create()).toMatchObject({ space: second.spaceId, body: { id } });
     const rename = (ifVersion: string) =>
       call(owner, "PATCH", `/api/spaces/${spaceId}/api/items/${id}`, { properties: { name: "Graft late" }, ifVersion });
     const stale = await rename(before.version);
     expect(stale).toMatchObject({ status: 409, space: second.spaceId, body: { error: { code: "version_conflict" } } });
-    const changed = await rename(itemBody.parse(moved.body).version);
+    const changed = await rename(itemBody.parse((moved.body as { item: unknown }).item).version);
     expect(changed).toMatchObject({ status: 200, space: second.spaceId, body: { properties: { name: "Graft late" } } });
   });
 
