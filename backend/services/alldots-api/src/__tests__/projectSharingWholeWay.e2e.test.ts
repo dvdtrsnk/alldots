@@ -132,11 +132,29 @@ const NOT_COMPARED = [
   "sync_changes",
 ];
 
+/** What names a row of a table that moves and whose rows have no id. */
+const KEYS: Readonly<Record<string, readonly string[]>> = {
+  agent_database_grants: ["project_item_id", "database_id"],
+  idempotency_keys: ["key"],
+  project_agent_guidance: ["project_item_id"],
+  project_kept_dates: ["item_id"],
+  recording_requests: ["file_item_id"],
+  rollup_dependencies: ["rollup_property_id"],
+  task_recurrence: ["item_id"],
+};
+
+const keyOf = (table: string, row: Row): string => {
+  const columns = KEYS[table];
+  if (!columns) throw new Error(`Nothing names a row of ${table}`);
+  return JSON.stringify(columns.map((column) => row[column]));
+};
+
 /** Every table of the owner before and after the move, and the space, against the class each table has. */
 function expectClassesKept(before: TenantSnapshot, after: TenantSnapshot, space: TenantSnapshot): void {
   const changes = differenceOf(before, after);
   const inSpace = new Set(rowsOf(space, "items").map((row) => row.id));
   const records = textOf(after, "personal_space_links", "project_transfer_copies", "project_transfer_parked_rows");
+  const withOwner = new Set(idsOf(after, "items"));
   expect([...before.keys(), ...after.keys()].filter((table) => !TRANSFER_TABLE_CLASSES.has(table))).toEqual([]);
   for (const [table, kind] of TRANSFER_TABLE_CLASSES) {
     const { removed, added } = changes.get(table) ?? { removed: [], added: [] };
@@ -163,6 +181,24 @@ function expectClassesKept(before: TenantSnapshot, after: TenantSnapshot, space:
       if (added.length > 0) expect(RECORDS, `${table} stays`).toContain(table);
     } else if (kind === "moves") {
       expect(unaccounted, `${table} moves`).toEqual([]);
+      const kept = [...rowsOf(after, table), ...rowsOf(space, table)];
+      const lost = removed.filter(
+        (row) =>
+          !("id" in row) &&
+          !kept.some((other) => keyOf(table, other) === keyOf(table, row)) &&
+          !(KEYS[table] ?? []).some((column) => records.includes(String(row[column]))),
+      );
+      expect(lost, `${table} moves`).toEqual([]);
+    } else if (kind === "rebuilt") {
+      // Gone from the owner only with its item, or written anew.
+      const left = removed.filter(
+        (row) =>
+          withOwner.has(String(row.item_id ?? row.event_item_id)) &&
+          !added.some((other) => (row.id === undefined ? other.item_id === row.item_id : other.id === row.id)),
+      );
+      expect(left, `${table} is rebuilt`).toEqual([]);
+    } else if (kind === "refused") {
+      expect([...removed, ...added, ...rowsOf(space, table)], `${table} is refused`).toEqual([]);
     } else if (kind === "copied" && table !== "blobs") {
       expect(gone, `${table} is copied`).toEqual([]);
     } else if (kind === "parked") {
@@ -190,7 +226,15 @@ function contentDifference(before: TenantSnapshot, after: TenantSnapshot, blobs:
       return text;
     });
     const added = difference.added.map(comparable);
-    const only = (rows: string[], others: string[]) => rows.filter((row) => !others.includes(row));
+    // One for one, so that a row there is twice shows.
+    const only = (rows: string[], others: string[]) => {
+      const rest = [...others];
+      return rows.filter((row) => {
+        const at = rest.indexOf(row);
+        if (at >= 0) rest.splice(at, 1);
+        return at < 0;
+      });
+    };
     const left = { removed: only(removed, added), added: only(added, removed) };
     if (left.removed.length + left.added.length > 0) changed[table] = left;
   }

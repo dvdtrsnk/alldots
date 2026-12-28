@@ -47,7 +47,8 @@ interface Measured {
   moveWalMb: number;
   longestWriteInProjectMs: number;
   longestWriteElsewhereMs: number;
-  refusedWrites: number;
+  /** In the project, which refuses them while its space changes hands. */
+  refusals: Record<string, number>;
   memoryBeforeMb: number;
   memoryPeakMb: number;
 }
@@ -61,15 +62,24 @@ async function inParallel<T>(items: readonly T[], work: (item: T, index: number)
   await Promise.all(Array.from({ length: 8 }, worker));
 }
 
-/** Repeats `write` until stopped, and returns the longest time one took and how many were refused. */
-function writing(write: () => Promise<unknown>): () => Promise<{ longestMs: number; refused: number }> {
+interface Writes {
+  longestMs: number;
+  /** How often each error refused one. */
+  refusals: Record<string, number>;
+}
+
+/** Repeats `write` until stopped, and returns the longest time one took and what refused others. */
+function writing(write: () => Promise<unknown>): () => Promise<Writes> {
   let stopped = false;
   let longestMs = 0;
-  let refused = 0;
+  const refusals: Record<string, number> = {};
   const loop = (async () => {
     while (!stopped) {
       const started = performance.now();
-      await write().catch(() => (refused += 1));
+      await write().catch((error: unknown) => {
+        const reason = String(error);
+        refusals[reason] = (refusals[reason] ?? 0) + 1;
+      });
       longestMs = Math.max(longestMs, performance.now() - started);
       await sleep(20);
     }
@@ -77,7 +87,7 @@ function writing(write: () => Promise<unknown>): () => Promise<{ longestMs: numb
   return async () => {
     stopped = true;
     await loop;
-    return { longestMs: Math.round(longestMs), refused };
+    return { longestMs: Math.round(longestMs), refusals };
   };
 }
 
@@ -152,14 +162,21 @@ describe.runIf(BY_HAND)("the size of a project", () => {
     const started = performance.now();
     const stateOf = async () =>
       (await transfersOf(adminPool, root)).find((transfer) => transfer.id === transferId)?.state;
-    for (let state = await stateOf(); state !== "done"; state = await stateOf()) {
-      if (state !== "preparing" && state !== "settling") throw new Error(`The transfer is ${state}`);
-      await runTransferStrictly(observed, transferId);
+    let ended: number;
+    let project: Writes;
+    let other: Writes;
+    try {
+      for (let state = await stateOf(); state !== "done"; state = await stateOf()) {
+        if (state !== "preparing" && state !== "settling") throw new Error(`The transfer is ${state}`);
+        await runTransferStrictly(observed, transferId);
+      }
+      ended = performance.now();
+    } finally {
+      clearInterval(memory);
+      [project, other] = await Promise.all([stopInProject(), stopElsewhere()]);
     }
-    const ended = performance.now();
-    const project = await stopInProject();
-    const other = await stopElsewhere();
-    clearInterval(memory);
+    expect(move.statements, "statements of the move").toBeGreaterThan(0);
+    expect(other.refusals, "writes outside the project").toEqual({});
     return {
       prepareMs: Math.round(move.startedAt - started),
       moveMs: Math.round(move.endedAt - move.startedAt),
@@ -168,7 +185,7 @@ describe.runIf(BY_HAND)("the size of a project", () => {
       moveWalMb: Math.round((move.walAfter - move.walBefore) / MEGABYTE),
       longestWriteInProjectMs: project.longestMs,
       longestWriteElsewhereMs: other.longestMs,
-      refusedWrites: project.refused,
+      refusals: project.refusals,
       memoryBeforeMb,
       memoryPeakMb,
     };
@@ -185,8 +202,7 @@ describe.runIf(BY_HAND)("the size of a project", () => {
       const blocks = Array.from({ length: PAGE_BLOCKS }, () => randomBytes(MEGABYTE / PAGE_BLOCKS / 2).toString("hex"));
       await world.run(() => writePageTextBlocks(pool, task, blocks));
     });
-    const files: string[] = [];
-    await inParallel(Array.from({ length: FILES }), async () => files.push(await addFile(root)));
+    await inParallel(Array.from({ length: FILES }), () => addFile(root));
     const otherTask = await world.run(() =>
       world.cp.createItem({ databaseId: world.databaseId("tasks"), properties: { name: "Elsewhere" } }),
     );
