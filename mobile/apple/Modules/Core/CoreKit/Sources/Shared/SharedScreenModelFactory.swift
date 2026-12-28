@@ -17,6 +17,11 @@ public final class SharedScreenModelFactory {
         /// deployment. Tests use it, so that a session, a list or a deployment another build stored on the same device
         /// never reaches them.
         case memory
+
+        /// The store this process was launched for: `memory` for the host of the unit tests, else `keychain`.
+        public static var launched: SessionStore {
+            UITestLaunch.current.usesMemoryStore ? .memory : .keychain
+        }
     }
 
     // MARK: - Dependencies
@@ -30,7 +35,8 @@ public final class SharedScreenModelFactory {
     // MARK: - Init
     /// `deviceServices` are the process's, which every scene's factory is given by the owner of the process's
     /// notifications; a factory creates none of its own.
-    public init(sessionStore: SessionStore = .keychain, deviceServices: DeviceServices) {
+    public init(sessionStore: SessionStore = .launched, deviceServices: DeviceServices) {
+        if sessionStore == .keychain { _ = UITestLaunch.endedStoredSession }
         let storage: any SharedSDK.SessionStorage = switch sessionStore {
         case .keychain: KeychainSessionStorage()
         case .memory: SharedSDK.InMemorySessionStorage()
@@ -71,7 +77,8 @@ public final class SharedScreenModelFactory {
             sleepAlarms: deviceServices.sleepAlarms,
             debugAlarms: deviceServices.debugAlarms,
             serverEnvironments: environments,
-            previewServerUrl: previewServerUrl
+            previewServerUrl: previewServerUrl,
+            offersSpaces: true
         )
         semp = sdk.semp
         isOfWindow = false
@@ -134,13 +141,9 @@ extension SharedScreenModelFactory: ScreenModelFactory {
     }
 
     public func makeTasks(start: TasksStart) -> any TasksScreenModel {
-        let shared = SharedSDK.TasksStart(
-            tab: start.tab.shared,
-            hideDone: start.hideDone,
-            projectId: start.projectId,
-            includeSubprojects: start.includeSubprojects
+        SharedTasksScreenModel(
+            sdk.tasksViewModel(today: { IsoDay.today() }, start: SharedTasksScreenModel.start(start))
         )
-        return SharedTasksScreenModel(sdk.tasksViewModel(today: { IsoDay.today() }, start: shared))
     }
 
     public func makeItemDetails(kind: ItemKind, itemId: String) -> any ItemDetailsScreenModel {

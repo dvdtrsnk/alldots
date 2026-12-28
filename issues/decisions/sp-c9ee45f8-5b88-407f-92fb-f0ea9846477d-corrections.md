@@ -1,0 +1,13 @@
+# Corrections to sp-c9ee45f8-5b88-407f-92fb-f0ea9846477d
+
+## The hand trial and what could not be tried (2026-12-28)
+
+The question, the options and the reasons are in `issues/decisions/sp-390f5223-6fda-4579-8d45-54a7fdacbdbe-corrections.md`, section *The hand trial and what could not be tried*. This issue has two people and a real server, so it tries the rows that the handover of sp-3e23e46f-de27-4f4e-936f-069c4a51487a passes on.
+
+Exact changes:
+
+- ````` 4. **What the preview cannot show** ````` became ````` 12. Every row of a trial that the handover of sp-3e23e46f-de27-4f4e-936f-069c4a51487a passes on to this issue.⏎4. **What the preview cannot show** `````
+
+## Actor and model
+
+Actor: claude-delegated-by-david, in thr_i2njp3g943 for the controller thr_47nas5ebvw. Model: claude-opus-5-6. Date: 2026-12-28.

@@ -19,8 +19,10 @@ public struct PreviewConfiguration: Equatable, Sendable {
     public let email: String
     public let password: String
 
-    /// The preview of this process as the build script wrote it, or `nil` in a normal build.
-    public static let current = PreviewConfiguration(info: Bundle.main.infoDictionary ?? [:])
+    /// The preview of this process: the test server a Debug launch names (`UITestLaunch`), else the one the build
+    /// script wrote, or `nil` in a normal build.
+    public static let current = UITestLaunch.current.server
+        ?? PreviewConfiguration(info: Bundle.main.infoDictionary ?? [:])
 
     /// `current` with the first of its addresses that answers; the first read probes them one after the other for up
     /// to a few seconds, so it must not happen on the main thread.

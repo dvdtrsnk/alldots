@@ -4,6 +4,7 @@ import { isDeepStrictEqual } from "node:util";
 import type { PoolClient } from "pg";
 import { z } from "zod";
 import type { RelationEdgeWriteHook } from "../chokePoint/hooks.js";
+import { getTenantKind } from "../auth/usersStore.js";
 import * as itemsStore from "../chokePoint/itemsStore.js";
 import type { RelationEdgeContext } from "../chokePoint/relationEdgeContext.js";
 import * as relationsStore from "../chokePoint/relationsStore.js";
@@ -18,7 +19,7 @@ export const EVENT_PEOPLE_PROPERTY_KEY = "people";
 const participantRoleSchema = z.enum(["organizer", "attendee"]);
 
 /** `sentAt` and `respondedAt` are UTC instants. */
-const participantInvitationSchema = z
+export const participantInvitationSchema = z
   .object({
     status: z.enum(["pending", "accepted", "tentative", "declined"]),
     email: z.string().min(1),
@@ -94,7 +95,7 @@ function storedTextOfItemId(itemId: string, field: "callerItemId" | "targetItemI
 }
 
 /** `null` for a write on another relation. */
-async function resolveParticipantEdgeEnds(
+export async function resolveParticipantEdgeEnds(
   client: PoolClient,
   edgeContext: RelationEdgeContext,
   callerItemId: string,
@@ -131,6 +132,7 @@ interface ParticipantEdgeWrite extends ParticipantEdgeEnds {
  * - metadata `parseEventParticipantMetadata` refuses;
  * - an organizer edge to anyone but the tenant user's person (`organizerNotSelf`);
  * - a second organizer edge (`organizerAlreadySet`);
+ * - in a space, any `invitation` (`invitationReadOnly`): guests invited by mail stay in their inviter's tenant;
  * - from a non-`system` writer, an `invitation` not exactly the stored one (`invitationReadOnly`). An insert-only
  *   write may omit it, since it stores nothing over an existing edge.
  *
@@ -172,6 +174,12 @@ async function assertParticipantEdgeWritable(client: PoolClient, write: Particip
     }
   }
 
+  if (invitation !== undefined && (await getTenantKind(client)) === "space") {
+    throw new ValidationError("A participant of a space carries no invitation", {
+      field: "metadata",
+      reason: "invitationReadOnly",
+    });
+  }
   if (write.writerKind === "system" || leavesStoredEdge) return;
   if (!isDeepStrictEqual(invitation, stored?.metadata.invitation)) {
     throw new ValidationError("A participant's invitation is written by the server only", {

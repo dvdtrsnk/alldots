@@ -46,7 +46,9 @@ public struct MacShellView: View {
             }
         }
         .overlay { floating }
-        .background { MacFocusKeeper(isCovered: window.isCovered) }
+        // The sheet belongs to the window: the row and the page it was asked from go away when the project moves.
+        .sheet(item: $window.sharing) { sharing(of: $0.id) }
+        .modifier(MacSharedProjectAlerts(window: window, shell: shell, projects: projects))
         .background {
             MacDiscardQuestion(question: window.discardQuestion) { window.answer($0, letsGo: $1) }
         }
@@ -266,12 +268,30 @@ private extension MacShellView {
                     send: { action in
                         // The parent opens, so that the project does not vanish from the sidebar.
                         if case .move(_, let parentId) = action { preferences.expand(parentId) }
+                        switch action {
+                        case .move, .clearParent: shell.asksMove(in: window)
+                        case .toggleExpanded, .openMovePicker, .searchMovePicker, .closeMovePicker: break
+                        }
                         projects.send(.tree(action))
                     },
                     close: endMove
                 )
             }
         }
+    }
+}
+
+// MARK: - Sharing
+private extension MacShellView {
+
+    /// The sheet of the area that shares projects, with the environment of a page.
+    func sharing(of projectId: String) -> some View {
+        pages.sharing(projectId: projectId)
+            .environment(\.macNavigator, MacNavigator(window.navigation(of: window.current)))
+            .environment(\.macPages, pages)
+            .environment(\.screenModels, pages.models)
+            .environment(\.macPagePlacement, .window)
+            .tint(Theme.Colors.appAccent)
     }
 }
 
@@ -338,6 +358,8 @@ struct MacPlaceView: View {
             .environment(\.macNavigator, MacNavigator(window.navigation(of: entry)))
             .environment(\.macPages, pages)
             .environment(\.screenModels, pages.models)
+            .environment(\.contentModels, pages.models.content(in: context.destination.spaceId))
+            .environment(\.screenHold, entry.hold)
             .environment(\.macSempObjects, window.sempObjects)
             .environment(\.macTextScale, preferences.textScale)
             .tint(Theme.Colors.appAccent)

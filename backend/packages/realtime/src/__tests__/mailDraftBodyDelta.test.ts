@@ -271,7 +271,7 @@ describe("mail draft body deltas of a run that rewrites a draft (issue gh-1948)"
     await admin?.end();
   });
 
-  it("sends the draft id and the new body to the run's user, and nothing to another user or another tenant", async () => {
+  it("sends the draft id and the new body to the run's user, no delta to another user and nothing to another tenant", async () => {
     const run = await runOf(tenant, true);
     const draftId = await createdDraftId(tenant, run.id);
     await drainSetupFrames(tenant);
@@ -280,7 +280,8 @@ describe("mail draft body deltas of a run that rewrites a draft (issue gh-1948)"
     // The other tenant's socket claims the run user's id: only the tenant boundary can refuse it.
     const otherTenant = await connectAs("otherTenant", foreign.tenantId, tenant.userId);
     const ownFrames = collectDeltaFrames(own);
-    const otherUserFrames = collectAllFrames(sameTenantOther);
+    // The draft's own invalidation goes to the whole tenant; the delta of the run does not.
+    const otherUserFrames = collectDeltaFrames(sameTenantOther);
     const otherTenantFrames = collectAllFrames(otherTenant);
     for (const client of [own, sameTenantOther, otherTenant]) watch(client, run.id);
     await settle();

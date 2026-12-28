@@ -97,7 +97,7 @@ final class SheetsRouterSpy {
 // MARK: - Protocol conformance
 extension SheetsRouterSpy: CalendarRouting {
 
-    func showDetails(itemId: String, kind: CalendarItemKind, day: String) {
+    func showDetails(itemId: String, kind: CalendarItemKind, day: String, space: String?) {
         calls.append("details \(itemId)")
     }
 

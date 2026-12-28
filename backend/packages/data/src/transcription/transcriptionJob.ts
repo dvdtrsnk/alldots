@@ -1,6 +1,7 @@
 import type { PoolClient } from "pg";
 import { z } from "zod";
 import { CORE_TASK_NAMES, cancelJob, enqueueJob } from "@alldots/queue";
+import { assertMemberMayWrite } from "../db/pool.js";
 import { tenantLane } from "../tenancy/tenantLane.js";
 
 /** The sole process allowed to write Transcriptions' system-owned fields. */
@@ -45,6 +46,7 @@ export interface EnqueueTranscriptionJobInput {
  * transaction. Every attempt resumes from the pipeline's checkpoints.
  */
 export async function enqueueTranscriptionJob(client: PoolClient, input: EnqueueTranscriptionJobInput): Promise<void> {
+  assertMemberMayWrite();
   await enqueueJob(
     client,
     CORE_TASK_NAMES.TRANSCRIPTION_JOB,
@@ -58,6 +60,7 @@ export async function enqueueTranscriptionCreate(
   client: PoolClient,
   input: EnqueueTranscriptionJobInput,
 ): Promise<void> {
+  assertMemberMayWrite();
   await enqueueJob(
     client,
     CORE_TASK_NAMES.TRANSCRIPTION_CREATE,
@@ -68,6 +71,37 @@ export async function enqueueTranscriptionCreate(
       queueName: tenantLane("transcription-create"),
     },
   );
+}
+
+export interface OpenTranscriptionJob {
+  fileItemId: string;
+  kind: "create" | "transcribe";
+  /** A worker holds it now. */
+  running: boolean;
+}
+
+/**
+ * The jobs of the files that are still to run or running; an exhausted one is neither. Reads graphile-worker 0.17.3's
+ * `jobs` view.
+ */
+export async function listOpenTranscriptionJobs(
+  client: PoolClient,
+  fileItemIds: readonly string[],
+): Promise<OpenTranscriptionJob[]> {
+  const keys = fileItemIds.flatMap((fileItemId) => [
+    { fileItemId, kind: "create" as const, key: transcriptionCreateJobKey(fileItemId) },
+    { fileItemId, kind: "transcribe" as const, key: transcriptionJobKey(fileItemId) },
+  ]);
+  const { rows } = await client.query<{ key: string; running: boolean }>(
+    `SELECT key, locked_at IS NOT NULL AS running FROM graphile_worker.jobs
+      WHERE key = ANY($1::text[]) AND (locked_at IS NOT NULL OR attempts < max_attempts)`,
+    [keys.map((entry) => entry.key)],
+  );
+  const running = new Map(rows.map((row) => [row.key, row.running]));
+  return keys.flatMap(({ fileItemId, kind, key }) => {
+    const found = running.get(key);
+    return found === undefined ? [] : [{ fileItemId, kind, running: found }];
+  });
 }
 
 /**

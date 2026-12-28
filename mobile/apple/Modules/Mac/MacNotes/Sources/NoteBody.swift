@@ -1,5 +1,6 @@
 import AppKit
 import CoreKit
+import DesignSystem
 import MacKit
 import SwiftUI
 
@@ -13,9 +14,10 @@ struct NoteHost<Content: View>: View {
     // MARK: - Init
     init(
         model: @escaping @MainActor () -> any NoteEditorScreenModel,
+        readOnly: Bool = false,
         @ViewBuilder content: @escaping (NoteEditor) -> Content
     ) {
-        _editor = StateObject(wrappedValue: NoteEditor(model: model()))
+        _editor = StateObject(wrappedValue: NoteEditor(model: model(), readOnly: readOnly))
         self.content = content
     }
 
@@ -32,7 +34,7 @@ struct NoteBody: View {
     private let configuration: NoteConfiguration
     private let focus: MacNoteFocus?
     private let text: String?
-    private let onTextChanged: @MainActor (String) -> Void
+    private let onTextChanged: @MainActor (String, String?) -> Void
     @Environment(\.macNavigator)
     private var navigator
     @Environment(\.macTextScale)
@@ -41,6 +43,8 @@ struct NoteBody: View {
     private var isActive
     @Environment(\.macPagePlacement)
     private var placement
+    @Environment(\.macPageContext)
+    private var context
 
     // MARK: - Init
     init(
@@ -49,7 +53,7 @@ struct NoteBody: View {
         configuration: NoteConfiguration,
         focus: MacNoteFocus?,
         text: String? = nil,
-        onTextChanged: @escaping @MainActor (String) -> Void = { _ in }
+        onTextChanged: @escaping @MainActor (String, String?) -> Void = { _, _ in }
     ) {
         self.editor = editor
         self.source = source
@@ -62,6 +66,7 @@ struct NoteBody: View {
     // MARK: - Body
     var body: some View {
         content
+            .modifier(NoteHold(editor: editor, store: editor.store))
             .observing(editor.store) { effect in
                 // An effect can come before the text shows, as when the page is gone. Once it shows, it takes every
                 // change of the options itself; the ones here are of the first time this view was made.
@@ -86,6 +91,13 @@ private extension NoteBody {
         switch editor.face.phase {
         case .loading:
             MacStatusView(.loading).frame(height: max(configuration.minHeight, 60))
+        case .failure(let failure) where Self.isGone(failure, on: context?.destination):
+            MacStatusView(.empty(
+                title: Text("notes.gone.title", bundle: .module),
+                message: Text("notes.gone.message", bundle: .module),
+                symbol: "person.2.slash"
+            ))
+            .frame(height: max(configuration.minHeight, 170))
         case .failure(let failure):
             MacStatusView(.failure(failure, retry: { editor.send(.retry) }))
                 .frame(height: max(configuration.minHeight, 170))
@@ -113,6 +125,7 @@ private extension NoteBody {
         options.gutter = configuration.showsHandles ? NoteBlockHandle.width : 0
         options.placeholder = configuration.placeholder
         options.noteId = NoteIdentity(source).clipId
+        options.spaceId = context?.destination.spaceId
         if case .text = source { options.keepsText = true } else { options.offersSubpages = true }
         options.isEmbedded = placement == .embedded
         options.title = configuration.title
@@ -141,6 +154,20 @@ private extension NoteBody {
             try? await Task.sleep(for: .seconds(1))
             listening.cancel()
         }
+    }
+}
+
+/// Keeps the page of a note as it is while the note has the caret or its text is not saved yet.
+private struct NoteHold: ViewModifier {
+
+    // MARK: - Dependencies
+    @ObservedObject var editor: NoteEditor
+    /// Observed here for `saving`, which the editor does not publish.
+    @ObservedObject var store: ScreenStore<NoteEditorState, NoteEditorAction, NoteEditorEffect>
+
+    // MARK: - Body
+    func body(content: Content) -> some View {
+        content.holdsScreen(editor.isFocused || store.state.saving || editor.isRenaming)
     }
 }
 
@@ -210,5 +237,16 @@ struct NoteProblemBanner: View {
         case .reloaded: String(localized: "notes.problem.reloaded", bundle: .module)
         case .failed(let kind): kind.macMessage
         }
+    }
+}
+
+// MARK: - Gone
+extension NoteBody {
+
+    /// Whether the page of a note of a shared project is not there: it was deleted, or the project is no longer
+    /// shared with the person.
+    static func isGone(_ failure: FailureKind?, on destination: MacDestination?) -> Bool {
+        guard case .note(_, _, _, .some) = destination else { return false }
+        return failure == .notFound
     }
 }

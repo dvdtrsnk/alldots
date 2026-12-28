@@ -1,6 +1,10 @@
 /// Accessibility identifiers of the Collections feature's elements.
 enum CollectionsIdentifiers {
 
+    // MARK: - Space
+    /// The line that says the member can only read the space.
+    static let readOnlyNotice = "space.readOnly"
+
     // MARK: - Collection
     static let searchButton = "collection.search"
     static let searchField = "collection.searchField"
@@ -53,6 +57,12 @@ enum CollectionsIdentifiers {
     /// Followed by the property key.
     static let originPrefix = "item.origin."
     static let pickerSheet = "item.picker"
+    /// Followed by the property key, e.g. `item.members.assignee`: the value that opens the member picker.
+    static let memberPickerButtonPrefix = "item.members."
+    /// The line of an item of a space that names who created it.
+    static let createdByRow = "item.createdBy"
+    /// The line of an item of a space that names who last changed it.
+    static let lastChangedByRow = "item.lastChangedBy"
     /// Followed by the target's id, e.g. `item.picker.candidate.p1`.
     static let pickerCandidatePrefix = "item.picker.candidate."
     static let previewSheet = "item.preview"
@@ -67,6 +77,7 @@ enum CollectionsIdentifiers {
     static let mediaRating = "item.media.rating"
     /// Followed by the database id.
     static let relatedPrefix = "item.related."
+    static let projectShare = "project.share"
     static let projectSettings = "project.settings"
     /// Followed by the status key, e.g. `project.settings.status.done`: one of the statuses the settings offer.
     static let projectStatusPrefix = "project.settings.status."
@@ -77,7 +88,18 @@ enum CollectionsIdentifiers {
     static let projectSubprojects = "project.subprojects"
     /// The heading of the tasks of a project, which opens them.
     static let projectTasks = "project.tasks"
+    /// The heading of the owner's mail linked to a project of a space, which opens it.
+    static let projectLinkedMail = "project.linkedMail"
+    static let sharedRecordLine = "record.shared"
+    /// Followed by the project id.
+    static let recordTakeOutPrefix = "record.takeOut."
+    static let returnedPagePrefix = "people.returned."
     static let projectRelated = "project.related"
+    static let projectSharedLine = "project.sharedLine"
+    static let projectPersonalLinks = "project.personalLinks"
+    static let personalLinkGroupPrefix = "project.links."
+    static let personalLinkPrefix = "project.link."
+    static let unavailableProjects = "collection.unavailableProjects"
     /// The entry to Semp's settings in the project, in the project's settings.
     static let projectAgent = "project.settings.agent"
     /// Followed by the subproject's id, e.g. `project.subproject.p2`.

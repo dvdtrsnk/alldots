@@ -57,7 +57,7 @@ function poolWithFailingQuery(sqlPrefix: string, error: Error, matchParams?: (pa
   });
 }
 
-/** The next `connect()` after `failNextConnect()` rejects; a failed run's close opens its transaction through it. */
+/** The next `connect()` after `failNextConnect()` rejects; a run's close opens its transaction through it. */
 function poolWithFailableConnect(error: Error): { pool: Pool; failNextConnect: () => void } {
   let armed = false;
   const wrapped = new Proxy(pool, {
@@ -475,12 +475,12 @@ describe("DelegationRegistry", () => {
     registry.clear();
   });
 
-  it("keeps the entry busy=false and reschedules a retry when the expiry close's own UPDATE fails, so a later delegate() reuses the session", async () => {
-    // The failing pool fails only the first "UPDATE agent_runs"; the assertions must run after the failed attempt and
+  it("keeps the entry busy=false and reschedules a retry when the expiry close fails, so a later delegate() reuses the session", async () => {
+    // Only the first close fails, when it opens its transaction; the assertions must run after the failed attempt and
     // before the rescheduled one, so ttlMs needs slack.
     const ttlMs = 300;
-    const failingPool = poolWithFailingQuery("UPDATE agent_runs", new Error("simulated outage"));
-    const registry = new DelegationRegistry(failingPool, ttlMs);
+    const failing = poolWithFailableConnect(new Error("simulated outage"));
+    const registry = new DelegationRegistry(failing.pool, ttlMs);
     const supervisorRunId = await newSupervisorRunId();
     const targetProjectItemId = await createTestProjectItem(pool);
     let sendCalls = 0;
@@ -499,6 +499,7 @@ describe("DelegationRegistry", () => {
     });
 
     await registry.delegate({ createAgentSession, supervisorRunId, targetProjectItemId, task: "one" });
+    failing.failNextConnect();
 
     // Past the first attempt, before the second at 2 * ttlMs.
     await new Promise((resolve) => setTimeout(resolve, ttlMs + 50));

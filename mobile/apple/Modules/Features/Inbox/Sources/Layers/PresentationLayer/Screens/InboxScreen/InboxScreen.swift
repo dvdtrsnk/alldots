@@ -43,11 +43,14 @@ private extension InboxScreen {
         case .failure(let failure):
             StatusView(.failure(message: Text(FailureKind.message(for: failure))) { viewModel.send(.retry) })
         case .content(let content):
-            if content.cards.isEmpty {
-                InboxEmptyView(handled: content.handled, dropped: content.dropped)
-            } else {
-                InboxDeckView(content: content, send: viewModel.send)
+            Group {
+                if content.cards.isEmpty {
+                    InboxEmptyView(handled: content.handled, dropped: content.dropped)
+                } else {
+                    InboxDeckView(content: content, send: viewModel.send)
+                }
             }
+            .overlay(alignment: .top) { InboxNoticesView(content: content, send: viewModel.send) }
         }
     }
 

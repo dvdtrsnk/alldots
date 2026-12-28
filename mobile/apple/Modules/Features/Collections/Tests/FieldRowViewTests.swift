@@ -28,6 +28,15 @@ final class FieldRowViewTests: XCTestCase {
         XCTAssertEqual(edit("", .text, .text("Novák")), .setText(propertyKey: "pages", text: ""))
     }
 
+    func testADraftNamesTheTextItWasTypedOverOnceTheValueIsAnother() {
+        let edit = { (original: String, kind: FieldKind, content: FieldContent) in
+            FieldRowView.edit(saving: "7", over: original, into: self.field(kind, content), format: self.format)
+        }
+        XCTAssertEqual(edit("Old", .text, .text("Old")), .setText(propertyKey: "pages", text: "7"))
+        XCTAssertEqual(edit("Old", .text, .text("Eva's")), .setText(propertyKey: "pages", text: "7", shown: "Old"))
+        XCTAssertEqual(edit("3", .number, .number(5)), .setNumber(propertyKey: "pages", number: 7, shown: "3"))
+    }
+
     // MARK: - Numbers
     func testANumberDraftIsParsedWithEitherDecimalSeparator() {
         XCTAssertEqual(edit("1,5", .number, .empty), .setNumber(propertyKey: "pages", number: 1.5))

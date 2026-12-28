@@ -117,7 +117,8 @@ export interface PageCreateSubpageOutput {
 export interface PageDuplicateOutput {
   pageItemId: string;
   docId: string;
-  blockId: string;
+  /** `null` for the duplicate of a page a sharing left, which no block names. */
+  blockId: string | null;
 }
 
 /** The stored title is the requested one after normalization. */
@@ -168,6 +169,8 @@ export interface PageSummary {
   headings: Array<{ id: string; type: string; text: string }>;
   lastEditedAt: string | null;
   lastEditedBy: "user" | "ai_agent" | "system" | null;
+  /** The member who made the last edit; `null` for an edit with no acting member. */
+  lastEditedByUserId: string | null;
   breadcrumbs: Array<{
     itemId: string;
     title: string;

@@ -6,19 +6,24 @@ import SwiftUI
 extension ItemDetailsPage {
 
     @ViewBuilder var headerActions: some View {
-        if state.phase == .content, !isEvent {
+        if state.phase == .content, !isEvent, mayEdit {
             Button { send(.setFlagged(!state.flagged)) } label: {
                 Image(systemName: state.flagged ? "flag.fill" : "flag")
                     .foregroundStyle(state.flagged ? AnyShapeStyle(.orange) : AnyShapeStyle(.secondary))
             }
             .macHelp(Text(state.flagged ? "tasks.row.unflag" : "tasks.row.flag", bundle: .module))
             .accessibilityIdentifier(MacTasksIdentifiers.detailsFlagButton)
+        } else if state.phase == .content, !isEvent, state.flagged {
+            // A person who may not change the flag still sees it.
+            Image(systemName: "flag.fill")
+                .foregroundStyle(.orange)
+                .accessibilityLabel(Text("tasks.row.flagged", bundle: .module))
         }
     }
 
     @ViewBuilder var headerMenu: some View {
         if state.phase == .content {
-            if !isEvent {
+            if !isEvent, mayEdit {
                 Button { send(.toggleDone) } label: {
                     Text(isClosed ? "tasks.menu.reopen" : "tasks.menu.complete", bundle: .module)
                 }
@@ -31,9 +36,11 @@ extension ItemDetailsPage {
                 Divider()
             }
             Button { navigator.showSemp(about: [sempTarget]) } label: { Text("tasks.menu.askSemp", bundle: .module) }
-            Divider()
-            Button(role: .destructive) { isConfirmingDelete = true } label: {
-                Text(isEvent ? "details.delete.event" : "details.delete.task", bundle: .module)
+            if mayEditFields {
+                Divider()
+                Button(role: .destructive) { isConfirmingDelete = true } label: {
+                    Text(isEvent ? "details.delete.event" : "details.delete.task", bundle: .module)
+                }
             }
         }
     }
@@ -57,7 +64,8 @@ extension ItemDetailsPage {
     /// Only the page in a tab has the keys: at the side of a list they are the list's, whose selection may be another
     /// item than the one shown.
     var commands: [MacCommand] {
-        guard state.phase == .content, placement == .tab else { return [] }
+        // Every command of the menu bar writes.
+        guard state.phase == .content, placement == .tab, mayEdit else { return [] }
         var commands: [MacCommand] = []
         func add(
             _ id: String,
@@ -80,8 +88,9 @@ extension ItemDetailsPage {
                 MacShortcut("l", [.command, .shift])
             ) { send(.setFlagged(!session.store.currentState.flagged)) }
         }
-        add("details.date", "tasks.menu.date", MacShortcut("d")) { openEditor = .date }
+        if mayEditFields { add("details.date", "tasks.menu.date", MacShortcut("d")) { openEditor = .date } }
         add("details.project", "tasks.menu.project", MacShortcut("p", [.command, .option])) { openEditor = .project }
+        guard mayEditFields else { return commands }
         add(
             "details.delete", isEvent ? "details.delete.event" : "details.delete.task", MacShortcut(MacShortcut.delete)
         ) {

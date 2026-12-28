@@ -14,7 +14,7 @@ final class NoteLinkEditor: NSObject {
 
     /// Whether there is a caret or a selection of text to link.
     var canEdit: Bool {
-        guard editor.isFocused, let carets = editor.selectedCarets else { return false }
+        guard editor.isFocused, !editor.face.readOnly, let carets = editor.selectedCarets else { return false }
         return editor.rows.rows.contains { $0.block.id == carets.start.blockId && $0.block.type != .page }
     }
 

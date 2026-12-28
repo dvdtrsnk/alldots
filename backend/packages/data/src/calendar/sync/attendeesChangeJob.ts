@@ -8,7 +8,7 @@ import type { Pool, PoolClient } from "pg";
 import { z } from "zod";
 import { CORE_TASK_NAMES, enqueueJob } from "@alldots/queue";
 import { getItemById } from "../../chokePoint/itemsStore.js";
-import { withTransaction, type Queryable } from "../../db/pool.js";
+import { requireSingleRow, withTransaction, type Queryable } from "../../db/pool.js";
 import { logger } from "../logger.js";
 import {
   CalendarSyncWriteUnsupportedError,
@@ -20,9 +20,9 @@ import { CALENDAR_SYNC_ADAPTERS } from "./adapters/index.js";
 import { attendeeRights } from "./attendeeRights.js";
 import { enqueueCalendarAccountSync } from "./calendarAccountSyncEnqueue.js";
 import { failureRecordOf, openCalendarSyncAdapter, recordCalendarAccountFailure } from "./calendarAccountSyncJob.js";
-import { baseSnapshotSchema } from "./calendarSyncApply.js";
+import { baseSnapshotSchema } from "./calendarSyncSchemas.js";
 import { getEventRemoteState, resolveCalendarSyncIds } from "./calendarSyncStore.js";
-import { endpointOf, type Endpoint } from "./eventPushJob.js";
+import { endpointOf, type Endpoint } from "./eventPushEndpoint.js";
 import { occurrenceOf, occurrenceRecurrenceIdSchema } from "./invitationRespondJob.js";
 import { accountOwnAddresses } from "./syncedInvitations.js";
 
@@ -46,6 +46,10 @@ export const calendarAttendeesChangePayloadSchema = z.strictObject({
 });
 export type CalendarAttendeesChangePayload = z.infer<typeof calendarAttendeesChangePayloadSchema>;
 
+function attendeesQueueName(eventItemId: string): string {
+  return `calendar-attendees:${eventItemId}`;
+}
+
 /** Queued in the change's transaction, after the changes of the same Event queued before it. */
 export async function enqueueCalendarAttendeesChange(
   client: Queryable,
@@ -53,9 +57,24 @@ export async function enqueueCalendarAttendeesChange(
 ): Promise<void> {
   const payload = calendarAttendeesChangePayloadSchema.parse(input);
   await enqueueJob(client, CORE_TASK_NAMES.CALENDAR_ATTENDEES_CHANGE, payload, {
-    queueName: `calendar-attendees:${payload.eventItemId}`,
+    queueName: attendeesQueueName(payload.eventItemId),
     maxAttempts: MAX_ATTENDEES_CHANGE_ATTEMPTS,
   });
+}
+
+/**
+ * Whether a change of the guests of the series or single Event waits, is being retried or runs. A job whose attempts
+ * are used up keeps its row until it is pruned and is not on its way. Reads graphile-worker 0.17.3's `jobs` view.
+ */
+export async function hasWaitingAttendeesChange(client: Queryable, eventItemId: string): Promise<boolean> {
+  const { rows } = await client.query<{ waiting: boolean }>(
+    `SELECT EXISTS (
+       SELECT 1 FROM graphile_worker.jobs
+        WHERE queue_name = $1 AND (locked_at IS NOT NULL OR attempts < max_attempts)
+     ) AS waiting`,
+    [attendeesQueueName(eventItemId)],
+  );
+  return requireSingleRow(rows, "attendees change job lookup").waiting;
 }
 
 export type AttendeesChangeResult = { kind: "changed" } | { kind: "failed"; reason: string };
@@ -77,7 +96,8 @@ export class AttendeesChangeEventNotSyncedError extends Error {
   }
 }
 
-type Plan =
+/** What a job that changes guests found it is to do. */
+export type AttendeesChangePlan =
   | { kind: "failed"; reason: string }
   | { kind: "notSynced" }
   | {
@@ -89,7 +109,10 @@ type Plan =
       occurrence: SeriesOccurrence | undefined;
     };
 
-async function planChange(client: PoolClient, payload: CalendarAttendeesChangePayload): Promise<Plan> {
+/** The part of a change's payload that the call, the log and giving up need. */
+export type AttendeesChange = Pick<CalendarAttendeesChangePayload, "eventItemId" | "add" | "remove" | "recurrenceId">;
+
+async function planChange(client: PoolClient, payload: CalendarAttendeesChangePayload): Promise<AttendeesChangePlan> {
   const ids = await resolveCalendarSyncIds(client);
   if (ids === null) return { kind: "failed", reason: "eventGone" };
   const event = await getItemById(client, ids.eventsDatabaseId, payload.eventItemId);
@@ -127,7 +150,7 @@ async function planChange(client: PoolClient, payload: CalendarAttendeesChangePa
   };
 }
 
-function giveUp(payload: CalendarAttendeesChangePayload, reason: string): AttendeesChangeResult {
+export function giveUpAttendeesChange(payload: AttendeesChange, reason: string): AttendeesChangeResult {
   logger.warn(
     {
       eventItemId: payload.eventItemId,
@@ -141,11 +164,6 @@ function giveUp(payload: CalendarAttendeesChangePayload, reason: string): Attend
   return { kind: "failed", reason };
 }
 
-/**
- * A refused credential or grant also records the account's calendar status and Semp problem. A provider or
- * unexpected failure is rethrown so the queue retries it, and so is an Event not yet at the provider, until the last
- * attempt gives the change up; a change the provider does not allow, or an Event it no longer has, is given up at once.
- */
 export async function handleCalendarAttendeesChangeTask(
   pool: Pool,
   rawPayload: unknown,
@@ -153,9 +171,24 @@ export async function handleCalendarAttendeesChangeTask(
 ): Promise<AttendeesChangeResult> {
   const payload = calendarAttendeesChangePayloadSchema.parse(rawPayload);
   const plan = await withTransaction(pool, (client) => planChange(client, payload));
-  if (plan.kind === "failed") return giveUp(payload, plan.reason);
+  return runAttendeesChange(pool, payload, plan, options);
+}
+
+/**
+ * What follows the plan of a change, in the scope of the tenant that has the account. A refused credential or grant also
+ * records the account's calendar status and Semp problem. A provider or unexpected failure is rethrown so the queue
+ * retries it, and so is an Event not yet at the provider, until the last attempt gives the change up; a change the
+ * provider does not allow, or an Event it no longer has, is given up at once.
+ */
+export async function runAttendeesChange(
+  pool: Pool,
+  payload: AttendeesChange,
+  plan: AttendeesChangePlan,
+  options: AttendeesChangeOptions,
+): Promise<AttendeesChangeResult> {
+  if (plan.kind === "failed") return giveUpAttendeesChange(payload, plan.reason);
   if (plan.kind === "notSynced") {
-    if (options.isFinalAttempt === true) return giveUp(payload, "eventNotSynced");
+    if (options.isFinalAttempt === true) return giveUpAttendeesChange(payload, "eventNotSynced");
     throw new AttendeesChangeEventNotSyncedError();
   }
 
@@ -181,7 +214,7 @@ export async function handleCalendarAttendeesChangeTask(
       signal,
     );
   } catch (error) {
-    if (error instanceof CalendarSyncWriteUnsupportedError) return giveUp(payload, "unsupported");
+    if (error instanceof CalendarSyncWriteUnsupportedError) return giveUpAttendeesChange(payload, "unsupported");
     const failure = failureRecordOf(error, signal);
     // Provider errors can carry request details: only ids, the error's name and the fixed code are logged.
     logger.error(
@@ -204,10 +237,10 @@ export async function handleCalendarAttendeesChangeTask(
         );
       }
     }
-    if (options.isFinalAttempt === true) return giveUp(payload, failure.code);
+    if (options.isFinalAttempt === true) return giveUpAttendeesChange(payload, failure.code);
     throw error;
   }
-  if (outcome === "gone") return giveUp(payload, "eventGone");
+  if (outcome === "gone") return giveUpAttendeesChange(payload, "eventGone");
   // The next pass brings the provider's attendee list, with the change, here.
   await withTransaction(pool, (client) => enqueueCalendarAccountSync(client, accountItemId));
   logger.info(

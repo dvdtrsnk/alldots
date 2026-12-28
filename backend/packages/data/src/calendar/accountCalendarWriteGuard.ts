@@ -12,6 +12,7 @@ import type {
   ItemDeletePreLockHook,
   ItemUpdateHook,
   ItemUpdatePreLockHook,
+  RelationEdgeDeleteApprovalGuard,
   RelationEdgeDeleteHook,
   RelationEdgeWriteHook,
 } from "../chokePoint/hooks.js";
@@ -89,12 +90,18 @@ async function lockEventAccountCalendar(
   return row ? { id: row.id, readOnly: row.read_only } : null;
 }
 
+const ACCOUNT_CALENDAR_SQL = `
+  SELECT id, properties->'readOnly' = 'true'::jsonb AS read_only FROM items
+   WHERE id = $1 AND properties->>'kind' = 'account'`;
+
 /** `null` when `calendarId` is no account calendar. */
-async function lockAccountCalendar(client: PoolClient, calendarId: string): Promise<AccountCalendarLock | null> {
+async function lockAccountCalendar(
+  client: PoolClient,
+  calendarId: string,
+  lock: "share" | "none",
+): Promise<AccountCalendarLock | null> {
   const { rows } = await client.query<{ id: string; read_only: boolean }>(
-    `SELECT id, properties->'readOnly' = 'true'::jsonb AS read_only FROM items
-      WHERE id = $1 AND properties->>'kind' = 'account'
-      FOR SHARE`,
+    lock === "share" ? `${ACCOUNT_CALENDAR_SQL} FOR SHARE` : ACCOUNT_CALENDAR_SQL,
     [calendarId],
   );
   const row = rows[0];
@@ -131,7 +138,7 @@ export const accountCalendarEventDeleteApprovalGuard: ItemDeleteApprovalGuard = 
 };
 
 /** The calendar end of an `Events.calendar` / `Calendars.events` edge, or `null` for any other relation. */
-async function edgeCalendarId(
+export async function edgeCalendarId(
   client: PoolClient,
   edgeContext: RelationEdgeContext,
   callerItemId: string,
@@ -157,7 +164,7 @@ export const accountCalendarEventEdgeWriteHook: RelationEdgeWriteHook = async ({
   if (writer.writerKind === "system") return;
   const calendarId = await edgeCalendarId(client, edgeContext, callerItemId, targetItemId);
   if (calendarId === null) return;
-  const calendar = await lockAccountCalendar(client, calendarId);
+  const calendar = await lockAccountCalendar(client, calendarId, "share");
   if (calendar) assertAccountCalendarWritable(calendar.id, calendar.readOnly, writer);
 };
 
@@ -172,6 +179,19 @@ export const accountCalendarEventEdgeDeleteHook: RelationEdgeDeleteHook = async 
   if (writer.writerKind === "system") return;
   const calendarId = await edgeCalendarId(client, edgeContext, callerItemId, targetItemId);
   if (calendarId === null) return;
-  const calendar = await lockAccountCalendar(client, calendarId);
+  const calendar = await lockAccountCalendar(client, calendarId, "share");
   if (calendar) assertAccountCalendarWritable(calendar.id, calendar.readOnly, writer);
+};
+
+/** An agent's delete of the edge is refused before an approval request is stored, with the code the hook answers. */
+export const accountCalendarEventEdgeDeleteApprovalGuard: RelationEdgeDeleteApprovalGuard = async ({
+  client,
+  edgeContext,
+  callerItemId,
+  targetItemId,
+}) => {
+  const calendarId = await edgeCalendarId(client, edgeContext, callerItemId, targetItemId);
+  const calendar = calendarId === null ? null : await lockAccountCalendar(client, calendarId, "none");
+  if (!calendar?.readOnly) return null;
+  return { message: readOnlyRefusal(calendar.id).message, code: CALENDAR_READ_ONLY_CODE };
 };

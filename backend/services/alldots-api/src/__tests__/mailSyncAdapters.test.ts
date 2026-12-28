@@ -9,7 +9,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Pool, PoolClient } from "pg";
 import { CORE_TASK_NAMES, enqueueJob } from "@alldots/queue";
-import type { MailServerEndpoint } from "@alldots/data";
+import type { BlobStorageWriter, MailServerEndpoint } from "@alldots/data";
 import * as data from "@alldots/data";
 import {
   createTenantZeroUser,
@@ -510,6 +510,15 @@ describe("createMailSyncAdapters", () => {
         provider === "Gmail" ? await createGmailMailbox("On demand") : await createGraphMailbox("On demand");
       const google = createFakeGoogle({});
       const microsoft = createFakeMicrosoft({});
+      const unusedStorage: BlobStorageWriter = {
+        writeStream: async () => {
+          throw new Error("not written");
+        },
+        delete: async () => {},
+        readStream: () => {
+          throw new Error("not read");
+        },
+      };
       const providers = createMailContentProviders({
         pool,
         oauth: {
@@ -517,15 +526,8 @@ describe("createMailSyncAdapters", () => {
           msGraph: { clientId: GRAPH_CLIENT_ID, clientSecret: GRAPH_CLIENT_SECRET },
         },
         fetchImpl: provider === "Gmail" ? google.fetchImpl : microsoft.fetchImpl,
-        attachmentStorage: {
-          writeStream: async () => {
-            throw new Error("not written");
-          },
-          delete: async () => {},
-          readStream: () => {
-            throw new Error("not read");
-          },
-        },
+        attachmentStorage: unusedStorage,
+        filesStorage: unusedStorage,
       });
       const actorId = randomUUID();
       const access = { actor: { actorType, actorId }, use };

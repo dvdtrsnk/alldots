@@ -44,12 +44,21 @@ final class SharedSubtasksMappingTests: XCTestCase {
             phase: .content, failure: nil, kind: .task, title: "", done: false, skipped: false, missed: false,
             history: [], description: "", place: "", flagged: false, reminder: .off, date: nil, endDate: nil,
             timeFrom: nil, timeTo: nil, allDay: false, lengthMinutes: nil, repeat: .none, repeatRule: nil,
-            seriesEnd: nil, canSkipOccurrence: false, project: nil, people: [], files: [], hostEvents: [],
-            company: nil, projectLink: nil, peopleLink: nil, choices: .idle, projectChoices: [], projectSearch: "",
-            personChoices: [], notice: nil, attendance: nil, repeating: false, askingScope: false, sentAnswer: nil,
-            canTrackHabit: false, habit: false, habitSaving: false,
-            parent: parent, canHaveSubtasks: true, subtasks: subtasks,
-            calendar: nil, alertMinutes: nil, travelMinutes: nil, url: "", saving: false
+            repeatRevision: 0, seriesEnd: nil, canSkipOccurrence: false, project: nil, people: [], files: [],
+            hostEvents: [], company: nil, projectLink: nil, peopleLink: nil, choices: .idle, projectChoices: [],
+            projectSearch: "", personChoices: [], ownPersonChoices: [], bring: nil, notice: nil, attendance: nil, repeating: false, askingScope: false,
+            sentAnswer: nil, canTrackHabit: false, habit: false, habitSaving: false,
+            parent: parent, canHaveSubtasks: true, subtasks: subtasks, calendar: nil,
+            alertMinutes: nil, travelMinutes: nil, url: "", saving: false,
+            inSpace: false, readOnly: false, ownValuesOfSeries: false, assignees: [], attribution: nil,
+            response: nil, privateNote: "", inMyDay: nil, canShare: false,
+            shareSpaces: [], shareProjectsSpaceId: nil, shareProjects: [], shareProjectsPhase: .idle, sharing: false,
+            shareRefusal: nil, mergeProposals: [], merging: false, mergeRefusal: nil, bindings: [],
+            bindingEnded: false, responseGoesToCalendar: false, cancelled: false, bindingReadOnly: false,
+            calendarLock: nil, bindingRefused: false, refusal: nil, timezone: nil, offersReminder: true,
+            move: SharedSDK.ItemMoveView(
+                offer: nil, working: false, preparing: false, refusal: nil, failure: nil, events: []
+            )
         )
     }
 }

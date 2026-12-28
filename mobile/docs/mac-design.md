@@ -264,6 +264,14 @@ extension View {
 public struct MacKeyCap: View {
     public init(_ key: String)
 }
+// Sharing/MacInvitationView.swift
+/// One waiting invitation to a project, the same in the sidebar and in the settings.
+public struct MacInvitationView: View {
+    public init(
+        _ invitation: ProjectInvitationRow, isAnswering: Bool, isDisabled: Bool,
+        accept: @escaping () -> Void, decline: @escaping () -> Void
+    )
+}
 ```
 
 Rules for them:
@@ -345,6 +353,8 @@ Rules for them:
   the panel's glass; with Increase Contrast its stroke is 40 %.
 - The other hints (move, kind, close) stand at the leading end in `.secondary` without a shape. Each key is a
   `MacKeyCap`. The hints and when they show do not change.
+- `SharedProjectMark` stands behind the title of a shared project; a last line of the list, which the arrows do not
+  reach, names the shared projects that could not be searched.
 - Sections, scopes, keys, recents and identifiers stay. The field takes the keyboard while the panel opens, so the panel
   starts at an opacity of 0.01, never 0.
 - Quick create (560) and move project (520) use the same panel and keep their own buttons. The field and the rows of
@@ -359,13 +369,14 @@ tokens.
 | --- | --- | --- | --- |
 | Calendar | the title bar is the first row of the page, between the bars; calendars and search columns are plain columns beside the grid and `.panel` glass over it in a narrow window | the segmented control and search field drawn by hand | the grid, its AppKit views, colours of calendars, badge, popover anchors, dragging out to Semp |
 | Tasks | tabs, count and filters are a `macPageBar`; the answer bar is a `macBottomBar` | `NoticeBar`, tabs built from `macRow`, `.bar` and material fills | the list, dragging, sections |
-| Collections | title, filters and controls stand over the items; the gallery flows, table and board keep clear; the selection bar is a `MacFloatingBar` | `CollectionSelectionBar`'s material, `ValuePill`, `RelatedButtonStyle`, raw `.popover` | table columns, sticky titles, the cursor, colours of values |
+| Collections | title, filters and controls stand over the items; the gallery flows, table and board keep clear; the selection bar is a `MacFloatingBar`; `SharedProjectMark` stands behind the name of a shared project; "Only for you" on its page has the looks of the related collections; a line under the filters names the shared projects that could not be read | `CollectionSelectionBar`'s material, `ValuePill`, `RelatedButtonStyle`, raw `.popover` | table columns, sticky titles, the cursor, colours of values |
 | Inbox | the capture box and counter are a `macPageBar` of the list column; the decision bar is a `macBottomBar` of the detail | `inboxFloating()`, `InboxOutlineButtonStyle`, the accent selection | list and detail side by side, the keyboard keeper |
 | Habits | cards and titles take the tokens | `habitCard()` | the marks and their colours |
 | Notes | the format bar and the slash menu are `.bar` and `.panel` glass in their panels; the bar stays below the page header | `noteFloatingCard`, `NoteToolStyle`'s fills | the editor, selection, keys, block handles |
 | Mail | the list's header is a `macPageBar` of its column; the folder drawer is `.sidebar` glass without a dark scrim; the compose window keeps clear of its own bottom bar | `MailOutlineButtonStyle`, `MailNotice`, chip fills, the material of suggestions | columns, row mouse, web views and the colours of mail bodies |
 | Journal | the diary keeps clear of the page header; the day axis over it is `.sidebar` glass in a `.rect` without its rim, with a hairline while text is under it, which lets the paper through, because AppKit pages scroll under it | card and form fills | pager, swipe, `topInset`, day texts |
 | Semp | the composer is `.bar` glass, radius 22, in a `macBottomBar`; the jump button is a `.glassIcon`; the toast a `MacFloatingBar` | `sempCard`, `SempOutlineButtonStyle`, literal radii | the timeline's anchoring, the chat column, approvals |
+| Sharing | a system sheet without a background of ours, with the rows of a grouped form | | |
 | Settings | see The window; the trash notice is a `MacFloatingBar`; the sign-in card is `macCard(radius: Radius.palette)` | own primary button, usage chips, the gradient | forms, sheets, order |
 | Sleep | cards and titles take the tokens | `sleepCard` | the dial and its colours |
 | Recordings | the take bar in the window and in its panel and the player bar are `.bar` glass; the follow button is a `.glass` | `TintedButtonStyle`, three capsule recipes | wave, transcript, panel behaviour |

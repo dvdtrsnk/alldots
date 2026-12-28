@@ -25,4 +25,4 @@ enum class AccountNotificationSwitch {
 enum class AccountUsageGranularity { DAY, MONTH }
 
 /** What the server did with one id of a restore from the trash. */
-enum class AccountRestoreStatus { RESTORED, NOT_FOUND, DATABASE_ARCHIVED, CONFLICT }
+enum class AccountRestoreStatus { RESTORED, NOT_FOUND, DATABASE_ARCHIVED, CONFLICT, FAILED }

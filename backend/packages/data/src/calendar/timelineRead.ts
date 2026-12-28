@@ -1,18 +1,26 @@
 import type { PoolClient } from "pg";
+import { currentActingUserId } from "@alldots/shared";
 import { appModuleClosedSql } from "../appModules/closedAppModuleDatabases.js";
+import { projectPersonalValues } from "../personalValues/personalReads.js";
 import { eventEnd, getCalendarClock, type WallClock } from "../calendarTime.js";
 import { INVITATIONS_MODULE_ID } from "../seed/invitationsKeys.js";
 import { EVENTS_MODULE_ID, TASKS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
 import { taskDisplayDay } from "../tasks/taskDisplayDay.js";
 import { TASK_DISPLAY_DAY_SQL } from "../tasks/taskDisplayDaySql.js";
-import { EVENT_SERIES_ID_PROPERTY_KEY, SUBSCRIBED_EVENT_KEY_PROPERTY_KEY } from "./eventOccurrenceId.js";
+import {
+  EVENT_SERIES_ID_PROPERTY_KEY,
+  parseOccurrenceId,
+  SUBSCRIBED_EVENT_KEY_PROPERTY_KEY,
+} from "./eventOccurrenceId.js";
+import { listCalendarLocks, calendarLocksSpace } from "./calendarLockRead.js";
 import { isEventSeriesRow } from "./eventSeries.js";
 import { readTime } from "./eventTime.js";
 import { isCalendarDate } from "./eventValidationHook.js";
 import { logger } from "./logger.js";
 import { shiftDays } from "./recurrenceExpansion.js";
-import { readEventTimeZone, scheduleInTenantZone } from "./syncedEventFields.js";
+import { EVENT_CANCELLED_PROPERTY_KEY, readEventTimeZone, scheduleInTenantZone } from "./syncedEventFields.js";
 import { createCalendarTimelineLookups, type CalendarTimelineLookups } from "./timelineLookups.js";
+import { applyMemberDay } from "./timelineMemberDay.js";
 import { attachTaskInEventState } from "./timelineTaskInEvent.js";
 import {
   CALENDAR_TIMELINE_SOURCES,
@@ -110,7 +118,7 @@ export function readSchedule(
  * `readSchedule` as the tenant's wall clock: an Event with its own `timeZone` is converted from that zone. Returns
  * the first invalid key instead of a schedule.
  */
-function readZonedSchedule(
+export function readZonedSchedule(
   kind: CalendarTimelineItem["kind"],
   properties: Record<string, unknown>,
   tenantZone: string,
@@ -195,15 +203,19 @@ function minutes(value: unknown): number | null {
   return typeof value === "number" && Number.isFinite(value) ? value : null;
 }
 
-/** What a client needs to remind of an Event or a Task itself, read from the item's (or its template's) properties. */
+/**
+ * What a client needs to remind of an Event or a Task itself, read from the item's (or its template's) properties. A
+ * cancelled Event has no minutes, whatever is stored: the phones plan from these two values and not from the status.
+ */
 export function reminderInputs(
   kind: CalendarTimelineItem["kind"],
   properties: Record<string, unknown>,
 ): Pick<CalendarTimelineItem, "alertMinutes" | "travelMinutes" | "notifications" | "alarm"> {
+  const cancelled = properties[EVENT_CANCELLED_PROPERTY_KEY] === true;
   return kind === "event"
     ? {
-        alertMinutes: minutes(properties.alertMinutes),
-        travelMinutes: minutes(properties.travelMinutes),
+        alertMinutes: cancelled ? null : minutes(properties.alertMinutes),
+        travelMinutes: cancelled ? null : minutes(properties.travelMinutes),
         notifications: false,
         alarm: false,
       }
@@ -290,7 +302,7 @@ export async function toTimelineItems(
   rows: StoredRow[],
   context: Pick<CalendarTimelineContext, "timezone" | "lookups">,
 ): Promise<CalendarTimelineItem[]> {
-  const scheduled: { row: StoredRow; schedule: Schedule }[] = [];
+  const readable: { row: StoredRow; schedule: Schedule }[] = [];
   for (const row of rows) {
     const read = readZonedSchedule(kind, row.properties, context.timezone);
     if ("invalidKey" in read) {
@@ -300,8 +312,13 @@ export async function toTimelineItems(
       );
       continue;
     }
-    scheduled.push({ row, schedule: read });
+    readable.push({ row, schedule: read });
   }
+  // In a space the reminder values are the requesting member's own, never what the row stores.
+  const scheduled = await projectPersonalValues(
+    client,
+    readable.map(({ row, schedule }) => ({ id: row.id, databaseId, properties: row.properties, row, schedule })),
+  );
 
   const edges = await readEdges(
     client,
@@ -336,7 +353,7 @@ export async function toTimelineItems(
   const calendars = await context.lookups.calendarIds();
   const tasksCalendarId = calendars.systemCalendarIds.get("tasks") ?? null;
 
-  return scheduled.map(({ row, schedule }) => {
+  return scheduled.map(({ row, schedule, properties }) => {
     const isEvent = kind === "event";
     const project = liveTargets(row.id, "project")[0];
     const calendarId = isEvent ? (targetIds(row.id, "calendar")[0] ?? calendars.defaultCalendarId) : tasksCalendarId;
@@ -354,9 +371,13 @@ export async function toTimelineItems(
       hasEnd: schedule.timeTo !== null,
       allDay: schedule.timeFrom === null,
       calendarId,
-      status: isEvent ? null : text(row.properties.status),
+      status: isEvent
+        ? row.properties[EVENT_CANCELLED_PROPERTY_KEY] === true
+          ? "cancelled"
+          : null
+        : text(row.properties.status),
       place: isEvent ? text(row.properties.place) : null,
-      ...reminderInputs(kind, row.properties),
+      ...reminderInputs(kind, properties),
       project:
         project === undefined
           ? null
@@ -543,6 +564,7 @@ export type CalendarTimelineCompactItem = Pick<
   | "updatedAt"
   | "version"
   | "readOnly"
+  | "calendarLock"
 > &
   Partial<Pick<CalendarEventOccurrence, "seriesId" | "occurrenceDate">>;
 
@@ -550,7 +572,7 @@ export type CalendarTimelineCompactItem = Pick<
 function toCompactItem(entry: CalendarTimelineEntry): CalendarTimelineCompactItem | CalendarDerivedTimelineItem {
   if (entry.kind !== "event" && entry.kind !== "task") return entry;
   const { id, kind, title, calendarId, allDay, date, endDate, timeFrom, status, counts, attendance } = entry;
-  const { updatedAt, version, readOnly } = entry;
+  const { updatedAt, version, readOnly, calendarLock } = entry;
   const compact = {
     id,
     kind,
@@ -566,6 +588,7 @@ function toCompactItem(entry: CalendarTimelineEntry): CalendarTimelineCompactIte
     updatedAt,
     version,
     readOnly,
+    ...(calendarLock === undefined ? {} : { calendarLock }),
   };
   return "seriesId" in entry ? { ...compact, seriesId: entry.seriesId, occurrenceDate: entry.occurrenceDate } : compact;
 }
@@ -591,6 +614,22 @@ interface CalendarTimelineInput {
    * who has no per-database grant.
    */
   includeSleep?: boolean;
+  /** For a caller whose range is longer than the timeline route's; see `CalendarTimelineContext`. */
+  maxEntriesPerSeries?: number;
+}
+
+/** In a space, each Event entry carries `calendarLock`, `null` when the reader may change it. */
+async function markCalendarLocks(client: PoolClient, items: CalendarTimelineEntry[]): Promise<CalendarTimelineEntry[]> {
+  const spaceId = calendarLocksSpace();
+  if (spaceId === null) return items;
+  const userId = currentActingUserId();
+  if (userId == null) return items;
+  const itemIdOf = (id: string): string => parseOccurrenceId(id)?.seriesId ?? id;
+  const events = items.filter((item) => item.kind === "event");
+  const locks = await listCalendarLocks(client, spaceId, userId, [...new Set(events.map((item) => itemIdOf(item.id)))]);
+  return items.map((item) =>
+    item.kind === "event" ? { ...item, calendarLock: locks.get(itemIdOf(item.id)) ?? null } : item,
+  );
 }
 
 /**
@@ -619,18 +658,23 @@ export async function readCalendarTimeline(
     now: clock.now(at),
     at,
     includeSleep: input.includeSleep ?? true,
+    maxEntriesPerSeries: input.maxEntriesPerSeries,
     lookups: createCalendarTimelineLookups(client),
   };
   const read: CalendarTimelineEntry[] = [];
   for (const source of CALENDAR_TIMELINE_SOURCES) read.push(...(await source.readItems(client, context)));
-  const attached = await attachTaskInEventState(client, read, context);
+  const shown = await applyMemberDay(client, read, context.lookups);
+  const attached = await attachTaskInEventState(client, shown, context);
   const tentative = await readTentativeEventIds(
     client,
     attached.filter((entry) => entry.kind === "event").map((entry) => entry.id),
     context.lookups,
   );
-  const items = attached.map((entry) =>
-    entry.kind === "event" && tentative.has(entry.id) ? { ...entry, attendance: "tentative" as const } : entry,
+  const items = await markCalendarLocks(
+    client,
+    attached.map((entry) =>
+      entry.kind === "event" && tentative.has(entry.id) ? { ...entry, attendance: "tentative" as const } : entry,
+    ),
   );
 
   const collator = new Intl.Collator(await context.lookups.locale());
@@ -645,12 +689,13 @@ export async function readCalendarTimeline(
       compareText(a.id, b.id)
     );
   });
+  const shaped = input.shape === "compact" ? items.map(toCompactItem) : items;
   return {
     timezone: context.timezone,
     today: context.today,
     now: context.now,
     from: input.from,
     to: input.to,
-    items: input.shape === "compact" ? items.map(toCompactItem) : items,
+    items: shaped,
   };
 }

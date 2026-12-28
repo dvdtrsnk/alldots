@@ -93,12 +93,17 @@ final class MailViewModelTests: XCTestCase {
         viewModel.send(.loadBody(emailId: "e1"))
         viewModel.send(.saveAttachment(emailId: "e1", attachmentId: "a1"))
         viewModel.send(.open(.file(fileItemId: "f1")))
+        let linked = MailSpaceProjectRef(spaceId: "s1", projectId: "p1")
+        viewModel.send(.copyAttachment(emailId: "e1", attachmentId: "a1", project: linked))
+        viewModel.send(.space(.link(spaceId: "s1", projectId: "p1")))
+        viewModel.send(.space(.confirmLink))
         XCTAssertEqual(
             model.actions,
             [
                 .toggleFlag, .move(.archive), .sendDraft(body: "Text"), .editDraft(body: "Edited"),
                 .loadBody(emailId: "e1"), .saveAttachment(emailId: "e1", attachmentId: "a1"),
-                .open(.file(fileItemId: "f1"))
+                .open(.file(fileItemId: "f1")), .copyAttachment(emailId: "e1", attachmentId: "a1", project: linked),
+                .space(.link(spaceId: "s1", projectId: "p1")), .space(.confirmLink)
             ]
         )
         let observer = Task { await viewModel.observe() }
@@ -106,9 +111,44 @@ final class MailViewModelTests: XCTestCase {
         model.emit(.compose(.reply(sourceEmailId: "e1", mailboxId: "m1", mode: .replyAll)))
         model.emit(.openTask(taskId: "k1"))
         model.emit(.openFile(fileItemId: "f1"))
+        model.emit(.openInSpace(MailSpaceItem(kind: .project, spaceId: "s1", itemId: "p1")))
         model.emit(.close)
-        try await eventually { router.calls.count == 3 && viewModel.closeRequests == 1 }
-        XCTAssertEqual(router.calls, ["compose reply e1 m1", "task k1", "file f1"])
+        try await eventually { router.calls.count == 4 && viewModel.closeRequests == 1 }
+        XCTAssertEqual(router.calls, ["compose reply e1 m1", "task k1", "file f1", "space s1 project p1"])
+    }
+
+    func testOfTheButtonsOfTheQuestionOnlyAddSharesTheConversation() {
+        XCTAssertEqual(MailShareChoice.allCases.filter { $0.action == .confirmLink }, [.add])
+        XCTAssertEqual(MailShareChoice.cancel.action, .dismissLink)
+    }
+
+    @MainActor
+    func testTheQuestionIsRepublishedAndTheLinkTheRetryAndARemovalAreForwardedAsTheyAre() async throws {
+        let root = MailSpaceProjectView(project: MailSpaceProjectRef(spaceId: "s1", projectId: "p1"))
+        let subproject = MailSpaceProjectView(project: MailSpaceProjectRef(spaceId: "s1", projectId: "p2"))
+        let suggested = MailSpaceProjectView(project: MailSpaceProjectRef(spaceId: "s2", projectId: "p3"))
+        let preview = MailSharePreview(messages: 2, attachments: 0, attachmentBytes: 0, attachmentsKnown: true)
+        for question in [MailShareQuestion(project: suggested), MailShareQuestion(project: suggested, preview: preview)] {
+            let model = ScriptedMailThreadScreenModel(
+                state: MailThreadState(
+                    space: MailThreadSpaceState(links: [root, subproject], suggested: suggested, question: question)
+                )
+            )
+            let viewModel = MailThreadViewModel(model: model, router: MailRouterSpy())
+            XCTAssertEqual(viewModel.state.space.question, question)
+
+            viewModel.send(.space(.link(spaceId: "s2", projectId: "p3")))
+            viewModel.send(.space(.retryProjects))
+            viewModel.send(.space(.unlink(subproject.project)))
+            XCTAssertEqual(
+                model.actions,
+                [
+                    .space(.link(spaceId: "s2", projectId: "p3")),
+                    .space(.retryProjects),
+                    .space(.unlink(MailSpaceProjectRef(spaceId: "s1", projectId: "p2")))
+                ]
+            )
+        }
     }
 
     // MARK: - Compose
@@ -202,6 +242,10 @@ final class MailRouterSpy: MailRouting {
         calls.append("thread \(threadId)")
     }
 
+    func showProjectThread(threadId: String, spaceId: String) {
+        calls.append("project thread \(spaceId) \(threadId)")
+    }
+
     func showFolders() {
         calls.append("folders")
     }
@@ -211,6 +255,7 @@ final class MailRouterSpy: MailRouting {
         case .new: calls.append("compose new")
         case .reply(let source, let mailbox, _): calls.append("compose reply \(source) \(mailbox)")
         case .draft(let id): calls.append("compose draft \(id)")
+        case .projectReply(let replyTo, _, _): calls.append("compose project reply \(replyTo.emailId)")
         }
     }
 
@@ -228,5 +273,9 @@ final class MailRouterSpy: MailRouting {
 
     func showFile(fileItemId: String) {
         calls.append("file \(fileItemId)")
+    }
+
+    func showInSpace(_ item: MailSpaceItem) {
+        calls.append("space \(item.spaceId) \(item.kind) \(item.itemId)")
     }
 }

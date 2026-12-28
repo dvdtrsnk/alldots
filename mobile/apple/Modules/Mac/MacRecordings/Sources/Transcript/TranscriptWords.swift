@@ -1,5 +1,6 @@
 import CoreKit
 import DesignSystem
+import ItemMoves
 import MacKit
 import SwiftUI
 
@@ -70,6 +71,7 @@ private extension TranscriptWords {
                             showsSpeaker: place == 0 || state.segments[place - 1].speaker != segment.speaker
                                 || !state.query.isEmpty,
                             isMenuOpen: state.speakerMenu == segment.speaker,
+                            readOnly: state.readOnly,
                             store: store
                         )
                         .id(segment.index)
@@ -121,6 +123,7 @@ private struct TranscriptSegment: View {
     let showsSpeaker: Bool
     /// Whether the voice is the one being given to somebody.
     let isMenuOpen: Bool
+    let readOnly: Bool
     /// Not observed, so that the lines a tick of the player leaves alone are not drawn again.
     let store: TranscriptStore
     @State private var isHovering = false
@@ -132,7 +135,9 @@ private struct TranscriptSegment: View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
             timeButton
             VStack(alignment: .leading, spacing: 2) {
-                if showsSpeaker { TranscriptSpeaker(segment: segment, isMenuOpen: isMenuOpen, store: store) }
+                if showsSpeaker {
+                    TranscriptSpeaker(segment: segment, isMenuOpen: isMenuOpen, readOnly: readOnly, store: store)
+                }
                 Text(highlighted)
                     .font(MacTypography.reading(scale: textScale))
                     .lineSpacing(2)
@@ -217,26 +222,39 @@ private struct TranscriptSpeaker: View {
     // MARK: - Dependencies
     let segment: TranscriptSegmentRow
     let isMenuOpen: Bool
+    let readOnly: Bool
     let store: TranscriptStore
     /// Whether the popover belongs to this line: a voice speaks on many.
     @State private var isAsking = false
 
     // MARK: - Body
     var body: some View {
+        if readOnly {
+            name.accessibilityElement(children: .combine)
+        } else {
+            menu
+        }
+    }
+
+    private var name: some View {
+        HStack(spacing: 6) {
+            Circle().fill(color).frame(width: 8, height: 8)
+            Text(verbatim: segment.label).font(MacTypography.bodyStrong)
+            if !segment.mapped, !readOnly {
+                Text("transcript.assign", bundle: .module)
+                    .font(MacTypography.caption)
+                    .foregroundStyle(Theme.Colors.appAccent)
+            }
+        }
+        .contentShape(.rect)
+    }
+
+    private var menu: some View {
         Button {
             isAsking = true
             store.send(.openSpeakerMenu(speaker: segment.speaker))
         } label: {
-            HStack(spacing: 6) {
-                Circle().fill(color).frame(width: 8, height: 8)
-                Text(verbatim: segment.label).font(MacTypography.bodyStrong)
-                if !segment.mapped {
-                    Text("transcript.assign", bundle: .module)
-                        .font(MacTypography.caption)
-                        .foregroundStyle(Theme.Colors.appAccent)
-                }
-            }
-            .contentShape(.rect)
+            name
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier(MacRecordingsIdentifiers.speakerPrefix + String(segment.index))
@@ -249,7 +267,7 @@ private struct TranscriptSpeaker: View {
 
     private var isShown: Binding<Bool> {
         Binding(
-            get: { isAsking && isMenuOpen },
+            get: { isAsking && isMenuOpen && store.state.bring == nil },
             set: { isOpen in
                 guard !isOpen else { return }
                 isAsking = false
@@ -290,11 +308,23 @@ private struct TranscriptSpeakerChoice: View {
                     .padding(.horizontal, 8)
                     .padding(.bottom, 6)
             }
-            ForEach(store.state.candidates) { candidate in
-                row(Text(verbatim: candidate.name), isCurrent: candidate.current) {
-                    store.write(.assignSpeaker(personId: candidate.personId))
+            if store.state.ownCandidates.isEmpty {
+                candidates(store.state.candidates)
+            } else {
+                // The person's own people are not few, so the two lists scroll under the heading of the menu.
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 1) {
+                        candidates(store.state.candidates)
+                        Text(verbatim: BringText.ownHeading)
+                            .font(MacTypography.groupHeader)
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 5)
+                            .accessibilityAddTraits(.isHeader)
+                        candidates(store.state.ownCandidates)
+                    }
                 }
-                .accessibilityIdentifier(MacRecordingsIdentifiers.candidatePrefix + candidate.personId)
+                .frame(height: 280)
             }
             if isMapped {
                 Divider().padding(.vertical, 4)
@@ -305,6 +335,15 @@ private struct TranscriptSpeakerChoice: View {
             }
         }
         .padding(6)
+    }
+
+    private func candidates(_ rows: [TranscriptCandidateRow]) -> some View {
+        ForEach(rows) { candidate in
+            row(Text(verbatim: candidate.name), isCurrent: candidate.current) {
+                store.write(.assignSpeaker(personId: candidate.personId))
+            }
+            .accessibilityIdentifier(MacRecordingsIdentifiers.candidatePrefix + candidate.personId)
+        }
     }
 
     private func row(_ title: Text, isCurrent: Bool = false, action: @escaping () -> Void) -> some View {

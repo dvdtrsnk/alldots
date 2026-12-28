@@ -573,6 +573,30 @@ describe("transcription step 0", () => {
     return inTenantZero(() => createTranscriptionCreateTask(pool)({ fileItemId }));
   }
 
+  it("sends nothing of a file shown with a health record", async () => {
+    const { filesId, file } = await createSourceFile();
+    // Raw SQL: only the sharing of a record makes a copy, and it is another package's.
+    const marked = await pool.query(
+      `WITH person AS (
+         INSERT INTO users (email, password_hash, tenant_id)
+         VALUES ('member@example.test', 'unused', (SELECT tenant_id FROM items WHERE id = $1))
+         RETURNING id
+       )
+       INSERT INTO shared_health_records (item_id, user_id, source_item_id) SELECT $1, id, $2 FROM person`,
+      [file.id, randomUUID()],
+    );
+    expect(marked.rowCount).toBe(1);
+
+    await runCreate(file.id);
+    await runPipeline(file.id);
+
+    const { rows } = await pool.query("SELECT 1 FROM items WHERE database_id = $1", [
+      await moduleDatabaseId("transcripts"),
+    ]);
+    expect(rows).toHaveLength(0);
+    expect((await readSource(filesId, file.id))?.computed).toEqual({});
+  });
+
   it("creates one pending transcript without a name and skips its checkpoint on replay", async () => {
     const { filesId, file } = await createSourceFile();
     // Stops each run at step 5, before `done`, so the row still shows step 0's initial values.

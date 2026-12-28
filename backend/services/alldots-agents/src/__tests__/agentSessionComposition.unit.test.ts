@@ -508,7 +508,9 @@ vi.mock("@alldots/data", async (importOriginal) => ({
     }));
   },
   listMcpToolGrantsForProject: async () => fixtures.grants,
-  getTenantUserLocale: async () => fixtures.locale,
+  getTenantLocale: async () => fixtures.locale,
+  findSpaceHandoffCaller: async () => null,
+  runsInSharedProject: async () => false,
 }));
 vi.mock("@alldots/agent-runtime", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@alldots/agent-runtime")>()),

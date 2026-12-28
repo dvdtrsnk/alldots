@@ -2,6 +2,21 @@
 enum TasksIdentifiers {
 
     static let screen = "tasks.screen"
+    /// The line that names the shared projects whose tasks could not be read.
+    static let unavailableProjects = "tasks.unavailableProjects"
+    /// The switch that puts a task or event of a space in the member's day or takes it out.
+    static let inMyDay = "details.inMyDay"
+    /// The line that says the member can only read the space.
+    static let readOnlyNotice = "tasks.readOnly"
+    /// The lines of a space event's calendar bindings: whose calendar it is synced with, whose calendar holds a copy of
+    /// it or its invitation, that it no longer follows one, that the provider cancelled it, and that its content is
+    /// that member's to change.
+    static let bindingSynced = "details.binding.synced"
+    static let bindingObserver = "details.binding.observer"
+    static let bindingAttendee = "details.binding.attendee"
+    static let bindingEnded = "details.binding.ended"
+    static let bindingCancelled = "details.binding.cancelled"
+    static let bindingReadOnly = "details.binding.readOnly"
     static let historyButton = "tasks.details.history"
     static let historySheet = "tasks.history.sheet"
     static let historyClose = "tasks.history.close"
@@ -12,6 +27,7 @@ enum TasksIdentifiers {
     static let filter = "tasks.filter"
     static let filterProject = "tasks.filter.project"
     static let filterFlagged = "tasks.filter.flagged"
+    static let filterAssignedToMe = "tasks.filter.assignedToMe"
     static let filterHabits = "tasks.filter.habits"
     /// The switch of the filter menu that leaves out the subprojects of the chosen project.
     static let filterOnlyThis = "tasks.filter.onlyThis"
@@ -36,6 +52,8 @@ enum TasksIdentifiers {
     /// Followed by the task's id: the label with the tasks a subtask is below.
     static let parentTrailPrefix = "tasks.parentTrail."
     static let habitPrefix = "tasks.habit."
+    /// Followed by the task's id: the initials of the people a task is assigned to.
+    static let assigneesPrefix = "tasks.assignees."
     /// Followed by the task's id: the actions of a swiped row and of its menu.
     static let deletePrefix = "tasks.swipe.delete."
     static let flagPrefix = "tasks.swipe.flag."
@@ -57,6 +75,7 @@ enum TasksIdentifiers {
     static let editorTimeCustom = "tasks.editor.time.custom"
     static let editorTimePicker = "tasks.editor.time.picker"
     static let editorProject = "tasks.editor.project"
+    static let editorAssignees = "tasks.editor.assignees"
     static let editorFlag = "tasks.editor.flag"
 
     static let detailsScreen = "taskDetails.screen"
@@ -65,7 +84,19 @@ enum TasksIdentifiers {
     static let detailsMissed = "taskDetails.missed"
     static let detailsClose = "taskDetails.close"
     static let detailsDelete = "taskDetails.delete"
+    /// The offer of the Podrobnosti of a personal event to merge it into an event of a space that looks like it.
+    static let mergeProposal = "taskDetails.merge"
+    static let mergeAccept = "taskDetails.merge.accept"
+    static let mergeDismiss = "taskDetails.merge.dismiss"
+    static let detailsShare = "taskDetails.share"
+    static let shareSheet = "taskDetails.share.sheet"
+    static let shareClose = "taskDetails.share.close"
+    static let shareSpace = "taskDetails.share.space"
+    static let shareProject = "taskDetails.share.project"
+    static let sharePrivate = "taskDetails.share.private"
+    static let shareSubmit = "taskDetails.share.submit"
     static let detailsDate = "taskDetails.date"
+    static let detailsLock = "details.lock"
     static let detailsProject = "taskDetails.project"
     /// The row that puts the item in no project.
     static let detailsProjectNone = "taskDetails.project.none"
@@ -129,4 +160,22 @@ enum TasksIdentifiers {
     /// Followed by the picked address.
     static let inviteesSavePrefix = "invitees.save."
     static let inviteesSendLink = "invitees.sendLink"
+
+    /// The row of the Podrobnosti of a task that names the assignees; it opens the member picker for an editor.
+    static let assigneesRow = "taskDetails.assignees"
+    /// Followed by the assignee's user id.
+    static let assigneeNamePrefix = "taskDetails.assignees.name."
+    /// The member's own values of an event of a space on its Podrobnosti.
+    static let ownAlert = "taskDetails.own.alert"
+    static let ownTravel = "taskDetails.own.travel"
+    static let ownResponse = "taskDetails.own.response"
+    static let ownNote = "taskDetails.own.note"
+    static let createdByRow = "taskDetails.createdBy"
+    static let lastChangedByRow = "taskDetails.lastChangedBy"
+
+    static let memberPickerScreen = "members.screen"
+    static let memberPickerCancel = "members.cancel"
+    static let memberPickerDone = "members.done"
+    /// Followed by the member's user id.
+    static let memberPickerRowPrefix = "members.row."
 }

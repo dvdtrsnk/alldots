@@ -23,6 +23,10 @@ public struct MacSettingsView: View {
     /// The changes the server refused after the device had shown them as made.
     @StateObject private var sync: SyncStatusStore
     @StateObject private var told: ToldRefusals
+    /// The waiting invitations, kept for the badge on every page.
+    @StateObject private var invitations: ProjectInvitationsStore
+    @Environment(\.macNavigator)
+    private var navigator
     @State private var moduleFailure: Failed?
     /// How many times a refusal came, which makes the page that shows the refused value read the stored one.
     @State private var refusals = 0
@@ -36,6 +40,7 @@ public struct MacSettingsView: View {
         _accounts = StateObject(wrappedValue: ScreenStore(models.makeInternetAccounts()))
         _sync = StateObject(wrappedValue: ScreenStore(models.makeSyncStatus()))
         _told = StateObject(wrappedValue: ToldRefusals())
+        _invitations = StateObject(wrappedValue: ScreenStore(models.makeProjectInvitations()))
         _modules = StateObject(wrappedValue: ScreenStore(models.makeAppModulesSettings()))
     }
 
@@ -44,7 +49,7 @@ public struct MacSettingsView: View {
         HStack(spacing: 0) {
             SettingsSidebar(
                 selection: $selection, profile: profile.state, appBlocking: showsAppBlocking,
-                takesArrows: !trashHasSelection
+                takesArrows: !trashHasSelection, invitations: invitations.state.invitations.count
             )
             // Over the page, whose bar would hide the shadow of the glass at the top.
             .zIndex(1)
@@ -64,6 +69,12 @@ public struct MacSettingsView: View {
             }
         }
         .observing(sync)
+        .observing(invitations) { effect in
+            switch effect {
+            case .openProject(let projectId, let spaceId, let name):
+                navigator.openSharedProject(id: projectId, spaceId: spaceId, name: name)
+            }
+        }
         .onChange(of: sync.state.refused) { old, new in
             if ToldRefusals.hasNew(in: new, after: old) { refusals += 1 }
         }
@@ -107,6 +118,7 @@ private extension MacSettingsView {
         case .internetAccounts: InternetAccountsPage(store: accounts, signIn: signIn) { selection = $0 }
         case .internetAccount(let id): InternetAccountPage(accountId: id, models: models) { selection = $0 }
         case .calendars: CalendarsPage(models: models, sync: sync, told: told)
+        case .projectInvitations: ProjectInvitationsPage(store: invitations)
         case .notifications: NotificationsPage(models: models).id(refusals)
         case .appearance: AppearancePage()
         case .modules: ModulesPage(store: modules) { selection = $0 }

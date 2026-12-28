@@ -10,11 +10,14 @@ struct MediaItemContent: View {
     // MARK: - Dependencies
     let state: ItemState
     let header: ItemHeader
+    @Binding var isEditingPage: Bool
     let send: (ItemAction) -> Void
 
     // MARK: - State
     @State private var titleDraft = ""
     @FocusState private var isEditingTitle: Bool
+    @Environment(\.spaceControls)
+    private var controls
 
     // MARK: - Body
     var body: some View {
@@ -43,11 +46,16 @@ struct MediaItemContent: View {
                     }
                 }
             }
-            Section {
-                Button(role: .destructive) { send(.deletion(.request)) } label: { Text("item.delete", bundle: .module) }
+            AttributionSection(state: state)
+            if controls.canEdit {
+                Section {
+                    Button(role: .destructive) { send(.deletion(.request)) } label: {
+                        Text("item.delete", bundle: .module)
+                    }
                     .listRowButton()
                     .foregroundStyle(Theme.Colors.destructive)
                     .accessibilityIdentifier(CollectionsIdentifiers.deleteButton)
+                }
             }
         }
         .onAppear { titleDraft = header.title }
@@ -65,7 +73,11 @@ private extension MediaItemContent {
                 TextField(text: $titleDraft, axis: .vertical) { Text("item.title.placeholder", bundle: .module) }
                     .font(.title2.weight(.semibold))
                     .focused($isEditingTitle)
-                    .singleLineTitle($titleDraft) { renameTitle() }
+                    .disabled(!controls.canEdit)
+                    .singleLineTitle($titleDraft) { isEditingTitle = false }
+                    .sendsTitle($titleDraft, saved: header.title, isEditing: isEditingTitle) {
+                        send(.edit(.rename($0)))
+                    }
                     .accessibilityIdentifier(CollectionsIdentifiers.itemTitle)
                 if let meta {
                     Text(meta).font(.subheadline).foregroundStyle(Theme.Colors.secondaryText)
@@ -76,12 +88,6 @@ private extension MediaItemContent {
             }
         }
         .padding(.vertical, Theme.Spacing.small)
-    }
-
-    /// Return in the title ends its editing and renames the item.
-    func renameTitle() {
-        isEditingTitle = false
-        send(.edit(.rename(titleDraft)))
     }
 
     func statusPicker(_ status: FieldView) -> some View {
@@ -115,7 +121,12 @@ private extension MediaItemContent {
         if let field = field(MediaKeys.notes) {
             NotesField(field: field, send: send)
         } else {
-            PagePanel(page: state.page, placeholder: "item.media.notes.placeholder", send: send)
+            PagePanel(
+                page: state.page,
+                placeholder: "item.media.notes.placeholder",
+                isEditing: $isEditingPage,
+                send: send
+            )
         }
     }
 }

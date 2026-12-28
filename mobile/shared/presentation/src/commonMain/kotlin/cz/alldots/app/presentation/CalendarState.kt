@@ -1,5 +1,6 @@
 package cz.alldots.app.presentation
 
+import cz.alldots.app.core.EventLock
 import cz.alldots.app.core.FailureKind
 
 /** How much of the calendar a screen shows: a year of months, a month of days, or one day hour by hour. */
@@ -83,6 +84,8 @@ data class CalendarSleepDrag(
  * drawn on: the stored ones, [timeTo] the end the server decides for an event without a stored end; both are `null`
  * for an item without a time. [key] tells an item drawn before a write from the same item read after it, when the
  * write gave it another [id]: an occurrence of a series stored as an item of its own, or moved into a new series.
+ * [spaceId] is the shared space the item is in, `null` for the person's own item; [key] starts with it, so two
+ * tenants' items never share a key.
  */
 data class CalendarItem(
     val id: String,
@@ -115,7 +118,18 @@ data class CalendarItem(
     val timeTo: Int?,
     /** One occurrence of a repeating event: a change or a removal asks whether it is for the later ones too. */
     val repeating: Boolean = false,
-)
+    val spaceId: String? = null,
+    /** Why the event's calendar keeps this person from moving or removing it, which its menu says. */
+    val calendarLock: EventLock? = null,
+    /** The person can copy it: they can change it, or only its calendar keeps them from moving it. */
+    val copyable: Boolean = editable,
+) {
+    /**
+     * A role in the item's shared project lets this person only read it, so it takes no click. An event locked by its
+     * calendar is not one: its tasks can still be done.
+     */
+    val onlyReads: Boolean get() = spaceId != null && !editable && calendarLock == null
+}
 
 /** A day of the window: its items, and the sleep that ends on it (the morning band) and starts on it (evening). */
 data class CalendarDayState(
@@ -153,7 +167,8 @@ data class CalendarClipboard(val mode: CalendarClipboardMode, val title: String)
  * after (57 days), [monthGrid] the 42 days of the month view in order. [months] are the twelve months of the year of
  * [selectedDay]. [nowMinutes] is the time of day on [today], in the zone of the server, [timezone] (an IANA name,
  * empty until the server first answers); every time of the state is in that zone. [problem] is `true` after a
- * write that failed, with [problemFailure] as its reason (`null` for an unexpected one).
+ * write that failed, with [problemFailure] as its reason (`null` for an unexpected one). The window holds the entries
+ * of the personal tenant and of every active space, by time.
  */
 data class CalendarState(
     val phase: CalendarPhase,
@@ -179,4 +194,6 @@ data class CalendarState(
      * shown where it was dropped meanwhile. `null` while nothing asks.
      */
     val askingScope: String? = null,
+    /** The names of the spaces whose entries are left out because their timeline could not be read. */
+    val unavailableSpaces: List<String> = emptyList(),
 )

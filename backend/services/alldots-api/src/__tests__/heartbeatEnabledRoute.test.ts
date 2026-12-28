@@ -61,7 +61,7 @@ describe("heartbeat enabled route", () => {
       const handler = createSetHeartbeatEnabledRouteHandler(runtime);
       expect(await handler({ params: { id: heartbeat.id }, body: { enabled: false } })).toEqual({
         status: 200,
-        body: { id: heartbeat.id, enabled: false, nextFireAt: null },
+        body: expect.objectContaining({ id: heartbeat.id, enabled: false, nextFireAt: null }),
       });
       await expect(handler({ params: { id: heartbeat.id }, body: { enabled: true } })).rejects.toThrow(
         "not configured",
@@ -101,7 +101,7 @@ describe("heartbeat enabled route", () => {
       );
       expect(await handlerWithRules({ params: { id: event.id }, body: { enabled: true } })).toEqual({
         status: 200,
-        body: { id: event.id, enabled: true, nextFireAt: null },
+        body: expect.objectContaining({ id: event.id, enabled: true, nextFireAt: null }),
       });
       const system = await withTransaction(runtime, (client) =>
         createHeartbeat(client, {
@@ -243,8 +243,15 @@ describe("heartbeat enabled route", () => {
       const enabled = await patch({ enabled: true });
       expect(enabled.status).toBe(200);
       expect(enabled.headers.get("cache-control")).toBe("no-store");
-      expect(await enabled.json()).toEqual({ id: heartbeat.id, enabled: true, nextFireAt: "2031-01-01T00:00:00.000Z" });
-      expect((await patch({ enabled: false, name: "unexpected" })).status).toBe(400);
+      expect(await enabled.json()).toEqual({
+        id: heartbeat.id,
+        enabled: true,
+        nextFireAt: "2031-01-01T00:00:00.000Z",
+        name: "Custom",
+        rule: { kind: "fixtureRule.once" },
+        task: "",
+      });
+      expect((await patch({ enabled: false, origin: "system" })).status).toBe(400);
       const systemResponse = await patch({ enabled: false }, systemHeartbeat.id);
       expect(systemResponse.status).toBe(403);
       expect(await systemResponse.json()).toMatchObject({ error: { code: "owner_violation" } });
@@ -257,11 +264,11 @@ describe("heartbeat enabled route", () => {
       );
       expect(disabledWithoutProvider).toEqual({
         status: 200,
-        body: { id: heartbeat.id, enabled: false, nextFireAt: null },
+        body: expect.objectContaining({ id: heartbeat.id, enabled: false, nextFireAt: null }),
       });
       const disabled = await patch({ enabled: false });
       expect(disabled.status).toBe(200);
-      expect(await disabled.json()).toEqual({ id: heartbeat.id, enabled: false, nextFireAt: null });
+      expect(await disabled.json()).toMatchObject({ id: heartbeat.id, enabled: false, nextFireAt: null });
       expect((await patch({ enabled: true })).status).toBe(500);
     } catch (error) {
       failure = { error };

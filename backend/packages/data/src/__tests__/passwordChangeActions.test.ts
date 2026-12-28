@@ -693,6 +693,7 @@ describe("password change (issue #1701)", () => {
       const account = await makeAccount();
       hooks.afterVerify = async () => {
         // Raw SQL: only the tenant purge deletes a user.
+        await adminPool.query("DELETE FROM tenant_memberships WHERE user_id = $1", [account.userId]);
         await adminPool.query("DELETE FROM users WHERE id = $1", [account.userId]);
       };
 

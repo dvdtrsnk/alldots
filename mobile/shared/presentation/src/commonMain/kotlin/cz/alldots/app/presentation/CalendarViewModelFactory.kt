@@ -1,5 +1,6 @@
 package cz.alldots.app.presentation
 
+import cz.alldots.app.core.ProjectRef
 import cz.alldots.app.domain.AnswerInvitation
 import cz.alldots.app.domain.CalendarCatalogRepository
 import cz.alldots.app.domain.CalendarChanges
@@ -12,6 +13,7 @@ import cz.alldots.app.domain.InternetAccountRepository
 import cz.alldots.app.domain.InvitationRepository
 import cz.alldots.app.domain.ItemRepository
 import cz.alldots.app.domain.LoadCalendarWindow
+import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.SleepRepository
 import cz.alldots.app.domain.SyncAccountCalendars
 import cz.alldots.app.domain.SyncChanges
@@ -46,8 +48,12 @@ class CalendarViewModelFactory(
     private val clock: Flow<Instant> = emptyFlow(),
     items: ItemRepository? = null,
     undo: UndoCenter? = null,
+    private val lostSpaces: Flow<String> = emptyFlow(),
+    private val projects: suspend () -> RepositoryResult<List<ProjectRef>> = { RepositoryResult.Content(emptyList()) },
+    private val me: () -> String? = { null },
 ) {
-    private val calendarUndo = if (items != null && undo != null) CalendarUndo(ItemUndo(items, undo)) else null
+    private val calendarUndo =
+        if (items != null && undo != null) CalendarUndo(ItemUndo(items, undo), calendar) else null
     private val syncAccounts = SyncAccountCalendars(accounts)
 
     /** One new ViewModel per call; the caller owns it (see [ScreenViewModel]). [initialDay] is `YYYY-MM-DD`. */
@@ -58,11 +64,18 @@ class CalendarViewModelFactory(
             changes,
             EditCalendarEntry(calendar),
             syncAccounts,
-            // The calendar shows the number of invitations that wait for an answer, too.
-            merge(dataChanges, sync.changes(SyncTopic.CALENDAR), sync.changes(SyncTopic.INVITATIONS)),
+            // The calendar shows the number of invitations that wait for an answer, too, and what every space changes.
+            merge(
+                dataChanges,
+                sync.changes(SyncTopic.CALENDAR),
+                sync.changes(SyncTopic.INVITATIONS),
+                sync.changesOfSpaces(SyncTopic.CALENDAR),
+                sync.changesOfSpaces(SyncTopic.ITEMS),
+            ),
             sleep?.let(::EditSleepNight),
             clock,
             calendarUndo,
+            lostSpaces,
         )
 
     fun calendarListViewModel(): CalendarListViewModel =
@@ -70,9 +83,10 @@ class CalendarViewModelFactory(
             catalog,
             EditCalendars(catalog),
             changes,
-            sync.changes(SyncTopic.CALENDAR),
+            merge(sync.changes(SyncTopic.CALENDAR), sync.changesOfSpaces(SyncTopic.CALENDAR)),
             accounts,
             syncAccounts,
+            lostSpaces,
         )
 
     fun invitationsViewModel(): InvitationsViewModel =
@@ -80,5 +94,12 @@ class CalendarViewModelFactory(
 
     /** [day] is the day the sheet was opened for, `YYYY-MM-DD`. */
     fun newCalendarItemViewModel(day: String): NewCalendarItemViewModel =
-        NewCalendarItemViewModel(day, catalog, CreateCalendarItem(calendar, changes), calendarUndo)
+        NewCalendarItemViewModel(
+            day,
+            catalog,
+            CreateCalendarItem(calendar, changes, me),
+            calendarUndo,
+            projects,
+            me,
+        )
 }

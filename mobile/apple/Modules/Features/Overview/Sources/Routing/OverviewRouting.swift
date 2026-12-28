@@ -9,19 +9,23 @@ public struct SearchResultLink: Equatable, Sendable {
     public let databaseKey: String?
     /// The page of a journal result.
     public let journalPage: JournalPageRef?
+    /// The shared space the result is in; `nil` for a personal one.
+    public let spaceId: String?
 
     public init(
         type: SearchGroupType,
         itemId: String?,
         threadId: String?,
         databaseKey: String?,
-        journalPage: JournalPageRef? = nil
+        journalPage: JournalPageRef? = nil,
+        spaceId: String? = nil
     ) {
         self.type = type
         self.itemId = itemId
         self.threadId = threadId
         self.databaseKey = databaseKey
         self.journalPage = journalPage
+        self.spaceId = spaceId
     }
 }
 

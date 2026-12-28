@@ -147,7 +147,7 @@ private extension TrashList {
         switch state.phase {
         case .loading: MacStatusView(.loading)
         case .error: MacStatusView(.failure(state.failure) { store.send(.retry) })
-        case .content where rows.isEmpty:
+        case .content where rows.isEmpty && state.unavailableProjects.isEmpty:
             MacStatusView(.empty(
                 title: Text("trash.empty.title", bundle: .module),
                 message: Text(state.tab == .items ? "trash.empty.items" : "trash.empty.databases", bundle: .module),
@@ -174,6 +174,16 @@ private extension TrashList {
                     if state.hasMore {
                         ProgressView().controlSize(.small).frame(maxWidth: .infinity).padding(8)
                             .onAppear { store.send(.loadMore) }
+                    }
+                    if !state.unavailableProjects.isEmpty {
+                        Text(
+                            "trash.unavailableProjects \(state.unavailableProjects.formatted(.list(type: .and)))",
+                            bundle: .module
+                        )
+                        .font(MacTypography.caption)
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 10)
+                        .padding(.top, 14)
                     }
                     SettingsFooter(state.tab == .items ? "trash.footer.items" : "trash.footer.databases")
                         .padding(.horizontal, 10)

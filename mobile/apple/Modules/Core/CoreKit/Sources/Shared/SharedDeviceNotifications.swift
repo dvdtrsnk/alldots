@@ -21,7 +21,8 @@ public final class SharedDeviceNotifications {
 
     // MARK: - Init
     /// `sessionStore` must be the store of the windows' `SharedScreenModelFactory`.
-    public convenience init(sessionStore: SharedScreenModelFactory.SessionStore = .keychain) {
+    public convenience init(sessionStore: SharedScreenModelFactory.SessionStore = .launched) {
+        if sessionStore == .keychain { _ = UITestLaunch.endedStoredSession }
         let sdk = switch sessionStore {
         case .keychain:
             SharedSDK.DevicePushSDK(
@@ -31,7 +32,8 @@ public final class SharedDeviceNotifications {
                 sleepAlarmLedger: DefaultsSleepAlarmLedger(),
                 wakeStorage: DefaultsWakeStorage(),
                 appPreferencesStorage: DefaultsAppPreferencesStorage(),
-                dataDirectory: OfflineDirectory.path()
+                dataDirectory: OfflineDirectory.path(),
+                offersSpaces: true
             )
         case .memory:
             SharedDeviceNotifications.memorySDK(wakeStorage: SharedSDK.InMemoryWakeStorage())
@@ -64,7 +66,8 @@ public final class SharedDeviceNotifications {
             sleepAlarmLedger: SharedSDK.InMemorySleepAlarmLedger(),
             wakeStorage: wakeStorage,
             appPreferencesStorage: SharedSDK.InMemoryAppPreferencesStorage(),
-            dataDirectory: nil
+            dataDirectory: nil,
+            offersSpaces: true
         )
     }
 }
@@ -199,9 +202,15 @@ extension SharedDeviceNotifications {
 
     static func target(_ target: any SharedSDK.NotificationTarget) -> NotificationTarget {
         switch onEnum(of: target) {
-        case .event(let event): .event(id: event.eventId)
-        case .task(let task): .task(id: task.taskId)
+        case .event(let event): .event(id: event.eventId, spaceId: event.spaceId)
+        case .task(let task): .task(id: task.taskId, spaceId: task.spaceId)
         case .invitations: .invitations
+        case .spaces: .spaces
+        case .projectInvitations: .projectInvitations
+        case .project(let project): .project(id: project.projectId, spaceId: project.spaceId)
+        case .projects: .projects
+        case .item(let item): .item(id: item.itemId, databaseKey: item.databaseKey, spaceId: item.spaceId)
+        case .approval(let approval): .approval(id: approval.approvalId, spaceId: approval.spaceId)
         }
     }
 
@@ -248,7 +257,8 @@ extension SharedDeviceNotifications {
             itemId: reminder.itemId,
             title: reminder.title,
             fireAt: fireAt,
-            startsAt: startsAt
+            startsAt: startsAt,
+            spaceId: reminder.spaceId
         )
     }
 
@@ -295,7 +305,8 @@ extension SharedDeviceNotifications {
             itemId: reminder.itemId,
             title: reminder.title,
             fireAt: instant(reminder.fireAt),
-            startsAt: instant(reminder.startsAt)
+            startsAt: instant(reminder.startsAt),
+            spaceId: reminder.spaceId
         )
     }
 }

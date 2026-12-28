@@ -57,9 +57,12 @@ object RepeatRuleEditor {
                 monthDays = rule.monthDays.ifEmpty { listOf(start.day) },
                 weekday = rule.weekday ?: start.isoDayOfWeek,
             )
-            // A monthly n-th weekday does not carry over: the year starts on the task's day.
-            RepeatFrequency.YEARLY ->
-                if (rule.month == null) rule.copy(ordinal = null, month = start.month, day = start.day) else rule
+            // A monthly n-th weekday does not carry over: the year repeats on a day.
+            RepeatFrequency.YEARLY -> rule.copy(
+                ordinal = rule.ordinal.takeIf { draft.frequency == RepeatFrequency.YEARLY },
+                month = rule.month ?: start.month,
+                day = rule.day ?: start.day,
+            )
             RepeatFrequency.DAILY, RepeatFrequency.DATES -> rule
         }
     }

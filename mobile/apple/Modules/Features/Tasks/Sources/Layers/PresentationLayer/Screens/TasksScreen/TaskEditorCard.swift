@@ -18,12 +18,17 @@ struct TaskEditorCard: View {
     /// Escape on a hardware keyboard ends the card the way its checkmark does.
     let finish: () -> Void
     let openDetails: () -> Void
+    /// The assignees chip of the card, `nil` where it offers none.
+    let assignees: TaskAssigneesButton.Chip?
+    let pickAssignees: (TaskAssigneesButton.Chip) -> Void
 
     // MARK: - State
     @Environment(\.accessibilityReduceMotion)
     private var reduceMotion
     /// False for a moment after a new card appears: its surface and everything but the circle and the title fade in.
     @State private var revealed: Bool
+    @Environment(\.spaceControls)
+    private var controls
 
     // MARK: - Init
     init(
@@ -34,7 +39,9 @@ struct TaskEditorCard: View {
         focus: FocusState<TasksScreen.EditorField?>.Binding,
         submit: @escaping () -> Void,
         finish: @escaping () -> Void,
-        openDetails: @escaping () -> Void
+        openDetails: @escaping () -> Void,
+        assignees: TaskAssigneesButton.Chip? = nil,
+        pickAssignees: @escaping (TaskAssigneesButton.Chip) -> Void = { _ in }
     ) {
         _draft = draft
         self.isNew = isNew
@@ -44,6 +51,8 @@ struct TaskEditorCard: View {
         self.submit = submit
         self.finish = finish
         self.openDetails = openDetails
+        self.assignees = assignees
+        self.pickAssignees = pickAssignees
         _revealed = State(initialValue: !isNew)
     }
 
@@ -149,8 +158,11 @@ private extension TaskEditorCard {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: Theme.Spacing.small) {
                 TaskDateButton(draft: $draft, picked: refocus)
-                if draft.date != nil { TaskTimeButton(draft: $draft, picked: refocus) }
+                if draft.date != nil && controls.offersDayTime { TaskTimeButton(draft: $draft, picked: refocus) }
                 TaskProjectButton(draft: $draft, projects: projects, picked: refocus)
+                if let assignees {
+                    TaskAssigneesButton(title: assignees.title) { pickAssignees(assignees) }
+                }
                 flagButton
             }
             .padding(.vertical, 2)

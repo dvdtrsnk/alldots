@@ -82,7 +82,7 @@ class HttpHabitsRepository internal constructor(private val items: ItemsApi) : H
         }
 }
 
-private fun RepositoryResult<HabitsDto>.toHabits(): RepositoryResult<Habits> = when (this) {
+internal fun RepositoryResult<HabitsDto>.toHabits(): RepositoryResult<Habits> = when (this) {
     is RepositoryResult.Failure -> this
     is RepositoryResult.Content -> value.habits.map { it.toHabit() }.let { habits ->
         if (habits.any { it == null }) {

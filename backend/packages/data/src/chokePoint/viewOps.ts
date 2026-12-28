@@ -1,7 +1,7 @@
 // Views and curated view membership: view CRUD, `viewDeleteWithClient` for the approved-operation
 // executor, `view_items` add/remove/reorder/list, and the one-way user adoption of agent-owned views.
 import type { PoolClient } from "pg";
-import { runAfterCommit, withTransaction } from "../db/pool.js";
+import { assertMemberMayWrite, runAfterCommit, withTransaction } from "../db/pool.js";
 import { notifyInvalidation } from "../realtimeHook.js";
 import { ForbiddenError, NotFoundError, ValidationError } from "../errors.js";
 import type { ViewItemRow, ViewRow } from "../types.js";
@@ -84,6 +84,7 @@ export function createViewOps(deps: Pick<ChokePointDeps, "pool" | "viewTypeRegis
       reader?: DatabaseReader,
     ): Promise<ViewRow> {
       return withTransaction(pool, async (client) => {
+        assertMemberMayWrite();
         if (reader !== undefined && input.databaseId) {
           await assertReaderDatabaseWrite(client, reader, input.databaseId);
         }
@@ -132,6 +133,7 @@ export function createViewOps(deps: Pick<ChokePointDeps, "pool" | "viewTypeRegis
       reader?: DatabaseReader;
     }): Promise<ViewRow> {
       return withTransaction(pool, async (client) => {
+        assertMemberMayWrite();
         if (input.reader !== undefined) await assertReaderViewWrite(client, input.reader, input.id);
         await assertAuthenticatedAgentIdentity(client, input.actor);
         const view = await viewsStore.getViewForUpdate(client, input.id);
@@ -171,6 +173,7 @@ export function createViewOps(deps: Pick<ChokePointDeps, "pool" | "viewTypeRegis
       reader?: DatabaseReader;
     }): Promise<ViewRow> {
       return withTransaction(pool, async (client) => {
+        assertMemberMayWrite();
         if (input.reader !== undefined) await assertReaderViewWrite(client, input.reader, input.id);
         return viewDeleteWithClient(client, input.id, input.actor, input.actingUserId);
       });
@@ -188,6 +191,7 @@ export function createViewOps(deps: Pick<ChokePointDeps, "pool" | "viewTypeRegis
       reader?: DatabaseReader;
     }): Promise<ViewItemRow> {
       return withTransaction(pool, async (client) => {
+        assertMemberMayWrite();
         if (input.reader !== undefined) await assertReaderViewMemberWrite(client, input.reader, input.itemId);
         await assertAuthenticatedAgentIdentity(client, input.actor);
         const view = await viewsStore.getViewForUpdate(client, input.viewId);
@@ -211,6 +215,7 @@ export function createViewOps(deps: Pick<ChokePointDeps, "pool" | "viewTypeRegis
       reader?: DatabaseReader;
     }): Promise<void> {
       return withTransaction(pool, async (client) => {
+        assertMemberMayWrite();
         if (input.reader !== undefined) await assertReaderViewMemberWrite(client, input.reader, input.itemId);
         await assertAuthenticatedAgentIdentity(client, input.actor);
         const view = await viewsStore.getViewForUpdate(client, input.viewId);
@@ -235,6 +240,7 @@ export function createViewOps(deps: Pick<ChokePointDeps, "pool" | "viewTypeRegis
       reader?: DatabaseReader;
     }): Promise<ViewItemRow> {
       return withTransaction(pool, async (client) => {
+        assertMemberMayWrite();
         if (input.reader !== undefined) await assertReaderViewMemberWrite(client, input.reader, input.itemId);
         await assertAuthenticatedAgentIdentity(client, input.actor);
         const view = await viewsStore.getViewForUpdate(client, input.viewId);

@@ -44,7 +44,7 @@ class SempSDKTest {
         thread.close()
         sdk.bubbleViewModel().close()
         sdk.statusViewModel().close()
-        sdk.approvalsViewModel().close()
+        sdk.approvalsViewModel(null, null).close()
         sdk.runViewModel("r1", null).close()
         sdk.projectAgentViewModel("p1").close()
     }
@@ -53,7 +53,7 @@ class SempSDKTest {
         val sdk = HomeSDK().semp
         val chats = sdk.chatsViewModel()
         val status = sdk.statusViewModel()
-        val approvals = sdk.approvalsViewModel()
+        val approvals = sdk.approvalsViewModel(null, null)
         val run = sdk.runViewModel("r1", null)
         val agent = sdk.projectAgentViewModel("p1")
         val thread = sdk.threadViewModel(SempThreadStart.EXISTING, "t1", null, null, null)

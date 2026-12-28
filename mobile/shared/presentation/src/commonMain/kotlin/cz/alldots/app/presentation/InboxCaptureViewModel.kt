@@ -8,6 +8,7 @@ import cz.alldots.app.domain.InboxCaptureFile
 import cz.alldots.app.domain.InboxCaptureRepository
 import cz.alldots.app.domain.InboxCaptureSource
 import cz.alldots.app.domain.InboxItemEdit
+import cz.alldots.app.domain.InboxItemOutcome
 import cz.alldots.app.domain.InboxItemRepository
 import cz.alldots.app.domain.RepositoryResult
 import kotlinx.coroutines.Job
@@ -53,8 +54,10 @@ class InboxCaptureViewModel internal constructor(
         }
     }
 
+    /** Any edit takes back what the item's processing made, so one that leaves the text as it is must not be written. */
     private fun editText(action: InboxCaptureAction.EditText) {
         val text = action.text.trim()
+        if (text == action.stored.orEmpty().trim()) return update { it.copy(changeFailure = null) }
         change(action.itemId) { items.edit(it, InboxItemEdit(text = text)) }
     }
 
@@ -67,7 +70,7 @@ class InboxCaptureViewModel internal constructor(
         if (action.itemId in state.value.changing) return
         val bytes = decode(action.base64)
         if (bytes == null) {
-            update { it.copy(changeFailure = Failed(FailureKind.INVALID_DATA)) }
+            update { it.copy(changeFailure = InboxItemChangeFailure(FailureKind.INVALID_DATA)) }
             return
         }
         val attached = InboxCaptureFile(action.filename, action.mimeType, bytes, action.source.domain())
@@ -75,21 +78,21 @@ class InboxCaptureViewModel internal constructor(
     }
 
     /** Writes one change of the item [itemId], unless one of its changes is being written. */
-    private fun change(itemId: String, write: suspend (String) -> RepositoryResult<Unit>) {
+    private fun change(itemId: String, write: suspend (String) -> RepositoryResult<InboxItemOutcome>) {
         if (itemId in state.value.changing) return
         update { it.copy(changing = it.changing + itemId, changeFailure = null) }
         viewModelScope.launch {
             val written = answer { write(itemId) }
             ensureActive()
-            when (written) {
-                is Answer.Done -> {
-                    update { it.copy(changing = it.changing - itemId) }
-                    emit(InboxCaptureEffect.Changed)
-                }
-                is Answer.Rejected -> update {
-                    it.copy(changing = it.changing - itemId, changeFailure = Failed(written.kind))
+            val failure = when (written) {
+                is Answer.Rejected -> InboxItemChangeFailure(written.kind)
+                is Answer.Done -> when (val outcome = written.value) {
+                    InboxItemOutcome.Done -> null
+                    is InboxItemOutcome.Refused -> InboxItemChangeFailure(FailureKind.REJECTED, outcome.refusal)
                 }
             }
+            update { it.copy(changing = it.changing - itemId, changeFailure = failure) }
+            if (failure == null) emit(InboxCaptureEffect.Changed)
         }
     }
 

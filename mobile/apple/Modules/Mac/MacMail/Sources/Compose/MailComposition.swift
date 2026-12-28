@@ -71,7 +71,7 @@ final class MailComposition: ObservableObject {
     var losesWriting: Bool {
         guard isWritable, !isFinished else { return false }
         if isReading || !waitingFiles.isEmpty { return true }
-        return !writing.isBlank && (writing != stored || !uncommitted.isEmpty)
+        return !uncommitted.isEmpty || !writing.isBlank && writing != stored
     }
 
     var canSend: Bool {
@@ -99,6 +99,14 @@ extension MailComposition {
         found.forEach { store.send($0.adding(to: field)) }
         typed[field] = found.filter { !$0.hasValidAddress }.map(\.address).joined(separator: " ")
         return typed[field, default: ""].isEmpty
+    }
+
+    /// Adds a person suggested for `field` in the place of what is typed there. Before the editor is ready the typed
+    /// text waits, as in `commit`.
+    func add(_ person: MailSuggestion, to field: MailRecipientField) {
+        guard store.currentState.phase == .editing else { return }
+        store.send(.addRecipient(name: person.name, address: person.address, field: field))
+        typed[field] = ""
     }
 
     private func commitAll() -> Bool {
@@ -269,7 +277,9 @@ extension MailComposeStart {
 
     /// An answer in a thread, whose recipients and quote the server prepares; a draft and a forward start from more.
     var isReply: Bool {
-        if case .reply(_, _, let mode) = self { return mode != .forward }
-        return false
+        switch self {
+        case .reply(_, _, let mode), .projectReply(_, let mode, _): return mode != .forward
+        case .new, .draft: return false
+        }
     }
 }

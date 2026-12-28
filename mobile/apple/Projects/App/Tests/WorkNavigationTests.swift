@@ -65,7 +65,7 @@ final class WorkNavigationTests: XCTestCase {
         composition.navigation.register(overview, for: .overview)
         composition.navigation.register(journal, for: .journal)
 
-        composition.tasksRouter(in: .journal).showDetails(taskId: "t9")
+        composition.tasksRouter(in: .journal).showDetails(taskId: "t9", spaceId: nil)
 
         XCTAssertEqual(
             journal.presentingSheetOrCover as? AppDestination,
@@ -75,9 +75,24 @@ final class WorkNavigationTests: XCTestCase {
     }
 
     // MARK: - Scene
+    /// The tasks of a shared project are the merged list, made by no space.
+    @MainActor
+    func testTheTasksOfASharedProjectOpenTheMergedList() async throws {
+        let space = RecordingSpaceModels()
+        let models = SignedInModels()
+        models.spaceModels["s1"] = space
+        let window = try SceneWindow(closedAfter: self)
+        let scene = AppComposition(models: models)
+        try await window.show(AppScene(composition: scene))
+        scene.navigation.push(.tasks(TasksStart(projectId: "p1"), tab: .overview, space: "s1"), in: .overview)
+        try await eventually { models.ownContentModels.contains("tasks") }
+        XCTAssertEqual(space.tasks, [])
+        window.close()
+    }
+
     @MainActor
     func testInARealSceneTheTasksScreenIsPushedAndPodrobnostiIsPresentedAsASheet() async throws {
-        let window = try SceneWindow()
+        let window = try SceneWindow(closedAfter: self)
         let scene = AppComposition(models: SignedInModels())
         try await window.show(AppScene(composition: scene))
         try await eventually { scene.navigation.stack(for: .overview) != nil }

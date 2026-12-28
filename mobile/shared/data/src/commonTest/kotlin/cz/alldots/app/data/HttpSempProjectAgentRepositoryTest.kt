@@ -8,6 +8,7 @@ import cz.alldots.app.domain.SempDriftChoice
 import cz.alldots.app.domain.SempDriftKind
 import cz.alldots.app.domain.SempGuidance
 import cz.alldots.app.domain.SempGuidanceSave
+import cz.alldots.app.domain.SempProposedGuidance
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.MockRequestHandleScope
 import io.ktor.client.engine.mock.respond
@@ -63,6 +64,52 @@ class HttpSempProjectAgentRepositoryTest {
         assertEquals("/api/projects/p1/agent-guidance", requests.single().url.encodedPath)
         assertEquals(SempGuidance("Help", "- read", "", "Czech"), document.guidance)
         assertEquals("2026-10-21T08:00:00.000Z", document.updatedAt)
+    }
+
+    @Test
+    fun `what is proposed is read when it is there and nothing otherwise`() = runTest {
+        val proposed = """"proposed":{"text":"# New","version":3,"savedByName":"Eva"},"""
+        listOf(
+            proposed to SempProposedGuidance("# New", 3, "Eva"),
+            """"proposed":null,""" to null,
+            "" to null,
+        ).forEach { (field, expected) ->
+            val repository = repository { json("{$field${GUIDANCE.removePrefix("{")}") }
+
+            val document = (repository.guidance("p1") as RepositoryResult.Content).value
+
+            assertEquals(expected, document.proposed)
+        }
+    }
+
+    @Test
+    fun `an answer to the proposal sends it and reads the instructions afterwards`() = runTest {
+        listOf(
+            Triple(true, """{"proposed":"accept"}""", HttpStatusCode.OK),
+            Triple(false, """{"proposed":"discard"}""", HttpStatusCode.OK),
+            Triple(true, """{"proposed":"accept"}""", HttpStatusCode.Conflict),
+            Triple(true, """{"proposed":"accept"}""", HttpStatusCode.NotFound),
+        ).forEach { (accept, body, status) ->
+            requests.clear()
+            bodies.clear()
+            val repository = repository { request ->
+                if (request.method == HttpMethod.Put) json("{}", status) else json(GUIDANCE)
+            }
+
+            val answered = repository.answerProposal("p1", accept)
+
+            assertEquals("Help", (answered as RepositoryResult.Content).value.guidance.purpose)
+            assertEquals(listOf(HttpMethod.Put, HttpMethod.Get), requests.map { it.method })
+            assertEquals(body, bodies.first())
+        }
+    }
+
+    @Test
+    fun `an answer to the proposal that fails is a failure and reads nothing`() = runTest {
+        val repository = repository { json("{}", HttpStatusCode.InternalServerError) }
+
+        assertIs<RepositoryResult.Failure>(repository.answerProposal("p1", accept = true))
+        assertEquals(listOf(HttpMethod.Put), requests.map { it.method })
     }
 
     @Test
@@ -188,46 +235,11 @@ class HttpSempProjectAgentRepositoryTest {
     }
 
     @Test
-    fun `a grant and an automatic task are switched with a patch`() = runTest {
-        val repository = repository { json("{}") }
+    fun `a grant is switched with a patch`() = runTest {
+        repository { json("{}") }.setGrant("p1", "g1", true)
 
-        repository.setGrant("p1", "g1", true)
-        repository.setTaskEnabled("h1", false)
-        repository.runTask("h1")
-
-        assertEquals(
-            listOf("/api/projects/p1/mcp-grants/g1", "/api/heartbeats/h1", "/api/heartbeats/h1/trigger"),
-            requests.map { it.url.encodedPath },
-        )
-        assertEquals(listOf(HttpMethod.Patch, HttpMethod.Patch, HttpMethod.Post), requests.map { it.method })
-        assertEquals("""{"granted":true}""", bodies[0])
-        assertEquals("""{"enabled":false}""", bodies[1])
-    }
-
-    @Test
-    fun `the tasks map their rule their thread and how the last run went`() = runTest {
-        val repository = repository {
-            json(
-                """{"rows":[{"id":"h1","name":"Morning","rule":{"kind":"cron"},"ruleLabel":"Mon-Fri 8:30",""" +
-                    """"enabled":true,""" +
-                    """"nextFireAt":null,"lastOccurrence":{"at":"t1","status":"ok","errorSummary":null},""" +
-                    """"threadId":"th"},""" +
-                    """{"id":"h2","name":"Backlog","ruleLabel":"Fridays","enabled":false,"lastOccurrence":""" +
-                    """{"at":"t2","status":"failed","errorSummary":"GitHub down"},"threadId":null},""" +
-                    """{"id":"h3","name":"Issues","ruleLabel":"On issue","enabled":true,"lastOccurrence":""" +
-                    """{"at":"t3","status":"waiting_approval","errorSummary":null}},""" +
-                    """{"id":"h4","name":"New","ruleLabel":"Daily","enabled":true,"lastOccurrence":null}]}""",
-            )
-        }
-
-        val tasks = (repository.tasks("p1") as RepositoryResult.Content).value
-
-        assertEquals("/api/projects/p1/heartbeats", requests.single().url.encodedPath)
-        assertEquals("th", tasks[0].threadId)
-        assertTrue(!tasks[0].lastFailed && !tasks[0].lastWaiting)
-        assertTrue(tasks[1].lastFailed)
-        assertEquals("GitHub down", tasks[1].lastErrorSummary)
-        assertTrue(tasks[2].lastWaiting)
-        assertNull(tasks[3].lastAt)
+        assertEquals("/api/projects/p1/mcp-grants/g1", requests.single().url.encodedPath)
+        assertEquals(HttpMethod.Patch, requests.single().method)
+        assertEquals("""{"granted":true}""", bodies.single())
     }
 }

@@ -22,6 +22,8 @@ export interface NotificationPushPayload {
   sourceTable: string;
   sourceId: string;
   kind: NotificationKind;
+  /** The space the notification was written in; absent for the recipient's personal tenant. */
+  space?: { id: string; name: string };
   /** Approval, calendar invitation and calendar change notifications only. */
   apns?: NotificationApnsFields;
   /** Sent as `aps.badge` (`0` clears it); Web Push ignores it. */

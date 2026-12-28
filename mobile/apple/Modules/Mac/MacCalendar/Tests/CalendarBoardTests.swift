@@ -47,6 +47,21 @@ final class CalendarBoardTests: XCTestCase {
         return (board, model)
     }
 
+    func testAnItemOfASharedProjectIsGivenToSempAndOpenedInItsTenant() {
+        let shared = CalendarItem(
+            id: "e", kind: .event, title: "Lunch", color: "", date: today.key, allDay: false, startMinutes: 600,
+            endMinutes: 660, hasEnd: true, spaceId: "s"
+        )
+        XCTAssertEqual(shared.sempTarget?.spaceId, "s")
+        XCTAssertNil(item("own").sempTarget?.spaceId)
+        let (board, _) = board(state())
+        var opened: [MacDestination] = []
+        board.open = { destination, _ in opened.append(destination) }
+        // Not in the grid, as on a hidden calendar: a search result opens its details.
+        board.show(CalendarWanted(kind: .task, id: "t", day: today, spaceId: "s"))
+        XCTAssertEqual(opened, [.item(kind: .task, id: "t", spaceId: "s")])
+    }
+
     func testTheViewIsRememberedAndTellsTheSharedCalendarTheDay() {
         let (board, model) = board(state())
         board.show(.month)

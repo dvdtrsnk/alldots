@@ -49,13 +49,29 @@ data class TaskRow(
     val parentTrail: List<String> = emptyList(),
     /** Tasks are stored below this one: deleting it deletes them too. */
     val hasSubtasks: Boolean = false,
+    /** The id of the space the task of a space is in, `null` for a personal task; such a task opens and changes there. */
+    val spaceId: String? = null,
+    /** The member can only read the space the task is in: the row offers no change. */
+    val readOnly: Boolean = false,
+    /** The task can be deleted from the list it is shown in; a viewer of its tenant cannot. */
+    val canDelete: Boolean = true,
     /** The task can become a subtask of the task shown above it on its level. */
     val canIndent: Boolean = false,
     /** The tasks of its group it can be dropped onto to become their subtask. */
     val nestTargets: List<String> = emptyList(),
     /** The task is a subtask and can move one level up. */
     val canOutdent: Boolean = false,
-)
+    /** The row's project is the root of a shared one. */
+    val projectShared: Boolean = false,
+    /** Who a task of a shared project is assigned to, as far as the members list named them. */
+    val assignees: List<MemberView> = emptyList(),
+) {
+    /**
+     * Tasks with the same key can be below one another: a task tree is of one tenant. `null` for a task the person
+     * only reads, which keeps its place in its tree, its own and as a parent.
+     */
+    val treeKey: String? get() = if (readOnly) null else spaceId.orEmpty()
+}
 
 /** A task just moved to the trash, which the person can still bring back, the first of [count] deleted together. */
 data class DeletedTask(val id: String, val title: String, val count: Int = 1)
@@ -72,6 +88,9 @@ data class TaskFilterOption(
     val color: String?,
     val count: Int,
     val ancestors: List<String> = emptyList(),
+    /** The shared space the project lives in; `null` for the person's own tenant. */
+    val spaceId: String? = null,
+    val isShared: Boolean = false,
 )
 
 /**
@@ -106,6 +125,19 @@ data class TasksState(
     val notice: FailureKind? = null,
     /** The task deleted last, offered back for a moment; `null` when there is none. */
     val deleted: DeletedTask? = null,
+    /** The tasks are those of a shared space, which offers no habit, attendance or Semp. */
+    val inSpace: Boolean = false,
+    /** The member can only read: the list offers no create, edit, delete or reorder. */
+    val readOnly: Boolean = false,
+    /** The signed-in person. */
+    val me: String? = null,
+    /** The names of the shared projects whose tasks could not be read and so are not listed. */
+    val unavailableProjects: List<String> = emptyList(),
+    val assignedToMeOnly: Boolean = false,
+    /** Whether there is a shared project, and so a filter to the tasks assigned to the person. */
+    val offersAssignedToMe: Boolean = false,
+    /** The move of a task to a project of another tenant. */
+    val move: ItemMoveView = ItemMoveView(),
 ) {
-    val filterActive: Boolean get() = projectId != null || flaggedOnly || habitsOnly
+    val filterActive: Boolean get() = projectId != null || flaggedOnly || habitsOnly || assignedToMeOnly
 }

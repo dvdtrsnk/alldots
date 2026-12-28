@@ -15,7 +15,7 @@ final class SempBubbleRefreshTests: XCTestCase {
     func testTheBubbleRefreshesEachTimeItComesToTheFront() async throws {
         let model = ScriptedSempBubbleScreenModel(state: SempBubbleState())
         let front = FrontSwitch()
-        let window = try SceneWindow()
+        let window = try SceneWindow(closedAfter: self)
         let composition = AppComposition(models: SignedInModels())
         try await window.show(BubbleHost(model: model, composition: composition, front: front))
         try await eventually { model.observations == 1 }

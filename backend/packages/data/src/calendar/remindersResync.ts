@@ -4,7 +4,7 @@ import type { Pool, PoolClient } from "pg";
 import { z } from "zod";
 import { CORE_TASK_NAMES, enqueueJob } from "@alldots/queue";
 import { currentTenantScope } from "@alldots/shared";
-import { getTenantUserId } from "../auth/usersStore.js";
+import { getTenantKind, getTenantUserId } from "../auth/usersStore.js";
 import { withTransaction } from "../db/pool.js";
 import { sendApnsBackgroundPush } from "../push/apnsAdapter.js";
 import type { ApnsTarget, PushSendResult } from "../push/pushSenders.js";
@@ -13,6 +13,7 @@ import {
   revokePushSubscriptionByProviderInvalidation,
 } from "../push/pushSubscriptionsStore.js";
 import { apnsTarget } from "../push/pushTargets.js";
+import { listSpaceMembers } from "../tenancy/membershipsStore.js";
 import type { PushSubscriptionRow } from "../push/types.js";
 import { logger } from "./logger.js";
 
@@ -73,8 +74,15 @@ export async function handleRemindersResyncTask(
   }
 
   const registrations = await withTransaction(pool, async (client) => {
-    const userId = await getTenantUserId(client);
-    return userId === null ? [] : listPushSubscriptionsForUser(client, userId);
+    const userIds =
+      (await getTenantKind(client)) === "space"
+        ? (await listSpaceMembers(client, input.tenantId))
+            .filter((member) => member.state === "active")
+            .map((member) => member.userId)
+        : [await getTenantUserId(client)].filter((userId) => userId !== null);
+    const lists = [];
+    for (const userId of userIds) lists.push(await listPushSubscriptionsForUser(client, userId));
+    return lists.flat();
   });
 
   const transientFailures: unknown[] = [];

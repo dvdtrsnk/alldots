@@ -9,6 +9,8 @@ struct InboxProblemView: View {
     // MARK: - Dependencies
     let problem: InboxProblem
     let failure: FailureKind?
+    /// The item of a space that someone changed, which is why the decision could not be taken back.
+    let changedItem: String?
     let dismiss: () -> Void
 
     // MARK: - Body
@@ -19,7 +21,7 @@ struct InboxProblemView: View {
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 1) {
                 Text(verbatim: problem.title).font(MacTypography.bodyStrong)
-                Text(verbatim: failure.macMessage)
+                Text(verbatim: changedItem.map(InboxSpaceUndoText.changed) ?? failure.macMessage)
                     .font(MacTypography.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)

@@ -8,6 +8,7 @@ import cz.alldots.app.domain.MailFacets
 import cz.alldots.app.domain.MailProjectNames
 import cz.alldots.app.domain.MailRepository
 import cz.alldots.app.domain.MailSearchResult
+import cz.alldots.app.domain.MailSpaceSharing
 import cz.alldots.app.domain.MailThreadList
 import cz.alldots.app.domain.MailThreadSummary
 import cz.alldots.app.domain.MailWrite
@@ -26,11 +27,11 @@ import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.launch
 
 /**
- * The thread list of the mail: all of it, or the threads of a project, a folder or one mailbox. A change of
- * the filter, the search or the context loads the list again and supersedes the load before it. While there is a
- * search the list is the answer of the mail search, which also asks each mailbox's provider
- * (see [MailThreadsState.remoteSearch]). Expected failures are state, cancellation is not. The facets of the filter
- * sheet and the mailboxes of the chips are secondary reads: a failure leaves the list as it is.
+ * The thread list of the mail: all of it, the threads of a project, a folder or one mailbox, or those linked to a
+ * project of a space the person owns. A change of the filter, the search or the context loads the list again and
+ * supersedes the load before it. While there is a search the list is the answer of the mail search, which also asks
+ * each mailbox's provider (see [MailThreadsState.remoteSearch]). Expected failures are state, cancellation is not. The
+ * facets of the filter sheet and the mailboxes of the chips are secondary reads: a failure leaves the list as it is.
  *
  * A list that is not a search shows the rows the device kept for its view first ([MailThreadsState.fromCache]), then
  * the server's: only the changes since the kept rows when it can tell them, else the first page ([lists]). A write of
@@ -38,12 +39,14 @@ import kotlinx.coroutines.launch
  * the mail accounts) refreshes the list once it has been quiet for [REMOTE_REFRESH_DELAY_MILLIS].
  */
 @OptIn(FlowPreview::class)
+@Suppress("LongParameterList") // Each repository the list reads and what it follows of the window.
 class MailThreadsViewModel internal constructor(
     private val mail: MailRepository,
     private val mailboxes: MailboxRepository,
     private val content: MailContentRepository,
     private val lists: SyncMailThreadList,
     private val projectNames: MailProjectNames,
+    private val sharing: MailSpaceSharing,
     start: MailListStart,
     changes: Flow<Unit> = emptyFlow(),
     remoteChanges: Flow<Unit> = emptyFlow(),
@@ -55,11 +58,13 @@ class MailThreadsViewModel internal constructor(
         folderId = start.folderId,
         projectId = start.projectId,
         includeSubprojects = start.includeSubprojects,
+        spaceProject = start.spaceProject?.let { MailSpaceProjectView(it) },
     ),
 ) {
     private var loadJob: Job? = null
     private var facetsJob: Job? = null
     private var mailboxesJob: Job? = null
+    private var spaceNamesJob: Job? = null
 
     /** The rows of the shown view with its cursors; `null` while a search is shown or before the first answer. */
     private var list: MailThreadList? = null
@@ -81,6 +86,7 @@ class MailThreadsViewModel internal constructor(
         loadFacets()
         loadMailboxes()
         start.projectId?.let(::loadProjectName)
+        loadSpaceProjectNames()
     }
 
     override fun onAction(action: MailThreadsAction) {
@@ -91,6 +97,7 @@ class MailThreadsViewModel internal constructor(
                 load(showWait = state.value.phase != MailThreadsPhase.CONTENT)
                 loadFacets()
                 loadMailboxes()
+                loadSpaceProjectNames()
             }
             MailThreadsAction.LoadMore -> loadMore()
             is MailThreadsAction.View -> change { it.showing(action) }
@@ -204,6 +211,17 @@ class MailThreadsViewModel internal constructor(
             ensureActive()
             val name = if (result is RepositoryResult.Content) result.value else null
             if (name != null) update { if (it.projectId == projectId) it.copy(projectName = name) else it }
+        }
+    }
+
+    /** Names the project of a space the list is of, from the project list of that space. */
+    private fun loadSpaceProjectNames() {
+        val shown = state.value.spaceProject ?: return
+        spaceNamesJob?.cancel()
+        spaceNamesJob = viewModelScope.launch {
+            val named = shown.named(sharing)
+            ensureActive()
+            update { if (it.spaceProject?.project == named.project) it.copy(spaceProject = named) else it }
         }
     }
 
@@ -383,7 +401,10 @@ private fun MailThreadsState.showing(view: MailThreadsAction.View): MailThreadsS
     is MailThreadsAction.Search -> copy(search = view.text.trim())
     is MailThreadsAction.SelectFilter -> copy(filter = view.filter)
     is MailThreadsAction.SelectMailbox -> copy(mailboxId = view.mailboxId.takeIf { it != mailboxId })
-    is MailThreadsAction.SetProject ->
-        copy(projectId = view.projectId, projectName = facets.projects.firstOrNull { it.id == view.projectId }?.name)
-    MailThreadsAction.ClearContext -> copy(projectId = null, projectName = null)
+    is MailThreadsAction.SetProject -> copy(
+        projectId = view.projectId,
+        projectName = facets.projects.firstOrNull { it.id == view.projectId }?.name,
+        spaceProject = null,
+    )
+    MailThreadsAction.ClearContext -> copy(projectId = null, projectName = null, spaceProject = null)
 }

@@ -13,6 +13,10 @@ struct CalendarNewItemView: View {
     let submit: () -> Void
     let cancel: () -> Void
     @FocusState private var isNaming: Bool
+    @State private var picksProject = false
+    @State private var picksAssignees = false
+    @Environment(\.calendarMemberPicker)
+    private var memberPicker
 
     // MARK: - Init
     init(
@@ -28,14 +32,18 @@ struct CalendarNewItemView: View {
 
     private var isEvent: Bool { form.kind == .event }
 
-    /// A task without a project is grey.
-    private var color: String { isEvent ? form.calendar?.color ?? "" : "#8E8E93" }
+    /// An item of a shared project has the colour of its events; else an event has its calendar's and a task is grey.
+    private var color: String {
+        if let project = form.project, project.spaceId != nil { return project.eventColor ?? "" }
+        return isEvent ? form.calendar?.color ?? "" : "#8E8E93"
+    }
 
     // MARK: - Body
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 10) {
                 kindPicker
+                if !store.state.projects.isEmpty { projectRows }
                 heading
                 CalendarLine()
                 schedule
@@ -83,7 +91,8 @@ private extension CalendarNewItemView {
                 .macInitialFocus($isNaming)
                 .onSubmit(submit)
                 .accessibilityIdentifier(MacCalendarIdentifiers.newItemTitle)
-                if isEvent { calendarMenu }
+                // The calendar of an event of a shared project is the project's.
+                if isEvent, form.spaceId == nil { calendarMenu }
             }
             if isEvent {
                 TextField(text: $form.place) { Text("newItem.place.prompt", bundle: .module) }
@@ -96,7 +105,8 @@ private extension CalendarNewItemView {
 
     var calendarMenu: some View {
         Menu {
-            ForEach(Array(store.state.groups.enumerated()), id: \.offset) { _, group in
+            // A calendar of a shared project is chosen with its project.
+            ForEach(Array(store.state.groups.filter { $0.space == nil }.enumerated()), id: \.offset) { _, group in
                 Section(title(of: group)) {
                     ForEach(group.calendars) { calendar in
                         Button { form.calendarId = calendar.id } label: {
@@ -121,6 +131,67 @@ private extension CalendarNewItemView {
         let parts = [account.name, account.address].compactMap { $0 }.filter { !$0.isEmpty }
         return parts.isEmpty ? String(localized: "calendars.account.unnamed", bundle: .module)
             : parts.joined(separator: " · ")
+    }
+}
+
+// MARK: - Project
+private extension CalendarNewItemView {
+
+    var projectRows: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            CalendarFormRow(label: "newItem.project") {
+                Button { picksProject = true } label: {
+                    HStack(spacing: 5) {
+                        if let project = form.project {
+                            CalendarDot(color: project.color ?? "", size: 8)
+                            CalendarProjectName(name: project.title, isShared: project.isShared)
+                        } else {
+                            Text("newItem.project.none", bundle: .module).foregroundStyle(.secondary)
+                        }
+                        Image(systemName: "chevron.up.chevron.down")
+                            .font(.system(size: 8, weight: .semibold))
+                            .foregroundStyle(.tertiary)
+                    }
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(Text("newItem.project", bundle: .module))
+                .accessibilityValue(
+                    form.project.map {
+                        Text(verbatim: CalendarProjectName.spoken($0.title, isShared: $0.isShared))
+                    } ?? Text("newItem.project.none", bundle: .module)
+                )
+                .accessibilityIdentifier(MacCalendarIdentifiers.newItemProject)
+                .macPopover(isPresented: $picksProject, width: 340) {
+                    CalendarNewItemProjects(projects: store.state.projects, chosen: form.projectId) {
+                        form.choose(projectId: $0)
+                        picksProject = false
+                    }
+                }
+            }
+            if !isEvent, let spaceId = form.spaceId, let memberPicker { assigneesRow(spaceId, memberPicker) }
+        }
+    }
+
+    func assigneesRow(_ spaceId: String, _ picker: @escaping CalendarMemberPicker) -> some View {
+        CalendarFormRow(label: "member.assignees.title") {
+            Button { picksAssignees = true } label: { Text(verbatim: assigneesTitle) }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier(MacCalendarIdentifiers.newItemAssignees)
+                .macPopover(isPresented: $picksAssignees, width: 290) {
+                    picker(spaceId, form.assignees ?? store.state.me.map { [$0] } ?? []) { ids in
+                        form.assignees = ids
+                        picksAssignees = false
+                    }
+                }
+        }
+    }
+
+    var assigneesTitle: String {
+        guard let assignees = form.assignees else {
+            return String(localized: "tasks.editor.assignees.me", bundle: .module)
+        }
+        if assignees.isEmpty { return String(localized: "member.assignees.none", bundle: .module) }
+        return String(localized: "tasks.editor.assignees.count \(assignees.count)", bundle: .module)
     }
 }
 

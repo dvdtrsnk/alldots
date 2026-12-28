@@ -632,8 +632,20 @@ describe("tenant purge (issue #1055)", () => {
     expect(await identityRows("external_sign_in_completions")).toBe(1);
     expect(await identityRows("email_change_tokens")).toBe(1);
 
+    const membershipsOf = async (tenantId: string): Promise<number> => {
+      const { rows } = await adminPool.query<Record<string, unknown>>(
+        "SELECT count(*) AS n FROM tenant_memberships WHERE tenant_id = $1",
+        [tenantId],
+      );
+      return countSchema.parse(rows[0]).n;
+    };
+    expect(await membershipsOf(tenantB)).toBe(1);
+    expect(await membershipsOf(tenantA)).toBe(1);
+
     await purge();
 
+    expect(await membershipsOf(tenantB)).toBe(0);
+    expect(await membershipsOf(tenantA)).toBe(1);
     expect(await nonEmptyTables(tenantB)).toEqual([]);
     for (const databaseId of b.databaseIds) expect(await databaseExists(databaseId)).toBe(false);
     for (const path of b.filePaths) expect(existsSync(path)).toBe(false);
@@ -642,6 +654,7 @@ describe("tenant purge (issue #1055)", () => {
 
     for (const [table, column, value] of [
       ["users", "id", b.userId],
+      ["tenant_memberships", "user_id", b.userId],
       ["sessions", "user_id", b.userId],
       ["push_subscriptions", "user_id", b.userId],
       ["password_reset_tokens", "user_id", b.userId],

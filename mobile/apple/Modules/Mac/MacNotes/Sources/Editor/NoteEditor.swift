@@ -14,6 +14,8 @@ struct NoteFace: Equatable {
     var wordCount = 0
     var lastEditedAt: String?
     var problem: NoteEditorProblem?
+    /// The person can only read the note: the views offer nothing that changes it.
+    var readOnly = false
 }
 
 /// Keeps one text view and the shared model of a note equal. Text typed inside a block changes the view first and is
@@ -43,7 +45,9 @@ final class NoteEditor: NSObject, ObservableObject {
     @Published private(set) var layoutChanges = 0
 
     // MARK: - State
-    var state: NoteEditorState { store.state }
+    var state: NoteEditorState { withRole(store.state) }
+    /// The page around the note lets nothing of it be changed.
+    private let isLocked: Bool
     private(set) var rows = NoteRows()
     private(set) var style = NoteStyle(bodySize: 15, scale: 1)
     /// The toggles closed in this editor.
@@ -77,8 +81,16 @@ final class NoteEditor: NSObject, ObservableObject {
         return shape.outline
     }
     /// A title that is typed and not sent yet, and the one the page has until the server took the title sent last.
-    var titleDraft: String?
+    var titleDraft: String? {
+        didSet {
+            guard titleDraft != nil else { return typedOver = nil }
+            if oldValue == nil { typedOver = isRenaming ? sentTitle : face.title }
+        }
+    }
     private var renamedTitle: String?
+    /// The title sent last, and the one that was shown when the typing of `titleDraft` began.
+    private var sentTitle: String?
+    private var typedOver: String?
     /// What was typed while the server makes a subpage of an empty line; nil while none is being made.
     var typedAhead: NoteTypedAhead?
     /// Whether the note changed since its owner, who keeps it as text, was last given its text.
@@ -98,14 +110,18 @@ final class NoteEditor: NSObject, ObservableObject {
     }
 
     // MARK: - Init
-    init(model: any NoteEditorScreenModel) {
+    init(model: any NoteEditorScreenModel, readOnly: Bool = false) {
+        isLocked = readOnly
         store = ScreenStore(model)
         super.init()
         textView.editor = self
         textView.textStorage?.delegate = self
         caretRequest = store.state.caretRequest
         // The store publishes a state before it holds it, so the state comes as the value.
-        observation = store.$state.sink { [weak self] state in self?.show(state) }
+        observation = store.$state.sink { [weak self] state in
+            guard let self else { return }
+            show(withRole(state))
+        }
         let center = NotificationCenter.default
         center.publisher(for: NSApplication.willTerminateNotification)
             .sink { [weak self] _ in MainActor.assumeIsolated { self?.finishWriting() } }
@@ -154,15 +170,21 @@ extension NoteEditor {
     }
 
     private func show(_ state: NoteEditorState) {
+        textView.isEditable = !state.readOnly
         let face = NoteFace(
             phase: state.phase,
             title: state.path.last?.title ?? state.title,
             path: state.path,
             wordCount: state.wordCount,
             lastEditedAt: state.lastEditedAt,
-            problem: state.problem
+            problem: state.problem,
+            readOnly: state.readOnly
         )
-        if face != self.face { self.face = face }
+        if face != self.face {
+            let isRoleChanged = face.readOnly != self.face.readOnly
+            self.face = face
+            if isRoleChanged { roleChanged() }
+        }
         if state.saving { owesText = true }
         if state.path.last?.title != renamedTitle || state.problem != nil { renamedTitle = nil }
         guard state.phase == .content, !textView.hasMarkedText() else { return }
@@ -189,15 +211,22 @@ extension NoteEditor {
         }
     }
 
-    /// Finds the closed toggles and the selected blocks among `blocks`: by their ids, or by their place and text when
-    /// the page was read anew, as after a line was made a subpage. A selection whose blocks are gone ends.
+    /// Finds the closed toggles, the selected blocks and the line a subpage is being made of among `blocks`: by their
+    /// ids, or by their place and text when the page was read anew, as after a line was made a subpage. A selection
+    /// whose blocks are gone ends.
     private func keepPlaces(in blocks: [NoteEditorBlock]) {
         let old = shownBlocks
         shownBlocks = blocks
         let ids = Set(blocks.map(\.id))
         let isSelected = blockSelection.map { ids.isSuperset(of: [$0.anchor, $0.head]) } ?? true
-        guard !isSelected || !folded.isSubset(of: ids) else { return }
+        let isMakingFound = typedAhead.map { ids.contains($0.blockId) } ?? true
+        guard !isSelected || !isMakingFound || !folded.isSubset(of: ids) else { return }
         let renamed = NoteBlockMatch.renamed(from: old, to: blocks)
+        // A block the note already had is another line, not this one with a new id.
+        if !isMakingFound, let line = typedAhead.flatMap({ renamed[$0.blockId] }),
+           !old.contains(where: { $0.id == line }) {
+            typedAhead?.blockId = line
+        }
         folded = Set(folded.compactMap { renamed[$0] })
         if let selection = blockSelection {
             let anchor = renamed[selection.anchor]
@@ -215,7 +244,14 @@ extension NoteEditor {
 
     /// Shows the state again after something kept it from being shown: a composition, or a change of the folds.
     func showAgain() {
-        show(store.state)
+        show(state)
+    }
+
+    private func withRole(_ state: NoteEditorState) -> NoteEditorState {
+        guard isLocked else { return state }
+        var state = state
+        state.readOnly = true
+        return state
     }
 
     func setFolded(_ folded: Set<String>) {
@@ -241,10 +277,12 @@ extension NoteEditor {
     /// Sends the title typed last.
     func rename() {
         guard let title = titleDraft, !face.path.isEmpty else { return }
+        let shown = typedOver == face.title ? nil : typedOver
         titleDraft = nil
         guard title != face.title else { return }
         renamedTitle = store.currentState.path.last?.title
-        send(.setTitle(title))
+        sentTitle = title
+        send(.setTitle(title, shown: shown))
     }
 
     /// Whether the title sent last is still on its way: a page that got another one since is not waited for.
@@ -255,6 +293,18 @@ extension NoteEditor {
 
 // MARK: - Rendering
 extension NoteEditor {
+
+    /// What offers a change goes away, or comes back.
+    private func roleChanged() {
+        if face.readOnly {
+            slashMenu.close()
+            linkEditor.close()
+        }
+        markerElements = []
+        handle.update()
+        formatBar.update()
+        textView.needsDisplay = true
+    }
 
     /// Draws every row anew in the current style; the text, the selection and a composition stay.
     private func restyle() {
@@ -351,12 +401,12 @@ extension NoteEditor {
 // MARK: - Undo
 extension NoteEditor {
 
-    var canUndo: Bool { state.canUndo || !typedRows.isEmpty }
-    var canRedo: Bool { state.canRedo }
+    var canUndo: Bool { !state.readOnly && (state.canUndo || !typedRows.isEmpty) }
+    var canRedo: Bool { !state.readOnly && state.canRedo }
 
-    func undo() { send(.undo) }
+    func undo() { if canUndo { send(.undo) } }
 
-    func redo() { send(.redo) }
+    func redo() { if canRedo { send(.redo) } }
 }
 
 // MARK: - Focus from outside

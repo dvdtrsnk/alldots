@@ -83,6 +83,7 @@ private extension MailComposeScreen {
                 Divider()
                 subjectField
                 Divider()
+                MailSeenInLine(projects: viewModel.state.seenIn)
                 textEditor
                 status
             }

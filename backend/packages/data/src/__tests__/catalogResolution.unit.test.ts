@@ -14,6 +14,7 @@ function property(type: PropertyType, config: Record<string, unknown>): Property
     ownerProcess: null,
     locked: false,
     migrationStatus: "stable",
+    personal: false,
   };
 }
 
@@ -138,5 +139,11 @@ describe("catalogOptionLabels (issue #1699)", () => {
 
   it("returns nothing without catalogs", () => {
     expect(catalogOptionLabels(undefined, "healthRecords", "tags", "medication")).toEqual([]);
+  });
+});
+
+describe("personal flag projection", () => {
+  it.each([true, false])("publishes a stored personal flag of %s", (personal) => {
+    expect(resolveProperty({ ...property("checkbox", {}), personal }, null, undefined, "en").personal).toBe(personal);
   });
 });

@@ -5,11 +5,11 @@ import io.ktor.http.HttpMethod
 
 /**
  * The reads of the offline set: the requests whose answers [OfflineLayer] keeps on the device
- * (docs/adr/2026-12-16-mobile-a-change-makes-stale-only-the-kept-answers-it-can-affect.md).
- * The mailboxes and the counts of the mail filters are among them, so the mail screen opens without a
- * connection over the thread lists the device keeps for it. Files, mail threads, search, the runs and
- * projects of Semp, the account's sessions and AI usage details, and the session are not, so their reads always go to
- * the server.
+ * (docs/adr/2026-12-16-mobile-a-change-makes-stale-only-the-kept-answers-it-can-affect.md). The mailboxes and the
+ * counts of the mail filters are among them, so the mail screen opens without a connection over the thread lists the
+ * device keeps for it. Of a space, the list, the conversations and the message contents of its projects' mail are kept
+ * too, and never those of the person's own. Files, mail threads, search, the runs and projects of Semp, the account's
+ * sessions and AI usage details, and the session are not, so their reads always go to the server.
  */
 internal object OfflineRoutes {
     private val keptGets: List<Regex> = listOf(
@@ -18,6 +18,7 @@ internal object OfflineRoutes {
         "/api/items/[^/]+",
         "/api/items/[^/]+/related",
         "/api/items/[^/]+/page",
+        "/api/items/[^/]+/returned-pages",
         "/api/calendar/timeline",
         "/api/calendar/agenda",
         "/api/badge-counts",
@@ -36,6 +37,7 @@ internal object OfflineRoutes {
         "/api/mail/threads/facets",
         "/api/trash/items",
         "/api/trash/databases",
+        "/api/events/[^/]+/bindings",
         "/api/events/[^/]+/tasks",
         "/api/events/[^/]+/transcript-action-items",
         "/api/approval-requests",
@@ -43,6 +45,19 @@ internal object OfflineRoutes {
         "/api/approval-requests/[^/]+",
         "/api/semp-status/summary",
         "/api/ai-usage/summary",
+        "/api/spaces",
+        "/api/spaces/[^/]+/members",
+        "/api/space-invitations",
+        "/api/shared-projects/places",
+        "/api/shared-projects/copies",
+        "/api/projects/[^/]+/personal-links",
+    ).map(::route)
+
+    /** Kept for a request of a space only: the same paths name the person's own mail, whose text never is. */
+    private val keptSpaceGets: List<Regex> = listOf(
+        "/api/mail/threads",
+        "/api/mail/threads/[^/]+",
+        "/api/mail/messages/[^/]+/content",
     ).map(::route)
 
     private val keptPosts: List<Regex> = listOf(
@@ -50,11 +65,12 @@ internal object OfflineRoutes {
         "/api/databases/[^/]+/facets",
     ).map(::route)
 
-    /** Whether the answer of [method] on [path] (without its query) belongs to the offline set. */
-    fun keeps(method: HttpMethod, path: String): Boolean {
+    /** Whether the answer of [method] on [path] (without its query) of the tenant of [space] is in the offline set. */
+    fun keeps(method: HttpMethod, path: String, space: String? = null): Boolean {
         val route = path.substringBefore('?')
         return when (method) {
-            HttpMethod.Get -> keptGets.any { it.matches(route) }
+            HttpMethod.Get -> keptGets.any { it.matches(route) } ||
+                (space != null && keptSpaceGets.any { it.matches(route) })
             HttpMethod.Post -> keptPosts.any { it.matches(route) }
             else -> false
         }
@@ -114,6 +130,13 @@ internal enum class QueuedRoute(
         shownAtOnce = true,
         change = ChangeKind.CHANGED,
     ),
+    SET_PERSONAL(
+        HttpMethod.Put,
+        "/api/items/[^/]+/personal",
+        "PUT /api/items/:id/personal",
+        shownAtOnce = true,
+        change = ChangeKind.CHANGED,
+    ),
     DELETE_ITEM(
         HttpMethod.Delete,
         "/api/items/[^/]+",
@@ -157,6 +180,13 @@ internal enum class QueuedRoute(
     ),
     PULL_FROM_EVENTS(HttpMethod.Delete, "/api/tasks/[^/]+/host-events", "DELETE /api/tasks/:id/host-events"),
     TASK_DAY_TIME(HttpMethod.Put, "/api/tasks/[^/]+/day-time/[^/]+", "PUT /api/tasks/:id/day-time/:day"),
+    SHARED_PLACE(
+        HttpMethod.Put,
+        "/api/shared-projects/[^/]+/place",
+        "PUT /api/shared-projects/:id/place",
+        shownAtOnce = true,
+        change = ChangeKind.CHANGED,
+    ),
     INVITATION_ANSWER(
         HttpMethod.Post,
         "/api/calendar/invitations/[^/]+/respond",

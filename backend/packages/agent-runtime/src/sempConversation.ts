@@ -5,6 +5,7 @@ import {
   finishAgentRun,
   finishAgentRunWithErrorNotification,
   getAgentRun,
+  retryingTransientConflicts,
   withTransaction,
 } from "@alldots/data";
 import {
@@ -129,6 +130,11 @@ export interface SempSendOptions {
   images?: readonly AgentImage[];
   /** Text prepended only to the model input; the durable user event keeps the original task. */
   modelPrefix?: string;
+  /**
+   * Stored as the `task` of the run this turn wakes, in place of the turn's text, for a text that not every reader of
+   * the run may see. The model and the durable user event still get the text.
+   */
+  runTask?: string;
   messageId?: string;
   /** Cancels the turn, including a prompt blocked on its next event; the run then closes as `error`. */
   signal?: AbortSignal;
@@ -244,7 +250,9 @@ export class SempConversation {
     entry.busy = true;
     try {
       await runInTenant(tenantId, async () => {
-        const closed = await finishAgentRunWithErrorNotification(this.pool, entry.agentRunId, "cancelled");
+        const closed = await retryingTransientConflicts(() =>
+          finishAgentRunWithErrorNotification(this.pool, entry.agentRunId, "cancelled"),
+        );
         await pushClosedRunStatus(this.pool, entry.agentRunId, closed, "error");
       });
       if (state.entry === entry) state.entry = null;
@@ -366,7 +374,7 @@ export class SempConversation {
         threadId: thread.threadId,
         triggeredBy: "user",
         unit: "session",
-        task,
+        task: sendOptions.runTask ?? task,
       });
 
       return await withTraceContext({ agentRunId: run.id }, async () => {

@@ -2,7 +2,7 @@ import type { PoolClient } from "pg";
 import { resolveCatalogLabel, type ModuleCatalogs } from "@alldots/module-registry";
 import { getDatabase, getDatabaseByKey, getDatabaseByModuleId } from "../chokePoint/databasesStore.js";
 import { getItemsByIds, getItemsByIdsIncludingDeleted } from "../chokePoint/itemsStore.js";
-import { getPropertyByKey } from "../chokePoint/propertiesStore.js";
+import { getPropertyByKey, listPropertiesByDatabase } from "../chokePoint/propertiesStore.js";
 import { getRelationDefinitionByPropertyId, listRelationsForItems, otherSide } from "../chokePoint/relationsStore.js";
 import { assertKnownValue } from "../dbRowValidation.js";
 import { toManifestLocale, type ManifestLocale } from "../manifest/catalogResolution.js";
@@ -12,6 +12,7 @@ import { INBOX_MODULE_ID, PROCESSING_PROPOSALS_MODULE_ID } from "../seed/inboxPi
 import { FILES_MODULE_ID, TRANSCRIPTS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
 import type { DatabaseRow, ItemRow } from "../types.js";
 import { parseOccurrenceId } from "../calendar/eventOccurrenceId.js";
+import { eventDateIsInstant } from "../calendar/eventTime.js";
 import { getInboxCatalogs } from "./inboxCatalogs.js";
 import { renderInvalidReason } from "./invalidReason.js";
 import { invalidReasonSchema, type InvalidReason } from "./inboxTickAction.js";
@@ -34,6 +35,9 @@ import {
   visibleProposalCardsPredicate,
   type OpenCardStatus,
 } from "./openInboxCount.js";
+import { readProposalTimezone } from "./proposalComputedUpdates.js";
+import { normalizeEnvelopeForWrite } from "./proposalHiddenFields.js";
+import { createdItemsOf, planSpaceConfirmation, type SpaceCreatedItem } from "./proposalSpaceFit.js";
 import { selectActiveSteps } from "./proposalStepGraph.js";
 
 /** `total` still counts every open card. */
@@ -129,6 +133,11 @@ export interface InboxCard {
   invalidReason?: InboxCardInvalidReason;
   /** Absent without an active `update` step. Resolved on read, never stored. */
   changes?: ProposalChange[];
+  /**
+   * `null` for a card that may not be confirmed into a space, an approval request included; otherwise the keys of the
+   * values that would stay behind, and the items its confirmation as stored would create, the primary one first.
+   */
+  space: { omitted: string[]; created: SpaceCreatedItem[] } | null;
 }
 
 export interface InboxCardList {
@@ -284,6 +293,7 @@ function stringOrNull(value: unknown): string | null {
 class DatabaseLookup {
   private readonly byId = new Map<string, DatabaseRow | null>();
   private readonly byKey = new Map<string, DatabaseRow | null>();
+  private readonly personalKeysByKey = new Map<string, ReadonlySet<string>>();
 
   constructor(private readonly client: PoolClient) {}
 
@@ -295,6 +305,18 @@ class DatabaseLookup {
   async key(key: string): Promise<DatabaseRow | null> {
     if (!this.byKey.has(key)) this.byKey.set(key, await getDatabaseByKey(this.client, key));
     return this.byKey.get(key) ?? null;
+  }
+
+  /** The personal properties of the databases with these keys, by database key. */
+  async personalKeys(keys: readonly string[]): Promise<ReadonlyMap<string, ReadonlySet<string>>> {
+    for (const key of keys) {
+      if (this.personalKeysByKey.has(key)) continue;
+      const database = await this.key(key);
+      const properties = database ? await listPropertiesByDatabase(this.client, database.id) : [];
+      const personal = properties.filter((property) => property.personal).map((property) => property.key);
+      this.personalKeysByKey.set(key, new Set(personal));
+    }
+    return this.personalKeysByKey;
   }
 }
 
@@ -318,6 +340,7 @@ function targetItemIdsOf(envelope: CardEnvelope, steps: ProposalStep[] | null): 
 }
 
 interface PageContext {
+  client: PoolClient;
   databases: DatabaseLookup;
   targetItems: Map<string, ItemRow>;
   catalogs: ModuleCatalogs;
@@ -380,6 +403,26 @@ async function ownerModuleIdOf(context: PageContext, envelope: CardEnvelope): Pr
     return page ? ((await context.databases.id(page.databaseId))?.ownerModuleId ?? null) : null;
   }
   return null;
+}
+
+/** Planned as a confirmation of the stored card plans it. Hidden fields decide nothing about whether it may go. */
+async function spaceFitOf(context: PageContext, card: ItemRow, envelope: CardEnvelope): Promise<InboxCard["space"]> {
+  if (!envelope || "unknownKind" in envelope || envelope.entityKind !== "database") return null;
+  const target = await context.databases.id(envelope.target);
+  const planOf = (written: ProposalEnvelope) =>
+    planSpaceConfirmation({
+      kind: card.properties.kind,
+      envelope: written,
+      targetDatabaseKey: target?.key ?? null,
+    });
+  if (planOf(envelope) === null) return null;
+  const plan = planOf(await normalizeEnvelopeForWrite(context.client, card, envelope, target));
+  if (plan === null) return null;
+  const personalKeys = await context.databases.personalKeys(plan.steps.map((step) => step.databaseKey));
+  const zone = plan.steps.some((step) => eventDateIsInstant(step.properties?.date))
+    ? await readProposalTimezone(context.client)
+    : undefined;
+  return { omitted: plan.omitted, created: createdItemsOf(plan, personalKeys, zone) };
 }
 
 /** One edge read and one item read for the whole page. */
@@ -467,6 +510,7 @@ async function buildProposalCards(
     (await getItemsByIds(client, [...targetItemIds])).map((item) => [item.id, item] as const),
   );
   const context: PageContext = {
+    client,
     databases: new DatabaseLookup(client),
     targetItems,
     catalogs: await getInboxCatalogs(),
@@ -521,6 +565,7 @@ async function buildProposalCards(
       targets: await buildTargets(context, baseKind, envelope, steps),
       envelope,
       ...(changes ? { changes } : {}),
+      space: await spaceFitOf(context, item, envelope),
       ...(candidate.status === "invalid"
         ? { invalidReason: await buildInvalidReason(item.properties.invalidReason, locale) }
         : {}),
@@ -561,6 +606,7 @@ async function listApprovalCards(client: PoolClient, input: ListInboxCardsInput)
     context: null,
     targets: [],
     envelope: null,
+    space: null,
   }));
 }
 

@@ -2,6 +2,7 @@ import type { Pool, PoolClient } from "pg";
 import { z } from "zod";
 import { resolveCatalogLabel } from "@alldots/module-registry";
 import { getAgentRunCosts, getSempMessageCosts } from "../aiGateway/aiGatewayCallsStore.js";
+import { getTenantKind, getTenantOwnerUserId } from "../auth/usersStore.js";
 import { withTransaction } from "../db/pool.js";
 import { ValidationError } from "../errors.js";
 import { toManifestLocale } from "../manifest/catalogResolution.js";
@@ -30,8 +31,8 @@ export interface ProjectAgentRunAttempt {
   attempt: number;
   startedAt: string;
   durationMs: number | null;
-  /** Rounded like the row's `costUsd`. */
-  costUsd: number;
+  /** Rounded like the row's `costUsd`, and `null` with it. */
+  costUsd: number | null;
   displayStatus: AgentRunDisplayStatus;
 }
 
@@ -58,9 +59,9 @@ export interface ProjectAgentRunListRow {
   durationMs: number | null;
   /**
    * An occurrence sums all its attempts. An answer row sums only the calls attributed to its message, never the
-   * whole chat run.
+   * whole chat run. `null` in a space, whose AI calls carry no run id.
    */
-  costUsd: number;
+  costUsd: number | null;
   /** An answer row derives it from the message's status, reply outcome and its turn's pending approvals. */
   displayStatus: AgentRunDisplayStatus;
   errorSummary: string | null;
@@ -273,7 +274,7 @@ async function projectRows(
     const { displayStatus, replyOutcome } = await readStatus(run);
     const incompleteReply = displayStatus === "error" && replyOutcome?.outcome === "incomplete" ? replyOutcome : null;
     const group = run.heartbeatOccurrenceId === null ? undefined : attemptsOf.get(run.heartbeatOccurrenceId);
-    let attempts: ProjectAgentRunAttempt[] | undefined;
+    let attempts: (ProjectAgentRunAttempt & { costUsd: number })[] | undefined;
     if (group !== undefined) {
       attempts = [];
       for (const attempt of group) {
@@ -314,11 +315,20 @@ async function projectRows(
   return rows;
 }
 
+function withoutCosts(row: ProjectAgentRunListRow): ProjectAgentRunListRow {
+  return {
+    ...row,
+    costUsd: null,
+    ...(row.attempts === undefined ? {} : { attempts: row.attempts.map((attempt) => ({ ...attempt, costUsd: null })) }),
+  };
+}
+
 /**
  * `GET /api/agent-runs?projectItemId=&limit=`, shaped for the project's agent page only. `limit` (default 20,
- * 1-100) counts rows. Only the session user's own runs, never a supervisor's. An unknown or foreign project id
- * answers `{ rows: [] }`. Tenant and user come only from the session, whose `users.locale` localizes labels and
- * summaries; all reads share one REPEATABLE READ snapshot.
+ * 1-100) counts rows. Never a supervisor's runs, and otherwise only the session user's own; in a space those of its
+ * active owner, for every member, with every cost `null`. An unknown or foreign project id answers `{ rows: [] }`. The
+ * user comes only from the session, whose `users.locale` localizes labels and summaries; all reads share one
+ * REPEATABLE READ snapshot.
  */
 export function createListAgentRunsRouteHandler(pool: Pool) {
   return async (ctx: RouteUser & RouteLocale & RouteUrl): Promise<CustomRouteResult> => {
@@ -328,8 +338,12 @@ export function createListAgentRunsRouteHandler(pool: Pool) {
     const rows = await withTransaction(
       pool,
       async (client) => {
-        const runs = await listProjectAgentRuns(client, { projectItemId, actorUserId: ctx.identity.user.id, limit });
-        return projectRows(client, runs, ctx.identity.user.locale);
+        const inSpace = (await getTenantKind(client)) === "space";
+        const actorUserId = inSpace ? await getTenantOwnerUserId(client) : ctx.identity.user.id;
+        if (actorUserId === null) return [];
+        const runs = await listProjectAgentRuns(client, { projectItemId, actorUserId, limit });
+        const projected = await projectRows(client, runs, ctx.identity.user.locale);
+        return inSpace ? projected.map(withoutCosts) : projected;
       },
       { isolation: "repeatable_read" },
     );

@@ -161,6 +161,8 @@ public struct NoteEditorState: Equatable, Sendable {
     public var caretMark: NoteEditorMark?
     /// The deepest indent a block may have.
     public var maxIndent: Int
+    /// The member can only read the space the page is in: the page offers no edit.
+    public var readOnly: Bool
     /// Whether `undo` has an edit of this editor to take back, and `redo` one to repeat.
     public var canUndo: Bool
     public var canRedo: Bool
@@ -181,6 +183,7 @@ public struct NoteEditorState: Equatable, Sendable {
         caretRequest: Int = 0,
         caretMark: NoteEditorMark? = nil,
         maxIndent: Int,
+        readOnly: Bool = false,
         canUndo: Bool = false,
         canRedo: Bool = false,
         path: [NoteEditorPathStep] = []
@@ -198,6 +201,7 @@ public struct NoteEditorState: Equatable, Sendable {
         self.caretRequest = caretRequest
         self.caretMark = caretMark
         self.maxIndent = maxIndent
+        self.readOnly = readOnly
         self.canUndo = canUndo
         self.canRedo = canRedo
         self.path = path
@@ -213,7 +217,8 @@ public indirect enum NoteEditorAction: Equatable, Sendable {
     case typing(NoteEditorTyping)
     case blocks(NoteEditorBlockEdit)
     case tapBelow
-    case setTitle(String)
+    /// Names the page. `shown` is the title the person began to type over, passed when the page has another one by now.
+    case setTitle(String, shown: String? = nil)
     /// Writes a waiting change now, as the editor goes away.
     case flush
     /// The Markdown the owner of a note kept as text holds now, which may have changed elsewhere: shown in place
@@ -288,8 +293,9 @@ public enum NoteEditorEffect: Equatable, Sendable {
     case openPage(pageId: String, title: String, focusTitle: Bool)
     /// No word around the cursor: the format applies to the text typed next at this place.
     case pendingMark(NoteEditorMark)
-    /// A note kept as text by its owner changed; the owner saves the Markdown.
-    case textChanged(String)
+    /// A note kept as text by its owner changed; the owner saves the Markdown. `shown` is the owner's text it was typed
+    /// over, when the owner has another one by now.
+    case textChanged(String, shown: String? = nil)
     /// The page is gone for the server, deleted or hidden because the app module that owns it was switched off: the
     /// screen leaves the stack on its own.
     case close

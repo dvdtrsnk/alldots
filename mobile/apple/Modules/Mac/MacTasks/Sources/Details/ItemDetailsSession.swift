@@ -6,7 +6,7 @@ import MacKit
 /// The store of the details of a task or an event with what the person is typing into their fields. A typed text
 /// reaches the shared model when its field is left or the details go away. A change of an occurrence of a repeating
 /// event that the shared model holds back is asked about, also when the details are already closed; the field keeps the
-/// typed text while the question is open and after it was cancelled.
+/// typed text while the question is open and, as long as the details are shown, after it was cancelled.
 @MainActor
 final class ItemDetailsSession: ObservableObject {
 
@@ -14,18 +14,23 @@ final class ItemDetailsSession: ObservableObject {
     enum Field: CaseIterable, Hashable {
 
         case title, place
+        /// The person's own note on an event of a shared project.
+        case privateNote
 
         var value: KeyPath<ItemDetailsState, String> {
             switch self {
             case .title: \.title
             case .place: \.place
+            case .privateNote: \.privateNote
             }
         }
 
-        func edit(_ text: String) -> ItemDetailsAction {
+        /// `shown` is what the field showed when typing began, when the item holds something else by now.
+        func edit(_ text: String, shown: String?) -> ItemDetailsAction {
             switch self {
-            case .title: .setTitle(text)
-            case .place: .setPlace(text)
+            case .title: .setTitle(text, shown: shown)
+            case .place: .setPlace(text, shown: shown)
+            case .privateNote: .setPrivateNote(text)
             }
         }
     }
@@ -40,6 +45,8 @@ final class ItemDetailsSession: ObservableObject {
     weak var window: NSWindow?
     /// The typed texts the shared model does not hold yet.
     @Published private(set) var drafts: [Field: String] = [:]
+    /// What each field with a draft showed when its person began to type.
+    private var shown: [Field: String] = [:]
     /// Set by a skip to the next date until the date moves or something else is changed, so that its refusal is
     /// explained in its own words.
     @Published private(set) var isSkipping = false
@@ -70,7 +77,10 @@ final class ItemDetailsSession: ObservableObject {
     /// The text `field` shows: what the person typed and has not had written yet, else what the shared model holds.
     func text(_ field: Field) -> String { drafts[field] ?? store.currentState[keyPath: field.value] }
 
-    func type(_ text: String, into field: Field) { drafts[field] = text }
+    func type(_ text: String, into field: Field) {
+        if drafts[field] == nil { shown[field] = self.text(field) }
+        drafts[field] = text
+    }
 
     /// Sends the text typed into `field`, which was just left, when it changed.
     func leave(_ field: Field) {
@@ -90,11 +100,12 @@ final class ItemDetailsSession: ObservableObject {
         store.send(action)
     }
 
-    /// Sends the note as it is after each change. The notice of a change that failed stays while the person writes on.
-    /// The editor can hand over its last change after the details went away; they then live on until it is written.
-    func write(note: String) {
+    /// Sends the note as it is after each change, `shown` being the one it was typed over when the item has another.
+    /// The notice of a change that failed stays while the person writes on. The editor can hand over its last change
+    /// after the details went away; they then live on until it is written.
+    func write(note: String, shown: String? = nil) {
         guard !isDeleted else { return }
-        store.send(.setDescription(note))
+        store.send(.setDescription(note, shown: shown))
         if isLeaving { linger() }
     }
 
@@ -145,13 +156,24 @@ private extension ItemDetailsSession {
     /// The end of the app waits for the writes, too.
     func keep() -> Task<Void, Never> {
         MacPageWork.shared.keep(
-            while: { self.isAsking || self.store.currentState.askingScope || self.store.currentState.saving },
-            isRefused: { self.store.currentState.notice != nil }
+            while: {
+                let state = self.store.currentState
+                return self.isAsking || state.askingScope || state.saving || state.move.isBeingMade
+                    || state.bring?.phase == .bringing
+            },
+            isRefused: {
+                let state = self.store.currentState
+                return state.notice != nil || state.bindingRefused || state.move.isRefused
+            }
         )
     }
 
-    /// Sends every typed change in turn and tells whether all of them were written; it stops at one that is held back.
-    func submitAll() -> Bool { Field.allCases.allSatisfy { !submit($0) } }
+    /// Sends every typed change in turn, or those after `last`, and tells whether all of them were written; it stops at
+    /// one that is held back.
+    func submitAll(after last: Field? = nil) -> Bool {
+        let fields = last.map { last in Array(Field.allCases.drop { $0 != last }.dropFirst()) } ?? Field.allCases
+        return fields.allSatisfy { !submit($0) }
+    }
 
     /// Sends the text typed into `field` when it differs from the shared model's and tells whether the model holds it
     /// back to ask whom it is for.
@@ -159,11 +181,12 @@ private extension ItemDetailsSession {
         if waiting == field { return true }
         guard !isDeleted else { return false }
         guard let typed = drafts[field] else { return false }
-        guard typed != store.currentState[keyPath: field.value] else {
+        let current = store.currentState[keyPath: field.value]
+        guard typed != current else {
             drafts[field] = nil
             return false
         }
-        send(field.edit(typed))
+        send(field.edit(typed, shown: shown[field].flatMap { $0 == current ? nil : $0 }))
         guard store.currentState.askingScope else {
             drafts[field] = nil
             return false
@@ -181,9 +204,9 @@ private extension ItemDetailsSession {
             store.send(scope.map(ItemDetailsAction.applyScope) ?? .cancelScope)
             let field = waiting
             waiting = nil
-            guard scope != nil else { return }
-            if let field { drafts[field] = nil }
-            if isLeaving || isEnding, !submitAll() { askScope() }
+            if let field, scope != nil || isLeaving { drafts[field] = nil }
+            // A cancelled change is not sent again, and those that waited behind it still go.
+            if isLeaving || isEnding, !submitAll(after: scope == nil ? field : nil) { askScope() }
         }
     }
 }
@@ -193,12 +216,14 @@ private extension ItemDetailsAction {
     /// Whether the action writes something, unlike one that only reads or shows.
     var isChange: Bool {
         switch self {
-        case .retry, .dismissNotice, .loadChoices, .searchProjects, .loadSubtasks, .openPerson, .cancelScope: false
+        case .retry, .dismissNotice, .loadChoices, .searchProjects, .searchOwnPeople, .loadSubtasks, .openPerson, .cancelScope,
+             .loadShareProjects, .dismissShareRefusal, .dismissMergeRefusal, .dismissMove, .dismissBring: false
         case .setTitle, .toggleDone, .skip, .setDescription, .setPlace, .setFlagged, .setReminder, .setDate, .setTimed,
              .setEnded, .setTimeFrom, .setTimeTo, .setAllDay, .setRepeat, .setRepeatRule, .skipOccurrence, .setHabit,
              .setSeriesEnd, .applyScope, .selectProject, .togglePerson, .removeFile, .unlink, .relink, .setStart,
              .setEnd, .setAlert, .setTravel, .setUrl, .selectCalendar, .delete, .deleteFollowing, .answerAttendance,
-             .invite, .removeAttendee, .addSubtask, .toggleSubtask: true
+             .invite, .removeAttendee, .addSubtask, .toggleSubtask, .setAssignees, .setResponse, .setPrivateNote,
+             .setInMyDay, .shareToSpace, .acceptMerge, .dismissMerge, .confirmMove, .confirmBring, .linkOnlyForMe: true
         }
     }
 }

@@ -7,6 +7,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { z } from "zod";
 import { createUser } from "../../auth/usersStore.js";
 import { createChokePoint } from "../../chokePoint/chokePoint.js";
+import { getItemById } from "../../chokePoint/itemsStore.js";
 import { storeCredential } from "../../credentials/externalCredentialsStore.js";
 import { withTransaction } from "../../db/pool.js";
 import { ConflictError, NotFoundError, ValidationError } from "../../errors.js";
@@ -469,6 +470,28 @@ describe("the attendance of a synced Event", () => {
         },
       ]);
       expect((await invitations())[0]?.properties.status).toBe("accepted");
+    });
+
+    it("shows and answers an occurrence set back to its series by its item", async () => {
+      const fake = provider();
+      const { series, override } = gymSeries();
+      const accountItemId = await syncedAccount(fake, [series, override]);
+      const seriesId = await eventId("Gym", "2026-11-26");
+      const itemId = await eventId("Gym", "2026-12-03");
+      fake.deleteEvent("work", override.remoteId);
+      await runInTenant(tenant, () =>
+        handleCalendarAccountSyncTask(runtime, { accountItemId }, { adapters: fake.registry() }),
+      );
+      const { eventsDatabaseId } = await ids();
+      const item = await inTenant((client) => getItemById(client, eventsDatabaseId, itemId));
+      expect(item).toMatchObject({ deletedAt: null, properties: { occurrenceDate: "2026-12-03" } });
+      expect(item?.properties.recurrenceId ?? null).toBeNull();
+
+      expect((await attendanceOf(itemId)).body).toEqual((await attendanceOf(`${seriesId}@2026-12-03`)).body);
+      expect(await respond(itemId, { response: "tentative", onlyOccurrence: true })).toMatchObject({ status: 202 });
+      expect((await respondJobs()).map((job) => job.payload)).toMatchObject([
+        { response: "tentative", recurrenceId: "2026-12-03T07:30" },
+      ]);
     });
 
     it("gives up an occurrence's answer without withdrawing the invitation's", async () => {

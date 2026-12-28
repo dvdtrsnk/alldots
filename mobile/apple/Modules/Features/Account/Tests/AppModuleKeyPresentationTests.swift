@@ -62,7 +62,9 @@ final class AppModuleKeyPresentationTests: XCTestCase {
         "appBlocking.choices.footer", "appBlocking.saveFailed", "appBlocking.setup.header", "appBlocking.setup.step1",
         "appBlocking.setup.step2", "appBlocking.setup.step3", "appBlocking.stats.header", "appBlocking.stats.pauses",
         "appBlocking.stats.resisted", "appBlocking.stats.time", "appBlocking.stats.unavailable",
-        "appBlocking.stats.footer"
+        "appBlocking.stats.footer", "appBlocking.return.title", "appBlocking.return.off", "appBlocking.return.footer",
+        "appBlocking.allowSkip.title", "appBlocking.allowSkip.footer", "appBlocking.shortcut.add",
+        "appBlocking.shortcut.addManual", "appBlocking.shortcut.recognised", "appBlocking.shortcut.footer"
     ]
 
     private func czechBundle() throws -> Bundle {

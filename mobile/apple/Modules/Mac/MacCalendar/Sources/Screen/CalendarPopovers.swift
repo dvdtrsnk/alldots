@@ -48,7 +48,7 @@ struct CalendarPopovers: View {
                 Group {
                     if item.hasDetails {
                         CalendarEditorHolder(item: item, board: board, calendars: calendars, models: models)
-                            .id(item.key)
+                            .id([item.key, item.spaceId ?? ""])
                     } else {
                         CalendarFactView(item: item)
                     }
@@ -225,7 +225,7 @@ struct CalendarNewItemHost: View {
             .frame(width: 0, height: 0)
             .observing(store) { [weak board, form] effect in
                 switch effect {
-                case .created(let id): board?.created(id, by: form)
+                case .created(let id, _): board?.created(id, by: form)
                 }
             }
             .onChange(of: store.state.phase) { board.reopenRefused() }

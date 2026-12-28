@@ -6,7 +6,7 @@
 import type { PoolClient } from "pg";
 import { z } from "zod";
 import type { SempMessageRef } from "@alldots/shared";
-import { getTenantUserLocale } from "../auth/usersStore.js";
+import { getTenantLocale } from "../auth/usersStore.js";
 import { EVENTS_MODULE_ID, TRANSCRIPTS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
 import { getSystemTimezone } from "../systemSettings.js";
 import { resolveTranscriptDisplayName } from "./transcriptDisplayName.js";
@@ -163,7 +163,7 @@ async function readTranscriptDisplayNames(
     [ids, TRANSCRIPTS_MODULE_ID, EVENTS_MODULE_ID],
   );
   if (rows.length === 0) return names;
-  const locale = (await getTenantUserLocale(client)) ?? "cs";
+  const locale = (await getTenantLocale(client)) ?? "cs";
   const zone = await getSystemTimezone(client);
   for (const row of rows) {
     names.set(
@@ -187,7 +187,7 @@ async function readTranscriptView(client: PoolClient, itemId: string): Promise<T
   const row = await readTranscriptRow(client, itemId);
   if (!row) return null;
   if (!row.deletedAt) {
-    const detail = await readTranscriptDetail(client, itemId, (await getTenantUserLocale(client)) ?? "cs");
+    const detail = await readTranscriptDetail(client, itemId, (await getTenantLocale(client)) ?? "cs");
     return {
       state: "active",
       displayName: detail.displayName,

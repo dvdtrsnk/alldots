@@ -4,11 +4,14 @@ import SwiftUI
 
 /// One thread: who it is with and which company and project it belongs to, the messages (the last one open, a body the
 /// server holds only at the mail provider fetched when its message opens), the tasks made from it, the reply Semp
-/// prepared and the buttons to answer it. Flagging, archiving and deleting sit in the toolbar.
+/// prepared and the buttons to answer it. Flagging, archiving and deleting sit in the toolbar. A person who may edit a
+/// shared project can add the thread to it, and make tasks and copy attachments there.
 struct MailThreadScreen: View {
 
     // MARK: - Dependencies
     @StateObject private var viewModel: MailThreadViewModel
+    /// True until the sheet of the choice of a project has left the screen, not only until the state closed it.
+    @State private var isPickerOnScreen = false
 
     // MARK: - State
     @Environment(\.dismiss)
@@ -29,8 +32,20 @@ struct MailThreadScreen: View {
                 Text("mail.failure.title", bundle: .module),
                 isPresented: actionFailed,
                 actions: { dismissButton },
-                message: { Text(MailRefusal.actionMessage(for: viewModel.state.actionRefusal)) }
+                message: { Text(verbatim: failureMessage) }
             )
+            .sheet(
+                isPresented: sheet(viewModel.state.space.picker != nil, close: .closePicker),
+                onDismiss: { isPickerOnScreen = false }
+            ) {
+                MailSpacePickerSheet(state: viewModel.state.space) { viewModel.send(.space($0)) }
+            }
+            .sheet(isPresented: sheet(viewModel.state.space.taskForm != nil, close: .closeTaskForm)) {
+                MailSpaceTaskSheet(state: viewModel.state.space) { viewModel.send(.space($0)) }
+            }
+            .onChange(of: viewModel.state.space.picker != nil) { _, isOpen in
+                if isOpen { isPickerOnScreen = true }
+            }
             .onChange(of: viewModel.closeRequests) { dismiss() }
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier(MailIdentifiers.threadScreen)
@@ -55,10 +70,10 @@ private extension MailThreadScreen {
     var thread: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: Theme.Spacing.medium) {
-                MailThreadHeader(state: viewModel.state)
+                MailThreadHeader(state: viewModel.state) { viewModel.send($0) }
                 VStack(spacing: 0) {
                     ForEach(viewModel.state.messages) { message in
-                        MailMessageCard(message: message) { viewModel.send($0) }
+                        card(message)
                             .accessibilityElement(children: .contain)
                             .accessibilityIdentifier(MailIdentifiers.messagePrefix + message.emailId)
                         if message.id != viewModel.state.messages.last?.id { Divider().padding(.leading, 62) }
@@ -71,6 +86,7 @@ private extension MailThreadScreen {
                     open: { viewModel.send(.open(.task(taskId: $0))) },
                     add: { viewModel.send(.addTask) }
                 )
+                MailSpaceTaskSection(state: viewModel.state.space) { viewModel.send($0) }
                 if viewModel.state.draft != nil || viewModel.state.sentFrom != nil {
                     MailSempDraftCard(state: viewModel.state) { viewModel.send($0) }
                 }
@@ -79,8 +95,38 @@ private extension MailThreadScreen {
             .padding(.bottom, Theme.Spacing.large)
         }
         .background(Theme.Colors.groupedBackground)
+        .alert(
+            Text(verbatim: viewModel.state.space.question?.title ?? ""),
+            isPresented: shareAsked,
+            presenting: viewModel.state.space.question,
+            actions: { _ in shareButtons },
+            message: { Text(verbatim: $0.message) }
+        )
         .refreshesInBackground { await viewModel.refresh() }
         .safeAreaInset(edge: .bottom) { if viewModel.state.canReply { replyBar } }
+    }
+
+    func card(_ message: MailMessageItem) -> some View {
+        MailMessageCard(
+            message: message,
+            toggle: { viewModel.send(.toggleMessage(emailId: message.emailId)) },
+            loadBody: { viewModel.send(.loadBody(emailId: message.emailId)) },
+            attachment: { file in attachment(file, of: message) }
+        )
+    }
+
+    func attachment(_ file: MailAttachmentItem, of message: MailMessageItem) -> some View {
+        MailAttachmentRow(
+            file: file,
+            copyTargets: viewModel.state.space.targets,
+            save: { viewModel.send(.saveAttachment(emailId: message.emailId, attachmentId: file.attachmentId)) },
+            copy: { project in
+                viewModel.send(.copyAttachment(
+                    emailId: message.emailId, attachmentId: file.attachmentId, project: project
+                ))
+            },
+            open: { viewModel.send(.open($0)) }
+        )
     }
 
     var replyBar: some View {
@@ -132,8 +178,30 @@ private extension MailThreadScreen {
         ) { viewModel.send(.move(move)) }
     }
 
+    @ViewBuilder var shareButtons: some View {
+        Button { viewModel.send(.space(MailShareChoice.add.action)) } label: { Text("mail.space.confirm.add", bundle: .module) }
+        Button(role: .cancel) { viewModel.send(.space(MailShareChoice.cancel.action)) } label: {
+            Text("common.cancel", bundle: .module)
+        }
+    }
+
     var dismissButton: some View {
         Button(role: .cancel) { viewModel.send(.dismissFailure) } label: { Text("state.ok", bundle: .module) }
+    }
+
+    /// The question waits until the sheet of the choice is gone: an alert shown over a closing sheet is dropped.
+    var shareAsked: Binding<Bool> {
+        Binding(get: { viewModel.state.space.question != nil && !isPickerOnScreen }, set: { _ in })
+    }
+
+    /// Why what the person did failed: the reason of a write into a space, else the one of the thread's own action.
+    var failureMessage: String {
+        viewModel.state.space.failure?.message ?? MailRefusal.actionMessage(for: viewModel.state.actionRefusal)
+    }
+
+    /// A sheet the shared state holds open while `isOpen`; closing it by hand sends `close`.
+    func sheet(_ isOpen: Bool, close: MailThreadSpaceAction) -> Binding<Bool> {
+        Binding(get: { isOpen }, set: { if !$0 { viewModel.send(.space(close)) } })
     }
 
     var actionFailed: Binding<Bool> {
@@ -147,6 +215,17 @@ private extension MailThreadScreen {
         MailThreadScreen(
             viewModel: MailThreadViewModel(
                 model: ScriptedMailThreadScreenModel(state: PreviewMail.thread),
+                router: PreviewMailRouter()
+            )
+        )
+    }
+}
+
+#Preview("Linked to a space") {
+    NavigationStack {
+        MailThreadScreen(
+            viewModel: MailThreadViewModel(
+                model: ScriptedMailThreadScreenModel(state: PreviewMail.linkedThread),
                 router: PreviewMailRouter()
             )
         )

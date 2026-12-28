@@ -2025,6 +2025,54 @@
         }
       }
     },
+    "project.lost %@" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "„%@“ někdo smazal, nebo už s tebou není sdílený."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%@” was deleted or is no longer shared with you."
+          }
+        }
+      }
+    },
+    "project.lost.done" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rozumím"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "OK"
+          }
+        }
+      }
+    },
+    "project.lost.unnamed" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tenhle projekt někdo smazal, nebo už s tebou není sdílený."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This project was deleted or is no longer shared with you."
+          }
+        }
+      }
+    },
     "reminder.bedtime.body" : {
       "localizations" : {
         "cs" : {
@@ -2385,6 +2433,38 @@
         }
       }
     },
+    "sync.reason.inboxCardInSpace" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Karta položky je potvrzená do sdíleného projektu, takže položku nejde změnit. Uprav to, co z karty v projektu vzniklo."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Its card is confirmed into a shared project, so the item can't be changed. Change what the card made in the project instead."
+          }
+        }
+      }
+    },
+    "sync.reason.inboxCardEnteringSpace" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Karta položky se ještě ukládala do sdíleného projektu."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Its card was still being saved to a shared project."
+          }
+        }
+      }
+    },
     "sync.reason.unauthorized" : {
       "localizations" : {
         "cs" : {
@@ -2433,6 +2513,38 @@
         }
       }
     },
+    "sync.refused.mine" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tvoje změna: %1$@"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Your change: %1$@"
+          }
+        }
+      }
+    },
+    "sync.refused.nothing" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "prázdné"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "empty"
+          }
+        }
+      }
+    },
     "sync.refused.done" : {
       "localizations" : {
         "cs" : {
@@ -2461,6 +2573,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Try again"
+          }
+        }
+      }
+    },
+    "sync.refused.theirs" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Teď: %1$@"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Now: %1$@"
           }
         }
       }

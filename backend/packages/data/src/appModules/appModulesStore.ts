@@ -1,5 +1,5 @@
 import type { PoolClient } from "pg";
-import { getTenantUserId } from "../auth/usersStore.js";
+import { getTenantOwnerUserId } from "../auth/usersStore.js";
 import { ForbiddenError } from "../errors.js";
 import { getDatabasesByModuleIds } from "../chokePoint/databasesStore.js";
 import { requireAffectedRows, runAfterCommit, type Queryable } from "../db/pool.js";
@@ -51,13 +51,13 @@ export async function requireAppModuleOn(client: PoolClient, key: AppModuleKey):
   }
 }
 
-/** One row per catalog key, off. An existing row keeps its value. */
-export async function seedAppModules(client: PoolClient): Promise<void> {
+/** One row per catalog key, off unless `enabled` names it. An existing row keeps its value. */
+export async function seedAppModules(client: PoolClient, enabled: readonly AppModuleKey[] = []): Promise<void> {
   await client.query(
     `INSERT INTO tenant_app_modules (module_key, enabled)
-     SELECT catalog.module_key, false FROM unnest($1::text[]) AS catalog(module_key)
+     SELECT catalog.module_key, catalog.module_key = ANY($2::text[]) FROM unnest($1::text[]) AS catalog(module_key)
      ON CONFLICT (tenant_id, module_key) DO NOTHING`,
-    [APP_MODULES.map(({ key }) => key)],
+    [APP_MODULES.map(({ key }) => key), enabled],
   );
 }
 
@@ -67,7 +67,7 @@ export async function seedAppModules(client: PoolClient): Promise<void> {
  * every named row exists and is then locked, and the value compared against is the one this call overwrites. After
  * commit, a call that changed a value announces it once (`appModules`, `overview`) and sends one `schema`
  * invalidation per database of each changed app module (none for an app module that owns no database). When a changed
- * app module owns a database, it also refreshes the badge of the tenant's user (the pending approvals it counts leave
+ * app module owns a database, it also refreshes the badge of the tenant's owner (the pending approvals it counts leave
  * out those of a disabled app module): a `badgeCounts` invalidation and the device badge job, queued in the same
  * transaction. A changed `transcripts` value also queues, in the same transaction, the recompute of the last contact of
  * the people a transcript names (it counts transcripts only while that app module is on). A call that changes nothing,
@@ -114,7 +114,7 @@ export async function setAppModules(client: PoolClient, patch: AppModulesPatch):
     // The pending approvals that the badge counts, on the device and in the app, leave out those of a disabled app
     // module, so a switch of an app module that owns a database changes the badge. One that owns none changes no approval.
     if (changed.some(({ databaseModuleIds }) => databaseModuleIds.length > 0)) {
-      const userId = await getTenantUserId(client);
+      const userId = await getTenantOwnerUserId(client);
       if (userId !== null) {
         await enqueueBadgeRefresh(client, userId);
         publishBadgeCountsInvalidation(client, userId);

@@ -24,7 +24,7 @@ import {
   enqueueTranscriptionJob,
   ensureItemAutomation,
   findIdempotentReplay,
-  getTenantUserId,
+  getActiveMemberOrOwnerUserId,
   getItemById,
   getSystemTimezone,
   getDatabaseByModuleId,
@@ -259,6 +259,9 @@ async function runCreateStep({
 }: TranscriptionSourceContext): Promise<string | null> {
   return withTransaction(pool, async (client) => {
     const source = await lockItemById(client, filesDatabaseId, fileItemId);
+    // A recording shown with a health record is never sent to a provider from the shared project.
+    const copy = await client.query<{ copy: boolean }>("SELECT is_health_copy($1::uuid) AS copy", [fileItemId]);
+    if (copy.rows[0]?.copy) return null;
     if (source && Object.hasOwn(source.computed, TRANSCRIPTION_CREATE_COMPUTED_KEY))
       return requireTranscriptId(source, fileItemId);
     const transcripts = await getDatabaseByModuleId(client, TRANSCRIPTS_MODULE_ID);
@@ -837,7 +840,8 @@ function isBudgetRejection(err: unknown): boolean {
  * Records a failed attempt in one transaction. While retries remain only `item_automation.error`
  * is written. A permanent failure also sets `status = error`, writes one `automation_error`
  * notification keyed by the cumulative attempt count (replay-safe) and raises the `transcription`
- * problem. A `done` transcript records the failure in `item_automation` only. Missing or trashed
+ * problem, both for the user who created the recording while they are an active member and else for the tenant's
+ * owner. A `done` transcript records the failure in `item_automation` only. Missing or trashed
  * targets mark an unlocked automation `error`/`deleted`.
  */
 async function recordTranscriptionFailure(
@@ -881,9 +885,9 @@ async function recordTranscriptionFailure(
     },
     { allowedSystemKeys: ["status"], systemOwnerProcess: TRANSCRIPTION_OWNER_PROCESS },
   );
-  const userId = await getTenantUserId(client);
+  const userId = await getActiveMemberOrOwnerUserId(client, source.createdBy);
   if (!userId) {
-    logger.warn({ transcriptId }, "No user to notify about a permanent transcription failure");
+    logger.warn({ transcriptId }, "No recipient to notify about a permanent transcription failure");
     return "recorded";
   }
   await writeNotification(client, {

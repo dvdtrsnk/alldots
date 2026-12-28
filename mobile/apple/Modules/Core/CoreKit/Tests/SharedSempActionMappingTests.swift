@@ -77,6 +77,9 @@ final class SharedSempActionMappingTests: XCTestCase {
                 as? SharedSDK.SempThreadActionDismissAttachment)?.key,
             "k"
         )
+        let handoff = SharedSempThreadScreenModel.action(.open(.handoffRun(messageId: "h")))
+            as? SharedSDK.SempThreadActionOpenHandoffRun
+        XCTAssertEqual(handoff?.messageId, "h")
         let run = SharedSempThreadScreenModel.action(.open(.run(runId: "r", messageId: nil)))
             as? SharedSDK.SempThreadActionOpenRun
         XCTAssertEqual(run?.runId, "r")
@@ -88,6 +91,17 @@ final class SharedSempActionMappingTests: XCTestCase {
         XCTAssertTrue(SharedSempThreadScreenModel.action(.open(.status)) is SharedSDK.SempThreadActionOpenStatus)
         XCTAssertTrue(SharedSempThreadScreenModel.action(.open(.history)) is SharedSDK.SempThreadActionOpenHistory)
         XCTAssertTrue(SharedSempThreadScreenModel.action(.open(.newChat)) is SharedSDK.SempThreadActionOpenNewChat)
+    }
+
+    func testTheProposalActionsMapToTheirKotlinActions() {
+        XCTAssertTrue(
+            SharedSempProjectAgentScreenModel.action(.acceptProposal)
+                is SharedSDK.SempProjectAgentActionAcceptProposal
+        )
+        XCTAssertTrue(
+            SharedSempProjectAgentScreenModel.action(.discardProposal)
+                is SharedSDK.SempProjectAgentActionDiscardProposal
+        )
     }
 
     func testTheOtherActionsMapToTheirKotlinActions() {

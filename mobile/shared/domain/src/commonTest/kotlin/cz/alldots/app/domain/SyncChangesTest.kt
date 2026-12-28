@@ -48,4 +48,48 @@ class SyncChangesTest {
         runCurrent()
         assertEquals(1, received)
     }
+
+    @Test fun `a raise in a tenant reaches the collectors of that tenant only`() = runTest {
+        val changes = SyncChanges()
+        val tenants = listOf(Tenant.Personal, Tenant.Space("a"), Tenant.Space("b"))
+        val received = tenants.associateWith { 0 }.toMutableMap()
+        tenants.forEach { tenant ->
+            backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+                changes.changes(SyncTopic.ITEMS, tenant).collect { received[tenant] = received.getValue(tenant) + 1 }
+            }
+        }
+        runCurrent()
+
+        changes.raise(setOf(SyncTopic.ITEMS), Tenant.Space("a"))
+        runCurrent()
+        assertEquals(mapOf(Tenant.Personal to 0, Tenant.Space("a") to 1, Tenant.Space("b") to 0), received)
+
+        changes.raise(setOf(SyncTopic.ITEMS))
+        changes.raise(setOf(SyncTopic.CALENDAR), Tenant.Space("b"))
+        runCurrent()
+        assertEquals(mapOf(Tenant.Personal to 1, Tenant.Space("a") to 1, Tenant.Space("b") to 0), received)
+    }
+
+    @Test fun `a screen of every space follows the raises of any space and not the personal tenant`() = runTest {
+        val changes = SyncChanges()
+        var calendar = 0
+        var items = 0
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            changes.changesOfSpaces(SyncTopic.CALENDAR).collect { calendar += 1 }
+        }
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            changes.changesOfSpaces(SyncTopic.ITEMS).collect { items += 1 }
+        }
+        runCurrent()
+
+        changes.raise(setOf(SyncTopic.CALENDAR), Tenant.Space("a"))
+        runCurrent()
+        changes.raise(setOf(SyncTopic.CALENDAR, SyncTopic.ITEMS), Tenant.Space("b"))
+        runCurrent()
+        changes.raise(setOf(SyncTopic.CALENDAR, SyncTopic.ITEMS))
+        runCurrent()
+
+        assertEquals(2, calendar)
+        assertEquals(1, items)
+    }
 }

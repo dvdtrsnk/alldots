@@ -40,7 +40,8 @@ private extension InboxViewModel {
 
     func route(_ effect: InboxEffect) {
         switch effect {
-        case .openItem(let databaseKey, let itemId): router.showItem(databaseKey: databaseKey, itemId: itemId)
+        case .openItem(let databaseKey, let itemId, let spaceId):
+            router.showItem(databaseKey: databaseKey, itemId: itemId, spaceId: spaceId)
         }
     }
 }

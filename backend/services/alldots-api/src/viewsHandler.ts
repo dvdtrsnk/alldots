@@ -1,3 +1,4 @@
+import { withCalendarLocks } from "@alldots/data";
 import type { Pool } from "pg";
 import type { GenericApplicationPort } from "@alldots/shared";
 import type { RouteDefinition } from "./adapter/routeTable.js";
@@ -22,6 +23,7 @@ export function createViewRoutes(service: GenericApplicationPort, pool: Pool): R
     {
       method: "GET",
       path: "/api/views",
+      space: "read",
       handler: async (ctx) => {
         const query = requestUrl(ctx.req.url).searchParams;
         const page = await dispatchGenericOperation(service, "view.list", restActor(ctx.identity.user.id), {
@@ -34,6 +36,7 @@ export function createViewRoutes(service: GenericApplicationPort, pool: Pool): R
     {
       method: "GET",
       path: "/api/views/:id",
+      space: "read",
       handler: async (ctx) => {
         const viewId = requireUuidParam(ctx.params, "id");
         const view = await dispatchGenericOperation(service, "view.get", restActor(ctx.identity.user.id), { viewId });
@@ -43,6 +46,7 @@ export function createViewRoutes(service: GenericApplicationPort, pool: Pool): R
     {
       method: "POST",
       path: "/api/databases/:id/views",
+      space: "write",
       handler: async (ctx) => {
         const databaseId = requireUuidParam(ctx.params, "id");
         const body = requireJsonObjectBody(ctx.body);
@@ -59,6 +63,7 @@ export function createViewRoutes(service: GenericApplicationPort, pool: Pool): R
     {
       method: "PATCH",
       path: "/api/views/:id",
+      space: "write",
       handler: async (ctx) => {
         const viewId = requireUuidParam(ctx.params, "id");
         const body = requireJsonObjectBody(ctx.body);
@@ -76,6 +81,7 @@ export function createViewRoutes(service: GenericApplicationPort, pool: Pool): R
     {
       method: "DELETE",
       path: "/api/views/:id",
+      space: "write",
       handler: async (ctx) => {
         const viewId = requireUuidParam(ctx.params, "id");
         const actor = restActor(ctx.identity.user.id);
@@ -88,6 +94,7 @@ export function createViewRoutes(service: GenericApplicationPort, pool: Pool): R
     {
       method: "PUT",
       path: "/api/views/:id/items/:itemId",
+      space: "write",
       handler: async (ctx) => {
         const viewId = requireUuidParam(ctx.params, "id");
         const itemId = requireUuidParam(ctx.params, "itemId");
@@ -103,6 +110,7 @@ export function createViewRoutes(service: GenericApplicationPort, pool: Pool): R
     {
       method: "PATCH",
       path: "/api/views/:id/items/:itemId",
+      space: "write",
       handler: async (ctx) => {
         const viewId = requireUuidParam(ctx.params, "id");
         const itemId = requireUuidParam(ctx.params, "itemId");
@@ -118,6 +126,7 @@ export function createViewRoutes(service: GenericApplicationPort, pool: Pool): R
     {
       method: "DELETE",
       path: "/api/views/:id/items/:itemId",
+      space: "write",
       handler: async (ctx) => {
         const viewId = requireUuidParam(ctx.params, "id");
         const itemId = requireUuidParam(ctx.params, "itemId");
@@ -131,6 +140,7 @@ export function createViewRoutes(service: GenericApplicationPort, pool: Pool): R
     {
       method: "POST",
       path: "/api/views/:id/query",
+      space: "read",
       handler: async (ctx) => {
         const viewId = requireUuidParam(ctx.params, "id");
         const body = requireJsonObjectBody(ctx.body);
@@ -145,7 +155,9 @@ export function createViewRoutes(service: GenericApplicationPort, pool: Pool): R
           includeCount: body.includeCount,
           q: body.q,
         });
-        return { status: 200, body: await toItemQueryEnvelope(pool, result) };
+        const envelope = await toItemQueryEnvelope(pool, result);
+        const items = await withCalendarLocks(pool, ctx.identity.user.id, envelope.items);
+        return { status: 200, body: { ...envelope, items } };
       },
     },
   ];

@@ -12,7 +12,7 @@ final class ServerEnvironmentMenuTests: XCTestCase {
     @MainActor
     func testTheAuthRouterOpensTheDebugMenuSheet() async throws {
         let models = SignedInModels()
-        let window = try SceneWindow()
+        let window = try SceneWindow(closedAfter: self)
         let scene = AppComposition(models: models)
         try await window.show(AppScene(composition: scene))
         try await eventually { scene.navigation.stack(for: .overview) != nil }
@@ -31,7 +31,7 @@ final class ServerEnvironmentMenuTests: XCTestCase {
         let models = SignedInModels()
         let guardModel = ScriptedWakeGuardScreenModel(state: WakeGuardState())
         models.scriptedWakeGuard = guardModel
-        let window = try SceneWindow()
+        let window = try SceneWindow(closedAfter: self)
         let scene = AppComposition(models: models)
         try await window.show(AppScene(composition: scene))
         try await eventually { scene.navigation.stack(for: .overview) != nil }

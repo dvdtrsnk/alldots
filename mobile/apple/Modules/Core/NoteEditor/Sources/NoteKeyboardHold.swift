@@ -133,6 +133,18 @@ extension EnvironmentValues {
     }
 }
 
+// MARK: - View
+extension View {
+
+    /// Keeps the keyboard up with `hold` while editing in the view moves from one of `viewModel`'s blocks to another.
+    @MainActor
+    func noteKeyboardHeld(by hold: NoteKeyboardHold, for viewModel: NoteEditorViewModel) -> some View {
+        background { NoteKeyboardHoldField(hold: hold) }
+            .environment(\.noteKeyboardHold, hold)
+            .onAppear { viewModel.willMoveEditing = { hold.holdForMove() } }
+    }
+}
+
 // MARK: - Field
 /// The hidden field the keyboard is held with.
 struct NoteKeyboardHoldField: View {

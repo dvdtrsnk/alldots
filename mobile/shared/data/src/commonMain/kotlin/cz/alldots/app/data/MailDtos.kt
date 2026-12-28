@@ -151,7 +151,30 @@ internal data class MailThreadDetailDto(
     val links: MailThreadLinksDto = MailThreadLinksDto(),
     val messages: List<MailMessageDto> = emptyList(),
     val tasks: List<MailTaskDto> = emptyList(),
+    val spaceProject: MailSpaceProjectDto? = null,
+    val spaceProjects: List<MailSpaceProjectDto>? = null,
+    val suggestedProject: MailSpaceProjectDto? = null,
 )
+
+@Serializable
+internal data class MailSpaceProjectDto(val spaceId: String, val projectId: String)
+
+@Serializable
+internal data class MailSharePreviewAnswerDto(val preview: MailSharePreviewDto)
+
+@Serializable
+internal data class MailSharePreviewDto(
+    val messages: Int,
+    val attachments: Int,
+    val attachmentBytes: Long,
+    val attachmentsKnown: Boolean,
+)
+
+@Serializable
+internal data class MailSpaceTaskCreatedDto(val spaceId: String, val taskId: String)
+
+@Serializable
+internal data class MailSpaceFileCopiedDto(val spaceId: String, val fileItemId: String)
 
 @Serializable
 internal data class MailReadDto(val threadId: String, val unread: Boolean)
@@ -204,6 +227,14 @@ internal data class MailDraftDto(
     val attachments: List<MailDraftAttachmentDto> = emptyList(),
     val updatedAt: String = "",
     val sentAt: String? = null,
+    val replyTo: MailDraftReplyDto? = null,
+)
+
+@Serializable
+internal data class MailDraftReplyDto(
+    val spaceId: String,
+    val emailId: String,
+    val projectIds: List<String> = emptyList(),
 )
 
 @Serializable

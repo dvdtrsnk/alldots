@@ -30,6 +30,8 @@ final class CaptureFileTests: XCTestCase {
         let url = try write(Data("text".utf8), named: "poznámka.txt")
         await assertProblem(.unsupported, reading: url)
         await assertProblem(.unsupported, reading: try write(Data("RIFF".utf8), named: "nahrávka.wav"))
+        // A ringtone is a kind of the kept MPEG-4 audio, but the server does not keep its media type.
+        await assertProblem(.unsupported, reading: try write(Data("ftyp".utf8), named: "zvonění.m4r"))
         await assertProblem(.unreadable, reading: url.deletingLastPathComponent().appending(path: "missing.pdf"))
     }
 

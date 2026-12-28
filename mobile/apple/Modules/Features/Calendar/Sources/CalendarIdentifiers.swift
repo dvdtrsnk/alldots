@@ -20,9 +20,12 @@ enum CalendarIdentifiers {
     static let clipboard = "calendar.clipboard"
     static let agenda = "calendar.agenda"
     static let agendaList = "calendar.agenda.list"
-    /// Followed by the id of the entry, e.g. `calendar.agenda.entry.e1`.
+    /// Followed by the key of the entry: its id, or `<spaceId>:<id>` for an entry of a space,
+    /// e.g. `calendar.agenda.entry.e1`.
     static let agendaEntryPrefix = "calendar.agenda.entry."
     static let agendaMore = "calendar.agenda.more"
+    /// The notice that shared spaces were left out of the calendar or the list because they could not be read.
+    static let spacesNotice = "calendar.spacesNotice"
 
     /// A day of the week strip, the month grid or the year grid.
     static func day(_ date: String) -> String { "calendar.day.\(date)" }

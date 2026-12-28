@@ -2,7 +2,6 @@ import AppKit
 import Combine
 import CoreKit
 import Dependencies
-import MacCalendar
 import MacCollections
 import MacHabits
 import MacInbox
@@ -13,6 +12,7 @@ import MacNotes
 import MacRecordings
 import MacSemp
 import MacSettings
+import MacSharing
 import MacShell
 import MacSleep
 import MacTasks
@@ -49,9 +49,10 @@ final class MacAppComposition: ObservableObject {
 
     // MARK: - Areas
     static let areas: [any MacAreaPages.Type] = [
-        MacMailPages.self, MacInboxPages.self, MacJournalPages.self, MacCalendarPages.self, MacTasksPages.self,
+        MacMailPages.self, MacInboxPages.self, MacJournalPages.self, MacCalendarWithPeople.self, MacTasksPages.self,
         MacCollectionsPages.self, MacSempPages.self,
-        MacHabitsPages.self, MacSleepPages.self, MacRecordingsPages.self, MacNotesPages.self, MacSettingsPages.self
+        MacHabitsPages.self, MacSleepPages.self, MacRecordingsPages.self, MacNotesPages.self, MacSettingsPages.self,
+        MacSharingPages.self
     ]
 
     // MARK: - Init

@@ -8,10 +8,12 @@ import { itemDeleteWithClient } from "../../chokePoint/itemTrash.js";
 import { CALENDAR_SYNC_WRITER } from "../../chokePoint/writerKind.js";
 import { withTransaction } from "../../db/pool.js";
 import { createActionQueueAffinity } from "../../scheduler/actions.js";
+import { endBoundEventBindings } from "./boundEventSync.js";
 import { lockCalendarAccountSync } from "./calendarAccountSyncGuard.js";
 import {
   deleteEventRemoteStates,
   deleteEventRemoteStatesOfCalendar,
+  listBoundEventRemoteStates,
   listLiveCalendarEventIds,
   listUntrackedAccountCalendarIds,
   resolveCalendarSyncIds,
@@ -52,6 +54,7 @@ export async function handleCalendarAccountCleanupTask(
       }
       await deleteEventRemoteStates(client, events);
       if (events.length === chunkSize) return false;
+      await endBoundEventBindings(client, await listBoundEventRemoteStates(client, [calendarItemId]));
       await deleteEventRemoteStatesOfCalendar(client, calendarItemId);
       const calendar = await getItemById(client, ids.calendarsDatabaseId, calendarItemId);
       if (calendar !== null && calendar.deletedAt === null) {

@@ -42,6 +42,8 @@ export interface OutgoingMimeInput {
   text: string;
   html?: string;
   messageId: string;
+  /** The `Date` header; the time of composing without one. */
+  date?: Date;
   inReplyTo?: string;
   references?: string[];
   attachments?: OutgoingAttachmentInput[];
@@ -139,6 +141,7 @@ export async function buildOutgoingMime(input: OutgoingMimeInput, deps: Outgoing
       text: input.text,
       html: input.html,
       messageId: input.messageId,
+      date: input.date,
       inReplyTo: input.inReplyTo,
       references: input.references,
       attachments: composerAttachments,

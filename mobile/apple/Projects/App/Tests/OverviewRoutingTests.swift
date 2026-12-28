@@ -57,6 +57,18 @@ final class OverviewRoutingTests: XCTestCase {
     }
 
     @MainActor
+    func testAPinnedSharedProjectRowPushesTheProjectInItsSpace() {
+        let context = NavigationContext()
+        let overview = OverviewStackSpy()
+        context.register(overview, for: .overview)
+        AppOverviewRouter(context: context).show(.project(id: "p", spaceId: "s1"))
+        XCTAssertEqual(
+            overview.pushed,
+            [.collectionItem(itemId: "p", databaseKey: "projects", tab: .overview, space: "s1")]
+        )
+    }
+
+    @MainActor
     func testTheAllProjectsRowPushesTheWholeProjectsCollection() {
         let context = NavigationContext()
         let overview = OverviewStackSpy()
@@ -174,7 +186,7 @@ final class OverviewRoutingTests: XCTestCase {
     // MARK: - Scene
     @MainActor
     func testTheRealSceneShowsTheOverviewAndPresentsTheProfileSheet() async throws {
-        let window = try SceneWindow()
+        let window = try SceneWindow(closedAfter: self)
         let scene = AppComposition(models: SignedInModels())
         try await window.show(AppScene(composition: scene))
         try await eventually { scene.navigation.stack(for: .overview) != nil }
@@ -190,7 +202,7 @@ final class OverviewRoutingTests: XCTestCase {
 
     @MainActor
     func testTheRealSceneOpensTheInboxRowOnTheOverviewStack() async throws {
-        let window = try SceneWindow()
+        let window = try SceneWindow(closedAfter: self)
         let scene = AppComposition(models: SignedInModels())
         try await window.show(AppScene(composition: scene))
         try await eventually { scene.navigation.stack(for: .overview) != nil }

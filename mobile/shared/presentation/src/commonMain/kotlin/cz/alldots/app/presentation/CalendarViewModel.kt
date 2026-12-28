@@ -1,5 +1,6 @@
 package cz.alldots.app.presentation
 
+import androidx.lifecycle.viewModelScope
 import cz.alldots.app.domain.CalendarChanges
 import cz.alldots.app.domain.CalendarDay
 import cz.alldots.app.domain.CalendarEntry
@@ -9,9 +10,12 @@ import cz.alldots.app.domain.EditSleepNight
 import cz.alldots.app.domain.LoadCalendarWindow
 import cz.alldots.app.domain.ScheduleEditing
 import cz.alldots.app.domain.SyncAccountCalendars
+import cz.alldots.app.domain.Tenant
 import cz.alldots.app.domain.isEditable
+import cz.alldots.app.domain.isMovable
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.launch
 import kotlinx.datetime.Instant
 
 /**
@@ -25,7 +29,8 @@ import kotlinx.datetime.Instant
  * for the next one.
  *
  * Each moment of [clock] (the device's clock as each minute turns, [deviceMinutes]) moves the line of the present
- * time; without it the line stays at the time the server last answered.
+ * time; without it the line stays at the time the server last answered. A space [lostSpaces] names leaves the
+ * calendar with its entries, the one the clipboard holds among them.
  */
 class CalendarViewModel internal constructor(
     initialDay: String,
@@ -37,6 +42,7 @@ class CalendarViewModel internal constructor(
     editSleep: EditSleepNight? = null,
     clock: Flow<Instant> = emptyFlow(),
     undo: CalendarUndo? = null,
+    lostSpaces: Flow<String> = emptyFlow(),
 ) : CalendarNightViewModel(initialDay, loadWindow, changes, edit, editSleep, undo) {
     private var copied: CalendarEntry? = null
 
@@ -44,6 +50,15 @@ class CalendarViewModel internal constructor(
         reloadOnChanges(dataChanges) { if (idle) reload(restart = false) }
         start(clock) { idle }
         requestAccountSync(syncAccounts)
+        viewModelScope.launch {
+            lostSpaces.collect { spaceId ->
+                if (copied?.tenant == Tenant.Space(spaceId)) {
+                    copied = null
+                    update { it.copy(clipboard = null) }
+                }
+                dropSpace(spaceId)
+            }
+        }
     }
 
     override fun onAction(action: CalendarAction) {
@@ -132,11 +147,12 @@ class CalendarViewModel internal constructor(
     private fun moveToDay(itemId: String, day: String) {
         val entry = entryOf(itemId)
         val target = CalendarDay.parse(day)
-        if (entry != null && target != null && entry.isEditable) {
+        if (entry != null && target != null && entry.isMovable) {
             val schedule = ScheduleEditing.toDay(entry.schedule, target)
             if (schedule != entry.schedule) {
-                queued(entry.id, null, CalendarPlacing(entry.id, schedule, following = false)) { current, _ ->
-                    edit.reschedule(current, schedule).then { undo?.rescheduled(current, schedule) }
+                val from = scheduleShown(entry.id)
+                queued(entry.id, null, CalendarPlacing(entry.id, schedule, following = false, from)) { current, _ ->
+                    move(current, schedule, from)
                 }
             }
         }
@@ -145,7 +161,8 @@ class CalendarViewModel internal constructor(
 
     private fun hold(itemId: String, mode: CalendarClipboardMode) {
         val entry = entryOf(itemId)
-        if (entry != null && entry.isEditable) {
+        val holds = if (mode == CalendarClipboardMode.CUT) entry?.isMovable else entry?.isEditable
+        if (entry != null && holds == true) {
             copied = entry
             update { it.copy(clipboard = CalendarClipboard(mode, entry.title), selectedItemId = null) }
         }
@@ -170,8 +187,9 @@ class CalendarViewModel internal constructor(
             CalendarClipboardMode.CUT -> {
                 // The item as the window shows it now: it may have changed since it was cut.
                 if (entryOf(entry.id) != null) {
-                    queued(entry.id, null, CalendarPlacing(entry.id, schedule, following = false)) { current, _ ->
-                        edit.reschedule(current, schedule).then { undo?.rescheduled(current, schedule) }
+                    val from = scheduleShown(entry.id)
+                    queued(entry.id, null, CalendarPlacing(entry.id, schedule, following = false, from)) { current, _ ->
+                        move(current, schedule, from)
                     }
                 } else {
                     write { edit.reschedule(entry, schedule).then { undo?.rescheduled(entry, schedule) } }
@@ -189,7 +207,7 @@ class CalendarViewModel internal constructor(
     private fun delete(itemId: String) {
         val entry = entryOf(itemId)
         update { it.copy(selectedItemId = null) }
-        if (entry != null && entry.isEditable) {
+        if (entry != null && entry.isMovable) {
             queued(entry.id, null, CalendarPlacing(entry.id, schedule = null, following = false)) { current, _ ->
                 edit.delete(current).then { undo?.deleted(current) }
             }

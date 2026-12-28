@@ -21,7 +21,7 @@ class MailComposeLeavingTest : MainDispatcherTest() {
 
     private fun viewModel(drafts: ScriptedMailDraftRepository, start: MailComposeStart = MailComposeStart.New) =
         ScriptedMailRepository()
-            .let { MailViewModelFactory(it, it, drafts, ScriptedMailboxRepository(), it, it) }
+            .let { MailViewModelFactory(it, it, drafts, ScriptedMailboxRepository(), it, it, mailSpaces()) }
             .composeViewModel(start)
 
     private fun arrives(draft: MailDraft) = answer.complete(RepositoryResult.Content(MailOutcome.Done(draft)))

@@ -12,6 +12,7 @@ import { createViewTypeRegistry } from "../../chokePoint/viewTypeRegistry.js";
 import * as propertiesStore from "../../chokePoint/propertiesStore.js";
 import * as relationsStore from "../../chokePoint/relationsStore.js";
 import { withTransaction } from "../../db/pool.js";
+import { ConflictError } from "../../errors.js";
 import { createActionQueueAffinity } from "../../scheduler/actions.js";
 import { seedSystem } from "../../seed/seedSystem.js";
 import { createRuntimeRolePool, createTestTenant, getTestPool, resetDatabase } from "../../testSupport/testDb.js";
@@ -581,6 +582,28 @@ describe("the hooks that invalidate and restore the open proposals of an item (i
     },
   );
 
+  tenantIt("refuses an update that newly names an item that is gone, and changes nothing", async () => {
+    const card = await createTaskCard(await createProject("Alpha"));
+    const before = await readCard(card);
+
+    await expect(
+      storeOnCard(card, { referencedItemIds: [await createProject("Beta"), randomUUID()] }),
+    ).rejects.toBeInstanceOf(ConflictError);
+
+    expect(await readCard(card)).toEqual(before);
+  });
+
+  tenantIt("lets an update keep an item the card already named when that item is gone", async () => {
+    const [alpha, beta] = [await createProject("Alpha"), await createProject("Beta")];
+    const card = await createTaskCard(alpha);
+    const purged = await pool.query("DELETE FROM items WHERE id = $1", [alpha]);
+    expect(purged.rowCount).toBe(1);
+
+    await storeOnCard(card, { referencedItemIds: [alpha, beta] });
+
+    expect((await readCard(card)).properties.referencedItemIds).toEqual([alpha, beta]);
+  });
+
   tenantIt("changes no card when the Processing proposals database is not there", async () => {
     const project = await createProject("Alpha");
     const person = await createPerson("Alice");
@@ -602,7 +625,13 @@ describe("the hooks that invalidate and restore the open proposals of an item (i
     async () => {
       const card = await createTaskCard(null);
       const unknown = randomUUID();
-      await storeOnCard(card, { referencedItemIds: [unknown] });
+      // As if the item had been purged after the card was written.
+      await withTransaction(pool, (client) =>
+        client.query(
+          "UPDATE items SET properties = properties || jsonb_build_object('referencedItemIds', $2::jsonb) WHERE id = $1",
+          [card, JSON.stringify([unknown])],
+        ),
+      );
 
       await withTransaction(pool, (client) => invalidateProposalsForItem(client, config(), unknown, "targetDeleted"));
 
@@ -646,10 +675,14 @@ describe("the hooks keep to the tenant of the write (issue #1916)", () => {
                 status: "proposed",
                 proposal: envelope,
                 aiProposal: envelope,
-                referencedItemIds: [projectB],
               },
             },
-            { allowedSystemKeys: ["kind", "status", "proposal", "aiProposal", "referencedItemIds"] },
+            { allowedSystemKeys: ["kind", "status", "proposal", "aiProposal"] },
+          );
+          // A write of the card would refuse an item of another tenant.
+          await client.query(
+            "UPDATE items SET properties = properties || jsonb_build_object('referencedItemIds', $2::jsonb) WHERE id = $1",
+            [card.id, JSON.stringify([projectB])],
           );
           return card.id;
         });

@@ -132,6 +132,10 @@ private extension MailComposeView {
             .padding(.horizontal, 18)
             // The suggestions of a recipient lie over the rows and the text below it.
             .zIndex(1)
+            MailSeenInLine(projects: state.seenIn)
+                .padding(.horizontal, 18)
+                .padding(.top, state.seenIn.isEmpty ? 0 : 8)
+                .frame(maxWidth: .infinity, alignment: .leading)
             MailTextEditor(
                 text: $composition.text, focusRequests: textFocus, onEscape: onEscape, onFiles: composition.attach
             )

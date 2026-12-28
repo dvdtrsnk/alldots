@@ -14,6 +14,8 @@ struct FieldEditor: View {
     /// Where a change goes that only the item itself can make: of a choice, a relation or a link to a source.
     let save: (ItemAction.Edit) -> Void
     let commit: (ItemAction.Edit) -> Void
+    /// The tenant of the item whose field this is.
+    var tenant: String? = nil
     let close: () -> Void
 
     // MARK: - Body
@@ -27,6 +29,10 @@ struct FieldEditor: View {
                     close()
                 }
             }
+        }
+        .onChange(of: store.state.question) { _, question in
+            // The page asks, so the popover the record was removed in closes.
+            if question != nil { close() }
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(MacCollectionsIdentifiers.editorPrefix + field.propertyKey)
@@ -43,7 +49,7 @@ extension FieldEditor {
         case .date: 252
         case .longText: 380
         case .relation: 300
-        case .text, .number, .select, .multiSelect, .time, .checkbox, .file, .url: 260
+        case .text, .number, .select, .multiSelect, .time, .checkbox, .file, .url, .member: 260
         }
     }
 }
@@ -56,15 +62,16 @@ private extension FieldEditor {
         case .select, .multiSelect:
             ChoiceEditor(field: field, store: store, save: save, commit: commit, close: close)
         case .date:
-            DateEditor(selected: selectedDay) { iso in
-                commit(.setText(propertyKey: field.propertyKey, text: iso ?? ""))
+            DateEditor(selected: selectedDay) { day, shown in
+                let key = field.propertyKey
+                commit(FieldDraft.edit(picking: day, over: shown, propertyKey: key, content: field.content))
                 close()
             }
         case .relation:
-            RelationEditor(field: field, store: store, save: save, close: close)
+            RelationEditor(field: field, store: store, save: save, close: close, tenant: tenant)
         case .longText:
             LongTextEditor(field: field, commit: commit, close: close)
-        case .text, .number, .time, .url, .checkbox, .file:
+        case .text, .number, .time, .url, .checkbox, .file, .member:
             EmptyView()
         }
     }
@@ -108,9 +115,10 @@ private struct LongTextEditor: View {
             }
             .macSavesOnLeaving {
                 guard draft != original else { return }
-                original = draft
+                defer { original = draft }
                 let edit = FieldDraft.edit(
                     saving: draft,
+                    over: original,
                     propertyKey: field.propertyKey,
                     content: field.content,
                     format: FieldFormat()

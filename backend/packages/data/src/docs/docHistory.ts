@@ -28,7 +28,8 @@ export async function rebaselineDocHistory(
     await client.query(`SELECT 1 FROM doc_snapshots WHERE doc_id = $1 FOR UPDATE`, [docId]);
 
     const { rows: docRows } = await client.query<{ history_available_from: Date | null }>(
-      `SELECT history_available_from FROM docs WHERE id = $1`,
+      // The history of a detached document is what its item gets back, so it is not cut.
+      `SELECT history_available_from FROM docs WHERE id = $1 AND item_id IS NOT NULL`,
       [docId],
     );
     const docRow = docRows[0];
@@ -119,7 +120,8 @@ export async function runDocHistoryRetentionSweep(
  * always safe to delete because an earlier NULL-expiry baseline remains to reconstruct from.
  */
 export async function cleanupExpiredDocHistory(pool: Pool): Promise<number> {
-  const { rowCount } = await pool.query(`DELETE FROM doc_snapshot_history WHERE expires_at < now()`);
+  const { rowCount } = await pool.query(`DELETE FROM doc_snapshot_history h USING docs d
+      WHERE d.id = h.doc_id AND d.item_id IS NOT NULL AND h.expires_at < now()`);
   return rowCount ?? 0;
 }
 

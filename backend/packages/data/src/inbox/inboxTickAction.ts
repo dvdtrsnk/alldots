@@ -501,7 +501,7 @@ async function writeNeedsClarification(
  * reason was written; the sentence is rendered by `renderInvalidReason`, not stored.
  */
 export const invalidReasonSchema = z.object({
-  code: z.enum(["sourceDeleted", "targetArchived", "targetDeleted"]),
+  code: z.enum(["sourceDeleted", "targetArchived", "targetDeleted", "projectShared"]),
   field: z.string(),
   itemId: z.string().min(1),
   label: z.string(),

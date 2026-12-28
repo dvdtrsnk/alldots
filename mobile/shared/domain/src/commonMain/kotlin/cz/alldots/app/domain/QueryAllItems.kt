@@ -14,8 +14,12 @@ class QueryAllItems(private val reads: CollectionReads) {
     suspend operator fun invoke(
         database: CollectionDatabase,
         query: CollectionQuery,
-    ): RepositoryResult<List<CollectionItem>> {
+    ): RepositoryResult<List<CollectionItem>> = whole(database, query).map { it.items }
+
+    /** The same items, with the names of the shared projects any page could not read. */
+    suspend fun whole(database: CollectionDatabase, query: CollectionQuery): RepositoryResult<CollectionPage> {
         val items = mutableListOf<CollectionItem>()
+        val unavailable = LinkedHashSet<String>()
         var cursor: String? = null
         do {
             val paged = query.copy(cursor = cursor, limit = QUERY_ALL_PAGE_SIZE)
@@ -24,8 +28,9 @@ class QueryAllItems(private val reads: CollectionReads) {
                 is RepositoryResult.Content -> read.value
             }
             items += page.items
+            unavailable += page.unavailableProjects
             cursor = page.nextCursor.takeIf { page.items.isNotEmpty() }
         } while (cursor != null && items.size < QUERY_ALL_LIMIT)
-        return RepositoryResult.Content(items.take(QUERY_ALL_LIMIT))
+        return RepositoryResult.Content(CollectionPage(items.take(QUERY_ALL_LIMIT), null, unavailable.toList()))
     }
 }

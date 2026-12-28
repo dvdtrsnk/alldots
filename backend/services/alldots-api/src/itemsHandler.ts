@@ -8,6 +8,7 @@ import {
   PERSON_READER,
   ValidationError,
   withTransaction,
+  withCalendarLocks,
 } from "@alldots/data";
 import type { GenericApplicationPort, Property } from "@alldots/shared";
 import type { RouteDefinition } from "./adapter/routeTable.js";
@@ -97,6 +98,7 @@ export function createItemRoutes(
     {
       method: "POST",
       path: "/api/databases/:id/items",
+      space: "write",
       handler: async (ctx) => {
         const databaseId = requireUuidParam(ctx.params, "id");
         const idempotencyKey = optionalHeader(ctx.req, "Idempotency-Key");
@@ -114,6 +116,7 @@ export function createItemRoutes(
     {
       method: "GET",
       path: "/api/items/:id",
+      space: "read",
       handler: async (ctx) => {
         const id = requireUuidParam(ctx.params, "id");
         // A comma-separated list; unknown tokens are ignored.
@@ -159,11 +162,16 @@ export function createItemRoutes(
             : undefined;
           const derived = projection !== undefined ? (projection.get(id) ?? {}) : undefined;
           const automation = includeAutomation ? (await chokePoint.readAutomationForItems([id])).get(id) : undefined;
+          const envelope = { ...toItemDetailEnvelope(last, path), ...(await toItemEnvelopeWithBlobs(pool, last)) };
+          const [detail, ...entries] = await withCalendarLocks(pool, ctx.identity.user.id, [
+            envelope,
+            ...(envelope.path ?? []),
+          ]);
           return {
             status: 200,
             body: {
-              ...toItemDetailEnvelope(last, path),
-              ...(await toItemEnvelopeWithBlobs(pool, last)),
+              ...detail,
+              path: entries,
               ...(links === undefined ? {} : { links }),
               ...(derived === undefined ? {} : { derived }),
               ...(automation === undefined ? {} : { automation }),
@@ -179,13 +187,16 @@ export function createItemRoutes(
             ...(relations === undefined ? {} : { relations }),
           },
         });
-        const envelope = await toItemEnvelopeWithBlobs(pool, item);
+        const [envelope] = await withCalendarLocks(pool, ctx.identity.user.id, [
+          await toItemEnvelopeWithBlobs(pool, item),
+        ]);
         return { status: 200, body: envelope };
       },
     },
     {
       method: "PATCH",
       path: "/api/items/:id",
+      space: "write",
       handler: async (ctx) => {
         const id = requireUuidParam(ctx.params, "id");
         const body = requireJsonObjectBody(ctx.body);
@@ -200,8 +211,29 @@ export function createItemRoutes(
       },
     },
     {
+      // The member's own values of personal properties. Any member may write them, a viewer included: they change no
+      // shared content.
+      method: "PUT",
+      path: "/api/items/:id/personal",
+      space: "read",
+      handler: async (ctx) => {
+        const id = requireUuidParam(ctx.params, "id");
+        const body = requireJsonObjectBody(ctx.body);
+        const { values } = body;
+        if (typeof values !== "object" || values === null || Array.isArray(values)) {
+          throw new ValidationError("'values' must be an object", { field: "values" });
+        }
+        const userId = ctx.identity.user.id;
+        const item = await chokePoint.setPersonalValues({ itemId: id, values: { ...values } }, userId, userId, {
+          writerKind: "user",
+        });
+        return { status: 200, body: await toItemEnvelopeWithBlobs(pool, item) };
+      },
+    },
+    {
       method: "DELETE",
       path: "/api/items/:id",
+      space: "write",
       handler: async (ctx) => {
         const id = requireUuidParam(ctx.params, "id");
         const body = ctx.body === undefined ? {} : requireJsonObjectBody(ctx.body);
@@ -215,6 +247,7 @@ export function createItemRoutes(
     {
       method: "POST",
       path: "/api/items/:id/restore",
+      space: "write",
       handler: async (ctx) => {
         const id = requireUuidParam(ctx.params, "id");
         const item = await dispatchGenericOperation(service, "item.restore", restActor(ctx.identity.user.id), {
@@ -226,6 +259,7 @@ export function createItemRoutes(
     {
       method: "POST",
       path: "/api/databases/:id/query",
+      space: "read",
       handler: async (ctx) => {
         const databaseId = requireUuidParam(ctx.params, "id");
         const body = ctx.body === undefined ? {} : requireJsonObjectBody(ctx.body);
@@ -240,12 +274,15 @@ export function createItemRoutes(
           includeCount: body.includeCount,
           q: body.q,
         });
-        return { status: 200, body: await toItemQueryEnvelope(pool, result) };
+        const envelope = await toItemQueryEnvelope(pool, result);
+        const items = await withCalendarLocks(pool, ctx.identity.user.id, envelope.items);
+        return { status: 200, body: { ...envelope, items } };
       },
     },
     {
       method: "POST",
       path: "/api/databases/:id/facets",
+      space: "read",
       handler: async (ctx) => {
         const databaseId = requireUuidParam(ctx.params, "id");
         const body = requireJsonObjectBody(ctx.body);
@@ -263,6 +300,7 @@ export function createItemRoutes(
     {
       method: "POST",
       path: "/api/items/count",
+      space: "read",
       handler: async (ctx) => {
         const body = requireJsonObjectBody(ctx.body);
         const unexpected = Object.keys(body).find((key) => key !== "items");
@@ -276,6 +314,7 @@ export function createItemRoutes(
     {
       method: "POST",
       path: "/api/items/:id/links/:propertyKey/unlink",
+      space: "write",
       handler: async (ctx) => {
         const input = {
           itemId: requireUuidParam(ctx.params, "id"),
@@ -290,6 +329,7 @@ export function createItemRoutes(
     {
       method: "POST",
       path: "/api/items/:id/links/:propertyKey/relink",
+      space: "write",
       handler: async (ctx) => {
         const input = {
           itemId: requireUuidParam(ctx.params, "id"),
@@ -304,6 +344,7 @@ export function createItemRoutes(
     {
       method: "GET",
       path: "/api/items/:id/relations",
+      space: "read",
       handler: async (ctx) => {
         const id = requireUuidParam(ctx.params, "id");
         const actor = restActor(ctx.identity.user.id);
@@ -334,6 +375,7 @@ export function createItemRoutes(
     {
       method: "GET",
       path: "/api/items/:id/related",
+      space: "read",
       handler: async (ctx) => {
         const id = requireUuidParam(ctx.params, "id");
         // Read before the item is looked up, so a malformed value is refused whatever the item is. A project's
@@ -349,6 +391,7 @@ export function createItemRoutes(
     {
       method: "GET",
       path: "/api/items/:id/delete-impact",
+      space: "read",
       handler: async (ctx) => {
         const id = requireUuidParam(ctx.params, "id");
         // Same permission as `GET /api/items/:id`; an unknown, trashed and other-tenant id answer
@@ -368,6 +411,7 @@ export function createItemRoutes(
     {
       method: "PUT",
       path: "/api/items/:id/relations/:propertyKey",
+      space: "write",
       handler: async (ctx) => {
         const id = requireUuidParam(ctx.params, "id");
         const propertyKey = requireStringParam(ctx.params, "propertyKey");
@@ -375,13 +419,14 @@ export function createItemRoutes(
         const resolution = await writeRelationProperty(id, propertyKey);
         if ("conflict" in resolution) return resolution.conflict;
         const body = requireJsonObjectBody(ctx.body);
-        if (Object.keys(body).some((key) => key !== "targetItemId"))
+        if (Object.keys(body).some((key) => key !== "targetItemId" && key !== "expectedTargetItemId"))
           throw new ValidationError("Unexpected relation set field", { field: "targetItemId" });
         try {
           const edge = await dispatchGenericOperation(service, "relation.set", actor, {
             relationPropertyId: resolution.property.id,
             callerItemId: id,
             targetItemId: body.targetItemId,
+            expectedTargetItemId: body.expectedTargetItemId,
           });
           return { status: 200, body: edge ? toRelationEnvelope(edge) : { deleted: true } };
         } catch (error) {
@@ -394,6 +439,7 @@ export function createItemRoutes(
     {
       method: "PUT",
       path: "/api/items/:id/relations/:propertyKey/:targetItemId",
+      space: "write",
       handler: async (ctx) => {
         const id = requireUuidParam(ctx.params, "id");
         const propertyKey = requireStringParam(ctx.params, "propertyKey");
@@ -414,6 +460,7 @@ export function createItemRoutes(
     {
       method: "DELETE",
       path: "/api/items/:id/relations/:propertyKey/:targetItemId",
+      space: "write",
       handler: async (ctx) => {
         const id = requireUuidParam(ctx.params, "id");
         const propertyKey = requireStringParam(ctx.params, "propertyKey");
@@ -432,6 +479,7 @@ export function createItemRoutes(
     {
       method: "PUT",
       path: "/api/items/:id/page",
+      space: "write",
       handler: async (ctx) => ({
         status: 200,
         body: await dispatchGenericOperation(service, "page.ensure", restActor(ctx.identity.user.id), {
@@ -442,6 +490,7 @@ export function createItemRoutes(
     {
       method: "GET",
       path: "/api/items/:id/page",
+      space: "read",
       handler: async (ctx) => {
         const params = requestUrl(ctx.req.url).searchParams;
         const rawLimit = params.get("limit");
@@ -461,6 +510,7 @@ export function createItemRoutes(
       // (MCP, agent tools), because a period without an entry has no item id to name.
       method: "POST",
       path: "/api/items/:id/page/subpages",
+      space: "write",
       handler: async (ctx) => {
         const body = ctx.body === undefined ? {} : requireJsonObjectBody(ctx.body);
         const unexpected = Object.keys(body).find(
@@ -482,6 +532,7 @@ export function createItemRoutes(
       // `Idempotency-Key` answers the first copy.
       method: "POST",
       path: "/api/items/:id/page/duplicate",
+      space: "write",
       handler: async (ctx) => ({
         status: 201,
         body: await dispatchGenericOperation(service, "page.duplicate", restActor(ctx.identity.user.id), {
@@ -491,16 +542,18 @@ export function createItemRoutes(
       }),
     },
     {
-      // The path item is the subpage to rename; the body carries only `title`.
+      // The path item is the subpage to rename; the body carries `title` and an optional `ifVersion`.
       method: "PATCH",
       path: "/api/items/:id/page/title",
+      space: "write",
       handler: async (ctx) => {
         const body = requireJsonObjectBody(ctx.body);
-        const unexpected = Object.keys(body).find((key) => key !== "title");
+        const unexpected = Object.keys(body).find((key) => key !== "title" && key !== "ifVersion");
         if (unexpected !== undefined) throw new ValidationError("Unexpected rename field", { field: unexpected });
         const renamed = await dispatchGenericOperation(service, "page.rename", restActor(ctx.identity.user.id), {
           pageItemId: requireUuidParam(ctx.params, "id"),
           title: body.title,
+          ifVersion: body.ifVersion,
         });
         return { status: 200, body: renamed };
       },
@@ -510,6 +563,7 @@ export function createItemRoutes(
       // `blockId`, `type` and `confirmedPageCount`.
       method: "POST",
       path: "/api/items/:id/page/convert",
+      space: "write",
       handler: async (ctx) => {
         const body = requireJsonObjectBody(ctx.body);
         const unexpected = Object.keys(body).find(
@@ -533,6 +587,7 @@ export function createItemRoutes(
     {
       method: "POST",
       path: "/api/items/:id/page/restore",
+      space: "write",
       handler: async (ctx) => {
         const id = requireUuidParam(ctx.params, "id");
         const body = requireJsonObjectBody(ctx.body);

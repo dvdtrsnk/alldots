@@ -10,7 +10,7 @@ extension SmokeFlowTests {
     @MainActor
     func testTheModulesRowOfTheProfileSheetOpensTheSwitchesOfTheAppModules() throws {
         let app = XCUIApplication()
-        app.launch()
+        app.launchSignedIn()
         let profile = app.descendants(matching: .any)[OverviewIdentifiers.profile].firstMatch
         try XCTSkipUnless(profile.waitForExistence(timeout: 15), "The app is signed out, so it has no profile button")
         profile.tap()

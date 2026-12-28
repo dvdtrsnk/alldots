@@ -8,8 +8,17 @@ import type { Pool, PoolClient } from "pg";
 import { WebSocket, type RawData } from "ws";
 import * as Y from "yjs";
 import {
+  acceptSpaceInvitation,
+  changeSpaceMemberRole,
   createAgentRun,
+  createSpace,
+  deleteSpace,
+  leaveSpace,
+  removeSpaceMember,
+  startTenantDeactivationListener,
+  type TenantDeactivationListener,
   finishAgentRun,
+  inviteToSpace,
   raiseProblem,
   setProjectMcpGrantForAgentPage,
   upsertMcpToolRegistration,
@@ -34,8 +43,16 @@ import {
   loadFullModuleRegistry,
   LocalFsBlobStorageWriter,
   login,
+  notifyAgentRunDelta,
+  notifyAgentRunEvent,
+  notifyDocUpdate,
+  notifyInboxCardsInvalidation,
+  notifyInvalidation,
+  notifyNotificationCreated,
+  notifyNotificationReadState,
   patchNotificationPreferences,
   publishAccountInvalidation,
+  publishInvalidation,
   provisionTenant,
   publishSempThreadInvalidation,
   resolveMailModuleIds,
@@ -57,12 +74,14 @@ import {
 import {
   createInboxItemWithClient,
   createRuntimeRolePool,
+  createTestProjectItem,
   createTestTenant,
   ensureFolderItem,
   getTestPool,
   ingestEmailMessage,
   resetDatabase,
 } from "@alldots/data/testSupport";
+import { backendPid, waitForBackendBlockedBy } from "@alldots/data/testSupport/lockWaits";
 import {
   buildBinaryFrame,
   decodeDocId,
@@ -77,7 +96,7 @@ import {
   type RealtimeMessage,
   type SyncServer,
 } from "@alldots/realtime";
-import { runAsSystem, runInTenant } from "@alldots/shared";
+import { runAsSystem, runInSpace, runInTenant } from "@alldots/shared";
 import { CORE_TASK_NAMES, enqueueJob, runOnce } from "@alldots/queue";
 import { createDispatcher } from "../app.js";
 import * as itemRoutesModule from "../itemsHandler.js";
@@ -88,10 +107,13 @@ import { createSyncUpgradeHandler } from "../syncHandler.js";
  * Two-tenant proof of the realtime surface (`WS /api/sync`) over the composition `serve.ts` builds, on
  * runtime-role pools with strict tenant-scope enforcement.
  *
- * Absence is proven without sleeping: a sentinel event is published in the checked socket's own tenant, and
- * NOTIFYs arrive over the single LISTEN connection in commit order, so anything a NOTIFY caused arrives first.
- * The doc invalidation is the exception (sent after the server re-reads the doc, up to a second late), so
- * consumers set aside such a frame of the socket's own tenant (`nextSettingAsideOwnDocEcho`).
+ * Absence is proven without sleeping: a sentinel event is published in the checked socket's own tenant once no query of
+ * the pool is outstanding, so that the publications of earlier writes, which nobody awaits, are committed before it.
+ * NOTIFYs arrive over the single LISTEN connection in commit order, so the invalidations they cause arrive before the
+ * sentinel, unless the server holds an item's frame back for a socket that is behind. A socket with no open document
+ * and no watched run can get two kinds of frame after it: a notification, sent after a read that `settleDeliveries`
+ * waits for before new sockets open, and a doc invalidation (throttled, up to a second late), which consumers set aside
+ * for the socket's own tenant (`nextSettingAsideOwnDocEcho`).
  *
  * Frames a socket sends are not ordered against that connection: the foreign frame is sent before an own
  * request whose reply is awaited, so a leaked reply is produced first. `docSync.handleBinaryFrame` checks
@@ -124,6 +146,8 @@ const OUTBOUND_TYPES = [
   "agent:event",
   "agent:delta",
   "doc:ack",
+  "doc:moved",
+  "spaces",
 ] as const satisfies readonly OutboundFrame["type"][];
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -158,6 +182,35 @@ function parseFrame(data: RawData, isBinary: boolean): Frame {
 
 const ownedSockets = new Set<TestSocket>();
 
+/** The queries of `pool` that have not settled yet. */
+const outstandingQueries = new Set<Promise<unknown>>();
+
+/** `query`, with every promise it returns held in `outstandingQueries` until it settles. */
+function trackQueries(query: Pool["query"]): Pool["query"] {
+  return new Proxy(query, {
+    apply(target, receiver, args: unknown[]) {
+      const result: unknown = Reflect.apply(target, receiver, args);
+      if (result instanceof Promise) {
+        outstandingQueries.add(result);
+        const forget = () => outstandingQueries.delete(result);
+        void result.then(forget, forget);
+      }
+      return result;
+    },
+  });
+}
+
+/**
+ * Resolves once no query of `pool` is outstanding. It looks again after the event loop turned, so that what a settled
+ * query starts next, such as the publication of a run's following event, is waited for too.
+ */
+async function queriesSettled(): Promise<void> {
+  do {
+    await Promise.allSettled([...outstandingQueries]);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+  } while (outstandingQueries.size > 0);
+}
+
 class TestSocket {
   private readonly queue: Frame[] = [];
   private wake: (() => void) | null = null;
@@ -167,8 +220,6 @@ class TestSocket {
   };
   readonly closed: Promise<number>;
   ownTenantId: string | undefined;
-  /** The notification the fixture of the socket's tenant wrote, whose announcement can still be on its way. */
-  ownFixtureNotificationId: string | undefined;
 
   private constructor(private readonly ws: WebSocket) {
     ws.on("error", this.onError);
@@ -263,11 +314,9 @@ class TestSocket {
   }
 
   /**
-   * The writer announces a doc update after commit without being awaited, so an earlier case's echo is not
-   * ordered against a sentinel or reply. It is dropped only after the admin pool confirms the item belongs to
-   * the socket's tenant; another tenant's doc invalidation is returned like every other frame. The announcement of
-   * the notification the tenant's fixture wrote is set aside too: the server forwards it after reading it, which
-   * can finish after the socket of the first case connected.
+   * The server sends a doc invalidation after a throttled read of its own, so an earlier case's echo is not ordered
+   * against a sentinel, a reply or the opening of a socket. It is dropped only after the admin pool confirms the item
+   * belongs to the socket's tenant; another tenant's doc invalidation is returned like every other frame.
    */
   async nextSettingAsideOwnDocEcho(): Promise<Frame> {
     for (;;) {
@@ -279,14 +328,11 @@ class TestSocket {
       ) {
         continue;
       }
-      if (this.ownFixtureNotificationId !== undefined && announcesCreationOf(this.ownFixtureNotificationId)(frame)) {
-        continue;
-      }
       return frame;
     }
   }
 
-  /** Returns the frames before the first match; own-tenant doc echoes and the fixture's notification are set aside. */
+  /** Returns the frames before the first match; own-tenant doc echoes are set aside. */
   async drainUntil(predicate: (frame: Frame) => boolean): Promise<Frame[]> {
     const before: Frame[] = [];
     for (;;) {
@@ -323,16 +369,6 @@ function isNotification(notificationId?: string): (frame: Frame) => boolean {
     frame.type === "notification" &&
     (notificationId === undefined ||
       (isRecord(frame.body.notification) && frame.body.notification.id === notificationId));
-}
-
-/** The frame that announces a notification as just created: not yet read nor resolved. */
-function announcesCreationOf(notificationId: string): (frame: Frame) => boolean {
-  return (frame) =>
-    isNotification(notificationId)(frame) &&
-    frame.kind === "text" &&
-    isRecord(frame.body.notification) &&
-    frame.body.notification.readAt === null &&
-    frame.body.notification.resolvedAt === null;
 }
 
 /** Read by the admin pool, which no tenant scope narrows. */
@@ -378,6 +414,7 @@ interface TenantFixture {
 
 let adminPool: Pool;
 let pool: Pool;
+let untrackedQuery: Pool["query"];
 let chokePoint: ChokePoint;
 let docStore: DocStore;
 let server: Server;
@@ -468,7 +505,6 @@ async function openSession(fixture: TenantFixture): Promise<{ cookie: string; se
 async function connect(cookie: string, fixture: TenantFixture): Promise<TestSocket> {
   const socket = await TestSocket.connect(wsUrl, { Cookie: cookie, Origin: baseUrl });
   socket.ownTenantId = fixture.tenantId;
-  socket.ownFixtureNotificationId = fixture.notificationId;
   return socket;
 }
 
@@ -515,6 +551,31 @@ async function drainA(): Promise<void> {
   await Promise.all([a1, a2].map((socket) => socket.drainUntil(isSentinel(sentinel))));
 }
 
+/** The session of each tenant's sockets in `settleDeliveries`. */
+const barrierCookies = new Map<string, string>();
+
+/**
+ * Returns once no invalidation or notification that an earlier write announced to the users of `fixtures` can reach a
+ * socket opened afterwards, except a doc invalidation the server's throttle holds. Per tenant, a socket of no case reads
+ * up to a sentinel, by which the server has heard every earlier publication. It picks the sockets of an invalidation
+ * when it hears it; a notification is sent after a read, a query of the pool, which is waited for last.
+ */
+async function settleDeliveries(fixtures: readonly TenantFixture[]): Promise<void> {
+  await settleAll(
+    fixtures.map(async (fixture) => {
+      const cookie = barrierCookies.get(fixture.tenantId) ?? (await openSession(fixture)).cookie;
+      barrierCookies.set(fixture.tenantId, cookie);
+      const socket = await connect(cookie, fixture);
+      const sentinel = await publishSentinel(fixture.tenantId);
+      await socket.nextMatching(isSentinel(sentinel));
+      ownedSockets.delete(socket);
+      await socket.dispose();
+    }),
+  );
+  await queriesSettled();
+}
+
+/** New sessions and sockets for A1, A2 and B1; the sockets open behind `settleDeliveries` of A and B. */
 async function reconnectAll(): Promise<void> {
   await disposeSockets();
   const [sessionA1, sessionA2, sessionB1] = await settleAll([
@@ -525,6 +586,7 @@ async function reconnectAll(): Promise<void> {
   if (!sessionA1 || !sessionA2 || !sessionB1) throw new Error("Missing session");
   a1Cookie = sessionA1.cookie;
   a2SessionId = sessionA2.sessionId;
+  await settleDeliveries([tenantA, tenantB]);
   const sockets = await settleAll([
     connect(sessionA1.cookie, tenantA),
     connect(sessionA2.cookie, tenantA),
@@ -641,8 +703,9 @@ async function ingestMessageIn(tenantId: string): Promise<string> {
   });
 }
 
-/** A schema invalidation that reaches all of the tenant's sockets. */
+/** A schema invalidation that reaches all of the tenant's sockets, published after what was written before it. */
 async function publishSentinel(tenantId: string): Promise<string> {
+  await queriesSettled();
   const databaseId = randomUUID();
   await runInTenant(tenantId, () =>
     publishRealtimeMessage(pool, { type: "invalidation", scope: "schema", databaseId }),
@@ -753,8 +816,7 @@ function observedTypes(frames: readonly Frame[]): Observed[] {
 /**
  * The first frame of `socket` that matches `predicate`. With `alsoSends`, it returns once a frame that matches it has
  * arrived too, in whichever order the two did: a write that is announced twice, as an invalidation and as a
- * notification, reaches the socket through two reads that finish in no fixed order, and a frame left unread would be
- * taken for one of the next case.
+ * notification, reaches the socket through two reads that finish in no fixed order.
  */
 async function nextWith(
   socket: TestSocket,
@@ -864,9 +926,19 @@ async function expectRequestAndThreadInvalidations(
   );
 }
 
+/** The message a query of `pool` publishes on `alldots_events`, or `undefined` for any other query. */
+function publicationOf([sql, values]: unknown[]): Record<string, unknown> | undefined {
+  if (typeof sql !== "string" || !sql.includes("pg_notify") || !Array.isArray(values)) return undefined;
+  const [channel, payload]: unknown[] = values;
+  if (channel !== "alldots_events" || typeof payload !== "string") return undefined;
+  const message: unknown = JSON.parse(payload);
+  if (!isRecord(message)) throw new Error("Invalid realtime publication");
+  return message;
+}
+
 /**
  * Records the `alldots_events` publications made through the runtime pool. The realtime hooks publish from the
- * after-commit callback without awaiting, so `settle` awaits them before a sentinel is ordered after them.
+ * after-commit callback without awaiting, so `settle` awaits them before they are read.
  */
 function recordPublications() {
   // eslint-disable-next-line @typescript-eslint/unbound-method
@@ -875,15 +947,8 @@ function recordPublications() {
   pool.query = new Proxy(original, {
     apply(target, receiver, args: unknown[]) {
       const result: unknown = Reflect.apply(target, receiver, args);
-      const [sql, values] = args;
-      if (typeof sql === "string" && sql.includes("pg_notify") && Array.isArray(values)) {
-        const [channel, payload]: unknown[] = values;
-        if (channel === "alldots_events" && typeof payload === "string") {
-          const message: unknown = JSON.parse(payload);
-          if (!isRecord(message)) throw new Error("Invalid realtime publication");
-          recorded.push({ message, done: result });
-        }
-      }
+      const message = publicationOf(args);
+      if (message !== undefined) recorded.push({ message, done: result });
       return result;
     },
   });
@@ -927,7 +992,7 @@ const scopeWrites: ScopeWrite[] = [
     from: "a tool grant of the tenant's project",
     rollBack: true,
     write: async (fixture, rollBack) => {
-      const projectItemId = randomUUID();
+      const projectItemId = await runInTenant(fixture.tenantId, () => createTestProjectItem(pool));
       const registration = await runInTenant(fixture.tenantId, () =>
         upsertMcpToolRegistration(pool, { mcpServerItemId: randomUUID(), toolName: "search_web", toolSchema: {} }),
       );
@@ -1228,6 +1293,16 @@ const notifyCases = {
       },
     },
   },
+  reset: {
+    scenarios: {
+      "A's tenant reset tells A's sockets to read their spaces again": async () => {
+        await runInTenant(tenantA.tenantId, () => publishRealtimeMessage(pool, { type: "reset" }));
+        const frame = await a1.nextMatching((candidate) => candidate.kind === "text" && candidate.type === "spaces");
+        await expectNothingReceived(b1, tenantB);
+        return observedTypes([frame]);
+      },
+    },
+  },
   session_revoked: {
     scenarios: {
       "A's second session closes A2 only": async () => {
@@ -1415,6 +1490,30 @@ const outboundCases = {
   notification: producedBy("notification", notifyCases.notification_created),
   "agent:event": producedBy("agent:event", notifyCases.agent_run_event),
   "agent:delta": producedBy("agent:delta", streamCases.agent_run_delta),
+  spaces: producedBy("spaces", notifyCases.reset),
+  "doc:moved": {
+    scenarios: {
+      "a page that left for a space of A's is named to A only": async () => {
+        const spaceId = await createSpace(pool, { ownerUserId: tenantA.userId, name: "Moved pages" });
+        const itemId = await runInSpace(spaceId, { userId: tenantA.userId, role: "owner" }, () =>
+          createTestProjectItem(pool),
+        );
+        const docId = randomUUID();
+        // What a move leaves behind: the document, detached from the item that now is the space's.
+        await adminPool.query("INSERT INTO docs (tenant_id, id, detached_item_id, kind) VALUES ($1, $2, $3, 'page')", [
+          tenantA.tenantId,
+          docId,
+          itemId,
+        ]);
+        a1.sendJson({ type: "doc:open", docId });
+        const frame = await a1.nextMatching((candidate) => candidate.kind === "text" && candidate.type === "doc:moved");
+        expect(frame).toMatchObject({ body: { docId, itemId, movedTo: spaceId } });
+        b1.sendJson({ type: "doc:open", docId });
+        await expectNothingReceived(b1, tenantB);
+        return ["doc:moved"];
+      },
+    },
+  },
   "doc:ack": {
     scenarios: {
       "A1's stored update is acknowledged to A1 only, never to B1": async () => {
@@ -1443,6 +1542,10 @@ describe("realtime isolation across two tenants", () => {
     adminPool = getTestPool();
     await resetDatabase(adminPool);
     pool = await createRuntimeRolePool(adminPool, "alldots_data");
+    // Before anything uses the pool, so that no query of it goes untracked.
+    // eslint-disable-next-line @typescript-eslint/unbound-method
+    untrackedQuery = pool.query;
+    pool.query = trackQueries(untrackedQuery);
     chokePoint = createChokePoint(pool);
     docStore = createDocStore(pool);
     wireRealtimeHooks(pool);
@@ -1647,7 +1750,7 @@ describe("realtime isolation across two tenants", () => {
     );
   });
 
-  it("publishes REST relation invalidations with the authenticated actor in its tenant, none for a repeat or rollback, and none with an actor for a background write", async () => {
+  it("publishes REST and background relation invalidations in the tenant without the writer, and none for a repeat or rollback", async () => {
     const { target, property } = await runInTenant(tenantA.tenantId, async () => {
       const target = await chokePoint.createItem({ databaseId: tenantA.databaseId, properties: {} });
       const { property } = await chokePoint.createRelationProperty({
@@ -1735,9 +1838,9 @@ describe("realtime isolation across two tenants", () => {
         await settleSetup();
         expect(await putRelation(source.id)).toBe(200);
         await publications.settle();
-        expect(publications.of({ scope: "item", itemId: source.id })).toEqual([
-          expect.objectContaining({ userId: tenantA.userId }),
-        ]);
+        const sourceItem = publications.of({ scope: "item", itemId: source.id });
+        expect(sourceItem).toEqual([expect.objectContaining({ op: "update" })]);
+        expect(sourceItem[0]).not.toHaveProperty("userId");
         expect(publications.of({ scope: "relation", itemId: source.id })).toEqual([
           {
             type: "invalidation",
@@ -1747,7 +1850,6 @@ describe("realtime isolation across two tenants", () => {
             itemId: source.id,
             propertyKey: property.key,
             op: "put",
-            userId: tenantA.userId,
           },
         ]);
         expect(publications.of({ scope: "relation", itemId: target.id })).toEqual([
@@ -1759,7 +1861,6 @@ describe("realtime isolation across two tenants", () => {
             itemId: target.id,
             propertyKey: null,
             op: "put",
-            userId: tenantA.userId,
           },
         ]);
         await expectInvalidationInA({ scope: "item", itemId: source.id, op: "update" });
@@ -1779,9 +1880,9 @@ describe("realtime isolation across two tenants", () => {
         releaseGate();
         await expectInvalidationInA({ scope: "item", itemId: held.id, op: "update" });
         await publications.settle();
-        expect(publications.of({ scope: "item", itemId: held.id })).toEqual([
-          expect.objectContaining({ userId: tenantA.userId }),
-        ]);
+        const heldItem = publications.of({ scope: "item", itemId: held.id });
+        expect(heldItem).toEqual([expect.objectContaining({ op: "update" })]);
+        expect(heldItem[0]).not.toHaveProperty("userId");
         expect(await valueLinkOf(held.id)).toMatchObject({ valueKind: "inheritedBroken", brokenBy: "user" });
 
         expect(
@@ -1908,6 +2009,57 @@ describe("realtime isolation across two tenants", () => {
     }
   });
 
+  describe("the harness itself", () => {
+    it("opens new sockets only once the late publication of an earlier write has been forwarded", async () => {
+      let release = () => {};
+      const released = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      let held = 0;
+      // eslint-disable-next-line @typescript-eslint/unbound-method
+      const tracked = pool.query;
+      // Under the tracker, so the held publication is an outstanding query.
+      pool.query = trackQueries(
+        new Proxy(untrackedQuery, {
+          apply(target, receiver, args: unknown[]) {
+            if (publicationOf(args)?.databaseId !== tenantB.databaseId) return Reflect.apply(target, receiver, args);
+            held += 1;
+            return released.then((): unknown => Reflect.apply(target, receiver, args));
+          },
+        }),
+      );
+      try {
+        await runInTenant(tenantB.tenantId, () =>
+          chokePoint.createItem({ databaseId: tenantB.databaseId, properties: {} }),
+        );
+        expect(held).toBe(1);
+        const deadline = setTimeout(release, 500);
+        try {
+          await reconnectAll();
+        } finally {
+          clearTimeout(deadline);
+          release();
+        }
+        await expectNothingReceived(b1, tenantB);
+      } finally {
+        release();
+        pool.query = tracked;
+      }
+    });
+
+    it("fails the check of silence on an unexpected frame, whichever tenant's id it names", async () => {
+      // An envelope of B naming an id of A, in a scope the closed database gate does not decide.
+      const message: RealtimeMessage = { type: "invalidation", scope: "sempThread", threadId: tenantA.itemId };
+      await adminPool.query("SELECT pg_notify('alldots_events', $1)", [
+        JSON.stringify({ tenantId: tenantB.tenantId, message }),
+      ]);
+
+      await expect(expectNothingReceived(b1, tenantB)).rejects.toMatchObject({
+        actual: [{ kind: "text", body: { scope: "sempThread", threadId: tenantA.itemId } }],
+      });
+    });
+  });
+
   describe("NOTIFY messages on alldots_events", () => {
     it.each(scenariosOf(notifyCases))("%s: %s", async (_caseName, _scenarioName, run) => {
       await run();
@@ -1955,6 +2107,730 @@ describe("realtime isolation across two tenants", () => {
   describe("inbound frames from B1 naming A's ids", () => {
     it.each(scenariosOf(inboundCases))("%s: %s", async (_caseName, _scenarioName, run) => {
       await run();
+    });
+  });
+
+  describe("writes in a space", () => {
+    interface SpaceWorld {
+      spaceId: string;
+      databaseId: string;
+      itemId: string;
+      docId: string;
+      projectItemId: string;
+      /** A's user owns it; B's user is an editor, C's a viewer; D's user is no member; E's owns another space. */
+      owner: Member;
+      /** A second session of the owner. */
+      ownerSecond: Member;
+      editor: Member;
+      viewer: Member;
+      outsider: Member;
+      other: Member;
+      otherSpaceId: string;
+    }
+
+    interface Member {
+      fixture: TenantFixture;
+      cookie: string;
+      socket: TestSocket;
+    }
+
+    let tenantO: TenantFixture;
+    let tenantEd: TenantFixture;
+    let tenantV: TenantFixture;
+    let tenantD: TenantFixture;
+    let tenantE: TenantFixture;
+    const deactivated = new Set<string>();
+    let deactivationListener: TenantDeactivationListener | undefined;
+
+    beforeAll(async () => {
+      tenantO = await buildTenantFixture(await createTestTenant(adminPool));
+      tenantEd = await buildTenantFixture(await createTestTenant(adminPool));
+      tenantV = await buildTenantFixture(await createTestTenant(adminPool));
+      tenantD = await buildTenantFixture(await createTestTenant(adminPool));
+      tenantE = await buildTenantFixture(await createTestTenant(adminPool));
+      // As serve.ts does: a tenant leaving `active` ends the delivery of its frames.
+      deactivationListener = await startTenantDeactivationListener(pool, async (tenantId) => {
+        syncServer.closeTenant(tenantId);
+        deactivated.add(tenantId);
+      });
+    });
+
+    afterAll(async () => {
+      await deactivationListener?.close();
+    });
+
+    async function memberOf(fixture: TenantFixture): Promise<Member> {
+      const { cookie } = await openSession(fixture);
+      return { fixture, cookie, socket: await connect(cookie, fixture) };
+    }
+
+    /** Waits for the notification the invitation writes after its commit, so a later `settleDeliveries` covers it. */
+    async function waitForInvitationNotification(spaceId: string, userId: string, resolved: boolean): Promise<void> {
+      await waitUntil(
+        async () =>
+          (
+            await adminPool.query(
+              `SELECT 1 FROM notifications
+                WHERE user_id = $1 AND kind = 'space_invitation' AND (resolved_at IS NOT NULL) = $3
+                  AND source_id IN (SELECT id::text FROM space_invitations WHERE tenant_id = $2)`,
+              [userId, spaceId, resolved],
+            )
+          ).rowCount === 1,
+        `the invitation notification of ${userId} is ${resolved ? "resolved" : "written"}`,
+      );
+    }
+
+    async function invite(spaceId: string, fixture: TenantFixture, role: "editor" | "viewer"): Promise<void> {
+      await runAsSystem("test:join-space", () =>
+        inviteToSpace(pool, {
+          spaceId,
+          inviterUserId: tenantO.userId,
+          email: fixture.email,
+          role,
+          appBaseUrl: "http://localhost",
+          mailer: null,
+        }),
+      );
+      await waitForInvitationNotification(spaceId, fixture.userId, false);
+    }
+
+    async function accept(spaceId: string, fixture: TenantFixture): Promise<void> {
+      await runAsSystem("test:join-space", async () => {
+        const { rows } = await adminPool.query<{ id: string }>(
+          "SELECT id FROM space_invitations WHERE tenant_id = $1 AND email = $2 AND accepted_at IS NULL AND declined_at IS NULL AND revoked_at IS NULL",
+          [spaceId, fixture.email],
+        );
+        const offer = rows[0];
+        if (!offer) throw new Error("The invitation was not offered to the user");
+        await acceptSpaceInvitation(pool, offer.id, fixture.userId);
+      });
+      await waitForInvitationNotification(spaceId, fixture.userId, true);
+    }
+
+    async function join(spaceId: string, fixture: TenantFixture, role: "editor" | "viewer"): Promise<void> {
+      await invite(spaceId, fixture, role);
+      await accept(spaceId, fixture);
+    }
+
+    async function newSpaceWorld(): Promise<SpaceWorld> {
+      // Open before the space exists, so the owner's sockets learn of it from the membership signal alone.
+      const [owner, ownerSecond] = await settleAll([memberOf(tenantO), memberOf(tenantO)]);
+      if (!owner || !ownerSecond) throw new Error("Missing owner");
+      const spaceId = await createSpace(pool, { ownerUserId: tenantO.userId, name: "Realtime space" });
+      const otherSpaceId = await createSpace(pool, { ownerUserId: tenantE.userId, name: "Another space" });
+      await join(spaceId, tenantEd, "editor");
+      await join(spaceId, tenantV, "viewer");
+      // The sockets of the members and strangers open once what their invitations announced is forwarded, so they are
+      // told of nothing but what the tests cause. The owner's was open before the space existed.
+      await settleDeliveries([tenantEd, tenantV, tenantD, tenantE]);
+      const [editor, viewer, outsider, other] = await settleAll([
+        memberOf(tenantEd),
+        memberOf(tenantV),
+        memberOf(tenantD),
+        memberOf(tenantE),
+      ]);
+      if (!editor || !viewer || !outsider || !other) throw new Error("Missing member");
+      const fixtures = await runInTenant(spaceId, async () => {
+        const database = await chokePoint.createDatabase({ name: "Space fixtures" });
+        const item = await chokePoint.createItem({ databaseId: database.id, properties: {} });
+        await docStore.putBlock(item.id, { id: "root", flavour: "page" }, "user");
+        const doc = await docStore.getDoc(item.id);
+        if (!doc) throw new Error("expected the space item to have a doc");
+        return {
+          databaseId: database.id,
+          itemId: item.id,
+          docId: doc.id,
+          projectItemId: await createTestProjectItem(pool),
+        };
+      });
+      // What the fixtures announced reaches the members before this sentinel of the space does.
+      const sentinel = await publishSentinel(spaceId);
+      const memberSockets = [owner.socket, ownerSecond.socket, editor.socket, viewer.socket];
+      const drained = await settleAll(memberSockets.map((socket) => socket.drainUntil(isSentinel(sentinel))));
+      // A frame about an item is held back to coalesce, so it may follow the sentinel: every member has it before a
+      // test looks for the frames of a later change of that item.
+      const created = isItemFrame(spaceId, fixtures.projectItemId);
+      await settleAll(
+        memberSockets.map(async (socket, index) => {
+          if (!drained[index]?.some(created)) await socket.nextMatching(created);
+        }),
+      );
+      return {
+        spaceId,
+        ...fixtures,
+        owner,
+        ownerSecond,
+        editor,
+        viewer,
+        outsider,
+        other,
+        otherSpaceId,
+      };
+    }
+
+    async function afterFrame(socket: TestSocket, fixture: TenantFixture, frame: InboundFrame): Promise<string[]> {
+      socket.sendJson(frame);
+      await openDoc(socket, fixture.docId);
+      const rest = await socket.drainUntil(isSentinel(await publishSentinel(fixture.tenantId)));
+      return rest.map((received) => received.kind);
+    }
+
+    function rest(method: string, cookie: string, path: string, body?: unknown): Promise<Response> {
+      return fetch(`${baseUrl}${path}`, {
+        method,
+        headers: {
+          Cookie: cookie,
+          Origin: baseUrl,
+          ...(body === undefined ? {} : { "Content-Type": "application/json" }),
+        },
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      });
+    }
+
+    function inSpace(world: SpaceWorld, path: string): string {
+      return `/api/spaces/${world.spaceId}${path}`;
+    }
+
+    async function createItemIn(world: SpaceWorld, member: Member): Promise<string> {
+      const created = await rest("POST", member.cookie, inSpace(world, `/api/databases/${world.databaseId}/items`), {
+        properties: {},
+      });
+      expect(created.status).toBe(201);
+      const item: unknown = await created.json();
+      if (!isRecord(item) || typeof item.id !== "string") throw new Error("expected the created item");
+      return item.id;
+    }
+
+    async function createTaskIn(world: SpaceWorld, member: Member): Promise<{ id: string; version: string }> {
+      const { rows } = await adminPool.query<{ id: string }>(
+        "SELECT id FROM databases WHERE tenant_id = $1 AND key = 'tasks'",
+        [world.spaceId],
+      );
+      const created = await rest("POST", member.cookie, inSpace(world, `/api/databases/${rows[0]?.id}/items`), {
+        // Nobody's, so that the end of the member's membership writes nothing to the task.
+        properties: { name: "A task of the space", assignees: [] },
+      });
+      expect(created.status).toBe(201);
+      const task: unknown = await created.json();
+      if (!isRecord(task) || typeof task.id !== "string" || typeof task.version !== "string") {
+        throw new Error("expected the created task");
+      }
+      return { id: task.id, version: task.version };
+    }
+
+    function isItemFrame(spaceId: string, itemId: string): (frame: Frame) => boolean {
+      return isInvalidate({ scope: "item", itemId, spaceId });
+    }
+
+    /**
+     * A sentinel of the member's own tenant reaches the socket after everything that was announced before it, so no
+     * frame of the space is among the frames before it, or none that matches `only` when it is given. Call it after a
+     * socket that must receive the write has.
+     */
+    async function expectNoFrameOfSpace(
+      member: Member,
+      spaceId: string,
+      only: { itemId?: string; scope?: string; databaseId?: string } = {},
+    ): Promise<void> {
+      const sentinel = await publishSentinel(member.fixture.tenantId);
+      const before = await member.socket.drainUntil(isSentinel(sentinel));
+      expect(
+        before.filter(
+          (frame) =>
+            frame.kind === "text" &&
+            frame.body.spaceId === spaceId &&
+            Object.entries(only).every(([key, value]) => frame.body[key] === value),
+        ),
+      ).toEqual([]);
+    }
+
+    async function openSpaceDoc(socket: TestSocket, world: SpaceWorld): Promise<void> {
+      socket.sendJson({ type: "doc:open", docId: world.docId, spaceId: world.spaceId });
+      await socket.nextMatching(isDocFrame(world.docId));
+    }
+
+    async function storedUpdates(world: SpaceWorld): Promise<number> {
+      return countDocUpdates({ ...tenantO, tenantId: world.spaceId }, world.docId);
+    }
+
+    async function lastEditorOf(world: SpaceWorld): Promise<string | null> {
+      const { rows } = await adminPool.query<{ last_edited_by_user: string | null }>(
+        "SELECT last_edited_by_user FROM docs WHERE id = $1",
+        [world.docId],
+      );
+      return rows[0]?.last_edited_by_user ?? null;
+    }
+
+    function sendUpdate(member: Member, world: SpaceWorld, text: string): void {
+      member.socket.sendBinary(buildBinaryFrame(world.docId, yjsUpdateMessage(text)));
+    }
+
+    /**
+     * Pauses the editor's `write` in its transaction on the row `lock` holds, starts `end` of their membership, sees it
+     * wait for the write, and only then lets the write go: the membership ends right after the write committed.
+     */
+    async function endWhileWriting(
+      world: SpaceWorld,
+      lock: { sql: string; id: string },
+      write: () => Promise<void>,
+      end: (world: SpaceWorld) => Promise<void>,
+    ): Promise<void> {
+      // A step that ends instead of waiting fails the test with its own error.
+      const untilBlocked = (step: Promise<void>, blocked: Promise<number>): Promise<number> =>
+        Promise.race([
+          blocked,
+          step.then(() => {
+            throw new Error("the step finished without waiting for the lock");
+          }),
+        ]);
+      const holder = await adminPool.connect();
+      const steps: Array<Promise<void>> = [];
+      try {
+        await holder.query("BEGIN");
+        await holder.query(lock.sql, [lock.id]);
+        const holderPid = await backendPid(holder);
+        const writing = write();
+        steps.push(writing);
+        const writerPid = await untilBlocked(writing, waitForBackendBlockedBy(adminPool, holderPid));
+        const ending = end(world);
+        steps.push(ending);
+        await untilBlocked(ending, waitForBackendBlockedBy(adminPool, writerPid));
+      } finally {
+        await holder.query("ROLLBACK");
+        holder.release();
+        await Promise.allSettled(steps);
+      }
+      await settleAll(steps);
+    }
+
+    /** The logged updates of the item, once there is one; the log is written after the commit, not awaited by it. */
+    async function loggedUpdates(world: SpaceWorld, itemId: string): Promise<Array<{ user_id: string | null }>> {
+      const read = async () =>
+        (
+          await adminPool.query<{ user_id: string | null }>(
+            `SELECT user_id FROM sync_changes
+              WHERE tenant_id = $1 AND message->>'itemId' = $2 AND message->>'op' = 'update'`,
+            [world.spaceId, itemId],
+          )
+        ).rows;
+      await waitUntil(async () => (await read()).length > 0, "the update is logged");
+      await queriesSettled();
+      return read();
+    }
+
+    it("tells the owner, the editors and the viewers of an editor's write, with the space, and no other socket", async () => {
+      const world = await newSpaceWorld();
+      const itemId = await createItemIn(world, world.editor);
+
+      for (const member of [world.owner, world.editor, world.viewer]) {
+        const frame = await member.socket.nextMatching(isItemFrame(world.spaceId, itemId));
+        expect(frame).toMatchObject({ kind: "text", body: { scope: "item", op: "create", spaceId: world.spaceId } });
+      }
+      expect(await world.ownerSecond.socket.nextMatching(isItemFrame(world.spaceId, itemId))).toMatchObject({
+        kind: "text",
+      });
+      await expectNoFrameOfSpace(world.outsider, world.spaceId);
+      await expectNoFrameOfSpace(world.other, world.spaceId);
+
+      // A frame of the owner's personal tenant is as it was: it names no space.
+      const personal = await rest("POST", world.owner.cookie, `/api/databases/${tenantO.databaseId}/items`, {
+        properties: {},
+      });
+      expect(personal.status).toBe(201);
+      const personalFrame = await world.owner.socket.nextMatching(
+        isInvalidate({ scope: "item", databaseId: tenantO.databaseId }),
+      );
+      expect(personalFrame).toMatchObject({ kind: "text" });
+      if (personalFrame.kind === "text") expect(personalFrame.body).not.toHaveProperty("spaceId");
+    });
+
+    it("tells every member of a write of the owner's, whichever member wrote", async () => {
+      const world = await newSpaceWorld();
+      const itemId = await createItemIn(world, world.owner);
+      for (const member of [world.owner, world.editor, world.viewer]) {
+        await member.socket.nextMatching(isItemFrame(world.spaceId, itemId));
+      }
+      await expectNoFrameOfSpace(world.outsider, world.spaceId);
+    });
+
+    it("tells only the member whose personal values changed, and not another member", async () => {
+      const world = await newSpaceWorld();
+      const personalPath = inSpace(world, `/api/items/${world.projectItemId}/personal`);
+      const changed = await rest("PUT", world.editor.cookie, personalPath, { values: { pinned: true } });
+      expect(changed.status).toBe(200);
+      await world.editor.socket.nextMatching(isItemFrame(world.spaceId, world.projectItemId));
+      for (const member of [world.owner, world.viewer, world.outsider, world.other]) {
+        await expectNoFrameOfSpace(member, world.spaceId, { itemId: world.projectItemId });
+      }
+
+      // A viewer may change their own personal values too, and only they are told.
+      const viewerChanged = await rest("PUT", world.viewer.cookie, personalPath, { values: { pinned: true } });
+      expect(viewerChanged.status).toBe(200);
+      await world.viewer.socket.nextMatching(isItemFrame(world.spaceId, world.projectItemId));
+      for (const member of [world.owner, world.editor]) {
+        await expectNoFrameOfSpace(member, world.spaceId, { itemId: world.projectItemId });
+      }
+    });
+
+    it("treats a membership signal as a hint: one that names a user who is no member grants nothing", async () => {
+      const world = await newSpaceWorld();
+      await adminPool.query("SELECT pg_notify('alldots_membership', $1)", [
+        JSON.stringify({ spaceId: world.spaceId, userId: tenantD.userId }),
+      ]);
+      await adminPool.query("SELECT pg_notify('alldots_membership', $1)", ["not a signal"]);
+      const itemId = await createItemIn(world, world.editor);
+      await world.owner.socket.nextMatching(isItemFrame(world.spaceId, itemId));
+      await expectNoFrameOfSpace(world.outsider, world.spaceId);
+    });
+
+    describe.each([
+      {
+        label: "the owner removes the member",
+        end: (world: SpaceWorld) =>
+          runAsSystem("test:remove-member", () =>
+            removeSpaceMember(pool, {
+              spaceId: world.spaceId,
+              actorUserId: tenantO.userId,
+              memberUserId: tenantEd.userId,
+            }),
+          ),
+      },
+      {
+        label: "the member leaves",
+        end: (world: SpaceWorld) => runAsSystem("test:leave", () => leaveSpace(pool, world.spaceId, tenantEd.userId)),
+      },
+    ])("when $label", ({ end }) => {
+      it("stops the frames of the space for that member's open socket and closes their documents of it, without a reconnect", async () => {
+        const world = await newSpaceWorld();
+        await openSpaceDoc(world.editor.socket, world);
+        await openSpaceDoc(world.owner.socket, world);
+        const first = await createItemIn(world, world.owner);
+        await world.editor.socket.nextMatching(isItemFrame(world.spaceId, first));
+
+        await end(world);
+        const next = await createItemIn(world, world.owner);
+        await world.owner.socket.nextMatching(isItemFrame(world.spaceId, next));
+        await expectNoFrameOfSpace(world.editor, world.spaceId);
+        expect(world.editor.socket.isOpen).toBe(true);
+
+        // The document is closed for them: an update from the owner reaches them no more, and theirs is not stored.
+        const before = await storedUpdates(world);
+        sendUpdate(world.owner, world, "after the removal");
+        await waitUntil(async () => (await storedUpdates(world)) > before, "the owner's update is stored");
+        sendUpdate(world.editor, world, "from the removed member");
+        const afterwards = await storedUpdates(world);
+        const sentinel = await publishSentinel(tenantEd.tenantId);
+        const seen = await world.editor.socket.drainUntil(isSentinel(sentinel));
+        expect(seen.filter(isDocFrame(world.docId))).toEqual([]);
+        expect(await storedUpdates(world)).toBe(afterwards);
+        expect(await lastEditorOf(world)).not.toBe(tenantEd.userId);
+      });
+
+      it("still tells the other members of the item write the member had in flight, and logs it once without them", async () => {
+        const world = await newSpaceWorld();
+        const task = await createTaskIn(world, world.editor);
+        const others = [world.owner, world.ownerSecond, world.viewer];
+        for (const member of others) await member.socket.nextMatching(isItemFrame(world.spaceId, task.id));
+
+        await endWhileWriting(
+          world,
+          { sql: "SELECT 1 FROM items WHERE id = $1 FOR UPDATE", id: task.id },
+          async () => {
+            // The status is not asserted: the route reads its answer after the commit, when the membership has ended.
+            await rest("PATCH", world.editor.cookie, inSpace(world, `/api/items/${task.id}`), {
+              properties: { name: "Renamed in flight" },
+              ifVersion: task.version,
+            });
+          },
+          end,
+        );
+        const stored = await adminPool.query<{ name: string }>(
+          "SELECT properties->>'name' AS name FROM items WHERE id = $1",
+          [task.id],
+        );
+        expect(stored.rows).toEqual([{ name: "Renamed in flight" }]);
+
+        for (const member of others) {
+          expect(await member.socket.nextMatching(isItemFrame(world.spaceId, task.id))).toMatchObject({
+            body: { op: "update" },
+          });
+        }
+        expect(await loggedUpdates(world, task.id)).toEqual([{ user_id: null }]);
+        for (const stranger of [world.outsider, world.other]) await expectNoFrameOfSpace(stranger, world.spaceId);
+        const later = await rest("GET", world.editor.cookie, inSpace(world, `/api/items/${task.id}`));
+        expect(later.status).toBe(404);
+      });
+
+      it("still sends the page update the member had in flight to another member who has the page open", async () => {
+        const world = await newSpaceWorld();
+        await openSpaceDoc(world.editor.socket, world);
+        await openSpaceDoc(world.owner.socket, world);
+        const before = await storedUpdates(world);
+
+        await endWhileWriting(
+          world,
+          { sql: "SELECT 1 FROM docs WHERE id = $1 FOR UPDATE", id: world.docId },
+          async () => {
+            sendUpdate(world.editor, world, "sent in flight");
+            await waitUntil(async () => (await storedUpdates(world)) > before, "the update in flight is stored");
+          },
+          end,
+        );
+
+        const update = await world.owner.socket.nextMatching(isDocFrame(world.docId));
+        expect(update.kind === "binary" && update.payload.includes("sent in flight")).toBe(true);
+        // A page's frame is binary and names no space, so it is looked for by its document.
+        for (const { socket, fixture } of [world.outsider, world.other]) {
+          const before = await socket.drainUntil(isSentinel(await publishSentinel(fixture.tenantId)));
+          expect(before.filter(isDocFrame(world.docId))).toEqual([]);
+        }
+      });
+    });
+
+    it("publishes every kind of announcement in the space when its writer's membership has ended", async () => {
+      const world = await newSpaceWorld();
+      await runAsSystem("test:leave", () => leaveSpace(pool, world.spaceId, tenantEd.userId));
+      const received: Array<{ channel: string; message: Record<string, unknown> }> = [];
+      const listener = await adminPool.connect();
+      listener.on("notification", ({ channel, payload }) => {
+        const envelope: unknown = JSON.parse(payload ?? "null");
+        if (!isRecord(envelope) || envelope.tenantId !== world.spaceId || !isRecord(envelope.message)) return;
+        received.push({ channel, message: envelope.message });
+      });
+      const id = randomUUID();
+      try {
+        await listener.query("LISTEN alldots_events");
+        await listener.query("LISTEN alldots_agent_stream");
+        await runInSpace(world.spaceId, { userId: tenantEd.userId, role: "editor" }, async () => {
+          await publishInvalidation({ scope: "overview" });
+          notifyInvalidation({ scope: "projectAgent", projectItemId: id });
+          notifyInboxCardsInvalidation({ op: "created", cardId: id });
+          notifyDocUpdate({ docId: id, updateId: "1", createdBy: "user" });
+          notifyNotificationCreated({ userId: tenantO.userId, notificationId: id });
+          notifyNotificationReadState({ userId: tenantO.userId, notificationIds: [id] });
+          notifyAgentRunEvent({ agentRunId: id, eventId: "1" });
+          await notifyAgentRunDelta({ agentRunId: id, delta: "typing" });
+        });
+        await waitUntil(async () => received.length >= 8, "every announcement is published");
+      } finally {
+        listener.release(true);
+      }
+      expect(received.map(({ message }) => message.scope ?? message.type).sort()).toEqual(
+        [
+          "overview",
+          "projectAgent",
+          "inboxCards",
+          "doc_update",
+          "notification_created",
+          "notification_read_state",
+          "agent_run_event",
+          "agent_run_delta",
+        ].sort(),
+      );
+    });
+
+    it("stops the frames of a space once it is deleted", async () => {
+      const world = await newSpaceWorld();
+      await openSpaceDoc(world.viewer.socket, world);
+      await runAsSystem("test:delete-space", () =>
+        deleteSpace(pool, { spaceId: world.spaceId, actorUserId: tenantO.userId, confirmName: "Realtime space" }),
+      );
+      await waitUntil(async () => deactivated.has(world.spaceId), "the sockets have heard the space leave `active`");
+      await runInTenant(world.spaceId, () =>
+        publishRealtimeMessage(pool, { type: "invalidation", scope: "schema", databaseId: world.databaseId }),
+      );
+      for (const member of [world.owner, world.editor, world.viewer]) {
+        await expectNoFrameOfSpace(member, world.spaceId, { scope: "schema", databaseId: world.databaseId });
+      }
+      expect(world.viewer.socket.isOpen).toBe(true);
+    });
+
+    it("starts the frames of a space for a member whose invitation is accepted on an open socket, without a reconnect", async () => {
+      const world = await newSpaceWorld();
+      await invite(world.spaceId, tenantD, "editor");
+      const before = await createItemIn(world, world.owner);
+      await world.owner.socket.nextMatching(isItemFrame(world.spaceId, before));
+      await expectNoFrameOfSpace(world.outsider, world.spaceId);
+
+      await accept(world.spaceId, tenantD);
+      const itemId = await createItemIn(world, world.owner);
+      expect(await world.outsider.socket.nextMatching(isItemFrame(world.spaceId, itemId))).toMatchObject({
+        kind: "text",
+        body: { spaceId: world.spaceId },
+      });
+    });
+
+    it("applies a role change to the next document update of an open socket", async () => {
+      const world = await newSpaceWorld();
+      await openSpaceDoc(world.editor.socket, world);
+      await openSpaceDoc(world.viewer.socket, world);
+      await openSpaceDoc(world.owner.socket, world);
+
+      const base = await storedUpdates(world);
+      sendUpdate(world.viewer, world, "from a viewer");
+      sendUpdate(world.editor, world, "from an editor");
+      await waitUntil(async () => (await storedUpdates(world)) > base, "the editor's update is stored");
+      // The viewer's update was refused: of the two only the editor's was stored, attributed to the editor, and the
+      // owner and the viewer were sent that one.
+      expect(await storedUpdates(world)).toBe(base + 1);
+      expect(await lastEditorOf(world)).toBe(tenantEd.userId);
+      await world.owner.socket.nextMatching(isDocFrame(world.docId));
+      await world.viewer.socket.nextMatching(isDocFrame(world.docId));
+
+      await runAsSystem("test:change-role", async () => {
+        await changeSpaceMemberRole(pool, {
+          spaceId: world.spaceId,
+          actorUserId: tenantO.userId,
+          memberUserId: tenantEd.userId,
+          role: "viewer",
+        });
+        await changeSpaceMemberRole(pool, {
+          spaceId: world.spaceId,
+          actorUserId: tenantO.userId,
+          memberUserId: tenantV.userId,
+          role: "editor",
+        });
+      });
+      // Both changes are heard before the next frame of the space is, so a write that follows is told by the new roles.
+      const itemId = await createItemIn(world, world.owner);
+      await world.owner.socket.nextMatching(isItemFrame(world.spaceId, itemId));
+
+      const afterChange = await storedUpdates(world);
+      sendUpdate(world.editor, world, "from the editor demoted to viewer");
+      sendUpdate(world.viewer, world, "from the viewer promoted to editor");
+      await waitUntil(async () => (await storedUpdates(world)) > afterChange, "the promoted member's update is stored");
+      expect(await storedUpdates(world)).toBe(afterChange + 1);
+      expect(await lastEditorOf(world)).toBe(tenantV.userId);
+    });
+
+    it("drops a doc:open naming a space the user is no member of exactly like an unknown document", async () => {
+      const world = await newSpaceWorld();
+      const stored = await storedUpdates(world);
+      for (const member of [world.outsider, world.other]) {
+        const own = member.fixture;
+        const named = await afterFrame(member.socket, own, {
+          type: "doc:open",
+          docId: world.docId,
+          spaceId: world.spaceId,
+        });
+        const unknown = await afterFrame(member.socket, own, {
+          type: "doc:open",
+          docId: randomUUID(),
+          spaceId: world.spaceId,
+        });
+        const withoutSpace = await afterFrame(member.socket, own, { type: "doc:open", docId: world.docId });
+        expect(named).toEqual(unknown);
+        expect(withoutSpace).toEqual(unknown);
+        member.socket.sendBinary(buildBinaryFrame(world.docId, yjsUpdateMessage(`stranger-${randomUUID()}`)));
+        await openDoc(member.socket, own.docId);
+      }
+      expect(await storedUpdates(world)).toBe(stored);
+    });
+
+    describe("catching up in the space", () => {
+      function changesOf(body: unknown): Array<Record<string, unknown>> {
+        if (!isRecord(body) || !Array.isArray(body.changes)) throw new Error("expected a change list");
+        return body.changes.filter(isRecord);
+      }
+
+      async function changes(
+        world: SpaceWorld,
+        member: Member,
+        since: string,
+      ): Promise<Array<Record<string, unknown>>> {
+        const answer = await rest("GET", member.cookie, inSpace(world, `/api/sync/changes?since=${since}`));
+        expect(answer.status).toBe(200);
+        return changesOf(await answer.json());
+      }
+
+      /** A cursor of the space from which the fixtures' own changes are not read. */
+      async function cursorAfterFixtures(world: SpaceWorld): Promise<string> {
+        // What the fixtures logged is made older than the margin a catch-up reads again, so it tells nothing below.
+        await waitUntil(
+          async () =>
+            (
+              await adminPool.query("SELECT 1 FROM sync_changes WHERE tenant_id = $1 AND message->>'itemId' = $2", [
+                world.spaceId,
+                world.projectItemId,
+              ])
+            ).rowCount !== 0,
+          "the fixture's item is logged",
+        );
+        await adminPool.query(
+          "UPDATE sync_changes SET created_at = created_at - interval '1 hour' WHERE tenant_id = $1",
+          [world.spaceId],
+        );
+        const start = await rest("GET", world.owner.cookie, inSpace(world, "/api/sync/changes"));
+        expect(start.status).toBe(200);
+        const started: unknown = await start.json();
+        if (!isRecord(started) || typeof started.cursor !== "string") throw new Error("expected a cursor");
+        return started.cursor;
+      }
+
+      it("hands a member the space's shared changes and their own personal-value changes, and no one else's", async () => {
+        const world = await newSpaceWorld();
+        const since = await cursorAfterFixtures(world);
+
+        const itemId = await createItemIn(world, world.editor);
+        const personal = await rest(
+          "PUT",
+          world.editor.cookie,
+          inSpace(world, `/api/items/${world.projectItemId}/personal`),
+          { values: { pinned: true } },
+        );
+        expect(personal.status).toBe(200);
+
+        // The log is written after the commit, not awaited by the request.
+        const sees = (rows: Array<Record<string, unknown>>, id: string) => rows.some((row) => row.itemId === id);
+        let editorSees: Array<Record<string, unknown>> = [];
+        await waitUntil(async () => {
+          editorSees = await changes(world, world.editor, since);
+          return sees(editorSees, itemId) && sees(editorSees, world.projectItemId);
+        }, "the editor reads both changes");
+        for (const member of [world.owner, world.viewer]) {
+          const rows = await changes(world, member, since);
+          expect(sees(rows, itemId)).toBe(true);
+          expect(sees(rows, world.projectItemId)).toBe(false);
+        }
+      });
+
+      it("tells every member of the owner's change of the space's time zone, on their socket and on a catch-up", async () => {
+        const world = await newSpaceWorld();
+        const since = await cursorAfterFixtures(world);
+        const { rows } = await adminPool.query<{ id: string }>(
+          `SELECT i.id FROM items i JOIN databases d ON d.id = i.database_id
+            WHERE i.tenant_id = $1 AND d.owner_module_id = 'systemSettings'`,
+          [world.spaceId],
+        );
+        const settings = rows[0];
+        if (!settings) throw new Error("expected the space's settings item");
+
+        const changed = await rest("PATCH", world.owner.cookie, `/api/spaces/${world.spaceId}`, {
+          timezone: "America/New_York",
+        });
+        expect(changed.status).toBe(200);
+
+        for (const member of [world.owner, world.ownerSecond, world.editor, world.viewer]) {
+          expect(await member.socket.nextMatching(isItemFrame(world.spaceId, settings.id))).toMatchObject({
+            body: { op: "update" },
+          });
+        }
+        expect(await loggedUpdates(world, settings.id)).toEqual([{ user_id: null }]);
+        for (const member of [world.editor, world.viewer]) {
+          expect(await changes(world, member, since)).toContainEqual(
+            expect.objectContaining({ scope: "item", itemId: settings.id }),
+          );
+        }
+        for (const stranger of [world.outsider, world.other]) await expectNoFrameOfSpace(stranger, world.spaceId);
+      });
+
+      it("answers a caller who is no member like an unknown space", async () => {
+        const world = await newSpaceWorld();
+        for (const stranger of [world.outsider, world.other]) {
+          const answer = await rest("GET", stranger.cookie, inSpace(world, "/api/sync/changes"));
+          expect(answer.status).toBe(404);
+        }
+      });
     });
   });
 

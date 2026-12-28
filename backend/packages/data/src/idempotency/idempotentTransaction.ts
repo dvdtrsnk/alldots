@@ -4,6 +4,7 @@ import { currentTenantScope } from "@alldots/shared";
 import { withTransaction } from "../db/pool.js";
 import type { ItemRow } from "../types.js";
 import {
+  findIdempotentResponse,
   hashIdempotentRequest,
   readIdempotencyKeyHeader,
   runIdempotent,
@@ -65,6 +66,24 @@ export async function withIdempotentTransaction<T>(
   return codec.replay(response);
 }
 
+/**
+ * The stored answer of the call, `null` when there is none. For an operation of several transactions, which reads it
+ * before its first one changes anything and ends with `withIdempotentTransaction`.
+ */
+export async function findIdempotentAnswer<T>(
+  pool: Pool,
+  call: IdempotentCall,
+  codec: IdempotentCodec<T>,
+): Promise<T | null> {
+  const { key, userId, route } = call;
+  if (key === undefined) return null;
+  if (userId === undefined) throw new Error(`An idempotent ${route} needs the authenticated user`);
+  const stored = await withTransaction(pool, (client) =>
+    findIdempotentResponse(client, { userId, key, route, requestHash: hashIdempotentRequest(call.request) }),
+  );
+  return stored === null ? null : codec.replay(stored);
+}
+
 /** An item as a write answers it, read back from a stored response. */
 export const storedItemSchema = z.object({
   id: z.string(),
@@ -75,7 +94,13 @@ export const storedItemSchema = z.object({
   updatedAt: z.string(),
   deletedAt: z.string().nullable(),
   version: z.string(),
+  createdBy: z.string().nullable(),
+  lastEditedBy: z.string().nullable(),
   fromInbox: z.boolean().optional(),
+  sharedRecord: z
+    .object({ userId: z.string(), displayName: z.string().nullable(), mine: z.boolean(), canRemove: z.boolean() })
+    .nullable()
+    .optional(),
 });
 
 const storedItemResultSchema = z.object({ item: storedItemSchema });

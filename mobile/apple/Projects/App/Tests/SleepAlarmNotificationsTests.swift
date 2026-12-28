@@ -75,7 +75,7 @@ final class SleepAlarmNotificationsTests: XCTestCase {
     func testASceneReconcilesWhenItShowsAndEachTimeItBecomesActive() async throws {
         let (notifications, service, _) = AppNotificationsTests.make(authorized: true)
         let phase = UpkeepPhase()
-        let window = try SceneWindow()
+        let window = try SceneWindow(closedAfter: self)
 
         try await window.show(UpkeepScene(phase: phase, notifications: notifications))
         try await eventually { service.alarmRuns.count == 1 }
@@ -97,7 +97,7 @@ final class SleepAlarmNotificationsTests: XCTestCase {
         let (notifications, service, _) = AppNotificationsTests.make(authorized: true)
         let phase = UpkeepPhase()
         let person = UpkeepPerson("first")
-        let window = try SceneWindow()
+        let window = try SceneWindow(closedAfter: self)
 
         try await window.show(UpkeepScene(phase: phase, person: person, notifications: notifications))
         try await eventually { service.alarmRuns.last == .sync }

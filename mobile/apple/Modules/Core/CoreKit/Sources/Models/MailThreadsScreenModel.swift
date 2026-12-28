@@ -160,6 +160,7 @@ public enum MailThreadsPhase: Equatable, Sendable {
 /// The thread list. `actionFailed` says a refresh, a page or a read mark did not go through; the list stays.
 /// `actionRefusal` names the reason the server gave for refusing a read mark. While `search` is not empty the list is
 /// the answer of the mail search, and `remoteSearch` says what the provider search added; it is `nil` otherwise.
+/// `spaceProject` is the project of a space the list holds the linked threads of; such a list has no `projectId`.
 public struct MailThreadsState: Equatable, Sendable {
 
     public var phase: MailThreadsPhase
@@ -176,6 +177,7 @@ public struct MailThreadsState: Equatable, Sendable {
     public var projectName: String?
     /// Whether the list of a project, and the counts of the filter sheet, include the threads of its subprojects.
     public var includeSubprojects: Bool
+    public var spaceProject: MailSpaceProjectView?
     public var mailboxes: [MailMailboxChip]
     public var reauthorization: [MailAccountNotice]
     public var facets: MailFacetsState
@@ -197,6 +199,7 @@ public struct MailThreadsState: Equatable, Sendable {
         projectId: String? = nil,
         projectName: String? = nil,
         includeSubprojects: Bool = true,
+        spaceProject: MailSpaceProjectView? = nil,
         mailboxes: [MailMailboxChip] = [],
         reauthorization: [MailAccountNotice] = [],
         facets: MailFacetsState = MailFacetsState(),
@@ -217,6 +220,7 @@ public struct MailThreadsState: Equatable, Sendable {
         self.projectId = projectId
         self.projectName = projectName
         self.includeSubprojects = includeSubprojects
+        self.spaceProject = spaceProject
         self.mailboxes = mailboxes
         self.reauthorization = reauthorization
         self.facets = facets

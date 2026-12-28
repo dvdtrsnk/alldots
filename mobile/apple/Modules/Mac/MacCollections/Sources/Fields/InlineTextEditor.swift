@@ -1,4 +1,5 @@
 import AppKit
+import DesignSystem
 import MacKit
 import SwiftUI
 
@@ -10,7 +11,8 @@ struct InlineTextEditor: View {
     /// The name of the value, for VoiceOver.
     let label: String
     let text: String
-    let save: (String) -> Void
+    /// Saves what was typed, the first text, over the one the editing began with.
+    let save: (String, String) -> Void
     /// Ends the editing; true for Tab.
     let end: (Bool) -> Void
 
@@ -21,6 +23,8 @@ struct InlineTextEditor: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(MacColors.floating, in: .rect(cornerRadius: MacMetrics.Radius.small))
             .keyboardRing()
+            // It exists only while its value is edited.
+            .holdsScreen(true)
     }
 }
 
@@ -31,7 +35,7 @@ private struct InlineTextField: NSViewRepresentable {
     // MARK: - Dependencies
     let label: String
     let text: String
-    let save: (String) -> Void
+    let save: (String, String) -> Void
     let end: (Bool) -> Void
 
     // MARK: - NSViewRepresentable
@@ -99,7 +103,7 @@ private struct InlineTextField: NSViewRepresentable {
             guard !isDone else { return }
             isDone = true
             editing.save = nil
-            if saving, control.stringValue != original { parent.save(control.stringValue) }
+            if saving, control.stringValue != original { parent.save(control.stringValue, original) }
             parent.end(goingOn)
         }
     }

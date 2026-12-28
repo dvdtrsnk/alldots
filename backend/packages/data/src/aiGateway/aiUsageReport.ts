@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { assertPersonalTenant } from "../auth/usersStore.js";
 import { requireSingleRow, type Queryable } from "../db/pool.js";
 import { ValidationError } from "../errors.js";
 import { getSystemTimezone } from "../systemSettings.js";
@@ -167,6 +168,7 @@ const aggregateRowSchema = z.object({
 
 /** Monthly points start no earlier than the account month. */
 export async function getAiUsageReport(client: Queryable, input: AiUsageReportInput): Promise<AiUsageReport> {
+  await assertPersonalTenant(client, "getAiUsageReport");
   const granularity = input.granularity ?? "day";
   const { fromDate, toDate } = assertRange(input.from, input.to, granularity);
   const timezone = await getSystemTimezone(client);

@@ -34,6 +34,12 @@ extension InboxChoice {
         return Bundle.module.localizedString(forKey: key, value: id ?? "", table: nil)
     }
 
+    /// The title as VoiceOver reads it, which says that a project is shared.
+    func spokenTitle(in fieldKey: String) -> String {
+        guard isShared else { return title(in: fieldKey) }
+        return title(in: fieldKey) + ", " + inboxText("project.shared")
+    }
+
     /// The first letters of a label, for the avatar of a person.
     var avatarInitials: String {
         if let initials, !initials.isEmpty { return initials }

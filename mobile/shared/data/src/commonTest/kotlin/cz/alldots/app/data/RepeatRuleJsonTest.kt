@@ -73,6 +73,10 @@ class RepeatRuleJsonTest {
             """{"mode":"fixed","rule":{"kind":"yearDates","month":1,"day":32}}""",
             """{"mode":"fixed","rule":{"kind":"yearNthWeekday","month":0,"n":1,"weekday":"thu"}}""",
             """{"mode":"floating","rule":{"unit":"months","n":-12}}""",
+            """{"mode":"fixed","rule":{"kind":"monthDates","dates":[15,0]}}""",
+            """{"mode":"fixed","rule":{"kind":"monthDates","dates":[32]}}""",
+            """{"mode":"fixed","rule":{"kind":"nthWeekday","n":0,"weekday":"fri"}}""",
+            """{"mode":"fixed","rule":{"kind":"monthWorkday","n":6}}""",
         )) {
             assertNull(json(wire).toRepeatRule(), wire)
         }

@@ -4,9 +4,20 @@ import cz.alldots.app.core.AppModuleKey
 import cz.alldots.app.core.ItemKind
 import cz.alldots.app.domain.CalendarChanges
 import cz.alldots.app.domain.CatalogRepository
+import cz.alldots.app.domain.EventBindingRepository
+import cz.alldots.app.domain.EventMergeRepository
+import cz.alldots.app.domain.EventSharing
 import cz.alldots.app.domain.ItemChanges
+import cz.alldots.app.domain.ItemMoveRepository
 import cz.alldots.app.domain.ItemRepository
+import cz.alldots.app.domain.ItemTenants
+import cz.alldots.app.domain.RepositoryResult
+import cz.alldots.app.domain.SharedCopiesRepository
+import cz.alldots.app.domain.SpaceAccess
+import cz.alldots.app.domain.SpaceDirectory
+import cz.alldots.app.domain.TaskLists
 import cz.alldots.app.domain.TaskRepository
+import cz.alldots.app.domain.Tenant
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.merge
@@ -14,11 +25,25 @@ import kotlin.experimental.ExperimentalObjCRefinement
 import kotlin.native.HiddenFromObjC
 
 /**
+ * The projects a sheet of the tenant [own] offers, those of every tenant of [catalog], the move of the item to one of
+ * another tenant, and the bringing of the person's own items into a shared project ([copies]).
+ */
+@OptIn(ExperimentalObjCRefinement::class)
+@HiddenFromObjC
+class ProjectChoices(
+    val own: Tenant,
+    val catalog: CatalogRepository,
+    val moves: ItemMoveRepository,
+    val copies: SharedCopiesRepository? = null,
+)
+
+/**
  * Creates the ViewModels of the task lists and of the Podrobnosti sheet for the SDK in the umbrella module. Hidden
  * from Objective-C and Swift so that the repositories it takes stay out of the exported native API. [serverChanges]
  * are the server's reports that the calendar or the invitations changed, on which an open event reads its attendance
  * again. [calendarChanges] are those of the calendar of the same window, which shows the sheet's changes at once;
- * without them no calendar does.
+ * without them no calendar does. [foreignZone] reads the zone of the space the items are in unless the person's is
+ * known to be the same; `null` in the personal tenant.
  */
 @OptIn(ExperimentalObjCRefinement::class)
 @HiddenFromObjC
@@ -32,10 +57,40 @@ class WorkViewModelFactory(
     calendarChanges: CalendarChanges = CalendarChanges(),
     undo: UndoCenter = UndoCenter(),
     enabledAppModules: Flow<Set<AppModuleKey>> = emptyFlow(),
+    access: SpaceAccess? = null,
+    private val directory: SpaceDirectory? = null,
+    lists: TaskLists? = null,
+    tenants: ItemTenants = ItemTenants(),
+    me: () -> String? = { null },
+    directoryOf: (String) -> SpaceDirectory? = { null },
+    lostSpaces: Flow<String> = emptyFlow(),
+    spaceChanges: Flow<Unit> = emptyFlow(),
+    sharing: EventSharing? = null,
+    bindings: EventBindingRepository? = null,
+    merges: EventMergeRepository? = null,
+    foreignZone: (suspend () -> RepositoryResult<String?>)? = null,
     today: () -> String = ::deviceToday,
+    choices: ProjectChoices? = null,
 ) {
-    private val tasksDependencies =
-        TasksDependencies(tasks, items, catalog, changes, details.habits, undo, enabledAppModules)
+    private val tasksDependencies = TasksDependencies(
+        tasks,
+        items,
+        catalog,
+        changes,
+        details.habits,
+        undo,
+        enabledAppModules,
+        access,
+        directory,
+        lists,
+        lostSpaces,
+        spaceChanges,
+        // The list of one space moves nothing to another tenant.
+        lists?.let { choices?.moves },
+        tenants,
+        me,
+        directoryOf,
+    )
     private val detailsDependencies =
         ItemDetailsDependencies(
             catalog,
@@ -44,11 +99,23 @@ class WorkViewModelFactory(
             merge(serverChanges, changes.elsewhere),
             calendarChanges,
             enabledAppModules,
+            access,
+            directory,
+            sharing,
+            bindings,
+            merges,
+            foreignZone,
+            choices,
+            tenants,
         )
 
     /** One new ViewModel per call; the caller owns it (see [ScreenViewModel]). [today] is `yyyy-MM-dd`. */
     fun tasksViewModel(today: () -> String, start: TasksStart): TasksViewModel =
         TasksViewModel(tasksDependencies, today, start)
+
+    /** One new ViewModel per call: picks members of the space, [initial] the user ids that start marked. */
+    fun memberPickerViewModel(directory: SpaceDirectory, initial: List<String>): MemberPickerViewModel =
+        MemberPickerViewModel(directory, initial, changes.events)
 
     /** One new ViewModel per call; the caller owns it (see [ScreenViewModel]). */
     fun itemDetailsViewModel(kind: ItemKind, itemId: String): ItemDetailsViewModel =

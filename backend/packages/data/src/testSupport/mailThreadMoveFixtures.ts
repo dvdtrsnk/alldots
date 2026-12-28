@@ -4,7 +4,7 @@ import { createItemWithClient } from "../chokePoint/itemWrites.js";
 import { withTransaction } from "../db/pool.js";
 import { type BlobStorageWriter } from "../mail/blobStorage.js";
 import { ensureFolderItem } from "../mail/folderDiscovery.js";
-import { ingestEmailMessage } from "../mail/ingest.js";
+import { ingestEmailMessage, type IngestedMailContent } from "../mail/ingest.js";
 import { ensureMailAccountSyncState } from "../mail/mailAccountSyncStateStore.js";
 import { ensureMailFolderSyncState, resetForUidvalidityChange } from "../mail/mailFolderSyncStateStore.js";
 import { resolveMailModuleIds } from "../mail/mailModuleIds.js";
@@ -104,6 +104,8 @@ export interface MoveFixtureMessage {
   /** The same Message-ID in two mailboxes is two copies of one message. */
   id: string;
   day: number;
+  /** Instead of 09:00 of `day`. */
+  date?: Date;
   mailbox: MoveFixtureMailbox;
   /** One for IMAP, any number for a Gmail API mailbox. */
   folders: readonly MoveFolderKey[];
@@ -114,6 +116,8 @@ export interface MoveFixtureMessage {
   uid?: number;
   /** IMAP flags of the copy: `\Seen` makes it read; none by default, so the copy is unread. */
   flags?: readonly string[];
+  /** What is stored of the message instead of a body without attachments. */
+  content?: IngestedMailContent;
 }
 
 /**
@@ -140,7 +144,6 @@ export function createMoveFixtureIngest(runtime: Pool, storage: BlobStorageWrite
         if (!folderProperty || !attachmentsProperty) throw new Error("The Emails database lacks a relation property");
         return ingestEmailMessage(client, {
           arrival: "live",
-          contentState: "full",
           emailsDatabaseId: ids.emailsDatabaseId,
           filesDatabaseId: ids.filesDatabaseId,
           folderRelationPropertyId: folderProperty.id,
@@ -150,15 +153,14 @@ export function createMoveFixtureIngest(runtime: Pool, storage: BlobStorageWrite
           messageId: message.id,
           references: [...(message.refs ?? [])],
           subject: message.subject ?? "Re: Nabídka na web",
-          date: new Date(`2026-10-${String(message.day).padStart(2, "0")}T09:00:00Z`),
+          date: message.date ?? new Date(`2026-10-${String(message.day).padStart(2, "0")}T09:00:00Z`),
           envelope: {
             from: { name: "Sender", address: message.from ?? MOVE_FIXTURE_CLIENT_ADDRESS },
             to: [{ name: "Me", address: MOVE_FIXTURE_OWN_ADDRESS }],
           },
-          bodyHtml: `<p>${message.id}</p>`,
+          ...(message.content ?? { contentState: "full", bodyHtml: `<p>${message.id}</p>`, attachments: [] }),
           ...(message.flags === undefined ? {} : { flags: [...message.flags] }),
           ...(message.mailbox.kind === "gmail" ? { providerMessageId } : { folderUid: uid }),
-          attachments: [],
           storage,
           storageKeyPrefix: "thread-move-fixtures",
         });

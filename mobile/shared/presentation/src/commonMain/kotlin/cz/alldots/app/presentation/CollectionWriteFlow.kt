@@ -3,6 +3,8 @@ package cz.alldots.app.presentation
 import cz.alldots.app.core.FailureKind
 import cz.alldots.app.domain.CollectionDatabase
 import cz.alldots.app.domain.CollectionWrites
+import cz.alldots.app.domain.Tenant
+import cz.alldots.app.domain.spaceId
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
@@ -20,6 +22,7 @@ internal class CollectionWriteFlow(
     private val database: () -> CollectionDatabase?,
     private val onUploaded: () -> Unit,
     private val undo: CollectionUndo? = null,
+    private val own: Tenant = Tenant.Personal,
 ) {
     private var job: Job? = null
 
@@ -28,10 +31,6 @@ internal class CollectionWriteFlow(
             is CollectionAction.Write.Create -> create(action.title.trim())
             is CollectionAction.Write.Upload -> upload(action)
         }
-    }
-
-    fun cancel() {
-        job?.cancel()
     }
 
     private fun create(title: String) {
@@ -49,7 +48,7 @@ internal class CollectionWriteFlow(
                 is Answer.Done -> {
                     undo?.created(created.value.id)
                     host.update { it.copy(creating = false) }
-                    host.emit(CollectionEffect.OpenItem(created.value.id, target.key))
+                    host.emit(CollectionEffect.OpenItem(created.value.id, target.key, own.spaceId))
                 }
             }
         }
@@ -63,11 +62,12 @@ internal class CollectionWriteFlow(
     }
 
     private fun upload(action: CollectionAction.Write.Upload) {
-        val target = database()
-        if (target == null || job?.isActive == true) return
+        if (job?.isActive == true) return
         val bytes = decode(action.base64)
-        if (bytes == null) {
-            host.update { it.copy(uploadFailure = Failed(FailureKind.INVALID_DATA)) }
+        // A collection that is not read takes no file, and the person is told that this one is not in it.
+        if (database() == null || bytes == null) {
+            val kind = if (bytes == null) FailureKind.INVALID_DATA else null
+            host.update { it.copy(uploadFailure = Failed(kind)) }
             return
         }
         host.update { it.copy(creating = true, uploadFailure = null) }

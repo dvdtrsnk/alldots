@@ -37,6 +37,30 @@ final class ProjectRefMappingTests: XCTestCase {
         XCTAssertEqual(ProjectPath.text(mapped.path), "Renovation > Painting > Kitchen")
     }
 
+    func testAProjectOfASharedSpaceKeepsItsSpaceItsMarkAndThatItIsReadOnly() {
+        let kotlin = SharedSDK.ProjectRef(
+            id: "s",
+            title: "Cottage",
+            color: nil,
+            parentId: nil,
+            ancestors: [],
+            spaceId: "space",
+            isShared: true,
+            readOnly: true, eventColor: nil
+        )
+        XCTAssertEqual(
+            CoreKit.ProjectRef(kotlin),
+            CoreKit.ProjectRef(id: "s", title: "Cottage", spaceId: "space", isShared: true, readOnly: true)
+        )
+    }
+
+    func testAProjectMadeWithoutASpaceHasNoSpaceAndNoMark() {
+        let made = CoreKit.ProjectRef(id: "a", title: "Renovation")
+        XCTAssertNil(made.spaceId)
+        XCTAssertFalse(made.isShared)
+        XCTAssertFalse(made.readOnly)
+    }
+
     func testTwoProjectsOfOneNameAreNotTheSameProject() {
         let top = CoreKit.ProjectRef(ProjectKotlin.topLevel(id: "d", title: "Painting"))
         let nested = CoreKit.ProjectRef(
@@ -44,5 +68,15 @@ final class ProjectRefMappingTests: XCTestCase {
         )
         XCTAssertNotEqual(top, nested)
         XCTAssertNotEqual(top.path, nested.path)
+    }
+
+    func testTheEventColorArrivesAsTheSharedLayerWorkedItOut() {
+        for color in ["#111111", nil] {
+            let kotlin = SharedSDK.ProjectRef(
+                id: "p", title: "Chata", color: nil, parentId: nil, ancestors: [], spaceId: "s1", isShared: true,
+                readOnly: false, eventColor: color
+            )
+            XCTAssertEqual(CoreKit.ProjectRef(kotlin).eventColor, color)
+        }
     }
 }

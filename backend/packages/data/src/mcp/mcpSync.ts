@@ -21,8 +21,8 @@ import { assertAcceptableMcpToolSchema } from "./mcpToolSchemaPolicy.js";
 import { logger } from "./logger.js";
 
 /**
- * "Synchronize tools": run by a human, or by the `mcpServerSync` job a human's card confirmation queued. Lists
- * the tools, validates strictly, and materializes registrations in one transaction.
+ * "Synchronize tools": run by a human, or by the `mcpServerSync` job that a human's card confirmation or copy of a
+ * server into a space queued. Lists the tools, validates strictly, and materializes registrations in one transaction.
  *
  * Reactive to nothing: no `tools/list_changed` handler, and no agent/MCP operation can call it. It is publicly
  * exported because it never writes the user-only `granted`/`display_label` columns; it writes
@@ -241,7 +241,10 @@ export function mcpServerSyncJobKey(mcpServerItemId: string): string {
   return `mcp-server-sync-${mcpServerItemId}`;
 }
 
-/** The confirming user is the connection's `actorId`. No credential: the sync reads the stored one at connect time. */
+/**
+ * The user who confirmed the card or copied the server is the connection's `actorId`. No credential: the sync reads the
+ * stored one at connect time.
+ */
 export interface McpServerSyncPayload {
   mcpServerItemId: string;
   actingUserId: string;

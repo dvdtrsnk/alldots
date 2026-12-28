@@ -1,6 +1,7 @@
 import AppKit
 import CoreKit
 import MacKit
+@testable import MacRecordings
 import SwiftUI
 import XCTest
 
@@ -67,6 +68,34 @@ final class ShownPage {
             (view as? NSSearchField) ?? view.subviews.lazy.compactMap { first(in: $0) }.first
         }
         return window.contentView.flatMap { first(in: $0) }
+    }
+
+    /// The accessibility identifiers of the page.
+    func identifiers() -> Set<String> {
+        func walk(_ element: AnyObject) -> [AnyObject] {
+            [element] + (element.accessibilityChildren?() ?? []).flatMap { walk($0 as AnyObject) }
+        }
+        return Set((window.contentView.map { walk($0) } ?? []).compactMap { $0.accessibilityIdentifier?() })
+    }
+
+    var sheet: NSWindow? { window.attachedSheet }
+
+    /// The buttons of the alert or sheet on the page.
+    var sheetButtons: [NSButton] {
+        func below(_ view: NSView) -> [NSButton] {
+            ((view as? NSButton).map { [$0] } ?? []) + view.subviews.flatMap(below)
+        }
+        return sheet?.contentView.map(below) ?? []
+    }
+
+    /// The page as something that asks which object it is about.
+    static func subject(of destination: MacDestination, _ models: any ScreenModelFactory) async throws -> SempTarget? {
+        let context = MacPageContext(destination: destination, placement: .tab)
+        let page = try XCTUnwrap(MacRecordingsPages.view(for: destination, models: models))
+        let shown = try ShownPage(AnyView(page.environment(\.macPageContext, context)))
+        defer { shown.close() }
+        await shown.until { context.subject != nil }
+        return context.subject
     }
 
     func close() {

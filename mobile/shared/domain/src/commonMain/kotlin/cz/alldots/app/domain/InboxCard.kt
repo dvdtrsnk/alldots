@@ -83,7 +83,7 @@ sealed interface InboxContext {
  * One card of the stack. [version] is the card's `version` (the `ifVersion` of every decision on it). [schema] is
  * the editor of its kind; [properties] says what the target database knows of each property the editor names.
  * [userValues] and [editedKeys] are what the person changed in this session: the server's answer to an edit, which
- * the card list does not carry.
+ * the card list does not carry. [space] is set for a card that may go into a space, as the card list last said.
  */
 data class InboxCard(
     val id: String,
@@ -102,6 +102,7 @@ data class InboxCard(
     val userValues: Map<String, InboxValue> = emptyMap(),
     val editedKeys: Set<String> = emptySet(),
     val timedOut: Boolean = false,
+    val space: InboxSpaceFit? = null,
 )
 
 /** The stack of open cards and how many of them wait for a decision (computing ones are listed, not counted). */

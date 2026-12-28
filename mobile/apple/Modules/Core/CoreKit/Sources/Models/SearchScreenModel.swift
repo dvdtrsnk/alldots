@@ -46,7 +46,8 @@ public struct SearchSubtitlePart: Equatable, Sendable {
     }
 }
 
-/// One match. `key` identifies it within its group: the thread of a mail or chat match, the item of any other.
+/// One match. `key` identifies it within its group: the thread of a mail or chat match, the item of any other, and
+/// for a match of a space also the space.
 public struct SearchResult: Equatable, Sendable, Identifiable {
 
     public let key: String
@@ -59,6 +60,11 @@ public struct SearchResult: Equatable, Sendable, Identifiable {
     /// The period type (`day`, `week`, ...) and key of a journal match.
     public let journalType: String?
     public let journalPeriod: String?
+    /// The space a match of a shared project is in, with the name of the project; `nil` for a personal match.
+    public let spaceId: String?
+    public let spaceName: String?
+    /// The match is the root of a shared project.
+    public let isShared: Bool
 
     public var id: String { key }
 
@@ -71,7 +77,10 @@ public struct SearchResult: Equatable, Sendable, Identifiable {
         subtitle: [SearchSubtitlePart],
         snippet: String?,
         journalType: String?,
-        journalPeriod: String?
+        journalPeriod: String?,
+        spaceId: String? = nil,
+        spaceName: String? = nil,
+        isShared: Bool = false
     ) {
         self.key = key
         self.itemId = itemId
@@ -82,6 +91,9 @@ public struct SearchResult: Equatable, Sendable, Identifiable {
         self.snippet = snippet
         self.journalType = journalType
         self.journalPeriod = journalPeriod
+        self.spaceId = spaceId
+        self.spaceName = spaceName
+        self.isShared = isShared
     }
 }
 
@@ -120,17 +132,21 @@ public struct SearchState: Equatable, Sendable {
     public var scope: SearchGroupType?
     public var recents: [String]
     public var groups: [SearchGroup]
+    /// The names of the spaces that did not answer; the matches of the others are listed.
+    public var unavailableSpaces: [String]
 
     public init(
         phase: SearchPhase = .recents,
         scope: SearchGroupType? = nil,
         recents: [String] = [],
-        groups: [SearchGroup] = []
+        groups: [SearchGroup] = [],
+        unavailableSpaces: [String] = []
     ) {
         self.phase = phase
         self.scope = scope
         self.recents = recents
         self.groups = groups
+        self.unavailableSpaces = unavailableSpaces
     }
 }
 
@@ -153,7 +169,8 @@ public enum SearchEffect: Equatable, Sendable {
         itemId: String?,
         threadId: String?,
         databaseKey: String?,
-        journalPage: JournalPageRef?
+        journalPage: JournalPageRef?,
+        spaceId: String? = nil
     )
 }
 

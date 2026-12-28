@@ -84,13 +84,16 @@ internal fun accountFactory(
     auth: AuthRepository,
     changes: Flow<Unit> = emptyFlow(),
     offline: OfflineStatusSource = NoOfflineStatus,
+    trash: AccountTrashRepository = AccountUnusedTrash,
+    sharedChanges: Flow<Unit> = emptyFlow(),
 ) = AccountViewModelFactory(
     account,
     AccountUnusedNotifications,
     AccountUnusedUsage,
-    AccountUnusedTrash,
+    trash,
     auth,
     AccountUnusedAppModules,
     changes,
     offline,
+    sharedChanges,
 )

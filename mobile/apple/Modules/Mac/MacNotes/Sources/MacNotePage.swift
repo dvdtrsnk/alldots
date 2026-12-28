@@ -1,5 +1,6 @@
 import AppKit
 import CoreKit
+import DesignSystem
 import MacKit
 import SwiftUI
 
@@ -9,7 +10,7 @@ struct MacNotePage: View {
     // MARK: - Dependencies
     let itemId: String
     let focusTitle: Bool
-    let models: any ScreenModelFactory
+    let models: any ContentScreenModelFactory
 
     // MARK: - Body
     var body: some View {
@@ -29,6 +30,8 @@ private struct NotePageContent: View {
     let source: NoteEditorSource
     let focusTitle: Bool
     @StateObject private var focus = MacNoteFocus()
+    @Environment(\.macPageContext)
+    private var context
 
     // MARK: - Body
     var body: some View {
@@ -54,7 +57,9 @@ private struct NotePageContent: View {
             }
         }
         .macPage(title: title, icon: MacPageIcon(symbol: "doc.text"), breadcrumb: breadcrumb)
-        .macSempSubject(title.map { SempTarget(kind: .note, title: $0, itemId: itemId) })
+        .macSempSubject(title.map {
+            SempTarget(kind: .note, title: $0, itemId: itemId, spaceId: context?.destination.spaceId)
+        })
         .macCommands(NoteCommands.all(editor))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(MacNotesIdentifiers.page)
@@ -66,8 +71,9 @@ private struct NotePageContent: View {
     }
 
     private var breadcrumb: [MacCrumb] {
-        editor.face.path.dropLast().map { step in
-            let destination = NoteLink.destination(step)
+        let spaceId = context?.destination.spaceId
+        return editor.face.path.dropLast().map { step in
+            let destination = NoteLink.destination(step, in: spaceId)
             let name = step.title.isEmpty ? String(localized: "notes.page.untitled", bundle: .module) : step.title
             return MacCrumb(step.journalPage == nil ? name : destination.kindTitle, destination: destination)
         }
@@ -95,11 +101,12 @@ private struct NotePageHeader: View {
     // MARK: - Body
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            if isSubpage {
+            if isSubpage, !face.readOnly {
                 TextField(text: $field.text, axis: .vertical) { Text("notes.title.placeholder", bundle: .module) }
                     .textFieldStyle(.plain)
                     .font(MacTypography.pageTitle)
                     .focused($isTitleFocused)
+                    .holdsScreen(isTitleFocused)
                     .onKeyPress(.return) { leaveTitle() }
                     .onKeyPress(.downArrow) { leaveTitle() }
                     .onKeyPress(.tab) { leaveTitle() }
@@ -134,7 +141,7 @@ private struct NotePageHeader: View {
             onLeave()
             focus.onLeaveUp = nil
         }
-        .onChange(of: isSubpage, initial: true) { takeCaretFromNote() }
+        .onChange(of: isSubpage && !face.readOnly, initial: true) { takeCaretFromNote() }
         .onChange(of: face.title) { _, next in field.show(next, isEditing: isTitleFocused) }
     }
 
@@ -142,7 +149,7 @@ private struct NotePageHeader: View {
 
     /// Lets the caret go from the first line of the note up to the field, which only a subpage has.
     private func takeCaretFromNote() {
-        guard isSubpage else { return focus.onLeaveUp = nil }
+        guard isSubpage, !face.readOnly else { return focus.onLeaveUp = nil }
         // Only the focus of the field: the header itself holds `focus` and the editor.
         let titleFocus = $isTitleFocused
         focus.onLeaveUp = { titleFocus.wrappedValue = true }

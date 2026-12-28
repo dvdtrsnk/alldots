@@ -486,7 +486,8 @@ export type SearchInput = z.infer<typeof SearchInputSchema>;
  * One structured piece of a result's subtitle. The client composes the text (relative words such as "today" depend on
  * the clock and time zone, and MCP clients need no text), so `value` is canonical: a `YYYY-MM-DD` date, an `HH:mm`
  * time, `HH:mm-HH:mm` for a `timeRange`, a stored key for `recurrence`, `relationship` and `status`, a decimal integer
- * for `count`, and the stored title of the linked item for the kinds that carry `itemId`.
+ * for `count`, and the stored title of the linked item for the kinds that carry `itemId`. The date and the times of an
+ * event or a task are on the tenant's clock; an event whose zone, date or times are unreadable keeps its stored ones.
  */
 const SearchSubtitlePartSchema = z
   .object({ kind: z.enum(SEARCH_SUBTITLE_KINDS), value: z.string(), itemId: canonicalUuid.optional() })
@@ -535,6 +536,10 @@ const SearchMailResultSchema = z
     itemId: canonicalUuid,
     databaseId: canonicalUuid,
     databaseKey: z.string().min(1),
+    /** The RFC `Message-ID` of the message of `itemId`, the same in every tenant that holds it; `null` without one. */
+    messageId: z.string().nullable(),
+    /** In a space only: the reader's own thread of this conversation, `null` when they added none. */
+    mine: canonicalUuid.nullable().optional(),
     ...searchResultFields,
   })
   .strict();
@@ -613,7 +618,7 @@ export const ItemCreateInputSchema = z
   });
 export type ItemCreateInput = z.infer<typeof ItemCreateInputSchema>;
 
-/** `ifVersion` is required: only item property patches use optimistic concurrency. */
+/** `ifVersion` is required, unlike the optional one of `page.rename`. */
 export const ItemPatchInputSchema = z
   .object({
     itemId: canonicalUuid,
@@ -648,6 +653,8 @@ export const RelationSetInputSchema = z
     relationPropertyId: canonicalUuid,
     callerItemId: canonicalUuid,
     targetItemId: canonicalUuid.nullable(),
+    /** The target the caller last read, `null` for none: an edge write does not advance the item's `version`. */
+    expectedTargetItemId: canonicalUuid.nullable().optional(),
   })
   .strict();
 export type RelationSetInput = z.infer<typeof RelationSetInputSchema>;
@@ -760,7 +767,9 @@ export const PageDuplicateInputSchema = z
 export type PageDuplicateInput = z.infer<typeof PageDuplicateInputSchema>;
 
 /** The operation normalizes `title` and refuses one that is too long, so no length here. */
-export const PageRenameInputSchema = z.object({ pageItemId: canonicalUuid, title: z.string() }).strict();
+export const PageRenameInputSchema = z
+  .object({ pageItemId: canonicalUuid, title: z.string(), ifVersion: z.string().optional() })
+  .strict();
 export type PageRenameInput = z.infer<typeof PageRenameInputSchema>;
 
 /** Every block type of the block model except `page`. */

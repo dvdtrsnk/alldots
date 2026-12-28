@@ -75,7 +75,7 @@ final class InboxWorkTests: XCTestCase {
         capture.publish(InboxCaptureState(changing: ["i"]))
         work.close(desk)
         try await Task.sleep(for: .seconds(1.5))
-        capture.publish(InboxCaptureState(changeFailure: Failed(kind: .unavailable)))
+        capture.publish(InboxCaptureState(changeFailure: InboxItemChangeFailure(kind: .unavailable)))
         try await eventually { !desk.writing.isEmpty && !desk.isSaving }
         try await Task.sleep(for: .milliseconds(150))
         XCTAssertEqual(makeDesk().writing.sourceDrafts, ["i": "Changed"])

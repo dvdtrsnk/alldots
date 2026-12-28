@@ -131,54 +131,58 @@ export function createMailLiveSyncRoot(
   }> {
     const active = new Map<string, DiscoveredAccount>();
     const failedTenants = new Set<string>();
-    await forEachActiveTenant(pool, async (tenantId) => {
-      // Merged only on success, so a tenant failing half-way never contributes a partial account list.
-      const found = new Map<string, DiscoveredAccount>();
-      try {
-        let mailboxesDatabaseId: string | undefined;
-        let cursor: string | null = null;
-        do {
-          const nextCursor = cursor;
-          cursor = await withTransaction(pool, async (client) => {
-            mailboxesDatabaseId ??= (await resolveMailModuleIds(client)).mailboxesDatabaseId;
-            const page = await listItems(client, mailboxesDatabaseId, { cursor: nextCursor ?? undefined });
-            for (const item of page.items) {
-              // A failed statement aborts the whole transaction in Postgres; the savepoint keeps one bad account from
-              // taking down the rest of the page.
-              await client.query("SAVEPOINT discover_account");
-              try {
-                const provider = typeof item.properties.provider === "string" ? item.properties.provider : "generic";
-                // Seeds state only for a first-seen account and never overwrites the stored `syncMode`. The seed
-                // takes a non-waiting share lock on the live item: `null` means trashed, gone or locked by a removal in
-                // flight, and leaves the account out of this pass, as do Mail switched off and a refused sign-in,
-                // whose lifecycle would only log in to be refused again until the user signs in, which clears the
-                // failure kind.
-                const state = await ensureMailAccountSyncStateOfLiveMailbox(client, {
-                  itemId: item.id,
-                  mailboxesDatabaseId,
-                  syncMode: defaultSyncModeForProvider(provider),
-                });
-                if (state && state.syncPausedAt === null && state.lastFailureKind !== "reauthorization") {
-                  found.set(item.id, { tenantId, syncMode: state.syncMode });
+    await forEachActiveTenant(
+      pool,
+      async (tenantId) => {
+        // Merged only on success, so a tenant failing half-way never contributes a partial account list.
+        const found = new Map<string, DiscoveredAccount>();
+        try {
+          let mailboxesDatabaseId: string | undefined;
+          let cursor: string | null = null;
+          do {
+            const nextCursor = cursor;
+            cursor = await withTransaction(pool, async (client) => {
+              mailboxesDatabaseId ??= (await resolveMailModuleIds(client)).mailboxesDatabaseId;
+              const page = await listItems(client, mailboxesDatabaseId, { cursor: nextCursor ?? undefined });
+              for (const item of page.items) {
+                // A failed statement aborts the whole transaction in Postgres; the savepoint keeps one bad account from
+                // taking down the rest of the page.
+                await client.query("SAVEPOINT discover_account");
+                try {
+                  const provider = typeof item.properties.provider === "string" ? item.properties.provider : "generic";
+                  // Seeds state only for a first-seen account and never overwrites the stored `syncMode`. The seed
+                  // takes a non-waiting share lock on the live item: `null` means trashed, gone or locked by a removal in
+                  // flight, and leaves the account out of this pass, as do Mail switched off and a refused sign-in,
+                  // whose lifecycle would only log in to be refused again until the user signs in, which clears the
+                  // failure kind.
+                  const state = await ensureMailAccountSyncStateOfLiveMailbox(client, {
+                    itemId: item.id,
+                    mailboxesDatabaseId,
+                    syncMode: defaultSyncModeForProvider(provider),
+                  });
+                  if (state && state.syncPausedAt === null && state.lastFailureKind !== "reauthorization") {
+                    found.set(item.id, { tenantId, syncMode: state.syncMode });
+                  }
+                  await client.query("RELEASE SAVEPOINT discover_account");
+                } catch (err) {
+                  // Reported before the rollback, so the original error surfaces even if the rollback throws.
+                  options.onLifecycleError?.(item.id, "discover", err);
+                  await client.query("ROLLBACK TO SAVEPOINT discover_account");
                 }
-                await client.query("RELEASE SAVEPOINT discover_account");
-              } catch (err) {
-                // Reported before the rollback, so the original error surfaces even if the rollback throws.
-                options.onLifecycleError?.(item.id, "discover", err);
-                await client.query("ROLLBACK TO SAVEPOINT discover_account");
               }
-            }
-            return page.nextCursor;
-          });
-        } while (cursor);
-      } catch (err) {
-        // Isolated per tenant: the tenant is marked failed so its hosted lifecycles survive this pass.
-        options.onLifecycleError?.("*", "discover", err);
-        failedTenants.add(tenantId);
-        return;
-      }
-      for (const [id, account] of found) active.set(id, account);
-    });
+              return page.nextCursor;
+            });
+          } while (cursor);
+        } catch (err) {
+          // Isolated per tenant: the tenant is marked failed so its hosted lifecycles survive this pass.
+          options.onLifecycleError?.("*", "discover", err);
+          failedTenants.add(tenantId);
+          return;
+        }
+        for (const [id, account] of found) active.set(id, account);
+      },
+      { personalOnly: true },
+    );
     return { active, failedTenants };
   }
 

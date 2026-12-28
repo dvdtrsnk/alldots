@@ -7,10 +7,12 @@ vi.mock("../logger.js", () => ({ createLogger: () => ({ warn }) }));
 import {
   TenantScopeConflictError,
   TenantScopeMissingError,
+  currentActingUserId,
   currentTenantScope,
   enforceTenantScope,
   runAsSystem,
   runDetachedAsSystem,
+  runInSpace,
   runInTenant,
 } from "../tenantScope.js";
 
@@ -66,6 +68,76 @@ describe("nesting", () => {
     expect(() => runInTenant(T, () => runInTenant(U, () => undefined))).toThrow(
       expect.objectContaining({ name: "TenantScopeConflictError" }),
     );
+  });
+});
+
+describe("the acting user", () => {
+  const user = randomUUID();
+
+  it("is the user a tenant was entered with, kept through the same tenant's runInTenant", () => {
+    runInTenant(
+      T,
+      () => {
+        expect(currentTenantScope()).toEqual({ kind: "tenant", tenantId: T, actingUserId: user });
+        expect(currentActingUserId()).toBe(user);
+        runInTenant(T, () => expect(currentActingUserId()).toBe(user));
+        runInTenant(T, () => expect(currentActingUserId()).toBe(user), user.toUpperCase());
+      },
+      user,
+    );
+  });
+
+  it("is the member of a space scope", () => {
+    const member = { userId: randomUUID(), role: "editor" } as const;
+    runInSpace(T, member, () => expect(currentActingUserId()).toBe(member.userId));
+  });
+
+  it("is null in a system scope, outside any scope and in a tenant entered without one", () => {
+    expect(currentActingUserId()).toBeNull();
+    runAsSystem("r", () => expect(currentActingUserId()).toBeNull());
+    runInTenant(T, () => expect(currentActingUserId()).toBeNull());
+  });
+
+  it("rejects another acting user inside the tenant, also when none was set, and a malformed one", () => {
+    const fn = vi.fn();
+    runInTenant(T, () => expect(() => runInTenant(T, fn, user)).toThrow(TenantScopeConflictError));
+    runInTenant(T, () => expect(() => runInTenant(T, fn, randomUUID())).toThrow(TenantScopeConflictError), user);
+    expect(() => runInTenant(T, fn, "not-a-uuid")).toThrow(TypeError);
+    expect(fn).not.toHaveBeenCalled();
+  });
+});
+
+describe("a space scope with a member", () => {
+  const member = { userId: randomUUID(), role: "editor" } as const;
+
+  it("reports the member next to the tenant and keeps it through the same tenant's runInTenant", () => {
+    runInSpace(T.toUpperCase(), member, () => {
+      expect(currentTenantScope()).toEqual({ kind: "tenant", tenantId: T, member });
+      runInTenant(T, () => expect(currentTenantScope()).toEqual({ kind: "tenant", tenantId: T, member }));
+    });
+  });
+
+  it("is entered from a system scope and from no scope", () => {
+    runAsSystem("outer", () => runInSpace(T, member, () => expect(currentTenantScope()).toMatchObject({ member })));
+    runInSpace(T, member, () => expect(currentTenantScope()).toMatchObject({ member }));
+  });
+
+  it("runs fn directly for the same member and rejects another tenant, another member and a plain tenant scope", () => {
+    const fn = vi.fn();
+    runInSpace(T, member, () => {
+      runInSpace(T, member, fn);
+      expect(() => runInSpace(U, member, fn)).toThrow(TenantScopeConflictError);
+      expect(() => runInSpace(T, { userId: randomUUID(), role: "owner" }, fn)).toThrow(TenantScopeConflictError);
+      expect(() => runAsSystem("r", fn)).toThrow(TenantScopeConflictError);
+    });
+    runInTenant(T, () => expect(() => runInSpace(T, member, fn)).toThrow(TenantScopeConflictError));
+    expect(fn).toHaveBeenCalledOnce();
+  });
+
+  it("rejects a malformed tenant id without calling fn", () => {
+    const fn = vi.fn();
+    expect(() => runInSpace("abc", member, fn)).toThrow(TypeError);
+    expect(fn).not.toHaveBeenCalled();
   });
 });
 

@@ -46,7 +46,7 @@ private class RecordingItems(private val loaded: RepositoryResult<WorkItem>) : I
         return loaded
     }
 
-    override suspend fun update(item: WorkItem, change: ItemChange): RepositoryResult<WorkItem> {
+    override suspend fun update(item: WorkItem, change: ItemChange, over: ItemChange?): RepositoryResult<WorkItem> {
         log += "update:${item.version}:$change"
         return RepositoryResult.Content(item)
     }
@@ -275,5 +275,42 @@ class HttpMeetingRepositoryTest {
 
         assertEquals(RepositoryResult.Failure(FailureKind.NOT_FOUND), repository(recorder(), items).setDone("t1", true))
         assertEquals(listOf("load:TASK:t1"), items.log)
+    }
+
+    @Test
+    fun `the page of a space's event is made and read and its task is made in the space`() = runTest {
+        val space = "/api/spaces/$SPACE_A"
+        val recorder = Recorder { request ->
+            when (request.url.encodedPath.removePrefix(space)) {
+                "/api/events/pages/s1@2026-10-14" -> json("""{"eventId":"o1"}""", HttpStatusCode.Created)
+                "/api/events/o1/tasks" -> json(MEETING_TASKS)
+                "/api/events/o1/transcript-action-items" -> json("[]")
+                "/api/databases" -> json("""{"databases":[{"id":"$MEETING_TASKS_DB","key":"tasks","name":"Tasks"}]}""")
+                "/api/databases/$MEETING_TASKS_DB/items" -> json(CREATED, HttpStatusCode.Created)
+                "/api/tasks/new/host-events/o1" -> json("{}")
+                else -> json("{}", HttpStatusCode.NotFound)
+            }
+        }
+        val api = recorder.api.inSpace(SPACE_A)
+        val meetings = HttpMeetingRepository(
+            api, ItemsApi(api), ItemWrites(api), RecordingItems(RepositoryResult.Content(aTask())),
+        )
+
+        assertEquals(RepositoryResult.Content("o1"), meetings.page("s1@2026-10-14"))
+        assertIs<RepositoryResult.Content<List<MeetingTask>>>(meetings.tasks("o1"))
+        assertEquals(RepositoryResult.Content(emptyList()), meetings.suggestions("o1"))
+        assertEquals(RepositoryResult.Content(Unit), meetings.addTask("o1", "Book room"))
+
+        assertEquals(
+            listOf(
+                HttpMethod.Post to "$space/api/events/pages/s1@2026-10-14",
+                HttpMethod.Get to "$space/api/events/o1/tasks",
+                HttpMethod.Get to "$space/api/events/o1/transcript-action-items",
+                HttpMethod.Get to "$space/api/databases",
+                HttpMethod.Post to "$space/api/databases/$MEETING_TASKS_DB/items",
+                HttpMethod.Put to "$space/api/tasks/new/host-events/o1",
+            ),
+            recorder.requests.map { it.method to it.url.encodedPath },
+        )
     }
 }

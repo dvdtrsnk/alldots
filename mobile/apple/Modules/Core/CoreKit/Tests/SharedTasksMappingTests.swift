@@ -19,6 +19,16 @@ final class SharedTasksMappingTests: XCTestCase {
     }
 
     @MainActor
+    func testTasksMapsWhetherTheyAreInASpaceAndWhetherTheMemberCanOnlyRead() {
+        let flags = [(false, false), (true, false), (true, true)]
+        for (inSpace, readOnly) in flags {
+            let state = Tasks.state(tasksState(.content, inSpace: inSpace, readOnly: readOnly))
+            XCTAssertEqual(state.inSpace, inSpace)
+            XCTAssertEqual(state.readOnly, readOnly)
+        }
+    }
+
+    @MainActor
     func testTasksMapsTheFilterTheCountsAndTheNotice() {
         let state = Tasks.state(
             tasksState(
@@ -81,7 +91,9 @@ final class SharedTasksMappingTests: XCTestCase {
 
     @MainActor
     func testTasksMapsEveryTab() {
-        let tabs: [(SharedSDK.TasksTab, CoreKit.TasksTab)] = [(.today, .today), (.planned, .planned), (.all, .all)]
+        let tabs: [(SharedSDK.TasksTab, CoreKit.TasksTab)] = [
+            (.today, .today), (.planned, .planned), (.all, .all), (.assignedToMe, .assignedToMe)
+        ]
         for (shared, native) in tabs {
             XCTAssertEqual(Tasks.state(tasksState(.content, tab: shared)).tab, native)
             XCTAssertEqual(native.shared, shared)
@@ -156,9 +168,12 @@ final class SharedTasksMappingTests: XCTestCase {
                 depth: 0,
                 parentTrail: [],
                 hasSubtasks: false,
+                spaceId: nil,
+                readOnly: false,
+                canDelete: true,
                 canIndent: false,
                 nestTargets: [],
-                canOutdent: false
+                canOutdent: false, projectShared: false, assignees: []
             )
         }
         let map = { (fromSubproject: Bool) in
@@ -175,6 +190,52 @@ final class SharedTasksMappingTests: XCTestCase {
     }
 
     @MainActor
+    func testTasksMapsTheSharedProjectsOfTheList() {
+        let row = SharedSDK.TaskRow(
+            id: "t1", title: "Water", notes: "", done: false, flagged: false, date: "2026-10-16", timeFrom: nil,
+            timeTo: nil, movedFrom: nil, projectId: "p1", projectTitle: "Home", projectColor: nil, repeat: .none,
+            repeatRule: nil, habit: false, overdue: false, missed: false, skipped: false, fromSubproject: false,
+            depth: 0, parentTrail: [], hasSubtasks: false, spaceId: "s1", readOnly: true, canDelete: false,
+            canIndent: false, nestTargets: [], canOutdent: false, projectShared: true,
+            assignees: [SharedSDK.MemberView(userId: "u1", name: "Anna", former: true)]
+        )
+        let state = Tasks.state(
+            tasksState(
+                .content,
+                groups: [SharedSDK.TaskGroup(kind: .today, rows: [row])],
+                me: "u1",
+                unavailableProjects: ["Club"],
+                assignedToMeOnly: true,
+                offersAssignedToMe: true,
+                working: true
+            )
+        )
+        let mapped = state.groups[0].rows[0]
+        XCTAssertEqual(mapped.spaceId, "s1")
+        XCTAssertTrue(mapped.readOnly)
+        XCTAssertNil(mapped.treeKey)
+        XCTAssertFalse(mapped.canDelete)
+        XCTAssertTrue(mapped.projectShared)
+        XCTAssertEqual(mapped.assignees, [CoreKit.MemberView(userId: "u1", name: "Anna", former: true)])
+        XCTAssertEqual(state.me, "u1")
+        XCTAssertEqual(state.unavailableProjects, ["Club"])
+        XCTAssertTrue(state.assignedToMeOnly)
+        XCTAssertTrue(state.offersAssignedToMe)
+        XCTAssertEqual(state.move, CoreKit.ItemMoveView(working: true))
+    }
+
+    @MainActor
+    func testATaskRowMadeWithoutTheSharedValuesHasNoSpaceMarkOrPeople() {
+        let row = CoreKit.TaskRow(
+            id: "t1", title: "Water", done: false, flagged: false, date: nil, timeFrom: nil, timeTo: nil,
+            movedFrom: nil, projectTitle: nil, repeats: .never, overdue: false, missed: false
+        )
+        XCTAssertNil(row.spaceId)
+        XCTAssertFalse(row.projectShared)
+        XCTAssertEqual(row.assignees, [])
+    }
+
+    @MainActor
     func testTasksMapsWhetherTheListHoldsTheSubprojects() {
         XCTAssertTrue(Tasks.state(tasksState(.content)).includeSubprojects)
         XCTAssertFalse(Tasks.state(tasksState(.content, includeSubprojects: false)).includeSubprojects)
@@ -187,13 +248,14 @@ final class SharedTasksMappingTests: XCTestCase {
                 .content,
                 projectOptions: [
                     SharedSDK.TaskFilterOption(
-                        id: "p1", title: "iOS", color: "#007AFF", count: 2, ancestors: ["Agency"]
+                        id: "p1", title: "iOS", color: "#007AFF", count: 2, ancestors: ["Agency"], spaceId: "s1",
+                        isShared: true
                     )
                 ]
             )
         )
         let option = CoreKit.TaskFilterOption(
-            id: "p1", title: "iOS", color: "#007AFF", count: 2, ancestors: ["Agency"]
+            id: "p1", title: "iOS", color: "#007AFF", count: 2, ancestors: ["Agency"], spaceId: "s1", isShared: true
         )
         XCTAssertEqual(state.projectOptions, [option])
         XCTAssertEqual(state.projectOptions.first?.path, ["Agency", "iOS"])
@@ -238,9 +300,14 @@ private extension SharedTasksMappingTests {
             depth: 2,
             parentTrail: ["Finance", "Faktury"],
             hasSubtasks: true,
+            spaceId: nil,
+            readOnly: false,
+            canDelete: true,
             canIndent: true,
             nestTargets: ["t2"],
-            canOutdent: true
+            canOutdent: true,
+            projectShared: false,
+            assignees: []
         )
     }
 
@@ -263,7 +330,14 @@ private extension SharedTasksMappingTests {
         projectOptions: [SharedSDK.TaskFilterOption] = [],
         matchesNothing: Bool = false,
         notice: SharedSDK.FailureKind? = nil,
-        deleted: SharedSDK.DeletedTask? = nil
+        deleted: SharedSDK.DeletedTask? = nil,
+        inSpace: Bool = false,
+        readOnly: Bool = false,
+        me: String? = nil,
+        unavailableProjects: [String] = [],
+        assignedToMeOnly: Bool = false,
+        offersAssignedToMe: Bool = false,
+        working: Bool = false
     ) -> SharedSDK.TasksState {
         SharedSDK.TasksState(
             phase: phase,
@@ -285,7 +359,16 @@ private extension SharedTasksMappingTests {
             projectAllCount: 8,
             matchesNothing: matchesNothing,
             notice: notice,
-            deleted: deleted
+            deleted: deleted,
+            inSpace: inSpace,
+            readOnly: readOnly,
+            me: me,
+            unavailableProjects: unavailableProjects,
+            assignedToMeOnly: assignedToMeOnly,
+            offersAssignedToMe: offersAssignedToMe,
+            move: SharedSDK.ItemMoveView(
+                offer: nil, working: working, preparing: false, refusal: nil, failure: nil, events: []
+            )
         )
     }
 }

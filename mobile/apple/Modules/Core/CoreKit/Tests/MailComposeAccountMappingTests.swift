@@ -37,6 +37,13 @@ final class MailComposeAccountMappingTests: XCTestCase {
     }
 
     @MainActor
+    func testComposeMapsWhoWillReadTheMessage() {
+        let read = SharedMailComposeScreenModel.state(composeState(.editing, seenIn: ["Rodina", "Tým"]))
+        XCTAssertEqual(read.seenIn, ["Rodina", "Tým"])
+        XCTAssertEqual(SharedMailComposeScreenModel.state(composeState(.editing)).seenIn, [])
+    }
+
+    @MainActor
     func testComposeMapsEachActionAndEffect() throws {
         XCTAssertTrue(SharedMailComposeScreenModel.action(.retry) is SharedSDK.MailComposeActionRetry)
         XCTAssertTrue(SharedMailComposeScreenModel.action(.cancel) is SharedSDK.MailComposeActionCancel)
@@ -134,7 +141,8 @@ final class MailComposeAccountMappingTests: XCTestCase {
             box: .sempDrafts,
             mailboxId: "m",
             folderId: "f",
-            includeSubprojects: true
+            includeSubprojects: true,
+            spaceProject: nil
         )
         XCTAssertEqual(
             SharedMailFoldersScreenModel.effect(SharedSDK.MailFoldersEffectOpenList(start: start, title: "Klienti")),
@@ -154,7 +162,8 @@ final class MailComposeAccountMappingTests: XCTestCase {
             box: .inbox,
             mailboxId: nil,
             folderId: nil,
-            includeSubprojects: false
+            includeSubprojects: false,
+            spaceProject: nil
         )
         XCTAssertFalse(CoreKit.MailListStart(own).includeSubprojects)
         XCTAssertFalse(CoreKit.MailListStart(own).shared.includeSubprojects)

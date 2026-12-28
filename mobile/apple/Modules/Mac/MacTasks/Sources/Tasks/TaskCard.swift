@@ -22,6 +22,11 @@ struct TaskCard: View {
     /// A repeating task keeps a day.
     var allowsNoDate = true
     let projects: [TaskFilterOption]
+    /// The task the card was opened on; `nil` for a new one.
+    let row: TaskRow?
+    /// The signed-in person, whom a new task of a shared project is assigned to.
+    let me: String?
+    let models: any ScreenModelFactory
     @Binding var focus: Field?
     let submit: () -> Void
     /// Escape ends the card: in the list what was written is kept, the panel of a new task closes without it.
@@ -31,6 +36,7 @@ struct TaskCard: View {
     // MARK: - State
     @State private var picksDate = false
     @State private var picksProject = false
+    @State private var picksAssignees = false
 
     // MARK: - Body
     var body: some View {
@@ -103,6 +109,7 @@ private extension TaskCard {
         HStack(spacing: 6) {
             dateButton
             projectButton
+            if let spaceId = assigneeSpace { assigneesButton(spaceId) }
             CardProperty(
                 symbol: draft.flagged ? "flag.fill" : "flag",
                 title: nil,
@@ -157,6 +164,7 @@ private extension TaskCard {
         return CardProperty(
             symbol: "folder",
             title: chosen?.title,
+            isShared: chosen?.isShared ?? false,
             tint: chosen.map { Color(macHex: $0.color) ?? .secondary },
             label: Text("tasks.editor.project", bundle: .module),
             identifier: MacTasksIdentifiers.cardProject
@@ -167,11 +175,52 @@ private extension TaskCard {
                 projects: projects.map { ProjectChoice($0) },
                 isPicked: { $0 == draft.projectId },
                 pick: { id in
-                    draft.projectId = id
+                    pick(project: id)
                     picksProject = false
                     focus = .title
                 }
             )
+        }
+    }
+}
+
+// MARK: - Assignees
+private extension TaskCard {
+
+    func pick(project id: String?) {
+        let from = tenant(of: draft.projectId) ?? (draft.projectId == row?.projectId ? row?.spaceId : nil)
+        draft.setProject(id, from: from, to: tenant(of: id))
+    }
+
+    func tenant(of projectId: String?) -> String? {
+        projects.first { $0.id == projectId }?.spaceId
+    }
+
+    /// The tenant whose people the task can be assigned to; `nil` where it has no such property.
+    var assigneeSpace: String? {
+        let spaceId = tenant(of: draft.projectId)
+        guard let row else { return spaceId }
+        return row.canAssign && spaceId == row.spaceId ? spaceId : nil
+    }
+
+    func assigneesButton(_ spaceId: String) -> some View {
+        CardProperty(
+            symbol: "person.crop.circle.badge.checkmark",
+            title: draft.assigneesTitle(of: row),
+            tint: draft.assignees == nil ? nil : Theme.Colors.appAccent,
+            label: Text("member.assignees.title", bundle: .module),
+            identifier: MacTasksIdentifiers.cardAssignees
+        ) { picksAssignees = true }
+        .macPopover(isPresented: $picksAssignees, width: 290) {
+            MemberPicker(
+                spaceId: spaceId,
+                chosen: draft.chosenAssignees(of: row, me: me),
+                models: models
+            ) { ids in
+                draft.assignees = ids
+                picksAssignees = false
+                focus = .title
+            }
         }
     }
 }
@@ -203,6 +252,8 @@ struct CardProperty: View {
     // MARK: - Dependencies
     let symbol: String
     let title: String?
+    /// The value is a shared project.
+    var isShared = false
     let tint: Color?
     let label: Text
     let identifier: String
@@ -215,7 +266,7 @@ struct CardProperty: View {
         Button(action: action) {
             HStack(spacing: 5) {
                 Image(systemName: symbol).font(.system(size: 12))
-                if let title { Text(verbatim: title).lineLimit(1).widthCapped(200) }
+                if let title { ProjectName(name: title, isShared: isShared, cap: 200) }
             }
             .font(MacTypography.body)
             .foregroundStyle(tint ?? .secondary)
@@ -225,7 +276,7 @@ struct CardProperty: View {
         }
         .buttonStyle(.plain)
         .macHelp(label)
-        .accessibilityValue(Text(verbatim: title ?? ""))
+        .accessibilityValue(Text(verbatim: title.map { ProjectName.spoken($0, isShared: isShared) } ?? ""))
         .accessibilityIdentifier(identifier)
     }
 }

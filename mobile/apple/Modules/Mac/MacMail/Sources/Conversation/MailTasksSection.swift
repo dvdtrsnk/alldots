@@ -9,6 +9,7 @@ struct MailTasksSection: View {
 
     // MARK: - Dependencies
     let state: MailThreadState
+    var canAdd = true
     let send: (MailThreadAction) -> Void
 
     // MARK: - Body
@@ -27,27 +28,91 @@ struct MailTasksSection: View {
             .padding(.horizontal, 6)
             .padding(.bottom, 4)
             ForEach(state.tasks) { task in row(task) }
-            Button { send(.addTask) } label: {
-                HStack(spacing: 8) {
-                    Image(systemName: "plus").font(.system(size: 11, weight: .semibold)).frame(width: 18)
-                    Text(state.creatingTask ? "mail.tasks.adding" : "mail.tasks.add", bundle: .module)
-                    Spacer(minLength: 0)
+            if canAdd {
+                Button { send(.addTask) } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: "plus").font(.system(size: 11, weight: .semibold)).frame(width: 18)
+                        Text(state.creatingTask ? "mail.tasks.adding" : "mail.tasks.add", bundle: .module)
+                        Spacer(minLength: 0)
+                    }
+                    .font(MacTypography.body)
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 6)
+                    .frame(height: MacMetrics.rowHeight)
+                    .macRow()
                 }
-                .font(MacTypography.body)
-                .foregroundStyle(.secondary)
-                .padding(.horizontal, 6)
-                .frame(height: MacMetrics.rowHeight)
-                .macRow()
+                .buttonStyle(.plain)
+                .disabled(state.creatingTask)
+                .accessibilityIdentifier(MacMailIdentifiers.addTask)
             }
-            .buttonStyle(.plain)
-            .disabled(state.creatingTask)
-            .accessibilityIdentifier(MacMailIdentifiers.addTask)
+            if !state.space.targets.isEmpty || state.space.madeTask != nil || state.space.taskForm != nil { sharedProjects }
         }
     }
 }
 
 // MARK: - Subviews
 private extension MailTasksSection {
+
+    var sharedProjects: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text("mail.space.tasks", bundle: .module)
+                .font(MacTypography.bodyStrong)
+                .accessibilityAddTraits(.isHeader)
+                .padding(.horizontal, 6)
+                .padding(.top, 12)
+            if let made = state.space.madeTask { madeRow(made) }
+            ForEach(state.space.targets, id: \.project) { project in
+                Button { send(.space(.openTaskForm(project.project))) } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: "plus").font(.system(size: 11, weight: .semibold)).frame(width: 18)
+                        Text(verbatim: mailText("mail.space.task.add", project.title))
+                        Spacer(minLength: 0)
+                    }
+                    .font(MacTypography.body)
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 6)
+                    .frame(height: MacMetrics.rowHeight)
+                    .macRow()
+                }
+                .buttonStyle(.plain)
+                .disabled(state.space.creatingTask || state.space.writingLink)
+                .accessibilityIdentifier(MacMailIdentifiers.spaceTaskAdd + "." + project.project.projectId)
+            }
+        }
+        .macPopover(isPresented: isMakingTask, width: 320) {
+            if let form = state.space.taskForm {
+                MailProjectTaskForm(form: form, isCreating: state.space.creatingTask, send: send)
+            }
+        }
+    }
+
+    var isMakingTask: Binding<Bool> {
+        Binding(
+            get: { state.space.taskForm != nil },
+            set: { if !$0 && state.space.taskForm != nil { send(.space(.closeTaskForm)) } }
+        )
+    }
+
+    func madeRow(_ made: MailSpaceMadeTask) -> some View {
+        Button { send(.open(.inSpace(made.item))) } label: {
+            HStack(spacing: 8) {
+                Image(systemName: "checkmark").frame(width: 18)
+                Text(verbatim: made.name).lineLimit(1)
+                Spacer(minLength: 0)
+                Text(verbatim: made.spaceName.map { mailText("mail.space.task.madeIn", $0) }
+                    ?? mailText("mail.space.task.made"))
+                    .font(MacTypography.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            .font(MacTypography.body)
+            .padding(.horizontal, 6)
+            .frame(height: MacMetrics.rowHeight)
+            .macRow()
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier(MacMailIdentifiers.spaceTaskMade)
+    }
 
     func row(_ task: MailTaskItem) -> some View {
         HStack(alignment: .top, spacing: 8) {

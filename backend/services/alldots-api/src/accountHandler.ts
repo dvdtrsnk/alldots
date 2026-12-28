@@ -23,11 +23,13 @@ import {
   withTransaction,
   type BlobStorageWriter,
   type EmailChangeMailer,
+  getSpaceProject,
 } from "@alldots/data";
-import { errorName, runAsSystem, runInTenant } from "@alldots/shared";
+import { errorName, runAsSystem } from "@alldots/shared";
 import { authenticateRequest } from "./authHandler.js";
 import { statusForError, toErrorResponseBody } from "./adapter/errorContract.js";
 import { NO_STORE, PayloadTooLargeError, readJsonBody, sendJson } from "./adapter/http.js";
+import { openRequestScope } from "./adapter/requestScope.js";
 import { assertUuid, requireJsonObjectBody, requireStringField } from "./adapter/requestValidation.js";
 import { clientIpFromRequest } from "./clientIp.js";
 import { createClientIpThrottle, type ClientIpThrottle } from "./clientIpThrottle.js";
@@ -36,14 +38,15 @@ import type { AppOptions } from "./app.js";
 import { logger } from "./logger.js";
 
 /**
- * Every route runs inside the session's tenant scope. `options` is the dispatcher's options object;
- * account deletion reads its `trustProxy`.
+ * Every route runs inside the session's tenant scope, the export routes also inside a space for its owner. `options` is
+ * the dispatcher's options object; account deletion reads its `trustProxy`.
  */
 export function createAccountRoutes(pool: Pool, options: AppOptions): RouteDefinition[] {
   return [
     {
       method: "POST",
       path: "/api/account/exports",
+      space: "owner",
       handler: async (ctx) => {
         const requested = await withTransaction(pool, (client) => requestTenantExport(client, ctx.identity.user.id));
         return { status: requested.created ? 202 : 200, body: { export: requested.export } };
@@ -52,7 +55,11 @@ export function createAccountRoutes(pool: Pool, options: AppOptions): RouteDefin
     {
       method: "GET",
       path: "/api/account/exports",
-      handler: async () => ({ status: 200, body: { exports: await listTenantExports(pool) } }),
+      space: "owner",
+      handler: async (ctx) => ({
+        status: 200,
+        body: { exports: await listTenantExports(pool, ctx.identity.user.id) },
+      }),
     },
     {
       // The figures of the profile screen in one read. The user is the session's, never a
@@ -65,8 +72,11 @@ export function createAccountRoutes(pool: Pool, options: AppOptions): RouteDefin
       }),
     },
     {
+      // `crossTenant`: the deletion of the spaces the account owns alone runs in each space's scope, which a request
+      // inside the personal tenant cannot enter. The account is the session's.
       method: "POST",
       path: "/api/account/delete",
+      crossTenant: true,
       handler: async (ctx) => {
         const body = requireJsonObjectBody(ctx.body);
         const password = body.password;
@@ -119,17 +129,22 @@ export function createAccountRoutes(pool: Pool, options: AppOptions): RouteDefin
 
 const DOWNLOAD_PATH = /^\/api\/account\/exports\/([^/]+)\/download$/;
 
+/** Wider than the route, so the listener answers a malformed path too. */
+export function isAccountExportDownloadPath(pathname: string): boolean {
+  return pathname.startsWith("/api/account/exports/") && pathname.endsWith("/download");
+}
+
 export interface AccountExportDownloadListenerOptions {
   storage: BlobStorageWriter;
 }
 
 /**
  * A bespoke listener because the body is piped, not a JSON envelope. The id is validated first,
- * then the session, and the export is resolved inside the session's tenant: a foreign, unknown,
- * not-ready or expired id is the same 404.
+ * then the session, and the export is resolved inside the request's tenant, the session's or, in the space form, the
+ * space for its owner alone: a foreign, unknown, not-ready or expired id is the same 404.
  */
 export function createAccountExportDownloadListener(pool: Pool, options: AccountExportDownloadListenerOptions) {
-  async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise<void> {
+  async function handleRequest(req: IncomingMessage, res: ServerResponse, spaceId?: string): Promise<void> {
     const url = new URL(req.url ?? "/", "http://localhost");
     try {
       const match = DOWNLOAD_PATH.exec(url.pathname);
@@ -139,17 +154,19 @@ export function createAccountExportDownloadListener(pool: Pool, options: Account
       }
       // Group 1 of DOWNLOAD_PATH is not optional.
       const exportId = assertUuid(match[1]!, "id");
-      const identity = await authenticateRequest(pool, req);
+      const scope = await openRequestScope(pool, req, spaceId, "owner");
 
-      await runInTenant(identity.tenantId, async () => {
+      await scope.run(async () => {
         const download = await getDownloadableTenantExport(pool, exportId);
         if (!download) throw new NotFoundError(`Export ${exportId} not found`);
 
+        const spaceName = (await getSpaceProject(pool)) ? "alldots-project-export" : "alldots-space-export";
+        const name = spaceId === undefined ? "alldots-export" : spaceName;
         const stream = options.storage.readStream(download.storageKey);
         res.writeHead(200, {
           "Content-Type": "application/zip",
           "Content-Length": String(download.byteSize),
-          "Content-Disposition": `attachment; filename="alldots-export-${download.completedAt.slice(0, 10)}.zip"`,
+          "Content-Disposition": `attachment; filename="${name}-${download.completedAt.slice(0, 10)}.zip"`,
           "Cache-Control": NO_STORE,
         });
 
@@ -178,8 +195,8 @@ export function createAccountExportDownloadListener(pool: Pool, options: Account
     }
   }
 
-  return function handleRequestSafely(req: IncomingMessage, res: ServerResponse): void {
-    handleRequest(req, res).catch((err: unknown) => {
+  return function handleRequestSafely(req: IncomingMessage, res: ServerResponse, spaceId?: string): void {
+    handleRequest(req, res, spaceId).catch((err: unknown) => {
       logger.error({ errorName: errorName(err) }, "Unhandled error in the request listener");
       if (res.headersSent) {
         res.end();

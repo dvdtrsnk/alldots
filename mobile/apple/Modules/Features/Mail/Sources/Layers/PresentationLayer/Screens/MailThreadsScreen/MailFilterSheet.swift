@@ -23,7 +23,7 @@ struct MailFilterSheet: View {
                 .toolbar {
                     PlainToolbarItem(placement: .cancellationAction) {
                         Button { send(.clearContext) } label: { Text("mail.filter.clear", bundle: .module) }
-                            .disabled(state.projectId == nil)
+                            .disabled(!state.isNarrowedToProject)
                             .accessibilityIdentifier(MailIdentifiers.filterClear)
                     }
                     ToolbarItem(placement: .confirmationAction) {
@@ -61,7 +61,7 @@ private extension MailFilterSheet {
                     key: "mail.filter.everything",
                     color: nil,
                     count: state.facets.projectTotal,
-                    selected: state.projectId == nil
+                    selected: !state.isNarrowedToProject
                 ) { send(.setProject(nil)) }
                 ForEach(state.facets.projects) { project in
                     row(

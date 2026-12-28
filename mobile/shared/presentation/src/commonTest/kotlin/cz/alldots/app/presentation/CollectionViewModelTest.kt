@@ -2,6 +2,7 @@ package cz.alldots.app.presentation
 
 import androidx.lifecycle.ViewModelStore
 import cz.alldots.app.core.FailureKind
+import cz.alldots.app.domain.CollectionPage
 import cz.alldots.app.domain.CollectionScope
 import cz.alldots.app.domain.FacetResult
 import cz.alldots.app.domain.FacetSelection
@@ -408,6 +409,21 @@ class CollectionViewModelTest : MainDispatcherTest() {
         vm.close()
     }
 
+    @Test fun `the projects not read of an earlier page stay named after the next one`() = runTest(dispatcher) {
+        fake.queryAnswer = { _, query ->
+            val (item, next, name) =
+                if (query.cursor == null) Triple(alpha, "c1", "Garden") else Triple(beta, null, "Shed")
+            RepositoryResult.Content(CollectionPage(listOf(item), next, listOf(name)))
+        }
+        val vm = open()
+
+        vm.onAction(CollectionAction.LoadMore)
+        runCurrent()
+
+        assertEquals(listOf("Garden", "Shed"), vm.state.value.unavailableProjects)
+        vm.close()
+    }
+
     @Test fun `a failed next page keeps the rows and can be tried again`() = runTest(dispatcher) {
         fake.queryAnswer = { _, query ->
             if (query.cursor == null) page(
@@ -538,6 +554,39 @@ class CollectionViewModelTest : MainDispatcherTest() {
         assertEquals(1, fake.queries.size)
         vm.onAction(CollectionAction.DismissWriteFailure)
         assertNull(vm.state.value.uploadFailure)
+        vm.close()
+    }
+
+    @Test fun `a file on its way is not ended by a read that fails meanwhile`() = runTest(dispatcher) {
+        val upload = CollectionAction.Write.Upload("a.pdf", "application/pdf", Base64.encode(byteArrayOf(1)))
+        val vm = open(key = "files")
+        val sent = CompletableDeferred<Unit>()
+        val answer = fake.uploadAnswer
+        fake.uploadAnswer = {
+            sent.await()
+            answer()
+        }
+        vm.onAction(upload)
+        fake.queryAnswer = { _, _ -> failure(FailureKind.UNAVAILABLE) }
+        vm.onAction(CollectionAction.Refresh)
+        runCurrent()
+        assertEquals(CollectionPhase.ERROR, vm.state.value.phase)
+        assertTrue(vm.state.value.creating)
+
+        fake.schemaAnswer = { failure(FailureKind.UNAVAILABLE) }
+        vm.onAction(CollectionAction.Retry)
+        assertTrue(vm.state.value.creating)
+        runCurrent()
+        assertTrue(vm.state.value.creating)
+        sent.complete(Unit)
+        runCurrent()
+        assertFalse(vm.state.value.creating)
+        assertNull(vm.state.value.uploadFailure)
+
+        vm.onAction(upload)
+        runCurrent()
+        assertEquals(1, fake.uploads.size)
+        assertEquals(Failed(null), vm.state.value.uploadFailure, "A file the collection cannot take is told")
         vm.close()
     }
 

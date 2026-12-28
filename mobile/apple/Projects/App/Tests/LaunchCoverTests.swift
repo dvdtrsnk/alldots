@@ -15,8 +15,7 @@ final class LaunchCoverTests: XCTestCase {
     func testTheCoverWaitsForTheSessionAndThenGoes() async throws {
         let dock = SempDock()
         let session = ScriptedSessionScreenModel(state: .restoring)
-        let window = try SceneWindow()
-        defer { window.close() }
+        let window = try SceneWindow(closedAfter: self)
         try await window.show(gate(session).modifier(LaunchCover(dock: dock)))
         XCTAssertTrue(dock.stepsAside, "The bubble must step aside for the cover")
 
@@ -34,8 +33,7 @@ final class LaunchCoverTests: XCTestCase {
     func testTheCoverGoesAfterTheLogoWhenNothingHoldsIt() async throws {
         let dock = SempDock()
         let session = ScriptedSessionScreenModel(state: .signedOut)
-        let window = try SceneWindow()
-        defer { window.close() }
+        let window = try SceneWindow(closedAfter: self)
         try await window.show(gate(session).modifier(LaunchCover(dock: dock)))
         XCTAssertTrue(dock.stepsAside, "The logo must be shown before the cover goes")
 
@@ -49,8 +47,7 @@ final class LaunchCoverTests: XCTestCase {
     func testTheWordmarkOfTheScreenShowsOnceTheLogoHasReachedIt() async throws {
         let dock = SempDock()
         let content = WordmarkProbe()
-        let window = try SceneWindow()
-        defer { window.close() }
+        let window = try SceneWindow(closedAfter: self)
         let start = ContinuousClock.now
         try await window.show(content.modifier(LaunchCover(dock: dock)))
         XCTAssertEqual(content.seen.awaited, [true], "The wordmark must wait for the logo")
@@ -71,7 +68,7 @@ final class LaunchCoverTests: XCTestCase {
         for delay in [0, LaunchTimeline.rest + 0.2] {
             let dock = SempDock()
             let content = SempButtonProbe()
-            let window = try SceneWindow()
+            let window = try SceneWindow(closedAfter: self)
             defer { window.close() }
             let start = ContinuousClock.now
             let layout = Task {
@@ -96,8 +93,7 @@ final class LaunchCoverTests: XCTestCase {
     func testTheCoverGoesWithoutSempsButton() async throws {
         let dock = SempDock()
         let content = SempButtonProbe()
-        let window = try SceneWindow()
-        defer { window.close() }
+        let window = try SceneWindow(closedAfter: self)
         try await window.show(content.landsLaunchDot(true).modifier(LaunchCover(dock: dock)))
         XCTAssertTrue(dock.stepsAside)
 
@@ -115,7 +111,7 @@ final class LaunchCoverTests: XCTestCase {
             let dock = SempDock()
             let session = ScriptedSessionScreenModel(state: wasSignedIn ? .signedIn(Self.user) : .signedOut)
             let button = SempButtonProbe()
-            let window = try SceneWindow()
+            let window = try SceneWindow(closedAfter: self)
             defer { window.close() }
             try await window.show(signIn(session, button: button).modifier(SignInDot(dock: dock)))
             session.publish(.signedOut)
@@ -143,8 +139,7 @@ final class LaunchCoverTests: XCTestCase {
         let dock = SempDock()
         let session = ScriptedSessionScreenModel(state: .signedOut)
         let button = SempButtonProbe()
-        let window = try SceneWindow()
-        defer { window.close() }
+        let window = try SceneWindow(closedAfter: self)
         try await window.show(signIn(session, button: button).modifier(SignInDot(dock: dock)))
         Self.layOutTabBar(of: dock)
         session.publish(.signedIn(Self.user))
@@ -165,8 +160,7 @@ final class LaunchCoverTests: XCTestCase {
     func testSempsButtonWaitsForNothingWithoutASignInScreen() async throws {
         let dock = SempDock()
         let button = SempButtonProbe()
-        let window = try SceneWindow()
-        defer { window.close() }
+        let window = try SceneWindow(closedAfter: self)
         let session = ScriptedSessionScreenModel(state: .signedIn(Self.user))
         try await window.show(signIn(session, button: button).modifier(SignInDot(dock: dock)))
 
@@ -181,7 +175,7 @@ final class LaunchCoverTests: XCTestCase {
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let isDeviceDark = scene.screen.traitCollection.userInterfaceStyle == .dark
         for appScheme in [ColorScheme.light, .dark] {
-            let window = try SceneWindow()
+            let window = try SceneWindow(closedAfter: self)
             defer { window.close() }
             let content = SchemeProbe()
             try await window.show(content.modifier(LaunchCover(dock: SempDock())).preferredColorScheme(appScheme))

@@ -18,6 +18,14 @@ public enum TaskReminder: Equatable, Hashable, Sendable, CaseIterable {
     case alarm
 }
 
+/// A member's own answer to an event of a shared space: nobody else sees or changes it.
+public enum EventResponse: Equatable, Hashable, Sendable, CaseIterable {
+
+    case accepted
+    case tentative
+    case declined
+}
+
 /// How a task repeats: one of the server's presets, or `custom`, a rule the person composed (see `RepeatRule`).
 public enum TaskRepeat: Equatable, Hashable, Sendable, CaseIterable {
 
@@ -69,13 +77,35 @@ public struct ProjectRef: Equatable, Hashable, Sendable, Identifiable {
     public let color: String?
     public let parentId: String?
     public let ancestors: [String]
+    /// The shared space the project lives in, nil for the person's own.
+    public let spaceId: String?
+    /// The root of a shared project, which carries the mark; its subprojects do not.
+    public let isShared: Bool
+    /// The person can only read what the project holds.
+    public let readOnly: Bool
+    /// The colour the calendar draws the events of a shared project in; nil for a personal one.
+    public let eventColor: String?
 
-    public init(id: String, title: String, color: String? = nil, parentId: String? = nil, ancestors: [String] = []) {
+    public init(
+        id: String,
+        title: String,
+        color: String? = nil,
+        parentId: String? = nil,
+        ancestors: [String] = [],
+        spaceId: String? = nil,
+        isShared: Bool = false,
+        readOnly: Bool = false,
+        eventColor: String? = nil
+    ) {
         self.id = id
         self.title = title
         self.color = color
         self.parentId = parentId
         self.ancestors = ancestors
+        self.spaceId = spaceId
+        self.isShared = isShared
+        self.readOnly = readOnly
+        self.eventColor = eventColor
     }
 
     /// The names from the top-level project down to this one, itself last.

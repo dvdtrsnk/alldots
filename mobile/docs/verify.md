@@ -36,7 +36,7 @@ compares the branch, uncommitted and untracked files included, with the merge ba
 | an Apple module (`apple/Modules/<Core or Features>/<Name>/`) | SwiftLint on the changed Swift files, that module's test bundle, the iOS Simulator build; a feature's sources also the UI tests |
 | the app (`apple/Projects/App/`) | `AlldotsTests` and the UI tests |
 | a Mac module (`apple/Modules/Mac/<Name>/`) or the Mac app (`apple/Projects/MacApp/`) | SwiftLint on the changed Swift files and that module's test bundle (`AlldotsMacTests` for the app) on this Mac, through `scripts/mac-tests` |
-| a core module the Mac app links (`CoreKit`, `DesignSystem`, `Dependencies`) | also that module's tests on this Mac, through `scripts/mac-tests`, or without tests the Debug build of the Mac app |
+| a core module the Mac app links (`CoreKit`, `DesignSystem`, `Dependencies`, `ItemMoves`) | also that module's tests on this Mac, through `scripts/mac-tests`, or without tests the Debug build of the Mac app |
 | a file of the iPhone app that the Mac app takes too (its manifest names them), a shared module | also the Debug build of the Mac app |
 | documentation, `review-rules/`, `*.md` | nothing beyond the architecture rules |
 | the build itself: `scripts/`, `gradle/`, `build-logic/`, `config/`, the Gradle root files, `apple/Tuist/`, `Tuist.swift`, `Workspace.swift`, a `Project.swift`, `.swiftlint.yml`, `.tuist-version` | `scripts/verify` with every step |
@@ -50,6 +50,11 @@ Android device passed in; without the flag they are listed as NOT RUN. Each comm
 `CHECK_CHANGED_TIMEOUT_MINUTES` (default 20) and fails, so a hung test runner never holds the
 check. The first failure stops the run. Logs go to `mobile/build/check-changed/<run>/`.
 `--dry-run` prints the plan without running it.
+
+The Apple UI tests command runs against a test server of its own (see "The UI tests' test
+server" below): `check-changed.mjs` starts it before the command, hands its values to the
+tests, stops it after the command whatever the result, and reports a server that does not start
+as that command's failure, with the server's message in the log.
 
 ## Output
 
@@ -101,10 +106,10 @@ an earlier step failed before it started.
 
 | Step | Prerequisites checked | Commands, in order |
 | --- | --- | --- |
-| `architecture` | Node.js 22 or newer | `node scripts/architecture.mjs`; `node --test` on every `scripts/*.test.mjs` (fails when there is none): `architecture.test.mjs` for the architecture rules; `toolchain.test.mjs` for the JDK and SwiftLint prerequisites of verify, the `xcodebuild` calls of verify's `apple` step against stand-in tools (the six builds in order, the builds of the unit tests and of the UI tests for the iOS Simulator, the macOS test, the simulator test and UI test runs with `--ios-simulator`, their NOT RUN rows without it, and a UI test run that passes no test failing), the JDK lookup of `kmp-framework`, the Gradle task `kmp-framework --build-only` runs for `iphoneos`, `iphonesimulator` and `macosx` in Debug and Release, its `--embed` folder check (`.app/Frameworks` against `.app/Contents/Frameworks`, a target that is no app refused) and its refusal of an SDK, configuration or architectures it builds no framework for |
+| `architecture` | Node.js 22 or newer | `node scripts/architecture.mjs`; `node --test` on every `scripts/*.test.mjs` (fails when there is none): `architecture.test.mjs` for the architecture rules; `toolchain.test.mjs` for the JDK and SwiftLint prerequisites of verify, the `xcodebuild` calls of verify's `apple` step against stand-in tools (the six builds in order, the builds of the unit tests and of the UI tests for the iOS Simulator, the macOS test, the simulator test and UI test runs with `--ios-simulator`, their NOT RUN rows without it, a UI test run that passes no test failing, and the test server started before the UI tests, handed to them and stopped after them, also when they fail or when it does not start), the JDK lookup of `kmp-framework`, the Gradle task `kmp-framework --build-only` runs for `iphoneos`, `iphonesimulator` and `macosx` in Debug and Release, its `--embed` folder check (`.app/Frameworks` against `.app/Contents/Frameworks`, a target that is no app refused) and its refusal of an SDK, configuration or architectures it builds no framework for |
 | `shared` | a JDK 17 to 23, macOS on Apple silicon, Xcode; with `--ios-simulator`, that simulator booted | `./gradlew sharedJvmTest sharedAppleTest detektAll -PdetektAutoFix=false`, plus `-Pmobile.iosSimulatorId=<UDID>` with `--ios-simulator` |
 | `android` | a JDK 17 to 23, Android SDK; with `--android-serial`, that device running | `./gradlew :android:app:assembleDebug :android:app:assembleRelease androidUnitTest :android:app:lintDebug detektAll -PdetektAutoFix=false`; with `--android-serial`, `ANDROID_SERIAL=<serial> ./gradlew connectedDebugAndroidTest` |
-| `apple` | macOS on Apple silicon, Xcode, a JDK 17 to 23, `tuist version` equal to `apple/.tuist-version`, `swiftlint version` equal to `swiftlint_version` in `apple/.swiftlint.yml`; with `--ios-simulator`, that simulator booted | `swiftlint lint --strict`; `tuist install`; `tuist generate --no-open`; `xcodebuild build` for Debug and Release, each of the `Alldots` scheme for `generic/platform=iOS Simulator` and `generic/platform=iOS` and of the `AlldotsMac` scheme for `generic/platform=macOS`, with `CODE_SIGNING_ALLOWED=NO`; `xcodebuild build-for-testing` of the `Alldots` and then of the `AlldotsUITests` scheme for `generic/platform=iOS Simulator`, with `CODE_SIGNING_ALLOWED=NO`; `scripts/mac-tests`: `xcodebuild build-for-testing` of the `AlldotsMac` scheme for `platform=macOS,arch=arm64`, then `xcodebuild test-without-building` from a copy of its xctestrun that loads the frameworks from the app bundle; with `--ios-simulator`, `xcodebuild test` of the `Alldots` scheme on `id=<UDID>`, then `xcodebuild test` of the `AlldotsUITests` scheme on `id=<UDID>` |
+| `apple` | macOS on Apple silicon, Xcode, a JDK 17 to 23, `tuist version` equal to `apple/.tuist-version`, `swiftlint version` equal to `swiftlint_version` in `apple/.swiftlint.yml`; with `--ios-simulator`, that simulator booted | `swiftlint lint --strict`; `tuist install`; `tuist generate --no-open`; `xcodebuild build` for Debug and Release, each of the `Alldots` scheme for `generic/platform=iOS Simulator` and `generic/platform=iOS` and of the `AlldotsMac` scheme for `generic/platform=macOS`, with `CODE_SIGNING_ALLOWED=NO`; `xcodebuild build-for-testing` of the `Alldots` and then of the `AlldotsUITests` scheme for `generic/platform=iOS Simulator`, with `CODE_SIGNING_ALLOWED=NO`; `scripts/mac-tests`: `xcodebuild build-for-testing` of the `AlldotsMac` scheme for `platform=macOS,arch=arm64`, then `xcodebuild test-without-building` from a copy of its xctestrun that loads the frameworks from the app bundle; with `--ios-simulator`, `xcodebuild test` of the `Alldots` scheme on `id=<UDID>`, then `xcodebuild test` of the `AlldotsUITests` scheme on `id=<UDID>`, with the test server running and its values passed as `TEST_RUNNER_ALLDOTS_UI_TEST_*` |
 
 The Gradle commands run in `mobile/`, the architecture commands in `mobile/` and
 the Apple commands in `mobile/apple/`.
@@ -164,7 +169,8 @@ device, pass its id, and stop it afterwards:
   shows it as `(Booted)`). The `shared` step adds `-Pmobile.iosSimulatorId=<UDID>`,
   so `sharedAppleTest` also runs `iosSimulatorArm64Test` on it, and the `apple` step
   runs `xcodebuild test -destination id=<UDID>` of the `Alldots` scheme and then of
-  the `AlldotsUITests` scheme, which installs and drives the app through XCUITest.
+  the `AlldotsUITests` scheme, which installs and drives the app through XCUITest against a
+  test server that verify starts for it (see "The UI tests' test server" below).
 - `--android-serial <serial>`: `adb -s <serial> get-state` must answer `device`
   (verify uses the SDK's `platform-tools/adb`, or `adb` on `PATH`). The `android`
   step then runs `connectedDebugAndroidTest` with `ANDROID_SERIAL=<serial>`.
@@ -263,6 +269,35 @@ When `java` on `PATH` runs a Java outside the range, the message names it instea
 - start Xcode, while it is not running, with the variable:
   `open -a Xcode --env JAVA_HOME="$JAVA_HOME"` (`--env` adds a variable to the
   environment of the launched app, `man open`).
+
+## The UI tests' test server
+
+The UI tests sign in to a backend they own instead of whatever session the simulator holds. 
+`mobile/scripts/ui-test-server.mjs` starts it: a throwaway Postgres and the API of the built
+`backend/` on free loopback ports, in a new temporary directory (the only place it writes), with
+the migrations, the seed and the tenancy check run, one owner created through `POST /api/setup`
+with a generated password, one space named `UI test space` with a project, a task and an event in it,
+four projects of the owner's own in three tag sections (the all-projects list shows them) and one
+Inbox card that proposes a task, all made through the API. It prints one JSON line `{serverUrl, email, password, spaceName}` and keeps
+running until it receives SIGINT, SIGTERM or SIGHUP, or until the process that started it is gone;
+then it stops the API and Postgres and deletes the directory. `backend/` must be built first
+(`pnpm install --frozen-lockfile && pnpm run build` in `backend/`); the server refuses to start
+with a message naming what is missing when it is not.
+
+`check-changed.mjs` and `verify` start the server for the Apple UI tests command only and pass
+its values as `TEST_RUNNER_ALLDOTS_UI_TEST_SERVER_URL`, `_EMAIL`, `_PASSWORD` and `_SPACE_NAME`,
+which `xcodebuild` hands to the test runner as `ALLDOTS_UI_TEST_*`. The tests pass them on to the
+app they launch (`mobile/docs/architecture.md`, "The launch environment of Debug builds"). The
+server's `node --test` tests (`scripts/ui-test-server.test.mjs`) cover what needs no Postgres:
+the arguments, the output line, the start of the server as a child process, the removal of its
+directory and the order of its shutdown. A run that starts the real server (`ui-test-server.mjs`
+with a built `backend/`) takes about 40 seconds before the first test.
+
+A launch that names the test server also forgets the deployment an earlier launch picked in the debug
+menu, so that every flow of the `AlldotsUITests` scheme signs in to the server whatever ran before it.
+
+Run alone, the UI tests need no server: without the `TEST_RUNNER_` variables the flows that
+sign in launch the app as it is, with whatever session the simulator holds.
 
 ## A dialog nobody answers stalls the Apple tests
 

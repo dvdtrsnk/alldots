@@ -47,6 +47,7 @@ struct MailSempDraftCard: View {
                 }
             }
             if state.draft != nil {
+                MailSeenInLine(projects: state.seenIn)
                 editor
             } else if let account = state.sentFrom {
                 Label { Text(verbatim: mailText("mail.draft.sentFrom", account)) } icon: {

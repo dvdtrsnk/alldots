@@ -2,8 +2,11 @@ package cz.alldots.app.presentation
 
 import androidx.lifecycle.viewModelScope
 import cz.alldots.app.core.AppModuleKey
+import cz.alldots.app.core.FailureKind
 import cz.alldots.app.core.ItemKind
 import cz.alldots.app.core.MeetingTaskStatus
+import cz.alldots.app.domain.EventAttendance
+import cz.alldots.app.domain.EventAttendanceRepository
 import cz.alldots.app.domain.ItemRepository
 import cz.alldots.app.domain.MeetingRepository
 import cz.alldots.app.domain.MeetingSuggestion
@@ -11,6 +14,7 @@ import cz.alldots.app.domain.MeetingTask
 import cz.alldots.app.domain.RecordingEntry
 import cz.alldots.app.domain.RecordingsRepository
 import cz.alldots.app.domain.RepositoryResult
+import cz.alldots.app.domain.SpaceAccess
 import cz.alldots.app.domain.TranscriptRepository
 import cz.alldots.app.domain.WorkItem
 import cz.alldots.app.domain.map
@@ -33,14 +37,19 @@ private class MeetingData(
     val tasks: List<MeetingTask>,
     val suggestions: List<MeetingSuggestion>,
     val recordings: List<RecordingEntry>,
+    /** `null` when it is not asked for or could not be read, which leaves what the page shows. */
+    val attendance: EventAttendance?,
 )
 
 /**
  * The page of the event the calendar names [eventId]. Its first read asks the server for the event the page is
  * (`MeetingRepository.page`), and every read, task and note after it uses that event, which stays the same when the
  * calendar event moves or changes. A change is a request and the page is read again after it, so what is shown is
- * what the server holds. While a recording of the event is being processed the page reads again on its own. A newer
- * read supersedes the one before it.
+ * what the server holds. A change reported while one is under way waits until that ended, and the page is then read once
+ * more. While a recording of the event is being processed the page reads again on its own. A newer read supersedes the
+ * one before it. In a shared space ([access]) the page is the space's, Transcripts is on, and a member who can only
+ * read adds and finishes nothing; a page the server refuses them stays refused. A space also gives its [attendance],
+ * read with the page.
  */
 class MeetingViewModel internal constructor(
     private val eventId: String,
@@ -50,33 +59,43 @@ class MeetingViewModel internal constructor(
     private val transcripts: TranscriptRepository,
     changes: Flow<Unit> = emptyFlow(),
     enabledAppModules: Flow<Set<AppModuleKey>> = emptyFlow(),
-) : ScreenViewModel<MeetingState, MeetingAction, MeetingEffect>(MeetingState()) {
+    private val access: SpaceAccess? = null,
+    private val attendance: EventAttendanceRepository? = null,
+) : ScreenViewModel<MeetingState, MeetingAction, MeetingEffect>(
+    MeetingState(
+        transcriptsEnabled = access != null,
+        inSpace = access != null,
+        readOnly = access?.readOnly?.value == true,
+    ),
+) {
+    private var readOnly = access?.readOnly?.value == true
     private var loadJob: Job? = null
     private var pollJob: Job? = null
 
-    /** Whether a refresh was asked for while a change ran; it runs after the change. */
-    private var refreshWaits = false
+    /** A [MeetingAction.Refresh] came while a change was under way: a read supersedes what runs, so it follows it. */
+    private var refreshAsked = false
 
     /** The event that is the page, once the server named it. */
     private var pageId: String? = null
 
+    override val lifelong: (MeetingState) -> MeetingState
+        get() = { state -> state.copy(inSpace = access != null, readOnly = readOnly) }
+
     init {
+        followReadOnly(access) { only ->
+            readOnly = only
+            update { it }
+        }
         reloadOnChanges(changes) { onAction(MeetingAction.Refresh) }
         followAppModule(enabledAppModules, AppModuleKey.TRANSCRIPTS, ::transcriptsSwitched)
         read(showWait = true)
     }
 
     override fun onAction(action: MeetingAction) {
-        if (isClosed) return
+        if (action.ignoredBy(this, readOnly)) return
         when (action) {
             MeetingAction.Retry -> read(showWait = true)
-            // A read supersedes what runs, and a change that has two writes would lose the second one.
-            MeetingAction.Refresh -> if (state.value.working) {
-                refreshWaits = true
-            } else {
-                val showWait = state.value.phase != MeetingPhase.CONTENT
-                read(showWait = showWait, refreshing = !showWait)
-            }
+            MeetingAction.Refresh -> refresh()
             is MeetingAction.ToggleTask -> toggle(action.taskId)
             is MeetingAction.AddTask -> addTask(action.title.trim())
             is MeetingAction.AddSuggestion -> addSuggestion(action)
@@ -85,6 +104,15 @@ class MeetingViewModel internal constructor(
             MeetingAction.OpenNotes -> pageId?.let { emit(MeetingEffect.ShowNotes(it)) }
             MeetingAction.OpenDetails -> emit(MeetingEffect.ShowDetails(eventId))
             MeetingAction.DismissFailure -> update { it.copy(writeFailure = null) }
+        }
+    }
+
+    private fun refresh() {
+        if (state.value.working) {
+            refreshAsked = true
+        } else {
+            val showWait = state.value.phase != MeetingPhase.CONTENT
+            read(showWait = showWait, refreshing = !showWait)
         }
     }
 
@@ -146,7 +174,13 @@ class MeetingViewModel internal constructor(
                         if (it.phase == MeetingPhase.CONTENT) {
                             it.copy(refreshing = false)
                         } else {
-                            MeetingState(MeetingPhase.ERROR, result.kind, transcriptsEnabled = it.transcriptsEnabled)
+                            MeetingState(
+                                MeetingPhase.ERROR,
+                                result.kind,
+                                transcriptsEnabled = it.transcriptsEnabled,
+                                pageRefused = result.kind == FailureKind.UNAUTHORIZED &&
+                                    access?.readOnly?.value == true,
+                            )
                         }
                 }
             }
@@ -180,7 +214,8 @@ class MeetingViewModel internal constructor(
             val transcribed = state.value.transcriptsEnabled
             val suggestions = async { if (transcribed) meetings.suggestions(page) else NOTHING_READ }
             val recorded = async { if (transcribed) recordings.list(page) else NOTHING_READ }
-            combine(event.await(), tasks.await(), suggestions.await(), recorded.await())
+            val invited = async { attendance?.attendance(page) as? RepositoryResult.Content }
+            combine(event.await(), tasks.await(), suggestions.await(), recorded.await(), invited.await()?.value)
         }
     }
 
@@ -227,9 +262,9 @@ class MeetingViewModel internal constructor(
                     else -> idle
                 }
             }
-            if (refreshWaits) {
-                refreshWaits = false
-                onAction(MeetingAction.Refresh)
+            if (refreshAsked) {
+                refreshAsked = false
+                refresh()
                 return@launch
             }
             if (state.value.recordings.any { it.processing }) schedulePoll()
@@ -242,10 +277,11 @@ private fun combine(
     tasks: RepositoryResult<List<MeetingTask>>,
     suggestions: RepositoryResult<List<MeetingSuggestion>>,
     recordings: RepositoryResult<List<RecordingEntry>>,
+    attendance: EventAttendance?,
 ): RepositoryResult<MeetingData> = event.then { found ->
     tasks.then { hosted ->
         suggestions.then { offered ->
-            recordings.map { recorded -> MeetingData(found, hosted, offered, recorded) }
+            recordings.map { recorded -> MeetingData(found, hosted, offered, recorded, attendance) }
         }
     }
 }
@@ -264,6 +300,7 @@ private fun MeetingData.toState(current: MeetingState): MeetingState = current.c
     projectColor = event.project?.color,
     companyName = event.company?.title,
     people = event.people.map { MeetingPersonRow(it.id, it.title) },
+    attendance = if (attendance == null) current.attendance else attendance.shownAttendance(),
     tasks = tasks.map { MeetingTaskRow(it.id, it.title, it.status, it.detail, busy = false) },
     // A read that began while Transcripts was on may end after it was switched off.
     suggestions = if (current.transcriptsEnabled) {
@@ -275,3 +312,14 @@ private fun MeetingData.toState(current: MeetingState): MeetingState = current.c
     },
     recordings = if (current.transcriptsEnabled) recordings.map { it.toRow() } else emptyList(),
 )
+
+/** Whether the page [screen] drops this action: it is closed, or the member can only read and the action writes. */
+private fun MeetingAction.ignoredBy(screen: ScreenViewModel<*, *, *>, readOnly: Boolean): Boolean {
+    val writes = when (this) {
+        is MeetingAction.ToggleTask, is MeetingAction.AddTask, is MeetingAction.AddSuggestion -> true
+        MeetingAction.Retry, MeetingAction.Refresh, is MeetingAction.OpenTask, is MeetingAction.OpenRecording,
+        MeetingAction.OpenNotes, MeetingAction.OpenDetails, MeetingAction.DismissFailure,
+        -> false
+    }
+    return screen.isClosed || (readOnly && writes)
+}

@@ -47,7 +47,8 @@ object NoteRanges {
     /**
      * [stretch] moved to [target], which is outside of it, as the blocks [taken] that hold what it held. It is taken out
      * first, so a subpage in it is moved and not copied; a [target] behind it in the block it ends in follows the text
-     * there to where that text joins what stands before the stretch.
+     * there to where that text joins what stands before the stretch, and one in the caption of a page block that goes
+     * with the stretch gives way to where the stretch was.
      */
     fun move(
         blocks: List<NoteBlock>,
@@ -61,7 +62,8 @@ object NoteRanges {
         val follows = target.blockId == stretch.end.blockId && behind >= 0 &&
             blocks.none { it.id == target.blockId && it.type == PageBlockType.PAGE }
         val joined = left.caret?.takeIf { follows }?.let { it.copy(offset = it.offset + behind) }
-        val place = joined ?: target
+        val kept = target.takeIf { place -> left.blocks.any { it.id == place.blockId } }
+        val place = joined ?: kept ?: left.caret ?: target
         return replace(left.blocks, place, place, taken, newId)
     }
 

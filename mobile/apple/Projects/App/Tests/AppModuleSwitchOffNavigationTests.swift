@@ -19,7 +19,7 @@ final class AppModuleSwitchOffNavigationTests: XCTestCase {
         let booksModel = ScriptedCollectionScreenModel(state: CollectionState())
         let models = SignedInModels()
         models.scriptedCollections = [books: booksModel]
-        let window = try SceneWindow()
+        let window = try SceneWindow(closedAfter: self)
         let scene = AppComposition(models: models)
         try await window.show(AppScene(composition: scene))
         let overview = try await registeredStack(of: scene)
@@ -40,7 +40,7 @@ final class AppModuleSwitchOffNavigationTests: XCTestCase {
         let booksModel = ScriptedCollectionScreenModel(state: CollectionState())
         let models = SignedInModels()
         models.scriptedCollections = [books: booksModel]
-        let window = try SceneWindow()
+        let window = try SceneWindow(closedAfter: self)
         let scene = AppComposition(models: models)
         try await window.show(AppScene(composition: scene))
         let overview = try await registeredStack(of: scene)
@@ -62,7 +62,7 @@ final class AppModuleSwitchOffNavigationTests: XCTestCase {
         let booksModel = ScriptedCollectionScreenModel(state: CollectionState())
         let models = SignedInModels()
         models.scriptedCollections = [books: booksModel]
-        let window = try SceneWindow()
+        let window = try SceneWindow(closedAfter: self)
         let scene = AppComposition(models: models)
         try await window.show(AppScene(composition: scene))
         let overview = try await registeredStack(of: scene)
@@ -95,7 +95,7 @@ final class AppModuleSwitchOffNavigationTests: XCTestCase {
         let bookModel = ScriptedItemScreenModel(state: ItemState())
         let models = SignedInModels()
         models.scriptedItems = ["b1": bookModel]
-        let window = try SceneWindow()
+        let window = try SceneWindow(closedAfter: self)
         let scene = AppComposition(models: models)
         try await window.show(AppScene(composition: scene))
         let overview = try await registeredStack(of: scene)
@@ -116,7 +116,7 @@ final class AppModuleSwitchOffNavigationTests: XCTestCase {
         let bookModel = ScriptedItemScreenModel(state: ItemState())
         let models = SignedInModels()
         models.scriptedItems = ["b1": bookModel]
-        let window = try SceneWindow()
+        let window = try SceneWindow(closedAfter: self)
         let scene = AppComposition(models: models)
         try await window.show(AppScene(composition: scene))
         let overview = try await registeredStack(of: scene)
@@ -139,7 +139,7 @@ final class AppModuleSwitchOffNavigationTests: XCTestCase {
         let bookModel = ScriptedItemScreenModel(state: ItemState())
         let models = SignedInModels()
         models.scriptedItems = ["b1": bookModel]
-        let window = try SceneWindow()
+        let window = try SceneWindow(closedAfter: self)
         let scene = AppComposition(models: models)
         try await window.show(AppScene(composition: scene))
         let overview = try await registeredStack(of: scene)
@@ -170,7 +170,7 @@ final class AppModuleSwitchOffNavigationTests: XCTestCase {
         let pageModel = ScriptedNoteEditorScreenModel(state: NoteEditorState(phase: .loading, maxIndent: 5))
         let models = SignedInModels()
         models.scriptedNotes = [page: pageModel]
-        let window = try SceneWindow()
+        let window = try SceneWindow(closedAfter: self)
         let scene = AppComposition(models: models)
         try await window.show(AppScene(composition: scene))
         let overview = try await registeredStack(of: scene)
@@ -193,7 +193,7 @@ final class AppModuleSwitchOffNavigationTests: XCTestCase {
         let pageModel = ScriptedNoteEditorScreenModel(state: NoteEditorState(phase: .loading, maxIndent: 5))
         let models = SignedInModels()
         models.scriptedNotes = [page: pageModel]
-        let window = try SceneWindow()
+        let window = try SceneWindow(closedAfter: self)
         let scene = AppComposition(models: models)
         try await window.show(AppScene(composition: scene))
         let overview = try await registeredStack(of: scene)

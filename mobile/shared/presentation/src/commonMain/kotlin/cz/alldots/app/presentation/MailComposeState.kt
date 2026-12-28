@@ -18,7 +18,8 @@ data class MailSuggestion(val name: String, val address: String, val relationshi
  * [MailComposeAction.Send]. [invalidAddress] says the last typed recipient was no address; [discardFailed] says leaving
  * could not remove the draft that was made for this message, so that leaving again keeps it. [refusal] and
  * [sendRefusal] name the reason the server gave for refusing the reply's draft or the send, next to [failure] and
- * [sendFailure].
+ * [sendFailure]. [seenIn] names the shared projects whose members will read what is sent; a send that finds more of
+ * them shows them and waits to be asked again.
  */
 data class MailComposeState(
     val phase: MailComposePhase = MailComposePhase.LOADING,
@@ -42,6 +43,7 @@ data class MailComposeState(
     val savePhase: MailDraftSavePhase = MailDraftSavePhase.IDLE,
     val saveFailure: FailureKind? = null,
     val saveRefusal: MailRefusal? = null,
+    val seenIn: List<String> = emptyList(),
 )
 
 /** The header a recipient is in. */

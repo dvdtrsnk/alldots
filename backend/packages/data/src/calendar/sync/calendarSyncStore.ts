@@ -1,16 +1,19 @@
 // The calendar sync's side tables: `calendar_account_sync_state` (per account), `calendar_remote_state` (per account
-// calendar), `event_remote_state` (per synced Event) and `calendar_event_push_state` (per Event with a local change
-// for its provider). This module is their only writer.
+// calendar) and `event_remote_state` (per synced Event). This module writes them, moves an Event's remote state into
+// `bound_event_remote_state`, and reads that one, writes the provider's answers there and deletes from it. The marks of
+// held deletions there, and the times from which passes read an account, are written by `heldDeletionStore.ts`.
+import { randomBytes } from "node:crypto";
 import type { PoolClient } from "pg";
 import { z } from "zod";
 import { getDatabaseByModuleId } from "../../chokePoint/databasesStore.js";
 import { getPropertyByKey } from "../../chokePoint/propertiesStore.js";
 import { getRelationDefinitionByPropertyId } from "../../chokePoint/relationsStore.js";
-import { requireSingleRow, type Queryable } from "../../db/pool.js";
+import { requireAffectedRows, requireSingleRow, type Queryable } from "../../db/pool.js";
 import { CALENDARS_MODULE_ID } from "../../seed/calendarsKeys.js";
 import { MAILBOXES_MODULE_ID } from "../../seed/emailModuleKeys.js";
 import { EVENTS_MODULE_ID } from "../../seed/tenDatabaseKeys.js";
 import type { RemoteEventRef } from "./adapter.js";
+import { restartSeriesDayAttempts } from "./eventPushStore.js";
 
 export const CALENDAR_SYNC_STATUSES = ["ok", "error", "never", "needsReauthorization", "needsConsent"] as const;
 export type CalendarSyncStatus = (typeof CALENDAR_SYNC_STATUSES)[number];
@@ -80,6 +83,15 @@ export async function claimCalendarSyncPass(client: Queryable, accountItemId: st
      ON CONFLICT (tenant_id, account_item_id) DO UPDATE SET apply_pass_id = EXCLUDED.apply_pass_id`,
     [accountItemId, passId],
   );
+}
+
+/** Ends the claim of a running pass, which then stores no cursor. Returns the rows changed, none without a row. */
+export async function releaseCalendarSyncPass(client: Queryable, accountItemId: string): Promise<number> {
+  const result = await client.query(
+    "UPDATE calendar_account_sync_state SET apply_pass_id = NULL WHERE account_item_id = $1",
+    [accountItemId],
+  );
+  return result.rowCount ?? 0;
 }
 
 /** The pass that claimed the account last; `null` without a claim or without a row. */
@@ -314,6 +326,15 @@ export async function upsertCalendarRemoteState(
   );
 }
 
+/** Leaves the calendar without a cursor, so that the next pass fetches it in full. */
+export async function clearCalendarCursor(client: Queryable, calendarItemId: string): Promise<void> {
+  const cleared = await client.query(
+    "UPDATE calendar_remote_state SET sync_token = NULL, ctag = NULL WHERE calendar_item_id = $1",
+    [calendarItemId],
+  );
+  requireAffectedRows(cleared, "calendar_remote_state cursor");
+}
+
 /** Ends the tracking of the given calendars; their Events' rows stay for the cleanup. Returns the rows deleted. */
 export async function deleteCalendarRemoteStates(
   client: Queryable,
@@ -389,7 +410,10 @@ const eventRemoteRefRow = z.object({
   etag: z.string().nullable(),
 });
 
-/** The provider address and ETag of every synced Event of `calendarItemIds`, by calendar. */
+/**
+ * The provider address and ETag of every synced Event of `calendarItemIds`, by calendar, those bound to a space
+ * included, so that a provider that compares its resources against them sees a bound resource as known.
+ */
 export async function listEventRemoteRefs(
   client: Queryable,
   calendarItemIds: readonly string[],
@@ -399,6 +423,10 @@ export async function listEventRemoteRefs(
   const { rows } = await client.query<Record<string, unknown>>(
     `SELECT calendar_item_id, remote_id, remote_href, etag
        FROM event_remote_state
+      WHERE calendar_item_id = ANY($1::uuid[])
+     UNION ALL
+     SELECT calendar_item_id, remote_id, remote_href, etag
+       FROM bound_event_remote_state
       WHERE calendar_item_id = ANY($1::uuid[])`,
     [calendarItemIds],
   );
@@ -440,6 +468,10 @@ export async function listEventRemoteStatesByRemoteIds(
   );
 }
 
+/**
+ * Stores what the provider holds of an Event. Another ETag of a series starts the count of the refused writes of its
+ * days again: the next one is built from that version.
+ */
 export async function upsertEventRemoteState(
   client: Queryable,
   input: {
@@ -451,12 +483,14 @@ export async function upsertEventRemoteState(
     baseSnapshot: Record<string, unknown>;
   },
 ): Promise<void> {
-  await client.query(
-    `INSERT INTO event_remote_state (event_item_id, calendar_item_id, remote_id, remote_href, etag, base_snapshot)
+  const { rows } = await client.query<{ newer: boolean }>(
+    `WITH former AS (SELECT etag FROM event_remote_state WHERE event_item_id = $1)
+     INSERT INTO event_remote_state (event_item_id, calendar_item_id, remote_id, remote_href, etag, base_snapshot)
      VALUES ($1, $2, $3, $4, $5, $6::jsonb)
      ON CONFLICT (tenant_id, event_item_id) DO UPDATE SET
        calendar_item_id = EXCLUDED.calendar_item_id, remote_id = EXCLUDED.remote_id,
-       remote_href = EXCLUDED.remote_href, etag = EXCLUDED.etag, base_snapshot = EXCLUDED.base_snapshot`,
+       remote_href = EXCLUDED.remote_href, etag = EXCLUDED.etag, base_snapshot = EXCLUDED.base_snapshot
+     RETURNING EXISTS (SELECT 1 FROM former WHERE former.etag IS DISTINCT FROM $5) AS newer`,
     [
       input.eventItemId,
       input.calendarItemId,
@@ -466,6 +500,7 @@ export async function upsertEventRemoteState(
       JSON.stringify(input.baseSnapshot),
     ],
   );
+  if (rows[0]?.newer === true) await restartSeriesDayAttempts(client, input.eventItemId);
 }
 
 /** Returns the rows deleted. */
@@ -475,6 +510,440 @@ export async function deleteEventRemoteStates(client: Queryable, eventItemIds: r
     eventItemIds,
   ]);
   return result.rowCount ?? 0;
+}
+
+/** An Event of an account calendar that was attached to a space, as the member's tenant holds its remote state. */
+export interface BoundRemoteEvent {
+  calendarItemId: string;
+  remoteId: string;
+  href: string | null;
+  etag: string | null;
+  baseSnapshot: Record<string, unknown>;
+  spaceTenantId: string;
+  /** The space Event the remote event applies to: the series master, or the occurrence item of an exception. */
+  spaceEventId: string;
+  /** The key of what the space has recorded of the version (`boundEventSyncRecord.ts`), in base64. */
+  nonce: string;
+  /**
+   * On the state of a series master or single Event: since when the provider has the remote event no more, while the
+   * deletion is held (`markBoundEventGone`), in the database's own notation.
+   */
+  goneSince?: string;
+}
+
+const boundRemoteRow = z.object({
+  calendar_item_id: z.uuid(),
+  remote_id: z.string(),
+  remote_href: z.string().nullable(),
+  etag: z.string().nullable(),
+  base_snapshot: z.record(z.string(), z.unknown()),
+  space_tenant_id: z.uuid(),
+  space_event_id: z.uuid(),
+  sync_nonce: z.instanceof(Buffer),
+});
+
+const BOUND_REMOTE_COLUMNS =
+  "calendar_item_id, remote_id, remote_href, etag, base_snapshot, space_tenant_id, space_event_id, sync_nonce";
+
+/** A key for a state that no record of the space fits. */
+export function newSyncNonce(): string {
+  return randomBytes(32).toString("base64");
+}
+
+function boundRemoteOf(raw: Record<string, unknown>): BoundRemoteEvent {
+  const row = boundRemoteRow.parse(raw);
+  const { goneSince, ...baseSnapshot } = row.base_snapshot;
+  return {
+    calendarItemId: row.calendar_item_id,
+    remoteId: row.remote_id,
+    href: row.remote_href,
+    etag: row.etag,
+    baseSnapshot,
+    spaceTenantId: row.space_tenant_id,
+    spaceEventId: row.space_event_id,
+    nonce: row.sync_nonce.toString("base64"),
+    ...(typeof goneSince === "string" ? { goneSince } : {}),
+  };
+}
+
+/** The bound remote states of the calendars, or those of `remoteIds` among them, in calendar and remote id order. */
+export async function listBoundEventRemoteStates(
+  client: Queryable,
+  calendarItemIds: readonly string[],
+  remoteIds: readonly string[] | null = null,
+): Promise<BoundRemoteEvent[]> {
+  if (calendarItemIds.length === 0) return [];
+  const { rows } = await client.query<Record<string, unknown>>(
+    `SELECT ${BOUND_REMOTE_COLUMNS} FROM bound_event_remote_state
+      WHERE calendar_item_id = ANY($1::uuid[]) AND ($2::text[] IS NULL OR remote_id = ANY($2::text[]))
+      ORDER BY calendar_item_id, remote_id`,
+    [calendarItemIds, remoteIds],
+  );
+  return rows.map(boundRemoteOf);
+}
+
+/**
+ * The bound remote states of series masters and single Events, in every calendar of the tenant, whose provider UID is one
+ * of `icalUids`, and those of their exceptions, which can have UIDs of their own, in calendar and remote id order.
+ */
+export async function listBoundEventRemoteStatesByIcalUids(
+  client: Queryable,
+  icalUids: readonly string[],
+): Promise<BoundRemoteEvent[]> {
+  const { rows } = await client.query<Record<string, unknown>>(
+    `SELECT ${BOUND_REMOTE_COLUMNS} FROM bound_event_remote_state
+      WHERE (calendar_item_id, COALESCE(base_snapshot->>'seriesRemoteId', remote_id)) IN (
+        SELECT calendar_item_id, remote_id FROM bound_event_remote_state
+         WHERE base_snapshot->>'icalUid' = ANY($1::text[]) AND base_snapshot->>'seriesRemoteId' IS NULL)
+      ORDER BY calendar_item_id, remote_id`,
+    [icalUids],
+  );
+  return rows.map(boundRemoteOf);
+}
+
+/**
+ * The bound remote state of a space Event in the member's calendar; `null` when it holds none (an occurrence the
+ * provider has no override for).
+ */
+export async function getBoundEventRemoteStateOfSpaceEvent(
+  client: Queryable,
+  spaceTenantId: string,
+  spaceEventId: string,
+  calendarItemId: string,
+): Promise<BoundRemoteEvent | null> {
+  const { rows } = await client.query<Record<string, unknown>>(
+    `SELECT ${BOUND_REMOTE_COLUMNS} FROM bound_event_remote_state
+      WHERE space_tenant_id = $1 AND space_event_id = $2 AND calendar_item_id = $3`,
+    [spaceTenantId, spaceEventId, calendarItemId],
+  );
+  return rows[0] === undefined ? null : boundRemoteOf(rows[0]);
+}
+
+/** The bound remote states of the calendar's exceptions of the series `seriesRemoteId` for `day`. */
+export async function listBoundExceptionsOfDay(
+  client: Queryable,
+  calendarItemId: string,
+  seriesRemoteId: string,
+  day: string,
+): Promise<BoundRemoteEvent[]> {
+  const { rows } = await client.query<Record<string, unknown>>(
+    `SELECT ${BOUND_REMOTE_COLUMNS} FROM bound_event_remote_state
+      WHERE calendar_item_id = $1 AND base_snapshot->>'seriesRemoteId' = $2
+        AND left(base_snapshot->'fields'->>'recurrenceId', 10) = $3
+      ORDER BY remote_id`,
+    [calendarItemId, seriesRemoteId, day],
+  );
+  return rows.map(boundRemoteOf);
+}
+
+/** The bound remote states of the account's calendars, whether the calendars are live or trashed. */
+export async function listBoundEventRemoteStatesOfAccount(
+  client: Queryable,
+  ids: CalendarSyncIds,
+  accountItemId: string,
+): Promise<BoundRemoteEvent[]> {
+  const { rows } = await client.query<{ id: string }>(
+    `SELECT CASE WHEN r.item_a = $2 THEN r.item_b ELSE r.item_a END AS id
+       FROM item_relations r
+      WHERE r.relation_definition_id = $1 AND (r.item_a = $2 OR r.item_b = $2)`,
+    [ids.accountRelationDefinitionId, accountItemId],
+  );
+  return listBoundEventRemoteStates(
+    client,
+    rows.map((row) => row.id),
+  );
+}
+
+/**
+ * Settles days of the calendar: removes their base (`withDayBase`) from the states, whatever else they hold.
+ * Returns the rows changed, none when no state holds one by now.
+ */
+export async function forgetBoundDayBases(
+  client: Queryable,
+  calendarItemId: string,
+  remoteIds: readonly string[],
+): Promise<number> {
+  const result = await client.query(
+    `UPDATE bound_event_remote_state SET base_snapshot = base_snapshot - 'dayBase'
+      WHERE calendar_item_id = $1 AND remote_id = ANY($2::text[]) AND base_snapshot ? 'dayBase'`,
+    [calendarItemId, remoteIds],
+  );
+  return result.rowCount ?? 0;
+}
+
+/** The mark of a held deletion a state has, for a snapshot that is stored over it: only a pass ends the mark. */
+const KEPT_MARK = `CASE WHEN base_snapshot ? 'goneSince'
+                 THEN jsonb_build_object('goneSince', base_snapshot->'goneSince') ELSE '{}'::jsonb END`;
+
+/**
+ * Stores the provider's answer of a bound remote event; returns the rows changed, none when the state is gone. The nonce
+ * is a new one, which ends what the space recorded of the version, unless `keepsNonce`: for a write that follows none in
+ * the space.
+ */
+export async function updateBoundEventRemoteState(
+  client: Queryable,
+  input: Pick<BoundRemoteEvent, "calendarItemId" | "remoteId" | "href" | "etag" | "baseSnapshot">,
+  { keepsNonce }: { keepsNonce: boolean },
+): Promise<number> {
+  const result = await client.query(
+    `UPDATE bound_event_remote_state
+        SET remote_href = $3, etag = $4, base_snapshot = $5::jsonb || ${KEPT_MARK},
+            sync_nonce = COALESCE(decode($6, 'base64'), sync_nonce)
+      WHERE calendar_item_id = $1 AND remote_id = $2`,
+    [
+      input.calendarItemId,
+      input.remoteId,
+      input.href,
+      input.etag,
+      JSON.stringify(input.baseSnapshot),
+      keepsNonce ? null : newSyncNonce(),
+    ],
+  );
+  return result.rowCount ?? 0;
+}
+
+/**
+ * Notes on the state the content of a version that a rule of the space refuses (`snapshotOf`), which wakes no push again.
+ * The next version stored takes the note away. Returns the rows changed, none when the state is gone by now.
+ */
+export async function noteRefusedVersion(
+  client: Queryable,
+  { calendarItemId, remoteId }: Pick<BoundRemoteEvent, "calendarItemId" | "remoteId">,
+  content: Record<string, unknown>,
+): Promise<number> {
+  const result = await client.query(
+    `UPDATE bound_event_remote_state SET base_snapshot = base_snapshot || jsonb_build_object('refused', $3::jsonb)
+      WHERE calendar_item_id = $1 AND remote_id = $2`,
+    [calendarItemId, remoteId, JSON.stringify(content)],
+  );
+  return result.rowCount ?? 0;
+}
+
+/**
+ * Removes the ETag of a state that still has the one that was `read`, so that the push that waits for it reads the
+ * provider before it writes. Returns the rows changed, none when another version was stored by now.
+ */
+export async function forgetBoundEventEtag(
+  client: Queryable,
+  { calendarItemId, remoteId, etag }: Pick<BoundRemoteEvent, "calendarItemId" | "remoteId" | "etag">,
+): Promise<number> {
+  const result = await client.query(
+    `UPDATE bound_event_remote_state SET etag = NULL
+      WHERE calendar_item_id = $1 AND remote_id = $2 AND etag IS NOT DISTINCT FROM $3`,
+    [calendarItemId, remoteId, etag],
+  );
+  return result.rowCount ?? 0;
+}
+
+/**
+ * Stores the address a bound remote event moved to, on a state that still has the one that was `read`. Returns the rows
+ * changed, none when the state is gone or has another address by now.
+ */
+export async function moveBoundEventRemoteState(
+  client: Queryable,
+  read: Pick<BoundRemoteEvent, "calendarItemId" | "remoteId" | "href">,
+  href: string | null,
+): Promise<number> {
+  const result = await client.query(
+    `UPDATE bound_event_remote_state SET remote_href = $4
+      WHERE calendar_item_id = $1 AND remote_id = $2 AND remote_href IS NOT DISTINCT FROM $3`,
+    [read.calendarItemId, read.remoteId, read.href, href],
+  );
+  return result.rowCount ?? 0;
+}
+
+/**
+ * Ends what the space recorded of the calendar's states of `remoteIds`, which hold it by now. Returns the new nonce of
+ * each by its remote id.
+ */
+export async function renewSyncNonces(
+  client: Queryable,
+  calendarItemId: string,
+  remoteIds: readonly string[],
+): Promise<Map<string, string>> {
+  const nonces = new Map(remoteIds.map((remoteId) => [remoteId, newSyncNonce()]));
+  const { rows } = await client.query<{ remote_id: string }>(
+    `UPDATE bound_event_remote_state s SET sync_nonce = decode(renewed.nonce, 'base64')
+       FROM unnest($2::text[], $3::text[]) AS renewed(remote_id, nonce)
+      WHERE s.calendar_item_id = $1 AND s.remote_id = renewed.remote_id
+      RETURNING s.remote_id`,
+    [calendarItemId, [...nonces.keys()], [...nonces.values()]],
+  );
+  const stored = new Set(rows.map((row) => row.remote_id));
+  return new Map([...nonces].filter(([remoteId]) => stored.has(remoteId)));
+}
+
+/**
+ * Adds `version` to the snapshot of a state that still holds the one that was `read`, and ends its `detailsHidden`
+ * unless `version` names it. One that holds another version by now stays as it is: that version is judged by its own
+ * mark, so no caller has to act on it. Returns the rows changed.
+ */
+export async function completeBoundEventSnapshot(
+  client: Queryable,
+  read: Pick<BoundRemoteEvent, "calendarItemId" | "remoteId" | "baseSnapshot">,
+  version: Record<string, unknown>,
+): Promise<number> {
+  const result = await client.query(
+    `UPDATE bound_event_remote_state SET base_snapshot = (base_snapshot - 'detailsHidden') || $4::jsonb
+      WHERE calendar_item_id = $1 AND remote_id = $2
+        AND base_snapshot - 'goneSince' = $3::jsonb`,
+    [read.calendarItemId, read.remoteId, JSON.stringify(read.baseSnapshot), JSON.stringify(version)],
+  );
+  return result.rowCount ?? 0;
+}
+
+/**
+ * Leaves a version whose changes the space does not take to the next push, which reads the provider first when the state
+ * names no ETag, and merges it against `mergeBase`. A state that holds another version than the one `read` by now, or is
+ * gone, stays as it is; returns the rows changed. The ETag alone does not tell two versions apart: a merged push of a
+ * series may have kept it.
+ */
+export async function leaveVersionToMerge(
+  client: Queryable,
+  read: Pick<BoundRemoteEvent, "calendarItemId" | "remoteId" | "etag" | "baseSnapshot">,
+  mergeBase: Record<string, unknown>,
+): Promise<number> {
+  const result = await client.query(
+    `UPDATE bound_event_remote_state SET etag = NULL, base_snapshot = $5::jsonb || ${KEPT_MARK}
+      WHERE calendar_item_id = $1 AND remote_id = $2 AND etag IS NOT DISTINCT FROM $3
+        AND base_snapshot - 'goneSince' = $4::jsonb`,
+    [read.calendarItemId, read.remoteId, read.etag, JSON.stringify(read.baseSnapshot), JSON.stringify(mergeBase)],
+  );
+  return result.rowCount ?? 0;
+}
+
+/** The database's time, exact to the microsecond, for a comparison with what other transactions stored. */
+export async function readDatabaseTime(client: Queryable): Promise<string> {
+  const { rows } = await client.query<{ now: string }>("SELECT now()::text AS now");
+  return requireSingleRow(rows, "now").now;
+}
+
+/**
+ * Binds a remote event to a space Event; a state it has already, of that Event or another, is replaced, with its mark
+ * of a held deletion.
+ */
+export async function insertBoundEventRemoteState(client: Queryable, input: BoundRemoteEvent): Promise<void> {
+  await client.query(
+    `INSERT INTO bound_event_remote_state
+       (calendar_item_id, remote_id, remote_href, etag, base_snapshot, space_tenant_id, space_event_id, sync_nonce)
+     VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7, decode($8, 'base64'))
+     ON CONFLICT (tenant_id, calendar_item_id, remote_id) DO UPDATE SET
+       remote_href = EXCLUDED.remote_href, etag = EXCLUDED.etag, base_snapshot = EXCLUDED.base_snapshot,
+       space_tenant_id = EXCLUDED.space_tenant_id, space_event_id = EXCLUDED.space_event_id,
+       sync_nonce = EXCLUDED.sync_nonce`,
+    [
+      input.calendarItemId,
+      input.remoteId,
+      input.href,
+      input.etag,
+      JSON.stringify({
+        ...input.baseSnapshot,
+        ...(input.goneSince === undefined ? {} : { goneSince: input.goneSince }),
+      }),
+      input.spaceTenantId,
+      input.spaceEventId,
+      input.nonce,
+    ],
+  );
+}
+
+/** Returns the rows deleted. */
+export async function deleteBoundEventRemoteStates(
+  client: Queryable,
+  calendarItemId: string,
+  remoteIds: readonly string[],
+): Promise<number> {
+  if (remoteIds.length === 0) return 0;
+  const result = await client.query(
+    "DELETE FROM bound_event_remote_state WHERE calendar_item_id = $1 AND remote_id = ANY($2::text[])",
+    [calendarItemId, remoteIds],
+  );
+  return result.rowCount ?? 0;
+}
+
+/** The state of a bound remote event and, for a series, those of its exceptions; returns the rows deleted. */
+export async function deleteBoundEventRemoteStatesOfSeries(
+  client: Queryable,
+  calendarItemId: string,
+  remoteId: string,
+): Promise<number> {
+  const result = await client.query(
+    `DELETE FROM bound_event_remote_state
+      WHERE calendar_item_id = $1 AND (remote_id = $2 OR base_snapshot->>'seriesRemoteId' = $2)`,
+    [calendarItemId, remoteId],
+  );
+  return result.rowCount ?? 0;
+}
+
+/** Returns the rows deleted. */
+export async function deleteBoundEventRemoteStatesOfCalendars(
+  client: Queryable,
+  calendarItemIds: readonly string[],
+): Promise<number> {
+  if (calendarItemIds.length === 0) return 0;
+  const result = await client.query("DELETE FROM bound_event_remote_state WHERE calendar_item_id = ANY($1::uuid[])", [
+    calendarItemIds,
+  ]);
+  return result.rowCount ?? 0;
+}
+
+export interface EventRemoteStateBinding {
+  eventItemId: string;
+  /** The space Event the remote event applies to from now on. */
+  spaceEventId: string;
+}
+
+/**
+ * Moves the remote state of each Event into `bound_event_remote_state`, pointing at its space Event, and returns how
+ * many rows moved; a state that is gone moves nothing. An exception of a moved series that is still bound from the
+ * series' earlier time in a space, because the pass that makes it a personal Event has not reached it, names this
+ * tenant instead of a space from then on: the next pass takes it for a new exception of the series, never for one of
+ * the Event it followed before.
+ */
+export async function bindEventRemoteStates(
+  client: Queryable,
+  spaceTenantId: string,
+  bindings: readonly EventRemoteStateBinding[],
+): Promise<number> {
+  if (bindings.length === 0) return 0;
+  const result = await client.query(
+    `WITH moved AS (
+       DELETE FROM event_remote_state e
+        USING unnest($1::uuid[], $2::uuid[], $4::text[]) AS b(event_item_id, space_event_id, nonce)
+        WHERE e.event_item_id = b.event_item_id
+       RETURNING e.calendar_item_id, e.remote_id, e.remote_href, e.etag, e.base_snapshot, b.space_event_id, b.nonce
+     ), left_behind AS (
+       UPDATE bound_event_remote_state s SET space_tenant_id = s.tenant_id
+         FROM moved
+        WHERE s.calendar_item_id = moved.calendar_item_id AND s.base_snapshot->>'seriesRemoteId' = moved.remote_id
+     )
+     INSERT INTO bound_event_remote_state
+       (calendar_item_id, remote_id, remote_href, etag, base_snapshot, space_tenant_id, space_event_id, sync_nonce)
+     SELECT calendar_item_id, remote_id, remote_href, etag, base_snapshot, $3::uuid, space_event_id,
+            decode(nonce, 'base64')
+       FROM moved`,
+    [
+      bindings.map((b) => b.eventItemId),
+      bindings.map((b) => b.spaceEventId),
+      spaceTenantId,
+      bindings.map(() => newSyncNonce()),
+    ],
+  );
+  return result.rowCount ?? 0;
+}
+
+/** Deletes and returns the member's states that point at the space, which is ending. */
+export async function takeBoundStatesOfSpace(
+  client: Queryable,
+  spaceTenantId: string,
+  eventIds: readonly string[] | null,
+): Promise<BoundRemoteEvent[]> {
+  const { rows } = await client.query<Record<string, unknown>>(
+    `DELETE FROM bound_event_remote_state WHERE space_tenant_id = $1
+        AND ($2::uuid[] IS NULL OR space_event_id = ANY($2)) RETURNING ${BOUND_REMOTE_COLUMNS}`,
+    [spaceTenantId, eventIds],
+  );
+  return rows.map(boundRemoteOf);
 }
 
 /** Returns the rows deleted. */
@@ -525,6 +994,36 @@ export async function getEventRemoteState(
     baseSnapshot: row.base_snapshot,
     deleted: row.deleted,
   };
+}
+
+/**
+ * The remote states of live series masters and single Events (an exception's state is not one) whose provider UID is
+ * `icalUid`, in calendar and Event order.
+ */
+export async function listEventRemoteStatesByIcalUid(
+  client: Queryable,
+  icalUid: string,
+): Promise<(StoredRemoteEvent & { calendarItemId: string })[]> {
+  const { rows } = await client.query<Record<string, unknown>>(
+    `SELECT e.event_item_id, e.calendar_item_id, e.remote_id, e.remote_href, e.etag, e.base_snapshot,
+            false AS deleted
+       FROM event_remote_state e JOIN items i ON i.tenant_id = e.tenant_id AND i.id = e.event_item_id
+      WHERE e.base_snapshot->>'icalUid' = $1 AND e.base_snapshot->>'seriesRemoteId' IS NULL AND i.deleted_at IS NULL
+      ORDER BY e.calendar_item_id, e.event_item_id`,
+    [icalUid],
+  );
+  return rows.map((raw) => {
+    const row = eventRemoteRow.extend({ calendar_item_id: z.uuid() }).parse(raw);
+    return {
+      eventItemId: row.event_item_id,
+      calendarItemId: row.calendar_item_id,
+      remoteId: row.remote_id,
+      href: row.remote_href,
+      etag: row.etag,
+      baseSnapshot: row.base_snapshot,
+      deleted: row.deleted,
+    };
+  });
 }
 
 /** The Event that holds `remoteId` in the calendar, if any. */
@@ -589,235 +1088,8 @@ export async function getEventAccountCalendar(
   return row === undefined ? null : { calendarItemId: row.id, readOnly: row.read_only, tracked: row.tracked };
 }
 
-export const CALENDAR_EVENT_PUSH_OPERATIONS = ["create", "update", "delete", "move"] as const;
-export type CalendarEventPushOperation = (typeof CALENDAR_EVENT_PUSH_OPERATIONS)[number];
-export const CALENDAR_EVENT_PUSH_STATUSES = ["pending", "sent", "conflict", "failed"] as const;
-export type CalendarEventPushStatus = (typeof CALENDAR_EVENT_PUSH_STATUSES)[number];
-
-const pushStateRow = z.object({
-  operation: z.enum(CALENDAR_EVENT_PUSH_OPERATIONS),
-  desired_revision: z.coerce.number().int(),
-  status: z.enum(CALENDAR_EVENT_PUSH_STATUSES),
-  attempts: z.number().int(),
-  last_error_code: z.string().nullable(),
-});
-
-export interface CalendarEventPushState {
-  operation: CalendarEventPushOperation;
-  desiredRevision: number;
-  status: CalendarEventPushStatus;
-  attempts: number;
-  lastErrorCode: string | null;
-}
-
-/**
- * Records a local change for the provider: a new row, or the next revision of an existing one, `pending` with no
- * attempts. Runs in the Event write's transaction, which holds the Event's row lock. Returns the new revision.
- */
-export async function recordEventPushIntent(
-  client: Queryable,
-  eventItemId: string,
-  operation: CalendarEventPushOperation,
-): Promise<number> {
-  const { rows } = await client.query<{ desired_revision: string }>(
-    `INSERT INTO calendar_event_push_state (event_item_id, operation) VALUES ($1, $2)
-     ON CONFLICT (tenant_id, event_item_id) DO UPDATE SET
-       operation = EXCLUDED.operation, desired_revision = calendar_event_push_state.desired_revision + 1,
-       status = 'pending', attempts = 0, last_error_code = NULL, updated_at = now()
-     RETURNING desired_revision`,
-    [eventItemId, operation],
-  );
-  const revision = rows[0]?.desired_revision;
-  if (revision === undefined) throw new Error("The calendar event push upsert returned no row");
-  return Number(revision);
-}
-
-export async function getEventPushState(
-  client: Queryable,
-  eventItemId: string,
-): Promise<CalendarEventPushState | null> {
-  const { rows } = await client.query<Record<string, unknown>>(
-    `SELECT operation, desired_revision, status, attempts, last_error_code
-       FROM calendar_event_push_state WHERE event_item_id = $1`,
-    [eventItemId],
-  );
-  if (rows[0] === undefined) return null;
-  const row = pushStateRow.parse(rows[0]);
-  return {
-    operation: row.operation,
-    desiredRevision: row.desired_revision,
-    status: row.status,
-    attempts: row.attempts,
-    lastErrorCode: row.last_error_code,
-  };
-}
-
-export type EventPushClaim =
-  | { kind: "claimed"; desiredRevision: number }
-  /** Another push job of the Event holds the lease until `until`. */
-  | { kind: "leased"; until: Date }
-  /** No pending push. */
-  | { kind: "none" };
-
-/**
- * Takes the lease of the Event's pending push for `leaseMs`, so that one push job runs for the Event at a time; a lease
- * past its end (its job died) is taken over.
- */
-export async function claimEventPush(
-  client: Queryable,
-  eventItemId: string,
-  leaseId: string,
-  leaseMs: number,
-): Promise<EventPushClaim> {
-  const claimed = await client.query<{ desired_revision: string }>(
-    `UPDATE calendar_event_push_state
-        SET lease_id = $2, lease_until = now() + $3 * interval '1 millisecond'
-      WHERE event_item_id = $1 AND status = 'pending' AND (lease_until IS NULL OR lease_until <= now())
-      RETURNING desired_revision`,
-    [eventItemId, leaseId, leaseMs],
-  );
-  const revision = claimed.rows[0]?.desired_revision;
-  if ((claimed.rowCount ?? 0) > 0 && revision !== undefined) {
-    return { kind: "claimed", desiredRevision: Number(revision) };
-  }
-  const { rows } = await client.query<{ lease_until: Date | null }>(
-    "SELECT lease_until FROM calendar_event_push_state WHERE event_item_id = $1 AND status = 'pending'",
-    [eventItemId],
-  );
-  const until = rows[0]?.lease_until;
-  return until === undefined || until === null ? { kind: "none" } : { kind: "leased", until };
-}
-
-/**
- * Ends the lease `leaseId` holds; `true` when a newer change than `desiredRevision` is pending, whose push then runs.
- * A lease another job took over is left to it.
- */
-export async function releaseEventPush(
-  client: Queryable,
-  eventItemId: string,
-  leaseId: string,
-  desiredRevision: number,
-): Promise<boolean> {
-  const released = await client.query<{ newer: boolean }>(
-    `UPDATE calendar_event_push_state SET lease_id = NULL, lease_until = NULL
-      WHERE event_item_id = $1 AND lease_id = $2
-      RETURNING status = 'pending' AND desired_revision <> $3 AS newer`,
-    [eventItemId, leaseId, desiredRevision],
-  );
-  return (released.rowCount ?? 0) > 0 && released.rows[0]?.newer === true;
-}
-
-/**
- * Ends the push of `desiredRevision`; `false` (nothing written) when a newer change was recorded meanwhile, whose own
- * push is queued.
- */
-export async function recordEventPushOutcome(
-  client: Queryable,
-  eventItemId: string,
-  desiredRevision: number,
-  outcome: { status: Exclude<CalendarEventPushStatus, "pending">; errorCode: string | null },
-): Promise<boolean> {
-  const result = await client.query(
-    `UPDATE calendar_event_push_state SET status = $3, last_error_code = $4, updated_at = now()
-      WHERE event_item_id = $1 AND desired_revision = $2`,
-    [eventItemId, desiredRevision, outcome.status, outcome.errorCode],
-  );
-  return (result.rowCount ?? 0) > 0;
-}
-
-/**
- * Counts a failed attempt of `desiredRevision`, which stays `pending`; returns the attempts so far, or `null` when a
- * newer change was recorded meanwhile.
- */
-export async function recordEventPushAttemptFailure(
-  client: Queryable,
-  eventItemId: string,
-  desiredRevision: number,
-  errorCode: string,
-): Promise<number | null> {
-  const result = await client.query<{ attempts: number }>(
-    `UPDATE calendar_event_push_state SET attempts = attempts + 1, last_error_code = $3, updated_at = now()
-      WHERE event_item_id = $1 AND desired_revision = $2 AND status = 'pending'
-      RETURNING attempts`,
-    [eventItemId, desiredRevision, errorCode],
-  );
-  return (result.rowCount ?? 0) === 0 ? null : (result.rows[0]?.attempts ?? null);
-}
-
-/** The codes of push failures only a new sign-in or grant ends; a sync pass that reaches the provider re-queues them. */
-export const ACCOUNT_PUSH_ERROR_CODES = ["reauthorizationRequired", "consentRequired"] as const;
-
-/**
- * Pending pushes of Events synced from, or now placed in, the given calendars that last failed with an account
- * error (`ACCOUNT_PUSH_ERROR_CODES`), in id order.
- */
-export async function listAccountWaitingEventPushes(
-  client: Queryable,
-  ids: CalendarSyncIds,
-  calendarItemIds: readonly string[],
-): Promise<string[]> {
-  if (calendarItemIds.length === 0) return [];
-  const { rows } = await client.query<{ event_item_id: string }>(
-    `SELECT p.event_item_id FROM calendar_event_push_state p
-      WHERE p.status = 'pending' AND p.last_error_code = ANY($3::text[])
-        AND (EXISTS (SELECT 1 FROM event_remote_state e
-                      WHERE e.tenant_id = p.tenant_id AND e.event_item_id = p.event_item_id
-                        AND e.calendar_item_id = ANY($2::uuid[]))
-             OR EXISTS (SELECT 1 FROM item_relations r
-                         WHERE r.relation_definition_id = $1
-                           AND ((r.item_a = p.event_item_id AND r.item_b = ANY($2::uuid[]))
-                                OR (r.item_b = p.event_item_id AND r.item_a = ANY($2::uuid[])))))
-      ORDER BY p.event_item_id`,
-    [ids.calendarEventsRelationDefinitionId, calendarItemIds, ACCOUNT_PUSH_ERROR_CODES],
-  );
-  return rows.map((row) => row.event_item_id);
-}
-
-export interface EventPushContext {
-  /** The Event's live account calendar, `null` without one. */
-  calendar: { calendarItemId: string; readOnly: boolean; tracked: boolean } | null;
-  /** The calendar of the Event's remote state, `null` when the provider does not have it as far as the sync knows. */
-  remoteCalendarItemId: string | null;
-  hasPushState: boolean;
-}
-
-/** One round trip for the write hooks of every Event write, account calendar or not. */
-export async function readEventPushContext(client: Queryable, eventItemId: string): Promise<EventPushContext> {
-  const { rows } = await client.query<{
-    calendar_id: string | null;
-    read_only: boolean | null;
-    tracked: boolean | null;
-    remote_calendar_id: string | null;
-    has_push_state: boolean;
-  }>(
-    `WITH definition AS (
-       SELECT (p.config->>'relationDefinitionId')::uuid AS id
-         FROM properties p JOIN databases d ON d.id = p.database_id AND d.tenant_id = p.tenant_id
-        WHERE d.system AND d.owner_module_id = $2 AND p.key = 'events'
-     ), calendar AS (
-       SELECT c.id, c.properties->'readOnly' = 'true'::jsonb AS read_only,
-              EXISTS (SELECT 1 FROM calendar_remote_state s
-                       WHERE s.tenant_id = c.tenant_id AND s.calendar_item_id = c.id) AS tracked
-         FROM item_relations r
-         JOIN definition ON definition.id = r.relation_definition_id
-         JOIN items c ON c.id = CASE WHEN r.item_a = $1 THEN r.item_b ELSE r.item_a END
-        WHERE (r.item_a = $1 OR r.item_b = $1) AND c.deleted_at IS NULL AND c.properties->>'kind' = 'account'
-        ORDER BY c.id LIMIT 1
-     )
-     SELECT calendar.id AS calendar_id, calendar.read_only, calendar.tracked,
-            (SELECT e.calendar_item_id FROM event_remote_state e WHERE e.event_item_id = $1) AS remote_calendar_id,
-            EXISTS (SELECT 1 FROM calendar_event_push_state p WHERE p.event_item_id = $1) AS has_push_state
-       FROM (SELECT 1) one LEFT JOIN calendar ON true`,
-    [eventItemId, CALENDARS_MODULE_ID],
-  );
-  const row = rows[0];
-  if (row === undefined) throw new Error("The Event push context query returned no row");
-  return {
-    calendar:
-      row.calendar_id === null
-        ? null
-        : { calendarItemId: row.calendar_id, readOnly: row.read_only === true, tracked: row.tracked === true },
-    remoteCalendarItemId: row.remote_calendar_id,
-    hasPushState: row.has_push_state,
-  };
+/** The person's remote state of the Events follows them from the space `from` into the space `to`. */
+export async function rekeyBoundStates(db: Queryable, ids: readonly string[], from: string, to: string): Promise<void> {
+  const sql = "UPDATE bound_event_remote_state SET space_tenant_id = $3 WHERE space_tenant_id = $2";
+  await db.query(`${sql} AND space_event_id = ANY($1::uuid[])`, [ids, from, to]);
 }

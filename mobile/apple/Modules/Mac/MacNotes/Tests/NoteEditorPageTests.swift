@@ -10,9 +10,9 @@ import XCTest
 final class NoteEditorPageTests: XCTestCase {
 
     // MARK: - Helpers
-    private let line = NoteEditorBlock(id: "a", type: .text)
+    let line = NoteEditorBlock(id: "a", type: .text)
 
-    private func model(
+    func model(
         _ blocks: [NoteEditorBlock], change: (inout NoteEditorState) -> Void = { _ in }
     ) -> ScriptedNoteEditorScreenModel {
         var state = NoteEditorState(phase: .content, title: "Plan", blocks: blocks, maxIndent: 5)
@@ -30,24 +30,35 @@ final class NoteEditorPageTests: XCTestCase {
         note.editor.store.sendNow(.refresh)
     }
 
+    func testReadOnlyNoteRefusesTypingAndDrops() {
+        let model = model([line]) { $0.readOnly = true }
+        let note = NoteEditorFixture(model: model)
+        XCTAssertFalse(note.view.isEditable)
+        let drag = ScriptedDrag(note.view, .copy, at: .zero)
+        drag.draggingPasteboard.setString("Dropped", forType: .string)
+        XCTAssertFalse(note.editor.drop(drag))
+        XCTAssertTrue(model.actions.isEmpty)
+    }
+
     // MARK: - Effects
     func testAnEffectIsDoneByThePageAroundTheNote() {
         let note = NoteEditorFixture("one")
         let shell = RecordingMacNavigator()
         var options = NoteEditorOptions()
-        var texts: [String] = []
+        var texts: [[String?]] = []
         options.trail = ["Home"]
-        options.onTextChanged = { texts.append($0) }
+        options.onTextChanged = { texts.append([$0, $1]) }
         note.editor.apply(options, navigator: shell.navigator)
         note.editor.handle(.openPage(pageId: "p", title: "Trip", focusTitle: false))
         note.editor.handle(.textChanged("two"))
+        note.editor.handle(.textChanged("three", shown: "one"))
         note.editor.handle(.close)
         options.isEmbedded = true
         options.title = "Day"
         note.editor.apply(options, navigator: shell.navigator)
         note.editor.handle(.close)
         note.editor.handle(.openPage(pageId: "q", title: "", focusTitle: true))
-        XCTAssertEqual(texts, ["two"])
+        XCTAssertEqual(texts, [["two", nil], ["three", "one"]])
         XCTAssertEqual(shell.calls, [
             .open(.note(itemId: "p", trail: ["Home", ""], focusTitle: false), .current),
             .leave,
@@ -150,6 +161,24 @@ final class NoteEditorPageTests: XCTestCase {
         XCTAssertFalse(note.editor.isRenaming, "Named elsewhere since")
     }
 
+    func testATitleTypedWhileThePageIsRenamedElsewhereNamesTheOneItWasTypedOver() {
+        let model = model([line]) {
+            $0.path = [NoteEditorPathStep(itemId: "p", title: "Plan", databaseKey: "pages")]
+        }
+        let note = NoteEditorFixture(model: model)
+        note.editor.titleDraft = "Tr"
+        publish(model, to: note) { $0.path[0].title = "Eva's" }
+        note.editor.titleDraft = "Trip"
+        note.editor.rename()
+        XCTAssertEqual(model.actions.last, .setTitle("Trip", shown: "Plan"))
+
+        // The next one is typed over the title just sent, which the page does not have yet.
+        note.editor.titleDraft = "Trip to Brno"
+        publish(model, to: note) { $0.path[0].title = "Trip" }
+        note.editor.rename()
+        XCTAssertEqual(model.actions.last, .setTitle("Trip to Brno"))
+    }
+
     // MARK: - Ending
     /// Not `async`: as when the app ends, the main queue is free to run while the editor waits.
     func testTheOwnerOfANoteGetsTheLastTextBeforeTheAppEnds() {
@@ -157,7 +186,7 @@ final class NoteEditorPageTests: XCTestCase {
         var texts: [String] = []
         var options = NoteEditorOptions()
         options.keepsText = true
-        options.onTextChanged = { texts.append($0) }
+        options.onTextChanged = { text, _ in texts.append(text) }
         note.editor.apply(options, navigator: note.editor.navigator)
         let observing = Task { [editor = note.editor] in await editor.store.observe { editor.handle($0) } }
         defer { observing.cancel() }
@@ -248,5 +277,54 @@ final class NoteEditorPageTests: XCTestCase {
                 NoteMeta.line(wordCount: 3, lastEditedAt: instant(7_260, fraction)), "Edited 2 hours ago · 3 words"
             )
         }
+    }
+}
+
+// MARK: - New subpages of a page read anew
+extension NoteEditorPageTests {
+
+    func testWhatIsTypedIsTheTitleWhenThePageReadAnewShowsBeforeTheSubpageOpens() {
+        let old = NoteEditorBlock(id: "p", type: .page, pageId: "old")
+        let model = model([old, line])
+        let note = NoteEditorFixture(model: model)
+        publish(model, to: note) { $0.working = true }
+        note.editor.typedAhead = NoteTypedAhead(blockId: "a", pageIds: ["old"])
+        note.type("Trip")
+        publish(model, to: note) {
+            $0.working = false
+            // The page also got a line from another device, so the place of the subpage tells nothing.
+            $0.blocks = [
+                NoteEditorBlock(id: "n0", type: .page, pageId: "old"), NoteEditorBlock(id: "n1", type: .text),
+                NoteEditorBlock(id: "n2", type: .page, pageId: "new")
+            ]
+        }
+        note.editor.handle(.openPage(pageId: "new", title: "", focusTitle: true))
+        XCTAssertEqual(NoteTitleStart.typed.removeValue(forKey: "new"), "Trip")
+    }
+
+    func testWhatWasTypedGoesIntoTheLineOfAPageReadAnewWithoutTheSubpage() async throws {
+        let old = NoteEditorBlock(id: "p", type: .page, pageId: "old")
+        let model = model([old, line])
+        let note = NoteEditorFixture(model: model)
+        publish(model, to: note) { $0.working = true }
+        note.editor.typedAhead = NoteTypedAhead(blockId: "a", pageIds: ["old"])
+        note.type("Trip")
+        // The page is read anew first, and the making ends after it.
+        publish(model, to: note) {
+            $0.blocks = [
+                NoteEditorBlock(id: "n0", type: .page, pageId: "old"), NoteEditorBlock(id: "n1", type: .text)
+            ]
+        }
+        publish(model, to: note) {
+            $0.working = false
+            $0.problem = .reloaded
+        }
+        XCTAssertNil(note.editor.typedAhead)
+        let start = NoteEditorCaret(blockId: "n1", offset: 0)
+        let typed = NoteEditorAction.typing(.replaceRange(
+            start: start, end: start, blocks: [NoteFragment.block(.text, [NoteEditorRun("Trip")])]
+        ))
+        for _ in 0..<100 where model.actions.last != typed { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertEqual(model.actions.last, typed)
     }
 }

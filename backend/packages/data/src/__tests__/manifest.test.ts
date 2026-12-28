@@ -14,6 +14,7 @@ import {
   getTestPool,
   resetDatabase,
 } from "../testSupport/testDb.js";
+import { readInBothHeapOrders } from "../testSupport/heapOrder.js";
 import { createChokePoint, type ChokePoint } from "../chokePoint/chokePoint.js";
 import { withTransaction } from "../db/pool.js";
 import * as permissionManifest from "../manifest/permissionManifest.js";
@@ -31,6 +32,7 @@ import { hashPassword } from "../auth/passwordHash.js";
 import { getSystemSettingsDatabaseId, getSystemSettingsItemId } from "../systemSettings.js";
 import { listPropertiesByDatabase } from "../chokePoint/propertiesStore.js";
 import { getDatabaseByModuleId } from "../chokePoint/databasesStore.js";
+import { createHeartbeat } from "../scheduler/schedulerStore.js";
 import { parseFilterNode, type FilterNode } from "../views/filterTree.js";
 import type { PropertyRow } from "../types.js";
 
@@ -310,6 +312,65 @@ describe("permission manifest and drift check", () => {
         riskClass: "unclassified",
       },
     ]);
+  });
+
+  it("lists databases, heartbeats and MCP tools that tie by their id, however the rows are stored", async () => {
+    await seedSystem(pool, createViewTypeRegistry());
+    const mcpServers = await withTransaction(pool, (client) => getDatabaseByModuleId(client, "mcpServers"));
+    if (!mcpServers) throw new Error("mcpServers was not seeded");
+    const projects = await chokePoint.createDatabase({ name: "Projects" });
+    const project = await chokePoint.createItem({ databaseId: projects.id, properties: {} });
+    const created = { databases: [] as string[], heartbeats: [] as string[], tools: [] as string[] };
+    for (let index = 0; index < 5; index += 1) {
+      created.databases.push((await chokePoint.createDatabase({ name: "Same", ownerProjectItemId: project.id })).id);
+      const server = await withTransaction(pool, (client) =>
+        itemsStore.insertItem(client, { databaseId: mcpServers.id, properties: { name: "Server", active: true } }),
+      );
+      const registration = await upsertMcpToolRegistration(pool, {
+        mcpServerItemId: server.id,
+        toolName: "same_tool",
+        toolSchema: {},
+      });
+      await setProjectMcpGrant(pool, {
+        projectItemId: project.id,
+        mcpToolRegistrationId: registration.id,
+        granted: true,
+      });
+      created.tools.push(registration.id);
+    }
+    await withTransaction(pool, async (client) => {
+      for (let index = 0; index < 5; index += 1)
+        created.heartbeats.push(
+          (
+            await createHeartbeat(client, {
+              projectItemId: project.id,
+              name: "Same",
+              rule: { kind: "interval", minutes: 1 },
+              actionId: "noop",
+            })
+          ).id,
+        );
+    });
+
+    const { ascending, descending } = await readInBothHeapOrders(
+      pool,
+      ["databases", "project_heartbeats", "mcp_tool_registrations"],
+      async () => {
+        const manifest = await withTransaction(pool, (client) => generatePermissionManifest(client, project.id));
+        return {
+          databases: manifest.databases.map((database) => database.databaseId),
+          heartbeats: manifest.heartbeats.map((heartbeat) => heartbeat.id),
+          tools: manifest.agentTools.map((tool) => tool.mcpToolRegistrationId),
+        };
+      },
+    );
+
+    expect(ascending).toEqual({
+      databases: created.databases.sort(),
+      heartbeats: created.heartbeats.sort(),
+      tools: created.tools.sort(),
+    });
+    expect(descending).toEqual(ascending);
   });
 
   it("finds owner:'system' properties with no owner_process as orphaned", async () => {

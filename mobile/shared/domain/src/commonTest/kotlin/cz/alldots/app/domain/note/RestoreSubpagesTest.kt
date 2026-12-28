@@ -28,11 +28,13 @@ class RestoreSubpagesTest {
 
         override suspend fun info(itemId: String): RepositoryResult<NotePageInfo> = error("unused")
 
-        override suspend fun subpageFromBlock(itemId: String, blockId: String): RepositoryResult<Unit> = error("unused")
+        override suspend fun subpageFromBlock(itemId: String, blockId: String): RepositoryResult<String?> =
+            error("unused")
 
         override suspend fun duplicateSubpage(pageItemId: String): RepositoryResult<Unit> = error("unused")
 
-        override suspend fun rename(pageItemId: String, title: String): RepositoryResult<Unit> = error("unused")
+        override suspend fun rename(pageItemId: String, title: String, over: String?): RepositoryResult<Unit> =
+            error("unused")
     }
 
     private val now = PageDocument("[Here](alldots://page/a)", "v1", onServer = "[Waits](alldots://page/b)")

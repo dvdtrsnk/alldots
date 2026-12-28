@@ -9,7 +9,7 @@ extension SmokeFlowTests {
     @MainActor
     func testADroppedEventStaysHeldWithoutItsMenuUntilALongPress() throws {
         let app = XCUIApplication()
-        app.launch()
+        app.launchSignedIn()
         let profile = app.descendants(matching: .any)[OverviewIdentifiers.profile].firstMatch
         try XCTSkipUnless(profile.waitForExistence(timeout: 15), "The app is signed out, so it has no Calendar")
         let calendarTab = app.tabBars.firstMatch.buttons.element(boundBy: 1)
@@ -29,6 +29,13 @@ extension SmokeFlowTests {
             .matching(NSPredicate(format: "identifier BEGINSWITH %@ AND label CONTAINS %@", "calendar.item.", title))
             .firstMatch
         XCTAssertTrue(block.waitForExistence(timeout: 15), "The new event must show on the day")
+        // The block is made at the time of day it runs at, which the day may open above or below, so the day is
+        // scrolled to it, clear of the tab bar.
+        let top = app.frame.height * 0.2
+        let bottom = app.frame.height * 0.7
+        for _ in 0..<8 where !(block.isHittable && block.frame.minY > top && block.frame.maxY < bottom) {
+            if block.frame.maxY <= top { app.swipeDown() } else { app.swipeUp() }
+        }
         let before = block.frame
         XCTAssertTrue(
             app.frame.contains(CGPoint(x: before.midX, y: before.midY)),

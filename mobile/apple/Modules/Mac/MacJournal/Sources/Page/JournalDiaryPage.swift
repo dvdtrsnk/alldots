@@ -62,7 +62,12 @@ struct JournalDiaryPage: View {
             .modifier(JournalFailureAlerts(diary: diary, capture: capture))
             .onAppear(perform: showRef)
             .onChange(of: diary.state.selection, initial: true) { _, selection in path.follow(selection) }
-            .observing(diary)
+            .observing(diary) { effect in
+                // The target of a captured item opens by an effect, which names the tenant the row does not know.
+                if case .openItem(let itemId, let databaseKey, let spaceId) = effect {
+                    navigator.follow(.item(id: itemId, databaseKey: databaseKey, spaceId: spaceId))
+                }
+            }
             .observing(capture) { effect in
                 // The day lists what was captured or changed once it is read again.
                 diary.send(.retry)

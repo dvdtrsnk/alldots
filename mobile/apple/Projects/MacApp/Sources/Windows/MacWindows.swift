@@ -253,6 +253,7 @@ private extension MacWindows {
         model.openSettings = { [weak self] page in self?.openSettings(page) }
         model.openWindow = { [weak self] model in self?.open(model) }
         model.closeWindow = { [weak window = main.window] in window?.performClose(nil) }
+        model.nativeWindow = { [weak window = main.window] in window }
         main.observation = model.objectWillChange
             // The model sends before it changed.
             .receive(on: DispatchQueue.main)
@@ -324,16 +325,8 @@ private extension MacWindows {
     }
 }
 
-// MARK: - Notifications and undo
+// MARK: - Undo
 private extension MacWindows {
-
-    func show(_ target: NotificationTarget) {
-        switch target {
-        case .event(let id): show(.item(kind: .event, id: id), .peek)
-        case .task(let id): show(.item(kind: .task, id: id), .peek)
-        case .invitations: show(.invitations, .current)
-        }
-    }
 
     func showUndoRefusal() {
         let alert = NSAlert()

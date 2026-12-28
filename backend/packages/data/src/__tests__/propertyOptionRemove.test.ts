@@ -168,6 +168,7 @@ describe("property.option.remove", () => {
     const trashed = await healthItem(first, databaseId, { tags: ["prevention", "medication"] });
     const other = await healthItem(first, databaseId, { tags: ["epilepsy"] });
     await inFirst(() => chokePoint.softDeleteItem(databaseId, trashed));
+    const trashedBefore = await storedItem(first, trashed);
     const otherBefore = await storedItem(first, other);
     invalidation.mockClear();
     const userId = randomUUID();
@@ -185,6 +186,7 @@ describe("property.option.remove", () => {
     expect((await storedItem(first, only)).properties.tags).toEqual([]);
     const trashedAfter = await storedItem(first, trashed);
     expect(trashedAfter).toMatchObject({ deleted: true, properties: { tags: ["prevention"] } });
+    expect(BigInt(trashedAfter.version)).toBe(BigInt(trashedBefore.version) + 1n);
     expect(await storedItem(first, other)).toEqual(otherBefore);
     expect((await inFirst(() => chokePoint.getDatabase(databaseId)))?.schemaLocked).toBe(true);
     expect(await backfillJobs(databaseId)).toHaveLength(1);

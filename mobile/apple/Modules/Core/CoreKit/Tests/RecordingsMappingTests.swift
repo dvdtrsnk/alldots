@@ -15,7 +15,10 @@ final class RecordingsMappingTests: XCTestCase {
             (.loading, .loading), (.content, .content), (.error, .error)
         ]
         for (shared, expected) in phases {
-            let state = SharedSDK.RecordingsState(phase: shared, failure: nil, refreshing: false, recordings: [])
+            let state = SharedSDK.RecordingsState(
+                phase: shared, failure: nil, refreshing: false, recordings: [], readOnly: false,
+                unavailableProjects: []
+            )
             XCTAssertEqual(SharedRecordingsScreenModel.state(state).phase, expected)
         }
         let statuses: [(SharedSDK.RecordingStatus?, CoreKit.RecordingStatus?)] = [
@@ -40,11 +43,15 @@ final class RecordingsMappingTests: XCTestCase {
                 phase: .error,
                 failure: .unavailable,
                 refreshing: true,
-                recordings: [recordingRow(status: .processing, pairing: .processing)]
+                recordings: [recordingRow(status: .processing, pairing: .processing)],
+                readOnly: true,
+                unavailableProjects: ["Chata"]
             )
         )
+        XCTAssertEqual(state.unavailableProjects, ["Chata"])
         XCTAssertEqual(state.failure, .unavailable)
         XCTAssertTrue(state.refreshing)
+        XCTAssertTrue(state.readOnly)
         let row = state.recordings[0]
         XCTAssertEqual(row.id, "r1")
         XCTAssertEqual(row.name, "Client meeting")
@@ -55,12 +62,13 @@ final class RecordingsMappingTests: XCTestCase {
         let bare = RecordingRow(
             SharedSDK.RecordingRow(
                 id: "r2", name: "N", date: nil, durationSeconds: nil, status: nil, pairing: .none,
-                eventName: nil, shortSummary: nil
+                eventName: nil, shortSummary: nil, spaceId: "s1"
             )
         )
         XCTAssertNil(bare.durationSeconds)
         XCTAssertNil(bare.date)
         XCTAssertFalse(bare.processing)
+        XCTAssertEqual(bare.spaceId, "s1")
     }
 
     @MainActor
@@ -70,8 +78,10 @@ final class RecordingsMappingTests: XCTestCase {
         let open = SharedRecordingsScreenModel.action(.open(recordingId: "r1")) as? SharedSDK.RecordingsActionOpen
         XCTAssertEqual(open?.recordingId, "r1")
         XCTAssertEqual(
-            SharedRecordingsScreenModel.effect(SharedSDK.RecordingsEffectOpenTranscript(recordingId: "r1")),
-            .openTranscript(recordingId: "r1")
+            SharedRecordingsScreenModel.effect(
+                SharedSDK.RecordingsEffectOpenTranscript(recordingId: "r1", spaceId: "s1")
+            ),
+            .openTranscript(recordingId: "r1", spaceId: "s1")
         )
         XCTAssertEqual(SharedRecordingsScreenModel.effect(SharedSDK.RecordingsEffectClose.shared), .close)
     }
@@ -195,6 +205,7 @@ func recordingRow(
         status: status,
         pairing: pairing,
         eventName: "Client meeting",
-        shortSummary: "Budget agreed."
+        shortSummary: "Budget agreed.",
+        spaceId: nil
     )
 }

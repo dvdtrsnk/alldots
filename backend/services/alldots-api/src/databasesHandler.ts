@@ -35,6 +35,7 @@ interface PropertyCatalogEntry {
   owner: "user" | "system";
   ownerProcess: string | null;
   migrationStatus: string;
+  personal: boolean;
 }
 
 function toPropertyCatalogEntry(
@@ -53,6 +54,7 @@ function toPropertyCatalogEntry(
     owner: property.owner,
     ownerProcess: property.ownerProcess,
     migrationStatus: property.migrationStatus,
+    personal: property.personal,
   };
 }
 
@@ -176,6 +178,7 @@ export function createDatabaseRoutes(
     {
       method: "GET",
       path: "/api/databases",
+      space: "read",
       handler: async (ctx) => {
         const query = requestUrl(ctx.req.url).searchParams;
         const limit = optionalLimit(query);
@@ -213,6 +216,7 @@ export function createDatabaseRoutes(
     {
       method: "POST",
       path: "/api/databases",
+      space: "write",
       handler: async (ctx) => {
         const body = requireJsonObjectBody(ctx.body);
         const locale = toManifestLocale(ctx.identity.user.locale);
@@ -233,6 +237,7 @@ export function createDatabaseRoutes(
     {
       method: "GET",
       path: "/api/databases/:id",
+      space: "read",
       handler: async (ctx) => {
         const databaseId = requireUuidParam(ctx.params, "id");
         const database = await dispatchGenericOperation(service, "database.get", restActor(ctx.identity.user.id), {
@@ -251,6 +256,7 @@ export function createDatabaseRoutes(
     {
       method: "PATCH",
       path: "/api/databases/:id",
+      space: "write",
       handler: async (ctx) => {
         const databaseId = requireUuidParam(ctx.params, "id");
         const body = requireJsonObjectBody(ctx.body);
@@ -271,6 +277,7 @@ export function createDatabaseRoutes(
     {
       method: "DELETE",
       path: "/api/databases/:id",
+      space: "write",
       handler: async (ctx) => {
         const databaseId = requireUuidParam(ctx.params, "id");
         const database = await dispatchGenericOperation(service, "database.archive", restActor(ctx.identity.user.id), {
@@ -289,6 +296,7 @@ export function createDatabaseRoutes(
     {
       method: "POST",
       path: "/api/databases/:id/restore",
+      space: "write",
       handler: async (ctx) => {
         const databaseId = requireUuidParam(ctx.params, "id");
         const database = await dispatchGenericOperation(service, "database.restore", restActor(ctx.identity.user.id), {
@@ -307,6 +315,7 @@ export function createDatabaseRoutes(
     {
       method: "GET",
       path: "/api/databases/:id/properties",
+      space: "read",
       handler: async (ctx) => {
         const databaseId = requireUuidParam(ctx.params, "id");
         const actor = restActor(ctx.identity.user.id);
@@ -325,6 +334,7 @@ export function createDatabaseRoutes(
     {
       method: "POST",
       path: "/api/databases/:id/properties",
+      space: "write",
       handler: async (ctx) => {
         const databaseId = requireUuidParam(ctx.params, "id");
         const actor = restActor(ctx.identity.user.id);

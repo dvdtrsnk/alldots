@@ -14,6 +14,7 @@ function property(key: string, type: PropertyType, config: Record<string, unknow
     owner: "user",
     ownerProcess: null,
     migrationStatus: "stable",
+    personal: false,
   };
 }
 function input(overrides: Partial<ItemSearchDocumentInput> = {}): ItemSearchDocumentInput {

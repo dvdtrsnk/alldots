@@ -22,6 +22,9 @@ object InboxFieldKeys {
     const val CREDENTIAL = "credential"
     const val FILE = "file"
     const val TASKS_DATABASE = "tasks"
+
+    /** The project of what the card creates, which a chosen project of a space replaces. */
+    const val PROJECT = "project"
 }
 
 /** The fields the app declares itself, for the cards whose choice the server does not describe as an editor schema. */

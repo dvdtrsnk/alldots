@@ -16,7 +16,8 @@ concurrent writers are ordered. What may be written, and by whom, is in
   (`data/db/migrate.ts`) issue raw `BEGIN`.
 - `withTransaction` owns the whole lifecycle:
   - sets the transaction-local `app.tenant_id` from the active tenant scope right after `BEGIN`;
-  - runs `fn` under an invocation-scoped `TransactionOwner`;
+  - runs `fn` under an invocation-scoped `TransactionOwner`, and when it has returned the work registered with
+    `runAtBodyEndOnce`, which may write like `fn`;
   - flushes registered search-lane jobs, then `COMMIT`s, then fires after-commit callbacks;
   - on any failure discards callbacks, rolls back and rethrows the original error; a connection
     whose `ROLLBACK` failed is destroyed, never returned to the pool.
@@ -83,8 +84,17 @@ concurrent writers are ordered. What may be written, and by whom, is in
   failing one rolls the transaction back, and a savepoint rollback does not withdraw one. Registration closes when
   the body returns. A flush takes its locks last, after every lock of the body. The mail thread change stamp is the
   one flush (`mail/mailThreadChanges.ts`, see `domain-mail-and-inbox.md`, Thread list changes).
-- Blob bytes are deleted after commit, best-effort, for the storage keys the committed transaction
-  returned; a failure leaves unreachable bytes but never undoes the commit.
+- Blob bytes are deleted after commit, best-effort, for the storage keys the committed transaction returned; a failure
+  leaves unreachable bytes but never undoes the commit. Bytes written before a transaction are deleted when it fails,
+  except when it is unknown whether the `COMMIT` went through: the transaction may be committed and its rows name
+  them, so they stay, unreachable if it was not. An upload (`blobs/fileUploadStore.ts`), a saved mail attachment
+  (`mail/mailAttachmentSave.ts`) and the mail sync (`mail/mailSyncPass.ts`) ask `isCommitOutcomeUnknown`
+  (`db/pool.ts`). A library cover (`library/libraryMetadataJob.ts`, `library/libraryCoverCandidateRouteHandlers.ts`)
+  and, in `alldots-transcribe`, the audio of a transcription (`transcriptionTask.ts`) and the images of an Inbox
+  attachment (`inboxAttachmentMetadata.ts`) go by whether the transaction's body had written the rows that name them:
+  a failure after that is the commit's. The speech of a Semp message (`sempSpeechHandler.ts`) is deleted only after
+  another transaction found no row that names it, and stays when that question fails too. The archive of a tenant
+  export is deleted either way.
 
 ### Guards and idempotency
 
@@ -99,9 +109,16 @@ concurrent writers are ordered. What may be written, and by whom, is in
   writer of `idempotent_responses`). A stored response lives 24 hours; the same key with a different request hash is
   a 400; no header runs the write as before. Each route stores a zod-checked codec of its result, never a cast.
 - Routes using it: the card actions, the Inbox type change among them (see
-  [agents-approvals-and-ai.md](agents-approvals-and-ai.md)), task recurrence skip, event series split, and the page operations `createSubpage` and `duplicate`. Routes whose
-  repeat already changes nothing (series end, restore from trash, approval-request answers, a transcript action
-  item's task) do not use it.
+  [agents-approvals-and-ai.md](agents-approvals-and-ai.md)), task recurrence skip, event series split, the page
+  operations `createSubpage` and `duplicate`, and the task made in a space from a linked mail thread, whose response is
+  stored in the space with the task. Routes whose repeat already changes nothing (series end, restore from trash,
+  approval-request answers, a transcript action item's task) do not use it.
+- An operation that writes in two tenants cannot hold the key's lock from the lookup to the write. The confirmation of a card into
+  a space reads the stored answer first, in a transaction of its own (`findIdempotentAnswer`), before the card changes or
+  the space is entered, and stores its answer with the last transaction, the personal one that writes the results; its
+  reopen reads it in the transaction that finds the card to be in a space and stores its answer the same way. A refusal
+  stores none. Two requests with one key that run at the same time are kept apart by the card and its attempt, not by the
+  key: the items are created once under reservations of the attempt.
 
 ## Non-transactional calls
 
@@ -146,7 +163,48 @@ Reference implementation: project agent guidance drift
   still current. A sync pass leaves an Event with a pending push unwritten (checked under the Event's
   row lock) and re-queues the push, which merges the provider's change per field against the last
   base, the provider winning a field changed on both sides
-  (`data/calendar/sync/eventPushJob.ts`).
+  (`data/calendar/sync/eventPushJob.ts`). A refused write of one day of a series stays pending until an applied pass
+  stored the series: the transaction that counts the attempt queues that pass, and the pass's final transaction queues
+  the push.
+- A change of a bound space Event's pushed properties records its intent in `bound_event_push_state` in the write's
+  transaction and queues `calendarBoundEventPush` (`data/calendar/sync/boundEventPushHooks.ts`). The job runs in the
+  space, calls the provider with no transaction open, and stores the result in the binding member's tenant and then
+  the status in the space, one transaction per scope in sequence, so a retry after a failure between them finishes the
+  bookkeeping without a second provider write (`data/calendar/sync/boundEventPushJob.ts`). The push of one day of a
+  series the provider has no exception of stores in both tenants after the provider's write, one transaction each: the
+  state of a new exception in the member's tenant before its mark on the space item, and an excluded day on the space
+  series before the snapshot in the member's tenant (`data/calendar/sync/boundEventDayPush.ts`). What a sync, a push
+  or a move writes of a version of a member's copy into the space ends, in the same transaction, with a record of that version
+  (`bound_event_sync_records`), but for the cancellation of a whole Event, and the member's transaction after it renews the nonce by which the record is known. So
+  the run after one that stopped in between tells what the space has already, and writes the notification the other did
+  not (`data/calendar/sync/boundEventSyncRecord.ts`). A pass that reads new exceptions stores their states in one
+  transaction of the member's tenant before the first of them is offered to a space. A sync pass of a bound
+  member does not write over a pending intent of the Event's active source binding (checked under the Event's row lock):
+  the source's pass records the intent as a new revision, which keeps the count of its failed attempts, and queues the
+  push, which merges the provider's change in, the pass of an observer that may write stores its state and queues it.
+  There are two exceptions. A
+  pass that decides that the source's member cancelled the Event (no push does; until then the deletion is held and the
+  intents wait): the transaction that cancels it marks the intent and queues its push, and the change is told in the
+  member's transaction that deletes the states, by the pass or, when that ended before, by the push or the next pass.
+  And a pass that moves the source to the member's other copy: the transaction of the space that
+  moves it reads both copies' states in a short transaction of the member's tenant that waits for no lock, writes what
+  the member changed, merged with the intents that wait, and records these under the new binding with their pushes. When
+  an Event rule refuses values of that copy, or the Event is in the trash, the transaction rolls back, short
+  transactions of the member's tenant leave
+  those versions to the merge of a later push, and the move is made again without them. It
+  holds the new binding's row, for which the step that stores an observer's change waits, and which then stores nothing
+  and leaves the change to the next pass (`data/calendar/sync/boundEventMove.ts`). With no intent pending, the source's
+  pass reads the stored state of the event again while it holds the Event's row, in a short transaction of the member's
+  tenant that waits for no lock, and writes nothing when a push stored another version since the pass was prepared. The push writes its own merge only while its revision is current. Every
+  applied pass queues again the intents that waited for the member's account or for the pass itself, but for those of an
+  Event whose copy has its deletion held, other than the trash of the whole Event. In the same transaction it notes that it was applied on each waiting day of a
+  series that waited since before the pass read the calendars and whose series has no pending intent of its own. Two
+  kinds of push wait for the pass itself. The push of a day of a series whose write the provider refused, or whose
+  exception a pass may still bring or settle, counts the attempt in the space and then queues the pass in the member's
+  tenant. A push that waits for a pass to tell what became of its deleted remote event
+  (`domain-calendar-tasks-and-media.md`, *Writing a bound Event through*, says which do) first records that in the
+  space, then marks the state in the member's tenant, which queues the passes of the member's accounts when the mark is
+  new (`data/calendar/sync/boundEventSync.ts`, `data/calendar/sync/boundEventPass.ts`).
 
 ## Exactly-once approved operations
 
@@ -186,6 +244,9 @@ transactional contract is:
 - A predicate that decides whether to lock belongs in the locking statement itself (re-evaluated
   against the latest committed row), not in an earlier read.
 - No lock is held across external work; no hook waits on a provider.
+- Work that no member asked for and that writes content of a space (a job, a heartbeat, a system task that fans out
+  over tenants) runs inside `runMemberlessContentWork`. Its transaction first takes the space's `tenants` row
+  `FOR SHARE` and needs it `active`, so a move of the space waits for it and no new one starts.
 - A deadlock (`40P01`) or serialization failure (`40001`) is never mapped to a domain error inside the
   data layer. Inside `retryingTransientConflicts` (`data/db/pool.ts`), a READ COMMITTED
   `withTransaction` that fails with one is rolled back and its body run again in a fresh transaction,
@@ -193,8 +254,9 @@ transactional contract is:
   transaction opened inside a body being retried is not retried on its own. Transactions with an
   explicit isolation level are never retried: their callers handle the conflict (the Inbox tick's
   own retry, the guidance routes' 409). The HTTP adapter runs every handler in this scope, as do the `/mcp` tool
-  calls and the page insert and replace listeners; workers, scripts and direct data-layer calls do not, so a
-  lock-order test still sees the deadlock.
+  calls and the page insert and replace listeners. Other code opts in around its own transaction, as the calendar
+  sync, the closing of a failed run in the agent processes and the startup repair do; a data-layer call that nobody
+  wrapped still shows its caller the deadlock.
 - A transaction body is therefore safe to re-run: it does no external work and keeps no state
   across attempts other than what it returns.
 
@@ -228,7 +290,10 @@ A change to any of these paths must keep the order:
 - **Rollup dependency vs. source archive:** `upsertRollupDependency` takes `FOR SHARE` on the source
   `databases` row; archive/restore's `UPDATE` of that row waits, then scans dependencies in a new
   statement.
-- **Approval item patch:** database row (`FOR SHARE NOWAIT`) → item row (`NOWAIT`).
+- **Approval item patch:** database row (`FOR SHARE NOWAIT`) → item row (`NOWAIT`) → for a patch that names
+  `recurrence`, with a wait: in a space the stored occurrences of the series when it closes the current task (id order)
+  → the `task_recurrence` row → the same occurrences again. A completion takes its locks behind the item row in the same
+  order.
 - **Pages:** host row → subpage rows (id order) → host document. The page title mirror, `page.rename`,
   `page.duplicate`, `page.createSubpage`, `page.replace` and host/page trash follow it. The mirror
   job locks only children whose `parentItemId` is its host.
@@ -245,8 +310,28 @@ A change to any of these paths must keep the order:
 - **Pre-commit:** every lock of the transaction body → the search-flush advisory lock → the tenant's
   `mail_thread_change_counters` row → its `mail_thread_changes` rows. The counter row is held from the flush to
   `COMMIT` and only ever waited for by a transaction that already finished its body, so it closes no cycle.
-- **Permanent purge:** tenant purge advisory lock → item row (`lockTrashedItemBefore`) → its
-  dependents.
+- **Project move** (`data/projectTransfer/shareMove.ts`), one transaction over two tenants with a `lock_timeout` of 5 s: the
+  transfer's row → the owner's account and membership → the tenant purge advisory lock → the sync guards of the calendar
+  accounts whose Events move (id order, 2 s each) → the Inbox cards that name an item
+  of the project (id order, before the items as a confirm locks them) → the columns of its inline databases (before the
+  items, as a write of a select value locks them) → the item rows (`FOR UPDATE`, since the move deletes them; id order,
+  one statement) → the inline `databases` rows (id order) → the task tree lock and then the projects-tree lock, both
+  shared → the items' edges (`FOR UPDATE`, id order: a removal of an edge locks neither end) → the project's content and
+  the cards read again, which have to be what was locked → the pages' `doc_snapshots` rows, then their `docs` rows, as
+  document writers lock them → the dependents, children before parents. Everything is written in the space after that, the edges last, because their cardinality
+  locks are held to the commit. No search-lane work is registered in it, so it takes no search-flush lock. A lock that
+  is not given in time rolls the move back, and the job repeats it. A writer that waited for a row of the project finds
+  none afterwards, or fails at its commit with `23503`.
+- **Project return** (`data/projectTransfer/returnMove.ts`), one transaction over two tenants with a `lock_timeout` of
+  5 s: the transfer's row → the owner's account → the space's `tenants` row `FOR NO KEY UPDATE` → every membership of the space `FOR UPDATE`,
+  in `user_id` order, which waits for the running transactions of members and, with the tenant row, for work without a
+  member → the tenant purge advisory lock of the space → the space's rows, deleted children before parents. Then in
+  the owner's tenant the originals and the other rows that receive something, then the edges, because the cardinality
+  trigger locks each relation definition of the owner until the commit, and then the sync guards of the calendar accounts
+  that Events return to, each waited for 2 s at most.
+- **Permanent purge:** tenant purge advisory lock → module purge pre-lock hooks (an occurrence item's
+  series row, for one) → item row (`lockTrashedItemBefore`) → its dependents. A transaction that locks
+  item rows before it purges takes the advisory lock first (`lockTrashPurge`).
 - **Archived database purge:** `FOR NO KEY UPDATE` on the database row first in every deleting
   transaction.
 - **Relation property vs. target database delete:** `createRelationPropertyWithClient` reads the
@@ -262,11 +347,13 @@ A change to any of these paths must keep the order:
 | Key | Held by |
 |---|---|
 | `hashtextextended(relation_definition_id::text, 0)` | relation cardinality trigger on every edge insert; the project tree guard (`projects/projectTreeGuard.ts`), blocking, on every write and delete of a tree edge and on the proposal pre-checks of one; try-locked by protected relation admissions |
-| `projects-tree:<tenant uuid>` | exclusive: every write of an edge of the project tree (`projects/projectTreeGuard.ts`), after the relation definition's lock above, to the end of the transaction. Shared: the ancestor announcements of a content edge to a project and of the trash or restore of a project (`projects/projectTreeInvalidation.ts`), to the end of the transaction. Tenant from `app_tenant_default()` only |
-| `trash-purge:v1:<tenant uuid>` | `purgeExpiredTrashSubtree`, from entry to end of transaction; tenant from `app_tenant_default()` only |
+| `projects-tree:<tenant uuid>` | exclusive: every write of an edge of the project tree (`projects/projectTreeGuard.ts`), after the relation definition's lock above, to the end of the transaction; the start of a project's share (`projectTransfer/startProjectShare.ts`), after the lock of the user's account. Shared: the ancestor announcements of a content edge to a project and of the trash or restore of a project (`projects/projectTreeInvalidation.ts`), and the move of a shared project, to the end of the transaction. Tenant from `app_tenant_default()` only |
+| `trash-purge:v1:<tenant uuid>` | `lockTrashPurge`: `purgeExpiredTrashSubtree`, from entry to end of transaction, and the personal transactions of an attach to a space and of a pairing, before any row, since both purge personal Events, the move of a shared project, before any row of the tenant, and the transactions of a space that write kept mail, after the membership and before the mail-thread guard and the source rows; tenant from `app_tenant_default()` only |
 | `pages-database:<tenant>` | first creation of the hidden Pages database |
 | search-flush class + tenant hash | pre-commit search-lane flush |
 | `calendars-default:<tenant>` | every writer of the Calendars default mark, before the calendar rows (`data/calendar/calendarRowHooks.ts`; `calendarItemUpdatePreLockHook` when a patch names `isDefault`) |
+| `space-event-uid:<space uuid>:<iCalendar UID>` | the space transaction of an attach (`data/calendar/calendarBinding.ts`), and that of the return of a cancelled Event for the Event's UID and its copy's, in order (`data/calendar/sync/boundEventReturn.ts`); after the membership and before the binding rows and any item. To the end of the transaction |
+| `inboxSpaceConfirm:<attempt uuid>` | the space transaction that creates the items of an Inbox card confirmed into the space, after the membership and before any item (`data/inbox/spaceConfirmItems.ts`). To the end of the transaction |
 | `alldots_password_reset_request:<user uuid>` | `requestPasswordReset`, after the tenant binding lock and before the recent-token count |
 
 - Locks that guard a write are transaction-scoped (`pg_advisory_xact_lock`). Session-scoped

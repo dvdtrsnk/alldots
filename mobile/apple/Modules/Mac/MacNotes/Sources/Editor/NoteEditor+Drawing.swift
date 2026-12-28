@@ -26,7 +26,7 @@ extension NoteEditor {
             drawBackgrounds(index)
             drawMarker(index)
             drawPlaceholder(index)
-            if rows.rows[index].showsEmptyHint { drawEmptyHint(index) }
+            if rows.rows[index].showsEmptyHint, !state.readOnly { drawEmptyHint(index) }
         }
         if let drop { drawDrop(drop) }
     }
@@ -185,7 +185,9 @@ extension NoteEditor {
     // MARK: - Placeholders
     private func drawPlaceholder(_ index: Int) {
         let block = rows.rows[index].block
-        guard block.length == 0, !textView.hasMarkedText(), let text = placeholder(index) else { return }
+        // A subpage without a title is named so; the other words ask for typing.
+        guard block.length == 0, !textView.hasMarkedText(), !state.readOnly || block.type == .page,
+              let text = placeholder(index) else { return }
         let string = NSAttributedString(string: text, attributes: [
             .font: style.font(block.type), .foregroundColor: NSColor.placeholderTextColor
         ])

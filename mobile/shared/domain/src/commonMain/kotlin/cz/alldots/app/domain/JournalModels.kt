@@ -13,12 +13,18 @@ data class JournalEvent(
     val projectName: String?,
     val projectColor: String?,
     val hasTranscript: Boolean,
+    /** The tenant that holds the event. */
+    val tenant: Tenant = Tenant.Personal,
 )
 
 data class JournalBirthday(val id: String, val personName: String)
 
 /** The item a processed Inbox item made, which a tap on the Inbox item opens; [databaseKey] is its database's key. */
-data class JournalInboxTarget(val itemId: String, val databaseKey: String?)
+data class JournalInboxTarget(
+    val itemId: String,
+    val databaseKey: String?,
+    val tenant: Tenant = Tenant.Personal,
+)
 
 /**
  * One Inbox item captured on a day. [status] and [processing] are the backend's canonical keys; the app writes the
@@ -70,6 +76,8 @@ data class JournalPeriodPage(
     val inbox: List<JournalInboxEntry>,
     val events: List<JournalEvent>,
     val birthdays: List<JournalBirthday>,
+    /** The names of the shared projects whose events of the day could not be read. */
+    val unavailableProjects: List<String> = emptyList(),
 )
 
 /**

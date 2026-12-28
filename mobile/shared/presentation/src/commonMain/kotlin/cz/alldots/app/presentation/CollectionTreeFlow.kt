@@ -8,6 +8,7 @@ import cz.alldots.app.domain.MoveProject
 import cz.alldots.app.domain.ProjectContext
 import cz.alldots.app.domain.ProjectMoveOutcome
 import cz.alldots.app.domain.nestedUnder
+import cz.alldots.app.domain.takesNewParent
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 
@@ -28,12 +29,18 @@ internal class CollectionTreeFlow(
     private val refresh: () -> Unit,
     private val writing: WritingItems,
     private val undo: CollectionUndo? = null,
+    /** A newer move starts, so what was asked about an older one no longer holds. */
+    private val superseded: () -> Unit = {},
+    private val elsewhere: (CollectionItem, String, ProjectMoveOutcome) -> Unit = { _, _, _ -> },
 ) {
     private val moveProject = MoveProject(writes)
     private var expanded: Set<String> = emptySet()
     private var parents: Set<String> = emptySet()
     private var picker: Pair<String, String>? = null
     private var refusal: ProjectTreeRefusal? = null
+
+    /** How many moves were started: only the newest one may still be asked about. */
+    private var moves = 0
 
     /** Forgets what the person opened and closed: the next tree starts open again. */
     fun reset() {
@@ -123,6 +130,8 @@ internal class CollectionTreeFlow(
         val item = context?.item(id)?.takeIf { context.tree.parentOf(id) != null }
         if (current == null || context == null || item == null) return false
         val cleared = item.nestedUnder(null)
+        superseded()
+        val own = ++moves
         show(current.withProjects(context.replacing(cleared)))
         writing.started(
             id,
@@ -142,6 +151,11 @@ internal class CollectionTreeFlow(
                             reshow()
                             undone()
                         }
+                        is ProjectMoveOutcome.NeedsItemMove, is ProjectMoveOutcome.RefusedBySharing -> {
+                            undo(id, item, cleared)
+                            undone()
+                            if (own == moves) elsewhere(item, context.tree.node(id)?.title.orEmpty(), outcome)
+                        }
                     }
                     is Answer.Rejected -> {
                         undo(id, item, cleared)
@@ -158,11 +172,14 @@ internal class CollectionTreeFlow(
         loaded()?.let(show)
     }
 
+    @Suppress("ReturnCount") // Each early return is a case with nothing more to do.
     private fun move(projectId: String, parentId: String?) {
         val current = loaded()
         val context = current?.projects
         val item = context?.item(projectId)
         if (current == null || context == null || item == null) return
+        // The parent of a project the person only reads is theirs at the root of a shared one.
+        if (!item.takesNewParent) return
         if ((parentId != null && parentId !in context.tree) || writing.isWriting(projectId)) return
         picker = null
         refusal = null
@@ -173,6 +190,8 @@ internal class CollectionTreeFlow(
     private fun write(current: CollectionLoaded, context: ProjectContext, item: CollectionItem, parentId: String?) {
         val projectId = item.id
         val moved = item.nestedUnder(parentId?.let(context.tree::node))
+        superseded()
+        val own = ++moves
         if (parentId != null) expanded = expanded + parentId
         show(current.withProjects(context.replacing(moved)))
         writing.started(
@@ -190,6 +209,10 @@ internal class CollectionTreeFlow(
                             undo(projectId, item, moved)
                             refusal = outcome.refusal
                             reshow()
+                        }
+                        is ProjectMoveOutcome.NeedsItemMove, is ProjectMoveOutcome.RefusedBySharing -> {
+                            undo(projectId, item, moved)
+                            if (own == moves) elsewhere(item, context.tree.node(projectId)?.title.orEmpty(), outcome)
                         }
                     }
                     is Answer.Rejected -> {

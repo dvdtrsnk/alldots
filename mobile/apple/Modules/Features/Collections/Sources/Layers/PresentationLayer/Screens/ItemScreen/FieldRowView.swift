@@ -14,7 +14,12 @@ struct FieldRowView: View {
 
     // MARK: - State
     @State private var draft = ""
+    /// The text the typing began over. One the person did not touch is not saved over a newer one.
+    @State private var original = ""
+    @State private var isPickingMembers = false
     @FocusState private var focused: Bool
+    @Environment(\.memberPicker)
+    private var memberPicker
 
     // MARK: - Body
     var body: some View {
@@ -35,14 +40,34 @@ struct FieldRowView: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(CollectionsIdentifiers.fieldPrefix + field.propertyKey)
-        .onAppear { draft = FieldRowView.draft(of: field.content, format: format) }
+        .onAppear { show(field.content) }
         .onChange(of: field.content) { _, content in
-            if !focused { draft = FieldRowView.draft(of: content, format: format) }
+            if !focused { show(content) }
         }
         .onChange(of: focused) { _, isFocused in
-            if !isFocused { commitText() }
+            if isFocused { original = draft } else { commitText() }
         }
         .onDisappear(perform: commitText)
+        .holdsScreen(focused || isPickingMembers)
+        .preference(key: RowSheetShownKey.self, value: isPickingMembers)
+        .sheet(isPresented: $isPickingMembers) {
+            let opened = FieldRowView.memberIds(of: field.content)
+            memberPicker(opened) { picked in
+                send(.edit(.setMembers(propertyKey: field.propertyKey, userIds: picked, shown: opened)))
+            }
+        }
+    }
+}
+
+// MARK: - Sheets of the rows
+/// Whether a row of the item shows a sheet of its own, such as the member picker or the popover of an origin, which
+/// the screen counts among its sheets.
+struct RowSheetShownKey: PreferenceKey {
+
+    static let defaultValue = false
+
+    static func reduce(value: inout Bool, nextValue: () -> Bool) {
+        value = value || nextValue()
     }
 }
 
@@ -68,6 +93,7 @@ private extension FieldRowView {
         case .checkbox: toggle
         case .relation: RelationValueView(field: field, send: send)
         case .file: readOnly
+        case .member: memberEditor
         }
     }
 
@@ -80,8 +106,39 @@ private extension FieldRowView {
                 }
             case .blob: FileValueView(field: field, format: format, send: send)
             case .choices(let options): choicePills(options)
+            case .members(let members): memberNames(members)
             default: Text(format.text(for: field.content) ?? "").multilineTextAlignment(.trailing)
             }
+        }
+    }
+}
+
+// MARK: - Members
+private extension FieldRowView {
+
+    /// The members' names; empty says so.
+    @ViewBuilder
+    func memberNames(_ members: [MemberView]) -> some View {
+        if members.isEmpty {
+            Text("field.empty", bundle: .module)
+                .foregroundStyle(Theme.Colors.secondaryText)
+                .multilineTextAlignment(.trailing)
+        } else {
+            Text(format.memberNames(members)).multilineTextAlignment(.trailing)
+        }
+    }
+
+    /// A member property the person may change opens the member picker; one they may not is plain text.
+    @ViewBuilder var memberEditor: some View {
+        let members = FieldRowView.members(of: field.content)
+        if FieldRowView.canPickMembers(field: field) {
+            Button { isPickingMembers = true } label: {
+                memberNames(members).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier(CollectionsIdentifiers.memberPickerButtonPrefix + field.propertyKey)
+        } else {
+            memberNames(members)
         }
     }
 }
@@ -99,13 +156,20 @@ private extension FieldRowView {
         .onSubmit { focused = false }
     }
 
-    /// Sends the draft when it differs from the stored value; a draft that is not a number reverts to the stored value.
+    /// Sends the draft when the person changed it and it differs from the stored value; one they did not touch or that
+    /// is not a number reverts to the stored value.
     func commitText() {
-        if let edit = FieldRowView.edit(saving: draft, into: field, format: format) {
+        if draft != original, let edit = FieldRowView.edit(saving: draft, over: original, into: field, format: format) {
+            original = draft
             send(.edit(edit))
         } else {
-            draft = FieldRowView.draft(of: field.content, format: format)
+            show(field.content)
         }
+    }
+
+    func show(_ content: FieldContent) {
+        draft = FieldRowView.draft(of: content, format: format)
+        original = draft
     }
 
     var choiceMenu: some View {
@@ -212,17 +276,46 @@ private extension FieldRowView {
     }
 }
 
+// MARK: - Members lookup
+extension FieldRowView {
+
+    /// Whether `field` is a member property the person may change, so its value opens the member picker.
+    static func canPickMembers(field: FieldView) -> Bool {
+        field.kind == .member && field.editable
+    }
+
+    /// The members a field holds; none for a field of any other content.
+    static func members(of content: FieldContent) -> [MemberView] {
+        if case .members(let members) = content { members } else { [] }
+    }
+
+    /// The user ids of the members a field holds, which the member picker starts with.
+    static func memberIds(of content: FieldContent) -> [String] {
+        members(of: content).map(\.userId)
+    }
+}
+
 // MARK: - Commit
 extension FieldRowView {
 
     /// The edit that saves `draft` as the value of `field`; nil when it equals the stored value or is not a number.
-    /// An empty number draft clears the value.
-    static func edit(saving draft: String, into field: FieldView, format: FieldFormat) -> ItemAction.Edit? {
-        guard draft != FieldRowView.draft(of: field.content, format: format) else { return nil }
-        guard field.kind == .number else { return .setText(propertyKey: field.propertyKey, text: draft) }
+    /// An empty number draft clears the value. The edit names `original`, the text the typing began over, when the
+    /// stored value is another by now.
+    static func edit(
+        saving draft: String,
+        over original: String? = nil,
+        into field: FieldView,
+        format: FieldFormat
+    ) -> ItemAction.Edit? {
+        let stored = FieldRowView.draft(of: field.content, format: format)
+        guard draft != stored else { return nil }
+        let shown = original == stored ? nil : original
+        guard field.kind == .number else {
+            return .setText(propertyKey: field.propertyKey, text: draft, shown: shown)
+        }
         let trimmed = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed.isEmpty { return .setNumber(propertyKey: field.propertyKey, number: nil) }
+        if trimmed.isEmpty { return .setNumber(propertyKey: field.propertyKey, number: nil, shown: shown) }
         guard let number = Double(trimmed.replacingOccurrences(of: ",", with: ".")), number.isFinite else { return nil }
-        return .setNumber(propertyKey: field.propertyKey, number: number)
+        return .setNumber(propertyKey: field.propertyKey, number: number, shown: shown)
     }
 }

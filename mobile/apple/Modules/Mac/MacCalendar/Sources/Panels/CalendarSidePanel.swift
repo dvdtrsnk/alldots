@@ -21,7 +21,8 @@ struct CalendarSidePanel: View {
             Divider()
             if let item = board.selectedItem, item.hasDetails {
                 CalendarEditorHolder(item: item, board: board, calendars: calendars, models: models, isAtSide: true)
-                    .id(item.key)
+                    // An item that moved to another tenant needs the details of that one.
+                    .id([item.key, item.spaceId ?? ""])
             } else if let item = board.selectedItem {
                 CalendarFactView(item: item)
                 Spacer(minLength: 0)

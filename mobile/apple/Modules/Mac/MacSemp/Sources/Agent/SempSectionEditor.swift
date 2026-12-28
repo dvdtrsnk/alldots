@@ -13,10 +13,18 @@ struct SempSectionEditor: View {
     /// The text the model has, saved or not; it only seeds and refreshes the draft. Kotlin decides whether a save is
     /// due.
     let text: String
-    /// Told every change at once, so that nothing written is lost when the app quits.
-    let write: (String) -> Void
+    /// What was last written here and is not what the model shows.
+    let written: String?
+    /// A person who can only read sees the text, to select and copy.
+    let isEditable: Bool
+    /// Told whether the field has the keyboard.
+    let writing: (Bool) -> Void
+    /// Told every change at once, with the text it replaces, so that nothing written is lost when the app quits.
+    let write: (_ text: String, _ shown: String) -> Void
     /// Sends what was written.
     let save: () -> Void
+    /// Sends what was written, as the person left the field.
+    let leave: () -> Void
     @Environment(\.macTextScale)
     private var scale
 
@@ -30,13 +38,20 @@ struct SempSectionEditor: View {
         section: SempSection,
         text: String,
         written: String?,
-        write: @escaping (String) -> Void,
-        save: @escaping () -> Void
+        isEditable: Bool,
+        write: @escaping (_ text: String, _ shown: String) -> Void,
+        save: @escaping () -> Void,
+        leave: @escaping () -> Void,
+        writing: @escaping (Bool) -> Void
     ) {
         self.section = section
         self.text = text
+        self.written = written
+        self.isEditable = isEditable
+        self.writing = writing
         self.write = write
         self.save = save
+        self.leave = leave
         _draft = State(initialValue: written ?? text)
     }
 
@@ -47,10 +62,19 @@ struct SempSectionEditor: View {
                 Circle().fill(color).frame(width: 7, height: 7)
                 title.font(MacTypography.body.weight(.semibold))
             }
-            SempField(
-                text: $draft, placeholder: placeholder, identifier: MacSempIdentifiers.sectionPrefix + name,
-                fontSize: 13 * scale, minHeight: 36, maxHeight: 360, focus: focus, onKey: leave
-            ) { isFocused = $0 }
+            if isEditable {
+                SempField(
+                    text: $draft, placeholder: placeholder, identifier: MacSempIdentifiers.sectionPrefix + name,
+                    fontSize: 13 * scale, minHeight: 36, maxHeight: 360, focus: focus, onKey: press
+                ) { isFocused = $0 }
+            } else {
+                Text(verbatim: written ?? text)
+                    .font(.system(size: 13 * scale))
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, minHeight: 36, alignment: .topLeading)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier(MacSempIdentifiers.sectionPrefix + name)
+            }
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 11)
@@ -63,12 +87,16 @@ struct SempSectionEditor: View {
         .contentShape(.rect)
         .onTapGesture { focus += 1 }
         .onChange(of: isFocused) { _, focused in
-            if !focused { save() }
+            writing(focused)
+            if !focused { leave() }
         }
+        // The field goes away with the right to edit, without telling that it lost the keyboard.
+        .onChange(of: isEditable) { _, isEditable in if !isEditable { isFocused = false } }
+        .onDisappear { writing(false) }
         .onChange(of: text) { oldText, newText in
             draft = Self.draft(draft, whenTextChanges: oldText, to: newText, isFocused: isFocused)
         }
-        .onChange(of: draft) { _, written in write(written) }
+        .onChange(of: draft) { shown, written in write(written, shown) }
         .task(id: draft) {
             guard (try? await Task.sleep(for: .seconds(1))) != nil else { return }
             save()
@@ -88,7 +116,7 @@ struct SempSectionEditor: View {
     }
 
     /// Escape ends the writing; every other key is the text's own.
-    private func leave(_ key: SempField.Key) -> Bool {
+    private func press(_ key: SempField.Key) -> Bool {
         guard key == .escape else { return false }
         NSApp.keyWindow?.makeFirstResponder(nil)
         return true

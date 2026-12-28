@@ -41,8 +41,12 @@ internal class ItemsApi(private val api: AuthenticatedApi) {
     }
 
     /** The id of the system database with [key], looking the databases up once when it is not known yet. */
+    @Suppress("ReturnCount") // Each early return is a case with nothing more to do.
     suspend fun databaseId(key: String): RepositoryResult<String> {
         known()?.get(key)?.let { return RepositoryResult.Content(it) }
+        // The lists of several tenants read a space's ids from its kept schema, so its databases may never have been
+        // read, and a write made offline has nothing else to go by.
+        if (api.spaceId != null) api.keptDatabaseId(key)?.let { return RepositoryResult.Content(it) }
         val failure = (databases() as? RepositoryResult.Failure)?.kind
         val id = known()?.get(key)
         return when {
@@ -100,21 +104,31 @@ internal class ItemsApi(private val api: AuthenticatedApi) {
         return api.send(HttpMethod.Get, "/api/items/$itemId", query).decode()
     }
 
-    /** A request of an arbitrary authenticated path, for the few reads that are not item reads. */
+    /** Whether the calls are for a space, where a change is compared with what its person saw. */
+    val inSpace: Boolean get() = api.spaceId != null
+
+    /** The properties of the item [itemId] of a space as the device last knew them ([AuthenticatedApi.lastKnown]). */
+    suspend fun lastKnown(itemId: String): JsonObject? = api.lastKnown(itemId)
+
+    /**
+     * A request of an arbitrary authenticated path, for the few reads that are not item reads. [shown] is what the
+     * person saw where a write of a space writes.
+     */
     suspend fun send(
         method: HttpMethod,
         path: String,
         query: List<Pair<String, String>> = emptyList(),
         body: JsonElement? = null,
-    ): ApiResponse = api.send(method, path, query, body?.toString())
+        shown: ShownValues? = null,
+    ): ApiResponse = api.send(method, path, query, body?.toString(), shown = shown)
 
     /** Waits until the writes of the device reached the server, no longer than any read that follows writes does. */
     suspend fun written() {
         api.offline?.writes?.drained()
     }
 
-    private companion object {
-        const val DATABASE_PAGE_SIZE = "200"
+    companion object {
+        private const val DATABASE_PAGE_SIZE = "200"
         const val PAGE_SIZE = 200
         const val MAX_ITEMS = 1_000
     }
@@ -179,6 +193,10 @@ internal object Filter {
     fun or(vararg nodes: JsonObject): JsonObject = group("or", nodes.toList())
 
     fun equals(property: String, value: String): JsonObject = scalar("equals", property, JsonPrimitive(value))
+
+    /** `in`: the value of [property], or any of the values of a list property, is one of [values]. */
+    fun oneOf(property: String, values: List<String>): JsonObject =
+        scalar("in", property, JsonArray(values.map(::JsonPrimitive)))
 
     fun equals(property: String, value: Boolean): JsonObject = scalar("equals", property, JsonPrimitive(value))
 

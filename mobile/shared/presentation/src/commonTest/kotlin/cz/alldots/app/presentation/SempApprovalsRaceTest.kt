@@ -19,7 +19,8 @@ import kotlin.test.assertTrue
 class SempApprovalsRaceTest : MainDispatcherTest() {
     private val rejected = RepositoryResult.Content(sempApproval(status = SempApprovalStatus.REJECTED))
 
-    private fun approvals(fake: FakeSempApprovalRepository) = sempFactory(approvals = fake).approvalsViewModel()
+    private fun approvals(fake: FakeSempApprovalRepository) =
+        sempFactory(approvals = fake).approvalsViewModel(null, null)
 
     private fun at(id: String, minute: Int): SempApproval =
         sempApproval(id).copy(requestedAt = "2026-10-21T13:$minute:00.000Z")

@@ -9,6 +9,7 @@ export const TRANSCRIPTIONS_ROUTES: RouteMatrixEntry[] = [
     surface: "api",
     public: false,
     tenancy: "tenant",
+    space: "write",
   },
   {
     name: "transcription rerun",
@@ -17,5 +18,6 @@ export const TRANSCRIPTIONS_ROUTES: RouteMatrixEntry[] = [
     surface: "api",
     public: false,
     tenancy: "tenant",
+    space: "write",
   },
 ];

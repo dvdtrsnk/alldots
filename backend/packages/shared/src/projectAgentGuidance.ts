@@ -55,6 +55,8 @@ export interface GuidanceReferenceStore<Tx> {
   requireProjectsItem(tx: Tx, projectItemId: string): Promise<void>;
   requireUser(tx: Tx, userId: string): Promise<void>;
   requireUserLocale(tx: Tx, userId: string): Promise<string>;
+  /** Called first in a transaction that names the guidance's owner; an ownership transfer waits for its end. */
+  holdOwner(tx: Tx): Promise<void>;
 }
 
 /** Called inside the same transaction as the guidance write. */

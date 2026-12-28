@@ -74,6 +74,8 @@ public struct SempChangeCard: Equatable, Identifiable, Sendable {
     public let change: SempChangeType
     public let label: String?
     public let active: Bool
+    /// The space of an item of a shared project.
+    public let spaceId: String?
 
     public init(
         itemId: String,
@@ -82,7 +84,8 @@ public struct SempChangeCard: Equatable, Identifiable, Sendable {
         kind: SempTargetKind,
         change: SempChangeType,
         label: String?,
-        active: Bool
+        active: Bool,
+        spaceId: String? = nil
     ) {
         self.itemId = itemId
         self.databaseId = databaseId
@@ -91,6 +94,7 @@ public struct SempChangeCard: Equatable, Identifiable, Sendable {
         self.change = change
         self.label = label
         self.active = active
+        self.spaceId = spaceId
     }
 }
 
@@ -164,7 +168,8 @@ public struct SempReplyFailure: Equatable, Sendable {
     }
 }
 
-/// One line of the conversation. `text` of an assistant message is Markdown.
+/// One line of the conversation. `text` of an assistant message is Markdown. The system message that ends a hand-off
+/// has its `handoff`.
 public struct SempEntry: Equatable, Identifiable, Sendable {
 
     public let id: String
@@ -181,6 +186,7 @@ public struct SempEntry: Equatable, Identifiable, Sendable {
     public let failure: SempReplyFailure?
     public let incomplete: Bool
     public let canRegenerate: Bool
+    public let handoff: SempHandoffCard?
     /// When the server took the message; nil for one it does not have yet.
     public let createdAt: String?
     /// Whether the reply has waited for its turn so long that the chat says nobody took the message up.
@@ -201,6 +207,7 @@ public struct SempEntry: Equatable, Identifiable, Sendable {
         failure: SempReplyFailure? = nil,
         incomplete: Bool = false,
         canRegenerate: Bool = false,
+        handoff: SempHandoffCard? = nil,
         createdAt: String? = nil,
         notTaken: Bool = false
     ) {
@@ -218,6 +225,7 @@ public struct SempEntry: Equatable, Identifiable, Sendable {
         self.failure = failure
         self.incomplete = incomplete
         self.canRegenerate = canRegenerate
+        self.handoff = handoff
         self.createdAt = createdAt
         self.notTaken = notTaken
     }
@@ -359,6 +367,8 @@ public enum SempThreadDismissal: Equatable, Sendable {
 public enum SempThreadOpening: Equatable, Sendable {
 
     case run(runId: String, messageId: String?)
+    /// The run of the hand-off the message `messageId` ends, in its space.
+    case handoffRun(messageId: String)
     case change(itemId: String, databaseKey: String?)
     case approvals
     case status
@@ -368,8 +378,9 @@ public enum SempThreadOpening: Equatable, Sendable {
 
 public enum SempThreadEffect: Equatable, Sendable {
 
-    case openRun(runId: String, messageId: String?)
-    case openItem(itemId: String, databaseKey: String?)
+    /// A run of the space `spaceId`, or one of the person's own.
+    case openRun(runId: String, messageId: String?, spaceId: String?)
+    case openItem(itemId: String, databaseKey: String?, spaceId: String? = nil)
     case openApprovals
     case openStatus
     case openHistory

@@ -20,10 +20,13 @@ import cz.alldots.app.domain.ProjectMoveOutcome
 import cz.alldots.app.domain.PropertyKind
 import cz.alldots.app.domain.PropertyOption
 import cz.alldots.app.domain.QuickFilter
+import cz.alldots.app.domain.RelatedAnswer
 import cz.alldots.app.domain.RelatedCollection
 import cz.alldots.app.domain.RelationTarget
 import cz.alldots.app.domain.RepositoryResult
+import cz.alldots.app.domain.ShownTarget
 import cz.alldots.app.domain.SortSpec
+import cz.alldots.app.domain.map
 
 const val PROJECTS = "db-projects"
 const val PEOPLE_DB = "db-people"
@@ -247,6 +250,7 @@ class FakeCollections : CollectionReads, CollectionWrites {
         { RepositoryResult.Failure(FailureKind.NOT_FOUND) }
     var relatedAnswer: suspend () -> RepositoryResult<List<RelatedCollection>> =
         { RepositoryResult.Content(emptyList()) }
+    var missingProjects = emptyList<String>()
     var pageAnswer: suspend () -> RepositoryResult<PageContent> = { RepositoryResult.Content(PageContent("", "e0")) }
     var blobAnswer: suspend () -> RepositoryResult<BlobContent> =
         { RepositoryResult.Content(BlobContent("image/png", byteArrayOf(1, 2, 3))) }
@@ -324,6 +328,8 @@ class FakeCollections : CollectionReads, CollectionWrites {
         relatedCalls += itemId to includeSubprojects
         return relatedAnswer()
     }
+    override suspend fun relatedAnswer(itemId: String, includeSubprojects: Boolean) =
+        related(itemId, includeSubprojects).map { RelatedAnswer(it, missingProjects) }
     override suspend fun deleteImpact(itemId: String) = impactAnswer()
     override suspend fun page(itemId: String) = pageAnswer()
     override suspend fun blob(blobId: String) = blobAnswer()
@@ -337,24 +343,43 @@ class FakeCollections : CollectionReads, CollectionWrites {
         return createAnswer()
     }
 
+    /** What each of [updates] was said to be made over, `null` for the values of the version it names. */
+    val updatedOver = mutableListOf<Map<String, FieldValue?>?>()
+
+    /** The target each write of a relation was said to replace, in order. */
+    val shownTargets = mutableListOf<ShownTarget?>()
+
     override suspend fun update(
         database: CollectionDatabase,
         itemId: String,
         version: String,
         changes: Map<String, FieldValue?>,
+        over: Map<String, FieldValue?>?,
     ): RepositoryResult<CollectionItem> {
         updates += Triple(itemId, version, changes)
+        updatedOver += over
         writeOrder += "update:$itemId:$version"
         return updateAnswer()
     }
 
-    override suspend fun setRelation(itemId: String, propertyKey: String, targetId: String?): RepositoryResult<Unit> {
+    override suspend fun setRelation(
+        itemId: String,
+        propertyKey: String,
+        targetId: String?,
+        over: ShownTarget?,
+    ): RepositoryResult<Unit> {
+        shownTargets += over
         calls += "set:$itemId:$propertyKey:$targetId"
         return setRelationAnswer()
     }
 
-    override suspend fun moveProject(projectId: String, parentId: String?): RepositoryResult<ProjectMoveOutcome> {
+    override suspend fun moveProject(
+        projectId: String,
+        parentId: String?,
+        over: ShownTarget?,
+    ): RepositoryResult<ProjectMoveOutcome> {
         projectMoves += projectId to parentId
+        shownTargets += over
         writeOrder += "parent:$projectId:$parentId"
         return moveProjectAnswer()
     }

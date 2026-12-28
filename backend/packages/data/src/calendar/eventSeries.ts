@@ -11,9 +11,13 @@ import {
 import { isCalendarDate } from "./eventValidationHook.js";
 import { parseRecurrenceRule, type RecurrenceRule } from "./recurrenceExpansion.js";
 import {
+  dayOfStart,
   EVENT_EXCEPTION_DATES_PROPERTY_KEY,
   EVENT_RECURRENCE_RULE_PROPERTY_KEY,
+  isRegularEntry,
+  readEventTimeZone,
   readExceptionDates,
+  seriesTimeOf,
   type LocalStart,
 } from "./syncedEventFields.js";
 
@@ -22,6 +26,20 @@ export interface EventSeriesDefinition {
   startDate: string;
   /** The inclusive last day with an occurrence; `null` for a series without an end. */
   recurrenceEnd: string | null;
+  /** The days the regular entries of `exceptionDates` name, in the series' zone. */
+  excludedDays: ReadonlySet<string>;
+}
+
+/** Unreadable stored `exceptionDates` exclude nothing. */
+function readStoredExceptions(properties: Record<string, unknown>): LocalStart[] {
+  return readExceptionDates(properties[EVENT_EXCEPTION_DATES_PROPERTY_KEY]) ?? [];
+}
+
+function regularDays(properties: Record<string, unknown>): Set<string> {
+  const from = seriesTimeOf(properties);
+  const zone = readEventTimeZone(properties) ?? null;
+  const regular = readStoredExceptions(properties).filter((entry) => isRegularEntry(entry, from, zone));
+  return new Set(regular.map(dayOfStart));
 }
 
 /**
@@ -39,6 +57,7 @@ export function readEventSeries(properties: Record<string, unknown>): EventSerie
       rule: parseEventRecurrenceRule(recurrence),
       startDate: date,
       recurrenceEnd: isCalendarDate(end) ? end : null,
+      excludedDays: regularDays(properties),
     };
   } catch (error) {
     if (error instanceof ValidationError) return null;
@@ -46,10 +65,15 @@ export function readEventSeries(properties: Record<string, unknown>): EventSerie
   }
 }
 
-/** The series' days in `from`..`to`: rule days from its start through its `recurrenceEnd`. Ascending. */
+/**
+ * The series' days in `from`..`to`: rule days from its start through its `recurrenceEnd` without its excluded days.
+ * Ascending.
+ */
 export function eventSeriesDatesInRange(series: EventSeriesDefinition, from: string, to: string): string[] {
   const last = series.recurrenceEnd !== null && series.recurrenceEnd < to ? series.recurrenceEnd : to;
-  return occurrenceDatesInRange(series.rule, series.startDate, from, last);
+  return occurrenceDatesInRange(series.rule, series.startDate, from, last).filter(
+    (date) => !series.excludedDays.has(date),
+  );
 }
 
 /** Throws `RangeError` for a non-`YYYY-MM-DD` date. */
@@ -66,8 +90,7 @@ export interface SyncedEventSeriesDefinition {
 
 /**
  * A series the calendar sync stored with a raw `recurrenceRule` instead of `recurrence`. `null` like
- * `readEventSeries`, and for an Event that also carries `recurrence` (that rule wins). Unreadable stored
- * `exceptionDates` exclude nothing.
+ * `readEventSeries`, and for an Event that also carries `recurrence` (that rule wins).
  */
 export function readSyncedEventSeries(properties: Record<string, unknown>): SyncedEventSeriesDefinition | null {
   const text = properties[EVENT_RECURRENCE_RULE_PROPERTY_KEY];
@@ -77,7 +100,7 @@ export function readSyncedEventSeries(properties: Record<string, unknown>): Sync
   if (readEventSeries(properties) !== null) return null;
   return {
     rule: parseRecurrenceRule(text),
-    exceptions: readExceptionDates(properties[EVENT_EXCEPTION_DATES_PROPERTY_KEY]) ?? [],
+    exceptions: readStoredExceptions(properties),
     startDate: date,
   };
 }

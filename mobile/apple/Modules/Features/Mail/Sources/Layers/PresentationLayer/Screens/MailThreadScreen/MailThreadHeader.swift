@@ -3,11 +3,12 @@ import DesignSystem
 import SwiftUI
 
 /// The top of a thread: the subject, the sender, the company and the project of the thread with the chains that say
-/// where each comes from, and the account with the number of messages.
+/// where each comes from, the project of a space the thread is linked to, and the account with the number of messages.
 struct MailThreadHeader: View {
 
     // MARK: - Dependencies
     let state: MailThreadState
+    let send: (MailThreadAction) -> Void
 
     // MARK: - Body
     var body: some View {
@@ -20,6 +21,7 @@ struct MailThreadHeader: View {
                     sender
                     MailLinkChip(text: companyText, link: state.company.link)
                     MailLinkChip(text: projectText, link: state.project.link)
+                    MailSpaceLinkChip(state: state.space, send: send)
                 }
             }
             Text(verbatim: summary)

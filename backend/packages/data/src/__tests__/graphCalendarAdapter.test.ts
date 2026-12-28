@@ -359,7 +359,7 @@ describe("Microsoft Graph calendar adapter", () => {
         ["AAMkEv-review", "AAMkSeries-standup", "AAMkSeries-standup-exc-1104"].sort(),
       );
       expect(changes.upserts.find((event) => event.remoteId === "AAMkEv-review")?.fields.date).toBe("2026-11-21");
-      expect(changes.deletions).toEqual(["AAMkSeries-standup-occ-1130"]);
+      expect(changes.deletions).toEqual([]);
       expect(JSON.parse(changes.nextSyncState.syncToken ?? "").deltaLink).toContain("$deltatoken=token-2");
     });
 
@@ -392,6 +392,47 @@ describe("Microsoft Graph calendar adapter", () => {
       expect(graph.requests.every((request) => request.url.host === "graph.microsoft.com")).toBe(true);
     });
   });
+
+  it.each([
+    ["a full", null, []],
+    [
+      "an incremental",
+      cursorFor(`${GRAPH}/me/calendars/AAMkCal-work/calendarView/delta?$deltatoken=token-1`),
+      ["AAMkSeries-standup-occ-1118"],
+    ],
+  ])(
+    "sends an occurrence the sync knows as an override of its series in %s fetch, and no other one",
+    async (_case, cursor, deletions) => {
+      const known = ["AAMkSeries-standup", "AAMkSeries-standup-occ-1130", "AAMkSeries-standup-occ-1118"].map(
+        (remoteId) => ({ remoteId, href: null, etag: null }),
+      );
+      const changes = await adapterOn(new FakeGraph(workRoutes())).fetchChanges(WORK, cursor, {
+        window: WINDOW,
+        signal: signal(),
+        known,
+      });
+
+      expect(changes.full).toBe(cursor === null);
+      const overrides = changes.upserts.filter((event) => event.seriesRemoteId !== null);
+      expect(overrides.map((event) => event.remoteId).sort()).toEqual([
+        "AAMkSeries-standup-exc-1104",
+        "AAMkSeries-standup-occ-1130",
+      ]);
+      expect(overrides.find((event) => event.remoteId === "AAMkSeries-standup-occ-1130")).toMatchObject({
+        seriesRemoteId: "AAMkSeries-standup",
+        fields: {
+          name: "Standup",
+          date: "2026-11-30",
+          timeFrom: "09:00",
+          timeTo: "09:15",
+          timeZone: "Europe/Prague",
+          recurrenceId: "2026-11-30T09:00",
+        },
+      });
+      // The one of 18 November is cancelled at Microsoft, which is a deletion, not a plain occurrence.
+      expect(changes.deletions).toEqual(deletions);
+    },
+  );
 
   describe("recurrence", () => {
     const series = { start: "2026-11-02", allDay: false, zone: "Europe/Prague" };
@@ -542,20 +583,26 @@ describe("Microsoft Graph calendar adapter", () => {
       description: "Bring numbers",
       alertMinutes: 10,
     });
-    const saved = (id: string, etag: string) => json({ id, "@odata.etag": etag, type: "singleInstance" });
+    const saved = (id: string, etag: string, iCalUId?: string) =>
+      json({ id, "@odata.etag": etag, type: "singleInstance", iCalUId });
 
     it("creates in the calendar with a transactionId that a retried create of the same Event repeats", async () => {
+      // Microsoft's rule: a transactionId it has seen answers the event the first request made, with the UID it gave it.
+      const transactions: string[] = [];
       const graph = new FakeGraph({
-        "POST /me/calendars/AAMkCal-work/events": () => saved("AAMkEv-new", 'W/"n1"'),
+        "POST /me/calendars/AAMkCal-work/events": (_url, { body }) => {
+          const { transactionId } = z.object({ transactionId: z.string() }).parse(body);
+          if (!transactions.includes(transactionId)) transactions.push(transactionId);
+          const number = transactions.indexOf(transactionId) + 1;
+          return saved(`AAMkEv-new${number}`, `W/"n${number}"`, `04000000E${number}`);
+        },
       });
       const adapter = adapterOn(graph);
       const createKey = randomUUID();
-      expect(await adapter.putEvent(WORK, { ref: null, fields, createKey }, signal())).toEqual({
-        remoteId: "AAMkEv-new",
-        href: null,
-        etag: 'W/"n1"',
-      });
-      await adapter.putEvent(WORK, { ref: null, fields, createKey }, signal());
+      const create = { ref: null, fields, createKey, icalUid: "0f4c@alldots" };
+      const made = { remoteId: "AAMkEv-new1", href: null, etag: 'W/"n1"', icalUid: "04000000E1" };
+      expect(await adapter.putEvent(WORK, create, signal())).toEqual(made);
+      expect(await adapter.putEvent(WORK, create, signal())).toEqual(made);
       // Another Event with the same fields, and the same Event changed since, are creates of their own.
       await adapter.putEvent(WORK, { ref: null, fields, createKey: randomUUID() }, signal());
       await adapter.putEvent(WORK, { ref: null, fields: { ...fields, place: "Room 2" }, createKey }, signal());
@@ -580,6 +627,22 @@ describe("Microsoft Graph calendar adapter", () => {
       );
     });
 
+    it.each([
+      { what: "a UID of the longest stored length", iCalUId: "u".repeat(2048), icalUid: "u".repeat(2048) },
+      { what: "no UID for a longer one", iCalUId: "u".repeat(2049), icalUid: null },
+      { what: "no UID when Microsoft names none", iCalUId: undefined, icalUid: null },
+    ])("answers a create with $what", async ({ iCalUId, icalUid }) => {
+      const graph = new FakeGraph({
+        "POST /me/calendars/AAMkCal-work/events": () => saved("AAMkEv-new", 'W/"n1"', iCalUId),
+      });
+      expect(await adapterOn(graph).putEvent(WORK, { ref: null, fields }, signal())).toEqual({
+        remoteId: "AAMkEv-new",
+        href: null,
+        etag: 'W/"n1"',
+        icalUid,
+      });
+    });
+
     it("replaces an Event with If-Match, and a changed Event (412) is a conflict", async () => {
       let status = 200;
       const graph = new FakeGraph({
@@ -587,12 +650,71 @@ describe("Microsoft Graph calendar adapter", () => {
       });
       const adapter = adapterOn(graph);
       const ref = { remoteId: "AAMkEv-review", href: null, etag: 'W/"r1"' };
-      expect(await adapter.putEvent(WORK, { ref, fields }, signal())).toMatchObject({ etag: 'W/"r2"' });
+      expect(await adapter.putEvent(WORK, { ref, fields, base: { ...fields, place: null } }, signal())).toMatchObject({
+        etag: 'W/"r2"',
+      });
       expect(graph.graphRequests()[0]?.headers.get("if-match")).toBe('W/"r1"');
       status = 412;
-      await expect(adapter.putEvent(WORK, { ref, fields }, signal())).rejects.toBeInstanceOf(
-        CalendarSyncEventConflictError,
-      );
+      await expect(
+        adapter.putEvent(WORK, { ref, fields, base: { ...fields, place: null } }, signal()),
+      ).rejects.toBeInstanceOf(CalendarSyncEventConflictError);
+    });
+
+    const written = {
+      subject: "Planning",
+      body: { contentType: "text", content: "Bring numbers" },
+      location: { displayName: "Room 1" },
+      start: { dateTime: "2026-11-23T10:00:00", timeZone: "Central Europe Standard Time" },
+      end: { dateTime: "2026-11-23T11:00:00", timeZone: "Central Europe Standard Time" },
+      isAllDay: false,
+      isReminderOn: true,
+      reminderMinutesBeforeStart: 10,
+    };
+    const { start, end, isAllDay } = written;
+
+    it.each([
+      { what: "the name", base: { ...fields, name: "Plan" }, sent: { subject: written.subject } },
+      { what: "the description", base: { ...fields, description: null }, sent: { body: written.body } },
+      { what: "the place", base: { ...fields, place: null }, sent: { location: written.location } },
+      { what: "the end time", base: { ...fields, timeTo: "12:00" }, sent: { start, end, isAllDay } },
+      {
+        what: "the reminder",
+        base: { ...fields, alertMinutes: null },
+        sent: { isReminderOn: true, reminderMinutesBeforeStart: 10 },
+      },
+      { what: "everything", base: remoteFields({ date: "2026-11-16" }), sent: written },
+    ])("an update that changes $what sends only that", async ({ base, sent }) => {
+      const graph = new FakeGraph({ "PATCH /me/events/AAMkEv-review": () => saved("AAMkEv-review", 'W/"r2"') });
+      const ref = { remoteId: "AAMkEv-review", href: null, etag: 'W/"r1"' };
+
+      await adapterOn(graph).putEvent(WORK, { ref, fields, base }, signal());
+
+      expect(graph.graphRequests().map((request) => request.body)).toEqual([sent]);
+    });
+
+    it("sends a series' start, end and recurrence together when only its rule changes", async () => {
+      const graph = new FakeGraph({ "PATCH /me/events/AAMkEv-review": () => saved("AAMkEv-review", 'W/"r2"') });
+      const ref = { remoteId: "AAMkEv-review", href: null, etag: 'W/"r1"' };
+      const weekly = { ...fields, recurrenceRule: "FREQ=WEEKLY;BYDAY=MO" };
+
+      await adapterOn(graph).putEvent(WORK, { ref, fields: weekly, base: fields }, signal());
+
+      expect(graph.graphRequests()[0]?.body).toEqual({ start, end, isAllDay, recurrence: expect.anything() });
+    });
+
+    it("sends nothing for a changed link, which Microsoft sets itself, and answers the Event as it was", async () => {
+      const graph = new FakeGraph();
+      const ref = { remoteId: "AAMkEv-review", href: null, etag: 'W/"r1"' };
+
+      expect(
+        await adapterOn(graph).putEvent(
+          WORK,
+          { ref, fields: { ...fields, url: "https://example.test/a" }, base: fields },
+          signal(),
+        ),
+      ).toEqual(ref);
+
+      expect(graph.graphRequests()).toEqual([]);
     });
 
     it.each([404, 410])(
@@ -604,9 +726,9 @@ describe("Microsoft Graph calendar adapter", () => {
         });
         const adapter = adapterOn(graph);
         const ref = { remoteId: "AAMkEv-review", href: null, etag: 'W/"r1"' };
-        await expect(adapter.putEvent(WORK, { ref, fields }, signal())).rejects.toBeInstanceOf(
-          CalendarSyncEventConflictError,
-        );
+        await expect(
+          adapter.putEvent(WORK, { ref, fields, base: { ...fields, place: null } }, signal()),
+        ).rejects.toBeInstanceOf(CalendarSyncEventConflictError);
         expect(await adapter.getEvent(WORK, ref, { window: WINDOW, signal: signal() })).toBeNull();
       },
     );
@@ -627,12 +749,15 @@ describe("Microsoft Graph calendar adapter", () => {
     });
 
     it("writes a series with its recurrence and deletes the occurrences its exception dates name", async () => {
+      const master = {
+        ...z.record(z.string(), z.unknown()).parse(fixture("standupMaster")),
+        iCalUId: "04000000STANDUP",
+      };
       const graph = new FakeGraph({
-        "POST /me/calendars/AAMkCal-work/events": () => json(fixture("standupMaster"), 201),
+        "POST /me/calendars/AAMkCal-work/events": () => json(master, 201),
         "GET /me/events/AAMkSeries-standup/instances": () => json(fixture("standupInstances")),
         "DELETE /me/events/AAMkSeries-standup-occ-1130": () => new Response(null, { status: 204 }),
-        "GET /me/events/AAMkSeries-standup": () =>
-          json({ ...z.record(z.string(), z.unknown()).parse(fixture("standupMaster")), "@odata.etag": 'W/"m2"' }),
+        "GET /me/events/AAMkSeries-standup": () => json({ ...master, "@odata.etag": 'W/"m2"' }),
       });
       const ref = await adapterOn(graph).putEvent(
         WORK,
@@ -650,7 +775,12 @@ describe("Microsoft Graph calendar adapter", () => {
         },
         signal(),
       );
-      expect(ref).toEqual({ remoteId: "AAMkSeries-standup", href: null, etag: 'W/"m2"' });
+      expect(ref).toEqual({
+        remoteId: "AAMkSeries-standup",
+        href: null,
+        etag: 'W/"m2"',
+        icalUid: "04000000STANDUP",
+      });
       const [create] = graph.graphRequests();
       expect(z.object({ recurrence: z.unknown() }).parse(create?.body).recurrence).toEqual({
         pattern: { type: "weekly", interval: 2, daysOfWeek: ["monday", "wednesday"], firstDayOfWeek: "monday" },
@@ -691,7 +821,8 @@ describe("Microsoft Graph calendar adapter", () => {
     it("makes a new override by changing the series' occurrence at its original start", async () => {
       const graph = new FakeGraph({
         ...workRoutes(),
-        "PATCH /me/events/AAMkSeries-standup-occ-1130": () => saved("AAMkSeries-standup-occ-1130", 'W/"o2"'),
+        "PATCH /me/events/AAMkSeries-standup-occ-1130": () =>
+          saved("AAMkSeries-standup-occ-1130", 'W/"o2"', "04000000STANDUP"),
       });
       const override = remoteFields({
         name: "Standup, later",
@@ -700,20 +831,62 @@ describe("Microsoft Graph calendar adapter", () => {
         timeTo: "10:15",
         timeZone: "Europe/Prague",
         recurrenceId: "2026-11-30T09:00",
+        description: "Agenda",
+        alertMinutes: 5,
       });
+      const base = {
+        ...override,
+        name: "Standup",
+        date: "2026-11-02",
+        timeFrom: "09:00",
+        timeTo: "09:15",
+        recurrenceRule: STANDUP_RULE,
+        recurrenceId: null,
+      };
       const seriesRef = { remoteId: "AAMkSeries-standup", href: null, etag: 'W/"s1"' };
-      expect(await adapterOn(graph).putEvent(WORK, { ref: null, fields: override, seriesRef }, signal())).toEqual({
-        remoteId: "AAMkSeries-standup-occ-1130",
-        href: null,
-        etag: 'W/"o2"',
-      });
+      expect(await adapterOn(graph).putEvent(WORK, { ref: null, fields: override, seriesRef, base }, signal())).toEqual(
+        {
+          remoteId: "AAMkSeries-standup-occ-1130",
+          href: null,
+          etag: 'W/"o2"',
+          icalUid: "04000000STANDUP",
+        },
+      );
       const patch = graph.graphRequests().find((request) => request.method === "PATCH");
       expect(patch?.headers.get("if-match")).toBe('W/"ZlnW4RIAV06KYYwlrfNZvQAAAAAGtA=="');
-      expect(patch?.body).toMatchObject({
+      expect(patch?.body).toEqual({
         subject: "Standup, later",
         start: { dateTime: "2026-11-30T10:00:00", timeZone: "Central Europe Standard Time" },
+        end: { dateTime: "2026-11-30T10:15:00", timeZone: "Central Europe Standard Time" },
+        isAllDay: false,
       });
-      expect(patch?.body).not.toHaveProperty("recurrence");
+    });
+
+    it("is a conflict when the occurrence of a new override was changed at Microsoft", async () => {
+      const instances = z
+        .object({ value: z.array(z.looseObject({ id: z.string() })) })
+        .parse(fixture("standupInstances"));
+      const graph = new FakeGraph({
+        ...workRoutes(),
+        "GET /me/events/AAMkSeries-standup/instances": () =>
+          json({
+            value: instances.value.map((instance) =>
+              instance.id === "AAMkSeries-standup-occ-1130" ? { ...instance, type: "exception" } : instance,
+            ),
+          }),
+      });
+      const override = remoteFields({
+        name: "Standup, later",
+        date: "2026-11-30",
+        timeFrom: "10:00",
+        timeZone: "Europe/Prague",
+        recurrenceId: "2026-11-30T09:00",
+      });
+      const seriesRef = { remoteId: "AAMkSeries-standup", href: null, etag: 'W/"s1"' };
+      await expect(
+        adapterOn(graph).putEvent(WORK, { ref: null, fields: override, seriesRef, base: override }, signal()),
+      ).rejects.toBeInstanceOf(CalendarSyncEventConflictError);
+      expect(graph.graphRequests().filter((request) => request.method === "PATCH")).toEqual([]);
     });
 
     it("refuses an override of an occurrence the series does not have", async () => {
@@ -726,7 +899,7 @@ describe("Microsoft Graph calendar adapter", () => {
         recurrenceId: "2026-11-18T09:00",
       });
       await expect(
-        adapterOn(graph).putEvent(WORK, { ref: null, fields: override, seriesRef }, signal()),
+        adapterOn(graph).putEvent(WORK, { ref: null, fields: override, seriesRef, base: override }, signal()),
       ).rejects.toBeInstanceOf(GraphCalendarWriteUnsupportedError);
       expect(graph.graphRequests().filter((request) => request.method === "PATCH")).toEqual([]);
     });
@@ -745,7 +918,14 @@ describe("Microsoft Graph calendar adapter", () => {
             originalStartTimeZone: "Central Europe Standard Time",
           }),
         "GET /me/events/AAMkSeries-standup-exc-1104": () =>
-          json({ id: "AAMkSeries-standup-exc-1104", type: "exception", seriesMasterId: "AAMkSeries-standup" }),
+          json({
+            id: "AAMkSeries-standup-exc-1104",
+            type: "exception",
+            seriesMasterId: "AAMkSeries-standup",
+            originalStart: "2026-11-04T08:00:00Z",
+            start: { dateTime: "2026-11-04T09:00:00.0000000", timeZone: "UTC" },
+            end: { dateTime: "2026-11-04T09:15:00.0000000", timeZone: "UTC" },
+          }),
         "GET /me/events/AAMkEv-gone": () => json({}, 404),
       });
       const adapter = adapterOn(graph);
@@ -761,6 +941,271 @@ describe("Microsoft Graph calendar adapter", () => {
         await adapter.getEvent(WORK, { remoteId: "AAMkSeries-standup-exc-1104", href: null, etag: null }, options),
       ).toMatchObject({ seriesRemoteId: "AAMkSeries-standup", fields: { recurrenceId: "2026-11-04T09:00" } });
       expect(await adapter.getEvent(WORK, { remoteId: "AAMkEv-gone", href: null, etag: null }, options)).toBeNull();
+    });
+
+    describe("reading one exception of a series", () => {
+      const ref = { remoteId: "AAMkExc", href: null, etag: 'W/"stored"' };
+      const master = {
+        id: "AAMkSeries",
+        "@odata.etag": 'W/"m1"',
+        type: "seriesMaster",
+        subject: "Standup",
+        isAllDay: false,
+        originalStartTimeZone: "Eastern Standard Time",
+        start: { dateTime: "2025-01-01T14:00:00", timeZone: "UTC" },
+        end: { dateTime: "2025-01-01T14:30:00", timeZone: "UTC" },
+      };
+      /** The occurrence of Wednesday 11 June 2025, 9:00 in New York, moved by an hour. */
+      const exception = {
+        id: "AAMkExc",
+        "@odata.etag": 'W/"x2"',
+        type: "exception",
+        seriesMasterId: "AAMkSeries",
+        subject: "Standup (moved)",
+        isAllDay: false,
+        originalStart: "2025-06-11T13:00:00Z",
+        originalStartTimeZone: "Eastern Standard Time",
+        start: { dateTime: "2025-06-11T14:00:00", timeZone: "UTC" },
+        end: { dateTime: "2025-06-11T14:30:00", timeZone: "UTC" },
+      };
+      const allDayMaster = {
+        ...master,
+        isAllDay: true,
+        originalStartTimeZone: "Central Europe Standard Time",
+        start: { dateTime: "2024-12-31T23:00:00", timeZone: "UTC" },
+        end: { dateTime: "2025-01-01T23:00:00", timeZone: "UTC" },
+      };
+
+      /** Reads the exception where Graph answers it and its master as given, `null` being a 404. */
+      const read = async (event: object | null, series: object | null) => {
+        const answer = (body: object | null) => () =>
+          body === null ? json({ error: { code: "ErrorItemNotFound" } }, 404) : json(body);
+        const graph = new FakeGraph({
+          "GET /me/events/AAMkExc": answer(event),
+          "GET /me/events/AAMkSeries": answer(series),
+          // As Graph answers for a window none of the series' instances is in.
+          "GET /me/events/AAMkSeries/instances": () => json({ value: [] }),
+        });
+        const result = await adapterOn(graph).getEvent(WORK, ref, { window: WINDOW, signal: signal() });
+        return { result, paths: graph.graphRequests().map((request) => request.url.pathname) };
+      };
+
+      it.each<[string, object, object, Partial<RemoteEventFields>]>([
+        [
+          "before the window",
+          exception,
+          master,
+          { date: "2025-06-11", timeFrom: "10:00", recurrenceId: "2025-06-11T09:00", timeZone: "America/New_York" },
+        ],
+        [
+          "after the window",
+          {
+            ...exception,
+            originalStart: "2029-01-10T14:00:00Z",
+            start: { dateTime: "2029-01-11T16:00:00", timeZone: "UTC" },
+            end: { dateTime: "2029-01-11T16:30:00", timeZone: "UTC" },
+          },
+          master,
+          { date: "2029-01-11", timeFrom: "11:00", recurrenceId: "2029-01-10T09:00", timeZone: "America/New_York" },
+        ],
+        [
+          "before the window in an all-day series",
+          {
+            ...exception,
+            isAllDay: true,
+            originalStart: "2025-06-10T22:00:00Z",
+            start: { dateTime: "2025-06-11T22:00:00", timeZone: "UTC" },
+            end: { dateTime: "2025-06-12T22:00:00", timeZone: "UTC" },
+          },
+          allDayMaster,
+          { date: "2025-06-12", timeFrom: null, recurrenceId: "2025-06-11", timeZone: "Europe/Prague" },
+        ],
+        [
+          "made timed in an all-day series",
+          { ...exception, originalStart: "2025-06-10T22:00:00Z" },
+          allDayMaster,
+          { date: "2025-06-11", timeFrom: "16:00", recurrenceId: "2025-06-11", timeZone: "Europe/Prague" },
+        ],
+        [
+          "that is a plain occurrence again",
+          {
+            ...exception,
+            type: "occurrence",
+            start: { dateTime: "2025-06-11T13:00:00", timeZone: "UTC" },
+            end: { dateTime: "2025-06-11T13:30:00", timeZone: "UTC" },
+          },
+          master,
+          { date: "2025-06-11", timeFrom: "09:00", recurrenceId: "2025-06-11T09:00", timeZone: "America/New_York" },
+        ],
+      ])(
+        "answers one %s with its series and current ETag, listing no instances",
+        async (_case, event, series, fields) => {
+          const { result, paths } = await read(event, series);
+          expect(result).toMatchObject({
+            remoteId: "AAMkExc",
+            etag: 'W/"x2"',
+            seriesRemoteId: "AAMkSeries",
+            fields: { ...fields, recurrenceRule: null, exceptionDates: null },
+          });
+          expect(paths).toEqual(["/v1.0/me/events/AAMkExc", "/v1.0/me/events/AAMkSeries"]);
+        },
+      );
+
+      it.each<[string, object | null, object | null]>([
+        ["is gone", null, master],
+        ["is cancelled", { ...exception, isCancelled: true }, master],
+        ["has a series that is gone", exception, null],
+        ["has a series that is cancelled", exception, { ...master, isCancelled: true }],
+        ["has a master that is no series", exception, { ...master, type: "singleInstance" }],
+      ])("is null for one that %s", async (_case, event, series) => {
+        expect((await read(event, series)).result).toBeNull();
+      });
+
+      it.each<[string, object, object]>([
+        ["without its original start", { ...exception, originalStart: null }, master],
+        ["without its series", { ...exception, seriesMasterId: null }, master],
+        ["with an unreadable start", { ...exception, start: { dateTime: "never", timeZone: "UTC" } }, master],
+        ["of a series it cannot read", exception, { ...master, type: "somethingNew" }],
+      ])("fails as invalidResponse for one %s", async (_case, event, series) => {
+        await expect(read(event, series)).rejects.toMatchObject({ code: "invalidResponse" });
+      });
+    });
+
+    describe("a private Event of a calendar that may hide its details", () => {
+      const at = (time: string) => ({ dateTime: time, timeZone: "UTC" });
+      const review = {
+        id: "AAMkEv-review",
+        "@odata.etag": 'W/"r1"',
+        type: "singleInstance",
+        sensitivity: "private",
+        start: at("2026-11-23T09:00:00"),
+        end: at("2026-11-23T10:00:00"),
+      };
+      const normal = { ...review, id: "AAMkEv-normal", sensitivity: "normal" };
+      const master = { ...review, id: "AAMkSeries", type: "seriesMaster" };
+      const exception = {
+        ...review,
+        id: "AAMkExc",
+        type: "exception",
+        seriesMasterId: "AAMkSeries",
+        originalStart: "2026-11-30T09:00:00Z",
+        start: at("2026-11-30T11:00:00"),
+        end: at("2026-11-30T12:00:00"),
+      };
+      const all = [review, normal, master, exception];
+      const refOf = ({ id }: { id: string }) => ({ remoteId: id, href: null, etag: null });
+      const calendarPath = "/v1.0/me/calendars/AAMkCal-work";
+
+      const graphOf = (canViewPrivateItems?: boolean) =>
+        new FakeGraph({
+          "GET /me/calendars": () =>
+            json({ value: [{ id: "AAMkCal-work", name: "Calendar", canEdit: true, canViewPrivateItems }] }),
+          "GET /me/calendars/AAMkCal-work": () => json({ id: "AAMkCal-work", canViewPrivateItems }),
+          "GET /me/calendars/AAMkCal-work/calendarView/delta": () =>
+            json({
+              value: all,
+              "@odata.deltaLink": `${GRAPH}/me/calendars/AAMkCal-work/calendarView/delta?$deltatoken=t`,
+            }),
+          "GET /me/events/AAMkSeries/instances": () => json({ value: [exception] }),
+          ...Object.fromEntries(all.map((event) => [`GET /me/events/${event.id}`, () => json(event)])),
+        });
+
+      it.each([
+        { canViewPrivateItems: false, hidden: true },
+        { canViewPrivateItems: true, hidden: undefined },
+        { canViewPrivateItems: undefined, hidden: undefined },
+      ])(
+        "is marked $hidden in a full and an incremental fetch when canViewPrivateItems is $canViewPrivateItems",
+        async ({ canViewPrivateItems, hidden }) => {
+          const graph = graphOf(canViewPrivateItems);
+          const adapter = adapterOn(graph);
+          const [listed] = await adapter.listCalendars(signal());
+          expect(listed).toMatchObject({ remoteId: "AAMkCal-work", ...(hidden ? { canViewPrivateItems } : {}) });
+          const calendar = { ...WORK, ...listed };
+          const full = await adapter.fetchChanges(calendar, null, { window: WINDOW, signal: signal() });
+          const next = await adapter.fetchChanges(calendar, full.nextSyncState, { window: WINDOW, signal: signal() });
+
+          expect([full.full, next.full]).toEqual([true, false]);
+          for (const { upserts } of [full, next]) {
+            expect(Object.fromEntries(upserts.map((event) => [event.remoteId, event.detailsHidden]))).toEqual({
+              "AAMkEv-review": hidden,
+              "AAMkEv-normal": undefined,
+              AAMkSeries: hidden,
+              AAMkExc: hidden,
+            });
+          }
+          expect(graph.graphRequests().map((request) => request.url.pathname)).not.toContain(calendarPath);
+        },
+      );
+
+      it.each(
+        [
+          { what: "a single Event", event: review },
+          { what: "a series", event: master },
+          { what: "an exception", event: exception },
+        ].flatMap((read) => [
+          { ...read, canViewPrivateItems: false, hidden: true },
+          { ...read, canViewPrivateItems: true, hidden: undefined },
+        ]),
+      )(
+        "is marked $hidden when $what is read without a listing and the calendar's canViewPrivateItems is $canViewPrivateItems",
+        async ({ event, canViewPrivateItems, hidden }) => {
+          const graph = graphOf(canViewPrivateItems);
+          const read = await adapterOn(graph).getEvent(WORK, refOf(event), { window: WINDOW, signal: signal() });
+          expect(read).toMatchObject({ remoteId: event.id });
+          expect(read?.detailsHidden).toBe(hidden);
+          const requested = graph.graphRequests().map((request) => request.url.pathname);
+          expect(requested.filter((path) => path === calendarPath)).toHaveLength(1);
+        },
+      );
+
+      it.each([
+        { hidesRule: true, recurrence: undefined, excluded: null },
+        {
+          hidesRule: false,
+          recurrence: {
+            pattern: { type: "weekly", interval: 1, daysOfWeek: ["monday"], firstDayOfWeek: "monday" },
+            range: { type: "endDate", startDate: "2026-11-23", endDate: "2026-11-30" },
+          },
+          excluded: ["2026-11-30T09:00"],
+        },
+      ])("names a hidden series' excluded days only with its rule, rule hidden: $hidesRule", async (given) => {
+        const graph = graphOf(false);
+        graph.routes.set("GET /me/events/AAMkSeries", () => json({ ...master, recurrence: given.recurrence }));
+        graph.routes.set("GET /me/events/AAMkSeries/instances", () =>
+          json({
+            value: [
+              { ...master, id: "AAMkFirst", type: "occurrence", originalStart: "2026-11-23T09:00:00Z" },
+              { ...exception, isCancelled: true },
+            ],
+          }),
+        );
+        const options = { window: WINDOW, signal: signal() };
+        const [calendar] = await adapterOn(graph).listCalendars(signal());
+        const { upserts } = await adapterOn(graph).fetchChanges({ ...WORK, ...calendar }, null, options);
+        const listed = upserts.find(({ remoteId }) => remoteId === "AAMkSeries");
+        const read = await adapterOn(graph).getEvent(WORK, refOf(master), options);
+        expect([listed, read].map((remote) => remote?.fields.exceptionDates)).toEqual([given.excluded, given.excluded]);
+      });
+
+      it("has the details of a second read when the account may see it since the first", async () => {
+        const graph = graphOf(true);
+        let reads = 0;
+        graph.routes.set("GET /me/events/AAMkEv-review", () => {
+          reads += 1;
+          return json(reads === 1 ? review : { ...review, subject: "Review" });
+        });
+        expect(
+          await adapterOn(graph).getEvent(WORK, refOf(review), { window: WINDOW, signal: signal() }),
+        ).toMatchObject({ fields: { name: "Review" } });
+      });
+
+      it("asks nothing about the calendar for an Event that is not private", async () => {
+        const graph = graphOf(false);
+        const read = await adapterOn(graph).getEvent(WORK, refOf(normal), { window: WINDOW, signal: signal() });
+        expect(read?.detailsHidden).toBeUndefined();
+        expect(graph.graphRequests().map((request) => request.url.pathname)).toEqual(["/v1.0/me/events/AAMkEv-normal"]);
+      });
     });
 
     it("reads the attendee's own answer and answers through Microsoft's actions with a response to the organizer", async () => {

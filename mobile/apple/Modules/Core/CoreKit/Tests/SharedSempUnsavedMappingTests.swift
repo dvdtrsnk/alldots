@@ -15,7 +15,7 @@ final class SharedSempUnsavedMappingTests: XCTestCase {
             SempEntry(SharedSDK.SempEntry(
                 id: "m", role: .user, text: "Hi", systemKey: nil, chips: [], delivery: nil, deliveryFailure: nil,
                 replyPhase: .done, run: nil, changes: [], approvals: [], failure: nil, incomplete: false,
-                canRegenerate: false, createdAt: createdAt, notTaken: notTaken
+                canRegenerate: false, handoff: nil, createdAt: createdAt, notTaken: notTaken
             ))
         }
         XCTAssertEqual(entry("2026-12-22T10:00:00Z").createdAt, "2026-12-22T10:00:00Z")
@@ -36,8 +36,10 @@ final class SharedSempUnsavedMappingTests: XCTestCase {
             SharedSDK.SempProjectAgentState(
                 phase: .ready, failure: nil, projectName: nil,
                 sections: SharedSDK.SempSections(purpose: "p", allowed: "a", notAllowed: "n", general: "g"),
-                saveState: .conflict, finding: nil, servers: [], tasks: [], runs: [], partialFailure: false,
-                changeFailed: false, hasUnsavedInstructions: unsaved, refusedInstructions: refused
+                saveState: .conflict, finding: nil, inSpace: false, canEdit: true, canManage: true, servers: [],
+                choice: nil, databases: [], form: nil, tasks: [], runs: [], partialFailure: false,
+                changeFailed: false, hasUnsavedInstructions: unsaved, refusedInstructions: refused,
+                proposed: nil, answeringProposal: false
             )
         }
         let saved = SharedSempProjectAgentScreenModel.state(state([:], unsaved: false))

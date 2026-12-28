@@ -24,6 +24,9 @@ class TrashViewModel internal constructor(
     private var loadJob: Job? = null
     private var cursor: String? = null
 
+    /** Why the last restore failed, in whole or in part; it stays told while the list is read again. */
+    private var unrestored: Failed? = null
+
     init {
         reloadOnChanges(changes) { load(state.value.tab) }
         load(TrashTab.ITEMS)
@@ -40,7 +43,10 @@ class TrashViewModel internal constructor(
             TrashAction.SelectAll -> update { it.copy(selected = it.ids()) }
             is TrashAction.Restore -> restore(listOf(action.id))
             TrashAction.RestoreSelected -> restore(state.value.selected)
-            TrashAction.DismissFailure -> update { it.copy(writeFailure = null) }
+            TrashAction.DismissFailure -> {
+                unrestored = null
+                update { it.copy(writeFailure = null) }
+            }
         }
     }
 
@@ -57,7 +63,7 @@ class TrashViewModel internal constructor(
     private fun load(tab: TrashTab) {
         loadJob?.cancel()
         cursor = null
-        update { TrashState(tab = tab) }
+        update { TrashState(tab = tab, writeFailure = unrestored) }
         loadJob = viewModelScope.launch {
             when (tab) {
                 TrashTab.ITEMS -> {
@@ -72,6 +78,7 @@ class TrashViewModel internal constructor(
                                 items = result.value.items.map { it.toRow() },
                                 totalItems = result.value.totalCount,
                                 hasMore = result.value.nextCursor != null,
+                                unavailableProjects = result.value.unavailableProjects,
                             )
                         }
                     }
@@ -79,11 +86,15 @@ class TrashViewModel internal constructor(
                 TrashTab.DATABASES -> {
                     val result = answer { trash.databases() }
                     ensureActive()
+                    val unavailable = trash.unavailableProjects
                     update { current ->
                         when (result) {
                             is Answer.Rejected -> current.failed(result.kind)
-                            is Answer.Done ->
-                                current.copy(phase = TrashPhase.CONTENT, databases = result.value.map { it.toRow() })
+                            is Answer.Done -> current.copy(
+                                phase = TrashPhase.CONTENT,
+                                databases = result.value.map { it.toRow() },
+                                unavailableProjects = unavailable,
+                            )
                         }
                     }
                 }
@@ -106,8 +117,12 @@ class TrashViewModel internal constructor(
                         cursor = result.value.nextCursor
                         it.copy(
                             loadingMore = false,
-                            items = it.items + result.value.items.map { row -> row.toRow() },
+                            // An item two tenants hold can come on two pages.
+                            items = (it.items + result.value.items.map { row -> row.toRow() }).distinctBy { row ->
+                                row.id
+                            },
                             hasMore = result.value.nextCursor != null,
+                            unavailableProjects = result.value.unavailableProjects,
                         )
                     }
                 }
@@ -119,6 +134,7 @@ class TrashViewModel internal constructor(
         val before = state.value
         val known = ids.filter { it in before.ids() }
         if (known.isEmpty() || before.working) return
+        unrestored = null
         update { it.copy(working = true, writeFailure = null) }
         viewModelScope.launch {
             val result = answer {
@@ -129,9 +145,13 @@ class TrashViewModel internal constructor(
             }
             ensureActive()
             when (result) {
-                is Answer.Rejected -> update { it.copy(working = false, writeFailure = Failed(result.kind)) }
+                is Answer.Rejected -> {
+                    unrestored = Failed(result.kind)
+                    update { it.copy(working = false, writeFailure = unrestored) }
+                }
                 is Answer.Done -> {
                     emit(result.value.toEffect(before))
+                    unrestored = result.value.firstNotNullOfOrNull { it.failure }?.let { Failed(it) }
                     load(before.tab)
                 }
             }
@@ -147,11 +167,14 @@ private fun TrashState.ids(): List<String> = when (tab) {
 private fun List<AccountRestoreResult>.toEffect(before: TrashState): TrashEffect.Restored {
     val restored = filter { it.status == AccountRestoreStatus.RESTORED }
     val name = restored.singleOrNull()?.let { one -> before.items.firstOrNull { it.id == one.id }?.databaseName }
-    return TrashEffect.Restored(restored.size, size - restored.size, name)
+    val refused = count { it.status != AccountRestoreStatus.RESTORED && it.status != AccountRestoreStatus.FAILED }
+    return TrashEffect.Restored(restored.size, refused, name)
 }
 
 private fun TrashState.failed(kind: FailureKind?) = copy(phase = TrashPhase.ERROR, failure = kind)
 
-private fun AccountTrashItem.toRow() = TrashItemRow(id, title, databaseKey, databaseName, deletedAt, daysLeft)
+private fun AccountTrashItem.toRow() =
+    TrashItemRow(id, title, databaseKey, databaseName, deletedAt, daysLeft, projectName)
 
-private fun AccountTrashDatabase.toRow() = TrashDatabaseRow(id, name, itemCount, archivedAt, daysLeft)
+private fun AccountTrashDatabase.toRow() =
+    TrashDatabaseRow(id, name, itemCount, archivedAt, daysLeft, projectName)

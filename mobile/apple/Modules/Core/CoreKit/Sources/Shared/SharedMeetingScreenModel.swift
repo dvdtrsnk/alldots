@@ -66,7 +66,13 @@ extension SharedMeetingScreenModel {
             working: state.working,
             writeFailure: state.writeFailure.map(Failed.init),
             transcriptsEnabled: state.transcriptsEnabled,
-            refusedTask: state.refusedTask
+            refusedTask: state.refusedTask,
+            inSpace: state.inSpace,
+            readOnly: state.readOnly,
+            pageRefused: state.pageRefused,
+            attendance: state.attendance.map(ItemAttendance.init),
+            showsPeople: state.showsPeople,
+            invitedNames: state.invitedNames
         )
     }
 

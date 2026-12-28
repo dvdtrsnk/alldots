@@ -1,4 +1,5 @@
 import CoreKit
+import DesignSystem
 import MacKit
 import SwiftUI
 
@@ -31,7 +32,10 @@ struct CollectionBoardView: View {
 private extension CollectionBoardView {
 
     var appearance: CollectionAppearance {
-        CollectionAppearance(databaseKey: state.header?.key, color: state.header?.color)
+        CollectionAppearance(
+            databaseKey: state.header?.key, color: state.header?.color, spaceId: page.spaceId,
+            sharedRecords: state.table?.sharedRecords ?? [:]
+        )
     }
 
     var groupKey: String? { state.sectionPropertyKey }
@@ -57,7 +61,7 @@ private extension CollectionBoardView {
         .background(tint.opacity(MacMetrics.Fill.hover), in: .rect(cornerRadius: MacMetrics.Radius.large))
         .overlay { if targeted == section.id { DropMark(radius: MacMetrics.Radius.large) } }
         .dropDestination(for: CollectionItemDrag.self) { drags, _ in drop(drags, on: section) } isTargeted: { isOver in
-            if isOver, groupKey != nil, dragState.drag != nil {
+            if isOver, !movable(dragState.drag.map { [$0] } ?? [], to: section).isEmpty {
                 targeted = section.id
             } else if targeted == section.id {
                 targeted = nil
@@ -73,16 +77,22 @@ private extension CollectionBoardView {
             .draggable(dragState.lift(CollectionItemDrag(
                 items: [.init(id: row.ref.id, section: row.sectionKey, hasParent: false)],
                 target: appearance.sempTarget(of: row.row)
-            ))) { DragPreview(title: row.row.title) }
+            ))) { DragPreview(title: row.row.title, isShared: row.row.isShared) }
             .onDragSessionUpdated(dragState.follow)
+    }
+
+    /// The dragged cards a drop on the column would change.
+    func movable(_ drags: [CollectionItemDrag], to section: CollectionSection) -> [String] {
+        guard let groupKey else { return [] }
+        let ids = drags.flatMap(\.items).filter { $0.section != section.key }.map(\.id)
+        return state.editable(ids, groupKey)
     }
 
     func drop(_ drags: [CollectionItemDrag], on section: CollectionSection) -> Bool {
         targeted = nil
         dragState.end()
-        guard let groupKey else { return false }
-        let ids = drags.flatMap(\.items).filter { $0.section != section.key }.map(\.id)
-        guard !ids.isEmpty else { return false }
+        let ids = movable(drags, to: section)
+        guard let groupKey, !ids.isEmpty else { return false }
         page.edit(.setChoices(propertyKey: groupKey, keys: section.key.isEmpty ? [] : [section.key]), of: ids)
         return true
     }
@@ -99,11 +109,14 @@ private struct BoardCard: View {
     var body: some View {
         Button(action: open) {
             VStack(alignment: .leading, spacing: 4) {
-                Text(verbatim: row.title)
-                    .font(MacTypography.bodyStrong)
-                    .lineLimit(3)
-                    .multilineTextAlignment(.leading)
-                let subtitle = FieldFormat().subtitle(row.subtitle)
+                HStack(alignment: .firstTextBaseline, spacing: 4) {
+                    Text(verbatim: row.title)
+                        .font(MacTypography.bodyStrong)
+                        .lineLimit(3)
+                        .multilineTextAlignment(.leading)
+                    if row.isShared { SharedProjectMark().fixedSize() }
+                }
+                let subtitle = appearance.subtitle(of: row)
                 if !subtitle.isEmpty {
                     Text(verbatim: subtitle).font(MacTypography.caption).foregroundStyle(.secondary).lineLimit(2)
                 }

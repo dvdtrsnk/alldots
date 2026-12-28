@@ -6,8 +6,24 @@ import { EXAMPLE_ID } from "./exampleId.js";
  * `properties.ts`, `views.ts` and `items.ts`.
  */
 export const DATABASES_ROUTES: RouteMatrixEntry[] = [
-  { name: "list databases", method: "GET", path: "/api/databases", surface: "api", public: false, tenancy: "tenant" },
-  { name: "create database", method: "POST", path: "/api/databases", surface: "api", public: false, tenancy: "tenant" },
+  {
+    name: "list databases",
+    method: "GET",
+    path: "/api/databases",
+    surface: "api",
+    public: false,
+    tenancy: "tenant",
+    space: "read",
+  },
+  {
+    name: "create database",
+    method: "POST",
+    path: "/api/databases",
+    surface: "api",
+    public: false,
+    tenancy: "tenant",
+    space: "write",
+  },
   {
     name: "database detail",
     method: "GET",
@@ -15,6 +31,7 @@ export const DATABASES_ROUTES: RouteMatrixEntry[] = [
     surface: "api",
     public: false,
     tenancy: "tenant",
+    space: "read",
   },
   {
     name: "rename database",
@@ -23,6 +40,7 @@ export const DATABASES_ROUTES: RouteMatrixEntry[] = [
     surface: "api",
     public: false,
     tenancy: "tenant",
+    space: "write",
   },
   {
     name: "archive database",
@@ -31,6 +49,7 @@ export const DATABASES_ROUTES: RouteMatrixEntry[] = [
     surface: "api",
     public: false,
     tenancy: "tenant",
+    space: "write",
   },
   {
     name: "restore database",
@@ -39,5 +58,6 @@ export const DATABASES_ROUTES: RouteMatrixEntry[] = [
     surface: "api",
     public: false,
     tenancy: "tenant",
+    space: "write",
   },
 ];

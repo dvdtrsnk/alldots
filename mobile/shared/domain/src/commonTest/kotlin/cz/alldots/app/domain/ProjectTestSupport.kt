@@ -67,10 +67,16 @@ class RecordingWrites(
     var onUpdate: (String) -> RepositoryResult<CollectionItem> = { RepositoryResult.Content(treeItem(it)) },
 ) : CollectionWrites {
     val moves = mutableListOf<Pair<String, String?>>()
+    val movedOver = mutableListOf<ShownTarget?>()
     val updates = mutableListOf<Triple<String, String, Map<String, FieldValue?>>>()
 
-    override suspend fun moveProject(projectId: String, parentId: String?): RepositoryResult<ProjectMoveOutcome> {
+    override suspend fun moveProject(
+        projectId: String,
+        parentId: String?,
+        over: ShownTarget?,
+    ): RepositoryResult<ProjectMoveOutcome> {
         moves += projectId to parentId
+        movedOver += over
         return onMove()
     }
 
@@ -79,6 +85,7 @@ class RecordingWrites(
         itemId: String,
         version: String,
         changes: Map<String, FieldValue?>,
+        over: Map<String, FieldValue?>?,
     ): RepositoryResult<CollectionItem> {
         updates += Triple(itemId, version, changes)
         return onUpdate(itemId)
@@ -89,7 +96,8 @@ class RecordingWrites(
         title: String,
         relation: Pair<String, String>?,
     ) = notAsked()
-    override suspend fun setRelation(itemId: String, propertyKey: String, targetId: String?) = notAsked()
+    override suspend fun setRelation(itemId: String, propertyKey: String, targetId: String?, over: ShownTarget?) =
+        notAsked()
     override suspend fun link(itemId: String, propertyKey: String, targetId: String) = notAsked()
     override suspend fun unlinkEdge(itemId: String, propertyKey: String, targetId: String) = notAsked()
     override suspend fun unlinkValue(itemId: String, propertyKey: String) = notAsked()

@@ -3,7 +3,7 @@ package cz.alldots.app.presentation
 import androidx.lifecycle.viewModelScope
 import cz.alldots.app.core.AppModuleKey
 import cz.alldots.app.core.FailureKind
-import cz.alldots.app.domain.EditSempProjectAgent
+import cz.alldots.app.domain.ItemTenants
 import cz.alldots.app.domain.LoadSempStatus
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.RetrySempReply
@@ -11,7 +11,9 @@ import cz.alldots.app.domain.RetrySempRun
 import cz.alldots.app.domain.SempProblem
 import cz.alldots.app.domain.SempProblemAction
 import cz.alldots.app.domain.SempProblemSeverity
+import cz.alldots.app.domain.SempProjectTaskRepository
 import cz.alldots.app.domain.SempStatusReport
+import cz.alldots.app.domain.spaceId
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -77,7 +79,7 @@ sealed interface SempStatusEffect {
 
     data class OpenThread(val threadId: String) : SempStatusEffect
 
-    data class OpenProject(val projectId: String) : SempStatusEffect
+    data class OpenProject(val projectId: String, val spaceId: String? = null) : SempStatusEffect
 
     data class OpenMailbox(val mailboxId: String) : SempStatusEffect
 }
@@ -86,7 +88,7 @@ sealed interface SempStatusEffect {
 internal class SempStatusFixes(
     val retryRun: RetrySempRun,
     val retryReply: RetrySempReply,
-    val agent: EditSempProjectAgent
+    val tasks: SempProjectTaskRepository
 )
 
 /**
@@ -100,6 +102,7 @@ class SempStatusViewModel internal constructor(
     private val fixes: SempStatusFixes,
     enabledAppModules: Flow<Set<AppModuleKey>> = emptyFlow(),
     changes: Flow<Unit> = emptyFlow(),
+    private val tenants: ItemTenants = ItemTenants(),
 ) : ScreenViewModel<SempStatusState, SempStatusAction, SempStatusEffect>(SempStatusState()) {
     private var loadJob: Job? = null
     private var report: SempStatusReport? = null
@@ -184,7 +187,7 @@ class SempStatusViewModel internal constructor(
     private suspend fun carryOut(action: SempProblemAction): RepositoryResult<Unit> = when (action) {
         is SempProblemAction.RetryRun -> fixes.retryRun(action.runId)
         is SempProblemAction.RetryPrompt -> fixes.retryReply(action.threadId, action.messageId)
-        is SempProblemAction.DisableHeartbeat -> fixes.agent.setTaskEnabled(action.heartbeatId, false)
+        is SempProblemAction.DisableHeartbeat -> fixes.tasks.setTaskEnabled(action.heartbeatId, false)
         is SempProblemAction.OpenChat,
         is SempProblemAction.OpenThread,
         is SempProblemAction.OpenProject,
@@ -197,7 +200,10 @@ class SempStatusViewModel internal constructor(
             when (action) {
                 is SempProblemAction.OpenChat -> SempStatusEffect.OpenChat(action.threadId, action.messageId)
                 is SempProblemAction.OpenThread -> SempStatusEffect.OpenThread(action.threadId)
-                is SempProblemAction.OpenProject -> SempStatusEffect.OpenProject(action.projectId)
+                is SempProblemAction.OpenProject -> SempStatusEffect.OpenProject(
+                    action.projectId,
+                    action.tenant?.spaceId ?: tenants.of(action.projectId).spaceId,
+                )
                 is SempProblemAction.OpenMailbox -> SempStatusEffect.OpenMailbox(action.mailboxId)
                 else -> null
             }

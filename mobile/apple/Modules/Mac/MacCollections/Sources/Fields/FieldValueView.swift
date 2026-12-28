@@ -41,7 +41,7 @@ struct FieldValueView: View {
                 text
                 Text(verbatim: format.fileSize(byteSize)).foregroundStyle(.secondary).monospacedDigit()
             }
-        case .text, .clock:
+        case .text, .clock, .members:
             text
         }
     }

@@ -127,13 +127,14 @@ internal fun accountKey(session: StoredSession): String =
     hex(sha1("${session.serverUrl}\n${session.token}".encodeToByteArray()))
 
 /** The filters that name the view, in a fixed order; a search and a page cursor are not part of it. */
-internal fun viewKey(view: MailThreadQuery): String = listOf(
+internal fun viewKey(view: MailThreadQuery): String = listOfNotNull(
     "box=${view.box.name}",
     "mailbox=${view.mailboxId.orEmpty()}",
     "folder=${view.folderId.orEmpty()}",
     "project=${view.projectId.orEmpty()}",
     "subprojects=${view.includeSubprojects}",
     "unread=${view.unreadOnly}",
+    view.spaceProject?.let { "space=${it.spaceId}&spaceProject=${it.projectId}" },
 ).joinToString("&")
 
 /** A 64-bit FNV-1a hash of the view key; the file holds the key, so two views never share a file's content. */

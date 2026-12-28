@@ -1,14 +1,14 @@
 import type { Pool } from "pg";
-import { withTransaction } from "../db/pool.js";
+import { assertMemberMayWrite, withTransaction } from "../db/pool.js";
 import { enqueueManualHeartbeatFire } from "./heartbeatAgentTools.js";
 import type { CustomRouteResult, RouteParams, RouteBody, RouteUser } from "../customRoute.js";
 import { requireUuidParam } from "../customRoute.js";
 
 /**
- * `POST /api/heartbeats/:id/trigger`: a person runs an automation now, attributed to the session user
- * with no parent run; the body is not read. Another tenant's id and the id of a heartbeat of the system project of a
- * disabled app module (`hideClosedAppModules`) get the same `not_found` as an unknown one, and enqueue nothing. Every
- * other heartbeat answers as before.
+ * `POST /api/heartbeats/:id/trigger`: a person runs an automation now, attributed to the session user (in a space
+ * the run's actor is the space's owner) with no parent run; the body is not read. Another tenant's id and the id of a
+ * heartbeat of the system project of a disabled app module (`hideClosedAppModules`) get the same `not_found` as an
+ * unknown one, and enqueue nothing. Every other heartbeat answers as before.
  *
  * The check and enqueue share one transaction under the heartbeat's row lock, so a second tap while the
  * first is waiting or running gets `409 heartbeat_running`.
@@ -19,15 +19,16 @@ import { requireUuidParam } from "../customRoute.js";
 export function createTriggerHeartbeatRouteHandler(pool: Pool) {
   return async (ctx: RouteParams & RouteBody & RouteUser): Promise<CustomRouteResult> => {
     const heartbeatId = requireUuidParam(ctx.params, "id");
-    const fired = await withTransaction(pool, (client) =>
-      enqueueManualHeartbeatFire(client, {
+    const fired = await withTransaction(pool, (client) => {
+      assertMemberMayWrite();
+      return enqueueManualHeartbeatFire(client, {
         heartbeatId,
         projectItemId: null,
         trigger: { triggeredByUserId: ctx.identity.user.id },
         refuseWhileActive: true,
         hideClosedAppModules: "person",
-      }),
-    );
+      });
+    });
     return { status: 202, body: { jobKey: fired.jobKey, activeRun: null } };
   };
 }

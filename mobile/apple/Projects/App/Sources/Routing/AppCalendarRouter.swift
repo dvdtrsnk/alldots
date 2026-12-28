@@ -34,10 +34,10 @@ extension AppCalendarRouter: CalendarRouting {
 
     /// Opens Podrobnosti for an event or a task; the other kinds of the calendar (birthdays, holidays, sleep) have
     /// no details sheet.
-    func showDetails(itemId: String, kind: CalendarItemKind, day: String) {
+    func showDetails(itemId: String, kind: CalendarItemKind, day: String, space: String?) {
         switch kind {
-        case .event: context.showDetails(kind: .event, id: itemId, from: .calendar)
-        case .task: context.showDetails(kind: .task, id: itemId, from: .calendar)
+        case .event: context.showDetails(kind: .event, id: itemId, from: .calendar, space: space)
+        case .task: context.showDetails(kind: .task, id: itemId, from: .calendar, space: space)
         case .birthday, .holiday, .sleep, .trace: break
         }
     }

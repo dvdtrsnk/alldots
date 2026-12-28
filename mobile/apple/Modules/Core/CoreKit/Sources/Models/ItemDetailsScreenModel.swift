@@ -17,6 +17,28 @@ public enum ChoicesPhase: Equatable, Sendable {
     case failed
 }
 
+/// What a member's calendar is to a space event: the one it is synced with, a copy that follows it, or a copy that
+/// carries the member's invitation.
+public enum ItemBindingRole: Equatable, Sendable {
+
+    case sourceOfTruth
+    case observer
+    case attendee
+}
+
+/// A calendar a space event is bound to; `member` is the member whose calendar it is, `nil` when the members of the
+/// space could not be named.
+public struct ItemBinding: Equatable, Sendable {
+
+    public let role: ItemBindingRole
+    public let member: MemberView?
+
+    public init(role: ItemBindingRole, member: MemberView?) {
+        self.role = role
+        self.member = member
+    }
+}
+
 /// The Podrobnosti sheet of a task or an event. Times are `HH:mm` and days `yyyy-MM-dd`. A missing `timeFrom` is an
 /// item that lasts all day (`allDay` is only for events). Fields the other kind does not have stay at their empty
 /// value.
@@ -82,25 +104,79 @@ public struct ItemDetailsState: Equatable, Sendable {
     /// A change of an occurrence of a repeating event waits to be told whether it is for this occurrence alone or for
     /// the later ones too.
     public var askingScope: Bool
+    /// The screen is the one of a shared space: no mail, agent, signals, recurrence or habit control.
+    public var inSpace: Bool
+    /// The member can only read the space: the screen offers no create, edit, trash or reorder.
+    public var readOnly: Bool
+    /// The members a task of a space is assigned to, by name; empty for an event and outside a space.
+    public var assignees: [MemberView]
+    /// Who created the item and who last changed it, in a space; nil outside one or when neither is named.
+    public var attribution: Attribution?
+    /// Minutes before the start an event alerts (`nil` for no alert) and minutes of travel before it (`nil` for none);
+    /// of an event of a space, the member's own values, which nobody else sees.
+    public var alertMinutes: Int?
+    public var travelMinutes: Int?
+    /// The member's own answer to an event of a space (`nil` before they gave one) and their private note on it, which
+    /// nobody else sees. Empty for a task and outside a space.
+    public var response: EventResponse?
+    public var privateNote: String
+    /// Whether a task or event of a space is in the member's day, by the rule and their own value; `nil` for an item
+    /// that is not one of a space, which offers no such switch.
+    public var inMyDay: Bool?
+    /// Moving a personal event into a space.
+    public var sharing: EventSharingState
+    /// Merging a personal event into an event of a space that looks like it.
+    public var merge = EventMergeState()
+    /// The calendars the event of a space is bound to, the source of truth first; empty for an event with none.
+    public var bindings: [ItemBinding] = []
+    /// The event has bindings and none follows a calendar as its source of truth any more.
+    public var bindingEnded = false
+    /// The person's answer to the event is sent through their own calendar, where they hold its invitation.
+    public var responseGoesToCalendar = false
+    /// The provider of the calendar deleted or cancelled the event.
+    public var cancelled = false
+    /// The fields the event's calendar holds cannot be edited: a calendar keeps them from the person, or the event of a
+    /// space has not said yet whether one does.
+    public var bindingReadOnly = false
+    /// Why the event's calendar decides; `nil` for a person whose calendar lets them change the event.
+    public var calendarLock: EventLock?
+    /// The member's own values cover the whole series but the occurrences changed on their own.
+    public var ownValuesOfSeries = false
+    /// The server refused a change of the event because it is synced with another member's calendar: the last one, or
+    /// one made before that waited for the server.
+    public var bindingRefused = false
+    /// The server refused a change of the event because its calendar decides about it, also one made before.
+    public var refusal: LockRefusal?
+    /// In a shared project, the person's own people who have no copy there; they are listed after `personChoices`.
+    public var ownPersonChoices: [EntityRef] = []
+    /// The question before a person of the person's own is brought into the shared project.
+    public var bring: BringQuestion?
+    /// The IANA name of the space's time zone, which the sheet's days and times are in; `nil` in the personal tenant
+    /// and when the person's zone is known to be the same.
+    public var timezone: String?
     /// The task this task is a subtask of; `nil` for a task at the top and for an event.
     public var parent: EntityRef?
     /// A task that can have subtasks; a repeating one cannot.
-    public var canHaveSubtasks: Bool
+    public var canHaveSubtasks = false
     /// The tasks below the task, each under its parent; empty until `loadSubtasks` asked for them.
-    public var subtasks: [SubtaskRow]
+    public var subtasks: [SubtaskRow] = []
     /// The calendar of an event.
     public var calendar: EntityRef?
-    /// Minutes before the start an event alerts; `nil` is no alert.
-    public var alertMinutes: Int?
-    /// Minutes of travel before an event; `nil` is none.
-    public var travelMinutes: Int?
     /// The link of an event.
-    public var url: String
+    public var url = ""
     /// Something the person did in the details is being written; without a connection only until the device has queued
     /// it.
-    public var saving: Bool
+    public var saving = false
     /// Why the repeat of a closed occurrence of a repeating task cannot be changed here; `nil` when it can.
     public var repeatLock: RepeatLock?
+    /// Grows whenever another repeat is read, so an editor that is open can name the one it opened with.
+    public var repeatRevision = 0
+    /// Whether the habit switch is offered.
+    public var takesHabitSwitch = true
+    /// Whether the person is reminded of the item: not of a task that is not in their day.
+    public var offersReminder = true
+    /// The move of the item to a project of another tenant.
+    public var move = ItemMoveView()
 
     public init(
         phase: ItemDetailsPhase = .loading,
@@ -143,15 +219,16 @@ public struct ItemDetailsState: Equatable, Sendable {
         sentAnswer: AttendanceReply? = nil,
         repeating: Bool = false,
         askingScope: Bool = false,
-        parent: EntityRef? = nil,
-        canHaveSubtasks: Bool = false,
-        subtasks: [SubtaskRow] = [],
-        calendar: EntityRef? = nil,
+        inSpace: Bool = false,
+        readOnly: Bool = false,
+        assignees: [MemberView] = [],
+        attribution: Attribution? = nil,
         alertMinutes: Int? = nil,
         travelMinutes: Int? = nil,
-        url: String = "",
-        saving: Bool = false,
-        repeatLock: RepeatLock? = nil
+        response: EventResponse? = nil,
+        privateNote: String = "",
+        inMyDay: Bool? = nil,
+        sharing: EventSharingState = EventSharingState()
     ) {
         self.phase = phase
         self.kind = kind
@@ -193,15 +270,16 @@ public struct ItemDetailsState: Equatable, Sendable {
         self.sentAnswer = sentAnswer
         self.repeating = repeating
         self.askingScope = askingScope
-        self.calendar = calendar
+        self.inSpace = inSpace
+        self.readOnly = readOnly
+        self.assignees = assignees
+        self.attribution = attribution
         self.alertMinutes = alertMinutes
         self.travelMinutes = travelMinutes
-        self.url = url
-        self.saving = saving
-        self.repeatLock = repeatLock
-        self.parent = parent
-        self.canHaveSubtasks = canHaveSubtasks
-        self.subtasks = subtasks
+        self.response = response
+        self.privateNote = privateNote
+        self.inMyDay = inMyDay
+        self.sharing = sharing
     }
 }
 
@@ -276,99 +354,6 @@ public struct ItemHistoryEntry: Equatable, Sendable {
         self.time = time
         self.eventName = eventName
     }
-}
-
-public enum ItemDetailsAction: Equatable, Sendable {
-
-    case retry
-    case dismissNotice
-    /// Loads the projects and people a person can pick, once.
-    case loadChoices
-    /// Narrows the projects to pick from to those whose path ("Parent > Child") holds the text, ignoring case.
-    case searchProjects(String)
-    case setTitle(String)
-    case toggleDone
-    /// The quick second tap on the check mark: the task will not be done.
-    case skip
-    case setDescription(String)
-    case setPlace(String)
-    case setFlagged(Bool)
-    /// How a task reminds of itself at its time; an event and a task without a day ignore it.
-    case setReminder(TaskReminder)
-    /// A new day; `nil` removes the day (and so the times) of a task. An event always has a day.
-    case setDate(String?)
-    /// The start switch of a task: on starts at 9:00, off removes start and end.
-    case setTimed(Bool)
-    /// The end switch of a task: on ends half an hour after the start, off removes the end.
-    case setEnded(Bool)
-    case setTimeFrom(String)
-    case setTimeTo(String)
-    /// The all-day switch of an event.
-    case setAllDay(Bool)
-    /// A preset; `custom` is set with `setRepeatRule`.
-    case setRepeat(TaskRepeat)
-    /// A rule the person composed in the custom repeat editor.
-    case setRepeatRule(RepeatRule)
-    /// Moves a repeating task to its next day without keeping this one, unlike `skip` (won't do).
-    case skipOccurrence
-    /// Tracks the repeating task as a habit, or stops; a task that does not repeat starts repeating every day.
-    case setHabit(Bool)
-    /// The last day of a repeating event's series; `nil` repeats it without an end.
-    case setSeriesEnd(String?)
-    /// The answer to `askingScope`: the change waiting for it is for this occurrence alone or the later ones too.
-    case applyScope(CalendarChangeScope)
-    /// The question of `askingScope` was cancelled: the change waiting for it is dropped.
-    case cancelScope
-    /// `nil` is no project.
-    case selectProject(String?)
-    case togglePerson(String)
-    case removeFile(String)
-    /// Stops the project or the people following their source.
-    case unlink(LinkedValue)
-    /// Makes the project or the people follow their source again.
-    case relink(LinkedValue)
-    /// A new start of an event on `date`, at `time` unless it is `nil`; the event lasts as long as it did, past
-    /// midnight and over days too.
-    case setStart(date: String, time: String?)
-    /// A new end of an event on `date`, at `time` unless it is `nil`; it stays after the start. Without a `date` it is
-    /// the first such time after the start, or on the last day of an event of a day or longer.
-    case setEnd(date: String?, time: String?)
-    /// Minutes before its start an event alerts; `nil` is no alert.
-    case setAlert(Int?)
-    /// Minutes of travel before an event; `nil` is none.
-    case setTravel(Int?)
-    /// The link of an event; empty is none.
-    case setUrl(String)
-    /// Puts an event on the calendar.
-    case selectCalendar(String)
-    /// Moves the item to the trash.
-    case delete
-    /// Deletes an occurrence of a repeating event and every later one.
-    case deleteFollowing
-    /// Answers an event's meeting: with `onlyOccurrence` this occurrence of a recurring event alone, else the whole
-    /// meeting. An event that is not recurring is always answered whole.
-    case answerAttendance(AttendanceReply, onlyOccurrence: Bool)
-    /// Invites people to an event's meeting: with `onlyOccurrence` this occurrence of a recurring event alone, else
-    /// all its events. `mailboxId` is the mailbox an event that invites by mail sends the invitations from.
-    case invite([Invitee], onlyOccurrence: Bool, mailboxId: String?)
-    /// Removes the attendee with the address, with `onlyOccurrence` from this occurrence alone.
-    case removeAttendee(address: String, onlyOccurrence: Bool)
-    /// Reads the tasks below the task and keeps following them; details that never ask show none.
-    case loadSubtasks
-    /// A new task below the task, on its day and in its project; a blank title adds nothing.
-    case addSubtask(String)
-    /// Finishes a task below the task, or opens a closed one again.
-    case toggleSubtask(taskId: String)
-    /// Opens the People item of an attendee.
-    case openPerson(String)
-}
-
-public enum ItemDetailsEffect: Equatable, Sendable {
-
-    /// The item is in the trash: the sheet closes.
-    case deleted
-    /// Shows the People item `personId`.
-    case showPerson(personId: String)
 }
 
 public typealias ItemDetailsScreenModel = ScreenModel<ItemDetailsState, ItemDetailsAction, ItemDetailsEffect>

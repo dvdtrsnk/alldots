@@ -9,6 +9,10 @@ struct CollectionAppearance: Equatable {
     // MARK: - Properties
     let databaseKey: String?
     let color: String?
+    /// The tenant of the page.
+    var spaceId: String? = nil
+    /// The rows that are copies of health records, by item id.
+    var sharedRecords: [String: SharedRecord] = [:]
 
     // MARK: - Drawing
     var baseTint: Color { Color(macHex: color) ?? Theme.Colors.appAccent }
@@ -29,9 +33,23 @@ struct CollectionAppearance: Equatable {
         )
     }
 
+    /// The second line of `row`: whose the record is, when it is somebody else's, and what it is.
+    func subtitle(of row: CollectionRow) -> String {
+        [owner(of: row), FieldFormat().subtitle(row.subtitle)]
+            .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " \u{00B7} ")
+    }
+
+    /// Whom the health record of `row` belongs to, when it is somebody else.
+    func owner(of row: CollectionRow) -> String? {
+        sharedRecords[row.id].flatMap { $0.mine ? nil : $0.displayName }
+    }
+
     func sempTarget(of row: CollectionRow) -> SempTarget {
-        let meta = FieldFormat().subtitle(row.subtitle)
-        return .item(id: row.id, title: row.title, databaseKey: databaseKey, meta: meta.isEmpty ? nil : meta)
+        let meta = subtitle(of: row)
+        return .item(
+            id: row.id, title: row.title, databaseKey: databaseKey, meta: meta.isEmpty ? nil : meta,
+            spaceId: itemTenant(row.spaceId, databaseKey: databaseKey, in: spaceId)
+        )
     }
 }
 

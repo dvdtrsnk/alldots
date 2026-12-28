@@ -49,12 +49,12 @@ export {
   deleteRelationWithClient,
   createRelationWithClient,
   setRelationWithClient,
-  type SetRelationInput,
   type CreateRelationInput,
   type UpdateRelationInput,
   type DeleteRelationInput,
   type RelationEdge,
 } from "./chokePoint/relationOps.js";
+export type { SetRelationInput } from "./chokePoint/relationEdgeContext.js";
 export {
   computeDestructiveResourceProjection,
   type ResourceSnapshot,
@@ -67,7 +67,7 @@ export { propertyDeleteWithClient } from "./chokePoint/propertyOps.js";
 export { viewDeleteWithClient } from "./chokePoint/viewOps.js";
 export { computeDeleteImpact, type DeleteImpact } from "./trash/deleteImpact.js";
 export { itemDeleteWithClient } from "./chokePoint/itemTrash.js";
-export { SYSTEM_WRITER, type WriterIdentity, type WriterKind } from "./chokePoint/writerKind.js";
+export * from "./chokePoint/exports.js";
 export {
   assertAgentDatabaseAccess,
   PERSON_READER,
@@ -128,7 +128,6 @@ export {
   createHeartbeatFireAgentTask,
   resolveModuleRuleKinds,
 } from "./scheduler/sweep.js";
-
 export {
   ROLLUP_AGGREGATIONS,
   parseRollupConfig,
@@ -277,6 +276,7 @@ export {
   createTranscriptEventCard,
   matchTranscriptToEvent,
   readEventRecommendationContext,
+  recordingOverlapsSharedEvent,
   type AmbiguousTranscriptEventMatch,
   type EventRecommendation,
   type EventRecommendationContext,
@@ -305,7 +305,7 @@ export { seedTenDatabasesInTransaction, type TenDatabases } from "./seed/seedTen
 export { manifest as systemDatabasesModuleManifest } from "./seed/systemDatabasesModuleManifest.js";
 export * from "./systemSettings.js";
 export * from "./calendarTime.js";
-export { createCoreTaskList, createApiCoreTaskList, CORE_CRONTAB } from "./worker.js";
+export { createCoreTaskList, createApiCoreTaskList, CORE_CRONTAB, setSharedMailRuntime } from "./worker.js";
 export { createAgentTaskList, noopAgentQueueTask, type AgentQueueTaskHandler } from "./agentWorker.js";
 export {
   mergeModuleTaskListForAffinity,
@@ -445,7 +445,6 @@ export {
   type GraphNotificationOutcome,
 } from "./mail/graphWebhookNotifications.js";
 export * from "./realtimeHook.js";
-
 export { createDocStore, type DocStore, type DocVersion } from "./docs/docStore.js";
 export type { BlockInput, BlockData } from "./docs/blocks.js";
 export { assertValidBlockInput } from "./docs/assertValidBlockInput.js";
@@ -620,6 +619,8 @@ export {
   type ProposalRelationCatalogEntry,
 } from "./inbox/proposalWorkspaceContext.js";
 export { buildTargetCatalog, type TargetCatalog } from "./inbox/proposalTargetCatalog.js";
+export { SPACE_CONFIRM_DATABASES } from "./inbox/proposalSpaceFit.js";
+export { readOwnSharedProjects, type OwnSharedProjectEntry } from "./projects/ownSharedProjects.js";
 export {
   MAX_PROPOSAL_OPERATIONS,
   listOpenRecognitionTargets,
@@ -632,11 +633,9 @@ export * from "./inbox/inboxAttachmentMetadata.js";
 export * from "./inbox/inboxVoiceNote.js";
 export * from "./inbox/attachmentExtraction.js";
 export { proposeRecipe, type RecipeProposalPorts } from "./inbox/recipeExtraction.js";
-export { CALENDAR_MODULE_ID } from "./calendar/calendarModuleId.js";
+export * from "./calendar/calendarSurface.js";
 export { manifest as calendarModuleManifest, createCalendarTimelineTool } from "./calendar/calendarModuleManifest.js";
-export { manifest as recipesModuleManifest } from "./recipes/recipesModuleManifest.js";
-export { manifest as sleepModuleManifest } from "./sleep/sleepModuleManifest.js";
-export { manifest as appBlockingModuleManifest } from "./appBlocking/appBlockingModuleManifest.js";
+export * from "./moduleManifestExports.js";
 export {
   resolveSleepNights,
   type ResolvedSleepNight,
@@ -647,6 +646,7 @@ export {
 } from "./sleep/resolveSleepNights.js";
 export { createCalendarTimelineRouteHandler } from "./calendar/timelineRouteHandler.js";
 export { createCalendarAgendaRouteHandler } from "./calendar/agendaRouteHandler.js";
+export { CALENDAR_FEED_PATH_PREFIX, serveSpaceCalendarFeed } from "./calendar/spaceCalendarFeed.js";
 export { createRemindersFeedRouteHandler } from "./calendar/remindersFeedRouteHandler.js";
 export { createCalendarCancellationImpactRouteHandler } from "./calendar/cancellationImpactRouteHandler.js";
 export { createRespondToInvitationRouteHandler } from "./calendar/invitationRouteHandlers.js";
@@ -721,17 +721,15 @@ export {
   type SyncMcpServerToolsResult,
 } from "./mcp/mcpSync.js";
 export { suggestMcpToolLabels } from "./mcp/mcpToolLabelSuggestion.js";
+export {
+  copyMcpServerToSpace,
+  type CopyMcpServerToSpaceInput,
+  type CopyMcpServerToSpaceResult,
+} from "./mcp/mcpServerSpaceCopy.js";
 export { getGrantedMcpAgentTools, type McpAgentToolProjection } from "./mcp/mcpAgentTools.js";
 export { resolveGrantedMcpTool, type McpToolInvocationTarget } from "./mcp/mcpToolInvocation.js";
-export {
-  type McpToolGrantForProject,
-  type McpToolGrantServerState,
-  type ReclassifyMcpToolInput,
-  countEffectiveMcpGrants,
-  listMcpToolGrantsForProject,
-  setProjectMcpGrantForAgentPage,
-  reclassifyMcpTool,
-} from "./mcp/mcpAgentPageGrants.js";
+// The module exports only the route-facing reads and wrappers; publicSurface.test.ts pins the runtime names.
+export * from "./mcp/mcpAgentPageGrants.js";
 export {
   type ApprovalDescription,
   type BreaksLinkEntry,
@@ -817,13 +815,15 @@ export {
   seedProjectAgentGuidanceFromLegacyText,
 } from "./projectAgentGuidance/legacyAgentsConversion.js";
 export { seedSystemProjectAgentGuidance } from "./projectAgentGuidance/seedSystemProjectAgentGuidance.js";
-
 export { RETENTION_DAYS, purgeExpiredTrash, handleItemTrashPurgeSweepTask } from "./trash/purgeExpiredTrash.js";
 export { purgeExpiredArchivedDatabases } from "./trash/purgeArchivedDatabases.js";
 export { forEachActiveTenant } from "./tenancy/forEachActiveTenant.js";
-export { provisionTenant } from "./tenancy/provisionTenant.js";
+export * from "./tenancy/provisioning.js";
+export * from "./projectTransfer/exports.js";
 export { acceptInvitation } from "./tenancy/acceptInvitation.js";
 export { getUserTenantBinding } from "./tenancy/tenantsStore.js";
+export { getActiveMembership, lockActiveMembership, listActiveSpaceMemberships } from "./tenancy/membershipsStore.js";
+export { getSpaceProject } from "./tenancy/spaceProfilesStore.js";
 export * from "./tenancy/accountsAdminStore.js";
 export * from "./tenancy/deleteAccount.js";
 export * from "./tenancy/profileAccountSummary.js";
@@ -860,11 +860,9 @@ export { filterRecognitionCandidates, RECOGNITION_TARGETS } from "./inbox/inboxR
 export { createMailContactsRouteHandler } from "./mail/mailContactsRoute.js";
 export { MailAttachmentTooLargeError, MailDraftAlreadySentError, MailDraftNotEditableError } from "./mail/draft.js";
 export * from "./mail/mailDraftRouteHandlers.js";
-export {
-  createMailThreadDetailRouteHandler,
-  createMailThreadListRouteHandler,
-  createMailThreadReadRouteHandler,
-} from "./mail/mailThreadRoutes.js";
+export * from "./mail/mailThreadRoutes.js";
+export * from "./mail/mailThreadSpaceProjectRoutes.js";
+export * from "./mail/mailThreadSpaceCopyRoutes.js";
 
 export { getSelfPersonId, setSelfPersonId } from "./selfPerson.js";
 export {
@@ -921,7 +919,6 @@ export { enqueueSempThreadTitleIfFirst, handleSempThreadTitle } from "./semp/sem
 export { buildSempReplySummary, type SempReplySummary } from "./semp/sempReplySummary.js";
 export { projectSempReplySteps, type SempReplyStep } from "./semp/sempReplySteps.js";
 export { classifySempTurnFailure, renderSempReplyFailure } from "./semp/sempReplyErrors.js";
-export { projectSempReplyChanges, type SempReplyChange } from "./semp/sempReplyChanges.js";
 
 export * from "./agentTools/moduleAgentTools.js";
 export { describeModuleToolFailure } from "./agentTools/describeModuleToolFailure.js";
@@ -942,3 +939,4 @@ export { readRecordingRequest, recordRecordingIntake } from "./transcription/rec
 export { createLibraryMetadataFetcher } from "./library/libraryMetadataFetcher.js";
 
 export * from "./inbox/inboxAgentTools.js";
+export * from "./sharedProjectSurface.js";

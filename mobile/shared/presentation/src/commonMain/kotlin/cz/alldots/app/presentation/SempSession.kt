@@ -2,6 +2,7 @@ package cz.alldots.app.presentation
 
 import cz.alldots.app.domain.SempRefInput
 import cz.alldots.app.domain.SempRefKind
+import cz.alldots.app.domain.Tenant
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -43,6 +44,8 @@ data class SempTarget(
     val databaseId: String?,
     val mailThreadId: String?,
     val runId: String?,
+    /** The space the object is in; `null` for the person's own. */
+    val spaceId: String? = null,
 ) {
     /** The [SempAttachment.key] this object is staged under; `null` when it cannot be sent. */
     val attachmentKey: String? get() = toRef()?.let { "${it.kind}:${it.id}" }
@@ -99,6 +102,14 @@ class SempSession {
 
 private fun SempTarget.toRef(): SempRefInput? = when (kind) {
     SempTargetKind.RUN -> runId?.let { SempRefInput(SempRefKind.AGENT_RUN, it, null) }
-    SempTargetKind.MAIL -> mailThreadId?.let { SempRefInput(SempRefKind.MAIL_THREAD, it, null) }
-    else -> itemId?.let { SempRefInput(SempRefKind.ITEM, it, databaseId) }
+    // A conversation of a project's mail has no thread of the person's mail: it is handed over as its item.
+    SempTargetKind.MAIL -> mailThreadId?.let { SempRefInput(SempRefKind.MAIL_THREAD, it, null) } ?: itemRef()
+    SempTargetKind.TASK, SempTargetKind.EVENT, SempTargetKind.INBOX, SempTargetKind.JOURNAL,
+    SempTargetKind.PROJECT, SempTargetKind.PERSON, SempTargetKind.COMPANY, SempTargetKind.FILE,
+    SempTargetKind.NOTE, SempTargetKind.RECORDING, SempTargetKind.FINANCE, SempTargetKind.HEALTH,
+    SempTargetKind.RECIPE, SempTargetKind.BOOK, SempTargetKind.MOVIE, SempTargetKind.OTHER -> itemRef()
+}
+
+private fun SempTarget.itemRef(): SempRefInput? = itemId?.let {
+    SempRefInput(SempRefKind.ITEM, it, databaseId, spaceId?.let(Tenant::Space) ?: Tenant.Personal)
 }

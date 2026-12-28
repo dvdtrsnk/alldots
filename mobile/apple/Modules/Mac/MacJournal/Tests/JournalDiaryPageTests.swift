@@ -112,10 +112,52 @@ final class JournalDiaryPageTests: XCTestCase {
         }
     }
 
+    // MARK: - Shared projects
+    func testTheTargetOfACapturedItemAndTheOrderOfTheEventsNameTheirTenant() async throws {
+        let diary = ScriptedJournalScreenModel(state: state(on: "2026-12-22", today: "2026-12-22"))
+        let shell = RecordingMacNavigator()
+        show(diary, navigator: shell.navigator)
+        try await wait { diary.observations == 1 }
+        diary.emit(.openItem(itemId: "t", databaseKey: "tasks", spaceId: "s"))
+        diary.emit(.openItem(itemId: "u", databaseKey: "tasks", spaceId: nil))
+        try await wait { shell.calls.count == 2 }
+        let opened: [MacDestination] = [
+            .item(id: "t", databaseKey: "tasks", spaceId: "s"), .item(id: "u", databaseKey: "tasks")
+        ]
+        XCTAssertEqual(shell.calls, opened.map { .open($0, $0.naturalDisposition) })
+        XCTAssertEqual(
+            [JournalEvent(id: "a", title: "A", spaceId: "s"), JournalEvent(id: "b", title: "B")].map(\.destination),
+            [.item(kind: .event, id: "a", spaceId: "s"), .item(kind: .event, id: "b")]
+        )
+    }
+
+    func testTheProjectsThatCouldNotBeReadAreNamedWithTheEventsFoldedAndOpen() async throws {
+        let key = "journal.events.isOpen"
+        let before = UserDefaults.standard.object(forKey: key)
+        defer { UserDefaults.standard.set(before, forKey: key) }
+        var content = state(on: "2026-12-22", today: "2026-12-22")
+        content.unavailableProjects = ["Cottage"]
+        XCTAssertEqual(content.content?.unavailableProjects, ["Cottage"])
+        for isOpen in [false, true] {
+            UserDefaults.standard.set(isOpen, forKey: key)
+            show(ScriptedJournalScreenModel(state: content))
+            window?.orderFrontRegardless()
+            try await wait { identifiers(of: window?.contentView).contains(MacJournalIdentifiers.eventsUnavailable) }
+        }
+    }
+
+    private func identifiers(of view: NSView?) -> Set<String> {
+        func walk(_ element: AnyObject) -> [AnyObject] {
+            [element] + (element.accessibilityChildren?() ?? []).flatMap { walk($0 as AnyObject) }
+        }
+        return Set((view.map { walk($0) } ?? []).compactMap { $0.accessibilityIdentifier?() })
+    }
+
     // MARK: - Helpers
     private func show(
         _ diary: ScriptedJournalScreenModel, capture: ScriptedInboxCaptureScreenModel? = nil,
         ref: JournalPageRef? = nil, midnightRetry: Duration = .seconds(330),
+        navigator: MacNavigator? = nil,
         onNote: @escaping @MainActor (String) -> Void = { _ in }
     ) {
         let models = ScriptedScreenModelFactory()
@@ -127,6 +169,7 @@ final class JournalDiaryPageTests: XCTestCase {
         }
         let page = JournalDiaryPage(ref: ref, models: models, midnightRetry: midnightRetry)
             .environment(\.screenModels, models)
+            .environment(\.macNavigator, navigator ?? RecordingMacNavigator().navigator)
         let window = NSWindow(
             contentRect: CGRect(x: 0, y: 0, width: 900, height: 600), styleMask: [], backing: .buffered, defer: false
         )

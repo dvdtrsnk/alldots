@@ -76,7 +76,16 @@ extension SharedTranscriptScreenModel {
             player: player(state.player),
             working: state.working,
             writeFailure: state.writeFailure.map(Failed.init),
-            readable: state.readable
+            readable: state.readable,
+            inSpace: state.inSpace,
+            readOnly: state.readOnly,
+            picker: state.picker.map(projectPicker),
+            move: CoreKit.ItemMoveView(state.move),
+            canSetProject: state.canSetProject,
+            ownCandidates: state.ownCandidates.map {
+                TranscriptCandidateRow(personId: $0.personId, name: $0.name, current: $0.current)
+            },
+            bring: state.bring.map(CoreKit.BringQuestion.init)
         )
     }
 
@@ -111,8 +120,31 @@ extension SharedTranscriptScreenModel {
         }
     }
 
+    private static func projectPicker(_ picker: SharedSDK.TranscriptProjectPicker) -> TranscriptProjectPicker {
+        TranscriptProjectPicker(projects: picker.projects.map(ProjectRef.init), phase: projectsPhase(picker.phase))
+    }
+
+    private static func projectsPhase(_ phase: SharedSDK.TranscriptProjectsPhase) -> TranscriptProjectsPhase {
+        switch phase {
+        case .loading: .loading
+        case .ready: .ready
+        case .error: .error
+        }
+    }
+
+    private static func projectAction(_ action: TranscriptProjectAction) -> any SharedSDK.TranscriptAction {
+        switch action {
+        case .openPicker: SharedSDK.TranscriptActionProjectOpenPicker.shared
+        case .retry: SharedSDK.TranscriptActionProjectRetry.shared
+        case .pick(let projectId): SharedSDK.TranscriptActionProjectPick(projectId: projectId)
+        case .closePicker: SharedSDK.TranscriptActionProjectClosePicker.shared
+        case .confirmMove: SharedSDK.TranscriptActionProjectConfirmMove.shared
+        case .dismissMove: SharedSDK.TranscriptActionProjectDismissMove.shared
+        }
+    }
+
     private static func contextItem(_ item: SharedSDK.TranscriptContextItem) -> TranscriptContextItem {
-        TranscriptContextItem(id: item.id, name: item.name, inherited: item.inherited)
+        TranscriptContextItem(id: item.id, name: item.name, inherited: item.inherited, isShared: item.isShared)
     }
 
     private static func actionRow(_ row: SharedSDK.TranscriptActionRow) -> TranscriptActionRow {
@@ -150,6 +182,8 @@ extension SharedTranscriptScreenModel {
         )
     }
 
+    // One case for each action of the screen; a helper would need a `default` that hides a new one.
+    // swiftlint:disable:next cyclomatic_complexity
     static func action(_ action: TranscriptAction) -> any SharedSDK.TranscriptAction {
         switch action {
         case .retry: SharedSDK.TranscriptActionRetry.shared
@@ -161,12 +195,16 @@ extension SharedTranscriptScreenModel {
         case .cycleRate: SharedSDK.TranscriptActionPlayerCycleRate.shared
         case .openSpeakerMenu(let speaker): SharedSDK.TranscriptActionSpeakerOpenMenu(speaker: speaker)
         case .closeSpeakerMenu: SharedSDK.TranscriptActionSpeakerCloseMenu.shared
+        case .searchOwnPeople(let text): SharedSDK.TranscriptActionSpeakerSearchOwnPeople(text: text)
         case .assignSpeaker(let personId): SharedSDK.TranscriptActionSpeakerAssign(personId: personId)
         case .addTask(let itemId): SharedSDK.TranscriptActionAddTask(itemId: Int32(itemId))
         case .follow(let itemId): SharedSDK.TranscriptActionFollow(itemId: Int32(itemId))
         case .undo(let itemId): SharedSDK.TranscriptActionUndo(itemId: Int32(itemId))
+        case .project(let action): projectAction(action)
         case .openEvent: SharedSDK.TranscriptActionOpenEvent.shared
         case .dismissFailure: SharedSDK.TranscriptActionDismissFailure.shared
+        case .confirmBring: SharedSDK.TranscriptActionConfirmBring.shared
+        case .dismissBring: SharedSDK.TranscriptActionDismissBring.shared
         }
     }
 

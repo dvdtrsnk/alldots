@@ -20,7 +20,7 @@ final class UnknownAppSceneTests: XCTestCase {
     @MainActor
     func testTheScreenShowsItsButtonsForTheNameTheIntentAskedForAndCloseEndsIt() async throws {
         let presenter = UnknownAppPresenter()
-        let window = try SceneWindow()
+        let window = try SceneWindow(closedAfter: self)
         try await window.show(Host(presenter: presenter))
         XCTAssertFalse(window.presentsSheet, "Nothing is shown until an app is asked for")
 

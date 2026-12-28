@@ -14,7 +14,7 @@ extension CalendarBoard {
     func open(_ item: CalendarItem, _ disposition: MacDisposition?) {
         guard item.hasDetails else { return }
         isOpen = false
-        open(.item(kind: item.isTask ? .task : .event, id: item.id), disposition)
+        open(.item(kind: item.isTask ? .task : .event, id: item.id, spaceId: item.spaceId), disposition)
     }
 
     /// Deletes at once, as the system Calendar does, and undo brings it back; an occurrence of a repeating event asks
@@ -38,7 +38,7 @@ extension CalendarBoard {
     }
 
     func copy(_ item: CalendarItem, cutting: Bool) {
-        guard item.editable, item.kind == .event || item.kind == .task else { return }
+        guard cutting ? item.editable : item.copyable, item.kind == .event || item.kind == .task else { return }
         send(.edit(cutting ? .cut(itemId: item.id) : .copy(itemId: item.id)))
     }
 
@@ -65,7 +65,7 @@ extension CalendarBoard {
 
     func canEdit(_ command: CalendarEditCommand) -> Bool {
         guard command != .paste else { return state.clipboard != nil }
-        return selectedItem.map { $0.editable && $0.hasDetails } ?? false
+        return selectedItem.map { (command == .copy ? $0.copyable : $0.editable) && $0.hasDetails } ?? false
     }
 
     func duplicate(_ item: CalendarItem) {
@@ -189,6 +189,13 @@ extension CalendarBoard {
     }
 
     private func fill(_ menu: NSMenu, with item: CalendarItem, on day: CalDay) {
+        // An event whose calendar decides says why it cannot be moved or removed.
+        if let lock = item.calendarLock {
+            let reason = NSMenuItem(title: lock.macText, action: nil, keyEquivalent: "")
+            reason.isEnabled = false
+            menu.addItem(reason)
+            menu.addItem(.separator())
+        }
         if item.hasDetails {
             menu.add("calendar.menu.showDetails") { [weak self] in
                 self?.select(item, on: day, opens: true)
@@ -198,7 +205,7 @@ extension CalendarBoard {
             if item.kind == .event {
                 menu.add("calendar.menu.openMeeting") { [weak self] in
                     self?.isOpen = false
-                    self?.open(.meeting(eventId: item.id), .current)
+                    self?.open(.meeting(eventId: item.id, spaceId: item.spaceId), .current)
                 }
             }
         }
@@ -217,8 +224,12 @@ extension CalendarBoard {
             menu.addItem(.separator())
             menu.add("calendar.menu.askSemp") { [weak self] in self?.askSemp(target) }
         }
-        guard item.editable, item.kind == .event || item.kind == .task else { return }
+        guard item.copyable, item.kind == .event || item.kind == .task else { return }
         menu.addItem(.separator())
+        guard item.editable else {
+            menu.add("calendar.menu.copy", key: "c") { [weak self] in self?.copy(item, cutting: false) }
+            return
+        }
         menu.add("calendar.menu.cut", key: "x") { [weak self] in self?.copy(item, cutting: true) }
         menu.add("calendar.menu.copy", key: "c") { [weak self] in self?.copy(item, cutting: false) }
         menu.add("calendar.menu.duplicate", key: "d") { [weak self] in self?.duplicate(item) }

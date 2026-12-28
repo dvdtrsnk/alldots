@@ -147,11 +147,14 @@ enum WorkFormatting {
     }
 
     // MARK: - Dates
-    /// The date of the `yyyy-MM-dd` day; nil when it is no day.
+    /// The date of the `yyyy-MM-dd` day, which is Gregorian whatever `calendar` is, in the time zone of `calendar`; nil
+    /// when it is no day.
     static func date(_ day: String, calendar: Calendar) -> Date? {
         let numbers = day.split(separator: "-").compactMap { Int($0) }
         guard numbers.count == 3 else { return nil }
-        return calendar.date(from: DateComponents(year: numbers[0], month: numbers[1], day: numbers[2]))
+        var gregorian = IsoDay.calendar
+        gregorian.timeZone = calendar.timeZone
+        return gregorian.date(from: DateComponents(year: numbers[0], month: numbers[1], day: numbers[2]))
     }
 
     /// The days from `today` to `day`: positive when `day` is later; nil when either is no day.

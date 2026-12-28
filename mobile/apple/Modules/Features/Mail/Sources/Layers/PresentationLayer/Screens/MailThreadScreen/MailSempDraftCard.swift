@@ -54,6 +54,7 @@ private extension MailSempDraftCard {
                     .font(.footnote)
                     .foregroundStyle(Theme.Colors.secondaryText)
             }
+            MailSeenInLine(projects: state.seenIn)
             TextEditor(text: $text)
                 .frame(minHeight: 140)
                 .scrollContentBackground(.hidden)

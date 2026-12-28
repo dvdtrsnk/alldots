@@ -329,6 +329,38 @@ async function findForeignKeyViolations(client: Queryable): Promise<TenancyViola
   }));
 }
 
+/**
+ * A user bound to a tenant that is not `personal`, or a personal tenant whose user lacks the active owner
+ * membership. Only counts are reported, never row content.
+ */
+async function findPersonalTenantViolations(client: Queryable): Promise<TenancyViolation[]> {
+  const { rows } = await client.query<{ bound_to_space: string; without_owner_membership: string }>(
+    `SELECT count(*) FILTER (WHERE t.kind <> 'personal')::text AS bound_to_space,
+            count(*) FILTER (WHERE t.kind = 'personal' AND NOT EXISTS (
+              SELECT 1 FROM tenant_memberships m
+               WHERE m.tenant_id = u.tenant_id AND m.user_id = u.id AND m.role = 'owner' AND m.state = 'active'
+            ))::text AS without_owner_membership
+       FROM users u JOIN tenants t ON t.id = u.tenant_id`,
+  );
+  const row = rows[0];
+  const violations: TenancyViolation[] = [];
+  if (row && row.bound_to_space !== "0") {
+    violations.push({
+      invariant: "personalTenant",
+      object: "users",
+      detail: `${row.bound_to_space} user(s) are bound to a tenant that is not personal`,
+    });
+  }
+  if (row && row.without_owner_membership !== "0") {
+    violations.push({
+      invariant: "personalTenant",
+      object: "tenant_memberships",
+      detail: `${row.without_owner_membership} personal tenant(s) lack their user's active owner membership`,
+    });
+  }
+  return violations;
+}
+
 export async function findTenancyViolations(client: Queryable): Promise<TenancyViolation[]> {
   const checks = [
     findClassificationViolations,
@@ -339,6 +371,7 @@ export async function findTenancyViolations(client: Queryable): Promise<TenancyV
     findItemForeignKeyViolations,
     findDefinerFunctionViolations,
     findForeignKeyViolations,
+    findPersonalTenantViolations,
   ];
   const violations: TenancyViolation[] = [];
   for (const check of checks) {

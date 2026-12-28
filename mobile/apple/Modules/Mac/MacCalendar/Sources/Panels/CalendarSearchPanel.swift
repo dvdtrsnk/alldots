@@ -46,6 +46,7 @@ struct CalendarSearchPanel: View {
             .frame(height: 34)
             CalendarLine()
             content
+            if !state.unavailableSpaces.isEmpty { CalendarUnavailableLine(names: state.unavailableSpaces) }
         }
         .frame(width: Self.width)
         .task(id: query) { store.send(.search(query)) }
@@ -133,7 +134,9 @@ struct CalendarSearchPanel: View {
     /// Goes to the day of the entry and selects it there.
     private func show(_ entry: CalendarAgendaEntry, on key: String) {
         guard let day = CalDay(key: key) else { return }
-        board.show(CalendarWanted(kind: entry.kind == .event ? .event : .task, id: entry.id, day: day))
+        board.show(CalendarWanted(
+            kind: entry.kind == .event ? .event : .task, id: entry.id, day: day, spaceId: entry.spaceId
+        ))
     }
 }
 

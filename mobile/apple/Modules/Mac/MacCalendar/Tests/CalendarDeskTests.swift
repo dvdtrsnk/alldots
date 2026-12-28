@@ -76,6 +76,62 @@ final class CalendarDeskTests: XCTestCase {
         XCTAssertEqual(board.sentItems.first?.title, "Trip")
     }
 
+    // MARK: - Moving to another project
+    func testAnItemThatMovedToAnotherTenantGetsANewEditorAndTheOldOneStillWritesWhatWasTyped() {
+        let (desk, board) = page()
+        let (old, model) = editor(on: desk, board: board)
+        old.binding(.title).wrappedValue = "Dinner"
+        XCTAssertTrue(desk.editor(for: "k", in: board) === old)
+        XCTAssertNil(desk.editor(for: "k", in: board, spaceId: "s"))
+        desk.release(old)
+        XCTAssertEqual(model.actions, [.setTitle("Dinner")])
+    }
+
+    func testAClosedPopoverIsKeptWhileItsMoveAsksAndCancellingChangesNothing() async {
+        let (desk, board) = page()
+        let (editor, model) = editor(on: desk, board: board)
+        await wait { model.observations > 0 }
+        var asks = details()
+        asks.move = ItemMoveView(failure: .unavailable)
+        model.publish(asks)
+        await wait { board.asking === editor }
+        desk.release(editor)
+        try? await Task.sleep(for: .milliseconds(300))
+        XCTAssertTrue(board.asking === editor)
+        XCTAssertTrue(desk.hasWork)
+        XCTAssertEqual(model.actions, [])
+        model.publish(details())
+        await wait { board.asking == nil && !desk.hasWork }
+    }
+
+    func testAClosedPopoverIsLetGoWhileItsMoveIsOnlyPrepared() async {
+        let (desk, board) = page()
+        let (editor, model) = editor(on: desk, board: board)
+        await wait { model.observations > 0 }
+        var preparing = details()
+        preparing.move = ItemMoveView(preparing: true)
+        model.publish(preparing)
+        await wait { editor.store.state.move.preparing }
+        desk.release(editor)
+        await wait { !desk.hasWork }
+    }
+
+    func testAQuestionWithoutACalendarPageIsDismissedAndTheAppCanEnd() async {
+        let (desk, board) = page()
+        let (_, model) = editor(on: desk, board: board)
+        await wait { model.observations > 0 }
+        var asks = details()
+        asks.move = ItemMoveView(failure: .unavailable)
+        model.publish(asks)
+        await wait { board.asking != nil }
+        desk.leave(board)
+        await wait { model.actions.contains(.dismissMove) }
+        let finishing = Task { await desk.finish() }
+        model.publish(details())
+        let isDone = await finishing.value
+        XCTAssertTrue(isDone)
+    }
+
     // MARK: - End of the session
     func testNothingIsWrittenAskedOrToldAfterTheSessionEnded() async throws {
         let (desk, board) = page()
@@ -176,9 +232,11 @@ private extension CalendarDeskTests {
     }
 
     func details(title: String = "Lunch", isAsking: Bool = false, isSaving: Bool = false) -> ItemDetailsState {
-        ItemDetailsState(
-            phase: .content, kind: .event, title: title, repeating: true, askingScope: isAsking, saving: isSaving
+        var state = ItemDetailsState(
+            phase: .content, kind: .event, title: title, repeating: true, askingScope: isAsking
         )
+        state.saving = isSaving
+        return state
     }
 
     func wait(until condition: () -> Bool) async {

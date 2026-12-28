@@ -1,11 +1,12 @@
 import Foundation
 
-/// The three lists of the Tasks screen.
+/// The lists of the Tasks screen; `assignedToMe` is the one of a shared space, beside `all`.
 public enum TasksTab: Equatable, Hashable, Codable, Sendable, CaseIterable {
 
     case today
     case planned
     case all
+    case assignedToMe
 }
 
 /// The groups of a task list, by the day the task is on.
@@ -83,6 +84,18 @@ public struct TaskRow: Equatable, Sendable, Identifiable {
     public let nestTargets: [String]
     /// The task is a subtask and can move one level up.
     public let canOutdent: Bool
+    /// The space a task of a shared space is in; `nil` for a personal task.
+    public let spaceId: String?
+    /// The task is a viewer's in its space: it does not change.
+    public let readOnly: Bool
+    /// Tasks with the same key can be below one another; `nil` for one that keeps its place in its tree.
+    public let treeKey: String?
+    /// The task can be deleted from the list it is shown in.
+    public let canDelete: Bool
+    /// The row's project is the root of a shared one.
+    public let projectShared: Bool
+    /// Who a task of a shared project is assigned to, as far as the members list named them.
+    public let assignees: [MemberView]
 
     public init(
         id: String,
@@ -109,7 +122,13 @@ public struct TaskRow: Equatable, Sendable, Identifiable {
         hasSubtasks: Bool = false,
         canIndent: Bool = false,
         nestTargets: [String] = [],
-        canOutdent: Bool = false
+        canOutdent: Bool = false,
+        spaceId: String? = nil,
+        readOnly: Bool = false,
+        treeKey: String? = "",
+        canDelete: Bool = true,
+        projectShared: Bool = false,
+        assignees: [MemberView] = []
     ) {
         self.id = id
         self.title = title
@@ -136,6 +155,12 @@ public struct TaskRow: Equatable, Sendable, Identifiable {
         self.canIndent = canIndent
         self.nestTargets = nestTargets
         self.canOutdent = canOutdent
+        self.spaceId = spaceId
+        self.readOnly = readOnly
+        self.treeKey = treeKey
+        self.canDelete = canDelete
+        self.projectShared = projectShared
+        self.assignees = assignees
     }
 }
 
@@ -175,16 +200,29 @@ public struct TaskFilterOption: Equatable, Sendable, Identifiable {
     /// The names above the project, the top-level project's first, so two projects of one name under different
     /// parents are told apart by their path.
     public let ancestors: [String]
+    /// The shared space the project lives in; `nil` for the person's own tenant.
+    public let spaceId: String?
+    public let isShared: Bool
 
     /// The names from the top-level project down to this one, itself last.
     public var path: [String] { ancestors + [title] }
 
-    public init(id: String, title: String, color: String? = nil, count: Int, ancestors: [String] = []) {
+    public init(
+        id: String,
+        title: String,
+        color: String? = nil,
+        count: Int,
+        ancestors: [String] = [],
+        spaceId: String? = nil,
+        isShared: Bool = false
+    ) {
         self.id = id
         self.title = title
         self.color = color
         self.count = count
         self.ancestors = ancestors
+        self.spaceId = spaceId
+        self.isShared = isShared
     }
 }
 
@@ -228,6 +266,19 @@ public struct TasksState: Equatable, Sendable {
     public var notice: FailureKind?
     /// The task deleted last, offered back for a moment.
     public var deleted: DeletedTask?
+    /// The screen is the one of a shared space: no mail, agent, signals, recurrence or habit control.
+    public var inSpace: Bool
+    /// The member can only read the space: the screen offers no create, edit, trash or reorder.
+    public var readOnly: Bool
+    /// The signed-in person.
+    public var me: String?
+    /// The names of the shared projects whose tasks could not be read and so are not listed.
+    public var unavailableProjects: [String]
+    public var assignedToMeOnly: Bool
+    /// Whether there is a shared project, and so a filter to the tasks assigned to the person.
+    public var offersAssignedToMe: Bool
+    /// The move of a task to a project of another tenant.
+    public var move: ItemMoveView
 
     public init(
         phase: TasksPhase = .loading,
@@ -249,7 +300,14 @@ public struct TasksState: Equatable, Sendable {
         projectAllCount: Int = 0,
         matchesNothing: Bool = false,
         notice: FailureKind? = nil,
-        deleted: DeletedTask? = nil
+        deleted: DeletedTask? = nil,
+        inSpace: Bool = false,
+        readOnly: Bool = false,
+        me: String? = nil,
+        unavailableProjects: [String] = [],
+        assignedToMeOnly: Bool = false,
+        offersAssignedToMe: Bool = false,
+        move: ItemMoveView = ItemMoveView()
     ) {
         self.phase = phase
         self.tab = tab
@@ -271,6 +329,13 @@ public struct TasksState: Equatable, Sendable {
         self.matchesNothing = matchesNothing
         self.notice = notice
         self.deleted = deleted
+        self.inSpace = inSpace
+        self.readOnly = readOnly
+        self.me = me
+        self.unavailableProjects = unavailableProjects
+        self.assignedToMeOnly = assignedToMeOnly
+        self.offersAssignedToMe = offersAssignedToMe
+        self.move = move
     }
 }
 
@@ -284,6 +349,7 @@ public enum TasksAction: Equatable, Sendable {
     /// Whether the chosen project stands for its subprojects too (true) or only itself; it changes nothing while no
     /// project is chosen.
     case setIncludeSubprojects(Bool)
+    case setAssignedToMeOnly(Bool)
     case clearFilters
     /// The text of the search field; an empty text clears the search.
     case search(String)
@@ -299,8 +365,9 @@ public enum TasksAction: Equatable, Sendable {
     case delete(taskId: String)
     /// Moves the tasks, each with every task below it, to the trash as one gesture, which one undo takes back.
     case deleteAll(taskIds: [String])
-    /// The writes of one gesture, such as the fields of a card that was closed: one undo takes them all back.
-    indirect case batch([TasksAction])
+    /// The writes of one gesture, such as the fields of a card that was closed: one undo takes them all back. `shown`
+    /// is what the card showed of its task when it was opened, passed when the list shows the task otherwise by now.
+    indirect case batch([TasksAction], shown: ShownTask? = nil)
     /// Makes the task a subtask of the task shown above it on its level.
     case indent(taskId: String)
     /// Moves a subtask one level up.
@@ -322,11 +389,8 @@ public enum TasksAction: Equatable, Sendable {
     /// The tasks dragged together, in the order they are shown, to one place as `moveTask` says; one undo takes the
     /// whole move back.
     case moveTasks(
-        taskIds: [String],
-        section: TaskSectionKind,
-        afterTaskId: String?,
-        beforeTaskId: String?,
-        ontoTaskId: String?
+        taskIds: [String], section: TaskSectionKind,
+        afterTaskId: String?, beforeTaskId: String?, ontoTaskId: String?
     )
     /// A new task; a blank title adds nothing and a start time without a day is dropped. With `openDetails` the
     /// details of the created task open once it is stored.
@@ -337,48 +401,25 @@ public enum TasksAction: Equatable, Sendable {
         timeFrom: String?,
         projectId: String?,
         flagged: Bool,
-        openDetails: Bool
+        openDetails: Bool,
+        assignees: [String]? = nil
     )
     case openDetails(taskId: String)
+    /// Assigns a task of a shared project, to nobody when `userIds` is empty.
+    case setAssignees(taskId: String, userIds: [String])
+    case confirmMove
+    case dismissMove
     case dismissNotice
 }
 
 public enum TasksEffect: Equatable, Sendable {
 
-    case openDetails(taskId: String)
+    /// Opens the task; a task of a shared space opens in the space `spaceId`.
+    case openDetails(taskId: String, spaceId: String? = nil)
     /// A new task whose details are not to open was stored.
     case added
     /// A new task that was not stored, for the person to send again.
     case addRefused(RefusedTask)
-}
-
-/// What a new task held that was not stored.
-public struct RefusedTask: Equatable, Sendable {
-
-    // MARK: - Values
-    public var title: String
-    public var notes: String
-    public var date: String?
-    public var timeFrom: String?
-    public var projectId: String?
-    public var flagged: Bool
-
-    // MARK: - Init
-    public init(
-        title: String,
-        notes: String = "",
-        date: String? = nil,
-        timeFrom: String? = nil,
-        projectId: String? = nil,
-        flagged: Bool = false
-    ) {
-        self.title = title
-        self.notes = notes
-        self.date = date
-        self.timeFrom = timeFrom
-        self.projectId = projectId
-        self.flagged = flagged
-    }
 }
 
 public typealias TasksScreenModel = ScreenModel<TasksState, TasksAction, TasksEffect>

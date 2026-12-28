@@ -4,6 +4,7 @@ import cz.alldots.app.domain.MailContentRepository
 import cz.alldots.app.domain.MailDraftRepository
 import cz.alldots.app.domain.MailProjectNames
 import cz.alldots.app.domain.MailRepository
+import cz.alldots.app.domain.MailSpaceSharing
 import cz.alldots.app.domain.MailThreadChangesRepository
 import cz.alldots.app.domain.MailThreadListCache
 import cz.alldots.app.domain.MailboxRepository
@@ -20,11 +21,12 @@ import kotlin.native.HiddenFromObjC
 /**
  * Creates the mail ViewModels, whose constructors are internal, for the SDK in the umbrella module. Hidden from
  * Objective-C and Swift so that the repositories it takes stay out of the exported native API. The mailbox screens,
- * the drafts and the thread list follow the mail changes the server reports through [sync]; the thread list keeps its rows in
- * [threadLists].
+ * the drafts and the thread list follow the mail changes the server reports through [sync]; the thread list keeps its
+ * rows in [threadLists]. A thread drops its link to a space once [lostSpaces] names that space.
  */
 @OptIn(ExperimentalObjCRefinement::class)
 @HiddenFromObjC
+@Suppress("LongParameterList") // Each repository the mail screens read and what they follow of the window.
 class MailViewModelFactory(
     private val mail: MailRepository,
     private val threadChanges: MailThreadChangesRepository,
@@ -32,10 +34,12 @@ class MailViewModelFactory(
     private val mailboxes: MailboxRepository,
     private val content: MailContentRepository,
     private val projectNames: MailProjectNames,
+    private val sharing: MailSpaceSharing,
     private val changes: Flow<Unit> = emptyFlow(),
     private val sync: SyncChanges = SyncChanges(),
     private val threadLists: MailThreadListCache = NoMailThreadListCache(),
     undo: UndoCenter? = null,
+    private val lostSpaces: Flow<String> = emptyFlow(),
 ) {
     private val mailUndo = undo?.let { MailUndo(mail, it) }
 
@@ -46,6 +50,7 @@ class MailViewModelFactory(
         content,
         SyncMailThreadList(mail, threadChanges, threadLists),
         projectNames,
+        sharing,
         start,
         changes,
         mailChanges(),
@@ -61,6 +66,9 @@ class MailViewModelFactory(
         mail,
         drafts,
         content,
+        sharing,
+        lostSpaces,
+        changes,
         mailUndo,
         showsHtml,
         if (followsChanges) merge(changes, mailChanges()) else emptyFlow(),
@@ -70,7 +78,7 @@ class MailViewModelFactory(
         merge(sync.changes(SyncTopic.MAIL_THREADS), sync.changes(SyncTopic.MAIL_ACCOUNTS))
 
     fun composeViewModel(start: MailComposeStart): MailComposeViewModel =
-        MailComposeViewModel(start, drafts, mailboxes)
+        MailComposeViewModel(start, drafts, mailboxes, mail, sharing)
 
     fun draftsViewModel(): MailDraftsViewModel =
         MailDraftsViewModel(drafts, merge(changes, sync.changes(SyncTopic.MAIL_ACCOUNTS)))

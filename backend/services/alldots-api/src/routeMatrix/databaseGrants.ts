@@ -9,6 +9,7 @@ export const DATABASE_GRANTS_ROUTES: RouteMatrixEntry[] = [
     surface: "api",
     public: false,
     tenancy: "tenant",
+    space: "owner",
   },
   {
     name: "project database grant set",
@@ -17,5 +18,6 @@ export const DATABASE_GRANTS_ROUTES: RouteMatrixEntry[] = [
     surface: "api",
     public: false,
     tenancy: "tenant",
+    space: "owner",
   },
 ];

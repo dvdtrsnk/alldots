@@ -18,16 +18,16 @@ final class AppJournalRouter {
 // MARK: - Protocol conformance
 extension AppJournalRouter: JournalRouting {
 
-    func showEvent(id: String) {
-        context.showDetails(kind: .event, id: id, from: .journal, opening: .page)
+    func showEvent(id: String, spaceId: String?) {
+        context.showDetails(kind: .event, id: id, from: .journal, opening: .page, space: spaceId)
     }
 
     func showInbox() {
         context.showInbox(in: .journal)
     }
 
-    func showItem(itemId: String, databaseKey: String?) {
-        context.showItem(itemId: itemId, databaseKey: databaseKey, from: .journal)
+    func showItem(itemId: String, databaseKey: String?, spaceId: String?) {
+        context.showItem(itemId: itemId, databaseKey: databaseKey, from: .journal, space: spaceId)
     }
 
     func showPage(itemId: String, title: String) {

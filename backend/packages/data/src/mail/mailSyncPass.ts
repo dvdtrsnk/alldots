@@ -1,5 +1,5 @@
 import type { Pool, PoolClient } from "pg";
-import { withTransaction } from "../db/pool.js";
+import { isCommitOutcomeUnknown, withTransaction } from "../db/pool.js";
 import type { BlobStorageWriter } from "./blobStorage.js";
 import { logger } from "./logger.js";
 import { lockMailThreadMutation } from "./mailThreadMutationGuard.js";
@@ -37,7 +37,8 @@ export async function inPassTransaction<T>(
 
 /**
  * Records every storage key a batch writes; when the batch's transaction fails they are deleted, best effort, since
- * no committed row references them. Keys of a committed batch are never deleted here.
+ * no committed row references them. Keys of a committed batch are never deleted here, nor those of a batch whose
+ * `COMMIT` has no known outcome.
  */
 export async function withBatchStorage<T>(
   storage: BlobStorageWriter,
@@ -56,6 +57,7 @@ export async function withBatchStorage<T>(
   try {
     return await fn(tracked);
   } catch (err) {
+    if (isCommitOutcomeUnknown(err)) throw err;
     const outcomes = await Promise.allSettled([...written].map((key) => storage.delete(key)));
     const failed = outcomes.filter((outcome) => outcome.status === "rejected").length;
     if (failed > 0) logger.warn({ failed }, "Deleting the attachment bytes of a failed mail sync batch failed");

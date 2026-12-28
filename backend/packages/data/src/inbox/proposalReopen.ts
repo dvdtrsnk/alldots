@@ -8,6 +8,7 @@ import { enqueueJournalInboxRecomputeForProposal } from "./journalInboxCompute.j
 import { adoptCreatedNewOptions } from "./proposalNewOptions.js";
 import { lockLiveProposal, type ProposalActionConfig } from "./proposalActions.js";
 import { assertProposalVersion, incompatibleStatusError } from "./proposalPreconditions.js";
+import { CardInSpaceSignal, readSpaceConfirmMark } from "./spaceConfirmMark.js";
 import { envelopeAllowsRestore } from "./proposalReferenceInvalidation.js";
 import { undoConfirmedProposalWithClient, type KeptItem } from "./undoConfirmedProposal.js";
 
@@ -68,6 +69,7 @@ export async function reverseConfirmationWithClient(
  * this is the only transition out of `rejected`. `confirmed` first reverses its writes
  * (`undoConfirmedProposalWithClient`) and adopts the options it created; a moved attachment's Files item is returned
  * in `keptItems`. Other statuses are a 400 on `status`, judged before `ifVersion` (409).
+ * A card confirmed into a space raises `CardInSpaceSignal`: `reopenProposalFromSpace` undoes it.
  */
 export async function reopenProposalWithClient(
   client: PoolClient,
@@ -82,6 +84,7 @@ export async function reopenProposalWithClient(
   if (status !== "rejected" && status !== "confirmed") {
     throw incompatibleStatusError(`Cannot reopen a proposal in status '${String(status)}'`, status);
   }
+  if (status === "confirmed" && readSpaceConfirmMark(proposal) !== null) throw new CardInSpaceSignal(proposal.id);
   assertProposalVersion(proposal, input.ifVersion);
 
   const history = appendHistoryEntry(proposal.properties.history, "Reopened by user.", "user", { kind: "reopened" });

@@ -204,7 +204,7 @@ describe("calendarTime", () => {
   it("binds the tenant zone once in getCalendarClock", async () => {
     const { clock, calls } = await calendarFixture();
     const queries = calls();
-    expect(queries).toBe(2);
+    expect(queries).toBe(1);
     expect(clock.zone).toBe("America/New_York");
     const instant = new Date("2026-10-17T02:00:00Z");
     expect(clock.today(instant)).toBe("2026-10-16");
@@ -218,9 +218,8 @@ describe("calendarTime", () => {
 async function calendarFixture() {
   let calls = 0;
   const client = Object.assign(new Pool(), {
-    query: vi.fn(async (sql: string) => {
+    query: vi.fn(async () => {
       calls += 1;
-      if (sql.includes("FROM databases")) return { rows: [{ id: "db1" }] };
       return { rows: [{ properties: { timezone: "America/New_York" } }] };
     }),
   });

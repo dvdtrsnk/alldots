@@ -1,3 +1,4 @@
+import AppKit
 import Combine
 import CoreKit
 import Foundation
@@ -17,8 +18,12 @@ public final class MacWindowModel: ObservableObject {
     @Published var isSearching = false { didSet { tellCovered() } }
     /// The project this window chooses a parent for. The choice itself is in the projects all windows share.
     @Published var movingProjectId: String? { didSet { tellCovered() } }
+    /// The sharing sheet over the window. A relaunch does not bring it back.
+    @Published var sharing: MacShownSharing? { didSet { tellCovered() } }
     /// The question to the person if what they typed into the quick create panel may go.
     @Published var discardQuestion: UUID?
+    /// The projects the window showed that the person lost, until they read it. A relaunch does not bring it back.
+    @Published var lostNotice: MacLostNotice?
 
     // MARK: - Properties
     let sempObjects = MacSempObjects()
@@ -31,20 +36,24 @@ public final class MacWindowModel: ObservableObject {
     public var openWindow: @MainActor (MacWindowModel) -> Void = { _ in }
     /// Closes the window, after its last tab was closed.
     public var closeWindow: @MainActor () -> Void = {}
+    /// The window that shows this model; the app sets it.
+    public var nativeWindow: @MainActor () -> NSWindow? = { nil }
     /// The tabs closed lately with the places they were in, the last one at the end.
-    private var closed: [(tab: MacTab, index: Int)] = []
+    private(set) var closed: [(tab: MacTab, index: Int)] = []
     /// How many tabs were opened behind the active one since it became active; the next one goes after them.
     private var openedBehind = 0
     /// The pages shown lately, the last one at the end: they stay mounted, so that going back to one is instant and
     /// finds it as it was left.
     private var shownLately: [UUID] = []
+    /// The pages the window held when it last settled, so that those it dropped are told that they left.
+    private var held: [MacPageContext] = []
     /// Follows the list beside the peek, for the steps the peek can take.
     private var order: AnyCancellable?
     /// Takes the answer of the person to whether the draft may go.
     var answered: (Bool) -> Void = { _ in }
     /// The quick create panel that closed itself last; what it made may still be opened.
     var finished: MacCreateNavigation?
-    private let shell: MacShellModel?
+    let shell: MacShellModel?
     /// The pages of the app with what this window keeps for itself.
     private(set) lazy var pages = shell?.pages.forWindow()
 
@@ -65,6 +74,7 @@ public final class MacWindowModel: ObservableObject {
         tabs = [tab]
         activeTabId = tab.id
         settle()
+        shell?.register(self)
     }
 
     init(shell: MacShellModel?, tabs: [MacTab], active: Int, panel: MacPageStack?, isPanelOpen: Bool) {
@@ -74,36 +84,10 @@ public final class MacWindowModel: ObservableObject {
         self.isPanelOpen = isPanelOpen && panel != nil
         activeTabId = tabs[tabs.indices.contains(active) ? active : 0].id
         settle()
+        shell?.register(self)
     }
 
     // MARK: - Reading
-    var activeIndex: Int { tabs.firstIndex { $0.id == activeTabId } ?? 0 }
-    var activeTab: MacTab { tabs[activeIndex] }
-    var current: MacPageEntry { activeTab.pages.current }
-    public var canGoBack: Bool { activeTab.pages.canGoBack }
-    public var canGoForward: Bool { activeTab.pages.canGoForward }
-    public var canReopen: Bool { !closed.isEmpty }
-    public var isSempOpen: Bool { isPanelOpen }
-    public var tabCount: Int { tabs.count }
-    /// Whether something floats over the page: the search or the quick create panel.
-    public var isCovered: Bool { isSearching || creating != nil || movingProjectId != nil }
-    /// The peek of the active tab, unless the Semp panel stands in its place.
-    var shownPeek: MacPageStack? { isPanelAlone ? nil : activeTab.peek }
-    /// Whether the Semp panel floats over the page and the peek.
-    private var isPanelAlone: Bool { showsOnePanel && isPanelOpen }
-    /// The page of the active tab.
-    public var pageContext: MacPageContext { current.context }
-    /// The pages in front, the one whose commands count first at the start.
-    public var frontContexts: [MacPageContext] {
-        [shownPeek?.current, current, isPanelOpen ? panel?.current : nil].compactMap { $0?.context }
-    }
-    /// The command `id` as `page` offers it now; nil when the page is not in front or a panel floats over it. Two pages
-    /// of one kind in front have commands of the same ids.
-    public func command(_ id: String, of page: MacPageContext) -> MacCommand? {
-        guard !isCovered, frontContexts.contains(where: { $0 === page }) else { return nil }
-        return page.commands.first { $0.id == id }
-    }
-
     /// The pages of the tabs that stay mounted.
     var mounted: Set<UUID> { Set(shownLately) }
 }
@@ -317,37 +301,49 @@ extension MacWindowModel {
         change(&panel)
         settle()
     }
+}
 
-    public func toggleSearch() {
-        if isSearching { endSearch() } else { showSearch() }
+// MARK: - Leaving
+extension MacWindowModel {
+
+    /// The window closed: none of its pages is on screen any more.
+    public func retire() {
+        for context in held { context.isActive = false }
     }
 
-    func showSearch() { leaveCreate { [weak self] in self?.isSearching = true } }
-
-    func endSearch() { isSearching = false }
-
-    /// What Escape does when nothing on the page used it: it closes what is on top. False when nothing is.
-    public func escape() -> Bool {
-        if isSearching { endSearch(); return true }
-        if creating != nil { endCreate(); return true }
-        if movingProjectId != nil { movingProjectId = nil; return true }
-        if isPanelAlone { closePanel(); return true }
-        if activeTab.peek != nil { closePeek(); return true }
-        return false
+    /// Takes `page` out of the closed tab that holds it, so that reopening the tab does not bring back what is gone.
+    func leaveClosed(_ page: MacPageEntry) {
+        closed = closed.compactMap { last in
+            var last = last
+            guard last.tab.pages.contains(page) else { return last }
+            return last.tab.pages.remove(page) ? last : nil
+        }
     }
 }
 
-// MARK: - Private
-private extension MacWindowModel {
+// MARK: - Settling
+extension MacWindowModel {
+
+    /// Puts the changed places in, for `change(_:)`.
+    func replace(tabs: [MacTab], closed: [(tab: MacTab, index: Int)], panel: MacPageStack?) {
+        self.tabs = tabs
+        self.closed = closed
+        self.panel = panel
+        settle()
+    }
 
     /// Tells every page whether it is in front, keeps the pages shown last mounted and remembers the visit.
     func settle() {
         let peek = activeTab.peek?.current
         let front = Set([current, shownPeek?.current, isPanelOpen ? panel?.current : nil].compactMap { $0?.id })
-        for entry in tabs.flatMap(\.entries) + (panel?.entries ?? []) {
+        let entries = tabs.flatMap(\.entries) + (panel?.entries ?? [])
+        for entry in entries {
             let isActive = front.contains(entry.id)
             if entry.context.isActive != isActive { entry.context.isActive = isActive }
         }
+        let kept = Set(entries.map { ObjectIdentifier($0.context) })
+        for context in held where !kept.contains(ObjectIdentifier(context)) { context.isActive = false }
+        held = entries.map(\.context)
         for stack in tabs.flatMap(\.pages.entries).compactMap(\.peek) + [panel].compactMap({ $0 }) {
             let context = stack.current.context
             if context.canGoBack != stack.canGoBack { context.canGoBack = stack.canGoBack }
@@ -365,6 +361,10 @@ private extension MacWindowModel {
     func tellCovered() {
         for context in frontContexts where context.isCovered != isCovered { context.isCovered = isCovered }
     }
+}
+
+// MARK: - Private
+private extension MacWindowModel {
 
     func followOrder(_ peek: MacPageEntry?) {
         order = peek.map { peek in

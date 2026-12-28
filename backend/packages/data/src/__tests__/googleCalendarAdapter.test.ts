@@ -11,6 +11,7 @@ import {
   CalendarSyncEventConflictError,
   CalendarSyncWriteUnsupportedError,
   type AttendeeChange,
+  type PutRemoteEventInput,
   type RemoteCalendar,
   type RemoteEventFields,
 } from "../calendar/sync/adapter.js";
@@ -469,7 +470,7 @@ describe("Google Calendar adapter", () => {
     const holidayBefore = await itemByRemoteId("20270101_newyear");
     const lateShowId = (await itemByRemoteId("lateshow")).id;
 
-    // The late show is gone from the new full listing; a full fetch trashes what it no longer lists.
+    // The late show is gone from the new full listing, and Google no longer has it when asked for it.
     const secondPage = z
       .object({ items: z.array(z.object({ id: z.string() }).loose()) })
       .loose()
@@ -482,6 +483,8 @@ describe("Google Calendar adapter", () => {
         if (request.query.has("syncToken")) return { status: 410, body: fixture("syncTokenGone") };
         return { status: 200, body: request.query.has("pageToken") ? withoutLateShow : fixture("primaryEventsPage1") };
       })
+      .on("GET", `/users/me/calendarList/${PRIMARY}`, () => ({ status: 200, body: { timeZone: "Europe/Prague" } }))
+      .on("GET", `/calendars/${PRIMARY}/events/lateshow`, () => ({ status: 404 }))
       .on("GET", `/calendars/${HOLIDAYS}/events`, (request) =>
         request.query.get("syncToken") === "CMDQwfiFx5EDEMDQwfiFx5EDGAEgwP7g"
           ? { status: 200, body: fixture("holidaysIncrementalEmpty") }
@@ -544,6 +547,107 @@ describe("Google Calendar adapter", () => {
     expect((await itemByRemoteId("standup_20261125T140000Z")).deleted).toBe(false);
     expect((await syncTokens())[PRIMARY]).toBe("CPDAlvWFx5EDEPDAlvWFx5EDGAUggICB");
   });
+
+  it.each([
+    { what: "in", movedTo: "2026-11-25" },
+    { what: "after", movedTo: "2029-01-10" },
+  ])("a cancelled exception moved to a day $what the window cancels its day", async ({ movedTo }) => {
+    firstPassRoutes(google);
+    const accountId = await createGoogleAccount(GRANT);
+    await runPass(accountId);
+    const before = await itemByRemoteId("standup_20261125T140000Z");
+    // Raw SQL: stands for an exception that was moved in an earlier pass.
+    await inTenant((client) =>
+      client.query(
+        `UPDATE event_remote_state SET base_snapshot = jsonb_set(base_snapshot, '{fields,date}', to_jsonb($1::text))
+          WHERE remote_id = 'standup_20261125T140000Z'`,
+        [movedTo],
+      ),
+    );
+    const cancelled = {
+      kind: "calendar#event",
+      id: "standup_20261125T140000Z",
+      status: "cancelled",
+      recurringEventId: "standup",
+      originalStartTime: { dateTime: "2026-11-25T09:00:00-05:00", timeZone: "America/New_York" },
+    };
+    google
+      .reset()
+      .on("GET", "/users/me/calendarList", () => ({ status: 200, body: fixture("calendarList") }))
+      .on("GET", `/calendars/${PRIMARY}/events`, () => ({
+        status: 200,
+        body: { timeZone: "Europe/Prague", nextSyncToken: "next", items: [cancelled] },
+      }))
+      .on("GET", `/calendars/${PRIMARY}/events/standup`, () => ({ status: 200, body: standupMaster() }))
+      .on("GET", `/users/me/calendarList/${PRIMARY}`, () => ({
+        status: 200,
+        body: { id: PRIMARY, timeZone: "Europe/Prague" },
+      }))
+      // Google filters the instances by the time they are at, a cancelled one by its last.
+      .on("GET", `/calendars/${PRIMARY}/events/standup/instances`, ({ query }) => {
+        const isListed = (query.get("timeMin") ?? "") <= movedTo && movedTo < (query.get("timeMax") ?? "");
+        return { status: 200, body: { timeZone: "Europe/Prague", items: isListed ? [cancelled] : [] } };
+      })
+      .on("GET", `/calendars/${HOLIDAYS}/events`, () => ({ status: 200, body: fixture("holidaysIncrementalEmpty") }));
+    expect((await runPass(accountId))?.kind).toBe("applied");
+
+    expect((await syncedItems()).find((item) => item.id === before.id)).toMatchObject({ deleted: true });
+  });
+
+  it.each(["an incremental", "a full"])(
+    "an instance Google set back to its series has the series' content after %s fetch, on the same item",
+    async (fetch) => {
+      firstPassRoutes(google);
+      const accountId = await createGoogleAccount(GRANT);
+      await runPass(accountId);
+      const instanceId = "standup_20261125T140000Z";
+      const before = await itemByRemoteId(instanceId);
+      expect(before.properties).toMatchObject({ name: "Standup (late)", timeFrom: "10:00" });
+
+      // Google keeps the instance, at its original start and with the series' content.
+      const instance = {
+        ...z.record(z.string(), z.unknown()).parse(standupMaster()),
+        id: instanceId,
+        etag: '"3527071234590000"',
+        recurrence: undefined,
+        recurringEventId: "standup",
+        originalStartTime: { dateTime: "2026-11-25T09:00:00-05:00", timeZone: "America/New_York" },
+        start: { dateTime: "2026-11-25T09:00:00-05:00", timeZone: "America/New_York" },
+        end: { dateTime: "2026-11-25T09:30:00-05:00", timeZone: "America/New_York" },
+      };
+      const isFull = fetch === "a full";
+      if (isFull) await inTenant((client) => client.query("UPDATE calendar_remote_state SET sync_token = NULL"));
+      google
+        .reset()
+        .on("GET", "/users/me/calendarList", () => ({ status: 200, body: fixture("calendarList") }))
+        .on("GET", `/calendars/${PRIMARY}/events`, () => ({
+          status: 200,
+          body: {
+            timeZone: "Europe/Prague",
+            nextSyncToken: "next",
+            items: isFull ? [standupMaster(), instance] : [instance],
+          },
+        }))
+        .on("GET", `/calendars/${PRIMARY}/events/standup`, () => ({ status: 200, body: standupMaster() }))
+        .on("GET", `/calendars/${PRIMARY}/events/dentist`, () => ({ status: 404 }))
+        .on("GET", `/calendars/${PRIMARY}/events/standup/instances`, () => ({
+          status: 200,
+          body: fixture("standupInstances"),
+        }))
+        .on("GET", `/calendars/${HOLIDAYS}/events`, () => ({ status: 200, body: fixture("holidaysIncrementalEmpty") }));
+      expect((await runPass(accountId))?.kind).toBe("applied");
+
+      const after = await itemByRemoteId(instanceId);
+      expect(after).toMatchObject({ id: before.id, deleted: false });
+      expect(after.properties).toMatchObject({
+        name: "Standup",
+        date: "2026-11-25",
+        timeFrom: "09:00",
+        timeTo: "09:30",
+        timeZone: "America/New_York",
+      });
+    },
+  );
 
   it.each([
     {
@@ -651,7 +755,7 @@ describe("Google Calendar adapter", () => {
       const ref = await run((adapter) =>
         adapter.putEvent(calendar, { ref: null, fields, icalUid: "0f4c@alldots" }, signal()),
       );
-      expect(ref).toEqual({ remoteId: "newid", href: null, etag: '"e-new"' });
+      expect(ref).toEqual({ remoteId: "newid", href: null, etag: '"e-new"', icalUid: "0f4c@alldots" });
       const [insert] = google.requests;
       expect(insert?.query.get("sendUpdates")).toBe("none");
       expect(insert?.headers.get("if-match")).toBeNull();
@@ -668,6 +772,25 @@ describe("Google Calendar adapter", () => {
       });
     });
 
+    it.each([
+      { what: "a UID of the longest stored length", iCalUID: "u".repeat(2048), icalUid: "u".repeat(2048) },
+      { what: "no UID for a longer one", iCalUID: "u".repeat(2049), icalUid: null },
+      { what: "no UID when Google names none", iCalUID: undefined, icalUid: null },
+    ])("answers a create with $what", async ({ iCalUID, icalUid }) => {
+      google.on("POST", `/calendars/${PRIMARY}/events`, () => ({
+        status: 200,
+        body: { id: "newid", etag: '"e-new"', status: "confirmed", iCalUID },
+      }));
+      const run = adapterIn(await createGoogleAccount(GRANT));
+
+      expect(await run((adapter) => adapter.putEvent(calendar, { ref: null, fields }, signal()))).toEqual({
+        remoteId: "newid",
+        href: null,
+        etag: '"e-new"',
+        icalUid,
+      });
+    });
+
     it("a create for a local Event names the Google event after it, so a repeat writes onto the first one", async () => {
       const eventItemId = randomUUID();
       const first = googleEventIdOf(PRIMARY, eventItemId, 0);
@@ -680,7 +803,7 @@ describe("Google Calendar adapter", () => {
         const id = z.object({ id: z.string() }).parse(request.body).id;
         if (live.has(id) || cancelled.has(id)) return { status: 409 };
         live.add(id);
-        return { status: 200, body: { id, etag: '"e-1"', status: "confirmed" } };
+        return { status: 200, body: { id, etag: '"e-1"', status: "confirmed", iCalUID: `${id}@google.com` } };
       });
       for (const id of [first, second]) {
         google.on("GET", `/calendars/${PRIMARY}/events/${id}`, () => ({
@@ -688,7 +811,9 @@ describe("Google Calendar adapter", () => {
           body: { id, etag: '"e-1"', status: cancelled.has(id) ? "cancelled" : "confirmed" },
         }));
         google.on("PATCH", `/calendars/${PRIMARY}/events/${id}`, (request) =>
-          request.headers.get("if-match") === '"e-1"' ? { status: 200, body: { id, etag: '"e-2"' } } : { status: 412 },
+          request.headers.get("if-match") === '"e-1"'
+            ? { status: 200, body: { id, etag: '"e-2"', iCalUID: `${id}@google.com` } }
+            : { status: 412 },
         );
       }
       const run = adapterIn(await createGoogleAccount(GRANT));
@@ -696,10 +821,11 @@ describe("Google Calendar adapter", () => {
         run((adapter) => adapter.putEvent(calendar, { ref: null, fields, createKey: eventItemId }, signal()));
 
       // The first id names an event deleted in this calendar: the next generation's is used.
-      expect(await create()).toEqual({ remoteId: second, href: null, etag: '"e-1"' });
+      const icalUid = `${second}@google.com`;
+      expect(await create()).toEqual({ remoteId: second, href: null, etag: '"e-1"', icalUid });
       google.requests.length = 0;
       // A repeat (its answer lost) finds that event and writes the fields onto it, conditional on its etag.
-      expect(await create()).toEqual({ remoteId: second, href: null, etag: '"e-2"' });
+      expect(await create()).toEqual({ remoteId: second, href: null, etag: '"e-2"', icalUid });
       expect(google.requests.map((request) => `${request.method} ${request.path}`)).toEqual([
         `POST /calendars/${PRIMARY}/events`,
         `GET /calendars/${PRIMARY}/events/${first}`,
@@ -750,14 +876,14 @@ describe("Google Calendar adapter", () => {
       }));
       google.on("PATCH", `/calendars/${PRIMARY}/events/uidid`, (request) =>
         request.headers.get("if-match") === '"e-1"'
-          ? { status: 200, body: { id: "uidid", etag: '"e-2"' } }
+          ? { status: 200, body: { id: "uidid", etag: '"e-2"', iCalUID: icalUid } }
           : { status: 412 },
       );
       const run = adapterIn(await createGoogleAccount(GRANT));
       const create = (key: string) =>
         run((adapter) => adapter.putEvent(calendar, { ref: null, fields, icalUid, createKey: key }, signal()));
 
-      expect(await create(createKey)).toEqual({ remoteId: "uidid", href: null, etag: '"e-1"' });
+      expect(await create(createKey)).toEqual({ remoteId: "uidid", href: null, etag: '"e-1"', icalUid });
       expect(google.requests[0]?.body).toMatchObject({
         iCalUID: icalUid,
         summary: "Standup",
@@ -768,7 +894,7 @@ describe("Google Calendar adapter", () => {
       // Deleted at Google: a repeat for the same local Event restores it.
       taken = { status: "cancelled", createKey };
       google.requests.length = 0;
-      expect(await create(createKey)).toEqual({ remoteId: "uidid", href: null, etag: '"e-2"' });
+      expect(await create(createKey)).toEqual({ remoteId: "uidid", href: null, etag: '"e-2"', icalUid });
       expect(google.requests.map((request) => `${request.method} ${request.path}`)).toEqual([
         `POST /calendars/${PRIMARY}/events`,
         `GET /calendars/${PRIMARY}/events`,
@@ -824,20 +950,419 @@ describe("Google Calendar adapter", () => {
       google.on("PATCH", `/calendars/${PRIMARY}/events/standup`, (request) => {
         if (request.headers.get("if-match") !== current) return { status: 412 };
         current = '"e-2"';
-        return { status: 200, body: { id: "standup", etag: current } };
+        return { status: 200, body: { id: "standup", etag: current, iCalUID: "standup@google.com" } };
       });
       const run = adapterIn(await createGoogleAccount(GRANT));
 
+      const ref = { remoteId: "standup", href: null, etag: '"e-1"' };
+
       const updated = await run((adapter) =>
-        adapter.putEvent(calendar, { ref: { remoteId: "standup", href: null, etag: '"e-1"' }, fields }, signal()),
+        adapter.putEvent(calendar, { ref, fields, base: { ...fields, place: null } }, signal()),
       );
-      expect(updated).toEqual({ remoteId: "standup", href: null, etag: '"e-2"' });
+      expect(updated).toEqual({ remoteId: "standup", href: null, etag: '"e-2"', icalUid: "standup@google.com" });
       await expect(
-        run((adapter) =>
-          adapter.putEvent(calendar, { ref: { remoteId: "standup", href: null, etag: '"e-1"' }, fields }, signal()),
-        ),
+        run((adapter) => adapter.putEvent(calendar, { ref, fields, base: { ...fields, place: null } }, signal())),
       ).rejects.toBeInstanceOf(CalendarSyncEventConflictError);
       expect(google.requests.map((request) => request.query.get("sendUpdates"))).toEqual(["none", "none"]);
+    });
+
+    describe("an update that names what Google has", () => {
+      const ref = { remoteId: "standup", href: null, etag: '"e-1"' };
+      const linked = { ...fields, description: "Bring numbers", url: "https://example.test/a" };
+      const written = {
+        summary: "Standup",
+        location: "Room 4",
+        description: "Bring numbers",
+        start: { dateTime: "2026-11-18T09:00:00", timeZone: "America/New_York" },
+        end: { dateTime: "2026-11-18T09:30:00", timeZone: "America/New_York" },
+        recurrence: ["RRULE:FREQ=WEEKLY;BYDAY=WE", "EXDATE;TZID=America/New_York:20261202T090000"],
+        reminders: { useDefault: false, overrides: [{ method: "popup", minutes: 15 }] },
+        source: { title: "Standup", url: "https://example.test/a" },
+      };
+      const { start, end, recurrence } = written;
+      const unlike: RemoteEventFields = {
+        ...linked,
+        name: null,
+        place: null,
+        description: null,
+        url: null,
+        alertMinutes: null,
+      };
+
+      it.each([
+        { what: "the name", base: { ...linked, name: "Daily" }, sent: { summary: written.summary }, reads: 0 },
+        { what: "the place", base: { ...linked, place: null }, sent: { location: written.location }, reads: 0 },
+        {
+          what: "the description",
+          base: { ...linked, description: null },
+          sent: { description: "Bring numbers" },
+          reads: 0,
+        },
+        { what: "the end time", base: { ...linked, timeTo: "10:00" }, sent: { start, end, recurrence }, reads: 1 },
+        {
+          what: "an exception date",
+          base: { ...linked, exceptionDates: null },
+          sent: { start, end, recurrence },
+          reads: 1,
+        },
+        {
+          what: "the reminder",
+          base: { ...linked, alertMinutes: null },
+          sent: { reminders: written.reminders },
+          reads: 0,
+        },
+        { what: "the link", base: { ...linked, url: null }, sent: { source: written.source }, reads: 0 },
+        { what: "everything", base: { ...unlike, date: "2026-11-11" }, sent: written, reads: 1 },
+      ])("sends only what changed, and reads the event before its schedule: $what", async ({ base, sent, reads }) => {
+        google
+          .on("GET", `/calendars/${PRIMARY}/events/standup`, () => ({
+            status: 200,
+            body: { id: "standup", etag: '"e-1"', start, end, recurrence: ["RRULE:FREQ=WEEKLY;BYDAY=WE"] },
+          }))
+          .on("PATCH", `/calendars/${PRIMARY}/events/standup`, () => ({
+            status: 200,
+            body: { id: "standup", etag: '"e-2"' },
+          }));
+        const run = adapterIn(await createGoogleAccount(GRANT));
+
+        await run((adapter) => adapter.putEvent(calendar, { ref, fields: linked, base }, signal()));
+
+        expect(google.requests.map((request) => request.method)).toEqual([...Array(reads).fill("GET"), "PATCH"]);
+        expect(google.requests.at(-1)?.body).toEqual(sent);
+      });
+
+      it("asks Google nothing when nothing changed, and answers the event as it was", async () => {
+        const run = adapterIn(await createGoogleAccount(GRANT));
+
+        expect(await run((adapter) => adapter.putEvent(calendar, { ref, fields, base: fields }, signal()))).toEqual(
+          ref,
+        );
+
+        expect(google.requests).toEqual([]);
+      });
+    });
+
+    describe("the lines of a series that the Events model does not hold", () => {
+      const RULE = "RRULE:FREQ=WEEKLY;BYDAY=WE";
+      const EXCLUDED = "EXDATE;TZID=America/New_York:20261202T090000";
+      const EXTRA = "RDATE;TZID=America/New_York:20261205T140000,20261212T140000";
+      const EXCLUDING_RULE = "EXRULE:FREQ=MONTHLY;BYMONTHDAY=25";
+      const SECOND_RULE = "RRULE:FREQ=MONTHLY;BYDAY=1FR";
+      const UNREADABLE = "EXDATE;TZID=America/New_York;X-NOTE=moved:20261299T090000";
+      const ref = { remoteId: "standup", href: null, etag: '"e-1"' };
+      const single = { ...fields, recurrenceRule: null, exceptionDates: null };
+      const wholeDays = { timeFrom: null, timeTo: null, timeZone: null };
+      const zoned = (dateTime: string, timeZone?: string) => ({ dateTime, timeZone });
+      const series = {
+        id: "standup",
+        etag: '"e-1"',
+        status: "confirmed",
+        start: zoned("2026-11-18T09:00:00-05:00", "America/New_York"),
+        end: zoned("2026-11-18T09:30:00-05:00", "America/New_York"),
+      };
+      const allDay = { start: { date: "2026-11-18" }, end: { date: "2026-11-19" } };
+      const recurrenceSchema = z.object({ recurrence: z.array(z.string()) });
+
+      /** The event `id` as Google holds it: a write replaces what it names (`null` clears it), under `If-Match` when it has one. */
+      function holdSeries(recurrence: string[], given: Record<string, unknown> = {}, id = "standup") {
+        let version = 1;
+        let held: Record<string, unknown> = { ...series, id, recurrence, ...given };
+        const change = (properties: Record<string, unknown>) => {
+          version += 1;
+          const next = { ...held, ...properties, etag: `"e-${version}"` };
+          held = Object.fromEntries(Object.entries(next).filter(([, value]) => value !== null));
+        };
+        google
+          .on("GET", `/calendars/${PRIMARY}/events/${id}`, () => ({ status: 200, body: held }))
+          .on("PATCH", `/calendars/${PRIMARY}/events/${id}`, (request) => {
+            const condition = request.headers.get("if-match");
+            if (condition !== null && condition !== held.etag) return { status: 412 };
+            change(z.record(z.string(), z.unknown()).parse(request.body));
+            return { status: 200, body: held };
+          });
+        return { change, event: () => held, lines: () => recurrenceSchema.parse(held).recurrence };
+      }
+
+      async function put(event: PutRemoteEventInput) {
+        const run = adapterIn(await createGoogleAccount(GRANT));
+        return run((adapter) => adapter.putEvent(calendar, event, signal()));
+      }
+
+      describe.each([
+        { row: "extra dates and an excluding rule", lines: [RULE, EXCLUDED, EXTRA, EXCLUDING_RULE] },
+        { row: "a second rule", lines: [RULE, SECOND_RULE, EXCLUDED] },
+        {
+          row: "an excluded day that cannot be read",
+          lines: [RULE, "EXDATE;TZID=America/New_York;X-NOTE=moved:20261202T090000,20261299T090000"],
+          kept: [UNREADABLE],
+        },
+        { row: "a line of an unknown name", lines: [RULE, EXCLUDED, "X-PAUSED:20261216"] },
+      ])("a series with $row", ({ row, lines, kept = lines.filter((line) => line !== RULE && line !== EXCLUDED) }) => {
+        it.each([
+          {
+            what: "its start time",
+            change: { timeFrom: "10:00", timeTo: "10:30", exceptionDates: ["2026-12-02T10:00"] },
+            own: [RULE, "EXDATE;TZID=America/New_York:20261202T100000"],
+            // A further rule moves with the start unless it has hours of its own, so the former time stays excluded too.
+            former: row === "a second rule" ? ["EXDATE;TZID=America/New_York:20261202T090000"] : [],
+          },
+          {
+            what: "a cancelled day",
+            change: { exceptionDates: ["2026-12-02T09:00", "2026-12-09T09:00"] },
+            own: [RULE, "EXDATE;TZID=America/New_York:20261202T090000,20261209T090000"],
+          },
+          { what: "a day that is back", change: { exceptionDates: null }, own: [RULE] },
+          {
+            what: "its rule",
+            change: { recurrenceRule: "FREQ=WEEKLY;BYDAY=WE,TH" },
+            own: ["RRULE:FREQ=WEEKLY;BYDAY=WE,TH", EXCLUDED],
+          },
+        ])("keeps it when $what changes here", async ({ change, own, former = [] }) => {
+          const held = holdSeries(lines);
+
+          await put({ ref, fields: { ...fields, ...change }, base: fields });
+
+          expect(held.lines()).toEqual([...own, ...kept, ...former]);
+        });
+      });
+
+      it("keeps the extra dates of an event without a rule, sending no recurrence and reading nothing", async () => {
+        const held = holdSeries([EXTRA]);
+
+        await put({ ref, fields: { ...single, timeTo: "09:45" }, base: single });
+
+        expect(held.lines()).toEqual([EXTRA]);
+        expect(google.requests.map((request) => [request.method, request.body])).toEqual([
+          [
+            "PATCH",
+            {
+              start: zoned("2026-11-18T09:00:00", "America/New_York"),
+              end: zoned("2026-11-18T09:45:00", "America/New_York"),
+            },
+          ],
+        ]);
+      });
+
+      it("keeps every line but a further rule while the rule of the event changes to none here and back", async () => {
+        const held = holdSeries([RULE, SECOND_RULE, EXTRA, EXCLUDING_RULE]);
+        const ruled = { ...single, recurrenceRule: fields.recurrenceRule };
+
+        await put({ ref, fields: single, base: ruled });
+        expect(held.lines()).toEqual([EXTRA, EXCLUDING_RULE]);
+
+        await put({ ref: { ...ref, etag: '"e-2"' }, fields: ruled, base: single });
+        expect(held.lines()).toEqual([RULE, EXTRA, EXCLUDING_RULE]);
+      });
+
+      describe.each<{
+        written: string;
+        exclusion: string;
+        extra: [string, string];
+        head?: string;
+        isAllDay?: true;
+      }>([
+        {
+          written: "in one zone",
+          exclusion: "EXDATE;TZID=America/New_York:20261205T140000",
+          extra: ["20261205T140000", "20261212T140000"],
+        },
+        {
+          written: "in different zones",
+          exclusion: "EXDATE;TZID=Europe/Prague:20261205T200000",
+          extra: ["20261205T140000", "20261212T140000"],
+        },
+        {
+          written: "without a zone and in UTC",
+          exclusion: "EXDATE:20261205T140000",
+          head: "RDATE",
+          extra: ["20261205T190000Z", "20261212T190000Z"],
+        },
+        {
+          written: "in UTC, the extra date as a period",
+          exclusion: "EXDATE:20261205T190000Z",
+          head: "RDATE;VALUE=PERIOD",
+          extra: ["20261205T190000Z/PT30M", "20261212T190000Z/20261212T193000Z"],
+        },
+        {
+          written: "as days",
+          exclusion: "EXDATE;VALUE=DATE:20261205",
+          head: "RDATE;VALUE=DATE",
+          extra: ["20261205", "20261212"],
+          isAllDay: true,
+        },
+      ])(
+        "an extra date and its exclusion, written $written",
+        ({ exclusion, extra, head = "RDATE;TZID=America/New_York", isAllDay }) => {
+          const line = `${head}:${extra.join(",")}`;
+          const given = isAllDay ? allDay : {};
+          const excluded = [isAllDay ? "2026-12-05" : "2026-12-05T14:00"];
+          const base = { ...fields, ...(isAllDay ? wholeDays : {}), exceptionDates: excluded };
+          const own = isAllDay ? "EXDATE;VALUE=DATE:20261205" : "EXDATE;TZID=America/New_York:20261205T140000";
+
+          it("both go when the series starts at another time, and another extra date of the line stays", async () => {
+            const held = holdSeries([RULE, exclusion, line], given);
+            const moved = {
+              ...base,
+              timeFrom: "10:00",
+              timeTo: "10:30",
+              timeZone: "America/New_York",
+              exceptionDates: ["2026-12-05T10:00"],
+            };
+
+            await put({ ref, fields: moved, base });
+
+            expect(held.lines()).toEqual([RULE, "EXDATE;TZID=America/New_York:20261205T100000", `${head}:${extra[1]}`]);
+          });
+
+          it.each([
+            { what: "gets another length", change: { endDate: "2026-11-19" }, exclusions: own },
+            {
+              what: "loses another day",
+              change: { exceptionDates: [...excluded, isAllDay ? "2026-12-09" : "2026-12-09T09:00"] },
+              exclusions: `${own},${isAllDay ? "20261209" : "20261209T090000"}`,
+            },
+          ])("both stay when the series $what", async ({ change, exclusions }) => {
+            const held = holdSeries([RULE, exclusion, line], given);
+
+            await put({ ref, fields: { ...base, ...change }, base });
+
+            expect(held.lines()).toEqual([RULE, exclusions, line]);
+          });
+        },
+      );
+
+      it("does not send a line of extra dates when all of them were cancelled", async () => {
+        const held = holdSeries([RULE, "EXDATE:20261205T190000Z", "RDATE:20261205T190000Z"]);
+
+        await put({ ref, fields: { ...fields, exceptionDates: null }, base: fields });
+
+        expect(held.lines()).toEqual([RULE]);
+      });
+
+      it("keeps an extra date with a time on a day that is excluded as a day", async () => {
+        const extra = "RDATE:20261209T190000Z";
+        const held = holdSeries([RULE, "EXDATE;VALUE=DATE:20261209", extra]);
+
+        await put({ ref, fields: { ...fields, exceptionDates: null }, base: fields });
+
+        expect(held.lines()).toEqual([RULE, extra]);
+      });
+
+      it("takes an exclusion in the hour that a clock change repeats for the first one", async () => {
+        const held = holdSeries([
+          RULE,
+          "EXDATE;TZID=America/New_York:20271107T013000",
+          "RDATE:20271107T053000Z,20271107T063000Z",
+        ]);
+
+        await put({ ref, fields: { ...fields, exceptionDates: null }, base: fields });
+
+        expect(held.lines()).toEqual([RULE, "RDATE:20271107T063000Z"]);
+      });
+
+      it("keeps the extra date on an excluded day of the rule through a start time, whole days and a time", async () => {
+        const extra = "RDATE;TZID=America/New_York:20261202T140000";
+        const held = holdSeries([RULE, EXCLUDED, extra]);
+        const steps = [
+          {
+            change: { timeFrom: "10:00", timeTo: "10:30", exceptionDates: ["2026-12-02T10:00"] },
+            own: "EXDATE;TZID=America/New_York:20261202T100000",
+          },
+          { change: { ...wholeDays, exceptionDates: ["2026-12-02"] }, own: "EXDATE;VALUE=DATE:20261202" },
+          {
+            change: { timeFrom: "11:00", timeTo: "11:30", exceptionDates: ["2026-12-02T11:00"] },
+            own: "EXDATE;TZID=America/New_York:20261202T110000",
+          },
+        ];
+        let base = fields;
+        for (const [index, { change, own }] of steps.entries()) {
+          const next = { ...fields, ...change };
+          await put({ ref: { ...ref, etag: `"e-${index + 1}"` }, fields: next, base });
+          expect(held.lines()).toEqual([RULE, own, extra]);
+          base = next;
+        }
+      });
+
+      it("keeps the values without a zone that an event without one leaves unreadable", async () => {
+        const lines = ["EXDATE:20261202T140000", "RDATE:20261202T140000"];
+        const held = holdSeries([RULE, ...lines], {
+          start: zoned("2026-11-18T09:00:00-05:00"),
+          end: zoned("2026-11-18T09:30:00-05:00"),
+        });
+
+        await put({ ref, fields: { ...fields, exceptionDates: null }, base: fields });
+
+        expect(held.lines()).toEqual([RULE, ...lines]);
+      });
+
+      it("is a conflict with an event changed since the last pass, and keeps the lines Google has by then", async () => {
+        const held = holdSeries([RULE, EXCLUDED]);
+        held.change({ recurrence: [RULE, EXCLUDED, EXTRA] });
+        const longer = { ...fields, timeTo: "09:45" };
+
+        await expect(put({ ref, fields: longer, base: fields })).rejects.toBeInstanceOf(CalendarSyncEventConflictError);
+        expect(held.lines()).toEqual([RULE, EXCLUDED, EXTRA]);
+
+        await put({ ref: { ...ref, etag: '"e-2"' }, fields: longer, base: fields });
+        expect(held.lines()).toEqual([RULE, EXCLUDED, EXTRA]);
+        expect(google.requests.at(-1)?.body).toMatchObject({ end: { dateTime: "2026-11-18T09:45:00" } });
+      });
+
+      it.each([{ etag: '"e-1"' }, { etag: null }])(
+        "writes nothing over a change made between its read and its write, with the stored etag $etag",
+        async ({ etag }) => {
+          const held = holdSeries([RULE, EXCLUDED]);
+          const plainFetch = google.fetch;
+          const racing: typeof fetch = async (input, init) => {
+            const answer = await plainFetch(input, init);
+            if (init?.method === "GET") held.change({ recurrence: [RULE, EXCLUDED, EXTRA] });
+            return answer;
+          };
+          const accountId = await createGoogleAccount(GRANT);
+          const adapter = new GoogleCalendarAdapter({ ...googleRuntime(), fetchImpl: racing }, accountId);
+          const event = { ref: { ...ref, etag }, fields: { ...fields, timeTo: "09:45" }, base: fields };
+
+          await expect(runInTenant(tenant, () => adapter.putEvent(calendar, event, signal()))).rejects.toBeInstanceOf(
+            CalendarSyncEventConflictError,
+          );
+
+          expect(google.requests.at(-1)?.headers.get("if-match")).toBe('"e-1"');
+          expect(held.lines()).toEqual([RULE, EXCLUDED, EXTRA]);
+        },
+      );
+
+      it.each<[string, Reply]>([
+        ["gone", { status: 404 }],
+        ["deleted", { status: 410 }],
+        ["cancelled", { status: 200, body: { ...series, status: "cancelled" } }],
+      ])("is a conflict with an event that Google answers as %s, and writes nothing", async (_case, answer) => {
+        google.on("GET", `/calendars/${PRIMARY}/events/standup`, () => answer);
+
+        await expect(put({ ref, fields: { ...fields, timeTo: "09:45" }, base: fields })).rejects.toBeInstanceOf(
+          CalendarSyncEventConflictError,
+        );
+
+        expect(google.requests.map((request) => request.method)).toEqual(["GET"]);
+      });
+
+      it.each([
+        { what: "its own id", icalUid: null },
+        { what: "an iCalendar UID", icalUid: "0f4c@alldots" },
+      ])("keeps them when a create under $what is repeated onto the event it made", async ({ icalUid }) => {
+        const createKey = randomUUID();
+        const id = icalUid === null ? googleEventIdOf(PRIMARY, createKey, 0) : "uidid";
+        const marked = { iCalUID: icalUid, extendedProperties: { private: { alldotsCreateKey: createKey } } };
+        const held = holdSeries([RULE, EXCLUDED, EXTRA], icalUid === null ? {} : marked, id);
+        google
+          .on("POST", `/calendars/${PRIMARY}/events`, () => ({ status: 409 }))
+          .on("GET", `/calendars/${PRIMARY}/events`, () => ({ status: 200, body: { items: [held.event()] } }));
+
+        await put({ ref: null, fields: { ...fields, timeTo: "09:45" }, createKey, icalUid });
+
+        expect(held.lines()).toEqual([RULE, EXCLUDED, EXTRA]);
+        expect(held.event()).toMatchObject({ etag: '"e-2"', end: { dateTime: "2026-11-18T09:45:00" } });
+        expect(google.requests.at(-1)?.headers.get("if-match")).toBe('"e-1"');
+      });
     });
 
     it.each([404, 410])(
@@ -845,13 +1370,14 @@ describe("Google Calendar adapter", () => {
       async (status) => {
         google
           .on("PATCH", `/calendars/${PRIMARY}/events/standup`, () => ({ status }))
+          .on("GET", `/users/me/calendarList/${PRIMARY}`, () => ({ status: 200, body: { timeZone: "Europe/Prague" } }))
           .on("GET", `/calendars/${PRIMARY}/events/standup`, () => ({ status }));
         const run = adapterIn(await createGoogleAccount(GRANT));
         const ref = { remoteId: "standup", href: null, etag: '"e-1"' };
 
-        await expect(run((adapter) => adapter.putEvent(calendar, { ref, fields }, signal()))).rejects.toBeInstanceOf(
-          CalendarSyncEventConflictError,
-        );
+        await expect(
+          run((adapter) => adapter.putEvent(calendar, { ref, fields, base: { ...fields, place: null } }, signal())),
+        ).rejects.toBeInstanceOf(CalendarSyncEventConflictError);
         expect(
           await run((adapter) =>
             adapter.getEvent(calendar, ref, { window: { start: "2026-11-01", end: "2026-12-31" }, signal: signal() }),
@@ -861,6 +1387,7 @@ describe("Google Calendar adapter", () => {
     );
 
     it("an override is patched without recurrence lines", async () => {
+      const moved = { ...fields, recurrenceRule: null, exceptionDates: null, recurrenceId: "2026-11-25T09:00" };
       google.on("PATCH", `/calendars/${PRIMARY}/events/standup_20261125T140000Z`, () => ({
         status: 200,
         body: { id: "standup_20261125T140000Z", etag: '"o2"' },
@@ -871,52 +1398,145 @@ describe("Google Calendar adapter", () => {
           calendar,
           {
             ref: { remoteId: "standup_20261125T140000Z", href: null, etag: '"o1"' },
-            fields: { ...fields, recurrenceRule: null, exceptionDates: null, recurrenceId: "2026-11-25T09:00" },
+            fields: moved,
+            base: { ...moved, timeFrom: "08:30" },
           },
           signal(),
         ),
       );
-      expect(google.requests[0]?.body).not.toHaveProperty("recurrence");
+      expect(google.requests[0]?.body).toEqual({
+        start: { dateTime: "2026-11-18T09:00:00", timeZone: "America/New_York" },
+        end: { dateTime: "2026-11-18T09:30:00", timeZone: "America/New_York" },
+      });
     });
 
-    it("a new override patches the series' instance at its original start", async () => {
-      google.on("GET", `/calendars/${PRIMARY}/events/standup/instances`, () => ({
-        status: 200,
-        body: {
-          items: [
-            {
-              id: "standup_20261125T140000Z",
-              etag: '"o1"',
-              status: "confirmed",
-              recurringEventId: "standup",
-              originalStartTime: { dateTime: "2026-11-25T09:00:00-05:00", timeZone: "America/New_York" },
-              start: { dateTime: "2026-11-25T09:00:00-05:00", timeZone: "America/New_York" },
-              end: { dateTime: "2026-11-25T09:30:00-05:00", timeZone: "America/New_York" },
-            },
-          ],
+    describe("a new override", () => {
+      const INSTANCE = "standup_20261125T140000Z";
+      const zoned = (dateTime: string) => ({ dateTime, timeZone: "America/New_York" });
+      const content = { summary: "Standup", location: "Room A", description: "Round", reminders: { useDefault: true } };
+      const instance = {
+        ...content,
+        id: INSTANCE,
+        etag: '"o1"',
+        status: "confirmed",
+        recurringEventId: "standup",
+        originalStartTime: zoned("2026-11-25T09:00:00-05:00"),
+        start: zoned("2026-11-25T09:00:00-05:00"),
+        end: zoned("2026-11-25T09:30:00-05:00"),
+      };
+
+      async function putOverrideOf(
+        changed: Record<string, unknown>,
+        master: Record<string, unknown> = {},
+        day: Partial<RemoteEventFields> & { recurrenceId: string } = {
+          date: "2026-11-25",
+          recurrenceId: "2026-11-25T09:00",
         },
-      }));
-      google.on("PATCH", `/calendars/${PRIMARY}/events/standup_20261125T140000Z`, () => ({
-        status: 200,
-        body: { id: "standup_20261125T140000Z", etag: '"o2"' },
-      }));
-      const run = adapterIn(await createGoogleAccount(GRANT));
-      const ref = await run((adapter) =>
-        adapter.putEvent(
-          calendar,
+      ) {
+        google
+          .on("GET", `/calendars/${PRIMARY}/events/standup/instances`, () => ({
+            status: 200,
+            body: { items: [{ ...instance, ...changed }] },
+          }))
+          .on("GET", `/calendars/${PRIMARY}/events/standup`, () => ({
+            status: 200,
+            body: {
+              ...content,
+              id: "standup",
+              etag: '"e-1"',
+              status: "confirmed",
+              recurrence: ["RRULE:FREQ=WEEKLY;BYDAY=WE"],
+              start: zoned("2026-11-18T09:00:00-05:00"),
+              end: zoned("2026-11-18T09:30:00-05:00"),
+              ...master,
+            },
+          }))
+          .on("PATCH", `/calendars/${PRIMARY}/events/${INSTANCE}`, () => ({
+            status: 200,
+            body: { id: INSTANCE, etag: '"o2"', iCalUID: "standup@google.com" },
+          }));
+        const run = adapterIn(await createGoogleAccount(GRANT));
+        return run((adapter) =>
+          adapter.putEvent(
+            calendar,
+            {
+              ref: null,
+              fields: {
+                ...fields,
+                name: "Standup, once",
+                recurrenceRule: null,
+                exceptionDates: null,
+                ...day,
+              },
+              seriesRef: { remoteId: "standup", href: null, etag: '"e-1"' },
+              base: fields,
+            },
+            signal(),
+          ),
+        );
+      }
+
+      it.each([
+        ["given in the series' zone", {}],
+        [
+          "given in another zone",
           {
-            ref: null,
-            fields: { ...fields, recurrenceRule: null, exceptionDates: null, recurrenceId: "2026-11-25T09:00" },
-            seriesRef: { remoteId: "standup", href: null, etag: '"e-1"' },
+            start: { dateTime: "2026-11-25T14:00:00Z", timeZone: "UTC" },
+            end: { dateTime: "2026-11-25T14:30:00Z", timeZone: "UTC" },
           },
-          signal(),
-        ),
-      );
-      expect(ref).toEqual({ remoteId: "standup_20261125T140000Z", href: null, etag: '"o2"' });
-      expect(google.requests.map((request) => `${request.method} ${request.headers.get("if-match")}`)).toEqual([
-        "GET null",
-        'PATCH "o1"',
-      ]);
+        ],
+      ])("patches the series' unchanged instance at its original start, %s", async (_case, given) => {
+        expect(await putOverrideOf(given)).toEqual({
+          remoteId: INSTANCE,
+          href: null,
+          etag: '"o2"',
+          icalUid: "standup@google.com",
+        });
+        const patch = google.requests.find((request) => request.method === "PATCH");
+        expect(patch?.headers.get("if-match")).toBe('"o1"');
+        expect(patch?.body).toEqual({
+          summary: "Standup, once",
+          start: { dateTime: "2026-11-25T09:00:00", timeZone: "America/New_York" },
+          end: { dateTime: "2026-11-25T09:30:00", timeZone: "America/New_York" },
+        });
+      });
+
+      it.each([
+        ["the end's wall clock", "2026-11-01T04:00:00-05:00"],
+        ["the length", "2026-11-01T03:00:00-05:00"],
+      ])("patches an unchanged instance on the night the clocks change, which kept %s", async (_case, end) => {
+        const start = zoned("2026-10-31T23:00:00-04:00");
+        await putOverrideOf(
+          { originalStartTime: start, start, end: zoned(end) },
+          { start: zoned("2026-10-24T23:00:00-04:00"), end: zoned("2026-10-25T04:00:00-04:00") },
+          { date: "2026-10-31", timeFrom: "23:00", recurrenceId: "2026-10-31T23:00" },
+        );
+        expect(google.requests.some((request) => request.method === "PATCH")).toBe(true);
+      });
+
+      it("is a conflict with an instance of an all-day series that got a time at Google", async () => {
+        const at = zoned("2026-11-25T09:00:00-05:00");
+        const put = putOverrideOf(
+          { originalStartTime: { date: "2026-11-25" }, start: at, end: at },
+          { start: { date: "2026-11-18" }, end: { date: "2026-11-19" } },
+          { date: "2026-11-25", timeFrom: null, timeTo: null, timeZone: null, recurrenceId: "2026-11-25" },
+        );
+        await expect(put).rejects.toBeInstanceOf(CalendarSyncEventConflictError);
+      });
+
+      it.each([
+        ["renamed", { summary: "Standup, by phone" }],
+        ["with another place", { location: "Room B" }],
+        ["with another description", { description: "By phone" }],
+        ["with a link", { source: { url: "https://meet.example.test/x" } }],
+        ["with its own alert", { reminders: { useDefault: false, overrides: [{ method: "popup", minutes: 5 }] } }],
+        ["moved", { start: zoned("2026-11-25T11:00:00-05:00"), end: zoned("2026-11-25T11:30:00-05:00") }],
+        ["longer", { end: zoned("2026-11-25T10:30:00-05:00") }],
+        ["ending a day later", { end: zoned("2026-11-26T09:30:00-05:00") }],
+      ])("is a conflict with an instance changed at Google: one %s", async (_case, changed) => {
+        await expect(putOverrideOf(changed)).rejects.toBeInstanceOf(CalendarSyncEventConflictError);
+        expect(google.requests.some((request) => request.method === "PATCH")).toBe(false);
+      });
     });
 
     it("moves an event with Google's move, and reads one event back", async () => {
@@ -955,6 +1575,221 @@ describe("Google Calendar adapter", () => {
       expect(
         await run((adapter) => adapter.getEvent(reader, { remoteId: "gone", href: null, etag: null }, options)),
       ).toBeNull();
+    });
+
+    describe("reading one event back", () => {
+      /** Neither the event nor its calendar names a zone this server knows. */
+      const unknownZone = { dateTime: "2026-11-25T10:00:00", timeZone: "Mars/Olympus" };
+      const standup = { dateTime: "2026-11-25T09:00:00-05:00", timeZone: "America/New_York" };
+      const single = { id: "read", etag: '"r1"', status: "confirmed", summary: "Read", start: standup };
+      const override = { ...single, recurringEventId: "standup", originalStartTime: standup };
+
+      /** Answers `event` for its read, and for a full listing of the calendar beside the `standup` master. */
+      async function reading(event: Record<string, unknown>, calendarZone = "Mars/Olympus") {
+        google
+          .on("GET", `/users/me/calendarList/${PRIMARY}`, () => ({ status: 200, body: { timeZone: calendarZone } }))
+          .on("GET", `/calendars/${PRIMARY}/events/read`, () => ({ status: 200, body: event }))
+          .on("GET", `/calendars/${PRIMARY}/events/standup`, () => ({ status: 200, body: standupMaster() }))
+          .on("GET", `/calendars/${PRIMARY}/events`, () => ({
+            status: 200,
+            body: { timeZone: calendarZone, nextSyncToken: "s", items: [standupMaster(), event] },
+          }));
+        const run = adapterIn(await createGoogleAccount(GRANT));
+        const options = { window: { start: "2026-11-01", end: "2026-12-31" }, signal: signal() };
+        return {
+          get: () =>
+            run((adapter) => adapter.getEvent(calendar, { remoteId: "read", href: null, etag: '"r1"' }, options)),
+          fetch: () => run((adapter) => adapter.fetchChanges(calendar, null, options)),
+        };
+      }
+
+      it.each<[string, Record<string, unknown>]>([
+        ["a single event in a zone nobody knows", { ...single, start: unknownZone }],
+        ["a single event without a start", { ...single, start: undefined }],
+        ["an override in a zone nobody knows", { ...override, start: unknownZone }],
+        ["an override without its original start", { ...override, originalStartTime: undefined }],
+      ])("fails as invalidResponse for %s, which a fetch leaves out", async (_case, event) => {
+        const { get, fetch } = await reading(event);
+
+        await expect(get()).rejects.toMatchObject({ code: "invalidResponse" });
+
+        expect((await fetch()).upserts.map(({ remoteId }) => remoteId)).toEqual(["standup"]);
+      });
+
+      it.each([
+        ["in UTC", "EXDATE:20261202T140000Z"],
+        ["in another zone", "EXDATE;TZID=Europe/Prague:20261202T150000"],
+        ["in the series' zone", "EXDATE:20261202T090000"],
+      ])("reads a day that Google excludes %s as the start it has in the series' zone", async (_case, line) => {
+        google.on("GET", `/calendars/${PRIMARY}/events/read/instances`, () => ({ status: 200, body: { items: [] } }));
+        const { get } = await reading({ ...single, recurrence: ["RRULE:FREQ=WEEKLY;BYDAY=WE", line] });
+
+        expect((await get())?.fields.exceptionDates).toEqual(["2026-12-02T09:00"]);
+      });
+
+      it("reads an event whose zone is an offset at the same instant in its calendar's zone", async () => {
+        const start = { dateTime: "2026-11-25T09:00:00+02:00", timeZone: "+02:00" };
+        const end = { dateTime: "2026-11-25T10:00:00+02:00", timeZone: "+02:00" };
+        const { get, fetch } = await reading({ ...single, start, end }, "Europe/Prague");
+        const fields = { date: "2026-11-25", timeFrom: "08:00", timeTo: "09:00", timeZone: "Europe/Prague" };
+
+        expect(await get()).toMatchObject({ remoteId: "read", fields });
+        expect((await fetch()).upserts.find(({ remoteId }) => remoteId === "read")).toMatchObject({ fields });
+      });
+
+      it.each<[string, Reply]>([
+        ["is gone", { status: 404 }],
+        ["is cancelled", { status: 200, body: { id: "standup", status: "cancelled" } }],
+      ])("answers an override Google still has when its master %s", async (_case, master) => {
+        google.on("GET", `/calendars/${PRIMARY}/events/standup`, () => master);
+
+        expect(await (await reading(override)).get()).toMatchObject({
+          remoteId: "read",
+          seriesRemoteId: "standup",
+          fields: { recurrenceId: "2026-11-25T09:00", timeZone: "America/New_York" },
+        });
+      });
+
+      it.each<[string, Record<string, unknown>]>([
+        ["single event", single],
+        ["override", override],
+      ])("answers a readable %s, and null for it once cancelled", async (_case, event) => {
+        expect(await (await reading(event)).get()).toMatchObject({ remoteId: "read", fields: { timeFrom: "09:00" } });
+        google.reset();
+        // Google keeps no times of some cancelled events.
+        expect(await (await reading({ ...event, status: "cancelled", start: undefined })).get()).toBeNull();
+      });
+    });
+
+    describe("an event whose details the account's role hides", () => {
+      const at = (day: string, hour: string) => ({ dateTime: `${day}T${hour}:00+01:00`, timeZone: "Europe/Prague" });
+      const event = (visibility?: string) => ({
+        id: "read",
+        etag: '"r1"',
+        status: "confirmed",
+        visibility,
+        start: at("2026-11-25", "09:00"),
+        end: at("2026-11-25", "10:00"),
+      });
+      const series = { ...event("private"), id: "series", recurrence: ["RRULE:FREQ=WEEKLY;BYDAY=WE"] };
+      const exception = {
+        ...event("private"),
+        id: "exception",
+        recurringEventId: "series",
+        originalStartTime: at("2026-12-02", "09:00"),
+        start: at("2026-12-02", "11:00"),
+        end: at("2026-12-02", "12:00"),
+      };
+      const options = () => ({ window: { start: "2026-11-01", end: "2026-12-31" }, signal: signal() });
+      const refOf = (remoteId: string) => ({ remoteId, href: null, etag: null });
+
+      /** Google answering `events` to an account with `role`, `undefined` being an answer that names no role. */
+      function answering(role: string | undefined, events: readonly { id: string; status: string }[]) {
+        google.reset().on("GET", `/users/me/calendarList/${PRIMARY}`, () => ({
+          status: 200,
+          body: { timeZone: "Europe/Prague", accessRole: role },
+        }));
+        google.on("GET", `/calendars/${PRIMARY}/events`, () => ({
+          status: 200,
+          body: { timeZone: "Europe/Prague", nextSyncToken: "s", accessRole: role, items: events },
+        }));
+        for (const listed of [...events, series, exception]) {
+          google.on("GET", `/calendars/${PRIMARY}/events/${listed.id}`, () => ({ status: 200, body: listed }));
+        }
+        google.on("GET", `/calendars/${PRIMARY}/events/series/instances`, () => ({
+          status: 200,
+          body: { items: events.filter(({ status }) => status === "cancelled") },
+        }));
+      }
+
+      it.each<[string | undefined, string | undefined, boolean]>([
+        ["owner", "private", false],
+        ["writer", "private", false],
+        ["writer", "confidential", false],
+        ["writerWithoutPrivateAccess", "private", true],
+        ["writerWithoutPrivateAccess", "confidential", true],
+        ["writerWithoutPrivateAccess", "default", false],
+        ["reader", "private", true],
+        ["reader", undefined, false],
+        ["reader", "public", false],
+        ["freeBusyReader", "private", true],
+        ["freeBusyReader", undefined, true],
+        ["freeBusyReader", "public", false],
+        [undefined, "private", false],
+      ])(
+        "role %s, visibility %s: hidden %s, in both listings and in its own read",
+        async (role, visibility, hidden) => {
+          const run = adapterIn(await createGoogleAccount(GRANT));
+          answering(role, [event(visibility)]);
+          const marks = await run(async (adapter) => {
+            const full = await adapter.fetchChanges(calendar, null, options());
+            const incremental = await adapter.fetchChanges(calendar, { syncToken: "s", ctag: null }, options());
+            expect([full.full, incremental.full]).toEqual([true, false]);
+            const read = await adapter.getEvent(calendar, refOf("read"), options());
+            return [...full.upserts, ...incremental.upserts, read].map((remote) => remote?.detailsHidden ?? false);
+          });
+          expect(marks).toEqual([hidden, hidden, hidden]);
+        },
+      );
+
+      it("marks a series and its exception, also a series read because only its exception changed", async () => {
+        const run = adapterIn(await createGoogleAccount(GRANT));
+        const marksOf = (remotes: readonly { remoteId: string; detailsHidden?: true | undefined }[]) =>
+          Object.fromEntries(remotes.map((remote) => [remote.remoteId, remote.detailsHidden]));
+        const both = { series: true, exception: true };
+        answering("reader", [series, exception]);
+        const full = await run((adapter) => adapter.fetchChanges(calendar, null, options()));
+        expect(marksOf(full.upserts)).toEqual(both);
+
+        answering("reader", [exception]);
+        const incremental = await run((adapter) =>
+          adapter.fetchChanges(calendar, { syncToken: "s", ctag: null }, options()),
+        );
+        expect(marksOf(incremental.upserts)).toEqual(both);
+        expect(await run((adapter) => adapter.getEvent(calendar, refOf("exception"), options()))).toMatchObject({
+          detailsHidden: true,
+        });
+      });
+
+      it.each([
+        { hidesRule: true, recurrence: undefined, excluded: null },
+        { hidesRule: false, recurrence: series.recurrence, excluded: ["2026-12-02T09:00"] },
+      ])("names a hidden series' excluded days only with its rule, rule hidden: $hidesRule", async (given) => {
+        const run = adapterIn(await createGoogleAccount(GRANT));
+        const { recurringEventId, originalStartTime } = exception;
+        const cancelled = { id: "cancelled", etag: '"c"', status: "cancelled", recurringEventId, originalStartTime };
+        const master = { ...series, recurrence: given.recurrence };
+        answering("reader", [master, cancelled]);
+        const { upserts, read } = await run(async (adapter) => ({
+          ...(await adapter.fetchChanges(calendar, null, options())),
+          read: await adapter.getEvent(calendar, refOf("series"), options()),
+        }));
+        expect([upserts[0], read].map((remote) => remote?.fields.exceptionDates)).toEqual([
+          given.excluded,
+          given.excluded,
+        ]);
+      });
+
+      it("reads the role before the event, in one request each", async () => {
+        const run = adapterIn(await createGoogleAccount(GRANT));
+        answering("reader", [event("private")]);
+        await run((adapter) => adapter.getEvent(calendar, refOf("read"), options()));
+        expect(google.requests.map(({ path }) => path)).toEqual([
+          `/users/me/calendarList/${PRIMARY}`,
+          `/calendars/${PRIMARY}/events/read`,
+        ]);
+      });
+
+      it("answers an event that is gone as null and fails for a live one when the account lost the calendar", async () => {
+        const run = adapterIn(await createGoogleAccount(GRANT));
+        const read = () => run((adapter) => adapter.getEvent(calendar, refOf("read"), options()));
+        const lost = () => google.reset().on("GET", `/users/me/calendarList/${PRIMARY}`, () => ({ status: 404 }));
+
+        lost().on("GET", `/calendars/${PRIMARY}/events/read`, () => ({ status: 404 }));
+        expect(await read()).toBeNull();
+        lost().on("GET", `/calendars/${PRIMARY}/events/read`, () => ({ status: 200, body: event() }));
+        await expect(read()).rejects.toThrow("status 404");
+      });
     });
 
     it("a delete is conditional on the etag, an event already gone counts as deleted, and a 412 is a conflict", async () => {

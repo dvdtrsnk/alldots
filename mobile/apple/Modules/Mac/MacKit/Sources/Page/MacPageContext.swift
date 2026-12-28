@@ -46,6 +46,10 @@ public final class MacPageContext: ObservableObject {
     /// commands rest meanwhile.
     @Published public var isCovered = false
     @Published public private(set) var commands: [MacCommand] = []
+    /// The deletion of the project the page shows or lists that is running, see `deleteProject`.
+    var projectDeletion: Task<Void, Never>?
+    /// Cancels it when the page leaves the screen.
+    var projectDeletionLeft: AnyCancellable?
     /// The view the commands act on.
     private var commandsOwner: UUID?
     /// What the page is about, for Semp.

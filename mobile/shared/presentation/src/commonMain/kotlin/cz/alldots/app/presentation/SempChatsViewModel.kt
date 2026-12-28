@@ -6,7 +6,7 @@ import cz.alldots.app.domain.CountSempApprovals
 import cz.alldots.app.domain.ListSempApprovals
 import cz.alldots.app.domain.ListSempThreads
 import cz.alldots.app.domain.RepositoryResult
-import cz.alldots.app.domain.SempApprovalsPage
+import cz.alldots.app.domain.SempApprovalList
 import cz.alldots.app.domain.SempPreview
 import cz.alldots.app.domain.SempThreadKind
 import cz.alldots.app.domain.SempThreadRow
@@ -93,12 +93,16 @@ internal class SempChatsReads(
 )
 
 /**
- * The history of chats and automatic-task threads, searched and filtered by the server, and the approval requests of
- * the chats that wait for a decision, which can be decided here and are read again after each of [approvalChanges].
+ * The history of chats and automatic-task threads, searched and filtered by the server, and the newest of the approval
+ * requests that wait for a decision, the person's own and those of the spaces they own, which can be decided here and
+ * are read again after each of [approvalChanges]. The requests of a space [lostSpaces] names leave the screen at once,
+ * their decisions are not followed any more, and the screen is read again.
  */
+@Suppress("TooManyFunctions") // The one owner of both lists: each way they are read and decided is a function.
 class SempChatsViewModel internal constructor(
     private val reads: SempChatsReads,
     private val approvalFlow: SempApprovalFlow,
+    lostSpaces: Flow<String> = emptyFlow(),
     approvalChanges: Flow<Unit> = emptyFlow(),
 ) : ScreenViewModel<SempChatsState, SempChatsAction, SempChatsEffect>(SempChatsState()) {
     private val counts = SempApprovalCounts(reads.count)
@@ -106,18 +110,19 @@ class SempChatsViewModel internal constructor(
     private var moreJob: Job? = null
     private var approvalsJob: Job? = null
     private var cursor: String? = null
+    private val decisions = SempDecisions(viewModelScope)
 
     /** A refresh asked for while the list was being read, which runs after it. */
     private var refreshesAgain = false
 
     /** A read of the requests asked for while the list was being read, which runs after it. */
     private var approvalsAgain = false
-    private val decisions = mutableMapOf<String, Job>()
 
     /** How often a decision moved on; requests whose read began before it last did are what was before the decision. */
     private var decisionSteps = 0
 
     init {
+        viewModelScope.launch { lostSpaces.collect(::dropSpace) }
         load(wait = false)
         reloadOnChanges(approvalChanges) {
             if (loadJob?.isActive == true) approvalsAgain = true else readApprovals()
@@ -230,7 +235,7 @@ class SempChatsViewModel internal constructor(
     }
 
     /** The waiting requests and how many there are, read again when a decision moved on during the read. */
-    private suspend fun readWaiting(): Pair<RepositoryResult<SempApprovalsPage>?, SempApprovalCount?> {
+    private suspend fun readWaiting(): Pair<RepositoryResult<SempApprovalList>?, SempApprovalCount?> {
         while (true) {
             val before = decisionSteps
             val page = guarded { reads.approvals(true, null) }
@@ -241,10 +246,10 @@ class SempChatsViewModel internal constructor(
     }
 
     /** Shows what was read of the requests; what could not be read stays as it is. */
-    private fun adopt(waiting: Pair<RepositoryResult<SempApprovalsPage>?, SempApprovalCount?>) {
+    private fun adopt(waiting: Pair<RepositoryResult<SempApprovalList>?, SempApprovalCount?>) {
         val (read, count) = waiting
         val page = (read as? RepositoryResult.Content)?.value
-        val decided = decisions.filterValues { it.isActive }.keys
+        val decided = decisions.underWay
         val approvalCount = counts.take(count)
         update {
             it.copy(
@@ -292,11 +297,17 @@ class SempChatsViewModel internal constructor(
         }
     }
 
+    private fun dropSpace(spaceId: String) {
+        decisions.stopOf(spaceId)
+        update { current -> current.copy(approvals = current.approvals.filterNot { it.spaceId == spaceId }) }
+        load(wait = false)
+    }
+
     private fun decide(approvalId: String, approve: Boolean) {
-        if (state.value.approvals.none { it.id == approvalId } || decisions[approvalId]?.isActive == true) return
-        decisions[approvalId] = viewModelScope.launch {
+        val item = state.value.approvals.firstOrNull { it.id == approvalId } ?: return
+        decisions.start(item, ended = { decided(approvalId) }) {
             var last: SempApprovalUpdate? = null
-            approvalFlow.run(approvalId, approve) { change ->
+            approvalFlow.run(approvalId, item.spaceId, approve) { change ->
                 update { current ->
                     current.copy(
                         approvals = current.approvals.map { if (it.id == approvalId) it.after(change) else it },
@@ -306,25 +317,33 @@ class SempChatsViewModel internal constructor(
                 last = change
                 // A decision changes at once how many wait.
                 if (change !is SempApprovalUpdate.Deciding) {
-                    launch { counts.newest()?.let { waiting -> update { it.copy(approvalCount = waiting) } } }
+                    viewModelScope.launch {
+                        counts.newest()?.let { waiting -> update { it.copy(approvalCount = waiting) } }
+                    }
                 }
             }
-            decisions.remove(approvalId)
-            val settled = state.value.approvals.firstOrNull { it.id == approvalId }?.decision
-            if (settled != SempDecisionState.PENDING) refresh()
         }
+    }
+
+    private fun decided(approvalId: String) {
+        val settled = state.value.approvals.firstOrNull { it.id == approvalId }?.decision
+        if (settled != SempDecisionState.PENDING) refresh()
     }
 }
 
 /**
  * The requests to show of [this] page, with the note of a decision the server refused, which [shown] have. Those of
- * [shown] being [decided] stay, because the page lists only what waits and how the decision ends is still to be told.
+ * [shown] being [decided] stay, because the page lists only what waits and how the decision ends is still to be told,
+ * and so do those of a space that could not be read.
  */
-private fun SempApprovalsPage.waiting(shown: List<SempApprovalItem>, decided: Set<String>): List<SempApprovalItem> {
+private fun SempApprovalList.waiting(shown: List<SempApprovalItem>, decided: Set<String>): List<SempApprovalItem> {
     val before = shown.associateBy { it.id }
     val read = rows.map { row -> row.toItem().readAfter(before[row.id]) }
     val followed = shown.filter { it.id in decided }.map { item -> read.firstOrNull { it.id == item.id } ?: item }
-    val others = read.filter { row -> followed.none { it.id == row.id } }.take(SHOWN_APPROVALS - followed.size)
+    val unread = shown.filter { isUnread(it.spaceId) }
+    val others = (read + unread).filter { row -> followed.none { it.id == row.id } }
+        .sortedByDescending { it.requestedAt }
+        .take(SHOWN_APPROVALS - followed.size)
     return (followed + others).sortedByDescending { it.requestedAt }
 }
 

@@ -1,5 +1,6 @@
 import CoreKit
 import NavigatorUI
+import OverviewFeature
 import SwiftUI
 import XCTest
 
@@ -66,6 +67,55 @@ final class MailNavigationTests: XCTestCase {
     }
 
     @MainActor
+    func testWhatAThreadHasInASpaceOpensInThatSpaceOverTheThread() {
+        let context = NavigationContext()
+        let overview = MailStackSpy()
+        context.register(overview, for: .overview)
+        let router = AppMailRouter(context: context, tab: .overview)
+        router.showInSpace(MailSpaceItem(kind: .project, spaceId: "s1", itemId: "p1"))
+        router.showInSpace(MailSpaceItem(kind: .task, spaceId: "s1", itemId: "k1"))
+        router.showInSpace(MailSpaceItem(kind: .file, spaceId: "s1", itemId: "f1"))
+        XCTAssertEqual(
+            overview.pushed,
+            [.collectionItem(itemId: "p1", databaseKey: "projects", tab: .overview, space: "s1")]
+        )
+        XCTAssertEqual(
+            overview.sheets,
+            [
+                .details(ItemDetailsTarget(kind: .task, id: "k1", tab: .overview, space: "s1")),
+                .itemSheet(itemId: "f1", databaseKey: "files", tab: .overview, space: "s1")
+            ]
+        )
+    }
+
+    @MainActor
+    func testAConversationOfASharedProjectOpensInItsTenantFromTheListASearchAndARelatedList() {
+        let context = NavigationContext()
+        let overview = MailStackSpy()
+        context.register(overview, for: .overview)
+        AppMailRouter(context: context, tab: .overview).showProjectThread(threadId: "t1", spaceId: "s1")
+        context.showItem(itemId: "i2", databaseKey: "threads", from: .overview, space: "s1")
+        let search = AppOverviewRouter(context: context, tab: .overview)
+        for (thread, space) in [("t3", "s1"), ("t4", nil)] as [(String, String?)] {
+            search.showSearchResult(SearchResultLink(
+                type: .mail, itemId: nil, threadId: thread, databaseKey: nil, journalPage: nil, spaceId: space
+            ))
+        }
+        context.showItem(itemId: "i5", databaseKey: "threads", from: .overview)
+
+        XCTAssertEqual(
+            overview.pushed,
+            [
+                .projectMailThread(threadId: "t1", tab: .overview, space: "s1"),
+                .projectMailThread(threadId: "i2", tab: .overview, space: "s1"),
+                .projectMailThread(threadId: "t3", tab: .overview, space: "s1"),
+                .mailThread(threadId: "t4", tab: .overview)
+            ]
+        )
+        XCTAssertEqual(overview.sheets, [.itemSheet(itemId: "i5", databaseKey: "threads", tab: .overview)])
+    }
+
+    @MainActor
     func testTheContextShowsAllMailAndTheMailOfAProjectOnTheStackOfATab() {
         let context = NavigationContext()
         let journal = MailStackSpy()
@@ -84,7 +134,7 @@ final class MailNavigationTests: XCTestCase {
     // MARK: - Scene
     @MainActor
     func testTheSceneShowsTheThreadListAndAThreadOnTheStackOfTheTab() async throws {
-        let window = try SceneWindow()
+        let window = try SceneWindow(closedAfter: self)
         let scene = AppComposition(models: SignedInModels())
         try await window.show(AppScene(composition: scene))
         try await eventually { scene.navigation.stack(for: .overview) != nil }
@@ -100,7 +150,7 @@ final class MailNavigationTests: XCTestCase {
 
     @MainActor
     func testTheSceneShowsTheMailboxesAndOpensTheInternetAccountsInTheSettingsSheet() async throws {
-        let window = try SceneWindow()
+        let window = try SceneWindow(closedAfter: self)
         let scene = AppComposition(models: SignedInModels())
         try await window.show(AppScene(composition: scene))
         try await eventually { scene.navigation.stack(for: .overview) != nil }
@@ -122,7 +172,7 @@ final class MailNavigationTests: XCTestCase {
 
     @MainActor
     func testTheSceneShowsTheMailSignalsOfAProjectOnTheStackOfItsTab() async throws {
-        let window = try SceneWindow()
+        let window = try SceneWindow(closedAfter: self)
         let scene = AppComposition(models: SignedInModels())
         try await window.show(AppScene(composition: scene))
         try await eventually { scene.navigation.stack(for: .overview) != nil }
@@ -136,7 +186,7 @@ final class MailNavigationTests: XCTestCase {
 
     @MainActor
     func testTheSceneShowsTheEditorAsASheet() async throws {
-        let window = try SceneWindow()
+        let window = try SceneWindow(closedAfter: self)
         let scene = AppComposition(models: SignedInModels())
         try await window.show(AppScene(composition: scene))
         try await eventually { scene.navigation.stack(for: .overview) != nil }

@@ -12,12 +12,17 @@ public protocol MacAreaPages {
 
     /// The content of the quick create panel for `what`, or nil when it is another area's.
     static func quickCreate(_ what: MacQuickCreate, models: any ScreenModelFactory) -> AnyView?
+
+    /// The sheet of the sharing of the project `projectId`, or nil when it is another area's.
+    static func sharing(projectId: String, models: any ScreenModelFactory) -> AnyView?
 }
 
 // MARK: - Defaults
 extension MacAreaPages {
 
     public static func quickCreate(_ what: MacQuickCreate, models: any ScreenModelFactory) -> AnyView? { nil }
+
+    public static func sharing(projectId: String, models: any ScreenModelFactory) -> AnyView? { nil }
 }
 
 /// The pages of every area, over the screen models of the app.
@@ -50,6 +55,23 @@ public struct MacPageFactory {
             if let content = area.quickCreate(what, models: models) { return content }
         }
         return nil
+    }
+
+    public func sharing(projectId: String) -> AnyView? {
+        for area in areas {
+            if let sheet = area.sharing(projectId: projectId, models: models) { return sheet }
+        }
+        return nil
+    }
+}
+
+// MARK: - Models of a tenant
+extension ScreenModelFactory {
+
+    /// The screen models over the data of the tenant `spaceId`: these ones for the person's own.
+    public func content(in spaceId: String?) -> any ContentScreenModelFactory {
+        guard let spaceId else { return self }
+        return makeSpace(spaceId: spaceId)
     }
 }
 
@@ -90,8 +112,11 @@ private struct MacEmbeddedPlace: View {
 
     // MARK: - Body
     var body: some View {
-        pages?.view(for: destination)
-            .environment(\.macPageContext, context)
-            .environment(\.macPagePlacement, .embedded)
+        if let pages {
+            (pages.view(for: destination) ?? AnyView(MacPlaceholderPage(destination)))
+                .environment(\.macPageContext, context)
+                .environment(\.macPagePlacement, .embedded)
+                .environment(\.contentModels, pages.models.content(in: destination.spaceId))
+        }
     }
 }

@@ -8,6 +8,7 @@ import type { PoolClient } from "pg";
 import { z } from "zod";
 import { currentTenantScope } from "@alldots/shared";
 import {
+  assertMemberMayWrite,
   markManagedTransactionRollbackOnly,
   requireManagedTransaction,
   runAfterCommitKeyed,
@@ -23,6 +24,7 @@ import type { ChokePointDeps } from "./chokePointDeps.js";
 import * as itemsStore from "./itemsStore.js";
 import * as propertiesStore from "./propertiesStore.js";
 import * as relationsStore from "./relationsStore.js";
+import { assertNoPointerHoldsValue, isSingleValuedSide, assertExpectedCurrentValue } from "./relationPointerValues.js";
 import { relationTargetBlock } from "./relationTargetState.js";
 import {
   assertRelationDatabasesAppModuleOpen,
@@ -34,6 +36,7 @@ import {
   normalizeRelationSides,
   type RelationEdgeContext,
   type RelationEndpointItems,
+  type SetRelationInput,
   type SystemRelationWriteContext,
 } from "./relationEdgeContext.js";
 import {
@@ -60,6 +63,8 @@ export interface CreateRelationInput {
   targetItemId: string;
   metadata?: Record<string, unknown>;
   actingUserId?: string;
+  /** The id of the edge `createRelationIfAbsentWithClient` inserts for the system writer; others get a new one. */
+  edgeId?: string;
 }
 
 export interface CreateRelationOptions {
@@ -318,6 +323,7 @@ export async function assertRelationTargetLinkableWithClient(
     callerItemId: input.callerItemId ?? PROPOSED_CALLER_ITEM_ID,
     targetItemId: input.targetItemId,
     writer,
+    checkOnly: true,
   });
 
   // The proposed item is the caller, so the target is item B exactly when the caller's property is side A.
@@ -361,6 +367,7 @@ export async function assertRelationCreatableWithClient(
     targetItemId: input.targetItemId,
     metadata: input.metadata,
     writer,
+    checkOnly: true,
   });
 }
 
@@ -377,6 +384,7 @@ export async function createRelationWithClient(
   actingUserId?: string,
   options: CreateRelationOptions = {},
 ): Promise<RelationEdge> {
+  assertMemberMayWrite();
   const edgeContext = await loadCreatableRelationEdgeContext(client, input, context, true, writer);
   const hooks = (lockMode?: "nowait") =>
     runRelationEdgeWriteHooks({
@@ -396,6 +404,7 @@ export async function createRelationWithClient(
     input.targetItemId,
   );
   return runRelationMutation(client, edgeContext, context, input, true, hooks, async () => {
+    await assertNoPointerHoldsValue(client, edgeContext, itemA, itemB);
     const { edge, inserted } = await relationsStore.createItemRelationReportingInsert(client, {
       relationDefinitionId: edgeContext.reldef.id,
       itemA,
@@ -442,6 +451,7 @@ export async function createRelationIfAbsentWithClient(
   writer: WriterIdentity = SYSTEM_WRITER,
   actingUserId?: string,
 ): Promise<{ edge: RelationEdge; inserted: boolean }> {
+  assertMemberMayWrite();
   const edgeContext = await loadCreatableRelationEdgeContext(client, input, context, true, writer);
   const hooks = (lockMode?: "nowait") =>
     runRelationEdgeWriteHooks({
@@ -461,7 +471,9 @@ export async function createRelationIfAbsentWithClient(
     input.targetItemId,
   );
   return runRelationMutation(client, edgeContext, context, input, true, hooks, async () => {
+    await assertNoPointerHoldsValue(client, edgeContext, itemA, itemB);
     const inserted = await relationsStore.insertItemRelationIfAbsent(client, {
+      id: writer.writerKind === "system" ? input.edgeId : undefined,
       relationDefinitionId: edgeContext.reldef.id,
       itemA,
       itemB,
@@ -504,6 +516,7 @@ export async function updateRelationWithClient(
   writer: WriterIdentity = SYSTEM_WRITER,
   actingUserId?: string,
 ): Promise<RelationEdge> {
+  assertMemberMayWrite();
   const edgeContext = await loadRelationEdgeContext(client, input.relationPropertyId);
   if (writer.writerKind !== "system") await assertRelationDatabasesAppModuleOpen(client, edgeContext, input);
   await assertWriterRelationAccess(client, writer, edgeContext, input);
@@ -574,6 +587,7 @@ export async function transferMailThreadRelationsWithClient(
   winnerId: string,
   loserValueWins: ReadonlySet<string> = new Set(),
 ): Promise<void> {
+  assertMemberMayWrite();
   requireManagedTransaction(client);
   try {
     const scope = currentTenantScope();
@@ -708,12 +722,6 @@ export async function transferMailThreadRelationsWithClient(
   }
 }
 
-export interface SetRelationInput {
-  relationPropertyId: string;
-  callerItemId: string;
-  targetItemId: string | null;
-}
-
 /** Replaces the single-valued side of a relation within the caller's transaction. */
 export async function setRelationWithClient(
   client: PoolClient,
@@ -721,21 +729,20 @@ export async function setRelationWithClient(
   writer: WriterIdentity = SYSTEM_WRITER,
   actingUserId?: string,
 ): Promise<RelationEdge | null> {
+  assertMemberMayWrite();
   requireManagedTransaction(client);
   input = {
     relationPropertyId: input.relationPropertyId.toLowerCase(),
     callerItemId: input.callerItemId.toLowerCase(),
     targetItemId: input.targetItemId?.toLowerCase() ?? null,
+    expectedTargetItemId: input.expectedTargetItemId?.toLowerCase() ?? input.expectedTargetItemId,
   };
   const edgeContext = await loadWritableRelationEdgeContext(client, input.relationPropertyId, undefined, writer, {
     callerItemId: input.callerItemId,
     ...(input.targetItemId !== null ? { targetItemId: input.targetItemId } : {}),
   });
   const sideA = edgeContext.reldef.propertyIdA === input.relationPropertyId;
-  if (
-    edgeContext.reldef.cardinality !== "one_to_one" &&
-    !(edgeContext.reldef.cardinality === "one_to_many" && !sideA)
-  ) {
+  if (!isSingleValuedSide(edgeContext.reldef.cardinality, sideA)) {
     throw new ValidationError("Relation property is not single-valued", { field: "relationPropertyId" });
   }
   const caller = await itemsStore.lockItemById(client, edgeContext.property.databaseId, input.callerItemId);
@@ -759,6 +766,7 @@ export async function setRelationWithClient(
     });
     return existing;
   }
+  await assertExpectedCurrentValue(client, edgeContext, caller, oldTarget, input, writer);
   if (existing && oldTarget !== null && input.targetItemId !== null) {
     await loadCreatableRelationEdgeContext(
       client,
@@ -813,6 +821,19 @@ export function deleteRelationWithClient(
 }
 
 /**
+ * `deleteRelationWithClient` for an edge that goes as the consequence of what the actor asked of the caller item, such
+ * as an undo: the target may be a satellite of a disabled app module, which refuses only a request that names it.
+ */
+export function deleteConsequentRelationWithClient(
+  client: PoolClient,
+  input: DeleteRelationInput,
+  writer: WriterIdentity,
+  actingUserId?: string,
+): Promise<RelationEdge | null> {
+  return deleteRelationEdge(client, input, undefined, writer, actingUserId, { callerItemId: input.callerItemId });
+}
+
+/**
  * `deleteRelationWithClient`, where `requested` names the endpoints the actor asked for: only those are checked
  * against the satellites of a disabled app module. An edge removed as the consequence of another request (the replaced
  * edge of `setRelationWithClient`) leaves its other end out.
@@ -825,6 +846,7 @@ async function deleteRelationEdge(
   actingUserId: string | undefined,
   requested: RelationEndpointItems,
 ): Promise<RelationEdge | null> {
+  assertMemberMayWrite();
   const edgeContext = await loadRelationEdgeContext(client, input.relationPropertyId);
   if (writer.writerKind !== "system") await assertRelationDatabasesAppModuleOpen(client, edgeContext, requested);
   await assertWriterRelationAccess(client, writer, edgeContext, input);
@@ -949,6 +971,7 @@ export async function moveRelationEdgesWithClient(
   input: MoveRelationEdgesInput,
   context?: SystemRelationWriteContext,
 ): Promise<MoveRelationEdgesResult> {
+  assertMemberMayWrite();
   const { reldef } = await loadRelationEdgeContext(client, input.relationPropertyId);
   const edges = await relationsStore.listRelationsForItem(client, reldef.id, input.fromItemId);
   const edgeOf = (itemId: string, otherItemId: string) => ({

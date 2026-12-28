@@ -730,8 +730,8 @@ describe("guidance drift production composition", () => {
     releaseDeletion();
     await deletion;
     const error = await outcome;
-    if (!(error instanceof Error)) throw new Error("The drift action did not fail");
-    expect(error.name === "GuidanceMissingError" || ("code" in error && error.code === "40001")).toBe(true);
+    // The run ends quietly once the instructions are gone, unless its transaction fails to serialize first.
+    if (error !== undefined) expect(error).toMatchObject({ code: "40001" });
     expect(await snapshot()).toEqual(before);
   });
 

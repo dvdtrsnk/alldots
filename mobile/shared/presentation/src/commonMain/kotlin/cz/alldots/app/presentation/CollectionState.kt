@@ -1,6 +1,7 @@
 package cz.alldots.app.presentation
 
 import cz.alldots.app.core.FailureKind
+import cz.alldots.app.core.LockRefusal
 import cz.alldots.app.core.ProjectTreeRefusal
 
 enum class CollectionPhase { LOADING, CONTENT, EMPTY, ERROR }
@@ -54,6 +55,14 @@ data class CollectionRow(
     val subproject: String? = null,
     val subprojectColor: String? = null,
     val color: String? = null,
+    val spaceId: String? = null,
+    /** The root of a shared project. */
+    val isShared: Boolean = false,
+    val readOnly: Boolean = false,
+    /** Whether the person may put it under another parent. */
+    val takesNewParent: Boolean = true,
+    /** Whether a move of it to another section of this list writes something. */
+    val takesNewSection: Boolean = true,
 )
 
 /**
@@ -112,7 +121,13 @@ data class ProjectTreeRow(
 )
 
 /** A project a project can be put under, with the names from the top level down to it ("Parent > Child"). */
-data class MoveCandidate(val id: String, val title: String, val path: List<String>)
+data class MoveCandidate(
+    val id: String,
+    val title: String,
+    val path: List<String>,
+    val spaceId: String? = null,
+    val isShared: Boolean = false,
+)
 
 /**
  * The "Move under..." choice for the project [projectId], named [title]: every project it may go under (not itself,
@@ -179,6 +194,17 @@ data class CollectionState(
     val writeFailure: Failed? = null,
     val uploadFailure: Failed? = null,
     val tree: ProjectTreeView? = null,
+    /** The collection is one of a shared space, which offers no mail, agent or mail signals of a project. */
+    val inSpace: Boolean = false,
+    /** The member can only read: the collection takes no create, upload, move or change of a section. */
+    val readOnly: Boolean = false,
     val table: CollectionTable? = null,
     val closeOffer: CloseOffer? = null,
+    /** The names of the shared projects that could not be read. */
+    val unavailableProjects: List<String> = emptyList(),
+    val move: ItemMoveView = ItemMoveView(),
+    /** Why chosen items were not deleted, until [CollectionAction.DismissWriteFailure]. */
+    val refusal: LockRefusal? = null,
+    /** The question before a new health record of the person's own is shown in a shared project. */
+    val bring: BringQuestion? = null,
 )

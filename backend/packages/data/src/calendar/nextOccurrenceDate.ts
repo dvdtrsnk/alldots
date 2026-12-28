@@ -6,6 +6,7 @@ import type { PoolClient } from "pg";
 import { latestOccurrenceOnOrBefore } from "../tasks/nextDueDate.js";
 import { expandEventOccurrences } from "./eventOccurrences.js";
 import { eventSeriesDatesInRange, readEventSeries, type EventSeriesDefinition } from "./eventSeries.js";
+import { shiftDays } from "./recurrenceExpansion.js";
 import { createCalendarTimelineLookups } from "./timelineLookups.js";
 import type { StoredRow } from "./timelineRead.js";
 
@@ -32,16 +33,24 @@ function ownDateOf(event: Record<string, unknown>): string | null {
   return typeof event.date === "string" && event.date !== "" ? event.date : null;
 }
 
-/** The last occurrence on or before `day`, and not after the series' `recurrenceEnd`. */
+/** The last occurrence on or before `day`, not after the series' `recurrenceEnd` and no excluded day. */
 function latestSeriesDate(series: EventSeriesDefinition, day: string): string | null {
   const last = series.recurrenceEnd !== null && series.recurrenceEnd < day ? series.recurrenceEnd : day;
-  return latestOccurrenceOnOrBefore(series.rule, series.startDate, last);
+  let latest = latestOccurrenceOnOrBefore(series.rule, series.startDate, last);
+  while (latest !== null && series.excludedDays.has(latest)) {
+    latest = latestOccurrenceOnOrBefore(series.rule, series.startDate, shiftDays(latest, -1));
+  }
+  return latest;
 }
 
-/** Without an upcoming occurrence: the last one on or before `day`, else the Event's own day. */
+/**
+ * Without an upcoming occurrence: the last one on or before `day`, else the Event's own day, unless the series
+ * excludes it.
+ */
 function withoutUpcoming(event: Record<string, unknown>, day: string): string | null {
   const series = readEventSeries(event);
-  return (series === null ? null : latestSeriesDate(series, day)) ?? ownDateOf(event);
+  if (series === null) return ownDateOf(event);
+  return latestSeriesDate(series, day) ?? (series.excludedDays.has(series.startDate) ? null : series.startDate);
 }
 
 /**

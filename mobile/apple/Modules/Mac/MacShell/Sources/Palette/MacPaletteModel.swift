@@ -181,6 +181,8 @@ extension MacPaletteModel {
         }
     }
 
+    func project(ofSpace spaceId: String) -> String? { shell.sharedRoots[spaceId] }
+
     func open(_ destination: MacDestination?) {
         window.endSearch()
         guard let destination else { return }

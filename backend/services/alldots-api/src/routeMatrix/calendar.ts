@@ -9,6 +9,7 @@ export const CALENDAR_ROUTES: RouteMatrixEntry[] = [
     surface: "api",
     public: false,
     tenancy: "tenant",
+    space: "read",
   },
   {
     name: "calendar agenda",
@@ -17,6 +18,52 @@ export const CALENDAR_ROUTES: RouteMatrixEntry[] = [
     surface: "api",
     public: false,
     tenancy: "tenant",
+    space: "read",
+  },
+  {
+    name: "calendar feed link status",
+    method: "GET",
+    path: "/api/calendar/feed-link",
+    surface: "api",
+    public: false,
+    tenancy: "tenant",
+    space: "read",
+  },
+  {
+    name: "calendar feed link replace",
+    method: "POST",
+    path: "/api/calendar/feed-link",
+    surface: "api",
+    public: false,
+    tenancy: "tenant",
+    space: "read",
+  },
+  {
+    name: "calendar feed link revoke",
+    method: "DELETE",
+    path: "/api/calendar/feed-link",
+    surface: "api",
+    public: false,
+    tenancy: "tenant",
+    space: "read",
+  },
+  {
+    name: "calendar write-through status",
+    method: "GET",
+    path: "/api/calendar/write-through",
+    surface: "api",
+    public: false,
+    tenancy: "tenant",
+    space: "read",
+  },
+  {
+    name: "calendar write-through set",
+    method: "PUT",
+    path: "/api/calendar/write-through",
+    surface: "api",
+    public: false,
+    tenancy: "tenant",
+    space: "write",
   },
   {
     name: "calendar item duplicate",
@@ -25,6 +72,7 @@ export const CALENDAR_ROUTES: RouteMatrixEntry[] = [
     surface: "api",
     public: false,
     tenancy: "tenant",
+    space: "write",
   },
   {
     name: "calendar cancellation impact",
@@ -33,6 +81,7 @@ export const CALENDAR_ROUTES: RouteMatrixEntry[] = [
     surface: "api",
     public: false,
     tenancy: "tenant",
+    space: "read",
   },
   {
     name: "calendar invitation respond",
@@ -49,6 +98,7 @@ export const CALENDAR_ROUTES: RouteMatrixEntry[] = [
     surface: "api",
     public: false,
     tenancy: "tenant",
+    space: "read",
   },
   {
     name: "calendar event attendance respond",
@@ -57,6 +107,7 @@ export const CALENDAR_ROUTES: RouteMatrixEntry[] = [
     surface: "api",
     public: false,
     tenancy: "tenant",
+    space: "read",
   },
   {
     name: "calendar event invitees",
@@ -65,6 +116,7 @@ export const CALENDAR_ROUTES: RouteMatrixEntry[] = [
     surface: "api",
     public: false,
     tenancy: "tenant",
+    space: "write",
   },
   {
     name: "calendar reminders",
@@ -73,6 +125,7 @@ export const CALENDAR_ROUTES: RouteMatrixEntry[] = [
     surface: "api",
     public: false,
     tenancy: "tenant",
+    space: "read",
   },
   {
     name: "calendar account sync",
@@ -81,6 +134,16 @@ export const CALENDAR_ROUTES: RouteMatrixEntry[] = [
     surface: "api",
     public: false,
     tenancy: "tenant",
+  },
+  {
+    name: "calendar feed",
+    method: "GET",
+    path: "/api/calendar/feeds/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+    surface: "api",
+    public: true,
+    tenancy: "anonymous",
+    publicReason:
+      "A calendar app reads a space's events as iCalendar with no session; the secret token in the path (a random value of which only the hash is stored, looked up by hash and rate-limited per hash) is the member's own credential, and a token that is unknown, revoked, replaced or of a member who left answers the same 404.",
   },
   {
     name: "Google Calendar webhook",

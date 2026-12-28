@@ -18,10 +18,13 @@ struct CollectionRowMenu: View {
         if ids.count == 1 { opening }
         changing
         rating
-        if ids.count == 1, state.tree != nil, state.layout == .list { nesting }
-        Divider()
-        Button(role: .destructive) { page.delete(ids, row.row.title) } label: {
-            Label { Text("collection.delete", bundle: .module) } icon: { Image(systemName: "trash") }
+        if ids.count == 1, state.tree != nil, state.layout == .list, row.row.takesNewParent { nesting }
+        // One who can only read a shared project can still leave it.
+        if !state.keptFromDeletion(ids), ids.count > 1 || !row.row.readOnly || row.row.isShared {
+            Divider()
+            Button(role: .destructive) { page.delete(ids, row.row.title) } label: {
+                Label { Text("collection.delete", bundle: .module) } icon: { Image(systemName: "trash") }
+            }
         }
     }
 }
@@ -43,7 +46,7 @@ private extension CollectionRowMenu {
             Label { Text("collection.quickLook", bundle: .module) } icon: { Image(systemName: "eye") }
         } }
         Divider()
-        if let rename {
+        if let rename, row.row.mayEdit("title") {
             Button(action: rename) {
                 Label { Text("collection.rename", bundle: .module) } icon: { Image(systemName: "pencil") }
             }
@@ -73,7 +76,7 @@ private extension CollectionRowMenu {
     /// The stars, which a pointer sets in the row, for the keyboard and for several items at once.
     @ViewBuilder var rating: some View {
         if let column = state.table?.columns.first(where: { $0.propertyKey == RatingStars.propertyKey }),
-            column.kind == .number, column.isEditable {
+            column.kind == .number, column.isEditable, !state.editable(ids, column.propertyKey).isEmpty {
             Menu {
                 ForEach(1...RatingStars.maximum, id: \.self) { stars in
                     Button { rate(stars, column) } label: { Text(verbatim: RatingStars.label(stars)) }
@@ -110,6 +113,7 @@ private extension CollectionRowMenu {
         (state.table?.columns ?? []).filter { column in
             column.kind == .select && column.isEditable && (2...12).contains(column.options.count)
                 && TableColumnPreferences().isShown(column, databaseKey: state.header?.key)
+                && !state.editable(ids, column.propertyKey).isEmpty
         }
     }
 

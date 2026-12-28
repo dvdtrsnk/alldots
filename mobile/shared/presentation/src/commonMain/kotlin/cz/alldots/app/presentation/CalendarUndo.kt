@@ -3,6 +3,7 @@ package cz.alldots.app.presentation
 import cz.alldots.app.core.ItemKind
 import cz.alldots.app.domain.CalendarEntry
 import cz.alldots.app.domain.CalendarEntryKind
+import cz.alldots.app.domain.CalendarRepository
 import cz.alldots.app.domain.CalendarSchedule
 import cz.alldots.app.domain.ItemChange
 import cz.alldots.app.domain.RepositoryResult
@@ -10,26 +11,31 @@ import cz.alldots.app.domain.Schedule
 
 /**
  * Stores the calendar's writes of one stored task or event in the undo center once the server has them. An occurrence
- * of a series and a trace stand for no item of their own, so their writes are not stored.
+ * of a series and a trace stand for no item of their own, so their writes are not stored. A step is written by the
+ * tenant that holds the item, so a schedule is stored as [calendar] says that tenant holds it.
  */
-internal class CalendarUndo(private val undo: ItemUndo) {
+internal class CalendarUndo(private val undo: ItemUndo, private val calendar: CalendarRepository) {
 
-    fun rescheduled(before: CalendarEntry, schedule: CalendarSchedule) {
+    suspend fun rescheduled(before: CalendarEntry, schedule: CalendarSchedule) {
         val kind = before.itemKind() ?: return
+        val back = ItemChange.Reschedule(calendar.storedSchedule(before, before.schedule).stored())
+        val change = ItemChange.Reschedule(calendar.storedSchedule(before, schedule).stored())
         undo.record(
             UndoKind.MOVE_ITEM,
-            undo = undo.change(kind, before.id, ItemChange.Reschedule(before.schedule.stored())),
-            redo = undo.change(kind, before.id, ItemChange.Reschedule(schedule.stored())),
+            undo = undo.change(kind, before.id, back, over = change),
+            redo = undo.change(kind, before.id, change, over = back),
         )
     }
 
     fun toggled(before: CalendarEntry) {
         if (before.kind != CalendarEntryKind.TASK || before.isSkipped) return
         val kind = before.itemKind() ?: return
+        val back = ItemChange.Done(before.isDone)
+        val change = ItemChange.Done(!before.isDone)
         undo.record(
             UndoKind.EDIT_ITEM,
-            undo = undo.change(kind, before.id, ItemChange.Done(before.isDone)),
-            redo = undo.change(kind, before.id, ItemChange.Done(!before.isDone)),
+            undo = undo.change(kind, before.id, back, over = change),
+            redo = undo.change(kind, before.id, change, over = back),
         )
     }
 

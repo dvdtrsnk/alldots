@@ -23,6 +23,7 @@ import {
   CALENDAR_SEND_INVITATION_REPLY_TASK,
   enqueueInvitationReply,
   handleCalendarSendInvitationReply,
+  hasWaitingInvitationReply,
   setInvitationReplyDelivery,
 } from "../invitationReplyJob.js";
 import { logger } from "../logger.js";
@@ -181,6 +182,73 @@ describe("the reply to an answered invitation (issue gh-1953)", () => {
   afterAll(async () => {
     await runtime.end();
     await admin.end();
+  });
+
+  describe("whether an answer is on its way", () => {
+    const isWaiting = (id: string) =>
+      runInTenant(world.tenantId, () => withTransaction(runtime, (client) => hasWaitingInvitationReply(client, id)));
+
+    it("counts a reply that waits and one that is retried, until it is sent, and no other invitation's", async () => {
+      const id = await receiveInvitation();
+      expect(await isWaiting(id)).toBe(false);
+      await respond(id, "accepted");
+      expect(await isWaiting(id)).toBe(true);
+      expect(await isWaiting(randomUUID())).toBe(false);
+
+      setInvitationReplyDelivery({
+        pool: runtime,
+        transports: transportFor(recordingTransport({ send: () => Promise.reject(new Error("The server is down")) })),
+      });
+      await runQueued();
+      expect(await queuedJobs()).toMatchObject([{ attempts: 1, runsLater: true }]);
+      expect(await isWaiting(id)).toBe(true);
+
+      setInvitationReplyDelivery({ pool: runtime, transports: transportFor(transport) });
+      // Raw SQL: the retry is due in a few seconds, which the test does not wait for.
+      await admin.query("UPDATE graphile_worker._private_jobs SET run_at = now()");
+      await runQueued();
+      expect(transport.sent).toHaveLength(1);
+      expect(await isWaiting(id)).toBe(false);
+    });
+
+    it("counts a reply while it is being sent", async () => {
+      const id = await receiveInvitation();
+      await respond(id, "accepted");
+      const whileSent: boolean[] = [];
+      setInvitationReplyDelivery({
+        pool: runtime,
+        transports: transportFor(
+          recordingTransport({
+            async send() {
+              whileSent.push(await isWaiting(id));
+              return {};
+            },
+          }),
+        ),
+      });
+      // Raw SQL: only its last attempt tells a job that runs from one whose attempts are used up.
+      await admin.query("UPDATE graphile_worker._private_jobs SET attempts = max_attempts - 1");
+
+      await runQueued();
+
+      expect(whileSent).toEqual([true]);
+    });
+
+    it("does not count a reply whose attempts are used up", async () => {
+      const id = await receiveInvitation();
+      await respond(id, "accepted");
+      setInvitationReplyDelivery({
+        pool: runtime,
+        transports: transportFor(recordingTransport({ send: () => Promise.reject(new Error("The server is down")) })),
+      });
+      // Raw SQL: the last of the attempts, which are days apart.
+      await admin.query("UPDATE graphile_worker._private_jobs SET attempts = max_attempts - 1");
+
+      await runQueued();
+
+      expect(await queuedJobs()).toHaveLength(1);
+      expect(await isWaiting(id)).toBe(false);
+    });
   });
 
   describe("queueing the reply with the answer", () => {

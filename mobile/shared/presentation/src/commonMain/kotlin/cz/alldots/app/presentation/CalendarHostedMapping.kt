@@ -2,12 +2,14 @@ package cz.alldots.app.presentation
 
 import cz.alldots.app.domain.CalendarEntry
 import cz.alldots.app.domain.CalendarEntryKind
+import cz.alldots.app.domain.CalendarSchedule
 import cz.alldots.app.domain.EventTaskEntry
-import cz.alldots.app.domain.EventTaskState
+import cz.alldots.app.domain.status
 
 /**
  * The tasks listed inside events, as entries of their own so that they can be opened and ticked off. They carry no
- * version, because the server lists a hosted task only by its id, title and state.
+ * version, because the server lists a hosted task only by its id, title and state. A task sits only in events of its own
+ * tenant, so it is in its event's; an event that is read-only because it is synced still lets its tasks be ticked off.
  */
 internal fun hostedTasks(entries: List<CalendarEntry>): Map<String, CalendarEntry> =
     entries.filter { it.kind == CalendarEntryKind.EVENT }
@@ -15,7 +17,6 @@ internal fun hostedTasks(entries: List<CalendarEntry>): Map<String, CalendarEntr
         .associateBy { it.id }
 
 private fun EventTaskEntry.toEntry(event: CalendarEntry): CalendarEntry {
-    val done = state == EventTaskState.DONE || state == EventTaskState.DONE_ELSEWHERE
     return CalendarEntry(
         id = id,
         kind = CalendarEntryKind.TASK,
@@ -27,13 +28,12 @@ private fun EventTaskEntry.toEntry(event: CalendarEntry): CalendarEntry {
         timeTo = null,
         effectiveTo = null,
         allDay = true,
-        status = when {
-            skipped -> CalendarEntry.STATUS_WONT_DO
-            done -> CalendarEntry.STATUS_DONE
-            else -> CalendarEntry.STATUS_OPEN
-        },
+        status = status,
         place = null,
         readOnly = false,
         version = null,
+        tenant = event.tenant,
+        memberReadOnly = event.memberReadOnly,
+        spaceSchedule = event.spaceSchedule?.let { CalendarSchedule(it.date, null, null, null) },
     )
 }

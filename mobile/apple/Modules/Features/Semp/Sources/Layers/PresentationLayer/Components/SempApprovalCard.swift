@@ -20,6 +20,13 @@ struct SempApprovalCard: View {
             if let target = item.target {
                 Text(target).font(.subheadline).foregroundStyle(.secondary)
             }
+            if let spaceName = item.spaceName {
+                HStack(spacing: 4) {
+                    Text(spaceName).font(.caption).foregroundStyle(.secondary)
+                    SharedProjectMark()
+                }
+                .accessibilityElement(children: .combine)
+            }
             Text(item.sourceLabel).font(.caption).foregroundStyle(.secondary)
             if let details { details }
             footer

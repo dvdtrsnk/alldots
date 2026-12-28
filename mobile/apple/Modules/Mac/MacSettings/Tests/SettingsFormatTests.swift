@@ -94,6 +94,9 @@ final class SettingsFormatTests: XCTestCase {
     func testTheVersionNamesTheBuild() {
         let info = ["CFBundleShortVersionString": "1.4.0", "CFBundleVersion": "52"]
         XCTAssertEqual(AboutPage.version(info), "Version 1.4.0 (52)")
+        XCTAssertEqual(
+            AboutPage.version(info.merging(["AlldotsVariant": "dev"]) { _, new in new }), "Version 1.4.0 (52) dev"
+        )
         XCTAssertNil(AboutPage.version([:]))
     }
 }

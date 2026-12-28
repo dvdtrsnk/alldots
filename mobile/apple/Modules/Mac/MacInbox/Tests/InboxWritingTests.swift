@@ -37,9 +37,9 @@ final class InboxWritingTests: XCTestCase {
 
     // MARK: - Captured text
     func testARefusedTextIsADraftAgainAndASavedOneIsNot() async throws {
-        for (failure, drafts) in [(Failed(kind: .unavailable), ["i": "Typo"]), (nil, [:])] {
+        for (failure, drafts) in [(InboxItemChangeFailure(kind: .unavailable), ["i": "Typo"]), (nil, [:])] {
             writing.sourceDrafts = [:]
-            writing.save("Typo", of: "i")
+            writing.save("Typo", of: "i", stored: "Old")
             capture.publish(InboxCaptureState(changing: ["i"]))
             try await Task.sleep(for: .milliseconds(80))
             XCTAssertTrue(writing.isSending)
@@ -109,21 +109,23 @@ final class InboxWritingTests: XCTestCase {
     func testChangesGoOneAfterTheOtherAndEachRefusalCounts() async throws {
         let writing = makeAnswering()
         writing.change("i", with: .changeTime(itemId: "i", time: "08:00"))
-        writing.save("Typo", of: "i")
-        writing.save("Other", of: "o")
+        writing.save("Typo", of: "i", stored: "Old")
+        writing.save("Other", of: "o", stored: "Old")
         XCTAssertEqual(capture.actions, [.changeTime(itemId: "i", time: "08:00")])
         XCTAssertTrue(writing.isChanging("o"))
         capture.publish(InboxCaptureState())
         try await eventually { self.capture.actions.count == 2 }
         XCTAssertNil(writing.changeFailure)
-        capture.publish(InboxCaptureState(changeFailure: Failed(kind: .unavailable)))
+        capture.publish(InboxCaptureState(changeFailure: InboxItemChangeFailure(kind: .unavailable)))
         try await eventually { self.capture.actions.count == 3 }
-        XCTAssertEqual(writing.changeFailure, Failed(kind: .unavailable))
+        XCTAssertEqual(writing.changeFailure, InboxItemChangeFailure(kind: .unavailable))
         XCTAssertEqual(writing.sourceDrafts, ["i": "Typo"])
         capture.publish(InboxCaptureState())
         try await eventually { !writing.isSending }
         XCTAssertEqual(writing.sourceDrafts, ["i": "Typo"])
-        XCTAssertEqual(writing.changeFailure, Failed(kind: .unavailable), "The person did not read it yet")
+        XCTAssertEqual(
+            writing.changeFailure, InboxItemChangeFailure(kind: .unavailable), "The person did not read it yet"
+        )
     }
 
     func testADeletionThatIsRefusedLeavesTheDraftOfItsItem() async throws {
@@ -131,19 +133,19 @@ final class InboxWritingTests: XCTestCase {
         writing.sourceDrafts = ["i": "Typo"]
         writing.delete("i")
         XCTAssertTrue(writing.isEmpty)
-        capture.publish(InboxCaptureState(changeFailure: Failed(kind: .unavailable)))
+        capture.publish(InboxCaptureState(changeFailure: InboxItemChangeFailure(kind: .unavailable)))
         try await eventually { !writing.isSending }
         XCTAssertEqual(writing.sourceDrafts, ["i": "Typo"])
     }
 
     func testNothingThatWaitsIsSentAfterItsSession() async throws {
         let writing = makeAnswering()
-        writing.save("A", of: "i")
-        writing.save("B", of: "o")
+        writing.save("A", of: "i", stored: "Old")
+        writing.save("B", of: "o", stored: "Old")
         writing.stop()
         capture.publish(InboxCaptureState())
         try await Task.sleep(for: .milliseconds(120))
-        XCTAssertEqual(capture.actions, [.editText(itemId: "i", text: "A")])
+        XCTAssertEqual(capture.actions, [.editText(itemId: "i", text: "A", stored: "Old")])
         XCTAssertFalse(writing.isSending)
     }
 
@@ -250,7 +252,7 @@ private final class ChangingCaptureModel: ScreenModel {
     func send(_ action: InboxCaptureAction) {
         scripted.send(action)
         switch action {
-        case .editText(let itemId, _), .changeTime(let itemId, _), .deleteItem(let itemId):
+        case .editText(let itemId, _, _), .changeTime(let itemId, _), .deleteItem(let itemId):
             scripted.publish(InboxCaptureState(changing: [itemId]))
         case .submit: scripted.publish(InboxCaptureState(sending: true))
         case .loadTypes, .pickType, .attach, .removeAttachment, .dismissFailure, .changeType, .attachToItem,

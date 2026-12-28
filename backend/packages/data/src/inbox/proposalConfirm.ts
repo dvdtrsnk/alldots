@@ -28,12 +28,14 @@ import { executeProposalSteps } from "./proposalSteps.js";
 import { createEdgeRecorder, writeRecordedEdge, type EdgeRecorder } from "./proposalEdgeRecording.js";
 import { effectiveStepRelations } from "./proposalStepGraph.js";
 import { enqueueJournalInboxRecomputeForProposal } from "./journalInboxCompute.js";
+import { CardInSpaceSignal, readSpaceConfirmMark } from "./spaceConfirmMark.js";
 import { runWhileConfirmingCard } from "./proposalReferences.js";
 import { publishInboxCardChange } from "./inboxCardsRealtime.js";
 import {
   CONFIRMING_USER_WRITER,
   TRANSCRIPT_EVENT_PROPERTY_KEY,
   assertValidEnvelopeForCard,
+  confirmationResultOf,
   lockLiveProposal,
   releaseTrashedEventOfPairingCard,
   requireDatabaseIdByModuleId,
@@ -137,6 +139,9 @@ function credentialNotAllowed(): ValidationError {
  * `ifVersion` is checked after the lock, the `confirmed` answer and the refusal of other statuses (409). A card that
  * targets a closed database (`assertProposalTargetsOpen`) is refused with 403 `app_module_disabled` once it is locked,
  * whatever its status, and nothing is written.
+ *
+ * A card whose confirmation into a space is not finished raises `CardInSpaceSignal`; one that is finished is returned as
+ * any confirmed card.
  */
 export async function confirmProposalWithClient(
   client: PoolClient,
@@ -149,7 +154,10 @@ export async function confirmProposalWithClient(
   const proposal = await lockLiveProposal(client, config.processingProposalsDatabaseId, proposalId);
   await assertProposalTargetsOpen(client, proposal);
   const status = proposal.properties.status;
-  if (status === "confirmed") return proposal;
+  if (status === "confirmed") {
+    if (readSpaceConfirmMark(proposal)?.state === "writing") throw new CardInSpaceSignal(proposal.id);
+    return proposal;
+  }
   if (status !== "proposed") {
     throw incompatibleStatusError(`Cannot confirm a proposal in status '${String(status)}'`, status);
   }
@@ -610,28 +618,22 @@ async function buildConfirmationResults(
       const target = targetId === undefined ? undefined : linkedById.get(targetId);
       if (target) linkLabels.push(await resolveResultLabel(client, target.databaseId, target));
     }
-    const dateValue =
-      database.key === "events" ? item.properties.date : database.key === "journal" ? item.properties.period : null;
-    const date =
-      typeof dateValue === "string" && /^\d{4}-\d{2}-\d{2}(?:$|T)/.test(dateValue) ? dateValue.slice(0, 10) : null;
-    results.push({
-      ref: written.ref,
-      itemId: item.id,
-      databaseKey: database.key,
-      label: await resolveResultLabel(client, database.id, item),
-      role: step?.role ?? "primary",
-      date,
-      linkLabels,
-      followUp:
-        written.ref === transcriptionQueuedRef
-          ? "transcriptionQueued"
-          : item.id === queuedMcpSyncItemId
-            ? "mcpSyncQueued"
-            : null,
-      updatedAt: item.updatedAt,
-      version: item.version,
-      blockIds: written.ref === "primary" ? blockIds : [],
-    });
+    results.push(
+      await confirmationResultOf(client, {
+        ref: written.ref,
+        item,
+        database,
+        role: step?.role ?? "primary",
+        linkLabels,
+        followUp:
+          written.ref === transcriptionQueuedRef
+            ? "transcriptionQueued"
+            : item.id === queuedMcpSyncItemId
+              ? "mcpSyncQueued"
+              : null,
+        blockIds: written.ref === "primary" ? blockIds : [],
+      }),
+    );
   }
   results.sort((a, b) => Number(b.role === "primary") - Number(a.role === "primary"));
   return results;

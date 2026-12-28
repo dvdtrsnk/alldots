@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { createReadStream, createWriteStream } from "node:fs";
-import { mkdir, rm } from "node:fs/promises";
+import { mkdir, open, rename, rm, stat, statfs } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { pipeline } from "node:stream/promises";
 import { PassThrough, Transform, type Readable } from "node:stream";
@@ -73,6 +73,15 @@ export function readMaxFileSizeBytes(env: Readonly<Record<string, string | undef
   return megabytes * 1024 * 1024;
 }
 
+async function flush(path: string): Promise<void> {
+  const handle = await open(path, "r");
+  try {
+    await handle.sync();
+  } finally {
+    await handle.close();
+  }
+}
+
 /** Local-filesystem writer for a single self-hosted server. */
 export class LocalFsBlobStorageWriter implements BlobStorageWriter {
   constructor(private readonly baseDir: string) {}
@@ -129,6 +138,36 @@ export class LocalFsBlobStorageWriter implements BlobStorageWriter {
       throw err;
     }
     return { byteSize, contentHash: hash.digest("hex") };
+  }
+
+  /**
+   * Writes to `<storageKey>.part`, flushes it and renames it, so `storageKey` names the whole content or nothing, also
+   * after a crash. A process that stops may leave the `.part` file.
+   */
+  async writeDurably(storageKey: string, source: Readable): Promise<{ byteSize: number; contentHash: string }> {
+    const written = await this.writeStream(`${storageKey}.part`, source);
+    const path = join(this.baseDir, storageKey);
+    await flush(`${path}.part`);
+    await rename(`${path}.part`, path);
+    await flush(dirname(path));
+    return written;
+  }
+
+  /** The size of the stored file; `null` when there is none. */
+  async size(storageKey: string): Promise<number | null> {
+    try {
+      return (await stat(join(this.baseDir, storageKey))).size;
+    } catch (err) {
+      if (err instanceof Error && "code" in err && err.code === "ENOENT") return null;
+      throw err;
+    }
+  }
+
+  /** What an unprivileged process can still write to the volume. */
+  async freeBytes(): Promise<number> {
+    await mkdir(this.baseDir, { recursive: true });
+    const volume = await statfs(this.baseDir);
+    return volume.bavail * volume.bsize;
   }
 
   async delete(storageKey: string): Promise<void> {

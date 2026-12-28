@@ -12,7 +12,8 @@ struct SearchSubtitle {
     private static let separator = " \u{00B7} "
 
     // MARK: - Methods
-    func text(for parts: [SearchSubtitlePart]) -> String {
+    /// `project` is the name of the shared project the thing is in, said last unless a part says it already.
+    func text(for parts: [SearchSubtitlePart], in project: String? = nil) -> String {
         var segments: [String] = []
         var previousWasDate = false
         for part in parts {
@@ -24,6 +25,9 @@ struct SearchSubtitle {
                 segments.append(segment)
             }
             previousWasDate = part.kind == .date
+        }
+        if let project, !parts.contains(where: { $0.kind == .project && $0.value == project }) {
+            segments.append(project)
         }
         return segments.joined(separator: Self.separator)
     }

@@ -112,6 +112,18 @@ class CollectionSectionsTest : MainDispatcherTest() {
         vm.close()
     }
 
+    @Test fun `an item moved on the answer of its last move names the section it is shown in`() = runTest(dispatcher) {
+        val vm = open(tagged("p1", "Alpha", "a"))
+        fake.updateAnswer = { RepositoryResult.Content(tagged("p1", "Alpha", "b").copy(version = "v2")) }
+        vm.onAction(CollectionAction.MoveToSection("p1", "a", "b"))
+        runCurrent()
+        vm.onAction(CollectionAction.MoveToSection("p1", "b", "a"))
+        runCurrent()
+        val shown = mapOf("tags" to FieldValue.Choices(listOf("b")))
+        assertEquals<List<Map<String, FieldValue?>?>>(listOf(null, shown), fake.updatedOver)
+        vm.close()
+    }
+
     @Test fun `a board keeps its status columns and moves nothing`() = runTest(dispatcher) {
         val vm = open(tagged("p1", "Alpha", "a"))
         vm.onAction(CollectionAction.SelectLayout(CollectionLayout.BOARD))

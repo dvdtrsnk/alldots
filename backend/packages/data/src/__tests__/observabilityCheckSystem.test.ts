@@ -28,6 +28,8 @@ import { storeCredential } from "../credentials/externalCredentialsStore.js";
 import type { ImapMailClient } from "../mail/imapReconcile.js";
 import type { BlobStorageWriter } from "../mail/blobStorage.js";
 import { mailProblemKey } from "../semp/sourceProblemKeys.js";
+import { TRANSFER_STEPS, type TransferStep, type TransferSteps } from "../projectTransfer/transferSteps.js";
+import { letLeaseRunOut, newShareOwner, runTransfer, startShare } from "../testSupport/projectTransferFixtures.js";
 import { elapseMailSyncBackoff } from "../testSupport/mailSyncBackoff.js";
 import { handleObservabilityCheckSystemTask } from "../observability/observabilityCheckSystem.js";
 import { logger } from "../observability/logger.js";
@@ -1092,6 +1094,54 @@ describe("observability.checkSystem (issue #169)", () => {
         recipients.map((recipient) => ({ ...recipient, payload: { count: 1 } })),
       );
       expect(rows).toHaveLength(4);
+    });
+
+    it("alerts once while a shared project fails to settle for the tenth time, and ends when it settles", async () => {
+      const owner = await newShareOwner(pool, runtimePool);
+      const projectId = await owner.world.newProject({ name: "Secret garden" });
+      const transfer = await startShare(runtimePool, owner, projectId);
+      const settling = (run: TransferStep["run"]): TransferSteps => ({
+        ...TRANSFER_STEPS,
+        share: { ...TRANSFER_STEPS.share, settle: [{ name: "settleInTest", run }] },
+      });
+      const failOnce = async (): Promise<void> => {
+        await runTransfer(
+          runtimePool,
+          transfer.id,
+          settling(() => Promise.reject(new Error("Settling failed"))),
+        );
+        await letLeaseRunOut(pool, transfer.id);
+      };
+      for (let attempt = 1; attempt <= 9; attempt += 1) await failOnce();
+
+      await runCheck(randomUUID(), runtimePool);
+      expect(await getCheck("projectTransfers")).toMatchObject({ status: "ok" });
+      expect(await alertRows("process_stale")).toEqual([]);
+
+      await failOnce();
+      await runCheck(randomUUID(), runtimePool);
+      await failOnce();
+      await runCheck(randomUUID(), runtimePool);
+      expect(await getCheck("projectTransfers")).toMatchObject({ status: "alerting" });
+      const { rows: stored } = await pool.query<{ progress_at: Date }>(
+        "SELECT progress_at FROM project_transfers WHERE id = $1",
+        [transfer.id],
+      );
+      const payload = { process: "projectTransfer", beatAt: stored[0]?.progress_at.toISOString() };
+      const alerts = sortedBy([
+        { user_id: adminZero, tenant_id: getTenantZeroId(), payload },
+        { user_id: adminB, tenant_id: tenantB, payload },
+      ]);
+      expect(await alertRows("process_stale")).toEqual(alerts);
+
+      await runTransfer(
+        runtimePool,
+        transfer.id,
+        settling(() => Promise.resolve()),
+      );
+      await runCheck(randomUUID(), runtimePool);
+      expect(await getCheck("projectTransfers")).toMatchObject({ status: "ok" });
+      expect(await alertRows("process_stale")).toEqual(alerts);
     });
 
     it("notifies only the tenant's own user of a mailbox stall and keeps mailbox content out of operator rows", async () => {

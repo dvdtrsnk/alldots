@@ -4,9 +4,16 @@ import cz.alldots.app.core.AppModuleKey
 import cz.alldots.app.domain.CollectionReads
 import cz.alldots.app.domain.CollectionWrites
 import cz.alldots.app.domain.FindRelationTargets
+import cz.alldots.app.domain.ItemMoveRepository
 import cz.alldots.app.domain.ItemRepository
+import cz.alldots.app.domain.ItemTenants
 import cz.alldots.app.domain.LoadItemDetail
 import cz.alldots.app.domain.OpenCollection
+import cz.alldots.app.domain.PersonalLinksRepository
+import cz.alldots.app.domain.ReturnedPagesRepository
+import cz.alldots.app.domain.SpaceAccess
+import cz.alldots.app.domain.SpaceDirectory
+import cz.alldots.app.domain.Tenant
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flowOf
@@ -26,7 +33,15 @@ class CollectionViewModelFactory(
     private val switchedOff: Flow<Set<AppModuleKey>> = emptyFlow(),
     items: ItemRepository? = null,
     undo: UndoCenter? = null,
+    private val access: SpaceAccess? = null,
+    private val directory: SpaceDirectory? = null,
     private val modulesLoaded: Flow<Boolean> = flowOf(true),
+    private val moves: ItemMoveRepository? = null,
+    private val tenants: ItemTenants = ItemTenants(),
+    private val own: Tenant = Tenant.Personal,
+    private val personalLinks: PersonalLinksRepository? = null,
+    private val choices: ProjectChoices? = null,
+    private val returnedPages: ReturnedPagesRepository? = null,
 ) {
     private val collectionUndo = if (items != null && undo != null) CollectionUndo(reads, writes, items, undo) else null
 
@@ -40,7 +55,12 @@ class CollectionViewModelFactory(
             changes,
             switchedOff,
             collectionUndo,
+            access,
             modulesLoaded,
+            moves,
+            tenants,
+            own,
+            choices,
         )
 
     /** One new ViewModel per call; the caller owns it. [databaseKeyHint] is the key of the item's database. */
@@ -55,6 +75,14 @@ class CollectionViewModelFactory(
             changes,
             switchedOff,
             collectionUndo,
+            access,
+            directory,
             modulesLoaded,
+            moves,
+            tenants,
+            own,
+            personalLinks,
+            choices,
+            returnedPages,
         )
 }

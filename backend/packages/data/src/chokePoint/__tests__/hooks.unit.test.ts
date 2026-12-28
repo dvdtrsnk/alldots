@@ -122,6 +122,8 @@ const CONTEXT: ItemUpdateHookContext = {
     updatedAt: "",
     deletedAt: null,
     version: "1",
+    createdBy: null,
+    lastEditedBy: null,
   },
   propertiesPatch: {},
   writer: SYSTEM_WRITER,

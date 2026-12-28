@@ -3,6 +3,14 @@ import CoreKit
 import Foundation
 import SwiftUI
 
+/// The task a habit's sheet shows over itself, and the shared project's tenant it is in, `nil` for the person's own.
+struct OpenedHabitTask: Identifiable, Equatable {
+
+    let itemId: String
+    let spaceId: String?
+    var id: String { itemId }
+}
+
 /// Thin adapter between the habits screen and its shared screen model: republishes the state, forwards intents and maps
 /// each effect to the router. It owns the model; releasing it closes the shared ViewModel behind the model.
 @MainActor
@@ -15,7 +23,7 @@ final class HabitsViewModel: ObservableObject {
     // MARK: - Published Properties
     @Published private(set) var state: HabitsState
     /// The task whose Podrobnosti the habit sheet shows over itself, or `nil`.
-    @Published var openedTask: String?
+    @Published var openedTask: OpenedHabitTask?
     /// The Habits app module was switched off, so the screen leaves.
     @Published private(set) var isFinished = false
 
@@ -47,8 +55,8 @@ final class HabitsViewModel: ObservableObject {
         }
     }
 
-    func taskDetails(_ taskId: String) -> AnyView {
-        router.taskDetails(taskId: taskId)
+    func taskDetails(_ task: OpenedHabitTask) -> AnyView {
+        router.taskDetails(taskId: task.itemId, spaceId: task.spaceId)
     }
 
     /// The habit of `seriesId` as it is now, `nil` once it is gone from the list.
@@ -62,7 +70,7 @@ private extension HabitsViewModel {
 
     func route(_ effect: HabitsEffect) {
         switch effect {
-        case .showTask(let itemId): openedTask = itemId
+        case .showTask(let itemId, let spaceId): openedTask = OpenedHabitTask(itemId: itemId, spaceId: spaceId)
         case .close: isFinished = true
         }
     }

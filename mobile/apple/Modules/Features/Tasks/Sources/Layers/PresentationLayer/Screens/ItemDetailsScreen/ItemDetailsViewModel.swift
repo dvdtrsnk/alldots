@@ -3,7 +3,8 @@ import CoreKit
 import Foundation
 
 /// Thin adapter between the Podrobnosti sheet and its shared screen model: republishes the state, forwards intents,
-/// tells the sheet when its item was deleted and opens an attendee's person through the router. It owns the model;
+/// tells the sheet when its item was deleted and opens an attendee's person, or the event a space now holds in place of
+/// the personal one, through the router. It owns the model;
 /// releasing it closes the shared ViewModel.
 @MainActor
 final class ItemDetailsViewModel: ObservableObject {
@@ -12,6 +13,9 @@ final class ItemDetailsViewModel: ObservableObject {
     private let model: any ItemDetailsScreenModel
     /// `nil` where the sheet has no stack to open a person on; attendees then do not open.
     private let router: (any ItemDetailsRouting)?
+    /// What the sheet was opened for: its router is told of a move by both.
+    private let kind: ItemKind
+    private let sheetId: String
 
     // MARK: - Published Properties
     @Published private(set) var state: ItemDetailsState
@@ -23,15 +27,24 @@ final class ItemDetailsViewModel: ObservableObject {
     @Published private(set) var drafts: [Field: String] = [:]
 
     // MARK: - Properties
+    /// What each field with a draft showed when its person began to type.
+    private var shown: [Field: String] = [:]
     /// Set while the sheet waits for the answer to `askingScope` before it closes.
     private var closesAfterScope = false
     /// The field whose change waits for the answer to `askingScope`.
     private var waiting: Field?
 
     // MARK: - Init
-    init(model: any ItemDetailsScreenModel, router: (any ItemDetailsRouting)? = nil) {
+    init(
+        model: any ItemDetailsScreenModel,
+        router: (any ItemDetailsRouting)? = nil,
+        kind: ItemKind = .task,
+        sheetId: String = ""
+    ) {
         self.model = model
         self.router = router
+        self.kind = kind
+        self.sheetId = sheetId
         state = model.state
     }
 
@@ -57,6 +70,7 @@ final class ItemDetailsViewModel: ObservableObject {
     }
 
     func type(_ text: String, into field: Field) {
+        if drafts[field] == nil { shown[field] = self.text(field) }
         drafts[field] = text
     }
 
@@ -97,18 +111,22 @@ extension ItemDetailsViewModel {
     enum Field: CaseIterable, Hashable {
         case title
         case place
+        case privateNote
 
         var value: KeyPath<ItemDetailsState, String> {
             switch self {
             case .title: \.title
             case .place: \.place
+            case .privateNote: \.privateNote
             }
         }
 
-        func edit(_ text: String) -> ItemDetailsAction {
+        /// `shown` is what the field showed when typing began, when the item holds something else by now.
+        func edit(_ text: String, shown: String?) -> ItemDetailsAction {
             switch self {
-            case .title: .setTitle(text)
-            case .place: .setPlace(text)
+            case .title: .setTitle(text, shown: shown)
+            case .place: .setPlace(text, shown: shown)
+            case .privateNote: .setPrivateNote(text)
             }
         }
     }
@@ -129,11 +147,12 @@ private extension ItemDetailsViewModel {
     func submit(_ field: Field) -> Bool {
         if waiting == field { return true }
         guard let typed = drafts[field] else { return false }
-        guard typed != model.state[keyPath: field.value] else {
+        let current = model.state[keyPath: field.value]
+        guard typed != current else {
             drafts[field] = nil
             return false
         }
-        model.send(field.edit(typed))
+        model.send(field.edit(typed, shown: shown[field].flatMap { $0 == current ? nil : $0 }))
         guard model.state.askingScope else {
             written(field)
             return false
@@ -153,6 +172,9 @@ private extension ItemDetailsViewModel {
         switch effect {
         case .deleted: deleted = true
         case .showPerson(let personId): router?.showPerson(personId: personId)
+        case .sharedToSpace(let spaceId, let eventId): router?.showSharedEvent(spaceId: spaceId, eventId: eventId)
+        case .moved(let itemId, let spaceId):
+            router?.itemMoved(kind: kind, sheetId: sheetId, itemId: itemId, spaceId: spaceId)
         }
     }
 }

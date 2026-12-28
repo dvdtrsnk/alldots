@@ -8,6 +8,7 @@ struct ProfileScreen: View {
 
     // MARK: - Dependencies
     @StateObject private var viewModel: ProfileViewModel
+    private let invitations: AnyView?
     @Environment(\.dismiss)
     private var dismiss
 
@@ -16,14 +17,16 @@ struct ProfileScreen: View {
 
     // MARK: - Init
     /// `viewModel` runs once per screen, when SwiftUI creates the state object.
-    init(viewModel: @autoclosure @escaping () -> ProfileViewModel) {
+    init(viewModel: @autoclosure @escaping () -> ProfileViewModel, invitations: AnyView? = nil) {
         _viewModel = StateObject(wrappedValue: viewModel())
+        self.invitations = invitations
     }
 
     // MARK: - Body
     var body: some View {
         Form {
             identity
+            invitations
             if let figures = viewModel.state.figures {
                 rows(figures)
             } else if viewModel.state.phase == .error {
@@ -158,6 +161,10 @@ private extension ProfileScreen {
                 subtitle: nil
             )
             row(.modules, ProfileTile(symbol: "square.grid.2x2.fill", color: .green), title: "profile.row.modules",
+                value: nil,
+                subtitle: nil
+            )
+            row(.spaces, ProfileTile(symbol: "person.2.fill", color: .indigo), title: "profile.row.spaces",
                 value: nil,
                 subtitle: nil
             )
@@ -300,6 +307,7 @@ private extension ProfileScreen {
         case .internetAccounts: "internetAccounts"
         case .appearance: "appearance"
         case .modules: "modules"
+        case .spaces: "spaces"
         }
     }
 }

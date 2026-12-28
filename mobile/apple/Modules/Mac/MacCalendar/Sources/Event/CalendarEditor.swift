@@ -24,12 +24,14 @@ final class CalendarEditor: ObservableObject, Identifiable {
             case .setPlace: self = .place
             case .setUrl: self = .url
             case .setDescription: self = .notes
-            case .retry, .dismissNotice, .loadChoices, .searchProjects, .toggleDone, .skip, .setFlagged, .setReminder,
+            case .retry, .dismissNotice, .loadChoices, .searchProjects, .searchOwnPeople, .toggleDone, .skip, .setFlagged, .setReminder,
                  .setDate, .setTimed, .setEnded, .setTimeFrom, .setTimeTo, .setAllDay, .setRepeat, .setRepeatRule,
                  .skipOccurrence, .setHabit, .setSeriesEnd, .applyScope, .cancelScope, .selectProject, .togglePerson,
                  .removeFile, .unlink, .relink, .setStart, .setEnd, .setAlert, .setTravel, .selectCalendar, .delete,
                  .deleteFollowing, .answerAttendance, .invite, .removeAttendee, .loadSubtasks, .addSubtask,
-                 .toggleSubtask, .openPerson:
+                 .toggleSubtask, .openPerson, .setAssignees, .setResponse, .setPrivateNote, .setInMyDay,
+                 .loadShareProjects, .shareToSpace, .dismissShareRefusal, .acceptMerge, .dismissMerge,
+                 .dismissMergeRefusal, .confirmMove, .dismissMove, .confirmBring, .linkOnlyForMe, .dismissBring:
                 return nil
             }
         }
@@ -39,12 +41,17 @@ final class CalendarEditor: ObservableObject, Identifiable {
     let kind: ItemKind
     /// The key of the item on the calendar, which a write does not change.
     let key: String
+    let itemId: String
+    /// The tenant the details are read from and written to; `nil` for the person's own.
+    let spaceId: String?
     let store: Store
     nonisolated var id: ObjectIdentifier { ObjectIdentifier(self) }
 
     // MARK: - Published Properties
     @Published private var typed: [Field: String] = [:]
     @Published private(set) var isClosed = false
+    /// What each field with a typed text showed when its person began to type, after a write of it the text written.
+    private var shown: [Field: String] = [:]
     /// The texts on their way to the shared details.
     private var sent: [Field: String] = [:]
     private var waiting: [ItemDetailsAction] = []
@@ -59,6 +66,10 @@ final class CalendarEditor: ObservableObject, Identifiable {
     /// Whom the event is about to invite; it goes on after its popover closed until the people are saved.
     private(set) var inviting: CalendarInviting?
     @Published private(set) var isPickingInvitees = false
+    /// What of the move its page was last told: the move, and whether another question stands before it.
+    private var published: (move: ItemMoveView, askingScope: Bool) = (ItemMoveView(), false)
+    /// The page of the editor was left, so nobody asks its questions any more.
+    var isLeft = false
     /// How many places show the details of this editor; the last one that goes away retires it.
     var holders = 0
     private let asker: any CalendarAsking
@@ -69,11 +80,13 @@ final class CalendarEditor: ObservableObject, Identifiable {
 
     // MARK: - Init
     init(
-        kind: ItemKind, key: String, model: any ItemDetailsScreenModel, board: CalendarBoard? = nil,
-        asker: (any CalendarAsking)? = nil
+        kind: ItemKind, key: String, itemId: String? = nil, spaceId: String? = nil,
+        model: any ItemDetailsScreenModel, board: CalendarBoard? = nil, asker: (any CalendarAsking)? = nil
     ) {
         self.kind = kind
         self.key = key
+        self.itemId = itemId ?? key
+        self.spaceId = spaceId
         self.board = board
         self.asker = asker ?? CalendarAlerts()
         store = Store(model)
@@ -81,6 +94,7 @@ final class CalendarEditor: ObservableObject, Identifiable {
             self?.settle(state)
             self?.tell(state)
             if state.askingScope { self?.ask() } else { self?.sendWaiting() }
+            self?.publish(state)
         }
         observing = Task { [store, weak self] in await store.observe { self?.handle($0) } }
     }
@@ -91,7 +105,13 @@ final class CalendarEditor: ObservableObject, Identifiable {
     func text(_ field: Field) -> String { typed[field] ?? stored(field) }
 
     func binding(_ field: Field) -> Binding<String> {
-        Binding(get: { self.text(field) }, set: { if $0 != self.text(field) { self.typed[field] = $0 } })
+        Binding(get: { self.text(field) }, set: { self.type($0, into: field) })
+    }
+
+    private func type(_ text: String, into field: Field) {
+        guard text != self.text(field) else { return }
+        if typed[field] == nil { shown[field] = self.text(field) }
+        typed[field] = text
     }
 
     private func stored(_ field: Field) -> String { stored(field, in: store.state) }
@@ -116,18 +136,33 @@ final class CalendarEditor: ObservableObject, Identifiable {
             if isEmptied || sent[field] == nil { typed[field] = nil }
             return
         }
+        // The shared details ignore a change the person may no longer make, so the loss of the text is told here.
+        let current = store.currentState
+        guard !current.readOnly, !current.bindingReadOnly else {
+            typed[field] = nil
+            if current.bindingReadOnly {
+                tellBindingRefused { $0.tell($0.store.currentState) }
+            } else {
+                tell(.rejected) { $0.tell($0.store.currentState) }
+            }
+            return
+        }
+        let held = stored(field, in: store.currentState)
+        let before = sent[field] == nil ? shown[field].flatMap { $0 == held ? nil : $0 } : nil
         sent[field] = trimmed
+        shown[field] = trimmed
         switch field {
-        case .title: enqueue(.setTitle(trimmed))
-        case .place: enqueue(.setPlace(trimmed))
-        case .url: enqueue(.setUrl(trimmed))
-        case .notes: enqueue(.setDescription(trimmed))
+        case .title: enqueue(.setTitle(trimmed, shown: before))
+        case .place: enqueue(.setPlace(trimmed, shown: before))
+        case .url: enqueue(.setUrl(trimmed, shown: before))
+        case .notes: enqueue(.setDescription(trimmed, shown: before))
         }
     }
 
     /// Lets go of a text the details now hold, and of every sent one when a change was refused.
     private func settle(_ state: ItemDetailsState) {
-        for (field, text) in sent where state.notice != nil || stored(field, in: state) == text {
+        let isRefused = state.notice != nil || state.bindingRefused
+        for (field, text) in sent where isRefused || stored(field, in: state) == text {
             sent[field] = nil
             if typed[field]?.trimmingCharacters(in: .whitespacesAndNewlines) == text { typed[field] = nil }
         }
@@ -168,14 +203,31 @@ final class CalendarEditor: ObservableObject, Identifiable {
     var isWaitingForPerson: Bool {
         guard !isAbandoned else { return false }
         let state = store.currentState
-        return state.askingScope || askedOccurrences > 0 || state.notice != nil || isTelling
+        return state.askingScope || askedOccurrences > 0 || state.notice != nil || state.bindingRefused || isTelling
+            || state.move.isQuestion
     }
 
     /// Whether something is still to be written, asked or told.
     var isBusy: Bool {
         guard !isAbandoned else { return false }
-        return !waiting.isEmpty || store.currentState.saving || isWaitingForPerson
+        // While a move is prepared the server works alone and nothing waits for the editor.
+        return !waiting.isEmpty || store.currentState.saving || store.currentState.move.isBeingMade || isWaitingForPerson
             || inviting.map { $0.isSaving || !isPickingInvitees } ?? false
+    }
+
+    // MARK: - Move
+    /// The move the editor's page asks about, once the desk or the page is told it changed.
+    private func publish(_ state: ItemDetailsState) {
+        guard state.move != published.move || state.askingScope != published.askingScope else { return }
+        published = (state.move, state.askingScope)
+        // The store holds the new state only after its publisher sent it.
+        Task { [weak self] in self?.board?.findAsking() }
+    }
+
+    /// Nobody is left to ask about the move: it is taken down, which moves nothing.
+    func dismissMoveQuestion() {
+        guard !isAbandoned, store.currentState.move.isQuestion else { return }
+        store.send(.dismissMove)
     }
 
     // MARK: - Changes
@@ -241,18 +293,50 @@ extension CalendarEditor {
     }
 
     private func tell(_ state: ItemDetailsState) {
+        if state.bindingRefused {
+            tellBindingRefused { editor in
+                // Dismissing takes a notice of a failure away too, so one that came meanwhile is told first.
+                guard let notice = editor.store.currentState.notice else {
+                    editor.store.send(.dismissNotice)
+                    return
+                }
+                editor.tell(notice.kind) { $0.store.send(.dismissNotice) }
+            }
+            return
+        }
         guard let notice = state.notice else { return }
         tell(notice.kind) { editor in
             let current = editor.store.currentState
             // Another refusal that came meanwhile was not told yet.
-            if current.notice == notice { editor.store.send(.dismissNotice) } else { editor.tell(current) }
+            guard current.notice == notice else {
+                editor.tell(current)
+                return
+            }
+            // Dismissing takes both away, so an untold one of the binding is told first.
+            if current.bindingRefused {
+                editor.tellBindingRefused { $0.store.send(.dismissNotice) }
+            } else {
+                editor.store.send(.dismissNotice)
+            }
         }
     }
 
     private func tell(_ failure: FailureKind?, done: @escaping @MainActor (CalendarEditor) -> Void) {
+        say({ $0.tell(failure, near: $1, done: $2) }, done: done)
+    }
+
+    private func tellBindingRefused(done: @escaping @MainActor (CalendarEditor) -> Void) {
+        say({ $0.tellBindingRefused(near: $1, done: $2) }, done: done)
+    }
+
+    /// Shows one message at a time.
+    private func say(
+        _ message: (any CalendarAsking, NSWindow?, @escaping @MainActor () -> Void) -> Void,
+        done: @escaping @MainActor (CalendarEditor) -> Void
+    ) {
         guard !isTelling else { return }
         isTelling = true
-        asker.tell(failure, near: board?.window) { [weak self] in
+        message(asker, board?.window) { [weak self] in
             guard let self, !isAbandoned else { return }
             isTelling = false
             done(self)
@@ -261,15 +345,24 @@ extension CalendarEditor {
 
     private func handle(_ effect: ItemDetailsEffect) {
         switch effect {
-        case .deleted:
-            // An editor that is only kept for its last write has nothing on screen to close.
-            guard !isClosed else { return }
-            board?.isOpen = false
-            board?.selection = nil
+        // An event that went into a space through a merge has another id there.
+        case .deleted, .sharedToSpace:
+            leaveDetails()
+        case .moved(let id, _):
+            // The calendar reads again and finds the item in its new tenant; a stored occurrence of a repeating task
+            // has a new id there.
+            if kind == .task, id != itemId { leaveDetails() }
         case .showPerson(let personId):
             board?.isOpen = false
-            board?.open(.collectionItem(id: personId, databaseKey: "people"), nil)
+            board?.open(.collectionItem(id: personId, databaseKey: "people", spaceId: spaceId), nil)
         }
+    }
+
+    private func leaveDetails() {
+        // An editor that is only kept for its last write has nothing on screen to close.
+        guard !isClosed else { return }
+        board?.isOpen = false
+        board?.selection = nil
     }
 }
 
@@ -321,10 +414,11 @@ extension CalendarBoard {
 
     /// Begins the editing of `item`, or goes on with it.
     func editor(for item: CalendarItem, models: any ScreenModelFactory) -> CalendarEditor {
-        if let known = desk.editor(for: item.key, in: self) { return known }
+        if let known = desk.editor(for: item.key, in: self, spaceId: item.spaceId) { return known }
         let kind: ItemKind = item.isTask ? .task : .event
         let editor = CalendarEditor(
-            kind: kind, key: item.key, model: models.makeItemDetails(kind: kind, itemId: item.id), board: self
+            kind: kind, key: item.key, itemId: item.id, spaceId: item.spaceId,
+            model: models.content(in: item.spaceId).makeItemDetails(kind: kind, itemId: item.id), board: self
         )
         desk.keep(editor)
         return editor

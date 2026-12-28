@@ -86,6 +86,7 @@ internal class NotePageStore(
 
     /** The writes beside those of the blocks, such as the title. */
     val otherWrites = NoteOtherWrites(writer)
+    private val owner = NoteOwnerText()
     private var loadJob: Job? = null
     private var waitJob: Job? = null
 
@@ -119,7 +120,8 @@ internal class NotePageStore(
      * answer is dropped when a change, a write or another read came meanwhile: it may be older than what they left.
      * The blocks the answer holds unchanged keep their ids, so the caret stays: the server tells of every write of the
      * page, this device's own included, and a reread follows each. An answer of the version the device holds already
-     * changes nothing.
+     * changes nothing. After a write the server refused the page read holds the refused text, and what was typed since
+     * is merged into it.
      *
      * A note kept as text is not read: [text] is what its owner holds now, shown in place the same way, unless it is
      * the Markdown handed to the owner last (most often the owner's echo of it) or a change has not been handed to
@@ -133,10 +135,9 @@ internal class NotePageStore(
      */
     fun reread(text: String? = null) {
         if (host.state.phase != NoteEditorPhase.CONTENT) return
-        if (source is NoteEditorSource.Text) {
-            val unsent = NoteDocument.markdown(blocks, origin) != saved
-            val owners = text?.takeIf { it != saved && !unsent }
-            if (owners != null) apply(NoteSnapshot(null, null, owners, "", null), inPlace = true)
+        if (source is NoteEditorSource.Text && text != null) {
+            owner.told(text, NoteDocument.markdown(blocks, origin), saved)
+                ?.let { apply(NoteSnapshot(null, null, it, "", null), inPlace = true) }
         }
         missed = host.state.saving
         if (missed || source is NoteEditorSource.Text) return
@@ -151,7 +152,7 @@ internal class NotePageStore(
                 answered !is Answer.Done -> Unit
                 // What came meanwhile may be older than the change this answer was dropped for telling of.
                 !current -> reread()
-                answered.value.isNews(host.state, etag, base) -> apply(answered.value, inPlace = true)
+                answered.value.isNews(host.state, etag, base) -> apply(answered.value, inPlace = true, refused)
             }
         }
     }
@@ -200,13 +201,7 @@ internal class NotePageStore(
         typedSince: String? = null,
     ): Boolean = when (val answered = reads.fetch()) {
         is Answer.Done -> {
-            val before = blocks
-            val typed = NoteDocument.markdown(blocks, origin)
-            apply(answered.value, inPlace)
-            if (typedSince != null && typed != typedSince) {
-                val merged = NoteDocument.parse(NoteMerge.merge(typedSince, typed, saved), newId)
-                change(NoteMerge.adopt(before, merged).blocks)
-            }
+            apply(answered.value, inPlace, typedSince)
             true
         }
         is Answer.Rejected -> {
@@ -215,12 +210,18 @@ internal class NotePageStore(
         }
     }
 
-    /** Shows [snapshot]; [inPlace] keeps the ids of the blocks it holds unchanged. */
-    private fun apply(snapshot: NoteSnapshot, inPlace: Boolean = false) {
+    /**
+     * Shows [snapshot]; [inPlace] keeps the ids of the blocks it holds unchanged. What was typed after the Markdown
+     * [typedSince], if any, is merged into it and written next.
+     */
+    private fun apply(snapshot: NoteSnapshot, inPlace: Boolean = false, typedSince: String? = null) {
+        val before = blocks
+        val typed = NoteDocument.markdown(blocks, origin)
         generation++
         itemId = snapshot.itemId
         etag = snapshot.etag
         serverBlank = snapshot.markdown.isBlank()
+        if (source is NoteEditorSource.Text) owner.shows(snapshot.markdown)
         val parsed = NoteDocument.parse(snapshot.markdown, newId)
         val read = if (inPlace) NoteMerge.adopt(blocks, parsed) else parsed
         blocks = read.blocks
@@ -239,13 +240,17 @@ internal class NotePageStore(
                 saving = false,
             )
         }
+        if (typedSince != null && typed != typedSince) {
+            val merged = NoteDocument.parse(NoteMerge.merge(typedSince, typed, saved), newId)
+            change(NoteMerge.adopt(before, merged).blocks)
+        }
     }
 
     private suspend fun persist(ensurePage: Boolean): Boolean = writes.withLock {
         val markdown = NoteDocument.markdown(blocks, origin)
         when {
             source is NoteEditorSource.Text -> {
-                if (markdown != saved) host.emit(NoteEditorEffect.TextChanged(markdown))
+                if (markdown != saved) host.emit(NoteEditorEffect.TextChanged(markdown, owner.handed(markdown)))
                 saved = markdown
                 host.update { it.copy(saving = false) }
                 true
@@ -257,7 +262,10 @@ internal class NotePageStore(
                 write(markdown).also { writing = null }
             }
         }
-    }.also { if (missed) reread() }
+    }.also {
+        // A text that was not written and that the device does not hold is only here: it stays until a write succeeds.
+        if (missed && (refused != null || NoteDocument.markdown(blocks, origin) == saved)) reread()
+    }
 
     private suspend fun write(markdown: String): Boolean {
         val id = itemId ?: created()
@@ -298,7 +306,7 @@ internal class NotePageStore(
                     blocks = read.blocks
                     origin = read.source
                     host.update { it.copy(blocks = blocks.toEditor(), wordCount = NoteDocument.wordCount(blocks)) }
-                    center?.written(id, before, written.markdown)
+                    center?.written(id, before, markdown)
                     written.markdown
                 }
             }
@@ -341,6 +349,38 @@ internal class NotePageStore(
                 null
             }
         }
+    }
+}
+
+/** The text a note kept as text is edited from, as its owner holds it: not in the form the editor writes it in. */
+private class NoteOwnerText {
+    private var text = ""
+
+    /** The owner's text the change waiting to be handed over was typed over, once the owner has another one. */
+    private var shown: String? = null
+
+    /** The editor shows [now], which its owner holds. */
+    fun shows(now: String) {
+        shown = null
+        text = now
+    }
+
+    /**
+     * The owner holds [now] while the editor holds [edited] and handed [saved] over last. Answers [now] when the
+     * editor is to show it: not when it is what was handed over, nor while a change waits, which is then typed over
+     * the text the owner held before.
+     */
+    fun told(now: String, edited: String, saved: String): String? {
+        val waits = edited != saved
+        shown = if (waits && now != saved) shown ?: text else null
+        text = now
+        return now.takeIf { it != saved && !waits }
+    }
+
+    /** The owner takes [markdown]; answers the text it was typed over when that is not the owner's any more. */
+    fun handed(markdown: String): String? = shown.also {
+        shown = null
+        text = markdown
     }
 }
 

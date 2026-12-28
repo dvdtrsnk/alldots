@@ -28,11 +28,27 @@ final class DeviceNotificationsTests: XCTestCase {
 
     @MainActor
     func testEveryTargetMaps() {
-        let event = SharedSDK.NotificationTargetEvent(eventId: "e1")
-        let task = SharedSDK.NotificationTargetTask(taskId: "t1")
+        let event = SharedSDK.NotificationTargetEvent(eventId: "e1", spaceId: nil)
+        let spaceEvent = SharedSDK.NotificationTargetEvent(eventId: "e2", spaceId: "s1")
+        let task = SharedSDK.NotificationTargetTask(taskId: "t1", spaceId: nil)
+        let spaceTask = SharedSDK.NotificationTargetTask(taskId: "t2", spaceId: "s1")
         XCTAssertEqual(SharedDeviceNotifications.target(event), .event(id: "e1"))
+        XCTAssertEqual(SharedDeviceNotifications.target(spaceEvent), .event(id: "e2", spaceId: "s1"))
         XCTAssertEqual(SharedDeviceNotifications.target(task), .task(id: "t1"))
+        XCTAssertEqual(SharedDeviceNotifications.target(spaceTask), .task(id: "t2", spaceId: "s1"))
         XCTAssertEqual(SharedDeviceNotifications.target(SharedSDK.NotificationTargetInvitations.shared), .invitations)
+        XCTAssertEqual(SharedDeviceNotifications.target(SharedSDK.NotificationTargetSpaces.shared), .spaces)
+        XCTAssertEqual(
+            SharedDeviceNotifications.target(SharedSDK.NotificationTargetProjectInvitations.shared),
+            .projectInvitations
+        )
+        XCTAssertEqual(
+            SharedDeviceNotifications.target(SharedSDK.NotificationTargetProject(projectId: "p1", spaceId: "s1")),
+            .project(id: "p1", spaceId: "s1")
+        )
+        XCTAssertEqual(SharedDeviceNotifications.target(SharedSDK.NotificationTargetProjects.shared), .projects)
+        let item = SharedSDK.NotificationTargetItem(itemId: "i1", databaseKey: "events", spaceId: "s1")
+        XCTAssertEqual(SharedDeviceNotifications.target(item), .item(id: "i1", databaseKey: "events", spaceId: "s1"))
     }
 
     @MainActor
@@ -53,7 +69,8 @@ final class DeviceNotificationsTests: XCTestCase {
             itemId: "e1",
             title: "Dinner",
             fireAt: "2025-11-21T08:45:00.000Z",
-            startsAt: "2025-11-21T09:00:00.000Z"
+            startsAt: "2025-11-21T09:00:00.000Z",
+            spaceId: "s1"
         )
         XCTAssertEqual(
             SharedDeviceNotifications.reminder(shared),
@@ -63,7 +80,8 @@ final class DeviceNotificationsTests: XCTestCase {
                 itemId: "e1",
                 title: "Dinner",
                 fireAt: Date(timeIntervalSince1970: 1_763_714_700),
-                startsAt: Date(timeIntervalSince1970: 1_763_715_600)
+                startsAt: Date(timeIntervalSince1970: 1_763_715_600),
+                spaceId: "s1"
             )
         )
         let unreadable = SharedSDK.DeviceReminder(
@@ -72,7 +90,8 @@ final class DeviceNotificationsTests: XCTestCase {
             itemId: "t1",
             title: "Call",
             fireAt: "soon",
-            startsAt: "2025-11-21T09:00:00.000Z"
+            startsAt: "2025-11-21T09:00:00.000Z",
+            spaceId: nil
         )
         XCTAssertNil(SharedDeviceNotifications.reminder(unreadable))
     }
@@ -157,8 +176,27 @@ final class DeviceNotificationsTests: XCTestCase {
     func testATappedPushOrReminderLeadsWhereTheSharedLayerSays() {
         let notifications = SharedDeviceNotifications(sessionStore: .memory)
         XCTAssertEqual(notifications.target(of: ["event_id": "e1", "calendar_id": "c1"]), .event(id: "e1"))
+        XCTAssertEqual(
+            notifications.target(of: ["event_id": "e2", "space_id": "s1"]),
+            .event(id: "e2", spaceId: "s1")
+        )
         XCTAssertEqual(notifications.target(of: ["invitation_id": "i1"]), .invitations)
+        XCTAssertEqual(notifications.target(of: ["link_href": "/?page=spaces"]), .spaces)
+        XCTAssertEqual(notifications.target(of: ["link_href": "?page=space-invitations"]), .spaces)
+        XCTAssertEqual(notifications.target(of: ["link_href": "?page=project-invitations"]), .projectInvitations)
+        XCTAssertEqual(
+            notifications.target(of: ["link_href": "?page=project&id=p1&space=s1"]),
+            .project(id: "p1", spaceId: "s1")
+        )
+        XCTAssertNil(notifications.target(of: ["link_href": "?page=project&space=s1"]))
+        XCTAssertNil(notifications.target(of: ["link_href": "?page=project&id=p1"]))
+        XCTAssertEqual(notifications.target(of: ["link_href": "?page=projects"]), .projects)
         XCTAssertNil(notifications.target(of: ["link_href": "/approvals"]))
+        XCTAssertEqual(
+            notifications.target(of: ["link_href": "/?page=task&id=t9", "space_id": "s1"]),
+            .task(id: "t9", spaceId: "s1")
+        )
+        XCTAssertEqual(notifications.target(of: ["link_href": "/?page=task&id=t9"]), .task(id: "t9", spaceId: nil))
         let reminder = DeviceReminder(
             identifier: "t1:x",
             kind: .task,
@@ -168,6 +206,20 @@ final class DeviceNotificationsTests: XCTestCase {
             startsAt: Date(timeIntervalSince1970: 1_763_714_700)
         )
         XCTAssertEqual(notifications.target(of: notifications.userInfo(of: reminder)), .task(id: "t1"))
+        let spaceEvent = DeviceReminder(
+            identifier: "e9:x",
+            kind: .event,
+            itemId: "e9",
+            title: "Dinner",
+            fireAt: Date(timeIntervalSince1970: 1_763_714_700),
+            startsAt: Date(timeIntervalSince1970: 1_763_714_700),
+            spaceId: "s1"
+        )
+        XCTAssertEqual(notifications.userInfo(of: spaceEvent)["space_id"], "s1")
+        XCTAssertEqual(
+            notifications.target(of: notifications.userInfo(of: spaceEvent)),
+            .event(id: "e9", spaceId: "s1")
+        )
         XCTAssertEqual(notifications.resync(of: ["kind": "remindersResync"]), .reminders)
         XCTAssertEqual(notifications.resync(of: ["kind": "sleepResync"]), .sleepAlarms)
         XCTAssertNil(notifications.resync(of: ["event_id": "e1"]))

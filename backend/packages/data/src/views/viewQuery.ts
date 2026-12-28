@@ -10,6 +10,7 @@ import {
   type ExactItemTimestamps,
 } from "../chokePoint/itemsStore.js";
 import { listPropertiesByDatabase } from "../chokePoint/propertiesStore.js";
+import { withheldPropertyIds } from "../tenancy/withheldProperties.js";
 import * as viewsStore from "../chokePoint/viewsStore.js";
 import * as viewItemsStore from "../chokePoint/viewItemsStore.js";
 import { compileFilterNode, resolveFilterCompileContext } from "./filterCompiler.js";
@@ -28,6 +29,8 @@ import { parseViewConfig, projectProperties, type ViewConfig } from "./viewConfi
 import { excludeAppModuleSatellites, excludeInheritedSensitiveItems } from "../agentGrants/agentDatabaseAccess.js";
 import { andItemSearchMatch } from "../search/itemSearchMatch.js";
 import { assertNoSortOverClosedRollup } from "../agentGrants/closedSensitiveAggregationAccess.js";
+import { personalValueSources } from "../personalValues/personalValueSql.js";
+import { projectPersonalValues } from "../personalValues/personalReads.js";
 
 /** `undefined` when the user row is not visible. Lives here because the choke point must not import a domain folder. */
 export async function findUserLocale(client: PoolClient, userId: string): Promise<string | undefined> {
@@ -110,6 +113,8 @@ function encodeSortCursor(
       // A system key's value is the timestamp at full precision, as its sort expression orders by.
       if (sort.system !== undefined) return sort.system === "createdAt" ? exact.createdAt : exact.updatedAt;
       const property = properties.get(sort.property);
+      // The cursor is readable by its holder.
+      if (property?.withheld) return null;
       const value = (property?.type === "rollup" ? item.computed : item.properties)[sort.property] ?? null;
       return property !== undefined && !castableTo(sortKeyCast(property), value) ? null : value;
     }),
@@ -202,12 +207,25 @@ async function queryItemsCore(
 ): Promise<QueryViewResult> {
   const { filterNode } = options;
   const properties = await listPropertiesByDatabase(client, databaseId);
-  const sortProperties: SortProperties = new Map(properties.map((p) => [p.key, p]));
+  const personalSources = personalValueSources(properties);
+  const withheldIds = await withheldPropertyIds(client, properties);
+  const sortProperties: SortProperties = new Map(
+    properties.map((p) => {
+      const personalSource = personalSources.get(p.key);
+      return [
+        p.key,
+        { ...p, ...(personalSource === undefined ? {} : { personalSource }), withheld: withheldIds.has(p.id) },
+      ];
+    }),
+  );
   const filterProperties = filterNode ? await buildFilterProperties(client, properties) : undefined;
   const collation = collationForLocale(options.locale);
   await assertNoSortOverClosedRollup(client, databaseId, options.sortSpecs ?? [], options.closedDatabaseIds);
   const sortSpecs = withTitleTieBreak(options.sortSpecs ?? [], properties);
   const sorted = sortSpecs.length > 0;
+  const sortsPersonalProperty = sortSpecs.some(
+    (sort) => sort.property !== undefined && sortProperties.get(sort.property)?.personalSource !== undefined,
+  );
   const groupDirection = options.groupDirection ?? "asc";
   const sortCursor =
     sorted && options.cursor !== undefined
@@ -246,7 +264,14 @@ async function queryItemsCore(
       ? {
           buildAfterSql: (params) =>
             sortCursor ? compileSortKeyset(sortSpecs, sortProperties, sortCursor, params, collation) : undefined,
-          encodeCursor: (last, exact) => encodeSortCursor(sortSpecs, sortProperties, last, exact, groupDirection),
+          encodeCursor: async (last, exact) =>
+            encodeSortCursor(
+              sortSpecs,
+              sortProperties,
+              sortsPersonalProperty ? (await projectPersonalValues(client, [last]))[0]! : last,
+              exact,
+              groupDirection,
+            ),
         }
       : undefined,
   });

@@ -8,6 +8,8 @@ struct NewProjectPanel: View {
 
     // MARK: - Dependencies
     private let parentId: String?
+    /// The tenant of the parent.
+    private let spaceId: String?
     @StateObject private var store: CollectionStore
     @Environment(\.macNavigator)
     private var navigator
@@ -19,8 +21,9 @@ struct NewProjectPanel: View {
     @FocusState private var isFocused: Bool
 
     // MARK: - Init
-    init(parentId: String?, models: any ScreenModelFactory) {
+    init(parentId: String?, spaceId: String? = nil, models: any ContentScreenModelFactory) {
         self.parentId = parentId
+        self.spaceId = spaceId
         _store = StateObject(wrappedValue: CollectionStore(models.makeCollection(target: Self.target(under: parentId))))
     }
 
@@ -69,9 +72,9 @@ struct NewProjectPanel: View {
         .onChange(of: store.state.canCreate) { if isAsked { save() } }
         .observing(store) { effect in
             switch effect {
-            case .openItem(let id, _):
+            case .openItem(let id, _, let made):
                 navigator.endCreate()
-                navigator.open(.project(id: id))
+                navigator.open(.project(id: id, spaceId: made ?? spaceId))
             case .close: navigator.endCreate()
             // The panel keeps the name, with the reason under it.
             case .createRefused: break

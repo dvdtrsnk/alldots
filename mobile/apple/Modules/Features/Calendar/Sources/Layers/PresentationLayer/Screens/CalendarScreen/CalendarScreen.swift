@@ -57,6 +57,11 @@ struct CalendarScreen: View {
             .toolbar { toolbar }
             // Today answers as starting to select rows does in a note: a soft impact.
             .sensoryFeedback(.impact(flexibility: .soft), trigger: todayRequests)
+            .safeAreaInset(edge: .top, spacing: 0) {
+                if viewModel.state.phase == .content, !viewModel.state.unavailableSpaces.isEmpty {
+                    CalendarSpacesNotice(spaces: viewModel.state.unavailableSpaces)
+                }
+            }
             .safeAreaInset(edge: .bottom) {
                 if viewModel.state.phase == .content {
                     CalendarBottomBar(

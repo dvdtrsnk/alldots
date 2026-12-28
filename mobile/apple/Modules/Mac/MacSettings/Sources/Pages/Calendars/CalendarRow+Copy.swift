@@ -37,6 +37,7 @@ extension CalendarRow {
         case (_, .account) where readOnly:
             String(localized: "calendars.detail.hint.accountReadOnly", bundle: .module)
         case (_, .account): String(localized: "calendars.detail.hint.account", bundle: .module)
+        case (_, .space): String(localized: "calendars.detail.hint.space", bundle: .module)
         case (_, .own), (_, .system): String(localized: "calendars.detail.hint.default", bundle: .module)
         }
     }

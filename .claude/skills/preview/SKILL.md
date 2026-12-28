@@ -45,13 +45,13 @@ the user on the Mac mini, so look there when it is missing.
    backend after step 2.
 4. **Report** the version RoamRun lists (`0.1.0-T12-slug`), the iteration, the OTA page
    `https://megumethods-mac-mini.taile37a99.ts.net:41443/` and the preview URL. Say that the app starts on the preview
-   by itself, shows an orange `PREVIEW T12 · n` label and signs the preview user in, and that the debug menu (five
-   sign-ins with the e-mail `0000` on the form, or the debug button of the profile sheet) switches to production or development and back.
+   by itself and signs the preview user in, and that the debug menu (five sign-ins with the e-mail `0000` on the form,
+   or the debug button of the profile sheet) switches to production or development and back.
 
 ## Facts
 
 - The build script generates the project without `TUIST_ALLDOTS_VARIANT`, so a preview build is the production variant with
-  the production bundle id `app.alldots` (see `docs/adr/2026-12-28-mobile-the-apple-app-has-a-production-and-a-dev-variant.md`).
+  the production bundle id `app.alldots` (see `docs/adr/2026-12-28-mobile-the-iphone-and-mac-apps-have-a-production-and-a-dev-variant.md`).
   Installing it on the phone replaces the TestFlight build of the same app. Tell the user before they install one if they
   keep a TestFlight build they want to keep.
 - The preview's data is its own: the database is created from the baseline migrations and the seed, so it holds one
@@ -60,7 +60,6 @@ the user on the Mac mini, so look there when it is missing.
 - The Mini retires a thread's preview six hours after the thread was archived (an hourly launchd job,
   `preview.mjs gc`). `finish` leaves it running so the user can still try the branch after the merge. Do not `down` a
   preview unless the user asks.
-- RoamRun lists the thread in the version and the build number counts up across all threads. The iteration is the
-  number on the label in the app.
+- RoamRun lists the thread in the version and the build number counts up across all threads.
 - A failure in `up` prints the log path under `~/Library/Application Support/alldots-preview/logs/`. Report it; do not
   work around a failing migration by hand.

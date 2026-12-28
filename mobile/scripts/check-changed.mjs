@@ -16,16 +16,17 @@
  */
 
 import { execFileSync, spawn } from "node:child_process";
-import { createWriteStream, existsSync, mkdirSync, readFileSync } from "node:fs";
+import { createWriteStream, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
+import { startUiTestServer, testRunnerEnvironment } from "./ui-test-server.mjs";
 
 const MOBILE = join(dirname(fileURLToPath(import.meta.url)), "..");
 const APPLE = join(MOBILE, "apple");
 const REPOSITORY_PREFIX = "mobile/";
 /** The core modules both apps link. */
-const SHARED_BY_BOTH_APPS = new Set(["CoreKit", "DesignSystem", "Dependencies"]);
+const SHARED_BY_BOTH_APPS = new Set(["CoreKit", "DesignSystem", "Dependencies", "ItemMoves"]);
 
 /** `ALLDOTS_MAC_DERIVED_DATA`, or a directory of the checkout's own outside it; `mac-tests` says why and does the same. */
 export function macDerivedData(environment = process.env) {
@@ -148,7 +149,10 @@ export function planFor(paths, { projects, appleTestsExist, exists, macSources =
   return plan;
 }
 
-/** The commands of a plan, in the order they run, each `{ name, cwd, argv, device }` (`device`: `ios`, `android` or none). */
+/**
+ * The commands of a plan, in the order they run, each `{ name, cwd, argv, device }` (`device`: `ios`, `android` or none);
+ * `uiServer` marks the command that runs against the test server `ui-test-server.mjs` starts for it.
+ */
 export function commandsFor(plan, { iosSimulator, androidSerial }) {
   if (plan.full.length > 0) {
     const argv = ["scripts/verify"];
@@ -187,7 +191,7 @@ export function commandsFor(plan, { iosSimulator, androidSerial }) {
     }
     commands.push({ name: "iOS Simulator build", cwd: APPLE, argv: ["xcodebuild", "build", ...derived, "-scheme", "Alldots", "-destination", "generic/platform=iOS Simulator", "CODE_SIGNING_ALLOWED=NO"], device: null });
     if (plan.uiTests) {
-      commands.push({ name: "Apple UI tests", cwd: APPLE, argv: ["xcodebuild", "test", ...derived, "-scheme", "AlldotsUITests", "-destination", `id=${iosSimulator ?? ""}`], device: "ios" });
+      commands.push({ name: "Apple UI tests", cwd: APPLE, argv: ["xcodebuild", "test", ...derived, "-scheme", "AlldotsUITests", "-destination", `id=${iosSimulator ?? ""}`], device: "ios", uiServer: true });
     }
   }
   if (plan.mac) {
@@ -270,6 +274,29 @@ function run(command, log, timeoutMs) {
   });
 }
 
+/**
+ * Runs `command`, which with `uiServer` is given a test server of its own: started before it, its values passed as
+ * `TEST_RUNNER_ALLDOTS_UI_TEST_*`, stopped after it whatever its result. A server that does not start fails the command.
+ * `start` and `execute` are the server's start and the command's run, replaceable for a test.
+ */
+export async function runWithServer(command, log, timeoutMs, { start = startUiTestServer, execute = run } = {}) {
+  if (!command.uiServer) return execute(command, log, timeoutMs);
+  let server;
+  try {
+    server = await start();
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    const reason = `the test server did not start: ${message.replace(/\s*\n\s*/g, " | ")}`;
+    writeFileSync(log, `$ ${command.argv.join(" ")}   (in ${command.cwd})\n${reason}\n`);
+    return { passed: false, reason };
+  }
+  try {
+    return await execute({ ...command, env: { ...command.env, ...testRunnerEnvironment(server.values) } }, log, timeoutMs);
+  } finally {
+    await server.stop();
+  }
+}
+
 function tail(file, lines) {
   return readFileSync(file, "utf8").trimEnd().split("\n").slice(-lines).join("\n");
 }
@@ -310,7 +337,7 @@ async function main() {
     const log = join(logs, `${String(index + 1).padStart(2, "0")}.log`);
     console.log(`-> ${command.name}`);
     const started = Date.now();
-    const outcome = await run(command, log, timeoutMs);
+    const outcome = await runWithServer(command, log, timeoutMs);
     const seconds = Math.round((Date.now() - started) / 1000);
     results.push({ command, status: outcome.passed ? "PASS" : "FAIL", detail: `${seconds}s${outcome.reason ? `, ${outcome.reason}` : ""}, log: ${relative(MOBILE, log)}` });
     if (!outcome.passed) {

@@ -1,7 +1,9 @@
 import type { Pool, PoolClient } from "pg";
 import { z } from "zod";
 import { CORE_TASK_NAMES, enqueueJob } from "@alldots/queue";
+import { getTenantUserId } from "../auth/usersStore.js";
 import * as databasesStore from "../chokePoint/databasesStore.js";
+import { getActiveSpaceMembership } from "../tenancy/membershipsStore.js";
 import * as propertiesStore from "../chokePoint/propertiesStore.js";
 import * as relationsStore from "../chokePoint/relationsStore.js";
 import * as itemsStore from "../chokePoint/itemsStore.js";
@@ -92,7 +94,7 @@ export interface JournalInboxItemSummary {
   processing: string | null;
   /** Null for every card state except `proposed`. */
   proposalSummary: JournalInboxProposalSummary | null;
-  /** Null for every card state except `confirmed`. */
+  /** Null for every card state except `confirmed`, and for a card confirmed into a space. */
   openTarget: JournalInboxOpenTarget | null;
   attachments: JournalInboxAttachmentSummary[];
 }
@@ -101,14 +103,29 @@ export interface JournalInboxItemSummary {
 export interface JournalInboxOpenTarget {
   itemId: string;
   databaseKey: string | null;
+  /** The space of a shared project the item lies in; absent for an item of the person's own. */
+  spaceId?: string;
 }
 
-/** Null when the card recorded no readable primary result or that item is no longer live. */
+export async function isMemberOfSpace(client: PoolClient, spaceId: string): Promise<boolean> {
+  const userId = await getTenantUserId(client);
+  return userId !== null && (await getActiveSpaceMembership(client, spaceId, userId)) !== null;
+}
+
+/**
+ * Null when the card recorded no readable primary result, that item is in a space the person is no member of, or it is
+ * one of their own and no longer live. An item in a space is not read there.
+ */
 async function openTargetOf(client: PoolClient, card: ItemRow): Promise<JournalInboxOpenTarget | null> {
   const results = z.array(confirmationResultSchema).safeParse(card.properties.results ?? []);
   if (!results.success) return null;
   const primary = results.data.find((result) => result.role === "primary");
   if (!primary) return null;
+  if (primary.spaceId !== undefined) {
+    return (await isMemberOfSpace(client, primary.spaceId))
+      ? { itemId: primary.itemId, databaseKey: primary.databaseKey, spaceId: primary.spaceId }
+      : null;
+  }
   // getItemsByIds filters soft-deleted items.
   const [item] = await itemsStore.getItemsByIds(client, [primary.itemId]);
   return item ? { itemId: item.id, databaseKey: primary.databaseKey } : null;

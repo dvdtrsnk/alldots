@@ -7,6 +7,8 @@ import type { SetupOperations } from "../api/setupOperations.js";
 import type { AdminOperations } from "../api/adminOperations.js";
 import type { AccountOperations } from "../api/accountOperations.js";
 import type { InvitationOperations } from "../api/invitationOperations.js";
+import type { SharedProjectOperations } from "../api/sharedProjectOperations.js";
+import { makeProjectInvitation, makeSharedProjectOperations } from "../test/fakeSharedProjectOperations.js";
 import { createFakeOperations } from "../test/fakeOperations.js";
 import { createViewRegistry } from "../views/viewRegistry.js";
 import { App } from "../App.js";
@@ -49,6 +51,7 @@ function renderApp({
   passwordReset,
   admin,
   account,
+  projectInvitations,
   invite,
   login,
   languages = ["en"],
@@ -59,7 +62,8 @@ function renderApp({
   setup?: { token: string; operations: SetupOperations };
   passwordReset?: { token: string | null };
   admin?: { operations: AdminOperations };
-  account?: { operations: AccountOperations };
+  account?: { operations: AccountOperations; sharedProjectOperations: SharedProjectOperations };
+  projectInvitations?: { operations: SharedProjectOperations };
   invite?: { token: string | null; operations: InvitationOperations };
   login?: true;
   languages?: readonly string[];
@@ -75,6 +79,7 @@ function renderApp({
       passwordReset={passwordReset}
       admin={admin}
       account={account}
+      projectInvitations={projectInvitations}
       invite={invite}
       login={login}
       languages={languages}
@@ -383,7 +388,10 @@ describe("App account page", () => {
 
   it("renders the account page when routed to it", async () => {
     const account = stubAccount();
-    renderApp({ auth: stubAuth(), account: { operations: account } });
+    renderApp({
+      auth: stubAuth(),
+      account: { operations: account, sharedProjectOperations: makeSharedProjectOperations() },
+    });
 
     expect(await screen.findByRole("heading", { name: "Data export" })).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Delete account" })).toBeInTheDocument();
@@ -394,7 +402,10 @@ describe("App account page", () => {
     const replace = vi.fn();
     vi.stubGlobal("location", { ...window.location, replace });
     const account = stubAccount();
-    renderApp({ auth: stubAuth(), account: { operations: account } });
+    renderApp({
+      auth: stubAuth(),
+      account: { operations: account, sharedProjectOperations: makeSharedProjectOperations() },
+    });
 
     await userEvent.type(await screen.findByLabelText("Password"), "correct horse");
     await userEvent.click(screen.getByRole("button", { name: "Delete my account" }));
@@ -403,5 +414,34 @@ describe("App account page", () => {
     expect(replace).toHaveBeenCalledWith("/");
     expect(account.deleteAccount).toHaveBeenCalledWith("correct horse");
     expect(screen.queryByRole("heading", { name: "Delete account" })).not.toBeInTheDocument();
+  });
+});
+
+describe("App shared projects", () => {
+  it("has the account and no link to spaces in the header", async () => {
+    renderApp({ auth: stubAuth() });
+
+    const header = within(await screen.findByRole("banner"));
+    expect(header.getByRole("link", { name: "Account" })).toBeInTheDocument();
+    expect(header.getAllByRole("link")).toHaveLength(1);
+  });
+
+  it("lets a signed-out person who opens the invitations sign in and see them", async () => {
+    const operations = makeSharedProjectOperations({
+      listInvitations: vi.fn(async () => [makeProjectInvitation()]),
+    });
+    renderApp({
+      auth: stubAuth({ getSession: vi.fn(async () => null) }),
+      projectInvitations: { operations },
+    });
+
+    await userEvent.type(await screen.findByLabelText("Email"), "operator@example.com");
+    await userEvent.type(screen.getByLabelText("Password"), "correct horse");
+    expect(operations.listInvitations).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByRole("button", { name: "Sign in" }));
+
+    expect(await screen.findByRole("heading", { name: "Invitations to projects" })).toBeInTheDocument();
+    expect(await screen.findByText(/Sam Owner invites you to the project Cottage repair/)).toBeInTheDocument();
+    expect(screen.queryByText(CONTENT_MARKER)).not.toBeInTheDocument();
   });
 });

@@ -2,7 +2,7 @@ import InboxFeature
 
 /// Routes of the Inbox feature, on the stack of the tab it was created for. What a decision created opens as the
 /// Podrobnosti sheet when it is a task or an event, and as an item of its collection otherwise
-/// (`NavigationContext.showItem`).
+/// (`NavigationContext.showItem`), each in the space it was created in.
 @MainActor
 final class AppInboxRouter {
 
@@ -20,11 +20,11 @@ final class AppInboxRouter {
 // MARK: - Protocol conformance
 extension AppInboxRouter: InboxRouting {
 
-    func showItem(databaseKey: String?, itemId: String) {
+    func showItem(databaseKey: String?, itemId: String, spaceId: String?) {
         switch databaseKey {
-        case "tasks": context.showDetails(kind: .task, id: itemId, from: tab)
-        case "events": context.showDetails(kind: .event, id: itemId, from: tab)
-        default: context.showItem(itemId: itemId, databaseKey: databaseKey, from: tab)
+        case "tasks": context.showDetails(kind: .task, id: itemId, from: tab, space: spaceId)
+        case "events": context.showDetails(kind: .event, id: itemId, from: tab, space: spaceId)
+        default: context.showItem(itemId: itemId, databaseKey: databaseKey, from: tab, space: spaceId)
         }
     }
 }

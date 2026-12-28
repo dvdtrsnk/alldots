@@ -52,9 +52,10 @@ final class SharedSempValueMappingTests: XCTestCase {
             (.notAllowed, .notAllowed),
             (.general, .general)
         ] {
-            let save = SharedSempProjectAgentScreenModel.action(.saveSection(section, text: "t"))
+            let save = SharedSempProjectAgentScreenModel.action(.saveSection(section, from: "f", text: "t"))
                 as? SharedSDK.SempProjectAgentActionSaveSection
             XCTAssertEqual(save?.section, expected)
+            XCTAssertEqual(save?.from, "f")
             XCTAssertEqual(save?.text, "t")
         }
         for (answer, expected) in [
@@ -177,7 +178,9 @@ final class SharedSempValueMappingTests: XCTestCase {
             decision: .conflict,
             conflictKey: "approval.conflict.deleted",
             decisionFailed: true,
-            decisionFailure: .unavailable
+            decisionFailure: .unavailable,
+            spaceId: "s1",
+            spaceName: "Family"
         )
         let mapped = SempApprovalItem(item)
         XCTAssertEqual(mapped.descriptionKey, "approval.itemDelete")
@@ -190,6 +193,8 @@ final class SharedSempValueMappingTests: XCTestCase {
         XCTAssertEqual(mapped.decisionFailure, .unavailable)
         XCTAssertEqual(mapped.heartbeatName, "Weekly")
         XCTAssertTrue(mapped.breaksLink)
+        XCTAssertEqual(mapped.spaceId, "s1")
+        XCTAssertEqual(mapped.spaceName, "Family")
     }
 
     func testEveryApprovalEnumMaps() {

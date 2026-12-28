@@ -62,6 +62,8 @@ struct InviteePicker: View {
             case .confirmed(let invitees, let mailboxId): confirm(invitees, mailboxId)
             }
         }
+        // Closing it would end the save, and nobody would be invited.
+        .interactiveDismissDisabled(state.saving)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(MacTasksIdentifiers.invitees)
     }
@@ -196,6 +198,7 @@ private extension InviteePicker {
                 Spacer(minLength: 0)
                 Button(action: cancel) { Text("invitees.cancel", bundle: .module) }
                     .macButton(.quiet)
+                    .disabled(state.saving)
                     .accessibilityIdentifier(MacTasksIdentifiers.inviteesCancel)
                 Button { store.send(.confirm) } label: { Text("invitees.confirm", bundle: .module) }
                     .macButton(.primary)

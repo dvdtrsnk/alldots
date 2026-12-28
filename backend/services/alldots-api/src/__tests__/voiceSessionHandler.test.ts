@@ -29,6 +29,7 @@ import {
   createChokePoint,
   createUser,
   getAgentRunUsage,
+  insertAgentRunEvent,
   hashPassword,
   loadFullModuleRegistry,
   LocalFsBlobStorageWriter,
@@ -39,6 +40,7 @@ import {
   withTransaction,
   type SempTurnCancelRequest,
 } from "@alldots/data";
+import { publishRealtimeMessage } from "@alldots/realtime";
 import { createDispatcher } from "../app.js";
 import { logger } from "../logger.js";
 import { createSyncUpgradeHandler } from "../syncHandler.js";
@@ -402,6 +404,110 @@ describe("voice session through the real gateway and registered worker", () => {
     const original = descriptor.value as typeof sync.subscribeVoice;
     Object.defineProperty(sync, "subscribeVoice", { ...descriptor, value: wrap(original.bind(sync)) });
     return () => Object.defineProperty(sync, "subscribeVoice", descriptor);
+  }
+  /** Holds the answer of the first `pool.query` whose SQL `matches`, until `release()`, which also unwraps the pool. */
+  function holdPoolAnswer(matches: (sql: string) => boolean): { reached: Promise<void>; release: () => void } {
+    const descriptor = Object.getOwnPropertyDescriptor(pool, "query");
+    let open!: () => void;
+    const gate = new Promise<void>((resolveGate) => (open = resolveGate));
+    let reach!: () => void;
+    const reached = new Promise<void>((resolveReached) => (reach = resolveReached));
+    let claimed = false;
+    /* eslint-disable @typescript-eslint/unbound-method */
+    pool.query = new Proxy(pool.query, {
+      apply(target, receiver, args: unknown[]) {
+        const result: unknown = Reflect.apply(target, receiver, args);
+        if (claimed || typeof args[0] !== "string" || !matches(args[0])) return result;
+        claimed = true;
+        return Promise.resolve(result).then(async (answer: unknown) => {
+          reach();
+          await gate;
+          return answer;
+        });
+      },
+    });
+    /* eslint-enable @typescript-eslint/unbound-method */
+    let released = false;
+    return {
+      reached,
+      release() {
+        if (released) return;
+        released = true;
+        restoreProperty(pool, "query", descriptor);
+        // A hold given up before its query came ends the wait for it too.
+        reach();
+        open();
+      },
+    };
+  }
+  /**
+   * Holds the session's next run watch while its cursor is read, or at the first read of its drain. `held` resolves
+   * there; `release` lets the watch go on; `restore` gives the hold up at any point and undoes everything.
+   */
+  function holdNextWatch(moment: "cursor" | "drain") {
+    let hold: ReturnType<typeof holdPoolAnswer> | undefined;
+    let disposeSentinel: (() => Promise<void>) | undefined;
+    let arrangement: Promise<void> | undefined;
+    let outcome: { error?: unknown } | undefined;
+    let givenUp = false;
+    const restoreSubscribe = overrideSubscribe((original) => (input) => {
+      restoreSubscribe();
+      hold = holdPoolAnswer((sql) => sql.includes(moment === "cursor" ? "AND e.id = $2::bigint" : "LIMIT $5"));
+      const watch = original(input);
+      const arrange = async () => {
+        await hold?.reached;
+        if (moment === "cursor" || givenUp) return;
+        // The event committed while the replay is held is what the drain reads first. A second watch of the run shows
+        // when its notification was dispatched, which queued it for the held watch as well. It ends before the drain is
+        // held, so the held read is the session's.
+        const seen: string[] = [];
+        disposeSentinel = await original({
+          ...input,
+          signal: undefined,
+          onFrame(frame) {
+            if (frame.type === "event") seen.push(frame.event.id);
+            return true;
+          },
+          onFailure(error) {
+            throw error;
+          },
+        });
+        const event = await runInTenant(input.tenantId, async () => {
+          const inserted = await insertAgentRunEvent(pool, input.runId, "turn_start", { kind: "turn_start" });
+          await publishRealtimeMessage(pool, {
+            type: "agent_run_event",
+            agentRunId: input.runId,
+            eventId: inserted.id,
+          });
+          return inserted;
+        });
+        await vi.waitFor(() => expect(seen).toContain(event.id), { timeout: 10_000 });
+        await disposeSentinel();
+        if (givenUp) return;
+        hold?.release();
+        hold = holdPoolAnswer((sql) => sql.includes("AND e.id <= $5::bigint"));
+        await hold.reached;
+      };
+      arrangement = arrange().then(
+        () => void (outcome = {}),
+        (error: unknown) => void (outcome = { error }),
+      );
+      return watch;
+    });
+    return {
+      async held() {
+        await vi.waitFor(() => expect(outcome).toBeDefined(), { timeout: 20_000 });
+        if (outcome && "error" in outcome) throw outcome.error;
+      },
+      release: () => hold?.release(),
+      async restore() {
+        givenUp = true;
+        restoreSubscribe();
+        hold?.release();
+        await arrangement;
+        await disposeSentinel?.();
+      },
+    };
   }
   const count = (sql: string, params: unknown[] = []) =>
     runInTenant(tenant, async () => (await pool.query<{ count: number }>(sql, params)).rows[0]?.count);
@@ -1014,9 +1120,16 @@ describe("voice session through the real gateway and registered worker", () => {
     70_000,
   );
 
-  it.each(["fault", "server-close"] as const)(
-    "settles a real second voice admission with a synthetic %s boundary",
-    async (mode) => {
+  it.each([
+    { mode: "fault", during: "" },
+    { mode: "server-close", during: "" },
+    { mode: "fault", during: " while the first turn's cursor is read", watchHeldAt: "cursor" },
+    { mode: "fault", during: " while the first turn's drain starts", watchHeldAt: "drain" },
+  ] as const)(
+    "settles a real second voice admission with a synthetic $mode boundary$during",
+    async (boundary) => {
+      const { mode } = boundary;
+      const firstWatch = boundary.watchHeldAt ? holdNextWatch(boundary.watchHeldAt) : undefined;
       const owned = ownedGateway();
       const handler = handlerFor();
       const warn = vi.spyOn(logger, "warn");
@@ -1200,6 +1313,7 @@ describe("voice session through the real gateway and registered worker", () => {
           ).rows;
         const beforeJobs = await snapshotJobs();
         expect(beforeJobs).toContainEqual({ id: job.id, key: firstKey });
+        await firstWatch?.held();
         pool.on("release", onRelease);
         pool.on("acquire", onAcquire);
         send(owned, "finalSecond");
@@ -1221,6 +1335,7 @@ describe("voice session through the real gateway and registered worker", () => {
         } else {
           await vi.waitFor(() => expect(rollback).toBe(true));
           await vi.waitFor(() => expect(current.frames).toContainEqual({ type: "error", code: "unavailable" }));
+          firstWatch?.release();
         }
         await Promise.all(pending);
         if (mode === "server-close") {
@@ -1274,6 +1389,7 @@ describe("voice session through the real gateway and registered worker", () => {
       }
       warn.mockRestore();
       releaseGate();
+      await attempt(cleanup, () => firstWatch?.restore());
       await attempt(cleanup, () => {
         if (held) send(owned, "releaseModel");
       });
