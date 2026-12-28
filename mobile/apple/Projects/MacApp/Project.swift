@@ -38,6 +38,8 @@ let project = Project(
                     ],
                 ],
                 "CFBundleVersion": "$(CURRENT_PROJECT_VERSION)",
+                // The app talks HTTPS only, which is exempt from the export compliance questions of App Store Connect.
+                "ITSAppUsesNonExemptEncryption": false,
                 "LSApplicationCategoryType": "public.app-category.productivity",
                 "LSMinimumSystemVersion": "$(MACOSX_DEPLOYMENT_TARGET)",
                 "NSPrincipalClass": "NSApplication",

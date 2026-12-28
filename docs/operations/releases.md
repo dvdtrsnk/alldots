@@ -59,6 +59,6 @@ answers 200 ([deploy/docker/README.md](../../deploy/docker/README.md)). The `dev
 environment's secrets are available only to `develop`, the `production` environment's only to
 `v*.*.*` tags, and the production workflow also refuses a tag that is not annotated or not on
 `main`. Mobile builds carry their own identifiers
-(`mobile/gradle/project.properties`). The iOS production build (`app.alldots`) goes to TestFlight and the dev build
-(`app.alldots.dev`) is installed over RoamRun, both through the `ship-app` skill
+(`mobile/gradle/project.properties`). The iOS production build and the Mac app (both `app.alldots`) go to TestFlight and the
+iOS dev build (`app.alldots.dev`) is installed over RoamRun, all through the `ship-app` skill
 (`.claude/skills/ship-app/SKILL.md`), by hand and not from a workflow.
